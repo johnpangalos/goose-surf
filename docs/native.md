@@ -456,6 +456,18 @@ Interned strings, older bytecode, DOM records and native descriptors can
 still grow. See [measurements and remaining limits](../ROADMAP.md#animated-cards-and-resource-lifetimes).
 A single long script runs to completion before this collector can reclaim memory.
 
+### Unexposed optional web APIs
+
+Goose intentionally leaves hardware-backed, payment, identity and tentative
+permission-element APIs unexposed rather than shipping non-functional stubs
+that break feature detection. Specifically, `<geolocation>`, `<usermedia>`,
+`<install>` (PEPC), Payment Request (`PaymentRequest`), Web Authentication
+(`PublicKeyCredential`), and WebNN (`navigator.ml` / `ML`) are absent so
+scripts probing for support take their fallback paths cleanly. Geolocation
+remains exposed on `Window` with its standard WebIDL surface and denies
+requests with a `GeolocationPositionError` (`PERMISSION_DENIED`), while workers
+expose `WorkerNavigator` without window-only properties.
+
 ## Checking the build
 
 Run the commands from the repository root. The Playwright feature tests

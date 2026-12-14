@@ -667,7 +667,7 @@ K.workerEvent = m => {
 K.enterWorker = o => {
   const name = o.worker.name;
   delete G.SharedWorker;
-  for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen', 'webkitURL', 'WebKitMutationObserver', 'webkitRequestAnimationFrame', 'webkitCancelAnimationFrame', 'PerformanceNavigationTiming', 'PerformanceTiming', 'PerformanceNavigation', 'PerformanceTimingConfidence']) delete G[k];
+  for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen', 'webkitURL', 'WebKitMutationObserver', 'webkitRequestAnimationFrame', 'webkitCancelAnimationFrame', 'PerformanceNavigationTiming', 'PerformanceTiming', 'PerformanceNavigation', 'PerformanceTimingConfidence', 'Navigator', 'clientInformation', 'Geolocation', 'GeolocationPosition', 'GeolocationCoordinates', 'GeolocationPositionError', 'Clipboard', 'ClipboardItem', 'MediaDevices', 'UserActivation', 'WakeLock', 'MediaSession', 'CredentialsContainer', 'BarProp', 'External', 'Screen', 'ScreenOrientation', 'VisualViewport', 'SpeechSynthesis', 'SpeechSynthesisUtterance', 'speechSynthesis']) delete G[k];
   if (G.Performance) { delete G.Performance.prototype.timing; delete G.Performance.prototype.navigation; }
   for (const k of Object.getOwnPropertyNames(G)) if (/^(HTML|SVG|CSSStyle)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|Range|Selection)$/.test(k)) delete G[k];
   if (o.worker.service) delete G.Worker;
@@ -676,9 +676,12 @@ K.enterWorker = o => {
     if (G.ServiceWorkerRegistration) delete G.ServiceWorkerRegistration.prototype.cookies;
     Object.defineProperty(G, 'FileReaderSync', { value: K.FileReaderSync, writable: true, configurable: true });
   }
+  const workerNav = K.setupWorkerNavigator(o.worker.service ? true : G.isSecureContext);
+  delete G.navigator;
   class WorkerGlobalScope extends EventTarget {}
   class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
   tag(WorkerGlobalScope, 'WorkerGlobalScope'); tag(DedicatedWorkerGlobalScope, 'DedicatedWorkerGlobalScope');
+  Object.defineProperty(WorkerGlobalScope.prototype, 'navigator', Object.getOwnPropertyDescriptor({ get navigator() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return workerNav; } }, 'navigator'));
   delete G.indexedDB;
   Object.defineProperty(WorkerGlobalScope.prototype, 'indexedDB', Object.getOwnPropertyDescriptor({ get indexedDB() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.indexedDB; } }, 'indexedDB'));
   delete G.crypto;

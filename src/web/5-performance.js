@@ -58,7 +58,7 @@ let resourceLimit = 250, resourceCount = 0, overflowPending = false;
 const dropped = { mark: 0, measure: 0, navigation: 0, resource: 0 };
 const droppedFor = o => { let n = 0; for (const t of o._types) n += dropped[t] || 0; return n; };
 const initiators = new Map([['stylesheet','link'],['image','img'],['xhr','xmlhttprequest'],
-  ['font','css'],['script','script'],['fetch','fetch']]);
+  ['font','css'],['script','script'],['module','script'],['fetch','fetch']]);
 const publishResource = (name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize) => {
   const full = resourceCount >= resourceLimit;
   if (!full) resourceCount++;

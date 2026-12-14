@@ -165,11 +165,63 @@ class MediaDevices extends EventTarget {
 tag(MediaDevices, 'MediaDevices');
 onHandlers(MediaDevices.prototype, ['devicechange']);
 
+class GeolocationPositionError {
+  constructor() { illegal(); }
+  get code() { return navOwn(this, GeolocationPositionError).code; }
+  get message() { return navOwn(this, GeolocationPositionError).message; }
+}
+for (const [k, value] of [['PERMISSION_DENIED', 1], ['POSITION_UNAVAILABLE', 2], ['TIMEOUT', 3]]) {
+  const d = { value, writable: false, enumerable: true, configurable: false };
+  Object.defineProperty(GeolocationPositionError, k, d);
+  Object.defineProperty(GeolocationPositionError.prototype, k, d);
+}
+tag(GeolocationPositionError, 'GeolocationPositionError');
+
+class GeolocationCoordinates {
+  constructor() { illegal(); }
+  get accuracy() { return navOwn(this, GeolocationCoordinates).accuracy; }
+  get latitude() { return navOwn(this, GeolocationCoordinates).latitude; }
+  get longitude() { return navOwn(this, GeolocationCoordinates).longitude; }
+  get altitude() { return navOwn(this, GeolocationCoordinates).altitude ?? null; }
+  get altitudeAccuracy() { return navOwn(this, GeolocationCoordinates).altitudeAccuracy ?? null; }
+  get heading() { return navOwn(this, GeolocationCoordinates).heading ?? null; }
+  get speed() { return navOwn(this, GeolocationCoordinates).speed ?? null; }
+  toJSON() {
+    navOwn(this, GeolocationCoordinates);
+    return { accuracy: this.accuracy, latitude: this.latitude, longitude: this.longitude, altitude: this.altitude, altitudeAccuracy: this.altitudeAccuracy, heading: this.heading, speed: this.speed };
+  }
+}
+tag(GeolocationCoordinates, 'GeolocationCoordinates');
+
+class GeolocationPosition {
+  constructor() { illegal(); }
+  get coords() { return navOwn(this, GeolocationPosition).coords; }
+  get timestamp() { return navOwn(this, GeolocationPosition).timestamp; }
+  toJSON() { navOwn(this, GeolocationPosition); return { coords: this.coords, timestamp: this.timestamp }; }
+}
+tag(GeolocationPosition, 'GeolocationPosition');
+
 class Geolocation {
   constructor() { illegal(); }
-  getCurrentPosition(ok, fail) { navOwn(this, Geolocation); if (typeof fail === 'function') setTimeout(() => fail({ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }), 0); }
-  watchPosition(ok, fail) { this.getCurrentPosition(ok, fail); return 1; }
-  clearWatch() {}
+  getCurrentPosition(ok, fail = null, options = {}) {
+    navOwn(this, Geolocation);
+    need(1, arguments, "'getCurrentPosition' on 'Geolocation'");
+    if (typeof ok !== 'function') throw new TypeError("Failed to execute 'getCurrentPosition' on 'Geolocation': parameter 1 is not of type 'Function'.");
+    if (fail !== null && fail !== undefined && typeof fail !== 'function') throw new TypeError("Failed to execute 'getCurrentPosition' on 'Geolocation': parameter 2 is not of type 'Function'.");
+    if (typeof fail === 'function') setTimeout(() => fail(navMade(GeolocationPositionError, { code: 1, message: 'User denied Geolocation' })), 0);
+  }
+  watchPosition(ok, fail = null, options = {}) {
+    navOwn(this, Geolocation);
+    need(1, arguments, "'watchPosition' on 'Geolocation'");
+    if (typeof ok !== 'function') throw new TypeError("Failed to execute 'watchPosition' on 'Geolocation': parameter 1 is not of type 'Function'.");
+    if (fail !== null && fail !== undefined && typeof fail !== 'function') throw new TypeError("Failed to execute 'watchPosition' on 'Geolocation': parameter 2 is not of type 'Function'.");
+    if (typeof fail === 'function') setTimeout(() => fail(navMade(GeolocationPositionError, { code: 1, message: 'User denied Geolocation' })), 0);
+    return 1;
+  }
+  clearWatch(watchId) {
+    navOwn(this, Geolocation);
+    need(1, arguments, "'clearWatch' on 'Geolocation'");
+  }
 }
 tag(Geolocation, 'Geolocation');
 
@@ -215,7 +267,11 @@ class CredentialsContainer {
 tag(CredentialsContainer, 'CredentialsContainer');
 
 const navOnce = new Map();
-const navObject = (k, f) => () => { if (!navOnce.has(k)) navOnce.set(k, f()); return navOnce.get(k); };
+const navObject = (k, f, C = Navigator) => function () {
+  if (!(this instanceof C)) throw new TypeError('Illegal invocation');
+  if (!navOnce.has(k)) navOnce.set(k, f());
+  return navOnce.get(k);
+};
 getters(Navigator.prototype, {
   connection: navObject('connection', () => navMade(NetworkInformation, {}, Object.setPrototypeOf(new EventTarget(), NetworkInformation.prototype))),
   userAgentData: navObject('uad', () => navMade(NavigatorUAData)),
@@ -230,10 +286,10 @@ getters(Navigator.prototype, {
   mediaCapabilities: navObject('mediaCapabilities', () => navMade(MediaCapabilities)),
   mediaSession: navObject('mediaSession', () => navMade(MediaSession)),
   credentials: navObject('credentials', () => navMade(CredentialsContainer)),
-  deviceMemory: () => 8,
-  pdfViewerEnabled: () => false,
-  productSub: () => '20030107',
-  vendorSub: () => '',
+  deviceMemory: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return 8; },
+  pdfViewerEnabled: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return false; },
+  productSub: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return '20030107'; },
+  vendorSub: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return ''; },
 });
 Navigator.prototype.getGamepads = function getGamepads() { return [null, null, null, null]; };
 Navigator.prototype.getBattery = function getBattery() { return Promise.resolve({ charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1, addEventListener() {}, removeEventListener() {} }); };
@@ -589,5 +645,37 @@ expose('webkitCancelAnimationFrame', G.cancelAnimationFrame);
 // What only a secure context has.
 const navInsecure = () => {
   for (const k of ['clipboard', 'credentials', 'storage', 'locks', 'mediaDevices', 'userAgentData', 'wakeLock', 'getInstalledRelatedApps', 'registerProtocolHandler', 'unregisterProtocolHandler', 'setAppBadge', 'clearAppBadge', 'requestMediaKeySystemAccess']) delete Navigator.prototype[k];
-  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'CookieStoreManager', 'CookieChangeEvent', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
+  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'GeolocationPosition', 'GeolocationCoordinates', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'CookieStoreManager', 'CookieChangeEvent', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
+};
+
+// WorkerNavigator omits Window-only navigator members such as vendor, productSub and geolocation.
+K.setupWorkerNavigator = secure => {
+  class WorkerNavigator {
+    constructor() { illegal(); }
+    get userAgent() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; }
+    get appVersion() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return this.userAgent.slice(8); }
+    get platform() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Linux x86_64'; }
+    get product() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Gecko'; }
+    get appName() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Netscape'; }
+    get appCodeName() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Mozilla'; }
+    get language() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'en-US'; }
+    get languages() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return Object.freeze(['en-US']); }
+    get onLine() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return !K.offline; }
+    get hardwareConcurrency() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 4; }
+    get deviceMemory() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 8; }
+    get webdriver() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return true; }
+  }
+  const extra = {
+    connection: navObject('connection', () => navMade(NetworkInformation, {}, Object.setPrototypeOf(new EventTarget(), NetworkInformation.prototype)), WorkerNavigator),
+    permissions: navObject('permissions', () => navMade(Permissions), WorkerNavigator),
+    mediaCapabilities: navObject('mediaCapabilities', () => navMade(MediaCapabilities), WorkerNavigator),
+  };
+  if (secure) {
+    extra.userAgentData = navObject('uad', () => navMade(NavigatorUAData), WorkerNavigator);
+    extra.storage = navObject('storage', () => navMade(StorageManager), WorkerNavigator);
+    extra.locks = navObject('locks', () => navMade(LockManager), WorkerNavigator);
+  }
+  getters(WorkerNavigator.prototype, extra);
+  tag(WorkerNavigator, 'WorkerNavigator');
+  return Object.create(WorkerNavigator.prototype);
 };

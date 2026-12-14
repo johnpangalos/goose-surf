@@ -47,9 +47,20 @@ const rememberScript = (text, url, line, isModule = false) => {
   return entry.serial;
 };
 const newModule = url => ({ url, ns: Object.create(null, { [Symbol.toStringTag]: { value: 'Module' } }), reqs: [], deps: [], imports: [], exports: [], body: null, async: false, linked: false, ran: false, failure: null, waiting: undefined, loaded: undefined });
+const isJsMime = e => /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/.test(e);
+const moduleMimeOk = (headers, type) => {
+  if (type === 'text') return true;
+  const m = mimeOf({ list: lowerHeaders(headers || []) });
+  if (!m) return false;
+  const e = m.essence;
+  if (type === 'json') return e === 'application/json' || e === 'text/json' || e.endsWith('+json');
+  if (type === 'css') return e === 'text/css';
+  return isJsMime(e);
+};
 const fillModule = (m, text, type) => {
   try {
     if (type === 'json') { const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
+    if (type === 'text') { m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => text]; return; }
     if (type === 'css') { const v = new G.CSSStyleSheet(); v.replaceSync(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
     [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1);
     rememberScript(text, m.url, m.line || 1, true);
@@ -58,14 +69,14 @@ const fillModule = (m, text, type) => {
 };
 const fetchModule = (url, type) => {
   type = type ?? undefined;
-  if (type !== undefined && type !== 'json' && (type !== 'css' || !G.CSSStyleSheet)) throw new TypeError(`'${type}' is not a valid module type.`);
+  if (type !== undefined && type !== 'json' && type !== 'text' && (type !== 'css' || !G.CSSStyleSheet)) throw new TypeError(`'${type}' is not a valid module type.`);
   const key = (type || '') + ' ' + url;
   let m = moduleMap.get(key);
   if (m) return m;
   if (!allowed(null, 'script', url)) { m = newModule(url); m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; return m; }
   moduleMap.set(key, m = newModule(url));
-  m.loaded = new Promise(done => loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => {
-    if (r.error || r.status >= 400) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type);
+  m.loaded = new Promise(done => loadURL({ kind: 'module', url, method: 'GET', headers: [], body: null }, r => {
+    if (r.error || r.status >= 400 || !moduleMimeOk(r.headers, type)) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type);
     done();
   }));
   return m;
@@ -87,7 +98,7 @@ const loadGraph = async m => {
     x.linked = true;
     const at = x.url, make = x.make, meta = Object.create(null);
     meta.url = at;
-    meta.resolve = s => resolveModule(str(s), at);
+    meta.resolve = { resolve(s) { return resolveModule(str(s), at); } }.resolve;
     const [body, ...getters] = make(meta, importer(() => at), ...x.deps.map(d => d.ns));
     x.body = body;
     let g = 0;
@@ -116,18 +127,23 @@ const starNames = (m, seen) => {
 };
 // Runs a linked module after those it imports. Returns a promise when any of
 // them awaits at its top level.
-const runModule = m => {
+const evalModule = m => {
   if (m.ran) { if (m.failure) throw m.failure.e; return m.waiting; }
   m.ran = true;
   const failed = e => { m.failure = { e }; m.waiting = undefined; throw e; };
   try {
-    const waits = m.deps.map(runModule).filter(Boolean);
+    const waits = [];
+    for (const d of m.deps) {
+      const w = evalModule(d);
+      if (w) waits.push(w);
+    }
     if (waits.length) m.waiting = Promise.all(waits).then(() => writeless(m.body));
     else { const r = writeless(m.body); if (m.async) m.waiting = r; }
     if (m.waiting) m.waiting = m.waiting.then(() => { m.waiting = undefined; }, failed);
     return m.waiting;
   } catch (e) { failed(e); }
 };
+const runModule = m => { try { return evalModule(m); } catch (e) { return Promise.reject(e); } };
 // import() for code whose URL is base().
 const writeless = f => { const q = K.quiet; K.quiet = true; try { return f(); } finally { K.quiet = q; } };
 const importer = base => async (spec, o) => {

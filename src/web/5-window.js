@@ -1164,7 +1164,17 @@ let importSeq = 0;
 // ------------------------------------------------------------ scripts
 K.pending = 0;
 const LINE = $.symbol('line');
-const isClassic = n => { const t = lc(($.attr(n, 'type') || '').split(';')[0].trim()); return t === '' || t === 'text/javascript' || t === 'application/javascript' || t === 'text/ecmascript' || t === 'application/x-javascript' || t === 'application/ecmascript'; };
+const isClassic = n => {
+  const type = $.attr(n, 'type');
+  if (type === null) {
+    if ($.ns(n) === 1) return true;
+    const lang = $.attr(n, 'language');
+    if (lang === null || lang === '') return true;
+    return isJsMime('text/' + lc(lang));
+  }
+  if (type === '') return true;
+  return isJsMime(lc(type.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')));
+};
 const isModule = n => lc($.attr(n, 'type') || '') === 'module';
 const isImportMap = n => lc($.attr(n, 'type') || '') === 'importmap';
 const runScript = (n, text, quiet) => {

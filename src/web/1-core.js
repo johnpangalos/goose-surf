@@ -404,6 +404,7 @@ const report = (e, explicit = false) => {
       e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e);
     const ev = new ErrorEvent('error', { cancelable: true, message: 'Uncaught ' + message, filename: at[0] || K.url || '', lineno: at[1], colno: at[2], error: e });
     ev[EV].trusted = true;
+    ev[EV].deferCheckpoint = true;
     dispatch(G, ev);
     if (!ev.defaultPrevented) $.report(e);
   } finally { K.reporting = false; }
