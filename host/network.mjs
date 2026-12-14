@@ -351,6 +351,8 @@ export class PageNetwork {
           if (next.origin !== target.origin) crossed = true;
           if (tainted && next.origin !== target.origin) sent = 'null';
           if (next.origin !== target.origin) headers = headers.filter(([k]) => !/^(authorization|proxy-authorization|cookie|host)$/i.test(k));
+          if (kind === 'document' && frame.repeatsAncestor(next.href))
+            return { ...fail('net::ERR_ABORTED'), repeated:true };
           hop = next.href;
           if (!next.hash && target.hash) hop += target.hash;
           if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) { method = 'GET'; body = null; headers = headers.filter(([k]) => !/^content-/i.test(k)); }

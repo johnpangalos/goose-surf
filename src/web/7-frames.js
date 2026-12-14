@@ -310,7 +310,7 @@ const objectResource = n => {
   if (!$.rects(n).length) { hiddenObjects.add(n); return; }
   hideFallback(n);
   let u;
-  try { u = new URL(src, K.baseURL()); } catch {}
+  try { u = new URL(resolved(src, n)); } catch {}
   const type = lc(($.attr(n, 'type') || '').split(';')[0].trim());
   const hint = type || (u?.protocol === 'data:' ? lc(u.pathname.split(/[,;]/,1)[0]) : '');
   const image = hint ? /^image\/(png|apng|jpeg|gif|webp|bmp|x-icon|avif)$/.test(hint) : /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(u?.pathname);
@@ -333,8 +333,8 @@ K.frameChanged = n => {
   if ($.name(n) === 'object') { objectResource(n); return; }
   if (K.hasObjects && underObject(n)) return;
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
-  let url = 'about:blank';
-  try { if (src) url = new URL(src, K.baseURL()).href; } catch {}
+  // Use the owning document’s query encoding, just as the src getter does.
+  let url = (src && resolved(src, n)) || 'about:blank';
   const code = html === null && url.startsWith('javascript:') ? url : null;
   if (code) {
     const initial = !K.frameKey(n);

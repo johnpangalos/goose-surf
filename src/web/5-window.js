@@ -504,6 +504,7 @@ const writeHistory = (url, state, push, navState) => {
 // keeps its Window (and queued messages) across this first navigation.
 let initialScript = false;
 K.runURL = (url, initial = false) => {
+  K.abortNavigation?.();
   if (initial) { initialScript = true; loadGeneration++; }
   queueTask(() => {
     if (K.left) return;
@@ -513,13 +514,14 @@ K.runURL = (url, initial = false) => {
       try { v = $.run(code); } catch (e) { report(e); }
     }
     if (typeof v === 'string') {
-      if (initial || K.frameParent) {
-        clearDocumentListeners(document, initial);
+      if (K.frameParent && !initial) {
+        // Leave the listeners attached through pagehide and unload.
+        K.frameParent.replaceFrame(K.framePlace,K.url,v);
+        return;
+      }
+      if (initial) {
+        clearDocumentListeners(document,true);
         hide(document, DOC, {url:K.url, type:K.contentType, charset:K.charset, quirks:$.quirks()});
-        if (!initial) {
-          K.frameParent.replaceFrame(K.framePlace, K.url, v);
-          return;
-        }
         K.initialBlank = false;
         K.activationType = 'replace';
         $.post('replaceInitial', '{}');

@@ -367,7 +367,10 @@ export class Frame {
   // A named or remote target owns fragment navigation. The requesting
   // realm has no access to the target's DOM, including the event source.
   #fragment(url, replace) {
-    if (!this.base || !this.engine || !url.includes('#') || url.split('#')[0] !== this.url.split('#')[0]) return false;
+    // A deferred iframe's placeholder has never delivered a real load.
+    // Even an about:blank fragment must replace it and notify its parent.
+    if (!this.base || !this.engine || this.history[this.at]?.initial ||
+        !url.includes('#') || url.split('#')[0] !== this.url.split('#')[0]) return false;
     this.engine.fetched(-1, {window:{type:'fragment', url, replace}});
     return true;
   }
@@ -412,6 +415,7 @@ export class Frame {
   load({ url, html, mime = 'text/html', keep, replace }) {
     this.#navigation++;
     this.page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
+    if (this.repeatsAncestor(url)) return this.#skipEmbedding(newId());
     this.commit({ url, html, mime, loaderId: newId(), replace: replace || !this.base, referrer: url === 'about:blank' && !keep && /^https?:/.test(this.parent?.site ?? '') ? new URL(this.parent.site).origin + '/' : this.parent?.site, keep });
   }
   resize({ width, height, zoom, hidden }) {
@@ -467,6 +471,24 @@ export class Frame {
       this.parent?.engine?.fetched(-1, { frameLoaded: this.key, stopped: true });
     }
   }
+  // A page can embed a copy of itself. A second matching ancestor
+  // would repeat the same document tree, even with a different fragment.
+  repeatsAncestor(url) {
+    if (!this.parent || url.startsWith('about:')) return false;
+    const target = url.split('#', 1)[0];
+    let matches = 0;
+    for (let f = this.parent; f; f = f.parent)
+      if (f.url.split('#', 1)[0] === target && ++matches === 2) return true;
+    return false;
+  }
+  // No replacement document and no load or error event. A new frame
+  // still needs its initial about:blank and must release its parent's load.
+  #skipEmbedding(loaderId) {
+    if (!this.base) this.commit({url:'about:blank', html:'', mime:'text/html', loaderId, keep:true});
+    else this.#stopped();
+    this.parent.engine?.fetched(-1, {frameLoaded:this.key, stopped:true});
+    return {loaderId, errorText:'net::ERR_ABORTED'};
+  }
   // Loads a URL into the frame. Resolves once it commits (or turns out not
   // to) with {loaderId} and perhaps {errorText}; `committed` runs just before.
   async navigate(url, { object = false, method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
@@ -492,6 +514,7 @@ export class Frame {
     };
     let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
     const u = new URL(url);
+    if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = 0;
@@ -569,15 +592,10 @@ export class Frame {
         flush(r, true);
         return { loaderId };
       }
+      if (r.repeated) return this.#skipEmbedding(loaderId);
       if (r.error) return stop(r.error);
       if (object && r.status >= 400) return stop('net::ERR_FAILED');
-      if (object && !displayable(r)) {
-        // There is no new document, and no load or error event. A
-        // download must not replace the object's initial blank page.
-        if (!this.base) this.commit({url:'about:blank', html:'', mime:'text/html', loaderId, keep:true});
-        this.parent.engine?.fetched(-1, {frameLoaded:this.key, stopped:true});
-        return {loaderId, errorText:'net::ERR_ABORTED'};
-      }
+      if (object && !displayable(r)) return this.#skipEmbedding(loaderId);
       if (r.status === 204 || r.status === 205) return stop('net::ERR_ABORTED');
       if (!displayable(r)) {
         this.#download({ url: r.url, name: /filename="?([^";]+)/i.exec(r.disposition)?.[1], bytes: r.bytes });

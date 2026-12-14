@@ -208,7 +208,8 @@
     if (active !== job || K.left) return;
     resetFocus(job);
     if (active !== job) return;
-    if (job.intercepted && !job.scrolled && job.scroll !== 'manual') scroll(job);
+    if (job.intercepted && !job.scrolled && job.scroll !== 'manual' &&
+        !(job.to && job.scrolledDuringNavigation)) scroll(job);
     active = null;
     job.observer?.f.resolve(job.committed);
     fire(nav,new Event('navigatesuccess'));
@@ -445,6 +446,10 @@
         const history=options?.history ?? 'auto';
         if (!['auto','push','replace'].includes(history)) throw new TypeError('Invalid history behavior');
         if (initial() && history==='push') fail('NotSupportedError','The initial document must be replaced');
+        // The API rejects script URLs even when ordinary Location
+        // navigation could evaluate one. A web page cannot load a local file.
+        if (url.startsWith('javascript:')) fail('NotSupportedError','Cannot navigate to a javascript: URL');
+        if (url.startsWith('file:') && !K.url.startsWith('file:') && enabled()) throw abortError();
         const replace=initial() || history==='replace' || history==='auto' && (url===K.url || !K.loadComplete);
         const fragment=url.includes('#') && url.split('#')[0]===K.url.split('#')[0];
         start({type:replace?'replace':'push',url,fragment,observer,info:options?.info,
@@ -476,6 +481,7 @@
       K.navigate=start;
       K.abortNavigation=() => { if (active) failJob(active,abortError(),true); };
       K.navigationFocus=() => { if (active?.intercepted) active.focusChanged=true; };
+      K.navigationScroll=() => { if (active) active.scrolledDuringNavigation=true; };
       K.refreshActivation=() => {
         activation=enabled() ? object(NavigationActivation,{
           entry:entry(K.activationEntry), from:entry(K.activationFrom), type:K.activationType

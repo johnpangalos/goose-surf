@@ -7,6 +7,7 @@ K.scroll = (n, x, y, gesture) => {
   const el = isDoc ? document.scrollingElement : n;
   if (!gesture && el && $.connected(el)) [x,y] = snapPosition(el,isDoc,+x || 0,+y || 0);
   if ($.scrollTo(t, +x || 0, +y || 0)) {
+    if (isDoc) K.navigationScroll?.();
     const ev = isDoc ? document : n;
     if (gesture) gesture.scrolled.add(ev);
     if (!scrollPending.has(ev)) {

@@ -1886,6 +1886,12 @@ T.documentEncoding = async ({page}) => {
   await page.goto(base + '/legacy');
   assert.deepEqual(await page.evaluate(() => [document.characterSet, document.title,
     document.querySelector('a').search]), ['Shift_JIS', '東京', '?q=%93%8C']);
+  assert.deepEqual(await page.evaluate(async () => {
+    const frame = document.createElement('iframe');
+    frame.src = '/?q=東';
+    await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+    return [new URL(frame.src).search,frame.contentWindow.location.search];
+  }), ['?q=%93%8C','?q=%93%8C']);
   await Promise.all([page.waitForURL(base + '/echo'), page.click('button')]);
   assert.match(await page.textContent('#o'), /q=%93%8C%8B%9E%26%23129311%3B$/);
 };
@@ -5076,11 +5082,19 @@ T.navigationEntries = async ({page}) => {
     const cancelled=n.navigate('#cancel');
     const errors=await Promise.allSettled([cancelled.committed,cancelled.finished]);
     log.push([signal.aborted,...errors.map(x=>x.reason.name),location.hash]);
+    let count=0;
+    n.onnavigate=e=>{count++;e.preventDefault()};
+    for (const url of ['javascript:void 0','file://']) {
+      const job=n.navigate(url);
+      const results=await Promise.allSettled([job.committed,job.finished]);
+      log.push([count,...results.map(x=>x.reason.name)]);
+    }
     return log;
   });
   assert.deepEqual(actual,[['push',true,true,1],['#photo2',true,true],'added',['',true,2,false],
     [true,true,false],'disposed',[true,true,-1,true],[true,true],[true,3],
-    [true,'AbortError','AbortError','#photo3']]);
+    [true,'AbortError','AbortError','#photo3'],
+    [0,'NotSupportedError','NotSupportedError'],[0,'AbortError','AbortError']]);
 };
 
 T.autofocusQueue = async ({page}) => {
@@ -5934,6 +5948,25 @@ T.frameFocus = async ({page}) => {
     [false, false, false, 'body', false],
     [true, false, false, 'body', false],
   ], ['root-', 'a+', 'a-', 'b+', 'root+']]);
+};
+T.nestedDocuments = async ({page}) => {
+  for (const tag of ['object','iframe']) {
+    const endpoint = base+'/repeat-'+tag;
+    let count = 0;
+    await page.route(endpoint+'**',route => {
+      // Bound the fixture even in a browser which follows every repetition.
+      const level = ++count, attr = tag === 'object' ? 'data' : 'src';
+      const child = `<${tag} ${attr}="#${level}" onload="this.title='loaded'" onerror="this.title='failed'"></${tag}>`;
+      return route.fulfill({contentType:'text/html',body:'<!doctype html>'+(level <= 3 ? child : 'end')});
+    });
+    await page.goto(endpoint);
+    assert.equal(count,2,tag);
+    assert.deepEqual(await page.evaluate(tag => {
+      const first = document.querySelector(tag);
+      const next = first.contentDocument.querySelector(tag);
+      return [first.title,first.contentWindow.location.hash,next.title,next.contentDocument.URL];
+    },tag),['loaded','#1','','about:blank']);
+  }
 };
 T.embeddedContent = async ({page}) => {
   await page.setViewportSize({width:192,height:80});
