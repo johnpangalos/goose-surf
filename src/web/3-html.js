@@ -377,6 +377,12 @@ const edits = (d, ask, c, or) => { c = lc(c); noXML(d); return d === document ? 
 const noXML = d => { if (isXML(d)) fail('InvalidStateError', 'Only HTML documents support dynamic markup insertion.'); };
 mixin(Document, ParentNode);
 mixin(Document, DocumentOrShadow);
+Object.defineProperty(Document.prototype, 'ariaNotify', {
+  configurable: true, enumerable: true, writable: true,
+  value: function ariaNotify(announcement, options = {}) {
+    K.runAriaNotify(this, 'Document', 9, arguments);
+  },
+});
 tag(Document, 'Document');
 unscopable(Document, ...PARENT, 'fullscreen');
 class HTMLDocument extends Document { constructor() { illegal(); } }

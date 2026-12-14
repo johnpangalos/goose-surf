@@ -124,8 +124,15 @@ node for a partial tree query. Button names include literal text from
 have a different visual order.
 
 Complex relationships, generated text boxes and layout-based reading
-order remain incomplete. The browser does not implement `ariaNotify`.
-These snapshots cannot establish accessibility conformance.
+order remain incomplete. `Document.prototype.ariaNotify` and
+`Element.prototype.ariaNotify` deliver announcements for active
+documents and connected elements as `Kitesurf.ariaNotification` events
+(`{frameId, backendDOMNodeId, announcement, priority}`) to sessions with
+`Accessibility` enabled, preserving priority (`normal` or `high`) and
+repeated messages while ignoring disconnected elements. Standard
+`Accessibility.loadComplete` and `Accessibility.nodesUpdated`
+subscriptions are unaffected. These snapshots cannot establish
+accessibility conformance.
 
 ## Console and network history
 

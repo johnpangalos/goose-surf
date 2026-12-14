@@ -8188,6 +8188,69 @@ T.dragAcrossFrames = async ({page}) => {
   assert.deepEqual(await child.evaluate(()=>log),[]);
   assert.deepEqual(await page.evaluate(()=>log.at(-1)),['end','none']);
 };
+T.ariaNotify = async ({ page, context }) => {
+  await page.setContent('<div id=d>hello</div>');
+  const surface = await page.evaluate(() => {
+    const check = fn => { try { return ['ok', fn()]; } catch (e) { return ['err', e.name]; } };
+    const dp = Object.getOwnPropertyDescriptor(Document.prototype, 'ariaNotify');
+    const ep = Object.getOwnPropertyDescriptor(Element.prototype, 'ariaNotify');
+    const det = document.createElement('div');
+    return {
+      docDesc: [dp.writable, dp.enumerable, dp.configurable, dp.value.length, dp.value.name],
+      elDesc: [ep.writable, ep.enumerable, ep.configurable, ep.value.length, ep.value.name],
+      noArgDoc: check(() => document.ariaNotify()),
+      noArgEl: check(() => d.ariaNotify()),
+      badThisDoc: check(() => Document.prototype.ariaNotify.call({}, 'hi')),
+      badThisEl: check(() => Element.prototype.ariaNotify.call(document, 'hi')),
+      badOpts: check(() => d.ariaNotify('hi', 123)),
+      badPrio: check(() => d.ariaNotify('hi', { priority: 'urgent' })),
+      badSym: check(() => d.ariaNotify(Symbol('x'))),
+      okNull: check(() => d.ariaNotify('hi', null)),
+      okDet: check(() => det.ariaNotify('off')),
+    };
+  });
+  assert.deepEqual(surface, {
+    docDesc: [true, true, true, 1, 'ariaNotify'],
+    elDesc: [true, true, true, 1, 'ariaNotify'],
+    noArgDoc: ['err', 'TypeError'],
+    noArgEl: ['err', 'TypeError'],
+    badThisDoc: ['err', 'TypeError'],
+    badThisEl: ['err', 'TypeError'],
+    badOpts: ['err', 'TypeError'],
+    badPrio: ['err', 'TypeError'],
+    badSym: ['err', 'TypeError'],
+    okNull: ['ok', undefined],
+    okDet: ['ok', undefined],
+  });
+  if (real) return;
+  const c = await context.newCDPSession(page);
+  try {
+    const notes = [];
+    const updates = [];
+    c.on('Kitesurf.ariaNotification', e => notes.push(e));
+    c.on('Accessibility.nodesUpdated', e => updates.push(e));
+    await c.send('Accessibility.enable');
+    const { node: root } = await c.send('Accessibility.getRootAXNode');
+    assert.ok(root);
+    await page.evaluate(() => {
+      const det = document.createElement('div');
+      det.ariaNotify('ignored');
+      d.ariaNotify('saved');
+      d.ariaNotify('saved');
+      document.ariaNotify('alert', { priority: 'high' });
+      document.title = 'updated';
+    });
+    await page.evaluate(() => new Promise(r => setTimeout(r, 30)));
+    assert.deepEqual(notes.map(n => [n.announcement, n.priority]), [
+      ['saved', 'normal'],
+      ['saved', 'normal'],
+      ['alert', 'high'],
+    ]);
+    assert.ok(notes[0].frameId && notes[0].backendDOMNodeId > 0);
+    assert.notEqual(notes[0].backendDOMNodeId, notes[2].backendDOMNodeId);
+    assert.ok(updates.length >= 1);
+  } finally { await c.detach(); }
+};
 T.focusAndAccessKey = async ({ page }) => {
   await page.setContent(`
     <button id=b1 accesskey="g">one</button>

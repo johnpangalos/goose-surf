@@ -227,6 +227,7 @@ export class Frame {
     const { page } = this;
     switch (type) {
       case 'axNodes': page.accessibilityChanged(this,data); break;
+      case 'ariaNotify': page.ariaNotified(this,data); break;
       case 'styleUpdate': page.styleUpdate(this,data); break;
       case 'sheet': page.sheetEvent(this,data); break;
       case 'script': page.parsed(this, data); break;

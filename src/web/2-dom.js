@@ -1412,6 +1412,34 @@ for (const name of ['ActiveDescendant', 'Actions', 'Controls', 'DescribedBy', 'D
   });
 }
 
+const ARIA_NOTIFY_IN = $.symbol('aria notify in');
+K.ARIA_NOTIFY_IN = ARIA_NOTIFY_IN;
+const runAriaNotify = (self, iface, kind, args) => {
+  if (!$.isNode(self) || $.kind(self) !== kind) throw new TypeError('Illegal invocation');
+  need(1, args, `'ariaNotify' on '${iface}'`);
+  const announcement = str(args[0]);
+  const options = args[1];
+  let priority = 'normal';
+  if (options !== undefined && options !== null) {
+    if (typeof options !== 'object' && typeof options !== 'function')
+      throw new TypeError(`Failed to execute 'ariaNotify' on '${iface}': The provided value is not of type 'AriaNotificationOptions'.`);
+    if (options.priority !== undefined) {
+      priority = str(options.priority);
+      if (priority !== 'normal' && priority !== 'high')
+        throw new TypeError(`Failed to execute 'ariaNotify' on '${iface}': Failed to read the 'priority' property from 'AriaNotificationOptions': The provided value '${priority}' is not a valid enum value of type AriaNotifyPriority.`);
+    }
+  }
+  const d = docOf(self);
+  if (d && d[ARIA_NOTIFY_IN]) d[ARIA_NOTIFY_IN](self, announcement, priority);
+};
+K.runAriaNotify = runAriaNotify;
+Object.defineProperty(Element.prototype, 'ariaNotify', {
+  configurable: true, enumerable: true, writable: true,
+  value: function ariaNotify(announcement, options = {}) {
+    runAriaNotify(this, 'Element', 1, arguments);
+  },
+});
+
 class SVGElement extends Element {
   get dataset() { return datasetOf(this); }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }

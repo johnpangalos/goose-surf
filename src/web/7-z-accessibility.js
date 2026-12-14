@@ -205,3 +205,9 @@ forHost.releaseAX = session => {
   if (axClients?.delete(session) && axClients.size === 0)
     axClients = axFrame = K.updateAX = null;
 };
+hide(Document.prototype, K.ARIA_NOTIFY_IN, (target, announcement, priority) => {
+  if (K.left) return;
+  if ($.kind(target) === 1 && !$.connected(target)) return;
+  if ($.kind(target) === 9 && (target !== document || docInfo(target))) return;
+  $.post('ariaNotify', JSON.stringify({ backendId: $.backendId(target), announcement, priority }));
+});

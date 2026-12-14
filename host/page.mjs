@@ -398,6 +398,12 @@ export class Page {
     if (this.#axClients.has(session) && frame.base === base)
       this.browser.send({sessionId:session,method:'Accessibility.nodesUpdated',params:{nodes}});
   }
+  ariaNotified(frame,{backendId,announcement,priority}) {
+    if (!this.#axClients.size || !frame.base) return;
+    const params = { frameId:frame.id, backendDOMNodeId:backendId + frame.number * NODE_STEP, announcement, priority };
+    for (const sessionId of this.#axClients)
+      this.browser.send({sessionId,method:'Kitesurf.ariaNotification',params});
+  }
   #stopAX(sessionId) {
     if (!this.#axClients.delete(sessionId) || this.#closed) return;
     for (const frame of this.main.tree()) if (frame.engine && frame.base)
