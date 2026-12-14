@@ -375,11 +375,42 @@ adds(G.Math, {
     }
     return list;
   };
-  const plain = o => {
-    if (o === undefined) return undefined;
-    if (o === null) throw new TypeError('Cannot convert undefined or null to object');
-    const out = {};
-    for (const k in Object(o)) { const v = o[k]; if (v !== undefined) out[k] = typeof v === 'number' || typeof v === 'boolean' ? v : str(v); }
+  const otherOptions = (cls, options) => {
+    if (options === null || (cls === 'ListFormat' || cls === 'Segmenter') && options !== undefined &&
+        typeof options !== 'object' && typeof options !== 'function') throw new TypeError('Invalid options');
+    const o = options === undefined ? Object.create(null) : Object(options);
+    const out = Object.create(null);
+    const read = (k, allowed) => {
+      const v = o[k];
+      if (v !== undefined) {
+        const text = str(v);
+        if (!allowed.includes(text)) throw new RangeError('Invalid option ' + k);
+        out[k] = text;
+      }
+    };
+    read('localeMatcher', ['lookup','best fit']);
+    const styles = ['long','short','narrow'];
+    if (cls === 'DisplayNames') {
+      read('style', styles);
+      read('type', ['language','region','script','currency','calendar','dateTimeField']);
+      if (out.type === undefined) throw new TypeError('Missing type');
+      read('fallback', ['code','none']);
+      read('languageDisplay', ['dialect','standard']);
+    } else if (cls === 'ListFormat') {
+      read('type', ['conjunction','disjunction','unit']);
+      read('style', styles);
+    } else if (cls === 'Segmenter') {
+      read('granularity', ['grapheme','word','sentence']);
+    } else if (cls === 'RelativeTimeFormat') {
+      const v = o.numberingSystem;
+      if (v !== undefined) {
+        const text = str(v);
+        if (!/^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i.test(text)) throw new RangeError('Invalid numberingSystem');
+        out.numberingSystem = text;
+      }
+      read('style', styles);
+      read('numeric', ['always','auto']);
+    }
     return out;
   };
   // Get the collator options in order, even when inherited or non-enumerable.
@@ -508,6 +539,57 @@ adds(G.Math, {
   };
   // Read the specified option names once, in observable order. Dates
   // also use this path for the three Date.prototype locale methods.
+  const durationFields = ['years','months','weeks','days','hours','minutes','seconds','milliseconds','microseconds','nanoseconds'];
+  const durationOptions = options => {
+    if (options === null) throw new TypeError('Invalid duration options');
+    const o = options === undefined ? Object.create(null) : Object(options);
+    const out = Object.create(null);
+    const invalid = k => { throw new RangeError('Invalid duration option ' + k); };
+    const get = (k, allowed, fallback) => {
+      const v = o[k];
+      if (v === undefined) return fallback;
+      const text = str(v);
+      if (!allowed.includes(text)) invalid(k);
+      return text;
+    };
+    out.localeMatcher = get('localeMatcher', ['lookup','best fit'], 'best fit');
+    const nu = o.numberingSystem;
+    if (nu !== undefined) {
+      const text = str(nu);
+      if (!/^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i.test(text)) invalid('numberingSystem');
+      out.numberingSystem = text;
+    }
+    const names = ['long','short','narrow'];
+    out.style = get('style', [...names, 'digital'], 'short');
+    let numeric = false;
+    for (let i = 0; i < durationFields.length; i++) {
+      const k = durationFields[i];
+      let style = get(k, i < 4 ? names : i < 7 ? [...names,'numeric','2-digit'] : [...names,'numeric']);
+      let display = 'always';
+      if (style === undefined) {
+        if (out.style === 'digital' && i >= 4 || numeric) style = 'numeric';
+        else {
+          style = out.style === 'digital' ? 'short' : out.style;
+          display = 'auto';
+        }
+      }
+      const digits = style === 'numeric' || style === '2-digit';
+      const fraction = i >= 7 && digits;
+      display = get(k + 'Display', ['always','auto'], fraction ? 'auto' : display);
+      if (fraction && display === 'always' || numeric && !digits) invalid(k);
+      // A numeric minute or second following a numeric unit has two digits.
+      out[k] = numeric && i < 7 ? '2-digit' : style;
+      out[k + 'Display'] = display;
+      numeric = digits;
+    }
+    const v = o.fractionalDigits;
+    if (v !== undefined) {
+      const n = +v;
+      if (!(n >= 0 && n <= 9)) invalid('fractionalDigits');
+      out.fractionalDigits = Math.floor(n);
+    }
+    return out;
+  };
   const dateOptions = (options, method) => {
     if (options === null) throw new TypeError('Invalid date options');
     const o = options === undefined ? Object.create(null) : Object(options);
@@ -589,7 +671,8 @@ adds(G.Math, {
     const options = cls === 'Collator' ? collatorOptions(o)
       : cls === 'NumberFormat' || cls === 'PluralRules' ? numberOptions(o, cls === 'PluralRules')
       : cls === 'DateTimeFormat' ? dateOptions(o)
-      : plain(o) || {};
+      : cls === 'DurationFormat' ? durationOptions(o)
+      : otherOptions(cls, o);
     const s = { cls, locales: list.length ? list : [speak()], options, memo: null, resolved: null };
     const key = JSON.stringify([cls, s.locales, options]);
     let m = shared.get(key);
@@ -708,13 +791,50 @@ adds(G.Math, {
       return run(s, 'selectRange', [+a, +b]);
     }
   });
-  define('RelativeTimeFormat', false, { format(v, unit) { return run(stateOf(this, 'RelativeTimeFormat'), 'format', [Number(v), str(unit)]); }, formatToParts(v, unit) { return copy(run(stateOf(this, 'RelativeTimeFormat'), 'formatToParts', [Number(v), str(unit)])); } });
+  define('RelativeTimeFormat', false, { format(v, unit) { return run(stateOf(this, 'RelativeTimeFormat'), 'format', [+v, str(unit)]); }, formatToParts(v, unit) { return copy(run(stateOf(this, 'RelativeTimeFormat'), 'formatToParts', [+v, str(unit)])); } });
   const strings = l => Array.from(l === undefined ? [] : l, x => { if (typeof x !== 'string') throw new TypeError('Iterable yielded a non-String value'); return x; });
   define('ListFormat', false, { format(l) { return run(stateOf(this, 'ListFormat'), 'format', [strings(l)]); }, formatToParts(l) { return copy(run(stateOf(this, 'ListFormat'), 'formatToParts', [strings(l)])); } });
   define('DisplayNames', false, { of(code) { const r = run(stateOf(this, 'DisplayNames'), 'of', [str(code)]); return r === null ? undefined : r; } });
-  const duration = d => { if (typeof d === 'string') return d; if (d === null || typeof d !== 'object') throw new TypeError('not a duration'); const o = {}; for (const k in d) if (d[k] !== undefined) o[k] = Number(d[k]); return o; };
+  const durationString = text => {
+    const m = /^([+-]?)P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)(?:[.,](\d{1,9}))?H)?(?:(\d+)(?:[.,](\d{1,9}))?M)?(?:(\d+)(?:[.,](\d{1,9}))?S)?)?$/i.exec(text);
+    if (!m || /[PT]$/i.test(text) || m[7] && (m[8] || m[10]) || m[9] && m[10])
+      throw new RangeError('Invalid ISO duration');
+    const sign = m[1] === '-' ? -1 : 1;
+    const d = Object.create(null);
+    for (let i = 0; i < 7; i++) d[durationFields[i]] = sign * +(m[i < 4 ? i + 2 : 2 * i - 2] || 0);
+    // Expand a final fractional hour, minute or second into exact smaller units.
+    let fraction = +(m[7] || m[9] || m[11] || '0').padEnd(9, '0') * (m[7] ? 3600 : m[9] ? 60 : 1);
+    for (const [k, scale] of [['minutes',6e10],['seconds',1e9],['milliseconds',1e6],['microseconds',1e3],['nanoseconds',1]]) {
+      d[k] = (d[k] || 0) + sign * Math.floor(fraction / scale);
+      fraction %= scale;
+    }
+    return d;
+  };
+  const duration = input => {
+    const d = typeof input === 'string' ? durationString(input) : input;
+    if (!d || typeof d !== 'object' && typeof d !== 'function') throw new TypeError('Invalid duration');
+    const record = Object.create(null);
+    let supplied = false, sign = 0;
+    // The property read order is observable and differs from display order.
+    for (const k of ['days','hours','microseconds','milliseconds','minutes','months','nanoseconds','seconds','weeks','years']) {
+      const v = d[k];
+      if (v === undefined) continue;
+      const n = +v;
+      if (!Number.isInteger(n)) throw new RangeError('Duration fields must be integers');
+      record[k] = n || 0;
+      supplied = true;
+    }
+    if (!supplied) throw new TypeError('No duration fields');
+    for (const k of durationFields) {
+      const n = record[k];
+      if (!n) continue;
+      if (sign && sign !== Math.sign(n)) throw new RangeError('Mixed duration signs');
+      sign = Math.sign(n);
+    }
+    return record;
+  };
   define('DurationFormat', false, { format(d) { return run(stateOf(this, 'DurationFormat'), 'format', [duration(d)]); }, formatToParts(d) { return copy(run(stateOf(this, 'DurationFormat'), 'formatToParts', [duration(d)])); } });
-  const Segments = { containing(i = 0) { const s = this[STATE], n = Math.trunc(Number(i)) || 0; if (n < 0 || n >= s.text.length) return undefined; let k = s.list.length - 1; while (s.list[k][0] > n) k--; return s.at(k); }, *[Symbol.iterator]() { const s = this[STATE]; for (let k = 0; k < s.list.length; k++) yield s.at(k); } };
+  const Segments = { containing(i) { const s = this[STATE], n = Math.trunc(+i) || 0; if (n < 0 || n >= s.text.length) return undefined; let k = s.list.length - 1; while (s.list[k][0] > n) k--; return s.at(k); }, *[Symbol.iterator]() { const s = this[STATE]; for (let k = 0; k < s.list.length; k++) yield s.at(k); } };
   const segmentsProto = {};
   adds(segmentsProto, Segments);
   define('Segmenter', false, {
@@ -822,6 +942,31 @@ adds(G.Math, {
     toLocaleString(l = undefined, o = undefined) { return local(timeOf.call(this), 'toLocaleString', l, o); },
     toLocaleDateString(l = undefined, o = undefined) { return local(timeOf.call(this), 'toLocaleDateString', l, o); },
     toLocaleTimeString(l = undefined, o = undefined) { return local(timeOf.call(this), 'toLocaleTimeString', l, o); },
+  });
+  const ascii = /^[\x00-\x7f]*$/;
+  const {toUpperCase, toLowerCase, isWellFormed} = String.prototype;
+  const mapCase = (self, requested, upper) => {
+    if (self === null || self === undefined) throw new TypeError('Expected a string');
+    const text = str(self), locale = locales(requested)[0] || speak();
+    if (ascii.test(text) && !/^(?:az|tr)(?:-|$)/i.test(locale))
+      return (upper ? toUpperCase : toLowerCase).call(text);
+    const convert = s => ask({ cls:'Intl', method:upper ? 'upper' : 'lower', locales:[locale], args:[s] });
+    if (isWellFormed.call(text)) return convert(text);
+    // Keep unpaired UTF-16 code units out of the UTF-8 transport.
+    let result = '', start = 0;
+    for (let i = 0; i < text.length; i++) {
+      const n = text.codePointAt(i);
+      if (n > 0xffff) { i++; continue; }
+      if (n < 0xd800 || n > 0xdfff) continue;
+      if (start < i) result += convert(text.slice(start,i));
+      result += text[i];
+      start = i + 1;
+    }
+    return start < text.length ? result + convert(text.slice(start)) : result;
+  };
+  replace(String.prototype, {
+    toLocaleLowerCase(l = undefined) { return mapCase(this,l,false); },
+    toLocaleUpperCase(l = undefined) { return mapCase(this,l,true); },
   });
   const simple = String.prototype.localeCompare, PLAIN = /^[A-Za-z0-9 ]*$/;
   replace(String.prototype, { localeCompare(that, l = undefined, o = undefined) {

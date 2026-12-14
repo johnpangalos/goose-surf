@@ -3680,6 +3680,50 @@ T.dateFormats = async ({page}) => {
   const normalize = data => JSON.parse(JSON.stringify(data).replace(/[\u2009\u202f]/g, ' '));
   assert.deepEqual(normalize(await page.evaluate(values)), normalize(values()));
 };
+T.durationFields = async ({page}) => {
+  const values = () => {
+    const digital = new Intl.DurationFormat('en', {style:'digital', fractionalDigits:9});
+    const fi = new Intl.DurationFormat('fi', {style:'digital'});
+    const text = new Intl.DurationFormat('es', {style:'long'});
+    const narrow = new Intl.DurationFormat('en', {hours:'numeric', hoursDisplay:'auto', minutesDisplay:'auto'});
+    const negative = {days:-2, hours:-1, seconds:-2, milliseconds:-3, microseconds:-4, nanoseconds:-5};
+    const order = [];
+    const bag = Object.create({get seconds(){order.push('second'); return 3;}});
+    Object.defineProperty(bag, 'minutes', {get(){order.push('minute'); return 2;}});
+    const err = fn => { try { fn(); } catch (e) { return e.name; } };
+    return [digital.resolvedOptions(), digital.format(negative), digital.formatToParts(negative),
+      digital.format(bag), order, fi.formatToParts({hours:1, minutes:2, nanoseconds:3}),
+      text.formatToParts({years:2, months:4, weeks:3}), narrow.format({hours:1, seconds:2}),
+      err(() => digital.format({minutes:-1,seconds:1})), err(() => digital.format({hours:1.5})),
+      err(() => digital.format({})), err(() => new Intl.DurationFormat('en', {hours:'numeric',seconds:'long'}))];
+  };
+  assert.deepEqual(await page.evaluate(values), values());
+  assert.deepEqual(await page.evaluate(() => {
+    const f = new Intl.DurationFormat('en', {style:'digital'});
+    const compact = new Intl.DurationFormat('en', {style:'digital', hoursDisplay:'auto'});
+    return [f.format('PT1.25H'), f.format('-PT1.000000001S'),
+      compact.format({days:1, minutes:1, seconds:2}),
+      f.format({seconds:10000000,nanoseconds:1})];
+  }), ['1:15:00','-0:00:01.000000001','1 day, 01:02','0:00:10000000.000000001']);
+};
+T.localeCases = async ({page}) => {
+  const values = () => {
+    const seen = [];
+    const options = Object.create({get type(){seen.push('type'); return 'region';}});
+    Object.defineProperty(options, 'style', {get(){seen.push('style'); return 'short';}});
+    const names = new Intl.DisplayNames('en', options);
+    const times = new Intl.RelativeTimeFormat('pl');
+    const words = new Intl.Segmenter('en', {granularity:'word'}).segment('abc def');
+    const err = fn => { try { fn(); } catch (e) { return e.name; } };
+    return [names.resolvedOptions(), seen, times.formatToParts(1000, 'second'),
+      words.containing(5), err(() => words.containing(1n)),
+      'i I İ ı'.toLocaleUpperCase('tr'), 'I\u0301'.toLocaleLowerCase('lt'),
+      'ΟΣ'.toLocaleLowerCase('el'), 'a\0ß'.toLocaleUpperCase('de'),
+      ('Straße'.repeat(165)).toLocaleUpperCase('de'),
+      err(() => 'a'.toLocaleUpperCase(['bad_locale', 'en']))];
+  };
+  assert.deepEqual(await page.evaluate(values), values());
+};
 T.intlParts = async ({page}) => {
   const values = await page.evaluate(() => {
     const parts = list => list.map(p => [p.type, p.value]);

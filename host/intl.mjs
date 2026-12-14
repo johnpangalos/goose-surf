@@ -1,3 +1,5 @@
+import { durationText } from './duration.mjs';
+
 // Intl for pages: the engine has no locale data of its own, so formats are
 // made here and their results sent over.
 const CLASSES = new Set(['NumberFormat', 'DateTimeFormat', 'PluralRules', 'RelativeTimeFormat', 'ListFormat', 'Collator', 'DisplayNames', 'Segmenter', 'DurationFormat'].filter(c => Intl[c]));
@@ -33,13 +35,29 @@ const run = ({ cls, method, locales, options, args }) => {
   if (cls === 'Locale') return locale(locales[0], options);
   if (cls === 'Intl') {
     if (method === 'getCanonicalLocales') return Intl.getCanonicalLocales(locales);
+    if (method === 'lower') return args[0].toLocaleLowerCase(locales);
+    if (method === 'upper') return args[0].toLocaleUpperCase(locales);
     if (method === 'validateTimeZone') return new Intl.DateTimeFormat('en', {timeZone:args[0]}).resolvedOptions().timeZone;
     if (method === 'supportedValuesOf') return Intl.supportedValuesOf(args[0]);
   }
   if (cls === 'Date' && DATES.has(method)) return new Date(args[0])[method](locales, options);
   if (!CLASSES.has(cls)) throw new TypeError('not a constructor');
   if (method === 'supportedLocalesOf') return Intl[cls].supportedLocalesOf(locales, options);
+  // An unsupported option does not supersede a usable Unicode locale keyword.
+  if (options?.numberingSystem && !Intl.supportedValuesOf('numberingSystem').includes(options.numberingSystem))
+    options = {...options, numberingSystem:undefined};
   const f = formatter(cls, locales, options);
+  if (cls === 'DurationFormat' && (method === 'format' || method === 'formatToParts')) {
+    const {locale, numberingSystem} = f.resolvedOptions();
+    return durationText(options, args[0], method === 'formatToParts', {
+      number: (settings, decimal) => formatter('NumberFormat', locale, {...settings, numberingSystem}).formatToParts(decimal),
+      separator() {
+        const clock = formatter('DateTimeFormat', locale, {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+        return clock.formatToParts(0).some(p => p.type === 'literal' && p.value === '.') ? '.' : ':';
+      },
+      list: (opts, texts) => formatter('ListFormat', locale, opts).formatToParts(texts),
+    });
+  }
   if (cls === 'Collator' && method === 'order') {
     const items = args[0];
     if (!Array.isArray(items) || items.length > 8192 || items.some(v => typeof v !== 'string')) throw new TypeError('Invalid sort input');

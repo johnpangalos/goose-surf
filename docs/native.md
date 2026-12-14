@@ -222,6 +222,12 @@ and verification. Non-extractable raw HKDF keys support deriveBits and
 deriveKey with the SHA hashes above and AES or HMAC targets. With Fontconfig it can match fallback typefaces
 under the system font roots. With ICU it handles common decimal, currency,
 percent, unit and date formats, collation, segmentation and plural selection.
+Date ranges use the same calendar rules as individual dates, including
+Gregorian dates before 1582. Locale-aware casing handles contextual
+letters such as Greek final sigma and Turkish dotted I. Both hosts format
+duration records and ISO duration strings. They assemble clock fields
+before localizing the list and keep fractional seconds exact to the nanosecond.
+The browser does not yet expose the Temporal API.
 The native host also supplies `Intl.Locale`, canonical language tags and
 `Intl.supportedValuesOf`. Calendar, week, text direction, time zone and
 other locale queries use the installed ICU data. With ICU 67 or newer

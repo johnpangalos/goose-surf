@@ -17,6 +17,7 @@
 #include <unicode/unumsys.h>
 #include <unicode/upluralrules.h>
 #include <unicode/ustring.h>
+#include <unicode/ucasemap.h>
 #if U_ICU_VERSION_MAJOR_NUM >= 71
 #include <unicode/ureldatefmt.h>
 #include <unicode/udateintervalformat.h>
@@ -266,6 +267,26 @@ static json_object *date(const char *loc, json_object *o, double input) {
     return result;
 }
 
+static json_object *case_map(const char *loc, json_object *arg, gboolean upper) {
+    UErrorCode status = U_ZERO_ERROR;
+    UCaseMap *map = ucasemap_open(loc, 0, &status);
+    if (!map) return NULL;
+    const char *input = json_object_get_string(arg);
+    int32_t len = json_object_get_string_len(arg);
+    char small[512];
+    g_autofree char *large = NULL;
+    int32_t (*convert)(const UCaseMap *, char *, int32_t, const char *, int32_t, UErrorCode *) =
+        upper ? ucasemap_utf8ToUpper : ucasemap_utf8ToLower;
+    int32_t n = convert(map, small, sizeof(small), input, len, &status);
+    if (status == U_BUFFER_OVERFLOW_ERROR && n > 0) {
+        status = U_ZERO_ERROR;
+        large = g_malloc(n);
+        n = convert(map, large, n, input, len, &status);
+    }
+    ucasemap_close(map);
+    return U_SUCCESS(status) && n >= 0 ? json_object_new_string_len(large ? large : small, n) : NULL;
+}
+
 static json_object *segments(const char *loc, const char *granularity, json_object *text) {
     UBreakIteratorType kind = UBRK_CHARACTER;
     if (!strcmp(granularity, "word")) kind = UBRK_WORD;
@@ -349,7 +370,11 @@ static json_object *relative_time(const char *loc, json_object *o, double value,
     if (i == G_N_ELEMENTS(units)) return NULL;
     const char *style = field(o, "style");
     UErrorCode status = U_ZERO_ERROR;
-    URelativeDateTimeFormatter *fmt = ureldatefmt_open(loc, NULL,
+    // Honor CLDR minimumGroupingDigits (e.g. Polish groups 10,000 but not 1,000).
+    UNumberFormat *number = unum_open(UNUM_DECIMAL, NULL, 0, loc, NULL, &status);
+    if (!number) return NULL;
+    unum_setAttribute(number, UNUM_MINIMUM_GROUPING_DIGITS, UNUM_MINIMUM_GROUPING_DIGITS_AUTO);
+    URelativeDateTimeFormatter *fmt = ureldatefmt_open(loc, number,
         !strcmp(style, "short") ? UDAT_STYLE_SHORT : !strcmp(style, "narrow") ? UDAT_STYLE_NARROW : UDAT_STYLE_LONG,
         UDISPCTX_CAPITALIZATION_NONE, &status);
     if (!fmt) return NULL;
@@ -1129,6 +1154,7 @@ static json_object *operate(json_object *req) {
     if (!strcmp(method, "number")) return number(loc, o, input);
 #endif
     if (!strcmp(method, "date")) return date(loc, o, g_ascii_strtod(input, NULL));
+    if (!strcmp(method, "upper") || !strcmp(method, "lower")) return case_map(loc, a, !strcmp(method, "upper"));
     if (!strcmp(method, "segment")) return segments(loc, field(o, "granularity"), a);
     if (!strcmp(method, "select")) {
         UPluralType type = !strcmp(field(o, "type"), "ordinal") ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;

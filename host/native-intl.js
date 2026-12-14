@@ -396,9 +396,11 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
     const tags = [...new Set(locales.map(l => canonicalLocale(l, call)))];
     if (method === 'supportedValuesOf') return {value:availableValues(args[0],call)};
     if (method === 'getCanonicalLocales') return {value:tags};
+    if (method === 'lower' || method === 'upper') return {value:call(method,tags[0],{},args[0])};
     if (method === 'validateTimeZone') return {value:namedZone(args[0],call)};
     if (cls === 'Locale') return {value:nativeLocale(tags[0], method, options, call)};
-    const numeric = cls === 'NumberFormat' || cls === 'PluralRules';
+    const numeric = cls === 'NumberFormat' || cls === 'PluralRules' ||
+      cls === 'DurationFormat' || cls === 'RelativeTimeFormat';
     const accepts = tag => numeric ? !!numericLocale(tag, cls === 'PluralRules', call)
       : call(cls === 'Collator' ? 'collatorLocale' : 'supportedLocale', tag);
     if (method === 'supportedLocalesOf') {
@@ -416,19 +418,10 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       const base = numericLocale(locale, plural, call) || numericLocale('en-US', plural, call) || 'en-US';
       const nu = locale.split('-x-')[0].match(/-u-(?:[a-z0-9]{2,8}-)*?nu-([a-z0-9]{3,8})(?=-|$)/i)?.[1];
       const valid = value => value && availableValues('numberingSystem', call).includes(value);
-      const preferred = cls === 'NumberFormat' && valid(nu) ? nu : '';
+      const preferred = !plural && valid(nu) ? nu : '';
       const digits = valid(options.numberingSystem) ? options.numberingSystem : preferred;
       o.locale = base + (preferred && preferred === digits ? '-u-nu-' + preferred : '');
       locale = base + (digits ? '-u-nu-' + digits : '');
-    } else if (cls === 'RelativeTimeFormat') {
-      const ext = {};
-      for (const key of ['numberingSystem']) {
-        if (options[key] === undefined) continue;
-        const text = String(options[key]);
-        if (!/^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i.test(text)) throw new RangeError('Invalid option ' + key);
-        if (availableValues(key, call).includes(text)) ext[key] = text;
-      }
-      if (ext.calendar || ext.numberingSystem) locale = nativeLocale(locale, null, ext, call).tag;
     }
     const resolved = method === 'resolvedOptions';
     const arg = args[0];
@@ -446,10 +439,36 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       if (!values.includes(v)) throw new RangeError('Invalid option ' + key);
       return v;
     };
+    if (cls === 'DurationFormat') {
+      if (resolved) {
+        o.numberingSystem = call('digits', locale);
+        o.style = options.style;
+        for (const name of durationUnits) {
+          o[name + 's'] = options[name + 's'];
+          o[name + 'sDisplay'] = options[name + 'sDisplay'];
+        }
+        if (options.fractionalDigits !== undefined) o.fractionalDigits = options.fractionalDigits;
+        return {value:o};
+      }
+      return {value:durationText(options, arg, o.parts, {
+        number(settings, decimal) {
+          const plan = {};
+          numberPlan(plan, settings, call, locale, false, false);
+          const request = {skeleton:numberSkeleton(plan), parts:true};
+          const result = call('number', locale, request, decimal);
+          return result === false ? call('number', locale, {...plan, ...request}, decimal) : result;
+        },
+        separator() {
+          const pattern = call('datePattern', locale, {skeleton:'HHmmss'}).pattern;
+          return /[HhKk]\.m/.test(pattern) ? '.' : ':';
+        },
+        list: (opts, texts) => call('list', locale, opts, texts),
+      })};
+    }
     if (cls === 'DisplayNames') {
       if (options.type === undefined) throw new TypeError('Missing type');
-      o.type = choice('type',['language','region','script','currency','calendar','dateTimeField']);
       o.style = choice('style',['long','short','narrow'],'long');
+      o.type = choice('type',['language','region','script','currency','calendar','dateTimeField']);
       o.fallback = choice('fallback',['code','none'],'code');
       const display = choice('languageDisplay',['dialect','standard'],'dialect');
       if (o.type === 'language') o.languageDisplay = display;
@@ -529,8 +548,8 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
         return r;
       }
     } else if (cls === 'ListFormat') {
-      o.style = choice('style', ['long','short','narrow'], 'long');
       o.type = choice('type', ['conjunction','disjunction','unit'], 'conjunction');
+      o.style = choice('style', ['long','short','narrow'], 'long');
       if (method === 'format' || o.parts) {
         const parts = arg.length ? call('list', locale, o, arg) : [];
         return {value:o.parts ? parts : parts.map(p => p.value).join('')};
