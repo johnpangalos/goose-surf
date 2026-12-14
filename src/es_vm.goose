@@ -757,8 +757,10 @@ recursive fn set_length(es: Es&, o: i64, v: Val) -> bool {
         if limit != len { es.set_failed = true; }
     }
     else if len > es.objs[o].el_len {
-        if len - (es.objs[o].el_len as i64) > 10000000 { return throw_range(es, "Invalid array length"); }
+        // Logical length may span all uint32 indices without allocating
+        // their storage. Apply the allocation guard only to dense growth.
         if es.objs[o].cls == OC_ARRAY && el_grow_sparse(es, o, len) { return true; }
+        if len - (es.objs[o].el_len as i64) > 10000000 { return throw_range(es, "Invalid array length"); }
         el_reserve(es, o, len);
         let s: i64 = es.objs[o].el_start;
         for i in (es.objs[o].el_len as i64)..len { es.els[s + i] = PV_HOLE; }
@@ -795,8 +797,13 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
     if (cls == OC_ARRAY || cls == OC_ARGUMENTS) && !key_is_sym(key) && receiver.k == VK_OBJ && receiver.r == obj {
         let idx = str_index(es, key);
         if idx >= 0 {
-            if idx > (es.objs[obj].el_len as i64) + 50000000 { return throw_range(es, "Array index too large"); }
-            if direct_array_write(es, obj, idx) { el_set(es, obj, idx, v); return true; }
+            if direct_array_write(es, obj, idx) {
+                if idx > (es.objs[obj].el_len as i64) + 50000000 && !el_can_grow_sparse(es, obj, idx + 1) {
+                    return throw_range(es, "Array index too large");
+                }
+                el_set(es, obj, idx, v);
+                return true;
+            }
             if el_get(es, obj, idx).k != VK_HOLE { es.set_failed = true; return true; }
         }
         if key == A_LENGTH && cls == OC_ARRAY {
@@ -876,7 +883,7 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
     if !es.objs[r].extensible { es.set_failed = true; return true; }
     if has_elements(es, r) && !key_is_sym(key) {
         let idx = str_index(es, key);
-        if idx >= 0 && idx <= (es.objs[r].el_len as i64) + 50000000 {
+        if idx >= 0 && (idx <= (es.objs[r].el_len as i64) + 50000000 || el_can_grow_sparse(es, r, idx + 1)) {
             if es.objs[r].cls == OC_ARRAY && idx >= es.objs[r].el_len && pv_r(es.objs[r].pv) != 0 {
                 es.set_failed = true; return true;
             }
@@ -1020,7 +1027,8 @@ recursive fn delete_prop(es: Es&, obj: i64, key: i64) -> bool {
 recursive fn define_own(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
     if has_elements(es, obj) && !key_is_sym(key) {
         let idx = str_index(es, key);
-        if idx >= 0 && flags == PF_DEFAULT && idx <= (es.objs[obj].el_len as i64) + 50000000 { el_set(es, obj, idx, v); return; }
+        if idx >= 0 && flags == PF_DEFAULT && (idx <= (es.objs[obj].el_len as i64) + 50000000 ||
+            el_can_grow_sparse(es, obj, idx + 1)) { el_set(es, obj, idx, v); return; }
         if key == A_LENGTH && es.objs[obj].cls == OC_ARRAY { set_length(es, obj, v); return; }
     }
     if es.objs[obj].callable { materialize(es, obj); }

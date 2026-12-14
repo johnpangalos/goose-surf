@@ -83,3 +83,27 @@ T(() => {
   const sum = (arr) => arr.reduce((n,x) => n+x,0);
   return [a[199],b[334],b[34999],a.at(-1),sum(a),sum(b)];
 });
+// The last array index is valid. The following property is ordinary and
+// remains present even when push fails to raise length past the limit.
+T(() => {
+  const max = 0xffffffff;
+  const a = ['head'];
+  a.length = max;
+  a[max - 1] = 'tail';
+  a[2 ** 31] = undefined;
+  let outcome;
+  try { a.push(7); } catch (e) { outcome = e.name; }
+  const state = [a.length, a[0], a.at(-1), 2 ** 31 in a, Object.keys(a), outcome];
+  a.length = 1;
+  return [state, a.length, a[max], Object.keys(a)];
+});
+T(() => {
+  const a = Array(70003);
+  a[1] = 2;
+  a[34999] = undefined;
+  a[69999] = 3;
+  a.unshift('a', 'b');
+  const first = a.shift();
+  a.reverse();
+  return [first, a.length, a[3], a.at(-3), a.at(-1), Object.keys(a)];
+});

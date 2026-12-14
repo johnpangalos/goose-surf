@@ -3276,18 +3276,35 @@ fn el_reserve(es: Es&, obj: i64, n: i64) {
     es.objs[obj].el_start = start as u32;
     es.objs[obj].el_cap = cap as u32;
 }
-// A gap in a sparse array needs no storage. A repeated non-hole value
-// can also grow by one when the caller supplies the new element.
+// A gap in an array of holes needs no storage. For a dense array,
+// leave room for every old element and a new one, even after rounding
+// the table up to a power of two and enforcing the dense cutoff.
+fn el_can_grow_sparse(es: const Es&, obj: i64, n: i64) -> bool {
+    let o = es.objs[obj];
+    if o.el_len > o.el_cap { return es.els[o.el_start] == PV_HOLE; }
+    let len: i64 = o.el_len;
+    if n < EL_REPEAT_MIN || n < len + len / 2 { return false; }
+    let limit = (n - 8) / 32 - 1;
+    if len <= limit { return true; }
+    // A series of exponential jumps can already have many dense holes.
+    // Count live entries only for large gaps, stopping as soon as the
+    // table would cost too much. Sequential appends do not scan.
+    var count = 0;
+    for i in len {
+        if es.els[o.el_start + i] != PV_HOLE {
+            count += 1;
+            if count > limit { return false; }
+        }
+    }
+    return true;
+}
 fn el_grow_sparse(es: Es&, obj: i64, n: i64) -> bool {
+    if !el_can_grow_sparse(es, obj, n) { return false; }
     let o = es.objs[obj];
     if o.el_len > o.el_cap {
-        if es.els[o.el_start] != PV_HOLE { return false; }
         es.objs[obj].el_len = n as u32;
         return true;
     }
-    // Leave room for every old element and a new one, even after rounding
-    // the table up to a power of two and enforcing the dense cutoff.
-    if n < EL_REPEAT_MIN || n < ((o.el_len as i64) + 1) * 32 + 8 { return false; }
     es.objs[obj].el_cap = 0;
     el_repeat(es, obj, n, v_hole());
     for i in o.el_len {
@@ -3326,42 +3343,48 @@ fn el_set(es: Es&, obj: i64, i: i64, v: Val) {
 fn el_push(es: Es&, obj: i64, v: Val) {
     el_set(es, obj, es.objs[obj].el_len, v);
 }
+// A compact array has one default value and a hash table of overrides.
+// Rebuild the table in index space, without walking or materializing gaps.
+// The caller keeps the new logical length larger than the storage capacity.
+fn el_move_patches(es: Es&, obj: i64, n: i64, shift: i64, reverse: bool) {
+    let o = es.objs[obj];
+    if o.el_cap == 1 { return; }
+    let start: i64 = o.el_start;
+    let buckets = ((o.el_cap as i64) - 2) >> 1;
+    let mask = buckets - 1;
+    var kept_k: i32[>..] = [];
+    var kept_v: u64[>..] = [];
+    for b in buckets {
+        let at = start + 2 + (b << 1);
+        let k = pv_r(es.els[at]);
+        if k == 0 { continue; }
+        let old = ((k as! u32) as i64) - 1;
+        let idx = if reverse { n - 1 - old } else { old + shift };
+        if idx >= 0 && idx < n && es.els[at + 1] != es.els[start] {
+            kept_k.push((idx + 1) as! i32);
+            kept_v.push(es.els[at + 1]);
+        }
+        es.els[at] = PV_UNDEF;
+        es.els[at + 1] = PV_UNDEF;
+    }
+    for j in kept_k.len {
+        let k = kept_k[j];
+        let idx = ((k as! u32) as i64) - 1;
+        var slot = el_hash(idx, mask);
+        while pv_r(es.els[start + 2 + (slot << 1)]) != 0 { slot = (slot + 1) & mask; }
+        let at = start + 2 + (slot << 1);
+        es.els[at] = pv_tag(VK_UNDEF, k);
+        es.els[at + 1] = kept_v[j];
+    }
+    es.els[start + 1] = pv_tag(VK_UNDEF, kept_k.len as i32);
+}
 fn el_truncate(es: Es&, obj: i64, n: i64) {
     let o = es.objs[obj];
     if n >= o.el_len { return; }
     if o.el_len > o.el_cap && o.el_cap > 1 {
         if n == 0 { es.objs[obj].el_cap = 1; }
         else if n <= o.el_cap { el_expand(es, obj, n); }
-        else {
-            // Release truncated references and keep probe chains unbroken.
-            let start: i64 = o.el_start;
-            let buckets = ((o.el_cap as i64) - 2) >> 1;
-            let mask = buckets - 1;
-            var kept_k: i32[>..] = [];
-            var kept_v: u64[>..] = [];
-            for b in buckets {
-                let at = start + 2 + (b << 1);
-                let k = pv_r(es.els[at]);
-                if k == 0 { continue; }
-                let idx = ((k as! u32) as i64) - 1;
-                if idx < n {
-                    kept_k.push(k);
-                    kept_v.push(es.els[at + 1]);
-                }
-                es.els[at] = PV_UNDEF;
-                es.els[at + 1] = PV_UNDEF;
-            }
-            for j in kept_k.len {
-                let k = kept_k[j];
-                let idx = ((k as! u32) as i64) - 1;
-                var slot = el_hash(idx, mask);
-                while pv_r(es.els[start + 2 + (slot << 1)]) != 0 { slot = (slot + 1) & mask; }
-                let at = start + 2 + (slot << 1);
-                es.els[at] = pv_tag(VK_UNDEF, k);
-                es.els[at + 1] = kept_v[j];
-            }
-            es.els[start + 1] = pv_tag(VK_UNDEF, kept_k.len as i32);
-        }
+        else { el_move_patches(es, obj, n, 0, false); }
     }
     es.objs[obj].el_len = n as u32;
 }
