@@ -3,7 +3,7 @@
 const NAV = new WeakMap(); // an object's own state
 const navMade = (C, state, base) => { const o = base || Object.create(C.prototype); NAV.set(o, state || {}); return o; };
 const navOwn = (o, C) => { const s = NAV.get(o); if (!s || !(o instanceof C)) throw new TypeError('Illegal invocation'); return s; };
-const chromeVersion = () => (/(?:Headless)?Chrome\/([\d.]+)/.exec(G.navigator.userAgent) || [, '148.0.0.0'])[1];
+const chromeVersion = () => (/(?:Headless)?Chrome\/([\d.]+)/.exec(G.navigator.userAgent) || [, '151.0.0.0'])[1];
 
 // -- the network
 class NetworkInformation extends EventTarget {

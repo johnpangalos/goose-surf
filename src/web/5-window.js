@@ -856,39 +856,87 @@ const traverseHistory = (n, changed, intercepted = false, position) => {
 tag(History, 'History');
 expose('history', Object.create(History.prototype));
 
-// -------------------------------------------------------- stylesheets
+// -------------------------------------------------------- stylesheets & resource hints
 K.sheets = 0; // stylesheets scripts wait for
+const PRELOAD_KIND = { style: 'stylesheet', script: 'script', image: 'image', font: 'font', fetch: 'fetch' };
+const PRELOAD_CSP = { style: 'style', script: 'script', image: 'img', font: 'font', fetch: 'connect' };
+const preloaded = new Map(); // kind\0url -> { result, waiters }
+const PRELOADED = $.symbol('preloaded'), PREFETCHED = $.symbol('prefetched');
 K.link = (n, parsed) => {
-  if (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet')) return;
-  if ($.attr(n, 'disabled') !== null) {
-    // what it had is dropped
-    if (n[LINKED]) { hide(n, LINKED, null); K.detachLinkSheet(n); $.setValue(n, ''); readFonts(n, '', K.baseURL()); $.touch(); }
+  const rels = lc($.attr(n, 'rel') || '').split(/\s+/).filter(Boolean);
+  if (rels.includes('stylesheet')) {
+    if ($.attr(n, 'disabled') !== null) {
+      // what it had is dropped
+      if (n[LINKED]) { hide(n, LINKED, null); K.detachLinkSheet(n); $.setValue(n, ''); readFonts(n, '', K.baseURL()); $.touch(); }
+      return;
+    }
+    const h = $.attr(n, 'href');
+    if (!h || !$.connected(n) || n[LINKED] === h) return;
+    hide(n, LINKED, h);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    if (!allowed(n, 'style', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+    K.pending++;
+    if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
+    if (parsed) K.sheets++;
+    const inline = /^data:text\/css(?:;charset=[^;,]*)?(;base64)?,(.*)$/is.exec(url);
+    const got = r => {
+      const ok = !r.error && r.status < 400;
+      const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
+      if (r.error) { end(); return; }
+      hide(n, SHEETURL, url);
+      if (n[LINKED] !== h) { end(); return; }
+      if (!ok) { giveText(n, ''); end(); return; }
+      const kept = hide(n, IMPORTS, new Map());
+      withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
+    };
+    const key = 'stylesheet\0' + url;
+    const hit = preloaded.get(key);
+    if (hit) {
+      preloaded.delete(key);
+      if (hit.result) Promise.resolve().then(() => got(hit.result));
+      else hit.waiters.push(got);
+      return;
+    }
+    // What the URL itself holds is there at once.
+    if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
+    loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
     return;
   }
-
-  const h = $.attr(n, 'href');
-  if (!h || !$.connected(n) || n[LINKED] === h) return;
-  hide(n, LINKED, h);
-  let url;
-  try { url = new URL(h, K.baseURL()).href; } catch { return; }
-  if (!allowed(n, 'style', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
-  K.pending++;
-  if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
-  if (parsed) K.sheets++;
-  const inline = /^data:text\/css(?:;charset=[^;,]*)?(;base64)?,(.*)$/is.exec(url);
-  const got = r => {
-    const ok = !r.error && r.status < 400;
-    const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
-    if (r.error) { end(); return; }
-    hide(n, SHEETURL, url);
-    if (n[LINKED] !== h) { end(); return; }
-    if (!ok) { giveText(n, ''); end(); return; }
-    const kept = hide(n, IMPORTS, new Map());
-    withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
-  };
-  // What the URL itself holds is there at once.
-  if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
-  loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
+  if (rels.includes('preload')) {
+    const h = $.attr(n, 'href'), as = lc($.attr(n, 'as') || ''), kind = PRELOAD_KIND[as];
+    if (!h || !kind || !$.connected(n)) return;
+    const sig = kind + '\0' + h;
+    if (n[PRELOADED] === sig) return;
+    hide(n, PRELOADED, sig);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    if (!allowed(n, PRELOAD_CSP[as], url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+    const key = kind + '\0' + url;
+    const entry = { result: null, waiters: [] };
+    preloaded.set(key, entry);
+    K.pending++;
+    loadURL({ kind, url, method: 'GET', headers: [], body: null }, r => {
+      entry.result = r;
+      const waiters = entry.waiters.splice(0);
+      for (const w of waiters) w(r);
+      if ($.connected(n) && n[PRELOADED] === sig) fireSimple(n, !r.error && r.status < 400 ? 'load' : 'error');
+      K.settle();
+    });
+    return;
+  }
+  if (rels.includes('prefetch')) {
+    const h = $.attr(n, 'href');
+    if (!h || !$.connected(n) || n[PREFETCHED] === h) return;
+    hide(n, PREFETCHED, h);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    K.pending++;
+    loadURL({ kind: 'prefetch', url, method: 'GET', headers: [], body: null }, r => {
+      if ($.connected(n) && n[PREFETCHED] === h) fireSimple(n, !r.error && r.status < 400 ? 'load' : 'error');
+      K.settle();
+    });
+  }
 };
 K.ENABLED = $.symbol('enabled');
 const LINKED = $.symbol('linked'), SHEETURL = $.symbol('url of its sheet');

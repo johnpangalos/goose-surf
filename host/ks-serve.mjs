@@ -20,7 +20,7 @@ const server = createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://host');
   const json = value => { response.setHeader('content-type', 'application/json; charset=UTF-8'); response.end(JSON.stringify(value, null, 2)); };
   const ws = `ws://${request.headers.host}/devtools/browser`;
-  if (/^\/json\/version\/?$/.test(pathname)) json({ Browser: 'Chrome/148.0.0.0', 'Protocol-Version': '1.3', 'User-Agent': 'Kitesurf-Goose', webSocketDebuggerUrl: ws });
+  if (/^\/json\/version\/?$/.test(pathname)) json({ Browser: 'Chrome/151.0.0.0', 'Protocol-Version': '1.3', 'User-Agent': 'Kitesurf-Goose', webSocketDebuggerUrl: ws });
   else if (/^\/json(\/list)?\/?$/.test(pathname)) json([]);
   else if (pathname === '/' || pathname === '/health') json({ ok: true });
   else { response.statusCode = 404; response.end('not found'); }

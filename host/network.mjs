@@ -47,7 +47,7 @@ const MAX_BODY = 64 * 1024 * 1024;
 const KEEP_BODIES = 200;
 export const javascriptMime = mime =>
   /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i.test(mime);
-const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script' };
+const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script', prefetch: 'Other' };
 const ACCEPT = {
   document: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
   stylesheet: 'text/css,*/*;q=0.1', image: 'image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
@@ -136,6 +136,36 @@ const sameSiteOrigin = (fromOrigin, targetUrl) => {
     const f = new URL(fromOrigin);
     return f.protocol === targetUrl.protocol && site(fromOrigin) === site(targetUrl.href);
   } catch { return false; }
+};
+const isValidUtf8 = buf => {
+  const s = buf.bytes, n = buf.length;
+  let i = 0;
+  while (i < n) {
+    const b0 = s !== undefined ? s.charCodeAt(i) : buf[i];
+    if (b0 < 0x80) { i++; continue; }
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+      if (i + 1 >= n) return false;
+      const b1 = s !== undefined ? s.charCodeAt(i + 1) : buf[i + 1];
+      if ((b1 & 0xC0) !== 0x80) return false;
+      i += 2;
+    } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+      if (i + 2 >= n) return false;
+      const b1 = s !== undefined ? s.charCodeAt(i + 1) : buf[i + 1];
+      const b2 = s !== undefined ? s.charCodeAt(i + 2) : buf[i + 2];
+      if ((b1 & 0xC0) !== 0x80 || (b2 & 0xC0) !== 0x80) return false;
+      if ((b0 === 0xE0 && b1 < 0xA0) || (b0 === 0xED && b1 >= 0xA0)) return false;
+      i += 3;
+    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+      if (i + 3 >= n) return false;
+      const b1 = s !== undefined ? s.charCodeAt(i + 1) : buf[i + 1];
+      const b2 = s !== undefined ? s.charCodeAt(i + 2) : buf[i + 2];
+      const b3 = s !== undefined ? s.charCodeAt(i + 3) : buf[i + 3];
+      if ((b1 & 0xC0) !== 0x80 || (b2 & 0xC0) !== 0x80 || (b3 & 0xC0) !== 0x80) return false;
+      if ((b0 === 0xF0 && b1 < 0x90) || (b0 === 0xF4 && b1 >= 0x90)) return false;
+      i += 4;
+    } else return false;
+  }
+  return true;
 };
 const headerObject = list => {
   const out = {};
@@ -585,7 +615,7 @@ export class PageNetwork {
       out.mime = r.mime;
       [out.width, out.height] = imageSize(r.bytes, r.mime);
     }
-    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
+    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' || o.kind === 'prefetch' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
     return out;
   }
   text(frame, r, kind) { return textOf(r.bytes, { type: r.type, kind, fallback: frame.charset }); }
@@ -636,7 +666,7 @@ export class PageNetwork {
   body(session, requestId) {
     const b = this.#bodies.get(session)?.entries.get(requestId);
     if (!b) throw new Error('No resource with given identifier found');
-    const text = /^text\/|json|javascript|xml/.test(b.mime);
+    const text = /^text\/|json|javascript|xml/.test(b.mime) && isValidUtf8(b.bytes);
     return { body: b.bytes.toString(text ? 'utf8' : 'base64'), base64Encoded: !text };
   }
 

@@ -540,7 +540,7 @@ export class Browser {
         for (const q of this.#pages.values()) byTarget[q.id] = {pending:q.network.critical};
         return {byTarget};
       }
-      case 'Browser.getVersion': return { protocolVersion: '1.3', product: 'Chrome/148.0.0.0', revision: '@kitesurf-goose', userAgent: USER_AGENT, jsVersion: '0' };
+      case 'Browser.getVersion': return { protocolVersion: '1.3', product: 'Chrome/151.0.0.0', revision: '@kitesurf-goose', userAgent: USER_AGENT, jsVersion: '0' };
       case 'Browser.close': setImmediate(() => this.onclose?.()); return {};
       case 'Browser.getWindowForTarget': case 'Browser.getWindowBounds': {
         const window = method === 'Browser.getWindowForTarget'

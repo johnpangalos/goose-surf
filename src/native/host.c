@@ -124,7 +124,7 @@ static void route(SoupServer *s, SoupServerMessage *m, const char *path, GHashTa
     const char *body = NULL;
     g_autofree char *version = NULL;
     if (!strcmp(path, "/json/version") || !strcmp(path, "/json/version/"))
-        body = version = g_strdup_printf("{\"Browser\":\"Chrome/148.0.0.0\",\"Protocol-Version\":\"1.3\",\"User-Agent\":\"Kitesurf-Goose\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:%d/devtools/browser\"}", port);
+        body = version = g_strdup_printf("{\"Browser\":\"Chrome/151.0.0.0\",\"Protocol-Version\":\"1.3\",\"User-Agent\":\"Kitesurf-Goose\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:%d/devtools/browser\"}", port);
     else if (!strcmp(path, "/health") || !strcmp(path, "/")) body = "{\"ok\":true}";
     else if (is_json_list_path(path)) body = "[]";
     soup_server_message_set_status(m, body ? 200 : 404, NULL);
