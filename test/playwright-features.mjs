@@ -4983,14 +4983,22 @@ T.adoptedWorld = async ({page}) => {
     return [url,w.document.URL,dep.reason,rejected,focus.relatedTarget===b];
   });
   assert.deepEqual(before,[base+'/panel',base+'/gallery/','cancelled',true,true]);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'URL', {value:'page override'});
+    Object.defineProperty(document, 'custom', {get: () => 'page only'});
+  });
   const c=await page.context().newCDPSession(page);
   try {
     const frameId=(await c.send('Page.getFrameTree')).frameTree.frame.id;
     const {executionContextId}=await c.send('Page.createIsolatedWorld',{frameId,worldName:'gallery'});
     const {result}=await c.send('Runtime.evaluate',{contextId:executionContextId,returnByValue:true,
       expression:`(() => { const root=document.querySelector('main').shadowRoot;
-        const b=root.querySelector('button'); return [b.parentNode===root,b.getRootNode()===root]; })()`});
-    assert.deepEqual(result.value,[true,true]);
+        const b=root.querySelector('button');
+        return [b.parentNode===root, b.getRootNode()===root, document.URL,
+          document.custom === undefined, document.location === window.location,
+          document.location.href, document.implementation.createHTMLDocument().location === null];
+      })()`});
+    assert.deepEqual(result.value,[true,true,base+'/panel#top',true,true,base+'/panel#top',true]);
   } finally { await c.detach(); }
   await page.locator('button').first().click({timeout:5000});
   assert.deepEqual(await page.evaluate(()=>clips),['clip','guest']);

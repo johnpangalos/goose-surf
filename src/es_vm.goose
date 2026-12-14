@@ -590,7 +590,10 @@ recursive fn get_from(es: Es&, obj: i64, key: i64, receiver: Val) -> Val, bool {
         }
         // An adopted node retains its page wrapper, but code in the
         // isolated world reads the interface of the containing document.
-        if cls == OC_NODE && es.fp > 0 && (es.frames[es.fp - 1].world & 1) != 0 && !key_is_sym(key) {
+        // Document.location is unforgeable. Its own native getter is
+        // installed directly on every Document, never on its prototype.
+        if cls == OC_NODE && es.fp > 0 && (es.frames[es.fp - 1].world & 1) != 0 && !key_is_sym(key) &&
+            !(es.objs[o].b == NODE_DOC && str_eq_ascii(es, key, "location")) {
             o = node_interface(es, es.objs[o].a, es.frames[es.fp - 1].world >> 1);
             continue;
         }
