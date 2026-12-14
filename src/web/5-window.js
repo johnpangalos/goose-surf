@@ -32,10 +32,10 @@ $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChil
   Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get);
 let document = $.document();
 K.document = document;
-const roGetter = (n, get) => Object.defineProperty(G, n, { get() { checkGlobal(this); return get(this); }, configurable: true, enumerable: true });
-const getter = (n, get, set) => Object.defineProperty(G, n, {
+const roGetter = (n, get) => _defProp(G, n, { get() { checkGlobal(this); return get(this); }, configurable: true, enumerable: true });
+const getter = (n, get, set) => _defProp(G, n, {
   get() { checkGlobal(this); return get(this); },
-  set: set ? function (v) { checkGlobal(this); set(v, this); } : function (v) { checkGlobal(this); Object.defineProperty(this == null ? G : this, n, { value: v, writable: true, enumerable: true, configurable: true }); },
+  set: set ? function (v) { checkGlobal(this); set(v, this); } : function (v) { checkGlobal(this); _defProp(this == null ? G : this, n, { value: v, writable: true, enumerable: true, configurable: true }); },
   configurable: true, enumerable: true,
 });
 const selfOf = () => G;
@@ -45,7 +45,7 @@ roGetter('top', selfOf);
 for (const n of ['self', 'frames', 'parent']) getter(n, selfOf);
 // Elements are reachable from the global scope by id (and some by name).
 const wpNamed = k => {
-  if (typeof k !== 'string' || k === '' || !Object.prototype.hasOwnProperty.call(G, 'document')) return null;
+  if (typeof k !== 'string' || k === '' || !_hasOwn.call(G, 'document')) return null;
   const framed = K.frameCount() && K.frameElements().find(f => $.attr(f, 'name') === k);
   if (framed) return K.frameWindow(framed);
   if (!$.hasName(k)) return null;

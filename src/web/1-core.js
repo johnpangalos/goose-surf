@@ -23,19 +23,20 @@ K.may = what => !(what === 'scripts' && K.scriptsDisabled) && (!K.sandbox || K.s
 const embedder = $.embedder()?.[0] || null;
 K.realms = !!embedder; // is there another document here?
 
-const expose = (name, value) => Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });
+const _hasOwn = Object.prototype.hasOwnProperty, _getProto = Object.getPrototypeOf, _defProp = Object.defineProperty;
+const expose = (name, value) => _defProp(G, name, { value, writable: true, configurable: true, enumerable: false });
 const GLOBAL_BRAND = $.symbol('global');
-Object.defineProperty(G, GLOBAL_BRAND, { value: G, configurable: true });
+_defProp(G, GLOBAL_BRAND, { value: G, configurable: true });
 const isGlobal = t => t === G || (typeof t === 'object' && t !== null && $.classOf(t) !== 21 && (
-  (Object.prototype.hasOwnProperty.call(t, GLOBAL_BRAND) && t[GLOBAL_BRAND] === G) ||
-  (Object.getPrototypeOf(t) === G && Object.prototype.hasOwnProperty.call(t, 'globalThis') && t.globalThis === t)
+  (_hasOwn.call(t, GLOBAL_BRAND) && t[GLOBAL_BRAND] === G) ||
+  (_getProto(t) === G && _hasOwn.call(t, 'globalThis') && t.globalThis === t)
 ));
 const checkGlobal = t => { if (t !== undefined && t !== null && !isGlobal(t)) throw new TypeError('Illegal invocation'); return G; };
 const checkET = t => {
   if (t === undefined || t === null || isGlobal(t)) return G;
   if (typeof t !== 'object') throw new TypeError('Illegal invocation');
   if ($.isNode(t)) return t;
-  if ($.classOf(t) !== 21 && Object.prototype.hasOwnProperty.call(t, GLOBAL_BRAND)) return t;
+  if ($.classOf(t) !== 21 && _hasOwn.call(t, GLOBAL_BRAND)) return t;
   if (!(t instanceof EventTarget)) throw new TypeError('Illegal invocation');
   if ((G.Window && t instanceof G.Window) || (K.WorkerGlobalScope && t instanceof K.WorkerGlobalScope)) throw new TypeError('Illegal invocation');
   if (G.Node && t instanceof G.Node) throw new TypeError('Illegal invocation');
