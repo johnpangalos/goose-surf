@@ -2346,6 +2346,26 @@ T.webmcp = async ({page,context}) => {
   await c.detach();
 };
 
+T.navigationReply = async ({ page }) => {
+  await page.goto(base + '/');
+  const stale = page.evaluate(() => new Promise(resolve => { window.finish = resolve; }))
+    .then(() => 'unexpected success', error => error.message);
+  const loaded = page.waitForEvent('framenavigated', f => f === page.mainFrame());
+  assert.equal(await page.evaluate(() => location.href = 'about:blank'), 'about:blank');
+  await loaded;
+  assert.match(await stale, /context was destroyed|navigated or closed/i);
+  assert.equal(page.url(), 'about:blank');
+
+  const reloaded = page.waitForEvent('framenavigated', f => f === page.mainFrame());
+  assert.deepEqual(await page.evaluate(() => {
+    location.reload();
+    return { answer: 42 };
+  }), { answer: 42 });
+  await reloaded;
+  await page.evaluate(() => { window.answer = 42; location.hash = 'part'; });
+  assert.deepEqual(await page.evaluate(() => [location.href, window.answer]), ['about:blank#part', 42]);
+};
+
 T.navigation = async ({ page }) => {
   const r = await page.goto(base + '/');
   assert.equal(r.status(), 200);

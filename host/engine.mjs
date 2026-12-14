@@ -15,6 +15,7 @@ export class Engine {
   #pending = new Map();
   #nextId = 0;
   #owed = 0; // lines sent whose idle line has not come back
+  #onIdle = null;
   #timer = null;
   #watchdog = null;
   #tail = [];
@@ -53,6 +54,14 @@ export class Engine {
     this.#process.kill();
     for (const { reject } of this.#pending.values()) reject(new Error(why));
     this.#pending.clear();
+  }
+
+  // Events from a script can arrive before its synchronous CDP reply.
+  // Wait for this command's idle marker, not later commands or promises
+  // that may remain pending until the old document goes away.
+  afterTurn(f) {
+    if (this.#owed) (this.#onIdle ??= []).push(f);
+    else setImmediate(f);
   }
 
   // Runs a CDP method in the page.
@@ -151,6 +160,10 @@ export class Engine {
     if (this.#exited) return;
     if (m.idle !== undefined) {
       this.#owed--;
+      if (this.#onIdle) {
+        for (const f of this.#onIdle) setImmediate(f);
+        this.#onIdle = null;
+      }
       this.#guard();
       clearTimeout(this.#timer);
       if (this.#after) { this.#turn(); return; }

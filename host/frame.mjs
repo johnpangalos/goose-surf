@@ -303,9 +303,9 @@ export class Frame {
     }
   }
   // Runs after the answer to the call that asked for it has been sent.
-  #soon(f) {
+  #soon(f, source = this.engine) {
     const { engine, base } = this;
-    setImmediate(() => { if (!this.#closed && base === this.base && engine === this.engine) f(); });
+    source.owner.afterTurn(() => { if (!this.#closed && base === this.base && engine === this.engine) f(); });
   }
   async #answer(o) {
     const { engine } = this;
@@ -410,7 +410,7 @@ export class Frame {
       this.engine?.fetched(-1, {frameLoaded:key, stopped:true});
     else {
       const go = () => child.navigate(url, { source: this.site, replace: first || fromInitial || replace, object, method, body, contentType }).catch(() => {});
-      if (first || fromInitial) go(); else child.#soon(go); // in turn with what the frame asked for itself
+      if (first || fromInitial) go(); else child.#soon(go, this.engine); // in turn with what the frame asked for itself
     }
   }
   load({ url, html, mime = 'text/html', keep, replace }) {
