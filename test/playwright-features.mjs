@@ -5177,6 +5177,59 @@ T.screencast = async ({ page, context }) => {
   assert.equal(frames.length, count);
   await cdp.detach();
 };
+T.castViewport = async ({page, context}) => {
+  await page.setViewportSize({width:320,height:200});
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;height:800px}div{position:absolute;left:40px;top:230px;width:40px;height:30px;background:red}
+    i{position:fixed;left:0;top:0;width:10px;height:10px;background:blue}
+  </style><div></div><i></i>`);
+  const cdp = await context.newCDPSession(page);
+  const frames = [];
+  cdp.on('Page.screencastFrame', frame => frames.push(frame));
+  const next = async predicate => {
+    const deadline = Date.now()+5000;
+    for (;;) {
+      if (frames.length) {
+        const frame = frames.shift();
+        if (predicate(frame.metadata)) return frame;
+        await cdp.send('Page.screencastFrameAck',{sessionId:frame.sessionId});
+      }
+      assert(Date.now()<deadline, 'expected screencast metadata and pixels from the same viewport');
+      await new Promise(resolve => setTimeout(resolve,10));
+    }
+  };
+  try {
+    await page.evaluate(() => {
+      const marker = document.querySelector('i');
+      window.frameCount = 0;
+      requestAnimationFrame(function tick() {
+        marker.style.width = 8 + (++frameCount % 8) + 'px';
+        window.moving = requestAnimationFrame(tick);
+      });
+    });
+    await cdp.send('Page.startScreencast',{format:'png',maxWidth:160,maxHeight:100});
+    const first = await next(m => m.scrollOffsetY === 0);
+    await page.evaluate(() => scrollTo(0,200));
+    await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});
+    await cdp.send('Page.screencastFrameAck',{sessionId:first.sessionId});
+    const zoomed = await next(m => m.scrollOffsetY === 200 && m.pageScaleFactor === 2);
+    const rgb = colors(Buffer.from(zoomed.data, 'base64'),160,100);
+    assert.equal(rgb.readUIntBE(3*(40*160+50),3),0xff0000);
+    assert.equal(rgb.readUIntBE(3*(20*160+25),3),0xffffff);
+    assert.equal(zoomed.metadata.deviceWidth,320);
+    await cdp.send('Page.screencastFrameAck',{sessionId:zoomed.sessionId});
+    await page.evaluate(() => {
+      cancelAnimationFrame(moving);
+      document.querySelector('div').style.background = 'lime';
+      scrollTo(0,190);
+    });
+    const final = await next(m => m.scrollOffsetY === 190);
+    assert.equal(colors(Buffer.from(final.data,'base64'),160,100).readUIntBE(3*(50*160+50),3),0x00ff00);
+  } finally {
+    await cdp.send('Page.stopScreencast');
+    await cdp.detach();
+  }
+};
 T.screens = async ({ page }) => {
   await page.setViewportSize({ width: 500, height: 400 });
   await page.goto(base + '/tall');

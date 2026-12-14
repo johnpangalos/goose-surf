@@ -5526,7 +5526,21 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     var h = es.vh;
     var s = es.dpr;
     let c = param(es, p, "clip");
-    if c.k == VK_OBJ {
+    let stream = param(es, p, "castViewport");
+    var frame: i64 = 0;
+    if stream.k == VK_OBJ {
+        frame = capture_frame(es);
+        let scale = param_num(es, stream, "scale", 1.0);
+        let mw = param_num(es, stream, "maxWidth", 0.0);
+        let mh = param_num(es, stream, "maxHeight", 0.0);
+        x += param_num(es, stream, "x", 0.0);
+        y += param_num(es, stream, "y", 0.0);
+        w /= scale; h /= scale;
+        let sx = if mw > 0.0 { mw / (w * s) } else { 1.0 };
+        let sy = if mh > 0.0 { mh / (h * s) } else { 1.0 };
+        s *= min(scale, min(sx, sy));
+    }
+    else if c.k == VK_OBJ {
         x = param_num(es, c, "x", 0.0);
         y = param_num(es, c, "y", 0.0);
         w = param_num(es, c, "width", w);
@@ -5602,6 +5616,12 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     if param_true(es, p, "reportRaster") {
         out(es, "{\"raster\":"); out_int(es, id);
         out(es, ",\"partial\":"); out_bool(es, es.frame_partial);
+        if stream.k == VK_OBJ {
+            out(es, ",\"frame\":"); out_int(es, frame);
+            out(es, ",\"viewport\":["); out_num(es, x); out(es, ","); out_num(es, y);
+            out(es, ","); out_num(es, w); out(es, ","); out_num(es, h);
+            out(es, ","); out_num(es, es.dpr); out(es, "]");
+        }
         if ticket >= 0 {
             out(es, ",\"sceneTop\":"); out_int(es, top);
             out(es, ",\"sceneHeight\":"); out_int(es, height);

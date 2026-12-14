@@ -76,12 +76,50 @@ recursive fn settle(es: Es&) {
         hook0(es, "settled");
     }
 }
+// A subscriber can ask to receive the next frame before its callback
+// is due. Queue at most one request in the main document and leave
+// its animation clock untouched until the next regular page turn.
+recursive fn arm_cast(es: Es&, id: i64, options: Val) -> bool {
+    if es.realm != 0 || es.cast_params >= 0 { return false; }
+    let view = param(es, options, "castViewport");
+    if view.k != VK_OBJ { return false; }
+    let after = param_num(es, view, "since", 0.0) as! i64;
+    if after <= 0 { return false; }
+    let frame = capture_frame(es);
+    if frame == 0 { return false; }
+    if frame == after {
+        es.cast_params = options.r;
+        es.cast_id = id;
+        es.cast_due = es.now_ms + 40;
+    } else {
+        // The page already advanced while the client was acknowledging
+        // its previous picture. Preserve the completed frame's timestamp.
+        cdp_call(es, id, atom(es, "Page.captureScreenshot"), options);
+    }
+    return true;
+}
+recursive fn present_cast(es: Es&) {
+    if es.cast_params < 0 { return; }
+    if es.realms[0].gone {
+        reply_error(es, es.cast_id, "Execution context was destroyed");
+    } else {
+        es.realm = 0; es.world = 0;
+        show_realm(es, 0);
+        let options = v_obj(es.cast_params);
+        let view = param(es, options, "castViewport");
+        // A render-blocking resource may have postponed the callback.
+        if es.now_ms < es.cast_due && capture_frame(es) == param_num(es, view, "since", -1.0) as! i64 { return; }
+        cdp_call(es, es.cast_id, atom(es, "Page.captureScreenshot"), options);
+    }
+    es.cast_params = -1;
+}
 // Collection may have queued FinalizationRegistry cleanup even when no
 // timers or other work remained at the end of the last task.
 fn report_idle(es: Es&) {
     clock_tick(es);
     var due: i64 = if es.page_tasks.len > 0 { 0 } else { -1 };
     for t in es.timers { if t.live && (due < 0 || t.due < due) { due = t.due; } }
+    if es.cast_params >= 0 && (due < 0 || due > es.cast_due) { due = es.cast_due; }
     out(es, "{\"idle\":");
     if due < 0 { out(es, "-1"); } else { out_int(es, max(0, due - es.now_ms)); }
     out(es, "}\n");
@@ -270,12 +308,15 @@ recursive fn handle(es: Es&, line: const u8[:]) -> bool {
     es.realm = realm;
     es.world = es.realm * 2;
     if realm != 0 && !str_eq_ascii(es, t, "enter") { adopt_command(es, msg.r, realm); }
+    let cdp = str_eq_ascii(es, t, "cdp");
+    let m = if cdp { param_str(es, msg, "method") } else { -1 };
     if !es.realms[es.realm].gone {
         show_realm(es, es.realm);
+        if m >= 0 && str_eq_ascii(es, m, "Page.captureScreenshot") &&
+           arm_cast(es, param_num(es, msg, "id", 0.0) as! i64, param(es, msg, "params")) { return false; }
         hook0(es, "wake");
     } else if !str_eq_ascii(es, t, "enter") { return false; }
-    if str_eq_ascii(es, t, "cdp") {
-        let m = param_str(es, msg, "method");
+    if cdp {
         let id = param_num(es, msg, "id", 0.0) as! i64;
         if m < 0 { return false; }
         if str_eq_ascii(es, m, "Runtime.getHeapUsage") { heap_report(es, id, false, false); return false; }
@@ -437,6 +478,7 @@ fn main() {
     var batch: i64 = 0;
     loop {
         clock_tick(es);
+        let armed = es.cast_params >= 0;
         let queued = handle(es, line[..]);
         if queued && batch < 7 {
             // Complete each task's microtasks separately. A zero-delay
@@ -448,7 +490,12 @@ fn main() {
             out_flush(es);
         } else {
             batch = 0;
-            settle(es);
+            // Arming a capture ran no page code. Let the regular timer
+            // tick advance the timeline and settle its callbacks.
+            if armed || es.cast_params < 0 {
+                settle(es);
+                if armed { present_cast(es); }
+            }
         }
         es.heap_peak = max(es.heap_peak, heap_slots(es));
         gc_idle(es);

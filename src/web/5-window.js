@@ -94,7 +94,9 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   return COMPUTED.style(el, pe);
 });
 const raf = new Map(), rafOff = new Set();
-let rafSeq = 0;
+let rafSeq = 0, presented = 1;
+// A positive number identifies a completed frame with a successor due.
+K.captureFrame = () => K.rafOn ? presented : 0;
 // Does something in the head keep the page from being shown yet?
 const heldBack = () => {
   if (K.readyState === 'complete' || !document.head) return false;
@@ -132,6 +134,7 @@ const showFrame = () => {
       $.checkpoint();
     }
     K.frame();
+    presented++;
   } finally { inFrame = false; }
 };
 expose('requestAnimationFrame', cb => {

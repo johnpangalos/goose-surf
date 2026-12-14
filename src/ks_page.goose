@@ -1511,6 +1511,11 @@ fn set_layout_mode(es: Es&, off: bool) {
     es.flow_checked = false;
     es.placement_pending = false;
 }
+recursive fn capture_frame(es: Es&) -> i64 {
+    let frame, ok = hook0(es, "captureFrame");
+    if ok && frame.k == VK_NUM { return frame.n as! i64; }
+    return 0;
+}
 recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
     if str_eq_ascii(es, m, "Kitesurf.setLayoutMode") {
         set_layout_mode(es, param_true(es, p, "off"));
@@ -1592,6 +1597,15 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
     }
     if str_eq_ascii(es, m, "Page.getLayoutMetrics") { cdp_layout_metrics(es, id); return; }
     if str_eq_ascii(es, m, "Page.captureScreenshot") {
+        let viewport = param(es, p, "castViewport");
+        // Check for pending images in the same turn as a live capture.
+        if viewport.k == VK_OBJ && param_true(es, p, "checkImages") {
+            let pending, ok = hook0(es, "captureImages");
+            if ok && truthy(es, pending) {
+                reply_open(es, id); out(es, "{\"pendingImages\":true}"); reply_close(es);
+                return;
+            }
+        }
         var caret = v_undef();
         if es.focus >= 0 {
             let v, ok = hook0(es, "captureCaret");

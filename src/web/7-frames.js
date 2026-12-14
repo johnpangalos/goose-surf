@@ -361,6 +361,7 @@ const forHost = {
   frameReveal({ key }) { const n = K.frameElement(key); if (n) K.reveal(n, { ifNeeded: true, block: 'center', inline: 'center' }); },
   frameScroll({ key, dx, dy }) { const n = K.frameElement(key); if (n) scrollFrom(n, dx, dy); },
 };
+K.captureImages = forHost.images;
 K.hostCall = ({ name, argument }) => JSON.stringify(forHost[name](argument) ?? null);
 // This document is in a frame.
 K.enterFrame = f => {

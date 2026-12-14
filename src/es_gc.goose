@@ -568,6 +568,7 @@ fn gc_roots(es: Es&) {
         let extra = es.host_obj_cache.get(t.id + 6000000000000);
         if extra { gc_mark(es, extra); }
     }
+    gc_mark(es, es.cast_params);
     for i in es.task_head..es.page_tasks.len { gc_mark(es, es.page_tasks[i].callback); }
     for p in es.rejects { gc_mark(es, p); }
     for i in es.jobs.len {

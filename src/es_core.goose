@@ -829,6 +829,8 @@ root struct Es {
     global_lex_env: i64 = -1,
     timers: HostTimer[>..] = [],
     page_tasks: PageTask[>..] = [],
+    // At most one screencast capture may wait for a page animation frame.
+    cast_params: i64 = -1, cast_id: i64 = -1, cast_due: i64 = -1,
     task_head: i64 = 0,
     timer_seq: i64 = 0,
     no_timers: bool = false,

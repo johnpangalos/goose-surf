@@ -1,11 +1,11 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|typedArrays|typedInputs|collation|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
+// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|typedArrays|typedInputs|collation|array|collections|resize|motion|stream|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
+import { once, EventEmitter } from 'node:events';
 import { readFileSync, readdirSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -22,7 +22,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'collation', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'collation', 'array', 'collections', 'resize', 'motion', 'stream', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -103,7 +103,7 @@ async function browserEndpoint(host, stream) {
 
 const close = [];
 async function launch(kind) {
-  let host, server, browser, pid, profile, spawned;
+  let host, server, browser, pid, profile, spawned, endpoint;
   close.push(async () => {
     try { await browser?.close(); }
     finally {
@@ -134,9 +134,9 @@ async function launch(kind) {
       await new Promise(resolve => setTimeout(resolve,25));
     }
     assert(port && path, 'No Chromium endpoint in ' + active);
-    browser = await chromium.connectOverCDP('ws://127.0.0.1:' + port + path);
+    endpoint = 'ws://127.0.0.1:' + port + path;
   } else {
-    let endpoint = env.KITESURF_WS;
+    endpoint = env.KITESURF_WS;
     pid = Number(env.KITESURF_PID);
     let program, args;
     if (kind === 'chromium') {
@@ -161,8 +161,12 @@ async function launch(kind) {
       pid = host.pid;
       endpoint = await browserEndpoint(host, chrome ? host.stderr : host.stdout);
     }
-    browser = await chromium.connectOverCDP(endpoint);
   }
+  if (workload === 'stream') {
+    browser = await streamClient(endpoint);
+    return {kind, stream:browser, pid, data:[], peak:0};
+  }
+  browser = await chromium.connectOverCDP(endpoint);
   const context = browser.contexts()[0] ?? await browser.newContext();
   return { kind, context, pid, spawned, data: [], peak: 0 };
 }
@@ -195,6 +199,153 @@ async function measureMotion(page) {
   const gaps = frames.slice(1).map(([t], i) => t - frames[i][0]).sort((a,b) => a-b);
   assert(gaps[0] > 0, 'Non-increasing frame timestamps');
   return {medianIntervalMs:(gaps[29]+gaps[30])/2, p90IntervalMs:gaps[53]};
+}
+
+// Some CDP servers send a second attachedToTarget event to the top-level
+// session when Playwright requests another session on its own page. Use
+// one flattened session per page for all three browsers.
+async function streamClient(endpoint) {
+  const ws = new WebSocket(endpoint);
+  await once(ws, 'open', {signal:AbortSignal.timeout(15000)});
+  const pending = new Map(), events = new EventEmitter();
+  let next = 0, active;
+  const send = (method, params = {}, sessionId) => new Promise((resolve,reject) => {
+    const id = ++next;
+    const timeout = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error('Timed out waiting for '+method));
+    }, 90000);
+    pending.set(id, {resolve, reject, timeout});
+    ws.send(JSON.stringify({id, method, params, sessionId}));
+  });
+  ws.onmessage = ({data}) => {
+    const {id, result, error, method, sessionId, params} = JSON.parse(data);
+    const call = pending.get(id);
+    if (call) {
+      pending.delete(id);
+      clearTimeout(call.timeout);
+      if (error) call.reject(new Error(error.message));
+      else call.resolve(result);
+    } else if (method && active && sessionId === active) events.emit(method, params);
+  };
+  ws.onclose = () => {
+    for (const {timeout, reject} of pending.values()) {
+      clearTimeout(timeout);
+      reject(new Error('Disconnected while streaming'));
+    }
+    pending.clear();
+  };
+  return {
+    close() { ws.close(); },
+    async openPage(errors) {
+      const {targetId} = await send('Target.createTarget',{url:'about:blank'});
+      const {sessionId} = await send('Target.attachToTarget',{targetId, flatten:true});
+      active = sessionId;
+      const call = (method, params) => send(method, params, sessionId);
+      events.on('Runtime.exceptionThrown', ({exceptionDetails}) => errors.push(exceptionDetails.text));
+      await call('Runtime.enable');
+      await call('Page.enable');
+      await call('Emulation.setDeviceMetricsOverride', {width:640,height:360,deviceScaleFactor:1,mobile:false});
+      return {
+        events, send:call,
+        async evaluate(fn, value) {
+          const {result, exceptionDetails} = await call('Runtime.evaluate', {
+            expression:'('+fn+')('+JSON.stringify(value)+')', awaitPromise:true, returnByValue:true});
+          assert(!exceptionDetails, exceptionDetails?.exception?.description || exceptionDetails?.text);
+          return result.value;
+        },
+        async close() {
+          active = undefined;
+          events.removeAllListeners();
+          await send('Target.closeTarget', {targetId});
+        }
+      };
+    }
+  };
+}
+
+// Count pictures received over CDP while script, style and layout advance.
+// A binary counter in the image identifies the page frame even if the
+// client receives duplicates. Decode after capture, outside the timed loop.
+async function measureStream(cdp) {
+  const count = Number(env.CAST_FRAMES ?? 180);
+  assert(Number.isInteger(count) && count >= 32 && count <= 1023);
+  const samples = [], acks = [];
+  let ackError;
+  await cdp.evaluate(html => { document.open(); document.write(html); document.close(); }, `<!doctype html><style>
+    body{margin:0;overflow:hidden;background:#fff}
+    header{display:flex;height:24px}
+    i{display:block;width:24px;height:24px}
+    section{height:8px;background:#ff6500}
+    b{position:absolute;width:50px;height:30px;background:#3a40ed}
+  </style><header>${'<i></i>'.repeat(10)}</header><section></section>`);
+  const onFrame = ({data, sessionId}) => {
+    samples.push([performance.now(), data]);
+    acks.push(cdp.send('Page.screencastFrameAck', {sessionId}).catch(e => { ackError = e; }));
+  };
+  cdp.events.on('Page.screencastFrame', onFrame);
+  let timeline;
+  try {
+    await cdp.send('Page.startScreencast', {format:'png', maxWidth:640, maxHeight:360, minFrameIntervalMs:16});
+    timeline = await cdp.evaluate(async count => {
+      const bits = [...document.querySelectorAll('i')], bar = document.querySelector('section');
+      const cards = Array.from({length:48}, (_, i) => {
+        const card = document.createElement('b');
+        card.style.left = (8 + i % 8 * 80) + 'px';
+        card.style.top = (44 + Math.floor(i / 8) * 52) + 'px';
+        document.body.append(card);
+        const anim = card.animate({transform:['translateX(0px)', 'translateX(20px)'],
+          opacity:[0.3,1]}, {duration:1000, iterations:Infinity, direction:'alternate', delay:-31*i});
+        return {card, anim};
+      });
+      const times = [];
+      for (let frame = 1; frame <= count; frame++) {
+        await new Promise(resolve => requestAnimationFrame(time => {
+          for (let bit = 0; bit < bits.length; bit++)
+            bits[bit].style.background = frame & (1 << bit) ? '#000' : '#fff';
+          bar.style.width = (40 + frame % 500) + 'px';
+          times.push([time, document.timeline.currentTime, bar.offsetWidth, cards[0].card.getBoundingClientRect().x]);
+          resolve();
+        }));
+      }
+      for (const {anim} of cards) anim.pause();
+      return times;
+    }, count);
+  } finally {
+    cdp.events.off('Page.screencastFrame', onFrame);
+    await cdp.send('Page.stopScreencast');
+    await Promise.all(acks);
+    if (ackError) throw ackError;
+  }
+  return () => verifyStream(samples, timeline, count);
+}
+
+function verifyStream(samples, timeline, count) {
+  assert.equal(timeline.length, count);
+  assert(timeline.every(([t, clock, width], i) => t === clock && width === 40 + (i+1) % 500));
+  assert(new Set(timeline.map(row => row[3])).size > 10, 'Animation did not advance');
+  const arrivals = [];
+  let last = 0;
+  for (const [at, data] of samples) {
+    const rgb = colors(Buffer.from(data, 'base64'), 640, 360);
+    let id = 0;
+    for (let i=0; i<10; i++) if (rgb[3 * (12 * 640 + i * 24 + 12)] < 128) id |= 1 << i;
+    if (!id) continue;
+    assert(id >= last && id <= count, 'Unexpected or out-of-order frame '+id);
+    const edge = 40 + id % 500;
+    const color = x => rgb.readUIntBE(3 * (28 * 640 + x), 3);
+    assert.equal(color(edge-2), 0xff6500, 'Progress bar too short');
+    assert.equal(color(edge+2), 0xffffff, 'Progress bar too long');
+    if (id > last) { arrivals.push([at, id]); last = id; }
+  }
+  assert(arrivals.length >= 3, 'Expected at least three advancing PNG frames, got ' + arrivals.length);
+  const gaps = arrivals.slice(1).map(([at],i) => at - arrivals[i][0]).sort((a,b) => a-b);
+  const span = arrivals.at(-1)[0] - arrivals[0][0];
+  assert(span > 0 && timeline.at(-1)[0] > timeline[0][0]);
+  const repeatedTime = timeline.slice(1).filter(([time],i) => time <= timeline[i][0]).length;
+  return {callbacks:count, repeatedTime, distinct:arrivals.length, deliveredFps:(arrivals.length-1)*1000/span,
+    callbackFps:(count-1)*1000/(timeline.at(-1)[0]-timeline[0][0]),
+    p50GapMs:gaps[Math.floor((gaps.length-1)*0.5)], p95GapMs:gaps[Math.ceil(gaps.length*0.95)-1]};
 }
 
 // Seek rather than race a live clock. Every browser paints the same 14
@@ -670,19 +821,23 @@ async function measure(lane, i) {
       session = await context.browser().newBrowserCDPSession();
       targets = new Set((await session.send('Target.getTargets')).targetInfos.map(t=>t.targetId));
     }
-    const page = await context.newPage();
-    await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
     const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
-    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, typedInputs:measureTypedInputs, collation:measureCollation, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const page = lane.stream ? await lane.stream.openPage(errors) : await context.newPage();
+    if (!lane.stream) {
+      await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
+      page.on('pageerror', e => errors.push(e.message));
+    }
+    const run = {scene:measureScene, motion:measureMotion, stream:measureStream, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, typedInputs:measureTypedInputs, collation:measureCollation, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     // A fresh launch includes all CPU time from process creation through
     // the first PNG. The other workloads start with an existing page.
     if (cpu && workload !== 'startup') treeSample(pid, cpu);
-    const times = workload === 'startup'
+    const measured = workload === 'startup'
       ? await measureRows(page, i, lane.spawned)
       : await run(page, i, session, targets);
-    if (cpu) times.cpuMs = treeSample(pid, cpu);
+    const cost = cpu && treeSample(pid, cpu);
+    const times = lane.stream ? measured() : measured;
+    if (cpu) times.cpuMs = cost;
     assert.deepEqual(errors, []);
     const pss = sample();
     if (pid) assert(pss > 0, 'No browser memory sample available');

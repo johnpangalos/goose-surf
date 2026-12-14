@@ -706,16 +706,21 @@ export class Page {
     } catch { /* an element without a box has no highlight */ }
   }
 
-  async #capture(options, sessionId) {
+  async #capture(options, sessionId, castViewport) {
     await this.#drawFrames(this.main);
-    await this.main.imagesLoaded();
-    if (!options.clip && this.#visual) {
+    if (!castViewport) await this.main.imagesLoaded();
+    if (!castViewport && !options.clip && this.#visual) {
       const {cssVisualViewport:v} = await this.#metrics();
       options = {...options, clip:{x:v.pageX,y:v.pageY,width:v.clientWidth,height:v.clientHeight,scale:v.scale}};
     }
     const marks = options.includeOverlay ? await this.#overlay(sessionId) : undefined;
-    const result = await this.main.call('Page.captureScreenshot',
-      {...options, highlightRects:marks, reportRaster:true, skipPartial:!this.browser.renderer.partialRaster});
+    const params = {...options, highlightRects:marks, reportRaster:true,
+      skipPartial:!this.browser.renderer.partialRaster, castViewport, checkImages:!!castViewport};
+    let result = await this.main.call('Page.captureScreenshot', params);
+    if (result.pendingImages) {
+      await this.main.imagesLoaded();
+      result = await this.main.call('Page.captureScreenshot', {...params, checkImages:false});
+    }
     this.browser.rendered(result.raster?.partial, result.raster?.size);
     return result;
   }
@@ -814,16 +819,13 @@ export class Page {
     cast.timer = setTimeout(async () => {
       if (cast !== this.#cast) return;
       try {
-        const { cssVisualViewport: v } = await this.#metrics();
-        if (cast !== this.#cast) return;
-        const { pageX: x, pageY: y, clientWidth: width, clientHeight: height } = v;
-        const dpr = this.metrics.deviceScaleFactor || 1;
-        const { format, quality, maxWidth, maxHeight } = cast.options;
-        const scale = Math.min(v.scale, maxWidth > 0 ? maxWidth / (width * dpr) : 1,
-          maxHeight > 0 ? maxHeight / (height * dpr) : 1);
+        const { format, quality, maxWidth, maxHeight, includeOverlay } = cast.options;
+        const v = this.#visual || {x:0, y:0, scale:1};
         const start = Date.now();
-        const { data } = await this.#capture({ format, quality, includeOverlay:cast.options.includeOverlay, clip: { x, y, width, height, scale } },cast.owner);
+        const { data, raster } = await this.#capture({format, quality, includeOverlay}, cast.owner,
+          {maxWidth, maxHeight, x:v.x, y:v.y, scale:v.scale, since:cast.frame});
         if (cast !== this.#cast) return;
+        const [x,y,width,height,dpr] = raster.viewport;
         const viewport = [x, y, width, height, dpr, v.scale].join(',');
         if (data === cast.data && viewport === cast.viewport) {
           cast.idle = Math.min(250, cast.idle * 2);
@@ -833,10 +835,11 @@ export class Page {
         cast.data = data;
         cast.viewport = viewport;
         cast.idle = 16;
-        cast.next = start + cast.interval;
+        cast.frame = cast.interval === 16 ? raster.frame : 0;
+        cast.next = cast.frame ? 0 : start + cast.interval;
         cast.pending = ++this.#castSequence;
         const metadata = { offsetTop: 0, pageScaleFactor: v.scale, deviceWidth: width*v.scale,
-          deviceHeight: height*v.scale, scrollOffsetX: x, scrollOffsetY: y, timestamp: start / 1000 };
+          deviceHeight: height*v.scale, scrollOffsetX: x, scrollOffsetY: y, timestamp: Date.now() / 1000 };
         this.browser.send({ sessionId: cast.owner, method: 'Page.screencastFrame',
           params: { data, metadata, sessionId: cast.pending } });
       } catch (e) {
