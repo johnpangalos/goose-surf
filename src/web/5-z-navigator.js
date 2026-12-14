@@ -173,10 +173,18 @@ class Geolocation {
 }
 tag(Geolocation, 'Geolocation');
 
+const activationState = () => treeState.activation ??= { ever: false, at: 0 };
+K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = Date.now(); };
+K.consumeActivation = () => {
+  const a = activationState();
+  if (!a.ever || !a.at || Date.now() - a.at >= 5000) return false;
+  a.at = 0;
+  return true;
+};
 class UserActivation {
   constructor() { illegal(); }
-  get hasBeenActive() { navOwn(this, UserActivation); return !!K.everActive; }
-  get isActive() { navOwn(this, UserActivation); return !!K.everActive && Date.now() - (K.activeAt || 0) < 5000; }
+  get hasBeenActive() { navOwn(this, UserActivation); return !!activationState().ever; }
+  get isActive() { navOwn(this, UserActivation); const a = activationState(); return !!a.ever && !!a.at && Date.now() - a.at < 5000; }
 }
 tag(UserActivation, 'UserActivation');
 

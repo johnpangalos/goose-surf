@@ -131,7 +131,7 @@ const stepBy = (n, by, name) => {
 };
 
 // -------------------------------------------------------------- validity
-const radioGroup = n => { const name = $.attr(n, 'name'); if (!name) return [n]; const f = formOf(n); return $.query($.root(n), `input[type="radio" i][name="${CSS.escape(name)}"]`, true).filter(r => formOf(r) === f); };
+const radioGroup = n => { const name = $.attr(n, 'name'); if (!name) return [n]; const f = formOf(n), r = $.root(n); return r === n ? [n] : $.query(r, `input[type="radio" i][name="${CSS.escape(name)}"]`, true).filter(x => formOf(x) === f); };
 const EMAIL = /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 const FLAWS = ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooLong', 'tooShort', 'rangeUnderflow', 'rangeOverflow', 'stepMismatch', 'badInput', 'customError'];
 // Is a control's validity looked at?
@@ -149,14 +149,14 @@ const flawsOf = n => {
   if (n[INTERNALS]) { Object.assign(s, n[INTERNALS].flags); return s; }
   if (k !== 'input' && k !== 'select' && k !== 'textarea') return s;
   const t = n.type, on = !$.disabled(n) && (k === 'select' || $.attr(n, 'readonly') === null), v = n.value;
-  if ($.attr(n, 'required') !== null && on) {
+  if ($.attr(n, 'required') !== null) {
     if (k === 'select') s.valueMissing = !selectedOptions(n).some(o => !(o === placeholderOf(n)));
-    else if (k === 'textarea') s.valueMissing = v === '';
+    else if (k === 'textarea') { if (on) s.valueMissing = v === ''; }
     else if (t === 'checkbox') s.valueMissing = !n.checked;
     else if (t === 'file') s.valueMissing = !(n[FILES] && n[FILES].length);
-    else if (TYPED.includes(t)) s.valueMissing = v === '';
+    else if (TYPED.includes(t)) { if (on) s.valueMissing = v === ''; }
   }
-  if (k === 'input' && t === 'radio' && on) { const g = radioGroup(n); s.valueMissing = g.some(r => $.attr(r, 'required') !== null) && !g.some(r => r.checked); }
+  if (k === 'input' && t === 'radio' && $.attr(n, 'name')) { const g = radioGroup(n); s.valueMissing = g.some(r => $.attr(r, 'required') !== null) && !g.some(r => r.checked); }
   if (k === 'select' || v === '') return s;
   if (k === 'textarea' || TEXTY.includes(t) || t === 'email') {
     if (n[DIRTY]) { const mx = n.maxLength, mn = n.minLength, l = n[EDITED] ? v.length : -1; if (l >= 0) { s.tooLong = mx >= 0 && l > mx; s.tooShort = mn >= 0 && l < mn; } }
@@ -230,11 +230,18 @@ const Control = {
 };
 
 // ------------------------------------------------------- selected text
+const rawValue = K.rawValue = n => {
+  if ($.name(n) === 'input' && n.type === 'email') {
+    const v = $.value(n);
+    return v !== null ? v : ($.attr(n, 'value') || '').replace(/[\r\n]/g, '');
+  }
+  return n.value;
+};
 const selects = n => $.name(n) === 'textarea' || TEXTY.includes(n.type);
 const selRange = n => { if (!selects(n)) return null; const len = n.value.length; let r = n[SELR]; if (!r) r = hide(n, SELR, { start: 0, end: 0, dir: 'none' }); if (r.start > len) r.start = len; if (r.end > len) r.end = len; return r; };
 const SELECTING = $.symbol('select event');
 const setSelRange = (n, s, e, dir) => {
-  const len = n.value.length, was = n[SELR] || { start: 0, end: 0, dir: 'none' };
+  const len = rawValue(n).length, was = n[SELR] || { start: 0, end: 0, dir: 'none' };
   e = Math.min(e, len); s = Math.min(s, e);
   if (dir !== 'forward' && dir !== 'backward') dir = 'none';
   hide(n, SELR, { start: s, end: e, dir });
@@ -265,7 +272,7 @@ const TextEditing = {
   get selectionDirection() { return selects(this) ? selRange(this).dir : null; },
   set selectionDirection(v) { mustSelect(this, "set the 'selectionDirection' property"); const r = selRange(this); setSelRange(this, r.start, r.end, str(v)); },
   setSelectionRange(s, e, dir) { need(2, arguments, `'setSelectionRange' on '${this.constructor.name}'`); mustSelect(this, "execute 'setSelectionRange'"); selRange(this); setSelRange(this, toULong(s), toULong(e), dir === undefined ? 'none' : str(dir)); },
-  select() { if (!isEditable(this)) return; if (selects(this)) selRange(this); setSelRange(this, 0, this.value.length, 'none'); },
+  select() { if (!isEditable(this)) return; if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
   setRangeText(text, s, e, mode = 'preserve') {
     need(1, arguments, `'setRangeText' on '${this.constructor.name}'`);
     if (arguments.length === 2) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': 2 arguments required, but only 1 present.`);
@@ -313,6 +320,11 @@ K.typeChanged = (n, old, now) => {
 };
 
 K.multipleChanged = n => { const v = $.value(n); if (v !== null && n.type === 'email') $.setValue(n, sanitize(n, v, 'email')); };
+K.textareaChildrenChanged = n => {
+  if ($.value(n) !== null || !n[SELR]) return;
+  const r = n[SELR], l = n.value.length;
+  hide(n, SELR, { start: Math.min(r.start, l), end: Math.min(r.end, l), dir: r.dir });
+};
 
 // ------------------------------------------------------------- elements
 el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget formNoValidate:b max min step pattern placeholder readOnly:b required:b multiple:b src:u dirName defaultChecked:b:checked capture align useMap:s:usemap alpha:b webkitdirectory:b', {
@@ -323,14 +335,15 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
     if (m === 'on') { const v = $.attr(this, 'value'); return v === null ? 'on' : v; }
     if (m === 'default') return $.attr(this, 'value') || '';
     const v = $.value(this);
-    return v !== null ? v : sanitize(this, $.attr(this, 'value') || '', t);
+    if (v !== null) return t === 'email' ? sanitize(this, v, t) : v;
+    return sanitize(this, $.attr(this, 'value') || '', t);
   },
   set value(v) {
     const t = this.type, m = valueMode(t);
     v = v === null ? '' : str(v);
     if (m === 'filename') { if (v === '') { hide(this, FILES, []); syncControl(this); } else fail('InvalidStateError', "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string."); return; }
     if (m !== 'value') { this.setAttribute('value', v); return; }
-    const old = this.value, nv = sanitize(this, v, t);
+    const old = rawValue(this), nv = sanitize(this, v, t);
     hide(this, DIRTY, true); if (this[EDITED]) hide(this, EDITED, false);
     if (nv !== old) setValue(this, nv); else $.setValue(this, nv);
     syncControl(this);
@@ -385,7 +398,7 @@ for (const [a, b] of [['maxLength', 'minLength'], ['minLength', 'maxLength']]) c
 sizeAttr(G.HTMLTextAreaElement, 'rows', 2); sizeAttr(G.HTMLTextAreaElement, 'cols', 20);
 el('HTMLButtonElement', 'button', 'value formTarget:s:formtarget formNoValidate:b');
 enumAttr(G.HTMLButtonElement, 'type', 'type', ['submit', 'reset', 'button'], 'submit');
-Object.defineProperty(G.HTMLButtonElement.prototype, 'type', { get() { const t = lc($.attr(this, 'type') || ''); if (t === 'button' || t === 'reset' || t === 'submit') return t; return $.attr(this, 'command') !== null || $.attr(this, 'commandfor') !== null ? 'button' : 'submit'; } });
+Object.defineProperty(G.HTMLButtonElement.prototype, 'type', { get() { const t = lc($.attr(this, 'type') || ''); if (t === 'button' || t === 'reset' || t === 'submit') return t; const p = $.parent(this); if (p && $.kind(p) === 1 && $.ns(p) === 0 && $.name(p) === 'select') return 'button'; return $.attr(this, 'command') !== null || $.attr(this, 'commandfor') !== null ? 'button' : 'submit'; } });
 const COMMANDS = ['toggle-popover', 'show-popover', 'hide-popover', 'close', 'request-close', 'show-modal'];
 Object.defineProperty(G.HTMLButtonElement.prototype, 'command', { configurable: true, enumerable: true, get() { const v = $.attr(this, 'command') || '', l = lc(v); return v.startsWith('--') ? v : COMMANDS.includes(l) ? l : ''; }, set(v) { this.setAttribute('command', v); } });
 enumAttr(G.HTMLButtonElement, 'popoverTargetAction', 'popovertargetaction', ['toggle', 'show', 'hide'], 'toggle');
@@ -499,8 +512,15 @@ class HTMLFormControlsCollection extends HTMLCollection { namedItem(n) { need(1,
 tag(HTMLFormControlsCollection, 'HTMLFormControlsCollection');
 const resetControl = c => {
   const n = $.name(c);
-  if (n === 'input') { editValueRanges(c, 0, Infinity, 0); $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false); hide(c, FILES, []); hide(c, SELR, undefined); $.setState(c, $.attr(c, 'checked') !== null ? 1 : 0); }
-  else if (n === 'textarea') { editValueRanges(c, 0, Infinity, 0); $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false); hide(c, SELR, undefined); }
+  if (n === 'input') {
+    editValueRanges(c, 0, Infinity, 0); $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false); hide(c, FILES, []);
+    if (c[SELR]) { const l = rawValue(c).length, r = c[SELR]; hide(c, SELR, { start: Math.min(r.start, l), end: Math.min(r.end, l), dir: r.dir }); }
+    $.setState(c, $.attr(c, 'checked') !== null ? 1 : 0);
+  }
+  else if (n === 'textarea') {
+    editValueRanges(c, 0, Infinity, 0); $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false);
+    if (c[SELR]) { const l = c.value.length, r = c[SELR]; hide(c, SELR, { start: Math.min(r.start, l), end: Math.min(r.end, l), dir: r.dir }); }
+  }
   else if (n === 'select') { hide(c, CLEARED, false); for (const o of optionsOf(c)) $.setState(o, $.attr(o, 'selected') !== null ? 4 : 0); }
   else if (n === 'output') { const d = c[OUTV]; if (d !== undefined && d !== null) { hide(c, OUTV, null); c.textContent = d; } }
   else if (customs.size && typeof c.formResetCallback === 'function' && formAssociated(c)) guarded(() => c.formResetCallback());

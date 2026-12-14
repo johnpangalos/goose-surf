@@ -62,6 +62,11 @@ export class Frame {
     if (this.opaque) return 'null';
     try { return new URL(this.site).origin; } catch { return 'null'; }
   }
+  get originKey() {
+    const o = this.origin;
+    if (o !== 'null') return o;
+    return this.parent && this.engine instanceof Seat ? this.parent.originKey : 'opaque:' + this.id;
+  }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   // Same-origin seats share their parent’s in-memory Storage maps.
   get storageOwner() { return this.parent && this.engine instanceof Seat ? this.parent.storageOwner : this; }

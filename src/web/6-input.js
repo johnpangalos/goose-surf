@@ -252,6 +252,7 @@ K.focus = (n, o) => {
   let old = $.focus();
   if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
   if (n && !focusable(n)) return;
+  if (n && old === n && K.frameKey(n)) { K.focusFrame(n); return; }
   const switchWindow = (n || o?.mouse) && K.realms && K.focusOwner.current !== K;
   if (switchWindow) {
     K.focusWindow();
@@ -341,17 +342,26 @@ const nextTabFocus = (current, backward) => {
 };
 
 // ------------------------------------------------------- click activation
-const activationTarget = n => {
-  for (; n && $.kind(n) === 1; n = $.parent(n)) {
-    const t = $.name(n);
-    if (t === 'input' || t === 'button' || t === 'select' || t === 'textarea' || t === 'label' || t === 'summary' || t === 'option') return n;
-    if ((t === 'a' || t === 'area') && $.attr(n, 'href') !== null) return n;
+const hasActivation = n => {
+  if ($.ns(n) !== 0) return false;
+  const t = $.name(n);
+  if (t === 'input') return n.type === 'checkbox' || n.type === 'radio' || n.type === 'submit' || n.type === 'image' || n.type === 'reset' || n.type === 'file' || $.attr(n, 'popovertarget') !== null;
+  if (t === 'button') return n.type === 'submit' || n.type === 'reset' || $.attr(n, 'popovertarget') !== null || $.attr(n, 'commandfor') !== null;
+  if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null;
+  if (t === 'label') return true;
+  if (t === 'summary') { const d = $.parent(n); return !!d && $.name(d) === 'details' && $.ns(d) === 0 && $.kids(d, true).find(c => $.name(c) === 'summary' && $.ns(c) === 0) === n; }
+  return false;
+};
+const activationTarget = (n, bubbles) => {
+  if (!bubbles) return $.kind(n) === 1 && hasActivation(n) ? n : null;
+  for (n = $.kind(n) === 1 ? n : $.parent(n); n && $.kind(n) === 1; n = $.parent(n)) {
+    if (hasActivation(n)) return n;
   }
   return null;
 };
 const FORWARDED = ['pointerId', 'pointerType', 'isPrimary', 'clientX', 'clientY', 'screenX', 'screenY', 'button', 'buttons', 'altKey', 'ctrlKey', 'metaKey', 'shiftKey'];
 const isInteractive = n => { const t = $.name(n); return ['button', 'details', 'embed', 'iframe', 'label', 'select', 'textarea'].includes(t) || (t === 'input' && n.type !== 'hidden') || (t === 'a' && $.attr(n, 'href') !== null) || ((t === 'audio' || t === 'video') && $.attr(n, 'controls') !== null) || ((t === 'img' || t === 'object') && $.attr(n, 'usemap') !== null); };
-const toggleInput = (n, trusted = true) => { syncControl(n, trusted); fireSimple(n, 'input', true); fireSimple(n, 'change', true); };
+const toggleInput = (n, trusted = true) => { syncControl(n, trusted); fire(n, new Event('input', { bubbles: true, composed: true })); fireSimple(n, 'change', true); };
 // CDP can commit a value without synthesizing keystrokes or a click.
 // Validate the whole selection before changing any option.
 const changeControl = (n, value) => {
@@ -384,7 +394,7 @@ const changeControl = (n, value) => {
     if (n.value === want) return false;
     n.value = want;
   }
-  fire(n, new InputEvent('input', { bubbles:true }));
+  fire(n, new InputEvent('input', { bubbles:true, composed:true }));
   fireSimple(n, 'change', true);
   return true;
 };
@@ -397,12 +407,13 @@ K.setControlValue = (n, value) => {
 };
 K.click = (target, ev, trusted) => {
   const send = () => (trusted ? fire(target, ev) : dispatch(target, ev));
-  const a = activationTarget(target);
+  const a = activationTarget(target, ev.bubbles);
   if (!a) return send();
-  if (['input', 'button', 'select', 'textarea'].includes($.name(a)) && $.disabled(a)) return a === target && trusted ? true : send();
-  const t = $.name(a) === 'input' ? a.type : $.name(a) === 'button' ? a.type : '';
+  if (trusted && ['input', 'button', 'select', 'textarea'].includes($.name(a)) && $.disabled(a) && a === target) return true;
+  let t = $.name(a) === 'input' || $.name(a) === 'button' ? a.type : '';
   let undo = null;
   if ($.name(a) === 'input' && (t === 'checkbox' || t === 'radio')) {
+    if (trusted && $.disabled(a)) return send();
     const before = a.checked, ind = a.indeterminate, prev = t === 'radio' ? radioGroup(a).find(r => r.checked) : null;
     if (t === 'checkbox') { a.checked = !before; a.indeterminate = false; } else a.checked = true;
     undo = () => { a.checked = before; a.indeterminate = ind; if (prev) prev.checked = true; };
@@ -411,6 +422,7 @@ K.click = (target, ev, trusted) => {
     return true;
   }
   if (!send()) return false;
+  t = $.name(a) === 'input' || $.name(a) === 'button' ? a.type : '';
   switch ($.name(a)) {
     case 'a': case 'area': {
       if (richHost(a)) return true;
@@ -431,6 +443,7 @@ K.click = (target, ev, trusted) => {
       return true;
     }
     case 'input': case 'button':
+      if ($.disabled(a)) return true;
       if ($.name(a) === 'button' && $.attr(a, 'commandfor') !== null && !(formOf(a) && lc($.attr(a, 'type') || '') !== 'button')) { K.buttonWorks(a, target); return true; }
       if ((t === 'submit' || t === 'image') && formOf(a)) { const f = formOf(a); if ($.connected(f)) K.requestSubmit(f, a, trusted); return true; }
       if (t === 'reset' && formOf(a)) { formOf(a).reset(); return true; }
@@ -566,7 +579,7 @@ const implicitSubmit = n => {
 };
 
 // ----------------------------------------------------------- text editing
-const editRange = n => { const len = n.value.length; let r = n[SELR]; if (!r) r = hide(n, SELR, { start: 0, end: 0, dir: 'none' }); r.start = Math.min(r.start, len); r.end = Math.min(r.end, len); return r; };
+const editRange = n => { const len = rawValue(n).length; let r = n[SELR]; if (!r) r = hide(n, SELR, { start: 0, end: 0, dir: 'none' }); r.start = Math.min(r.start, len); r.end = Math.min(r.end, len); return r; };
 const richHost = n => { let h = null; for (; n && $.kind(n) === 1; n = $.parent(n)) { const v = lc($.attr(n, 'contenteditable') ?? 'inherit'); if (v === 'false') break; if (v === '' || v === 'true' || v === 'plaintext-only') h = n; } return h; };
 K.richHost = n => richHost($.kind(n) === 1 ? n : $.parent(n));
 const caret = (n, s, e = s) => { hide(n, SELR, { start: s, end: e, dir: 'none' }); $.touch(); };
@@ -739,7 +752,7 @@ const editControl = (n, s, e, text, inputType, data, fromExec = false) => {
   if (!fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return false;
   if (!fromExec && (inputType === 'insertText' || inputType === 'insertLineBreak') && !fire(n, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: data ?? '\n' }))) return false;
   recordControlUndo(n, inputType);
-  const v = n.value;
+  const v = rawValue(n);
   const mx = $.name(n) === 'textarea' || TEXTY.includes(n.type) || n.type === 'email' ? n.maxLength : -1;
   if (text && mx >= 0) text = text.slice(0, Math.max(0, mx - (v.length - (e - s))));
   if ($.name(n) === 'input') text = text.replace(/[\r\n]+/g, '');
@@ -842,7 +855,7 @@ K.insertText = text => {
 };
 const deleteText = (n, back, word) => {
   if (isEditable(n)) {
-    const r = editRange(n), v = n.value;
+    const r = editRange(n), v = rawValue(n);
     let s = r.start, e = r.end;
     if (s === e) {
       if (back) { if (s === 0) return; s -= s > 1 && /[\udc00-\udfff]/.test(v[s - 1]) ? 2 : 1; if (word) while (s > 0 && !(/\s/.test(v[s - 1]) && !/\s/.test(v[s]))) s--; }
@@ -870,7 +883,7 @@ const deleteText = (n, back, word) => {
   }, inputType, null, [targetRange]);
   void hadContent; void wasCollapsedAtEdge;
 };
-const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, n.value.length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); if ((!selRange0() || selRange0().collapsed) && !fire(h || document.body || document, new Event('selectstart', { bubbles: true, cancelable: true, composed: true }))) return; const r = new Range(); r.selectNodeContents(h || document.body || document); selected(theSelection, r); };
+const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, rawValue(n).length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); if ((!selRange0() || selRange0().collapsed) && !fire(h || document.body || document, new Event('selectstart', { bubbles: true, cancelable: true, composed: true }))) return; const r = new Range(); r.selectNodeContents(h || document.body || document); selected(theSelection, r); };
 // The editing commands, which are loaded once a page first asks for one.
 let editCommands = null;
 const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node', K.ask('editing', {}).text)(document, () => theSelection, e => $.kind(e) === 1 ? getComputedStyle(e) : {}, Node);
@@ -1045,6 +1058,7 @@ K.key = p => {
   if (K.lastMouse) K.lastMouse.modifiers = p.modifiers || 0;
   if ((p.type === 'rawKeyDown' || p.type === 'keyDown') &&
       !(p.modifiers & 7) && !/^(Shift|Control|Alt|Meta)$/.test(p.key)) {
+    if (p.key !== 'Escape') K.recordActivation();
     K.keyed = true;
     // A keyboard action can reveal the existing focus without moving it.
     const focused = $.focus();
@@ -1306,7 +1320,7 @@ const slide = p => {
   if ($.style(n, 'direction') === 'rtl') f = 1 - f;
   const lo = minOf(n), hi = Math.max(lo, maxOf(n)), old = n.value;
   n.value = String(lo + Math.max(0, Math.min(1, f)) * (hi - lo));
-  if (n.value !== old) fireSimple(n, 'input', true);
+  if (n.value !== old) fire(n, new Event('input', { bubbles: true, composed: true }));
 };
 const grabSlider = (n, p) => {
   const r = n.getBoundingClientRect(), lo = minOf(n), hi = Math.max(lo, maxOf(n));
@@ -1443,6 +1457,7 @@ K.mouse = (p, hosted = false) => {
     if (working && (p.buttons & 1)) { if (working.slider) slide(p); else dragList(t); }
     else if (selecting && (p.buttons & 1)) dragSelect(t, p);
   } else if (p.type === 'mousePressed') {
+    K.recordActivation();
     hover(t, p);
     const n = p.clickCount || 1;
     downAt = { t, x: p.x, y: p.y };
@@ -1463,6 +1478,7 @@ K.mouse = (p, hosted = false) => {
     }
     if (p.button === 'right') fire(t, pointer('contextmenu', p));
   } else if (p.type === 'mouseReleased') {
+    K.recordActivation();
     if (dragging) {
       const effect = K.externalDrag({...p,type:'drop',data:dragging.data});
       K.endDrag({...p,effect});

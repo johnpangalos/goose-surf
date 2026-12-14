@@ -5,16 +5,29 @@ const asDouble = (v, what) => { const n = Number(v); if (!Number.isFinite(n)) th
 const detailOf = d => (d === undefined || d === null ? null : structuredClone(d));
 const isDict = (v, what) => { if (v !== undefined && v !== null && typeof v !== 'object' && typeof v !== 'function') throw new TypeError(`${what}: The provided value is not of type 'dictionary'.`); return v === undefined || v === null ? {} : v; };
 const ENTRY_FIELDS = new Map();
-const madeEntry = (cls, fields) => { const e = Object.create(cls.prototype); hide(e, PERF, fields); return e; };
+let perfEntrySeq = 0;
+const perfNavId = 1;
+const madeEntry = (cls, fields) => {
+  const e = Object.create(cls.prototype);
+  hide(e, PERF, { id: ++perfEntrySeq, navigationId: perfNavId, ...fields });
+  return e;
+};
 const entryFields = (cls, own) => {
   ENTRY_FIELDS.set(cls, own);
-  for (const k of own) Object.defineProperty(cls.prototype, k, { get: { [k]() { if (!this?.[PERF]) throw new TypeError('Illegal invocation'); return this[PERF][k]; } }[k], enumerable: true, configurable: true });
+  for (const k of own) Object.defineProperty(cls.prototype, k, { get: { [k]() { if (!(this instanceof cls) || !this?.[PERF]) throw new TypeError('Illegal invocation'); return this[PERF][k]; } }[k], enumerable: true, configurable: true });
 };
+const entryToJSON = cls => ({ toJSON() {
+  if (!(this instanceof cls) || !this?.[PERF]) throw new TypeError('Illegal invocation');
+  const o = {};
+  for (let c = Object.getPrototypeOf(this); c && c !== Object.prototype; c = Object.getPrototypeOf(c))
+    for (const k of ENTRY_FIELDS.get(c.constructor) || []) if (!(k in o)) o[k] = this[k];
+  return o;
+} }).toJSON;
 class PerformanceEntry {
   constructor() { illegal(); }
-  toJSON() { const o = {}; for (let c = this.constructor.prototype; c && c !== Object.prototype; c = Object.getPrototypeOf(c)) for (const k of ENTRY_FIELDS.get(c.constructor) || []) if (!(k in o)) o[k] = this[k]; return o; }
 }
-entryFields(PerformanceEntry, ['name', 'entryType', 'startTime', 'duration']);
+Object.defineProperty(PerformanceEntry.prototype, 'toJSON', { value: entryToJSON(PerformanceEntry), writable: true, enumerable: true, configurable: true });
+entryFields(PerformanceEntry, ['id', 'name', 'entryType', 'startTime', 'duration', 'navigationId']);
 tag(PerformanceEntry, 'PerformanceEntry');
 class PerformanceMark extends PerformanceEntry {
   constructor(name, options = undefined) {
@@ -32,16 +45,50 @@ entryFields(PerformanceMark, ['detail']);
 tag(PerformanceMark, 'PerformanceMark');
 const entryClass = (name, fields, base = PerformanceEntry) => { const C = { [name]: class extends base { constructor() { illegal(); } } }[name]; entryFields(C, fields); tag(C, name); return C; };
 const PerformanceMeasure = entryClass('PerformanceMeasure', ['detail']);
-const PerformanceResourceTiming = entryClass('PerformanceResourceTiming', ['initiatorType', 'deliveryType', 'nextHopProtocol', 'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'transferSize', 'encodedBodySize', 'decodedBodySize', 'responseStatus', 'renderBlockingStatus', 'serverTiming']);
-const PerformanceNavigationTiming = entryClass('PerformanceNavigationTiming', ['unloadEventStart', 'unloadEventEnd', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd', 'type', 'redirectCount'], PerformanceResourceTiming);
+const PerformanceResourceTiming = entryClass('PerformanceResourceTiming', ['initiatorType', 'deliveryType', 'nextHopProtocol', 'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'finalResponseHeadersStart', 'firstInterimResponseStart', 'responseStart', 'responseEnd', 'workerRouterEvaluationStart', 'workerCacheLookupStart', 'workerMatchedRouterSource', 'workerFinalRouterSource', 'transferSize', 'encodedBodySize', 'decodedBodySize', 'responseStatus', 'renderBlockingStatus', 'contentType', 'contentEncoding', 'serverTiming']);
+Object.defineProperty(PerformanceResourceTiming.prototype, 'toJSON', { value: entryToJSON(PerformanceResourceTiming), writable: true, enumerable: true, configurable: true });
+const PerformanceNavigationTiming = entryClass('PerformanceNavigationTiming', ['unloadEventStart', 'unloadEventEnd', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd', 'type', 'redirectCount', 'criticalCHRestart', 'notRestoredReasons', 'confidence'], PerformanceResourceTiming);
+Object.defineProperty(PerformanceNavigationTiming.prototype, 'toJSON', { value: entryToJSON(PerformanceNavigationTiming), writable: true, enumerable: true, configurable: true });
 
 let perfLog = [];
 // The broker delivers a complete resource, or headers and streamed chunks.
 // Publish once at completion, before a link's load event. Transport phases
 // that the broker cannot measure remain zero.
 let resourceLimit = 250, resourceCount = 0, overflowPending = false;
+const dropped = { mark: 0, measure: 0, navigation: 0, resource: 0 };
+const droppedFor = o => { let n = 0; for (const t of o._types) n += dropped[t] || 0; return n; };
 const initiators = new Map([['stylesheet','link'],['image','img'],['xhr','xmlhttprequest'],
   ['font','css'],['script','script'],['fetch','fetch']]);
+const publishResource = (name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize) => {
+  const full = resourceCount >= resourceLimit;
+  if (!full) resourceCount++;
+  else {
+    dropped.resource++;
+    if (!overflowPending) {
+      overflowPending = true;
+      setTimeout(() => { overflowPending = false; fireSimple(G.performance,'resourcetimingbufferfull'); },0);
+    }
+  }
+  if (!full || perfObservers.size) K.entry('PerformanceResourceTiming', {
+    name, entryType:'resource', initiatorType, startTime, duration:responseEnd-startTime,
+    fetchStart:startTime, responseStart:local ? responseStart : 0, responseEnd,
+    finalResponseHeadersStart:0, firstInterimResponseStart:0,
+    workerRouterEvaluationStart:0, workerCacheLookupStart:0,
+    workerMatchedRouterSource:'', workerFinalRouterSource:'',
+    responseStatus, decodedBodySize, deliveryType:'', nextHopProtocol:'', serverTiming:[],
+    renderBlockingStatus:'non-blocking', contentType:'', contentEncoding:'',
+    transferSize:0, encodedBodySize:0, requestStart:0,
+    workerStart:0, redirectStart:0, redirectEnd:0, domainLookupStart:0, domainLookupEnd:0,
+    connectStart:0, connectEnd:0, secureConnectionStart:0,
+  },full);
+};
+K.recordResource = (initiatorType, name, startTime, r) => {
+  if (!/^https?:/i.test(name)) return;
+  const responseEnd = Math.max(startTime, K.now());
+  const origin = pageOrigin();
+  const local = !r?.opaque && !r?.redirected && origin !== 'null' && name.startsWith(origin + '/');
+  publishResource(name, initiatorType, startTime, responseEnd, responseEnd, local, local ? (r?.status || 0) : 0, local ? (r?.decodedLength || r?.body?.length || 0) : 0);
+};
 K.timeResource = (kind, name, done) => {
   if (!initiators.has(kind) || !/^https?:/i.test(name)) return done;
   const startTime = K.now(), initiatorType = initiators.get(kind);
@@ -59,20 +106,7 @@ K.timeResource = (kind, name, done) => {
     if (local && r.chunk) decodedBodySize += r.chunk.length;
     if (r.more === undefined && !r.error) {
       const responseEnd = Math.max(startTime,responseStart,K.now());
-      const full = resourceCount >= resourceLimit;
-      if (!full) resourceCount++;
-      else if (!overflowPending) {
-        overflowPending = true;
-        setTimeout(() => { overflowPending = false; fireSimple(G.performance,'resourcetimingbufferfull'); },0);
-      }
-      if (!full || perfObservers.size) K.entry('PerformanceResourceTiming', {
-        name, entryType:'resource', initiatorType, startTime, duration:responseEnd-startTime,
-        fetchStart:startTime, responseStart:local ? responseStart : 0, responseEnd,
-        responseStatus, decodedBodySize, deliveryType:'', nextHopProtocol:'', serverTiming:[],
-        renderBlockingStatus:'non-blocking', transferSize:0, encodedBodySize:0, requestStart:0,
-        workerStart:0, redirectStart:0, redirectEnd:0, domainLookupStart:0, domainLookupEnd:0,
-        connectStart:0, connectEnd:0, secureConnectionStart:0,
-      },full);
+      publishResource(name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize);
     }
     done(r);
   };
@@ -85,10 +119,14 @@ const tellObservers = () => {
   for (const o of [...perfObservers]) {
     const list = o._q;
     o._q = [];
-    if (!list.length) continue;
+    const force = o._force;
+    o._force = false;
+    if (!list.length && !force) continue;
     const l = Object.create(PerformanceObserverEntryList.prototype);
     hide(l, PERF, byStart(list));
-    try { o._cb.call(o, l, o, { droppedEntriesCount: 0 }); } catch (x) { report(x); }
+    const opts = o._needsDropped ? { droppedEntriesCount: droppedFor(o) } : {};
+    o._needsDropped = false;
+    try { o._cb.call(o, l, o, opts); } catch (x) { report(x); }
   }
 };
 const tellSoon = () => { if (!tellingDue) { tellingDue = true; setTimeout(tellObservers, 0); } };
@@ -101,20 +139,23 @@ K.entry = (cls, fields, hidden) => {
 const picked = (l, name, type) => l.filter(e => (name === undefined || e.name === name) && (type === undefined || e.entryType === type));
 class PerformanceObserverEntryList {
   constructor() { illegal(); }
-  getEntries() { return this[PERF].slice(); }
-  getEntriesByType(type) { need(1, arguments, "'getEntriesByType' on 'PerformanceObserverEntryList'"); return picked(this[PERF], undefined, str(type)); }
-  getEntriesByName(name, type = undefined) { need(1, arguments, "'getEntriesByName' on 'PerformanceObserverEntryList'"); return picked(this[PERF], str(name), type === undefined ? type : str(type)); }
+  getEntries() { if (!this?.[PERF]) throw new TypeError('Illegal invocation'); return this[PERF].slice(); }
+  getEntriesByType(type) { if (!this?.[PERF]) throw new TypeError('Illegal invocation'); need(1, arguments, "'getEntriesByType' on 'PerformanceObserverEntryList'"); return picked(this[PERF], undefined, str(type)); }
+  getEntriesByName(name, type = undefined) { if (!this?.[PERF]) throw new TypeError('Illegal invocation'); need(1, arguments, "'getEntriesByName' on 'PerformanceObserverEntryList'"); return picked(this[PERF], str(name), type === undefined ? type : str(type)); }
 }
 tag(PerformanceObserverEntryList, 'PerformanceObserverEntryList');
-const ENTRY_TYPES = Object.freeze(G.document ? ['mark', 'measure', 'navigation', 'resource'] : ['mark', 'measure', 'resource']);
+const WINDOW_ENTRY_TYPES = Object.freeze(['mark', 'measure', 'navigation', 'resource']);
+const WORKER_ENTRY_TYPES = Object.freeze(['mark', 'measure', 'resource']);
+const supportedTypes = () => (G.document ? WINDOW_ENTRY_TYPES : WORKER_ENTRY_TYPES);
 class PerformanceObserver {
   constructor(callback) {
     need(1, arguments, "'PerformanceObserver'");
     if (typeof callback !== 'function') throw new TypeError("Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.");
     hide(this, '_cb', callback); hide(this, '_q', []); hide(this, '_types', new Set()); hide(this, '_mode', '');
+    hide(this, '_needsDropped', false); hide(this, '_force', false);
   }
-  static get supportedEntryTypes() { return ENTRY_TYPES; }
   observe(options = {}) {
+    if (!this?._types) throw new TypeError('Illegal invocation');
     const what = "Failed to execute 'observe' on 'PerformanceObserver'", o = isDict(options, what);
     let { buffered, durationThreshold, entryTypes: list, type } = o;
     if (list !== undefined) {
@@ -126,31 +167,63 @@ class PerformanceObserver {
     if (list !== undefined && type !== undefined) throw new TypeError(`${what}: An observe() call must not include both entryTypes and type arguments.`);
     const mode = list ? 'multiple' : 'single';
     if (this._mode && this._mode !== mode) fail('InvalidModificationError', `${what}: This PerformanceObserver has performed observe({${list ? 'type' : 'entryTypes'}}), therefore it cannot perform observe({${list ? 'entryTypes' : 'type'}}).`);
+    const allowed = supportedTypes();
     if (list) {
-      list = list.filter(t => ENTRY_TYPES.includes(t));
+      list = list.filter(t => allowed.includes(t));
       if (!list.length) return;
       this._mode = mode;
       this._types = new Set(list);
+      this._needsDropped = true;
     } else {
-      if (!ENTRY_TYPES.includes(type)) return;
+      if (!allowed.includes(type)) return;
       this._mode = mode;
       this._types.add(type);
-      if (buffered) { const old = picked(allEntries(), undefined, type); if (old.length) { this._q.push(...old); tellSoon(); } }
+      this._needsDropped = true;
+      if (buffered) {
+        const old = picked(allEntries(), undefined, type);
+        if (old.length) { this._q.push(...old); tellSoon(); }
+        else if ((dropped[type] || 0) > 0) { this._force = true; tellSoon(); }
+      }
     }
     perfObservers.add(this);
   }
-  disconnect() { perfObservers.delete(this); this._q = []; this._types.clear(); this._mode = ''; }
-  takeRecords() { const q = this._q; this._q = []; return byStart(q); }
+  disconnect() { if (!this?._types) throw new TypeError('Illegal invocation'); perfObservers.delete(this); this._q = []; this._types.clear(); this._mode = ''; this._needsDropped = false; this._force = false; }
+  takeRecords() { if (!this?._types) throw new TypeError('Illegal invocation'); const q = this._q; this._q = []; return byStart(q); }
 }
+Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { get() { return supportedTypes(); }, enumerable: true, configurable: true });
 tag(PerformanceObserver, 'PerformanceObserver');
 
 K.times = {}; // milestones of this document, in milliseconds after its start
 const TIMINGS = ['navigationStart', 'unloadEventStart', 'unloadEventEnd', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'domLoading', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd'];
-class PerformanceTiming { toJSON() { const o = {}; for (const k of TIMINGS) o[k] = this[k]; return o; } }
-for (const k of TIMINGS) Object.defineProperty(PerformanceTiming.prototype, k, { get() { return /^(unload|redirect|secure)/.test(k) ? 0 : /^dom(?!ain)|^load/.test(k) ? (k in K.times ? K.origin + Math.floor(K.times[k]) : k === 'domLoading' ? K.origin : 0) : K.origin; }, enumerable: true, configurable: true });
+const PERF_TIMING = $.symbol('perf timing'), PERF_NAV = $.symbol('perf nav'), PERF_CONF = $.symbol('perf confidence');
+class PerformanceTimingConfidence {
+  constructor() { illegal(); }
+  get randomizedTriggerRate() { if (!this?.[PERF_CONF]) throw new TypeError('Illegal invocation'); return 0; }
+  get value() { if (!this?.[PERF_CONF]) throw new TypeError('Illegal invocation'); return 'high'; }
+  toJSON() { if (!this?.[PERF_CONF]) throw new TypeError('Illegal invocation'); return { randomizedTriggerRate: 0, value: 'high' }; }
+}
+tag(PerformanceTimingConfidence, 'PerformanceTimingConfidence');
+const confidenceObject = Object.create(PerformanceTimingConfidence.prototype);
+hide(confidenceObject, PERF_CONF, true);
+class PerformanceTiming {
+  constructor() { illegal(); }
+  toJSON() { if (!this?.[PERF_TIMING]) throw new TypeError('Illegal invocation'); const o = {}; for (const k of TIMINGS) o[k] = this[k]; return o; }
+}
+for (const k of TIMINGS) Object.defineProperty(PerformanceTiming.prototype, k, { get() { if (!this?.[PERF_TIMING]) throw new TypeError('Illegal invocation'); return /^(unload|redirect|secure)/.test(k) ? 0 : /^dom(?!ain)|^load/.test(k) ? (k in K.times ? K.origin + Math.floor(K.times[k]) : k === 'domLoading' ? K.origin : 0) : K.origin; }, enumerable: true, configurable: true });
 tag(PerformanceTiming, 'PerformanceTiming');
+class PerformanceNavigation {
+  constructor() { illegal(); }
+  get type() { if (!this?.[PERF_NAV]) throw new TypeError('Illegal invocation'); return K.activationType === 'reload' ? 1 : K.activationType === 'traverse' ? 2 : 0; }
+  get redirectCount() { if (!this?.[PERF_NAV]) throw new TypeError('Illegal invocation'); return 0; }
+  toJSON() { if (!this?.[PERF_NAV]) throw new TypeError('Illegal invocation'); return { type: this.type, redirectCount: this.redirectCount }; }
+}
+for (const [k, v] of [['TYPE_NAVIGATE', 0], ['TYPE_RELOAD', 1], ['TYPE_BACK_FORWARD', 2], ['TYPE_RESERVED', 255]])
+  for (const o of [PerformanceNavigation, PerformanceNavigation.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
+tag(PerformanceNavigation, 'PerformanceNavigation');
 const navigationEntry = () => madeEntry(PerformanceNavigationTiming, {
   name: K.url, entryType: 'navigation', startTime: 0, duration: K.times.loadEventEnd || 0, initiatorType: 'navigation', deliveryType: '', nextHopProtocol: 'http/1.1', type: K.activationType === 'reload' ? 'reload' : K.activationType === 'traverse' ? 'back_forward' : 'navigate', renderBlockingStatus: 'non-blocking', responseStatus: 200, redirectCount: 0, serverTiming: [],
+  finalResponseHeadersStart: 0, firstInterimResponseStart: 0, workerRouterEvaluationStart: 0, workerCacheLookupStart: 0, workerMatchedRouterSource: '', workerFinalRouterSource: '', contentType: '', contentEncoding: '',
+  criticalCHRestart: 0, notRestoredReasons: null, confidence: confidenceObject,
   ...Object.fromEntries(['unloadEventStart', 'unloadEventEnd', 'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'transferSize', 'encodedBodySize', 'decodedBodySize'].map(k => [k, 0])),
   ...Object.fromEntries(TIMINGS.filter(k => /^dom(?!ain)|^load/.test(k)).map(k => [k, K.times[k] || 0])),
 });
@@ -210,17 +283,21 @@ class Performance extends EventTarget {
   getEntries() { checkPerformance(this); return allEntries(); }
   getEntriesByType(type) { checkPerformance(this); need(1, arguments, "'getEntriesByType' on 'Performance'"); return picked(allEntries(), undefined, str(type)); }
   getEntriesByName(name, type = undefined) { checkPerformance(this); need(1, arguments, "'getEntriesByName' on 'Performance'"); return picked(allEntries(), str(name), type === undefined ? type : str(type)); }
-  toJSON() { checkPerformance(this); return { timeOrigin: this.timeOrigin, timing: this.timing.toJSON(), navigation: this.navigation.toJSON() }; }
+  toJSON() { checkPerformance(this); return G.document ? { timeOrigin: this.timeOrigin, timing: this.timing, navigation: this.navigation } : { timeOrigin: this.timeOrigin }; }
 }
+onHandlers(Performance.prototype, ['resourcetimingbufferfull']);
 getters(Performance.prototype, {
   timeOrigin() { checkPerformance(this); return K.origin; },
   timing() { checkPerformance(this); return timingObject; },
   navigation() { checkPerformance(this); return navigationObject; },
 });
-const timingObject = new PerformanceTiming();
-const navigationObject = Object.defineProperty({
-  get type() { return K.activationType === 'reload' ? 1 : K.activationType === 'traverse' ? 2 : 0; },
-  redirectCount:0
-}, 'toJSON', { value() { return { type:this.type, redirectCount:0 }; } });
+const timingObject = Object.create(PerformanceTiming.prototype);
+hide(timingObject, PERF_TIMING, true);
+const navigationObject = Object.create(PerformanceNavigation.prototype);
+hide(navigationObject, PERF_NAV, true);
 tag(Performance, 'Performance');
-expose('performance', new Performance(PERFORMANCE));
+const perfObject = K.performance = new Performance(PERFORMANCE);
+Object.defineProperty(G, 'performance', Object.getOwnPropertyDescriptor({
+  get performance() { if (this !== undefined && this !== null && this !== G && !(G.Window && this instanceof G.Window)) throw new TypeError('Illegal invocation'); return perfObject; },
+  set performance(v) { if (this !== undefined && this !== null && this !== G && !(G.Window && this instanceof G.Window)) throw new TypeError('Illegal invocation'); Object.defineProperty(this || G, 'performance', { value: v, writable: true, enumerable: true, configurable: true }); },
+}, 'performance'));

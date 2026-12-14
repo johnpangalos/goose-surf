@@ -147,6 +147,7 @@ K.leave = () => {
   // Release the outgoing document's observers without removing a parent
   // window's registrations on nodes adopted from this frame.
   for (const observer of ownObservers) stopObserving(observer);
+  K.dropCasts();
   K.left = true;
   if (focusOwner.current === K) {
     K.leftFocused = true;
@@ -666,7 +667,8 @@ K.workerEvent = m => {
 K.enterWorker = o => {
   const name = o.worker.name;
   delete G.SharedWorker;
-  for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen', 'webkitURL', 'WebKitMutationObserver', 'webkitRequestAnimationFrame', 'webkitCancelAnimationFrame']) delete G[k];
+  for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen', 'webkitURL', 'WebKitMutationObserver', 'webkitRequestAnimationFrame', 'webkitCancelAnimationFrame', 'PerformanceNavigationTiming', 'PerformanceTiming', 'PerformanceNavigation', 'PerformanceTimingConfidence']) delete G[k];
+  if (G.Performance) { delete G.Performance.prototype.timing; delete G.Performance.prototype.navigation; }
   for (const k of Object.getOwnPropertyNames(G)) if (/^(HTML|SVG|CSSStyle)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|Range|Selection)$/.test(k)) delete G[k];
   if (o.worker.service) delete G.Worker;
   else {
@@ -681,6 +683,11 @@ K.enterWorker = o => {
   Object.defineProperty(WorkerGlobalScope.prototype, 'indexedDB', Object.getOwnPropertyDescriptor({ get indexedDB() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.indexedDB; } }, 'indexedDB'));
   delete G.crypto;
   Object.defineProperty(WorkerGlobalScope.prototype, 'crypto', Object.getOwnPropertyDescriptor({ get crypto() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.crypto; } }, 'crypto'));
+  delete G.performance;
+  Object.defineProperty(WorkerGlobalScope.prototype, 'performance', Object.getOwnPropertyDescriptor({
+    get performance() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.performance; },
+    set performance(v) { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); Object.defineProperty(this, 'performance', { value: v, writable: true, enumerable: true, configurable: true }); },
+  }, 'performance'));
   onHandlers(WorkerGlobalScope.prototype, ['error', 'unhandledrejection', 'rejectionhandled', 'online', 'offline']);
   onHandlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror']);
   Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);
@@ -716,9 +723,11 @@ K.enterWorker = o => {
     const urls = list.map(u => { try { return new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
     for (const url of urls) {
       const bad = () => fail('NetworkError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load.`);
+      const startTime = K.now();
       let r;
       if (url.startsWith('data:')) r = dataURL(url); else if (url.startsWith('blob:')) r = blobResponse(url, 'GET'); else r = K.ask('load', { kind: 'worker', url });
       if (!r || r.error || r.status >= 300) bad();
+      if (/^https?:/i.test(url)) K.recordResource('other', url, startTime, r);
       $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body, url);
     }
   });

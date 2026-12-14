@@ -464,6 +464,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "codecOpen", 1623);
     web_fn(es, o, "codecStep", 1624);
     web_fn(es, o, "codecClose", 1625);
+    web_fn(es, o, "eventListenerHook", 1626);
     web_fn(es, o, "dropTimers", 1571);
     web_fn(es, o, "selection", 1568);
     web_fn(es, o, "highlight", 1613);
@@ -1115,7 +1116,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443, 1605 => { return; }, // synchronous post, traced hooks and queued callbacks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585, 1603 => { return; }, // asciiLower and hasName only read the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
@@ -1340,6 +1341,26 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if child_builtin(o) { r = pv_r(o.pv) >> 1; }
         if es.realms[r].gone { return v_undef(), true; }
         return hook_at(es, r, "acceptFilter"), true;
+    }
+    if id == 1626 && a0.k == VK_OBJ {
+        var cur: i64 = a0.r;
+        var r: i64 = -1;
+        while cur >= 0 {
+            let o = es.objs[cur];
+            if o.cls == OC_FUNC { r = fn_world(o.pv) >> 1; break; }
+            if child_builtin(o) { r = pv_r(o.pv) >> 1; break; }
+            if o.cls == OC_BOUND { cur = o.a; continue; }
+            if o.cls == OC_PROXY {
+                if o.b < 0 || !is_callable(es, v_obj(cur)) { r = max(0, o.owner_realm); break; }
+                cur = o.a;
+                continue;
+            }
+            r = max(0, o.owner_realm);
+            break;
+        }
+        if r < 0 { r = 0; }
+        if es.realms[r].gone { return v_undef(), true; }
+        return hook_at(es, r, "invokeListener"), true;
     }
     if id == 1592 {
         // Run the relevant prelude hook in the realm of the callback.

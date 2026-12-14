@@ -209,12 +209,12 @@ const closeDialog = (n, value, source) => {
   queueTask(() => fireSimple(n, 'close'));
   tellToggle(n, 'open', 'closed', source, TOLDOPEN);
 };
-const requestClose = (n, value, source) => {
+const requestClose = (n, value, source, cancelable = true) => {
   if (!opened(n)) return;
   const s = dlgOf(n);
   if (s.busy) return;
   s.busy = true;
-  try { if (fireSimple(n, 'cancel', false, true) && opened(n)) closeDialog(n, value, source); } finally { s.busy = false; }
+  try { if (fireSimple(n, 'cancel', false, cancelable) && opened(n)) closeDialog(n, value, source); } finally { s.busy = false; }
 };
 K.dialogChanged = (n, v) => { if (v === null) dialogDown(n); else if (!openDialogs.includes(n) && $.connected(n)) dialogUp(n); };
 // Whether an element is out of reach: inert, or not in the dialog that is modal.
@@ -246,7 +246,7 @@ K.escape = () => {
   const n = closeable[closeable.length - 1];
   if (!n) return false;
   if (popShows(n)) hidePop(n, true, true, false, null);
-  else if (closedBy(n) !== 'none') requestClose(n, '');
+  else if (closedBy(n) !== 'none') requestClose(n, '', null, K.consumeActivation());
   return true;
 };
 let pressedPop = null, pressedDialog = null;

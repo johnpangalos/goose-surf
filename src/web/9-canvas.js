@@ -1,7 +1,7 @@
 // -------------------------------------------------------------- canvas
 // The drawing itself is the engine's ($.draw, $.strokePath, ...). Paths are
 // lists of numbers (see ks_canvas.goose), matrices [a, b, c, d, e, f].
-const CV = $.symbol('canvas'), PEN = $.symbol('path'), PAINT = $.symbol('paint'), PIXELS = $.symbol('pixels');
+const CV = $.symbol('canvas'), PEN = $.symbol('path'), PAINT = $.symbol('paint'), PIXELS = $.symbol('pixels'), BITMAP = $.symbol('bitmap'), OFFSCREEN = $.symbol('offscreen');
 const ops = ['source-over', 'source-in', 'source-out', 'source-atop', 'destination-over', 'destination-in', 'destination-out', 'destination-atop', 'lighter', 'copy', 'xor', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'];
 const times = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
 const undo = m => { const d = m[0] * m[3] - m[1] * m[2]; if (!d || !Number.isFinite(d)) return null; return [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]; };
@@ -230,7 +230,21 @@ class ImageBitmap {
   close() { Object.assign(this[CV], { id: -1, w: 0, h: 0, pixels: null }); }
 }
 tag(ImageBitmap, 'ImageBitmap');
-const newBitmap = (id, w, h, pixels) => { const b = Object.create(ImageBitmap.prototype); hide(b, CV, { id, w, h, pixels, clean: true }); return b; };
+const newBitmap = (id, w, h, pixels) => { const b = Object.create(ImageBitmap.prototype); hide(b, BITMAP, true); hide(b, CV, { id, w, h, pixels, clean: true }); return b; };
+CLONES.ImageBitmap = [(v, transferring = false) => {
+  const c = v[CV];
+  if (c.id < 0) notCloned(`An ImageBitmap is detached and could not be ${transferring ? 'transferred' : 'cloned'}.`);
+  if (!c.clean) notCloned(`The ImageBitmap is tainted and could not be ${transferring ? 'transferred' : 'cloned'}.`);
+  const buf = $.buffer(c.w * c.h * 4, ArrayBuffer.prototype);
+  $.getPixels(c.id, buf, c.w, [0, 0, 0, 0, c.w, c.h]);
+  return [c.w, c.h, $.latin1(buf, 0, c.w * c.h * 4)];
+}, ([w, h, d]) => {
+  const pixels = {}, id = $.bitmap(w, h, undefined, pixels);
+  const buf = $.buffer(w * h * 4, ArrayBuffer.prototype);
+  $.unlatin1(d, buf);
+  $.putPixels(id, buf, w, [0, 0, 0, 0, w, h]);
+  return newBitmap(id, w, h, pixels);
+}];
 class TextMetrics { constructor() { illegal(); } }
 for (const k of ['width', 'actualBoundingBoxLeft', 'actualBoundingBoxRight', 'fontBoundingBoxAscent', 'fontBoundingBoxDescent', 'actualBoundingBoxAscent', 'actualBoundingBoxDescent', 'emHeightAscent', 'emHeightDescent', 'hangingBaseline', 'alphabeticBaseline', 'ideographicBaseline']) Object.defineProperty(TextMetrics.prototype, k, { get() { return this[CV][k]; }, enumerable: true, configurable: true });
 tag(TextMetrics, 'TextMetrics');
@@ -299,10 +313,10 @@ mixIn(G.HTMLCanvasElement, {
   },
 });
 class OffscreenCanvas extends EventTarget {
-  constructor(width, height) { need(2, arguments, "construct 'OffscreenCanvas'"); super(); hide(this, CV, { id: -1, w: toULong(width), h: toULong(height), clean: true, context: null, el: null }); }
-  get width() { return this[CV].w; } set width(v) { const c = this[CV]; c.w = toULong(v); if (c.context) sizedCanvas(c, c.w, c.h); }
-  get height() { return this[CV].h; } set height(v) { const c = this[CV]; c.h = toULong(v); if (c.context) sizedCanvas(c, c.w, c.h); }
-  getContext(contextId, options) { need(1, arguments, "'getContext' on 'OffscreenCanvas'"); return contextOf(this, this[CV], contextId, options); }
+  constructor(width, height) { need(2, arguments, "construct 'OffscreenCanvas'"); super(); hide(this, OFFSCREEN, true); hide(this, CV, { id: -1, w: toULong(width), h: toULong(height), clean: true, context: null, el: null, detached: false }); }
+  get width() { return this[CV].w; } set width(v) { const c = this[CV]; if (c.detached) fail('InvalidStateError', 'Cannot resize a detached OffscreenCanvas.'); c.w = toULong(v); if (c.context) sizedCanvas(c, c.w, c.h); }
+  get height() { return this[CV].h; } set height(v) { const c = this[CV]; if (c.detached) fail('InvalidStateError', 'Cannot resize a detached OffscreenCanvas.'); c.h = toULong(v); if (c.context) sizedCanvas(c, c.w, c.h); }
+  getContext(contextId, options) { need(1, arguments, "'getContext' on 'OffscreenCanvas'"); if (this[CV].detached) fail('InvalidStateError', 'Cannot get context from a detached OffscreenCanvas.'); return contextOf(this, this[CV], contextId, options); }
   convertToBlob(o = {}) {
     const c = this[CV];
     if (!c.clean) return Promise.reject(makeError('SecurityError', 'Tainted "OffscreenCanvas" may not be exported.'));
@@ -317,7 +331,7 @@ tag(OffscreenCanvas, 'OffscreenCanvas');
 
 // What an image source shows: {id, w, h, clean}; null when it is not there yet.
 const sourceOf = (image, what) => {
-  if (image instanceof G.HTMLImageElement) {
+  if (G.HTMLImageElement && image instanceof G.HTMLImageElement) {
     const i = image[imageInfo];
     if (!i) return null;
     if (!i.done) return null;
@@ -327,7 +341,7 @@ const sourceOf = (image, what) => {
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
     return { id: i.image, pixels: i.pixels, w: i.w, h: i.h, clean };
   }
-  if (image instanceof G.HTMLCanvasElement || image instanceof OffscreenCanvas) {
+  if ((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || image instanceof OffscreenCanvas) {
     const c = image instanceof OffscreenCanvas ? image[CV] : canvasOf(image);
     if (!c.w || !c.h) fail('InvalidStateError', `${what}: The image argument is a canvas element with a width or height of 0.`);
     if (c.gl2) K.syncGL(c.gl2);
@@ -335,7 +349,7 @@ const sourceOf = (image, what) => {
     return c;
   }
   if (image instanceof ImageBitmap) { if (image[CV].id < 0) fail('InvalidStateError', `${what}: The image source is detached.`); return image[CV]; }
-  if (image instanceof G.HTMLVideoElement || ($.isNode(image) && $.kind(image) === 1 && $.name(image) === 'image')) return null;
+  if ((G.HTMLVideoElement && image instanceof G.HTMLVideoElement) || ($.isNode(image) && $.kind(image) === 1 && $.name(image) === 'image')) return null;
   throw new TypeError(`${what}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`);
 };
 expose('createImageBitmap', async function createImageBitmap(image, ...l) {
@@ -546,7 +560,7 @@ const methods = {
     if (!['', 'repeat', 'repeat-x', 'repeat-y', 'no-repeat'].includes(r)) fail('SyntaxError', `${what}: The provided type ('${r}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`);
     if (!s) return null;
     const p = Object.create(CanvasPattern.prototype);
-    hide(p, PAINT, { pixels: image instanceof G.HTMLImageElement ? s.pixels : null, source: image instanceof G.HTMLImageElement ? s.id : $.copyBitmap(s.id, p), x: r === '' || r === 'repeat' || r === 'repeat-x' ? 1 : 0, y: r === '' || r === 'repeat' || r === 'repeat-y' ? 1 : 0, m: UNIT, tainted: !s.clean });
+    hide(p, PAINT, { pixels: G.HTMLImageElement && image instanceof G.HTMLImageElement ? s.pixels : null, source: G.HTMLImageElement && image instanceof G.HTMLImageElement ? s.id : $.copyBitmap(s.id, p), x: r === '' || r === 'repeat' || r === 'repeat-x' ? 1 : 0, y: r === '' || r === 'repeat' || r === 'repeat-y' ? 1 : 0, m: UNIT, tainted: !s.clean });
     return p;
   },
   drawImage(image, ...l) {

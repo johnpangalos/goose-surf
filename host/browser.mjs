@@ -325,15 +325,24 @@ export class Browser {
     return true;
   }
   // Tells the other documents and workers of an origin.
-  broadcast(frame, from, message) {
-    frame.page.context.services?.broadcast(frame.origin,from,message);
-    frame.page.context.shared?.broadcast(frame.origin,from,message);
-    for (const p of this.#pages.values()) if (p.context === frame.page.context) for (const f of p.main.tree()) {
-      // an opaque origin is the same as no other
-      if (f.origin !== frame.origin || (f.origin === 'null' && f !== frame)) continue;
-      const engines = [f.engine];
-      for (const w of f.workers.values()) for (const n of w.allWorkers()) engines.push(n.engine);
-      for (const e of engines) if (e && e !== from) e.fetched(-1, { broadcast: message });
+  broadcast(sender, from, message) {
+    const origin = sender.origin, originKey = sender.originKey ?? origin;
+    const context = sender.page.context;
+    if (origin !== 'null') context.services?.broadcast(origin, from, message);
+    context.shared?.broadcast(originKey, from, message);
+    const sent = new Set();
+    if (from) sent.add(from.owner ?? from);
+    for (const p of this.#pages.values()) if (p.context === context) for (const f of p.main.tree()) {
+      if (f.originKey === originKey && f.engine) {
+        const owner = f.engine.owner ?? f.engine;
+        if (!sent.has(owner)) { sent.add(owner); f.engine.fetched(-1, { broadcast: message }); }
+      }
+      for (const w of f.workers.values()) for (const n of w.allWorkers()) {
+        if (n.originKey === originKey && n.engine) {
+          const owner = n.engine.owner ?? n.engine;
+          if (!sent.has(owner)) { sent.add(owner); n.engine.fetched(-1, { broadcast: message }); }
+        }
+      }
     }
   }
   // Keep the persistent copy here. Pages send one operation per mutation,

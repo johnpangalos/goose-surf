@@ -223,7 +223,7 @@ const subEvent = (name, Base, fields, extra) => {
 const initMethod = (name, fields) => ({ [name](type, bubbles = false, cancelable = false, ...rest) {
   if (arguments.length < 1) throw new TypeError(`Failed to execute '${name}': 1 argument required, but only 0 present.`);
   if (!initEvent(this, type, bubbles, cancelable)) return;
-  fields.forEach((k, i) => { if (k === 'relatedTarget') this[EV].related = rest[i] === undefined ? null : rest[i]; else this[DATA][k] = member(k, rest[i], typeof this[DATA][k] === 'number' ? 0 : typeof this[DATA][k] === 'boolean' ? false : typeof this[DATA][k] === 'string' ? '' : null); });
+  fields.forEach((k, i) => { if (k === 'relatedTarget') this[EV].related = rest[i] === undefined ? null : rest[i]; else this[DATA][k] = member(k, rest[i], k === 'ports' ? Object.freeze([]) : typeof this[DATA][k] === 'number' ? 0 : typeof this[DATA][k] === 'boolean' ? false : typeof this[DATA][k] === 'string' ? '' : null); });
 } })[name];
 const CustomEvent = subEvent('CustomEvent', Event, { detail: null }, { initCustomEvent(type, b = false, c = false, d = null) { need(1, arguments, "'initCustomEvent' on 'CustomEvent'"); if (initEvent(this, type, b, c)) this[DATA].detail = d; } });
 const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null }, { initUIEvent: initMethod('initUIEvent', ['view', 'detail']), get which() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return 0; } });
@@ -456,6 +456,28 @@ const callHandler = (t, ev, fn) => {
     else if (r === false) ev.preventDefault();
   } catch (x) { report(x); }
 };
+K.invokeListener = (t, ev, cb, isHandler, inShadow) => {
+  const before = K.currentEvent;
+  if (!inShadow) K.currentEvent = ev;
+  try {
+    if (isHandler) callHandler(t, ev, cb);
+    else {
+      try {
+        if (typeof cb === 'function') cb.call(t, ev);
+        else {
+          const f = cb.handleEvent;
+          if (typeof f !== 'function') throw new TypeError("Failed to execute 'handleEvent' on 'EventListener': The object is not callable.");
+          f.call(cb, ev);
+        }
+      } catch (x) { report(x); }
+    }
+  } finally {
+    // Finish a standalone listener's queued jobs while its event is
+    // still current. Nested dispatch defers jobs to the calling script.
+    if (!ev[EV].deferCheckpoint) $.checkpoint();
+    K.currentEvent = before;
+  }
+};
 const runListeners = (ev, t, capture, type, inShadow) => {
   const e = ev[EV], map = t[LIST], arr = map && map.get(type);
   let found = false;
@@ -468,31 +490,19 @@ const runListeners = (ev, t, capture, type, inShadow) => {
     if (l.gone || l.capture !== capture) continue;
     found = true;
     if (l.once) removeListener(t, type, l);
-    const before = K.currentEvent;
-    if (!inShadow) K.currentEvent = ev;
     if (l.passive) e.passive = true;
     const timed = listenerLimit >= 0;
     const begin = timed ? K.now() : 0;
-    if (l.handler) { const fn = handlerOf(t, type); if (typeof fn === 'function') callHandler(t, ev, fn); }
-    else {
-      try {
-        if (typeof l.cb === 'function') l.cb.call(t, ev);
-        else {
-          const f = l.cb.handleEvent;
-          if (typeof f !== 'function') throw new TypeError("Failed to execute 'handleEvent' on 'EventListener': The object is not callable.");
-          f.call(l.cb, ev);
-        }
-      } catch (x) { report(x); }
+    const cb = l.handler ? handlerOf(t, type) : l.cb;
+    if (!l.handler || typeof cb === 'function') {
+      const invoke = $.eventListenerHook(cb);
+      if (invoke) invoke(t, ev, cb, !!l.handler, inShadow);
     }
     if (timed) {
       const duration = K.now() - begin;
       if (duration >= listenerLimit) $.post('violation', JSON.stringify({name:'handler',label:type,duration}));
     }
-    // Finish a standalone listener's queued jobs while its event is
-    // still current. Nested dispatch defers jobs to the calling script.
-    if (!e.deferCheckpoint) $.checkpoint();
     e.passive = false;
-    K.currentEvent = before;
     if (e.now) break;
   }
   return found;
@@ -585,7 +595,9 @@ const dispatch = (target, ev, shown) => {
     if (last < 0) { e.dispatching = false; e.path = []; e.target = target; return !e.prevented; }
     clear = K.shadows && (inShadowRoot(path[last].target) || inShadowRoot(path[last].related));
     for (let i = path.length - 1; i >= 0; i--) dispatchStep(ev, e, path, i, path[i].target ? 2 : 1, true);
+    const formBubble = (e.type === 'submit' || e.type === 'reset') && $.isNode(target) && $.kind(target) === 1 && $.ns(target) === 0 && $.name(target) === 'form';
     for (let i = 0; i < path.length; i++) {
+      if (formBubble && i > 0 && $.isNode(path[i].at) && $.kind(path[i].at) === 1 && $.ns(path[i].at) === 0 && $.name(path[i].at) === 'form') break;
       if (path[i].target) dispatchStep(ev, e, path, i, 2, false);
       else if (e.bubbles) dispatchStep(ev, e, path, i, 3, false);
     }
@@ -665,7 +677,7 @@ class EventTarget {
     const t = this || G;
     if (inactiveTarget(t)) return false;
     // A synthetic click still activates controls.
-    if (e.type === 'click' && ev instanceof MouseEvent && $.isNode(t) && $.kind(t) === 1) return K.click(t, ev);
+    if (e.type === 'click' && ev instanceof MouseEvent && $.isNode(t)) return K.click(t, ev);
     return dispatch(t, ev);
   }
 }

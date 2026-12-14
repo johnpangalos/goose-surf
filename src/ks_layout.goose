@@ -701,7 +701,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let _p = pst;
     if disp == W_NONE { return; }
     if disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP {
-        if pb < 0 || es.boxes[pb].kind != BX_TABLE && !(es.boxes[pb].kind == BX_COL && disp == W_TABLE_COLUMN) { return; }
+        if pb < 0 { return; }
         let b = box_new(es, pb, c, st, BX_COL);
         es.nodes[c].box = b as i32;
         bx_set_cspan(es, b, attr_int(es, c, atom(es, "span"), 1));

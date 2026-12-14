@@ -138,6 +138,7 @@ const removeNode = (node, quiet, batch, moving = false) => {
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
+  if ($.kind(parent) === 1 && $.name(parent) === 'textarea' && $.ns(parent) === 0) K.textareaChildrenChanged(parent);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
   if (wasConnected) {
     // When a different window performs the removal, the old document
@@ -968,6 +969,7 @@ tag(Element, 'Element');
 unscopable(Element, ...CHILD, ...PARENT, 'slot');
 const attrChanged = (el, n, old, v, ns) => {
   if (!ns && n.startsWith('aria-') && el[ARIA_REFS]) delete el[ARIA_REFS][n];
+  if (!ns && (n === 'popovertarget' || n === 'commandfor') && el[AIM]) delete el[AIM][n];
   if (observers.length) record('attributes', el, { name: n, ns, old });
   const t = $.name(el);
   if (!ns) {

@@ -60,7 +60,7 @@ fn ns_index(es: Es&, uri: i64) -> i64 {
 fn ua_css(b: u8[>..]&) {
     b.append("@namespace url(http://www.w3.org/1999/xhtml);\nstyle,script,title,desc,metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
-    b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title,source,track{display:none}@media (scripting:enabled){noscript{display:none}}\n");
+    b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display:none}@media (scripting:enabled){noscript{display:none}}\n");
     b.append("[hidden]{display:none}\n");
     b.append("frame{display:block!important;position:static!important;overflow:clip}frameset{display:block!important;position:static!important;width:auto!important;height:100vh!important}\n");
     b.append("[dir]:dir(ltr),bdi:dir(ltr),input[type=tel i]:dir(ltr){direction:ltr}[dir]:dir(rtl),bdi:dir(rtl){direction:rtl}\n");
@@ -136,7 +136,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-width:min-content}\n");
     b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
     b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:canvas;color:canvastext}\n");
-    b.append("dialog:not([open]){display:none}\n");
+    b.append("dialog:not([open]):not(:popover-open){display:none}\n");
     b.append("dialog:modal{position:fixed;visibility:visible;inset-block:0;max-width:calc(100% - 2em - 6px);max-height:calc(100% - 2em - 6px);overflow:auto}\n");
     b.append("::backdrop{display:block;position:fixed;inset:0}\n");
     b.append("dialog::backdrop{background-color:rgba(0,0,0,.1)}\n");
@@ -6726,7 +6726,7 @@ fn line_clamp(es: Es&, st: i64) -> i64 {
 fn style_blockify(es: Es&, st: i64) {
     let d = s_kw(es, st, X_DISPLAY);
     var to = d;
-    if d == W_INLINE || d == W_RUBY || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION { to = W_BLOCK; }
+    if d == W_INLINE || d == W_RUBY || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION || d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP || d == W_TABLE_COLUMN || d == W_TABLE_COLUMN_GROUP { to = W_BLOCK; }
     else if d == W_INLINE_FLEX { to = W_FLEX; }
     else if d == W_INLINE_GRID { to = W_GRID; }
     else if d == W_INLINE_WEBKIT_BOX { to = W_WEBKIT_BOX; }

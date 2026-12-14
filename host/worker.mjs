@@ -16,6 +16,7 @@ export class Worker {
   #frame;
   #parent = null;
   #origin;
+  #originKey;
   #service;
   #shared;
   #number;
@@ -32,14 +33,17 @@ export class Worker {
     this.#parent = parent;
     Object.assign(this, { url, name, context: frame.page.context });
     this.#frame = frame;
-    this.#origin = frame.origin;
+    const isData = typeof url === 'string' && url.startsWith('data:');
+    const creator = parent || frame;
+    this.#origin = isData ? 'null' : creator.origin;
+    this.#originKey = isData ? 'opaque:' + this.id : (creator.originKey ?? creator.origin);
     this.#number = id;
     const { page } = frame;
     this.#engine = new Engine(page.browser.program, page.browser.assets);
     this.#engine.onevent = m => this.#event(m);
     this.#engine.onexit = () => this.close();
     this.#engine.commit({
-      url, html: '', ctx: CONTEXT, opts: { hostIDB: !!this.#origin && this.#origin !== 'null', offline: page.network.offline, worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: frame.origin },
+      url, html: '', ctx: CONTEXT, opts: { hostIDB: !!this.#origin && this.#origin !== 'null', offline: page.network.offline, worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: this.#origin },
       metrics: {}, media: {}, bindings: [], scripts: [], worldScripts: [],
     });
     if (!service && !shared) {
@@ -49,6 +53,9 @@ export class Worker {
     this.#load(text, module);
   }
   get engine() { return this.#engine; }
+  get origin() { return this.#origin; }
+  get originKey() { return this.#originKey; }
+  get page() { return this.#frame.page; }
   get info() { return { targetId: this.id, type: 'worker', title: this.name || this.url, url: this.url, attached: this.sessions.size > 0, canAccessOpener: false, browserContextId: this.context.id, parentFrameId: this.#frame.id }; }
   *allWorkers() {
     yield this;
@@ -97,9 +104,9 @@ export class Worker {
     else if (m.post === 'workerMessage') this.workers.get(m.data.id)?.message(m.data.data);
     else if (m.post === 'workerGone') { this.workers.get(m.data.id)?.close(); this.workers.delete(m.data.id); }
     else if (m.post === 'workerSays') this.#tell({ type: 'message', data: m.data.data });
-    else if (m.post === 'blobURL') this.context.blobURL(this.#engine,this.#frame.origin,m.data);
+    else if (m.post === 'blobURL') this.context.blobURL(this.#engine,this.#origin,m.data);
     else if (m.post === 'port') this.context.ports.post(m.data, this.#engine);
-    else if (m.post === 'broadcast') this.#frame.page.browser.broadcast(this.#frame, this.#engine, m.data);
+    else if (m.post === 'broadcast') this.#frame.page.browser.broadcast(this, this.#engine, m.data);
     else if (m.post === 'workerFailed') this.#tell({ type: 'error', plain: true });
     else if (m.post === 'close') setImmediate(() => this.close());
     else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
@@ -168,7 +175,7 @@ export class SharedWorkers {
   #entries = new Map();
   connect(frame,data) {
     const {url,name,id,port} = data;
-    const key = JSON.stringify([frame.origin,name,name ? '' : url]);
+    const key = JSON.stringify([frame.originKey,name,name ? '' : url]);
     const notify = (f,id,event) => f.engine?.fetched(-1,{worker:{id,...event}});
     let shared = this.#entries.get(key);
     if (shared && (shared.source.url !== url || shared.module !== data.module)) {
@@ -176,8 +183,12 @@ export class SharedWorkers {
       return;
     }
     if (!shared) {
-      const {page,origin} = frame;
-      const source = {page,origin,url,site:url,id:newId(),loaderId:newId(),charset:'UTF-8',
+      const {page} = frame;
+      const isData = typeof url === 'string' && url.startsWith('data:');
+      const sourceId = newId();
+      const origin = isData ? 'null' : frame.origin;
+      const originKey = isData ? 'opaque:' + sourceId : frame.originKey;
+      const source = {page,origin,originKey,url,site:url,id:sourceId,loaderId:newId(),charset:'UTF-8',
         controller:page.context.services?.controllerFor(url),networkChanged() {},console:(...args)=>source.page.main.console(...args)};
       shared = {source,module:data.module,documents:new Map()};
       this.#entries.set(key,shared);
@@ -203,8 +214,8 @@ export class SharedWorkers {
     for (const {source} of this.#entries.values()) if (source.controller === controller) return true;
     return false;
   }
-  broadcast(origin,from,broadcast) {
-    for (const {source,worker} of this.#entries.values()) if (source.origin === origin && worker.engine !== from)
+  broadcast(originKey,from,broadcast) {
+    for (const {worker} of this.#entries.values()) if (worker.originKey === originKey && worker.engine !== from)
       worker.engine.fetched(-1,{broadcast});
   }
   leave(frame) {

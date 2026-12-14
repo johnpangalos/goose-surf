@@ -1687,7 +1687,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             let dv = arg(es, ab, argc, 1);
             var delay: i64 = 0;
             if id == 719 { delay = 16; }
-            if (id == 711 || id == 713) && dv.k != VK_UNDEF { let n, ok = to_number(es, dv); if n == n && n > 0.0 { delay = n as! i64; } }
+            if (id == 711 || id == 713) && dv.k != VK_UNDEF { let n, ok = to_number(es, dv); if !ok { return v_undef(), false; } let d = to_int32(n); if d > 0 { delay = d; } }
             host_clock(es);
             es.timer_seq += 1;
             let tid = es.timer_seq;
