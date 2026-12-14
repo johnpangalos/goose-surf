@@ -8435,9 +8435,9 @@ T.nestedWorkersAndOffline = async ({ page, context }) => {
 };
 
 T.serviceWorkerRouting = async ({ page, context }) => {
-  let version = 'v1';
+  let version = 'v1', registerOnLoad = true;
   const srv = createServer((req, res) => {
-    if (req.url === '/plain.html') {
+    if (req.url === '/plain.html' || (req.url === '/sw.html' && !registerOnLoad)) {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end('<!doctype html><p>plain</p>');
     } else if (req.url === '/sw.html') {
@@ -8571,9 +8571,18 @@ T.serviceWorkerRouting = async ({ page, context }) => {
       const cdp2 = await context.newCDPSession(page2);
       await cdp2.send('Storage.clearDataForOrigin', { origin: base, storageTypes: 'service_workers' });
       await cdp2.detach();
-      await page2.reload();
+      // A fresh worker calls clients.claim() and could take over before
+      // the network assertion. Reload the same URL without registering.
+      registerOnLoad = false;
+      const cleared = await page2.reload();
+      assert.equal(cleared.fromServiceWorker(), false);
+      assert.equal(await page2.evaluate(async () =>
+        !navigator.serviceWorker.controller && !await navigator.serviceWorker.getRegistration()), true);
       assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'server:/synthetic');
+      registerOnLoad = true;
+      await page2.reload();
       await page2.evaluate(() => window.ready);
+      assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'sw:v2');
       assert.equal(await page2.evaluate(async () => (await navigator.serviceWorker.getRegistration()).unregister()), true);
     } finally {
       await page2.close().catch(() => {});
