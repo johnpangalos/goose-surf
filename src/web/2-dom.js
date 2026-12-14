@@ -866,6 +866,11 @@ const setStringAttribute = (el, n, v) => {
   $.setAttr(el, n, v);
   attrChanged(el, n, old, v, null);
 };
+// A borrowed method accepts elements from other realms. Check the native
+// node before argument conversion, which can run arbitrary page code.
+const checkElementReceiver = el => {
+  if ($.kind(el) !== 1) throw new TypeError('Illegal invocation');
+};
 class Element extends Node {
   get customElementRegistry() { return registryFor(this); }
   constructor() { illegal(); }
@@ -873,28 +878,40 @@ class Element extends Node {
   get prefix() { return (treeState.prefixes && this[PREFIX]) || null; }
   get localName() { return $.name(this); }
   get tagName() { const n = qualified(this); return htmlNames(this) ? uc(n) : n; }
-  get id() { return $.attr(this, 'id') || ''; }
-  set id(v) { setStringAttribute(this, 'id', v); }
-  get className() { return $.attr(this, 'class') || ''; }
-  set className(v) { setStringAttribute(this, 'class', v); }
-  get slot() { return $.attr(this, 'slot') || ''; }
-  set slot(v) { setStringAttribute(this, 'slot', v); }
-  hasAttributes() { return $.attrNames(this).length > 0; }
-  get attributes() { return cached(this, 'attributes', () => attributeMap(this)); }
-  getAttributeNames() { return $.attrNames(this); }
-  getAttribute(n) { need(1, arguments, "'getAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)); }
-  getAttributeNS(ns, n) { need(2, arguments, "'getAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? x.value : null; }
+  get id() { checkElementReceiver(this); return $.attr(this, 'id') || ''; }
+  set id(v) { checkElementReceiver(this); setStringAttribute(this, 'id', v); }
+  get className() { checkElementReceiver(this); return $.attr(this, 'class') || ''; }
+  set className(v) { checkElementReceiver(this); setStringAttribute(this, 'class', v); }
+  get slot() { checkElementReceiver(this); return $.attr(this, 'slot') || ''; }
+  set slot(v) { checkElementReceiver(this); setStringAttribute(this, 'slot', v); }
+  hasAttributes() { checkElementReceiver(this); return $.attrNames(this).length > 0; }
+  get attributes() { checkElementReceiver(this); return cached(this, 'attributes', () => attributeMap(this)); }
+  getAttributeNames() { checkElementReceiver(this); return $.attrNames(this); }
+  getAttribute(n) { checkElementReceiver(this); need(1, arguments, "'getAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)); }
+  getAttributeNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'getAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? x.value : null; }
   setAttribute(n, v) {
+    checkElementReceiver(this);
     if (v === undefined) needCount(2, $.argumentCount(), "'setAttribute' on 'Element'");
     n = str(n);
+    v = str(v);
     if (!okAttrName(n)) badChar(`Failed to execute 'setAttribute' on 'Element': '${n}' is not a valid attribute name.`);
     if (htmlNames(this)) n = lc(n);
     setStringAttribute(this, n, v);
   }
-  setAttributeNS(ns, n, v) { need(3, arguments, "'setAttributeNS' on 'Element'"); const [uri, , local] = extract(ns, n, false); v = str(v); const x = findAttrNS(this, uri, local); putAttr(this, x || { name: str(n), local, i: attrNs(uri), ns: uri }, v); }
-  removeAttribute(n) { need(1, arguments, "'removeAttribute' on 'Element'"); n = htmlNames(this) ? lc(n) : str(n); if ($.attr(this, n) === null) return; dropAttr(this, findAttr(this, n)); }
-  removeAttributeNS(ns, n) { need(2, arguments, "'removeAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); if (x) dropAttr(this, x); }
+  setAttributeNS(ns, n, v) {
+    checkElementReceiver(this);
+    need(3, arguments, "'setAttributeNS' on 'Element'");
+    ns = nsArg(ns);
+    n = str(n);
+    v = str(v);
+    const [uri, , local] = extract(ns, n, false);
+    const x = findAttrNS(this, uri, local);
+    putAttr(this, x || { name: n, local, i: attrNs(uri), ns: uri }, v);
+  }
+  removeAttribute(n) { checkElementReceiver(this); need(1, arguments, "'removeAttribute' on 'Element'"); n = htmlNames(this) ? lc(n) : str(n); if ($.attr(this, n) === null) return; dropAttr(this, findAttr(this, n)); }
+  removeAttributeNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'removeAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); if (x) dropAttr(this, x); }
   toggleAttribute(n, force) {
+    checkElementReceiver(this);
     need(1, arguments, "'toggleAttribute' on 'Element'");
     n = str(n);
     if (!okAttrName(n)) badChar(`Failed to execute 'toggleAttribute' on 'Element': '${n}' is not a valid attribute name.`);
@@ -903,13 +920,13 @@ class Element extends Node {
     this.setAttribute(n, '');
     return true;
   }
-  hasAttribute(n) { need(1, arguments, "'hasAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)) !== null; }
-  hasAttributeNS(ns, n) { need(2, arguments, "'hasAttributeNS' on 'Element'"); return findAttrNS(this, nsArg(ns), str(n)) !== null; }
-  getAttributeNode(n) { need(1, arguments, "'getAttributeNode' on 'Element'"); const x = findAttr(this, htmlNames(this) ? lc(n) : str(n)); return x ? attrNode(this, x) : null; }
-  getAttributeNodeNS(ns, n) { need(2, arguments, "'getAttributeNodeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? attrNode(this, x) : null; }
-  setAttributeNode(a) { need(1, arguments, "'setAttributeNode' on 'Element'"); return setAttrNode(this, a); }
-  setAttributeNodeNS(a) { need(1, arguments, "'setAttributeNodeNS' on 'Element'"); return setAttrNode(this, a); }
-  removeAttributeNode(a) { need(1, arguments, "'removeAttributeNode' on 'Element'"); isAttr(a, 'removeAttributeNode'); const x = a[AOWNER] === this && findAttrNS(this, a.namespaceURI, a.localName); if (!x) fail('NotFoundError', "Failed to execute 'removeAttributeNode' on 'Element': The node provided is owned by another element."); dropAttr(this, x); return a; }
+  hasAttribute(n) { checkElementReceiver(this); need(1, arguments, "'hasAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)) !== null; }
+  hasAttributeNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'hasAttributeNS' on 'Element'"); return findAttrNS(this, nsArg(ns), str(n)) !== null; }
+  getAttributeNode(n) { checkElementReceiver(this); need(1, arguments, "'getAttributeNode' on 'Element'"); const x = findAttr(this, htmlNames(this) ? lc(n) : str(n)); return x ? attrNode(this, x) : null; }
+  getAttributeNodeNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'getAttributeNodeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? attrNode(this, x) : null; }
+  setAttributeNode(a) { checkElementReceiver(this); need(1, arguments, "'setAttributeNode' on 'Element'"); return setAttrNode(this, a); }
+  setAttributeNodeNS(a) { checkElementReceiver(this); need(1, arguments, "'setAttributeNodeNS' on 'Element'"); return setAttrNode(this, a); }
+  removeAttributeNode(a) { checkElementReceiver(this); need(1, arguments, "'removeAttributeNode' on 'Element'"); isAttr(a, 'removeAttributeNode'); const x = a[AOWNER] === this && findAttrNS(this, a.namespaceURI, a.localName); if (!x) fail('NotFoundError', "Failed to execute 'removeAttributeNode' on 'Element': The node provided is owned by another element."); dropAttr(this, x); return a; }
   attachShadow(init) {
     need(1, arguments, "'attachShadow' on 'Element'");
     init = init || {};

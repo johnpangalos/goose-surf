@@ -381,9 +381,14 @@ K.textareaChildrenChanged = n => {
 };
 
 // ------------------------------------------------------------- elements
+const checkInputReceiver = el => {
+  checkElementReceiver(el);
+  if ($.ns(el) !== 0 || $.name(el) !== 'input') throw new TypeError('Illegal invocation');
+};
 el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget formNoValidate:b max min step pattern placeholder readOnly:b required:b multiple:b src:u dirName defaultChecked:b:checked capture align useMap:s:usemap alpha:b webkitdirectory:b', {
   get type() { return inputType($.attr(this, 'type')); }, set type(v) { this.setAttribute('type', v); },
   get value() {
+    checkInputReceiver(this);
     const t = this.type, m = valueMode(t);
     if (m === 'filename') { const f = this[FILES]; return f && f.length ? 'C:\\fakepath\\' + f[0].name : ''; }
     if (m === 'on') { const v = $.attr(this, 'value'); return v === null ? 'on' : v; }
@@ -393,8 +398,9 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
     return sanitize(this, $.attr(this, 'value') || '', t);
   },
   set value(v) {
-    const t = this.type, m = valueMode(t);
+    checkInputReceiver(this);
     v = v === null ? '' : str(v);
+    const t = inputType($.attr(this, 'type')), m = valueMode(t);
     if (m === 'filename') { if (v === '') { hide(this, FILES, []); syncControl(this); } else fail('InvalidStateError', "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string."); return; }
     if (m !== 'value') { this.setAttribute('value', v); return; }
     const old = rawValue(this), nv = sanitize(this, v, t);

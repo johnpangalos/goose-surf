@@ -8730,6 +8730,31 @@ T.mediaTrackLifecycle = async ({page}) => {
     [['addtrack','disabled'],['play','showing'],['waiting','showing'],['pause','showing']],
     [false,0],'AbortError',true,0,true]);
 };
+T.receiverConversionOrder = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const other = frame.contentWindow;
+    const input = document.createElement('input');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const trace = [];
+    const arg = name => ({ toString() { trace.push(name); return name; } });
+    const check = (ctor, fn) => {
+      try { fn(); } catch (e) { return e instanceof ctor; }
+      return false;
+    };
+    const rejected = [
+      check(TypeError, () => set.call(document.body, arg('wrong input'))),
+      check(other.TypeError, () => other.Element.prototype.setAttribute.call({}, arg('wrong receiver'), '')),
+      check(TypeError, () => Element.prototype.hasAttribute.call(document, arg('document'))),
+    ];
+    other.Element.prototype.setAttributeNS.call(input, arg('urn:test'), arg('name'), arg('value'));
+    const invalid = check(DOMException, () => input.setAttribute('bad name', arg('before validation')));
+    set.call(input, { toString() { input.type = 'number'; return 'invalid'; } });
+    return { rejected, trace, invalid, value:input.value, attr:input.getAttributeNS('urn:test', 'name') };
+  });
+  assert.deepEqual(values, { rejected:[true,true,true], trace:['urn:test','name','value','before validation'], invalid:true, value:'', attr:'value' });
+};
+
 T.adoptedAttributeCase = async ({page}) => {
   const values = await page.evaluate(() => {
     const doc = document.implementation.createDocument(null, 'root');
