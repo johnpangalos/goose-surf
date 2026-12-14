@@ -351,8 +351,16 @@ adds(G.Math, {
     if (l === undefined) return [];
     if (typeof l === 'string') return [l];
     if (l === null) throw new TypeError('Cannot convert undefined or null to object');
-    if (l[STATE] && l[STATE].cls === 'Locale') return [l.toString()];
-    return Array.from(Object(l), x => { if (typeof x !== 'string' && (x === null || typeof x !== 'object')) throw new TypeError('Incorrect locale information provided'); return str(x); });
+    if (l[STATE] && l[STATE].cls === 'Locale') return [l[STATE].tag];
+    const list = [], source = Object(l);
+    const length = Math.min(9007199254740991, Math.max(0, Math.trunc(+source.length) || 0));
+    for (let i = 0; i < length; i++) {
+      if (!(i in source)) continue;
+      const x = source[i];
+      if (typeof x !== 'string' && typeof x !== 'function' && (x === null || typeof x !== 'object')) throw new TypeError('Incorrect locale information provided');
+      list[list.length] = x[STATE]?.cls === 'Locale' ? x[STATE].tag : str(x);
+    }
+    return list;
   };
   const plain = o => {
     if (o === undefined) return undefined;
@@ -413,7 +421,7 @@ adds(G.Math, {
     s.memo.set(key, r);
     return r;
   };
-  const stateOf = (o, cls) => { const s = o !== null && o !== undefined && o[STATE]; if (!s || s.cls !== cls) throw new TypeError(`Method Intl.${cls} called on incompatible receiver ${String(o)}`); return s; };
+  const stateOf = (o, cls) => { const s = o !== null && o !== undefined && Object.prototype.hasOwnProperty.call(o, STATE) && o[STATE]; if (!s || s.cls !== cls) throw new TypeError(`Method Intl.${cls} called on incompatible receiver`); return s; };
   const copy = v => (v !== null && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
   let intlProto = -117;
   const define = (cls, plainCall, methods) => {
@@ -425,7 +433,13 @@ adds(G.Math, {
     Object.defineProperty(C, 'length', { value: cls === 'DisplayNames' ? 2 : 0, configurable: true });
     Object.defineProperty(C, 'prototype', { writable: false, enumerable: false });
     $.proto(intlProto--, C.prototype, C);
-    adds(C, { supportedLocalesOf(l, o = undefined) { return ask({ cls, locales: locales(l), options: plain(o), method: 'supportedLocalesOf' }); } });
+    adds(C, { supportedLocalesOf(l, o = undefined) {
+      const list = locales(l);
+      if (o === null) throw new TypeError('Invalid locale options');
+      const matcher = o?.localeMatcher;
+      const options = matcher === undefined ? {} : { localeMatcher: str(matcher) };
+      return ask({ cls, locales: list, options, method: 'supportedLocalesOf' });
+    } });
     adds(C.prototype, { resolvedOptions() { return copy(stateOf(this, cls).resolved); } });
     adds(C.prototype, methods);
     named(C.prototype, `Intl.${cls}`);
@@ -473,17 +487,65 @@ adds(G.Math, {
       return o;
     },
   });
+  // Convert in property order. Later getters must not run after an error.
+  const localeOptions = options => {
+    if (options === undefined) return {};
+    if (options === null) throw new TypeError('Invalid locale options');
+    const out = Object.create(null);
+    const text = (name, pattern) => {
+      const v = options[name];
+      if (v === undefined) return;
+      const s = str(v);
+      if (!pattern.test(s)) throw new RangeError('Invalid option ' + name);
+      out[name] = s;
+    };
+    text('language', /^(?:[a-z]{2,3}|[a-z]{5,8})$/i);
+    text('script', /^[a-z]{4}$/i);
+    text('region', /^(?:[a-z]{2}|[0-9]{3})$/i);
+    text('variants', /^(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3})(?:-(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*$/i);
+    if (out.variants) {
+      const parts = out.variants.toLowerCase().split('-');
+      if (new Set(parts).size !== parts.length) throw new RangeError('Duplicate variant');
+    }
+    const type = /^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i;
+    text('calendar', type);
+    text('collation', type);
+    text('firstDayOfWeek', /^(?:[0-7]|[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*)$/i);
+    if (out.firstDayOfWeek?.length === 1)
+      out.firstDayOfWeek = ['sun','mon','tue','wed','thu','fri','sat','sun'][out.firstDayOfWeek];
+    text('hourCycle', /^h(?:11|12|23|24)$/);
+    text('caseFirst', /^(?:upper|lower|false)$/);
+    const numeric = options.numeric;
+    if (numeric !== undefined) out.numeric = !!numeric;
+    text('numberingSystem', type);
+    return out;
+  };
   class Locale {
-    constructor(tag, options) {
-      if (typeof tag !== 'string' && (tag === null || typeof tag !== 'object')) throw new TypeError('First argument to Intl.Locale constructor can\'t be empty or missing');
-      hide(this, STATE, { cls: 'Locale', ...ask({ cls: 'Locale', locales: [str(tag)], options: plain(options) }) });
+    constructor(tag, options = undefined) {
+      if (typeof tag !== 'string' && typeof tag !== 'function' && (tag === null || typeof tag !== 'object')) throw new TypeError('Invalid locale');
+      const t = tag && tag[STATE]?.cls === 'Locale' ? tag[STATE].tag : str(tag);
+      const opts = localeOptions(options);
+      hide(this, STATE, { cls: 'Locale', ...ask({ cls: 'Locale', locales: [t], options: opts }) });
     }
     toString() { return stateOf(this, 'Locale').tag; }
     maximize() { return new Locale(stateOf(this, 'Locale').max); }
     minimize() { return new Locale(stateOf(this, 'Locale').min); }
   }
-  for (const k of ['baseName', 'calendar', 'caseFirst', 'collation', 'hourCycle', 'language', 'numberingSystem', 'numeric', 'region', 'script', 'variants']) Object.defineProperty(Locale.prototype, k, { get() { const v = stateOf(this, 'Locale')[k]; return v === null ? undefined : v; }, configurable: true, enumerable: false });
-  for (const k of ['getCalendars', 'getCollations', 'getHourCycles', 'getNumberingSystems', 'getTimeZones', 'getTextInfo', 'getWeekInfo']) adds(Locale.prototype, { [k]() { const v = stateOf(this, 'Locale').lists[k]; return v === null ? undefined : copy(v); } });
+  $.proto(intlProto--, Locale.prototype, Locale);
+  for (const k of ['baseName', 'calendar', 'caseFirst', 'collation', 'firstDayOfWeek', 'hourCycle', 'language', 'numberingSystem', 'numeric', 'region', 'script', 'variants']) {
+    adds(Locale.prototype, { get [k]() {
+      const v = stateOf(this, 'Locale')[k];
+      return v === null ? undefined : v;
+    } });
+  }
+  for (const k of ['getCalendars', 'getCollations', 'getHourCycles', 'getNumberingSystems', 'getTimeZones', 'getTextInfo', 'getWeekInfo']) {
+    adds(Locale.prototype, { [k]() {
+      const s = stateOf(this, 'Locale');
+      if (s.lists[k] === undefined) s.lists[k] = ask({ cls: 'Locale', method: k, locales: [s.tag] });
+      if (k === 'getTextInfo') return {direction:s.lists[k].direction};
+      return s.lists[k] === null ? undefined : copy(s.lists[k]);
+    } });
+  }
   named(Locale.prototype, 'Intl.Locale');
   hide(Intl, 'Locale', Locale);
   adds(Intl, {

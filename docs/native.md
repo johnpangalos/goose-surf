@@ -222,6 +222,12 @@ and verification. Non-extractable raw HKDF keys support deriveBits and
 deriveKey with the SHA hashes above and AES or HMAC targets. With Fontconfig it can match fallback typefaces
 under the system font roots. With ICU it handles common decimal, currency,
 percent, unit and date formats, collation, segmentation and plural selection.
+The native host also supplies `Intl.Locale`, canonical language tags and
+`Intl.supportedValuesOf`. Calendar, week, text direction, time zone and
+other locale queries use the installed ICU data. With ICU 67 or newer
+and a C++17 frontend, the build also uses ICU's CLDR alias replacements.
+The small wrapper links against ICU without adding a C++ runtime library
+on the tested Linux build. The C-only build still normalizes tag syntax.
 The native locale adapter implements a subset of options and methods.
 It supports localized lists and separate number, date and list parts.
 NumberFormat accepts simple units and per-unit pairs with long, short

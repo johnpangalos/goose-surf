@@ -3007,6 +3007,35 @@ T.intl = async ({ page }) => {
     date:'05/12/2026', numeric:true, plurals:['one','few','many'], graphemes:[0,2,4],
   });
 };
+T.intlLocale = async ({page}) => {
+  const values = () => {
+    const tag = new Intl.Locale('fr-ca-u-ca-buddhist-nu-latn', {
+      calendar: 'gregory', hourCycle: 'h23', numeric: true
+    });
+    const copied = new Intl.Locale(tag, { region: 'fr' });
+    const week = copied.getWeekInfo();
+    week.weekend.pop();
+    const calendars = tag.getCalendars();
+    calendars.push('other');
+    const invalid = fn => { try { fn(); } catch (e) { return e.name; } };
+    const tz = new Intl.Locale('ja-JP').getTimeZones();
+    return [String(tag), tag.baseName, tag.language, tag.region, tag.numeric,
+      tag.getHourCycles(), tag.getCalendars(), tag.getNumberingSystems(),
+      copied.getWeekInfo(), copied.baseName, tz.includes('Asia/Tokyo'),
+      new Intl.Locale('ar').getTextInfo(), new Intl.Locale('zh-TW').maximize().script,
+      new Intl.Locale('en-Latn-US').minimize().toString(),
+      Intl.getCanonicalLocales({length: 4, 0: tag, 2: 'FR-ca', 3: 'fr-CA'}),
+      Intl.NumberFormat.supportedLocalesOf(['fr-ca', 'zz-ZZ', 'ja-JP']),
+      ['calendar', 'collation', 'currency', 'numberingSystem', 'timeZone', 'unit'].map(key => {
+        const a = Intl.supportedValuesOf(key);
+        return a.length > 0 && a.every((v,i) => !i || a[i-1] < v);
+      }),
+      invalid(() => new Intl.Locale('en-GB-u-ca-gregory-u-co-emoji')),
+      invalid(() => Intl.Locale.prototype.toString.call(Object.create(tag))),
+      invalid(() => Intl.supportedValuesOf('unknown'))];
+  };
+  assert.deepEqual(await page.evaluate(values), values());
+};
 T.collation = async ({page}) => {
   const values = () => {
     const { compare } = new Intl.Collator('de-u-co-phonebk', {numeric:true, sensitivity:'base'});

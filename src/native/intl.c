@@ -3,6 +3,8 @@
 #include <glib.h>
 #include <json-c/json.h>
 #include <unicode/ubrk.h>
+#include <unicode/ucal.h>
+#include <unicode/uscript.h>
 #include <unicode/ucol.h>
 #include <unicode/ucurr.h>
 #include <unicode/udat.h>
@@ -600,6 +602,175 @@ static json_object *collator_order(Collation *c, json_object *values) {
     return out;
 }
 
+static gboolean add_language_tag(json_object *result, const char *key, const char *loc, UErrorCode *status) {
+    char value[ULOC_FULLNAME_CAPACITY];
+    int32_t n = uloc_toLanguageTag(loc, value, sizeof value, TRUE, status);
+    if (U_FAILURE(*status) || n >= (int32_t)sizeof value) return FALSE;
+    json_object_object_add(result, key, json_object_new_string(value));
+    return TRUE;
+}
+
+static json_object *locale_info(const char *loc) {
+    char id[ULOC_FULLNAME_CAPACITY];
+    UErrorCode status = U_ZERO_ERROR;
+    json_object *result = json_object_new_object();
+    uloc_getBaseName(loc, id, sizeof id, &status);
+    if (!add_language_tag(result, "baseName", id, &status)) goto fail;
+    uloc_addLikelySubtags(loc, id, sizeof id, &status);
+    if (!add_language_tag(result, "max", id, &status)) goto fail;
+    uloc_minimizeSubtags(loc, id, sizeof id, &status);
+    if (!add_language_tag(result, "min", id, &status)) goto fail;
+    return result;
+fail:
+    json_object_put(result);
+    return NULL;
+}
+
+static json_object *locale_list(UEnumeration *list, const char *key, UErrorCode status) {
+    if (!list) return NULL;
+    json_object *values = json_object_new_array();
+    const char *s;
+    while ((s = uenum_next(list, NULL, &status))) {
+        if (key) {
+            if (!strcmp(key, "co") && (!strcmp(s, "standard") || !strcmp(s, "search"))) continue;
+            s = uloc_toUnicodeLocaleType(key, s);
+        }
+        if (s) json_object_array_add(values, json_object_new_string(s));
+    }
+    uenum_close(list);
+    if (U_FAILURE(status)) { json_object_put(values); return NULL; }
+    return values;
+}
+
+static json_object *available_values(const char *key) {
+    UErrorCode status = U_ZERO_ERROR;
+    UEnumeration *list;
+    if (!strcmp(key, "calendar")) {
+        list = ucal_getKeywordValuesForLocale("calendar", "und", FALSE, &status);
+        return locale_list(list, "ca", status);
+    }
+    if (!strcmp(key, "collation")) {
+        list = ucol_getKeywordValues("collation", &status);
+        return locale_list(list, "co", status);
+    }
+    if (!strcmp(key, "currency")) {
+        list = ucurr_openISOCurrencies(UCURR_COMMON | UCURR_NON_DEPRECATED, &status);
+        return locale_list(list, NULL, status);
+    }
+    if (!strcmp(key, "timeZone")) {
+        list = ucal_openTimeZoneIDEnumeration(UCAL_ZONE_TYPE_CANONICAL, NULL, NULL, &status);
+        if (!list) return NULL;
+        json_object *zones = json_object_new_array();
+        const char *name;
+        while ((name = uenum_next(list, NULL, &status))) {
+            // Fixed offsets have no geographical region. UTC is the primary
+            // identifier for both Etc/UTC and Etc/GMT.
+            if (g_str_has_prefix(name, "SystemV/") || !strcmp(name, "Etc/Unknown") ||
+                !strcmp(name, "Etc/GMT")) continue;
+            json_object_array_add(zones, json_object_new_string(!strcmp(name, "Etc/UTC") ? "UTC" : name));
+        }
+        uenum_close(list);
+        if (U_FAILURE(status)) { json_object_put(zones); return NULL; }
+        return zones;
+    }
+    if (!strcmp(key, "numberingSystem")) {
+        list = unumsys_openAvailableNames(&status);
+        if (!list) return NULL;
+        json_object *out = json_object_new_array();
+        const char *name;
+        while ((name = uenum_next(list, NULL, &status))) {
+            UNumberingSystem *system = unumsys_openByName(name, &status);
+            if (!system) break;
+            if (!unumsys_isAlgorithmic(system) && unumsys_getRadix(system) == 10)
+                json_object_array_add(out, json_object_new_string(name));
+            unumsys_close(system);
+        }
+        uenum_close(list);
+        if (U_FAILURE(status)) { json_object_put(out); return NULL; }
+        return out;
+    }
+    return NULL;
+}
+
+static json_object *locale_data(const char *loc, const char *method) {
+    UErrorCode status = U_ZERO_ERROR;
+    if (!strcmp(method, "localeInfo")) return locale_info(loc);
+    if (!strcmp(method, "getCalendars")) {
+        UEnumeration *list = ucal_getKeywordValuesForLocale("calendar", loc, TRUE, &status);
+        return locale_list(list, "ca", status);
+    }
+    if (!strcmp(method, "getCollations")) {
+        UEnumeration *list = ucol_getKeywordValuesForLocale("collation", loc, FALSE, &status);
+        return locale_list(list, "co", status);
+    }
+    if (!strcmp(method, "getHourCycles")) {
+        UDateTimePatternGenerator *gen = udatpg_open(loc, &status);
+        if (!gen) return NULL;
+        UDateFormatHourCycle cycle = udatpg_getDefaultHourCycle(gen, &status);
+        udatpg_close(gen);
+        if (U_FAILURE(status)) return NULL;
+        const char *s = cycle == UDAT_HOUR_CYCLE_11 ? "h11" : cycle == UDAT_HOUR_CYCLE_12 ? "h12" :
+            cycle == UDAT_HOUR_CYCLE_24 ? "h24" : "h23";
+        json_object *result = json_object_new_array();
+        json_object_array_add(result, json_object_new_string(s));
+        return result;
+    }
+    if (!strcmp(method, "getNumberingSystems")) {
+        UNumberingSystem *system = unumsys_open(loc, &status);
+        if (!system) return NULL;
+        json_object *result = json_object_new_array();
+        json_object_array_add(result, json_object_new_string(unumsys_getName(system)));
+        unumsys_close(system);
+        return result;
+    }
+    if (!strcmp(method, "getTextInfo")) {
+        json_object *result = json_object_new_object();
+        char full[ULOC_FULLNAME_CAPACITY], script[ULOC_SCRIPT_CAPACITY];
+        // Preserve an explicit unknown script. Likely-subtag expansion
+        // replaces Zzzz with a language default.
+        int32_t n = uloc_getScript(loc, script, sizeof script, &status);
+        if (!n && U_SUCCESS(status)) {
+            uloc_addLikelySubtags(loc, full, sizeof full, &status);
+            n = uloc_getScript(full, script, sizeof script, &status);
+        }
+        if (n && U_SUCCESS(status)) {
+            int32_t code = u_getPropertyValueEnum(UCHAR_SCRIPT, script);
+            if (code > USCRIPT_INHERITED && code != USCRIPT_UNKNOWN &&
+                code != USCRIPT_BRAILLE && uscript_getUsage(code) > USCRIPT_USAGE_UNKNOWN) {
+                json_object_object_add(result, "direction", json_object_new_string(uscript_isRightToLeft(code) ? "rtl" : "ltr"));
+            }
+        }
+        return result;
+    }
+    if (!strcmp(method, "getTimeZones")) {
+        char region[ULOC_COUNTRY_CAPACITY];
+        if (!uloc_getCountry(loc, region, sizeof region, &status) || U_FAILURE(status)) return NULL;
+        UEnumeration *list = ucal_openTimeZoneIDEnumeration(UCAL_ZONE_TYPE_CANONICAL_LOCATION, region, NULL, &status);
+        return locale_list(list, NULL, status);
+    }
+    if (!strcmp(method, "getWeekInfo")) {
+        UCalendar *cal = ucal_open(NULL, 0, loc, UCAL_DEFAULT, &status);
+        if (!cal) return NULL;
+        json_object *result = json_object_new_object(), *weekend = json_object_new_array();
+        int32_t start = ucal_getAttribute(cal, UCAL_FIRST_DAY_OF_WEEK);
+        json_object_object_add(result, "firstDay", json_object_new_int(start == UCAL_SUNDAY ? 7 : start-1));
+        for (int i = 1; i <= 7; ++i) {
+            UCalendarDaysOfWeek day = (UCalendarDaysOfWeek)(i % 7 + 1);
+            if (ucal_getDayOfWeekType(cal, day, &status) != UCAL_WEEKDAY)
+                json_object_array_add(weekend, json_object_new_int(i));
+        }
+        ucal_close(cal);
+        json_object_object_add(result, "weekend", weekend);
+        if (U_FAILURE(status)) { json_object_put(result); return NULL; }
+        return result;
+    }
+    return NULL;
+}
+
+#ifdef KS_ICU_ALIASES
+void ks_locale_canonical(char *, size_t, UErrorCode *);
+#endif
+
 static json_object *operate(json_object *req) {
     const char *method = field(req, "method"), *tag = field(req, "locale");
     UErrorCode status = U_ZERO_ERROR;
@@ -607,12 +778,39 @@ static json_object *operate(json_object *req) {
     int32_t used;
     uloc_forLanguageTag(tag, loc, sizeof loc, &used, &status);
     if (status != U_ZERO_ERROR || used == 0 || (size_t)used != strlen(tag)) return NULL;
+    if (!strcmp(method, "supportedValues")) return available_values(field(req, "a"));
+    if (!strcmp(method, "calendar")) {
+        UCalendar *cal = ucal_open(NULL, 0, loc, UCAL_DEFAULT, &status);
+        if (!cal) return NULL;
+        const char *value = ucal_getType(cal, &status);
+        const char *type = value ? uloc_toUnicodeLocaleType("ca", value) : NULL;
+        json_object *result = type ? json_object_new_string(type) : NULL;
+        ucal_close(cal);
+        return result;
+    }
+    if (!strcmp(method, "localeInfo") || g_str_has_prefix(method, "get")) return locale_data(loc, method);
     if (!strcmp(method, "collatorLocale")) {
         char base[ULOC_FULLNAME_CAPACITY];
         gboolean supported = collator_locale(loc, base, &status);
         return U_SUCCESS(status) ? json_object_new_boolean(supported) : NULL;
     }
+    if (!strcmp(method, "supportedLocale")) {
+        char base[ULOC_FULLNAME_CAPACITY];
+        uloc_getBaseName(loc, base, sizeof base, &status);
+        if (U_FAILURE(status)) return NULL;
+        while (*base) {
+            for (int32_t i = 0; i < uloc_countAvailable(); ++i)
+                if (!strcmp(base, uloc_getAvailable(i))) return json_object_new_boolean(TRUE);
+            char *end = strrchr(base, '_');
+            if (!end) break;
+            *end = 0;
+        }
+        return json_object_new_boolean(FALSE);
+    }
     if (!strcmp(method, "canonical")) {
+#ifdef KS_ICU_ALIASES
+        ks_locale_canonical(loc, sizeof loc, &status);
+#endif
         char out[ULOC_FULLNAME_CAPACITY];
         uloc_toLanguageTag(loc, out, sizeof out, TRUE, &status);
         return status == U_ZERO_ERROR ? json_object_new_string(out) : NULL;

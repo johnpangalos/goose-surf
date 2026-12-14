@@ -125,7 +125,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     build_service() {
       local name=$1 flag=$2 opt=-O2
       local module="out/ks-modules/$name.so"
-      local -a libs
+      local -a libs icu_headers sources=("src/native/$name.c")
       shift 2
       if ! pkg-config --exists "$@"; then
         rm -f "$module"
@@ -133,9 +133,20 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
       fi
       read -r -a libs <<< "$(pkg-config --cflags --libs glib-2.0 "$@")"
       if [[ "${KS_COMPACT_HOST:-0}" == 1 ]]; then opt=-Os; fi
+      # The C API handles language tags. With ICU 67+ and a C++ frontend,
+      # also use its CLDR alias replacements without linking a C++ runtime.
+      if [[ $name == intl ]] && pkg-config --atleast-version=67 icu-uc; then
+        read -r -a icu_headers <<< "$(pkg-config --cflags icu-uc)"
+        if "$cc" -std=c++17 "${icu_headers[@]}" -fsyntax-only -x c++ - <<< '#include <unicode/locid.h>' 2>/dev/null; then
+          "$cc" "$opt" -std=c++17 -fno-rtti -fno-exceptions -fstack-protector-strong -fPIC \
+            "${icu_headers[@]}" -c src/native/locale.cc -o out/ks-locale.o
+          sources=(-DKS_ICU_ALIASES "${sources[@]}" out/ks-locale.o)
+        fi
+      fi
       "$cc" "$opt" -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now,-z,defs \
-        "src/native/$name.c" -o "$module.new" "${libs[@]}" -lm
+        "${sources[@]}" -o "$module.new" "${libs[@]}" -lm
       mv "$module.new" "$module"
+      if [[ $name == intl ]]; then rm -f out/ks-locale.o; fi
       host_flags+=("-D$flag")
     }
     build_service font KS_FONTCONFIG fontconfig

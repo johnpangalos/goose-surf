@@ -20,7 +20,7 @@ const formatter = (cls, locales, options) => {
 // Numbers JSON cannot carry come as {n} and {b}.
 const value = a => (a === null || typeof a !== 'object' || Array.isArray(a) ? a : 'n' in a ? Number(a.n) : 'b' in a ? BigInt(a.b) : a);
 
-const PARTS = ['baseName', 'calendar', 'caseFirst', 'collation', 'hourCycle', 'language', 'numberingSystem', 'numeric', 'region', 'script', 'variants'];
+const PARTS = ['baseName', 'calendar', 'caseFirst', 'collation', 'firstDayOfWeek', 'hourCycle', 'language', 'numberingSystem', 'numeric', 'region', 'script', 'variants'];
 const LISTS = ['getCalendars', 'getCollations', 'getHourCycles', 'getNumberingSystems', 'getTimeZones', 'getTextInfo', 'getWeekInfo'];
 const locale = (tag, options) => {
   const l = new Intl.Locale(tag, options), o = { tag: l.toString(), max: l.maximize().toString(), min: l.minimize().toString(), lists: {} };
