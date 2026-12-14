@@ -67,6 +67,18 @@ python3 tools/pack-assets.py --runtime out packed
 ./packed/ks-serve --engine packed/ks-engine --assets packed/assets --port 0
 ```
 
+For the [prerelease](releases/v0.1.0-alpha.1/README.md), the archive
+builder checks the packed files against the hashes recorded after testing.
+From the tagged checkout, pass the exact runtime that was measured on the
+target system. Repacking on a different distribution can change font bytes.
+
+```sh
+python3 tools/package-prerelease.py v0.1.0-alpha.1 linux-x64 --runtime packed
+```
+
+The archive and its SHA-256 checksum go in `out/`. For a new build, use
+the packed directory directly until its own test results have been recorded.
+
 Keep the packed assets and executable from the same build together.
 To pack just the data files, use `python3 tools/pack-assets.py out/assets out/packed`.
 The packer replaces each unchanged embedded script with its 32-byte

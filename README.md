@@ -8,6 +8,8 @@ and renders the result in a native Linux process.
 Use it with **trusted local pages only**. The native host connects to loopback
 and has not been independently reviewed for public browsing.
 
+[Download v0.1.0-alpha.1 for Linux x64](https://github.com/mewhhaha/goose-surf/releases/tag/v0.1.0-alpha.1) · [Test results and known gaps](docs/releases/v0.1.0-alpha.1/README.md)
+
 ## Benchmark highlights
 
 <!-- benchmarks:highlights -->
@@ -83,6 +85,37 @@ On Linux x86-64 you’ll need AVX2 and BMI2, a kernel with Landlock and seccomp,
 and Node.js with npm for the Playwright example. We tested with Node 24.
 The browser runs its own JavaScript engine.
 
+### Try the prerelease
+
+**Avoid Playwright trial actions in this alpha.** A click with `trial: true`
+can fire the click and change the page.
+
+Download the archive and its matching `.sha256` file from the
+[GitHub prerelease](https://github.com/mewhhaha/goose-surf/releases/tag/v0.1.0-alpha.1).
+Choose the Ubuntu 24.04 build for ICU 74 and OpenSSL 3. The other Linux
+build targets libsoup 3.8, ICU 78 and OpenSSL 4. See the
+[package guide](docs/releases/v0.1.0-alpha.1/PACKAGE.md) for runtime libraries.
+
+On Ubuntu 24.04, run these commands from the download directory.
+
+```sh
+name=goose-surf-0.1.0-alpha.1-ubuntu-24.04-x64
+sha256sum --check "$name.tar.gz.sha256"
+tar -xzf "$name.tar.gz"
+cd "$name"
+./tools/check-runtime
+npm ci --prefix examples --ignore-scripts --no-audit --no-fund
+node examples/screenshot.mjs
+```
+
+Open **`out/first.png`**. The button should read **Clicked!**.
+The [example](examples/screenshot.mjs) starts the browser on an available
+port, clicks the button, waits for the page to update and shuts down the host.
+Change the HTML in `page.setContent()` or use `page.goto('http://127.0.0.1:3000')`
+to try your own local app.
+
+### Build from source
+
 Install the build dependencies on Ubuntu, or see the [full list](docs/native.md#build-requirements) for other distributions.
 
 ```sh
@@ -100,12 +133,6 @@ bash build.sh --browser
 npm ci --prefix examples
 node examples/screenshot.mjs
 ```
-
-Open **`out/first.png`**. The button should read **Clicked!**.
-The [example](examples/screenshot.mjs) starts the browser on an available
-port, clicks the button, waits for the page to update and shuts down the host.
-Change the HTML in `page.setContent()` or use `page.goto('http://127.0.0.1:3000')`
-to try your own local app.
 
 ### Connect an existing test suite
 

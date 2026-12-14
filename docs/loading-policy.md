@@ -38,7 +38,11 @@ establish that boundary.
 
 ## Local evidence for independent review
 
-The candidate engine and host come from
+The [v0.1.0-alpha.1 scorecard](releases/v0.1.0-alpha.1/README.md)
+records local checks on both Linux packages at `803a908`. An independent
+review of isolation is still open.
+
+Earlier checks used the engine and host from
 [`715000b`](https://github.com/mewhhaha/goose-surf/commit/715000b94fe83804ddb0e8c89dd8be15bc0a05b0).
 The platform was x86-64 Linux 7.3.8-1-cachyos with GooseW 2026.6-1,
 Clang 23.1.5, libsoup 3.8.1, json-c 0.19, libcrypto 4.1.1, ICU 78.3

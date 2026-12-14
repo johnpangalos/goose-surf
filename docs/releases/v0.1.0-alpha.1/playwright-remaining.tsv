@@ -1,0 +1,142 @@
+test	linux-x64	ubuntu-24.04-x64	kitesurfExpected
+frame-evaluate.spec.ts::should allow cross-frame element handles	failed	failed	SKIP
+frame-evaluate.spec.ts::should work in iframes that failed initial navigation	failed	failed	FAIL
+frame-evaluate.spec.ts::should work in iframes that interrupted initial javascript url navigation	failed	failed	FAIL
+frame-hierarchy.spec.ts::should refuse to display x-frame-options:deny iframe	timedOut	timedOut	SKIP
+interception.spec.ts::should intercept after a service worker	failed	failed	FAIL
+interception.spec.ts::should intercept blob url requests	skipped	skipped	SKIP
+jshandle-to-string.spec.ts::should work with different subtypes @smoke	failed	failed	FAIL
+page-add-locator-handler.spec.ts::should throw when handler times out	failed	failed	PASS
+page-add-locator-handler.spec.ts::should work	failed	failed	PASS
+page-add-locator-handler.spec.ts::should work with a custom check	failed	failed	PASS
+page-add-locator-handler.spec.ts::should work with locator.hover()	failed	failed	PASS
+page-add-locator-handler.spec.ts::should work with times: option	failed	failed	PASS
+page-aria-snapshot-ai.spec.ts::should generate refs	failed	failed	PASS
+page-aria-snapshot-ai.spec.ts::should limit depth	failed	failed	PASS
+page-aria-snapshot-ai.spec.ts::should mark iframe as active when it contains focused element	failed	failed	SKIP
+page-aria-snapshot-ai.spec.ts::should persist iframe references	failed	failed	FAIL
+page-aria-snapshot-ai.spec.ts::should re-number refs across navigations but not same-document navigations	failed	failed	PASS
+page-aria-snapshot-ai.spec.ts::should snapshot a locator inside a frameset frame	failed	failed	FAIL
+page-aria-snapshot-ai.spec.ts::should snapshot frameset pages	failed	failed	FAIL
+page-aria-snapshot-ai.spec.ts::should stitch iframes inside a frameset frame	failed	failed	FAIL
+page-aria-snapshot-ai.spec.ts::should stitch nested frameset documents	failed	failed	FAIL
+page-aria-snapshot-ai.spec.ts::should support many properties on iframes	failed	failed	SKIP
+page-aria-snapshot-ai.spec.ts::should update active element on focus	failed	failed	PASS
+page-autowaiting-no-hang.spec.ts::assigning location to about:blank	failed	failed	PASS
+page-autowaiting-no-hang.spec.ts::assigning location to about:blank after non-about:blank	failed	failed	PASS
+page-check.spec.ts::trial run should not check	failed	failed	PASS
+page-check.spec.ts::trial run should not uncheck	failed	failed	PASS
+page-click-scroll.spec.ts::should scroll into view display:contents	failed	failed	FAIL
+page-click-scroll.spec.ts::should scroll into view display:contents with position	skipped	skipped	SKIP
+page-click.spec.ts::should click button inside frameset	timedOut	timedOut	FAIL
+page-click.spec.ts::should click in a transformed iframe	failed	failed	SKIP
+page-click.spec.ts::should click the button when window.innerWidth is corrupted	timedOut	timedOut	SKIP
+page-click.spec.ts::should click the button with fixed position inside an iframe	skipped	skipped	SKIP
+page-click.spec.ts::should not wait with noAutoWaiting 2	failed	failed	PASS
+page-click.spec.ts::should wait for becoming hit target with trial run	failed	failed	PASS
+page-click.spec.ts::trial run should not click	failed	failed	PASS
+page-click.spec.ts::trial run should not double click	failed	failed	PASS
+page-drag.spec.ts::Drag and drop › iframe › should drag into an iframe	skipped	skipped	SKIP
+page-drag.spec.ts::Drag and drop › iframe › should drag out of an iframe	skipped	skipped	SKIP
+page-drag.spec.ts::Drag and drop › should cancel on escape	failed	failed	FAIL
+page-drag.spec.ts::Drag and drop › should not send dragover on the first mousemove	failed	failed	FAIL
+page-drag.spec.ts::Drag and drop › should respect the drop effect	failed	failed	FAIL
+page-drag.spec.ts::Drag and drop › should send the right events	failed	failed	FAIL
+page-drag.spec.ts::Drag and drop › should work inside iframe	failed	failed	FAIL
+page-emulate-media.spec.ts::should emulate contrast 	failed	failed	FAIL
+page-emulate-media.spec.ts::should emulate forcedColors 	failed	failed	FAIL
+page-emulate-media.spec.ts::should keep reduced motion and color emulation after reload	failed	failed	FAIL
+page-evaluate.spec.ts::promise collected	timedOut	timedOut	SKIP
+page-evaluate.spec.ts::should not throw an error when evaluation does a synchronous navigation and returns an object	failed	failed	PASS
+page-evaluate.spec.ts::should not throw an error when evaluation does a synchronous navigation and returns undefined	failed	failed	PASS
+page-evaluate.spec.ts::should not use Array.prototype.toJSON when evaluating	failed	failed	FAIL
+page-evaluate.spec.ts::should throw a nice error after a navigation	failed	failed	PASS
+page-evaluate.spec.ts::should throw for too deep reference chain	failed	failed	FAIL
+page-evaluate.spec.ts::should throw for too deep reference chain 2	failed	failed	FAIL
+page-evaluate.spec.ts::should transfer 100Mb of data from page to node.js	failed	failed	SKIP
+page-evaluate.spec.ts::should work with a using declaration	failed	failed	FAIL
+page-evaluate.spec.ts::should work with busted Array.prototype.map/push	timedOut	timedOut	SKIP
+page-event-console.spec.ts::should use object previews for errors	failed	failed	FAIL
+page-event-network.spec.ts::Page.Events.RequestFailed @smoke	failed	failed	FAIL
+page-event-network.spec.ts::should resolve responses after a navigation	skipped	skipped	SKIP
+page-event-pageerror.spec.ts::should contain the Error.name property	failed	failed	SKIP
+page-event-pageerror.spec.ts::should support an empty Error.name property	failed	failed	SKIP
+page-event-request.spec.ts::should finish 204 request	skipped	skipped	SKIP
+page-event-request.spec.ts::should report requests and responses handled by service worker with routing	timedOut	timedOut	FAIL
+page-expose-function.spec.ts::should work with busted Array.prototype.map/push	timedOut	timedOut	SKIP
+page-filechooser.spec.ts::should not throw when frame is detached immediately	failed	failed	SKIP
+page-filechooser.spec.ts::should upload multiple large files	failed	failed	SKIP
+page-fill.spec.ts::should be able to fill when focus is in the wrong frame	timedOut	timedOut	SKIP
+page-fill.spec.ts::should fill contenteditable	timedOut	timedOut	SKIP
+page-fill.spec.ts::should fill contenteditable with new lines	timedOut	timedOut	SKIP
+page-fill.spec.ts::should not double-fill in contenteditable with beforeinput handler in Firefox	timedOut	timedOut	SKIP
+page-focus.spec.ts::should traverse only form elements	skipped	skipped	SKIP
+page-focus.spec.ts::tab should cycle between document elements and browser	skipped	skipped	SKIP
+page-focus.spec.ts::tab should cycle between single input and browser	skipped	skipped	SKIP
+page-goto.spec.ts::js redirect overrides url bar navigation 	failed	failed	SKIP
+page-goto.spec.ts::should fail when navigating to bad SSL	failed	failed	FAIL
+page-goto.spec.ts::should fail when navigating to bad SSL after redirects	failed	failed	FAIL
+page-goto.spec.ts::should fail when replaced by another navigation	failed	failed	FAIL
+page-goto.spec.ts::should work with file URL	failed	failed	FAIL
+page-goto.spec.ts::should work with file URL with subframes	failed	failed	FAIL
+page-history.spec.ts::page.goBack should work for file urls	failed	failed	FAIL
+page-keyboard.spec.ts::should expose keyIdentifier in webkit	skipped	skipped	SKIP
+page-keyboard.spec.ts::should move to the start of the document	skipped	skipped	SKIP
+page-keyboard.spec.ts::should support MacOS shortcuts	skipped	skipped	SKIP
+page-keyboard.spec.ts::should support undo-redo	failed	failed	SKIP
+page-keyboard.spec.ts::should type repeatedly in contenteditable in shadow dom	failed	failed	FAIL
+page-keyboard.spec.ts::should type repeatedly in contenteditable in shadow dom with nested elements	failed	failed	FAIL
+page-mouse.spec.ts::should always round down	failed	failed	FAIL
+page-mouse.spec.ts::should track hover across iframe boundaries	failed	failed	SKIP
+page-network-request.spec.ts::page.reload return 304 status code	failed	failed	FAIL
+page-network-request.spec.ts::should get the same headers as the server	failed	failed	FAIL
+page-network-request.spec.ts::should get the same headers as the server CORS	failed	failed	FAIL
+page-network-request.spec.ts::should handle mixed-content blocked requests	failed	failed	SKIP
+page-network-request.spec.ts::should not return allHeaders() until they are available	failed	failed	FAIL
+page-network-request.spec.ts::should report raw headers	failed	failed	FAIL
+page-network-request.spec.ts::should work with binary post data	timedOut	timedOut	FAIL
+page-network-request.spec.ts::should work with binary post data and interception	timedOut	timedOut	FAIL
+page-network-response.spec.ts::should provide a Response with a file URL	failed	failed	FAIL
+page-network-response.spec.ts::should report all headers	failed	failed	FAIL
+page-network-response.spec.ts::should report if request was fromServiceWorker	failed	failed	SKIP
+page-network-response.spec.ts::should report multiple set-cookie headers	failed	failed	FAIL
+page-network-response.spec.ts::should return body for prefetch script	timedOut	timedOut	SKIP
+page-network-response.spec.ts::should return non-utf8 body even when content-type says utf8	skipped	skipped	SKIP
+page-network-sizes.spec.ts::should handle redirects	failed	failed	FAIL
+page-network-sizes.spec.ts::should have correct responseBodySize for 404 with content	skipped	skipped	SKIP
+page-network-sizes.spec.ts::should have the correct responseBodySize	failed	failed	FAIL
+page-network-sizes.spec.ts::should have the correct responseBodySize for chunked request	failed	failed	FAIL
+page-network-sizes.spec.ts::should have the correct responseBodySize with gzip compression	failed	failed	PASS
+page-network-sizes.spec.ts::should return sizes without hanging	skipped	skipped	SKIP
+page-network-sizes.spec.ts::should set bodySize, headersSize, and transferSize	failed	failed	FAIL
+page-network-sizes.spec.ts::should work with 200 status code	failed	failed	FAIL
+page-network-sizes.spec.ts::should work with 401 status code	failed	failed	FAIL
+page-network-sizes.spec.ts::should work with 404 status code	failed	failed	FAIL
+page-network-sizes.spec.ts::should work with 500 status code	failed	failed	FAIL
+page-request-continue.spec.ts::continue should drop content-length on redirects	failed	failed	FAIL
+page-request-continue.spec.ts::continue should not override cookie	failed	failed	FAIL
+page-request-continue.spec.ts::continue should not propagate cookie override to redirects	failed	failed	FAIL
+page-request-continue.spec.ts::continue with headers should send fresh cookie after a redirect	failed	failed	FAIL
+page-request-continue.spec.ts::continue with headers should send fresh cookie from the browser cookie store	failed	failed	FAIL
+page-request-continue.spec.ts::should continue preload link requests	timedOut	timedOut	SKIP
+page-request-continue.spec.ts::should respect set-cookie in redirect response	failed	failed	FAIL
+page-request-fulfill.spec.ts::should fulfill preload link requests	timedOut	timedOut	SKIP
+page-request-intercept.spec.ts::should intercept multipart/form-data request body	skipped	skipped	SKIP
+page-route.spec.ts::should not fulfill with redirect status	skipped	skipped	SKIP
+page-route.spec.ts::should not override cookie header	failed	failed	FAIL
+page-route.spec.ts::should work with custom referer headers	failed	failed	FAIL
+page-set-content.spec.ts::should handle timeout properly 2	failed	failed	PASS
+page-set-input-files.spec.ts::should detect mime type	timedOut	timedOut	FAIL
+page-set-input-files.spec.ts::should upload a folder	failed	failed	FAIL
+page-set-input-files.spec.ts::should upload large file	failed	failed	FAIL
+page-set-input-files.spec.ts::should upload large file with relative path	failed	failed	FAIL
+page-wait-for-load-state.spec.ts::should wait for load state of empty url popup	failed	failed	FAIL
+page-wait-for-navigation.spec.ts::should work when subframe issues window.stop()	failed	failed	SKIP
+page-wait-for-navigation.spec.ts::should work with clicking on links which do not commit navigation	failed	failed	FAIL
+workers.spec.ts::should attribute network activity for worker inside iframe to the iframe	skipped	skipped	SKIP
+workers.spec.ts::should report and intercept network from nested worker	failed	failed	SKIP
+workers.spec.ts::should report worker script as network request after redirect	skipped	skipped	SKIP
+workers.spec.ts::should resolve worker script allHeaders in iframe	skipped	skipped	SKIP
+workers.spec.ts::should resolve worker script allHeaders in main frame	failed	failed	FAIL
+workers.spec.ts::should resolve worker script allHeaders in nested worker inside iframe	failed	failed	SKIP
+workers.spec.ts::should support offline	failed	failed	SKIP

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Run from the extracted prerelease or a checkout with a native out/ build.
+set -euo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+if [[ $(uname -sm) != 'Linux x86_64' ]]; then
+    echo 'Goose Surf requires Linux x86-64.' >&2
+    exit 1
+fi
+for feature in avx2 bmi2; do
+    if ! grep -qw "$feature" /proc/cpuinfo; then
+        echo "This build requires the $feature CPU feature." >&2
+        exit 1
+    fi
+done
+if [[ -f SHA256SUMS ]]; then
+    sha256sum --quiet --check SHA256SUMS
+    echo 'Packaged files match SHA256SUMS.'
+fi
+# ldd alone misses unresolved functions in older versions of libsoup.
+check_links() {
+    local file=$1 result
+    if [[ ! -f $file ]]; then
+        echo "Missing $file" >&2
+        return 1
+    fi
+    if ! result=$(ldd -r "$file" 2>&1) || grep -Eq 'not found|undefined symbol' <<<"$result"; then
+        echo "Unresolved libraries or symbols for $file" >&2
+        grep -m 4 -E 'not found|undefined symbol' <<<"$result" >&2 || echo "$result" >&2
+        return 1
+    fi
+}
+for executable in out/ks-serve out/ks-engine; do
+    if [[ ! -x $executable ]]; then
+        echo "Missing executable $executable" >&2
+        exit 1
+    fi
+    check_links "$executable" || exit 1
+done
+echo 'The host and engine can resolve their linked libraries.'
+failed=0
+for service in font intl crypto graphics; do
+    if check_links "out/ks-modules/$service.so"; then
+        echo "  $service available"
+    else
+        failed=1
+    fi
+done
+if (( failed )); then
+    echo 'Some optional services are unavailable. See the package README for library versions.' >&2
+    exit 2
+fi
+echo 'Run the screenshot example to test browser startup and rendering.'

@@ -3,7 +3,10 @@
 //   node test/playwright-suite.mjs [--list] [spec or id substring...]
 // PLAYWRIGHT_SRC is a built Playwright checkout with upstream Kitesurf's patch
 // applied; KITESURF_SRC an upstream Kitesurf checkout (for its expectations).
+// Set KS_HOST to a native host executable to test a packaged browser.
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,8 +20,19 @@ const expectations = json(join(upstream, 'tests/pw-expectations.json'));
 const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const flags = process.argv.slice(2).filter(a => a.startsWith('--'));
 
-const host = spawn(process.execPath, [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url)), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
-const endpoint = /ws:\S+/.exec(await new Promise(f => host.stdout.once('data', d => f(String(d)))))[0];
+const native = process.env.KS_HOST;
+const args = native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))];
+const host = spawn(native || process.execPath, [...args, '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+const lines = createInterface({ input: host.stdout });
+const endpoint = await Promise.race([
+  once(lines, 'line').then(([line]) => /ws:\S+/.exec(line)?.[0]),
+  once(host, 'exit').then(() => null),
+]);
+lines.close();
+if (!endpoint) {
+  host.kill();
+  throw new Error('Browser exited or returned no CDP endpoint at startup');
+}
 const out = mkdtempSync(join(tmpdir(), 'ks-pw-'));
 const report = join(out, 'report.json');
 const files = specs.filter(s => !words.length || words.some(w => s.file.includes(w) || w.startsWith(s.file))).map(s => s.file);

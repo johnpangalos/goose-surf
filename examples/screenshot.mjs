@@ -1,4 +1,4 @@
-// Run from the repository root after building the native host.
+// Run from the extracted archive or a checkout with the native host built.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chromium } from 'playwright-core';
@@ -12,7 +12,7 @@ let browser;
 try {
   const { value: first } = await lines[Symbol.asyncIterator]().next();
   const endpoint = first?.match(/ws:\/\/\S+/)?.[0];
-  if (!endpoint) throw new Error('Could not start out/ks-serve. Run KS_NATIVE_HOST=1 bash build.sh first.');
+  if (!endpoint) throw new Error('Could not start out/ks-serve. Run ./tools/check-runtime from the browser directory.');
   browser = await chromium.connectOverCDP(endpoint);
   const page = await browser.newPage({ viewport: { width: 720, height: 360 } });
   await page.setContent(`<!doctype html>

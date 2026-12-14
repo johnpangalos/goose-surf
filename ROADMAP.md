@@ -7,6 +7,12 @@ accepts input through Playwright and Puppeteer over WebSocket CDP. Use
 with trusted fixtures. Public browsing and untrusted input remain outside
 the verified boundary.
 
+The [v0.1.0-alpha.1 scorecard](docs/releases/v0.1.0-alpha.1/README.md)
+compares both native packages with the development host and lists the
+remaining test cases by name. Both packages passed **2,319 of 2,460**
+Playwright cases, including **1,862 of 1,884** expected by Kitesurf.
+Avoid Playwright trial actions on this version. They can change the page.
+
 ## Acceptance record
 
 | Area | Verified result | Evidence |
@@ -14,13 +20,13 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 157 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 231 local Playwright cases pass on both native packages and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 196 have handlers and 1 is acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | On the first attempt 11,305 of 12,862 files passed, including 9,648 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | On the first attempt 11,442 of 12,862 files passed, including 9,651 of 9,695 expected by Kitesurf. The packaged Linux engine ran with the Node host. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -48,8 +54,8 @@ shared VM.
 
 ### Local application checks
 
-The packaged browser at `754d475` passed **all seven interactions**.
-Each of the 14 screenshots was stable, and the harness reported no
+Both Linux packages at `803a908` passed **all seven interactions**.
+Each run produced 14 stable screenshots, and the harness reported no
 script or action errors.
 
 In seven local applications at `e7852c5` in the fixture workspace,
@@ -120,8 +126,10 @@ Across 313 resize, intersection, animation-frame and CSSOM View files,
 
 The browser passed 2,993 of 2,993 selected synchronous Test262 array and
 descriptor tests at `7a61d61`. At `71b26e4` it passed 1,093 of 1,353
-internationalization tests, up from 933 on the same selection. These
-selections cover only part of Test262.
+internationalization tests, up from 933 on the same selection. At `803a908`,
+the packaged Linux browser passed **1,279 of 1,353**. Of the [74 remaining
+cases](docs/releases/v0.1.0-alpha.1/intl-remaining.tsv), 66 reported a
+missing `Temporal` global. These selections cover only part of Test262.
 
 At `f978952`, a fresh browser package passed the seven live app checks
 and both recorded site checks above. The standalone interpreter matched
@@ -166,6 +174,12 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
+At `803a908`, the packaged page engine passed **89.0%** of the selected
+files and **99.5%** of Kitesurf’s expected passes on the first attempt.
+Among those expected passes, 39 files failed, four reported errors
+and one lost its evaluation context during navigation. The runner counts
+that last case as a crash. See the [complete list of remaining files](docs/releases/v0.1.0-alpha.1/wpt-remaining.tsv).
+
 At `c82905c`, Goose passed 87.9% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.5% of the expected passes. The
 [run record](docs/wpt-frame-callbacks.json) includes the revisions, runner
@@ -200,6 +214,7 @@ Each file counts once regardless of how many assertions it contains.
 | With ten results replaced by their rerun | 11,292 | 1,412 | 122 | 35 | 1 | 9,647 |
 | [First attempt](docs/wpt-frame-callbacks.json) at `c82905c` | 11,305 | 1,409 | 112 | 35 | 1 | 9,648 |
 | With two results replaced by their rerun | 11,307 | 1,409 | 110 | 35 | 1 | 9,649 |
+| [Alpha 1 first attempt](docs/releases/v0.1.0-alpha.1/metrics.json) at `803a908` | 11,442 | 1,279 | 103 | 37 | 1 | 9,651 |
 
 At `c82905c`, the first run used four workers and 59 seconds per file.
 A background image interpolation and a WebAssembly SIMD test passed on

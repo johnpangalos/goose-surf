@@ -1,0 +1,389 @@
+{
+  "version": "v0.1.0-alpha.1",
+  "engine": "803a908b232f339ab3584ef7609411fdf6ea630e",
+  "benchmarks": "c89baeedb65eec334c3ecdbde18db85e55aede70",
+  "measured": "2026-12-14",
+  "scope": "Trusted local fixtures on Linux x86-64",
+  "packages": {
+    "linux-x64": {
+      "testedOn": "CachyOS",
+      "libraries": "libsoup 3.8.1, ICU 78, OpenSSL 4",
+      "installedBytes": 12172046,
+      "manifestSha256": "cd3ef563a663a76f7ecbc2a319dcc12e4d0a41081168fcccb718b38976047845",
+      "nativeFeatures": {
+        "passed": 231,
+        "total": 231
+      },
+      "localApps": {
+        "passed": 7,
+        "total": 7,
+        "stableCaptures": 14
+      },
+      "checks": [
+        "example screenshot",
+        "origin restrictions",
+        "native limits and recovery"
+      ]
+    },
+    "ubuntu-24.04-x64": {
+      "testedOn": "Ubuntu 24.04",
+      "libraries": "libsoup 3.4.4, ICU 74, OpenSSL 3",
+      "installedBytes": 12098405,
+      "manifestSha256": "d4519127b41bd600ff8ff4ca187213c64282873e405a240003b554489006cb8e",
+      "nativeFeatures": {
+        "passed": 231,
+        "total": 231
+      },
+      "localApps": {
+        "passed": 7,
+        "total": 7,
+        "stableCaptures": 14
+      },
+      "checks": [
+        "example screenshot",
+        "origin restrictions",
+        "native limits and recovery"
+      ]
+    }
+  },
+  "localApplications": [
+    "Contact Sheet",
+    "Photo archive",
+    "Flight log",
+    "Field notebook",
+    "Run My Wasm validation",
+    "Share keyboard navigation",
+    "Rotary"
+  ],
+  "recordedResponses": {
+    "youtube": {
+      "platform": "linux-x64",
+      "network": "disabled",
+      "loadComplete": true,
+      "first": 20,
+      "last": 20,
+      "expected": 20,
+      "scriptErrors": 0
+    },
+    "twitch": {
+      "platform": "linux-x64",
+      "network": "disabled",
+      "loadComplete": true,
+      "first": 90,
+      "last": 90,
+      "expected": 90,
+      "scriptErrors": 1,
+      "limitation": "An uncaptured worker import also failed in Chromium. Playback was not tested."
+    }
+  },
+  "otherChecks": {
+    "nodeFeatures": {
+      "passed": 231,
+      "total": 231
+    },
+    "layoutSuites": {
+      "passed": 28,
+      "total": 28
+    },
+    "retainedFrames": {
+      "matchedFullRedraw": 618,
+      "total": 618
+    },
+    "todoExamples": {
+      "playwright": 3,
+      "puppeteer": 3,
+      "total": 6
+    },
+    "cdpInventory": {
+      "handlers": 196,
+      "total": 197,
+      "acknowledged": [
+        "Target.setRemoteLocations"
+      ]
+    }
+  },
+  "intl402": {
+    "platform": "linux-x64",
+    "test262": "feba3add9e5c6956027c5bf699adc8099688bf70",
+    "selection": "Selected positive synchronous script cases",
+    "passed": 1279,
+    "total": 1353,
+    "remaining": {
+      "Temporal unavailable": 66,
+      "Test failure": 8
+    }
+  },
+  "playwright": {
+    "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "playwright": "e3950d9c140d007bd52853b45813c6274b24e36f",
+    "workers": 4,
+    "timeoutMs": 30000,
+    "linuxNative": {
+      "total": 2460,
+      "actual": {
+        "failed": 103,
+        "passed": 2319,
+        "skipped": 21,
+        "timedOut": 17
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1862,
+      "additionalPasses": 457,
+      "remainingUpstreamPasses": 22
+    },
+    "node": {
+      "total": 2460,
+      "actual": {
+        "failed": 87,
+        "passed": 2339,
+        "skipped": 21,
+        "timedOut": 13
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1868,
+      "additionalPasses": 471,
+      "remainingUpstreamPasses": 16
+    },
+    "ubuntuNative": {
+      "total": 2460,
+      "actual": {
+        "failed": 103,
+        "passed": 2319,
+        "skipped": 21,
+        "timedOut": 17
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1862,
+      "additionalPasses": 457,
+      "remainingUpstreamPasses": 22
+    }
+  },
+  "performance": {
+    "platform": "linux-x64",
+    "referenceEngine": "b2d7a5f",
+    "machine": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
+    "referenceMode": "cached",
+    "chromium": "Google Chrome for Testing 159.0.8154.6",
+    "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
+    "tasks": 24,
+    "fastest": 20,
+    "lowestPss": 24,
+    "slower": [
+      {
+        "task": "dom",
+        "milliseconds": {
+          "goose": 12.44,
+          "chromium": 7.95,
+          "kitesurf": 199.54
+        },
+        "behindFastestMs": 4.49
+      },
+      {
+        "task": "app",
+        "milliseconds": {
+          "goose": 16.01,
+          "chromium": 8.1,
+          "kitesurf": 167.78
+        },
+        "behindFastestMs": 7.91
+      },
+      {
+        "task": "typedInputs",
+        "milliseconds": {
+          "goose": 5.08,
+          "chromium": 4.73,
+          "kitesurf": 94.19
+        },
+        "behindFastestMs": 0.35
+      },
+      {
+        "task": "wasmDecode",
+        "milliseconds": {
+          "goose": 7.09,
+          "chromium": 3.94,
+          "kitesurf": 94.66
+        },
+        "behindFastestMs": 3.15
+      }
+    ],
+    "liveCapture": {
+      "goose": {
+        "distinct": 179,
+        "fps": 63.35,
+        "p95GapMs": 20.39,
+        "cpuPerDistinctMs": 3.95,
+        "pssMiB": 25.88
+      },
+      "chromium": {
+        "distinct": 179,
+        "fps": 60.06,
+        "p95GapMs": 17.69,
+        "cpuPerDistinctMs": 3.46,
+        "pssMiB": 181.23
+      },
+      "kitesurf": {
+        "distinct": 180,
+        "fps": 62.5,
+        "p95GapMs": 17.98,
+        "cpuPerDistinctMs": 4.32,
+        "pssMiB": 702.95
+      }
+    },
+    "script": {
+      "goose": {
+        "elapsedMs": 11.57,
+        "pssMiB": 19.67
+      },
+      "chromium": {
+        "elapsedMs": 45.83,
+        "pssMiB": 187.02
+      },
+      "kitesurf": {
+        "elapsedMs": 215.79,
+        "pssMiB": 578.67
+      }
+    }
+  },
+  "wpt": {
+    "adapter": "Node host with the packaged Linux page engine",
+    "checkout": "ed5a113c628a2fe255aad1861b2b6e6c230b1817",
+    "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "workers": 5,
+    "timeoutMs": 31000,
+    "firstAttempt": {
+      "total": 12862,
+      "actual": {
+        "CRASH": 1,
+        "ERROR": 37,
+        "FAIL": 1279,
+        "PASS": 11442,
+        "TIMEOUT": 103
+      },
+      "upstreamPass": 9695,
+      "bothPass": 9651,
+      "additionalPasses": 1791,
+      "remainingUpstreamPasses": 44,
+      "remainingUpstreamByStatus": {
+        "CRASH": 1,
+        "ERROR": 4,
+        "FAIL": 39
+      },
+      "reportedCrash": {
+        "path": "/html/semantics/document-metadata/the-link-element/link-error-handler-triggers-abort-crash.html",
+        "reason": "The runner lost its execution context during navigation. A process exit has not been confirmed."
+      }
+    },
+    "remainingByDirectory": {
+      "FileAPI": 7,
+      "IndexedDB": 2,
+      "WebCryptoAPI": 17,
+      "close-watcher": 3,
+      "console": 6,
+      "cookiestore": 2,
+      "cors": 4,
+      "css/CSS2": 38,
+      "css/css-anchor-position": 12,
+      "css/css-backgrounds": 9,
+      "css/css-borders": 31,
+      "css/css-box": 3,
+      "css/css-break": 18,
+      "css/css-cascade": 1,
+      "css/css-color": 10,
+      "css/css-conditional": 4,
+      "css/css-content": 2,
+      "css/css-counter-styles": 1,
+      "css/css-display": 7,
+      "css/css-flexbox": 5,
+      "css/css-font-loading": 1,
+      "css/css-fonts": 8,
+      "css/css-gaps": 2,
+      "css/css-grid": 87,
+      "css/css-images": 5,
+      "css/css-inline": 2,
+      "css/css-lists": 30,
+      "css/css-masking": 15,
+      "css/css-mixins": 8,
+      "css/css-multicol": 7,
+      "css/css-overflow": 10,
+      "css/css-page": 3,
+      "css/css-position": 40,
+      "css/css-pseudo": 7,
+      "css/css-ruby": 9,
+      "css/css-sizing": 9,
+      "css/css-syntax": 1,
+      "css/css-tables": 1,
+      "css/css-text": 15,
+      "css/css-text-decor": 3,
+      "css/css-transforms": 1,
+      "css/css-typed-om": 5,
+      "css/css-ui": 12,
+      "css/css-values": 56,
+      "css/css-variables": 13,
+      "css/css-writing-modes": 1,
+      "css/cssom": 4,
+      "css/cssom-view": 11,
+      "css/filter-effects": 11,
+      "css/geometry": 3,
+      "css/mediaqueries": 1,
+      "css/printing": 2,
+      "css/selectors": 1,
+      "dom": 3,
+      "dom/events": 23,
+      "dom/nodes": 12,
+      "domparsing": 12,
+      "editing": 102,
+      "fetch": 117,
+      "geolocation": 1,
+      "hr-time": 5,
+      "html/browsers": 14,
+      "html/canvas": 61,
+      "html/dom": 24,
+      "html/editing": 1,
+      "html/infrastructure": 3,
+      "html/interaction": 1,
+      "html/rendering": 9,
+      "html/semantics": 117,
+      "html/syntax": 3,
+      "html/webappapis": 13,
+      "input-events": 9,
+      "intersection-observer": 35,
+      "mathml": 4,
+      "mimesniff": 2,
+      "navigation-timing": 1,
+      "payment-request": 1,
+      "performance-timeline": 5,
+      "pointerevents": 1,
+      "quirks": 27,
+      "resource-timing": 2,
+      "sanitizer-api": 1,
+      "scroll-animations": 1,
+      "selection": 33,
+      "shadow-dom": 22,
+      "streams": 12,
+      "svg": 2,
+      "svg/coordinate-systems": 2,
+      "svg/types": 1,
+      "touch-events": 1,
+      "uievents": 12,
+      "url": 4,
+      "wai-aria": 1,
+      "wasm/core": 2,
+      "wasm/jsapi": 68,
+      "wasm/serialization": 6,
+      "wasm/webapi": 2,
+      "web-animations": 1,
+      "webaudio": 1,
+      "webauthn": 1,
+      "webcodecs": 2,
+      "webgl": 2,
+      "webidl": 22,
+      "webmcp": 16,
+      "webmessaging": 20,
+      "webnn": 2,
+      "websockets": 4,
+      "webvtt": 1,
+      "workers": 1,
+      "xhr": 3
+    }
+  }
+}
