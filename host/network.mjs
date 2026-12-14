@@ -3,10 +3,41 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
 import { textOf } from './encoding.mjs';
 import { site } from './cookies.mjs';
+import { rawFetch } from './raw-http.mjs';
 
-// How many body bytes a fetch received, before decompression.
+// How many body bytes a fetch received, before decompression, plus raw wire headers.
 const fetching = new AsyncLocalStorage(), counters = new WeakMap();
 subscribe('undici:request:create', ({ request }) => { const c = fetching.getStore(); if (c) counters.set(request, c); });
+subscribe('undici:client:sendHeaders', ({ request, headers }) => {
+  const c = counters.get(request);
+  if (!c || typeof headers !== 'string') return;
+  const lines = headers.split('\r\n');
+  const out = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const colon = line.indexOf(':');
+    if (colon > 0) out.push([line.slice(0, colon), line.slice(colon + 1).replace(/^[\t ]+/, '')]);
+  }
+  c.rawRequestHeaders = out;
+});
+subscribe('undici:request:headers', ({ request, response }) => {
+  const c = counters.get(request);
+  if (!c || !response) return;
+  const raw = [];
+  const list = response.headers || [];
+  let text = `HTTP/1.1 ${response.statusCode} ${response.statusText || ''}\r\n`;
+  for (let i = 0; i + 1 < list.length; i += 2) {
+    const k = Buffer.isBuffer(list[i]) ? list[i].toString('latin1') : String(list[i]);
+    const v = Buffer.isBuffer(list[i + 1]) ? list[i + 1].toString('latin1') : String(list[i + 1]);
+    raw.push([k, v]);
+    text += `${k}: ${v}\r\n`;
+  }
+  text += '\r\n';
+  c.rawResponseHeaders = raw;
+  c.headersText = text;
+  c.headerBytes = text.length;
+});
 subscribe('undici:request:bodyChunkReceived', ({ request, chunk }) => { const c = counters.get(request); if (c) { c.bytes += chunk.length; c.framing += chunk.length.toString(16).length + 4; } });
 
 // Ports no page may reach.
@@ -24,8 +55,10 @@ const ACCEPT = {
 // Headers a page may not set.
 const FORBIDDEN = /^(accept-charset|accept-encoding|access-control-request-.*|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|proxy-.*|sec-.*)$/i;
 
-const errorText = e => {
+const errorText = (e, beforeHeaders = false) => {
   const code = e?.cause?.code ?? e?.code;
+  if (code === 'EMPTY_RESPONSE' || (beforeHeaders && code === 'UND_ERR_SOCKET'))
+    return 'net::ERR_EMPTY_RESPONSE';
   if (code === 'ECONNREFUSED') return 'net::ERR_CONNECTION_REFUSED';
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'net::ERR_NAME_NOT_RESOLVED';
   if (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET') return 'net::ERR_CONNECTION_RESET';
@@ -33,6 +66,13 @@ const errorText = e => {
   if (/CERT|SIGNED|SSL|TLS/.test(String(code))) return 'net::ERR_CERT_AUTHORITY_INVALID';
   if (e?.name === 'AbortError') return 'net::ERR_ABORTED';
   return 'net::ERR_FAILED';
+};
+const needsRaw = list => list.some(([, v]) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v));
+const rawRetryable = e => {
+  const code = e?.cause?.code ?? e?.code;
+  if (code === 'ERR_ASSERTION' || code === 'UND_ERR_INVALID_ARG' || String(code || '').startsWith('HPE_')) return true;
+  const msg = String(e?.cause?.message || e?.message || '');
+  return /Response does not match the HTTP\/1\.1 protocol|Invalid header value char|invalid .* header|Duplicate Content-Length|Expected LF/i.test(msg);
 };
 // The Referer a policy lets a document at `from` send to `target`.
 const refererFor = (policy, from, target) => {
@@ -90,7 +130,12 @@ const keptFrom = (policy, origin, url) => {
 const CASES = new Map(['Accept', 'Accept-Encoding', 'Accept-Language', 'Authorization', 'Cache-Control', 'Content-Type', 'Cookie', 'Origin', 'Pragma', 'Referer', 'User-Agent'].map(n => [n.toLowerCase(), n]));
 const headerObject = list => {
   const out = {};
-  for (const [k, v] of list) out[k] = k in out ? out[k] + (k === 'set-cookie' ? '\n' : ', ') + v : v;
+  for (const [k, v] of list) out[k] = k in out ? out[k] + (k.toLowerCase() === 'set-cookie' ? '\n' : ', ') + v : v;
+  return out;
+};
+const rawHeaderObject = list => {
+  const out = {};
+  for (const [k, v] of list) out[k] = k in out ? out[k] + '\n' + v : v;
   return out;
 };
 export const globToRegExp = pattern => new RegExp('^' + pattern.replace(/\\([*?\\])|([*?])|[.+^${}()|[\]\\/]/g, (m, esc, wild) => (esc ? '\\' + esc : wild === '*' ? '.*' : wild === '?' ? '.' : '\\' + m)) + '$', 's');
@@ -181,7 +226,7 @@ export class PageNetwork {
     };
     // Both adapters track cancellation here, including when a native
     // transport reports only that the connection closed.
-    const failed = e => fail(control.signal.aborted ? 'net::ERR_ABORTED' : errorText(e));
+    const failed = (e, beforeHeaders = false) => fail(control.signal.aborted ? 'net::ERR_ABORTED' : errorText(e, beforeHeaders));
     const script = kind === 'fetch' || kind === 'xhr' || kind === 'eventsource';
     const origin = frame.origin;
     const refuse = (hop, why) => {
@@ -194,8 +239,14 @@ export class PageNetwork {
     const forget = () => { for (const k of pass ? [...allowed.keys()] : []) if (k.startsWith(pass)) allowed.delete(k); };
     if (script && BAD_PORTS.has(Number(new URL(url).port))) return fail('net::ERR_UNSAFE_PORT');
     try {
-      const cased = k => headers.find(([x]) => x.toLowerCase() === k)?.[0] ?? CASES.get(k) ?? k;
-      let hop = url, redirected = null, crossed = false;
+      const cased = (k, overrides) => {
+        const low = k.toLowerCase();
+        return overrides?.find(([x]) => x.toLowerCase() === low)?.[0]
+          ?? headers.find(([x]) => x.toLowerCase() === low)?.[0]
+          ?? Object.keys(this.extraHeaders).find(x => x.toLowerCase() === low)
+          ?? CASES.get(low) ?? k;
+      };
+      let hop = url, redirected = null, redirectHasExtraInfo = false, crossed = false;
       for (let n = 0; n <= MAX_REDIRECTS; n++) {
         const target = new URL(hop);
         const from = kind === 'document' ? frame.navigationSource : frame.site;
@@ -206,7 +257,13 @@ export class PageNetwork {
         target.username = target.password = '';
         const bare = target.href;
         const h = new Headers({ accept: ACCEPT[kind] ?? '*/*', 'accept-language': 'en-US,en;q=0.9', 'user-agent': page.userAgent });
-        for (const [k, v] of headers) if (!FORBIDDEN.test(k)) h.set(k, v);
+        const seenHeaders = new Set();
+        for (const [k, v] of headers) {
+          if (FORBIDDEN.test(k)) continue;
+          const low = k.toLowerCase();
+          if (seenHeaders.has(low)) h.append(k, v);
+          else { seenHeaders.add(low); h.set(k, v); }
+        }
         for (const [k, v] of Object.entries(this.extraHeaders)) h.set(k, v);
         if (this.cacheDisabled && cache === 'default') cache = 'reload';
         if (cache === 'no-cache' && !h.has('cache-control')) h.set('cache-control', 'max-age=0');
@@ -226,14 +283,14 @@ export class PageNetwork {
         emitNet('Network.requestWillBeSent', {
           requestId: id, loaderId: loaderId ?? frame.loaderId, documentURL: kind === 'document' ? hop : frame.url,
           request: this.#describe(request), timestamp: performance.now() / 1000, wallTime: Date.now() / 1000,
-          initiator: { type: kind === 'document' ? 'other' : kind === 'fetch' || kind === 'xhr' ? 'script' : 'parser' }, redirectHasExtraInfo: false,
+          initiator: { type: kind === 'document' ? 'other' : kind === 'fetch' || kind === 'xhr' ? 'script' : 'parser' }, redirectHasExtraInfo,
           ...(redirected ? { redirectResponse: redirected } : {}), type, frameId: frame.id, hasUserGesture: false,
         });
         if (this.offline && target.protocol !== 'data:') return fail('net::ERR_INTERNET_DISCONNECTED');
         if (/^https?:$/.test(target.protocol) && page.browser.blockRequest?.(hop,type))
           return fail('net::ERR_BLOCKED_BY_CLIENT');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
-        let response = null, wire = null;
+        let response = null, wire = null, overrideHeaders = null;
         const client = !quietSW && this.#intercepts.size ? this.#intercept(hop,type) : null;
         let interceptionId;
         if (kind === 'document' && target.protocol === 'data:') {
@@ -250,7 +307,10 @@ export class PageNetwork {
             const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {networkId:id});
             if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
             if (verdict.action === 'fulfill') response = verdict.response;
-            else request = { ...request, ...verdict.request };
+            else {
+              if (verdict.request.headers) overrideHeaders = verdict.request.headers;
+              request = { ...request, ...verdict.request };
+            }
           }
         }
         if (!response) {
@@ -285,15 +345,25 @@ export class PageNetwork {
           }
           let r;
           const destination = request.url === hop ? bare : request.url;
-          let outbound = request.headers.map(([k, v]) => [cased(k), v]);
+          let outbound = request.headers.map(([k, v]) => [cased(k, overrideHeaders), v]);
           for (let attempt = 0; ; attempt++) {
             wire = { bytes: 0, framing: 5 };
+            const reqBody = request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined;
+            const doFetch = async () => {
+              if (rawFetch && needsRaw(outbound)) return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
+              try {
+                return await fetching.run(wire, () => fetch(destination, {
+                  method: request.method, headers: outbound, redirect: 'manual', signal: control.signal, body: reqBody,
+                }));
+              } catch (e) {
+                if (rawFetch && !control.signal.aborted && rawRetryable(e))
+                  return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
+                throw e;
+              }
+            };
             try {
-              r = await fetching.run(wire, () => fetch(destination, {
-                method: request.method, headers: outbound, redirect: 'manual', signal: control.signal,
-                body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
-              }));
-            } catch (e) { forget(); return failed(e); }
+              r = await doFetch();
+            } catch (e) { forget(); return failed(e, true); }
             if (r.status !== 401 || !client?.auth || attempt || !cookies || tainted ||
                 this.#intercepts.get(client.session) !== client) break;
             const challenge = r.headers.get('www-authenticate') || '';
@@ -309,8 +379,8 @@ export class PageNetwork {
             outbound = outbound.filter(([key]) => key.toLowerCase() !== 'authorization');
             outbound.push(['Authorization', 'Basic ' + Buffer.from(verdict.value).toString('base64')]);
           }
-          // Native fetch reports transfer metrics per response. Node fills
-          // the per-attempt counter through Undici's diagnostic channel.
+          // Native fetch and rawFetch report transfer metrics per response.
+          // Node fetch fills the per-attempt counter through Undici's diagnostic channel.
           if (r.wire) wire = r.wire;
           const clear = cookies && r.headers.get('clear-site-data');
           if (clear && clear.split(',').some(t=>['"storage"','"*"'].includes(t.trim()))) {
@@ -320,15 +390,27 @@ export class PageNetwork {
               page.browser.changeStorage(page.context,null,site.origin,{});
             }
           }
-          const list = [...r.headers].filter(([k]) => k !== 'set-cookie');
-          for (const c of r.headers.getSetCookie()) list.push(['set-cookie', c]);
-          response = { status: r.status, statusText: r.statusText, headers: list, stream: r };
+          const list = wire.rawResponseHeaders ?? [...[...r.headers].filter(([k]) => k.toLowerCase() !== 'set-cookie'), ...r.headers.getSetCookie().map(c => ['set-cookie', c])];
+          response = { status: r.status, statusText: r.statusText, headers: list, stream: r, extraInfo: true };
         }
         if (cookies) for (const [k, v] of response.headers) if (k.toLowerCase() === 'set-cookie') page.context.cookies.setHeader(hop, v);
-        const get = k => response.headers.find(([x]) => x.toLowerCase() === k)?.[1] ?? '';
+        const get = k => response.headers.filter(([x]) => x.toLowerCase() === k).map(([, v]) => v).join(', ');
         const mime = get('content-type').split(';')[0].trim().toLowerCase();
         const headerBytes = wire?.headerBytes ?? (17 + response.statusText.length +
           response.headers.reduce((n, [k, v]) => n + k.length + v.length + 4, 0));
+        const hasExtraInfo = !!response.extraInfo;
+        if (hasExtraInfo) {
+          emitNet('Network.requestWillBeSentExtraInfo', {
+            requestId: id, associatedCookies: [],
+            headers: rawHeaderObject(wire?.rawRequestHeaders ?? request.headers),
+          });
+          emitNet('Network.responseReceivedExtraInfo', {
+            requestId: id, blockedCookies: [],
+            headers: rawHeaderObject(wire?.rawResponseHeaders ?? response.headers),
+            headersText: wire?.headersText ?? (`HTTP/1.1 ${response.status} ${response.statusText}\r\n` + response.headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n'),
+            resourceIPAddressSpace: 'Local', statusCode: response.status,
+          });
+        }
         const described = {
           url: hop, status: response.status, statusText: response.statusText, headers: headerObject(response.headers), mimeType: mime, charset: /charset=([^;]+)/i.exec(get('content-type'))?.[1] ?? '',
           connectionReused: false, connectionId: 0, fromDiskCache: false, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
@@ -338,7 +420,7 @@ export class PageNetwork {
         // Checks of a response from another origin, for the redirects too.
         const barred = async why => {
           await response.stream?.body?.cancel();
-          emitNet('Network.responseReceived', { requestId: id, loaderId: frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
+          emitNet('Network.responseReceived', { requestId: id, loaderId: frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
           return refuse(hop, why);
         };
         if (kind !== 'document' && mode === 'no-cors' && crossOrigin && keptFrom(get('cross-origin-resource-policy'), origin, hop)) return barred('the response\'s Cross-Origin-Resource-Policy keeps it.');
@@ -354,6 +436,7 @@ export class PageNetwork {
           await response.stream?.body?.cancel();
           if (redirect === 'error') return fail('net::ERR_FAILED');
           redirected = described;
+          redirectHasExtraInfo = hasExtraInfo;
           const next = new URL(location.replace(/[\x80-\xff]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), hop);
           if (script && !/^https?:$/.test(next.protocol)) return fail('net::ERR_UNSAFE_REDIRECT');
           if (script && mode === 'cors' && (next.username || next.password) && (tainted || next.origin !== origin)) return refuse(hop, 'the redirect has credentials in its URL.');
@@ -367,7 +450,7 @@ export class PageNetwork {
           if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) { method = 'GET'; body = null; headers = headers.filter(([k]) => !/^content-/i.test(k)); }
           continue;
         }
-        emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
+        emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
         if (!quietSW && response.status >= 400) page.resourceError(hop,id,
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;

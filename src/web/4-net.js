@@ -80,25 +80,27 @@ const mayChange = (h, k, v, what) => {
 };
 const headerGet = (h, n) => { const l = h.list.filter(e => e[0] === n); return l.length ? l.map(e => e[1]).join(', ') : null; };
 const dropNoCors = h => { if (h.guard === 'request-no-cors') h.list = h.list.filter(e => e[0] !== 'range'); };
+const headersSet = new WeakSet();
 const headerAppend = (h, k, v) => {
   v = trimHTTP(v);
   if (!mayChange(h, k, v, 'append')) return;
   const n = lc(k);
   if (h.guard === 'request-no-cors') { const was = headerGet(h, n); if (!safelisted(n, was === null ? v : was + ', ' + v)) return; }
-  h.list.push([n, v]);
+  h.list.push([n, v, k]);
   dropNoCors(h);
 };
-const fillHeaders = (headers, init) => { for (const [k, v] of init && init[HL] && init[Symbol.iterator] === Headers.prototype[Symbol.iterator] ? init[HL].list.slice() : pairsOf(init, "Failed to construct 'Headers'", byteString)) headerAppend(headers[HL], k, v); };
+const fillHeaders = (headers, init) => { for (const e of init !== null && typeof init === 'object' && headersSet.has(init) && init[Symbol.iterator] === Headers.prototype[Symbol.iterator] ? init[HL].list.slice() : pairsOf(init, "Failed to construct 'Headers'", byteString)) headerAppend(headers[HL], e[2] || e[0], e[1]); };
 const sortedHeaders = h => {
   const names = [...new Set(h.list.map(e => e[0]))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), out = [];
   for (const n of names) if (n === 'set-cookie') { for (const e of h.list) if (e[0] === n) out.push([n, e[1]]); } else out.push([n, headerGet(h, n)]);
   return out;
 };
 const headersOf = o => { if (!o || !o[HL]) throw new TypeError('Illegal invocation'); return o[HL]; };
-const newHeaders = (guard, list = []) => { const h = Object.create(Headers.prototype); hide(h, HL, { guard, list }); return h; };
+const newHeaders = (guard, list = []) => { const h = Object.create(Headers.prototype); hide(h, HL, { guard, list }); headersSet.add(h); return h; };
 class Headers {
   constructor(init = undefined) {
     hide(this, HL, { guard: 'none', list: [] });
+    headersSet.add(this);
     if (init === undefined) return;
     if (init === null || (typeof init !== 'object' && typeof init !== 'function')) throw new TypeError("Failed to construct 'Headers': The provided value is not of type '(record<ByteString, ByteString> or sequence<sequence<ByteString>>)'.");
     fillHeaders(this, init);
@@ -126,7 +128,7 @@ class Headers {
     const n = lc(name);
     if (h.guard === 'request-no-cors' && !safelisted(n, value)) return;
     const i = h.list.findIndex(e => e[0] === n);
-    if (i < 0) h.list.push([n, value]); else { h.list[i] = [n, value]; h.list = h.list.filter((e, j) => j <= i || e[0] !== n); }
+    if (i < 0) h.list.push([n, value, name]); else { h.list[i] = [n, value, h.list[i][2] || name]; h.list = h.list.filter((e, j) => j <= i || e[0] !== n); }
     dropNoCors(h);
   }
 }
@@ -629,7 +631,7 @@ class Request {
     if (r.mode === 'no-cors' && !/^(GET|HEAD|POST)$/.test(r.method)) throw new TypeError(`${what}: '${r.method}' is unsupported in no-cors mode.`);
     r.headers = newHeaders(r.mode === 'no-cors' ? 'request-no-cors' : 'request');
     if (headersInit !== undefined) { if (headersInit === null || typeof headersInit !== 'object') throw new TypeError(`${what}: The provided value is not of type '(record<ByteString, ByteString> or sequence<sequence<ByteString>>)'.`); fillHeaders(r.headers, headersInit); }
-    else if (from) for (const [k, v] of from.headers[HL].list) headerAppend(r.headers[HL], k, v);
+    else if (from) for (const e of from.headers[HL].list) headerAppend(r.headers[HL], e[2] || e[0], e[1]);
     const inputBody = from ? from.body : null;
     const has = bodyInit !== undefined && bodyInit !== null;
     if ((has || inputBody) && /^(GET|HEAD)$/.test(r.method)) throw new TypeError(`${what}: Request with GET/HEAD method cannot have body.`);
@@ -803,7 +805,7 @@ expose('fetch', function fetch(input, init = undefined) {
       const u = parseURL(r.url), same = originOf(u) === pageOrigin() || u.scheme === 'data' || u.scheme === 'blob';
       if (u.scheme !== 'http' && u.scheme !== 'https' && u.scheme !== 'data' && u.scheme !== 'blob') { queueTask(bad); return; }
       if (r.mode === 'same-origin' && !same) { queueTask(bad); return; }
-      const list = r.headers[HL].list.slice();
+      const list = r.headers[HL].list.map(e => [e[2] || e[0], e[1]]);
       id = loadURL({ kind: 'fetch', stream: true, url: r.url, blob: r.blob, method: r.method, headers: list, body, redirect: r.redirect, credentials: r.credentials, mode: r.mode, referrer: r.referrer, policy: r.referrerPolicy, cache: r.cache, integrity: r.integrity }, x => {
         if (over) return;
         if (x.error) { if (ctl) { stop(); errorBytes(ctl, new TypeError('network error')); } else bad(); return; }
