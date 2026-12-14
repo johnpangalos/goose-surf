@@ -377,12 +377,14 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 ## Measured performance
 
-At `754d475` the scripted 500-row page took **11.27 ms** and
-**19.25 MiB** of browser-tree PSS. Goose Surf was fastest on 18 of
-24 timed tasks. Chromium led the remaining 6, including typed array
-processing and WebAssembly decoding. Goose Surf used less PSS than both
-other browsers on all 24 tasks. See the [complete table](docs/benchmarks.md#chart-data)
+<!-- benchmarks:measured -->
+
+At `91d86dc` the scripted 500-row page took **10.75 ms** and
+**19.44 MiB** of browser-tree PSS. Goose Surf was fastest on **17 of 24 tasks** and used the least
+memory on **all 24**. Chromium was faster at filtering records and updating the DOM. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
+
+<!-- /benchmarks:measured -->
 
 #### Earlier page timings
 
@@ -446,21 +448,26 @@ the gap to painting, but does not isolate a particular Vello optimization.
 
 ### Live capture during animation
 
-At `754d475`, the [five-run comparison](docs/local-workloads.json) used
-180 animation callbacks per trial. Each changed the page while 48 cards
-moved. The client acknowledged each PNG and checked the frame counter
-and progress bar. These are medians, with CPU per distinct image computed
-within each trial before taking the median.
+<!-- benchmarks:live -->
+
+The [live comparison](docs/local-workloads.json) used 5 runs of 180 animation
+callbacks. Each changed the page while 48 cards moved. The client
+acknowledged each PNG and checked the frame counter and progress bar.
+CPU per image is the median of each trial’s CPU time divided by the
+number of distinct images in that trial.
+
+Goose Surf `91d86dc` was measured on 2026-12-14.
+Chromium and Kitesurf use saved results from 2026-12-14 (`754d475`).
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 63.41 | 18.49 ms | 4.15 ms | 25.66 MiB |
+| Goose Surf | 179 | 64.25 | 17.82 ms | 3.31 ms | 25.96 MiB |
 | Chromium 159 | 179 | 60.06 | 18.00 ms | 3.89 ms | 184.35 MiB |
 | Kitesurf | 180 | 62.53 | 17.84 ms | 4.81 ms | 571.00 MiB |
 
-Goose Surf delivered the highest image rate on this fixture. Chromium
-used the least browser CPU per image and Kitesurf delivered the most
-distinct images. [Run this comparison](docs/benchmarks.md#live-animation-capture).
+<!-- /benchmarks:live -->
+
+[Run this comparison](docs/benchmarks.md#live-animation-capture).
 
 #### Earlier scheduling comparison
 
@@ -487,23 +494,26 @@ images at shorter intervals and lower CPU cost per image.
 
 ### Distribution size
 
+<!-- benchmarks:size -->
+
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser on Linux x86-64. Goose Surf at `754d475` includes the
-engine, native host, packed assets and optional service modules. The
-Kitesurf count includes 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for
-`workerd`. Chromium includes the full unpacked headless shell directory.
+for each browser. Goose Surf `91d86dc` includes the engine, native host,
+packed assets and optional service modules. Kitesurf includes
+123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
+Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 11.40 | 280.23 | 272.49 |
-| With libraries linked to the executables | 29.55 | 298.49 | 275.45 |
-| With service libraries too | 81.08 | 298.49 | 275.45 |
+| Browser runtime | 11.47 | 280.23 | 272.49 |
+| With libraries linked to the executables | 29.62 | 298.49 | 275.45 |
+| With service libraries too | 81.15 | 298.49 | 275.45 |
+
+<!-- /benchmarks:size -->
 
 These are apparent file sizes. The counts exclude the container base,
 external fonts, system data and additional libraries loaded at runtime,
-such as graphics drivers. Each shared library counts once. ICU adds
-40.90 MiB to the Goose Surf total when counting the optional internationalization
-service. [Measure the runtimes](docs/benchmarks.md#installed-size-and-shared-libraries).
+such as graphics drivers. Each shared library counts once.
+[Measure the runtimes](docs/benchmarks.md#installed-size-and-shared-libraries).
 
 ### Memory over a tab’s lifetime
 
