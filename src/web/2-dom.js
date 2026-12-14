@@ -970,7 +970,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
     else if (t === 'iframe' && n === 'loading') K.frameDue(el);
     else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
-    else if (t === 'meta' && (n === 'content' || n === 'http-equiv')) K.meta(el);
+    else if (t === 'meta' && (n === 'content' || n === 'http-equiv' || n === 'name')) K.meta(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
     else if (t === 'link' && (n === 'href' || n === 'rel' || n === 'disabled')) K.link(el);

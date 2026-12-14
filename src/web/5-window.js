@@ -180,16 +180,16 @@ expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus'
 const otherWindow = (id, url, w = {}) => {
   Object.setPrototypeOf(w, Window.prototype);
   const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
-  const go = u => {
+  const go = (u, replace = false) => {
     if (id.startsWith('popup:')) checkPopupNavigation(G);
-    tell('navigate', { url: new URL(str(u), K.baseURL()).href });
+    tell('navigate', { url: new URL(str(u), K.baseURL()).href, replace });
   };
   const loc = {
     get href() {
       if (inside) fail('SecurityError', 'Cannot read the location of a cross-origin frame');
       return url;
     },
-    set href(v) { go(v); }, assign: go, replace: go,
+    set href(v) { go(v); }, assign(v) { go(v); }, replace(v) { go(v, true); },
     reload() { tell('reload'); }, toString() { return this.href; },
   };
   Object.defineProperties(w, {
@@ -241,19 +241,24 @@ expose('open', (u, t, f) => {
   // opener. Reserve a place before returning so even the initial blank
   // document is synchronously accessible. The host checks the final URL.
   let slot = 0, win;
+  const initialURL = /^about:blank(?:#|$)/.test(url) || url.startsWith('javascript:');
   if (!noopener && !embedder && !K.sandbox && /^https?:/.test(K.url) &&
-      (url === 'about:blank' || new URL(url).origin === K.originHere())) {
+      (initialURL || new URL(url).origin === K.originHere())) {
     [slot,win] = $.place();
     windows.set(id,win);
     popupPlaces.set(slot,id);
     K.realms = K.docs = true;
   }
-  $.post('open', JSON.stringify({ url, id: noopener ? 0 : windowSeq, noopener, place:slot }));
+  $.post('open', JSON.stringify({ url: slot && initialURL ? 'about:blank' : url, id: noopener ? 0 : windowSeq, noopener, place:slot }));
   if (slot) {
     const inner = $.realm(slot, G.innerWidth, G.innerHeight);
     inner.start('about:blank','',{opener:K.url});
     inner.boot();
     inner.readyState = 'complete';
+    if (initialURL && url !== 'about:blank') {
+      if (!url.startsWith('javascript:')) win.location.replace(url);
+      else if (K.inlineAllowed()) inner.runURL(url, true);
+    }
     return win;
   }
   return noopener ? null : windowFor(id, url);
@@ -399,7 +404,12 @@ const scheduleRefresh = (input, reason) => {
   if (K.readyState === 'complete') armRefresh();
 };
 K.meta = n => {
-  if ($.ns(n) === 0 && $.root(n) === document && lc($.attr(n, 'http-equiv') || '') === 'refresh')
+  if ($.ns(n) !== 0 || $.root(n) !== document) return;
+  if (lc($.attr(n, 'name') || '') === 'referrer') {
+    const policy = lc(($.attr(n,'content') || '').trim());
+    if (policy && REFERRER_POLICIES.includes(policy)) $.post('referrerPolicy', JSON.stringify({policy}));
+  }
+  if (lc($.attr(n, 'http-equiv') || '') === 'refresh')
     scheduleRefresh($.attr(n, 'content'), 'metaTagRefresh');
 };
 let unloading = false;
@@ -422,6 +432,9 @@ const navigate = (url, o, source = null, user = false, formData = null) => {
 };
 const loadDocument = (url, o) => {
   if (!K.beforeUnload()) return;
+  // The host may not have assigned a context to an initial empty
+  // document yet. Send its navigation through the embedding frame.
+  if (K.url === 'about:blank' && K.frameParent?.navigateInitialFrame(K.framePlace, url, o)) return;
   if (K.frameParent) K.frameParent.frameNavigating(K.framePlace);
   $.post('navigate', JSON.stringify({ url, ...o }));
 };
@@ -429,25 +442,48 @@ const saveHistoryScroll = h => { h.x = G.scrollX; h.y = G.scrollY; };
 const historyEntry = (url, state, restoration = 'auto') => ({
   url, state, restoration, x: G.scrollX, y: G.scrollY
 });
+const restoredEntry = e => ({
+  ...historyEntry(e.url, e.state ?? null),
+  key:e.key, id:e.id, other:e.other,
+  navState:e.navState ?? undefined
+});
+const restoreHistory = (session, url) => {
+  K.initialBlank = url === 'about:blank' && !session;
+  histAt = session?.at ?? 0;
+  if (session?.entries) {
+    hist.length = 0;
+    for (const e of session.entries) hist.push(restoredEntry(e));
+  } else hist[0] = historyEntry(url, null);
+  const from = session?.from;
+  K.activationEntry = hist[histAt];
+  K.activationFrom = from && typeof from === 'object' ? restoredEntry(from) : hist[from];
+  K.activationType = session?.type || (K.inFrame ? 'replace' : 'push');
+};
 const sameDoc = (url, state, push) => {
   if (K.navigate) return K.navigate({url, type:push ? 'push' : 'replace', classic:true, state});
   writeHistory(url,state,push);
 };
-const writeHistory = (url, state, push) => {
+const writeHistory = (url, state, push, navState) => {
   const h = hist[histAt], entry = historyEntry(url, state, h.restoration);
+  currentState = null;
+  entry.navState = navState;
   if (push) {
     saveHistoryScroll(h);
     hist.length = histAt + 1;
     hist.push(entry);
     histAt++;
-    // The local list only holds states in this document. Discard older
-    // documents first when the combined history reaches its 50-entry cap.
-    if (hist.length > 50) { hist.shift(); histAt--; }
-    historyOffset = Math.min(historyOffset, 50 - hist.length);
-    K.histLen = historyOffset + hist.length;
-  } else hist[histAt] = entry;
+    // Earlier cross-origin entries count towards the same session cap.
+    if (hist.length > 50) { hist.shift(); histAt--; historyHead++; }
+    const group = K.historyGroup;
+    group.length = Math.min(50,group.at+2);
+    group.at = group.length-1;
+  } else {
+    entry.key = h.key;
+    hist[histAt] = entry;
+  }
   K.url = fragmentURL(url);
   $.sameDocument(url, push ? 1 : 0);
+  if (K.tabHistory && (state !== null || navState !== undefined)) $.post('entryState', JSON.stringify({state,navState}));
 };
 // A string completion replaces the document. An initial empty frame
 // keeps its Window (and queued messages) across this first navigation.
@@ -469,6 +505,9 @@ K.runURL = (url, initial = false) => {
           K.frameParent.replaceFrame(K.framePlace, K.url, v);
           return;
         }
+        K.initialBlank = false;
+        K.activationType = 'replace';
+        $.post('replaceInitial', '{}');
         document = K.document = $.document(true);
         expose('document', document);
         K.located(document);
@@ -526,9 +565,9 @@ const updateFragmentTarget = (href, restore = false) => {
 const hashTo = (href, replace, source = null, user = false) => {
   if (K.navigate && href !== K.url) return K.navigate({url:href, type:replace || (!source && !K.times.loadEventEnd) ? 'replace' : 'push', fragment:true, source, user});
   const old = K.url;
-  if (href !== old) sameDoc(href, null, !replace);
+  if (href !== old) writeHistory(href, null, !replace && !K.initialBlank, hist[histAt].navState);
   K.revealFragment(updateFragmentTarget(href));
-  if (href !== old) setTimeout(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })), 0);
+  if (href !== old) queueTask(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })));
 };
 class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; if (K.navigate) K.navigate({url:K.url,type:'reload'}); else $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
 for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); }, configurable: true, enumerable: true });
@@ -544,7 +583,30 @@ Object.defineProperty(location, 'valueOf', { value: G.Object.prototype.valueOf, 
 Object.defineProperty(location, Symbol.toPrimitive, { value: undefined, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(G, 'location', { get: () => location, set: v => goTo(v), configurable: true, enumerable: true });
 const hist = [{ url: K.url, state: null, restoration: 'auto', x: 0, y: 0 }];
-let histAt = 0, historyOffset = 0;
+let histAt = 0, historyHead = 0;
+K.historyGroup = {length:1, at:0};
+// Only the tab position is shared between same-origin frames. Entries
+// and their state stay local to the frame that owns them.
+K.historyChanged = ({length,at,trim}) => {
+  K.historyGroup.at = at;
+  K.historyGroup.length = length;
+  if (!trim) return;
+  let removed = [];
+  // A burst of local pushes can already have discarded these entries
+  // before the host's updates for pushes in other frames arrive.
+  if (typeof trim === 'number' && trim > historyHead) {
+    removed = hist.splice(0, Math.min(trim-historyHead, histAt));
+    histAt -= removed.length;
+    historyHead = trim;
+  }
+  if (trim === 'future') removed = hist.splice(histAt + 1);
+  if (trim === 'reset') {
+    removed = hist.splice(histAt + 1);
+    removed.push(...hist.splice(0,histAt));
+    histAt = historyHead = 0;
+  }
+  for (const h of removed) if (h.object) fire(h.object,new Event('dispose'));
+};
 // The URL a history entry may take: only one this document could have had.
 const historyURL = (u, what) => {
   if (u === undefined || u === null) return K.url;
@@ -560,31 +622,56 @@ const LOCATED = Object.getOwnPropertyDescriptor(Document.prototype, 'location');
 delete Document.prototype.location;
 K.located = d => { Object.defineProperty(d, 'location', { get: LOCATED.get, set: LOCATED.set, enumerable: true, configurable: false }); };
 K.located(document);
-class History {
-  get length() { return Math.max(hist.length, K.histLen || 1); } get state() { return hist[histAt].state; } get scrollRestoration() { return hist[histAt].restoration; }
-  set scrollRestoration(v) { if (v === 'auto' || v === 'manual') hist[histAt].restoration = v; }
-  pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, structuredClone(s), true); }
-  replaceState(s, t, u) { const url = historyURL(u, 'replaceState'); sameDoc(url, structuredClone(s), false); }
-  // History.go takes a Web IDL long, not an arbitrary JavaScript value.
-  go(n = 0) { n |= 0; if (n === 0) { location.reload(); return; } if (hist[histAt + n]) setTimeout(() => K.traverse(n), 0); else $.post('history', JSON.stringify({ delta: n })); } back() { this.go(-1); } forward() { this.go(1); }
-}
-K.traverse = n => {
-  if (K.navigate && hist[histAt + n]) {
-    K.navigate({url:hist[histAt+n].url,type:'traverse',to:hist[histAt+n]});
-    return true;
-  }
-  return traverseHistory(n);
+// history.state and the popstate event share one deserialized value
+// during a visit. Revisiting the entry reads its stored snapshot afresh.
+let currentState;
+const classicState = h => {
+  if (h.state === null) return null;
+  if (currentState?.entry === h) return currentState.value;
+  const value = deserialize(unwire(h.state)).value;
+  if (h === hist[histAt]) currentState = {entry:h,value};
+  return value;
 };
-const traverseHistory = (n, changed, intercepted = false) => {
+class History {
+  get length() { return K.opener && K.initialBlank ? 0 : K.historyGroup.length; } get state() { return classicState(hist[histAt]); } get scrollRestoration() { return hist[histAt].restoration; }
+  set scrollRestoration(v) { if (v === 'auto' || v === 'manual') hist[histAt].restoration = v; }
+  pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, s === null ? null : wire(serialize(s)), true); }
+  replaceState(s, t, u) { const url = historyURL(u, 'replaceState'); sameDoc(url, s === null ? null : wire(serialize(s)), false); }
+  // History.go takes a Web IDL long, not an arbitrary JavaScript value.
+  go(n = 0) {
+    n |= 0;
+    if (n === 0) { location.reload(); return; }
+    if (!K.tabHistory && hist[histAt+n]) {
+      // A standalone engine has no coordinator for the tab. It can
+      // still traverse its own document's local stack.
+      setTimeout(() => K.traverse(n,{position:histAt+n}),0);
+    } else $.post('history', JSON.stringify({delta:n}));
+  }
+  back() { this.go(-1); }
+  forward() { this.go(1); }
+}
+K.traverse = (n,{request,same=true,position,reason} = {}) => {
+  if (K.left || K.leaving) return false;
+  const to = hist[histAt+n];
+  if (!same && !reason && !K.beforeUnload()) return false;
+  if (request) return K.pendingTraversal(request,to,position,reason);
+  // Traversals beyond the exposed run are committed by the host.
+  if (!to) return !same;
+  if (K.navigate) return K.navigate({url:to.url,type:'traverse',to,position}) !== false;
+  return !same || traverseHistory(n,null,false,position);
+};
+const traverseHistory = (n, changed, intercepted = false, position) => {
   const h = hist[histAt + n];
-  if (!h) return false;
+  if (!h || h.other) return false;
   saveHistoryScroll(hist[histAt]);
   histAt += n;
   const old = K.url;
   K.url = fragmentURL(h.url);
-  $.sameDocument(h.url, 2);
+  if (position !== undefined) K.historyGroup.at = position;
+  currentState = null;
+  $.sameDocument(h.url, 2, n, position);
   if (changed) changed();
-  const pop = () => fire(G, new PopStateEvent('popstate', { state: h.state }));
+  const pop = () => fire(G, new PopStateEvent('popstate', { state: classicState(h) }));
   if (intercepted) setTimeout(pop,0);
   else pop();
   // Restore target styling without jumping to the fragment's scroll position.
@@ -1229,8 +1316,13 @@ const finishLoad = () => {
   K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();
   if (K.svgObject && K.contentType === 'image/svg+xml') K.sendIntrinsic();
   $.lifecycle('load');
-  if (hasWinListener('pageshow')) fire(G, new Event('pageshow'));
   if (firstFrame) embedder.initialFrameLoaded(K.framePlace);
+  else if (K.frameParent && K.localLoad)
+    K.frameParent.localFrameLoaded(K.framePlace, K);
+  if (!K.left && hasWinListener('pageshow')) fire(G, new PageTransitionEvent('pageshow'));
+  if (!K.left && hasWinListener('pagereveal')) requestAnimationFrame(() => {
+    if (!K.left) fire(G,new PageRevealEvent('pagereveal'));
+  });
   if (K.loaded) armRefresh();
 };
 // One resource finished; fire load when nothing is outstanding.
@@ -1273,8 +1365,12 @@ K.start = (url, html, o) => {
   originTicks = $.clockTicks();
   K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null;
   if (K.sandbox && embedder) (treeState.sandboxed ??= new WeakMap()).set(G, K);
-  const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
-  hist[0] = historyEntry(url, null);
+  const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.localLoad = o.frame?.localLoad;
+  K.tabHistory = o.tabHistory;
+  if (K.frameParent) K.historyGroup = K.frameParent.historyGroup;
+  if (o.histLen) K.historyChanged({at:o.histIndex, length:o.histLen});
+  restoreHistory(o.session, url);
   if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');
   // Only process initial text directives in a top-level browsing context.
   // Same-document navigations can subsequently indicate text in a frame.

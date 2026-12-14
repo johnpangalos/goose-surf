@@ -199,7 +199,8 @@ export class Browser {
     this.#pages.set(page.id, page);
     this.emit('Target.targetCreated', { targetInfo: page.info });
     for (const [parent,wait] of this.#autoAttach) this.attach(page,wait,parent,true);
-    if (navigate) page.main.navigate(url).catch(() => {});
+    // A newly opened window replaces its initial empty document.
+    if (navigate) page.main.navigate(url, {replace:!!opening.opener}).catch(() => {});
     return page;
   }
   page(id) { return this.#pages.get(id); }

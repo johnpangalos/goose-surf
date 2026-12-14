@@ -193,7 +193,7 @@ export class PageNetwork {
     if (script && BAD_PORTS.has(Number(new URL(url).port))) return fail('net::ERR_UNSAFE_PORT');
     try {
       const cased = k => headers.find(([x]) => x.toLowerCase() === k)?.[0] ?? CASES.get(k) ?? k;
-      let hop = url, redirected = null;
+      let hop = url, redirected = null, crossed = false;
       for (let n = 0; n <= MAX_REDIRECTS; n++) {
         const target = new URL(hop);
         const from = kind === 'document' ? frame.navigationSource : frame.site;
@@ -348,6 +348,7 @@ export class PageNetwork {
           const next = new URL(location.replace(/[\x80-\xff]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), hop);
           if (script && !/^https?:$/.test(next.protocol)) return fail('net::ERR_UNSAFE_REDIRECT');
           if (script && mode === 'cors' && (next.username || next.password) && (tainted || next.origin !== origin)) return refuse(hop, 'the redirect has credentials in its URL.');
+          if (next.origin !== target.origin) crossed = true;
           if (tainted && next.origin !== target.origin) sent = 'null';
           if (next.origin !== target.origin) headers = headers.filter(([k]) => !/^(authorization|proxy-authorization|cookie|host)$/i.test(k));
           hop = next.href;
@@ -359,7 +360,7 @@ export class PageNetwork {
         if (response.status >= 400) page.resourceError(hop,id,
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
-        const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
+        const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
         // Once the response is a download, enforce the active sandbox
         // before consuming any of the attachment body or caching it.
         if (kind === 'document' && !displayable(last) && !frame.allows('downloads')) {
@@ -368,7 +369,7 @@ export class PageNetwork {
         }
         const partial = progress && kind === 'document' && mime === 'text/html' && displayable(last);
         const streams = kind === 'eventsource' || stream;
-        if (streams) part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
+        if (streams) part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
         if (stream && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
         if (!bytes) {
           const parts = [];

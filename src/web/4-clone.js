@@ -106,7 +106,9 @@ const serialize = (value, transfer = [], what = '') => {
       e[2] = ref(v[VIEW][0]);
       return;
     }
-    if (Object.getPrototypeOf(v) !== Object.prototype && isPlatform(v)) uncloneable(v);
+    // A stream from another realm has a different platform prototype.
+    // Transfers were already recorded by ref() before reaching this point.
+    if (v[ST] || (Object.getPrototypeOf(v) !== Object.prototype && isPlatform(v))) uncloneable(v);
     const e = put(['O', []]);
     fields(v, e[1]);
   };

@@ -15,33 +15,46 @@
     if (!['push','replace','reload','traverse'].includes(v)) throw new TypeError('Invalid navigation type');
     return v;
   };
-  const copy = value => value === undefined ? undefined : structuredClone(value);
+  // Serialize for storage once, before exposing a new entry or firing
+  // navigate. A fresh value is produced for every getState() call.
+  const snapshot = value => value === undefined ? undefined : wire(serialize(value));
+  const copy = data => data === undefined ? undefined : deserialize(unwire(data)).value;
   let nav, active, transition = null, activation;
-  const enabled = () => !K.worker && (!/^(?:about:blank|data:)/.test(K.url) || !!K.base) && K.may('same-origin');
+  const initial = () => K.initialBlank;
+  const enabled = () => !K.worker && !K.left && !initial() && !K.url.startsWith('data:') && K.may('same-origin');
   class NavigationHistoryEntry extends EventTarget {
     constructor() { illegal(); }
-    get key() { return this[N].key; }
-    get id() { return this[N].id; }
-    get index() { return hist.indexOf(this[N]); }
-    get url() { return this[N].url; }
-    get sameDocument() { return true; }
-    getState() { return copy(this[N].navState); }
+    get key() { return K.left ? '' : this[N].key; }
+    get id() { return K.left ? '' : this[N].id; }
+    get index() { return K.left ? -1 : hist.indexOf(this[N]); }
+    get url() { return K.left ? '' : this[N].url; }
+    get sameDocument() { return !K.left && !this[N].other; }
+    getState() { return K.left ? undefined : copy(this[N].navState); }
   }
   const entry = h => {
     if (!h) return null;
     if (!h.object) {
       h.object = target(NavigationHistoryEntry);
       hide(h.object,N,h);
-      h.key = h.key || makeID();
-      h.id = makeID();
+      if (!h.id) {
+        h.key = h.key || makeID();
+        h.id = makeID();
+        const i = hist.indexOf(h);
+        if (K.tabHistory && i >= 0) $.post('entryState', JSON.stringify({key:h.key, id:h.id, delta:i-histAt}));
+      }
     }
     return h.object;
   };
   const current = () => enabled() ? entry(hist[histAt]) : null;
+  const storeState = (state, h = hist[histAt]) => {
+    h.navState = state;
+    const i = hist.indexOf(h);
+    if (K.tabHistory && i >= 0) $.post('entryState', JSON.stringify({navState:state ?? null, delta:i-histAt}));
+  };
   class NavigationDestination {
     constructor() { illegal(); }
-    get key() { return this[N].key; }
-    get id() { return this[N].id; }
+    get key() { return this[N].entry?.key ?? this[N].key; }
+    get id() { return this[N].entry?.id ?? this[N].id; }
     get index() { return this[N].entry?.index ?? -1; }
     get url() { return this[N].url; }
     get sameDocument() { return this[N].sameDocument; }
@@ -94,7 +107,7 @@
       const history=options?.history ?? 'auto';
       if (!['auto','push','replace'].includes(history)) throw new TypeError('Invalid history behavior');
       const event=job.event[N], dest=event.destination[N];
-      if (job.observer && options?.state !== undefined) dest.state=job.navState=copy(options.state);
+      if (job.observer && options?.state !== undefined) dest.state=job.navState=snapshot(options.state);
       if (options?.info !== undefined) event.info=job.info=options.info;
       if (history !== 'auto') event.navigationType=job.type=history;
       dest.url=job.url=url;
@@ -116,7 +129,8 @@
     }
     intercept(options) {
       const job = this[N].job;
-      if (!this.isTrusted || this.defaultPrevented) fail('SecurityError','Cannot intercept this event');
+      if (K.left || this.defaultPrevented) fail('InvalidStateError','The navigation was canceled');
+      if (!this.isTrusted) fail('SecurityError','Cannot intercept this event');
       if (!this.canIntercept) fail('SecurityError','This navigation cannot be intercepted');
       if (!job || !this[EV].dispatching) fail('InvalidStateError','The navigation event is no longer being dispatched');
       if (options?.handler !== undefined && typeof options.handler !== 'function') throw new TypeError('Expected an intercept handler');
@@ -167,7 +181,8 @@
     if (!abort) resetFocus(job);
     if (active !== job) return;
     active = null;
-    if (abort) job.controller.abort(reason);
+    if (abort && job.event[EV].dispatching) job.event[EV].prevented = true;
+    job.controller.abort(reason);
     job.observer?.c.reject(reason);
     job.observer?.f.reject(reason);
     job.transitionCommit?.reject(reason);
@@ -186,7 +201,7 @@
     K.revealFragment(updateFragmentTarget(job.url), job.intercepted);
   };
   const success = job => {
-    if (active !== job) return;
+    if (active !== job || K.left) return;
     resetFocus(job);
     if (active !== job) return;
     if (job.intercepted && !job.scrolled && job.scroll !== 'manual') scroll(job);
@@ -209,25 +224,26 @@
       change(from,type);
       for (const h of disposed) if (h.object) fire(h.object,new Event('dispose'));
     };
-    if (type === 'traverse') traverseHistory(hist.indexOf(to)-histAt,changed,job.intercepted);
+    if (type === 'traverse') traverseHistory(hist.indexOf(to)-histAt,changed,job.intercepted,job.position);
     else {
-      if (type === 'reload') previous.navState=job.navState;
+      if (type === 'reload') storeState(job.navState);
       else {
         const push = type === 'push';
         if (push) {
           disposed.push(...hist.slice(histAt+1));
           if (histAt >= 49) disposed.push(hist[0]);
         } else disposed.push(previous);
-        writeHistory(url,job.classic ? job.state : null,push);
-        if (!push) hist[histAt].key=from.key;
-        hist[histAt].navState=job.navState;
+        // Native fragment navigations carry over the navigation state.
+        // An explicit navigate() and classic history writes replace it.
+        const state = job.fragment && !observer ? previous.navState : job.navState;
+        writeHistory(url,job.classic ? job.state : null,push,state);
       }
       changed();
       if (active !== job) return;
       if (job.fragment && !job.classic) {
         if (!job.intercepted) fire(G,new PopStateEvent('popstate',{state:null}));
         if (!job.intercepted) scroll(job);
-        if (old !== url) setTimeout(() => fire(G,new HashChangeEvent('hashchange',{oldURL:old,newURL:url})),0);
+        if (old !== url) queueTask(() => fire(G,new HashChangeEvent('hashchange',{oldURL:old,newURL:url})));
       }
     }
     if (active !== job) return;
@@ -235,14 +251,30 @@
     for (const handler of job.handlers) {
       try { promises.push(handler.call(undefined)); } catch (e) { promises.push(Promise.reject(e)); }
     }
-    Promise.all(promises).then(() => success(job),reason => failJob(job,reason,false));
+    const done = promises.length === 1 ? Promise.resolve(promises[0]) : Promise.all(promises);
+    done.then(() => success(job),reason => failJob(job,reason,false));
+  };
+  const checkActive = () => {
+    if (K.left || K.leaving || unloading) fail('InvalidStateError','The document is no longer active');
   };
   const start = job => {
+    if (job.observer) checkActive();
     if (!enabled()) {
-      if (job.observer) fail('InvalidStateError','Navigation is unavailable for this document');
+      // An initial or opaque document has no exposed navigation entries.
+      // Its requests still run without events or observable completion.
+      if (K.left) fail('InvalidStateError','The document is no longer active');
       if (job.to) traverseHistory(hist.indexOf(job.to)-histAt);
       else if (job.classic) writeHistory(job.url,job.state,job.type==='push');
-      else if (job.type==='reload') $.post('reload','{}');
+      else if (job.fragment) {
+        const oldURL = K.url;
+        writeHistory(job.url, null, !initial() && job.type==='push');
+        K.revealFragment(updateFragmentTarget(job.url));
+        if (oldURL !== job.url) queueTask(() => fire(G,new HashChangeEvent('hashchange',{oldURL,newURL:job.url})));
+      }
+      else if (job.type==='reload') {
+        // Reloading an empty lazy frame must not race the pending src.
+        if (!initial() || !K.frameParent?.lazyFrame(K.framePlace)) $.post('reload','{}');
+      }
       else loadDocument(job.url,job.request);
       return;
     }
@@ -257,22 +289,22 @@
     job.controller=new AbortController();
     const destinationEntry=to ? entry(to) : null;
     if (type==='reload' && !job.hasState || to) job.navState=(to || hist[histAt]).navState;
-    const sameDocument=!!(to || job.classic || job.fragment);
+    const sameDocument=!!((to && !to.other) || job.classic || job.fragment);
     const destination=object(NavigationDestination,{
       url,sameDocument,key:destinationEntry?.key || '',id:destinationEntry?.id || '',
       entry:destinationEntry,state:job.navState
     });
-    let canIntercept=true;
+    let canIntercept=!to?.other;
     try { historyURL(url,'navigate'); } catch { canIntercept=false; }
     const e=new NavigateEvent('navigate',{
-      cancelable:true,navigationType:type,destination,canIntercept,userInitiated:job.user,
-      hashChange:!!job.fragment || !!to && K.url!==url && K.url.split('#')[0]===url.split('#')[0],
+      cancelable:!to || (!to.other && !K.inFrame),navigationType:type,destination,canIntercept,userInitiated:job.user,
+      hashChange:!!job.fragment || !!to && !!url && K.url!==url && K.url.split('#')[0]===url.split('#')[0],
       signal:job.controller.signal,info:job.info,sourceElement:job.source,formData:job.formData
     });
     e[N].job=job;
     job.event=e;
-    if (!fire(nav,e)) { failJob(job,abortError(),true); return; }
-    if (job !== active) return;
+    if (!fire(nav,e) || K.left) { failJob(job,abortError(),true); return false; }
+    if (job !== active) return false;
     if (job.intercepted) {
       job.transitionDone=deferred();
       job.transitionCommit=deferred();
@@ -289,20 +321,91 @@
         return;
       }
     } else if (!sameDocument) {
-      if (type==='reload') $.post('reload','{}');
+      if (to) return true;
+      else if (type==='reload') { if (K.beforeUnload()) $.post('reload','{}'); }
       else loadDocument(url,job.request);
       return;
     }
     commit(job);
   };
-  const traverse = (to,options) => method(observer => {
-    if (!to || !enabled()) fail('InvalidStateError','No entry to traverse to');
-    if (to === hist[histAt]) { observer.c.resolve(current()); observer.f.resolve(current()); return; }
-    setTimeout(() => {
-      if (!hist.includes(to)) { const e=abortError(); observer.c.reject(e); observer.f.reject(e); return; }
-      start({type:'traverse',url:to.url,to,info:options?.info,observer});
-    },0);
-  });
+  // Calls targeting the same pending traversal get distinct result
+  // objects sharing one pair of promises.
+  const pending = new Map();
+  let traversalNumber = 0;
+  const traverse = (to,options) => {
+    const queued = pending.get(to);
+    if (queued) return {...queued.result};
+    const result = method(observer => {
+      checkActive();
+      if (!to || !enabled()) fail('InvalidStateError','No entry to traverse to');
+      if (to === hist[histAt]) { observer.c.resolve(current()); observer.f.resolve(current()); return; }
+      const info = options?.info;
+      const request = ++traversalNumber;
+      const reentrant = active?.to === to && active.event[EV].dispatching;
+      pending.set(to,{observer,info,request,reentrant});
+      if (K.tabHistory) $.post('history',JSON.stringify({delta:hist.indexOf(to)-histAt,request}));
+      else setTimeout(() => {
+        const i = hist.indexOf(to);
+        K.pendingTraversal(request,i < 0 ? null : to,i);
+      },0);
+    });
+    const job = pending.get(to);
+    if (job) job.result = result;
+    return result;
+  };
+  K.pendingTraversal = (request,to,position,reason) => {
+    for (const [target,job] of pending) {
+      if (job.request !== request) continue;
+      pending.delete(target);
+      const {observer,info} = job;
+      if (reason || target !== to) {
+        const e = reason === 'SecurityError' ? new DOMException('The frame cannot navigate its parent','SecurityError') : abortError();
+        observer.c.reject(e);
+        observer.f.reject(e);
+        return false;
+      }
+      if (to === hist[histAt]) {
+        // A traversal requested from its own navigate listener cannot
+        // traverse the target again. Independent queued callers may
+        // instead find that a previous traversal already got there.
+        if (job.reentrant) {
+          const e = new DOMException('Already traversing this entry','InvalidStateError');
+          observer.c.reject(e);
+          observer.f.reject(e);
+        } else {
+          observer.c.resolve(current());
+          observer.f.resolve(current());
+        }
+        return true;
+      }
+      return start({type:'traverse',url:to.url,to,info,observer,position}) !== false;
+    }
+    return false;
+  };
+  K.cancelTraversals = () => {
+    if (active?.event[EV].dispatching) active.event[EV].prevented = true;
+    else if (active?.committed && active.intercepted) failJob(active,abortError(),true);
+    for (const {observer} of pending.values()) {
+      const e = abortError();
+      observer.c.reject(e);
+      observer.f.reject(e);
+    }
+    pending.clear();
+  };
+  // Only a committed response can supply an activation, and only the
+  // host knows whether a redirect crossed an origin along the way.
+  K.swap = data => {
+    if (K.left || !hasWinListener('pageswap')) return;
+    let activation = null;
+    if (data && current()) {
+      const {type,url,delta} = data;
+      const from = current();
+      const dest = type === 'reload' ? from : type === 'traverse' ?
+        entry(hist[histAt + delta]) : entry({url, other:true, key:type === 'replace' ? from.key : undefined});
+      if (dest) activation = object(NavigationActivation,{type,from,entry:dest});
+    }
+    fire(G,new PageSwapEvent('pageswap',{activation}));
+  };
   class Navigation extends EventTarget {
     constructor() { illegal(); }
     get currentEntry() { return current(); }
@@ -315,7 +418,9 @@
       if (!options || !('state' in options)) throw new TypeError('A state is required');
       const from=current();
       if (!from) fail('InvalidStateError','No current entry');
-      hist[histAt].navState=copy(options.state);
+      const data=snapshot(options.state);
+      if (!current()) fail('InvalidStateError','No current entry');
+      storeState(data,from[N]);
       change(from,null);
     }
     navigate(input,options) {
@@ -325,15 +430,19 @@
         try { url=new URL(str(input),K.baseURL()).href; } catch { fail('SyntaxError','Invalid navigation URL'); }
         const history=options?.history ?? 'auto';
         if (!['auto','push','replace'].includes(history)) throw new TypeError('Invalid history behavior');
-        const replace=history==='replace' || history==='auto' && (url===K.url || K.readyState!=='complete');
+        if (initial() && history==='push') fail('NotSupportedError','The initial document must be replaced');
+        const replace=initial() || history==='replace' || history==='auto' && (url===K.url || K.readyState!=='complete');
         const fragment=url.includes('#') && url.split('#')[0]===K.url.split('#')[0];
         start({type:replace?'replace':'push',url,fragment,observer,info:options?.info,
-          navState:copy(options?.state),request:{replace}});
+          navState:snapshot(options?.state),request:{replace}});
       });
     }
     reload(options) {
-      return method(observer=>start({type:'reload',url:K.url,observer,info:options?.info,
-        hasState:options?.state!==undefined,navState:copy(options?.state)}));
+      return method(observer => {
+        const state = options?.state;
+        start({type:'reload',url:K.url,observer,info:options?.info,
+          hasState:state!==undefined,navState:snapshot(state)});
+      });
     }
     traverseTo(key,options) {
       need(1,arguments,"'traverseTo' on 'Navigation'");
@@ -353,7 +462,9 @@
       K.navigate=start;
       K.abortNavigation=() => { if (active) failJob(active,abortError(),true); };
       K.navigationFocus=() => { if (active?.intercepted) active.focusChanged=true; };
-      activation=enabled() ? object(NavigationActivation,{entry:current(),from:null,type:'push'}) : null;
+      activation=enabled() ? object(NavigationActivation,{
+        entry:entry(K.activationEntry), from:entry(K.activationFrom), type:K.activationType
+      }) : null;
     }
     return nav;
   });

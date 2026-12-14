@@ -120,7 +120,9 @@ K.frameRemote = key => {
 };
 // This document goes away.
 K.leave = () => {
-  if (K.left) return;
+  if (K.left || K.leaving) return;
+  K.leaving = true;
+  K.cancelTraversals?.();
   if (ownedURLs) for (const url of ownedURLs) blobs.delete(url);
   cancelRefresh();
   // The host discards child frames with their parent. Their elements
@@ -129,7 +131,7 @@ K.leave = () => {
     if (f.inner) f.inner.leave();
     if (f.place) $.realmGone(f.place, true);
   }
-  if (hasWinListener('pagehide')) fire(G, new Event('pagehide'));
+  if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
   if (hasWinListener('unload')) fire(G, new Event('unload'));
   // Only the nodes still in the outgoing tree lose their listeners.
   clearDocumentListeners(document);
@@ -167,7 +169,9 @@ const loadFrame = (n, url, html, o, quiet) => {
     if (own === null || own.includes('allow-same-origin')) { const f = frames.get(key); [f.place, f.win] = $.place(true, n); K.realms = K.docs = true; }
   }
   const f = frames.get(key), size = frameSize(n, f.size), [width, height, zoom, hidden] = size;
-  if (f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;
+  // The initial document invokes beforeunload itself before delegating
+  // a navigation to the parent while it has no host context.
+  if (!o?.fromInitial && f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;
   f.size = size;
   if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b[BLOB_BYTES]); o = { ...o, mime: b.type }; }
   // the empty document a frame starts with is there at once
@@ -179,6 +183,13 @@ const loadFrame = (n, url, html, o, quiet) => {
 // Frames with loading=lazy, which load once they are near what is shown.
 const lazyFrames = new Map();
 let lazyWatch = null;
+K.lazyFrame = place => lazyFrames.has(K.elementAt(place));
+K.navigateInitialFrame = (place, url, options) => {
+  const n = K.elementAt(place);
+  if (!n) return false;
+  loadFrame(n, url, null, {...options, fromInitial:true});
+  return true;
+};
 K.frameNavigating = place => {
   const n = K.elementAt(place);
   if (n && lazyFrames.delete(n)) lazyWatch.unobserve(n);
@@ -374,13 +385,19 @@ K.frameLoaded = (key, stopped, failed) => {
   if (failed) { objectFallback(f.el, true); return; }
   finishFrame(f, stopped);
 };
+// Shared realms finish the iframe element's load in the same turn,
+// after the child's window load and before its pageshow.
+K.localFrameLoaded = (place, child) => {
+  const f = frameOf(K.elementAt(place));
+  if (f?.inner === child) finishFrame(f, false);
+};
 K.initialFrameLoaded = place => {
   const f = frameOf(K.elementAt(place));
   if (f?.loading) finishFrame(f, false);
 };
 K.replaceFrame = (place, url, html) => {
   const el = K.elementAt(place);
-  if (el) loadFrame(el, url, html, null);
+  if (el) loadFrame(el, url, html, {replace:true});
 };
 // The frame a link or form targets by name; with a URL, also loads it there.
 K.frameNamed = (name, url, o) => {
@@ -463,6 +480,9 @@ K.settled = () => {
 };
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
+  pageSwap: data => K.swap(data),
+  moveHistory: ({delta,...options}) => K.traverse(delta,options),
+  historyChanged: update => K.historyChanged(update),
   blob: ({url,method,range}) => blobResponse(url,method,range),
   asyncDepth: $.asyncDepth,
   debugMask: $.debugMask,

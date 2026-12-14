@@ -216,7 +216,9 @@ const ProgressEvent = subEvent('ProgressEvent', Event, { lengthComputable: false
 const PopStateEvent = subEvent('PopStateEvent', Event, { state: null, hasUAVisualTransition: false });
 const HashChangeEvent = subEvent('HashChangeEvent', Event, { oldURL: '', newURL: '' });
 const StorageEvent = subEvent('StorageEvent', Event, { key: null, oldValue: null, newValue: null, url: '', storageArea: null }, { initStorageEvent: initMethod('initStorageEvent', ['key', 'oldValue', 'newValue', 'url', 'storageArea']) });
-subEvent('PageTransitionEvent', Event, { persisted: false });
+const PageTransitionEvent = subEvent('PageTransitionEvent', Event, { persisted:false });
+const PageRevealEvent = subEvent('PageRevealEvent', Event, { viewTransition:null });
+const PageSwapEvent = subEvent('PageSwapEvent', Event, { activation:null, viewTransition:null });
 const BeforeUnloadEvent = subEvent('BeforeUnloadEvent', Event, {}, { get returnValue() { return this[EV].returns || ''; }, set returnValue(v) { this[EV].returns = str(v); } });
 subEvent('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
 // The button an event came from, as far in as what hears of it may know.
@@ -451,7 +453,16 @@ K.PARENT = $.symbol('event parent');
 const fire = (target, ev) => { ev[EV].trusted = true; return dispatch(target, ev); };
 const fireSimple = (target, type, bubbles, cancelable) => fire(target, new Event(type, { bubbles: !!bubbles, cancelable: !!cancelable }));
 
-const listOf = (t, key) => { const map = t[LIST] || hide(t, LIST, new Map()); let arr = map.get(key); if (!arr) map.set(key, arr = []); return arr; };
+const listOf = (t, key) => {
+  if (key === 'pageswap' && t === G && !K.watchSwap) {
+    K.watchSwap = true;
+    $.post('watchSwap','{}');
+  }
+  const map = t[LIST] || hide(t, LIST, new Map());
+  let arr = map.get(key);
+  if (!arr) map.set(key, arr = []);
+  return arr;
+};
 const SCROLLS = new Set(['touchstart', 'touchmove', 'wheel', 'mousewheel']);
 const addListener = (t, type, l) => {
   const arr = listOf(t, type);

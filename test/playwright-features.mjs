@@ -4861,6 +4861,124 @@ T.indexedStorage = async ({page,context,browser}) => {
   } finally { await isolated.close(); if (!other.isClosed()) await other.close(); }
 };
 
+T.navigationHistory = async ({page}) => {
+  await page.goto(base+'/');
+  const ids = await page.evaluate(() => {
+    const n = navigation;
+    const saved = {values:new Uint16Array([12,513])};
+    saved.self = saved;
+    n.updateCurrentEntry({state:saved});
+    saved.values[0] = 100;
+    for (const i of [1,2,3]) {
+      history.pushState({i},'','#same');
+      n.updateCurrentEntry({state:{i:i*2}});
+    }
+    return n.entries().map(e => [e.key,e.id]);
+  });
+  assert.equal(ids.length,4);
+  assert.equal(new Set(ids.flat()).size,8);
+  await page.goto(base+'/two');
+  assert.deepEqual(await page.evaluate(() => {
+    const n = navigation, a = n.activation, saved = n.entries()[0].getState();
+    return [a.navigationType, a.entry === n.currentEntry, a.from === n.entries()[3],
+      a.from.sameDocument, a.from.getState(), saved === saved.self, [...saved.values]];
+  }), ['push',true,true,false,{i:6},true,[12,513]]);
+  await page.goBack();
+  const read = () => page.evaluate(() => {
+    const n = navigation, e = n.currentEntry;
+    return [n.activation.navigationType, n.entries().map(e => e.sameDocument),
+      e.index, [e.key,e.id], history.state.i, e.getState().i];
+  });
+  const group = [true,true,true,true,false];
+  assert.deepEqual(await read(),['traverse',group,3,ids[3],3,6]);
+  await page.evaluate(() => new Promise(resolve => {
+    addEventListener('popstate', () => resolve(), {once:true});
+    history.go(-2);
+  }));
+  assert.deepEqual(await read(),['traverse',group,1,ids[1],1,2]);
+  await page.reload();
+  assert.deepEqual(await read(),['reload',group,1,ids[1],1,2]);
+  await page.evaluate(() => { history.state.i = 42; });
+  await page.goForward();
+  assert.deepEqual(await read(),['reload',group,2,ids[2],2,4]);
+  assert.deepEqual(await page.evaluate(() => new Promise(resolve => {
+    addEventListener('popstate', e => resolve([e.state.i,e.state === history.state]), {once:true});
+    history.back();
+  })), [1,true]);
+  await page.goForward();
+  assert.deepEqual(await page.evaluate(() => {
+    const errors = [];
+    for (const fn of [
+      () => navigation.updateCurrentEntry({state:new WritableStream()}),
+      () => history.pushState(document,'','#invalid')
+    ]) try { fn(); } catch (e) { errors.push(e.name); }
+    location.hash = 'link';
+    return [errors, navigation.currentEntry.getState().i, history.state,
+      navigation.currentEntry.index, navigation.canGoForward];
+  }), [['DataCloneError','DataCloneError'],4,null,3,false]);
+};
+T.frameHistory = async ({page,context}) => {
+  const client = await context.newCDPSession(page);
+  await page.goto(base+'/frames');
+  const first = await page.evaluate(() => history.length);
+  const observed = await page.evaluate(async () => {
+    const w = document.querySelector('iframe').contentWindow;
+    const result = [];
+    const read = () => result.push([location.hash, w.location.hash, history.length, w.history.length,
+      navigation.currentEntry.index, w.navigation.currentEntry.index]);
+    history.pushState({},'','#top');
+    w.history.pushState({},'','#child');
+    history.pushState({},'','#next');
+    read();
+    const previous = navigation.currentEntry;
+    const disposed = new Promise(resolve => previous.ondispose = () => resolve(previous.index));
+    const a = w.navigation.back(), b = w.navigation.back();
+    await a.finished;
+    read();
+    w.history.pushState({},'','#other');
+    result.push([await disposed,a !== b,a.committed === b.committed,a.finished === b.finished]);
+    read();
+    return result;
+  });
+  assert.deepEqual(observed,[
+    ['#next','#child',first+3,first+3,2,1],
+    ['#top','',first+3,first+3,1,0],
+    [-1,true,true,true],
+    ['#top','#other',first+2,first+2,1,1]
+  ]);
+  const {entries,currentIndex} = await client.send('Page.getNavigationHistory');
+  assert.equal(currentIndex,first+1);
+  assert.equal(entries.length,first+2);
+  assert.deepEqual(entries.slice(-2).map(e => e.url), [base+'/frames#top',base+'/frames#top']);
+  assert.notEqual(entries.at(-1).id,entries.at(-2).id);
+};
+T.frameHistoryEvents = async ({page}) => {
+  await page.goto(base+'/frames');
+  const log = await page.evaluate(async () => {
+    const frame = document.querySelector('iframe');
+    const events = [];
+    const go = () => new Promise(resolve => {
+      const w = frame.contentWindow;
+      frame.onload = () => { events.push('load'); resolve(); };
+      w.navigation.updateCurrentEntry({state:{reading:7}});
+      w.onbeforeunload = () => { events.push('before'); };
+      w.onpageswap = e => {
+        const a = e.activation;
+        events.push([e.constructor.name, a.navigationType,
+          a.from === w.navigation.currentEntry, a.from.getState().reading,
+          a.entry.index, a.entry.sameDocument, new URL(a.entry.url).search]);
+      };
+      w.onpagehide = e => events.push([e.constructor.name,e.persisted]);
+      w.location.href = '/two?next';
+    });
+    await go();
+    return events;
+  });
+  assert.deepEqual(log,[
+    'before',['PageSwapEvent','push',true,7,-1,false,'?next'],
+    ['PageTransitionEvent',false],'load'
+  ]);
+};
 T.navigationEntries = async ({page}) => {
   await page.goto(base+'/');
   const actual = await page.evaluate(async () => {

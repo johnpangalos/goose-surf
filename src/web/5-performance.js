@@ -150,7 +150,7 @@ class PerformanceTiming { toJSON() { const o = {}; for (const k of TIMINGS) o[k]
 for (const k of TIMINGS) Object.defineProperty(PerformanceTiming.prototype, k, { get() { return /^(unload|redirect|secure)/.test(k) ? 0 : /^dom(?!ain)|^load/.test(k) ? (k in K.times ? K.origin + Math.floor(K.times[k]) : k === 'domLoading' ? K.origin : 0) : K.origin; }, enumerable: true, configurable: true });
 tag(PerformanceTiming, 'PerformanceTiming');
 const navigationEntry = () => madeEntry(PerformanceNavigationTiming, {
-  name: K.url, entryType: 'navigation', startTime: 0, duration: K.times.loadEventEnd || 0, initiatorType: 'navigation', deliveryType: '', nextHopProtocol: 'http/1.1', type: 'navigate', renderBlockingStatus: 'non-blocking', responseStatus: 200, redirectCount: 0, serverTiming: [],
+  name: K.url, entryType: 'navigation', startTime: 0, duration: K.times.loadEventEnd || 0, initiatorType: 'navigation', deliveryType: '', nextHopProtocol: 'http/1.1', type: K.activationType === 'reload' ? 'reload' : K.activationType === 'traverse' ? 'back_forward' : 'navigate', renderBlockingStatus: 'non-blocking', responseStatus: 200, redirectCount: 0, serverTiming: [],
   ...Object.fromEntries(['unloadEventStart', 'unloadEventEnd', 'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'transferSize', 'encodedBodySize', 'decodedBodySize'].map(k => [k, 0])),
   ...Object.fromEntries(TIMINGS.filter(k => /^dom(?!ain)|^load/.test(k)).map(k => [k, K.times[k] || 0])),
 });
@@ -218,6 +218,9 @@ getters(Performance.prototype, {
   navigation() { checkPerformance(this); return navigationObject; },
 });
 const timingObject = new PerformanceTiming();
-const navigationObject = Object.defineProperty({ type: 0, redirectCount: 0 }, 'toJSON', { value() { return { type: 0, redirectCount: 0 }; } });
+const navigationObject = Object.defineProperty({
+  get type() { return K.activationType === 'reload' ? 1 : K.activationType === 'traverse' ? 2 : 0; },
+  redirectCount:0
+}, 'toJSON', { value() { return { type:this.type, redirectCount:0 }; } });
 tag(Performance, 'Performance');
 expose('performance', new Performance(PERFORMANCE));

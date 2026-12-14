@@ -250,7 +250,16 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             out(es, "}\n");
             return v_undef(), true;
         },
-        1494 => { line_open(es); out(es, "{\"sameDocument\":"); out_q(es, web_str(es, a0)); out(es, ",\"how\":"); out_int(es, a1.n as! i64); out(es, "}\n"); return v_undef(), true; },
+        1494 => {
+            line_open(es); out(es, "{\"sameDocument\":"); out_q(es, web_str(es, a0));
+            out(es, ",\"how\":"); out_int(es, a1.n as! i64);
+            // Equal URLs can occupy different session history entries.
+            if a2.k == VK_NUM { out(es, ",\"delta\":"); out_int(es, a2.n as! i64); }
+            let position = arg(es, ab, argc, 3);
+            if position.k == VK_NUM { out(es, ",\"position\":"); out_int(es, position.n as! i64); }
+            out(es, "}\n");
+            return v_undef(), true;
+        },
         1495 => {
             let ad = web_str(es, a0);
             let at = node_of(es, a1);

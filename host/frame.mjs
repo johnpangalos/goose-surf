@@ -30,7 +30,7 @@ export class Frame {
   base = 0; // id of the main world's context
   flags = null; // the sandbox its element or opener puts documents in
   sandbox = null; // the one its document is in
-  history = []; // {id, url, title, doc}; used by the main frame
+  history = []; // Session entries of this frame, including same-document entries.
   at = -1;
   engine = null;
   #imageResponse;
@@ -158,7 +158,7 @@ export class Frame {
       if (m.ctx === undefined || m.ctx === this.base || this.#initialBlank) this.#reached(m.lifecycle);
     }
     else if (m.post) this.#post(m.post, m.data);
-    else if (m.sameDocument !== undefined) this.#sameDocument(m.sameDocument, m.how);
+    else if (m.sameDocument !== undefined) this.#sameDocument(m.sameDocument, m.how, m.delta, m.position);
     else if (m.dialog === 'debugger') this.page.paused(this, m);
     else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.page.openDialog(this, m);
@@ -189,7 +189,8 @@ export class Frame {
       if (!this.#initialBlank && (!this.main || this.#doc > 1)) this.page.accessibilityLoaded(this);
       // The parent dispatches the initial empty document's load synchronously.
       // A replacement may commit before this document ever fires load.
-      if (!this.#initialBlank) this.parent?.engine?.fetched(-1, { frameLoaded: this.key });
+      if (!this.#initialBlank && (this.object || !(this.engine instanceof Seat)))
+        this.parent?.engine?.fetched(-1, { frameLoaded:this.key });
       this.#initialBlank = false;
       this.networkChanged();
     }
@@ -243,7 +244,29 @@ export class Frame {
         page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: 'reload', url: this.url, disposition: 'currentTab' });
         this.#soon(() => this.reload());
         break;
-      case 'history': if (!this.main && !this.allows('top-navigation')) break; this.#soon(() => page.main.traverse(page.main.at + data.delta).catch(() => {})); break;
+      case 'watchSwap': this.watchSwap = true; break;
+      case 'referrerPolicy': this.referrerPolicy = data.policy; break;
+      case 'replaceInitial': if (this.history[this.at]) this.history[this.at].initial = false; break;
+      case 'history': {
+        const {tabHistory} = page;
+        const entry = data.request && this.history[this.at + data.delta];
+        this.#soon(() => {
+          tabHistory.go(() => data.request ? tabHistory.target(this,entry) : tabHistory.at + data.delta,
+            this,data.request);
+        });
+        break;
+      }
+      case 'entryState': {
+        const e = this.history[this.at + (data.delta || 0)];
+        if (!e || e.origin !== this.origin) break;
+        if (data.key && !e.key) e.key = data.key;
+        if (data.id && !e.navId) e.navId = data.id;
+        if (e.doc === this.#doc) {
+          if (data.navState !== undefined) e.navState = data.navState;
+          if (data.state !== undefined) e.state = data.state;
+        }
+        break;
+      }
       case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(this, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
       case 'close': if (page.opener && this.main) page.browser.closePage(page); break;
@@ -345,7 +368,7 @@ export class Frame {
     const other = this.#windowAt(to);
     if (!other || other.closed) return;
     if (type === 'navigate' && !this.#mayNavigate(other)) return;
-    if (type === 'navigate') this.#soon(() => other.navigate(data.url, { source: this.site, replace: !other.main }).catch(() => {}));
+    if (type === 'navigate') this.#soon(() => other.navigate(data.url, { source: this.site, replace: data.replace || !other.base }).catch(() => {}));
     else if (type === 'reload') this.#soon(() => other.reload());
     else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => this.page.browser.closePage(other.page)); }
     else if (type === 'message') other.windowEvent(this, { type, ...data });
@@ -357,7 +380,7 @@ export class Frame {
     if (other.page !== this.page) return other.page.openerFrame === this && this.allows('popups');
     return other.main && this.allows('top-navigation');
   }
-  #frame({ key, url, html, place, first, object, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
+  #frame({ key, url, html, place, first, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, place });
@@ -367,17 +390,17 @@ export class Frame {
     if (object) child.object = true;
     if (width !== undefined) child.size = { width, height, zoom, hidden };
     if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
-    if (html !== null && html !== undefined) child.load({ url, html, mime });
+    if (html !== null && html !== undefined) child.load({ url, html, mime, replace });
     else if (url === 'about:blank') child.load({ url, html: '', keep: first && !object && !!place });
     else {
-      const go = () => child.navigate(url, { source: this.site, replace: true, object, method, body, contentType }).catch(() => {});
-      if (first) go(); else child.#soon(go); // in turn with what the frame asked for itself
+      const go = () => child.navigate(url, { source: this.site, replace: first || fromInitial, object, method, body, contentType }).catch(() => {});
+      if (first || fromInitial) go(); else child.#soon(go); // in turn with what the frame asked for itself
     }
   }
-  load({ url, html, mime = 'text/html', keep }) {
+  load({ url, html, mime = 'text/html', keep, replace }) {
     this.#navigation++;
     this.page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
-    this.commit({ url, html, mime, loaderId: newId(), referrer: url === 'about:blank' && !keep && /^https?:/.test(this.parent?.site ?? '') ? new URL(this.parent.site).origin + '/' : this.parent?.site, keep });
+    this.commit({ url, html, mime, loaderId: newId(), replace: replace || !this.base, referrer: url === 'about:blank' && !keep && /^https?:/.test(this.parent?.site ?? '') ? new URL(this.parent.site).origin + '/' : this.parent?.site, keep });
   }
   resize({ width, height, zoom, hidden }) {
     this.size = { width, height, zoom, hidden };
@@ -455,13 +478,13 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
+    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
     const u = new URL(url);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = 0;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy, refresh, streaming });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, streaming, crossed });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -478,6 +501,7 @@ export class Frame {
         const frames = header('x-frame-options').join().trim().toLowerCase();
         if (!this.main && (frames === 'deny' || (frames === 'sameorigin' && new URL(r.url).origin !== this.parent.origin))) return false;
         final = r.url;
+        crossed = r.crossed;
         csp = header('content-security-policy');
         policy = header('referrer-policy').join().split(',').pop().trim();
         refresh = header('refresh')[0];
@@ -560,14 +584,58 @@ export class Frame {
     return { loaderId };
   }
   // Chromium retains the newest 50 entries after dropping forward history.
-  #advanceHistory() {
-    this.history.length = this.at + 1;
-    if (this.history.length === 50) this.history.shift();
-    this.at = this.history.length;
+  // Keep the frame history in the host so replacing the engine does not
+  // discard the entries. A new document can only see a contiguous run of
+  // its own origin. Never send titles, CDP identifiers or foreign states.
+  #commitEntry(url, replace, history) {
+    const {at, origin} = this;
+    const before = this.history[at];
+    const type = history !== null ? (history === at ? 'reload' : 'traverse') :
+      replace || (!this.main && !before) ? 'replace' : 'push';
+    const target = history === null ? null : this.history[history];
+    const id = this.page.nextEntry();
+    let step;
+    if (target) { this.at = history; step = target.step; }
+    else if (!before && !this.main) { this.at = 0; step = 0; }
+    else if (before && replace) step = before.step;
+    else { this.page.tabHistory.push(this,id,false); step = id; }
+    const sameOrigin = e => e && !e.initial && origin !== 'null' && e.origin === origin;
+    const current = {id, step, url, title:'', doc:this.#doc, origin, initial:!before && url === 'about:blank'};
+    if (sameOrigin(target)) {
+      // A restored document owns the adjacent hash and pushState entries
+      // made in its previous incarnation.
+      const priorDoc = target.doc;
+      for (const e of this.history) if (e.doc === priorDoc && sameOrigin(e)) e.doc = this.#doc;
+      Object.assign(current, {id:target.id, key:target.key, navId:target.navId,
+        state:target.state, navState:target.navState});
+    } else if (type === 'replace' && sameOrigin(before)) current.key = before.key;
+    this.history[this.at] = current;
+    this.historyHead = -this.at;
+    if (!before || origin === 'null') return undefined;
+    let start = this.at, end = start + 1;
+    while (start && sameOrigin(this.history[start - 1])) start--;
+    while (sameOrigin(this.history[end])) end++;
+    this.historyHead = -start;
+    const describe = e => ({
+      url:e.censored && e.doc !== this.#doc ? null : e.url, key:e.key, id:e.navId, other:e.doc !== this.#doc || undefined,
+      state:e.doc === this.#doc ? e.state : undefined, navState:e.navState
+    });
+    const from = type === 'replace' && sameOrigin(before) ? describe(before) :
+      type === 'reload' ? this.at - start : this.history.indexOf(before) - start;
+    if (end === start + 1 && this.main && type === 'push' && url !== 'about:blank') return undefined;
+    return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, refresh, streaming = false }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, refresh, streaming = false, crossed = false }) {
     const { page } = this;
+    const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
+    if (this.watchSwap && this.engine && !keep) {
+      this.watchSwap = false;
+      const type = history !== null ? (history === this.at ? 'reload' : 'traverse') : replace ? 'replace' : 'push';
+      const same = !crossed && this.origin !== 'null' && (!sandbox || sandbox.includes('allow-same-origin')) &&
+        new URL(url).origin === this.origin;
+      this.hook('pageSwap',same ? {url,type,delta:history-this.at} : null).catch(() => {});
+    }
     this.opening = false;
     this.navigationPhases = this.memoryBaseline = null;
     page.dropDialog(this);
@@ -581,17 +649,17 @@ export class Frame {
       this.#windows = new Map([...this.#windows.values()].map(child => [--key, child]));
     }
     if (!this.main && this.base) page.dropContexts(this);
+    for (const e of this.history) {
+      if (e.doc === this.#doc) e.censored = this.referrerPolicy === 'no-referrer';
+    }
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
     // a frame's first document is in whatever sandbox its element says
-    this.sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
+    this.sandbox = sandbox;
     this.#start();
     this.#lifecycle = [];
     this.#initialBlank = keep;
     this.#doc++;
-    if (history !== null) this.at = history;
-    else if (replace && this.at >= 0) this.history.length = this.at + 1;
-    else this.#advanceHistory();
-    this.history[this.at] = { id: page.nextEntry(), url, title: '', doc: this.#doc };
+    const session = this.#commitEntry(url, replace, history);
     this.base = page.nextContext(CONTEXT_STEP);
     this.#mark('init');
     if (this.main) {
@@ -615,11 +683,12 @@ export class Frame {
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
         type: mime, charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
-        histLen: page.main.history.length, histIndex: page.main.at, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
+        tabHistory:true, histLen:page.tabHistory.steps.length, histIndex:page.tabHistory.at, session,
+        sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
         hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
-        ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site, object:this.object }, base: /^about:/.test(url) ? this.parent.site : null }),
+        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, object:this.object, localLoad:!keep && !this.object && this.engine instanceof Seat }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });
@@ -628,30 +697,38 @@ export class Frame {
     page.watchStyles(this);
     if (this.main) page.infoChanged();
   }
-  #sameDocument(url, how) {
+  #sameDocument(url, how, delta, position) {
     this.url = url;
     if (how === 1) {
-      this.#advanceHistory();
-      this.history[this.at] = { id: this.page.nextEntry(), url, title: this.title, doc: this.#doc };
-    } else if (how === 0) this.history[this.at].url = url;
+      const id = this.page.nextEntry();
+      this.page.tabHistory.push(this,id,true);
+      this.history[this.at] = { id, step:id, url, title: this.title, doc: this.#doc, origin:this.origin };
+    } else if (how === 0) {
+      const current = this.history[this.at];
+      this.history[this.at] = {id:current.id, step:current.step, url, title:this.title, doc:this.#doc, origin:this.origin, key:current.key};
+    }
     else {
-      // the nearest entry of this document with that URL
-      let best = -1;
-      for (const [i, e] of this.history.entries()) if (i !== this.at && e.doc === this.#doc && e.url === url && (best < 0 || Math.abs(i - this.at) < Math.abs(best - this.at))) best = i;
-      if (best >= 0) this.at = best;
+      const at = this.at + delta;
+      const target = this.history[at];
+      if (target?.doc === this.#doc && target.url === url) {
+        this.at = at;
+        const tab = this.page.tabHistory;
+        if (tab.steps[position]) tab.at = position;
+      }
     }
     this.page.emit('Page', 'Page.navigatedWithinDocument', { frameId: this.id, url, navigationType: how === 2 ? 'other' : 'historyApi' });
     if (this.main) this.page.infoChanged();
   }
   reload() { return this.navigate(this.url, { history: this.at }).catch(() => {}); }
-  async traverse(at) {
+  async traverse(at, request, position) {
     const entry = this.history[at];
-    if (!entry) return;
-    if (entry.doc === this.#doc && at !== this.at) {
-      const { done } = await this.call('Page.traverse', { delta: at - this.at });
-      if (done) { this.at = at; return; }
-    }
-    await this.navigate(entry.url, { history: at });
+    if (!entry || this.closed) return false;
+    const same = entry.doc === this.#doc, base = this.base;
+    const ok = await this.hook('moveHistory', {delta:at-this.at,request,same,position});
+    if (!ok || this.base !== base || this.history[at] !== entry) return false;
+    if (same) return this.at === at;
+    await this.navigate(entry.url, { history:at });
+    return true;
   }
   describe() {
     const http = /^https?:/.test(this.site);

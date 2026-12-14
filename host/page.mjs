@@ -5,6 +5,7 @@ import { DomInspector, highlightPaths, highlightRects } from './dom-inspector.mj
 import { StyleUpdates } from './style-updates.mjs';
 import { SceneRecorder } from './scene.mjs';
 import { Frame } from './frame.mjs';
+import { TabHistory } from './history.mjs';
 import { PageNetwork } from './network.mjs';
 import { scriptHash } from './encoding.mjs';
 import { newId } from './common.mjs';
@@ -40,6 +41,7 @@ export class Page {
   #frames = new Map(); // number -> frame
   #nextFrame = 0;
   #nextEntry = 0;
+  tabHistory = new TabHistory(this);
   #nextContext = 1;
   #worlds = [];
   #scripts = new Map();
@@ -1176,15 +1178,14 @@ export class Page {
       }
       case 'Page.reload': this.main.reload(); return {};
       case 'Page.stopLoading': await this.main.stopLoading(); return {};
-      case 'Page.getNavigationHistory':
-        return { currentIndex: this.main.at, entries: this.main.history.map(e => ({ id: e.id, url: e.url, userTypedURL: e.url, title: e.title, transitionType: 'typed' })) };
+      case 'Page.getNavigationHistory': return this.tabHistory.describe();
       case 'Page.navigateToHistoryEntry': {
-        const at = this.main.history.findIndex(e => e.id === p.entryId);
+        const at = this.tabHistory.steps.indexOf(p.entryId);
         if (at < 0) throw new Error('No entry with passed id');
-        this.main.traverse(at).catch(() => {});
+        this.tabHistory.go(at);
         return {};
       }
-      case 'Page.resetNavigationHistory': this.main.history = [this.main.history[this.main.at]]; this.main.at = 0; return {};
+      case 'Page.resetNavigationHistory': this.tabHistory.reset(); return {};
       case 'Page.handleJavaScriptDialog': this.#closeDialog(p.accept, p.promptText ?? this.#dialog?.defaultPrompt ?? ''); return {};
       case 'Page.setInterceptFileChooserDialog': this.#chooser = p.enabled; return {};
       case 'Page.setBypassCSP': this.bypassCSP = p.enabled; return {};
