@@ -105,9 +105,11 @@ export class CookieJar {
   clear() { this.#cookies = []; }
 }
 
-// Registrable domain, approximately: the last two labels.
+// Registrable domain, approximately: the last two labels (three with trailing dot).
 export const site = href => {
   const { protocol, hostname } = new URL(href);
   if (!/^https?:$/.test(protocol)) return href;
-  return /^[\d.]+$|:/.test(hostname) ? hostname : hostname.split('.').slice(-2).join('.');
+  if (/^[\d.]+$|:/.test(hostname)) return hostname;
+  const parts = hostname.split('.');
+  return parts.slice(hostname.endsWith('.') ? -3 : -2).join('.');
 };

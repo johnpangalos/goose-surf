@@ -813,7 +813,7 @@ expose('fetch', function fetch(input, init = undefined) {
         if (x.end) { stop(); closeBytes(ctl); if (ctl[ST].into.length) respondWith(ctl, 0); return; }
         const o = { status: x.status, statusText: x.statusText, url: x.url.split('#')[0], redirected: !!x.redirected, type: x.cors ? 'cors' : 'basic', headers: lowerHeaders(x.cors ? exposedHeaders(x.headers, r.credentials) : x.headers) };
         if (x.opaque) { stop(); res(newResponse({ type: 'opaque', status: 0 }, 'immutable')); return; }
-        if (r.redirect === 'manual' && [301, 302, 303, 307, 308].includes(x.status) && x.headers.some(h => lc(h[0]) === 'location')) { stop(); cancelLoad(id); res(newResponse({ type: 'opaqueredirect', status: 0, url: r.url.split('#')[0] }, 'immutable')); return; }
+        if (r.redirect === 'manual' && [301, 302, 303, 307, 308].includes(x.status)) { stop(); cancelLoad(id); res(newResponse({ type: 'opaqueredirect', status: 0, url: r.url.split('#')[0] }, 'immutable')); return; }
         if (NULL_BODY.includes(x.status) || r.method === 'HEAD' || r.method === 'CONNECT') { if (x.more === undefined) stop(); else { ctl = makeByteReadable(() => {}, () => resolvedWith(undefined), () => resolvedWith(undefined))[ST].ctl; } }
         else if (x.more === undefined) { stop(); o.body = { bytes: x.body, stream: null, used: false }; }
         else {

@@ -683,7 +683,11 @@ K.enterWorker = o => {
   };
   K.setWorkerLocation = setWorkerLocation;
   setWorkerLocation(K.url);
-  Object.defineProperty(G, 'origin', { value: o.origin, configurable: true });
+  Object.defineProperty(G, 'origin', {
+    get() { return o.origin; },
+    set(v) { Object.defineProperty(G, 'origin', { value: v, writable: true, enumerable: true, configurable: true }); },
+    enumerable: true, configurable: true,
+  });
   if (o.worker.shared) {
     class SharedWorkerGlobalScope extends WorkerGlobalScope {}
     tag(SharedWorkerGlobalScope,'SharedWorkerGlobalScope');

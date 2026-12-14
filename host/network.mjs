@@ -127,7 +127,16 @@ const keptFrom = (policy, origin, url) => {
   return site(origin) !== site(url) || (from.protocol !== 'https:' && url.startsWith('https:'));
 };
 // Header names as browsers write them.
-const CASES = new Map(['Accept', 'Accept-Encoding', 'Accept-Language', 'Authorization', 'Cache-Control', 'Content-Type', 'Cookie', 'Origin', 'Pragma', 'Referer', 'User-Agent'].map(n => [n.toLowerCase(), n]));
+const CASES = new Map(['Accept', 'Accept-Encoding', 'Accept-Language', 'Authorization', 'Cache-Control', 'Content-Type', 'Cookie', 'Origin', 'Pragma', 'Referer', 'Sec-Fetch-Dest', 'Sec-Fetch-Mode', 'Sec-Fetch-Site', 'Sec-Fetch-User', 'User-Agent'].map(n => [n.toLowerCase(), n]));
+const VALID_RP = new Set(['no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url']);
+const isTrustworthy = u => u.protocol === 'https:' || u.hostname === 'localhost' || u.hostname.endsWith('.localhost') || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+const sameSiteOrigin = (fromOrigin, targetUrl) => {
+  if (!fromOrigin || fromOrigin === 'null') return false;
+  try {
+    const f = new URL(fromOrigin);
+    return f.protocol === targetUrl.protocol && site(fromOrigin) === site(targetUrl.href);
+  } catch { return false; }
+};
 const headerObject = list => {
   const out = {};
   for (const [k, v] of list) out[k] = k in out ? out[k] + (k.toLowerCase() === 'set-cookie' ? '\n' : ', ') + v : v;
@@ -210,7 +219,7 @@ export class PageNetwork {
   }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false }) {
+  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
     const critical = ['document','stylesheet','image','script','font'].includes(kind);
@@ -246,12 +255,18 @@ export class PageNetwork {
           ?? Object.keys(this.extraHeaders).find(x => x.toLowerCase() === low)
           ?? CASES.get(low) ?? k;
       };
-      let hop = url, redirected = null, redirectHasExtraInfo = false, crossed = false;
+      let hop = url, redirected = null, redirectHasExtraInfo = false, crossed = false, droppedBody = false, prevInterceptionId = null;
+      const firstFrom = kind === 'document' ? frame.navigationSource : (sourceSite || frame.site);
+      let fetchSite = kind === 'document' && (!firstFrom || !/^https?:/.test(firstFrom)) ? 'none' : 'same-origin';
       for (let n = 0; n <= MAX_REDIRECTS; n++) {
         const target = new URL(hop);
-        const from = kind === 'document' ? frame.navigationSource : frame.site;
+        const from = kind === 'document' ? frame.navigationSource : (sourceSite || frame.site);
         const crossOrigin = kind !== 'document' && /^https?:$/.test(target.protocol) && target.origin !== origin;
         if (crossOrigin) tainted = true;
+        if (fetchSite !== 'none' && /^https?:$/.test(target.protocol)) {
+          if (!origin || origin === 'null') fetchSite = 'cross-site';
+          else if (target.origin !== origin) fetchSite = fetchSite !== 'cross-site' && sameSiteOrigin(origin, target) ? 'same-site' : 'cross-site';
+        }
         if (script && mode === 'same-origin' && crossOrigin) return refuse(hop, 'the request\'s mode is "same-origin".');
         const login = target.username ? 'Basic ' + Buffer.from(`${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`).toString('base64') : null;
         target.username = target.password = '';
@@ -271,10 +286,16 @@ export class PageNetwork {
         if (from && /^https?:/.test(from)) {
           const r = referrer === '' ? null : refererFor(policy || frame.referrerPolicy, referrer && referrer !== 'about:client' ? referrer : from, target);
           if (r) h.set('referer', r);
+          if (script) referrer = r ?? '';
           if (method !== 'GET' && method !== 'HEAD') h.set('origin', kind !== 'document' && frame.opaque ? 'null' : new URL(from).origin);
         }
         if (script && tainted && (mode !== 'no-cors' || (method !== 'GET' && method !== 'HEAD'))) h.set('origin', sent);
         if (referer) h.set('referer', referer);
+        if (/^https?:$/.test(target.protocol) && isTrustworthy(target)) {
+          h.set('sec-fetch-dest', kind === 'document' ? (frame.main ? 'document' : 'iframe') : kind === 'stylesheet' ? 'style' : script ? 'empty' : kind);
+          h.set('sec-fetch-mode', kind === 'document' ? 'navigate' : script ? mode : kind === 'worker' ? 'same-origin' : 'no-cors');
+          h.set('sec-fetch-site', fetchSite);
+        }
         const cookies = !script || (credentials !== 'omit' && (credentials === 'include' || !crossOrigin));
         const cookie = !cookies ? '' : page.context.cookies.header(target.href, from && /^https?:/.test(from) ? from : null, kind === 'document');
         if (login && cookies && !(script && tainted) && !h.has('authorization')) h.set('authorization', login);
@@ -304,12 +325,23 @@ export class PageNetwork {
           }
           if (!response && client) {
             interceptionId = `interception-${id}-${++this.#nextId}`;
-            const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {networkId:id});
+            const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {networkId:id, ...(prevInterceptionId ? {redirectedRequestId:prevInterceptionId} : {})});
             if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
             if (verdict.action === 'fulfill') response = verdict.response;
             else {
-              if (verdict.request.headers) overrideHeaders = verdict.request.headers;
+              if (verdict.request.headers) {
+                let vh = verdict.request.headers;
+                if (droppedBody) vh = vh.filter(([k]) => !/^content-(encoding|language|location|type)$/i.test(k));
+                overrideHeaders = vh;
+                verdict.request = { ...verdict.request, headers: vh };
+              }
               request = { ...request, ...verdict.request };
+              // Always refresh cookies from the browser cookie store on continue.
+              const finalUrl = request.url === hop ? target : new URL(request.url);
+              const sendCookies = !script || (credentials !== 'omit' && (credentials === 'include' || finalUrl.origin === origin));
+              const freshCookie = !sendCookies ? '' : page.context.cookies.header(finalUrl.href, from && /^https?:/.test(from) ? from : null, kind === 'document');
+              request.headers = request.headers.filter(([k]) => k.toLowerCase() !== 'cookie');
+              if (freshCookie) request.headers.push(['cookie', freshCookie]);
             }
           }
         }
@@ -319,16 +351,27 @@ export class PageNetwork {
           if (!/^https?:$/.test(target.protocol)) return fail('net::ERR_UNKNOWN_URL_SCHEME');
           if (script && tainted && mode !== 'no-cors') {
             const unsafe = unsafeHeaders(request.headers.filter(([k]) => headers.some(([x]) => x.toLowerCase() === k.toLowerCase())));
-            const plain = /^(GET|HEAD|POST)$/.test(request.method), key = `${credentials === 'include'} ${sent} ${bare}`;
-            const known = (plain || isAllowed(key, 'method', request.method) || isAllowed(key, 'method', '*')) && unsafe.every(k => isAllowed(key, 'header', k) || (k !== 'authorization' && isAllowed(key, 'header', '*')));
+            const plain = /^(GET|HEAD|POST)$/.test(request.method), open = credentials !== 'include', key = `${!open} ${sent} ${bare}`;
+            const known = (plain || isAllowed(key, 'method', request.method) || (open && isAllowed(key, 'method', '*'))) && unsafe.every(k => isAllowed(key, 'header', k) || (open && k !== 'authorization' && isAllowed(key, 'header', '*')));
             if (!known || (redirected && !plain)) {
+              const preflightUrl = request.url === hop ? bare : request.url;
+              const preflightTarget = new URL(preflightUrl);
+              const preflightHeaders = {
+                accept: '*/*', origin: sent, 'access-control-request-method': request.method,
+                ...(unsafe.length ? { 'access-control-request-headers': unsafe.join(',') } : {}),
+                ...(h.has('referer') ? { referer: h.get('referer') } : {}),
+                ...(isTrustworthy(preflightTarget) ? {
+                  'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors',
+                  'sec-fetch-site': !origin || origin === 'null' ? 'cross-site' : preflightTarget.origin === origin ? 'same-origin' : sameSiteOrigin(origin, preflightTarget) ? 'same-site' : 'cross-site',
+                } : {}),
+                'user-agent': page.userAgent,
+              };
               let ok;
               try {
-                ok = await fetch(request.url === hop ? bare : request.url, { method: 'OPTIONS', redirect: 'manual', signal: control.signal, headers: { accept: '*/*', origin: sent, 'access-control-request-method': request.method, ...(unsafe.length ? { 'access-control-request-headers': unsafe.join(',') } : {}), 'user-agent': page.userAgent } });
+                ok = await fetch(preflightUrl, { method: 'OPTIONS', redirect: 'manual', signal: control.signal, headers: preflightHeaders });
                 await ok.body?.cancel();
-              } catch (e) { return failed(e); }
+              } catch (e) { return failed(e, true); }
               const say = k => ok.headers.get('access-control-' + k) ?? '';
-              const open = credentials !== 'include';
               const methods = tokens(say('allow-methods')), names = tokens(say('allow-headers'))?.map(x => x.toLowerCase());
               const anyway = l => open && l.includes('*');
               const why = !ok.ok ? 'It does not have HTTP ok status.' : say('allow-origin') !== sent && !(open && say('allow-origin') === '*') ? `No matching 'Access-Control-Allow-Origin' header is present on the requested resource.`
@@ -337,9 +380,12 @@ export class PageNetwork {
                 : !plain && !methods.includes(request.method) && !anyway(methods) ? `Method ${request.method} is not allowed by Access-Control-Allow-Methods in preflight response.`
                 : unsafe.some(k => !names.includes(k) && (k === 'authorization' || !anyway(names))) ? `Request header field ${unsafe.find(k => !names.includes(k))} is not allowed by Access-Control-Allow-Headers in preflight response.` : null;
               if (why) return refuse(hop, 'Response to preflight request doesn\'t pass access control check: ' + why);
-              const age = /^\d+$/.test(say('max-age')) ? Math.min(Number(say('max-age')), 7200) : 5;
-              for (const m of plain ? methods : [...methods, request.method]) allowed.set(`${key} method ${m}`, Date.now() + age * 1000);
-              for (const k of names) allowed.set(`${key} header ${k}`, Date.now() + age * 1000);
+              const maxAgeRaw = say('max-age').trim();
+              const age = /^-?\d+$/.test(maxAgeRaw) ? Math.max(0, Math.min(Number(maxAgeRaw), 7200)) : 5;
+              if (age > 0) {
+                for (const m of plain ? methods : [...methods, request.method]) allowed.set(`${key} method ${m}`, Date.now() + age * 1000);
+                for (const k of names) allowed.set(`${key} header ${k}`, Date.now() + age * 1000);
+              }
             }
             pass = key;
           }
@@ -354,6 +400,7 @@ export class PageNetwork {
               try {
                 return await fetching.run(wire, () => fetch(destination, {
                   method: request.method, headers: outbound, redirect: 'manual', signal: control.signal, body: reqBody,
+                  ...(script && (mode === 'no-cors' || mode === 'same-origin') ? { mode } : {}),
                 }));
               } catch (e) {
                 if (rawFetch && !control.signal.aborted && rawRetryable(e))
@@ -431,15 +478,26 @@ export class PageNetwork {
           const why = allow !== sent && !(allow === '*' && !include) ? `No matching 'Access-Control-Allow-Origin' header is present on the requested resource.` : include && get('access-control-allow-credentials') !== 'true' ? `The value of the 'Access-Control-Allow-Credentials' header in the response is '${get('access-control-allow-credentials')}' which must be 'true' when the request's credentials mode is 'include'.` : '';
           if (why) { forget(); return barred(why); }
         }
-        const location = get('location');
-        if ([301, 302, 303, 307, 308].includes(response.status) && location && redirect !== 'manual') {
+        const locations = response.headers.filter(([x]) => x.toLowerCase() === 'location');
+        if ([301, 302, 303, 307, 308].includes(response.status) && locations.length && redirect !== 'manual') {
           await response.stream?.body?.cancel();
-          if (redirect === 'error') return fail('net::ERR_FAILED');
-          redirected = described;
-          redirectHasExtraInfo = hasExtraInfo;
-          const next = new URL(location.replace(/[\x80-\xff]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), hop);
+          if (redirect === 'error' || locations.length > 1) return fail('net::ERR_FAILED');
+          const location = locations[0][1];
+          if (!location.trim()) return fail('net::ERR_FAILED');
+          let next;
+          try { next = new URL(location.replace(/[\x80-\xff]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), hop); }
+          catch { return fail('net::ERR_FAILED'); }
           if (script && !/^https?:$/.test(next.protocol)) return fail('net::ERR_UNSAFE_REDIRECT');
           if (script && mode === 'cors' && (next.username || next.password) && (tainted || next.origin !== origin)) return refuse(hop, 'the redirect has credentials in its URL.');
+          redirected = described;
+          redirectHasExtraInfo = hasExtraInfo;
+          prevInterceptionId = interceptionId ?? prevInterceptionId;
+          const rp = get('referrer-policy');
+          if (rp) {
+            let nextPolicy = null;
+            for (const tok of rp.split(',')) { const t = tok.trim().toLowerCase(); if (VALID_RP.has(t)) nextPolicy = t; }
+            if (nextPolicy) policy = nextPolicy;
+          }
           if (next.origin !== target.origin) crossed = true;
           if (tainted && next.origin !== target.origin) sent = 'null';
           if (next.origin !== target.origin) headers = headers.filter(([k]) => !/^(authorization|proxy-authorization|cookie|host)$/i.test(k));
@@ -447,7 +505,13 @@ export class PageNetwork {
             return { ...fail('net::ERR_ABORTED'), repeated:true };
           hop = next.href;
           if (!next.hash && target.hash) hop += target.hash;
-          if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) { method = 'GET'; body = null; headers = headers.filter(([k]) => !/^content-/i.test(k)); }
+          if (((response.status === 301 || response.status === 302) && method === 'POST') ||
+              (response.status === 303 && method !== 'GET' && method !== 'HEAD')) {
+            method = 'GET';
+            body = null;
+            droppedBody = true;
+            headers = headers.filter(([k]) => !/^content-(encoding|language|location|type)$/i.test(k));
+          }
           continue;
         }
         emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
@@ -633,7 +697,7 @@ export class PageNetwork {
     if (p.url) request.url = p.url;
     if (p.method) request.method = p.method;
     if (p.postData !== undefined) request.body = Buffer.from(p.postData, 'base64');
-    if (p.headers) request.headers = p.headers.filter(h => !/^(host|content-length|connection)$/i.test(h.name)).map(h => [h.name, h.value]);
+    if (p.headers) request.headers = p.headers.filter(h => !/^(host|content-length|connection|cookie)$/i.test(h.name)).map(h => [h.name, h.value]);
     return this.#resume(session,p.requestId, { action: 'continue', request });
   }
   fulfillRequest(session,p) {

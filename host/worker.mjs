@@ -119,7 +119,7 @@ export class Worker {
   }
   async #fetch(data) {
     const tell = r => { if (!this.#closed) this.#engine.fetched(data.id, r); };
-    tell(await this.#frame.page.network.loadForPage(this.#frame, data, { control: c => this.#streams.set(data.id, c), part: tell }));
+    tell(await this.#frame.page.network.loadForPage(this.#frame, { ...data, sourceSite: this.url }, { control: c => this.#streams.set(data.id, c), part: tell }));
     this.#streams.delete(data.id);
   }
   close() {
