@@ -498,6 +498,12 @@ fn resolve(c: const Cs&, name: i64) -> i64, i64, i64 {
     return 0, 0, -1;
 }
 
+// Annex B gives only ordinary functions in non-strict code a second
+// binding outside their block. Collection and assignment must agree.
+fn annex_block_function(c: const Cs&, es: const Es&, flags: i64) -> bool {
+    let enclosing = c.fctx[c.fctx.len - 1].tmpl;
+    return (flags & (FN_ASYNC | FN_GEN)) == 0 && (es.tmpls[enclosing].flags & TF_STRICT) == 0;
+}
 // Collect var-declared names (and function declarations at nested blocks
 // for Annex B) in a statement list without entering nested functions.
 recursive fn collect_vars(c: Cs&, p: const Ps&, es: Es&, id: i64, s: i64) {
@@ -524,7 +530,7 @@ recursive fn collect_vars(c: Cs&, p: const Ps&, es: Es&, id: i64, s: i64) {
                 if p.nodes[st].k == N_FUNC_DECL {
                     // Annex B: also var-declare in function scope
                     let fr = p.funcs[p.nodes[st].a];
-                    if fr.name >= 0 && (fr.flags & (FN_ASYNC | FN_GEN)) == 0 { declare(c, s, fr.name, BK_VAR); }
+                    if fr.name >= 0 && annex_block_function(c, es, fr.flags) { declare(c, s, fr.name, BK_VAR); }
                 }
             }
         },
@@ -538,7 +544,7 @@ recursive fn collect_vars(c: Cs&, p: const Ps&, es: Es&, id: i64, s: i64) {
                     collect_vars(c, p, es, st, s);
                     if p.nodes[st].k == N_FUNC_DECL {
                         let fr = p.funcs[p.nodes[st].a];
-                        if fr.name >= 0 { declare(c, s, fr.name, BK_VAR); }
+                        if fr.name >= 0 && annex_block_function(c, es, fr.flags) { declare(c, s, fr.name, BK_VAR); }
                     }
                 }
             }
@@ -605,7 +611,7 @@ recursive fn hoist_functions(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i
         emit_store_name(c, es, name, true);
         // Annex B: also assign to the function-level var binding.
         let s = c.cur_scope;
-        if !c.scopes[s].is_fn && !c.scopes[s].script {
+        if !c.scopes[s].is_fn && !c.scopes[s].script && annex_block_function(c, es, p.funcs[fi].flags) {
             let fs = fn_scope(c, c.scopes[s].parent);
             if fs >= 0 {
                 let b = scope_find(c, fs, name);

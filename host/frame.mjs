@@ -538,10 +538,15 @@ export class Frame {
         const inherit = u.protocol === 'data:' || this.parent?.origin === new URL(r.url).origin;
         return documentEncoding(bytes, r.type, r.mime || 'text/html', inherit ? this.parent?.charset : null, partial);
       };
-      const prepare = r => {
+      const prepare = (r, report = false) => {
         const header = name => r.headers.filter(([k]) => k.toLowerCase() === name).map(([, v]) => v);
         const frames = header('x-frame-options').join().trim().toLowerCase();
-        if (!this.main && (frames === 'deny' || (frames === 'sameorigin' && new URL(r.url).origin !== this.parent.origin))) return false;
+        if (!this.main && (frames === 'deny' || (frames === 'sameorigin' && new URL(r.url).origin !== this.parent.origin))) {
+          // Streaming may probe the headers before the final response.
+          // Report once, on the embedding document's live context.
+          if (report) this.parent.console('error', `Refused to display '${new URL(r.url).origin}' in a frame because it set 'X-Frame-Options' to '${frames}'.`);
+          return false;
+        }
         final = r.url;
         crossed = r.crossed;
         csp = header('content-security-policy');
@@ -608,7 +613,7 @@ export class Frame {
         this.#download({ url: r.url, name: /filename="?([^";]+)/i.exec(r.disposition)?.[1], bytes: r.bytes });
         return stop('net::ERR_ABORTED');
       }
-      if (!prepare(r)) return stop('net::ERR_BLOCKED_BY_RESPONSE');
+      if (!prepare(r, true)) return stop('net::ERR_BLOCKED_BY_RESPONSE');
       if (!mime.startsWith('image/') || isXML(mime)) {
         charset = encoding(r.bytes, r, false);
         html = decodeAs(r.bytes, charset);
