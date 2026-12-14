@@ -14,14 +14,23 @@ K.frameElements = () => {
 K.frameElement = key => { const f = frames.get(key); return f ? f.el : null; };
 K.frameKey = n => (n && n[FRAME] && frames.has(n[FRAME]) && frames.get(n[FRAME]).el === n ? n[FRAME] : 0);
 const frameOf = n => frames.get(K.frameKey(n)) || null;
-K.frameWindow = n => {
+// An iframe adopted by another local document keeps its original
+// prototype. Its browsing context belongs to the new document's frame map.
+const FRAME_VIEW = $.symbol('frame view');
+const frameView = (n, win) => {
   const f = frameOf(n);
   if (!f) return null;
-  if (!f.place) return windowFor(`frame:${K.frameKey(n)}`, n.src);
+  if (!f.place) return win ? windowFor(`frame:${K.frameKey(n)}`, n.src) : null;
   fillFrame(f);
-  return f.win;
+  return win ? f.win : f.inner ? f.inner.document : null;
 };
-K.frameDocument = n => { const f = frameOf(n); fillFrame(f); return f && f.inner ? f.inner.document : null; };
+hide(Document.prototype, FRAME_VIEW, frameView);
+const frameAccess = (n, win) => {
+  const view = docOf(n)[FRAME_VIEW];
+  return view ? view(n, win) : null;
+};
+K.frameWindow = n => frameAccess(n, true);
+K.frameDocument = n => frameAccess(n, false);
 // Makes the empty document that a frame has until it loads another.
 const fillFrame = f => {
   if (!f || !f.place || f.inner || f.remote) return;
@@ -367,7 +376,7 @@ const discardFrame = f => {
 };
 K.framesGone = () => {
   for (const n of hiddenObjects) if (!$.connected(n)) hiddenObjects.delete(n);
-  for (const f of frames.values()) if (!$.connected(f.el)) discardFrame(f);
+  for (const f of frames.values()) if (!$.connected(f.el) || docOf(f.el) !== document) discardFrame(f);
 };
 K.stopFrameLoads = () => {
   let stopped = false;

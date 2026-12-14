@@ -4528,6 +4528,119 @@ T.shapeAnimation = async ({page}) => {
   ]);
 };
 
+T.animationLifecycle = async ({page}) => {
+  await page.setContent('<!doctype html><main></main>');
+  const result = await page.evaluate(async () => {
+    const target = document.querySelector('main');
+    const animate = () => target.animate({opacity:[0,1]}, {duration:100000, fill:'both'});
+    const a = animate(), ready = a.ready;
+    const out = [a.pending, a.startTime];
+    a.currentTime = 50000;
+    await ready;
+    out.push(a.pending, a.currentTime);
+    let ended = false;
+    const first = a.finished.then(() => { ended = true; });
+    a.currentTime = 100000;
+    a.currentTime = 50000;
+    await Promise.resolve();
+    await Promise.resolve();
+    out.push(ended);
+    a.effect.updateTiming({duration:25000});
+    await first;
+    out.push(a.playState, a.currentTime);
+    const previous = a.finished;
+    a.effect.updateTiming({duration:100000});
+    out.push(a.finished !== previous);
+    a.pause();
+    a.currentTime = 25000;
+    const above = animate();
+    above.pause();
+    above.currentTime = 75000;
+    a.commitStyles();
+    out.push(target.style.opacity, getComputedStyle(target).opacity);
+    above.cancel();
+    a.cancel();
+    out.push(getComputedStyle(target).opacity);
+    const b = animate();
+    b.currentTime = 125000;
+    await b.ready;
+    out.push(b.playState, b.currentTime);
+    b.cancel();
+    return out;
+  });
+  assert.deepEqual(result, [true,null,false,50000,false,'finished',50000,true,'0.25','0.75','0.25','finished',125000]);
+};
+
+T.cssKeyframes = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    @keyframes slide {
+      from { margin: 0 }
+      50% { margin-left: 10px }
+      50% { margin-right: 20px }
+      to { margin-left: 40px }
+    }
+    div { margin-right: 8px; animation: slide 10s ease paused }
+  </style><main><div></div></main>`);
+  const result = await page.evaluate(() => {
+    const n = document.querySelector('div'), a = n.getAnimations()[0];
+    const frames = a.effect.getKeyframes();
+    const out = frames.map(f => [f.computedOffset, f.marginLeft, f.marginRight]);
+    n.parentNode.style.display = 'none';
+    out.push(a.playState, n.getAnimations().length);
+    return out;
+  });
+  assert.deepEqual(result, [[0,'0px','0px'],[.5,'10px','20px'],[1,'40px','8px'],'idle',0]);
+};
+
+T.frameAnimations = async ({page}) => {
+  await page.setContent('<!doctype html><main></main><iframe></iframe>');
+  const result = await page.evaluate(async () => {
+    const parent = document.querySelector('iframe').contentDocument;
+    const frame = document.createElement('iframe');
+    parent.body.append(frame);
+    const win = frame.contentWindow;
+    const div = frame.contentDocument.createElement('div');
+    win.document.body.append(div);
+    const animation = Element.prototype.animate.call(div, {opacity:[0,1]}, 100000);
+    const out = [animation instanceof win.Animation, animation.effect instanceof win.KeyframeEffect,
+      animation.timeline === win.document.timeline, win.document.getAnimations().includes(animation)];
+    const main = document.querySelector('main');
+    let transition = false;
+    main.addEventListener('transitionrun', () => { transition = true; });
+    main.style.transition = 'opacity 100s';
+    getComputedStyle(main).opacity;
+    main.style.opacity = '.5';
+    const cover = main.animate({opacity:[0,1]}, 100000);
+    await Promise.all([animation.ready, cover.ready]);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    out.push(transition, main.getAnimations().length, win.document.getAnimations().length);
+    return out;
+  });
+  assert.deepEqual(result, [true,true,true,true,false,1,1]);
+};
+
+T.composedTransform = async ({page}) => {
+  await page.setContent('<!doctype html><main style="transform:matrix(0,1,-1,0,100,0)"></main>');
+  const samples = await page.evaluate(() => {
+    const n = document.querySelector('main');
+    const frames = {transform:['matrix(1,0,0,1,100,0)', 'matrix(1,0,0,1,200,0)']};
+    const out = [];
+    // The cubic maps half the elapsed time to exactly a quarter of the distance.
+    const control = 1 / 6;
+    for (const composite of ['add', 'accumulate']) {
+      const a = n.animate(frames, {duration:1000, composite,
+        easing:`cubic-bezier(0, ${control}, 1, ${control})`});
+      a.pause();
+      a.currentTime = 500;
+      const m = new DOMMatrix(getComputedStyle(n).transform);
+      out.push([a.effect.getComputedTiming().progress, m.e, m.f]);
+      a.cancel();
+    }
+    return out;
+  });
+  assert.deepEqual(samples, [[.25,100,125],[.25,225,0]]);
+};
+
 T.animationContext = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     @keyframes slide { from { margin-left: 1em } to { margin-left: 20px } }

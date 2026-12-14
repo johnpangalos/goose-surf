@@ -872,7 +872,7 @@ const get = (el, name, pe, plain) => {
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !p.endsWith('-color') && p !== 'border-spacing' && $.computed(el, p, pe)) || (plain && p !== 'color' && p.endsWith('color') && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
   // On a time-based timeline an automatic duration resolves to zero.
-  if (!plain && p === 'animation-duration' && raw.includes('auto')) return raw.replace(/\bauto\b/g, '0s');
+  if (!plain && p === 'animation-duration' && raw.includes('auto') && get(el, 'animation-timeline', pe) === 'auto') return raw.replace(/\bauto\b/g, '0s');
   if (plain && p === 'transform' && raw !== 'none') return compute(contextOf(el, pe), p, raw) || raw;
   if (raw.startsWith('calc-size(')) return compute(contextOf(el, pe), p, raw) || raw;
   if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && $.style(el, '-webkit-line-clamp', pe) !== 'none' && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';

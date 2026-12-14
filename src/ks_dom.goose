@@ -377,15 +377,18 @@ fn node_root(es: const Es&, n: i64) -> i64 {
     while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
     return r;
 }
-// Is the node in the document, looking through shadow roots?
-fn node_connected(es: const Es&, n: i64) -> bool {
+// The root of a node's tree, looking through shadow roots.
+fn node_outer_root(es: const Es&, n: i64) -> i64 {
     var r = n;
     loop {
         while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
         if nd_host(es, r) < 0 { break; }
         r = nd_host(es, r);
     }
-    return es.nodes[r].kind == NK_DOCUMENT;
+    return r;
+}
+fn node_connected(es: const Es&, n: i64) -> bool {
+    return es.nodes[node_outer_root(es, n)].kind == NK_DOCUMENT;
 }
 // Pre-order successor within root, or -1.
 fn node_next(es: const Es&, n: i64, root: i64) -> i64 {

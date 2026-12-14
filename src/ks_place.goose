@@ -2946,6 +2946,17 @@ fn resize_sizes(es: Es&, n: i64) -> Val {
     return v_obj(o);
 }
 
+// Same-origin documents share style storage but have independent
+// animation lists. Keep an unconsumed change for its own document,
+// dropping it when the target or its browsing context has gone away.
+fn motion_owner(es: const Es&, n: i64) -> i64 {
+    if es.realms.len == 1 { return es.doc; }
+    let doc = node_outer_root(es, n);
+    if doc == es.doc { return doc; }
+    let r = es.doc_realm.get(doc);
+    if r && !es.realms[r].gone { return doc; }
+    return -1;
+}
 recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
     if id == 1618 {
         layout_update(es);
@@ -3058,15 +3069,21 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let els = array_new(es);
         for i in es.css_moving.len { let w = v_node(es, es.css_moving[i]); el_push(es, els, w); }
         let moves = array_new(es);
+        var keep: i64 = 0;
         for i in es.css_moves.len {
             let c = es.css_moves[i];
+            let owner = motion_owner(es, c.node);
+            if owner != es.doc {
+                if owner >= 0 { es.css_moves[keep] = c; keep += 1; }
+                continue;
+            }
             let w = v_node(es, c.node);
             el_push(es, moves, w);
             el_push(es, moves, v_str(es.css_names[c.prop]));
             el_push(es, moves, v_str(c.was));
             el_push(es, moves, v_str(c.now));
         }
-        es.css_moves.clear();
+        es.css_moves.resize(keep);
         el_push(es, o, v_obj(els));
         el_push(es, o, v_obj(moves));
         let easing = array_new(es);
@@ -3080,18 +3097,28 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         }
         el_push(es, o, v_obj(easing));
         let others = array_new(es);
-        for i in es.anim_new.len { let w = v_node(es, es.anim_new[i]); el_push(es, others, w); }
-        es.anim_new.clear();
+        keep = 0;
+        for i in es.anim_new.len {
+            let target = es.anim_new[i];
+            let owner = motion_owner(es, target);
+            if owner == es.doc { let w = v_node(es, target); el_push(es, others, w); }
+            else if owner >= 0 { es.anim_new[keep] = target; keep += 1; }
+        }
+        es.anim_new.resize(keep);
         el_push(es, o, v_obj(others));
         if es.anim_restyle.len > 0 {
             let changes = array_new(es);
-            for k in es.anim_restyle {
+            keep = 0;
+            for i in es.anim_restyle.len {
+                let k = es.anim_restyle[i];
                 if dict_or(es.anim_watch,k,-1) != 1 { continue; }
+                let owner = motion_owner(es, k);
+                if owner != es.doc && owner >= 0 { es.anim_restyle[keep] = k; keep += 1; continue; }
                 es.anim_watch.insert(k,0);
                 let node = v_node(es,k);
                 el_push(es,changes,node);
             }
-            es.anim_restyle.clear();
+            es.anim_restyle.resize(keep);
             el_push(es,o,v_obj(changes));
         }
         return v_obj(o), true;

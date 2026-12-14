@@ -4473,6 +4473,20 @@ fn highlight_style(es: Es&, st: i64, pe: i64) -> HighlightStyle {
     es.cx_lh = st;
     return h;
 }
+// A descendant under display:none has no generated CSS animations.
+fn motion_displayed(es: const Es&, st: i64) -> bool {
+    var p = st;
+    while p >= 0 {
+        if s_kw(es, p, X_DISPLAY) == W_NONE { return false; }
+        p = es.styles[p].parent;
+    }
+    return true;
+}
+fn motion_kept(es: const Es&, st: i64, name: i64) -> CVal {
+    let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [name], false, false);
+    if v < 0 || es.cvars[v].val < 0 { return CVal {}; }
+    return CVal { k: CV_STR, s: es.cvars[v].val };
+}
 // Note what moves on element n: its animations, what changed under a
 // transition; then put the values of running animations over its style.
 fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
@@ -4482,14 +4496,22 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         es.anim_watch.insert(n,1);
         es.anim_restyle.push(n);
     }
-    if sv(es, st, X_ANIMATION_NAME).k == CV_STR && s_kw(es, st, X_DISPLAY) != W_NONE {
+    if sv(es, st, X_ANIMATION_NAME).k == CV_STR && motion_displayed(es, st) {
         es.css_moving.push(n);
         var at = dict_or(es.anim_slot, n, -1);
         var other = at < 0;
-        if other { at = es.anim_base.len; es.anim_base.resize(at + 8, CVal {}); es.anim_slot.insert(n, at); }
-        for i in 8 {
+        if other { at = es.anim_base.len; es.anim_base.resize(at + 10, CVal {}); es.anim_slot.insert(n, at); }
+        // The last two longhands live in the token cascade.
+        for i in 10 {
             let a = es.anim_base[at + i];
-            let b = sv(es, st, MOTION_PROPS[i]);
+            var b = CVal {};
+            if i < 8 { b = sv(es, st, MOTION_PROPS[i]); }
+            else if es.styles[st].vars >= 0 {
+                var name: i64 = 0;
+                if i == 8 { name = atom(es, "animation-composition"); }
+                else { name = atom(es, "animation-timeline"); }
+                b = motion_kept(es, st, name);
+            }
             if !(a.k == b.k && a.a == b.a && (a.s == b.s || a.k == CV_STR && str_eq(es, a.s, b.s))) { other = true; }
             es.anim_base[at + i] = b;
         }
@@ -4632,12 +4654,22 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     css_match_rules(es, n, -1);
     style_hints(es, n);
     style_outside(es);
-    // var() resolves first
+    // A reference can use a custom property set inside the same
+    // keyframe. Resolve that frame's declarations as a temporary scope.
+    let saved_vars = es.cvars.len;
+    for i in m..es.decls.len {
+        let d = es.decls[i];
+        if d.prop != -2 { continue; }
+        es.cvars.push(CssVar { name: d.name, val: d.v.s, next: es.styles[st].vars, lev: es.cur_key });
+        es.styles[st].vars = (es.cvars.len - 1) as i32;
+    }
+    let head = es.styles[st].vars;
+    for i in saved_vars..es.cvars.len { css_var_resolve(es, i, head); }
     for i in m..es.decls.len {
         let d = es.decls[i];
         if d.prop != -3 { continue; }
         es.sub_node = n;
-        let sb = css_subst_decl(es, d, from.vars);
+        let sb = css_subst_decl(es, d, head);
         if sb < 0 { continue; }
         let ts = es.strs[sb];
         css_decl(es, d.name, ts.start, ts.start + ts.len, false);
@@ -4656,11 +4688,19 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
         }
         if es.decls[i].prop < 0 { continue; }
         let p = decl_prop(es, st, es.decls[i]);
-        let v = css_value_text(es, st, p);
+        // Preserve the multiplier in an animated line-height. A committed
+        // value must continue to follow later changes to the font size.
+        var v: i64 = -1;
+        if p == X_LINE_HEIGHT && sv(es, st, p).k == CV_NUM {
+            let start = es.units.len;
+            units_num(es, sv(es, st, p).a);
+            v = str_from_tail(es, start);
+        } else { v = css_value_text(es, st, p); }
         es.css_moves.push(CssMove { node: n, prop: p, was: v, now: -1 });
         k += 1;
     }
     es.decls.resize(m);
+    es.cvars.resize(saved_vars);
     es.cvals.resize(es.styles[st].values);
     es.styles.resize(st);
     es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;

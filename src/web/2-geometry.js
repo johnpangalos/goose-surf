@@ -106,7 +106,7 @@ const inverse = m => {
 // The matrix of a list of transform functions with absolute lengths.
 const PX = { px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 4 / 3, pc: 16 };
 const TURN = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
-const parseTransform = text => {
+const parseTransform = (text, target) => {
   const bad = () => fail('SyntaxError', `Failed to parse '${text}'.`);
   let s = text.trim(), m = IDENTITY.slice(), is2D = true;
   if (s === '' || /^none$/i.test(s)) return { m, is2D };
@@ -121,7 +121,19 @@ const parseTransform = text => {
     const count = (...l) => { if (!l.includes(args.length)) bad(); };
     const num = (i, d) => { const a = args[i]; if (!a) return d; if (a.u !== '') bad(); return a.n; };
     const ratio = (i, d) => { const a = args[i]; if (!a) return d; if (a.u === '%') return a.n / 100; if (a.u !== '') bad(); return a.n; };
-    const len = (i, d) => { const a = args[i]; if (!a) return d; if (a.u === '' && a.n === 0) return 0; if (!(a.u in PX)) bad(); return a.n * PX[a.u]; };
+    const len = (i, d) => {
+      const a = args[i];
+      if (!a) return d;
+      if (a.u === '' && a.n === 0) return 0;
+      // Only a transform being interpolated on an element has a reference
+      // box. DOMMatrix strings still require absolute lengths.
+      if (a.u === '%' && target && i < 2 && /^(translate|translate[xy]|translate3d)$/.test(name)) {
+        const horizontal = !i && name !== 'translatey';
+        return $.metrics(target, horizontal, true) * a.n / 100;
+      }
+      if (!(a.u in PX)) bad();
+      return a.n * PX[a.u];
+    };
     const ang = (i, d) => { const a = args[i]; if (!a) return d; if (a.u === '' && a.n === 0) return 0; if (!(a.u in TURN)) bad(); return a.n * TURN[a.u]; };
     let t;
     switch (name) {
