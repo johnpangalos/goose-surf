@@ -38,7 +38,7 @@ const getter = (n, get, set) => Object.defineProperty(G, n, {
   set: set ? function (v) { checkGlobal(this); set(v, this); } : function (v) { checkGlobal(this); Object.defineProperty(this == null ? G : this, n, { value: v, writable: true, enumerable: true, configurable: true }); },
   configurable: true, enumerable: true,
 });
-const selfOf = t => (t == null ? G : t);
+const selfOf = () => G;
 roGetter('window', selfOf);
 roGetter('document', () => document);
 roGetter('top', selfOf);
