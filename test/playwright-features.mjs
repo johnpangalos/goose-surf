@@ -142,6 +142,15 @@ const server = createServer(async (q, r) => {
     onPicture = null;
     return hold ? hold(finish) : finish();
   }
+  if (pathname === '/transfer-redirect') {
+    r.writeHead(302, { location: '/transfer-gzip', 'content-length': 0 });
+    return r.end();
+  }
+  if (pathname === '/transfer-gzip') {
+    const bytes = gzipSync('abc'.repeat(1700));
+    r.writeHead(200, { 'content-type': 'text/plain', 'content-length': bytes.length, 'content-encoding': 'gzip' });
+    return r.end(bytes);
+  }
   if (pathname === '/brotli') return send('text/plain', brotliCompressSync('Brotli ✓'), 200, { 'content-encoding': 'br' });
   if (pathname === '/pieces') {
     streamResponse = r;
@@ -3381,6 +3390,36 @@ T.compiledScripts = async ({page, context}) => {
   await page.goto(base + '/two');
   await assert.rejects(run(stale), missing);
 };
+T.transferSize = async ({page, context}) => {
+  await page.goto(base + '/two');
+  const c = await context.newCDPSession(page);
+  await c.send('Network.enable');
+  let id, redirect, headers, decoded = 0;
+  c.on('Network.requestWillBeSent', e => {
+    if (e.request.url === base + '/transfer-redirect') id = e.requestId;
+    if (e.requestId === id && e.redirectResponse) redirect = e.redirectResponse.encodedDataLength;
+  });
+  c.on('Network.responseReceived', e => {
+    if (e.requestId === id) headers = e.response.encodedDataLength;
+  });
+  c.on('Network.dataReceived', e => {
+    if (e.requestId === id) decoded += e.dataLength;
+  });
+  const finished = new Promise(resolve => c.on('Network.loadingFinished', e => {
+    if (e.requestId === id) resolve(e.encodedDataLength);
+  }));
+  const response = page.waitForResponse(base + '/transfer-gzip');
+  assert.equal(await page.evaluate(async () => (await fetch('/transfer-redirect')).text()), 'abc'.repeat(1700));
+  const sizes = await (await response).request().sizes();
+  const encoded = gzipSync('abc'.repeat(1700)).length;
+  assert(redirect > 0);
+  assert.equal(decoded, 5100);
+  assert.equal(headers, sizes.responseHeadersSize);
+  assert.equal(sizes.responseBodySize, encoded);
+  assert.equal(await finished, headers + encoded);
+  await c.detach();
+};
+
 T.responseBuffers = async ({page, context}) => {
   await page.goto(base + '/two');
   const get = path => page.evaluate(async path => (await fetch(path)).text(), path);

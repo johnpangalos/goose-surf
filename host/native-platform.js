@@ -152,8 +152,13 @@ function fetched(kind, id, text) {
   const {resolve, reject} = pending;
   requests.delete(id);
   if (kind === 7) return reject(Object.assign(new Error('HTTP request failed'), {code:'ECONNREFUSED'}));
-  if (kind === 14) return resolve(text ? {done:false, value:Buffer.from(text, 'base64')} : {done:true});
-  const {headers, status, statusText} = JSON.parse(text);
+  if (kind === 14) return resolve({done:false, value:Buffer.from(text, 'base64')});
+  if (kind === 15) {
+    pending.wire.bytes = Number(text);
+    return resolve({done:true});
+  }
+  const {headers, status, statusText, headerBytes} = JSON.parse(text);
+  const wire = {headerBytes, bytes:0, framing:0};
   headers.get = k => headers.find(([key]) => key === k)?.[1];
   headers.getSetCookie = () => headers.filter(([k]) => k === 'set-cookie').map(([,v]) => v);
   const body = {
@@ -161,13 +166,13 @@ function fetched(kind, id, text) {
     next() {
       return new Promise((resolve, reject) => {
         if (bridge(22, id) < 0) return reject(new Error('HTTP stream closed'));
-        requests.set(id, {resolve, reject});
+        requests.set(id, {resolve, reject, wire});
       });
     },
     cancel() { bridge(9, id); },
     async return() { this.cancel(); return {done:true}; },
   };
-  resolve({status, statusText, headers, body, ok:status >= 200 && status < 300});
+  resolve({status, statusText, headers, body, wire, ok:status >= 200 && status < 300});
 }
 
 // The native download operation creates the destination directory and

@@ -305,6 +305,9 @@ export class PageNetwork {
             outbound = outbound.filter(([key]) => key.toLowerCase() !== 'authorization');
             outbound.push(['Authorization', 'Basic ' + Buffer.from(verdict.value).toString('base64')]);
           }
+          // Native fetch reports transfer metrics per response. Node fills
+          // the per-attempt counter through Undici's diagnostic channel.
+          if (r.wire) wire = r.wire;
           const clear = cookies && r.headers.get('clear-site-data');
           if (clear && clear.split(',').some(t=>['"storage"','"*"'].includes(t.trim()))) {
             const site = request.url === hop ? target : new URL(destination);
@@ -320,9 +323,11 @@ export class PageNetwork {
         if (cookies) for (const [k, v] of response.headers) if (k.toLowerCase() === 'set-cookie') page.context.cookies.setHeader(hop, v);
         const get = k => response.headers.find(([x]) => x.toLowerCase() === k)?.[1] ?? '';
         const mime = get('content-type').split(';')[0].trim().toLowerCase();
+        const headerBytes = wire?.headerBytes ?? (17 + response.statusText.length +
+          response.headers.reduce((n, [k, v]) => n + k.length + v.length + 4, 0));
         const described = {
           url: hop, status: response.status, statusText: response.statusText, headers: headerObject(response.headers), mimeType: mime, charset: /charset=([^;]+)/i.exec(get('content-type'))?.[1] ?? '',
-          connectionReused: false, connectionId: 0, fromDiskCache: false, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: 0,
+          connectionReused: false, connectionId: 0, fromDiskCache: false, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
           timing: { requestTime: started, proxyStart: -1, proxyEnd: -1, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1, workerStart: -1, workerReady: -1, workerFetchStart: -1, workerRespondWithSettled: -1, sendStart: 0, sendEnd: 0, pushStart: 0, pushEnd: 0, receiveHeadersStart: 0, receiveHeadersEnd: (performance.now() / 1000 - started) * 1000 },
           responseTime: Date.now(), protocol: 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
         };
@@ -379,7 +384,7 @@ export class PageNetwork {
           try {
             if (response.stream.body) for await (const chunk of response.stream.body) {
               if (streams) {
-                page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: chunk.length });
+                page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: 0 });
                 part({ more: true, chunk: Buffer.from(chunk).toString('latin1') });
                 if (kind === 'eventsource') continue;
               }
@@ -392,11 +397,15 @@ export class PageNetwork {
           bytes = Buffer.concat(parts);
         }
         this.#remember(id, bytes, mime);
-        page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: bytes.length, encodedDataLength: bytes.length });
+        // Streams already reported each decoded chunk. Report encoded
+        // bytes once, at EOF, when the complete wire count is available.
+        const bodyBytes = wire ? wire.bytes + (get('transfer-encoding') === 'chunked' ? wire.framing : 0) : bytes.length;
+        page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000,
+          dataLength: streams && !response.bytes ? 0 : bytes.length, encodedDataLength: bodyBytes });
         last.bytes = bytes;
         // a document that will not be shown ends as a canceled load
         if (kind === 'document' && !displayable(last)) fail('net::ERR_ABORTED');
-        else page.emit('Network', 'Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: 17 + response.statusText.length + response.headers.reduce((n, [k, v]) => n + k.length + v.length + 4, 0) + (wire ? wire.bytes + (get('transfer-encoding') === 'chunked' ? wire.framing : 0) : bytes.length) });
+        else page.emit('Network', 'Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: headerBytes + bodyBytes });
         return last;
       }
       return fail('net::ERR_TOO_MANY_REDIRECTS');

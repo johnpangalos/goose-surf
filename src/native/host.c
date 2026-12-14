@@ -340,7 +340,14 @@ static void header(const char *k, const char *v, gpointer list) {
 // A request is either awaiting one GIO callback or waiting for the host
 // to pull the next chunk. The host never queues a second read.
 static void finish_request(Request *r, gboolean ok) {
-    post(ok ? 14 : 7, r->id, NULL);
+    if (ok) {
+        // GInputStream yields decoded chunks. The completed message also
+        // knows the encoded body length, including HTTP chunk framing.
+        SoupMessageMetrics *metrics = soup_message_get_metrics(r->msg);
+        guint64 wire = soup_message_metrics_get_response_body_bytes_received(metrics);
+        char *length = g_strdup_printf("%" G_GUINT64_FORMAT, wire);
+        post(15, r->id, g_bytes_new_take(length, strlen(length)));
+    } else post(7, r->id, NULL);
     g_hash_table_remove(requests, KEY(r->id));
     g_clear_object(&r->msg);
     g_clear_object(&r->stream);
@@ -369,6 +376,9 @@ static void response(GObject *session, GAsyncResult *result, gpointer data) {
     json_object *headers = json_object_new_array();
     soup_message_headers_foreach(soup_message_get_response_headers(r->msg), header, headers);
     json_object_object_add(response, "headers", headers);
+    SoupMessageMetrics *metrics = soup_message_get_metrics(r->msg);
+    json_object_object_add(response, "headerBytes", json_object_new_int64(
+        soup_message_metrics_get_response_header_bytes_received(metrics)));
     json_object_object_add(response, "status", json_object_new_int(soup_message_get_status(r->msg)));
     const char *reason = soup_message_get_reason_phrase(r->msg);
     json_object_object_add(response, "statusText", json_object_new_string(reason ? reason : ""));
@@ -393,7 +403,7 @@ static int request(Slice data) {
         json_object_put(j);
         return -1;
     }
-    soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT);
+    soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT | SOUP_MESSAGE_COLLECT_METRICS);
     const char *body = json_object_get_string(json_object_object_get(j, "body"));
     if (body) {
         gsize n;
