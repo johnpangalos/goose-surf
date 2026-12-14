@@ -30,3 +30,15 @@ T(() => /^(a+)+$/.test('aaaaaaaaaaaaaaaaaaaaaa'));
 T(() => 'x'.repeat(50000).replace(/x/g, 'yy').length);
 T(() => ('a'.repeat(20000) + 'b').match(/(?:a|c)*b/)[0].length);
 T(() => ('a'.repeat(50000) + 'b').match(/[^b]*b/)[0].length);
+// Branches can start at different positions, consume nothing, or start with
+// a supplementary character. Sticky matches must stay at the requested index.
+T(() => {
+  const sticky = /(?:[a-z]+|💡)/uy;
+  sticky.lastIndex = 1;
+  const miss = sticky.exec('  x💡');
+  sticky.lastIndex = 3;
+  const hit = sticky.exec('  x💡');
+  return [miss, hit.index, sticky.lastIndex, 'a💡X'.match(/(?:-?\d+|💡|x)/igu),
+    'yy'.search(/(?:^z|y$)/), 'x'.match(/(?:z|)/g),
+    'a\nZ'.search(/(?:^b|^z)/im), ' !3'.search(/[+-]?(?:\.\d+|\d+)/)];
+});

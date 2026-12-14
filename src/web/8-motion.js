@@ -752,7 +752,18 @@ const sampleInto = (a, out, sample) => {
       } else x.plan = null;
     }
     const at = x.ease(p);
-    const value = x.plan ? x.plan(at) : discrete(k, x.value, y.value, at);
+    // A held effect may be sampled hundreds of times as other elements
+    // change. Cache only the last interpolation on this resolved segment.
+    // Registered values can change their syntax without changing the text.
+    let value;
+    if (x.plan) value = x.plan(at);
+    else if (k.startsWith('--')) value = discrete(k, x.value, y.value, at);
+    else if (x.sampleAt === at) value = x.sampleValue;
+    else {
+      value = discrete(k, x.value, y.value, at);
+      x.sampleAt = at;
+      x.sampleValue = value;
+    }
     if (out) out.set(k, value);
     else text += (text ? ';' : '') + k + ':' + value;
   }

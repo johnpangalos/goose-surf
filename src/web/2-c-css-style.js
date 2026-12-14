@@ -134,16 +134,17 @@ const declare = (map, name, text, imp, append) => {
 const read = (text, map = new Map()) => { split(text, (n, v, imp) => declare(map, n, v, imp, true)); return map; };
 const WIDE = CSSV.WIDE;
 const shortText = (map, sh) => {
-  let first = null, wide = 0;
+  let first = null, wide = 0, functions = false;
   for (const l of sh.longs) {
     const e = entry(map,l);
     if (!e) return '';
     if (!first) first = e; else if (e.imp !== first.imp || e.from !== first.from) return '';
     if (WIDE.has(e.v)) wide++;
+    if (!functions && e.v.includes('(')) functions = true;
   }
   if (first.from) return first.from.p === sh.name ? first.from.text : '';
   if (wide) return wide === sh.longs.length && sh.longs.every(l => entry(map,l).v === first.v) ? first.v : '';
-  if (sh.longs.some(l => /(^|[^-\w])(var|env|attr|if)\(/i.test(entry(map,l).v))) return '';
+  if (functions && sh.longs.some(l => /(^|[^-\w])(var|env|attr|if)\(/i.test(entry(map,l).v))) return '';
   return sh.text(l => entry(map,l).v);
 };
 const get = (map, name) => {

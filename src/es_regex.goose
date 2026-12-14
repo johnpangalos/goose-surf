@@ -787,6 +787,7 @@ fn re_compile(es: Es&, src: i64, flags: i64) -> i64 {
     re_fix_named(es, root, rp.names[..]);
     let names_start = re_list(es, rp.names[..]);
     var first = re_first_char(es, root);
+    if first < 0 { first = re_start_hint(es, root); }
     if (flags & (RE_UNICODE | RE_VSETS)) != 0 && first >= 0xDC00 && first < 0xE000 { first = -1; }
     let id = es.re_progs.len / RP_STRIDE;
     es.re_progs.push(root as i32);
@@ -825,6 +826,75 @@ recursive fn re_fix_named(es: Es&, n: i64, names: const i64[:]) {
     if k == RN_REPEAT { re_fix_named(es, es.re_code[n + 4], names); return; }
     if k == RN_LOOK { re_fix_named(es, es.re_code[n + 3], names); return; }
 }
+// A mandatory first character is cheap to search for. For alternatives
+// and optional prefixes, record the union of possible ASCII starts. The
+// matcher still handles every non-ASCII candidate, including surrogate pairs.
+const RE_AT_START: i64 = -2;
+struct RHead {
+    bits: i64[4] = [0; 4],
+    any: bool = false,
+    anchored: bool = false,
+    consumes: bool = false,
+    left: i64 = 32,
+}
+
+// Return whether this prefix could match without consuming a character.
+// Bail out for lookaround, backreferences and large expression trees.
+recursive fn re_head(es: const Es&, nd: i64, h: RHead&) -> bool {
+    if h.any || h.left <= 0 { h.any = true; return false; }
+    h.left -= 1;
+    let kind = es.re_code[nd];
+    if kind == RN_EMPTY { return true; }
+    if kind == RN_BOL && (es.re_code[nd + 4] & RE_MULTI) == 0 { h.anchored = true; return false; }
+    if kind == RN_GROUP { return re_head(es, es.re_code[nd + 2], h); }
+    if kind == RN_REPEAT {
+        let empty = re_head(es, es.re_code[nd + 4], h);
+        return empty || es.re_code[nd + 1] == 0;
+    }
+    if kind == RN_SEQ || kind == RN_ALT {
+        let l = es.re_code[nd + 1];
+        var empty = false;
+        for i in es.re_code[nd + 2] {
+            let zero = re_head(es, es.re_code[l + i], h);
+            if h.any || (kind == RN_SEQ && !zero) { return false; }
+            if zero { empty = true; }
+        }
+        return empty || kind == RN_SEQ;
+    }
+    if kind == RN_CHAR {
+        let x = es.re_code[nd + 1];
+        h.consumes = true;
+        if x < 128 { h.bits[x >> 5] |= 1 << (x & 31); }
+        if (es.re_code[nd + 4] & RE_ICASE) != 0 {
+            let c = re_fold(x);
+            if c >= 97 && c <= 122 {
+                h.bits[c >> 5] |= 1 << (c & 31);
+                h.bits[(c - 32) >> 5] |= 1 << (c & 31);
+            }
+        }
+        return false;
+    }
+    if kind == RN_CLASS {
+        h.consumes = true;
+        for c in 128 {
+            if re_class_match(es, nd, c) { h.bits[c >> 5] |= 1 << (c & 31); }
+        }
+        return false;
+    }
+    h.any = true;
+    return false;
+}
+
+fn re_start_hint(es: Es&, root: i64) -> i64 {
+    var head = RHead {};
+    if re_head(es, root, head) || head.any { return -1; }
+    if head.anchored { return if head.consumes { -1 } else { RE_AT_START }; }
+    if !head.consumes { return -1; }
+    let at = es.re_code.len;
+    for bits in head.bits { es.re_code.push(bits as! i32); }
+    return -3 - at;
+}
+
 recursive fn re_first_char(es: Es&, n: i64) -> i64 {
     let k = es.re_code[n];
     if k == RN_CHAR && (es.re_code[n + 4] & RE_ICASE) != 0 { return -1; }
@@ -1194,7 +1264,17 @@ fn re_exec_at(es: Es&, prog: i64, s: i64, from: i64, sticky: bool) -> i64 {
             if prev >= 0xD800 && prev < 0xDC00 { st -= 1; }
         }
     }
+    if first == RE_AT_START && st != 0 { return -1; }
     while st <= es.re_s_len {
+        if first < RE_AT_START && !sticky {
+            let mask = -3 - first;
+            while st < es.re_s_len {
+                let c = re_unit(es, st);
+                if c >= 128 || (es.re_code[mask + (c >> 5)] & (1 << (c & 31))) != 0 { break; }
+                st += 1;
+            }
+            if st >= es.re_s_len { return -1; }
+        }
         if first >= 0 && !sticky {
             while st < es.re_s_len && re_unit(es, st) != first { st += 1; }
             if st >= es.re_s_len { return -1; }
@@ -1207,7 +1287,7 @@ fn re_exec_at(es: Es&, prog: i64, s: i64, from: i64, sticky: bool) -> i64 {
             es.re_caps[1] = es.re_end;
             return st;
         }
-        if sticky || es.re_steps > RE_STEP_LIMIT { return -1; }
+        if sticky || first == RE_AT_START || es.re_steps > RE_STEP_LIMIT { return -1; }
         // advance (by code point in unicode mode)
         if (es.re_flags & (RE_UNICODE | RE_VSETS)) != 0 && st < es.re_s_len {
             let c, w = re_read(es, st);
