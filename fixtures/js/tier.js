@@ -246,3 +246,19 @@ T(() => {
     mulAdd('a', 2), isEven({valueOf() { return 4; }}),
   ];
 });
+// A hot branch can return a closed-over value from either arm. Reuse
+// the same code across closures, then change one of the bindings.
+T(() => {
+  function pair(left, right) {
+    return [n => n < 0.5 ? left : right, v => { left = v; }];
+  }
+  const [first, change] = pair('stretch', 'auto');
+  const [other] = pair({name: 'low'}, {name: 'high'});
+  const both = [];
+  for (let i = 0; i < 80; ++i) {
+    if (i === 40) change('fit-content');
+    const t = i % 2;
+    both.push([first(t), other(t)?.name]);
+  }
+  return both;
+});

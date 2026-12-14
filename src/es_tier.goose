@@ -856,41 +856,18 @@ fn run_leaf(es: Es&, start_idx: i64, base: i64, argc: i64) -> bool {
                     idx = es.leaves[idx].next_leaf;
                     continue;
                 }
-                // Ternary / early-return choice: fast path direct arg return (e.g. cheaper, cap).
-                var res = v_undef();
-                if yes {
-                    let ck: i64 = es.leaves[idx].c.key;
-                    let cc: i64 = es.leaves[idx].c.constant;
-                    if ck < 0 && cc == -1 {
-                        let ca: i64 = es.leaves[idx].c.arg;
-                        if ca >= argc { return false; }
-                        res = es.stack[base + ca];
-                        if ca < 0 && res.k != VK_OBJ { return false; }
-                    } else {
-                        let cu = leaf_read_u(es, es.leaves[idx].c, base, argc);
-                        if cu == PV_HOLE { return false; }
-                        res = val_unpack(cu);
-                    }
-                } else {
-                    let dk: i64 = es.leaves[idx].d.key;
-                    let dc: i64 = es.leaves[idx].d.constant;
-                    if dk < 0 && dc == -1 {
-                        let da: i64 = es.leaves[idx].d.arg;
-                        if da >= argc { return false; }
-                        res = es.stack[base + da];
-                        if da < 0 && res.k != VK_OBJ { return false; }
-                    } else {
-                        let du = leaf_read_u(es, es.leaves[idx].d, base, argc);
-                        if du == PV_HOLE { return false; }
-                        res = val_unpack(du);
-                    }
-                }
+                // Both arms can be parameters, fields, constants or outer
+                // bindings. Only the selected operand may be evaluated.
+                let chosen = if yes { es.leaves[idx].c } else { es.leaves[idx].d };
+                let result = leaf_read_u(es, chosen, base, argc);
+                if result == PV_HOLE { return false; }
+                let res = val_unpack(result);
                 if chain == 0 {
                     es.stack[base - 2] = res;
                     es.sp = base - 1;
                     return true;
                 }
-                let tr = leaf_truthy_u(es, val_pack(res));
+                let tr = leaf_truthy_u(es, result);
                 if (chain == OP_JF_KEEP && !tr) || (chain == OP_JT_KEEP && tr) {
                     es.stack[base - 2] = res;
                     es.sp = base - 1;
