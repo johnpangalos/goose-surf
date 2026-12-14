@@ -185,54 +185,90 @@ const isWebFile = v => v !== null && typeof v === 'object' && hasOwn(v,FILE_META
 const blobType = t => { t = str(t); return /[^\x20-\x7e]/.test(t) ? '' : lc(t); };
 const bytesOf = p => (isWebBlob(p) ? p[BLOB_BYTES] : p !== null && typeof p === 'object' && (ArrayBuffer.isView(p) ? isBuffer(p.buffer) : isBuffer(p)) ? pack(p) : null);
 const makeBlob = (d, type = '') => { const b = Object.create(Blob.prototype); hide(b, BLOB_BYTES, d); hide(b, '_type', type); return b; };
-const blobParts = (parts, endings) => {
-  if (parts === null || (typeof parts !== 'object' && typeof parts !== 'function') || typeof parts[Symbol.iterator] !== 'function') throw new TypeError("Failed to construct 'Blob': The provided value cannot be converted to a sequence.");
-  return [...parts].map(p => bytesOf(p) ?? utf8(endings === 'native' ? usvOrThrow(p).replace(/\r\n?/g, '\n') : usvOrThrow(p))).join('');
+const readBlobParts = (parts, what) => {
+  if (parts === null || (typeof parts !== 'object' && typeof parts !== 'function'))
+    throw new TypeError(`${what}: The provided value cannot be converted to a sequence.`);
+  const itFn = parts[Symbol.iterator];
+  if (typeof itFn !== 'function')
+    throw new TypeError(`${what}: The provided value cannot be converted to a sequence.`);
+  const out = [];
+  const iter = itFn.call(parts);
+  for (let step = iter.next(); !step.done; step = iter.next()) {
+    const p = step.value;
+    const b = bytesOf(p);
+    if (b !== null) out.push({ raw: b });
+    else out.push({ text: usvOrThrow(p).toWellFormed() });
+  }
+  return out;
 };
+const joinBlobParts = (items, endings) => items.map(it =>
+  it.raw !== undefined ? it.raw : utf8(endings === 'native' ? it.text.replace(/\r\n?/g, '\n') : it.text)).join('');
 const blobOptions = (o, what) => {
   o = asObject(o, what);
   const endings = o.endings === undefined ? 'transparent' : str(o.endings);
   if (endings !== 'transparent' && endings !== 'native') throw new TypeError(`${what}: The provided value '${endings}' is not a valid enum value of type EndingType.`);
   return { endings, type: o.type === undefined ? '' : blobType(o.type), o };
 };
+const clampLL = v => {
+  v = Number(v);
+  if (Number.isNaN(v)) return 0;
+  if (v <= -9007199254740991) return -9007199254740991;
+  if (v >= 9007199254740991) return 9007199254740991;
+  const f = Math.floor(v), d = v - f;
+  return d < 0.5 ? f : d > 0.5 ? f + 1 : (f % 2 === 0 ? f : f + 1);
+};
+const blobOf = o => { if (!isWebBlob(o)) throw new TypeError('Illegal invocation'); return o; };
 class Blob {
   constructor(blobBits = [], options = {}) {
-    const { endings, type } = blobOptions(options, "Failed to construct 'Blob'");
-    hide(this, BLOB_BYTES, blobParts(blobBits, endings));
+    const what = "Failed to construct 'Blob'";
+    const items = readBlobParts(blobBits, what);
+    const { endings, type } = blobOptions(options, what);
+    hide(this, BLOB_BYTES, joinBlobParts(items, endings));
     hide(this, '_type', type);
   }
-  get size() { return this[BLOB_BYTES].length; }
-  get type() { return this._type; }
-  arrayBuffer() { return resolvedWith(unpack(this[BLOB_BYTES]).buffer); }
-  bytes() { return resolvedWith(unpack(this[BLOB_BYTES])); }
+  get size() { return blobOf(this)[BLOB_BYTES].length; }
+  get type() { return blobOf(this)._type; }
+  arrayBuffer() { return isWebBlob(this) ? resolvedWith(unpack(this[BLOB_BYTES]).buffer) : rejectedWith(new TypeError('Illegal invocation')); }
+  bytes() { return isWebBlob(this) ? resolvedWith(unpack(this[BLOB_BYTES])) : rejectedWith(new TypeError('Illegal invocation')); }
   slice(start = 0, end = undefined, contentType = '') {
-    const n = this[BLOB_BYTES].length, clamp = v => { v = Number(v); if (Number.isNaN(v)) return 0; v = Math.trunc(Math.max(-9007199254740991, Math.min(9007199254740991, v))); return v < 0 ? Math.max(n + v, 0) : Math.min(v, n); };
-    const a = clamp(start), b = end === undefined ? n : clamp(end);
+    blobOf(this);
+    const n = this[BLOB_BYTES].length;
+    const bound = v => { const c = clampLL(v); return c < 0 ? Math.max(n + c, 0) : Math.min(c, n); };
+    const a = bound(start), b = end === undefined ? n : bound(end);
     const r = makeBlob(this[BLOB_BYTES].slice(a, Math.max(a, b)), blobType(contentType));
     if (!(this instanceof Blob)) { let p; for (p = Object.getPrototypeOf(this); p && !Object.hasOwn(p, 'slice');) p = Object.getPrototypeOf(p); if (p) Object.setPrototypeOf(r, p); }
     return r;
   }
-  stream() { return byteStream(this[BLOB_BYTES]); }
-  text() { return resolvedWith(unbom(this[BLOB_BYTES])); }
+  stream() { return byteStream(blobOf(this)[BLOB_BYTES]); }
+  textStream() { return byteStream(blobOf(this)[BLOB_BYTES]).pipeThrough(new TextDecoderStream()); }
+  text() { return isWebBlob(this) ? resolvedWith(unbom(this[BLOB_BYTES])) : rejectedWith(new TypeError('Illegal invocation')); }
 }
 tag(Blob, 'Blob');
 // A stream of bytes already here.
 const CHUNK = 65536;
 const byteStream = d => { let at = 0; return makeByteReadable(() => {}, c => { if (at >= d.length) closeBytes(c); else { const t = unpack(d.slice(at, at + CHUNK)); at += CHUNK; enqueueBytes(c, t); if (at >= d.length) closeBytes(c); } if (c[ST].into.length && at >= d.length && c[ST].stream[ST].state === 'closed') respondWith(c, 0); return resolvedWith(undefined); }, () => resolvedWith(undefined)); };
 // Text of UTF-8 without its mark.
-const unbom = d => unutf8(d.startsWith('\xef\xbb\xbf') ? d.slice(3) : d);
+const unbom = d => decodeAll(d.startsWith('\xef\xbb\xbf') ? d.slice(3) : d, 'UTF-8');
 class File extends Blob {
   constructor(fileBits, fileName, options = {}) {
     need(2, arguments, "'File'");
-    const { endings, type, o } = blobOptions(options, "Failed to construct 'File'");
+    const what = "Failed to construct 'File'";
+    const items = readBlobParts(fileBits, what);
+    const name = usvOrThrow(fileName).toWellFormed();
+    const o = asObject(options, what);
+    const endings = o.endings === undefined ? 'transparent' : str(o.endings);
+    if (endings !== 'transparent' && endings !== 'native') throw new TypeError(`${what}: The provided value '${endings}' is not a valid enum value of type EndingType.`);
+    const lm = o.lastModified === undefined ? Date.now() : Number(o.lastModified);
+    const modified = Number.isFinite(lm) ? Math.trunc(lm) || 0 : 0;
+    const type = o.type === undefined ? '' : blobType(o.type);
     super([], {});
-    hide(this, BLOB_BYTES, blobParts(fileBits, endings));
+    hide(this, BLOB_BYTES, joinBlobParts(items, endings));
     hide(this, '_type', type);
-    hide(this, FILE_META, { name: usvOrThrow(fileName).toWellFormed(), modified: o.lastModified === undefined ? Date.now() : Math.trunc(Number(o.lastModified)) || 0 });
+    hide(this, FILE_META, { name, modified });
   }
-  get name() { return this[FILE_META].name; }
-  get lastModified() { return this[FILE_META].modified; }
-  get webkitRelativePath() { return this[FILE_META].path || ''; }
+  get name() { if (!isWebFile(this)) throw new TypeError('Illegal invocation'); return this[FILE_META].name; }
+  get lastModified() { if (!isWebFile(this)) throw new TypeError('Illegal invocation'); return this[FILE_META].modified; }
+  get webkitRelativePath() { if (!isWebFile(this)) throw new TypeError('Illegal invocation'); return this[FILE_META].path || ''; }
 }
 tag(File, 'File');
 const makeFile = (d, name, type = '', modified = Date.now(), path = '') => { const f = Object.create(File.prototype); hide(f, BLOB_BYTES, d); hide(f, '_type', type); hide(f, FILE_META, { name, modified, path }); return f; };
@@ -281,6 +317,36 @@ for (const k of Object.keys(fileReads)) Object.defineProperty(FileReader.prototy
 onHandlers(FileReader.prototype, ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']);
 for (const [k, v] of [['EMPTY', 0], ['LOADING', 1], ['DONE', 2]]) for (const o of [FileReader, FileReader.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 tag(FileReader, 'FileReader');
+class FileReaderSync {
+  readAsArrayBuffer(blob) {
+    if (!(this instanceof FileReaderSync)) throw new TypeError('Illegal invocation');
+    need(1, arguments, "'readAsArrayBuffer' on 'FileReaderSync'");
+    if (!isWebBlob(blob)) throw new TypeError("Failed to execute 'readAsArrayBuffer' on 'FileReaderSync': parameter 1 is not of type 'Blob'.");
+    return unpack(blob[BLOB_BYTES]).buffer;
+  }
+  readAsBinaryString(blob) {
+    if (!(this instanceof FileReaderSync)) throw new TypeError('Illegal invocation');
+    need(1, arguments, "'readAsBinaryString' on 'FileReaderSync'");
+    if (!isWebBlob(blob)) throw new TypeError("Failed to execute 'readAsBinaryString' on 'FileReaderSync': parameter 1 is not of type 'Blob'.");
+    return blob[BLOB_BYTES];
+  }
+  readAsText(blob, encoding = undefined) {
+    if (!(this instanceof FileReaderSync)) throw new TypeError('Illegal invocation');
+    need(1, arguments, "'readAsText' on 'FileReaderSync'");
+    if (!isWebBlob(blob)) throw new TypeError("Failed to execute 'readAsText' on 'FileReaderSync': parameter 1 is not of type 'Blob'.");
+    const name = encoding !== undefined ? encodingOf(str(encoding)) || 'UTF-8' : (parseMime(blob.type)?.params.get('charset') && encodingOf(parseMime(blob.type).params.get('charset'))) || 'UTF-8';
+    return decodeAll(name === 'UTF-8' && blob[BLOB_BYTES].startsWith('\xef\xbb\xbf') ? blob[BLOB_BYTES].slice(3) : blob[BLOB_BYTES], name);
+  }
+  readAsDataURL(blob) {
+    if (!(this instanceof FileReaderSync)) throw new TypeError('Illegal invocation');
+    need(1, arguments, "'readAsDataURL' on 'FileReaderSync'");
+    if (!isWebBlob(blob)) throw new TypeError("Failed to execute 'readAsDataURL' on 'FileReaderSync': parameter 1 is not of type 'Blob'.");
+    return `data:${blob.type || 'application/octet-stream'};base64,${btoa(blob[BLOB_BYTES])}`;
+  }
+}
+tag(FileReaderSync, 'FileReaderSync');
+delete G.FileReaderSync;
+K.FileReaderSync = FileReaderSync;
 
 // ------------------------------------------------------- text encodings
 const encodings = new Map([['utf-8', 'UTF-8'], ['utf8', 'UTF-8'], ['utf-16le', 'UTF-16LE'], ['utf-16be', 'UTF-16BE']]);
@@ -752,19 +818,23 @@ const dataURL = (u, raster = false) => {
 // What a blob: URL stands for, by method and range.
 const blobResponse = (url, method, range, b = blobs.get(url.split('#')[0])) => {
   if (!b || method !== 'GET') return null;
-  const head = [['content-length', String(b[BLOB_BYTES].length)], ['content-type', b.type]];
+  const ct = parseMime(b.type) ? b.type : '';
+  const head = [['content-length', String(b[BLOB_BYTES].length)], ['content-type', ct]];
   if (range === undefined) return { status: 200, statusText: 'OK', headers: head, body: b[BLOB_BYTES], url };
-  const m = /^bytes=[\t ]*(\d*)[\t ]*-[\t ]*(\d*)[\t ]*$/.exec(range), n = b[BLOB_BYTES].length;
+  const m = /^bytes[\t ]*=[\t ]*(\d*)[\t ]*-[\t ]*(\d*)[\t ]*$/.exec(range), n = b[BLOB_BYTES].length;
   if (!m || (m[1] === '' && m[2] === '') || (m[1] !== '' && m[2] !== '' && +m[1] > +m[2])) return null;
   const from = m[1] === '' ? Math.max(n - +m[2], 0) : +m[1], to = m[1] === '' || m[2] === '' ? n - 1 : Math.min(+m[2], n - 1);
   if (from >= n) return null;
   const body = b[BLOB_BYTES].slice(from, to + 1);
-  return { status: 206, statusText: 'Partial Content', headers: [['content-length', String(body.length)], ['content-range', `bytes ${from}-${to}/${n}`], ['content-type', b.type]], body, url };
+  return { status: 206, statusText: 'Partial Content', headers: [['content-length', String(body.length)], ['content-range', `bytes ${from}-${to}/${n}`], ['content-type', ct]], body, url };
 };
 const loadURL = (o, cb) => {
   let r;
   if (/^data:/.test(o.url)) r = dataURL(o.url, o.kind === 'image') || { error: 'bad data URL' };
-  else if (/^blob:/.test(o.url) && (o.blob || blobs.has(o.url.split('#')[0]))) r = blobResponse(o.url, o.method || 'GET', ((o.headers || []).find(h => h[0] === 'range') || [])[1],o.blob) || { error: 'blob not found' };
+  else if (/^blob:/.test(o.url) && (o.blob || blobs.has(o.url.split('#')[0]))) {
+    const ranges = (o.headers || []).filter(h => lc(h[0]) === 'range').map(h => h[1]);
+    r = blobResponse(o.url, o.method || 'GET', ranges.length ? ranges.join(', ') : undefined, o.blob) || { error: 'blob not found' };
+  }
   else return hostFetch(o, cb);
   if (r.body !== undefined && (o.kind === 'script' || o.kind === 'stylesheet')) r.body = unbom(r.body);
   const id = ++fetchSeq;

@@ -360,8 +360,13 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
   stepUp(n = 1) { stepBy(this, toLong(n), 'stepUp'); }, stepDown(n = 1) { stepBy(this, -toLong(n), 'stepDown'); }, showPicker() {},
 });
 // A list of files; the same one while the files are.
-const fileList = f => { if (f instanceof FileList) return f; if (f[ELEMENT]) return f[ELEMENT]; const l = $.list(f, FileList.prototype); Reflect.defineProperty(f, ELEMENT, { value: l, configurable: true }); return l; };
-class FileList { constructor() { illegal(); } get length() { return $.count(this); } item(i) { return this[toULong(i)] || null; } }
+const fileLists = new WeakSet();
+const fileList = f => { if (f instanceof FileList) return f; if (f[ELEMENT]) return f[ELEMENT]; const l = $.list(f, FileList.prototype); fileLists.add(l); Reflect.defineProperty(f, ELEMENT, { value: l, configurable: true }); return l; };
+class FileList {
+  constructor() { illegal(); }
+  get length() { if (!fileLists.has(this)) throw new TypeError('Illegal invocation'); return $.count(this); }
+  item(i) { if (!fileLists.has(this)) throw new TypeError('Illegal invocation'); need(1, arguments, "'item' on 'FileList'"); return this[toULong(i)] || null; }
+}
 hide(FileList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(FileList, 'FileList');
 enumAttr(G.HTMLInputElement, 'colorSpace', 'colorspace', ['limited-srgb', 'display-p3'], 'limited-srgb');

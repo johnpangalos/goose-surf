@@ -102,7 +102,8 @@ class Context {
     const owner = this.#urls?.get(url);
     if (owner && url.startsWith('blob:'+origin+'/')) {
       owner.blobReads = (owner.blobReads || 0) + 1;
-      const range = request.headers?.find(([k])=>k.toLowerCase()==='range')?.[1];
+      const ranges = (request.headers || []).filter(([k])=>k.toLowerCase()==='range').map(([,v])=>v);
+      const range = ranges.length ? ranges.join(', ') : undefined;
       try {
         const argument = {url:request.url,method:request.method || 'GET',range};
         const result = await owner.call('Host.call',{name:'blob',argument});
