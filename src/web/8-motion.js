@@ -6,16 +6,37 @@ const live = new Set();       // animations in effect or still to come
 // Composite order and sharing change when effects enter, leave or move
 // between targets. A seek alone changes neither.
 let composition = null;
+// A paused script effect that owns the whole override can leave the frame
+// loop without disappearing from getAnimations(). A seek, an edit or a
+// second effect on that element puts its declaration back into composition.
+const pendingEffects = new Set(), held = new Map();
+const resumeTarget = target => {
+  const a = held.get(target);
+  if (!a) return;
+  held.delete(target);
+  const st = a[MOTION];
+  st.heldTarget = null;
+  if (st.declaration) painted.set(target, st.declaration);
+  st.declaration = null;
+  pendingEffects.add(a);
+  composition = null;
+};
 const activate = a => {
-  if (!live.has(a)) { live.add(a); composition = null; }
+  const st = a[MOTION];
+  if (st.heldTarget) resumeTarget(st.heldTarget);
+  if (held.size && st.effect) resumeTarget(st.effect[MOTION].target);
+  st.applied = false;
+  if (!pendingEffects.has(a)) { live.add(a); pendingEffects.add(a); composition = null; }
 };
 const deactivate = a => {
-  if (live.delete(a)) composition = null;
+  if (a[MOTION].heldTarget) resumeTarget(a[MOTION].heldTarget);
+  live.delete(a);
+  if (pendingEffects.delete(a)) composition = null;
 };
 const compose = () => {
   if (composition) return composition;
   const order = { transition: 0, css: 1, script: 2 };
-  const sorted = [...live].sort((a, b) => order[a[MOTION].kind] - order[b[MOTION].kind] || a[MOTION].seq - b[MOTION].seq);
+  const sorted = [...pendingEffects].sort((a, b) => order[a[MOTION].kind] - order[b[MOTION].kind] || a[MOTION].seq - b[MOTION].seq);
   const seen = new Set(), shared = new Set();
   for (const a of sorted) {
     const effect = a[MOTION].effect, target = effect && effect[MOTION].target;
@@ -90,10 +111,19 @@ const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 const rgba = t => { const m = /^rgba?\(([^)]*)\)$/.exec(t); if (!m) return null; const p = m[1].split(',').map(Number); return p.length === 3 ? [...p, 1] : p; };
 const round = (x, n) => { const k = Math.pow(10, n); return Math.round(x * k) / k; };
 const mixColor = (a, b, p) => {
-  const al = a[3] + (b[3] - a[3]) * p;
-  if (al <= 0) return 'rgba(0, 0, 0, 0)';
-  const c = [0, 1, 2].map(i => Math.max(0, Math.min(255, Math.round((a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * p) / al))));
-  return al >= 1 ? `rgb(${c.join(', ')})` : `rgba(${c.join(', ')}, ${round(al, 4)})`;
+  // Legacy CSS rgba() values enter interpolation with byte alpha. Keep
+  // those bytes through premultiplication and round at output precision.
+  const x = Math.round(a[3] * 255), y = Math.round(b[3] * 255);
+  const alpha = x + (y - x) * p;
+  if (alpha <= 0) return 'rgba(0, 0, 0, 0)';
+  const c = [0, 1, 2].map(i => {
+    const sample = (a[i] * x + (b[i] * y - a[i] * x) * p) / alpha;
+    return Math.max(0, Math.min(255, Math.round(Math.fround(sample))));
+  });
+  const byte = Math.round(Math.fround(alpha));
+  if (byte >= 255) return `rgb(${c.join(', ')})`;
+  const value = round(byte / 255, 2);
+  return `rgba(${c.join(', ')}, ${Math.round(value * 255) === byte ? value : round(byte / 255, 3)})`;
 };
 // Compile a transform segment once per keyframe pair. Compatible operations
 // retain full turns and percentage lengths. Only a mismatched suffix needs
@@ -910,6 +940,7 @@ const tracksOf = s => {
   const list = [...tracks];
   if (tree) list.tree = $.version(true);
   list.samples = sharedSamples(list);
+  list.stable = !tree && !list.some(track => track[0].startsWith('--'));
   return s.tracks = list;
 };
 // Identical keyframes often repeat at staggered times. Only share fully
@@ -1325,14 +1356,29 @@ let moving = false;
 // Bring animations up to now.
 K.motionNow = () => {
   const over = new Map();
-  for (const a of live) a[MOTION].settle();
+  for (const a of pendingEffects) a[MOTION].settle();
   const {sorted, shared} = compose();
   for (const a of sorted) {
-    const effect = a[MOTION].effect, s = effect && effect[MOTION], t = s && s.target;
+    const st = a[MOTION], effect = st.effect, s = effect && effect[MOTION], t = s && s.target;
+    const single = t && !shared.has(t);
+    // Seek-driven effects change every frame. Wait for one unchanged
+    // sample before taking an effect out of the sorted list.
+    if (single && st.applied) {
+      st.heldTarget = t;
+      st.declaration = painted.get(t);
+      painted.delete(t);
+      held.set(t, a);
+      pendingEffects.delete(a);
+      composition = null;
+      continue;
+    }
     const sample = s && s.now();
     passPhase(a, sample);
-    if (t && !shared.has(t)) over.set(t, sampleInto(a, null, sample));
-    else if (t) {
+    if (single) {
+      over.set(t, sampleInto(a, null, sample));
+      st.applied = st.paused && st.kind === 'script' && s.tracks && s.tracks.stable;
+    } else if (t) {
+      st.applied = false;
       let m = over.get(t);
       if (!m) over.set(t, (m = new Map()));
       sampleInto(a, m, sample);
@@ -1358,7 +1404,7 @@ let motionTimer = 0, motionDue = Infinity, clockDriven = false;
 K.motionSoon = () => {
   let due = Infinity;
   clockDriven = false;
-  for (const a of live) {
+  for (const a of pendingEffects) {
     const st = a[MOTION];
     if (st.start === null || st.hold !== null || !st.effect || !st.rate) continue;
     clockDriven = true;
@@ -1413,7 +1459,7 @@ K.motion = fresh => {
     }
     // Wake, rAF, synchronous layout and settlement can all observe the same
     // instant. A seek invalidates checked even without a DOM mutation.
-    if (live.size || painted.size || fireSoon.length) {
+    if (pendingEffects.size || painted.size || fireSoon.length) {
       if (found || fireSoon.length || sampledVersion !== $.version()) {
         K.motionNow();
         sampledVersion = $.version();
@@ -1425,4 +1471,4 @@ K.motion = fresh => {
 // Held effects keep the last sample until the DOM or an effect changes.
 // An infinite animation can advance even when it has no timer deadline.
 const resetTimeline = () => { motionAt = null; if (clockDriven) sampledVersion = -1; };
-K.wake = () => { resetTimeline(); if (live.size || painted.size) K.motion(); };
+K.wake = () => { resetTimeline(); if (pendingEffects.size || painted.size) K.motion(); };

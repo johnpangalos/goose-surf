@@ -3917,6 +3917,44 @@ T.cssConditions = async ({page}) => {
     return snapshots;
   }), [['36px','same'], ['13px','same'], ['8px','same']]);
 };
+T.pausedEffects = async ({page}) => {
+  await page.setContent('<div></div><div></div><div></div>');
+  const samples = await page.evaluate(() => {
+    const [first, second, clock] = document.querySelectorAll('div');
+    const seek = (el, frames, t) => {
+      const animation = el.animate(frames, {duration:100, fill:'both'});
+      animation.pause();
+      animation.currentTime = t;
+      return animation;
+    };
+    const original = seek(first, {opacity:[0,1]}, 25);
+    const other = seek(clock, {color:['rgb(20,30,40)', 'rgb(170,180,190)']}, 57);
+    const read = () => [first, second].map(el => [getComputedStyle(el).opacity, el.getAnimations().length]);
+    const results = [read(), getComputedStyle(clock).color];
+    other.effect.setKeyframes({color:['rgba(124,171,14,0.1)', 'rgba(112,15,34,0.2)']});
+    other.currentTime = 52;
+    results.push(getComputedStyle(clock).color);
+    const top = seek(first, {opacity:[1,0]}, 40);
+    results.push(read());
+    original.currentTime = 75;
+    top.effect.target = second;
+    results.push(read());
+    other.cancel();
+    top.cancel();
+    results.push(read());
+    original.effect.setKeyframes({opacity:[1,0]});
+    results.push(read());
+    original.cancel();
+    results.push(read());
+    return results;
+  });
+  assert.deepEqual(samples, [
+    [['0.25',1], ['1',0]], 'rgb(106, 116, 126)', 'rgba(116, 65, 28, 0.153)',
+    [['0.6',2], ['1',0]], [['0.75',1], ['0.6',1]],
+    [['0.75',1], ['1',0]], [['0.25',1], ['1',0]], [['1',0], ['1',0]]
+  ]);
+};
+
 T.shapeAnimation = async ({page}) => {
   await page.setContent(`<!doctype html><main style="position:absolute;inset:0 auto auto 0;
     width:200px;aspect-ratio:1 / sin(60deg);background:green;
