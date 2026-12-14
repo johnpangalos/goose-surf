@@ -8188,6 +8188,83 @@ T.dragAcrossFrames = async ({page}) => {
   assert.deepEqual(await child.evaluate(()=>log),[]);
   assert.deepEqual(await page.evaluate(()=>log.at(-1)),['end','none']);
 };
+T.nestedWorkersAndOffline = async ({ page, context }) => {
+  const srv = createServer((req, res) => {
+    if (req.url === '/page.html') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<iframe src="/frame.html"></iframe>');
+    } else if (req.url === '/frame.html') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<script>window.w = new Worker("/outer.js");</script>');
+    } else if (req.url === '/outer.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' });
+      res.end(`
+        self.events = [];
+        self.addEventListener('offline', () => self.events.push('offline'));
+        self.addEventListener('online', () => self.events.push('online'));
+        self.child = new Worker('/redir.js');
+        self.child.onmessage = e => console.log('nested:' + e.data);
+      `);
+    } else if (req.url === '/redir.js') {
+      res.writeHead(302, { location: '/sub/inner.js' });
+      res.end();
+    } else if (req.url === '/sub/inner.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' });
+      res.end(`fetch('data.txt').then(r => r.text()).then(t => postMessage(location.pathname + '|' + t));`);
+    } else if (req.url === '/sub/data.txt') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('from-server');
+    } else { res.writeHead(404); res.end(); }
+  });
+  await new Promise(f => srv.listen(0, '127.0.0.1', f));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    await page.route('**/sub/data.txt', r => r.fulfill({ status: 200, contentType: 'text/plain', body: 'from-route' }));
+    const workers = [], logs = [], reqs = [];
+    page.on('worker', w => workers.push(w));
+    page.on('console', m => logs.push(m.text()));
+    page.on('request', r => { if (r.url().endsWith('/sub/data.txt')) reqs.push(r); });
+    await page.goto(base + '/page.html');
+    const deadline = Date.now() + 5000;
+    while ((workers.length < 2 || !logs.includes('nested:/sub/inner.js|from-route')) && Date.now() < deadline)
+      await new Promise(f => setTimeout(f, 20));
+    assert.equal(workers.length, 2);
+    assert.ok(logs.includes('nested:/sub/inner.js|from-route'));
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].frame(), page.frames()[1]);
+
+    // Offline/online transitions propagate to page and worker.
+    const outer = workers.find(w => w.url().endsWith('/outer.js'));
+    await page.evaluate(() => {
+      window.ev = [];
+      addEventListener('offline', () => ev.push('offline'));
+      addEventListener('online', () => ev.push('online'));
+    });
+    const [mainW] = await Promise.all([
+      page.waitForEvent('worker'),
+      page.evaluate(() => { window.mw = new Worker(URL.createObjectURL(new Blob([`self.events=[];addEventListener('offline',()=>events.push('offline'));addEventListener('online',()=>events.push('online'));`], { type: 'application/javascript' }))); }),
+    ]);
+    await context.setOffline(true);
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
+    assert.equal(await outer.evaluate(() => navigator.onLine), false);
+    assert.equal(await mainW.evaluate(() => navigator.onLine), false);
+    assert.equal(await mainW.evaluate(() => fetch('/other.txt').then(() => 'ok', () => 'err')), 'err');
+    await context.setOffline(false);
+    assert.equal(await page.evaluate(() => navigator.onLine), true);
+    assert.equal(await outer.evaluate(() => navigator.onLine), true);
+    assert.equal(await mainW.evaluate(() => navigator.onLine), true);
+    assert.deepEqual(await page.evaluate(() => ev), ['offline', 'online']);
+    if (!real) assert.deepEqual(await mainW.evaluate(() => self.events), ['offline', 'online']);
+
+    // Navigation clears all workers including nested ones.
+    await page.goto('about:blank');
+    assert.equal(page.workers().length, 0);
+  } finally {
+    await context.setOffline(false).catch(() => {});
+    srv.close();
+  }
+};
+
 T.serviceWorkerRouting = async ({ page, context }) => {
   let version = 'v1';
   const srv = createServer((req, res) => {

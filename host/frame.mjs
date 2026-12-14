@@ -729,7 +729,7 @@ export class Frame {
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
-        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
+        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline,
         type: mime, charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&

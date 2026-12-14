@@ -10,8 +10,11 @@ const CONTEXT = 1;
 export class Worker {
   id = newId();
   sessions = new Map(); // sessionId -> Set of enabled domains
-  parents = new Map(); // sessionId -> session of the page that it hangs off
+  parents = new Map(); // sessionId -> session of the page or parent worker that it hangs off
+  workers = new Map(); // nested worker number -> Worker
+  autoAttach = new Map(); // worker session -> pause new nested workers
   #frame;
+  #parent = null;
   #origin;
   #service;
   #shared;
@@ -23,9 +26,10 @@ export class Worker {
   #sockets = new Sockets();
   #streams = new Map();
 
-  constructor(frame, { id, url, text, name, module, service, shared }) {
+  constructor(frame, { id, url, text, name, module, service, shared, parent = null }) {
     this.#shared = shared;
     this.#service = service;
+    this.#parent = parent;
     Object.assign(this, { url, name, context: frame.page.context });
     this.#frame = frame;
     this.#origin = frame.origin;
@@ -35,21 +39,29 @@ export class Worker {
     this.#engine.onevent = m => this.#event(m);
     this.#engine.onexit = () => this.close();
     this.#engine.commit({
-      url, html: '', ctx: CONTEXT, opts: { hostIDB: !!this.#origin && this.#origin !== 'null', worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: frame.origin },
+      url, html: '', ctx: CONTEXT, opts: { hostIDB: !!this.#origin && this.#origin !== 'null', offline: page.network.offline, worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: frame.origin },
       metrics: {}, media: {}, bindings: [], scripts: [], worldScripts: [],
     });
-    if (!service && !shared) for (const [session,wait] of page.autoAttach) page.browser.attach(this,wait,session,true);
+    if (!service && !shared) {
+      const host = parent || page;
+      for (const [session, wait] of host.autoAttach) page.browser.attach(this, wait, session, true);
+    }
     this.#load(text, module);
   }
   get engine() { return this.#engine; }
-  get info() { return { targetId: this.id, type: 'worker', title: this.name || this.url, url: this.url, attached: this.sessions.size > 0, canAccessOpener: false, browserContextId: this.context.id }; }
+  get info() { return { targetId: this.id, type: 'worker', title: this.name || this.url, url: this.url, attached: this.sessions.size > 0, canAccessOpener: false, browserContextId: this.context.id, parentFrameId: this.#frame.id }; }
+  *allWorkers() {
+    yield this;
+    for (const child of this.workers.values()) yield* child.allWorkers();
+  }
   async #load(text, module) {
     if (typeof text !== 'string') {
       const r = await this.#frame.page.network.load(this.#frame, { kind: 'worker', url: this.url });
       if (r.error || r.status >= 400) { this.#tell({ type: 'error', plain: true }); return; }
+      if (r.url) this.url = r.url;
       text = this.#frame.page.network.text(this.#frame, r, 'worker');
     }
-    this.#script = { text, module };
+    this.#script = { text, module, url: this.url };
     this.#run();
   }
   #run() {
@@ -58,7 +70,15 @@ export class Worker {
     this.#script = null;
     for (const id of this.sessions.keys()) this.#frame.page.browser.send({ method: 'Inspector.workerScriptLoaded', params: {}, sessionId: id });
   }
-  #tell(event) { if (this.#shared) { this.#shared.tell(event); return; } if (!this.#service && !this.#frame.closed) this.#frame.engine?.fetched(-1, { worker: { id: this.#number, ...event } }); }
+  #tell(event) {
+    if (this.#shared) { this.#shared.tell(event); return; }
+    if (this.#service) return;
+    if (this.#parent) {
+      if (!this.#parent.#closed) this.#parent.engine?.fetched(-1, { worker: { id: this.#number, ...event } });
+      return;
+    }
+    if (!this.#frame.closed) this.#frame.engine?.fetched(-1, { worker: { id: this.#number, ...event } });
+  }
   message(data) { if (!this.#closed) this.#engine.fetched(-1, { message: data }); }
   emit(domain, method, params) {
     for (const [id, domains] of this.sessions) if (domains.has(domain)) this.#frame.page.browser.send({ method, params, sessionId: id });
@@ -73,6 +93,9 @@ export class Worker {
     else if (m.post === 'ask') this.#ask(m.data);
     else if (/^socket/.test(m.post ?? '')) this.#sockets.post(this.#frame, m.post, m.data, (id, r) => { if (!this.#closed) this.#engine.fetched(id, r); });
     else if (m.post === 'cancel') this.#streams.get(m.data.id)?.abort();
+    else if (m.post === 'worker') this.workers.set(m.data.id, new Worker(this.#frame, { ...m.data, parent: this }));
+    else if (m.post === 'workerMessage') this.workers.get(m.data.id)?.message(m.data.data);
+    else if (m.post === 'workerGone') { this.workers.get(m.data.id)?.close(); this.workers.delete(m.data.id); }
     else if (m.post === 'workerSays') this.#tell({ type: 'message', data: m.data.data });
     else if (m.post === 'blobURL') this.context.blobURL(this.#engine,this.#frame.origin,m.data);
     else if (m.post === 'port') this.context.ports.post(m.data, this.#engine);
@@ -102,6 +125,8 @@ export class Worker {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    for (const child of [...this.workers.values()]) child.close();
+    this.workers.clear();
     // A fetch already issued against one of our object URLs must finish
     // reading its bytes even if terminate() follows in the very same task.
     if (this.#engine.blobReads) this.#engine.closingAfterRead = true;

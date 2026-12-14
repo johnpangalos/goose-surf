@@ -236,7 +236,9 @@ export class Browser {
     for (const p of this.#pages.values()) if (p.context === frame.page.context) for (const f of p.main.tree()) {
       // an opaque origin is the same as no other
       if (f.origin !== frame.origin || (f.origin === 'null' && f !== frame)) continue;
-      for (const e of [f.engine, ...[...f.workers.values()].map(w => w.engine)]) if (e && e !== from) e.fetched(-1, { broadcast: message });
+      const engines = [f.engine];
+      for (const w of f.workers.values()) for (const n of w.allWorkers()) engines.push(n.engine);
+      for (const e of engines) if (e && e !== from) e.fetched(-1, { broadcast: message });
     }
   }
   // Keep the persistent copy here. Pages send one operation per mutation,
@@ -568,9 +570,11 @@ export class Browser {
         subscriptions.set(owner,!!p.waitForDebuggerOnStart);
         // Existing targets have already started. Do not pause them again.
         if (fresh) {
-          if (page) {
+          if (page?.main) {
             for (const frame of page.main.tree()) for (const worker of frame.workers.values())
               this.attach(worker,false,owner,true);
+          } else if (page?.workers) {
+            for (const worker of page.workers.values()) this.attach(worker,false,owner,true);
           } else {
             for (const q of this.#pages.values()) this.attach(q,false,owner,true);
           }

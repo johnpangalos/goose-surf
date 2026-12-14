@@ -666,19 +666,24 @@ K.workerEvent = m => {
 K.enterWorker = o => {
   const name = o.worker.name;
   delete G.SharedWorker;
-  for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Worker', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen']) delete G[k];
+  for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen']) delete G[k];
   for (const k of Object.getOwnPropertyNames(G)) if (/^(HTML|SVG|CSSStyle)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|Range|Selection)$/.test(k)) delete G[k];
+  if (o.worker.service) delete G.Worker;
   class WorkerGlobalScope extends EventTarget {}
   class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
   tag(WorkerGlobalScope, 'WorkerGlobalScope'); tag(DedicatedWorkerGlobalScope, 'DedicatedWorkerGlobalScope');
-  onHandlers(WorkerGlobalScope.prototype, ['error', 'unhandledrejection', 'rejectionhandled']);
+  onHandlers(WorkerGlobalScope.prototype, ['error', 'unhandledrejection', 'rejectionhandled', 'online', 'offline']);
   onHandlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror']);
   Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);
-  const url = K.url, here = {};
-  for (const k of ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) here[k] = k === 'origin' ? o.origin : new URL(url)[k];
-  Object.defineProperty(G, 'location', { value: Object.freeze(Object.assign(here, { toString() { return url; } })), configurable: true });
+  const setWorkerLocation = url => {
+    const here = {}, parsed = new URL(url);
+    for (const k of ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) here[k] = k === 'origin' ? o.origin : parsed[k];
+    Object.defineProperty(G, 'location', { value: Object.freeze(Object.assign(here, { toString() { return url; } })), configurable: true });
+    if (!/^https?:/.test(url)) K.base = o.origin;
+  };
+  K.setWorkerLocation = setWorkerLocation;
+  setWorkerLocation(K.url);
   Object.defineProperty(G, 'origin', { value: o.origin, configurable: true });
-  if (!/^https?:/.test(url)) K.base = o.origin;
   if (o.worker.shared) {
     class SharedWorkerGlobalScope extends WorkerGlobalScope {}
     tag(SharedWorkerGlobalScope,'SharedWorkerGlobalScope');
@@ -717,7 +722,8 @@ K.workerMessage = data => {
   }
 };
 const listening = () => { const l = unheard; unheard = null; l.forEach(data => setTimeout(() => K.workerMessage(data), 0)); };
-K.workerRun = async ({ text, module }) => {
+K.workerRun = async ({ text, module, url }) => {
+  if (url && url !== K.url) { K.url = url; K.setWorkerLocation?.(url); }
   let ran = false;
   try {
     if (module) {

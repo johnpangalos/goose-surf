@@ -715,6 +715,18 @@ export class Page {
     if (this.main.engine) await this.main.hook('mediaChanged').catch(() => {});
     return r;
   }
+  #setOffline(offline) {
+    if (this.network.offline === offline) return;
+    this.network.offline = offline;
+    const walk = w => {
+      w.engine?.fetched(-1, { offline });
+      for (const child of w.workers.values()) walk(child);
+    };
+    for (const f of this.main.tree()) {
+      f.engine?.fetched(-1, { offline });
+      for (const w of f.workers.values()) walk(w);
+    }
+  }
 
   focusFrame(frame) {
     if (frame === this.focused) return;
@@ -1372,8 +1384,8 @@ export class Page {
       case 'Network.setCacheDisabled': await this.cacheOverride(sessionId, p.cacheDisabled); return {};
       case 'Network.setExtraHTTPHeaders': this.network.extraHeaders = p.headers; return {};
       case 'Network.setBlockedURLs': this.network.blocked = p.urls ?? []; return {};
-      case 'Network.emulateNetworkConditions': this.network.offline = !!p.offline; return {};
-      case 'Network.emulateNetworkConditionsByRule': this.network.offline = !!p.offline; return {};
+      case 'Network.emulateNetworkConditions': this.#setOffline(!!p.offline); return {};
+      case 'Network.emulateNetworkConditionsByRule': this.#setOffline(!!p.offline); return {};
       case 'Network.getResponseBody': return this.network.body(sessionId, p.requestId);
       case 'Network.getCookies': return { cookies: this.context.cookies.list(p.urls ?? [this.url]) };
       case 'Network.getAllCookies': return { cookies: this.context.cookies.list() };
