@@ -7,9 +7,15 @@ const abortSignal = (s, reason) => {
   if (s[AB].aborted) return;
   s[AB].aborted = true;
   s[AB].reason = abortReason(reason);
-  const all = [s];
-  for (const d of s[AB].dependents) if (!d[AB].aborted) { d[AB].aborted = true; d[AB].reason = s[AB].reason; all.push(d); }
-  for (const x of all) { const l = [...x[ALGOS]]; x[ALGOS].clear(); for (const f of l) f(); fireSimple(x, 'abort'); }
+  const all = [s], deps = s[AB].dependents;
+  for (let i = 0; i < deps.length; i++) { const d = deps[i]; if (!d[AB].aborted) { d[AB].aborted = true; d[AB].reason = s[AB].reason; all.push(d); } }
+  for (let i = 0; i < all.length; i++) {
+    const x = all[i], l = [];
+    x[ALGOS].forEach(f => l.push(f));
+    x[ALGOS].clear();
+    for (let j = 0; j < l.length; j++) l[j]();
+    fireSimple(x, 'abort');
+  }
 };
 // A signal that aborts with any of the others.
 const anySignal = list => {
@@ -201,7 +207,17 @@ const BLOB_BYTES = $.symbol('blob bytes'), FILE_META = $.symbol('file metadata')
 const isWebBlob = v => v !== null && typeof v === 'object' && hasOwn(v,BLOB_BYTES);
 const isWebFile = v => v !== null && typeof v === 'object' && hasOwn(v,FILE_META);
 const blobType = t => { t = str(t); return /[^\x20-\x7e]/.test(t) ? '' : lc(t); };
-const bytesOf = p => (isWebBlob(p) ? p[BLOB_BYTES] : p !== null && typeof p === 'object' && (ArrayBuffer.isView(p) ? isBuffer(p.buffer) : isBuffer(p)) ? pack(p) : null);
+const bytesOf = p => {
+  if (isWebBlob(p)) return p[BLOB_BYTES];
+  if (p !== null && typeof p === 'object') {
+    const buf = ArrayBuffer.isView(p) ? p.buffer : isBuffer(p) ? p : null;
+    if (buf && isBuffer(buf)) {
+      if ($.bufferInfo(buf, 1) || $.bufferInfo(buf, 2) >= 0) throw new TypeError('The provided BufferSource value must not be shared or resizable.');
+      return pack(p);
+    }
+  }
+  return null;
+};
 const makeBlob = (d, type = '') => { const b = Object.create(Blob.prototype); hide(b, BLOB_BYTES, d); hide(b, '_type', type); return b; };
 const readBlobParts = (parts, what) => {
   if (parts === null || (typeof parts !== 'object' && typeof parts !== 'function'))
@@ -406,6 +422,9 @@ class TextEncoder {
   encodeInto(source, destination) {
     checkEncoder(this);
     need(2, arguments, "'encodeInto' on 'TextEncoder'");
+    if (destination !== null && typeof destination === 'object' && ArrayBuffer.isView(destination) && $.bufferInfo(destination.buffer, 2) >= 0) {
+      throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': The provided ArrayBufferView value must not be resizable.");
+    }
     const counts = $.encodeInto(usvOrThrow(source), destination);
     if (!counts) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
     return counts;

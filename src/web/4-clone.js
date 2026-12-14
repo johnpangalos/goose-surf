@@ -32,7 +32,7 @@ const isPlatform = v => { if (v === G) return true; for (let p = Object.getProto
 // A record of a value that deserialize() makes copies of: every object is an
 // entry of one list, so that cycles and shared references survive. `transfer`
 // are the objects that move along instead of being copied.
-const serialize = (value, transfer = [], what = '') => {
+const serialize = (value, transfer = [], what = '', forStorage = false) => {
   cloning = what;
   const list = [], seen = new Map(), moving = [];
   for (const t of transfer) {
@@ -65,7 +65,7 @@ const serialize = (value, transfer = [], what = '') => {
   const fields = (v, out) => { for (const k of Object.keys(v)) if (hasOwn(v, k)) out.push([k, ref(v[k])]); };
   const body = (v, put) => {
     const as = clonesAs(v);
-    if (as) { put(['X', as, CLONES[as][0](v)]); return; }
+    if (as) { if (as === 'WasmModule' && forStorage) uncloneable(v); put(['X', as, CLONES[as][0](v)]); return; }
     if (fileLists.has(v)) {
       const e = put(['FL', []]);
       for (let i = 0; i < v.length; i++) e[1].push(ref(v[i]));

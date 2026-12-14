@@ -168,6 +168,18 @@ const frameSize = (n, previous) => {
 const ownSandbox = n => { const t = $.name(n) === 'iframe' ? $.attr(n, 'sandbox') : null; return t === null ? null : lc(t).split(/[ \t\n\f\r]+/).filter(w => w.startsWith('allow-')); };
 const sandboxed = n => { const own = ownSandbox(n); return own && K.sandbox ? own.filter(w => K.sandbox.includes(w)) : own || K.sandbox; };
 K.sandboxChanged = n => { const key = K.frameKey(n); if (key) $.post('frameSandbox', JSON.stringify({ key, sandbox: ownSandbox(n) })); };
+let frameIndexCount = 0;
+const syncFrameIndices = () => {
+  const n = frames.size;
+  for (let i = frameIndexCount; i < n; i++) {
+    Object.defineProperty(G, String(i), {
+      get() { checkGlobal(this); const f = K.frameElements()[i]; return f ? K.frameWindow(f) : undefined; },
+      enumerable: true, configurable: true,
+    });
+  }
+  for (let i = n; i < frameIndexCount; i++) delete G[String(i)];
+  frameIndexCount = n;
+};
 const loadFrame = (n, url, html, o, quiet) => {
   // A targeted link or form submission supersedes any deferred src.
   if (lazyFrames.delete(n)) lazyWatch.unobserve(n);
@@ -175,6 +187,7 @@ const loadFrame = (n, url, html, o, quiet) => {
   if (first) {
     key = hide(n, FRAME, ++frameSeq);
     frames.set(key, { el: n, place: 0, win: null, inner: null, remote: false, loading: false, size: null });
+    syncFrameIndices();
     const own = ownSandbox(n);
     if (own === null || own.includes('allow-same-origin')) { const f = frames.get(key); [f.place, f.win] = $.place(true, n); K.realms = K.docs = true; }
   }
@@ -373,6 +386,7 @@ const discardFrame = f => {
   if (focusOwner.current?.frameParent === K && focusOwner.current.remoteKey === key) focusOwner.current = K;
   if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
   frames.delete(key);
+  syncFrameIndices();
   if (f.inner) f.inner.leave();
   if (f.place) $.realmGone(f.place, true);
   $.post('frameGone', JSON.stringify({ key }));
@@ -680,31 +694,35 @@ K.enterWorker = o => {
   delete G.navigator;
   class WorkerGlobalScope extends EventTarget {}
   class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
+  K.WorkerGlobalScope = WorkerGlobalScope;
   tag(WorkerGlobalScope, 'WorkerGlobalScope'); tag(DedicatedWorkerGlobalScope, 'DedicatedWorkerGlobalScope');
-  Object.defineProperty(WorkerGlobalScope.prototype, 'navigator', Object.getOwnPropertyDescriptor({ get navigator() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return workerNav; } }, 'navigator'));
+  Object.defineProperty(WorkerGlobalScope.prototype, 'navigator', Object.getOwnPropertyDescriptor({ get navigator() { checkGlobal(this); return workerNav; } }, 'navigator'));
   delete G.indexedDB;
-  Object.defineProperty(WorkerGlobalScope.prototype, 'indexedDB', Object.getOwnPropertyDescriptor({ get indexedDB() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.indexedDB; } }, 'indexedDB'));
+  Object.defineProperty(WorkerGlobalScope.prototype, 'indexedDB', Object.getOwnPropertyDescriptor({ get indexedDB() { checkGlobal(this); return K.indexedDB; } }, 'indexedDB'));
   delete G.crypto;
-  Object.defineProperty(WorkerGlobalScope.prototype, 'crypto', Object.getOwnPropertyDescriptor({ get crypto() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.crypto; } }, 'crypto'));
+  Object.defineProperty(WorkerGlobalScope.prototype, 'crypto', Object.getOwnPropertyDescriptor({ get crypto() { checkGlobal(this); return K.crypto; } }, 'crypto'));
   delete G.performance;
   Object.defineProperty(WorkerGlobalScope.prototype, 'performance', Object.getOwnPropertyDescriptor({
-    get performance() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.performance; },
-    set performance(v) { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); Object.defineProperty(this, 'performance', { value: v, writable: true, enumerable: true, configurable: true }); },
+    get performance() { checkGlobal(this); return K.performance; },
+    set performance(v) { checkGlobal(this); Object.defineProperty(this, 'performance', { value: v, writable: true, enumerable: true, configurable: true }); },
   }, 'performance'));
   onHandlers(WorkerGlobalScope.prototype, ['error', 'unhandledrejection', 'rejectionhandled', 'online', 'offline']);
   onHandlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror']);
   Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);
+  let workerLocation;
   const setWorkerLocation = url => {
     const here = {}, parsed = new URL(url);
     for (const k of ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) here[k] = k === 'origin' ? o.origin : parsed[k];
-    Object.defineProperty(G, 'location', { value: Object.freeze(Object.assign(here, { toString() { return url; } })), configurable: true });
+    workerLocation = Object.freeze(Object.assign(here, { toString() { return url; } }));
     if (!/^https?:/.test(url)) K.base = o.origin;
   };
+  Object.defineProperty(WorkerGlobalScope.prototype, 'location', Object.getOwnPropertyDescriptor({ get location() { checkGlobal(this); return workerLocation; } }, 'location'));
+  delete G.location;
   K.setWorkerLocation = setWorkerLocation;
   setWorkerLocation(K.url);
   Object.defineProperty(G, 'origin', {
-    get() { return o.origin; },
-    set(v) { Object.defineProperty(G, 'origin', { value: v, writable: true, enumerable: true, configurable: true }); },
+    get() { checkGlobal(this); return o.origin; },
+    set(v) { checkGlobal(this); Object.defineProperty(G, 'origin', { value: v, writable: true, enumerable: true, configurable: true }); },
     enumerable: true, configurable: true,
   });
   if (o.worker.shared) {

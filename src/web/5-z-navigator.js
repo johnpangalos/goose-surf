@@ -303,7 +303,14 @@ members(Navigator.prototype);
 
 // -- notifications: not allowed
 class Notification extends EventTarget {
-  constructor(title, options) { super(); if (arguments.length < 1) throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present."); NAV.set(this, { title: str(title), ...(options || {}) }); setTimeout(() => this.dispatchEvent(new Event('error')), 0); }
+  constructor(title, options) {
+    super();
+    if (arguments.length < 1) throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present.");
+    const o = options && typeof options === 'object' ? options : {};
+    const clonedData = o.data !== undefined ? deserialize(serialize(o.data, [], "construct 'Notification'", true)).value : null;
+    NAV.set(this, { title: str(title), body: o.body, tag: o.tag, data: clonedData });
+    setTimeout(() => this.dispatchEvent(new Event('error')), 0);
+  }
   static get permission() { return 'denied'; }
   static requestPermission(cb) { if (typeof cb === 'function') setTimeout(() => cb('denied'), 0); return Promise.resolve('denied'); }
   static get maxActions() { return 2; }

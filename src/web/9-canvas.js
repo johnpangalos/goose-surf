@@ -532,11 +532,28 @@ const methods = {
   },
   setLineDash(segments) {
     need(1, arguments, "'setLineDash' on 'CanvasRenderingContext2D'");
-    const l = [...segments].map(Number);
-    if (!l.every(n => Number.isFinite(n) && n >= 0)) return;
-    ctxOf(this).s.dash = l.length % 2 ? [...l, ...l] : l;
+    const c = ctxOf(this);
+    if (segments === null || (typeof segments !== 'object' && typeof segments !== 'function')) throw new TypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence.");
+    const itFn = segments[Symbol.iterator];
+    if (typeof itFn !== 'function') throw new TypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence.");
+    const iter = itFn.call(segments), next = iter.next, l = [];
+    for (;;) {
+      const step = next.call(iter);
+      if (step.done) break;
+      Object.defineProperty(l, l.length, { value: Number(step.value), writable: true, enumerable: true, configurable: true });
+    }
+    for (let i = 0; i < l.length; i++) if (!Number.isFinite(l[i]) || l[i] < 0) return;
+    if (l.length % 2) {
+      const n = l.length;
+      for (let i = 0; i < n; i++) Object.defineProperty(l, l.length, { value: l[i], writable: true, enumerable: true, configurable: true });
+    }
+    c.s.dash = l;
   },
-  getLineDash() { return [...ctxOf(this).s.dash]; },
+  getLineDash() {
+    const d = ctxOf(this).s.dash, out = [];
+    for (let i = 0; i < d.length; i++) Object.defineProperty(out, i, { value: d[i], writable: true, enumerable: true, configurable: true });
+    return out;
+  },
   fillText(text, x, y, maxWidth) { need(3, arguments, "'fillText' on 'CanvasRenderingContext2D'"); drawText(this, text, x, y, maxWidth, false); },
   strokeText(text, x, y, maxWidth) { need(3, arguments, "'strokeText' on 'CanvasRenderingContext2D'"); drawText(this, text, x, y, maxWidth, true); },
   measureText(text) {

@@ -100,7 +100,7 @@ const idbFind = (list, key, pk) => {
   }
   return lo;
 };
-const idbClone = v => serialize(v, [], "'put' on 'IDBObjectStore'");
+const idbClone = v => serialize(v, [], "'put' on 'IDBObjectStore'", true);
 const idbValue = rec => deserialize(rec).value;
 
 // Wire each key and value separately. Transfers and JSON substitution of

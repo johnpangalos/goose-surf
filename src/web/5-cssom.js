@@ -299,7 +299,7 @@ class CSSStyleRule extends CSSRule {
   get selectorText() { return this[RU].sel; }
   set selectorText(v) { const s = SELECT.text(str(v), { nested: !!this[RU].parent, ns: namespaces(this) }); if (s !== null) { this[RU].sel = s; ruleChanged(this); } }
   get style() { return this[RU].style(); }
-  set style(v) { this[RU].style().cssText = v; }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get styleMap() { const d = this[RU]; return d.map2 || (d.map2 = declaredMap(() => d.decls, () => ruleChanged(this))); }
 }
 mix(CSSStyleRule, groupOf);
@@ -309,7 +309,7 @@ mix(CSSGroupingRule, groupOf);
 tag(CSSGroupingRule, 'CSSGroupingRule');
 class CSSConditionRule extends CSSGroupingRule { get conditionText() { return this[RU].cond(); } }
 tag(CSSConditionRule, 'CSSConditionRule');
-class CSSMediaRule extends CSSConditionRule { get media() { return this[RU].media; } set media(v) { this[RU].media.mediaText = v; } get matches() { return $.media(this[RU].media.mediaText); } }
+class CSSMediaRule extends CSSConditionRule { get media() { return this[RU].media; } set media(v) { Reflect.set(this.media, 'mediaText', v); } get matches() { return $.media(this[RU].media.mediaText); } }
 tag(CSSMediaRule, 'CSSMediaRule');
 class CSSSupportsRule extends CSSConditionRule { get matches() { return supportsText(this[RU].cond()); } }
 tag(CSSSupportsRule, 'CSSSupportsRule');
@@ -356,7 +356,7 @@ tag(CSSMarginRule, 'CSSMarginRule');
 class CSSImportRule extends CSSRule {
   get href() { return this[RU].href; }
   get media() { return this[RU].media; }
-  set media(v) { this.media.mediaText = v; }
+  set media(v) { Reflect.set(this.media, 'mediaText', v); }
   get styleSheet() {
     const d = this[RU];
     if (d.supports !== null && !supportsText(d.supports)) return null;
@@ -693,7 +693,7 @@ class StyleSheet {
   get parentStyleSheet() { const rule = this[SH].rule; return rule ? sheetOfRule(rule) : null; }
   get title() { const n = this[SH].owner; return (n && n.getAttribute('title')) || null; }
   get media() { const d = this[SH]; return d.media || (d.media = mediaList((d.owner && $.attr(d.owner, 'media')) || d.mediaText || '', () => { if (d.owner) d.owner.setAttribute('media', d.media.mediaText); else syncAdopted(); })); }
-  set media(v) { this.media.mediaText = v; }
+  set media(v) { Reflect.set(this.media, 'mediaText', v); }
   get disabled() { return this[SH].disabled; }
   set disabled(v) { const d = this[SH]; v = !!v; if (v === d.disabled) return; if (v) sheetRules(this); d.disabled = v; writeSheet(this, v ? '' : d.src); }
 }

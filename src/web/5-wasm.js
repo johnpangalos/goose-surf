@@ -129,8 +129,8 @@ const wasmExports = (module, inst) => {
   }
   return Object.freeze(out);
 };
-const wasmInstance = (module, given, o) => {
-  const l = wasmImports(module, given), inst = $.wasmInstance(module, o);
+const wasmLinkInstance = (module, l, o) => {
+  const inst = $.wasmInstance(module, o);
   l.forEach(([id, what], i) => { if (!$.wasmLink(inst, i, id)) throw new LinkError(`${what()}: imported thing does not match the expected type`); });
   // what is exported is there before the start function runs
   $.wasmStart(inst);
@@ -141,6 +141,7 @@ const wasmInstance = (module, given, o) => {
   hide(o, WASM, { kind: 'Instance', id: inst, imports, exports: wasmExports(module, inst) });
   return o;
 };
+const wasmInstance = (module, given, o) => wasmLinkInstance(module, wasmImports(module, given), o);
 const Instance = class Instance {
   constructor(module, importObject) { return wasmInstance(wasmOf(module, 'Module').id, importObject, Object.create(new.target.prototype)); }
   get exports() { wasmThis(this, 'Instance', 'exports'); return this[WASM].exports; }
@@ -167,6 +168,7 @@ const toAddress = (v, big, what) => {
 const fail0 = what => { throw new TypeError(`${what} must be a BigInt`); };
 const addressType = (v, what) => { if (v === undefined) return false; v = str(v); if (v !== 'i32' && v !== 'i64') throw new TypeError(`${what}: Address type must be "i32" or "i64"`); return v === 'i64'; };
 const VALUE_TYPES = { i32: 1, i64: 2, f32: 3, f64: 4, v128: 5, anyfunc: 17, funcref: 17, externref: 21, anyref: 25, eqref: 27, i31ref: 29, structref: 31, arrayref: 33, nullref: 35, nullfuncref: 19, nullexternref: 23, exnref: 37, nullexnref: 39 };
+const VALUE_TYPE_NAMES = { 1: 'i32', 2: 'i64', 3: 'f32', 4: 'f64', 5: 'v128', 17: 'funcref', 19: 'nullfuncref', 21: 'externref', 23: 'nullexternref', 25: 'anyref', 27: 'eqref', 29: 'i31ref', 31: 'structref', 33: 'arrayref', 35: 'nullref', 37: 'exnref', 39: 'nullexnref' };
 const valueType = (v, what) => { v = str(v); if (!hasOwn(VALUE_TYPES, v)) throw new TypeError(`${what}: Invalid value type "${v}"`); return VALUE_TYPES[v]; };
 const givenBack = (n, big) => (big ? G.BigInt(n) : n);
 
@@ -175,10 +177,15 @@ const Memory = class Memory {
     const what = 'WebAssembly.Memory()', d = descriptor(descriptor_, what);
     const address = addressType(d.address, what);
     let initial = d.initial;
-    if (initial === undefined) throw new TypeError(`${what}: Property 'initial' is required`);
-    initial = toAddress(initial, address, `${what}: Property 'initial'`);
-    let maximum = d.maximum;
-    maximum = maximum === undefined ? -1 : toAddress(maximum, address, `${what}: Property 'maximum'`);
+    const hasInit = initial !== undefined;
+    if (hasInit) initial = toAddress(initial, address, `${what}: Property 'initial'`);
+    const m = d.maximum, maximum = m === undefined ? -1 : toAddress(m, address, `${what}: Property 'maximum'`);
+    const min = d.minimum;
+    if (hasInit && min !== undefined) throw new TypeError(`${what}: Cannot specify both 'initial' and 'minimum'`);
+    if (!hasInit) {
+      if (min === undefined) throw new TypeError(`${what}: Property 'initial' is required`);
+      initial = toAddress(min, address, `${what}: Property 'minimum'`);
+    }
     const shared = !!d.shared;
     const most = address ? 281474976710656 : 65536;
     if (initial > most || maximum > most) throw new (address ? RangeError : TypeError)(`${what}: Property value is above the upper bound`);
@@ -197,6 +204,12 @@ const Memory = class Memory {
     if (was < 0) throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
     if (!$.wasmInfo(2, id, 3)) wasmBuffer(id);
     return givenBack(was, big);
+  }
+  type() {
+    const id = wasmThis(this, 'Memory', 'type()'), big = $.wasmInfo(2, id, 2), max = $.wasmInfo(2, id, 1);
+    const out = { minimum: givenBack($.wasmInfo(2, id, 0) / 65536, big), shared: !!$.wasmInfo(2, id, 3) };
+    if (max >= 0) out.maximum = givenBack(max, big);
+    return out;
   }
   toFixedLengthBuffer() { return wasmBuffer(wasmThis(this, 'Memory', 'toFixedLengthBuffer()'), -1); }
   toResizableBuffer() {
@@ -226,18 +239,32 @@ const Table = class Table {
   constructor(descriptor_, value) {
     const what = 'WebAssembly.Table()', d = descriptor(descriptor_, what);
     const address = addressType(d.address, what);
-    if (d.element === undefined) throw new TypeError(`${what}: Property 'element' is required`);
-    const type = valueType(d.element, `${what}: Descriptor property 'element'`);
+    const el = d.element;
+    if (el === undefined) throw new TypeError(`${what}: Property 'element' is required`);
+    const type = valueType(el, `${what}: Descriptor property 'element'`);
     if (type < 16) throw new TypeError(`${what}: Descriptor property 'element' must be a WebAssembly reference type`);
-    if (d.initial === undefined) throw new TypeError(`${what}: Property 'initial' is required`);
-    const initial = toAddress(d.initial, address, `${what}: Property 'initial'`);
+    let initial = d.initial;
+    const hasInit = initial !== undefined;
+    if (hasInit) initial = toAddress(initial, address, `${what}: Property 'initial'`);
     const m = d.maximum, maximum = m === undefined ? -1 : toAddress(m, address, `${what}: Property 'maximum'`);
+    const min = d.minimum;
+    if (hasInit && min !== undefined) throw new TypeError(`${what}: Cannot specify both 'initial' and 'minimum'`);
+    if (!hasInit) {
+      if (min === undefined) throw new TypeError(`${what}: Property 'initial' is required`);
+      initial = toAddress(min, address, `${what}: Property 'minimum'`);
+    }
     if (maximum >= 0 && maximum < initial) throw new RangeError(`${what}: Property 'maximum': value ${maximum} is below the lower bound ${initial}`);
     if (initial > 10000000) throw new RangeError(`${what}: Property 'initial': value ${initial} is above the upper bound 10000000`);
     const v = arguments.length < 2 || (value === undefined && type !== 21) ? (type === 21 ? undefined : null) : value;
     return wasmMark(Object.create(new.target.prototype), 'Table', $.wasmTable(type, initial, maximum, address, v));
   }
   get length() { const id = wasmThis(this, 'Table', 'length'); return givenBack($.wasmInfo(1, id, 0), $.wasmInfo(1, id, 2)); }
+  type() {
+    const id = wasmThis(this, 'Table', 'type()'), big = $.wasmInfo(1, id, 2), max = $.wasmInfo(1, id, 1);
+    const out = { element: VALUE_TYPE_NAMES[$.wasmInfo(1, id, 3)] || 'funcref', minimum: givenBack($.wasmInfo(1, id, 0), big) };
+    if (max >= 0) out.maximum = givenBack(max, big);
+    return out;
+  }
   grow(delta, value) {
     const id = wasmThis(this, 'Table', 'grow()'), big = $.wasmInfo(1, id, 2), type = $.wasmInfo(1, id, 3);
     const n = toAddress(delta, big, 'WebAssembly.Table.grow(): Argument 0');
@@ -277,15 +304,28 @@ const Global = class Global {
     $.wasmGlobalSet(id, v);
   }
   valueOf() { return $.wasmGlobalGet(wasmThis(this, 'Global', 'valueOf()')); }
+  type() {
+    const id = wasmThis(this, 'Global', 'type()');
+    return { mutable: !!$.wasmInfo(3, id, 0), value: VALUE_TYPE_NAMES[$.wasmInfo(3, id, 1)] };
+  }
 };
 Object.defineProperty(Global, 'length', { value: 1, configurable: true });
 wasmClass(Global, 'Global');
 
+const TAG_PARAMS = new Map();
 const Tag = class Tag {
   constructor(type) {
     const what = 'WebAssembly.Tag()', d = descriptor(type, what), p = d.parameters;
     if (p === null || typeof p !== 'object' || typeof p[Symbol.iterator] !== 'function') throw new TypeError(`${what}: Argument 0 must be a tag type with 'parameters'`);
-    return wasmMark(Object.create(new.target.prototype), 'Tag', $.wasmTag([...p].map(t => valueType(t, what))));
+    const codes = [...p].map(t => valueType(t, what));
+    const id = $.wasmTag(codes);
+    TAG_PARAMS.set(id, codes.map(c => VALUE_TYPE_NAMES[c]));
+    return wasmMark(Object.create(new.target.prototype), 'Tag', id);
+  }
+  type() {
+    const id = wasmThis(this, 'Tag', 'type()');
+    const p = TAG_PARAMS.get(id) || ($.wasmInfo(4, id, 0) || []).map(c => VALUE_TYPE_NAMES[c]);
+    return { parameters: p.slice() };
   }
 };
 wasmClass(Tag, 'Tag');
@@ -304,7 +344,7 @@ const Exception = class Exception {
   getArg(exceptionTag, index) {
     const id = wasmThis(this, 'Exception', 'getArg()'), tag = wasmOf(exceptionTag, 'Tag').id;
     if (arguments.length < 2) throw new TypeError('WebAssembly.Exception.getArg(): Argument 1 is required');
-    const i = toAddress(index, false, 'WebAssembly.Exception.getArg(): Index');
+    const i = toULong(index);
     if ($.wasmExceptionGet(id, -1) !== tag) throw new TypeError('WebAssembly.Exception.getArg(): First argument does not match the exception tag');
     return $.wasmExceptionGet(id, i);
   }
@@ -321,8 +361,15 @@ $.wasmHooks(
   (id, index, n) => { const f = { f(...l) { return $.wasmCall(id, l); } }.f; Object.defineProperty(f, 'name', { value: String(index), configurable: true }); Object.defineProperty(f, 'length', { value: n, configurable: true }); return f; },
   id => { const o = Object.create(Exception.prototype); hide(o, WASM, { kind: 'Exception', id, stack: undefined }); return o; },
   (v, n) => {
-    if (v === null || typeof v !== 'object' || typeof v[Symbol.iterator] !== 'function') throw new TypeError('multi-return value must be iterable');
-    const l = [...v];
+    if (v === null || (typeof v !== 'object' && typeof v !== 'function')) throw new TypeError('multi-return value must be iterable');
+    const itFn = v[Symbol.iterator];
+    if (typeof itFn !== 'function') throw new TypeError('multi-return value must be iterable');
+    const iter = itFn.call(v), next = iter.next, l = [];
+    for (;;) {
+      const step = next.call(iter);
+      if (step.done) break;
+      l.push(step.value);
+    }
     if (l.length !== n) throw new TypeError('multi-return length mismatch');
     return l;
   },
@@ -346,7 +393,7 @@ const NAMESPACE = {
     const what = 'WebAssembly.instantiate()';
     try {
       if (importObject !== undefined && (importObject === null || (typeof importObject !== 'object' && typeof importObject !== 'function'))) throw new TypeError(`${what}: Argument 1 must be an object`);
-      if (wasmIs(bytes, 'Module')) { const id = bytes[WASM].id; return Promise.resolve().then(() => wasmInstance(id, importObject, Object.create(Instance.prototype))); }
+      if (wasmIs(bytes, 'Module')) { const id = bytes[WASM].id, l = wasmImports(id, importObject); return Promise.resolve().then(() => wasmLinkInstance(id, l, Object.create(Instance.prototype))); }
       const l = wasmCopy(bytes, what);
       return later(() => wasmModule(l, what)).then(id => ({ module: makeModule(id), instance: wasmInstance(id, importObject, Object.create(Instance.prototype)) }));
     } catch (e) { return Promise.reject(e); }

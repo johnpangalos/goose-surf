@@ -330,7 +330,9 @@ class Document extends Node {
   set dir(v) { const h = this.documentElement; if (h && $.name(h) === 'html') h.dir = v; }
   get body() { return namedChild(this, 'body'); }
   set body(v) {
-    if (!$.isNode(v) || $.kind(v) !== 1) throw new TypeError("Failed to set the 'body' property on 'Document': parameter 1 is not of type 'HTMLElement'.");
+    if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation');
+    if (v === null || v === undefined) hierarchy("The new body element is null. It must be either a 'BODY' or 'FRAMESET' element.");
+    if (!$.isNode(v) || $.kind(v) !== 1 || !(v instanceof HTMLElement)) throw new TypeError("Failed to set the 'body' property on 'Document': parameter 1 is not of type 'HTMLElement'.");
     if ($.ns(v) !== 0 || !/^(body|frameset)$/.test($.name(v))) hierarchy("The new body element is of type '" + v.tagName + "'. It must be either a 'BODY' or 'FRAMESET' element.");
     const b = this.body;
     if (b === v) return;
@@ -352,6 +354,7 @@ class Document extends Node {
   get hidden() { return !!docInfo(this) || !!K.hidden; }
   get visibilityState() { return this.hidden ? 'hidden' : 'visible'; }
   get fullscreenEnabled() { return false; }
+  set fullscreenEnabled(_) {}
   get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus() || K.focusedFrame(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
   get scrollingElement() { if (docInfo(this)) return null; return !$.quirks() ? this.documentElement : this.body; }
   get fonts() { return docInfo(this) ? null : pageFonts(); }
@@ -423,8 +426,8 @@ class DOMImplementation {
 tag(DOMImplementation, 'DOMImplementation');
 
 // ---------------------------------------------------------- traversal
-class NodeFilter { constructor() { illegal(); } }
-tag(NodeFilter, 'NodeFilter');
+const NodeFilter = { NodeFilter() { illegal(); } }.NodeFilter;
+expose('NodeFilter', NodeFilter);
 for (const [k, v] of Object.entries({ FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3, SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_ATTRIBUTE: 2, SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8, SHOW_ENTITY_REFERENCE: 16, SHOW_ENTITY: 32, SHOW_PROCESSING_INSTRUCTION: 64, SHOW_COMMENT: 128, SHOW_DOCUMENT: 256, SHOW_DOCUMENT_TYPE: 512, SHOW_DOCUMENT_FRAGMENT: 1024, SHOW_NOTATION: 2048 })) Object.defineProperty(NodeFilter, k, { value: v, enumerable: true });
 const W = $.symbol('walk');
 // Enter the callback object's realm before resolving or invoking its

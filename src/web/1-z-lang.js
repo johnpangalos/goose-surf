@@ -247,12 +247,20 @@ adds(G.Math, {
 
 // -- what the engine's own do a little differently
 (() => {
-  const { queueMicrotask: soon, atob, btoa } = G;
+  const { queueMicrotask: soon, atob, btoa, setTimeout: st, setInterval: si, clearTimeout: ct, clearInterval: ci } = G;
   const replace = (k, f) => Object.defineProperty(G, k, { value: f, writable: true, enumerable: true, configurable: true });
-  replace('queueMicrotask', function queueMicrotask(f) { need(1, arguments, "'queueMicrotask' on 'Window'"); if (typeof f !== 'function') throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'."); soon(() => { f(); }); });
-  replace('btoa', function (s) { need(1, arguments, "'btoa' on 'Window'"); s = str(s); try { return btoa(s); } catch { fail('InvalidCharacterError', "Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range."); } });
-  replace('atob', function (s) { need(1, arguments, "'atob' on 'Window'"); s = str(s).replace(/[\t\n\f\r ]+/g, ''); if (s.length % 4 === 0) s = s.replace(/==?$/, ''); if (s.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(s)) fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); try { return atob(s); } catch { fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); } });
+  replace('queueMicrotask', function queueMicrotask(f) { checkGlobal(this); need(1, arguments, "'queueMicrotask' on 'Window'"); if (typeof f !== 'function') throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'."); soon(() => { f(); }); });
+  replace('btoa', function (s) { checkGlobal(this); need(1, arguments, "'btoa' on 'Window'"); s = str(s); try { return btoa(s); } catch { fail('InvalidCharacterError', "Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range."); } });
+  replace('atob', function (s) { checkGlobal(this); need(1, arguments, "'atob' on 'Window'"); s = str(s).replace(/[\t\n\f\r ]+/g, ''); if (s.length % 4 === 0) s = s.replace(/==?$/, ''); if (s.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(s)) fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); try { return atob(s); } catch { fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); } });
+  replace('setTimeout', function setTimeout(fn, delay, ...a) { checkGlobal(this); return st(fn, delay, ...a); });
+  replace('setInterval', function setInterval(fn, delay, ...a) { checkGlobal(this); return si(fn, delay, ...a); });
+  replace('clearTimeout', function clearTimeout(id) { checkGlobal(this); return ct(id); });
+  replace('clearInterval', function clearInterval(id) { checkGlobal(this); return ci(id); });
   for (const k of ['atob', 'btoa']) Object.defineProperty(G[k], 'name', { value: k, configurable: true });
+  Object.defineProperty(G.setTimeout, 'length', { value: 1, configurable: true });
+  Object.defineProperty(G.setInterval, 'length', { value: 1, configurable: true });
+  Object.defineProperty(G.clearTimeout, 'length', { value: 0, configurable: true });
+  Object.defineProperty(G.clearInterval, 'length', { value: 0, configurable: true });
 })();
 
 // -- Atomics, over memory that no one else has

@@ -526,7 +526,7 @@ const adopt = (root, list) => {
   };
   K.adopters.add(root);
   hide(root, ADOPTED_LIST, sheets);
-  return hide(root, ADOPTED, new Proxy(sheets, {
+  return hide(root, ADOPTED, new Proxy(sheets, Object.assign(Object.create(null), {
     set: update,
     defineProperty(t,k,d) {
       if (k !== 'length' && indexKey(k) < 0) return Reflect.defineProperty(t,k,d);
@@ -542,7 +542,7 @@ const adopt = (root, list) => {
       syncAdopted();
       return true;
     }
-  }));
+  })));
 };
 K.adopters = new Set(); // documents and shadow roots with adopted sheets
 const DocumentOrShadow = {
@@ -704,12 +704,14 @@ const attributeMap = el => {
   const list = () => { if (shown !== $.version()) { shown = $.version(); const html = htmlNames(el); names = [...new Set(attrsOf(el).map(x => x.name))].filter(n => !html || n === lc(n)); } return names; };
   const map = liveList(NamedNodeMap.prototype, () => attrsOf(el).map(x => attrNode(el, x)), { get: k => (list().includes(k) ? attrNode(el, findAttr(el, k)) : null), all: () => list() });
   const t = map; // the hidden link to the element lives on the list itself
+  LIST_HIDDEN.add(ELEMENT);
   Reflect.defineProperty(t, ELEMENT, { value: el, configurable: true });
   return t;
 };
 
 // ------------------------------------------------------------ token lists
 const TL = $.symbol('tokens'), WS = /[ \t\n\f\r]+/;
+LIST_HIDDEN.add(TL);
 const tokensOf = v => (v === null ? [] : [...new Set(v.split(WS))].filter(Boolean));
 class DOMTokenList {
   constructor() { illegal(); }
@@ -754,7 +756,7 @@ hide(DOMTokenList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(DOMTokenList, 'DOMTokenList');
 const tokenList = (el, attr, known) => { const l = liveList(DOMTokenList.prototype, () => tokensOf($.attr(el, attr))); Reflect.defineProperty(l, TL, { value: { el, attr, known }, configurable: true }); return l; };
 // A property that is an attribute's token list.
-const tokens = (C, prop, attr, known) => Object.defineProperty(C.prototype, prop, { get() { return cached(this, prop, () => tokenList(this, attr, known)); }, set(v) { this.setAttribute(attr, str(v)); }, configurable: true, enumerable: true });
+const tokens = (C, prop, attr, known) => Object.defineProperty(C.prototype, prop, { get() { return cached(this, prop, () => tokenList(this, attr, known)); }, set(v) { Reflect.set(this[prop], 'value', v); }, configurable: true, enumerable: true });
 
 // --------------------------------------------------------------- Element
 const CACHE = $.symbol('cache');
@@ -1285,15 +1287,15 @@ const datasetOf = el => cached(el, 'dataset', () => {
     const x = findAttrNS(el, null, n);
     putAttr(el, x || { name: n, local: n, i: 0, ns: null }, str(v));
   };
-  return new Proxy(Object.create(DOMStringMap.prototype), {
+  return new Proxy(Object.create(DOMStringMap.prototype), Object.assign(Object.create(null), {
     get: (t, k) => { const v = at(k); return v === null ? t[k] : v; },
     set: (t, k, v) => { if (typeof k === 'symbol') { t[k] = v; return true; } put(k, v); return true; },
-    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); put(k, d.value); return true; },
+    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); if ('get' in d || 'set' in d) return false; put(k, d.value); return true; },
     has: (t, k) => at(k) !== null || k in t,
     deleteProperty: (t, k) => { const n = name(k); if (n !== null) { const x = findAttrNS(el, null, n); if (x) dropAttr(el, x); } else if (typeof k === 'symbol') delete t[k]; return true; },
     ownKeys: t => [...attrsOf(el).filter(a => a.i === 0 && /^data-[^A-Z]*$/.test(a.local)).map(a => a.local.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())), ...Reflect.ownKeys(t)],
     getOwnPropertyDescriptor: (t, k) => { const v = at(k); return v === null ? Reflect.getOwnPropertyDescriptor(t, k) : { value: v, writable: true, enumerable: true, configurable: true }; },
-  });
+  }));
 });
 K.draggable = el => {
   if ($.ns(el) !== 0) return false;
@@ -1324,8 +1326,9 @@ class HTMLElement extends Element {
     return Object.setPrototypeOf(el, d.proto);
   }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
-  set style(v) { this.style.cssText = v; }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get dataset() { return datasetOf(this); }
   get innerText() { return $.connected(this) ? $.innerText(this) : $.text(this); }
   set innerText(v) {
@@ -1454,6 +1457,7 @@ Object.defineProperty(Element.prototype, 'ariaNotify', {
 class SVGElement extends Element {
   get dataset() { return datasetOf(this); }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
   get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
   set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
@@ -1464,7 +1468,7 @@ tag(SVGElement, 'SVGElement');
 class MathMLElement extends Element {
   get dataset() { return datasetOf(this); }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
-  set style(v) { this.style.cssText = v; }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
   get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
   set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }

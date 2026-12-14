@@ -31,23 +31,85 @@ $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChil
   Object.getOwnPropertyDescriptor(Element.prototype, 'id').set,
   Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get);
 let document = $.document();
-expose('document', K.document = document);
-for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);
+K.document = document;
+const roGetter = (n, get) => Object.defineProperty(G, n, { get() { checkGlobal(this); return get(); }, configurable: true, enumerable: true });
+const getter = (n, get, set) => Object.defineProperty(G, n, {
+  get() { checkGlobal(this); return get(); },
+  set: set ? function (v) { checkGlobal(this); set(v); } : function (v) { checkGlobal(this); Object.defineProperty(G, n, { value: v, writable: true, enumerable: true, configurable: true }); },
+  configurable: true, enumerable: true,
+});
+roGetter('window', () => G);
+roGetter('document', () => document);
+roGetter('top', () => G);
+for (const n of ['self', 'frames', 'parent']) getter(n, () => G);
 // Elements are reachable from the global scope by id (and some by name).
-const namedItem = k => { if (typeof k === 'string' && /^\d+$/.test(k)) { const f = K.frameElements()[k]; return f ? K.frameWindow(f) : null; } if (typeof k !== 'string' || !G.document || !/^[\w-]+$/.test(k)) return null; const framed = K.frameCount() && K.frameElements().find(f => $.attr(f, 'name') === k); if (framed) return K.frameWindow(framed); if (!$.hasName(k)) return null; return $.query(G.document, `#${CSS.escape(k)}`, false) || $.query(G.document, `:is(form,img,embed,object)[name="${k}"]`, false); };
-Object.setPrototypeOf(Window.prototype, new Proxy(Object.create(EventTarget.prototype), { get: (t, k, r) => (k in t ? Reflect.get(t, k, r) : namedItem(k) || undefined), has: (t, k) => k in t || namedItem(k) !== null }));
-const getter = (n, get, set) => Object.defineProperty(G, n, { get, set: set || function (v) { Object.defineProperty(G, n, { value: v, writable: true, configurable: true }); }, configurable: true, enumerable: true });
+const wpNamed = k => {
+  if (typeof k !== 'string' || k === '' || !Object.prototype.hasOwnProperty.call(G, 'document')) return null;
+  const framed = K.frameCount() && K.frameElements().find(f => $.attr(f, 'name') === k);
+  if (framed) return K.frameWindow(framed);
+  if (!$.hasName(k)) return null;
+  const esc = CSS.escape(k);
+  return $.query(document, `#${esc}`, false) || $.query(document, `:is(form,img,embed,object)[name="${esc}"]`, false);
+};
+const wpTarget = Object.create(EventTarget.prototype);
+Object.defineProperty(wpTarget, Symbol.toStringTag, { value: 'WindowProperties', writable: false, enumerable: false, configurable: true });
+let wpProxy;
+wpProxy = new Proxy(wpTarget, Object.assign(Object.create(null), {
+  getPrototypeOf() { return EventTarget.prototype; },
+  setPrototypeOf(t, p) { return p === EventTarget.prototype; },
+  isExtensible() { return true; },
+  preventExtensions() { return false; },
+  defineProperty() { return false; },
+  deleteProperty() { return false; },
+  ownKeys() { return [Symbol.toStringTag]; },
+  getOwnPropertyDescriptor(t, k) {
+    if (k === Symbol.toStringTag) return Reflect.getOwnPropertyDescriptor(t, k);
+    if (typeof k !== 'string' || k in EventTarget.prototype) return undefined;
+    const v = wpNamed(k);
+    return v ? { value: v, writable: true, enumerable: false, configurable: true } : undefined;
+  },
+  has(t, k) {
+    if (k === Symbol.toStringTag || k in EventTarget.prototype) return true;
+    return typeof k === 'string' && wpNamed(k) !== null;
+  },
+  get(t, k, r) {
+    if (k === Symbol.toStringTag || k in EventTarget.prototype) return Reflect.get(t, k, r);
+    return typeof k === 'string' ? (wpNamed(k) ?? undefined) : undefined;
+  },
+  set(t, k, v, r) {
+    if (r === wpProxy) {
+      if (k === '__proto__') {
+        if (v !== EventTarget.prototype) throw new TypeError('Cannot set prototype of WindowProperties');
+        return true;
+      }
+      return false;
+    }
+    if (k === Symbol.toStringTag || k in EventTarget.prototype) return Reflect.set(EventTarget.prototype, k, v, r);
+    if (r === null || (typeof r !== 'object' && typeof r !== 'function')) return false;
+    const d = Reflect.getOwnPropertyDescriptor(r, k);
+    if (d) {
+      if ('get' in d || 'set' in d) return d.set ? (d.set.call(r, v), true) : false;
+      if (!d.writable) return false;
+      return Reflect.defineProperty(r, k, { value: v });
+    }
+    return Reflect.defineProperty(r, k, { value: v, writable: true, enumerable: true, configurable: true });
+  },
+}));
+Object.setPrototypeOf(Window.prototype, wpProxy);
 const vp = () => $.viewport();
 getter('innerWidth', () => $.viewport(true)[0]); getter('innerHeight', () => $.viewport(true)[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
-getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); getter('closed', () => !!K.left);
+getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); roGetter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
-getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt($.embedder()[1]) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
+getter('origin', () => K.originHere()); roGetter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); roGetter('frameElement', () => (embedder && !K.left ? embedder.elementAt($.embedder()[1]) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
-expose('name', ''); expose('status', '');
+let windowName = '', windowStatus = '';
+getter('name', () => windowName, v => { windowName = str(v); });
+getter('status', () => windowStatus, v => { windowStatus = str(v); });
 const screenSize = () => (K.frameParent ? K.frameParent.screenSize() : vp());
 K.screenSize = screenSize;
-expose('screen', { get width() { return screenSize()[0]; }, get height() { return screenSize()[1]; }, get availWidth() { return screenSize()[0]; }, get availHeight() { return screenSize()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
+const screenObj = { get width() { return screenSize()[0]; }, get height() { return screenSize()[1]; }, get availWidth() { return screenSize()[0]; }, get availHeight() { return screenSize()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } };
+getter('screen', () => screenObj);
 // Page scale clips a smaller window out of the layout viewport. Keep it
 // separate from devicePixelRatio and CSS pixels used by layout.
 const visual = { x:0, y:0, scale:1 };
@@ -89,7 +151,9 @@ Object.defineProperties(G.visualViewport, {
 expose('crossOriginIsolated', false);
 class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return !K.offline; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return K.touchPoints || 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
 tag(Navigator, 'Navigator');
-expose('navigator', Object.create(Navigator.prototype)); expose('clientInformation', G.navigator);
+const navigatorObj = Object.create(Navigator.prototype);
+roGetter('navigator', () => navigatorObj);
+roGetter('clientInformation', () => navigatorObj);
 Object.defineProperty(G, 'getSelection', { value: { getSelection() { if (this !== undefined && this !== null && this !== G && !(this instanceof Window)) throw new TypeError('Illegal invocation'); return theSelection; } }.getSelection, writable: true, configurable: true, enumerable: true });
 expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -185,7 +249,10 @@ expose('postMessage', function postMessage(message, options) {
 expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
 expose('prompt', (m, d) => (K.may('modals') ? $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)) : null));
-expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus', () => K.focusWindow()); expose('blur', () => {});
+expose('print', function print() { checkGlobal(this); });
+expose('stop', function stop() { checkGlobal(this); K.stopLoading(); });
+expose('focus', function focus() { checkGlobal(this); K.focusWindow(); });
+expose('blur', function blur() { checkGlobal(this); });
 K.closeTop = () => K.frameParent ? K.frameParent.closeTop() : $.post('close', '{}');
 expose('close', function () {
   // A child can call its own close method with the popup as receiver.
@@ -349,16 +416,21 @@ CSS.registerProperty = function registerProperty(o) {
 const registeredHere = new Set();
 Object.defineProperty(CSS, Symbol.toStringTag, { value: 'CSS', configurable: true });
 expose('CSS', CSS);
+const PARSER_URL = $.symbol('parser url');
 class DOMParser {
+  constructor() { hide(this, PARSER_URL, () => K.url); }
   parseFromString(s, t) {
+    if (!this || !this[PARSER_URL]) throw new TypeError('Illegal invocation');
     need(2, arguments, "'parseFromString' on 'DOMParser'");
     s = str(s); t = str(t);
-    if (t === 'text/html') return htmlDocument(s);
+    const url = this[PARSER_URL]();
+    if (t === 'text/html') return htmlDocument(s, url);
     if (!/^(text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml)$/.test(t)) throw new TypeError(`Failed to execute 'parseFromString' on 'DOMParser': The provided value '${t}' is not a valid enum value of type SupportedType.`);
-    return xmlDocument(s, t);
+    return xmlDocument(s, t, url);
   }
 }
 tag(DOMParser, 'DOMParser');
+$.proto('DOMParser', DOMParser.prototype, DOMParser);
 class XMLSerializer {
   serializeToString(n) {
     need(1, arguments, "'serializeToString' on 'XMLSerializer'");
@@ -368,20 +440,41 @@ class XMLSerializer {
 }
 tag(XMLSerializer, 'XMLSerializer');
 expose('customElements', defaultRegistry);
-const ctorFor = (name, as, make) => { const f = function (...a) { if (!new.target) throw new TypeError(`Failed to construct '${as}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`); return make(...a); }; Object.defineProperty(f, 'prototype', { value: G[name].prototype, writable: false, enumerable: false, configurable: false }); Object.defineProperty(f, 'name', { value: as, configurable: true }); Object.defineProperty(f, 'length', { value: 0, configurable: true }); return f; };
+const ctorFor = (name, as, make) => {
+  const f = function (...a) {
+    if (!new.target) throw new TypeError(`Failed to construct '${as}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`);
+    const o = make(...a);
+    const p = new.target.prototype;
+    if (p !== null && (typeof p === 'object' || typeof p === 'function')) Object.setPrototypeOf(o, p);
+    return o;
+  };
+  Object.defineProperty(f, 'prototype', { value: G[name].prototype, writable: false, enumerable: false, configurable: false });
+  Object.defineProperty(f, 'name', { value: as, configurable: true });
+  Object.defineProperty(f, 'length', { value: 0, configurable: true });
+  return f;
+};
 expose('Image', ctorFor('HTMLImageElement', 'Image', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
 expose('Option', ctorFor('HTMLOptionElement', 'Option', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));
 expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) a.setAttribute('src', str(s)); return a; }));
 
 // ------------------------------------------------- storage and cookies
+const STORE_LOCAL = $.symbol('store local');
 const makeStorage = kind => {
   const m = localPopup && kind === 'sessionStorage' ? new Map(embedder.stores[kind]) :
     embedder ? embedder.stores[kind] : new Map();
   K.stores[kind] = m;
   const api = Object.create(Storage.prototype);
   hide(api, '_m', m);
-  if (embedder && !localPopup) hide(api, '_local', kind);
-  return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, t) : m.has(k) ? m.get(k) : undefined), set: (t, k, v) => { t.setItem(k, v); return true; }, has: (t, k) => k in t || m.has(k), deleteProperty: (t, k) => { t.removeItem(k); return true; }, ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined) });
+  if (embedder && !localPopup) hide(api, STORE_LOCAL, kind);
+  return new Proxy(api, Object.assign(Object.create(null), {
+    get: (t, k, r) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, r) : m.has(k) ? m.get(k) : undefined),
+    set: (t, k, v, r) => { if (typeof k === 'symbol') return Reflect.set(t, k, v, r); t.setItem(k, v); return true; },
+    has: (t, k) => k in t || (typeof k === 'string' && m.has(k)),
+    deleteProperty: (t, k) => { if (typeof k === 'symbol') return Reflect.deleteProperty(t, k); t.removeItem(k); return true; },
+    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); if ('get' in d || 'set' in d) return false; t.setItem(k, d.value); return true; },
+    ownKeys: t => [...m.keys(), ...Reflect.ownKeys(t).filter(k => k !== '_m' && k !== STORE_LOCAL)],
+    getOwnPropertyDescriptor: (t, k) => (typeof k === 'symbol' ? (k === STORE_LOCAL ? undefined : Reflect.getOwnPropertyDescriptor(t, k)) : m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined),
+  }));
 };
 class Storage {
   get length() { return this._m.size; }
@@ -395,7 +488,7 @@ class Storage {
   }
   removeItem(k) { k = str(k); if (this._m.delete(k)) this._save(k, null); }
   clear() { if (this._m.size) { this._m.clear(); this._save(null, null); } }
-  _save(key, value) { if (this._local) $.post('storage', JSON.stringify({ kind: this._local, key, value })); }
+  _save(key, value) { if (this[STORE_LOCAL]) $.post('storage', JSON.stringify({ kind: this[STORE_LOCAL], key, value })); }
 }
 K.storageNow = ({kind, key, oldValue, newValue, url, apply, entries}) => {
   if (apply) {
@@ -412,7 +505,7 @@ K.storageNow = ({kind, key, oldValue, newValue, url, apply, entries}) => {
 tag(Storage, 'Storage');
 K.stores = {};
 expose('localStorage', makeStorage('localStorage')); expose('sessionStorage', makeStorage('sessionStorage'));
-hide(Storage.prototype, '_local', '');
+hide(Storage.prototype, STORE_LOCAL, '');
 let cookies = new Map();
 K.cookieGet = () => [...cookies].map(([k, v]) => (k ? k + '=' + v : v)).join('; ');
 K.cookiesNow = list => { cookies = new Map(list); };
@@ -750,7 +843,7 @@ for (const k of Object.getOwnPropertyNames(Location.prototype)) {
 }
 Object.defineProperty(location, 'valueOf', { value: G.Object.prototype.valueOf, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(location, Symbol.toPrimitive, { value: undefined, writable: false, enumerable: false, configurable: false });
-Object.defineProperty(G, 'location', { get: () => location, set: v => goTo(v), configurable: true, enumerable: true });
+Object.defineProperty(G, 'location', { get() { checkGlobal(this); return location; }, set(v) { checkGlobal(this); goTo(v); }, configurable: true, enumerable: true });
 const hist = [{ url: K.url, state: null, restoration: 'auto', x: 0, y: 0 }];
 let histAt = 0, historyHead = 0;
 K.historyGroup = {length:1, at:0};
@@ -855,7 +948,8 @@ const traverseHistory = (n, changed, intercepted = false, position) => {
   return true;
 };
 tag(History, 'History');
-expose('history', Object.create(History.prototype));
+const historyObj = Object.create(History.prototype);
+roGetter('history', () => historyObj);
 
 // -------------------------------------------------------- stylesheets & resource hints
 K.sheets = 0; // stylesheets scripts wait for
@@ -1668,8 +1762,8 @@ K.start = (url, html, o) => {
     const restore = localPopup && kind === 'sessionStorage' && o.sessionStorage;
     if (restore) s._m.clear();
     if (!embedder || restore) for (const [k, v] of (o[kind] || [])) s._m.set(k, v);
-    hide(s, '_local', kind);
-    Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true });
+    hide(s, STORE_LOCAL, kind);
+    Object.defineProperty(Object.getPrototypeOf(s), STORE_LOCAL, { value: '', writable: true, configurable: true });
   }
   if (!K.may('same-origin') && !embedder) seal();
   parser.on = true;

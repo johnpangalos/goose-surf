@@ -24,6 +24,15 @@ const embedder = $.embedder()?.[0] || null;
 K.realms = !!embedder; // is there another document here?
 
 const expose = (name, value) => Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });
+const isGlobal = t => t === G || (typeof t === 'object' && t !== null && Object.getPrototypeOf(t) === G && Object.prototype.hasOwnProperty.call(t, 'globalThis') && t.globalThis === t);
+const checkGlobal = t => { if (t !== undefined && t !== null && !isGlobal(t)) throw new TypeError('Illegal invocation'); return G; };
+const checkET = t => {
+  if (t === undefined || t === null || isGlobal(t)) return G;
+  if (typeof t !== 'object' || !(t instanceof EventTarget)) throw new TypeError('Illegal invocation');
+  if ((G.Window && t instanceof G.Window) || (K.WorkerGlobalScope && t instanceof K.WorkerGlobalScope)) throw new TypeError('Illegal invocation');
+  if (G.Node && t instanceof G.Node && !$.isNode(t)) throw new TypeError('Illegal invocation');
+  return t;
+};
 // Publish an interface: its members are enumerable, unlike a class's own.
 const members = $.publishMembers;
 const PLATFORM = new Set(); // the prototypes of the platform's interfaces
@@ -645,8 +654,9 @@ const LEFT_DOC = $.symbol('document left');
 const inactiveTarget = t => K.realms && ($.isNode(t) ? docOf(t)[LEFT_DOC] : K.left);
 class EventTarget {
   addEventListener(type, cb, opts) {
+    const t = checkET(this);
     need(2, arguments, "'addEventListener' on 'EventTarget'");
-    const t = this || G, key = str(type);
+    const key = str(type);
     if (cb !== null && cb !== undefined && typeof cb !== 'function' && typeof cb !== 'object') throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
     let capture = false, once = false, passive = null, signal;
     if (typeof opts === 'object' && opts !== null || typeof opts === 'function') {
@@ -660,8 +670,9 @@ class EventTarget {
     if (signal) onAbort(signal, () => { if (!l.gone) removeListener(t, key, l); });
   }
   removeEventListener(type, cb, opts) {
+    const t = checkET(this);
     need(2, arguments, "'removeEventListener' on 'EventTarget'");
-    const t = this || G, key = str(type);
+    const key = str(type);
     if (cb !== null && cb !== undefined && typeof cb !== 'function' && typeof cb !== 'object') throw new TypeError("Failed to execute 'removeEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
     const capture = typeof opts === 'object' && opts ? !!opts.capture : !!opts;
     const arr = t[LIST] && t[LIST].get(key);
@@ -670,12 +681,12 @@ class EventTarget {
     if (l) removeListener(t, key, l);
   }
   dispatchEvent(ev) {
+    const t = checkET(this);
     need(1, arguments, "'dispatchEvent' on 'EventTarget'");
     if (ev === null || typeof ev !== 'object' || !ev[EV]) throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
     const e = ev[EV];
     if (e.dispatching || !e.ready) fail('InvalidStateError', "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.");
     e.trusted = false;
-    const t = this || G;
     if (inactiveTarget(t)) return false;
     // A synthetic click still activates controls.
     if (e.type === 'click' && ev instanceof MouseEvent && $.isNode(t)) return K.click(t, ev);
@@ -691,16 +702,33 @@ const handlerTypes = { webkitanimationend: 'webkitAnimationEnd', webkitanimation
 // Some of body's handlers are really the window's.
 const handlerTarget = (t, n) => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
 const onHandlers = (proto, names) => {
-  const owns = proto === G ? function (o) { return o === G || o instanceof Window; } : Object.prototype.isPrototypeOf;
+  const isGlobalProto = proto === G || (K.WorkerGlobalScope && proto === K.WorkerGlobalScope.prototype);
+  const isNodeProto = !isGlobalProto && !!G.Node && G.Node.prototype.isPrototypeOf(proto);
+  const owns = isGlobalProto ? null : Object.prototype.isPrototypeOf;
   for (const n of names) {
     const type = handlerTypes[n] || n;
+    const lenient = n === 'mouseenter' || n === 'mouseleave';
     $.publishHandlers(proto, {
-      get ['on' + n]() { if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation'); return handlerOf(handlerTarget(this || G, n), type) || null; },
+      get ['on' + n]() {
+        if (isGlobalProto) {
+          if (this !== undefined && this !== null && !isGlobal(this)) { if (lenient) return null; throw new TypeError('Illegal invocation'); }
+          return handlerOf(G, type) || null;
+        }
+        if ((owns && !owns.call(proto, this)) || (isNodeProto && !$.isNode(this))) { if (lenient) return null; throw new TypeError('Illegal invocation'); }
+        return handlerOf(handlerTarget(this, n), type) || null;
+      },
       set ['on' + n](v) {
-        if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation');
-        const t = handlerTarget(this || G, n), h = t[HAND] || hide(t, HAND, {});
+        let target;
+        if (isGlobalProto) {
+          if (this !== undefined && this !== null && !isGlobal(this)) { if (lenient) return; throw new TypeError('Illegal invocation'); }
+          target = G;
+        } else {
+          if ((owns && !owns.call(proto, this)) || (isNodeProto && !$.isNode(this))) { if (lenient) return; throw new TypeError('Illegal invocation'); }
+          target = handlerTarget(this, n);
+        }
+        const h = target[HAND] || hide(target, HAND, {});
         h[type] = typeof v === 'function' || (v && typeof v === 'object') ? v : null;
-        const arr = listOf(t, type), i = arr.findIndex(l => l.handler);
+        const arr = listOf(target, type), i = arr.findIndex(l => l.handler);
         if (h[type] === null) { if (i >= 0) arr[i].gone = true, arr.splice(i, 1); } else if (i < 0) arr[arr.length] = { handler: true, capture: false };
       },
     });
@@ -834,8 +862,9 @@ tag(MutationRecord, 'MutationRecord');
 // A live list is a proxy over a function that computes its items; they hold
 // until the tree changes. names(), if any, finds items by name.
 const SELF_LIST = $.symbol('list'), ITEMS = $.symbol('items'), NAMES = $.symbol('names');
+const LIST_HIDDEN = new Set([ITEMS, NAMES, SELF_LIST]);
 const indexKey = k => { if (typeof k !== 'string' || k === '' || k.length > 10) return -1; const c = k.charCodeAt(0); if (c < 48 || c > 57) return -1; const n = Number(k); return n < 4294967295 && String(n) === k ? n : -1; };
-const liveHandler = {
+const liveHandler = Object.assign(Object.create(null), {
   get(t, k, r) {
     if (k === ITEMS) return r === t[SELF_LIST] ? t[ITEMS] : undefined;
     const i = indexKey(k);
@@ -853,16 +882,16 @@ const liveHandler = {
   },
   deleteProperty(t, k) { const i = indexKey(k); if (i >= 0) return i >= t[ITEMS]().length; if (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k)) return false; return Reflect.deleteProperty(t, k); },
   defineProperty(t, k, d) { if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k))) return false; return Reflect.defineProperty(t, k, d); },
-  ownKeys(t) { const out = t[ITEMS]().map((_, i) => String(i)); if (t[NAMES]) for (const n of t[NAMES].all()) if (!out.includes(n)) out.push(n); for (const k of Reflect.ownKeys(t)) if (k !== ITEMS && k !== NAMES && k !== SELF_LIST && !out.includes(k)) out.push(k); return out; },
+  ownKeys(t) { const out = t[ITEMS]().map((_, i) => String(i)); if (t[NAMES]) for (const n of t[NAMES].all()) if (!out.includes(n)) out.push(n); for (const k of Reflect.ownKeys(t)) if (!LIST_HIDDEN.has(k) && !out.includes(k)) out.push(k); return out; },
   getOwnPropertyDescriptor(t, k) {
     const i = indexKey(k);
     if (i >= 0) { const l = t[ITEMS](); return i < l.length ? { value: l[i], writable: !!(t[NAMES] && t[NAMES].set), enumerable: true, configurable: true } : undefined; }
     if (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t)) { const v = t[NAMES].get(k); if (v) return { value: v, writable: false, enumerable: !!t[NAMES].shown, configurable: true }; }
-    if (k === ITEMS || k === NAMES) return undefined;
+    if (LIST_HIDDEN.has(k)) return undefined;
     return Reflect.getOwnPropertyDescriptor(t, k);
   },
   preventExtensions() { return false; },
-};
+});
 const liveList = (proto, compute, names) => {
   let seen = -1, items = null;
   const t = Object.create(proto);
