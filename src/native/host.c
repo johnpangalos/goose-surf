@@ -51,7 +51,7 @@ static SoupServer *server;
 static SoupSession *http;
 static GSubprocess *factory;
 static SoupSession *ensure_http(void) {
-    if (!http) http = soup_session_new_with_options("proxy-resolver", NULL, "timeout", 60, NULL);
+    if (!http) http = soup_session_new_with_options("proxy-resolver", NULL, "timeout", 60, "max-conns-per-host", 6, "max-conns", 64, NULL);
     return http;
 }
 #define KEY(n) GINT_TO_POINTER((int)(n))
