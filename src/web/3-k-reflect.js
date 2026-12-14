@@ -19,6 +19,7 @@ const WORDS = {
   behavior: { words: ['scroll', 'slide', 'alternate'], missing: 'scroll' },
   direction: { words: ['up', 'right', 'down', 'left'], missing: 'left' },
   shadow: { words: ['open', 'closed'] },
+  slotassign: { words: ['named', 'manual'], missing: 'named', invalid: 'named' },
 };
 const wordAttr = (proto, prop, attr, w) => {
   const missing = w.missing === undefined ? '' : w.missing, invalid = w.invalid === undefined ? missing : w.invalid;
@@ -59,7 +60,7 @@ for (const [n, s] of Object.entries({
   HTMLMetaElement: 'scheme',
   HTMLLinkElement: 'crossOrigin e:cors; as e:as; media; charset; rev; target; referrerPolicy e:policy; fetchPriority e:priority',
   HTMLAnchorElement: 'referrerPolicy e:policy; coords; charset; name; rev; shape',
-  HTMLAreaElement: 'coords; shape; download; ping; rel; hreflang; type; referrerPolicy e:policy; noHref b',
+  HTMLAreaElement: 'coords; shape; download; ping v; rel; hreflang; type; referrerPolicy e:policy; noHref b',
   HTMLImageElement: 'crossOrigin e:cors; isMap b; referrerPolicy e:policy; decoding e:decoding; loading e:loading; fetchPriority e:priority; name; lowsrc u; align; hspace U; vspace U; longDesc u; border S',
   HTMLIFrameElement: 'allowFullscreen b; referrerPolicy e:policy; loading e:loading; align; scrolling; frameBorder; longDesc u; marginHeight S; marginWidth S',
   HTMLFrameElement: 'name; scrolling; src u; frameBorder; longDesc u; noResize b; marginHeight S; marginWidth S',
@@ -76,6 +77,7 @@ for (const [n, s] of Object.entries({
   HTMLFormElement: 'acceptCharset s accept-charset; noValidate b; target; name', HTMLLabelElement: 'htmlFor s for', HTMLLegendElement: 'align',
   HTMLInputElement: 'align; useMap; dirName; size P:20; switch b', HTMLTextAreaElement: 'cols P:20; rows P:2',
   HTMLProgressElement: 'max D:1', HTMLSelectElement: 'size U',
+  HTMLTemplateElement: 'htmlFor s for; shadowRootMode e:shadow; shadowRootSlotAssignment e:slotassign',
 })) reflects(n, s);
 for (const c of ['Link', 'Script', 'Style']) tokens(G[`HTML${c}Element`], 'blocking', 'blocking', ['render']);
 tokens(G.HTMLMediaElement, 'controlsList', 'controlslist', ['nodownload', 'nofullscreen', 'noremoteplayback']);

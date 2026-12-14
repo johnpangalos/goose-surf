@@ -110,6 +110,8 @@ export class Page {
   }
   #dragFrame = null;
   #dragSource = null;
+  #touchFrame = null;
+  #touchActive = 0;
   #interceptDrags = new Set();
   #hoverFrame = null;
   #mouseQueue = Promise.resolve();
@@ -320,6 +322,7 @@ export class Page {
     if (this.focused === frame) this.focused = this.main;
     if (this.#grab === frame) this.#grab = null;
     if (this.#hoverFrame === frame) this.#hoverFrame = null;
+    if (this.#touchFrame === frame) { this.#touchFrame = null; this.#touchActive = 0; }
     if (this.#dragFrame === frame) this.#dragFrame = null;
     if (this.#dragSource?.frame === frame) this.#dragSource = null;
     this.dropDialog(frame);
@@ -1641,6 +1644,30 @@ export class Page {
       case 'Performance.getMetrics': return { metrics: [] };
     }
     if (STUBS.has(method)) return {};
+    if (method === 'Input.dispatchTouchEvent') {
+      const pts = Array.isArray(p.touchPoints) ? p.touchPoints : [];
+      let frame = this.#touchFrame?.engine ? this.#touchFrame : null;
+      if (!frame && p.type === 'touchStart' && pts.length) {
+        const hit = await this.main.hit(pts[0].x, pts[0].y);
+        frame = this.#touchFrame = hit.frame;
+      }
+      if (!frame) frame = this.focused.engine ? this.focused : this.main;
+      if (p.type === 'touchStart') this.#touchActive += pts.length;
+      else if (p.type === 'touchCancel') { this.#touchActive = 0; this.#touchFrame = null; }
+      else if (p.type === 'touchEnd') {
+        this.#touchActive = pts.length ? Math.max(0, this.#touchActive - pts.length) : 0;
+        if (!this.#touchActive) this.#touchFrame = null;
+      }
+      let mapped = p;
+      if (!frame.main && pts.length) {
+        const flat = pts.flatMap(pt => [pt.x, pt.y]);
+        const local = await frame.mapPoints(flat, true);
+        mapped = { ...p, touchPoints: pts.map((pt, i) => ({ ...pt, x: local[i * 2], y: local[i * 2 + 1] })) };
+      }
+      const result = await frame.call(method, mapped);
+      this.main.refreshTitle();
+      return result;
+    }
     if (domain === 'Input') {
       const result = await (this.focused.engine ? this.focused : this.main).call(method, p);
       this.main.refreshTitle(); // scripts may have changed the title

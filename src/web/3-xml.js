@@ -87,7 +87,7 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
       list.push([a, expand(v.replace(/[\t\n]/g, ' '))]);
     }
     const outer = scope;
-    if (list.some(x => x[0].startsWith('xmlns'))) { scope = new Map(scope); for (const [a, v] of list) if (a === 'xmlns') scope.set('', v || null); else if (a.startsWith('xmlns:')) { if (v === '') bad('a prefix must stand for a namespace'); scope.set(a.slice(6), v); } }
+    if (list.some(x => x[0].startsWith('xmlns'))) { scope = new Map(scope); for (const [a, v] of list) if (a === 'xmlns') { if (v === XMLNS || v === NS[5]) bad('reserved namespace URI'); scope.set('', v || null); } else if (a.startsWith('xmlns:')) { const p = a.slice(6); if (p === 'xmlns' || v === '' || v === XMLNS || (p === 'xml') !== (v === NS[5])) bad('invalid namespace declaration'); scope.set(p, v); } }
     const [prefix, local] = split(q);
     if (prefix && !scope.has(prefix)) bad(`Namespace prefix ${prefix} on ${local} is not defined`);
     const el = $.create(1, local, nsIndex(scope.get(prefix) || null));
@@ -160,30 +160,35 @@ const xmlFailed = (d, why) => {
   rawInsert(d, e, null);
 };
 const xmlDocument = (s, type, url) => {
-  const d = newDocument(XMLDocument.prototype, { xml: true, type, url: url || K.url });
+  const d = newDocument(Document.prototype, { xml: true, type, url: url || K.url });
   try { const next = xmlReader(s, d); for (let n = next(); n; n = next()) $.setState(n, $.state(n) | 16); } catch (e) { if (!e.xml) throw e; xmlFailed(d, e.message); }
   return d;
 };
 // Markup set on an element of an XML document.
 K.parseXML = (s, f, context) => {
-  try { const next = xmlReader(s, f, { context }); while (next()); } catch (e) { if (!e.xml) throw e; fail('SyntaxError', 'The provided markup is invalid XML, and therefore cannot be inserted into an XML document.'); }
+  try { const next = xmlReader(s, f, { context }); for (let n = next(); n; n = next()) $.setState(n, $.state(n) | 16); } catch (e) { if (!e.xml) throw e; fail('SyntaxError', 'The provided markup is invalid XML, and therefore cannot be inserted into an XML document.'); }
 };
 
 // --------------------------------------------------------- serialization
 const xmlEscape = (s, attr) => { s = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); return attr ? s.replace(/"/g, '&quot;').replace(/\t/g, '&#9;').replace(/\n/g, '&#xA;').replace(/\r/g, '&#xD;') : s; };
+const BAD_XML_CHAR = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/;
+const checkXmlText = s => {
+  if (BAD_XML_CHAR.test(s) || s.toWellFormed() !== s) fail('InvalidStateError', 'The serialized data contains an invalid XML character.');
+};
 const VOID = new Set(['area', 'base', 'basefont', 'bgsound', 'br', 'col', 'embed', 'frame', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-const xmlText = (node, inherited, prefixes, counter) => {
-  const kids = (n, ns, map) => $.kids(n, false).map(c => xmlText(c, ns, map, counter)).join('');
+const xmlText = (node, inherited, prefixes, counter, strict = false) => {
+  const kids = (n, ns, map) => $.kids(n, false).map(c => xmlText(c, ns, map, counter, strict)).join('');
   switch ($.kind(node)) {
     case 2: return '';
-    case 3: return xmlEscape($.data(node), false);
-    case 4: return `<![CDATA[${$.data(node)}]]>`;
-    case 7: return `<?${$.name(node)} ${$.data(node)}?>`;
-    case 8: return `<!--${$.data(node)}-->`;
+    case 3: { const d = $.data(node); if (strict) checkXmlText(d); return xmlEscape(d, false); }
+    case 4: { const d = $.data(node); if (strict) { checkXmlText(d); if (d.includes(']]>')) fail('InvalidStateError', 'CDATA cannot contain ]]>'); } return `<![CDATA[${d}]]>`; }
+    case 7: { const t = $.name(node), d = $.data(node); if (strict) { if (t.includes(':') || /^xml$/i.test(t) || d.includes('?>')) fail('InvalidStateError', 'Invalid processing instruction.'); checkXmlText(d); } return `<?${t} ${d}?>`; }
+    case 8: { const d = $.data(node); if (strict) { checkXmlText(d); if (d.includes('--') || d.endsWith('-')) fail('InvalidStateError', 'Invalid XML comment.'); } return `<!--${d}-->`; }
     case 9: case 11: return kids(node, inherited, prefixes);
     case 10: { const p = node.publicId, s = node.systemId; return `<!DOCTYPE ${node.name}${p ? ` PUBLIC "${p}"` : s ? ' SYSTEM' : ''}${s ? ` "${s}"` : ''}>`; }
   }
   const ns = NS[$.ns(node)], local = $.name(node);
+  if (strict && (local.includes(':') || !XMLNAME.test(local))) fail('InvalidStateError', `Invalid XML element local name '${local}'.`);
   const map = new Map([...prefixes].map(([k, v]) => [k, v.slice()])), localMap = new Map();
   const note = (u, p) => { const l = map.get(u); if (l) l.push(p); else map.set(u, [p]); };
   let localDefault = null;
@@ -198,7 +203,7 @@ const xmlText = (node, inherited, prefixes, counter) => {
   const prefer = (u, want) => { const l = map.get(u); return l ? (l.includes(want) ? want : l[l.length - 1]) : null; };
   let name, out = '', inner = inherited, dropDefault = false;
   if (inherited === ns) {
-    if (localDefault !== null) dropDefault = true;
+    if (localDefault !== null && !(localDefault === '' && [...localMap.values()].includes(null))) dropDefault = true;
     name = ns === NS[5] ? 'xml:' + local : local;
   } else {
     let prefix = node.prefix, found = prefer(ns, prefix);
@@ -218,7 +223,14 @@ const xmlText = (node, inherited, prefixes, counter) => {
     } else { name = local; inner = ns; }
   }
   for (const a of attrsOf(node)) {
+    if (strict) {
+      if (a.local.includes(':') || !XMLNAME.test(a.local)) fail('InvalidStateError', `Invalid XML attribute local name '${a.local}'.`);
+      checkXmlText(a.value);
+    }
     let p = null;
+    if (a.ns === null && a.local === 'xmlns') {
+      if (dropDefault || (ns || '') !== a.value) continue;
+    }
     if (a.ns !== null) {
       const own = a.name !== a.local ? a.name.slice(0, a.name.length - a.local.length - 1) : null;
       if (a.ns === NS[5]) p = 'xml';
@@ -241,5 +253,5 @@ const xmlText = (node, inherited, prefixes, counter) => {
   if (!$.first(from)) return $.ns(node) === 0 ? (VOID.has(local) ? `<${name}${out} />` : `<${name}${out}></${name}>`) : `<${name}${out}/>`;
   return `<${name}${out}>${kids(from, inner, map)}</${name}>`;
 };
-const xmlOf = n => xmlText(n, null, new Map([[NS[5], ['xml']]]), { n: 1 });
-K.xmlOf = (n, outer) => { if (outer) return xmlOf(n); const ns = NS[$.ns(n)]; return $.kids(n, false).map(c => xmlText(c, null, new Map([[NS[5], ['xml']]]), { n: 1 })).join(''); };
+const xmlOf = n => xmlText(n, null, new Map([[NS[5], ['xml']]]), { n: 1 }, false);
+K.xmlOf = (n, outer) => { if (outer) return xmlText(n, null, new Map([[NS[5], ['xml']]]), { n: 1 }, true); return $.kids(n, false).map(c => xmlText(c, null, new Map([[NS[5], ['xml']]]), { n: 1 }, true)).join(''); };

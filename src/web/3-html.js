@@ -44,7 +44,7 @@ el('HTMLModElement', 'ins del', 'cite:u dateTime');
 el('HTMLTimeElement', 'time', 'dateTime');
 el('HTMLDataElement', 'data', 'value');
 el('HTMLPictureElement', 'picture');
-el('HTMLSourceElement', 'source', 'src:u srcset sizes media type');
+el('HTMLSourceElement', 'source', 'src:u srcset:v sizes media type');
 el('HTMLTrackElement', 'track', 'src:u kind label srclang');
 el('HTMLMapElement', 'map', 'name');
 el('HTMLAreaElement', 'area', 'alt href:u target');
@@ -124,11 +124,32 @@ K.templateOwner = doc => {
     });
   });
 };
-el('HTMLTemplateElement', 'template', 'shadowRootMode shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b shadowRootCustomElementRegistry', { get content() { const c = $.content(this); if (!c[THOST]) { K.docs = domWatch[4] = true; hide(c, THOST, this); } return c; } });
+el('HTMLTemplateElement', 'template', 'shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b shadowRootCustomElementRegistry', { get content() { const c = $.content(this); if (!c[THOST]) { K.docs = domWatch[4] = true; hide(c, THOST, this); } return c; } });
 el('HTMLSlotElement', 'slot', 'name', {
   assignedNodes(o) { return o && o.flatten ? flattened(this) : slotted(this); },
   assignedElements(o) { return this.assignedNodes(o).filter(n => $.kind(n) === 1); },
-  assign(...nodes) { for (const n of nodes) { if (!$.isNode(n) || ($.kind(n) !== 1 && $.kind(n) !== 3)) throw new TypeError("Failed to execute 'assign' on 'HTMLSlotElement': parameter is not of type 'Node'."); const was = n[INSLOT]; if (was && was[MANUAL]) was[MANUAL] = was[MANUAL].filter(x => x !== n); hide(n, INSLOT, this); } hide(this, MANUAL, [...new Set(nodes)]); const r = $.root(this); if (isRoot(r)) assignSlots(r); },
+  assign(...nodes) {
+    const dirty = new Set();
+    const prev = this[MANUAL] || [];
+    for (const n of nodes) {
+      if (!$.isNode(n) || ($.kind(n) !== 1 && $.kind(n) !== 3)) throw new TypeError("Failed to execute 'assign' on 'HTMLSlotElement': parameter is not of type 'Node'.");
+      const was = n[INSLOT];
+      if (was && was !== this && was[MANUAL]) {
+        was[MANUAL] = was[MANUAL].filter(x => x !== n);
+        const wr = $.root(was);
+        if (isRoot(wr)) dirty.add(wr);
+      }
+      hide(n, INSLOT, this);
+    }
+    const next = [...new Set(nodes)];
+    hide(this, MANUAL, next);
+    const r = $.root(this);
+    if (isRoot(r)) {
+      dirty.add(r);
+      if (next.length !== prev.length || next.some((n, i) => n !== prev[i])) signalSlot(this);
+    }
+    for (const root of dirty) assignSlots(root);
+  },
 });
 const INSLOT = $.symbol('manual slot');
 el('HTMLDetailsElement', 'details', 'open:b name');
@@ -139,7 +160,7 @@ el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigi
 el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, get async() { return $.attr(this, 'async') !== null || !!this[FORCE_ASYNC]; }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
 const FORCE_ASYNC = $.symbol('force async');
 const imageInfo = $.symbol('image');
-el('HTMLImageElement', 'img', 'alt src:u srcset sizes useMap:s:usemap crossOrigin:s:crossorigin loading decoding', {
+el('HTMLImageElement', 'img', 'alt src:u srcset:v sizes useMap:s:usemap crossOrigin:s:crossorigin loading decoding', {
   get complete() { const i = this[imageInfo]; return !i || i.done; }, get naturalWidth() { const i = this[imageInfo]; return i && i.ok ? i.w : 0; }, get naturalHeight() { const i = this[imageInfo]; return i && i.ok ? i.h : 0; },
   get width() { return $.connected(this) ? this.offsetWidth : parseInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); }, get height() { return $.connected(this) ? this.offsetHeight : parseInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
   get currentSrc() { return this.src; },
@@ -153,7 +174,7 @@ el('HTMLImageElement', 'img', 'alt src:u srcset sizes useMap:s:usemap crossOrigi
 tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);
 tokens(G.HTMLLinkElement, 'relList', 'rel', ['alternate', 'dns-prefetch', 'icon', 'manifest', 'modulepreload', 'preconnect', 'prefetch', 'preload', 'stylesheet']);
 tokens(G.HTMLLinkElement, 'sizes', 'sizes');
-const A = el('HTMLAnchorElement', 'a', 'href:u target download rel hreflang type ping', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, toString() { return this.href; }});
+const A = el('HTMLAnchorElement', 'a', 'href:u target download rel hreflang type ping:v', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, toString() { return this.href; }});
 tokens(A, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']);
 Object.defineProperty(MathMLElement.prototype, 'relList', { get() { return $.name(this) === 'a' ? cached(this, 'relList', () => tokenList(this, 'rel', ['noreferrer', 'noopener', 'opener'])) : undefined; }, set(v) { this.setAttribute('rel', str(v)); }, configurable: true, enumerable: true });
 tokens(G.HTMLAreaElement, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']);
@@ -227,6 +248,7 @@ class Document extends Node {
     need(2, arguments, "'caretPositionFromPoint' on 'Document'");
     x = Math.fround(+x); y = Math.fround(+y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError('Expected finite coordinates');
+    if (options !== undefined && options !== null && typeof options !== 'object') throw new TypeError("Failed to execute 'caretPositionFromPoint' on 'Document': parameter 3 is not of type 'CaretPositionFromPointOptions'.");
     const roots = options?.shadowRoots;
     const visible = new Set(roots === undefined ? [] : roots);
     for (const root of visible) if (!$.isNode(root) || !isRoot(root)) throw new TypeError('Expected a ShadowRoot');
@@ -236,14 +258,13 @@ class Document extends Node {
     if (!hit) return null;
     let [node,offset] = $.caretAt(x,y,hit) || [hit,0];
     // An unrequested shadow tree is represented by the boundary immediately
-    // before its host. Check each enclosing root, including nested hosts.
+    // before its host. Stop once we reach a shadow tree the caller requested.
     for (let root = $.root(node); isRoot(root);) {
+      if (visible.has(root)) break;
       const host = $.hostOf(root);
-      if (!visible.has(root)) {
-        node = $.parent(host);
-        if (!node) return null;
-        offset = indexOf(host);
-      }
+      node = $.parent(host);
+      if (!node) return null;
+      offset = indexOf(host);
       root = $.root(host);
     }
     const result = Object.create(CaretPosition.prototype);
@@ -291,7 +312,7 @@ class Document extends Node {
   createComment(d) { need(1, arguments, "'createComment' on 'Document'"); const t = own2($.create(8), this); $.setData(t, str(d)); return t; }
   createProcessingInstruction(t, d) { need(2, arguments, "'createProcessingInstruction' on 'Document'"); t = str(t); d = str(d); if (!XMLNAME.test(t)) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The target provided ('${t}') is not a valid name.`); if (d.includes('?>')) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('${d}') contains '?>'.`); const n = own2($.create(7, t), this); $.setData(n, d); return n; }
   importNode(n, deep = false) { need(1, arguments, "'importNode' on 'Document'"); isNode(n, 'importNode'); if ($.kind(n) === 9 || isRoot(n)) fail('NotSupportedError', "Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported."); return cloneNode(n, typeof deep === 'object' && deep ? !deep.selfOnly : !!deep, this); }
-  adoptNode(n) { need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); if ($.kind(n) === 11 && n[THOST]) return n; const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); clearForeignSheets(n,this); if (from !== this) { hide(n, OWNER, this); if (customs.size) for (const e of customTree(n)) ceCallback(e, 'adoptedCallback', from, this); } return n; }
+  adoptNode(n) { need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); clearForeignSheets(n,this); if (from !== this) { K.docs = domWatch[4] = true; hide(n, OWNER, this); if (customs.size) for (const e of customTree(n)) ceCallback(e, 'adoptedCallback', from, this); } return n; }
   createAttribute(n) { need(1, arguments, "'createAttribute' on 'Document'"); n = str(n); if (!okAttrName(n)) badChar(`Failed to execute 'createAttribute' on 'Document': The localName provided ('${n}') contains an invalid character.`); if (plainDoc(this)) n = lc(n); return newAttr(n, n, 0, '', this); }
   createAttributeNS(ns, n) { need(2, arguments, "'createAttributeNS' on 'Document'"); const [uri, , local] = extract(ns, n, false); return newAttr(str(n), local, attrNs(uri), '', this); }
   createEvent(t) { need(1, arguments, "'createEvent' on 'Document'"); const C = CREATABLE[lc(t)]; if (!C || !Object.hasOwn(CREATABLE, lc(t)) || (lc(t) === 'touchevent' && !K.touchPoints)) fail('NotSupportedError', `Failed to execute 'createEvent' on 'Document': The provided event type ('${t}') is invalid.`); const e = C === TextEvent ? K.newTextEvent('') : new C(''); e[EV].ready = false; return e; }

@@ -208,6 +208,7 @@ const subEvent = (name, Base, fields, extra) => {
       }
       if (fields.elapsedTime !== undefined && !Number.isFinite(d.elapsedTime)) throw new TypeError('elapsedTime must be finite');
       if (aimed && d.source !== null && !($.isNode(d.source) && $.kind(d.source) === 1)) throw new TypeError(`Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`);
+      if (name === 'StorageEvent') d.url = d.url.toWellFormed();
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
       if (name === 'MouseEvent' && init && init[HIT_PSEUDO]) this[EV].pseudo = init[HIT_PSEUDO];
       if (name === 'InputEvent') {
@@ -248,12 +249,21 @@ const layerCoord = (e,axis) => {
   }
   return axis ? e.pageY : e.pageX;
 };
+const offsetBox = t => {
+  let n = t;
+  while (n && $.isNode(n) && $.kind(n) === 1 && $.style(n, 'display') === 'inline') {
+    const p = (K.shadows && slotFor(n, true)) || $.parent(n);
+    if (!p) break;
+    n = $.kind(p) === 11 ? $.hostOf(p) : p;
+  }
+  return n && n.getBoundingClientRect ? n : t;
+};
 const MouseEvent = subEvent('MouseEvent', UIEvent, { screenX: 0, screenY: 0, clientX: 0, clientY: 0, button: 0, buttons: 0, relatedTarget: null, movementX: 0, movementY: 0, ...MODS }, {
   ...modState,
   get x() { return this.clientX; }, get y() { return this.clientY; },
   get pageX() { return this.clientX + (G.scrollX || 0); }, get pageY() { return this.clientY + (G.scrollY || 0); },
-  get offsetX() { if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target; return t && t.getBoundingClientRect ? this.clientX - t.getBoundingClientRect().left - (t.clientLeft || 0) : this.clientX; },
-  get offsetY() { if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target; return t && t.getBoundingClientRect ? this.clientY - t.getBoundingClientRect().top - (t.clientTop || 0) : this.clientY; },
+  get offsetX() { if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target, b = t && t.getBoundingClientRect ? offsetBox(t) : null; return b ? this.clientX - b.getBoundingClientRect().left - (b.clientLeft || 0) : this.clientX; },
+  get offsetY() { if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target, b = t && t.getBoundingClientRect ? offsetBox(t) : null; return b ? this.clientY - b.getBoundingClientRect().top - (b.clientTop || 0) : this.clientY; },
   get layerX() { return layerCoord(this,0); }, get layerY() { return layerCoord(this,1); },
   get which() { return this.button + 1; },
   get fromElement() { const t = /out|leave/.test(this.type) ? this.target : this.relatedTarget; return t; }, get toElement() { return /out|leave/.test(this.type) ? this.relatedTarget : this.target; },
@@ -427,7 +437,7 @@ K.rejected = (promise, reason) => {
 };
 
 // An inline on* attribute compiles on first use.
-const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
+const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'scrollend', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
 const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
   const src = $.attr(node, 'on' + type);

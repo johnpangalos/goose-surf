@@ -122,6 +122,28 @@ const snapPosition = (el, root, x, y) => {
   }
   return result;
 };
+let snapCheckedVersion = -1;
+K.snapCheck = () => {
+  if (!G.document || !document.documentElement) return;
+  const v = $.renderVersion();
+  if (v === snapCheckedVersion) return;
+  snapCheckedVersion = v;
+  const walk = root => {
+    const all = [root, ...$.query(root, '*', true)];
+    for (const el of all) {
+      if (!$.rects(el).length) continue;
+      const isRoot = el === document.documentElement;
+      if (!isRoot && !/auto|scroll|hidden/.test($.style(el, 'overflow-y') + $.style(el, 'overflow-x'))) continue;
+      const st = getComputedStyle(el).scrollSnapType || 'none';
+      if (!st.includes('mandatory')) continue;
+      const m = $.metrics(el, 'scrollport');
+      const cx = isRoot ? G.scrollX : m[7], cy = isRoot ? G.scrollY : m[6];
+      const [sx, sy] = snapPosition(el, isRoot, cx, cy);
+      if (Math.abs(sx - cx) >= 1 || Math.abs(sy - cy) >= 1) K.scroll(isRoot ? document : el, sx, sy);
+    }
+  };
+  walk(document.documentElement);
+};
 K.reveal = (n, o, area) => {
   if (o === false) o = { block: 'end' };
   o = typeof o === 'object' && o ? o : {};
@@ -132,7 +154,7 @@ K.reveal = (n, o, area) => {
   // Leave the engine's focus/scrollIntoViewIfNeeded visibility heuristic alone.
   const margin = side => o.ifNeeded ? 0 : parseFloat($.style(n, 'scroll-margin-' + side)) || 0;
   const mt = margin('top'), mr = margin('right'), mb = margin('bottom'), ml = margin('left');
-  let p = area ? n : $.parent(n);
+  let p = area || n === document.scrollingElement ? n : $.parent(n);
   for (; p; p = $.kind(p) === 11 ? $.hostOf(p) : $.parent(p)) {
     const isRoot = p === document.documentElement;
     if ($.kind(p) !== 1) continue;
@@ -207,7 +229,10 @@ const focusShown = n => {
       $.attr(img,'usemap')==='#'+name && $.rects(img).length>0 && $.style(img,'visibility')==='visible');
   }
   while ($.style(n, 'display') === 'contents') { const p = $.parent(n); if (!p) return true; n = $.kind(p) === 11 ? $.hostOf(p) : p; if (!n || $.kind(n) !== 1) return true; } return $.rects(n).length > 0; };
-const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex')))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
+const scrollFocusable = n => n !== document.documentElement && n !== document.body &&
+  ((/auto|scroll/.test($.style(n, 'overflow-y')) && $.metrics(n)[5] > $.metrics(n)[1]) ||
+   (/auto|scroll/.test($.style(n, 'overflow-x')) && $.metrics(n)[4] > $.metrics(n)[0]));
+const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { syncControl(n, true); hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
@@ -251,7 +276,7 @@ let radioFocusSerial = 0;
 K.focus = (n, o) => {
   let old = $.focus();
   if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
-  if (n && !focusable(n)) return;
+  if (n && !focusable(n, true)) return;
   if (n && old === n && K.frameKey(n)) { K.focusFrame(n); return; }
   const switchWindow = (n || o?.mouse) && K.realms && K.focusOwner.current !== K;
   if (switchWindow) {
@@ -1045,7 +1070,7 @@ const activateAccessKey = p => {
   if (!ak) return false;
   const el = findAccessKey(document, lc(ak));
   if (!el) return false;
-  if (focusable(el)) K.focus(el);
+  if (focusable(el, true)) K.focus(el);
   K.click(el, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), true);
   return true;
 };
@@ -1401,6 +1426,21 @@ const scrollFrom = (t, dx, dy, gesture) => {
   for (const n of chain(t)) {
     const root = n === document.documentElement, m = $.metrics(n);
     if (!root && (n === document.body || !/auto|scroll/.test($.style(n, 'overflow-y') + $.style(n, 'overflow-x')))) continue;
+    if (root && visual.scale > 1) {
+      const [vw, vh] = $.viewport(true);
+      const maxX = Math.max(0, vw - vw / visual.scale), maxY = Math.max(0, vh - vh / visual.scale);
+      const nx = Math.max(0, Math.min(maxX, visual.x + dx));
+      const ny = Math.max(0, Math.min(maxY, visual.y + dy));
+      const usedX = nx - visual.x, usedY = ny - visual.y;
+      if (usedX || usedY) {
+        visual.x = nx; visual.y = ny;
+        dx -= usedX; dy -= usedY;
+        if (gesture) gesture.vvScrolled = true;
+        fireSimple(G.visualViewport, 'scroll');
+        if (!gesture) setTimeout(() => fireSimple(G.visualViewport, 'scrollend'), 0);
+      }
+      if (!dx && !dy) return;
+    }
     const down = root ? vp()[3] : m[6], right = root ? vp()[2] : m[7], tall = root ? vp()[1] : m[1], wide = root ? vp()[0] : m[0];
     const x0 = m[10] || 0, y0 = m[11] || 0;
     const y = dy > 0 ? down - y0 + tall < m[5] - 1 : dy < 0 && down > y0, x = dx > 0 ? right - x0 + wide < m[4] - 1 : dx < 0 && right > x0;
@@ -1417,6 +1457,8 @@ const scrollFrom = (t, dx, dy, gesture) => {
   }
   if (K.inFrame) $.post('scrollOn', JSON.stringify({ dx, dy }));
 };
+let wheelTxn = null;
+const clearWheelTxn = () => { if (wheelTxn) { clearTimeout(wheelTxn.timer); wheelTxn = null; } };
 K.frameHover = (target,p) => {
   K.lastMouse = target ? p : null;
   hover(target,p);
@@ -1432,6 +1474,7 @@ K.mouse = (p, hosted = false) => {
   const t = Array.isArray(hit) ? hit[0] : hit;
   if (hit !== t) p[HIT_PSEUDO] = getPseudo(t,['','::before','::after','::marker'][hit[1]]);
   if (p.type === 'mouseMoved') {
+    if (wheelTxn && (p.x !== wheelTxn.x || p.y !== wheelTxn.y)) clearWheelTxn();
     if (dragging) {
       dragSource(dragging,'drag',p);
       if (!hosted) K.externalDrag({...p,type:'dragOver',data:dragging.data});
@@ -1504,9 +1547,19 @@ K.mouse = (p, hosted = false) => {
       }
     }
   } else if (p.type === 'mouseWheel') {
-    if (!fire(t, new WheelEvent('wheel', mouseInit(p, { deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
+    let wt = t;
+    if (wheelTxn && wheelTxn.x === p.x && wheelTxn.y === p.y && $.connected(wheelTxn.target) &&
+        $.rects(wheelTxn.target).length > 0 && !/^(none|contents)$/.test($.style(wheelTxn.target, 'display'))) {
+      wt = wheelTxn.target;
+    } else {
+      clearWheelTxn();
+      wheelTxn = { target: wt, x: p.x, y: p.y, timer: 0 };
+    }
+    clearTimeout(wheelTxn.timer);
+    wheelTxn.timer = setTimeout(() => { wheelTxn = null; }, 500);
+    if (!fire(wt, new WheelEvent('wheel', mouseInit(p, { deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
     let dx = p.deltaX || 0, dy = p.deltaY || 0;
-    scrollFrom(t, dx, dy);
+    scrollFrom(wt, dx, dy);
   }
   K.mx = p.x; K.my = p.y;
 };
@@ -1538,6 +1591,7 @@ const touchPointer = (q,type) => {
 };
 const finishPan = g => {
   K.touching = null;
+  if (g.vvScrolled) fireSimple(G.visualViewport, 'scrollend');
   for (const n of g.scrolled) {
     const root = n === document, metrics = root ? null : $.metrics(n);
     K.scroll(n,root ? G.scrollX : metrics[7],root ? G.scrollY : metrics[6]);
@@ -1547,7 +1601,7 @@ const finishPan = g => {
 K.touch = p => {
   const pts = p.touchPoints || [];
   if (!K.touching && p.type === 'touchStart' && pts.length)
-    K.touching = {points:new Map(),scrolled:new Set(),multi:false,next:2};
+    K.touching = {points:new Map(),scrolled:new Set(),multi:false,next:2,pinchDist:0,pinching:false,vvScrolled:false};
   const g = K.touching;
   if (!g) return;
   if (p.type === 'touchStart') {
@@ -1568,6 +1622,10 @@ K.touch = p => {
       touchPointer(q,'pointerdown');
       if (q.primary) lightDown(t,pt);
       q.allowed = touchEvent(g,'touchstart',t,[q.contact]);
+    }
+    if (g.points.size === 2) {
+      const [a, b] = [...g.points.values()];
+      g.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
     }
   } else if (p.type === 'touchMove') {
     const changed = [], targets = new Set();
@@ -1592,7 +1650,34 @@ K.touch = p => {
       changed.push(q.contact);
       if (!g.multi) single = q;
     }
-    for (const t of targets) if (!touchEvent(g,'touchmove',t,changed) && single) single.allowed = false;
+    let allAllowed = true;
+    for (const t of targets) if (!touchEvent(g,'touchmove',t,changed)) { allAllowed = false; if (single) single.allowed = false; }
+    if (g.points.size === 2 && allAllowed && !p.noPinch) {
+      const [a, b] = [...g.points.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (g.pinchDist > 0 && dist > 0 && a.allowed && b.allowed) {
+        let base = g.pinchDist;
+        if (!g.pinching) {
+          const diff = dist - base;
+          if (Math.abs(diff) <= 30) base = 0;
+          else { g.pinching = true; base += diff > 0 ? 30 : -30; }
+        }
+        if (base > 0 && Math.abs(dist - base) >= 1) {
+          const factor = dist / base;
+          g.pinchDist = dist;
+          const scale = Math.max(1, Math.min(4, visual.scale * factor));
+          const [width, height] = vp();
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          const shift = 1 - visual.scale / scale;
+          const clamp = (offset, anchor, size) => Math.max(0, Math.min(size - size / scale, offset + Math.round(anchor * shift)));
+          const left = clamp(visual.x, mx, width), top = clamp(visual.y, my, height);
+          const resized = scale !== visual.scale, moved = left !== visual.x || top !== visual.y;
+          visual.scale = scale; visual.x = left; visual.y = top;
+          if (resized) fireSimple(G.visualViewport, 'resize');
+          if (moved) { g.vvScrolled = true; fireSimple(G.visualViewport, 'scroll'); }
+        }
+      }
+    }
     if (single?.allowed && (dx || dy)) {
       if (!single.canceled) touchPointer(single,'pointercancel');
       single.canceled = true;
@@ -1637,7 +1722,7 @@ K.viewportZoom = ({x=0, y=0, factor, absolute, touch}) => {
     const points = dist => [-1,1].map((sign,id) => ({id,x:visual.x+x,y:visual.y+y+sign*dist}));
     const start = 40 / Math.max(1,factor);
     K.touch({type:'touchStart',touchPoints:points(start)});
-    K.touch({type:'touchMove',touchPoints:points(start*factor)});
+    K.touch({type:'touchMove',touchPoints:points(start*factor),noPinch:true});
     K.touch({type:'touchEnd',touchPoints:[]});
     return visual;
   }

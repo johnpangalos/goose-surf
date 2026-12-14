@@ -294,6 +294,7 @@ K.frame = () => {
   // changes layout again.
   if (sizeWatchers.size && (inFrame || !K.rafOn)) tellSizes();
   if (sightWatchers.size) lookAtSight();
+  K.snapCheck?.();
   if (K.lastMouse) K.rehit();
   if (K.anchoring) {
     const updates = $.scrollUpdates();

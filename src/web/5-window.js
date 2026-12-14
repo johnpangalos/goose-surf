@@ -32,16 +32,17 @@ $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChil
   Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get);
 let document = $.document();
 K.document = document;
-const roGetter = (n, get) => Object.defineProperty(G, n, { get() { checkGlobal(this); return get(); }, configurable: true, enumerable: true });
+const roGetter = (n, get) => Object.defineProperty(G, n, { get() { checkGlobal(this); return get(this); }, configurable: true, enumerable: true });
 const getter = (n, get, set) => Object.defineProperty(G, n, {
-  get() { checkGlobal(this); return get(); },
-  set: set ? function (v) { checkGlobal(this); set(v); } : function (v) { checkGlobal(this); Object.defineProperty(G, n, { value: v, writable: true, enumerable: true, configurable: true }); },
+  get() { checkGlobal(this); return get(this); },
+  set: set ? function (v) { checkGlobal(this); set(v, this); } : function (v) { checkGlobal(this); Object.defineProperty(this == null ? G : this, n, { value: v, writable: true, enumerable: true, configurable: true }); },
   configurable: true, enumerable: true,
 });
-roGetter('window', () => G);
+const selfOf = t => (t == null ? G : t);
+roGetter('window', selfOf);
 roGetter('document', () => document);
-roGetter('top', () => G);
-for (const n of ['self', 'frames', 'parent']) getter(n, () => G);
+roGetter('top', selfOf);
+for (const n of ['self', 'frames', 'parent']) getter(n, selfOf);
 // Elements are reachable from the global scope by id (and some by name).
 const wpNamed = k => {
   if (typeof k !== 'string' || k === '' || !Object.prototype.hasOwnProperty.call(G, 'document')) return null;
@@ -422,7 +423,7 @@ class DOMParser {
   parseFromString(s, t) {
     if (!this || !this[PARSER_URL]) throw new TypeError('Illegal invocation');
     need(2, arguments, "'parseFromString' on 'DOMParser'");
-    s = str(s); t = str(t);
+    s = usv(s); t = str(t);
     const url = this[PARSER_URL]();
     if (t === 'text/html') return htmlDocument(s, url);
     if (!/^(text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml)$/.test(t)) throw new TypeError(`Failed to execute 'parseFromString' on 'DOMParser': The provided value '${t}' is not a valid enum value of type SupportedType.`);
@@ -1340,7 +1341,7 @@ const declareShadow = t => {
   const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
   if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return;
   const has = a => $.attr(t, a) !== null;
-  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: 'named' }), content = t.content;
+  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: lc($.attr(t, 'shadowrootslotassignment') || '') === 'manual' ? 'manual' : 'named' }), content = t.content;
   removeNode(t);
   declareShadows(content);
   insertNode(s, content, null);

@@ -40,14 +40,14 @@ const docOf = n => {
     const kind = $.kind(r);
     // Follow the template itself so adoption also updates the document
     // of existing descendants, including nested templates and shadow trees.
-    if (kind === 11 && r[THOST]) { inert = true; n = r[THOST]; continue; }
+    if (kind === 11 && r[THOST] && !r[OWNER]) { inert = true; n = r[THOST]; continue; }
     const host = kind === 11 && $.hostOf(r);
     if (host) { n = host; continue; }
     const doc = kind === 9 ? r : r[OWNER] || (K.realms && r[HOME_DOC]) || G.document;
     return inert ? K.templateOwner(doc) : doc;
   }
 };
-const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document && !!K.mainXML);
+const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document ? !!K.mainXML : /^(text\/xml|application\/xml|[^;]*\+xml)$/i.test(d.contentType || ''));
 const own2 = (n, d) => { if (d !== G.document) hide(n, OWNER, d); return n; };
 const newDocument = (proto, info) => { domWatch[4] = true; K.docs = true; if (info.xml) K.xmlDocs = true; const d = $.create(9); Object.setPrototypeOf(d, proto); hide(d, DOC, info); if (K.located) K.located(d); return d; };
 // Does an element go by HTML's rules for names?
@@ -77,15 +77,22 @@ const mayInsert = (parent, node, child, replacing) => {
   if (child && $.parent(child) !== parent) fail('NotFoundError', "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.");
   if (nk === 9 || nk === 2 || (nk === 10 && pk !== 9) || ((nk === 3 || nk === 4) && pk === 9)) hierarchy(`Nodes of type '${node.nodeName}' may not be inserted inside nodes of type '${parent.nodeName}'.`);
   if (pk !== 9) return;
-  const els = $.kids(parent, true).filter(c => !replacing || c !== child);
-  const elementOk = () => { if (els.length || (!replacing && child && $.kind(child) === 10) || typeAfter(child)) hierarchy('Only one element on document allowed.'); };
+  const els = replacing === 'all' ? [] : $.kids(parent, true).filter(c => !replacing || c !== child);
+  const elementOk = () => { if (els.length || (!replacing && child && $.kind(child) === 10) || (replacing !== 'all' && typeAfter(child))) hierarchy('Only one element on document allowed.'); };
   if (nk === 11) {
     const kids = $.kids(node, false), n = kids.filter(c => $.kind(c) === 1).length;
     if (n > 1 || kids.some(c => $.kind(c) === 3 || $.kind(c) === 4)) hierarchy('Only one element on document allowed.');
+    if (replacing === 'all') {
+      let seenEl = false, dt = 0;
+      for (const c of kids) {
+        if ($.kind(c) === 1) seenEl = true;
+        else if ($.kind(c) === 10) { if (++dt > 1 || seenEl) hierarchy('Only one doctype on document allowed.'); }
+      }
+    }
     if (n === 1) elementOk();
   } else if (nk === 1) elementOk();
   else if (nk === 10) {
-    if ($.kids(parent, false).some(c => $.kind(c) === 10 && !(replacing && c === child)) || elementBefore(child) || (!child && els.length)) hierarchy('Only one doctype on document allowed.');
+    if (replacing !== 'all' && ($.kids(parent, false).some(c => $.kind(c) === 10 && !(replacing && c === child)) || elementBefore(child) || (!child && els.length))) hierarchy('Only one doctype on document allowed.');
   }
 };
 // Insert with DOM semantics: adoption, fragments, records and insertion steps.
@@ -158,7 +165,7 @@ const inserted = (list,batch,moving) => {
   let last = null;
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
-    const all = batch ? customTree(node) :
+    const all = batch || K.shadows ? customTree(node) :
         $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,object,meta,[autofocus]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
@@ -172,8 +179,8 @@ const inserted = (list,batch,moving) => {
       }
     }
   }
-  if (batch) ceFlush(batch);
   if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
+  if (batch) ceFlush(batch);
 };
 const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
@@ -438,7 +445,7 @@ const ParentNode = {
     if (simpleTree() && $.tryAppendMany(this, a)) return;
     insertNode(this, toFragment(this, a), null);
   },
-  replaceChildren(...a) { const f = toFragment(this, a); mayInsert(this, f, null, false); replaceAll(this, f); },
+  replaceChildren(...a) { const f = toFragment(this, a); mayInsert(this, f, null, 'all'); replaceAll(this, f); },
   moveBefore(n, ref) {
     isNode(n, 'moveBefore'); ref = isNodeOrNull(ref, 'moveBefore', 2);
     const k = $.kind(n);
@@ -546,8 +553,25 @@ const adopt = (root, list) => {
 };
 K.adopters = new Set(); // documents and shadow roots with adopted sheets
 const DocumentOrShadow = {
-  elementFromPoint(x, y) { let e = K.hitTest(x, y); for (let n = e; n; ) { const r = $.root(n); if (r === this) return n; n = $.hostOf(r); } return e; },
-  elementsFromPoint(x, y) { const out = []; let e = this.elementFromPoint(x, y); while (e) { out.push(e); e = e.parentElement; } return out; },
+  elementFromPoint(x, y) { const e = K.hitTest(x, y); return e ? retarget(e, this) : null; },
+  elementsFromPoint(x, y) {
+    const out = [];
+    let cur = K.hitTest(x, y);
+    const first = cur;
+    while (cur) {
+      if ($.kind(cur) === 1 && (cur === first || !K.shadows || $.rects(cur).length > 0)) {
+        const t = retarget(cur, this);
+        if (t && $.kind(t) === 1 && out[out.length - 1] !== t) out.push(t);
+      }
+      if (K.shadows) {
+        const s = slotFor(cur, true);
+        if (s) { cur = s; continue; }
+      }
+      const p = $.parent(cur);
+      cur = p || ($.kind(cur) === 11 ? $.hostOf(cur) : null);
+    }
+    return out;
+  },
   getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return G.getSelection(); },
   get adoptedStyleSheets() { return this[ADOPTED] || adopt(this, []); },
   set adoptedStyleSheets(v) { adopt(this, v); syncAdopted(); },
@@ -572,9 +596,9 @@ class ShadowRoot extends DocumentFragment {
   setHTMLUnsafe(v) { setHTML(this, this, v); declareShadows(this); }
   getHTML(options) { return htmlWith(this, options); }
   get activeElement() { let a = $.focus(); while (a) { const r = $.root(a); if (r === this) return a; a = $.kind(r) === 11 ? $.hostOf(r) : null; } return null; }
-  get onslotchange() { return handlerOf(this, 'slotchange') || null; }
 }
 mixin(ShadowRoot, DocumentOrShadow);
+onHandlers(ShadowRoot.prototype, ['slotchange']);
 tag(ShadowRoot, 'ShadowRoot');
 const SMODE = $.symbol('shadow mode'), UP = $.symbol('upgraded');
 
@@ -590,7 +614,10 @@ const htmlWith = (node, options) => {
     const s = wanted(n);
     if (s) {
       out += `<template shadowrootmode="${s.mode}"`;
-      for (const [k, v] of [['delegatesfocus', s.delegatesFocus], ['serializable', s.serializable], ['clonable', s.clonable]]) if (v) out += ` shadowroot${k}=""`;
+      if (s.delegatesFocus) out += ' shadowrootdelegatesfocus=""';
+      if (s.serializable) out += ' shadowrootserializable=""';
+      if (s.slotAssignment === 'manual') out += ' shadowrootslotassignment="manual"';
+      if (s.clonable) out += ' shadowrootclonable=""';
       const registry = registryFor(s);
       if (registry !== defaultRegistry && (registry || docOf(s).customElementRegistry)) out += ' shadowrootcustomelementregistry=""';
       out += `>${inside(s)}</template>`;
@@ -618,7 +645,7 @@ const fragmentFrom = (ctxEl, html) => {
   const d = ctxEl ? docOf(ctxEl) : G.document, f = fragmentIn(d);
   const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) : null;
   if (K.xmlDocs && isXML(d)) K.parseXML(html, f, el);
-  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0, K.may('scripts'));
+  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0, !docInfo(d) && K.may('scripts'));
   if (ctxEl && K.scoped) {
     const registry = registryFor(ctxEl);
     if (registry !== d.customElementRegistry) for (const n of $.query(f, '*', true)) setRegistry(n, registry);
@@ -764,9 +791,10 @@ const cached = (el, key, make) => { const c = el[CACHE] || hide(el, CACHE, {}); 
 const byTag = (root, qn) => {
   qn = str(qn);
   if (qn === '*') return cached(root, 'tag *', () => collection(() => $.query(root, '*', true)));
-  return cached(root, 'tag ' + qn, () => {
-    const low = lc(qn), simple = low === qn && !qn.includes(':') && qn !== '', sel = simple ? CSS.escape(qn) : '*';
-    return collection(() => { const l = $.query(root, sel, true); if (simple && !K.xmlDocs && !treeState.prefixes) return l; const html = !isXML(docOf(root)); return l.filter(e => qualified(e) === (html && $.ns(e) === 0 ? low : qn)); });
+  const html = !isXML(docOf(root));
+  return cached(root, (html ? 'tagH ' : 'tagX ') + qn, () => {
+    const low = lc(qn), simple = html && low === qn && !qn.includes(':') && qn !== '', sel = simple ? CSS.escape(qn) : '*';
+    return collection(() => { const useSimple = simple && !K.xmlDocs && !treeState.prefixes; const l = $.query(root, useSimple ? sel : '*', true); if (useSimple) return l; return l.filter(e => qualified(e) === (html && $.ns(e) === 0 ? low : qn)); });
   });
 };
 const qualified = e => { const p = treeState.prefixes ? e[PREFIX] : undefined; return p ? p + ':' + $.name(e) : $.name(e); };
@@ -879,7 +907,7 @@ class Element extends Node {
   get shadowRoot() { const r = $.shadow(this, false); return r && this[SMODE] !== 'closed' ? r : null; }
   closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s)); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
   matches(s) { need(1, arguments, "'matches' on 'Element'"); const r = $.matches(this, str(s)); if (r === undefined) fail('SyntaxError', `Failed to execute 'matches' on 'Element': '${s}' is not a valid selector.`); return r; }
-  webkitMatchesSelector(s) { return this.matches(s); }
+  webkitMatchesSelector(s) { need(1, arguments, "'webkitMatchesSelector' on 'Element'"); return this.matches(s); }
   getElementsByTagName(n) { need(1, arguments, "'getElementsByTagName' on 'Element'"); return byTag(this, n); }
   getElementsByTagNameNS(ns, n) { need(2, arguments, "'getElementsByTagNameNS' on 'Element'"); return byTagNS(this, ns, n); }
   getElementsByClassName(n) { need(1, arguments, "'getElementsByClassName' on 'Element'"); return byClass(this, n); }
@@ -920,9 +948,9 @@ class Element extends Node {
   set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z); }
   get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
   set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z); }
-  scrollTo(...a) { return K.scrolls(a, false, this); }
-  scroll(...a) { return K.scrolls(a, false, this); }
-  scrollBy(...a) { return K.scrolls(a, true, this); }
+  scrollTo(...a) { K.scrolls(a, false, this); }
+  scroll(...a) { K.scrolls(a, false, this); }
+  scrollBy(...a) { K.scrolls(a, true, this); }
   scrollIntoView(opts) { K.reveal(this, opts); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
   checkVisibility(o) { if (!$.connected(this)) return false; if (!$.rects(this).length) return false; return !(o && (o.checkVisibilityCSS || o.visibilityProperty)) || $.style(this, 'visibility') === 'visible'; }
@@ -1368,6 +1396,7 @@ const reflect = (C, props) => {
     else if (type === 'b') { get = function () { return $.attr(this, attr) !== null; }; set = function (v) { this.toggleAttribute(attr, !!v); }; }
     else if (type === 'n') { get = function () { const n = parseInt($.attr(this, attr)); return Number.isNaN(n) ? 0 : n; }; set = function (v) { this.setAttribute(attr, Math.trunc(+v) || 0); }; }
     else if (type === 'u') { get = function () { const v = $.attr(this, attr); if (v === null) return ''; return resolved(v, this) ?? v.toWellFormed(); }; set = function (v) { this.setAttribute(attr, usv(v)); }; }
+    else if (type === 'v') { get = function () { return ($.attr(this, attr) || '').toWellFormed(); }; set = function (v) { this.setAttribute(attr, usv(v)); }; }
     else { get = function () { return $.attr(this, attr) || ''; }; set = function (v) { this.setAttribute(attr, v); }; }
     Object.defineProperty(C.prototype, prop, { get, set, configurable: true, enumerable: true });
   }

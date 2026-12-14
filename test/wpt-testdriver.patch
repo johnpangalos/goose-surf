@@ -1,6 +1,7 @@
+index 17ba520..7c4aabb 100644
 --- a/wpt-testdriver.mjs
 +++ b/wpt-testdriver.mjs
-@@ -219,10 +219,10 @@
+@@ -219,10 +219,10 @@ export const TESTDRIVER_HOOK_SOURCE =
    // Park a resolver, queue the request, ring the doorbell. The
    // binding may be absent (never registered) or refuse to send at
    // module-init scope — wpt-exec's poll drains the same queue.
@@ -13,8 +14,8 @@
        td.queue.push({ id, action, args });
        try {
          const ring = globalThis.` +
-@@ -291,6 +291,33 @@
-
+@@ -291,6 +291,33 @@ export const TESTDRIVER_HOOK_SOURCE =
+ 
    const install = (v) => {
      if (!v || typeof v !== "object") return;
 +    // Current-window console events only. The runner receives the actual
@@ -47,9 +48,9 @@
      v.click = function (element, coords) {
        return request("click", {
          x: coords ? coords.x : 0,
-@@ -442,7 +469,8 @@
+@@ -442,7 +469,8 @@ export function createTestdriverBridge({ page, session }) {
    }
-
+ 
    async function keyDown(value) {
 -    const k = resolveKey(value);
 +    const k = { ...resolveKey(value) };
@@ -57,9 +58,9 @@
      const bit = MODIFIER_BIT[k.key];
      const repeat = state.heldKeys.has(value);
      state.heldKeys.add(value);
-@@ -473,7 +501,8 @@
+@@ -473,7 +501,8 @@ export function createTestdriverBridge({ page, session }) {
    }
-
+ 
    async function keyUp(value) {
 -    const k = resolveKey(value);
 +    const k = { ...resolveKey(value) };
@@ -67,10 +68,52 @@
      const bit = MODIFIER_BIT[k.key];
      state.heldKeys.delete(value);
      if (bit) {
-@@ -562,9 +591,58 @@
+@@ -526,14 +555,41 @@ export function createTestdriverBridge({ page, session }) {
+     await pointerUp(0);
+   }
+ 
++  const touches = new Map();
++  let nextTouchId = 0;
++
+   async function runActions(sources) {
+     const ticks = sources.reduce((n, s) => Math.max(n, (s.actions || []).length), 0);
+     for (let tick = 0; tick < ticks; tick++) {
++      let maxPause = 0;
++      const touchStarts = [], touchMoves = [], touchEnds = [];
+       for (const source of sources) {
+         const action = (source.actions || [])[tick];
+         if (!action) continue;
++        if (source.type === "pointer" && source.parameters?.pointerType === "touch") {
++          let t = touches.get(source.id);
++          if (!t) touches.set(source.id, t = { id: nextTouchId++, x: 0, y: 0, down: false });
++          if (action.type === "pause") { if (action.duration > maxPause) maxPause = action.duration; continue; }
++          if (action.type === "pointerMove") {
++            const origin = action.origin ?? "viewport";
++            t.x = origin === "pointer" ? t.x + (action.x ?? 0) : (action.x ?? 0);
++            t.y = origin === "pointer" ? t.y + (action.y ?? 0) : (action.y ?? 0);
++            if (t.down) touchMoves.push({ id: t.id, x: Math.round(t.x), y: Math.round(t.y) });
++          } else if (action.type === "pointerDown") {
++            t.down = true;
++            touchStarts.push({ id: t.id, x: Math.round(t.x), y: Math.round(t.y) });
++          } else if (action.type === "pointerUp") {
++            if (t.down) { t.down = false; touchEnds.push({ id: t.id, x: Math.round(t.x), y: Math.round(t.y) }); }
++          }
++          continue;
++        }
++        if (action.type === "pause") { if (action.duration > maxPause) maxPause = action.duration; continue; }
+         await runAction(source, action);
+       }
++      if (touchStarts.length) await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: touchStarts });
++      if (touchMoves.length) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: touchMoves });
++      if (touchEnds.length) await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: touchEnds });
++      if (maxPause > 0) await new Promise(r => setTimeout(r, Math.min(maxPause, 200)));
      }
    }
-
+ 
+@@ -562,9 +618,58 @@ export function createTestdriverBridge({ page, session }) {
+     }
+   }
+ 
 +  let logging = false;
 +  session.on("Runtime.consoleAPICalled", ({ type, args, executionContextId }) => {
 +    if (!logging) return;
@@ -126,10 +169,10 @@
        case "click":
          return click(args.x ?? 0, args.y ?? 0);
        case "send_keys":
-@@ -582,8 +660,8 @@
+@@ -582,8 +687,8 @@ export function createTestdriverBridge({ page, session }) {
      return JSON.stringify(t.queue.splice(0));
    })()`;
-
+ 
 -  function settleSource(id, error) {
 -    const tail = error ? `p.reject(new Error(${JSON.stringify(error)}))` : "p.resolve()";
 +  function settleSource(id, error, result) {
@@ -137,7 +180,7 @@
      return `(() => {
        const t = globalThis.__ks_td;
        const p = t && t.pending[${id}];
-@@ -615,9 +693,9 @@
+@@ -615,9 +720,9 @@ export function createTestdriverBridge({ page, session }) {
            continue;
          }
          for (const item of items) {
@@ -149,7 +192,7 @@
            } catch (err) {
              error = `testdriver ${item.action} failed: ${String((err && err.message) || err).slice(
                0,
-@@ -625,7 +703,7 @@
+@@ -625,7 +730,7 @@ export function createTestdriverBridge({ page, session }) {
              )}`;
            }
            try {
@@ -158,11 +201,12 @@
            } catch {}
          }
        } while (pendingWake);
-@@ -635,6 +713,7 @@
+@@ -635,6 +740,8 @@ export function createTestdriverBridge({ page, session }) {
    }
-
+ 
    function reset() {
 +    logging = false;
++    touches.clear();
      state.x = 0;
      state.y = 0;
      state.buttons = 0;
