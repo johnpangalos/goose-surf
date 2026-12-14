@@ -129,6 +129,30 @@ recursive fn page_error(es: Es&, e: Val) {
     event_close(es);
 }
 
+fn symbol_text(es: Es&, sym: i64) -> i64 {
+    let start = es.units.len;
+    push_ascii(es.units, "Symbol(");
+    let desc = es.syms[sym].desc;
+    if desc >= 0 { units_add(es, desc); }
+    es.units.push(41);
+    return str_from_tail(es, start);
+}
+// CDP retains the format string. Only convert symbols for %s and numeric
+// placeholders, leaving object previews and unformatted arguments intact.
+fn console_format_code(es: const Es&, fmt: Str, pos: i64&) -> i64 {
+    while pos + 1 < fmt.len {
+        let c = es.units[fmt.start + pos];
+        pos += 1;
+        if c != '%' { continue; }
+        let code = es.units[fmt.start + pos] as i64;
+        if code == '%' { pos += 1; continue; }
+        if code == 's' || code == 'd' || code == 'i' || code == 'f' || code == 'o' || code == 'O' || code == 'c' {
+            pos += 1;
+            return code;
+        }
+    }
+    return 0;
+}
 // Console calls become Runtime.consoleAPICalled with live arguments.
 recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     if id == 1202 && argc > 0 && truthy(es, es.stack[ab]) { return; }
@@ -166,7 +190,23 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
         else if id == 1214 { what = "console.groupEnd"; }
         if what.len > 0 { let w = atom(es, what); out_remote_preview(es, v_str(w), group); }
     }
-    for i in first..argc { if i > first { out(es, ","); } out_remote_preview(es, es.stack[ab + i], group); }
+    var fmt = Str { start: 0, len: 0 };
+    if argc > first + 1 && es.stack[ab + first].k == VK_STR && id != 1208 && id != 1209 && id != 1216 {
+        fmt = es.strs[es.stack[ab + first].r];
+    }
+    var cursor: i64 = 0;
+    for i in first..argc {
+        var value = es.stack[ab + i];
+        if i > first {
+            out(es, ",");
+            let spec = console_format_code(es, fmt, cursor);
+            if value.k == VK_SYM {
+                if spec == 's' { value = v_str(symbol_text(es, value.r)); }
+                else if spec == 'd' || spec == 'i' || spec == 'f' { value = v_num(0.0 / 0.0); }
+            }
+        }
+        out_remote_preview(es, value, group);
+    }
     out(es, "],\"executionContextId\":"); out_int(es, realm_ctx(es));
     out(es, ",\"timestamp\":"); out_num(es, host_now_ms(es));
     out(es, ",\"stackTrace\":{\"callFrames\":[");
@@ -564,7 +604,7 @@ fn out_type_name(es: Es&, v: Val) {
     else if v.k == VK_STR { out(es, "string"); }
     else if v.k == VK_BIG { out(es, "bigint"); }
     else if v.k == VK_SYM { out(es, "symbol"); }
-    else if v.k == VK_OBJ && es.objs[v.r].callable { out(es, "function"); }
+    else if v.k == VK_OBJ && es.objs[v.r].callable && es.objs[v.r].cls != OC_PROXY { out(es, "function"); }
     else { out(es, "object"); }
 }
 fn subtype_of(es: const Es&, o: i64) -> const u8[:] {
@@ -585,30 +625,47 @@ fn subtype_of(es: const Es&, o: i64) -> const u8[:] {
     if c == OC_GENERATOR { return "generator"; }
     return "";
 }
-// Constructor name of an object, without running page code.
-fn ctor_name(es: Es&, o: i64) -> i64 {
+// Inspector access must not invoke proxy traps or accessor properties.
+fn preview_target(es: const Es&, o: i64) -> i64 {
     var p = o;
-    var guard_n: i64 = 0;
-    while p >= 0 && guard_n < 50 {
-        let c = own_prop(es, p, A_CONSTRUCTOR);
-        if c >= 0 && pv_k(es.props[c].v) == VK_OBJ {
-            let f: i64 = pv_r(es.props[c].v);
-            let np = own(es, f, A_NAME);
-            if np >= 0 && pv_k(es.props[np].v) == VK_STR { return pv_r(es.props[np].v); }
-        }
-        p = es.objs[p].proto;
-        guard_n += 1;
+    while es.objs[p].cls == OC_PROXY {
+        if es.objs[p].b < 0 { return -1; }
+        p = es.objs[p].a;
     }
-    return atom(es, "Object");
+    return p;
+}
+fn own_text(es: Es&, o: i64, key: i64) -> i64 {
+    let p = own_prop(es, o, key);
+    if p < 0 || (es.props[p].flags & PF_ACCESSOR) != 0 || pv_k(es.props[p].v) != VK_STR { return -1; }
+    return pv_r(es.props[p].v);
 }
 recursive fn out_description(es: Es&, o: i64) {
     let c = es.objs[o].cls;
+    if c == OC_PROXY {
+        let target = preview_target(es, o);
+        if target < 0 { out(es, "\"Proxy(null)\""); return; }
+        let name = ctor_name(es, target);
+        let start = es.units.len;
+        push_ascii(es.units, "Proxy("); units_add(es, name); es.units.push(41);
+        out_q(es, str_from_tail(es, start));
+        return;
+    }
     if es.objs[o].callable { let s = function_source(es, o); out_q(es, s); return; }
     if c == OC_ERROR {
-        let p = own_prop(es, o, A_STACK);
-        if p >= 0 && pv_k(es.props[p].v) == VK_STR { out_q(es, pv_r(es.props[p].v)); return; }
-        let s, ok = to_string(es, v_obj(o));
-        if ok { out_q(es, s); } else { out(es, "\"Error\""); }
+        let stack = own_text(es, o, A_STACK);
+        let name = own_text(es, o, A_NAME);
+        if stack >= 0 && name >= 0 && es.strs[name].len > 0 {
+            let text = es.strs[stack];
+            var end: i64 = 0;
+            while end < text.len && es.units[text.start + end] != 58 && es.units[text.start + end] != 10 { end += 1; }
+            // The VM captures a stack at construction. Keep user-supplied
+            // stacks intact when they have no generated constructor prefix.
+            if str_eq(es, str_slice(es, stack, 0, end), ctor_name(es, o)) {
+                let tail = str_slice(es, stack, end, text.len);
+                out_q(es, str_concat(es, name, tail));
+            } else { out_q(es, stack); }
+        } else if stack >= 0 { out_q(es, stack); }
+        else { out_q(es, ctor_name(es, o)); }
         return;
     }
     if c == OC_NODE {
@@ -667,13 +724,14 @@ recursive fn out_remote(es: Es&, v: Val, group: i64) {
         out(es, "n\",\"description\":\""); out_raw(es, t); out(es, "n\"");
     }
     else if v.k == VK_SYM {
-        out(es, ",\"description\":\"Symbol()\",\"objectId\":\"");
+        out(es, ",\"description\":"); out_q(es, symbol_text(es, v.r));
+        out(es, ",\"objectId\":\"");
         out_int(es, handle_new(es, v, group));
         out(es, "\"");
     }
     else if v.k == VK_OBJ {
         let sub = subtype_of(es, v.r);
-        if sub.len > 0 && !es.objs[v.r].callable { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
+        if sub.len > 0 && (!es.objs[v.r].callable || es.objs[v.r].cls == OC_PROXY) { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
         out(es, ",\"className\":"); out_q(es, ctor_name(es, v.r));
         out(es, ",\"description\":"); out_description(es, v.r);
         out(es, ",\"objectId\":\""); out_int(es, handle_new(es, v, group)); out(es, "\"");
@@ -683,17 +741,20 @@ recursive fn out_remote(es: Es&, v: Val, group: i64) {
 // RemoteObject with a preview of its properties.
 recursive fn out_remote_preview(es: Es&, v: Val, group: i64) {
     out_remote(es, v, group);
-    if v.k != VK_OBJ || es.objs[v.r].callable { return; }
-    let cls = es.objs[v.r].cls;
-    if cls != OC_PLAIN && cls != OC_ARRAY { return; }
+    if v.k != VK_OBJ { return; }
+    let target = preview_target(es, v.r);
+    if target < 0 { return; }
+    let cls = es.objs[target].cls;
+    if cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_ERROR { return; }
     var limit: i64 = 5;
     if cls == OC_ARRAY { limit = 100; }
     es.out.resize(es.out.len - 1);
     out(es, ",\"preview\":{\"type\":\"object\"");
-    if cls == OC_ARRAY { out(es, ",\"subtype\":\"array\""); }
+    let sub = subtype_of(es, v.r);
+    if sub.len > 0 { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
     out(es, ",\"description\":"); out_description(es, v.r);
     let mark = es.ktmp.len;
-    own_keys_prefix(es, v.r, true, false, true, limit+1);
+    own_keys_prefix(es, target, true, false, cls != OC_ERROR, limit+1);
     let n = es.ktmp.len - mark;
     out(es, ",\"overflow\":"); out_bool(es, n > limit);
     out(es, ",\"properties\":[");
@@ -704,9 +765,9 @@ recursive fn out_remote_preview(es: Es&, v: Val, group: i64) {
         var x = v_undef();
         var accessor = false;
         let idx = str_index(es, key);
-        if cls == OC_ARRAY && idx >= 0 { x = el_get(es, v.r, idx); }
+        if cls == OC_ARRAY && idx >= 0 { x = el_get(es, target, idx); }
         else {
-            let p = own_prop(es, v.r, key);
+            let p = own_prop(es, target, key);
             if p >= 0 {
                 let pr = es.props[p];
                 let acc = prop_access(pr);
@@ -724,7 +785,7 @@ recursive fn out_remote_preview(es: Es&, v: Val, group: i64) {
             if es.objs[x.r].callable { out(es, "\"\""); } else { out_description(es, x.r); }
             let sub = subtype_of(es, x.r);
             if sub.len > 0 && !es.objs[x.r].callable { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
-        } else if x.k == VK_SYM { out(es, "\"Symbol()\""); }
+        } else if x.k == VK_SYM { out_q(es, symbol_text(es, x.r)); }
         else {
             let s, ok = to_string(es, x);
             if ok { out_q(es, s); } else { out(es, "\"\""); }
@@ -741,7 +802,7 @@ recursive fn out_by_value(es: Es&, v: Val, group: i64) -> bool {
     if !ok { return false; }
     out(es, "{\"type\":\""); out_type_name(es, v); out(es, "\"");
     let sub = subtype_of(es, v.r);
-    if sub.len > 0 && !es.objs[v.r].callable { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
+    if sub.len > 0 && (!es.objs[v.r].callable || es.objs[v.r].cls == OC_PROXY) { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
     out(es, ",\"className\":"); out_q(es, ctor_name(es, v.r));
     out(es, ",\"description\":"); out_description(es, v.r);
     out(es, ",\"value\":");
@@ -840,7 +901,7 @@ recursive fn out_exception(es: Es&, e: Val, group: i64) {
     out(es, "{\"exceptionId\":"); out_int(es, es.exc_seq);
     out(es, ",\"text\":\"Uncaught\"");
     var st: i64 = -1;
-    if e.k == VK_OBJ && es.objs[e.r].cls == OC_ERROR { let sv, ok = get(es, e, A_STACK); if ok && sv.k == VK_STR { st = sv.r; } }
+    if e.k == VK_OBJ && es.objs[e.r].cls == OC_ERROR { st = own_text(es, e.r, A_STACK); }
     let mark = es.units.len;
     var text = Str { start: mark, len: 0 };
     if st >= 0 { text = es.strs[st]; }
@@ -857,7 +918,8 @@ recursive fn out_exception(es: Es&, e: Val, group: i64) {
         out(es, ",\"stackTrace\":{\"callFrames\":[]"); out_async_parents(es); out(es, "}");
     }
     out(es, ",\"exception\":");
-    out_remote(es, e, group);
+    if e.k == VK_OBJ && es.objs[e.r].cls == OC_ERROR { out_remote_preview(es, e, group); }
+    else { out_remote(es, e, group); }
     out(es, "}");
 }
 

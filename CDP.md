@@ -137,7 +137,17 @@ two domains keep at most 200 messages and 131,072 UTF-16 units of
 serialized event parameters. Messages over 65,536 units go to live
 subscribers only. Console calls retain argument types and object previews.
 Object handles depend on the originating execution context and their
-object group.
+object group. Error previews include own properties such as `name`, even
+when the name is empty. Proxy previews inspect the target without running
+its traps. Console events keep the format string as the first argument.
+For example, `console.log("%i", Symbol())` sends a numeric `NaN` as the
+second argument, while `console.dirxml` leaves formatting to the client.
+
+The [WPT driver](test/wpt-testdriver.patch) adapts CDP console events to
+the current window’s `log.entryAdded` test hook. It supports the console
+fixtures’ subscriptions and text formatting. The browser does not expose
+a WebDriver BiDi endpoint.
+
 The [replay check](test/playwright-features.mjs) verifies messages before,
 during and after a subscription against Chromium.
 

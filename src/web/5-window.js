@@ -155,7 +155,10 @@ expose('requestAnimationFrame', cb => {
 expose('cancelAnimationFrame', id => { raf.delete(id); rafOff.add(id); });
 expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
 expose('cancelIdleCallback', id => clearTimeout(id));
-expose('reportError', e => report(e));
+expose('reportError', function reportError(e) {
+  if (!arguments.length) throw new TypeError('reportError requires an argument');
+  report(e, true);
+});
 // What postMessage of a window was asked: [origin, objects to move].
 const postArgs = (args, what) => {
   need(1, args, "'postMessage' on 'Window'");

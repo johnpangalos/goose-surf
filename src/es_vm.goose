@@ -79,20 +79,52 @@ fn push_place(es: Es&, out: u16[>..]&, pos: i64) {
     if k < 0 { return; }
     out.push(58 as u16); push_int(out, line); out.push(58 as u16); push_int(out, col);
 }
+// Constructor name of an object, without running page code.
+fn ctor_name(es: Es&, o: i64) -> i64 {
+    var p = o;
+    var guard_n: i64 = 0;
+    while p >= 0 && guard_n < 50 {
+        let c = own_prop(es, p, A_CONSTRUCTOR);
+        if c >= 0 && (es.props[c].flags & PF_ACCESSOR) == 0 && pv_k(es.props[c].v) == VK_OBJ {
+            let f: i64 = pv_r(es.props[c].v);
+            let np = own(es, f, A_NAME);
+            if np >= 0 && (es.props[np].flags & PF_ACCESSOR) == 0 && pv_k(es.props[np].v) == VK_STR { return pv_r(es.props[np].v); }
+        }
+        p = es.objs[p].proto;
+        guard_n += 1;
+    }
+    return atom(es, "Object");
+}
 fn push_stack(es: Es&, out: u16[>..]&, from: i64) {
     var fi = from;
     var n: i64 = 0;
     while fi >= 0 && n < 10 {
-        let t = es.frames[fi].tmpl;
-        let fr_new = es.frames[fi].construct;
-        let pos = code_pos(es, t, es.frames[fi].pc);
+        let frame = es.frames[fi];
+        let t = frame.tmpl;
+        let pos = code_pos(es, t, frame.pc);
         fi -= 1;
         if is_prelude(es, t) { continue; }
         n += 1;
         push_ascii(out, "\n    at ");
         let nm = es.tmpls[t].name;
         if nm >= 0 && es.strs[nm].len > 0 {
-            if fr_new { push_ascii(out, "new "); }
+            if frame.construct { push_ascii(out, "new "); }
+            else {
+                let receiver = frame.thisv;
+                if receiver.k == VK_OBJ && es.objs[receiver.r].cls == OC_PLAIN {
+                    let proto = es.objs[receiver.r].proto;
+                    let method = if proto >= 0 && proto != P_OBJECT { own_prop(es, proto, nm) } else { -1 };
+                    if method >= 0 && (es.props[method].flags & PF_ACCESSOR) == 0 &&
+                        pv_k(es.props[method].v) == VK_OBJ && pv_r(es.props[method].v) == frame.fobj {
+                        let owner = ctor_name(es, proto);
+                        if owner != atom(es, "Object") && es.strs[owner].len > 0 {
+                            let name = es.strs[owner];
+                            out.append(es.units[name.start..name.start + name.len]);
+                            out.push(46);
+                        }
+                    }
+                }
+            }
             let s = es.strs[nm];
             for i in s.len { out.push(es.units[s.start + i]); }
             push_ascii(out, " ("); push_place(es, out, pos); push_ascii(out, ")");

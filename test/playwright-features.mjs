@@ -5692,6 +5692,39 @@ T.violationReports = async ({page,context}) => {
     assert.equal(received.length, 0);
   } finally { await first.detach(); await other.detach(); }
 };
+T.consoleDiagnostics = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  const logs = [], exceptions = [];
+  c.on('Runtime.consoleAPICalled', event => logs.push(event));
+  c.on('Runtime.exceptionThrown', ({exceptionDetails}) => exceptions.push(exceptionDetails));
+  try {
+    await c.send('Runtime.enable');
+    await page.evaluate(() => {
+      const trap = () => { window.observed = true; };
+      console.log(new Proxy({x:1}, {ownKeys:trap, get:trap}));
+      console.log('%s %i', Symbol('example'), Symbol('example'));
+      for (const name of ['Custom', '']) {
+        const error = new Error('test');
+        error.name = name;
+        reportError(error);
+      }
+    });
+    assert.equal(await page.evaluate(() => !!window.observed), false);
+    const proxy = logs[0].args[0];
+    assert.equal(proxy.subtype, 'proxy');
+    assert.equal(proxy.description, 'Proxy(Object)');
+    assert.equal(proxy.preview.properties.find(p => p.name === 'x').value, '1');
+    assert.equal(logs[1].args[1].value, 'Symbol(example)');
+    assert.equal(logs[1].args[2].unserializableValue, 'NaN');
+    assert.deepEqual(exceptions.map(({exception}) =>
+      exception.preview.properties.find(p => p.name === 'name').value), ['Custom', '']);
+    for (const {exception, stackTrace} of exceptions) {
+      assert.equal(exception.subtype, 'error');
+      assert.match(exception.description, /: test\n/);
+      assert.ok(stackTrace.callFrames[0].columnNumber > 0);
+    }
+  } finally { await c.detach(); }
+};
 T.diagnosticReplay = async ({page,context}) => {
   await page.goto(base+'/');
   const log = async label => page.evaluate(async label => {

@@ -243,12 +243,14 @@ const errorPlace = e => {
   try { m = e && typeof e === 'object' && typeof e.stack === 'string' && /^\s+at (?:[^\n]* \()?([^\n(]*):(\d+):(\d+)\)?$/m.exec(e.stack); } catch {}
   return m ? [m[1] === '<anonymous>' ? '' : m[1], +m[2], +m[3]] : $.thrownAt() || ['', 0, 0];
 };
-const report = e => {
+const report = (e, explicit = false) => {
   if (K.reporting) return;
   K.reporting = true;
   try {
-    const at = errorPlace(e);
-    const ev = new ErrorEvent('error', { cancelable: true, message: e && e.message !== undefined ? 'Uncaught ' + (e.name || 'Error') + ': ' + e.message : 'Uncaught ' + String(e), filename: at[0] || K.url || '', lineno: at[1], colno: at[2], error: e });
+    const at = explicit ? $.thrownAt(e, true) : errorPlace(e);
+    const message = explicit ? (at[3] ?? String(e)) :
+      e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e);
+    const ev = new ErrorEvent('error', { cancelable: true, message: 'Uncaught ' + message, filename: at[0] || K.url || '', lineno: at[1], colno: at[2], error: e });
     ev[EV].trusted = true;
     dispatch(G, ev);
     if (!ev.defaultPrevented) $.report(e);

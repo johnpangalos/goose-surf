@@ -1682,13 +1682,37 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if a0.k == VK_BOOL && a0.r != 0 { return v_int(es.element_ver), true; }
         return v_int(es.dom_ver), true;
     }
-    if id == 1569 { // thrownAt(error): the URL, line and column of what was thrown last, if that's a script that doesn't parse's error (or no error)
-        if a0.k == VK_OBJ && a0.r != es.syntax_error { return v_null(), true; }
-        let k, line, col = source_place(es, es.thrown_pos);
-        if k < 0 { return v_null(), true; }
+    if id == 1569 { // thrownAt(error, explicit): reportError has a caller but no throw.
+        var pos = es.thrown_pos;
+        let explicit = truthy(es, a1);
+        if explicit {
+            var i = es.fp - 1;
+            pos = -1;
+            while i >= 0 {
+                let frame = es.frames[i];
+                if !is_prelude(es, frame.tmpl) { pos = code_pos(es, frame.tmpl, frame.pc); break; }
+                i -= 1;
+            }
+        } else if a0.k == VK_OBJ && a0.r != es.syntax_error { return v_null(), true; }
+        let k, line, col = source_place(es, pos);
+        if k < 0 && !explicit { return v_null(), true; }
         let l = array_new(es);
-        if es.srcs[k].url >= 0 { el_push(es, l, v_str(es.srcs[k].url)); } else { el_push(es, l, v_str(A_EMPTY)); }
+        if k >= 0 && es.srcs[k].url >= 0 { el_push(es, l, v_str(es.srcs[k].url)); } else { el_push(es, l, v_str(A_EMPTY)); }
         el_push(es, l, v_int(line)); el_push(es, l, v_int(col));
+        // Reporting an arbitrary value must not call its getters or toString.
+        if explicit && a0.k == VK_OBJ {
+            var message = atom(es, "[object Object]");
+            if es.objs[a0.r].cls == OC_ERROR {
+                let name = own_text(es, a0.r, A_NAME);
+                let detail = own_text(es, a0.r, A_MESSAGE);
+                message = if name >= 0 { name } else { ctor_name(es, a0.r) };
+                if detail >= 0 && es.strs[detail].len > 0 {
+                    if es.strs[message].len > 0 { message = str_concat(es, message, atom(es, ": ")); }
+                    message = str_concat(es, message, detail);
+                }
+            }
+            el_push(es, l, v_str(message));
+        }
         return v_obj(l), true;
     }
     if id == 1572 { // top(node, on): puts an element on top of the top layer, or takes it out
