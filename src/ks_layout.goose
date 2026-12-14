@@ -2199,6 +2199,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.ih = ih;
     if legend >= 0 { box_relink(es, b, legend, legend_at); }
     if lines > 0 && es.clamp_over && es.clamp_box >= 0 { content = clamp_lines(es, b); }
+    if content == 0.0 && !anon && kind == BX_BLOCK && es.boxes[b].node >= 0 && sel_writable(es, es.boxes[b].node) { content = line_height(es, st); }
     let sz_less = if !anon && (fl & LF_NON_BFC_STYLE) == 0 { sizeless(es, b) } else { 0 };
     if sz_less & 2 != 0 { content = 0.0; }
     // a marker beside nothing still has its line

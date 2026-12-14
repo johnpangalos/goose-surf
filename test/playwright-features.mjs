@@ -8188,6 +8188,57 @@ T.dragAcrossFrames = async ({page}) => {
   assert.deepEqual(await child.evaluate(()=>log),[]);
   assert.deepEqual(await page.evaluate(()=>log.at(-1)),['end','none']);
 };
+T.editableAndUndo = async ({ page }) => {
+  await page.setContent(`
+    <div id=ed contenteditable="true"></div>
+    <div id=ed2 contenteditable="true"></div>
+    <input id=inp>
+    <div id=host></div>
+    <iframe id=fr srcdoc="<input id=fi>"></iframe>
+  `);
+  await page.evaluate(() => {
+    const sr = host.attachShadow({ mode: 'open' });
+    sr.innerHTML = '<div id=se contenteditable="true"><p>world</p></div>';
+  });
+  await page.focus('iframe');
+  await page.fill('#ed', 'hello\nworld');
+  assert.equal(await page.locator('#ed').innerText(), 'hello\nworld');
+  await page.locator('#ed2').type('123');
+  assert.equal(await page.textContent('#ed2'), '123');
+  await page.keyboard.press('Control+KeyZ');
+  assert.equal(await page.textContent('#ed2'), '');
+  await page.keyboard.press('Shift+Control+KeyZ');
+  assert.equal(await page.textContent('#ed2'), '123');
+  // Shadow DOM nested contenteditable starts at beginning
+  await page.locator('#host >> #se').type('hi ');
+  assert.equal(await page.locator('#host >> #se').textContent(), 'hi world');
+  // InputEvent.getTargetRanges() and beforeinput prevention
+  await page.evaluate(() => {
+    window.seen = [];
+    ed.innerHTML = '<p>abc</p>';
+    ed.addEventListener('beforeinput', e => {
+      const r = e.getTargetRanges();
+      window.seen.push([e.inputType, r.length, r[0]?.startOffset, r[0]?.endOffset]);
+      if (e.data === 'X') { e.preventDefault(); ed.textContent = 'handled'; }
+    });
+    ed.focus();
+    const sel = getSelection();
+    sel.collapse(ed.firstChild.firstChild, 2);
+  });
+  await page.keyboard.press('Backspace');
+  assert.equal(await page.textContent('#ed'), 'ac');
+  assert.deepEqual(await page.evaluate(() => seen[0]), ['deleteContentBackward', 1, 1, 2]);
+  await page.locator('#ed').fill('X');
+  assert.equal(await page.textContent('#ed'), 'handled');
+  // TextEvent surface
+  assert.deepEqual(await page.evaluate(() => {
+    let threw = false;
+    try { new TextEvent('textInput'); } catch (e) { threw = e instanceof TypeError; }
+    const e = document.createEvent('TextEvent');
+    e.initTextEvent('foo');
+    return [threw, e.data];
+  }), [true, 'undefined']);
+};
 T.ariaNotify = async ({ page, context }) => {
   await page.setContent('<div id=d>hello</div>');
   const surface = await page.evaluate(() => {

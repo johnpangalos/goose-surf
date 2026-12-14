@@ -1087,8 +1087,8 @@ function getActiveRange() {
     || [Node.TEXT_NODE, Node.ELEMENT_NODE].indexOf(ret.endContainer.nodeType) == -1
     || !ret.startContainer.ownerDocument
     || !ret.endContainer.ownerDocument
-    || !isDescendant(ret.startContainer, ret.startContainer.ownerDocument)
-    || !isDescendant(ret.endContainer, ret.endContainer.ownerDocument)) {
+    || !ret.startContainer.isConnected
+    || !ret.endContainer.isConnected) {
         throw "Invalid active range; test bug?";
     }
     return ret;

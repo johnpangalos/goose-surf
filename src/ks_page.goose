@@ -664,8 +664,18 @@ recursive fn out_description(es: Es&, o: i64) {
                 let tail = str_slice(es, stack, end, text.len);
                 out_q(es, str_concat(es, name, tail));
             } else { out_q(es, stack); }
-        } else if stack >= 0 { out_q(es, stack); }
-        else { out_q(es, ctor_name(es, o)); }
+        } else if stack >= 0 && es.strs[stack].len > 0 { out_q(es, stack); }
+        else {
+            let nm = if name >= 0 && es.strs[name].len > 0 { name } else { ctor_name(es, o) };
+            let msg = own_text(es, o, A_MESSAGE);
+            if msg >= 0 && es.strs[msg].len > 0 {
+                let u0 = es.units.len;
+                units_add(es, nm);
+                push_ascii(es.units, ": ");
+                units_add(es, msg);
+                out_q(es, str_from_tail(es, u0));
+            } else { out_q(es, nm); }
+        }
         return;
     }
     if c == OC_NODE {

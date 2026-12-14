@@ -1,6 +1,8 @@
 --- a/wpt-testdriver.mjs
 +++ b/wpt-testdriver.mjs
-@@ -221,6 +221,6 @@
+@@ -219,10 +219,10 @@
+   // Park a resolver, queue the request, ring the doorbell. The
+   // binding may be absent (never registered) or refuse to send at
    // module-init scope — wpt-exec's poll drains the same queue.
 -  const request = (action, args) => {
 +  const request = (action, args, element) => {
@@ -9,7 +11,11 @@
 -      td.pending[id] = { resolve, reject };
 +      td.pending[id] = { resolve, reject, element };
        td.queue.push({ id, action, args });
-@@ -293,2 +293,29 @@
+       try {
+         const ring = globalThis.` +
+@@ -291,6 +291,33 @@
+
+   const install = (v) => {
      if (!v || typeof v !== "object") return;
 +    // Current-window console events only. The runner receives the actual
 +    // arguments from Runtime.consoleAPICalled, without replacing console.
@@ -39,7 +45,31 @@
 +    v.get_computed_label = element => request("label", {}, element);
 +    v.get_computed_role = element => request("role", {}, element);
      v.click = function (element, coords) {
-@@ -564,2 +591,29 @@
+       return request("click", {
+         x: coords ? coords.x : 0,
+@@ -442,7 +469,8 @@
+   }
+
+   async function keyDown(value) {
+-    const k = resolveKey(value);
++    const k = { ...resolveKey(value) };
++    if ((state.modifiers & MOD_SHIFT) && /^[a-z]$/.test(k.key)) { k.key = k.key.toUpperCase(); if (k.text) k.text = k.text.toUpperCase(); }
+     const bit = MODIFIER_BIT[k.key];
+     const repeat = state.heldKeys.has(value);
+     state.heldKeys.add(value);
+@@ -473,7 +501,8 @@
+   }
+
+   async function keyUp(value) {
+-    const k = resolveKey(value);
++    const k = { ...resolveKey(value) };
++    if ((state.modifiers & MOD_SHIFT) && /^[a-z]$/.test(k.key)) k.key = k.key.toUpperCase();
+     const bit = MODIFIER_BIT[k.key];
+     state.heldKeys.delete(value);
+     if (bit) {
+@@ -562,9 +591,58 @@
+     }
+   }
 
 +  let logging = false;
 +  session.on("Runtime.consoleAPICalled", ({ type, args, executionContextId }) => {
@@ -69,7 +99,7 @@
 +  });
 +
    async function perform(item) {
-@@ -567,2 +621,24 @@
+     const args = item.args || {};
      switch (item.action) {
 +      case "console":
 +        logging = !!args.enabled;
@@ -94,14 +124,22 @@
 +        }
 +      }
        case "click":
-@@ -584,4 +660,4 @@
+         return click(args.x ?? 0, args.y ?? 0);
+       case "send_keys":
+@@ -582,8 +660,8 @@
+     return JSON.stringify(t.queue.splice(0));
+   })()`;
 
 -  function settleSource(id, error) {
 -    const tail = error ? `p.reject(new Error(${JSON.stringify(error)}))` : "p.resolve()";
 +  function settleSource(id, error, result) {
 +    const tail = error ? `p.reject(new Error(${JSON.stringify(error)}))` : `p.resolve(${JSON.stringify(result)})`;
      return `(() => {
-@@ -617,5 +693,5 @@
+       const t = globalThis.__ks_td;
+       const p = t && t.pending[${id}];
+@@ -615,9 +693,9 @@
+           continue;
+         }
          for (const item of items) {
 -          let error = null;
 +          let error = null, result;
@@ -109,12 +147,22 @@
 -            await perform(item);
 +            result = await perform(item);
            } catch (err) {
-@@ -627,3 +703,3 @@
+             error = `testdriver ${item.action} failed: ${String((err && err.message) || err).slice(
+               0,
+@@ -625,7 +703,7 @@
+             )}`;
+           }
            try {
 -            await page.evaluate(settleSource(item.id, error));
 +            await page.evaluate(settleSource(item.id, error, result));
            } catch {}
-@@ -637,2 +713,3 @@
+         }
+       } while (pendingWake);
+@@ -635,6 +713,7 @@
+   }
+
    function reset() {
 +    logging = false;
      state.x = 0;
+     state.y = 0;
+     state.buttons = 0;

@@ -168,6 +168,16 @@ const subEvent = (name, Base, fields, extra) => {
       if (aimed && d.source !== null && !($.isNode(d.source) && $.kind(d.source) === 1)) throw new TypeError(`Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`);
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
       if (name === 'MouseEvent' && init && init[HIT_PSEUDO]) this[EV].pseudo = init[HIT_PSEUDO];
+      if (name === 'InputEvent') {
+        const tr = [];
+        if (init && init.targetRanges !== undefined) {
+          for (const r of init.targetRanges) {
+            if (!r || !(r instanceof G.StaticRange)) throw new TypeError("Failed to construct 'InputEvent': Failed to read the 'targetRanges' property from 'InputEventInit': Failed to convert value to 'StaticRange'.");
+            tr.push(r);
+          }
+        }
+        hide(this, TARGET_RANGES, tr);
+      }
       if (init && keys.includes('ctrlKey')) { const on = MODIFIERS.filter(m => init['modifier' + m]); if (on.length) hide(this, MODIFIER, on); }
     }
   } })[name];
@@ -216,7 +226,44 @@ for (const [k, v] of [['DOM_DELTA_PIXEL', 0], ['DOM_DELTA_LINE', 1], ['DOM_DELTA
 const DragEvent = subEvent('DragEvent', MouseEvent, { dataTransfer: null });
 const KEY_PLACES = { DOM_KEY_LOCATION_STANDARD: 0, DOM_KEY_LOCATION_LEFT: 1, DOM_KEY_LOCATION_RIGHT: 2, DOM_KEY_LOCATION_NUMPAD: 3 };
 const KeyboardEvent = subEvent('KeyboardEvent', UIEvent, { key: '', code: '', location: 0, repeat: false, isComposing: false, keyCode: 0, charCode: 0, which: 0, ...MODS }, { ...modState, initKeyboardEvent: initMethod('initKeyboardEvent', ['view', 'key', 'location', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey']) });
-const InputEvent = subEvent('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null }, { getTargetRanges() { return []; } });
+const TARGET_RANGES = $.symbol('target ranges');
+const shadowVisible = (node, listenerTarget) => {
+  if (!listenerTarget || !$.isNode(listenerTarget)) return true;
+  let r = $.root(node);
+  while ($.kind(r) === 11) {
+    const lr = $.root(listenerTarget);
+    if (r === lr) return true;
+    const host = $.hostOf(r);
+    if (!host) return false;
+    r = $.root(host);
+  }
+  return true;
+};
+const InputEvent = subEvent('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null }, {
+  getTargetRanges() {
+    if (!this || !this[TARGET_RANGES]) throw new TypeError('Illegal invocation');
+    const ev = this[EV];
+    if (ev.trusted && !ev.dispatching) return [];
+    const list = this[TARGET_RANGES];
+    if (!list.length) return [];
+    if (ev.dispatching && ev.current) {
+      const cur = ev.current;
+      for (const r of list) {
+        const sr = $.root(r.startContainer);
+        if ($.kind(sr) === 11) {
+          let ok = false;
+          for (let c = cur; c && $.isNode(c); ) {
+            const cr = $.root(c);
+            if (cr === sr) { ok = true; break; }
+            c = $.kind(cr) === 11 ? $.hostOf(cr) : null;
+          }
+          if (!ok) return [];
+        }
+      }
+    }
+    return list.slice();
+  },
+});
 for (const o of [KeyboardEvent, KeyboardEvent.prototype]) for (const k of Object.keys(KEY_PLACES)) Object.defineProperty(o, k, { value: KEY_PLACES[k], enumerable: true });
 const FocusEvent = subEvent('FocusEvent', UIEvent, { relatedTarget: null });
 const SubmitEvent = subEvent('SubmitEvent', Event, { submitter: null, agentInvoked: false }, { respondWith(p) { need(1, arguments, "'respondWith' on 'SubmitEvent'"); K.formAnswered(this.target, Promise.resolve(p)); } });
@@ -284,10 +331,27 @@ subEvent('FormDataEvent', Event, { formData: null });
 subEvent('MediaQueryListEvent', Event, { media: '', matches: false });
 const DeviceOrientationEvent = subEvent('DeviceOrientationEvent', Event, { alpha: null, beta: null, gamma: null, absolute: false });
 const DeviceMotionEvent = subEvent('DeviceMotionEvent', Event, { acceleration: null, accelerationIncludingGravity: null, rotationRate: null, interval: 0 });
-const TextEvent = subEvent('TextEvent', UIEvent, { data: '' }, { initTextEvent: initMethod('initTextEvent', ['view', 'data']) });
+const TEXT_EVENT_KEY = $.symbol('text event');
+class TextEvent extends UIEvent {
+  constructor(k, type, init) {
+    if (k !== TEXT_EVENT_KEY) throw new TypeError('Illegal constructor');
+    super(type, init);
+    const d = this[DATA] || hide(this, DATA, {});
+    d.data = member('data', init ? init.data : undefined, '');
+  }
+  get data() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return this[DATA].data; }
+  initTextEvent(type, bubbles = false, cancelable = false, view = null, data = 'undefined') {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'initTextEvent': 1 argument required, but only 0 present.");
+    if (!initEvent(this, type, bubbles, cancelable)) return;
+    this[DATA].view = member('view', view, null);
+    this[DATA].data = str(data);
+  }
+}
+Object.defineProperty(TextEvent, 'length', { value: 0, configurable: true });
+tag(TextEvent, 'TextEvent');
+K.newTextEvent = (type, init) => new TextEvent(TEXT_EVENT_KEY, type, init);
 subEvent('SecurityPolicyViolationEvent', Event, {});
 // document.createEvent's names for them.
-Object.defineProperty(TextEvent, 'length', {value:0});
 const CREATABLE = { beforeunloadevent: BeforeUnloadEvent, compositionevent: CompositionEvent, customevent: CustomEvent, devicemotionevent: DeviceMotionEvent, deviceorientationevent: DeviceOrientationEvent, dragevent: DragEvent, event: Event, events: Event, focusevent: FocusEvent, hashchangeevent: HashChangeEvent, htmlevents: Event, keyboardevent: KeyboardEvent, messageevent: MessageEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, storageevent: StorageEvent, svgevents: Event, textevent: TextEvent, touchevent: TouchEvent, uievent: UIEvent, uievents: UIEvent };
 
 // Where an error is from: a URL, line and column.
