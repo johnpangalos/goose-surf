@@ -1945,6 +1945,7 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool, scr
     es.h.end = s.start + s.len;
     es.h.final = true;
     es.h.frag = true;
+    es.h.scripting = es.h.scripting && scripts;
     if ctx < 0 {
         es.h.frag = false;
         loop { if h_run(es) < 0 { break; } }
@@ -1956,7 +1957,6 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool, scr
         return q;
     }
     es.h.quirks = quirks;
-    es.h.scripting = es.h.scripting && scripts;
     es.h.ctx = ctx;
     es.h.ctx_ns = ns;
     let c = tag_code(es, ctx);

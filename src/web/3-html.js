@@ -393,7 +393,7 @@ onHandlers(Document.prototype, [...ON, 'readystatechange', 'visibilitychange', '
 $.proto(-19, HTMLDocument.prototype);
 const htmlDocument = (html, url) => {
   const was = $.quirks(), d = newDocument(HTMLDocument.prototype, { xml: false, type: 'text/html', url: url || K.url, quirks: false });
-  if (html !== null) { const q = $.parse(d, null, html); d[DOC].quirks = !!q; $.quirks(was); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); }
+  if (html !== null) { const q = $.parse(d, null, html, 0, false); d[DOC].quirks = !!q; $.quirks(was); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); }
   return d;
 };
 class DOMImplementation {

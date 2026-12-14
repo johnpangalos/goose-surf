@@ -366,7 +366,7 @@ const ORB_NEVER_SNIFFED = new Set([
 ]);
 const isOrbNeverSniffed = mime => mime.startsWith('font/') || ORB_NEVER_SNIFFED.has(mime);
 const isOrbBlocklisted = mime => mime === 'text/html' || mime === 'text/xml' || mime === 'application/xml' ||
-  mime.endsWith('+xml') || mime === 'application/json' || mime === 'text/json' ||
+  (mime.endsWith('+xml') && mime !== 'image/svg+xml') || mime === 'application/json' || mime === 'text/json' ||
   mime.endsWith('+json') || mime === 'text/plain';
 const hasMediaMagic = b => {
   if (b.length < 4) return false;

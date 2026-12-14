@@ -1277,14 +1277,21 @@ const innerFragment = v => {
 };
 const datasetOf = el => cached(el, 'dataset', () => {
   const name = k => (typeof k !== 'string' || /-[a-z]/.test(k) ? null : 'data-' + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()));
-  const at = k => { const n = name(k); return n === null ? null : $.attr(el, n); };
+  const at = k => { const n = name(k); if (n === null) return null; const x = findAttrNS(el, null, n); return x ? x.value : null; };
+  const put = (k, v) => {
+    const n = name(k);
+    if (n === null) fail('SyntaxError', `Failed to set a named property '${k}' on 'DOMStringMap': '${k}' is not a valid property name.`);
+    if (!okAttrName(n)) badChar(`Failed to set a named property '${k}' on 'DOMStringMap': '${n}' is not a valid attribute name.`);
+    const x = findAttrNS(el, null, n);
+    putAttr(el, x || { name: n, local: n, i: 0, ns: null }, str(v));
+  };
   return new Proxy(Object.create(DOMStringMap.prototype), {
     get: (t, k) => { const v = at(k); return v === null ? t[k] : v; },
-    set: (t, k, v) => { if (typeof k === 'symbol') { t[k] = v; return true; } const n = name(k); if (n === null) fail('SyntaxError', `Failed to set a named property '${k}' on 'DOMStringMap': '${k}' is not a valid property name.`); el.setAttribute(n, v); return true; },
-    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); const n = name(k); if (n === null) fail('SyntaxError', `Failed to set a named property '${k}' on 'DOMStringMap': '${k}' is not a valid property name.`); el.setAttribute(n, d.value); return true; },
+    set: (t, k, v) => { if (typeof k === 'symbol') { t[k] = v; return true; } put(k, v); return true; },
+    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); put(k, d.value); return true; },
     has: (t, k) => at(k) !== null || k in t,
-    deleteProperty: (t, k) => { const n = name(k); if (n !== null) el.removeAttribute(n); else if (typeof k === 'symbol') delete t[k]; return true; },
-    ownKeys: t => [...$.attrNames(el).filter(n => /^data-[^A-Z]*$/.test(n)).map(n => n.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())), ...Reflect.ownKeys(t)],
+    deleteProperty: (t, k) => { const n = name(k); if (n !== null) { const x = findAttrNS(el, null, n); if (x) dropAttr(el, x); } else if (typeof k === 'symbol') delete t[k]; return true; },
+    ownKeys: t => [...attrsOf(el).filter(a => a.i === 0 && /^data-[^A-Z]*$/.test(a.local)).map(a => a.local.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())), ...Reflect.ownKeys(t)],
     getOwnPropertyDescriptor: (t, k) => { const v = at(k); return v === null ? Reflect.getOwnPropertyDescriptor(t, k) : { value: v, writable: true, enumerable: true, configurable: true }; },
   });
 });
