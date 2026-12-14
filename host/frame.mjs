@@ -529,14 +529,14 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
+    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '';
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, streaming, crossed });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, streaming, crossed });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -562,6 +562,7 @@ export class Frame {
         csp = header('content-security-policy');
         policy = header('referrer-policy').join().split(',').pop().trim();
         refresh = header('refresh')[0];
+        lang = header('content-language')[0] || '';
         mime = r.mime || 'text/html';
         return true;
       };
@@ -679,7 +680,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, streaming = false, crossed = false }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', streaming = false, crossed = false }) {
     const { page } = this;
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
     if (this.watchSwap && this.engine && !keep) {
@@ -729,6 +730,7 @@ export class Frame {
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
+        ...(lang ? { lang } : {}),
         ...(streaming ? {documentStream:loaderId} : {}),
         ...(page.context.services ? {service:page.context.services.commit(this)} : {}),
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),

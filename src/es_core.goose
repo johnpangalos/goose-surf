@@ -115,12 +115,14 @@ const OC_WEAKSET: i64 = 20;
 const OC_PROXY: i64 = 21;
 const OC_WEAKREF: i64 = 23; // pv holds a weak target, cleared before slot reuse
 const OC_FINALIZATION: i64 = 24; // pv = callback, elements = triples of target, holdings and token
+const OC_WASM_OBJ: i64 = 25;     // exported WebAssembly GC struct/array object
 const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
 
 struct Obj {
     proto: i32 = -1,
     cls: i8 = 0,
     extensible: bool = true,
+    immutable_proto: bool = false,
     callable: bool = false,
     ctor: bool = false,
     indexed: bool = false, // named properties have entries in pmap
@@ -344,6 +346,10 @@ struct DNodeExt {
     content: i32 = -1,   // template content fragment (or free-list link when freed)
     shadow: i32 = -1,    // attached shadow root fragment
     host: i32 = -1,      // for a shadow root fragment: its host element
+    slot_node: i32 = -1, // for a slottable child: manual <slot> element it is assigned to
+    slot_start: i32 = 0, // for a manual <slot> element: start in es.slot_pool
+    slot_len: i32 = 0,   // for a manual <slot> element: count in es.slot_pool
+    slot_manual: bool = false, // for a shadow root fragment: slotAssignment === "manual"
     value: i32 = -1,     // live control value (string id), -1 when pristine
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
@@ -447,7 +453,7 @@ struct Realm {
     // the state of the document while another is shown
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
-    quirks: bool = true, limited: bool = false,
+    quirks: bool = true, doc_lang: i64 = -1, limited: bool = false,
     vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false,
     mobile: bool = false, print: bool = false, dark: bool = false, reduced: bool = false,
     media_type: i64 = -1, contrast: i64 = 0, forced_colors: bool = false, reduced_transparency: bool = false, inverted_colors: bool = false,
@@ -977,6 +983,8 @@ root struct Es {
     hp_scripting: bool = true,
     hp_annotation: i64 = -1, hp_encoding: i64 = -1, hp_color: i64 = -1, hp_face: i64 = -1, hp_is: i64 = -1, hp_autofocus: i64 = -1,
     doc_quirks: bool = true,
+    doc_lang: i64 = -1,
+    slot_pool: i64[>..] = [],
     doc_limited: bool = false, // the document's doctype is nearly one for quirks mode
     tag_codes: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_tags: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -3727,6 +3735,10 @@ fn nd_backend(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 
 fn nd_content(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].content; }
 fn nd_shadow(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].shadow; }
 fn nd_host(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].host; }
+fn nd_slot_node(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].slot_node; }
+fn nd_slot_start(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_start; }
+fn nd_slot_len(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_len; }
+fn nd_slot_manual(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].slot_manual; }
 fn nd_value(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].value; }
 fn nd_sx(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sx; }
 fn nd_sy(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sy; }
@@ -3734,6 +3746,9 @@ fn nd_set_backend(es: Es&, n: i64, v: i64) { if v == 0 && es.nodes[n].ext < 0 { 
 fn nd_set_content(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].content = v as i32; }
 fn nd_set_shadow(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].shadow = v as i32; }
 fn nd_set_host(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].host = v as i32; }
+fn nd_set_slot_node(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].slot_node = v as i32; }
+fn nd_set_slot_span(es: Es&, n: i64, s0: i64, sn: i64) { let x = nd_ext_at(es, n); es.node_ext[x].slot_start = s0 as i32; es.node_ext[x].slot_len = sn as i32; }
+fn nd_set_slot_manual(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].slot_manual = v; }
 fn nd_set_value(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].value = v as i32; }
 fn nd_set_sx(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sx = v; }
 fn nd_set_sy(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sy = v; }

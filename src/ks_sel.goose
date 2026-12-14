@@ -60,15 +60,11 @@ fn sp_ws(es: const Es&, sp: SelP&) -> bool {
     return sp.pos > st;
 }
 fn is_css_non_ascii_ident(c: i64) -> bool {
-    return c == 0xB7 || (c >= 0xC0 && c <= 0xD6) || (c >= 0xD8 && c <= 0xF6) ||
-        (c >= 0xF8 && c <= 0x37D) || (c >= 0x37F && c <= 0x1FFF) ||
-        c == 0x200C || c == 0x200D || c == 0x203F || c == 0x2040 ||
-        (c >= 0x2070 && c <= 0x218F) || (c >= 0x2C00 && c <= 0x2FEF) ||
-        (c >= 0x3001 && c <= 0xD7FF) || (c >= 0xD800 && c <= 0xDFFF) ||
-        (c >= 0xF900 && c <= 0xFDCF) || (c >= 0xFDF0 && c <= 0xFFFD);
+    return c >= 0x80;
 }
-fn is_css_ident_start(c: i64) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '\\' || (c >= 0x80 && is_css_non_ascii_ident(c)); }
+fn is_css_ident_start(c: i64) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '\\' || c == 0 || (c >= 0x80 && is_css_non_ascii_ident(c)); }
 fn is_css_ident(c: i64) -> bool { return is_css_ident_start(c) || (c >= '0' && c <= '9') || c == '-'; }
+fn is_css_nl(c: i64) -> bool { return c == 10 || c == 12 || c == 13; }
 fn css_hex(c: i64) -> i64 {
     if c >= '0' && c <= '9' { return c - '0'; }
     if c >= 'a' && c <= 'f' { return c - 'a' + 10; }
@@ -86,13 +82,19 @@ fn sp_escape(es: const Es&, sp: SelP&, out: u16[>..]&) {
     }
     if n > 0 {
         let c = sp_unit(es, sp, 0);
-        if c == 32 || c == 9 || c == 10 { sp.pos += 1; }
+        if c == 32 || c == 9 || c == 10 || c == 12 || c == 13 {
+            sp.pos += 1;
+            if c == 13 && sp_unit(es, sp, 0) == 10 { sp.pos += 1; }
+        }
         if v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) { v = 0xFFFD; }
         push_cp(out, v);
         return;
     }
     let c = sp_unit(es, sp, 0);
-    if c >= 0 { out.push(c as u16); sp.pos += 1; }
+    if c < 0 { out.push(0xFFFD as u16); return; }
+    sp.pos += 1;
+    if c == 0 { out.push(0xFFFD as u16); return; }
+    out.push(c as u16);
 }
 // Identifier as an atom, or -1.
 fn sp_ident(es: Es&, sp: SelP&, lower: bool) -> i64 {
@@ -104,7 +106,8 @@ fn sp_name(es: Es&, sp: SelP&, lower: bool, class_name: bool) -> i64 {
     if c0 == '-' {
         let c1 = sp_unit(es, sp, 1);
         if !is_css_ident_start(c1) && c1 != '-' { return -1; }
-    } else if !is_css_ident_start(c0) { return -1; }
+        if c1 == '\\' && is_css_nl(sp_unit(es, sp, 2)) { return -1; }
+    } else if !is_css_ident_start(c0) || (c0 == '\\' && is_css_nl(sp_unit(es, sp, 1))) { return -1; }
     sp_ident_rest(es, sp, b, lower);
     if class_name {
         let id = traced_atom(es, b[..]);
@@ -117,9 +120,16 @@ fn sp_ident_rest(es: const Es&, sp: SelP&, b: u16[>..]&, lower: bool) {
     loop {
         let c = sp_unit(es, sp, 0);
         if c < 0 || !is_css_ident(c) { break; }
+        if c == '\\' {
+            if is_css_nl(sp_unit(es, sp, 1)) { break; }
+            sp.pos += 1;
+            sp_escape(es, sp, b);
+            continue;
+        }
         sp.pos += 1;
-        if c == '\\' { sp_escape(es, sp, b); continue; }
-        if lower && c >= 'A' && c <= 'Z' { b.push((c + 32) as u16); } else { b.push(c as u16); }
+        if c == 0 { b.push(0xFFFD as u16); }
+        else if lower && c >= 'A' && c <= 'Z' { b.push((c + 32) as u16); }
+        else { b.push(c as u16); }
     }
 }
 fn sp_string(es: Es&, sp: SelP&) -> i64 {
@@ -1408,19 +1418,73 @@ fn sel_range(es: Es&, n: i64) -> i64 {
     return 1;
 }
 fn has_dash(es: const Es&, id: i64) -> bool { for c in str_units(es, id) { if c == '-' { return true; } } return false; }
+// Extract a single pragma/header Content-Language tag (HTML §4.2.5.3).
+fn parse_lang_tag(es: Es&, id: i64, allow_comma: bool) -> i64 {
+    let s = es.strs[id];
+    var i = 0;
+    while i < s.len && is_css_space(es.units[s.start + i]) { i += 1; }
+    var j = i;
+    while j < s.len && !is_css_space(es.units[s.start + j]) && es.units[s.start + j] != ',' { j += 1; }
+    if j == i { return -1; }
+    if !allow_comma {
+        var k = j;
+        while k < s.len && is_css_space(es.units[s.start + k]) { k += 1; }
+        if k < s.len { return -1; }
+    }
+    var b: u16[>..] = [];
+    for k in i..j { b.push(es.units[s.start + k]); }
+    return atom_units(es, b[..]);
+}
 // The language of an element against a :lang() list.
 fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
     let a_lang = atom(es, "lang");
-    let a_xml = atom(es, "xml:lang");
     var v: i64 = -1;
     var c = n;
+    var doc: i64 = -1;
     while c >= 0 && v < 0 {
+        if es.nodes[c].kind == NK_DOCUMENT { doc = c; break; }
         if es.nodes[c].kind == NK_ELEMENT {
-            let a = attr_find(es, c, a_xml);
-            if a >= 0 && es.attrs[a].ns == 5 { v = es.attrs[a].val; }
-            if v < 0 { v = attr_get(es, c, a_lang); }
+            var a = es.nodes[c].attr;
+            while a >= 0 {
+                if es.attrs[a].ns == 5 {
+                    let s = es.strs[es.attrs[a].name];
+                    var lo = 0;
+                    for j in s.len { if es.units[s.start + j] == ':' { lo = j + 1; break; } }
+                    if s.len - lo == 4 && es.units[s.start + lo] == 'l' && es.units[s.start + lo + 1] == 'a' && es.units[s.start + lo + 2] == 'n' && es.units[s.start + lo + 3] == 'g' {
+                        v = es.attrs[a].val;
+                        break;
+                    }
+                }
+                a = es.attrs[a].next;
+            }
+            if v < 0 && es.nodes[c].ns == 0 {
+                a = es.nodes[c].attr;
+                while a >= 0 {
+                    if es.attrs[a].ns == 0 && es.attrs[a].name == a_lang { v = es.attrs[a].val; break; }
+                    a = es.attrs[a].next;
+                }
+            }
         }
         if es.nodes[c].parent < 0 { c = nd_host(es, c); } else { c = es.nodes[c].parent; }
+    }
+    if v < 0 && doc >= 0 {
+        let a_he = atom(es, "http-equiv");
+        let a_ct = atom(es, "content");
+        var m = node_next(es, doc, doc);
+        while m >= 0 {
+            if is_el(es, m, A_META) {
+                let he = attr_get(es, m, a_he);
+                if he >= 0 && str_is_fold(es, he, "content-language") {
+                    let ct = attr_get(es, m, a_ct);
+                    if ct >= 0 {
+                        let parsed = parse_lang_tag(es, ct, true);
+                        if parsed >= 0 { v = parsed; break; }
+                    }
+                }
+            }
+            m = node_next(es, m, doc);
+        }
+        if v < 0 && doc == es.doc && es.doc_lang >= 0 { v = es.doc_lang; }
     }
     if v < 0 { return false; }
     for i in es.sel[l] { if lang_matches(es, v, es.sel[l + 1 + i]) { return true; } }
@@ -1487,31 +1551,51 @@ fn dir_apart(es: Es&, n: i64) -> bool {
     let nm = es.nodes[n].name;
     return nm == A_SCRIPT || nm == A_STYLE || nm == A_TEXTAREA || nm == atom(es, "bdi") || has_dir(es, n);
 }
+// First strong character among the assigned nodes of a <slot>, plus whether any were assigned.
+recursive fn slot_text_dir(es: Es&, n: i64) -> i64, bool {
+    let root = node_root(es, n);
+    let host = nd_host(es, root);
+    if host < 0 { return -1, false; }
+    var any = false;
+    if nd_slot_manual(es, root) {
+        let s0 = nd_slot_start(es, n);
+        let sn = nd_slot_len(es, n);
+        for i in sn {
+            let c = es.slot_pool[s0 + i];
+            if c < 0 || c >= es.nodes.len || es.nodes[c].parent != host || nd_slot_node(es, c) != n { continue; }
+            any = true;
+            var d: i64 = -1;
+            if is_text(es.nodes[c].kind) { let v = es.strs[es.nodes[c].data]; d = units_dir(es, v.start, v.start + v.len); }
+            else if es.nodes[c].kind == NK_ELEMENT && !dir_apart(es, c) { d = text_dir(es, c); }
+            if d >= 0 { return d, true; }
+        }
+        return -1, any;
+    }
+    let mine = attr_get(es, n, A_NAME_ATTR);
+    let named = mine >= 0 && es.strs[mine].len > 0;
+    var c = es.nodes[host].first;
+    while c >= 0 {
+        var d: i64 = -1;
+        if is_text(es.nodes[c].kind) { if !named { any = true; let v = es.strs[es.nodes[c].data]; d = units_dir(es, v.start, v.start + v.len); } }
+        else if es.nodes[c].kind == NK_ELEMENT && slot_of(es, c) == n { any = true; if !dir_apart(es, c) { d = text_dir(es, c); } }
+        if d >= 0 { return d, true; }
+        c = es.nodes[c].next;
+    }
+    return -1, any;
+}
 // By what is in n: does it read from right to left?
 recursive fn auto_rtl(es: Es&, n: i64) -> bool {
     es.sx_auto_dir = true;
     if is_el(es, n, A_TEXTAREA) || is_el(es, n, A_INPUT_TAG) {
-        if is_el(es, n, A_INPUT_TAG) && !is_text_control(es, n) && !input_type_is(es, n, "hidden") && !input_type_is(es, n, "submit") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "button") { return false; }
+        if is_el(es, n, A_INPUT_TAG) && ((!is_text_control(es, n) && !input_type_is(es, n, "hidden") && !input_type_is(es, n, "submit") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "button")) ||
+            input_type_is(es, n, "number") || input_type_is(es, n, "password") || input_type_is(es, n, "date") || input_type_is(es, n, "month") || input_type_is(es, n, "week") || input_type_is(es, n, "time") || input_type_is(es, n, "datetime-local")) { return false; }
         let v = es.strs[control_value(es, n)];
         return units_dir(es, v.start, v.start + v.len) == 1;
     }
     if is_el(es, n, A_SLOT) {
-        let root = node_root(es, n);
-        let host = nd_host(es, root);
-        if host >= 0 {
-            var any = false;
-            let mine = attr_get(es, n, A_NAME_ATTR);
-            let named = mine >= 0 && es.strs[mine].len > 0;
-            var c = es.nodes[host].first;
-            while c >= 0 {
-                var d: i64 = -1;
-                if is_text(es.nodes[c].kind) { if !named { any = true; let v = es.strs[es.nodes[c].data]; d = units_dir(es, v.start, v.start + v.len); } }
-                else if es.nodes[c].kind == NK_ELEMENT && slot_of(es, c) == n { any = true; if !dir_apart(es, c) { d = text_dir(es, c); } }
-                if d >= 0 { return d == 1; }
-                c = es.nodes[c].next;
-            }
-            if any { return false; }
-        }
+        let d, any = slot_text_dir(es, n);
+        if d >= 0 { return d == 1; }
+        if any { return false; }
     }
     return text_dir(es, n) == 1;
 }
@@ -1575,6 +1659,11 @@ fn slot_of(es: Es&, n: i64) -> i64 {
     let p = es.nodes[n].parent;
     if p < 0 || es.nodes[p].kind != NK_ELEMENT || nd_shadow(es, p) < 0 { return -1; }
     let root = nd_shadow(es, p);
+    if nd_slot_manual(es, root) {
+        let s = nd_slot_node(es, n);
+        if s >= 0 && s < es.nodes.len && is_el(es, s, A_SLOT) && node_root(es, s) == root { return s; }
+        return -1;
+    }
     let s = attr_get(es, n, A_SLOT);
     var c = node_next(es, root, root);
     while c >= 0 {

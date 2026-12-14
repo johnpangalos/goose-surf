@@ -281,6 +281,7 @@ fn flow_plain(es: const Es&) -> bool {
 // Exchange a sole text child in place in the box tree. The line builder
 // will shape and wrap the complete run again, including its inline siblings.
 fn flow_replace(es: Es&, n: i64, b: i64) -> bool {
+    if es.sx_auto_dir { return false; }
     if b < 0 || es.boxes[b].node != n || es.boxes[b].first < 0 || es.boxes[b].first != es.boxes[b].last { return false; }
     let t = es.boxes[b].first;
     let tnode = es.boxes[t].node;
@@ -598,6 +599,19 @@ recursive fn build_slot(es: Es&, n: i64, pb: i64) -> bool {
     let root = node_root(es, n);
     let host = nd_host(es, root);
     if host < 0 { return false; }
+    if nd_slot_manual(es, root) {
+        let s0 = nd_slot_start(es, n);
+        let sn = nd_slot_len(es, n);
+        var any = false;
+        for i in sn {
+            let c = es.slot_pool[s0 + i];
+            if c >= 0 && c < es.nodes.len && es.nodes[c].parent == host && nd_slot_node(es, c) == n {
+                any = true;
+                build_node(es, c, pb, es.nodes[n].style);
+            }
+        }
+        return any;
+    }
     let name = attr_get(es, n, A_NAME_ATTR);
     let named = name >= 0 && es.strs[name].len > 0;
     // the first of a name takes them all

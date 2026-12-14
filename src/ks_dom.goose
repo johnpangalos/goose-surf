@@ -644,11 +644,12 @@ fn is_void_tag(es: const Es&, name: i64) -> bool {
     if u.len < 2 || u.len > 8 { return false; }
     return str_eq_ascii(es, name, "br") || str_eq_ascii(es, name, "img") || str_eq_ascii(es, name, "input") || str_eq_ascii(es, name, "hr")
         || name == A_META || name == A_LINK || str_eq_ascii(es, name, "area") || name == A_BASE
+        || str_eq_ascii(es, name, "basefont") || str_eq_ascii(es, name, "bgsound") || str_eq_ascii(es, name, "keygen")
         || str_eq_ascii(es, name, "col") || str_eq_ascii(es, name, "embed") || str_eq_ascii(es, name, "source") || str_eq_ascii(es, name, "track")
         || str_eq_ascii(es, name, "wbr") || str_eq_ascii(es, name, "param") || name == A_FRAME;
 }
-fn is_raw_tag(es: const Es&, name: i64) -> bool {
-    return name == A_SCRIPT || name == A_STYLE || str_eq_ascii(es, name, "xmp") || name == A_IFRAME || str_eq_ascii(es, name, "noembed") || str_eq_ascii(es, name, "noframes") || str_eq_ascii(es, name, "noscript");
+fn is_raw_tag(es: const Es&, name: i64, scripting: bool) -> bool {
+    return name == A_SCRIPT || name == A_STYLE || str_eq_ascii(es, name, "xmp") || name == A_IFRAME || str_eq_ascii(es, name, "noembed") || str_eq_ascii(es, name, "noframes") || (scripting && str_eq_ascii(es, name, "noscript"));
 }
 fn units_escaped(es: Es&, id: i64, attr: bool) {
     let s = es.strs[id];
@@ -662,23 +663,39 @@ fn units_escaped(es: Es&, id: i64, attr: bool) {
         else { es.units.push(c as u16); }
     }
 }
+fn units_attr_name(es: Es&, ns: i64, name: i64) {
+    if ns != 4 && ns != 5 && ns != 6 { units_add(es, name); return; }
+    let s = es.strs[name];
+    var lo = 0;
+    for j in s.len { if es.units[s.start + j] == ':' { lo = j + 1; break; } }
+    if ns == 5 {
+        units_ascii(es, "xml:");
+    } else if ns == 4 {
+        units_ascii(es, "xlink:");
+    } else if ns == 6 {
+        let rem = s.len - lo;
+        let is_xmlns = rem == 5 && es.units[s.start + lo] == 'x' && es.units[s.start + lo + 1] == 'm' && es.units[s.start + lo + 2] == 'l' && es.units[s.start + lo + 3] == 'n' && es.units[s.start + lo + 4] == 's';
+        if !is_xmlns { units_ascii(es, "xmlns:"); }
+    }
+    for j in lo..s.len { es.units.push(es.units[s.start + j]); }
+}
 // Append the HTML of node n to the unit arena.
-recursive fn serialize_node(es: Es&, n: i64) {
+recursive fn serialize_node(es: Es&, n: i64, scripting: bool) {
     let d = es.nodes[n];
     if is_text(d.kind) {
-        if d.parent >= 0 && es.nodes[d.parent].kind == NK_ELEMENT && is_raw_tag(es, es.nodes[d.parent].name) { units_add(es, d.data); }
+        if d.parent >= 0 && es.nodes[d.parent].kind == NK_ELEMENT && es.nodes[d.parent].ns == 0 && is_raw_tag(es, es.nodes[d.parent].name, scripting) { units_add(es, d.data); }
         else { units_escaped(es, d.data, false); }
         return;
     }
     if d.kind == NK_COMMENT { units_ascii(es, "<!--"); units_add(es, d.data); units_ascii(es, "-->"); return; }
     if d.kind == NK_DOCTYPE { units_ascii(es, "<!DOCTYPE "); units_add(es, d.name); units_ascii(es, ">"); return; }
-    if d.kind != NK_ELEMENT { serialize_children(es, n); return; }
+    if d.kind != NK_ELEMENT { serialize_children(es, n, scripting); return; }
     units_ascii(es, "<");
     units_add(es, d.name);
     var a = d.attr;
     while a >= 0 {
         units_ascii(es, " ");
-        units_add(es, es.attrs[a].name);
+        units_attr_name(es, es.attrs[a].ns, es.attrs[a].name);
         units_ascii(es, "=\"");
         units_escaped(es, es.attrs[a].val, true);
         units_ascii(es, "\"");
@@ -686,20 +703,22 @@ recursive fn serialize_node(es: Es&, n: i64) {
     }
     units_ascii(es, ">");
     if d.ns == 0 && is_void_tag(es, d.name) { return; }
-    serialize_children(es, n);
+    serialize_children(es, n, scripting);
     units_ascii(es, "</");
     units_add(es, d.name);
     units_ascii(es, ">");
 }
-recursive fn serialize_children(es: Es&, n: i64) {
+recursive fn serialize_children(es: Es&, n: i64, scripting: bool) {
+    let d = es.nodes[n];
+    if d.kind == NK_ELEMENT && d.ns == 0 && is_void_tag(es, d.name) { return; }
     var from = n;
     let nc = nd_content(es, n);
     if nc >= 0 { from = nc; }
     var c = es.nodes[from].first;
-    while c >= 0 { serialize_node(es, c); c = es.nodes[c].next; }
+    while c >= 0 { serialize_node(es, c, scripting); c = es.nodes[c].next; }
 }
-fn html_of(es: Es&, n: i64, outer: bool) -> i64 {
+fn html_of(es: Es&, n: i64, outer: bool, scripting: bool) -> i64 {
     let start = es.units.len;
-    if outer { serialize_node(es, n); } else { serialize_children(es, n); }
+    if outer { serialize_node(es, n, scripting); } else { serialize_children(es, n, scripting); }
     return str_from_tail(es, start);
 }

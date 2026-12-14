@@ -311,7 +311,7 @@ recursive fn w_fn_js(es: Es&, f: i64) -> Val, bool {
 }
 fn w_obj_js(es: Es&, o: i64) -> Val {
     if es.w_objs[o].js >= 0 { return v_obj(es.w_objs[o].js); }
-    let j = obj_new(es, -1, OC_PLAIN);
+    let j = obj_new(es, -1, OC_WASM_OBJ);
     es.objs[j].extensible = false;
     es.w_objs[o].js = j;
     es.w_obj_of.insert(j, o);
@@ -2313,7 +2313,7 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
             if st_res == WE_GROW {
                 let mid = es.w_links[ci.mems];
                 let was = w_mem_grow(es, mid, b_out as! u64);
-                es.w_st[a_out] = w32(was as! u64);
+                es.w_st[a_out] = if es.w_mems[mid].big { was as! u64 } else { w32(was as! u64) };
                 continue;
             }
             if st_res == WE_COLD {
@@ -3057,6 +3057,12 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
                 3 => {
                     if w == 0 { return v_bool(es.w_globs[k].mutable), true; }
                     return v_int(es.w_globs[k].t), true;
+                },
+                4 => {
+                    let t = es.w_types[es.w_tags[k]];
+                    let arr = array_new(es);
+                    for i in t.np { el_push(es, arr, v_int(es.w_pool[t.start + i])); }
+                    return v_obj(arr), true;
                 },
                 5 => { // the type of an import of a function or tag, or of a global
                     if w == 0 { return v_int(es.w_ftypes[k]), true; }

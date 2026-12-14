@@ -1767,6 +1767,8 @@ K.start = (url, html, o) => {
     Object.defineProperty(Object.getPrototypeOf(s), STORE_LOCAL, { value: '', writable: true, configurable: true });
   }
   if (!K.may('same-origin') && !embedder) seal();
+  $.immutableProto(G);
+  $.docLang(o.lang || '');
   parser.on = true;
   K.contentType = o.type || 'text/html';
   K.charset = o.charset || 'UTF-8';

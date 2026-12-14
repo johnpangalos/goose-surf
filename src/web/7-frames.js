@@ -752,6 +752,7 @@ K.enterWorker = o => {
       $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body, url);
     }
   });
+  $.immutableProto(G);
 };
 // What arrives before the script has run waits for it.
 let unheard = [];

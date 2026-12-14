@@ -379,15 +379,23 @@ recursive fn node_named(es: Es&, o: i64, key: i64) -> Val, bool, bool {
 }
 recursive fn node_named_set(es: Es&, o: i64, key: i64, v: Val) -> bool, bool {
     if !node_could(es, o, key) { return false, true; }
+    let idx = str_index(es, key);
     if es.objs[o].b == NODE_SELECT {
+        if idx < 0 { return false, true; }
         let f = node_hook(es, o, "namedSet");
         if f.k != VK_OBJ { return false, true; }
         let _r, ok = call3(es, f, v_undef(), v_obj(o), v_str(key), v);
         return true, ok;
     }
-    let _v, has, ok = node_named(es, o, key);
-    if has { es.set_failed = true; }
-    return has, ok;
+    if idx >= 0 {
+        // Indexed getter without setter (e.g. HTMLFormElement).
+        es.set_failed = true;
+        return true, true;
+    }
+    // Named getter without setter (HTMLFormElement, Document): per WebIDL
+    // [[Set]] step 2, fall through to OrdinarySet with OrdinaryGetOwnProperty
+    // so shadowed prototype setters (e.g. form.method = "post") still run.
+    return false, true;
 }
 recursive fn node_names(es: Es&, o: i64, enum_only: bool) {
     let f = node_hook(es, o, "namedKeys");

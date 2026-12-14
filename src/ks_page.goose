@@ -1565,7 +1565,7 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
         return true;
     }
     if str_eq_ascii(es, m, "DOM.focus") { hook1(es, "focus", v_node(es, n)); reply_empty(es, id); return true; }
-    if str_eq_ascii(es, m, "DOM.getOuterHTML") { reply_open(es, id); out(es, "{\"outerHTML\":"); out_q(es, html_of(es, n, true)); out(es, "}"); reply_close(es); return true; }
+    if str_eq_ascii(es, m, "DOM.getOuterHTML") { reply_open(es, id); out(es, "{\"outerHTML\":"); out_q(es, html_of(es, n, true, true)); out(es, "}"); reply_close(es); return true; }
     if str_eq_ascii(es, m, "DOM.getAttributes") {
         reply_open(es, id);
         out(es, "{\"attributes\":[");

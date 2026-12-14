@@ -907,6 +907,7 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
             return set_length(es, obj, v);
         }
     }
+    if cls == OC_WASM_OBJ { return throw_type(es, "Cannot set property on WebAssembly object"); }
     if cls == OC_PROXY { return proxy_set(es, obj, key, v, receiver); }
     if cls == OC_NODE && es.objs[obj].b > 0 {
         let handled, ok = node_named_set(es, obj, key, v);

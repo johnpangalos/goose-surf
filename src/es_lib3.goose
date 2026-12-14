@@ -1040,6 +1040,7 @@ recursive fn proxy_has(es: Es&, p: i64, key: i64) -> bool, bool {
 }
 
 recursive fn delete_result(es: Es&, p: i64, key: i64) -> bool, bool {
+    if es.objs[p].cls == OC_WASM_OBJ { return false, throw_type(es, "Cannot delete property of WebAssembly object"); }
     if es.objs[p].cls != OC_PROXY { return delete_prop(es, p, key), true; }
     let handler = es.objs[p].b;
     let target = es.objs[p].a;
@@ -1243,6 +1244,7 @@ recursive fn is_extensible(es: Es&, o: i64) -> bool, bool {
 }
 
 recursive fn prevent_extensions(es: Es&, o: i64) -> bool, bool {
+    if es.objs[o].cls == OC_WASM_OBJ { return false, true; }
     if es.objs[o].cls != OC_PROXY { es.objs[o].extensible = false; return true, true; }
     let target = es.objs[o].a;
     let handler = es.objs[o].b;
@@ -1277,7 +1279,7 @@ recursive fn set_prototype(es: Es&, o: i64, v: Val) -> bool, bool {
     }
     let next = if v.k == VK_OBJ { v.r as i64 } else { -1 };
     if es.objs[o].proto == next { return true, true; }
-    if !es.objs[o].extensible || o == P_OBJECT { return false, true; }
+    if !es.objs[o].extensible || es.objs[o].immutable_proto || o == P_OBJECT { return false, true; }
     if es.objs[o].proto < 0 {
         for r in 1..es.realms.len {
             if o == intrinsic_in(es, r, P_OBJECT) { return false, true; }

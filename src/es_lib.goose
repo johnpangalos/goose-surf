@@ -912,6 +912,21 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
             return same_value(es, d[2], value), true;
         }
     }
+    if cls == OC_NODE && es.objs[o].b > 0 && !key_is_sym(key) {
+        let idx = str_index(es, key);
+        if idx >= 0 {
+            if es.objs[o].b == NODE_SELECT {
+                if has_get || has_set { return false, true; }
+                let _h, ok = node_named_set(es, o, key, if has_value { d[2] } else { v_undef() });
+                return ok, ok;
+            }
+            if es.objs[o].b == NODE_FORM { return false, true; }
+        } else if node_could(es, o, key) {
+            let _v, has, ok = node_named(es, o, key);
+            if !ok { return false, false; }
+            if has { return false, true; }
+        }
+    }
     // A read-only length prevents extensions but leaves existing elements writable.
     if cls == OC_ARRAY && key == A_LENGTH {
         var len = 0;
@@ -1276,7 +1291,10 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             return a0, set_prototype_or_throw(es, a0.r, p);
         },
         112, 114 => {
-            if a0.k == VK_OBJ { freeze_obj(es, a0.r, id == 112); }
+            if a0.k == VK_OBJ {
+                if es.objs[a0.r].cls == OC_WASM_OBJ { return v_undef(), throw_type(es, "Cannot prevent extensions"); }
+                freeze_obj(es, a0.r, id == 112);
+            }
             return a0, true;
         },
         113, 115 => {

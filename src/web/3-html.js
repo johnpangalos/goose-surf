@@ -143,6 +143,7 @@ el('HTMLSlotElement', 'slot', 'name', {
     }
     const next = [...new Set(nodes)];
     hide(this, MANUAL, next);
+    $.setSlotNodes(this, next);
     const r = $.root(this);
     if (isRoot(r)) {
       dirty.add(r);

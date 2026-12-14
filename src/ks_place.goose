@@ -3613,14 +3613,24 @@ fn in_flat_tree(es: Es&, n: i64) -> bool {
             if nd_shadow(es, p) >= 0 && slot_of(es, c) < 0 { return false; }
             if es.nodes[p].name == A_SLOT && es.nodes[p].ns == 0 {
                 // what a slot holds is only there for want of something else
-                let h = nd_host(es, node_root(es, p));
-                var k: i64 = -1;
-                if h >= 0 { k = es.nodes[h].first; }
-                let nm = attr_get(es, p, A_NAME_ATTR);
-                let named = nm >= 0 && es.strs[nm].len > 0;
-                while k >= 0 {
-                    if is_text(es.nodes[k].kind) && !named || es.nodes[k].kind == NK_ELEMENT && slot_of(es, k) == p { return false; }
-                    k = es.nodes[k].next;
+                let sr = node_root(es, p);
+                let h = nd_host(es, sr);
+                if h >= 0 && nd_slot_manual(es, sr) {
+                    let s0 = nd_slot_start(es, p);
+                    let sn = nd_slot_len(es, p);
+                    for i in sn {
+                        let k = es.slot_pool[s0 + i];
+                        if k >= 0 && k < es.nodes.len && es.nodes[k].parent == h && nd_slot_node(es, k) == p { return false; }
+                    }
+                } else {
+                    var k: i64 = -1;
+                    if h >= 0 { k = es.nodes[h].first; }
+                    let nm = attr_get(es, p, A_NAME_ATTR);
+                    let named = nm >= 0 && es.strs[nm].len > 0;
+                    while k >= 0 {
+                        if is_text(es.nodes[k].kind) && !named || es.nodes[k].kind == NK_ELEMENT && slot_of(es, k) == p { return false; }
+                        k = es.nodes[k].next;
+                    }
                 }
             }
         }

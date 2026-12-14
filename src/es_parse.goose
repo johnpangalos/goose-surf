@@ -2280,14 +2280,22 @@ fn module_request(p: Ps&, es: Es&) -> i64 {
     let spec = p.tok.sv;
     next(p, es);
     var ty: i64 = -1;
-    if is_kw(p, es, "with") || (is_kw(p, es, "assert") && !p.tok.nl) {
+    if (is_kw(p, es, "with") || is_kw(p, es, "assert")) && !p.tok.nl {
         next(p, es);
         expect(p, es, P_LBRACE);
+        var saw_type = false;
         while !is_p(p, P_RBRACE) && p.tok.t != T_EOF && !p.err {
+            if p.tok.t != T_IDENT && p.tok.t != T_STR { ps_error(p, "Unexpected token"); break; }
+            let k = p.tok.sv;
             next(p, es);
             expect(p, es, P_COLON);
-            ty = p.tok.sv;
+            if p.tok.t != T_STR { ps_error(p, "Import attribute value must be a string"); break; }
+            let v = p.tok.sv;
             next(p, es);
+            if !str_eq_ascii(es, k, "type") { ps_error(p, "Unsupported import attribute"); break; }
+            if saw_type { ps_error(p, "Duplicate import attribute"); break; }
+            saw_type = true;
+            ty = v;
             if !eat(p, es, P_COMMA) { break; }
         }
         expect(p, es, P_RBRACE);

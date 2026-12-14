@@ -591,7 +591,7 @@ class ShadowRoot extends DocumentFragment {
   get slotAssignment() { return (this[SROOT] && this[SROOT].slotAssignment) || 'named'; }
   get clonable() { return !!(this[SROOT] && this[SROOT].clonable); }
   get serializable() { return !!(this[SROOT] && this[SROOT].serializable); }
-  get innerHTML() { return $.html(this, false); }
+  get innerHTML() { return $.html(this, false, htmlScripting(this)); }
   set innerHTML(v) { setHTML(this, this, v); }
   setHTMLUnsafe(v) { setHTML(this, this, v); declareShadows(this); }
   getHTML(options) { return htmlWith(this, options); }
@@ -605,9 +605,10 @@ const SMODE = $.symbol('shadow mode'), UP = $.symbol('upgraded');
 // Whether an element can have a shadow root.
 const canHost = n => { const t = $.name(n); return $.ns(n) === 0 && (t.includes('-') || /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(t)); };
 // What is inside a node as HTML, with the shadow roots asked for.
+const htmlScripting = n => { const d = docOf(n); return !docInfo(d) && K.may('scripts'); };
 const htmlWith = (node, options) => {
   const all = !!options?.serializableShadowRoots, named = options?.shadowRoots === undefined ? [] : Array.from(options.shadowRoots);
-  if (!all && !named.length) return $.html(node, false);
+  if (!all && !named.length) return $.html(node, false, htmlScripting(node));
   const wanted = n => { const s = $.kind(n) === 1 && $.shadow(n, false); return s && ((all && s.serializable) || named.includes(s)) ? s : null; };
   const inside = n => {
     let out = '';
@@ -645,7 +646,7 @@ const fragmentFrom = (ctxEl, html) => {
   const d = ctxEl ? docOf(ctxEl) : G.document, f = fragmentIn(d);
   const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) : null;
   if (K.xmlDocs && isXML(d)) K.parseXML(html, f, el);
-  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0, !docInfo(d) && K.may('scripts'));
+  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0, !(el && $.name(el) === 'template' && $.ns(el) === 0) && !docInfo(d) && K.may('scripts'));
   if (ctxEl && K.scoped) {
     const registry = registryFor(ctxEl);
     if (registry !== d.customElementRegistry) for (const n of $.query(f, '*', true)) setRegistry(n, registry);
@@ -905,8 +906,8 @@ class Element extends Node {
     return makeShadow(this, mode, { registry, delegatesFocus: !!init.delegatesFocus, slotAssignment: slots, clonable: !!init.clonable, serializable: !!init.serializable });
   }
   get shadowRoot() { const r = $.shadow(this, false); return r && this[SMODE] !== 'closed' ? r : null; }
-  closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s)); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
-  matches(s) { need(1, arguments, "'matches' on 'Element'"); const r = $.matches(this, str(s)); if (r === undefined) fail('SyntaxError', `Failed to execute 'matches' on 'Element': '${s}' is not a valid selector.`); return r; }
+  closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
+  matches(s) { need(1, arguments, "'matches' on 'Element'"); const r = $.matches(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'matches' on 'Element': '${s}' is not a valid selector.`); return r; }
   webkitMatchesSelector(s) { need(1, arguments, "'webkitMatchesSelector' on 'Element'"); return this.matches(s); }
   getElementsByTagName(n) { need(1, arguments, "'getElementsByTagName' on 'Element'"); return byTag(this, n); }
   getElementsByTagNameNS(ns, n) { need(2, arguments, "'getElementsByTagNameNS' on 'Element'"); return byTagNS(this, ns, n); }
@@ -923,9 +924,9 @@ class Element extends Node {
     if ($.kind(ctx) === 1 && $.name(ctx) === 'html' && $.ns(ctx) === 0) ctx = own2($.create(1, 'body'), docOf(this));
     adjacent(this, w, fragmentFrom($.kind(ctx) === 1 ? ctx : null, str(html)), 'insertAdjacentHTML');
   }
-  get innerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, false) : $.html(this, false); }
+  get innerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, false) : $.html(this, false, htmlScripting(this)); }
   set innerHTML(v) { setHTML(this, this, v); }
-  get outerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, true) : $.html(this, true); }
+  get outerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, true) : $.html(this, true, htmlScripting(this)); }
   set outerHTML(v) {
     const p = $.parent(this);
     if (!p) return;
@@ -1045,6 +1046,7 @@ const makeShadow = (host, mode, options) => {
   hide(host, SMODE, mode);
   const s = $.shadow(host, true);
   hide(s, SROOT, options);
+  if (options.slotAssignment === 'manual') $.setSlotMode(s, true);
   if (options.registry !== undefined) setRegistry(s, options.registry);
   return s;
 };
