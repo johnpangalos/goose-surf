@@ -103,7 +103,7 @@ class Event {
       if (path[i].slotClosed) level--;
     }
     hidden = level;
-    out.push(current);
+    out[out.length] = current;
     let now = level, max = level;
     for (let i = at - 1; i >= 0; i--) {
       if (path[i].closed) now++;
@@ -113,7 +113,7 @@ class Event {
     now = max = hidden;
     for (let i = at + 1; i < path.length; i++) {
       if (path[i].slotClosed) now++;
-      if (now <= max) out.push(path[i].at);
+      if (now <= max) out[out.length] = path[i].at;
       if (path[i].closed) { now--; if (now < max) max = now; }
     }
     return out;
@@ -409,7 +409,7 @@ const dispatch = (target, ev, shown) => {
   let clear = false;
   if (target !== related || target === origin) {
     let t = target, from = target, tgt = shown || target;
-    path.push({ at: t, target: tgt, related, shadow: isRootShadow(t), closed: isClosed(t), slotClosed: false });
+    path[path.length] = { at: t, target: tgt, related, shadow: isRootShadow(t), closed: isClosed(t), slotClosed: false };
     for (;;) {
       const p = pathParent(t, e, target);
       if (!p) break;
@@ -417,9 +417,9 @@ const dispatch = (target, ev, shown) => {
       const slotClosed = slotted && isClosedRoot($.root(p));
       const rel = origin ? retarget(origin, p) : null;
       const inNode = $.isNode(p);
-      if (!inNode || (K.shadows ? $.isNode(from) && encloses($.root(from), p) : true)) path.push({ at: p, target: null, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed });
+      if (!inNode || (K.shadows ? $.isNode(from) && encloses($.root(from), p) : true)) path[path.length] = { at: p, target: null, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed };
       else if (p === rel) break;
-      else { from = p; path.push({ at: p, target: p, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed }); }
+      else { from = p; path[path.length] = { at: p, target: p, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed }; }
       t = p;
     }
     // what is disabled hears no presses, nor does what's around it
@@ -469,8 +469,8 @@ const addListener = (t, type, l) => {
   const arr = listOf(t, type);
   if (arr.some(x => !x.handler && x.cb === l.cb && x.capture === l.capture)) return;
   // an inline handler was there first
-  if (!arr.some(x => x.handler) && handlerOf(t, type)) arr.push({ handler: true, capture: false });
-  arr.push(l);
+  if (!arr.some(x => x.handler) && handlerOf(t, type)) arr[arr.length] = { handler: true, capture: false };
+  arr[arr.length] = l;
 };
 // Nodes consult their current document, including after adoption. An
 // inert HTML document is usable even though it also has no defaultView.
@@ -534,7 +534,7 @@ const onHandlers = (proto, names) => {
         const t = handlerTarget(this || G, n), h = t[HAND] || hide(t, HAND, {});
         h[type] = typeof v === 'function' || (v && typeof v === 'object') ? v : null;
         const arr = listOf(t, type), i = arr.findIndex(l => l.handler);
-        if (h[type] === null) { if (i >= 0) arr[i].gone = true, arr.splice(i, 1); } else if (i < 0) arr.push({ handler: true, capture: false });
+        if (h[type] === null) { if (i >= 0) arr[i].gone = true, arr.splice(i, 1); } else if (i < 0) arr[arr.length] = { handler: true, capture: false };
       },
     });
   }

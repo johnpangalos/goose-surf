@@ -303,6 +303,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             // Settled promise of an awaiting CDP call.
             let w = es.objs[f].b;
             let aw = es.awaits[w];
+            es.awaits[w].id = -1;
             es.world = aw.world;
             if id == 1497 { reply_result(es, aw.id, a0, aw.by_value, aw.group, aw.preview); }
             else { reply_exception(es, aw.id, a0, aw.group); }
@@ -736,7 +737,7 @@ recursive fn out_remote_preview(es: Es&, v: Val, group: i64) {
 // RemoteObject carrying its value. False when it cannot be serialized.
 recursive fn out_by_value(es: Es&, v: Val, group: i64) -> bool {
     if v.k != VK_OBJ { out_remote(es, v, group); return true; }
-    let s, ok = json_stringify(es, v, v_undef(), v_undef());
+    let s, ok = json_stringify(es, v, v_undef(), v_undef(), true);
     if !ok { return false; }
     out(es, "{\"type\":\""); out_type_name(es, v); out(es, "\"");
     let sub = subtype_of(es, v.r);

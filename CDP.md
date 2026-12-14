@@ -253,6 +253,15 @@ global object. Use the same execution context for compilation and execution.
 Named isolated worlds share one overlay per document in Goose. This test
 does not establish full isolation between worlds.
 
+For `returnByValue`, the protocol serializer ignores page-defined
+`toJSON` methods. Scripts calling `JSON.stringify` still use those methods.
+A result can contain 297 nested arrays or objects. A deeper result fails
+with `Object reference chain is too long`. If both reactions of a pending
+`awaitPromise` request become unreachable, collection ends the request
+with `Promise was collected`. The [protocolValues check](test/playwright-features.mjs)
+keeps a second resolver alive through collection and verifies that it can
+still complete its request.
+
 ## Pausing JavaScript
 
 Enable `Debugger` before running the script. A `debugger` statement

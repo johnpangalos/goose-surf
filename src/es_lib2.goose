@@ -1328,9 +1328,9 @@ fn json_newline(es: Es&) {
 
 // Serialize one property value into es.jout. Returns (wrote, ok).
 // replacer: function or undefined; allow: array of allowed keys or -1; gap: gap string id.
-recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val, key: i64, value: Val) -> bool, bool {
+recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val, key: i64, value: Val, protocol: bool) -> bool, bool {
     var v = value;
-    if v.k == VK_OBJ {
+    if !protocol && v.k == VK_OBJ {
         let tj, ok = get(es, v, A_TO_JSON);
         if !ok { return false, false; }
         if is_callable(es, tj) {
@@ -1362,6 +1362,9 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
     }
     if v.k != VK_OBJ || is_callable(es, v) { return false, true; }
     for x in es.jstk { if x == v.r { throw_type(es, "Converting circular structure to JSON"); return false, false; } }
+    // Chromium's CDP response has three containers around the returned
+    // value. Its 300-level wire limit is independent of JSON.stringify.
+    if protocol && es.jstk.len >= 297 { return false, false; }
     if es.jstk.len > 3000 { throw_range(es, "Maximum call stack size exceeded"); return false, false; }
     es.jstk.push(v.r);
     let gl = es.strs[gap].len;
@@ -1378,7 +1381,7 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
             if gl > 0 { json_newline(es); }
             let ev, ok2 = get_index(es, v, i as f64);
             if !ok2 { return false, false; }
-            let wrote, ok3 = json_ser(es, replacer, allow, gap, v, index_atom(es, i), ev);
+            let wrote, ok3 = json_ser(es, replacer, allow, gap, v, index_atom(es, i), ev, protocol);
             if !ok3 { return false, false; }
             if !wrote { push_ascii(es.jout, "null"); }
         }
@@ -1405,7 +1408,7 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
             json_quote(es, k);
             es.jout.push(58);
             if gl > 0 { es.jout.push(32); }
-            let wrote, ok3 = json_ser(es, replacer, allow, gap, v, k, ev);
+            let wrote, ok3 = json_ser(es, replacer, allow, gap, v, k, ev, protocol);
             if !ok3 { return false, false; }
             if !wrote { es.jout.resize(mark); } else { any = true; }
         }
@@ -1418,7 +1421,7 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
     return true, true;
 }
 
-recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val) -> Val, bool {
+recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val, protocol: bool) -> Val, bool {
     var replacer = v_undef();
     var allow: i64 = -1;
     var gap = A_EMPTY;
@@ -1473,7 +1476,9 @@ recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val) -> Va
     let jo = es.jout.len;
     let ji = es.jind.len;
     let jsk = es.jstk.len;
-    let wrote, ok = json_ser(es, replacer, allow, gap, v_obj(wrapper), A_EMPTY, v);
+    let keys = es.ktmp.len;
+    let wrote, ok = json_ser(es, replacer, allow, gap, v_obj(wrapper), A_EMPTY, v, protocol);
+    es.ktmp.resize(keys);
     var res = v_undef();
     if ok && wrote {
         let st = es.units.len;
@@ -1503,7 +1508,7 @@ recursive fn native_json(es: Es&, id: i64, this: Val, ab: i64, argc: i64) -> Val
         }
         return v, true;
     }
-    return json_stringify(es, arg(es, ab, argc, 0), arg(es, ab, argc, 1), arg(es, ab, argc, 2));
+    return json_stringify(es, arg(es, ab, argc, 0), arg(es, ab, argc, 1), arg(es, ab, argc, 2), false);
 }
 
 // ---------------------------------------------------------------------------

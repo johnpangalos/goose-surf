@@ -431,7 +431,7 @@ fn resolve_num_operand(es: const Es&, x: const Operand&, callee_env: i64, numeri
     return 0.0, 0, false;
 }
 fn prepare_num_leaf(es: const Es&, leaf_id: i64, callee: i64, numeric_args: i64) -> NumLeaf, bool {
-    if es.fp >= 2000 { return NumLeaf {}, false; }
+    if es.fp >= MAX_JS_FRAMES { return NumLeaf {}, false; }
     let lf = es.leaves[leaf_id];
     if lf.store || lf.choose || lf.next_leaf >= 0 || lf.first == 0 { return NumLeaf {}, false; }
     let cenv: i64 = es.objs[callee].b;
@@ -773,7 +773,7 @@ fn leaf_seq_u(es: const Es&, a: u64, b: u64) -> bool {
 // Evaluate a single lowered leaf (or chain of && / || leaves). Lean stack frame:
 // never calls lower_leaf directly; avoids Operand copies and tuple returns.
 fn run_leaf(es: Es&, start_idx: i64, base: i64, argc: i64) -> bool {
-    if es.fp >= 2000 { return false; }
+    if es.fp >= MAX_JS_FRAMES { return false; }
     var idx = start_idx;
     loop {
         let first: i64 = es.leaves[idx].first;
@@ -1037,7 +1037,7 @@ recursive fn warm_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
 fn try_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
     let tier: i64 = es.tmpl_tier[t];
     if tier >= HOT_CALLS { return run_leaf(es, tier - HOT_CALLS, base, argc); }
-    if tier == -1 || es.fp >= 2000 { return false; }
+    if tier == -1 || es.fp >= MAX_JS_FRAMES { return false; }
     // Only the host can register these precompiled implementations.
     if tier < -1 { return host_leaf(es, -tier - 2, base, argc); }
     return warm_leaf(es, t, base, argc);

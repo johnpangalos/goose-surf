@@ -3269,6 +3269,43 @@ T.wasmExceptions = async ({page}) => {
   assert.deepEqual(rows, [[7,45,17,17], unchanged, unchanged, unchanged, [7,44,'same','same'],
     unchanged, [7,42,'same','same'], [false,false,false,false]]);
 };
+T.protocolValues = async ({page,context}) => {
+  await page.goto(base + '/');
+  const c = await context.newCDPSession(page);
+  try {
+    const evaluate = async expression => {
+      const {result,exceptionDetails} = await c.send('Runtime.evaluate', {expression, returnByValue:true});
+      assert.equal(exceptionDetails, undefined);
+      return result.value;
+    };
+    const nested = n => `(() => { let o = 1; for (let i=0; i<${n}; i++) o = [o]; return o; })()`;
+    const value = await evaluate(nested(297));
+    assert.deepEqual(value.flat(Infinity), [1]);
+    await assert.rejects(evaluate(nested(298)), /stack limit exceeded|reference chain is too long/i);
+    assert.equal(await evaluate(`JSON.stringify(${nested(298)}).length`), 597);
+
+    // Keep a resolver live while collecting a separate pending evaluation.
+    const live = c.send('Runtime.evaluate', {
+      expression:'new Promise(resolve => window.finishProbe = resolve)', awaitPromise:true, returnByValue:true,
+    });
+    // Chromium 159 can retain an unreachable promise after explicit GC.
+    // Goose reports its collection as soon as both reactions disappear.
+    const lost = real ? null : assert.rejects(c.send('Runtime.evaluate', {
+      expression:'new Promise(() => {})', awaitPromise:true, returnByValue:true,
+    }), /Promise was collected/);
+    await c.send('HeapProfiler.collectGarbage');
+    await evaluate('finishProbe(42); delete window.finishProbe');
+    assert.equal((await live).result.value, 42);
+    if (lost) await lost;
+
+    const data = '({items:[1,2], label:"ok"})';
+    const before = await evaluate(data);
+    await evaluate('Array.prototype.toJSON = () => "page"; Array.prototype.map = Array.prototype.push = null');
+    assert.equal(await evaluate('JSON.stringify([1,2])'), '"page"');
+    assert.deepEqual(await evaluate(data), before);
+    assert.deepEqual(await evaluate('[Array.prototype.map,Array.prototype.push]'), [null,null]);
+  } finally { await c.detach(); }
+};
 T.customPreviews = async ({page,context}) => {
   const first = await context.newCDPSession(page), second = await context.newCDPSession(page);
   for (const client of [first,second]) await client.send('Runtime.enable');

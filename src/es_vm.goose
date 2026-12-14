@@ -1468,7 +1468,7 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
         es.frames[es.fp] = Frame { world: fw, fobj: f, tmpl: t, pc: cstart, base: es.sp, env: env, entry_env: env, argc: argc, args: argbase, hbase: es.hp, construct: construct, newtarget: newtarget, thisv: thisv, stop: stop };
     }
     es.fp += 1;
-    if es.fp > 2000 {
+    if es.fp > MAX_JS_FRAMES {
         es.fp -= 1;
         return throw_range(es, "Maximum call stack size exceeded");
     }
@@ -4503,7 +4503,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                                 es.frames[fi].pc = pc;
                                 es.frames[fi].env = env;
                                 leaf_ok = host_leaf(es, -tier - 2, argbase, argc);
-                            } else if tier >= 0 && es.fp < 2000 {
+                            } else if tier >= 0 && es.fp < MAX_JS_FRAMES {
                                 leaf_ok = warm_leaf(es, t, argbase, argc);
                             }
                             if leaf_ok {

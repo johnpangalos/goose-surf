@@ -271,6 +271,9 @@ struct TemplateSite { pc: i64, obj: i64 }
 // A script's text in Es.src, starting on `line` of its URL. l0 and ln
 // index the line breaks in Es.src_nl, populated on demand.
 struct Src { start: i64, end: i64, script_id: i64 = 0, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
+// Interpreter frames grow on demand. Leave room for JS serializers
+// which use multiple calls per level before CDP applies its wire limit.
+const MAX_JS_FRAMES: i64 = 4096;
 struct Frame {
     world: i64 = 0,   // inherited from the executing closure
     fobj: i64,
@@ -983,6 +986,7 @@ root struct Es {
     handles: Val[>..] = [],     // remote objects
     handle_group: i64[>..] = [],
     awaits: Await[>..] = [],
+    collected_awaits: i64[>..] = [],
     cdp_scripts: dictionary<i64, i64> = dictionary<i64, i64> {}, // pending template -> execution context and world parity
     fn_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
     exc_seq: i64 = 0,

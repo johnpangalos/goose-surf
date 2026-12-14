@@ -510,6 +510,8 @@ fn main() {
         }
         es.heap_peak = max(es.heap_peak, heap_slots(es));
         gc_idle(es);
+        for id in es.collected_awaits { reply_error(es, id, "Promise was collected"); }
+        es.collected_awaits.clear();
         if batch == 0 { report_idle(es); }
         if es.gl_release.len > 0 { graphics_release(es); }
         if !next_line(es, line) { return; }

@@ -1139,7 +1139,12 @@ fn gc_suspensions(es: Es&) {
     // Fulfillment and rejection callbacks share one CDP request.
     var n: i64 = 0;
     for i in es.awaits.len {
-        if es.gc_await[i] < 0 { continue; }
+        if es.gc_await[i] < 0 {
+            // Neither reaction survived. Report an unresolved request
+            // once, without rooting the promise or its closures.
+            if es.awaits[i].id >= 0 { es.collected_awaits.push(es.awaits[i].id); }
+            continue;
+        }
         es.gc_await[i] = n;
         es.awaits[n] = es.awaits[i];
         n += 1;
