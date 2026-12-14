@@ -128,7 +128,13 @@ def validate(samples, sizes):
         require(0 < size["installedBytes"] <= size["withLinkedLibrariesBytes"] <= size["withAllLibrariesBytes"],
                 f"Inconsistent installed size for {name}")
     for task in TASKS + EXTRA:
-        records = samples["workloads"][task]["browsers"]
+        group = samples["workloads"][task]
+        loads = (group.get("loadAverage1mBefore"), group.get("referenceLoadAverage1mBefore"))
+        require(all(isinstance(x, (int, float)) and math.isfinite(x) and x >= 0 for x in loads),
+                f"Missing or invalid load averages for {task}")
+        require(not samples["sameRun"] or loads[0] == loads[1],
+                f"Mismatched load averages for a joint run of {task}")
+        records = group["browsers"]
         expected = BROWSERS[:2] if task == "startup" else BROWSERS
         require(set(records) == set(expected), f"Unexpected browsers for {task}")
         for kind in expected:
@@ -351,6 +357,19 @@ so the count depends on the mix of tests.
         summary += "The reference runs used the same hardware configuration."
     else:
         summary += f"The references ran on {refs['system']}."
+
+    def load_range(key):
+        readings = [data[task][key] for task in TASKS + EXTRA]
+        return f"{min(readings):.1f} to {max(readings):.1f}"
+
+    summary += ("\n\nThe one-minute system load average before each task ranged from "
+                + load_range("loadAverage1mBefore"))
+    if samples["sameRun"]:
+        summary += ". Browser order rotated between trials."
+    else:
+        summary += (" for Goose Surf and from " + load_range("referenceLoadAverage1mBefore")
+                    + " for the cached references. Different loads can affect elapsed time. "
+                    "Use `--bust-cache` to compare all three in one run.")
     text = replace_block(text, "summary", summary)
     for section, tasks in [("pages", WORK), ("capture", CAPTURE)]:
         table = [f"| Task | Goose Surf | {chrome} | Kitesurf |", "| --- | ---: | ---: | ---: |"]

@@ -379,8 +379,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `91d86dc` the scripted 500-row page took **10.75 ms** and
-**19.44 MiB** of browser-tree PSS. Goose Surf was fastest on **17 of 24 tasks** and used the least
+At `d755d95` the scripted 500-row page took **21.88 ms** and
+**19.86 MiB** of browser-tree PSS. Goose Surf was fastest on **21 of 24 tasks** and used the least
 memory on **all 24**. Chromium was faster at filtering records and updating the DOM. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -456,14 +456,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `91d86dc` was measured on 2026-12-14.
-Chromium and Kitesurf use saved results from 2026-12-14 (`754d475`).
+All three browsers were measured together on 2026-12-14 with Goose Surf `d755d95`.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 64.25 | 17.82 ms | 3.31 ms | 25.96 MiB |
-| Chromium 159 | 179 | 60.06 | 18.00 ms | 3.89 ms | 184.35 MiB |
-| Kitesurf | 180 | 62.53 | 17.84 ms | 4.81 ms | 571.00 MiB |
+| Goose Surf | 178 | 52.80 | 37.54 ms | 5.99 ms | 25.79 MiB |
+| Chromium 159 | 179 | 60.11 | 26.06 ms | 5.93 ms | 180.86 MiB |
+| Kitesurf | 180 | 62.37 | 24.21 ms | 7.17 ms | 682.36 MiB |
 
 <!-- /benchmarks:live -->
 
@@ -497,16 +496,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `91d86dc` includes the engine, native host,
+for each browser. Goose Surf `d755d95` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 11.47 | 280.23 | 272.49 |
-| With libraries linked to the executables | 29.62 | 298.49 | 275.45 |
-| With service libraries too | 81.15 | 298.49 | 275.45 |
+| Browser runtime | 11.58 | 280.23 | 272.49 |
+| With libraries linked to the executables | 29.73 | 298.49 | 275.45 |
+| With service libraries too | 81.27 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

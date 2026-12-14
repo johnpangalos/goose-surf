@@ -341,15 +341,16 @@ and empty during the run.
 
 <!-- benchmarks:summary -->
 
-Goose Surf was fastest on **17 of 24 tasks** and used the least
+Goose Surf was fastest on **21 of 24 tasks** and used the least
 memory on **all 24**. Chromium was faster at filtering records and updating the DOM.
 The selection includes several related capture scenes,
 so the count depends on the mix of tests.
 
-Goose Surf `91d86dc` was measured on 2026-12-14.
-Chromium and Kitesurf use saved results from 2026-12-14 (`754d475`).
+All three browsers were measured together on 2026-12-14 with Goose Surf `d755d95`.
 
 Goose Surf ran on Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs. The reference runs used the same hardware configuration.
+
+The one-minute system load average before each task ranged from 33.0 to 58.8. Browser order rotated between trials.
 
 <!-- /benchmarks:summary -->
 
@@ -366,19 +367,19 @@ runs. Each run uses a fresh page.
 
 | Task | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Build 500 rows in JavaScript, update, capture (`script`) | **10.75** / 19.4 | 51.60 / 187.1 | 204.57 / 575.2 |
-| Parse 500 HTML rows, update, capture (`static`) | **13.33** / 19.9 | 83.91 / 188.0 | 171.82 / 567.2 |
-| Resize the list 20 times, including load and PNG (`resize`) | **13.77** / 20.5 | 75.43 / 214.1 | 215.40 / 562.9 |
-| Replace 500 DOM rows five times (`dom`) | 11.42 / 21.0 | **9.64** / 165.8 | 250.13 / 538.5 |
-| Filter and sort records, update DOM rows (`app`) | 14.45 / 25.3 | **6.95** / 164.5 | 153.74 / 481.1 |
-| Prime sieve and record scoring (`compute`) | 7.56 / 16.3 | **6.38** / 172.0 | 100.18 / 479.7 |
-| Sort 400 labels with German phonebook collation (`collation`) | **5.39** / 20.8 | 9.24 / 163.1 | 98.93 / 477.9 |
-| Write scattered indices in a ten-million-item array (`array`) | **2.22** / 16.0 | 8.28 / 203.3 | 105.01 / 515.9 |
-| Update and query keyed collections (`collections`) | **2.76** / 16.3 | 29.21 / 169.6 | 58.40 / 479.1 |
-| Map, filter and reduce 65,536 samples (`typedArrays`) | 14.81 / 16.6 | **5.10** / 168.9 | 94.68 / 478.9 |
-| Build five 16-bit views from a numeric array (`typedInputs`) | 17.45 / 20.1 | **4.71** / 167.7 | 94.24 / 478.8 |
-| Validate 96 inputs, compile and call (`wasmValidation`) | 3.75 / 20.1 | 3.72 / 174.6 | **3.40** / 480.5 |
-| Set up and decode 262,144 signed deltas (`wasmDecode`) | 8.83 / 19.4 | **4.02** / 169.1 | 95.07 / 482.3 |
+| Build 500 rows in JavaScript, update, capture (`script`) | **21.88** / 19.9 | 105.70 / 191.0 | 407.90 / 584.2 |
+| Parse 500 HTML rows, update, capture (`static`) | **34.95** / 20.3 | 105.84 / 186.7 | 316.19 / 482.5 |
+| Resize the list 20 times, including load and PNG (`resize`) | **29.51** / 20.4 | 133.36 / 211.0 | 417.71 / 486.9 |
+| Replace 500 DOM rows five times (`dom`) | 34.60 / 21.0 | **25.97** / 170.0 | 424.78 / 471.3 |
+| Filter and sort records, update DOM rows (`app`) | 32.07 / 25.1 | **23.23** / 170.6 | 301.75 / 458.3 |
+| Prime sieve and record scoring (`compute`) | **16.51** / 16.5 | 27.87 / 170.2 | 203.27 / 454.7 |
+| Sort 400 labels with German phonebook collation (`collation`) | **12.16** / 20.9 | 25.03 / 165.3 | 195.18 / 455.0 |
+| Write scattered indices in a ten-million-item array (`array`) | **3.99** / 16.2 | 20.46 / 198.9 | 207.84 / 493.1 |
+| Update and query keyed collections (`collections`) | **5.22** / 16.3 | 62.19 / 172.2 | 127.01 / 456.2 |
+| Map, filter and reduce 65,536 samples (`typedArrays`) | **12.18** / 16.4 | 13.57 / 170.7 | 190.49 / 455.5 |
+| Build five 16-bit views from a numeric array (`typedInputs`) | **10.07** / 17.2 | 14.11 / 167.4 | 186.96 / 455.4 |
+| Validate 96 inputs, compile and call (`wasmValidation`) | **5.61** / 20.6 | 16.25 / 175.6 | 15.20 / 456.7 |
+| Set up and decode 262,144 signed deltas (`wasmDecode`) | 22.30 / 19.3 | **8.09** / 165.5 | 185.41 / 457.2 |
 
 <!-- /benchmarks:pages -->
 
@@ -393,17 +394,17 @@ setup and execution. It verifies the output hash after the timer stops.
 
 | Task | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| 48 animated boxes (`paint`) | **4.74** / 28.1 | 33.32 / 185.1 | 8.95 / 501.1 |
-| 48 animated boxes with different sizes and radii (`mixed`) | **4.47** / 29.6 | 33.54 / 185.2 | 9.02 / 509.1 |
-| Two moving cards with nested layers (`layers`) | **3.23** / 33.3 | 49.98 / 195.7 | 18.81 / 556.9 |
-| Blended cards, drop shadows and backdrop filters (`effects`) | **31.80** / 33.2 | 66.37 / 201.0 | 78.08 / 556.9 |
-| 48 moving cards with labels (`cards`) | **6.86** / 32.1 | 49.35 / 186.6 | 16.73 / 512.4 |
-| Two neighboring labeled cards (`sparse`) | **2.78** / 29.5 | 34.57 / 184.8 | 15.73 / 511.5 |
-| Two labeled cards in opposite corners (`separated`) | **2.90** / 29.7 | 44.17 / 187.2 | 14.38 / 515.8 |
-| Animated cards with masks (`masks`) | **3.98** / 32.0 | 49.93 / 195.6 | 21.08 / 540.0 |
-| Moving cards with changing children (`children`) | **4.07** / 33.2 | 50.20 / 193.9 | 20.17 / 536.1 |
-| Moving cards with a backdrop filter (`backdrop`) | **3.84** / 33.2 | 50.27 / 198.0 | 25.11 / 536.2 |
-| Move one bar on a canvas (`canvas`) | **1.51** / 22.1 | 28.56 / 192.8 | 11.12 / 738.0 |
+| 48 animated boxes (`paint`) | **9.58** / 28.4 | 57.30 / 182.0 | 19.04 / 477.9 |
+| 48 animated boxes with different sizes and radii (`mixed`) | **9.14** / 29.6 | 58.46 / 185.8 | 18.68 / 494.2 |
+| Two moving cards with nested layers (`layers`) | **7.50** / 33.3 | 89.05 / 197.0 | 37.71 / 561.0 |
+| Blended cards, drop shadows and backdrop filters (`effects`) | **55.60** / 33.5 | 112.79 / 202.4 | 147.09 / 511.5 |
+| 48 moving cards with labels (`cards`) | **14.70** / 32.3 | 77.48 / 188.6 | 28.83 / 488.1 |
+| Two neighboring labeled cards (`sparse`) | **8.52** / 29.8 | 83.09 / 189.0 | 32.22 / 485.6 |
+| Two labeled cards in opposite corners (`separated`) | **7.04** / 29.9 | 82.49 / 187.4 | 29.74 / 485.6 |
+| Animated cards with masks (`masks`) | **7.10** / 32.4 | 83.46 / 196.3 | 39.38 / 518.0 |
+| Moving cards with changing children (`children`) | **5.81** / 33.1 | 75.00 / 196.2 | 33.51 / 512.4 |
+| Moving cards with a backdrop filter (`backdrop`) | **7.93** / 33.3 | 95.18 / 200.5 | 47.08 / 517.9 |
+| Move one bar on a canvas (`canvas`) | **3.05** / 22.3 | 41.61 / 187.4 | 21.02 / 703.8 |
 
 <!-- /benchmarks:capture -->
 
