@@ -272,8 +272,30 @@ def render(samples, sizes):
     ram_count = f"all {count}" if low_ram == count else f"{low_ram} of {count}"
     verdict = (f"Goose Surf was fastest on **{leads} of {count} tasks** and used the least\n"
                f"memory on **{ram_count}**.")
-    if series("app")[1] == min(series("app")):
-        verdict += " Chromium was faster at filtering records and updating the DOM."
+    # Distinguish the record filter from the separate row replacement test.
+    # Only name outright winners, and keep the summary short.
+    names = {
+        "script": "the scripted page", "static": "the HTML page", "resize": "resizing",
+        "dom": "row replacement", "app": "the record filter",
+        "compute": "the JavaScript computation", "collation": "German collation",
+        "array": "sparse arrays", "collections": "keyed collections",
+        "typedArrays": "typed array callbacks", "typedInputs": "typed array construction",
+        "wasmValidation": "WebAssembly validation", "wasmDecode": "WebAssembly decoding",
+        "paint": "moving boxes", "mixed": "mixed shapes", "layers": "nested layers",
+        "effects": "blending and filters", "cards": "moving labels",
+        "sparse": "neighboring cards", "separated": "distant cards", "masks": "masks",
+        "children": "cards with changing children", "backdrop": "backdrop filters", "canvas": "canvas updates",
+    }
+    if 0 < count - leads <= 4:
+        for i in (1, 2):
+            wins = []
+            for task in TASKS:
+                times = series(task)
+                if times[i] == min(times) and times.count(times[i]) == 1:
+                    wins.append(names[task])
+            if wins:
+                listing = " and ".join(wins) if len(wins) <= 2 else ", ".join(wins[:-1]) + ", and " + wins[-1]
+                verdict += f" {LABELS[i]} was fastest on {listing}."
     note = (f"Goose Surf `{revision}` was measured on {samples['measured']}.\n"
             f"Chromium and Kitesurf use saved results from {refs['measured']} (`{refs['revision']}`).")
     if samples["system"] != refs["system"]:
