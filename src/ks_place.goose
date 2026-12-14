@@ -441,11 +441,18 @@ fn tf_out(es: const Es&, i: i64, x0: f64, y0: f64) -> f64, f64 {
 }
 // The other way; false when a transform on the way hides the point.
 recursive fn tf_in(es: const Es&, i: i64, x0: f64, y0: f64) -> f64, f64, bool {
+    return unproject(es, i, x0, y0, true);
+}
+// A captured pointer can travel outside the frame's clip during a drag.
+recursive fn unproject(es: const Es&, i: i64, x0: f64, y0: f64, clip: bool) -> f64, f64, bool {
     if i < 0 { return x0, y0, true; }
     let t = es.tforms[i];
-    let x, y, ok = tf_in(es, t.parent, x0, y0);
-    let c = es.clips[max(t.clip, 0)];
-    if !ok || x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { return 0.0, 0.0, false; }
+    let x, y, ok = unproject(es, t.parent, x0, y0, clip);
+    if !ok { return 0.0, 0.0, false; }
+    if clip {
+        let c = es.clips[max(t.clip, 0)];
+        if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { return 0.0, 0.0, false; }
+    }
     let u, v, back = tf_back(t, x, y);
     return u, v, back;
 }
@@ -3157,6 +3164,36 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     let n = node_of(es, a0);
     if n < 0 { return v_undef(), true; }
+    if id == 1622 {
+        layout_update(es);
+        let b = es.nodes[n].box;
+        if b < 0 || a1.k != VK_OBJ || es.objs[a1.r].cls != OC_ARRAY { return v_null(), true; }
+        // Project relative to the iframe's content origin, before applying
+        // transforms. The bounds of a rotated border box lose this origin.
+        let box = es.boxes[b];
+        let ox = box.ax + lb_bl(es, box) + lb_pl(es, box);
+        let oy = box.ay + lb_bt(es, box) + lb_pt(es, box);
+        let z = st_zoom(es, box.st);
+        let tf = bx_tf(es, b);
+        let result = array_new(es);
+        var i: i64 = 0;
+        while i + 1 < es.objs[a1.r].el_len {
+            let x = el_get(es, a1.r, i).n;
+            let y = el_get(es, a1.r, i + 1).n;
+            if truthy(es, a2) {
+                let px, py, ok = unproject(es, tf, x + es.doc_sx, y + es.doc_sy, false);
+                if !ok { return v_null(), true; }
+                el_push(es, result, v_num((px - ox) / z));
+                el_push(es, result, v_num((py - oy) / z));
+            } else {
+                let px, py = tf_out(es, tf, ox + x * z, oy + y * z);
+                el_push(es, result, v_num(px - es.doc_sx));
+                el_push(es, result, v_num(py - es.doc_sy));
+            }
+            i += 2;
+        }
+        return v_obj(result), true;
+    }
     if id == 1450 {
         let r = node_rect(es, n);
         let b = es.nodes[n].box;

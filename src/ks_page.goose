@@ -1311,6 +1311,20 @@ recursive fn out_node(es: Es&, n: i64, depth: i64) {
     }
     out(es, "}");
 }
+// A display:contents element exposes no DOM box of its own. For CDP
+// input use the rendered fragments of the children it contributes.
+fn content_rects(es: Es&, root: i64) {
+    var n = root;
+    while n >= 0 {
+        let d = es.nodes[n];
+        if d.kind == NK_ELEMENT && d.style >= 0 && s_kw(es, d.style, X_DISPLAY) == W_CONTENTS {
+            if d.first >= 0 { n = d.first; continue; }
+        } else { placed_rects(es, n); }
+        while n != root && es.nodes[n].next < 0 { n = es.nodes[n].parent; }
+        if n == root { break; }
+        n = es.nodes[n].next;
+    }
+}
 fn out_quad(es: Es&, x: f64, y: f64, w: f64, h: f64) {
     out(es, "["); out_num(es, x); out(es, ","); out_num(es, y);
     out(es, ","); out_num(es, x + w); out(es, ","); out_num(es, y);
@@ -1504,9 +1518,9 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     }
     if str_eq_ascii(es, m, "DOM.getContentQuads") {
         layout_update(es);
-        if !node_has_box(es, n) { reply_error(es, id, "Could not compute content quads."); return true; }
         let mark = es.rect_out.len;
-        node_rects(es, n);
+        if n >= 0 { content_rects(es, n); }
+        if es.rect_out.len == mark { reply_error(es, id, "Could not compute content quads."); return true; }
         reply_open(es, id);
         out(es, "{\"quads\":[");
         var i = mark;

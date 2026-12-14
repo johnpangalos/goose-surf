@@ -150,7 +150,7 @@ for (const [k, v] of [['NONE', 0], ['CAPTURING_PHASE', 1], ['AT_TARGET', 2], ['B
 const DATA = $.symbol('data');
 const eventTarget = (v, what) => { if (v !== null && !$.isNode(v) && !(v instanceof EventTarget)) throw new TypeError(`Failed to read '${what}': Failed to convert value to 'EventTarget'.`); return v; };
 const MEMBERS = { ports: v => Object.freeze([...v]), view: v => { if (v !== null && v !== G && !(G.Window && v instanceof G.Window)) throw new TypeError("Failed to construct 'UIEvent': member view is not of type Window."); return v; }, relatedTarget: v => eventTarget(v, 'relatedTarget'), source: v => v, code: v => v };
-const INTS = new Set(['detail', 'button', 'buttons', 'lineno', 'colno', 'location', 'keyCode', 'charCode', 'which', 'deltaMode', 'loaded', 'total', 'pointerId', 'tiltX', 'tiltY', 'twist']);
+const INTS = new Set(['persistentDeviceId','detail', 'button', 'buttons', 'lineno', 'colno', 'location', 'keyCode', 'charCode', 'which', 'deltaMode', 'loaded', 'total', 'pointerId', 'tiltX', 'tiltY', 'twist']);
 const member = (k, v, was) => (v === undefined ? was : MEMBERS[k] && typeof was !== 'number' ? (k === 'code' ? str(v) : MEMBERS[k](v)) : typeof was === 'boolean' ? !!v : typeof was === 'string' ? str(v) : typeof was === 'number' ? (INTS.has(k) ? (k === 'button' ? (toLong(v) << 16) >> 16 : k === 'buttons' ? toULong(v) & 0xffff : k === 'loaded' || k === 'total' ? Math.trunc(Number(v)) || 0 : toLong(v)) : Number(v)) : v);
 const subEvent = (name, Base, fields, extra) => {
   const keys = Object.keys(fields).sort(), aimed = name === 'ToggleEvent' || name === 'CommandEvent';
@@ -161,6 +161,9 @@ const subEvent = (name, Base, fields, extra) => {
       if (name === 'PromiseRejectionEvent' && (!init || init.promise === undefined)) throw new TypeError("Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.");
       const d = this[DATA] || hide(this, DATA, {});
       for (const k of keys) d[k] = member(k, init ? init[k] : undefined, fields[k]);
+      if (name === 'TouchEvent') {
+        for (const k of ['touches', 'targetTouches', 'changedTouches']) d[k] = makeTouches(d[k]);
+      }
       if (fields.elapsedTime !== undefined && !Number.isFinite(d.elapsedTime)) throw new TypeError('elapsedTime must be finite');
       if (aimed && d.source !== null && !($.isNode(d.source) && $.kind(d.source) === 1)) throw new TypeError(`Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`);
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
@@ -180,23 +183,35 @@ const initMethod = (name, fields) => ({ [name](type, bubbles = false, cancelable
   fields.forEach((k, i) => { if (k === 'relatedTarget') this[EV].related = rest[i] === undefined ? null : rest[i]; else this[DATA][k] = member(k, rest[i], typeof this[DATA][k] === 'number' ? 0 : typeof this[DATA][k] === 'boolean' ? false : typeof this[DATA][k] === 'string' ? '' : null); });
 } })[name];
 const CustomEvent = subEvent('CustomEvent', Event, { detail: null }, { initCustomEvent(type, b = false, c = false, d = null) { need(1, arguments, "'initCustomEvent' on 'CustomEvent'"); if (initEvent(this, type, b, c)) this[DATA].detail = d; } });
-const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null }, { initUIEvent: initMethod('initUIEvent', ['view', 'detail']), get which() { return 0; } });
+const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null }, { initUIEvent: initMethod('initUIEvent', ['view', 'detail']), get which() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return 0; } });
 const MODS = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
 const MODIFIER = $.symbol('modifiers'), MODIFIERS = ['AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'NumLock', 'ScrollLock', 'Super', 'Symbol', 'SymbolLock'];
-const modState = { getModifierState(k) { need(1, arguments, "'getModifierState'"); k = str(k); return !!({ Control: this.ctrlKey, Shift: this.shiftKey, Alt: this.altKey, Meta: this.metaKey, Accel: this.ctrlKey })[k] || !!this[MODIFIER]?.includes(k); } };
+const modState = { getModifierState(k) { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); need(1, arguments, "'getModifierState'"); k = str(k); return !!({ Control: this.ctrlKey, Shift: this.shiftKey, Alt: this.altKey, Meta: this.metaKey, Accel: this.ctrlKey })[k] || !!this[MODIFIER]?.includes(k); } };
+const layerCoord = (e,axis) => {
+  if (!e?.[DATA]) throw new TypeError('Illegal invocation');
+  for (let n=e.target; n && $.isNode(n) && $.kind(n) === 1; n=$.parent(n)) {
+    if ($.style(n,'transform') !== 'none' || $.style(n,'position') !== 'static') {
+      return Math.floor((axis ? e.clientY : e.clientX) - $.rect(n)[axis]);
+    }
+  }
+  return axis ? e.pageY : e.pageX;
+};
 const MouseEvent = subEvent('MouseEvent', UIEvent, { screenX: 0, screenY: 0, clientX: 0, clientY: 0, button: 0, buttons: 0, relatedTarget: null, movementX: 0, movementY: 0, ...MODS }, {
   ...modState,
   get x() { return this.clientX; }, get y() { return this.clientY; },
   get pageX() { return this.clientX + (G.scrollX || 0); }, get pageY() { return this.clientY + (G.scrollY || 0); },
   get offsetX() { const t = this.target; return t && t.getBoundingClientRect ? this.clientX - t.getBoundingClientRect().left - (t.clientLeft || 0) : this.clientX; },
   get offsetY() { const t = this.target; return t && t.getBoundingClientRect ? this.clientY - t.getBoundingClientRect().top - (t.clientTop || 0) : this.clientY; },
-  get layerX() { return this.pageX; }, get layerY() { return this.pageY; },
+  get layerX() { return layerCoord(this,0); }, get layerY() { return layerCoord(this,1); },
   get which() { return this.button + 1; },
   get fromElement() { const t = /out|leave/.test(this.type) ? this.target : this.relatedTarget; return t; }, get toElement() { return /out|leave/.test(this.type) ? this.relatedTarget : this.target; },
   initMouseEvent: initMethod('initMouseEvent', ['view', 'detail', 'screenX', 'screenY', 'clientX', 'clientY', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey', 'button', 'relatedTarget']),
 });
-const PointerEvent = subEvent('PointerEvent', MouseEvent, { pointerId: 0, width: 1, height: 1, pressure: 0, tangentialPressure: 0, tiltX: 0, tiltY: 0, twist: 0, pointerType: '', isPrimary: false }, { getCoalescedEvents() { return []; }, getPredictedEvents() { return []; } });
-const WheelEvent = subEvent('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0 });
+const PointerEvent = subEvent('PointerEvent', MouseEvent, { pointerId: 0, width: 1, height: 1, pressure: 0, tangentialPressure: 0, tiltX: 0, tiltY: 0, twist: 0, altitudeAngle: Math.PI / 2, azimuthAngle: 0, persistentDeviceId: 0, pointerType: '', isPrimary: false }, {
+  getCoalescedEvents() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return []; },
+  getPredictedEvents() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return []; }
+});
+const WheelEvent = subEvent('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0, momentum:false });
 for (const [k, v] of [['DOM_DELTA_PIXEL', 0], ['DOM_DELTA_LINE', 1], ['DOM_DELTA_PAGE', 2]]) for (const o of [WheelEvent, WheelEvent.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 const DragEvent = subEvent('DragEvent', MouseEvent, { dataTransfer: null });
 const KEY_PLACES = { DOM_KEY_LOCATION_STANDARD: 0, DOM_KEY_LOCATION_LEFT: 1, DOM_KEY_LOCATION_RIGHT: 2, DOM_KEY_LOCATION_NUMPAD: 3 };
@@ -206,7 +221,46 @@ for (const o of [KeyboardEvent, KeyboardEvent.prototype]) for (const k of Object
 const FocusEvent = subEvent('FocusEvent', UIEvent, { relatedTarget: null });
 const SubmitEvent = subEvent('SubmitEvent', Event, { submitter: null, agentInvoked: false }, { respondWith(p) { need(1, arguments, "'respondWith' on 'SubmitEvent'"); K.formAnswered(this.target, Promise.resolve(p)); } });
 const CompositionEvent = subEvent('CompositionEvent', UIEvent, { data: '' }, { initCompositionEvent: initMethod('initCompositionEvent', ['view', 'data']) });
-const TouchEvent = subEvent('TouchEvent', UIEvent, { touches: [], targetTouches: [], changedTouches: [], ...MODS });
+const TOUCH = $.symbol('touch'), TOUCHES = $.symbol('touches');
+const contactFields = ['clientX','clientY','screenX','screenY','pageX','pageY','radiusX','radiusY','rotationAngle','force','altitudeAngle','azimuthAngle'];
+class Touch {
+  constructor(init) {
+    const id = init?.identifier, target = init?.target;
+    if (id === undefined || target == null) throw new TypeError('Touch requires identifier and target');
+    const data = {identifier:toLong(id), target:eventTarget(target,'target')};
+    for (const key of contactFields) {
+      const value = Number(init[key] ?? 0);
+      if (!Number.isFinite(value)) throw new TypeError('Invalid touch coordinate');
+      data[key] = value;
+    }
+    const kind = init.touchType;
+    data.touchType = kind === undefined ? 'direct' : str(kind);
+    if (!['direct','stylus'].includes(data.touchType)) throw new TypeError('Invalid touchType');
+    hide(this,TOUCH,data);
+  }
+}
+for (const k of [...contactFields,'identifier','target','touchType']) {
+  Object.defineProperty(Touch.prototype,k,{...Object.getOwnPropertyDescriptor({get [k]() { return this[TOUCH][k]; }},k),enumerable:true});
+}
+tag(Touch,'Touch');
+class TouchList {
+  constructor() { illegal(); }
+  get length() { return this[TOUCHES].length; }
+  item(index) { need(1,arguments,'item'); return this[TOUCHES][toULong(index)] ?? null; }
+  [Symbol.iterator]() { return this[TOUCHES][Symbol.iterator](); }
+}
+tag(TouchList,'TouchList');
+const makeTouches = items => {
+  const list = Object.create(TouchList.prototype);
+  const values = hide(list, TOUCHES, []);
+  for (const item of items) {
+    if (!item?.[TOUCH]) throw new TypeError('Expected a Touch');
+    Object.defineProperty(list, values.length, {value:item, enumerable:true});
+    values.push(item);
+  }
+  return list;
+};
+const TouchEvent = subEvent('TouchEvent', UIEvent, { touches: [], targetTouches: [], changedTouches: [], ...MODS }, modState);
 subEvent('ClipboardEvent', Event, { clipboardData: null });
 subEvent('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '', animation: null });
 subEvent('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '', animation: null });
@@ -233,6 +287,7 @@ const DeviceMotionEvent = subEvent('DeviceMotionEvent', Event, { acceleration: n
 const TextEvent = subEvent('TextEvent', UIEvent, { data: '' }, { initTextEvent: initMethod('initTextEvent', ['view', 'data']) });
 subEvent('SecurityPolicyViolationEvent', Event, {});
 // document.createEvent's names for them.
+Object.defineProperty(TextEvent, 'length', {value:0});
 const CREATABLE = { beforeunloadevent: BeforeUnloadEvent, compositionevent: CompositionEvent, customevent: CustomEvent, devicemotionevent: DeviceMotionEvent, deviceorientationevent: DeviceOrientationEvent, dragevent: DragEvent, event: Event, events: Event, focusevent: FocusEvent, hashchangeevent: HashChangeEvent, htmlevents: Event, keyboardevent: KeyboardEvent, messageevent: MessageEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, storageevent: StorageEvent, svgevents: Event, textevent: TextEvent, touchevent: TouchEvent, uievent: UIEvent, uievents: UIEvent };
 
 // Where an error is from: a URL, line and column.

@@ -431,18 +431,22 @@ export class Frame {
     const { width = 300, height = 150, zoom = 1, hidden = false } = this.size ?? {};
     return { ...m, width, height, frameZoom: zoom, frameHidden: hidden, deviceScaleFactor: (m.deviceScaleFactor ?? 1) * zoom };
   }
-  // Where the frame's contents start in the main frame's viewport.
-  async offset() {
-    if (this.main) return { x: 0, y: 0 };
-    const [outer, box] = await Promise.all([this.parent.offset(), this.parent.hook('frameBox', { key: this.key })]);
-    return { x: outer.x + (box?.x ?? 0), y: outer.y + (box?.y ?? 0) };
+  // Map CDP quads and captured pointer positions through the same chain
+  // of transforms used for hit testing, in opposite directions.
+  async mapPoints(points, inverse = false) {
+    if (this.main) return points;
+    const input = inverse ? await this.parent.mapPoints(points, true) : points;
+    const mapped = await this.parent.hook('framePoints', {key:this.key, points:input, inverse});
+    if (!mapped) throw Error('Frame has no layout box');
+    return inverse ? mapped : this.parent.mapPoints(mapped);
   }
-  // The innermost frame at a point, and the point in its own coordinates.
   async hit(x, y) {
-    if (!this.children.size) return { frame: this, x, y };
-    const at = await this.hook('frameAt', { x, y });
-    const child = at && this.children.get(at.key);
-    return child?.engine ? child.hit(x - at.x, y - at.y) : { frame: this, x, y };
+    if (this.children.size) {
+      const at = await this.hook('frameAt', { x, y });
+      const child = at && this.children.get(at.key);
+      if (child?.engine) return child.hit(at.x, at.y);
+    }
+    return { frame:this, x, y };
   }
 
   // -------------------------------------------------------- navigation

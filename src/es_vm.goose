@@ -3085,7 +3085,11 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             let global = realm_global(es, world);
             let gl = es.global_lex.get(lex_key(world, name));
             let wp = world_prop(es, world, name);
-            if wp >= 0 { let v = val_unpack(es.props[wp].v); push(es, v_str(typeof_atom(es, v))); }
+            if wp >= 0 {
+                es.frames[fi].pc = pc;
+                let v, read = get(es, v_obj(es.realms[world >> 1].alone), name);
+                if read { push(es, v_str(typeof_atom(es, v))); } else { ok = false; }
+            }
             else if gl {
                 let v = val_unpack(es.env_vals[gl]);
                 push(es, v_str(typeof_atom(es, v)));
@@ -3359,7 +3363,12 @@ recursive fn slow_cond_jf(es: Es&, op: i64, s1: i64, s2: i64, fi: i64, pc: i64) 
 recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i64, fi: i64, pc: i64, for_call: bool) -> bool {
     let wp = world_prop(es, world, name);
     if wp >= 0 {
-        push(es, val_unpack(es.props[wp].v));
+        if (es.props[wp].flags & PF_ACCESSOR) != 0 {
+            es.frames[fi].pc = pc;
+            let v, read = get(es, v_obj(es.realms[world >> 1].alone), name);
+            if !read { return false; }
+            push(es, v);
+        } else { push(es, val_unpack(es.props[wp].v)); }
         if for_call { push(es, v_undef()); }
         return true;
     }
@@ -4853,7 +4862,11 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let gl = es.global_lex.get(lk);
                 let alone = es.realms[world >> 1].alone;
                 if (world & 1) == 1 && (mode == 2 || own_prop(es, alone, name) >= 0 || (!es.global_lex.contains(lk) && own_prop(es, global, name) < 0)) {
-                    put_prop(es, alone, name, v, PF_DEFAULT);
+                    let wp = own_prop(es, alone, name);
+                    if wp >= 0 && (es.props[wp].flags & PF_ACCESSOR) != 0 {
+                        es.frames[fi].pc = pc;
+                        ok = set_on(es, alone, name, v, v_obj(alone));
+                    } else { put_prop(es, alone, name, v, PF_DEFAULT); }
                 } else if gl {
                     let slot: i64 = gl;
                     es.env_vals[slot] = val_pack(v);

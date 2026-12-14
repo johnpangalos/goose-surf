@@ -96,6 +96,8 @@ export class Page {
   #bindings = new Map(); // session -> name -> registration
   #media = {};
   #dragFrame = null;
+  #hoverFrame = null;
+  #mouseQueue = Promise.resolve();
   #grab = null; // the frame the mouse button went down in
   #dialog = null;
   #streams = new Map();
@@ -302,6 +304,7 @@ export class Page {
     this.#frames.delete(frame.number);
     if (this.focused === frame) this.focused = this.main;
     if (this.#grab === frame) this.#grab = null;
+    if (this.#hoverFrame === frame) this.#hoverFrame = null;
     if (this.#dragFrame === frame) this.#dragFrame = null;
     this.dropDialog(frame);
   }
@@ -708,14 +711,36 @@ export class Page {
     }
   }
 
-  async #mouse(p) {
+  // Clients pipeline move, down and up. A frame crossing may need more
+  // round trips than the next event, which must not overtake it.
+  #mouse(p) {
+    const next = this.#mouseQueue.then(() => this.#routeMouse(p));
+    this.#mouseQueue = next.then(() => {}, () => {});
+    return next;
+  }
+  async #routeMouse(p) {
     const grabbed = this.#grab?.engine && p.type !== 'mousePressed' ? this.#grab : null;
     let target;
     if (grabbed) {
-      const o = await grabbed.offset();
-      target = { frame: grabbed, x: p.x - o.x, y: p.y - o.y };
+      const [x,y] = await grabbed.mapPoints([p.x,p.y], true);
+      target = { frame:grabbed, x, y };
     } else target = await this.main.hit(p.x, p.y);
     const { frame, x, y } = target;
+    if (p.type !== 'mouseWheel' && frame !== this.#hoverFrame) {
+      const path = [];
+      for (let f = frame; f; f = f.parent) path.unshift(f);
+      for (let f = this.#hoverFrame; f && !path.includes(f); f = f.parent) {
+        if (!f.engine || f.closed) continue;
+        const [x,y] = await f.mapPoints([p.x,p.y], true).catch(() => [p.x,p.y]);
+        if (f.engine && !f.closed) await f.hook('frameHover', {leave:true, p:{...p,x,y}});
+      }
+      for (let i = 0; i + 1 < path.length; i++) {
+        const f = path[i];
+        const [x,y] = await f.mapPoints([p.x,p.y], true);
+        await f.hook('frameHover', {key:path[i+1].key, p:{...p,x,y}});
+      }
+      this.#hoverFrame = frame;
+    }
     if (p.type === 'mousePressed') { this.#grab = frame; this.focusFrame(frame); }
     if (p.type === 'mouseReleased') this.#grab = null;
     try {
@@ -729,10 +754,14 @@ export class Page {
   }
   async #offset(frame, result) {
     if (frame.main) return result;
-    const o = await frame.offset();
-    const move = quad => quad.map((v, i) => v + (i % 2 ? o.y : o.x));
-    if (result.quads) result.quads = result.quads.map(move);
-    if (result.model) for (const k of ['content', 'padding', 'border', 'margin']) result.model[k] = move(result.model[k]);
+    const boxes = result.model ? ['content','padding','border','margin'] : [];
+    const quads = result.quads ?? boxes.map(k => result.model[k]);
+    if (quads.length) {
+      const mapped = await frame.mapPoints(quads.flat());
+      const moved = quads.map((_, i) => mapped.slice(i * 8, i * 8 + 8));
+      if (result.quads) result.quads = moved;
+      else boxes.forEach((k,i) => result.model[k] = moved[i]);
+    }
     return result;
   }
 
@@ -1472,8 +1501,8 @@ export class Page {
         const target = await this.main.hit(x, y);
         const old = this.#dragFrame;
         if (old?.engine && old !== target.frame) {
-          const at = await old.offset();
-          await old.hook('externalDrag',{ ...p, type:'leaveFrame', x:x-at.x, y:y-at.y });
+          const [ox,oy] = await old.mapPoints([x,y], true);
+          await old.hook('externalDrag',{ ...p, type:'leaveFrame', x:ox, y:oy });
         }
         this.#dragFrame = type === 'dragCancel' || type === 'drop' ? null : target.frame;
         await target.frame.hook('externalDrag',{ ...p, x:target.x, y:target.y });

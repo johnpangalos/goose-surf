@@ -1,5 +1,38 @@
 // -------------------------------------------------------------- scrolling
-K.hitTest = (x, y, pseudo = false) => (x < 0 || y < 0 || x >= G.innerWidth || y >= G.innerHeight ? null : $.hit(+x, +y, pseudo));
+// Coordinates in a client-side image map are relative to the image's
+// content box. A shared map can be rendered by more than one image.
+const mappedArea = (img, ref, x, y) => {
+  if (!ref || ref[0] !== '#' || ref.length < 2) return;
+  const name = ref.slice(1);
+  const map = $.query($.root(img), 'map', true).find(n => $.attr(n,'name') === name || $.attr(n,'id') === name);
+  if (!map) return;
+  const point = $.framePoints(img, [x,y], true);
+  if (!point) return;
+  const [u,v] = point;
+  for (const area of $.query(map, 'area', true)) {
+    const shape = lc($.attr(area,'shape') || 'rect');
+    if (shape === 'default') return area;
+    const c = ($.attr(area,'coords') || '').trim().split(/[,\s]+/).map(Number);
+    if (!c.every(Number.isFinite)) continue;
+    if (shape === 'circle' || shape === 'circ') {
+      if (c.length >= 3 && c[2] > 0 && (u-c[0])**2 + (v-c[1])**2 <= c[2]**2) return area;
+    } else if (shape === 'poly' || shape === 'polygon') {
+      let inside = false;
+      for (let i=0, j=c.length-(c.length%2)-2; i+1<c.length; j=i,i+=2) {
+        if ((c[i+1]>v) !== (c[j+1]>v) && u < (c[j]-c[i])*(v-c[i+1])/(c[j+1]-c[i+1])+c[i]) inside = !inside;
+      }
+      if (inside) return area;
+    } else if (c.length >= 4 && u >= Math.min(c[0],c[2]) && u <= Math.max(c[0],c[2]) &&
+               v >= Math.min(c[1],c[3]) && v <= Math.max(c[1],c[3])) return area;
+  }
+};
+K.hitTest = (x, y, pseudo = false) => {
+  const size = $.viewport(true);
+  if (x < 0 || y < 0 || x >= size[0] || y >= size[1]) return null;
+  const hit = $.hit(+x,+y,pseudo);
+  if (hit && !Array.isArray(hit) && $.name(hit) === 'img') return mappedArea(hit,$.attr(hit,'usemap'),x,y) || hit;
+  return hit;
+};
 const scrollPending = new Set();
 K.scroll = (n, x, y, gesture) => {
   const isDoc = $.kind(n) === 9 || n === document.scrollingElement;
@@ -142,7 +175,7 @@ K.naturallyFocusable = n => { const t = $.name(n); if (t === 'input') return lc(
 const focusShown = n => {
   // Image map areas use the box of their associated rendered image.
   if ($.name(n)==='area') {
-    const map=$.closest(n,'map'), name=map && $.attr(map,'name');
+    const map=$.closest(n,'map'), name=map && ($.attr(map,'name') || $.attr(map,'id'));
     return !!name && $.query(docOf(n),'img[usemap],object[usemap]',true).some(img =>
       $.attr(img,'usemap')==='#'+name && $.rects(img).length>0 && $.style(img,'visibility')==='visible');
   }
@@ -772,6 +805,7 @@ let spaced = null;
 // Whether the page kept the last key that went down from being typed.
 let held = false;
 K.key = p => {
+  if (K.lastMouse) K.lastMouse.modifiers = p.modifiers || 0;
   if ((p.type === 'rawKeyDown' || p.type === 'keyDown') &&
       !(p.modifiers & 7) && !/^(Shift|Control|Alt|Meta)$/.test(p.key)) {
     K.keyed = true;
@@ -802,12 +836,51 @@ K.key = p => {
 let over = null, overChain = [], downAt = null, dragging = null;
 K.mx = 0; K.my = 0;
 const chain = n => { const out = []; while (n) { if ($.kind(n) === 1) out.push(n); n = $.kind(n) === 11 ? $.hostOf(n) : $.parent(n); } return out; };
-const mouseInit = (p, o) => ({ [HIT_PSEUDO]:p[HIT_PSEUDO], bubbles: true, cancelable: true, composed: true, view: G, clientX: p.x, clientY: p.y, screenX: p.x, screenY: p.y, button: { none: 0, left: 0, middle: 1, right: 2, back: 3, forward: 4 }[p.button] || 0, buttons: p.buttons || 0, altKey: !!(p.modifiers & 1), ctrlKey: !!(p.modifiers & 2), metaKey: !!(p.modifiers & 4), shiftKey: !!(p.modifiers & 8), movementX: p.x - K.mx, movementY: p.y - K.my, ...o });
-const pointer = (type, p, o) => new PointerEvent(type, { ...mouseInit(p), pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: p.buttons ? 0.5 : 0, ...o });
+const mouseInit = (p, o) => ({ [HIT_PSEUDO]:p[HIT_PSEUDO], bubbles: true, cancelable: true, composed: true, view: G, clientX: Math.floor(p.x), clientY: Math.floor(p.y), screenX: Math.floor(p.x), screenY: Math.floor(p.y), button: { none: 0, left: 0, middle: 1, right: 2, back: 3, forward: 4 }[p.button] || 0, buttons: p.buttons || 0, altKey: !!(p.modifiers & 1), ctrlKey: !!(p.modifiers & 2), metaKey: !!(p.modifiers & 4), shiftKey: !!(p.modifiers & 8), movementX: p.x - K.mx, movementY: p.y - K.my, ...o });
+const pointer = (type, p, o) => {
+  const init = mouseInit(p);
+  // Mouse compatibility events and clicks use integral CSS pixels.
+  if (type !== 'click' && type !== 'auxclick' && type !== 'contextmenu') {
+    init.clientX = init.screenX = p.x;
+    init.clientY = init.screenY = p.y;
+  }
+  return new PointerEvent(type, { ...init, pointerId:1, pointerType:'mouse', isPrimary:true, pressure:p.buttons ? 0.5 : 0, ...o });
+};
+// A change of capture takes effect just before the next pointer event.
+// hasPointerCapture observes the pending target immediately.
+const pointers = new Map();
+K.capturePointer = (element,id,action) => {
+  if (!$.isNode(element) || $.kind(element) !== 1) throw new TypeError('Illegal invocation');
+  const state = pointers.get(id);
+  if (action === 'has') return state?.next === element && $.connected(element);
+  if (!state && id !== 1) fail('NotFoundError','Unknown pointer');
+  if (action === 'set') {
+    if (!$.connected(element)) fail('InvalidStateError','Element is disconnected');
+    if (state) state.next = element;
+  } else if (state?.next === element) state.next = null;
+};
+const applyCapture = (id,p,end = false) => {
+  const state = pointers.get(id);
+  if (!state) return null;
+  if (end || (state.next && !$.connected(state.next))) state.next = null;
+  const {current,next,info} = state;
+  if (end) pointers.delete(id);
+  if (current !== next) {
+    state.current = next;
+    if (current) fire($.connected(current) ? current : document, pointer('lostpointercapture',p,info));
+    if (next) fire(next,pointer('gotpointercapture',p,info));
+  }
+  return next;
+};
 const hover = (t, p) => {
-  if (over === t) return;
-  const old = over && $.connected(over) ? over : null;
-  const a = overChain.filter(n => $.connected(n)), b = chain(t);
+  // A removed target can be reinserted before the next layout. Keep the
+  // old entry only if it still belongs to the last surviving ancestor.
+  if (over === t && (!over || $.parent(over) === overChain[1])) return;
+  const parent = overChain.find((n,i) => i > 0 && $.connected(n));
+  const old = over && $.connected(over) && (!parent || $.contains(parent,over)) ? over : null;
+  if (old === t && over === t) return;
+  p = {...p, button:'none'};
+  const a = overChain.filter(n => (old || n !== over) && $.connected(n)), b = chain(t);
   over = t; overChain = b.slice();
   $.hover(t);
   if (old) { fire(old, pointer('pointerout', p, { relatedTarget: t })); fire(old, new MouseEvent('mouseout', mouseInit(p, { relatedTarget: t }))); }
@@ -1051,8 +1124,18 @@ const scrollFrom = (t, dx, dy, gesture) => {
   }
   if (K.inFrame) $.post('scrollOn', JSON.stringify({ dx, dy }));
 };
+K.frameHover = (target,p) => {
+  K.lastMouse = target ? p : null;
+  hover(target,p);
+};
+K.rehit = () => {
+  const p = K.lastMouse;
+  if (p && !pointers.get(1)?.next && !dragging && !working && !selecting) hover(K.hitTest(p.x,p.y), p);
+};
 K.mouse = p => {
-  const hit = (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y, true) || document.documentElement;
+  if (p.type !== 'mouseWheel') K.lastMouse = p;
+  const captured = p.type !== 'mouseWheel' && applyCapture(1,p);
+  const hit = captured || (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y, true) || document.documentElement;
   const t = Array.isArray(hit) ? hit[0] : hit;
   if (hit !== t) p[HIT_PSEUDO] = getPseudo(t,['','::before','::after','::marker'][hit[1]]);
   if (p.type === 'mouseMoved') {
@@ -1073,6 +1156,7 @@ K.mouse = p => {
     const n = p.clickCount || 1;
     downAt = { t, x: p.x, y: p.y };
     K.keyed = false; K.moused = true;
+    pointers.set(1,{current:null,next:null,info:{cancelable:false}});
     quiet = !fire(t, pointer('pointerdown', p));
     lightDown(t, p);
     const ok = !quiet && fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
@@ -1087,11 +1171,12 @@ K.mouse = p => {
     }
     if (p.button === 'right') fire(t, pointer('contextmenu', p));
   } else if (p.type === 'mouseReleased') {
-    if (dragging) { dragEnd(p); K.mx = p.x; K.my = p.y; return; }
+    if (dragging) { applyCapture(1,p,true); dragEnd(p); K.mx = p.x; K.my = p.y; return; }
     const n = p.clickCount === undefined ? 1 : p.clickCount;
     selecting = null;
     hover(t, p);
     fire(t, pointer('pointerup', p)); lightUp(t, p); if (!quiet) fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })));
+    applyCapture(1,p,true);
     letGo();
     quiet = false;
     const d = downAt;
@@ -1114,26 +1199,30 @@ K.mouse = p => {
 };
 // CDP can send just one changed contact or a complete set. Keep the hit
 // target from touchstart even if the contact moves over another element.
-const touchList = items => {
-  hide(items,'item',i => items[i >>> 0] || null);
-  return items;
-};
 const touchEvent = (g, type, t, changed) => {
   const all = Array.from(g.points.values(),q => q.contact);
   return fire(t,new TouchEvent(type,{
     bubbles:true,cancelable:type !== 'touchcancel',composed:true,
-    touches:touchList(all),targetTouches:touchList(all.filter(c => c.target === t)),
-    changedTouches:touchList(changed.slice())
+    touches:all,targetTouches:all.filter(c => c.target === t),
+    changedTouches:changed
   }));
 };
-const contact = (id, t, pt) => ({
+const contact = (id, t, pt) => new Touch({
   identifier:id, target:t, clientX:pt.x, clientY:pt.y, pageX:pt.x+G.scrollX, pageY:pt.y+G.scrollY,
   screenX:pt.x, screenY:pt.y, radiusX:pt.radiusX ?? 1, radiusY:pt.radiusY ?? 1,
   rotationAngle:pt.rotationAngle ?? 0, force:pt.force ?? 1
 });
-const touchPointer = (q,type) => fire(q.t,pointer(type,{
-  x:q.x,y:q.y,buttons:type === 'pointerdown' || type === 'pointermove' ? 1 : 0
-},{pointerType:'touch',pointerId:q.pointerId,isPrimary:q.primary}));
+const touchPointer = (q,type) => {
+  const id = q.pointerId;
+  const p = {x:q.x,y:q.y,buttons:type === 'pointerdown' || type === 'pointermove' ? 1 : 0};
+  const info = {pointerType:'touch',pointerId:id,isPrimary:q.primary};
+  let target = q.t;
+  if (type === 'pointerdown') {
+    pointers.set(id,{current:null,next:target,info:{...info,cancelable:false}});
+  } else target = applyCapture(id,p) || target;
+  fire(target, pointer(type,p,info));
+  if (!p.buttons) applyCapture(id,p,true);
+};
 const finishPan = g => {
   K.touching = null;
   for (const n of g.scrolled) {

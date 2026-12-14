@@ -501,7 +501,6 @@ K.settled = () => {
     $.post('frameSize', JSON.stringify({ key, width, height, zoom, hidden }));
   }
 };
-const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
   pageSwap: data => K.swap(data),
   moveHistory: ({delta,...options}) => K.traverse(delta,options),
@@ -533,7 +532,11 @@ const forHost = {
   clearImageCache: K.clearImageCache,
   images() { K.cssImages(true); return K.cssPending; },
   frameImage({ key, data }) { const f = frames.get(key); if (!f) return; const i = $.decodeImage(atob(data), f.image === undefined ? -1 : f.image); if (i) { f.image = i[0]; $.showImage(f.el, i[0]); } },
-  frameBox({ key }) { const n = K.frameElement(key); return n && frameBox(n); },
+  framePoints({key,points,inverse}) {
+    const n = K.frameElement(key);
+    return n && $.framePoints(n, points, inverse);
+  },
+  frameHover({key,leave,p}) { K.frameHover(leave ? null : K.frameElement(key), p); },
   frameBlur() {
     const old = focusOwner.current;
     focusOwner.current = null;
@@ -552,7 +555,11 @@ const forHost = {
     old?.blurWindow(remote);
     if (!focusOwner.current && frames.get(key) === f) focusOwner.current = remote;
   },
-  frameAt({ x, y }) { const n = K.hitTest(x, y), key = K.frameKey(n); return key ? { key, ...frameBox(n) } : null; },
+  frameAt({ x, y }) {
+    const n = K.hitTest(x, y), key = K.frameKey(n);
+    const point = key && $.framePoints(n, [x,y], true);
+    return point ? {key, x:point[0], y:point[1]} : null;
+  },
   frameReveal({ key }) { const n = K.frameElement(key); if (n) K.reveal(n, { ifNeeded: true, block: 'center', inline: 'center' }); },
   frameScroll({ key, dx, dy }) { const n = K.frameElement(key); if (n) scrollFrom(n, dx, dy); },
 };

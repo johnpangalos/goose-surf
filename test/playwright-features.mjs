@@ -24,6 +24,12 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  '/fixed-button': `<!doctype html><button style="position:fixed;top:15px;left:25px;width:50px;height:30px">Hit</button>
+    <script>
+      window.received = [];
+      for (const type of ['mousedown','mouseup','click']) document.querySelector('button').addEventListener(type,
+        e => received.push([type,e.clientX,e.clientY]));
+    </script>`,
   '/fixture.html': `<!doctype html><title>Fixture</title><script>console.log(location.href)</script>`,
   '/fixture-frames.html': `<!doctype html><iframe src="fixture.html"></iframe><iframe src="two"></iframe>`,
   '/': `<!doctype html><title>Home</title><h1>Home</h1><a href=/two id=two>Second page</a> <a href=/two target=_blank id=blank>New tab</a> <a href=#frag id=frag>Fragment</a><p id=frag>Target</p>`,
@@ -6711,6 +6717,58 @@ T.pinch = async ({page,context}) => {
   });
   await c.send('Input.synthesizePinchGesture',{x:320,y:240,scaleFactor:2,gestureSourceType:'touch'});
   assert.deepEqual(await page.evaluate(()=>counts),[1,2,1,0]);
+};
+T.framePointerOrder = async ({page}) => {
+  await page.goto(base+'/fixture.html');
+  await page.setContent(`<iframe src="${base.replace('127.0.0.1','localhost')}/fixed-button"></iframe>`);
+  const button = page.frameLocator('iframe').locator('button');
+  const box = await button.boundingBox();
+  // Playwright pipelines move, press and release for a click. Entering
+  // a different frame must not let release arrive ahead of the press.
+  await page.mouse.click(box.x + 25, box.y + 15);
+  assert.deepEqual(await button.evaluate(b => b.ownerDocument.defaultView.received),
+    [['mousedown',50,30], ['mouseup',50,30], ['click',50,30]]);
+};
+T.pointerRouting = async ({page,context}) => {
+  await page.setViewportSize({width:500,height:400});
+  await page.setContent(`<style>body{margin:0}#pad{width:100px;height:80px}</style>
+    <div id="pad"></div><div style="height:1000px"></div>
+    <iframe style="margin-left:70px;transform:scale(1.2) rotate(12deg)" srcdoc="
+      <button style='position:fixed;left:25px;top:15px;width:50px;height:30px'
+        onclick='window.hit=[event.clientX,event.clientY]'>Hit</button>"></iframe>`);
+  const c = await context.newCDPSession(page);
+  try {
+    const {frameTree} = await c.send('Page.getFrameTree');
+    const {executionContextId:contextId} = await c.send('Page.createIsolatedWorld',
+      {frameId:frameTree.frame.id,worldName:'input'});
+    await page.evaluate(() => {
+      Object.defineProperty(window,'innerWidth',{value:0});
+      window.log = [];
+      const pad = document.getElementById('pad');
+      pad.onpointerdown = e => {
+        pad.setPointerCapture(e.pointerId);
+        log.push(pad.hasPointerCapture(e.pointerId));
+      };
+      for (const type of ['gotpointercapture','pointerup','lostpointercapture'])
+        pad.addEventListener(type, e => log.push(e.type));
+      pad.onmousedown = e => log.push([e.clientX,e.clientY]);
+    });
+    const read = async () => (await c.send('Runtime.evaluate',
+      {contextId,expression:'[innerWidth,window.innerWidth,typeof innerWidth]',returnByValue:true})).result.value;
+    assert.deepEqual(await read(),[500,500,'number']);
+    await page.setViewportSize({width:600,height:400});
+    assert.deepEqual(await read(),[600,600,'number']);
+    await page.mouse.move(20.1,30.9);
+    await page.mouse.down();
+    await page.mouse.move(250,110);
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => window.log),
+      [true,[20,30],'gotpointercapture','pointerup','lostpointercapture']);
+    await page.locator('iframe').scrollIntoViewIfNeeded();
+    await page.frameLocator('iframe').locator('button').click();
+    const [x,y] = await page.frames()[1].evaluate(() => window.hit);
+    assert.ok(Math.abs(x-50)<=2 && Math.abs(y-30)<=2, JSON.stringify({x,y}));
+  } finally { await c.detach(); }
 };
 T.touchScroll = async ({page,context}) => {
   const client = await context.newCDPSession(page);

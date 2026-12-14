@@ -104,7 +104,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -452,6 +452,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "putAttr", 1488);
     web_fn(es, o, "dropAttr", 1489);
     web_fn(es, o, "rect", 1450);
+    web_fn(es, o, "framePoints", 1622);
     web_fn(es, o, "offset", 1529);
     web_fn(es, o, "hit", 1451);
     web_fn(es, o, "caretAt", 1567);
@@ -571,6 +572,16 @@ fn world_install(es: Es&, r: i64) {
     // Inherit DOM accessors, symbol-keyed state (including window listeners)
     // and the current document. Only named globals need the checks below.
     let w = obj_new(es, g, OC_PLAIN);
+    // Keep the live viewport getters in the isolated world even if page
+    // code shadows its own geometry with data properties.
+    for field in ["innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio"] {
+        let key = atom(es, field);
+        let p = own_prop(es, g, key);
+        if p >= 0 && (es.props[p].flags & PF_ACCESSOR) != 0 {
+            let pair = es.accessors[prop_access(es.props[p])];
+            put_accessor(es, w, key, pair.getter, pair.setter, es.props[p].flags);
+        }
+    }
     if es.realms[r].seed_dir >= 0 {
         let so = es.seed_objs[0];
         let sfirst: i64 = so.first;
@@ -1081,7 +1092,7 @@ fn image_base64(es: Es&, text: i64) -> bool {
 // consuming drawing data or sending a CDP reply has no such side effect.
 fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
     match id {
-        1429, 1438, 1453, 1576, 1578, 1614, 1619, 1620, 1621 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles, typed bulk
+        1429, 1438, 1453, 1576, 1578, 1614, 1619, 1620, 1621, 1622 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles, typed bulk
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564, 1611 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
