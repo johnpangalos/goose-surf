@@ -270,7 +270,12 @@ Gregorian dates before 1582. Locale-aware casing handles contextual
 letters such as Greek final sigma and Turkish dotted I. Both hosts format
 duration records and ISO duration strings. They assemble clock fields
 before localizing the list and keep fractional seconds exact to the nanosecond.
-The browser does not yet expose the Temporal API.
+The browser exposes Temporal date, time, duration and instant types for
+formatting. The [Intl scorecard](../ROADMAP.md#javascript-compatibility)
+covers range formatting, calendar conversions and precision. Standalone
+Temporal conformance is still unverified. The Node development host uses
+the installed Node runtime for some calendar operations. In particular,
+Node 24 lacks the Temporal helpers needed for some non-ISO calendars.
 The native host also supplies `Intl.Locale`, canonical language tags and
 `Intl.supportedValuesOf`. Calendar, week, text direction, time zone and
 other locale queries use the installed ICU data. With ICU 67 or newer

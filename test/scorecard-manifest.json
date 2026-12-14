@@ -62,7 +62,7 @@
     },
     "intl402": {
       "directory": "test/intl402",
-      "selection": "Selected positive synchronous script cases",
+      "selection": "Positive synchronous Intl scripts outside the standalone Temporal subtree",
       "expectedCount": 1353,
       "defaultIncludes": [
         "harness/assert.js",
@@ -78,6 +78,7 @@
       "excludeNegative": true,
       "excludeFixtures": true,
       "excludePatterns": [
+        "^intl402/Temporal/",
         "_FIXTURE.js$"
       ]
     }

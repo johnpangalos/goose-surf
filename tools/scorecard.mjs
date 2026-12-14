@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Reproducible scorecard manifest verifier, Test262 Intl402 selector, and alpha diff generator.
-//   node tools/scorecard.mjs --check-manifest [--suite wpt|playwright|puppeteer|all]
+//   node tools/scorecard.mjs --check-manifest [--suite wpt|playwright|puppeteer|intl402|all] [--test262 <dir>]
+//   node tools/scorecard.mjs --run-intl --test262 <dir> --out <path> [--host out/ks-serve]
 //   node tools/scorecard.mjs --list-intl --test262 <dir> [--out <path>]
 //   node tools/scorecard.mjs --diff --alpha docs/releases/v0.1.0-alpha.1 [--wpt <json>] [--playwright <json>] [--intl <json>] [--out <dir>] [--host <path>]
 //   node tools/scorecard.mjs --self-test
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { buildIds, detectCoverage, loadManifest, readTsv, ROOT, verifySuiteManifest, writeTsv } from '../test/manifest.mjs';
 
 const args = process.argv.slice(2);
@@ -71,7 +72,7 @@ export function selectIntl402(test262Dir) {
 }
 
 export function diffAgainstAlpha({ alphaDir, wptPath, playwrightPath, intlPath, hostPath = null }) {
-  const ids = buildIds({ hostPath });
+  const ids = buildIds({ hostPath, enginePath: hostPath ? join(dirname(hostPath), 'ks-engine') : undefined });
   const report = {
     baseline: relative(ROOT, resolve(alphaDir)).replaceAll('\\', '/'),
     generatedAt: new Date().toISOString(),
@@ -219,18 +220,36 @@ if (flag('--check-manifest')) {
   const suite = opt('--suite', 'all');
   const upstream = process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo';
   const checkouts = {
+    intl402: opt('--test262') || process.env.TEST262_SRC,
     wpt: process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'),
     playwright: process.env.PLAYWRIGHT_SRC ?? join(homedir(), '.cache/kitesurf-pw/src'),
     puppeteer: process.env.PUPPETEER_SRC ?? join(homedir(), '.cache/kitesurf-pptr/src'),
   };
-  const list = suite === 'all' ? ['wpt', 'playwright', 'puppeteer'] : [suite];
+  const list = suite === 'all' ? Object.keys(checkouts).filter(name => checkouts[name]) : [suite];
   let failed = false;
   for (const name of list) {
-    const r = verifySuiteManifest(name, { upstream, checkout: checkouts[name] });
+    if (name === 'intl402' && !checkouts[name]) throw new Error('Provide --test262 <dir> or TEST262_SRC');
+    const r = verifySuiteManifest(name, { upstream: name === 'intl402' ? undefined : upstream, checkout: checkouts[name] });
     console.log(`${r.ok ? 'OK  ' : 'FAIL'} ${name}${r.issues.length ? ': ' + r.issues.join('; ') : ''}`);
     if (!r.ok) failed = true;
   }
   process.exit(failed ? 1 : 0);
+}
+
+if (flag('--run-intl')) {
+  const dir = opt('--test262') || process.env.TEST262_SRC, out = opt('--out');
+  if (!dir || !out) throw new Error('--run-intl requires --test262 <dir> --out <path>');
+  verifySuiteManifest('intl402', { checkout: dir, strict: true });
+  const tests = selectIntl402(dir);
+  assert.equal(tests.length, loadManifest().suites.intl402.expectedCount, 'Unexpected Intl selection');
+  const { runIntl402 } = await import('../test/intl-suite.mjs');
+  const results = await runIntl402(dir, tests, opt('--host'));
+  assert.ok(detectCoverage(tests.map(t => t.path), Object.keys(results)).ok, 'Incomplete Intl report');
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, JSON.stringify(results, null, 2) + '\n');
+  const passed = Object.values(results).filter(r => r === 'PASS').length;
+  console.log(passed + '/' + tests.length + ' selected Intl scripts passed');
+  process.exit(passed === tests.length ? 0 : 1);
 }
 
 if (flag('--list-intl')) {
@@ -271,5 +290,5 @@ if (flag('--diff')) {
   process.exit(0);
 }
 
-console.error('Usage: node tools/scorecard.mjs [--check-manifest | --list-intl --test262 <dir> | --diff --alpha <dir> ... | --self-test]');
+console.error('Usage: node tools/scorecard.mjs [--check-manifest | --run-intl --test262 <dir> --out <path> [--host out/ks-serve] | --list-intl --test262 <dir> | --diff --alpha <dir> ... | --self-test]');
 process.exit(2);

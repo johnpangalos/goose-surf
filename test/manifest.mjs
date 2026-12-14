@@ -49,6 +49,7 @@ export function verifySuiteManifest(suiteName, { upstream, checkout, strict = fa
     if (actual !== expected) issues.push(`${name} revision mismatch: expected ${expected}, got ${actual}`);
   };
   checkRev('upstream', upstream);
+  if (suiteName === 'intl402') checkRev('test262', checkout);
   if (suiteName === 'wpt' || suiteName === 'playwright' || suiteName === 'puppeteer') checkRev(suiteName, checkout);
   if (upstream && suite.testsFile) {
     const p = join(upstream, suite.testsFile);

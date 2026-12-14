@@ -139,6 +139,28 @@ the packaged Linux browser passed **1,279 of 1,353**. Of the [74 remaining
 cases](docs/releases/v0.1.0-alpha.1/intl-remaining.tsv), 66 reported a
 missing `Temporal` global. These selections cover only part of Test262.
 
+At `e4f1593`, the sealed native Linux build with ICU 78.3 passed **1,353
+of 1,353**. The same runner reproduced all 74 alpha failures by name on
+the published Linux x64 package. With the locale changes in `b0117ed`,
+Ubuntu 24.04 with ICU 74.2 passed **1,349 of 1,353**, up from 1,267 on
+its alpha package. Four cases remain around time zone aliases, numbering
+systems and compact notation. The Node development host passed 1,298
+with Node 24.19.0 and 1,318 with Node 26.13.1. The selection includes
+Intl calls with Temporal arguments and excludes standalone
+`intl402/Temporal/` tests.
+
+To repeat the comparison, use the [test dependencies](#animation-checks)
+and the [vendored Test262 snapshot](https://github.com/mewhhaha/scriptw/tree/feba3add9e5c6956027c5bf699adc8099688bf70/test262/vendor/test262)
+in a checkout of `scriptw` at the pinned revision. Run from this repository
+after building the native browser. The runner writes results even when a
+test fails and returns a nonzero exit code for failures.
+
+```sh
+TEST262=../scriptw/test262/vendor/test262
+node tools/scorecard.mjs --run-intl --test262 "$TEST262" --host out/ks-serve --out out/intl.json
+node tools/scorecard.mjs --diff --intl out/intl.json --host out/ks-serve --out out/intl-diff
+```
+
 At `f978952`, a fresh browser package passed the seven live app checks
 and both recorded site checks above. The standalone interpreter matched
 Node on 347 results, including [proxy invariants](fixtures/js/proxy-invariants.js)
