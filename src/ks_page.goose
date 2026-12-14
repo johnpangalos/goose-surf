@@ -261,8 +261,9 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1496 => {
             let n = node_of(es, a0);
             // natural(node, width, height) or natural(node, svgRoot,
-            // cssWidth, cssHeight, cssFontSize). The SVG is already parsed.
-            if n < 0 { return v_undef(), true; }
+            // cssWidth, cssHeight, cssFontSize). A standalone SVG can
+            // also report its intrinsic geometry to its embedding object.
+            if n < 0 && a1.k != VK_OBJ { return v_undef(), true; }
             var size = ImageSize { w: a1.n, h: a2.n };
             if a1.k == VK_OBJ {
                 let root = node_of(es, a1);
@@ -271,6 +272,15 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 let height = web_str(es, arg(es, ab, argc, 3));
                 let font = web_str(es, arg(es, ab, argc, 4));
                 size = svg_intrinsic_image(es, root, width, height, font);
+                if n < 0 {
+                    let dims = array_new(es);
+                    el_push(es, dims, v_num(size.w)); el_push(es, dims, v_num(size.h));
+                    el_push(es, dims, v_num(size.ratio)); el_push(es, dims, v_int(size.flags));
+                    return v_obj(dims), true;
+                }
+            } else if argc == 5 {
+                size.ratio = arg(es, ab, argc, 3).n;
+                size.flags = arg(es, ab, argc, 4).n as! i64;
             }
             es.img_size.insert(n, size);
             let _light = touch_node(es, n);
@@ -1177,7 +1187,7 @@ recursive fn cdp_get_properties(es: Es&, id: i64, p: Val) {
 recursive fn out_node(es: Es&, n: i64, depth: i64) {
     let d = es.nodes[n];
     var key: i64 = 0;
-    if d.kind == NK_ELEMENT && (d.name == A_IFRAME || str_eq_ascii(es, d.name, "frame")) {
+    if d.kind == NK_ELEMENT && (d.name == A_IFRAME || d.name == A_OBJECT || d.name == A_FRAME) {
         let kv, found = hook1(es, "frameKey", v_node(es, n));
         if found && kv.k == VK_NUM { key = kv.n as! i64; }
     }

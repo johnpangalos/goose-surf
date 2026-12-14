@@ -6,7 +6,11 @@ const FRAME = $.symbol('frame');
 const frames = new Map(); // key -> {el, place, win, inner, remote, loading, size}
 let frameSeq = 0;
 K.frameCount = () => frames.size;
-K.frameElements = () => (G.document && frames.size ? $.query(document, 'iframe,frame', true) : []);
+K.frameElements = () => {
+  if (!G.document || !frames.size) return [];
+  if (!K.hasObjects) return $.query(document, 'iframe,frame', true);
+  return $.query(document, 'iframe,frame,object', true).filter(n => K.frameKey(n));
+};
 K.frameElement = key => { const f = frames.get(key); return f ? f.el : null; };
 K.frameKey = n => (n && n[FRAME] && frames.has(n[FRAME]) && frames.get(n[FRAME]).el === n ? n[FRAME] : 0);
 const frameOf = n => frames.get(K.frameKey(n)) || null;
@@ -167,7 +171,7 @@ const loadFrame = (n, url, html, o, quiet) => {
   f.size = size;
   if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b[BLOB_BYTES]); o = { ...o, mime: b.type }; }
   // the empty document a frame starts with is there at once
-  const blank = first && f.place && html === null && url === 'about:blank';
+  const blank = first && !o?.object && f.place && html === null && url === 'about:blank';
   if (!blank && !f.loading && !quiet) { f.loading = true; K.pending++; }
   $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height, zoom, hidden }));
   if (blank && !quiet) fireSimple(n, 'load');
@@ -194,9 +198,124 @@ const frameLater = (n, url, html) => {
   lazyWatch ??= new IntersectionObserver(l => { for (const e of l) if (e.isIntersecting && lazyFrames.has(e.target)) frameNow(e.target); }, { rootMargin: '1250px', scrollMargin: '1250px' });
   lazyWatch.observe(n);
 };
+// Active object content replaces the subtree in layout. An image has
+// no browsing context. A document uses the ordinary frame machinery.
+const OBJECT_DOCUMENT = 8192, OBJECT_IMAGE = 16384, OBJECT_ACTIVE = OBJECT_DOCUMENT | OBJECT_IMAGE;
+const hiddenObjects = new Set(), pendingObjects = new WeakMap(), objectImages = new WeakMap();
+const objectState = (n, kind) => {
+  const old = $.state(n);
+  if ((old & OBJECT_ACTIVE) !== kind) $.setState(n, (old & ~OBJECT_ACTIVE) | kind);
+};
+const underObject = n => {
+  for (let p = $.parent(n); p; p = $.parent(p)) {
+    if ($.name(p) === 'object' && ($.state(p) & OBJECT_ACTIVE)) return true;
+  }
+  return false;
+};
+const clearObject = n => {
+  const f = frameOf(n);
+  if (f) discardFrame(f);
+  if (objectImages.delete(n) || f?.image !== undefined) $.showImage(n, -1);
+  objectState(n, 0);
+};
+// Fall back to the children only while there is no replacement. An
+// embedded document in that subtree must stop when it becomes inactive.
+const hideFallback = n => {
+  if (($.state(n) & OBJECT_ACTIVE) || !$.first(n)) return;
+  for (const child of $.query(n, 'object,iframe,frame', true)) {
+    if ($.name(child) === 'object') {
+      hiddenObjects.delete(child);
+      pendingObjects.delete(child);
+      clearObject(child);
+    } else {
+      const f = frameOf(child);
+      if (f) discardFrame(f);
+    }
+  }
+};
+const objectFallback = (n, error) => {
+  const active = $.state(n) & OBJECT_ACTIVE;
+  clearObject(n);
+  if (active) {
+    for (const child of $.query(n, 'object,iframe,frame', true)) K.frameChanged(child);
+  }
+  if (error) fireSimple(n, 'error');
+};
+const objectImage = (n, url) => {
+  clearObject(n);
+  objectState(n, OBJECT_IMAGE);
+  const job = {};
+  objectImages.set(n, job);
+  K.pending++;
+  loadImage(url, r => {
+    try {
+      if (objectImages.get(n) !== job || !$.connected(n)) return;
+      if (!r.error && r.status < 400 && !r.image && /^(text\/|application\/(xml|xhtml\+xml|json)$|image\/svg\+xml$)/.test(r.mime)) {
+        // The image hint disagreed with the server. Navigate using the
+        // document loader, which checks the response's frame policies.
+        clearObject(n);
+        objectState(n, OBJECT_DOCUMENT);
+        loadFrame(n, url, null, {object:true});
+        return;
+      }
+      if (!r.image || r.error || r.status >= 400) { objectFallback(n, true); return; }
+      $.natural(n, r.image[1], r.image[2]);
+      $.showImage(n, r.image[0]);
+      fireSimple(n, 'load');
+    } finally { K.settle(); }
+  });
+};
+// Coalesce changes to type and data. A document being replaced stays
+// live until the task runs, including when display changes in between.
+K.objectChanged = n => {
+  if ($.connected(n)) queueObject(n, objectResource);
+};
+const queueObject = (n, callback) => {
+  const last = pendingObjects.get(n);
+  if (last && last.callback === callback) return;
+  const request = {callback};
+  pendingObjects.set(n, request);
+  K.pending++;
+  setTimeout(() => {
+    try {
+      if (pendingObjects.get(n) !== request) return;
+      pendingObjects.delete(n);
+      if ($.connected(n) && docOf(n) === document) callback(n);
+    } finally { K.settle(); }
+  }, 0);
+};
+const objectResource = n => {
+  K.hasObjects = true;
+  pendingObjects.delete(n);
+  hiddenObjects.delete(n);
+  if (underObject(n) || $.closest(n, 'audio,video')) return;
+  const src = $.attr(n, 'data');
+  if (!src) { objectFallback(n, false); return; }
+  if (!$.rects(n).length) { hiddenObjects.add(n); return; }
+  hideFallback(n);
+  let u;
+  try { u = new URL(src, K.baseURL()); } catch {}
+  const type = lc(($.attr(n, 'type') || '').split(';')[0].trim());
+  const hint = type || (u?.protocol === 'data:' ? lc(u.pathname.split(/[,;]/,1)[0]) : '');
+  const image = hint ? /^image\/(png|apng|jpeg|gif|webp|bmp|x-icon|avif)$/.test(hint) : /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(u?.pathname);
+  if (!u || !/^(?:https?|about|blob|data):$/.test(u.protocol) || (u.protocol === 'about:' && u.pathname !== 'blank') ||
+      (!image && hint && !/^(?:text\/|image\/svg\+xml$|application\/(?:xml|xhtml\+xml|json|javascript)$)/.test(hint)) ||
+      !allowed(n, 'object', u.href)) {
+    objectState(n, OBJECT_DOCUMENT);
+    queueObject(n, el => objectFallback(el, true));
+    return;
+  }
+  if (image) { objectImage(n, u.href); return; }
+  if (objectImages.has(n)) clearObject(n);
+  objectState(n, OBJECT_DOCUMENT);
+  loadFrame(n, u.href, null, {object:true});
+};
+
 // A frame element became connected, or its source changed.
 K.frameChanged = n => {
   if (!$.connected(n) || $.root(n) !== document && $.kind($.root(n)) !== 11) return;
+  if ($.name(n) === 'object') { objectResource(n); return; }
+  if (K.hasObjects && underObject(n)) return;
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
   let url = 'about:blank';
   try { if (src) url = new URL(src, K.baseURL()).href; } catch {}
@@ -220,15 +339,19 @@ K.frameChanged = n => {
   }
   loadFrame(n, url, html, null);
 };
+const discardFrame = f => {
+  const key = K.frameKey(f.el);
+  if (!key) return;
+  if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
+  frames.delete(key);
+  if (f.inner) f.inner.leave();
+  if (f.place) $.realmGone(f.place, true);
+  $.post('frameGone', JSON.stringify({ key }));
+  if (f.loading) K.settle();
+};
 K.framesGone = () => {
-  for (const [key, f] of frames) if (!$.connected(f.el)) {
-    if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
-    frames.delete(key);
-    if (f.inner) f.inner.leave();
-    if (f.place) $.realmGone(f.place, true);
-    $.post('frameGone', JSON.stringify({ key }));
-    if (f.loading) K.settle();
-  }
+  for (const n of hiddenObjects) if (!$.connected(n)) hiddenObjects.delete(n);
+  for (const f of frames.values()) if (!$.connected(f.el)) discardFrame(f);
 };
 K.stopFrameLoads = () => {
   let stopped = false;
@@ -245,9 +368,10 @@ const finishFrame = (f, stopped) => {
   if (!stopped) fireSimple(f.el, 'load');
   if (was) K.settle();
 };
-K.frameLoaded = (key, stopped) => {
+K.frameLoaded = (key, stopped, failed) => {
   const f = frames.get(key);
   if (!f) return;
+  if (failed) { objectFallback(f.el, true); return; }
   finishFrame(f, stopped);
 };
 K.initialFrameLoaded = place => {
@@ -312,6 +436,13 @@ K.settled = () => {
   // frame would evict the other document's style and layout.
   const version = $.renderVersion();
   if (K.updateAX) K.updateAX(version);
+  if (K.svgObject && K.loaded && K.contentType === 'image/svg+xml' && version !== settledVersion) K.sendIntrinsic();
+  if (hiddenObjects.size && version !== settledVersion) {
+    for (const n of hiddenObjects) if ($.rects(n).length) {
+      hiddenObjects.delete(n);
+      K.objectChanged(n);
+    }
+  }
   if (inspectingStyles && version !== inspectedVersion) {
     inspectedVersion = version;
     inspectSheets.refresh();
@@ -366,9 +497,29 @@ const forHost = {
 };
 K.captureImages = forHost.images;
 K.hostCall = ({ name, argument }) => JSON.stringify(forHost[name](argument) ?? null);
+// A standalone SVG document provides its own intrinsic dimensions.
+// Only the dimensions travel between the two documents.
+let lastIntrinsic;
+K.sendIntrinsic = () => {
+  const root = document.documentElement;
+  if (!root || $.name(root) !== 'svg') return;
+  const s = root.style;
+  const size = $.natural(null, root, s.width, s.height, s.fontSize);
+  if (!size || (lastIntrinsic && size.every((v,i) => v === lastIntrinsic[i]))) return;
+  lastIntrinsic = size;
+  $.post('frameIntrinsic', JSON.stringify({size}));
+};
+K.frameIntrinsic = (key, size) => {
+  const n = K.frameElement(key);
+  if (n && $.name(n) === 'object') {
+    $.natural(n, size[0], size[1], size[2], size[3]);
+    objectState(n, OBJECT_IMAGE);
+  }
+};
 // This document is in a frame.
 K.enterFrame = f => {
   K.inFrame = true;
+  K.svgObject = f.object;
   if (embedder) {
     // Bind the live focus state after restoring the reusable realm.
     // Capturing the parent's object during setup would tie the image

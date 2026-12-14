@@ -787,6 +787,12 @@ fn control_kind(es: Es&, n: i64) -> i64 {
     if d.name == A_CANVAS || d.name == A_VIDEO || d.name == A_IFRAME { return CT_OTHER; }
     if d.name == A_PROGRESS || d.name == A_METER { return CT_PROGRESS; }
     if d.name == A_EMBED { return CT_OTHER; }
+    // An object with an active document or image is replaced content.
+    // In fallback mode its children participate in ordinary layout.
+    if d.name == A_OBJECT {
+        if (d.state & 8192) != 0 { return CT_OTHER; }
+        if (d.state & 16384) != 0 { return CT_IMG; }
+    }
     return 0;
 }
 // A drawn mark in a line, before what's in box b.

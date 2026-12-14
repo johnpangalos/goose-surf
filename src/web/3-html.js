@@ -48,7 +48,14 @@ el('HTMLSourceElement', 'source', 'src:u srcset sizes media type');
 el('HTMLTrackElement', 'track', 'src:u kind label srclang');
 el('HTMLMapElement', 'map', 'name');
 el('HTMLAreaElement', 'area', 'alt href:u target');
-el('HTMLObjectElement', 'object', 'data:u type');
+el('HTMLObjectElement', 'object', 'data:u type', {
+  get contentDocument() { return K.frameDocument(this); },
+  get contentWindow() { return K.frameWindow(this); },
+  getSVGDocument() {
+    const d = K.frameDocument(this);
+    return d && d.contentType === 'image/svg+xml' ? d : null;
+  },
+});
 el('HTMLEmbedElement', 'embed', 'src:u type');
 el('HTMLMenuElement', 'menu');
 el('HTMLCanvasElement', 'canvas');

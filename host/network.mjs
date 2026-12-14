@@ -408,17 +408,20 @@ export class PageNetwork {
   // which are always text.
   // `part` gets the pieces of a response that streams, and `control` the
   // means to abort it.
-  async loadForPage(frame, o, { control, part }) {
+  async loadForPage(frame, o, { control, part, response }) {
     if (o.url.startsWith('blob:')) return this.#page.context.readBlob(frame.origin,o);
     const abort = new AbortController();
     control(abort);
-    const r = await this.load(frame, { ...o, control: abort, part, body: o.body && Buffer.from(o.body, 'latin1') });
+    const r = response || await this.load(frame, { ...o, control: abort, part, body: o.body && Buffer.from(o.body, 'latin1') });
     if (r.error) return { error: r.error };
     if (frame.serviceWorker && o.kind === 'worker' && !javascriptMime(r.mime)) return {error:'Unsupported script MIME type'};
     if (o.stream) return { end: true };
     const out = { status: r.status, statusText: r.statusText, decodedLength:r.bytes.length, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
     if (r.opaque) return { opaque: true };
-    if (o.kind === 'image') [out.width, out.height] = imageSize(r.bytes, r.mime);
+    if (o.kind === 'image') {
+      out.mime = r.mime;
+      [out.width, out.height] = imageSize(r.bytes, r.mime);
+    }
     out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
     return out;
   }

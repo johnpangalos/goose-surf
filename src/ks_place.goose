@@ -1976,7 +1976,7 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         if d.ns == 0 {
             if d.name == A_BR && es.inner_sel { t.nl += 1; t.space = false; return; }
             if d.name == A_BR { inner_flush(es, t); es.units.push(10); t.space = false; t.any = true; return; }
-            if d.name == A_TEXTAREA || d.name == A_INPUT_TAG || d.name == A_IFRAME || d.name == A_VIDEO || d.name == A_CANVAS { return; }
+            if d.name == A_TEXTAREA || d.name == A_INPUT_TAG || d.name == A_IFRAME || (d.name == A_OBJECT && (d.state & 24576) != 0) || d.name == A_VIDEO || d.name == A_CANVAS { return; }
             if d.name == A_P { brk = 2; }
         }
         if brk == 0 && disp != W_INLINE && disp != W_INLINE_BLOCK && disp != W_CONTENTS && disp != W_TABLE_CELL && disp != W_INLINE_FLEX && disp != W_INLINE_GRID && disp != W_INLINE_TABLE && disp != W_TABLE_ROW && disp != W_TABLE_ROW_GROUP { brk = 1; }

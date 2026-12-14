@@ -682,7 +682,7 @@ const loadImage = (url, cb) => {
     }
     else {
       const image = r.image || $.decodeImage(r.body || '', -1);
-      r = load.result = { status: r.status, width: r.width, height: r.height, image, body: image ? '' : r.body };
+      r = load.result = { status: r.status, mime:r.mime, width: r.width, height: r.height, image, body: image ? '' : r.body };
       if (current && K.cacheDisabled) imageLoads.delete(url);
       if (current && !K.cacheDisabled) {
         const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
@@ -954,7 +954,7 @@ const settleParsed = () => {
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if (name === 'link') K.link(n, true);
     else if (name === 'img') K.image(n);
-    else if (name === 'iframe' || name === 'frame') K.frameChanged(n);
+    else if (name === 'iframe' || name === 'frame' || name === 'object') K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') {
       if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content')));
@@ -1227,6 +1227,7 @@ const finishLoad = () => {
   K.loaded = true;
   K.times.domComplete = K.now(); setReady('complete');
   K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();
+  if (K.svgObject && K.contentType === 'image/svg+xml') K.sendIntrinsic();
   $.lifecycle('load');
   if (hasWinListener('pageshow')) fire(G, new Event('pageshow'));
   if (firstFrame) embedder.initialFrameLoaded(K.framePlace);

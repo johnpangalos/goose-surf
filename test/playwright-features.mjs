@@ -5769,6 +5769,42 @@ T.frameFocus = async ({page}) => {
     [true, false, false, 'body', false],
   ], ['root-', 'a+', 'a-', 'b+', 'root+']]);
 };
+T.embeddedContent = async ({page}) => {
+  await page.setViewportSize({width:192,height:80});
+  const loaded = [];
+  await page.context().route(base+'/objects/**', r => {
+    const file = r.request().url().split('/').pop();
+    loaded.push(file);
+    if (file === 'scene') return r.fulfill({ contentType:'image/svg+xml',
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="72" height="38"><rect width="100%" height="100%" fill="green"/></svg>' });
+    if (file === 'picture' || file === 'red.png') return r.fulfill({contentType:'image/png',
+      body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64')});
+    return r.fulfill({status:404, contentType:'text/html', body:'missing'});
+  });
+  await page.goto(base);
+  await page.setContent(`<!doctype html><style>
+    body{margin:0}object{vertical-align:top}span{background:orange;display:inline-block;width:20px;height:20px}
+  </style><object data="/objects/scene" name="scene"></object><object data="/objects/missing"><span></span></object><object data="/objects/red.png" width="16" height="16"></object><object data="/objects/picture" width="20" height="20"></object>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const [svg, missing, image, doc] = document.querySelectorAll('object');
+    return [svg.offsetWidth,svg.offsetHeight,svg.getSVGDocument() === svg.contentDocument,
+      window.scene === svg.contentWindow, missing.contentWindow === null, missing.firstChild.offsetWidth,
+      image.contentWindow === null, doc.contentDocument.contentType, window.length];
+  }),[72,38,true,true,true,20,true,'image/png',2]);
+  assert.deepEqual(loaded.sort(),['missing','picture','red.png','scene']);
+  const rgb = colors(await page.screenshot(),192,80);
+  const at = x => rgb.readUIntBE(3*(192*7+x),3);
+  assert.deepEqual([at(15),at(80),at(100)],[0x008000,0xffa500,0xff0000]);
+  await page.evaluate(() => {
+    const o = document.querySelector('object');
+    o.getSVGDocument().documentElement.setAttribute('width','95');
+  });
+  await page.waitForFunction(() => document.querySelector('object').offsetWidth === 95);
+  await page.setContent(`<!doctype html><object data="/two" name="inside"><object data="/objects/unexpected"></object></object>`);
+  assert.equal(await page.evaluate(() => window.inside.document.title),'Two');
+  assert.equal(loaded.includes('unexpected'),false);
+};
+
 T.frames = async ({ page }) => {
   await page.goto(base + '/frames');
   assert.equal(await page.frameLocator('iframe').locator('h1').innerText({ timeout: 3000 }), 'Two');

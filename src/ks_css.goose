@@ -129,6 +129,7 @@ fn ua_css(b: u8[>..]&) {
     b.append(":is(button,input[type=submit i],input[type=button i],input[type=reset i],input[type=color i]):disabled{color:rgba(16,16,16,.3);border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}\n");
     b.append("img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
     b.append("progress,meter{display:inline-block;box-sizing:border-box;width:10em;height:1em;vertical-align:-.2em}meter{width:5em}\n");
+    b.append("audio:not([controls]){display:none}\n");
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-width:min-content}\n");
     b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");

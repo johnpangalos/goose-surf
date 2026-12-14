@@ -33,6 +33,7 @@ export class Frame {
   history = []; // {id, url, title, doc}; used by the main frame
   at = -1;
   engine = null;
+  #imageResponse;
   #doc = 0; // numbers documents, to tell same-document history entries
   #lifecycle = [];
   #navigation = 0;
@@ -131,6 +132,7 @@ export class Frame {
     }
     this.page.network.cancel(this, except);
     this.#streams.clear();
+    this.#imageResponse = null;
     this.#sockets.drop();
     for (const w of this.workers.values()) w.close();
     this.workers.clear();
@@ -180,6 +182,7 @@ export class Frame {
     this.#mark(name);
     if (name === 'DOMContentLoaded') this.refreshTitle();
     if (name === 'load') {
+      this.#imageResponse = null;
       this.#stopped();
       // The first main document is the target's implicit about:blank. Its
       // delayed load can race a client attaching to the newly opened tab.
@@ -250,6 +253,9 @@ export class Frame {
       case 'frame': this.#frame(data); break;
       case 'frameGone': { const c = this.children.get(data.key); if (c) this.#remove(c, 'remove'); break; }
       case 'frameSandbox': { const c = this.children.get(data.key); if (c) c.flags = bothAllow(this.sandbox, data.sandbox); break; }
+      case 'frameIntrinsic':
+        if (this.object && this.mime === 'image/svg+xml') this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:data.size});
+        break;
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
       case 'focus': page.focused = this; break;
       case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
@@ -298,7 +304,12 @@ export class Frame {
     const { engine } = this, navigation = this.#navigation;
     let controller;
     const tell = r => { if (engine === this.engine && navigation === this.#navigation) engine?.fetched(data.id, r); };
+    // An image document contains one generated img. Its navigation
+    // already fetched the pixels, even if the response isn't cacheable.
+    const response = data.kind === 'image' && data.url === this.url && this.#imageResponse;
+    if (response) this.#imageResponse = null;
     tell(await this.page.network.loadForPage(this, data, {
+      response,
       control: c => { controller = c; this.#streams.set(data.id, c); },
       part: tell,
     }));
@@ -346,19 +357,20 @@ export class Frame {
     if (other.page !== this.page) return other.page.openerFrame === this && this.allows('popups');
     return other.main && this.allows('top-navigation');
   }
-  #frame({ key, url, html, place, first, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
+  #frame({ key, url, html, place, first, object, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, place });
       this.children.set(key, child);
       this.page.emit('Page', 'Page.frameAttached', { frameId: child.id, parentFrameId: this.id });
     }
+    if (object) child.object = true;
     if (width !== undefined) child.size = { width, height, zoom, hidden };
     if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
     if (html !== null && html !== undefined) child.load({ url, html, mime });
-    else if (url === 'about:blank') child.load({ url, html: '', keep: first && !!place });
+    else if (url === 'about:blank') child.load({ url, html: '', keep: first && !object && !!place });
     else {
-      const go = () => child.navigate(url, { source: this.site, replace: true, method, body, contentType }).catch(() => {});
+      const go = () => child.navigate(url, { source: this.site, replace: true, object, method, body, contentType }).catch(() => {});
       if (first) go(); else child.#soon(go); // in turn with what the frame asked for itself
     }
   }
@@ -422,7 +434,7 @@ export class Frame {
   }
   // Loads a URL into the frame. Resolves once it commits (or turns out not
   // to) with {loaderId} and perhaps {errorText}; `committed` runs just before.
-  async navigate(url, { method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
+  async navigate(url, { object = false, method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
     if (!URL.canParse(url)) throw Object.assign(new Error('Cannot navigate to invalid URL'), { code: -32000 });
     const { page } = this;
     const n = ++this.#navigation;
@@ -436,11 +448,14 @@ export class Frame {
     page.emit('Page', 'Page.frameStartedNavigating', { frameId: this.id, url, loaderId, navigationType: history ? 'historyDifferentDocument' : 'differentDocument' });
     page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
     const stop = errorText => {
-      if ((!this.main || this.opening) && errorText !== 'net::ERR_ABORTED') this.commit({ url: 'chrome-error://chromewebdata/', html: '', mime: 'text/html', loaderId, replace: true });
+      if (object) {
+        this.#stopped();
+        this.parent.engine?.fetched(-1, {frameLoaded:this.key, failed:true});
+      } else if ((!this.main || this.opening) && errorText !== 'net::ERR_ABORTED') this.commit({ url: 'chrome-error://chromewebdata/', html: '', mime: 'text/html', loaderId, replace: true });
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
+    let imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
     const u = new URL(url);
     const begin = streaming => {
       const ready = performance.now();
@@ -510,7 +525,7 @@ export class Frame {
       };
       this.#pendingNavigation = n;
       const r = await page.network.load(this, { kind:'document', url, method, headers, body: body && Buffer.from(body, 'latin1'),
-        referer, loaderId, requestId:loaderId, progress });
+        referer, loaderId, requestId:loaderId, progress:object ? undefined : progress });
       clearTimeout(timer);
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
       this.#pendingNavigation = 0;
@@ -519,6 +534,14 @@ export class Frame {
         return { loaderId };
       }
       if (r.error) return stop(r.error);
+      if (object && r.status >= 400) return stop('net::ERR_FAILED');
+      if (object && !displayable(r)) {
+        // There is no new document, and no load or error event. A
+        // download must not replace the object's initial blank page.
+        if (!this.base) this.commit({url:'about:blank', html:'', mime:'text/html', loaderId, keep:true});
+        this.parent.engine?.fetched(-1, {frameLoaded:this.key, stopped:true});
+        return {loaderId, errorText:'net::ERR_ABORTED'};
+      }
       if (r.status === 204 || r.status === 205) return stop('net::ERR_ABORTED');
       if (!displayable(r)) {
         this.#download({ url: r.url, name: /filename="?([^";]+)/i.exec(r.disposition)?.[1], bytes: r.bytes });
@@ -528,11 +551,12 @@ export class Frame {
       if (!mime.startsWith('image/') || isXML(mime)) {
         charset = encoding(r.bytes, r, false);
         html = decodeAs(r.bytes, charset);
-      }
+      } else imageResponse = r;
     }
     if (mime.startsWith('image/') && !isXML(mime)) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
     else if (!/html/.test(mime) && !isXML(mime)) html = `<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">${escapeHTML(html)}</pre></body></html>`;
     begin(false);
+    this.#imageResponse = imageResponse;
     return { loaderId };
   }
   // Chromium retains the newest 50 entries after dropping forward history.
@@ -589,13 +613,13 @@ export class Frame {
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
-        type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
+        type: mime, charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         histLen: page.main.history.length, histIndex: page.main.at, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
         hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
-        ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site }, base: /^about:/.test(url) ? this.parent.site : null }),
+        ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site, object:this.object }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });

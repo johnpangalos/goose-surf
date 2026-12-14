@@ -152,12 +152,12 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,meta,[autofocus]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,object,meta,[autofocus]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
       // Scripts run and frames load once the rest is in place.
-      if (n === 'script' || n === 'iframe' || n === 'frame') (last ||= []).push(el);
+      if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object') (last ||= []).push(el);
       else nowIn(el, n);
       if (batch) {
         if (el[UP]) ceQueue(batch, el, moving && el[UP].connectedMoveCallback ? 'connectedMoveCallback' : 'connectedCallback');
@@ -967,6 +967,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
     else if (t === 'img' && (n === 'src' || n === 'srcset')) K.image(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
+    else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
     else if (t === 'iframe' && n === 'loading') K.frameDue(el);
     else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
     else if (t === 'meta' && (n === 'content' || n === 'http-equiv')) K.meta(el);
