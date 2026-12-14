@@ -210,6 +210,13 @@ Among those expected passes, 39 files failed, four reported errors
 and one lost its evaluation context during navigation. The alpha runner counted
 that last case as a crash. See the [original results](docs/releases/v0.1.0-alpha.1/wpt-remaining.tsv).
 
+The local runner also sends `TestRendered` on waiting reference-test
+documents, following the [WPT executor](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/tools/wptrunner/wptrunner/executors/test-wait.js).
+Three tests for dynamic `dir=auto` changes produced byte-identical images
+after this runner correction. Their scripts had previously waited for the
+event until the screenshot deadline. This is a harness correction and
+does not change the published alpha measurements.
+
 The [link error test](https://github.com/mewhhaha/goose-surf/issues/3)
 also lost its context in Chromium 159. Both browsers left a completed
 document and responded in `about:blank`. The [local runner patch](test/wpt-exec.patch)
