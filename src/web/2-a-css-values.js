@@ -140,10 +140,8 @@ const numText = n => {
   if (n === Infinity) return 'infinity';
   if (n === -Infinity) return '-infinity';
   if (n !== n) return 'NaN';
-  if (Number.isInteger(n)) return Math.abs(n) < 1e21 ? String(n === 0 ? 0 : n) : BigInt(n).toString();
-  const r = Math.abs(n) >= 1e6 ? Number(n.toPrecision(12)) : Math.round(Number(n.toPrecision(6)) * 1e6) / 1e6;
-  const s = String(r === 0 ? 0 : r);
-  return s.includes('e') ? r.toFixed(6).replace(/\.?0+$/, '') : s;
+  if (Number.isInteger(n) && Math.abs(n) < 1e6) return String(n === 0 ? 0 : n);
+  return $.cssNumber(Math.max(-3.4028234663852886e38, Math.min(3.4028234663852886e38, n)));
 };
 const strText = s => {
   if (!/[\0-\x1f"\\\x7f]/.test(s)) return '"' + s + '"';
@@ -452,7 +450,7 @@ const numeric = (t, want, lo, hi) => {
   if (t.t === 'p') return (base !== want || want === 'percentage') && inRange(t.n, lo, hi) ? numText(t.n) + '%' : null;
   if (t.t === 'n') {
     if (base === 'number') return inRange(t.n, lo, hi) ? numText(t.n) : null;
-    if (base === 'integer') return t.int && inRange(t.n, lo, hi) ? numText(t.n) : null;
+    if (base === 'integer') return t.int && inRange(t.n, lo, hi) ? String(t.n) : null;
     return base === 'length' && t.n === 0 ? '0px' : null;
   }
   if (t.t !== 'd') return null;
@@ -462,7 +460,7 @@ const numeric = (t, want, lo, hi) => {
     const [v, u] = canon(t.n, t.u);
     // Reify typed angles at their computed precision. Rounding happens
     // when the CSSUnitValue is serialized, not before reading .value.
-    return (C.typed && base === 'angle' && Number.isFinite(v) ? String(v) : numText(v)) + u;
+    return (((C.typed && base === 'angle') || (C.exactOrigin && base === 'length')) && Number.isFinite(v) ? String(v) : numText(base === 'length' && !C.typed ? Math.fround(Math.max(-33554400, Math.min(33554400, v))) : v)) + u;
   }
   return numText(t.n) + t.u;
 };

@@ -90,13 +90,33 @@ fn tm3_deep(es: Es&, b: f64[16]) {
     es.tm = [m[0], m[1], m[4], m[5], m[12], m[13]];
 }
 fn tm_reset(es: Es&) { es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; es.tm3 = mat_one(); }
+// Reduce rotations in degrees before converting the remaining angle
+// to radians. Reflect odd octants so sin and cos share the same range.
+// Equal components on a diagonal keep opposite rotations exact.
+fn turn_pair(degrees: f64) -> f64, f64 {
+    let factor = 0.017453292519943295;
+    let n = floor(degrees / 45.0);
+    if !(abs_f(n) < 9007199254740992.0) { return m_cos(degrees * factor), m_sin(degrees * factor); }
+    let octant = (n as! i64) & 7;
+    let odd = (octant & 1) != 0;
+    let r = degrees - n * 45.0;
+    let a = if odd { 45.0 - r } else { r };
+    let c = if a == 45.0 { 0.7071067811865476 } else { m_cos(a * factor) };
+    let s = if a == 45.0 { c } else { m_sin(a * factor) };
+    let x = if odd { s } else { c };
+    let y = if odd { c } else { s };
+    if octant < 2 { return x, y; }
+    if octant < 4 { return -y, x; }
+    if octant < 6 { return -x, -y; }
+    return y, -x;
+}
 // Turned by r about the axis (x, y, z).
 fn mat_turn(x0: f64, y0: f64, z0: f64, r: f64) -> f64[16] {
     var m = mat_one();
     let long = sqrt(x0 * x0 + y0 * y0 + z0 * z0);
     if long == 0.0 { return m; }
     let x = x0 / long; let y = y0 / long; let z = z0 / long;
-    let c = m_cos(r); let s = m_sin(r); let k = 1.0 - c;
+    let c, s = turn_pair(r); let k = 1.0 - c;
     m[0] = c + x * x * k; m[1] = y * x * k + z * s; m[2] = z * x * k - y * s;
     m[4] = x * y * k - z * s; m[5] = c + y * y * k; m[6] = z * y * k + x * s;
     m[8] = x * z * k + y * s; m[9] = y * z * k - x * s; m[10] = c + z * z * k;
@@ -113,10 +133,12 @@ fn tm_angle(es: const Es&, t: VTok) -> f64 {
     }
     return t.a * pi / 180.0;
 }
-// An angle that may be calculated.
+// Rotation angles stay in degrees until the quadrant has been chosen.
 fn tm_turn(es: Es&, t: VTok, fs: f64) -> f64 {
-    if t.t == VT_FUNC { let d = css_calc_tok(es, t, fs, 0.0); if d - d != 0.0 { return 0.0; } return d * 3.14159265358979323846 / 180.0; }
-    return tm_angle(es, t);
+    if t.t != VT_FUNC { return css_degrees(t); }
+    let d = css_calc_tok(es, t, fs, 0.0);
+    if d - d != 0.0 { return 0.0; }
+    return d;
 }
 fn name_is(es: const Es&, s: i64, t: const u8[:]) -> bool { return str_eq_ascii(es, s, t); }
 // The matrix of b's transform, about its top left corner, into es.tm.
@@ -162,7 +184,7 @@ fn transform_parts(es: Es&, st: i64, w: f64, h: f64) {
             if k < 4 && axis < 0 || axis == 'z' { g[0] = 0.0; g[1] = 0.0; g[2] = 1.0; }
             else if axis == 'x' { g[0] = 1.0; g[1] = 0.0; g[2] = 0.0; }
             else if axis == 'y' { g[0] = 0.0; g[1] = 1.0; g[2] = 0.0; }
-            if g[0] == 0.0 && g[1] == 0.0 { if g[2] != 0.0 { let r = if g[2] < 0.0 { 0.0 - g[3] } else { g[3] }; tm_mul(es, m_cos(r), m_sin(r), 0.0 - m_sin(r), m_cos(r), 0.0, 0.0); } }
+            if g[0] == 0.0 && g[1] == 0.0 { if g[2] != 0.0 { let r = if g[2] < 0.0 { 0.0 - g[3] } else { g[3] }; let cc, ss = turn_pair(r); tm_mul(es, cc, ss, 0.0 - ss, cc, 0.0, 0.0); } }
             else { tm3_deep(es, mat_turn(g[0], g[1], g[2], g[3])); }
         }
     }
@@ -194,9 +216,12 @@ fn transform_list(es: Es&, st: i64, width: f64, height: f64) {
                 if k == 2 || a.t == VT_IDENT { base = 0.0; }
                 if a.t == VT_IDENT { g[k] = -1.0; k += 1; continue; }
                 if a.t == VT_FUNC { g[k] = css_finite(css_calc_tok(es, a, fs, base)); }
-                else { let _k, n = track_breadth(es, a, fs, base); g[k] = n; }
+                else { let _k, n = track_breadth(es, a, fs, base); g[k] = css_finite(n); }
             }
-            else if turn { g[k] = tm_turn(es, a, fs); }
+            else if turn {
+                g[k] = tm_turn(es, a, fs);
+                if name_is(es, t.s, "skew") || name_is(es, t.s, "skewx") || name_is(es, t.s, "skewy") { g[k] *= 0.017453292519943295; }
+            }
             else if a.t == VT_DIM && a.s == U_PCT { g[k] = a.a / 100.0; }
             else if a.t == VT_FUNC { g[k] = css_finite(css_calc_tok(es, a, fs, 1.0)); }
             else { g[k] = a.a; }
@@ -204,6 +229,9 @@ fn transform_list(es: Es&, st: i64, width: f64, height: f64) {
         }
         es.vt.resize(m2);
         if k == 0 { continue; }
+        if name_is(es, t.s, "scale") || name_is(es, t.s, "scalex") || name_is(es, t.s, "scaley") || name_is(es, t.s, "scalez") || name_is(es, t.s, "scale3d") {
+            for j in k { g[j] = (g[j] as f32) as f64; }
+        }
         if name_is(es, t.s, "translatex") { tm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], 0.0); }
         else if name_is(es, t.s, "translatey") { tm_mul(es, 1.0, 0.0, 0.0, 1.0, 0.0, g[0]); }
         else if name_is(es, t.s, "translatez") { tm3_deep(es, mat_move(0.0, 0.0, g[0])); }
@@ -213,7 +241,7 @@ fn transform_list(es: Es&, st: i64, width: f64, height: f64) {
         else if name_is(es, t.s, "scalez") { var m = mat_one(); m[10] = g[0]; tm3_deep(es, m); }
         else if name_is(es, t.s, "scalex") { tm_mul(es, g[0], 0.0, 0.0, 1.0, 0.0, 0.0); }
         else if name_is(es, t.s, "scaley") { tm_mul(es, 1.0, 0.0, 0.0, g[0], 0.0, 0.0); }
-        else if name_is(es, t.s, "rotate") || name_is(es, t.s, "rotatez") { let cc = m_cos(g[0]); let ss = m_sin(g[0]); tm_mul(es, cc, ss, 0.0 - ss, cc, 0.0, 0.0); }
+        else if name_is(es, t.s, "rotate") || name_is(es, t.s, "rotatez") { let cc, ss = turn_pair(g[0]); tm_mul(es, cc, ss, 0.0 - ss, cc, 0.0, 0.0); }
         else if name_is(es, t.s, "rotatex") { tm3_deep(es, mat_turn(1.0, 0.0, 0.0, g[0])); }
         else if name_is(es, t.s, "rotatey") { tm3_deep(es, mat_turn(0.0, 1.0, 0.0, g[0])); }
         else if name_is(es, t.s, "rotate3d") {
@@ -223,17 +251,25 @@ fn transform_list(es: Es&, st: i64, width: f64, height: f64) {
             last = es.vt[es.vt.len - 1];
             es.vt.resize(m3);
             let r = tm_turn(es, last, fs);
-            if g[0] == 0.0 && g[1] == 0.0 { if g[2] != 0.0 { let q = if g[2] < 0.0 { 0.0 - r } else { r }; tm_mul(es, m_cos(q), m_sin(q), 0.0 - m_sin(q), m_cos(q), 0.0, 0.0); } }
+            if g[0] == 0.0 && g[1] == 0.0 { if g[2] != 0.0 { let q = if g[2] < 0.0 { 0.0 - r } else { r }; let cc, ss = turn_pair(q); tm_mul(es, cc, ss, 0.0 - ss, cc, 0.0, 0.0); } }
             else { tm3_deep(es, mat_turn(g[0], g[1], g[2], r)); }
         }
         else if name_is(es, t.s, "skew") { tm_mul(es, 1.0, m_tan(g[1]), m_tan(g[0]), 1.0, 0.0, 0.0); }
         else if name_is(es, t.s, "skewx") { tm_mul(es, 1.0, 0.0, m_tan(g[0]), 1.0, 0.0, 0.0); }
         else if name_is(es, t.s, "skewy") { tm_mul(es, 1.0, m_tan(g[0]), 0.0, 1.0, 0.0, 0.0); }
-        else if name_is(es, t.s, "matrix") { tm_mul(es, g[0], g[1], g[2], g[3], g[4], g[5]); }
-        else if name_is(es, t.s, "matrix3d") { tm3_deep(es, g); }
+        else if name_is(es, t.s, "matrix") {
+            let z = st_zoom(es, st);
+            tm_mul(es, g[0], g[1], g[2], g[3], g[4] * z, g[5] * z);
+        }
+        else if name_is(es, t.s, "matrix3d") {
+            // Matrix numbers are in CSS pixels. Conjugate by the page
+            // zoom to put translation and perspective in layout space.
+            let z = st_zoom(es, st);
+            for j in 3 { g[12 + j] *= z; g[4 * j + 3] = g[4 * j + 3] / z; }
+            tm3_deep(es, g);
+        }
     }
     es.vt.resize(mark);
-    for i in 6 { if abs_f(es.tm[i]) < 0.0000001 { es.tm[i] = 0.0; } }
 }
 // Where b's transform-origin is, from its top left corner.
 fn transform_origin(es: Es&, b: i64) -> f64, f64 {
@@ -1994,7 +2030,7 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         // Percentages and automatic margins need the used layout value.
         if p >= X_MARGIN_TOP && p <= X_PADDING_LEFT {
             let length = sv(es, st, p);
-            if length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, length.a / z); }
+            if length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, css_finite(length.a / z)); }
         }
         if p == X_MARGIN_TOP { return px_text(es, (lb_mt(es, x)) / z); }
         if p == X_MARGIN_RIGHT { return px_text(es, (lb_mr(es, x)) / z); }
@@ -2006,7 +2042,7 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         if p == X_PADDING_LEFT { return px_text(es, (snap(lb_pl(es, x))) / z); }
         if p >= X_TOP && p <= X_LEFT && x.out >= 3 && lb_garea(es, x) >= 0 {
             let length = sv(es, st, p);
-            if length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, length.a / z); }
+            if length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, css_finite(length.a / z)); }
             let a = es.gabs[lb_garea(es, x)];
             if p == X_TOP { return px_text(es, a.top / z); }
             if p == X_RIGHT { return px_text(es, a.right / z); }
@@ -2029,8 +2065,22 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         tm_reset(es);
         transform_list(es, st, if box { es.boxes[b].w } else { 0.0 }, if box { es.boxes[b].h } else { 0.0 });
         let u0 = es.units.len;
-        units_ascii(es, "matrix(");
-        for i in 6 { if i > 0 { units_ascii(es, ", "); } units_num(es, if i > 3 { es.tm[i] / z } else { es.tm[i] }); }
+        let m = es.tm3;
+        let flat = m[2] == 0.0 && m[3] == 0.0 && m[6] == 0.0 && m[7] == 0.0 &&
+                   m[8] == 0.0 && m[9] == 0.0 && m[10] == 1.0 && m[11] == 0.0 && m[14] == 0.0 && m[15] == 1.0;
+        if flat {
+            units_ascii(es, "matrix(");
+            for i in [0, 1, 4, 5, 12, 13] {
+                if i > 0 { units_ascii(es, ", "); }
+                units_num(es, if i >= 12 { m[i] / z } else { m[i] });
+            }
+        } else {
+            units_ascii(es, "matrix3d(");
+            for i in 16 {
+                if i > 0 { units_ascii(es, ", "); }
+                units_num(es, if i == 15 { m[i] } else if i >= 12 { m[i] / z } else if (i & 3) == 3 { m[i] * z } else { m[i] });
+            }
+        }
         units_ascii(es, ")");
         return str_from_tail(es, u0);
     }
@@ -2494,6 +2544,17 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             return rect_array(es, r.x, r.y, r.w, r.h), true;
         }
         let x = snap(r.x); let y = snap(r.y);
+        // Pure translations are folded into the placed coordinates and
+        // leave no transform record. Preserve the fractional displacement
+        // on the translated box and its descendants. Grid-aligned positions
+        // require no ancestor walk.
+        if x != r.x || y != r.y {
+            var a = b;
+            while a >= 0 {
+                if transformed(es, a) { return rect_array(es, r.x, r.y, r.w, r.h), true; }
+                a = es.boxes[a].parent;
+            }
+        }
         return rect_array(es, x, y, snap(r.x + r.w) - x, snap(r.y + r.h) - y), true;
     }
     if id == 1529 {

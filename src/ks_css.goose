@@ -1857,7 +1857,7 @@ fn css_generic(es: const Es&, w: i64) -> bool { return str_eq_ascii(es, w, "seri
 fn css_font_size(es: const Es&, w: i64) -> bool { return w == W_XX_SMALL || w == W_X_SMALL || w == W_SMALL || w == W_MEDIUM || w == W_LARGE || w == W_X_LARGE || w == W_XX_LARGE || w == W_SMALLER || w == W_LARGER || str_eq_ascii(es, w, "xxx-large"); }
 // The font style that slants by an angle.
 fn css_oblique(es: Es&, t: VTok) -> CVal {
-    if t.t == VT_DIM { let a = tm_angle(es, t) * 180.0 / 3.141592653589793; if a < -90.001 || a > 90.001 { return CVal {}; } }
+    if t.t == VT_DIM { let a = css_degrees(t); if a < -90.001 || a > 90.001 { return CVal {}; } }
     let u0 = es.units.len;
     units_ascii(es, "oblique ");
     css_tok_text(es, t);
@@ -2721,12 +2721,18 @@ fn css_calc_raw(es: Es&, s: i64, fs: f64, base: f64) -> f64 {
     es.vt.resize(mark);
     return r;
 }
+fn css_degrees(t: VTok) -> f64 {
+    if t.s == U_TURN { return t.a * 360.0; }
+    if t.s == U_GRAD { return t.a * 0.9; }
+    if t.s == U_RAD { return t.a * 57.29577951308232; }
+    return t.a;
+}
 recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     if t.t == VT_NUM { return t.a; }
     if t.t == VT_DIM {
         if t.s == U_PCT { return t.a * base / 100.0; }
         // angles are in degrees
-        if css_angle(t.s) { es.calc_turn = true; return tm_angle(es, t) * 180.0 / 3.141592653589793; }
+        if css_angle(t.s) { es.calc_turn = true; return css_degrees(t); }
         return css_abs_px(es, t.a, t.s, fs);
     }
     if t.t == VT_IDENT {
@@ -3248,7 +3254,7 @@ fn reg_value(es: Es&, st: i64, text: i64, syntax: i64) -> i64 {
         units_num(es, x);
     }
     else if kind == 6 {
-        if t.t == VT_DIM { if !css_angle(t.s) { return -1; } x = tm_angle(es, t) * 180.0 / 3.141592653589793; }
+        if t.t == VT_DIM { if !css_angle(t.s) { return -1; } x = css_degrees(t); }
         else if !math { return -1; }
         units_num(es, x);
         units_ascii(es, "deg");
@@ -4808,7 +4814,16 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
         // and the font; 4: the rest
         if pass == 1 { css_vars_resolve(es, st); }
         if pass == 2 { style_zoom(es, st); style_font_base(es, st); }
-        if pass == 3 && es.styles[st].parent < 0 { es.root_fs = s_fs(es, st); es.root_st = st; }
+        if pass == 3 {
+            // Font-relative lengths use the capped specified size. The
+            // computed font is capped again after applying CSS zoom.
+            let size = s_fs(es, st);
+            let z = st_zoom(es, st);
+            if size > 10000.0 * z || size < 1.1920928955078125e-7 * z {
+                es.cvals[es.styles[st].values + X_FONT_SIZE].a = if size < 1.1920928955078125e-7 * z { 0.0 } else { 10000.0 * z };
+            }
+            if es.styles[st].parent < 0 { es.root_fs = s_fs(es, st); es.root_st = st; }
+        }
         var hinted = es.hints.len == 0;
         for i in es.mlist.len {
             if !hinted && es.mkeys[i] >= 0x400000000000000 { style_hinted(es, st, pass); hinted = true; }
@@ -5951,12 +5966,54 @@ fn css_content(es: Es&, st: i64, n: i64) -> i64 {
 
 // ------------------------------------------------------------ serialization
 fn units_num(es: Es&, x: f64) {
-    // at most 6 decimals, like Chrome's computed lengths
+    // Use six significant digits. Round exact
+    // midpoints to even, independent of the sign of the coordinate.
+    let m = abs_f(x);
+    if m < 1000000.0 && m == floor(m) { num_to_units(es.units, x, es.buf); return; }
+    if m - m != 0.0 { num_to_units(es.units, x, es.buf); return; }
+    if m < 0.0001 || m >= 999999.5 {
+        var digs: u8[>..] = [];
+        let e = rounded_digits(m, 6, digs, true);
+        if x < 0.0 { es.units.push(45); }
+        if e == -4 { units_ascii(es, "0.0001"); return; }
+        while digs.len > 1 && digs[digs.len - 1] == 48 { digs.pop(); }
+        es.units.push(digs[0] as u16);
+        if digs.len > 1 {
+            es.units.push(46);
+            for i in 1..digs.len { es.units.push(digs[i] as u16); }
+        }
+        units_ascii(es, if e < 0 { "e-" } else { "e+" });
+        let exp = if e < 0 { -e } else { e };
+        if exp < 10 { es.units.push(48); }
+        num_to_units(es.units, exp as f64, es.buf);
+        return;
+    }
     var k = 1000000.0;
-    // and six digits in all
-    var m = abs_f(x);
-    if m < 1000000.0 { while m >= 10.0 && k > 1.0 { k = k / 10.0; m = m / 10.0; } if abs_f(x) >= 1.0 { k = k / 10.0; } }
-    let r = floor(x * k + 0.5) / k;
+    if m < 0.001 { k = 1000000000.0; }
+    else if m < 0.01 { k = 100000000.0; }
+    else if m < 0.1 { k = 10000000.0; }
+    else if m >= 1.0 {
+        if m < 10.0 { k = 100000.0; }
+        else if m < 100.0 { k = 10000.0; }
+        else if m < 1000.0 { k = 1000.0; }
+        else if m < 10000.0 { k = 100.0; }
+        else if m < 100000.0 { k = 10.0; }
+        else { k = 1.0; }
+    }
+    let scaled = m * k;
+    let low = floor(scaled);
+    let part = scaled - low;
+    var up = part > 0.5;
+    if part == 0.5 {
+        // Multiplication can itself round to a midpoint. Split the mantissa
+        // so each product by k (at most 21 significant bits) is exact, then compare the
+        // remaining digits. An actual tie goes to the even integer.
+        let hi = f64_from((f64_bits(m) >> 27) << 27);
+        let tail = (m - hi) * k;
+        let need = scaled - hi * k;
+        up = tail > need || (tail == need && ((low as! i64) & 1) != 0);
+    }
+    let r = (if x < 0.0 { -1.0 } else { 1.0 }) * (if up { low + 1.0 } else { low }) / k;
     num_to_units(es.units, r, es.buf);
 }
 fn css_units_color(es: Es&, c: i64) {
@@ -5977,7 +6034,7 @@ fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
     var v = sv(es, st, p);
     if v.k == CV_STR { return v.s; }
     let z = st_zoom(es, st);
-    if v.k == CV_LEN { v.a = v.a / z; }
+    if v.k == CV_LEN { if p == X_FONT_SIZE { v.a = min(10000.0, v.a); } v.a = v.a / z; }
     if p == X_BORDER_SPACING {
         var y = sv(es, st, X_BORDER_SPACING_Y);
         y.a = y.a / z;
@@ -6010,12 +6067,15 @@ fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
     let u0 = es.units.len;
     if v.k == CV_COLOR || v.k == CV_KW { css_units_color(es, s_color(es, st, p)); }
     else if v.k == CV_NUM {
-        if p == X_LINE_HEIGHT { units_num(es, v.a * s_fs(es, st) / z); units_ascii(es, "px"); } else { units_num(es, v.a); }
+        if p == X_LINE_HEIGHT { units_num(es, v.a * s_fs(es, st) / z); units_ascii(es, "px"); }
+        else if css_whole(p) { num_to_units(es.units, v.a, es.buf); }
+        else if p == X_OPACITY { units_num(es, (v.a as f32) as f64); }
+        else { units_num(es, v.a); }
     }
     else if v.k == CV_LEN {
         if v.b == 0.0 && v.s == 1 && v.a == 0.0 { units_ascii(es, "0%"); }
-        else if v.b == 0.0 { units_num(es, v.a); units_ascii(es, "px"); }
-        else if v.a == 0.0 { units_num(es, v.b); units_ascii(es, "%"); }
+        else if v.b == 0.0 { units_num(es, css_finite(v.a)); units_ascii(es, "px"); }
+        else if v.a == 0.0 { units_num(es, (v.b as f32) as f64); units_ascii(es, "%"); }
         else { units_ascii(es, "calc("); units_num(es, v.b); if v.a < 0.0 { units_ascii(es, "% - "); units_num(es, 0.0 - v.a); } else { units_ascii(es, "% + "); units_num(es, v.a); } units_ascii(es, "px)"); }
     }
     else if v.k == CV_CALC || v.k == CV_SIZE { return v.s; }

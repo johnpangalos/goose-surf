@@ -3,6 +3,7 @@
 // A block is a Map from longhand to {v: text, imp, from}: `from` is the
 // shorthand declaration {p, text} with var() in it that the longhand waits for.
 const kebab = p => (p === 'cssFloat' ? 'float' : p.startsWith('--') ? p : p.replace(/[A-Z]/g, c => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-'));
+const dimensional = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?[a-z]+$/i;
 const DECLS = (() => {
 const { PROPS, SHORTS, ALIAS } = CSSP;
 // The name of a property as written in script: its CSS name, or null.
@@ -86,8 +87,21 @@ const plain = (p, text) => {
 // resettable longhands without changing their enumeration.
 const resettable = new Set(SHORTS.get('all').longs);
 const entry = (map, p) => map.get(p) || (resettable.has(p) && map.get('all'));
+// The simple length parser used for box geometry reads at most seven
+// fractional decimal digits. Other units and expressions go through
+// the full property grammar and retain their original precision.
+const fastLengths = /^(?:(?:min-)?(?:width|height|inline-size|block-size)|top|right|bottom|left|(?:margin|padding|scroll-padding)-(?:top|right|bottom|left|(?:block|inline)-(?:start|end))|font-size|shape-margin|offset-distance|c?[xy]|r[xy]?)$/;
+const decimalLength = (s, sign, whole, frac, unit) => {
+  const magnitude = +whole + +frac * 1.0000000000000001e-7;
+  return (sign === '-' && magnitude ? '-' : '') + magnitude + unit;
+};
 const declare = (map, name, text, imp, append) => {
   const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name);
+  if (!custom && text.length >= 9 && text.includes('.') && /\.\d{7}/.test(text)) {
+    if (fastLengths.test(p)) text = text.replace(/^(-?)(\d*)\.(\d{7})\d*(px|%)$/i, decimalLength);
+    else if (p === 'transform' && /^(?:translate[XYZ]|translate3d|rotateZ?)\([^()]+\)$/i.test(text))
+      text = text.replace(/(?<=[(, ])(-?)(\d*)\.(\d{7})\d*(px|deg|rad|grad|turn)(?=[,) ])/gi, decimalLength);
+  }
   if (p === 'all') {
     const parsed = CSSP.parse(p,text);
     if (!parsed) return false;
@@ -105,8 +119,19 @@ const declare = (map, name, text, imp, append) => {
     return true;
   }
   if (!append && !custom && plain(p, text)) {
+    // Keep the parsed value for layout even when the CSSOM rounds it.
+    if ((text.length > 7 && text.includes('.')) || text.includes('e')) {
+      const px = text.endsWith('px');
+      if (text.includes('e') || text.length > (px ? 9 : 7)) {
+        const value = CSSV.numText(parseFloat(text)) + (px ? 'px' : '');
+        if (value !== text) {
+          map.set(p, {v:value, exact:text, imp, from:null});
+          return true;
+        }
+      }
+    }
     const prev = map.get(p);
-    if (prev && !prev.from && prev.absolute === undefined && prev.curve === undefined && prev.typed === undefined) { prev.v = text; prev.imp = imp; }
+    if (prev && !prev.from && prev.absolute === undefined && prev.exact === undefined && prev.typed === undefined) { prev.v = text; prev.imp = imp; }
     else map.set(p, { v: text, imp, from: null });
     return true;
   }
@@ -126,7 +151,8 @@ const declare = (map, name, text, imp, append) => {
     // discrete boundary a sample falls on. Keep the validated curve for
     // the cascade while exposing its usual CSSOM serialization.
     if (l === p && (p === 'transition-timing-function' || p === 'animation-timing-function') &&
-        /^cubic-bezier\([-+.0-9eE,\s]+\)$/i.test(text)) e.curve = text;
+        /^cubic-bezier\([-+.0-9eE,\s]+\)$/i.test(text)) e.exact = text;
+    if (l === p && e.v !== text && (p === 'perspective-origin' || p === 'transform' || dimensional.test(text))) e.exact = text;
     put(l, e);
   }
   return true;
@@ -177,12 +203,12 @@ const declaredName = name => name.startsWith('--') ? CSSV.idText(name) : name;
 const oneLine = (map, cascade, hint) => {
   if (hint !== undefined && !oneLong.has(hint)) {
     const e = map.get(hint);
-    if (e && !e.from) return `${declaredName(hint)}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`;
+    if (e && !e.from) return `${declaredName(hint)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`;
   }
   for (const [l, e] of map) {
     if (e.from) return '';
     if (oneLong.has(l)) return lines(map, cascade).join(' ');
-    return `${declaredName(l)}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`;
+    return `${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`;
   }
   return '';
 };
@@ -191,7 +217,7 @@ const lines = (map, cascade) => {
   if (map.size === 1) {
     for (const [l, e] of map) {
       if (e.from) return [];
-      if (!oneLong.has(l)) return [`${declaredName(l)}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`];
+      if (!oneLong.has(l)) return [`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`];
     }
   }
   const all = map.get('all');
@@ -224,7 +250,7 @@ const lines = (map, cascade) => {
       break;
     }
     if (hit || e.from) continue;
-    out.push(`${declaredName(l)}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`);
+    out.push(`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`);
   }
   return out;
 };
@@ -474,6 +500,12 @@ const kept = (el, p, pe, plain) => {
   if (plain && lc(text) === 'currentcolor') return 'currentcolor';
   const c = contextOf(from, from === el ? pe : '');
   c.typed = plain;
+  // Resolve the used position from the original lengths. A rounded
+  // decimal may fall on the other side of a layout unit boundary.
+  if (!pe && !plain && hit?.[0] === p && (p === 'perspective-origin' || hit[1].includes('.') && dimensional.test(hit[1]))) {
+    c.exactOrigin = p === 'perspective-origin';
+    text = hit[1];
+  }
   const v = compute(c, p, text);
   return v === null ? initial(el, p, pe) : v;
 };
@@ -573,9 +605,22 @@ const finish = (el, p, v, pe, keyframe = false) => {
     }
     case 'transform-origin': case 'perspective-origin': {
       const m = CSSP.splitTop(v);
-      if (m.length < 2 || !v.includes('%') || pe) return v;
-      const box = $.metrics(el).map(x => x / $.zoom(el));
-      return m.map((x, i) => { if (i > 1 || !x.includes('%')) return x; const c = /^calc\((-?[\d.]+)% ([-+]) ([\d.]+)px\)$/.exec(x); return CSSV.numText((parseFloat(c ? c[1] : x) * box[i]) / 100 + (c ? (c[2] === '-' ? -c[3] : +c[3]) : 0)) + 'px'; }).join(' ');
+      const perspective = p === 'perspective-origin';
+      if (m.length < 2 || !perspective && !v.includes('%') || pe) return v;
+      const zoom = $.zoom(el), box = $.metrics(el);
+      return m.map((x, i) => {
+        if (i > 1 || !x.includes('%') && (!perspective || !x.endsWith('px'))) return x;
+        const c = /^calc\((-?[\d.]+)% ([-+]) ([\d.]+)px\)$/.exec(x);
+        const percent = x.includes('%') ? parseFloat(c ? c[1] : x) : 0;
+        const px = c ? (c[2] === '-' ? -c[3] : +c[3]) : x.endsWith('px') ? parseFloat(x) : 0;
+        if (!Number.isFinite(percent) || !Number.isFinite(px)) return x;
+        const distance = c ? Math.fround(percent / 100) * box[i] : percent * box[i] / 100;
+        const value = Math.fround(distance + px * zoom);
+        // Blink stores the used perspective origin in layout units, but
+        // transform origins retain floating-point coordinates.
+        const used = perspective ? Math.trunc(value * 64) / 64 : value;
+        return CSSV.numText(Math.fround(used / zoom)) + 'px';
+      }).join(' ');
     }
   }
   return v;
@@ -621,29 +666,21 @@ const get = (el, name, pe, plain) => {
   if (!plain && p === 'animation-duration' && raw.includes('auto')) return raw.replace(/\bauto\b/g, '0s');
   if (plain && p === 'transform' && raw !== 'none') return compute(contextOf(el, pe), p, raw) || raw;
   if (raw.startsWith('calc-size(')) return compute(contextOf(el, pe), p, raw) || raw;
-  if (p === 'transform' && !plain && raw.startsWith('matrix(')) { const t = $.computed(el, p, pe); if (/3d\(|rotate[xy]|translatez|scalez|perspective/i.test(t)) return solid(el, pe, t) || raw; }
   if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && $.style(el, '-webkit-line-clamp', pe) !== 'none' && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || (/^grid-template-[cr]/.test(p) && /\(|\d(?!px)[a-z]/.test(raw)) || (COLOURED.test(p) && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = compute(contextOf(el, pe), p, raw);
   return finish(el, p, v === null ? (/^(?:transition|animation)-/.test(p) ? PROPS.get(p).initial : raw) : v, pe);
 };
-// The matrix of a transform that leaves the plane.
-const solid = (el, pe, text) => {
-  // Keep the original precision until after matrix multiplication. Only
-  // relative lengths and CSS math need the style resolution pass.
-  let m;
-  try { m = parseTransform(text).m; } catch {
-    const resolved = compute(contextOf(el, pe), 'transform', text) || text;
-    const t = resolved.replace(/translate(x|y|3d)?\(([^()]*%[^()]*)\)/gi, (m, k, args) => `translate${k || ''}(${args.split(',').map((x, i) => (x.trim().endsWith('%') ? parseFloat(x) / 100 * el[lc(k || '') === 'y' || i === 1 ? 'offsetHeight' : 'offsetWidth'] + 'px' : x)).join(', ')})`);
-    try { m = parseTransform(t).m; } catch { return null; }
-  }
-  const l = [...m].map(x => str(+(+x.toPrecision(6)) + 0)), flat = [2, 3, 6, 7, 8, 9, 11, 14].every(i => +l[i] === 0) && l[10] === '1' && l[15] === '1';
-  return flat ? `matrix(${[0, 1, 4, 5, 12, 13].map(i => l[i]).join(', ')})` : `matrix3d(${l.join(', ')})`;
-};
 // What ::first-letter and ::first-line take.
 const OF_FIRST = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;
-const position = (el, pe) => { const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe); const T = CSSP.splitList(raw).map(t => { const r = CSSV.computing(c, () => CSSV.matchAll(CSSV.production('bg-position'), CSSV.tokenize(t))); return (r ? CSSV.join(r) : t).replace(/calc\(((?:100|50|0)%) \+ 0px\)/g, '$1'); }); return T.join(', '); };
+const position = (el, pe) => {
+  const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe);
+  return CSSP.splitList(raw).map(t => {
+    const r = CSSV.computing(c, () => CSSV.matchAll(CSSV.production('bg-position'), CSSV.tokenize(t)));
+    return r ? CSSV.join(r) : t;
+  }).join(', ');
+};
 let list = null;
 const longhands = () => list || (list = [...PROPS.keys()].filter(p => p !== 'border-shape').sort((a, b) => (a[0] === '-') - (b[0] === '-') || (a < b ? -1 : 1)));
 const locked = p => { fail('NoModificationAllowedError', `Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore ${p ? `the '${p}' property is` : 'they are'} read-only.`); };

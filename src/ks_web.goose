@@ -254,6 +254,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "incumbent", 1508);
     web_fn(es, o, "symbol", 1509);
     web_fn(es, o, "collatorSort", 1615);
+    web_fn(es, o, "cssNumber", 1616);
     web_fn(es, o, "wipe", 1510);
     web_fn(es, o, "realmGone", 1511);
     web_fn(es, o, "addFont", 1520);
@@ -1119,6 +1120,11 @@ fn pending_images(es: Es&, doc: i64) -> Val {
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if es.gc_candidates.len > 0 { native_text_inputs(es, id, ab, argc); }
     let a0 = arg(es, ab, argc, 0);
+    if id == 1616 && a0.k == VK_NUM {
+        let start = es.units.len;
+        units_num(es, a0.n);
+        return v_str(str_from_tail(es, start)), true;
+    }
     if id == 1615 {
         // Only the prelude can supply a side-effect-free bulk comparator.
         let sort = arg(es, ab, argc, 1);

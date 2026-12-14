@@ -672,6 +672,9 @@ fn exact_decimal(v: f64, out: u8[>..]&) {
 
 // toPrecision / toExponential via exact decimal digits.
 fn sig_digits(v: f64, p: i64, digs: u8[>..]&) -> i64 {
+    return rounded_digits(v, p, digs, false);
+}
+fn rounded_digits(v: f64, p: i64, digs: u8[>..]&, ties_even: bool) -> i64 {
     // returns decimal exponent e such that value ≈ 0.d1d2... * 10^(e+1) i.e. d1.d2... * 10^e
     var dec: u8[>..] = [];
     exact_decimal(v, dec);
@@ -687,6 +690,10 @@ fn sig_digits(v: f64, p: i64, digs: u8[>..]&) -> i64 {
         if first + i < all.len { digs.push(all[first + i]); } else { digs.push(48); }
     }
     var round_up = first + p < all.len && all[first + p] >= 53;
+    if ties_even && round_up && all[first + p] == 53 && (digs[p - 1] & 1) == 0 {
+        round_up = false;
+        for i in first + p + 1..all.len { if all[i] != 48 { round_up = true; break; } }
+    }
     var exp = e;
     if round_up {
         var j = p - 1;

@@ -663,7 +663,14 @@ const box4 = ps => four(texts(ps));
 const KX = new Set(['left', 'right', 'x-start', 'x-end']), KY = new Set(['top', 'bottom', 'y-start', 'y-end']);
 const PX = { left: '0%', center: '50%', right: '100%', top: '0%', bottom: '100%' };
 // left and friends, computed: the distance from the start edge.
-const fromEnd = v => { if (v.endsWith('%') && !v.includes('(')) return CSSV.numText(100 - parseFloat(v)) + '%'; const t = tokenize(`calc(100% - ${v.startsWith('calc(') ? v.slice(4) : v})`); return CSSV.numeric(t[0], 'length-percentage'); };
+// Percentage positions with a zero length resolve to percentages, even
+// for right and bottom offsets and when subtraction produced negative zero.
+const positionValue = v => v.replace(/^calc\((-?[\d.]+%) [+-] 0px\)$/, '$1');
+const fromEnd = v => {
+  if (v.endsWith('%') && !v.includes('(')) return CSSV.numText(100 - parseFloat(v)) + '%';
+  const t = tokenize(`calc(100% - ${v.startsWith('calc(') ? v.slice(4) : v})`);
+  return positionValue(CSSV.numeric(t[0], 'length-percentage'));
+};
 const positioned = ps => {
   let s = texts(ps).join(' ').match(/(?:[^\s(]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))+/g);
   if (s.length === 1) s = KY.has(s[0]) ? ['center', s[0]] : [s[0], 'center'];
@@ -676,8 +683,8 @@ const positioned = ps => {
     else if (xs === 0) s = [s[0], s[1], s[2], ''];
   }
   if (!CSSV.computed()) return s;
-  if (s.length === 2) return s.map(v => PX[v] || v);
-  const edge = (k, v) => (k === 'center' ? '50%' : KX.has(k) || KY.has(k) ? (k === 'right' || k === 'bottom' ? fromEnd(v || '0px') : v || '0%') : k);
+  if (s.length === 2) return s.map(v => PX[v] || positionValue(v));
+  const edge = (k, v) => (k === 'center' ? '50%' : KX.has(k) || KY.has(k) ? (k === 'right' || k === 'bottom' ? fromEnd(v || '0px') : positionValue(v || '0%')) : k);
   return [edge(s[0], s[1]), edge(s[2], s[3])];
 };
 SERIAL.position = positioned;
@@ -745,7 +752,7 @@ const scaleRatios = ps => texts(ps).map(v =>
 for (const name of ['scale', 'scaleX', 'scaleY', 'scaleZ', 'scale3d']) SERIAL[name + '()'] = scaleRatios;
 SERIAL["'scale"] = ps => { let s = scaleRatios(ps); if (s.length === 3 && s[2] === '1') s = s.slice(0, 2); return s.length === 2 && s[0] === s[1] ? [s[0]] : s; };
 SERIAL["'translate"] = ps => { let s = texts(ps); const z = v => v === '0px'; if (s.length === 3 && z(s[2])) s = s.slice(0, 2); if (s.length === 2 && z(s[1])) s = s.slice(0, 1); return s; };
-SERIAL['transform-origin-value'] = ps => { let s = texts(ps); if (s.length === 1) s = KY.has(s[0]) ? ['center', s[0]] : [s[0], 'center']; if (s.length === 3 && s[2] === '0px') s = s.slice(0, 2); return CSSV.computed() ? s.map(v => PX[v] || v) : s; };
+SERIAL['transform-origin-value'] = ps => { let s = texts(ps); if (s.length === 1) s = KY.has(s[0]) ? ['center', s[0]] : [s[0], 'center']; if (CSSV.computed() && s.length === 3 && s[2] === '0px') s = s.slice(0, 2); return CSSV.computed() ? s.map(v => PX[v] || positionValue(v)) : s; };
 SERIAL['color-stop'] = SERIAL['angular-stop'] = ps => { const s = texts(ps); return s.length === 3 ? [`${s[0]} ${s[1]}, ${s[0]} ${s[2]}`] : s; };
 SERIAL['linear-head'] = ps => { const s = texts(ps); if (s.join(' ').startsWith('to bottom') && (s.length === 2 || s[2] === 'in')) return s.length === 2 ? ['\0'] : s.slice(2); return s; };
 const headless = ps => {

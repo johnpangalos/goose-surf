@@ -884,6 +884,62 @@ T.gridLines = async ({page}) => {
     ['subgrid [] [a b] [a b] [] []', 24],
   ]);
 };
+T.positionPrecision = async ({page}) => {
+  await page.setContent('<!doctype html><div style="width:328.375px;height:176.25px"></div>');
+  const values = await page.evaluate(() => {
+    const box = document.querySelector('div'), computed = getComputedStyle(box);
+    const read = (property, value) => {
+      box.style[property] = value;
+      return [box.style[property], computed[property]];
+    };
+    return [
+      read('backgroundPosition', 'right 11% bottom'),
+      read('backgroundPosition', 'calc(35% - 0px) bottom'),
+      read('perspectiveOrigin', '19% 19%'),
+      read('transformOrigin', '19% 19% 0px'),
+      read('left', '104.5625px'), read('left', '-104.5625px'),
+      read('shapeMargin', '10.12345px'), read('left', '1.012345px'),
+      read('marginLeft', '1e-7px'),
+      read('transform', 'rotate(90deg)'),
+      read('transform', 'rotate(179.999999deg)'),
+      read('fontSize', '15000px')
+    ];
+  });
+  assert.deepEqual(values, [
+    ['right 11% bottom', '89% 100%'], ['calc(35% - 0px) bottom', '35% 100%'],
+    ['19% 19%', '62.3906px 33.4844px'], ['19% 19% 0px', '62.3913px 33.4875px'],
+    ['104.562px', '104.562px'], ['-104.562px', '-104.562px'],
+    ['10.1235px', '10.1235px'], ['1.01235px', '1.01234px'], ['1e-07px', '1e-07px'],
+    ['rotate(90deg)', 'matrix(0, 1, -1, 0, 0, 0)'],
+    ['rotate(180deg)', 'matrix(-1, 1.74533e-08, -1.74533e-08, -1, 0, 0)'],
+    ['15000px', '10000px']
+  ]);
+};
+T.zoomedMatrices = async ({page}) => {
+  await page.setContent(`<!doctype html><style>body{margin:0}
+    div{width:152.5px;height:91.375px;font-size:19.125px;zoom:2;transform-origin:10px 20px}</style>
+    <div></div>`);
+  const result = await page.evaluate(() => {
+    const box = document.querySelector('div');
+    return [
+      'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,10,20,30,1)',
+      'translate3d(calc(25% + 13.6px),calc(12% - 3em),2.2em)',
+      'rotate(calc(min(30deg) + max(60deg)))',
+      'rotate(45deg) rotate(-45deg)'
+    ].map(t => {
+      box.style.transform = t;
+      const {x, y} = box.getBoundingClientRect();
+      // A subpixel residual can round to negative zero.
+      return [getComputedStyle(box).transform, Math.round(x * 100) + 0, Math.round(y * 100) + 0];
+    });
+  });
+  assert.deepEqual(result, [
+    ['matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1)', 2000, 4000],
+    ['matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 51.725, -46.41, 42.075, 1)', 10345, -9282],
+    ['matrix(0, 1, -1, 0, 0, 0)', -12275, 2000],
+    ['matrix(1, 0, 0, 1, 0, 0)', 0, 0]
+  ]);
+};
 T.svgTransforms = async ({page}) => {
   await page.setContent(`<!doctype html><style>body{margin:0}svg{display:block}</style>
     <svg width="200" height="100" transform="rotate(45,10,20)">
