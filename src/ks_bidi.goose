@@ -515,7 +515,7 @@ fn bidi_reorder(es: Es&) {
 fn bidi_text(es: Es&, lo: i64, n: i64, rtl: bool, plain: bool) -> bool {
     var need = rtl;
     for i in n { if unit_is_bidi(es.ltext[lo + i] as i64) { need = true; break; } }
-    if !need { return false; }
+    if !need { es.bd_v.clear(); return false; }
     es.bd_c.clear(); es.bd_t.clear(); es.bd_w.clear(); es.bd_l.clear(); es.bd_m.clear(); es.bd_i.clear();
     for i in n { let t = unit_class(es, lo + i); bidi_add(es, es.ltext[lo + i] as i64, t, i); }
     bidi_match(es);
@@ -544,7 +544,11 @@ fn bidi_text(es: Es&, lo: i64, n: i64, rtl: bool, plain: bool) -> bool {
         while e + 1 < n && es.bd_k[e] == es.bd_k[i] && (es.bd_t[es.bd_v[e]] == BT_NSM || es.ltext[lo + e] as i64 >= 0xDC00 && (es.ltext[lo + e] as i64) < 0xE000) { e += 1; if low { break; } }
         var a = i;
         var y = e;
-        while a < y { let p = es.ltext[lo + a]; let q = es.ltext[lo + y]; es.ltext[lo + a] = q; es.ltext[lo + y] = p; a += 1; y -= 1; }
+        while a < y {
+            let p = es.ltext[lo + a]; let q = es.ltext[lo + y]; es.ltext[lo + a] = q; es.ltext[lo + y] = p;
+            let v = es.bd_v[a]; es.bd_v[a] = es.bd_v[y]; es.bd_v[y] = v;
+            a += 1; y -= 1;
+        }
         i = e + 1;
     }
     return pl == 1;

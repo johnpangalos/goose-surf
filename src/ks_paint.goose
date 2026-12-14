@@ -1410,30 +1410,22 @@ fn draw_control(es: Es&, b: i64) {
     }
     if q.ctl == CT_TEXT || q.ctl == CT_AREA {
         var v = control_value(es, n);
+        var placeholder = false;
         var c = color;
         if q.ctl == CT_TEXT && date_kind(es, n) > 0 { if !bare { draw_picker(es, b, date_kind(es, n), color); } v = date_text(es, date_kind(es, n), v); }
-        else if es.strs[v].len == 0 { let ph = attr_get(es, n, A_PLACEHOLDER); if ph < 0 { draw_grip(es, b); return; } v = ph; c = 0x757575FF; }
-        else if input_type_is(es, n, "password") && q.ctl == CT_TEXT {
-            let u0 = es.units.len;
-            for i in es.strs[v].len { es.units.push(0x2022 as u16); }
-            v = str_from_tail(es, u0);
-        }
+        else if es.strs[v].len == 0 { placeholder = true; let ph = attr_get(es, n, A_PLACEHOLDER); if ph < 0 { draw_grip(es, b); return; } v = ph; c = 0x757575FF; }
         set_clip(es, q.iclip);
+        let z = es.strs[v];
+        let lo = control_text(es,st,v,q.ctl == CT_TEXT && input_type_is(es,n,"password") && !placeholder);
         if q.ctl == CT_TEXT {
-            let z = es.strs[v];
-            let lo = es.ltext.len;
-            for i in z.len { es.ltext.push(es.units[z.start + i]); }
-            draw_control_line(es, b, lo, z.len, 0, x, w, q.ay + lb_b0(es, q), c);
+            draw_control_line(es, b, lo, z.len, 0, x - nd_sx(es,n), w, q.ay + lb_b0(es, q), c);
             es.ltext.resize(lo);
             return;
         }
         let face = style_face(es, st);
         let fs = s_fs(es, st);
         let lh = line_height(es, st);
-        let z = es.strs[v];
         var y = q.ay + lb_bt(es, q) + lb_pt(es, q) + face_asc(es, face, fs) + floor((lh - face_asc(es, face, fs) - face_desc(es, face, fs)) / 2.0);
-        let lo = es.ltext.len;
-        for i in z.len { es.ltext.push(es.units[z.start + i]); }
         let wrap = area_wrap(es,q,w);
         let left = x - nd_sx(es,n);
         y -= nd_sy(es,n);

@@ -720,6 +720,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         let rc = clip_with(es, clip, ax + bx_bl(es, b), ay + bx_bt(es, b), ax + bw_ - bx_br(es, b), ay + bh_ - bx_bb(es, b));
         es.boxes[b].iclip = rc as i32;
         if es.boxes[b].ctl == CT_AREA { area_layout(es,b); }
+        else if es.boxes[b].ctl == CT_TEXT { field_layout(es,b,clip); }
         return ax + bw_, ay + bh_;
     }
     var kcb = cb;
@@ -1657,8 +1658,15 @@ fn scrolls_back(es: Es&, b: i64) -> i64 {
     let down = if row { flip } else { rev };
     return (if across != rtl { 1 } else { 0 }) | (if down { 2 } else { 0 });
 }
+// Pixel snapping the leading edge and the full inner width separately
+// can leave one pixel of positive scroll range in a right-to-left input.
+fn field_span(room: f64, rtl: bool) -> f64, f64 {
+    let start = if rtl { -floor(room) } else { 0.0 };
+    return start, start + r0(room);
+}
 fn scroll_room(es: const Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
+    if x.ctl == CT_TEXT { return max(0.0,lb_sw(es,x) - max(0.0,x.w - hedge(es,b))), 0.0; }
     let area = x.ctl == CT_AREA;
     if !area && (!clips_content(es, b) || x.kind == BX_REPL) { return 0.0, 0.0; }
     let g = box_gutters(es, x);
@@ -1979,13 +1987,17 @@ fn scroll_offset(es: Es&, n: i64, x: f64, y: f64, explicit: bool) -> bool {
     if b < 0 { return false; }
     let rx, ry = scroll_room(es, b);
     let back = es.boxes[b].back;
-    let x0, x1 = scroll_span(rx, (back & 1) != 0);
+    var x0, x1 = scroll_span(rx, (back & 1) != 0);
+    if es.boxes[b].ctl == CT_TEXT {
+        let lo, hi = field_span(rx, (back & 1) != 0);
+        x0 = lo; x1 = hi;
+    }
     let y0, y1 = scroll_span(ry, (back & 2) != 0);
     let nx = max(x0, min(x, x1));
     let ny = max(y0, min(y, y1));
     if nx == nd_sx(es, n) && ny == nd_sy(es, n) { return false; }
     es.raster_ver = -1;
-    if es.boxes[b].ctl == CT_AREA {
+    if es.boxes[b].ctl == CT_AREA || es.boxes[b].ctl == CT_TEXT {
         nd_set_sx(es,n,nx); nd_set_sy(es,n,ny);
         return true;
     }
@@ -2083,6 +2095,22 @@ fn caret_in(es: Es&, st: i64, lo: i64, n: i64, x: f64) -> i64 {
     let fs = s_fs(es, st);
     let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
     let orient = run_orientation(es, st);
+    // A long unwrapped input or text node can contain thousands of
+    // characters. Locate the nearest boundary without measuring every
+    // prefix. Negative spacing can put the boundaries out of order.
+    if n > 24 && sp >= 0.0 {
+        var a: i64 = 0;
+        var z = n;
+        var before = 0.0;
+        var after = line_prefix(es,orient,face,fs,sp,lo,n,n);
+        while z > a+1 {
+            let mid = (a+z)/2;
+            let edge = line_prefix(es,orient,face,fs,sp,lo,mid,n);
+            if edge <= x { a = mid; before = edge; }
+            else { z = mid; after = edge; }
+        }
+        return if x < (before+after)/2.0 { a } else { z };
+    }
     var was = 0.0;
     for i in n {
         let now = line_prefix(es, orient, face, fs, sp, lo, i + 1, n);
@@ -2139,15 +2167,28 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
     if f.rev { at = f.n - caret_in(es, q.st, f.s, f.n, into); } else { at = caret_in(es, q.st, f.s, f.n, into); }
     return q.node, f.d0 + min(at, f.dn);
 }
+// Build the same transient run for painting, measuring and locating a
+// caret. Joining may change glyphs but preserves UTF-16 value offsets.
+fn control_text(es: Es&, st: i64, v: i64, mask: bool) -> i64 {
+    let z = es.strs[v];
+    let start = es.ltext.len;
+    var join = false;
+    for i in z.len {
+        let c = if mask { 0x2022 as u16 } else { es.units[z.start+i] };
+        if c >= 0x620 && c < 0x6E0 { join = true; }
+        es.ltext.push(c);
+    }
+    if join { arab_join(es,style_face(es,st),start,z.len); }
+    return start;
+}
 // Hit tests, caret positions and ranges share wrapping, alignment and
 // password masking. A negative start requests a hit test.
 fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) -> i64 {
     let q = es.boxes[b];
-    let z = es.strs[control_value(es, q.node)];
-    let start = es.ltext.len;
+    let v = control_value(es, q.node);
+    let z = es.strs[v];
     let single = q.ctl == CT_TEXT;
-    let mask = single && input_type_is(es, q.node, "password");
-    for i in z.len { es.ltext.push(if mask { 0x2022 as u16 } else { es.units[z.start + i] }); }
+    let start = control_text(es,q.st,v,single && input_type_is(es,q.node,"password"));
     let st = q.st;
     let face = style_face(es, st);
     let fs = s_fs(es, st);
@@ -2157,9 +2198,9 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
     let wrap = area_wrap(es,q,w);
     let lh = line_height(es, st);
     let h = face_asc(es, face, fs) + face_desc(es, face, fs);
-    let al = s_kw(es, st, X_TEXT_ALIGN);
-    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
-    let align_right = al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl;
+    let al = text_alignment(es, st);
+    let plain = s_kw(es,st,X_UNICODE_BIDI) == W_PLAINTEXT;
+    let base_rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
     let mark = es.rect_out.len;
     var top = q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node);
     var s: i64 = 0;
@@ -2178,20 +2219,57 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
         if here {
             let lo = start + s;
             let n = e - s;
-            let room = w - text_width(es, face, fs, spacing, lo, n);
+            let rtl = bidi_text(es,lo,n,base_rtl,plain);
+            let align_right = al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl;
+            let width = text_width(es,face,fs,spacing,lo,n);
+            let room = w - width;
             var at = left;
-            if room > 0.0 {
+            if room > 0.0 || rtl && align_right {
                 if al == W_CENTER { at += room / 2.0; }
                 else if align_right { at += room; }
             }
             if hit {
-                out = s + caret_in(es, st, lo, n, x - at);
+                let i = caret_in(es,st,lo,n,x-at);
+                out = s + i;
+                if es.bd_v.len > 0 {
+                    // At a boundary between opposite runs the same x
+                    // describes two offsets. Prefer the side running in
+                    // the paragraph direction, including the outer edges.
+                    if i > 0 && (es.bd_k[i-1]%2 == 1) == rtl {
+                        out = s + es.bd_v[i-1] + (if rtl { 0 } else { 1 });
+                    } else if i < n && (es.bd_k[i]%2 == 1) == rtl {
+                        out = s + es.bd_v[i] + (if rtl { 1 } else { 0 });
+                    } else if i == 0 || i == n {
+                        out = if (i == 0) == rtl { e } else { s };
+                    } else {
+                        out = s + es.bd_v[i] + (if rtl { 0 } else { 1 });
+                    }
+                }
                 break;
             }
             let row = if single { q.ay + lb_b0(es, q) - face_asc(es, face, fs) }
                 else { top + floor((lh - h) / 2.0) };
-            let x0 = text_upto(es, face, fs, spacing, lo, min(n, max(0, offset - s)), n);
-            let x1 = if limit == offset { x0 } else { text_upto(es, face, fs, spacing, lo, min(n, limit - s), n) };
+            var a = min(n,max(0,offset-s));
+            var z1 = min(n,limit-s);
+            if es.bd_v.len > 0 {
+                if offset == limit {
+                    let k = min(n-1,a);
+                    for i in n {
+                        if es.bd_v[i] == k {
+                            a = if (es.bd_k[i]%2 == 1) != (a == n) { i+1 } else { i };
+                            break;
+                        }
+                    }
+                } else {
+                    var first = n; var last: i64 = 0;
+                    for i in n {
+                        if es.bd_v[i] >= a && es.bd_v[i] < z1 { first = min(first,i); last = i+1; }
+                    }
+                    a = first; z1 = last;
+                }
+            }
+            let x0 = text_upto(es,face,fs,spacing,lo,a,n);
+            let x1 = if limit == offset { x0 } else { text_upto(es,face,fs,spacing,lo,z1,n) };
             es.rect_out.push(at + x0 - es.doc_sx);
             es.rect_out.push(row - es.doc_sy);
             es.rect_out.push(max(0.0, x1 - x0));
@@ -2212,15 +2290,48 @@ fn area_wrap(es: Es&, q: const LBox&, w: f64) -> f64 {
     if says(es, attr_get(es,q.node,W_WRAP), "off") { return -1.0; }
     return max(0.0, w);
 }
+// Single-line inputs expose their inner editor as the scrollport.
+// Measure password glyphs exactly as painted, never the clear text.
+fn field_layout(es: Es&, b: i64, clip: i64) {
+    let q = es.boxes[b];
+    let n: i64 = q.node;
+    if date_kind(es,n) > 0 { nd_set_sx(es,n,0.0); return; }
+    let w = max(0.0,q.w - hedge(es,b));
+    let st = q.st;
+    let x = q.ax + lb_bl(es,q) + lb_pl(es,q);
+    es.boxes[b].iclip = clip_with(es,clip,x,q.ay+lb_bt(es,q),x+w,q.ay+q.h-lb_bb(es,q)) as i32;
+    let v = control_value(es,n);
+    let z = es.strs[v];
+    var sw = w;
+    if z.len > 0 {
+        let start = control_text(es,st,v,input_type_is(es,n,"password"));
+        var advance = text_width(es,style_face(es,st),s_fs(es,st),s_len(es,st,X_LETTER_SPACING,0.0),start,z.len);
+        es.ltext.resize(start);
+        // The spinner and search cancel button take space in the inner
+        // editor. The latter scales with the font until it reaches 21px.
+        if input_type_is(es,n,"number") { advance += 15.0 * st_zoom(es,st); }
+        else if input_type_is(es,n,"search") {
+            let zoom = st_zoom(es,st);
+            advance += zoom * (4.0 + min(21.0,max(5.0,r0(s_fs(es,st)/zoom*9.0/13.0))));
+        }
+        sw = max(w,advance);
+    }
+    bx_set_sw(es,b,sw);
+    let rtl = s_kw(es,st,X_DIRECTION) == W_RTL;
+    es.boxes[b].back = if rtl { 1 } else { 0 };
+    let lo, hi = field_span(sw-w,rtl);
+    if nd_sx(es,n) < lo || nd_sx(es,n) > hi { nd_set_sx(es,n,max(lo,min(nd_sx(es,n),hi))); }
+    if nd_sy(es,n) != 0.0 { nd_set_sy(es,n,0.0); }
+}
 fn area_layout(es: Es&, b: i64) {
     let q = es.boxes[b];
     let n: i64 = q.node;
     let cw = max(0.0, q.w - lb_bl(es,q) - lb_br(es,q));
     let ch = max(0.0, q.h - lb_bt(es,q) - lb_bb(es,q));
     let wrap = area_wrap(es,q,q.w - hedge(es,b));
-    let z = es.strs[control_value(es,n)];
-    let lo = es.ltext.len;
-    for i in z.len { es.ltext.push(es.units[z.start+i]); }
+    let v = control_value(es,n);
+    let z = es.strs[v];
+    let lo = control_text(es,q.st,v,false);
     let lh = line_height(es,q.st);
     let rtl = s_kw(es,q.st,X_DIRECTION) == W_RTL;
     let inset = if rtl { lb_pr(es,q) } else { lb_pl(es,q) };
@@ -3098,11 +3209,13 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         // all of a table counts
         let whole = x.kind == BX_TABLE;
         let g = box_gutters(es, x);
-        let cw = if whole { x.w } else { max(0.0, x.w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64)) };
+        let field = x.ctl == CT_TEXT && date_kind(es,n) == 0;
+        let cw = if field { max(0.0,x.w-hedge(es,b)) } else if whole { x.w } else { max(0.0, x.w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64)) };
         let ch = if whole { x.h } else { max(0.0, x.h - lb_bt(es, x) + lb_leg(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64)) };
         var sw = lb_sw(es, x);
         var sh = lb_sh(es, x);
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
+        else if field { sh = ch; }
         else if x.ctl != CT_AREA && (!clips_content(es, b) || x.kind == BX_REPL) {
             let mr, mb = visible_extent(es, b);
             sw = max(cw, mr - x.ax - lb_bl(es, x));
@@ -3112,7 +3225,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 if x.back & 2 != 0 { sh = max(ch, x.ay + x.h - lb_bb(es, x) - reverse_edge(es, b, false)); }
             }
         }
-        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(lb_bt(es, x) - lb_leg(es, x) + (g.t as f64))); el_push(es, o, v_num(lb_bl(es, x) + (g.l as f64)));
+        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(lb_bt(es, x) - lb_leg(es, x) + (g.t as f64))); el_push(es, o, v_num(lb_bl(es, x) + (g.l as f64) + (if field { lb_pl(es,x) } else { 0.0 })));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(nd_sy(es, n))); el_push(es, o, v_num(nd_sx(es, n)));
         el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));
         el_push(es, o, v_num(if (x.back & 1) != 0 { cw - sw } else { 0.0 })); el_push(es, o, v_num(if (x.back & 2) != 0 { ch - sh } else { 0.0 }));

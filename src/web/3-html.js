@@ -1110,7 +1110,8 @@ class Selection {
     if (!now) return;
     const fn = this.focusNode, fo = this.focusOffset;
     const rtl = directionAt(fn) === 'rtl', forward = direction === 'forward' || direction === (rtl ? 'left' : 'right');
-    const run = textRun();
+    const host = K.richHost(fn);
+    const run = textRun(host || $.root(fn), true);
     let p = runPlace(run, fn, fo), point = null;
     if (p < 0) return;
     if (alter === 'move' && !now.collapsed && by === 'character') { point = forward ? [now.endContainer, now.endOffset] : [now.startContainer, now.startOffset]; }
@@ -1126,8 +1127,23 @@ class Selection {
     else if (by.startsWith('sentence')) { const m = forward ? /[.!?]\s+/.exec(run.text.slice(p)) : null; p = forward ? (m ? p + m.index + m[0].length : run.text.length) : Math.max(0, ...[...run.text.slice(0, Math.max(0, p - 1)).matchAll(/[.!?]\s+/g)].map(x => x.index + x[0].length)); }
     else { let best = forward ? run.text.length : 0; for (const b of run.breaks) if (forward ? b > p && b < best : b <= p && b > best) best = b; p = best; }
     if (!point) {
-      const host = K.richHost(fn), extent = host && run.extents.get(host);
-      if (extent) p = Math.min(Math.max(p, extent[0]), extent[1]);
+      // A boundary command lands on a rendered position, past any
+      // indentation between block elements. Preserve preformatted text.
+      if (by === 'documentboundary') {
+        for (let i=0; i<run.list.length; i++) {
+          const e = run.list[forward ? run.list.length-1-i : i];
+          if (!e.text) break;
+          const ws = $.style($.parent(e.n),'white-space');
+          if (ws !== 'normal' && ws !== 'nowrap') break;
+          if (forward) {
+            while (p > e.at && /[\t\n\f\r ]/.test(run.text[p-1])) p--;
+            if (p > e.at) break;
+          } else {
+            while (p < e.at+e.len && /[\t\n\f\r ]/.test(run.text[p])) p++;
+            if (p < e.at+e.len) break;
+          }
+        }
+      }
       point = runPoint(run, p, forward);
     }
     if (!point) return;

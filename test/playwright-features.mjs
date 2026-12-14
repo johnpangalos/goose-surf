@@ -2714,6 +2714,46 @@ T.editorScroll = async ({page}) => {
     return [initial,before,after,area.scrollLeft];
   }),[0,[88,152,64],[56,0,true],0]);
 };
+T.editorCaret = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    #view,textarea{width:200px;height:80px;overflow:auto;line-height:20px;border:0;padding:0}
+    p{margin:0}input{width:100px;padding:5px;font:16px monospace}
+  </style><div id="view"><div contenteditable>
+    <p>first</p><p style="height:600px">middle</p><p>last</p>
+  </div></div><textarea></textarea><input>`);
+  await page.evaluate(() => {
+    const editor=document.querySelector('[contenteditable]');
+    editor.focus();
+    getSelection().collapse(editor.lastElementChild,1);
+    document.querySelector('#view').scrollTop=10000;
+  });
+  await page.keyboard.press('Control+Home');
+  assert.deepEqual(await page.evaluate(() => [
+    getSelection().focusNode.data, getSelection().focusOffset, document.querySelector('#view').scrollTop <= 2
+  ]),['first',0,true]);
+  await page.keyboard.press('Control+Shift+End');
+  assert.deepEqual(await page.evaluate(() => [
+    getSelection().focusNode.data, getSelection().focusOffset, document.querySelector('#view').scrollTop >= 555
+  ]),['last',4,true]);
+  for (const tag of ['textarea','input']) {
+    await page.evaluate(tag => {
+      const field=document.querySelector(tag);
+      field.value=('long row'+(tag==='textarea'?'\n':' ')).repeat(30)+'tail';
+      field.focus();
+      field.setSelectionRange(0,0);
+    },tag);
+    await page.keyboard.press('Control+End');
+    assert.deepEqual(await page.evaluate(tag => {
+      const f=document.querySelector(tag);
+      return [f.selectionStart === f.value.length, tag==='textarea' ? f.scrollTop > 500 : f.scrollLeft > 500];
+    },tag),[true,true]);
+    await page.keyboard.press('Control+Home');
+    assert.deepEqual(await page.evaluate(tag => {
+      const f=document.querySelector(tag);
+      return [f.selectionStart, f.scrollTop <= 2, f.scrollLeft <= 2];
+    },tag),[0,true,true]);
+  }
+};
 T.quirkLengths = async ({page}) => {
   await page.goto(base+'/');
   const results = await page.evaluate(async () => {

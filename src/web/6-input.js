@@ -103,10 +103,11 @@ K.reveal = (n, o, area) => {
   for (; p; p = $.kind(p) === 11 ? $.hostOf(p) : $.parent(p)) {
     const isRoot = p === document.documentElement;
     if ($.kind(p) !== 1) continue;
-    if (!isRoot && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
+    if (!isRoot && !(area && p === n && isEditable(p)) && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
     const m = $.metrics(p, 'scrollport'), r = area ? area() : $.rect(n), stuck = $.offset(n, null, true);
+    if (!r) return;
     r[0] -= stuck[0]; r[1] -= stuck[1];
-    if (o.focus && n.isContentEditable) {
+    if (o.focus && !area && n.isContentEditable) {
       // Focusing an editor reveals the insertion line, even when the
       // editable block spans many viewports.
       const css = getComputedStyle(n);
@@ -116,7 +117,10 @@ K.reveal = (n, o, area) => {
     let vx, vy;
     if (isRoot) { vx = m[3]; vy = m[2]; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
     const w = m[0], h = m[1];
-    if (o.ifNeeded && r[0] >= vx && r[1] >= vy && r[0] + r[2] <= vx + w && r[1] + r[3] <= vy + h) continue;
+    if (o.ifNeeded && r[0] >= vx && r[1] >= vy && r[0] + r[2] <= vx + w && r[1] + r[3] <= vy + h) {
+      if (o.container === 'nearest') break;
+      continue;
+    }
     const css = o.ifNeeded ? null : getComputedStyle(p);
     const pad = (side, size) => css ? usedScrollPadding(css, side, size) : 0;
     const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx + pad('left', w), vx + w - pad('right', w));
@@ -202,6 +206,7 @@ K.focus = (n, o) => {
     if (composing?.n === old) endComposition();
     commitChange(old);
     $.focus(null);
+    if ($.name(old) === 'input' && isEditable(old) && $.connected(old) && old.scrollLeft) K.scroll(old,0,0);
     if (!K.tabBlurred) {
       fire(old, new FocusEvent('blur', { composed: true, relatedTarget: n }));
       fire(old, new FocusEvent('focusout', { bubbles: true, composed: true, relatedTarget: n }));
@@ -215,7 +220,13 @@ K.focus = (n, o) => {
   if (K.frameKey(n)) K.focusFrame(n);
   else if (!switchWindow && (K.inFrame || K.frameCount())) $.post('focus', '{}');
   if (isEditable(n)) hide(n, FOCUSV, n.value);
-  if (!(o && o.preventScroll)) K.reveal(n, { ifNeeded: true, focus: true });
+  if (!(o && o.preventScroll)) {
+    if (isEditable(n)) {
+      const r = editRange(n);
+      revealCaret(n, r.dir === 'backward' ? r.start : r.end, true);
+    }
+    K.reveal(n, { ifNeeded: true, focus: true });
+  }
   if (K.tabBlurred) return;
   fire(n, new FocusEvent('focus', { composed: true, relatedTarget: old }));
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
@@ -493,6 +504,29 @@ const editRange = n => { const len = n.value.length; let r = n[SELR]; if (!r) r 
 const richHost = n => { let h = null; for (; n && $.kind(n) === 1; n = $.parent(n)) { const v = lc($.attr(n, 'contenteditable') ?? 'inherit'); if (v === 'false') break; if (v === '' || v === 'true' || v === 'plaintext-only') h = n; } return h; };
 K.richHost = n => richHost($.kind(n) === 1 ? n : $.parent(n));
 const caret = (n, s, e = s) => { hide(n, SELR, { start: s, end: e, dir: 'none' }); $.touch(); };
+// Follow the moving end of a keyboard selection. Re-read the caret
+// after each inner scroll before deciding whether its parent must move.
+const revealCaret = (host, at, inside = false) => {
+  if (!host || !$.connected(host)) return;
+  if (at !== undefined) {
+    if (inside) {
+      // Focus scrolls the field itself separately from its ancestors.
+      const m = $.metrics(host);
+      if (m[0] >= m[4] && m[1] >= m[5]) return;
+      if (at === 0 || at === host.value.length) {
+        const end = at !== 0;
+        K.scroll(host, end ? ($.style(host,'direction') === 'rtl' ? -1 : 1) * Math.round(m[4]-m[0]) : 0,
+          end ? m[5]-m[1] : 0);
+        return;
+      }
+    }
+    K.reveal(host, { ifNeeded: true, container: inside ? 'nearest' : 'all' }, () => $.rangeRect(host,at,at)[0]);
+    return;
+  }
+  const n = theSelection.focusNode, o = theSelection.focusOffset;
+  if (!n || !$.contains(host,n)) return;
+  K.reveal($.kind(n) === 3 ? $.parent(n) : n, { ifNeeded: true }, () => caretPlace(n,o));
+};
 // Replace [s, e) of a control with text, with beforeinput and input events.
 const editControl = (n, s, e, text, inputType, data) => {
   if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
@@ -506,6 +540,7 @@ const editControl = (n, s, e, text, inputType, data) => {
   editValueRanges(n, s, e, text.length);
   hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
   caret(n, s + text.length);
+  revealCaret(n, s + text.length);
   fire(n, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
   return true;
 };
@@ -517,6 +552,7 @@ const editRich = (host, act, inputType, data) => {
   let r = selRange0();
   if (!r || !$.contains(host, r.startContainer)) { r = new Range(); r.selectNodeContents(host); r.collapse(false); selected(theSelection, r); }
   act(r);
+  revealCaret(host);
   fire(host, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
 };
 // Take one sample for the whole capture, including transparent backgrounds.
@@ -707,20 +743,22 @@ const defaultKey = p => {
     if (!selRange0()) return;
     const by = k === 'Home' || k === 'End' ? (mod ? 'documentboundary' : 'lineboundary') : k === 'ArrowUp' || k === 'ArrowDown' ? 'line' : mod ? 'word' : 'character';
     theSelection.modify(p.modifiers & 8 ? 'extend' : 'move', k === 'ArrowLeft' ? 'left' : k === 'ArrowRight' ? 'right' : k === 'ArrowUp' || k === 'Home' ? 'backward' : 'forward', by);
+    revealCaret(rich);
     return;
   }
   if (n && isEditable(n) && MOVE[k]) {
     const r = editRange(n), v = n.value, fwd = k === 'ArrowRight' || k === 'ArrowDown' || k === 'End';
     const back = r.dir === 'backward', anchor = back ? r.end : r.start, head = back ? r.start : r.end;
     let to;
-    if (k === 'Home') { to = $.name(n) === 'textarea' ? v.lastIndexOf('\n', head - 1) + 1 : 0; }
-    else if (k === 'End') { const e = $.name(n) === 'textarea' ? v.indexOf('\n', head) : -1; to = e < 0 ? v.length : e; }
+    if (k === 'Home') { to = !mod && $.name(n) === 'textarea' ? v.lastIndexOf('\n', head - 1) + 1 : 0; }
+    else if (k === 'End') { const e = !mod && $.name(n) === 'textarea' ? v.indexOf('\n', head) : -1; to = e < 0 ? v.length : e; }
     else if (k === 'ArrowUp' || k === 'ArrowDown') { const ls = v.lastIndexOf('\n', head - 1) + 1; if (k === 'ArrowUp') { if (ls === 0) to = 0; else { const ps = v.lastIndexOf('\n', ls - 2) + 1; to = Math.min(ps + head - ls, ls - 1); } } else { const le = v.indexOf('\n', head); if (le < 0) to = v.length; else { const ne = v.indexOf('\n', le + 1); to = Math.min(le + 1 + head - ls, ne < 0 ? v.length : ne); } } }
     else if (!(p.modifiers & 8) && r.start !== r.end) to = fwd ? r.end : r.start;
     else if (p.modifiers & 2) { to = head; if (fwd) { while (to < v.length && /\s/.test(v[to])) to++; while (to < v.length && !/\s/.test(v[to])) to++; } else { while (to > 0 && /\s/.test(v[to - 1])) to--; while (to > 0 && !/\s/.test(v[to - 1])) to--; } }
     else to = Math.max(0, Math.min(v.length, head + (fwd ? 1 : -1)));
     if (p.modifiers & 8) hide(n, SELR, { start: Math.min(anchor, to), end: Math.max(anchor, to), dir: to < anchor ? 'backward' : 'forward' }); else caret(n, to);
     $.touch();
+    revealCaret(n, to);
     return;
   }
   if (n && (isEditable(n) || richHost(n))) return;
