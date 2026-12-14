@@ -172,9 +172,11 @@ export class PageNetwork {
     this.#inflight.set(id, { control, frame, critical, quiet: kind === 'eventsource' });
     const type = TYPES[kind] ?? 'Other';
     const started = performance.now() / 1000;
+    const quietSW = !!(frame.serviceWorker || bypassWorkers);
+    const emitNet = (method, params) => { if (!quietSW) page.emit('Network', method, params); };
     const fail = text => {
-      if (text !== 'net::ERR_ABORTED') page.resourceError(url,id,text);
-      page.emit('Network', 'Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED' });
+      if (!quietSW && text !== 'net::ERR_ABORTED') page.resourceError(url,id,text);
+      emitNet('Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED' });
       return { error: text };
     };
     // Both adapters track cancellation here, including when a native
@@ -221,7 +223,7 @@ export class PageNetwork {
         if (login && cookies && !(script && tainted) && !h.has('authorization')) h.set('authorization', login);
         if (cookie) h.set('cookie', cookie);
         let request = { url: hop, method, headers: [...h], body };
-        page.emit('Network', 'Network.requestWillBeSent', {
+        emitNet('Network.requestWillBeSent', {
           requestId: id, loaderId: loaderId ?? frame.loaderId, documentURL: kind === 'document' ? hop : frame.url,
           request: this.#describe(request), timestamp: performance.now() / 1000, wallTime: Date.now() / 1000,
           initiator: { type: kind === 'document' ? 'other' : kind === 'fetch' || kind === 'xhr' ? 'script' : 'parser' }, redirectHasExtraInfo: false,
@@ -232,22 +234,24 @@ export class PageNetwork {
           return fail('net::ERR_BLOCKED_BY_CLIENT');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
         let response = null, wire = null;
-        const client = this.#intercepts.size ? this.#intercept(hop,type) : null;
+        const client = !quietSW && this.#intercepts.size ? this.#intercept(hop,type) : null;
         let interceptionId;
         if (kind === 'document' && target.protocol === 'data:') {
           response = fromData(hop);
           if (!response) return fail('net::ERR_INVALID_URL');
-        } else if (client) {
-          interceptionId = `interception-${id}-${++this.#nextId}`;
-          const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {networkId:id});
-          if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
-          if (verdict.action === 'fulfill') response = verdict.response;
-          else request = { ...request, ...verdict.request };
-        }
-        if (!response && page.context.services && !this.bypass.size && !bypassWorkers &&
-            !frame.serviceWorker && !tainted && request.url === hop) {
-          response = await page.context.services.intercept(frame,request,kind,control.signal,loaderId);
-          if (response?.error) return fail(control.signal.aborted ? 'net::ERR_ABORTED' : 'net::ERR_FAILED');
+        } else {
+          if (page.context.services && !this.bypass.size && !bypassWorkers &&
+              !frame.serviceWorker && !tainted) {
+            response = await page.context.services.intercept(frame,request,kind,control.signal,loaderId);
+            if (response?.error) return fail(control.signal.aborted ? 'net::ERR_ABORTED' : 'net::ERR_FAILED');
+          }
+          if (!response && client) {
+            interceptionId = `interception-${id}-${++this.#nextId}`;
+            const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {networkId:id});
+            if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
+            if (verdict.action === 'fulfill') response = verdict.response;
+            else request = { ...request, ...verdict.request };
+          }
         }
         if (!response) {
           if (request.url !== hop && page.browser.blockRequest?.(request.url,type))
@@ -334,7 +338,7 @@ export class PageNetwork {
         // Checks of a response from another origin, for the redirects too.
         const barred = async why => {
           await response.stream?.body?.cancel();
-          page.emit('Network', 'Network.responseReceived', { requestId: id, loaderId: frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
+          emitNet('Network.responseReceived', { requestId: id, loaderId: frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
           return refuse(hop, why);
         };
         if (kind !== 'document' && mode === 'no-cors' && crossOrigin && keptFrom(get('cross-origin-resource-policy'), origin, hop)) return barred('the response\'s Cross-Origin-Resource-Policy keeps it.');
@@ -363,8 +367,8 @@ export class PageNetwork {
           if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) { method = 'GET'; body = null; headers = headers.filter(([k]) => !/^content-/i.test(k)); }
           continue;
         }
-        page.emit('Network', 'Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
-        if (response.status >= 400) page.resourceError(hop,id,
+        emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
+        if (!quietSW && response.status >= 400) page.resourceError(hop,id,
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
         const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
@@ -384,7 +388,7 @@ export class PageNetwork {
           try {
             if (response.stream.body) for await (const chunk of response.stream.body) {
               if (streams) {
-                page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: 0 });
+                emitNet('Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: 0 });
                 part({ more: true, chunk: Buffer.from(chunk).toString('latin1') });
                 if (kind === 'eventsource') continue;
               }
@@ -396,16 +400,16 @@ export class PageNetwork {
           } catch (e) { return failed(e); }
           bytes = Buffer.concat(parts);
         }
-        this.#remember(id, bytes, mime);
+        if (!quietSW) this.#remember(id, bytes, mime);
         // Streams already reported each decoded chunk. Report encoded
         // bytes once, at EOF, when the complete wire count is available.
         const bodyBytes = wire ? wire.bytes + (get('transfer-encoding') === 'chunked' ? wire.framing : 0) : bytes.length;
-        page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000,
+        emitNet('Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000,
           dataLength: streams && !response.bytes ? 0 : bytes.length, encodedDataLength: bodyBytes });
         last.bytes = bytes;
         // a document that will not be shown ends as a canceled load
         if (kind === 'document' && !displayable(last)) fail('net::ERR_ABORTED');
-        else page.emit('Network', 'Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: headerBytes + bodyBytes });
+        else emitNet('Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: headerBytes + bodyBytes });
         return last;
       }
       return fail('net::ERR_TOO_MANY_REDIRECTS');

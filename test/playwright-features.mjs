@@ -8188,6 +8188,156 @@ T.dragAcrossFrames = async ({page}) => {
   assert.deepEqual(await child.evaluate(()=>log),[]);
   assert.deepEqual(await page.evaluate(()=>log.at(-1)),['end','none']);
 };
+T.serviceWorkerRouting = async ({ page, context }) => {
+  let version = 'v1';
+  const srv = createServer((req, res) => {
+    if (req.url === '/plain.html') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><p>plain</p>');
+    } else if (req.url === '/sw.html') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<script>
+        window.reg = navigator.serviceWorker.register('/sw.js');
+        window.ready = navigator.serviceWorker.controller ? Promise.resolve() : new Promise(r => navigator.serviceWorker.oncontrollerchange = r);
+      </script>`);
+    } else if (req.url === '/sw.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' });
+      res.end(`
+        const VER = ${JSON.stringify(version)};
+        self.addEventListener('install', () => self.skipWaiting());
+        self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+        self.addEventListener('fetch', e => {
+          const p = new URL(e.request.url).pathname;
+          if (p === '/synthetic') return e.respondWith(new Response('sw:' + VER, { headers: { 'content-type': 'text/plain' } }));
+          if (p === '/pass' || p === '/sw.html') return e.respondWith(fetch(e.request));
+          if (p === '/stream') {
+            let n = 0;
+            return e.respondWith(new Response(new ReadableStream({
+              pull(c) {
+                if (n < 3) c.enqueue(new TextEncoder().encode('chunk' + (++n) + ':'));
+                else c.close();
+              }
+            }), { headers: { 'content-type': 'text/plain' } }));
+          }
+          if (p === '/fail') return e.respondWith(Promise.reject(new Error('boom')));
+          if (p === '/hang') return e.respondWith(new Promise(() => {}));
+        });
+      `);
+    } else if (req.url === '/synthetic' || req.url === '/pass' || req.url === '/fallthrough') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('server:' + req.url);
+    } else { res.writeHead(404); res.end('missing'); }
+  });
+  await new Promise(f => srv.listen(0, '127.0.0.1', f));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const cdp = await context.newCDPSession(page);
+  try {
+    // 1. No worker + page route: route handles request, fromServiceWorker=false.
+    const seen = [];
+    await page.route('**/*', route => {
+      const path = new URL(route.request().url()).pathname;
+      seen.push(path);
+      if (path === '/synthetic' || path === '/fallthrough')
+        return route.fulfill({ status: 200, contentType: 'text/plain', body: 'route:' + path });
+      return route.continue();
+    });
+    const nav0 = await page.goto(base + '/plain.html');
+    assert.equal(nav0.fromServiceWorker(), false);
+    const [preRes, preBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/synthetic')),
+      page.evaluate(() => fetch('/synthetic').then(r => r.text())),
+    ]);
+    assert.equal(preBody, 'route:/synthetic');
+    assert.equal(preRes.fromServiceWorker(), false);
+
+    // 2. Active worker + page route: SW wins for respondWith, passthrough & stream;
+    // unhandled fetch falls through to route; rejected respondWith fires requestfailed.
+    const nav = await page.goto(base + '/sw.html');
+    assert.equal(nav.fromServiceWorker(), false);
+    await page.evaluate(() => window.ready);
+    seen.length = 0;
+    const [swRes, swBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/synthetic')),
+      page.evaluate(() => fetch('/synthetic').then(r => r.text())),
+    ]);
+    assert.equal(swBody, 'sw:v1');
+    assert.equal(swRes.fromServiceWorker(), true);
+    const [passRes, passBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/pass')),
+      page.evaluate(() => fetch('/pass').then(r => r.text())),
+    ]);
+    assert.equal(passBody, 'server:/pass');
+    assert.equal(passRes.fromServiceWorker(), true);
+    const [streamRes, streamBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/stream')),
+      page.evaluate(() => fetch('/stream').then(r => r.text())),
+    ]);
+    assert.equal(streamBody, 'chunk1:chunk2:chunk3:');
+    assert.equal(streamRes.fromServiceWorker(), true);
+    const [fallRes, fallBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/fallthrough')),
+      page.evaluate(() => fetch('/fallthrough').then(r => r.text())),
+    ]);
+    assert.equal(fallBody, 'route:/fallthrough');
+    assert.equal(fallRes.fromServiceWorker(), false);
+    const [failedReq] = await Promise.all([
+      page.waitForEvent('requestfailed'),
+      page.evaluate(() => fetch('/fail').catch(() => 'failed')),
+    ]);
+    assert.equal(failedReq.url(), base + '/fail');
+    assert.deepEqual(seen, ['/fallthrough']);
+
+    // 3. Bypass enabled: skips SW, route intercepts, fromServiceWorker=false.
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setBypassServiceWorker', { bypass: true });
+    seen.length = 0;
+    const [bypRes, bypBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/synthetic')),
+      page.evaluate(() => fetch('/synthetic').then(r => r.text())),
+    ]);
+    assert.equal(bypBody, 'route:/synthetic');
+    assert.equal(bypRes.fromServiceWorker(), false);
+    assert.deepEqual(seen, ['/synthetic']);
+    await cdp.send('Network.setBypassServiceWorker', { bypass: false });
+
+    // 4. Idle restart across tab close + streamed document navigation + replacement + unregister.
+    await page.close();
+    const page2 = await context.newPage();
+    try {
+      const nav2 = await page2.goto(base + '/sw.html');
+      assert.equal(nav2.fromServiceWorker(), true);
+      assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'sw:v1');
+      version = 'v2';
+      await page2.evaluate(async () => {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const changed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
+        await reg.update();
+        await changed;
+      });
+      assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'sw:v2');
+      // Pending interception settles cleanly when a controlled document closes.
+      const page3 = await context.newPage();
+      await page3.goto(base + '/sw.html');
+      const hanging = page3.evaluate(() => fetch('/hang')).catch(() => 'closed');
+      await page3.close();
+      assert.equal(await hanging, 'closed');
+      // Clearing origin storage removes the registration and restores network fetches.
+      const cdp2 = await context.newCDPSession(page2);
+      await cdp2.send('Storage.clearDataForOrigin', { origin: base, storageTypes: 'service_workers' });
+      await cdp2.detach();
+      await page2.reload();
+      assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'server:/synthetic');
+      await page2.evaluate(() => window.ready);
+      assert.equal(await page2.evaluate(async () => (await navigator.serviceWorker.getRegistration()).unregister()), true);
+    } finally {
+      await page2.close().catch(() => {});
+    }
+  } finally {
+    await cdp.detach().catch(() => {});
+    srv.close();
+  }
+};
+
 T.editableAndUndo = async ({ page }) => {
   await page.setContent(`
     <div id=ed contenteditable="true"></div>

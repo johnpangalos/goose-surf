@@ -46,9 +46,12 @@ sessions.
 `Network.setBypassServiceWorker` lets a debugging session send page
 requests directly to the fixture server. Bypass stays in force for that
 page while any attached session requests it. Detaching removes that
-session’s request. Worker responses carry `fromServiceWorker` in Network
-events. The [worker notes](docs/native.md#workers) describe the supported
-fetch and registration behavior.
+session’s request. Controlling service workers run before page `Fetch`
+interception; unhandled fetches fall through to page routes, while
+service-worker internal fetches stay outside page `Network` events and
+page `Fetch` interception. Worker responses carry `fromServiceWorker` in
+Network events. The [worker notes](docs/native.md#workers) describe the
+supported fetch and registration behavior.
 
 ## HTTP challenges on local fixtures
 
