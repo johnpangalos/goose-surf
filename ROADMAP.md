@@ -379,9 +379,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `b2d7a5f` the scripted 500-row page took **13.97 ms** and
-**19.80 MiB** of browser-tree PSS. Goose Surf was fastest on **20 of 24 tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement, the record filter, the JavaScript computation, and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `803a908` the scripted 500-row page took **11.57 ms** and
+**19.67 MiB** of browser-tree PSS. Goose Surf was fastest on **20 of 24 tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement, the record filter, typed array construction, and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -456,11 +456,12 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-All three browsers were measured together on 2026-12-14 with Goose Surf `b2d7a5f`.
+Goose Surf `803a908` was measured on 2026-12-14.
+Chromium and Kitesurf use saved results from 2026-12-14 (`b2d7a5f`).
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 63.79 | 18.26 ms | 3.71 ms | 25.85 MiB |
+| Goose Surf | 179 | 63.35 | 20.39 ms | 3.95 ms | 25.88 MiB |
 | Chromium 159 | 179 | 60.06 | 17.69 ms | 3.46 ms | 181.23 MiB |
 | Kitesurf | 180 | 62.50 | 17.98 ms | 4.32 ms | 702.95 MiB |
 
@@ -496,7 +497,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `b2d7a5f` includes the engine, native host,
+for each browser. Goose Surf `803a908` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
