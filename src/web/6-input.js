@@ -632,15 +632,31 @@ const revealCaret = (host, at, inside = false) => {
   K.reveal($.kind(n) === 3 ? $.parent(n) : n, { ifNeeded: true }, () => caretPlace(n,o));
 };
 const placeCaretStart = host => {
+  // Find the first rendered insertion point in tree order. Inline
+  // wrappers and collapsed whitespace need not occupy a caret position.
   let node = host, off = 0;
-  while ($.kind(node) === 1) {
-    let first = null;
-    for (let c = $.first(node); c; c = $.next(c)) {
-      if ($.kind(c) === 3) { first = c; break; }
-      if ($.kind(c) === 1 && !['br', 'hr', 'img', 'input', 'textarea', 'select'].includes($.name(c))) { first = c; break; }
+  for (let c = $.first(host); c;) {
+    if ($.kind(c) === 3 && $.style($.parent(c), 'visibility') === 'visible') {
+      const text = $.data(c);
+      const ws = $.style($.parent(c), 'white-space');
+      const i = ws === 'normal' || ws === 'nowrap' ? text.search(/[^\t\n\f\r ]/) : 0;
+      if (i >= 0 && text.length) { node = c; off = i; break; }
+    } else if ($.kind(c) === 1 && $.style(c, 'display') !== 'none') {
+      if (lc($.attr(c, 'contenteditable') || '') === 'false') {
+        node = $.parent(c);
+        while (node !== host && $.style(node, 'display') === 'inline') node = $.parent(node);
+        break;
+      }
+      if (['br', 'hr', 'img', 'input', 'textarea', 'select'].includes($.name(c))) {
+        node = $.parent(c);
+        off = indexOf(c);
+        break;
+      }
+      if ($.first(c)) { c = $.first(c); continue; }
     }
-    if (!first) break;
-    node = first;
+    while (c !== host && !$.next(c)) c = $.parent(c);
+    if (c === host) break;
+    c = $.next(c);
   }
   const r = new Range();
   r.setStart(node, off);
@@ -1010,7 +1026,7 @@ const defaultKey = p => {
   if (rich) {
     if (!selRange0()) return;
     const by = k === 'Home' || k === 'End' ? (mod ? 'documentboundary' : 'lineboundary') : k === 'ArrowUp' || k === 'ArrowDown' ? 'line' : mod ? 'word' : 'character';
-    theSelection.modify(p.modifiers & 8 ? 'extend' : 'move', k === 'ArrowLeft' ? 'left' : k === 'ArrowRight' ? 'right' : k === 'ArrowUp' || k === 'Home' ? 'backward' : 'forward', by);
+    theSelection[MOVE_SELECTION](p.modifiers & 8 ? 'extend' : 'move', k === 'ArrowLeft' ? 'left' : k === 'ArrowRight' ? 'right' : k === 'ArrowUp' || k === 'Home' ? 'backward' : 'forward', by, true);
     revealCaret(rich);
     return;
   }

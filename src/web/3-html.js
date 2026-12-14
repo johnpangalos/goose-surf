@@ -901,6 +901,7 @@ tag(class StaticRange extends AbstractRange {
 
 // ---------------------------------------------------------- selection
 const SEL = $.symbol('selection');
+const MOVE_SELECTION = $.symbol('move selection');
 // Whether a node is in the document, be it through shadow roots.
 const ours = n => hostTop(n) === G.document;
 // Compare boundary points across shadow roots: -1, 0, 1, or NaN for separate trees.
@@ -917,6 +918,7 @@ const cmpComposed = (a, ao, b, bo) => {
 const selected = (s, r, back, ends) => {
   const st = s[SEL], was = st.r, c = st.c;
   st.r = r;
+  st.inlinePosition = null;
   st.back = !!back;
   st.dir = r ? (back ? 'backward' : 'forward') : 'none';
   if (ends) [c.sc, c.so, c.ec, c.eo] = ends;
@@ -988,7 +990,7 @@ const selectFrom = (s, a, ao, b, bo) => {
 const selAnchor = s => { const { c, back } = s[SEL]; return back ? [c.ec, c.eo] : [c.sc, c.so]; };
 // Words, lines and characters, over the text of a document as it is shown.
 const UNSEEN = ['script', 'style', 'head', 'template', 'title', 'textarea', 'select', 'option'];
-const textRun = (root = document, visible = false) => {
+const textRun = (root = document, visible = false, editing = false) => {
   const list = [], starts = new Map(), extents = new Map(), breaks = new Set([0]);
   let text = '';
   const visit = n => {
@@ -999,6 +1001,11 @@ const textRun = (root = document, visible = false) => {
     const d = $.style(n, 'display');
     if (d === 'none' || visible && $.style(n, 'content-visibility') === 'hidden') return;
     starts.set(n, text.length);
+    if (editing && lc($.attr(n, 'contenteditable') || '') === 'false') {
+      list.push({ n, at: text.length, len: 1, text: false, atom: true });
+      text += '\ufffc';
+      return;
+    }
     if ($.name(n) === 'br') { breaks.add(text.length); list.push({ n, at: text.length, len: 1, text: false }); text += '\n'; breaks.add(text.length); return; }
     const line = !/^(inline|ruby|contents|none)/.test(d);
     if (line) breaks.add(text.length);
@@ -1099,9 +1106,91 @@ const directionAt = n => { for (; n; n = $.parent(n)) if ($.kind(n) === 1) retur
 // Where a caret is: its left, top and height.
 const caretPlace = (n, o) => {
   if ($.kind(n) === 3) { const l = $.rangeRect(n, o, o); return l.length ? l[l.length - 1] : null; }
-  const k = $.kids(n, false)[o] || $.last(n);
-  const l = k ? ($.kind(k) === 3 ? $.rangeRect(k, 0, 0) : $.rects(k)) : $.kind(n) === 1 ? $.rects(n) : [];
-  return l.length ? l[0] : null;
+  const kids = $.kids(n, false);
+  for (let i = o; i < kids.length; i++) {
+    const k = kids[i];
+    const rects = $.kind(k) === 3 ? $.rangeRect(k, 0, 0) : $.rects(k);
+    if (rects.length) return rects[0];
+  }
+  for (let i = Math.min(o, kids.length) - 1; i >= 0; i--) {
+    const k = kids[i], end = $.kind(k) === 3 ? $.data(k).length : -1;
+    const rects = end >= 0 ? $.rangeRect(k, end, end) : $.rects(k);
+    if (rects.length) return rects[rects.length - 1];
+  }
+  // An editing host containing only hidden children has the same caret
+  // position as an empty host.
+  return $.kind(n) === 1 ? $.rects(n)[0] : null;
+};
+const caretIndent = n => !/[^\t\n\f\r ]/.test($.data(n)) &&
+  !$.rangeRect(n, 0, $.data(n).length).some(r => r[2] > 0);
+// A collapsed run has one visible space even across inline elements.
+// Jump over its hidden offsets without changing preformatted whitespace.
+const skipCollapsed = (run, p, step) => {
+  let entry, normal;
+  const collapses = i => {
+    if (!/[\t\n\f\r ]/.test(run.text.charAt(i))) return false;
+    if (!entry || i < entry.at || i >= entry.at + entry.len) {
+      entry = run.list.find(e => e.at <= i && i < e.at + e.len);
+      normal = entry?.text && /^(normal|nowrap)$/.test($.style($.parent(entry.n), 'white-space'));
+    }
+    return normal;
+  };
+  while (!run.breaks.has(p) && collapses(p - 1) && collapses(p)) p += step;
+  return p;
+};
+const editBoundary = (e, end) => e.text ? [e.n, end ? e.len : 0] :
+  [$.parent(e.n), indexOf(e.n) + (end ? 1 : 0)];
+// Cross block edges separately from stepping over a character. A
+// non-editable subtree occupies one position in the editing host.
+const editStep = (run, n, offset, p, forward) => {
+  if ($.kind(n) === 3 && (forward ? offset < $.data(n).length : offset > 0) && !caretIndent(n)) return;
+  for (let i = 0; i < run.list.length; i++) {
+    const e = run.list[forward ? i : run.list.length - 1 - i];
+    const edge = forward ? e.at : e.at + e.len;
+    if (forward ? edge < p : edge > p) continue;
+    if (e.n === n || (e.text && caretIndent(e.n))) continue;
+    const dest = editBoundary(e, !forward);
+    if ((edge !== p || run.breaks.has(p)) && (dest[0] !== n || dest[1] !== offset)) return dest;
+    if (e.atom) {
+      const after = forward ? $.next(e.n) : $.prev(e.n);
+      if (after && $.kind(after) === 3) return [after, forward ? 0 : $.data(after).length];
+      return editBoundary(e, forward);
+    }
+    if (e.text) return;
+  }
+};
+// Keep the inline coordinate when crossing a short line or a margin.
+// In vertical writing the next line is to the left or right.
+const lineStep = (run, c, inline, forward, root, mode, paragraph) => {
+  const block = mode === 'horizontal-tb' ? 1 : 0;
+  const size = block + 2;
+  const sign = (forward ? 1 : -1) * (mode.endsWith('-rl') ? -1 : 1);
+  const mid = r => r[block] + r[size] / 2;
+  const hit = pos => {
+    const at = block ? $.caretAt(inline, pos, root) : $.caretAt(pos, inline, root);
+    if (!at || !run.starts.has(at[0])) return;
+    const rect = caretPlace(at[0], at[1]);
+    if (rect && rect[block] <= pos && pos < rect[block] + rect[size]) return at;
+  };
+  if (!paragraph) {
+    const direct = hit(mid(c) + sign * c[size]);
+    if (direct) return direct;
+  }
+  // Restrict paragraph motion to the line beyond a hard break.
+  let nearest = Infinity, target;
+  for (const e of run.list) {
+    if (e.atom || (paragraph && !paragraph(e))) continue;
+    const rects = e.text ? $.rangeRect(e.n, 0, e.len) : $.rects(e.n);
+    for (const r of rects) {
+      const distance = (mid(r) - mid(c)) * sign;
+      if (distance < c[size] / 2 || distance >= nearest || !(r[size] > 0)) continue;
+      nearest = distance;
+      target = [e, r];
+    }
+  }
+  if (!target) return;
+  const [e, r] = target;
+  return (e.text && hit(mid(r))) || editBoundary(e, false);
 };
 const isSelection = s => { if (s === null || s === undefined || !s[SEL]) throw new TypeError('Illegal invocation'); return s; };
 class Selection {
@@ -1132,7 +1221,19 @@ class Selection {
     const c = this[SEL].c, [startContainer, startOffset] = out(c.sc, c.so, 0), [endContainer, endOffset] = out(c.ec, c.eo, 1);
     return [new G.StaticRange({ startContainer, startOffset, endContainer, endOffset })];
   }
-  collapse(n, o = 0) { isSelection(this); need(1, arguments, "'collapse' on 'Selection'"); if (n === null || n === undefined) { selected(this, null); return; } rangeNode(n, 'collapse'); o = toULong(o); pointOk(n, o); if (ours(n)) selected(this, newRange(n, o, n, o)); }
+  collapse(n, o = 0) {
+    isSelection(this);
+    need(1, arguments, "'collapse' on 'Selection'");
+    if (n === null || n === undefined) { selected(this, null); return; }
+    rangeNode(n, 'collapse');
+    o = toULong(o);
+    pointOk(n, o);
+    if (ours(n)) {
+      selected(this, newRange(n, o, n, o));
+      const host = K.richHost(n);
+      if (host && host !== $.focus()) K.focus(host, { preventScroll: true });
+    }
+  }
   setPosition(n, o = 0) { isSelection(this); need(1, arguments, "'setPosition' on 'Selection'"); this.collapse(n, o); }
   collapseToStart() { const r = selRange0(isSelection(this)); if (!r) fail('InvalidStateError', "Failed to execute 'collapseToStart' on 'Selection': there is no selection."); selected(this, newRange(r.startContainer, r.startOffset, r.startContainer, r.startOffset)); }
   collapseToEnd() { const r = selRange0(isSelection(this)); if (!r) fail('InvalidStateError', "Failed to execute 'collapseToEnd' on 'Selection': there is no selection."); selected(this, newRange(r.endContainer, r.endOffset, r.endContainer, r.endOffset)); }
@@ -1160,6 +1261,9 @@ class Selection {
   selectAllChildren(n) { isSelection(this); need(1, arguments, "'selectAllChildren' on 'Selection'"); rangeNode(n, 'selectAllChildren'); if ($.kind(n) === 10) fail('InvalidNodeTypeError', 'The node provided is of type DocumentType.'); if (!ours(n)) return; const k = $.kids(n, false).length; selected(this, newRange(n, 0, n, isData(n) ? 0 : k)); }
   modify(alter = '', direction = '', by = '') {
     isSelection(this);
+    this[MOVE_SELECTION](alter, direction, by, false);
+  }
+  [MOVE_SELECTION](alter, direction, by, keyboard) {
     alter = lc(str(alter)); direction = lc(str(direction)); by = lc(str(by));
     if (!['move', 'extend'].includes(alter) || !['forward', 'backward', 'left', 'right'].includes(direction) || !['character', 'word', 'sentence', 'line', 'paragraph', 'lineboundary', 'sentenceboundary', 'paragraphboundary', 'documentboundary'].includes(by)) return;
     const now = selRange0(this);
@@ -1167,18 +1271,38 @@ class Selection {
     const fn = this.focusNode, fo = this.focusOffset;
     const rtl = directionAt(fn) === 'rtl', forward = direction === 'forward' || direction === (rtl ? 'left' : 'right');
     const host = K.richHost(fn);
-    const run = textRun(host || $.root(fn), true);
-    let p = runPlace(run, fn, fo), point = null;
+    const run = textRun(host || $.root(fn), true, !!host);
+    let p = runPlace(run, fn, fo), point = null, inlinePosition = null;
     if (p < 0) return;
     if (alter === 'move' && !now.collapsed && by === 'character') { point = forward ? [now.endContainer, now.endOffset] : [now.startContainer, now.startOffset]; }
-    else if (by === 'line') {
+    else if (by === 'line' || by === 'paragraph') {
       const c = caretPlace(fn, fo);
       const root = K.richHost(fn) || document.documentElement;
-      const at = c && $.caretAt(c[0], forward ? c[1] + c[3] * 1.5 : c[1] - c[3] * 0.5, root);
-      if (at) { const q = caretPlace(at[0], at[1]); if (q && Math.abs(q[1] - c[1]) > 1) point = at; }
+      if (c) {
+        const mode = $.style($.kind(fn) === 3 ? $.parent(fn) : fn, 'writing-mode') || 'horizontal-tb';
+        inlinePosition = this[SEL].inlinePosition ?? c[mode === 'horizontal-tb' ? 0 : 1];
+        let paragraph;
+        if (by === 'paragraph') {
+          const e = run.list.find(e => e.n === fn);
+          const edge = e ? e.at + (forward ? e.len : 0) : p;
+          const cut = [...run.breaks].filter(b => forward ? b >= edge : b <= edge);
+          const boundary = forward ? cut[0] : cut[cut.length - 1];
+          paragraph = item => item.text && (forward ? item.at >= boundary : item.at + item.len <= boundary);
+        }
+        point = lineStep(run, c, inlinePosition, forward, root, mode, paragraph);
+      }
       if (!point) p = forward ? run.text.length : 0;
     } else if (by === 'documentboundary') p = forward ? run.text.length : 0;
-    else if (by === 'character') { const u = run.text.charCodeAt(forward ? p : p - 1); p = forward ? Math.min(p + (u >= 0xd800 && u < 0xdc00 ? 2 : 1), run.text.length) : Math.max(p - (u >= 0xdc00 && u < 0xe000 ? 2 : 1), 0); }
+    else if (by === 'character') {
+      if (host) point = editStep(run, fn, fo, p, forward);
+      if (!point) {
+        if (host && forward) p = skipCollapsed(run, p, 1);
+        const u = run.text.charCodeAt(forward ? p : p - 1);
+        p = forward ? Math.min(p + (u >= 0xd800 && u < 0xdc00 ? 2 : 1), run.text.length)
+                    : Math.max(p - (u >= 0xdc00 && u < 0xe000 ? 2 : 1), 0);
+        if (host && !forward) p = skipCollapsed(run, p, -1);
+      }
+    }
     else if (by === 'word') p = runWord(run, p, forward);
     else if (by.startsWith('sentence')) { const m = forward ? /[.!?]\s+/.exec(run.text.slice(p)) : null; p = forward ? (m ? p + m.index + m[0].length : run.text.length) : Math.max(0, ...[...run.text.slice(0, Math.max(0, p - 1)).matchAll(/[.!?]\s+/g)].map(x => x.index + x[0].length)); }
     else { let best = forward ? run.text.length : 0; for (const b of run.breaks) if (forward ? b > p && b < best : b <= p && b > best) best = b; p = best; }
@@ -1204,7 +1328,16 @@ class Selection {
     }
     if (!point) return;
     if (alter === 'move') selectFrom(this, point[0], point[1], point[0], point[1]);
-    else { const [a, ao] = selAnchor(this); selectFrom(this, a, ao, point[0], point[1]); }
+    else {
+      const [a, ao] = selAnchor(this);
+      if (keyboard && now.collapsed && (a !== point[0] || ao !== point[1])) {
+        if (!fire(a, new Event('selectstart', { bubbles: true, cancelable: true }))) return;
+        if (selRange0(this) !== now || !now.collapsed || now.startContainer !== a ||
+            now.startOffset !== ao || !ours(point[0]) || point[1] > nodeLen(point[0])) return;
+      }
+      selectFrom(this, a, ao, point[0], point[1]);
+    }
+    this[SEL].inlinePosition = inlinePosition;
   }
   deleteFromDocument() { const r = selRange0(isSelection(this)); if (r) r.deleteContents(); }
   containsNode(n, part = false) { isSelection(this); need(1, arguments, "'containsNode' on 'Selection'"); rangeNode(n, 'containsNode'); const r = selRange0(this); if (!r || !ours(n)) return false; const q = $.parent(n); if (!q) return n === r.commonAncestorContainer && part; const i = indexOf(n), p = r[R]; const s = cmpPoint(p.sc, p.so, q, i), e = cmpPoint(p.ec, p.eo, q, i + 1); if (part) return cmpPoint(q, i, p.ec, p.eo) < 0 && cmpPoint(q, i + 1, p.sc, p.so) > 0; return s <= 0 && e >= 0; }
