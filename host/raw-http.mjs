@@ -51,7 +51,7 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
       outHeaders.push([k, v]);
       seen.add(low);
     }
-    if (!seen.has('accept-encoding')) push('accept-encoding', 'gzip, deflate');
+    if (!seen.has('accept-encoding')) push('accept-encoding', seen.has('range') ? 'identity' : 'gzip, deflate');
     if (payload !== null && method !== 'GET' && method !== 'HEAD') push('content-length', String(payload.length));
     else if (method === 'POST' || method === 'PUT') push('content-length', '0');
 

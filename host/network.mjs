@@ -1,7 +1,7 @@
 // Page-initiated HTTP: redirects, cookies, interception, CDP Network events.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
-import { textOf } from './encoding.mjs';
+import { textOf, extractMime, isNoSniff, shaBase64, sniffBom, decodeAs, inHeader } from './encoding.mjs';
 import { site } from './cookies.mjs';
 import { rawFetch } from './raw-http.mjs';
 
@@ -48,7 +48,7 @@ const MAX_BODY = 64 * 1024 * 1024;
 const KEEP_BODIES = 200;
 export const javascriptMime = mime =>
   /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i.test(mime);
-const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script', prefetch: 'Other' };
+const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script', prefetch: 'Other', media: 'Media' };
 const ACCEPT = {
   document: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
   stylesheet: 'text/css,*/*;q=0.1', image: 'image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
@@ -69,9 +69,10 @@ const errorText = (e, beforeHeaders = false) => {
   return 'net::ERR_FAILED';
 };
 const needsRaw = list => list.some(([, v]) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v));
-const rawRetryable = e => {
+const rawRetryable = (e, method = 'GET') => {
   const code = e?.cause?.code ?? e?.code;
   if (code === 'ERR_ASSERTION' || code === 'UND_ERR_INVALID_ARG' || String(code || '').startsWith('HPE_')) return true;
+  if (code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' && (method === 'GET' || method === 'HEAD')) return true;
   const msg = String(e?.cause?.message || e?.message || '');
   return /Response does not match the HTTP\/1\.1 protocol|Invalid header value char|invalid .* header|Duplicate Content-Length|Expected LF/i.test(msg);
 };
@@ -98,7 +99,7 @@ const safelisted = (name, value) => {
     case 'accept': return !UNSAFE_BYTE.test(value);
     case 'accept-language': case 'content-language': return /^[\w *,\-.;=]*$/.test(value) && !value.includes('_');
     case 'content-type': return !UNSAFE_BYTE.test(value) && SIMPLE_TYPE.test(value);
-    case 'range': { const m = /^bytes=(\d{1,18})-(\d{0,18})$/.exec(value); return !!m && (!m[2] || Number(m[1]) <= Number(m[2])); }
+    case 'range': { const m = /^bytes=(\d+)-(\d*)$/.exec(value); return !!m && (!m[2] || BigInt(m[1]) <= BigInt(m[2])); }
     default: return false;
   }
 };
@@ -331,6 +332,68 @@ export class HttpCache {
   }
 }
 
+const parseIntegrity = raw => {
+  if (!raw || typeof raw !== 'string') return [];
+  const out = [];
+  for (const tok of raw.split(/[\t\n\f\r ]+/)) {
+    const dash = tok.indexOf('-');
+    if (dash <= 0) continue;
+    const alg = tok.slice(0, dash).toLowerCase();
+    if (alg !== 'sha256' && alg !== 'sha384' && alg !== 'sha512') continue;
+    const rest = tok.slice(dash + 1);
+    const q = rest.indexOf('?');
+    const digest = q < 0 ? rest : rest.slice(0, q);
+    if (!digest) continue;
+    out.push({ bits: Number(alg.slice(3)), digest });
+  }
+  return out;
+};
+const verifyIntegrity = (list, bytes) => {
+  if (!list.length) return true;
+  const maxBits = Math.max(...list.map(x => x.bits));
+  const strongest = list.filter(x => x.bits === maxBits);
+  const actual = shaBase64(maxBits, bytes).replace(/=+$/, '');
+  for (const item of strongest) {
+    if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(item.digest)) continue;
+    const norm = item.digest.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+    if (norm === actual) return true;
+  }
+  return false;
+};
+const ORB_NEVER_SNIFFED = new Set([
+  'application/gzip', 'application/pdf', 'application/x-gzip', 'application/x-protobuf',
+  'application/zip', 'text/event-stream', 'text/vtt', 'multipart/byteranges',
+]);
+const isOrbNeverSniffed = mime => mime.startsWith('font/') || ORB_NEVER_SNIFFED.has(mime);
+const isOrbBlocklisted = mime => mime === 'text/html' || mime === 'text/xml' || mime === 'application/xml' ||
+  mime.endsWith('+xml') || mime === 'application/json' || mime === 'text/json' ||
+  mime.endsWith('+json') || mime === 'text/plain';
+const hasMediaMagic = b => {
+  if (b.length < 4) return false;
+  const s = b.toString('latin1', 0, Math.min(b.length, 16));
+  return s.startsWith('\x89PNG') || s.startsWith('\xff\xd8\xff') || s.startsWith('GIF87a') || s.startsWith('GIF89a') ||
+    (s.startsWith('RIFF') && s.slice(8, 12) === 'WEBP') || s.startsWith('BM') || s.startsWith('\0\0\x01\0') ||
+    s.startsWith('OggS') || s.startsWith('\x1a\x45\xdf\xa3') || s.startsWith('ID3') || s.startsWith('fLaC') ||
+    (s.length >= 8 && s.slice(4, 8) === 'ftyp') || (s.startsWith('RIFF') && s.slice(8, 12) === 'WAVE');
+};
+const orbAllowsSniffedBody = (bytes, contentType) => {
+  if (!bytes.length) return false;
+  if (hasMediaMagic(bytes)) return true;
+  const enc = sniffBom(bytes) ?? inHeader(contentType);
+  let text;
+  if (enc) {
+    text = decodeAs(bytes, enc);
+  } else {
+    text = decodeAs(bytes, 'UTF-8');
+    if (text.includes('\ufffd')) text = bytes.toString('latin1');
+  }
+  const trimmed = text.replace(/^\ufeff/, '').trim();
+  if (!trimmed) return false;
+  if (/^<(?:!doctype|html|head|script|iframe|h1|div|font|table|a|style|title|b|body|br|p|!--|\?xml)\b/i.test(trimmed)) return false;
+  try { JSON.parse(trimmed); return false; } catch {}
+  try { new Function(text); return true; } catch { return false; }
+};
+
 export class PageNetwork {
   #page;
   #nextId = 0;
@@ -361,7 +424,7 @@ export class PageNetwork {
   }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite }) {
+  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
     const critical = ['document','stylesheet','image','script','font'].includes(kind);
@@ -423,6 +486,7 @@ export class PageNetwork {
           else { seenHeaders.add(low); h.set(k, v); }
         }
         for (const [k, v] of Object.entries(this.extraHeaders)) h.set(k, v);
+        if (!rawFetch && h.has('range') && !h.has('accept-encoding')) h.set('accept-encoding', 'identity');
         if (this.cacheDisabled && cache === 'default') cache = 'reload';
         if (cache === 'no-cache' && !h.has('cache-control')) h.set('cache-control', 'max-age=0');
         if (cache === 'no-store' || cache === 'reload') { if (!h.has('pragma')) h.set('pragma', 'no-cache'); if (!h.has('cache-control')) h.set('cache-control', 'no-cache'); }
@@ -580,7 +644,7 @@ export class PageNetwork {
                   ...(script && (mode === 'no-cors' || mode === 'same-origin') ? { mode } : {}),
                 }));
               } catch (e) {
-                if (rawFetch && !control.signal.aborted && rawRetryable(e))
+                if (rawFetch && !control.signal.aborted && rawRetryable(e, request.method))
                   return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
                 throw e;
               }
@@ -648,7 +712,9 @@ export class PageNetwork {
         }
         if (cookies) for (const [k, v] of response.headers) if (k.toLowerCase() === 'set-cookie') page.context.cookies.setHeader(hop, v);
         const get = k => response.headers.filter(([x]) => x.toLowerCase() === k).map(([, v]) => v).join(', ');
-        const mime = get('content-type').split(';')[0].trim().toLowerCase();
+        const extracted = extractMime(response.headers.filter(([x]) => x.toLowerCase() === 'content-type').map(([, v]) => v));
+        const mime = extracted?.essence ?? '';
+        const nosniff = isNoSniff(response.headers);
         const headerBytes = wire?.headerBytes ?? (17 + response.statusText.length +
           response.headers.reduce((n, [k, v]) => n + k.length + v.length + 4, 0));
         const hasExtraInfo = !!response.extraInfo;
@@ -665,7 +731,7 @@ export class PageNetwork {
           });
         }
         const described = {
-          url: hop, status: response.status, statusText: response.statusText, headers: headerObject(response.headers), mimeType: mime, charset: /charset=([^;]+)/i.exec(get('content-type'))?.[1] ?? '',
+          url: hop, status: response.status, statusText: response.statusText, headers: headerObject(response.headers), mimeType: mime, charset: extracted?.params.get('charset') ?? '',
           connectionReused: false, connectionId: 0, fromDiskCache: !!response.fromDiskCache, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
           timing: { requestTime: started, proxyStart: -1, proxyEnd: -1, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1, workerStart: -1, workerReady: -1, workerFetchStart: -1, workerRespondWithSettled: -1, sendStart: 0, sendEnd: 0, pushStart: 0, pushEnd: 0, receiveHeadersStart: 0, receiveHeadersEnd: (performance.now() / 1000 - started) * 1000 },
           responseTime: Date.now(), protocol: 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
@@ -677,7 +743,7 @@ export class PageNetwork {
           return refuse(hop, why);
         };
         if (kind !== 'document' && mode === 'no-cors' && crossOrigin && keptFrom(get('cross-origin-resource-policy'), origin, hop)) return barred('the response\'s Cross-Origin-Resource-Policy keeps it.');
-        if ((kind === 'script' || kind === 'worker' || kind === 'stylesheet') && response.status < 400 && !(response.status >= 300 && get('location')) && /^\s*nosniff\s*$/i.test(get('x-content-type-options').split(',')[0]) && !(kind === 'stylesheet' ? /^text\/css\b/i : /^\s*(text|application)\/(x-)?(java|ecma|live|j)script\b/i).test(get('content-type'))) return barred('its MIME type isn\'t one for that, and sniffing is off.');
+        if ((kind === 'script' || kind === 'worker' || kind === 'stylesheet') && response.status < 400 && !(response.status >= 300 && get('location')) && nosniff && !(kind === 'stylesheet' ? mime === 'text/css' : javascriptMime(mime))) return barred('its MIME type isn\'t one for that, and sniffing is off.');
         // A cross-origin response is readable only with the server's leave.
         if (script && tainted && mode !== 'no-cors') {
           const allow = get('access-control-allow-origin').trim(), include = credentials === 'include';
@@ -723,7 +789,23 @@ export class PageNetwork {
           }
           continue;
         }
-        emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
+        const sri = parseIntegrity(integrity);
+        const orbOpaque = kind !== 'document' && tainted && mode === 'no-cors' && !response.worker;
+        if (sri.length && orbOpaque) return barred('integrity check requires a non-opaque response.');
+        let orbSniff = false;
+        if (orbOpaque) {
+          if (response.status === 206) {
+            if (!mime || isOrbBlocklisted(mime) || isOrbNeverSniffed(mime)) return barred('ORB blocked opaque 206 response.');
+            if (!/^bytes[\t ]+0-\d+\/(?:\d+|\*)$/i.test(get('content-range').trim())) return barred('ORB blocked opaque partial response not starting at byte 0.');
+          } else if (response.status < 200 || response.status >= 300) {
+            return barred('ORB blocked opaque non-ok response.');
+          }
+          if (isOrbNeverSniffed(mime)) return barred('ORB blocked opaque response MIME type.');
+          if (nosniff && (!mime || isOrbBlocklisted(mime))) return barred('ORB blocked opaque response with nosniff.');
+          if (!mime || isOrbBlocklisted(mime)) orbSniff = true;
+        }
+        const bufferBeforeStream = sri.length > 0 || orbSniff;
+        if (!bufferBeforeStream) emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
         if (!quietSW && response.status >= 400) page.resourceError(hop,id,
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
@@ -736,14 +818,14 @@ export class PageNetwork {
         }
         const partial = progress && kind === 'document' && mime === 'text/html' && displayable(last);
         const streams = kind === 'eventsource' || stream;
-        if (streams) part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
-        if (stream && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
+        if (streams && !bufferBeforeStream) part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
+        if (stream && !bufferBeforeStream && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
         if (!bytes) {
           const parts = [];
           let size = 0;
           try {
             if (response.stream.body) for await (const chunk of response.stream.body) {
-              if (streams) {
+              if (streams && !bufferBeforeStream) {
                 emitNet('Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: 0 });
                 part({ more: true, chunk: Buffer.from(chunk).toString('latin1') });
                 if (kind === 'eventsource') continue;
@@ -755,6 +837,18 @@ export class PageNetwork {
             }
           } catch (e) { return failed(e); }
           bytes = Buffer.concat(parts);
+        }
+        if (orbSniff && !orbAllowsSniffedBody(bytes, get('content-type'))) return barred('ORB blocked opaque response body.');
+        if (sri.length && !verifyIntegrity(sri, bytes)) {
+          emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
+          return fail('net::ERR_FAILED');
+        }
+        if (bufferBeforeStream) {
+          emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
+          if (streams) {
+            part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
+            if (stream && bytes.length) part({ more: true, chunk: bytes.toString('latin1') });
+          }
         }
         if (!quietSW) this.#remember(id, bytes, mime);
         if (httpCache && /^https?:$/.test(target.protocol) && request.method === 'GET' && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {

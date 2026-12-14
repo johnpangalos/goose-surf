@@ -64,7 +64,7 @@ const safelisted = (k, v) => {
   if (k === 'accept') return !/[\0-\x08\x0a-\x1f"():<>?@[\\\]{}\x7f]/.test(v);
   if (k === 'accept-language' || k === 'content-language') return /^[0-9A-Za-z *,\-.;=]*$/.test(v);
   if (k === 'content-type') return !/[\0-\x08\x0a-\x1f"():<>?@[\\\]{}\x7f]/.test(v) && simpleType(v);
-  if (k === 'range') { const m = /^bytes=(\d{1,18})-(\d{0,18})$/.exec(v); return !!m && (!m[2] || Number(m[1]) <= Number(m[2])); }
+  if (k === 'range') { const m = /^bytes=(\d+)-(\d*)$/.exec(v); return !!m && (!m[2] || BigInt(m[1]) <= BigInt(m[2])); }
   return false;
 };
 const HL = $.symbol('headers');
@@ -161,12 +161,30 @@ const parseMime = s => {
   return { essence: lc(m[1] + '/' + m[2]), params };
 };
 const mimeText = m => m.essence + [...m.params].map(([k, v]) => `;${k}=${TOKEN.test(v) ? v : `"${v.replace(/["\\]/g, '\\$&')}"`}`).join('');
+const splitHeader = input => {
+  const out = [];
+  let i = 0, n = input.length;
+  while (i < n) {
+    while (i < n && /[\t\n\r ]/.test(input[i])) i++;
+    let val = '';
+    while (i < n && input[i] !== ',') {
+      if (input[i] === '"') {
+        val += input[i++];
+        while (i < n && input[i] !== '"') { if (input[i] === '\\' && i + 1 < n) val += input[i++]; val += input[i++]; }
+        if (i < n) val += input[i++];
+      } else val += input[i++];
+    }
+    out.push(val.replace(/[\t\n\r ]+$/, ''));
+    if (i < n && input[i] === ',') i++;
+  }
+  return out;
+};
 // The type a list of headers gives.
 const mimeOf = h => {
   const v = headerGet(h, 'content-type');
   if (v === null) return null;
   let charset = null, essence = null, type = null;
-  for (const part of v.match(/(?:[^",]|"(?:[^"\\]|\\.)*"?)+/g) || []) {
+  for (const part of splitHeader(v)) {
     const m = parseMime(part);
     if (!m || m.essence === '*/*') continue;
     type = m;

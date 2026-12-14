@@ -91,7 +91,7 @@ const mayInsert = (parent, node, child, replacing) => {
 // Insert with DOM semantics: adoption, fragments, records and insertion steps.
 const simpleTree = () => !observers.length && !K.shadows && !K.docs && !K.realms && !K.scoped &&
   !ranges.length && !iterators.length && !customs.size;
-const simpleAppend = (parent, node) => simpleTree() && $.tryAppend(parent, node);
+const simpleAppend = (parent, node) => simpleTree() && $.name(node) !== 'audio' && $.name(node) !== 'video' && $.tryAppend(parent, node);
 const insertNode = (parent, node, before) => {
   if (before === null && simpleAppend(parent, node)) return node;
   mayInsert(parent, node, before, false);
@@ -178,6 +178,7 @@ const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
     else if (n === 'img') K.image(el);
+    else if (n === 'audio' || n === 'video') K.media(el);
     else if (n === 'style') K.style(el);
 };
 const customName = el => { const n = $.name(el); return n.includes('-') ? n : $.attr(el, 'is') || n; };
@@ -975,6 +976,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
     else if (t === 'img' && (n === 'src' || n === 'srcset')) K.image(el);
+    else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
     else if (t === 'iframe' && n === 'loading') K.frameDue(el);

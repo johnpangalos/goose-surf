@@ -24,7 +24,83 @@ export const decodeAs = (bytes, name) => {
   return (decoderFor(name) ?? new TextDecoder(name)).decode(bytes);
 };
 const bom = b => (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 'UTF-8' : b[0] === 0xfe && b[1] === 0xff ? 'UTF-16BE' : b[0] === 0xff && b[1] === 0xfe ? 'UTF-16LE' : null);
-const inHeader = type => { const m = /;\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(type ?? ''); return m ? encodingOf(m[1] ?? m[2] ?? m[3]) : null; };
+const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const trimHttpWs = s => s.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+export const splitHeaderValue = input => {
+  const out = [];
+  let i = 0;
+  const n = input.length;
+  while (i < n) {
+    while (i < n && (input[i] === ' ' || input[i] === '\t' || input[i] === '\n' || input[i] === '\r')) i++;
+    let val = '';
+    while (i < n && input[i] !== ',') {
+      if (input[i] === '"') {
+        val += input[i++];
+        while (i < n && input[i] !== '"') {
+          if (input[i] === '\\' && i + 1 < n) val += input[i++];
+          val += input[i++];
+        }
+        if (i < n) val += input[i++];
+      } else val += input[i++];
+    }
+    out.push(val.replace(/[\t\n\r ]+$/, ''));
+    if (i < n && input[i] === ',') i++;
+  }
+  return out;
+};
+export const parseMime = s => {
+  s = trimHttpWs(s);
+  const m = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)\/([!#$%&'*+\-.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?=;|$)/.exec(s);
+  if (!m) return null;
+  const params = new Map();
+  let i = m[0].length;
+  while (i < s.length) {
+    i++;
+    while (i < s.length && (s[i] === ' ' || s[i] === '\t' || s[i] === '\n' || s[i] === '\r')) i++;
+    let k = '';
+    while (i < s.length && s[i] !== ';' && s[i] !== '=') k += s[i++];
+    k = k.toLowerCase();
+    if (i >= s.length) break;
+    if (s[i] === ';') continue;
+    i++;
+    let v = '';
+    if (s[i] === '"') {
+      i++;
+      while (i < s.length && s[i] !== '"') { if (s[i] === '\\' && i + 1 < s.length) i++; v += s[i++]; }
+      while (i < s.length && s[i] !== ';') i++;
+    } else {
+      while (i < s.length && s[i] !== ';') v += s[i++];
+      v = v.replace(/[\t\n\r ]+$/, '');
+      if (v === '') continue;
+    }
+    if (HTTP_TOKEN.test(k) && /^[\t\x20-\x7e\x80-\xff]*$/.test(v) && !params.has(k)) params.set(k, v);
+  }
+  return { essence: (m[1] + '/' + m[2]).toLowerCase(), params };
+};
+export const extractMime = raw => {
+  if (!raw) return null;
+  const combined = Array.isArray(raw) ? raw.join(', ') : raw;
+  if (!combined) return null;
+  let charset = null, essence = null, type = null;
+  for (const part of splitHeaderValue(combined)) {
+    const m = parseMime(part);
+    if (!m || m.essence === '*/*') continue;
+    type = m;
+    if (m.essence !== essence) { charset = m.params.has('charset') ? m.params.get('charset') : null; essence = m.essence; }
+    else if (!m.params.has('charset') && charset !== null) m.params.set('charset', charset);
+  }
+  return type;
+};
+export const isNoSniff = headers => {
+  const raw = Array.isArray(headers)
+    ? headers.filter(([k]) => k.toLowerCase() === 'x-content-type-options').map(([, v]) => v).join(', ')
+    : (headers ?? '');
+  if (!raw) return false;
+  const first = splitHeaderValue(raw)[0] ?? '';
+  return /^[\t ]*nosniff[\t ]*$/i.test(first);
+};
+export const sniffBom = bom;
+export const inHeader = type => { const m = extractMime(type); return m && m.params.has('charset') ? encodingOf(m.params.get('charset')) : null; };
 // The encoding a page declares: in its first kilobyte, or as long as it has
 // been only what belongs in a head.
 const RAW = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes']);
@@ -100,6 +176,7 @@ export const sceneAsset = assets => {
   const wasm = readFileSync(join(assets,'scene_host.wasm'));
   return {wasm,sha256:createHash('sha256').update(wasm).digest('hex')};
 };
+export const shaBase64 = (bits, bytes) => createHash('sha' + bits).update(bytes).digest('base64');
 export const sceneKey = png => createHash('sha256').update(Buffer.from(png,'base64')).digest('latin1').slice(0,8);
 export const scriptHash = text => createHash('sha256').update(text).digest('hex');
 export const answer = async (network, frame, o) => {

@@ -971,20 +971,21 @@ K.clearImageCache = disabled => {
   imageLoads.clear();
   for (const cache of [imageCache, inlineCache]) cache.queue.length = cache.bytes = 0;
 };
-const loadImage = (url, cb) => {
-  const l = imageLoads.get(url);
+const loadImage = (url, cb, mode = 'no-cors') => {
+  const key = mode + '\0' + url;
+  const l = imageLoads.get(key);
   if (l && l.result) { Promise.resolve().then(() => cb(l.result)); return; }
   if (l) { l.waiting.push(cb); return; }
   const load = { result: null, waiting: [cb] };
-  imageLoads.set(url, load);
-  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null }, r => {
+  imageLoads.set(key, load);
+  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null, mode }, r => {
     const waiting = load.waiting;
     load.waiting = null;
     // Clearing the cache during a request must neither silence its
     // callbacks nor let its completion replace a newer entry.
-    const current = imageLoads.get(url) === load;
+    const current = imageLoads.get(key) === load;
     if (r.error || r.status >= 400) {
-      if (current) imageLoads.delete(url);
+      if (current) imageLoads.delete(key);
     }
     else {
       const image = r.image || $.decodeImage(r.body || '', -1);
@@ -1069,7 +1070,22 @@ K.image = n => {
   // An image the document has is there at once.
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
   K.pending++;
-  loadImage(url, r => { K.settle(); show(r); told(); });
+  loadImage(url, r => { K.settle(); show(r); told(); }, $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors');
+};
+const mediaSrc = new WeakMap();
+K.media = n => {
+  if (docOf(n) !== document) return;
+  const raw = $.attr(n, 'src');
+  if (raw === null) return;
+  let url;
+  try { url = new URL(raw, K.baseURL()).href; } catch { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+  if (mediaSrc.get(n) === url) return;
+  mediaSrc.set(n, url);
+  const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors';
+  Promise.resolve().then(() => {
+    if (mediaSrc.get(n) !== url) return;
+    loadURL({ kind: 'media', url, method: 'GET', headers: [], body: null, mode }, () => fireSimple(n, 'error'));
+  });
 };
 
 // ------------------------------------------ Content-Security-Policy
@@ -1187,7 +1203,7 @@ const moduleScript = (n, run) => {
     K.settle();
   })();
 };
-const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, done); };
+const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
 // A script element became connected, or got its source, other than by the parser.
 K.script = n => {
   if (K.scriptsDisabled) return;
@@ -1266,6 +1282,7 @@ const settleParsed = () => {
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if (name === 'link') K.link(n, true);
     else if (name === 'img') K.image(n);
+    else if (name === 'audio' || name === 'video') K.media(n);
     else if (name === 'iframe' || name === 'frame' || name === 'object') K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') {

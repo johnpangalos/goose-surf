@@ -10,6 +10,7 @@ class AsyncLocalStorage { run(counter, f) { return f(); } }
 let handshake;
 const subscribe = (name, fn) => { if (name === 'undici:websocket:open') handshake = fn; };
 const rawFetch = null;
+const shaBase64 = (bits, bytes) => bridge(24, bits, btoa(bytes.bytes));
 const str = String, embedder = null;
 const need = (n, args) => { if (args.length < n) throw TypeError('Missing argument'); };
 const hide = (o, k, v) => Object.defineProperty(o, k, {value:v, writable:true});
