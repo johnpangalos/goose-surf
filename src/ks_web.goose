@@ -1922,7 +1922,9 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let ns = arg(es, ab, argc, 3);
             var nsi: i64 = 0;
             if ns.k == VK_NUM { nsi = ns.n as! i64; }
-            return v_bool(html_parse(es, web_str(es, a2), n, ctx, nsi, es.doc_quirks)), true;
+            // Fragment parsing uses the owning window's scripting flag.
+            let scripts = argc < 5 || truthy(es, arg(es, ab, argc, 4));
+            return v_bool(html_parse(es, web_str(es, a2), n, ctx, nsi, es.doc_quirks, scripts)), true;
         },
         1424 => {
             let l = sel_compile(es, web_str(es, a1));

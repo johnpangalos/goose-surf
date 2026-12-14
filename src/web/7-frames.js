@@ -5,21 +5,20 @@
 const FRAME = $.symbol('frame');
 const frames = new Map(); // key -> {el, place, win, inner, remote, loading, size}
 let frameSeq = 0;
-K.frameCount = () => frames.size;
-K.frameElements = () => {
-  if (!G.document || !frames.size) return [];
-  if (!K.hasObjects) return $.query(document, 'iframe,frame', true);
-  return $.query(document, 'iframe,frame,object', true).filter(n => K.frameKey(n));
-};
+K.frameCount = () => K.left ? 0 : frames.size;
+// Window indices follow browsing context creation order, including
+// when a new element is inserted before an existing sibling.
+K.frameElements = () => K.left ? [] : Array.from(frames.values(), f => f.el);
 K.frameElement = key => { const f = frames.get(key); return f ? f.el : null; };
 K.frameKey = n => (n && n[FRAME] && frames.has(n[FRAME]) && frames.get(n[FRAME]).el === n ? n[FRAME] : 0);
 const frameOf = n => frames.get(K.frameKey(n)) || null;
 // An iframe adopted by another local document keeps its original
 // prototype. Its browsing context belongs to the new document's frame map.
 const FRAME_VIEW = $.symbol('frame view');
+const FRAMES_GONE = $.symbol('frames gone');
 const frameView = (n, win) => {
   const f = frameOf(n);
-  if (!f) return null;
+  if (!f || K.left) return null;
   if (!f.place) return win ? windowFor(`frame:${K.frameKey(n)}`, n.src) : null;
   fillFrame(f);
   return win ? f.win : f.inner ? f.inner.document : null;
@@ -338,7 +337,7 @@ const objectResource = n => {
 
 // A frame element became connected, or its source changed.
 K.frameChanged = n => {
-  if (!$.connected(n) || $.root(n) !== document && $.kind($.root(n)) !== 11) return;
+  if (K.left || K.leaving || !$.connected(n) || $.root(n) !== document && $.kind($.root(n)) !== 11) return;
   if ($.name(n) === 'object') { objectResource(n); return; }
   if (K.hasObjects && underObject(n)) return;
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
@@ -347,7 +346,9 @@ K.frameChanged = n => {
   const code = html === null && url.startsWith('javascript:') ? url : null;
   if (code) {
     const initial = !K.frameKey(n);
-    if (initial) loadFrame(n, 'about:blank', null, null, true);
+    const blocked = !K.inlineAllowed();
+    if (initial) loadFrame(n, 'about:blank', null, {uncommitted:blocked}, true);
+    if (blocked) return;
     const f = frameOf(n);
     if (f && f.place && !f.remote) {
       fillFrame(f);
@@ -379,6 +380,7 @@ K.framesGone = () => {
   for (const n of hiddenObjects) if (!$.connected(n)) hiddenObjects.delete(n);
   for (const f of frames.values()) if (!$.connected(f.el) || docOf(f.el) !== document) discardFrame(f);
 };
+hide(Document.prototype, FRAMES_GONE, K.framesGone);
 K.stopFrameLoads = () => {
   let stopped = false;
   for (const f of frames.values()) if (f.loading) {

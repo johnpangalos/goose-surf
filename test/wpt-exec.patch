@@ -1,16 +1,29 @@
 --- a/wpt-exec.mjs
 +++ b/wpt-exec.mjs
-@@ -726,3 +726,3 @@
+@@ -172,3 +172,7 @@
+ (() => {
++  // Only the test window registers results. Child fixtures can use
++  // names like "test" for elements on their own window.
++  if (window !== top) return;
++  const initialPath = location.pathname;
+   globalThis.__ks_wpt_result = null;
+   globalThis.__ks_wpt_error = null;
+@@ -289,3 +293,4 @@
+     try {
+       globalThis.__ks_wpt_result = {
++        initialPath,
+         harness: {
+@@ -726,3 +731,3 @@
 
 -async function runCrashTest(page, testPath, deadline) {
 +async function runCrashTest(page, testPath, deadline, departed) {
    const probe = `(() => {
-@@ -730,3 +730,3 @@
+@@ -730,3 +735,3 @@
      return { waiting: !!de && de.classList.contains("test-wait"),
 -             path: location.pathname };
 +             path: location.pathname, url: location.href, ready: document.readyState };
    })()`;
-@@ -738,2 +738,8 @@
+@@ -738,2 +743,8 @@
      } catch (e) {
 +      // The old context can disappear between goto and the first probe.
 +      // Only a successful probe in a live document can finish the test.
@@ -19,7 +32,7 @@
 +        continue;
 +      }
        return {
-@@ -741,2 +747,10 @@
+@@ -741,2 +752,10 @@
          reason: `page unreachable: ${e.message}`,
 +        subtests: [],
 +        source: "crashtest",
@@ -30,7 +43,7 @@
 +        actual: "PASS",
 +        reason: "crashtest: test document finished before navigation, replacement responsive",
          subtests: [],
-@@ -822,2 +836,7 @@
+@@ -822,2 +841,7 @@
    page.on("pageerror", onPageError);
 +  const marker = isCrashTest ? crypto.randomUUID() : null;
 +  let departed = false;
@@ -38,7 +51,7 @@
 +    if (msg.type() === "debug" && msg.text() === marker) departed = true;
 +  };
    let outcome;
-@@ -837,3 +856,19 @@
+@@ -837,3 +861,19 @@
        } catch {}
 -      await page.goto(url, { timeout: timeoutMs }).catch(() => {});
 +      // A crashtest may finish by navigating away. Record readiness in the
@@ -59,12 +72,19 @@
 +      await page.goto(url, { timeout: timeoutMs }).catch(() => { navigated = false; });
 +      if (hook) await page.removeScriptToEvaluateOnNewDocument(hook.identifier);
        lap("gotoMs");
-@@ -849,3 +884,3 @@
+@@ -849,3 +889,3 @@
        if (isCrashTest) {
 -        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs);
 +        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs, () => navigated && departed);
          lap("crashPollMs");
-@@ -902,2 +937,3 @@
+@@ -883,3 +923,4 @@
+-          // Reused pages may retain an old #log; reject readable pathname mismatches only.
+-          if (livePath && livePath !== testUrlPath) {
++          // A harness may call pushState before completion. Only a hook
++          // installed on this test's original path can attest to that.
++          if (livePath && livePath !== testUrlPath && scraped.value.initialPath !== testUrlPath) {
+           } else {
+@@ -902,2 +943,3 @@
    } finally {
 +    if (isCrashTest) page.off("console", onConsole);
      page.off("pageerror", onPageError);

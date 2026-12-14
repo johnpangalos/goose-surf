@@ -139,7 +139,13 @@ const removeNode = (node, quiet, batch, moving = false) => {
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
-  if (wasConnected) { K.framesGone(); K.topGone(); }
+  if (wasConnected) {
+    // When a different window performs the removal, the old document
+    // still owns the browsing contexts of the removed subtree.
+    if (was && was !== document) was[FRAMES_GONE]?.();
+    else K.framesGone();
+    K.topGone();
+  }
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
   if (K.shadows) slotsAfterRemove(parent, node, slot);
   if (wasConnected && watchCustom()) disconnectCustom(node, batch, moving);
@@ -610,7 +616,7 @@ const fragmentFrom = (ctxEl, html) => {
   const d = ctxEl ? docOf(ctxEl) : G.document, f = fragmentIn(d);
   const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) : null;
   if (K.xmlDocs && isXML(d)) K.parseXML(html, f, el);
-  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0);
+  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0, K.may('scripts'));
   if (ctxEl && K.scoped) {
     const registry = registryFor(ctxEl);
     if (registry !== d.customElementRegistry) for (const n of $.query(f, '*', true)) setRegistry(n, registry);

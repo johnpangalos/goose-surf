@@ -201,6 +201,15 @@ ONCE=1 WORKERS=1 node test/wpt-suite.mjs --verbose \
   link-error-handler-triggers-abort-crash.html link-href-attribute-crash.html
 ```
 
+The [frame checks](https://github.com/mewhhaha/goose-surf/issues/11)
+now include a node shared by two live frames and a document replacement.
+Run `frameNodeAdoption` in [the Playwright checks](test/playwright-features.mjs)
+to compare window indices with the CDP frame tree. The WPT runner now
+installs its result collector only in the top window, leaving named elements
+in child documents visible. It records the path at document start so a
+same-document history change can finish the test. The original alpha counts
+above remain unchanged.
+
 The [print capture check](https://github.com/mewhhaha/goose-surf/issues/4)
 now completes under the default 1 GiB page limit. At 800 × 600, the
 large-transform fixture produces one sheet and the frameset produces two,

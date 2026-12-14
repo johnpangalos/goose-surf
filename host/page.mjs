@@ -1374,6 +1374,18 @@ export class Page {
         }
         return {nodeIds};
       }
+      case 'DOM.resolveNode': {
+        // Backend node ids are shared within an engine. Resolve the
+        // wrapper in the requested world, even for a sibling frame.
+        const frame = this.#frameOf(p);
+        const source = this.#frameOf({backendNodeId:p.backendNodeId, nodeId:p.nodeId});
+        const world = p.executionContextId;
+        if (!frame.engine || frame.engine.owner !== source.engine?.owner ||
+            (world !== undefined && (world < frame.base || world > frame.base + this.#worlds.length)))
+          throw new Error('Could not find node with given id');
+        const key = p.backendNodeId !== undefined ? 'backendNodeId' : 'nodeId';
+        return this.#call(frame, method, {...p, [key]:p[key] % NODE_STEP});
+      }
       case 'DOM.describeNode': {
         const frame = this.#frameOf(p), r = await this.#call(frame, method, p);
         const { frameKey, ...node } = r.node;

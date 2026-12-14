@@ -7245,6 +7245,39 @@ T.detachedMessages = async ({page}) => {
   });
   assert.deepEqual(log, ['active']);
 };
+T.frameNodeAdoption = async ({page,context}) => {
+  await page.goto(base + '/');
+  const c = await context.newCDPSession(page);
+  await page.evaluate(() => {
+    for (const name of ['first', 'second']) {
+      const frame = document.createElement('iframe');
+      frame.name = name;
+      document.body.prepend(frame);
+      frame.contentDocument.body.textContent = name;
+    }
+  });
+  const children = async () => (await c.send('Page.getFrameTree')).frameTree.childFrames.map(({frame}) => frame);
+  const frames = await children();
+  assert.deepEqual(frames.map(f => f.name), ['first', 'second']);
+  assert.deepEqual(await page.evaluate(() => [length, window[0].name, window[1].name]), [2, 'first', 'second']);
+  const first = page.frame({name:'first'}), second = page.frame({name:'second'});
+  const body = await first.$('body');
+  assert.equal(await page.evaluate(b => b === window[0].document.body, body), true);
+  assert.equal(await second.evaluate(b => b === parent[0].document.body, body), true);
+  const {executionContextId} = await c.send('Page.createIsolatedWorld', {frameId:frames[0].id, worldName:'frame-probe'});
+  const {result} = await c.send('Runtime.evaluate', {contextId:executionContextId, expression:'document.body'});
+  const {node} = await c.send('DOM.describeNode', {objectId:result.objectId});
+  await first.goto(base + '/two');
+  const next = await children();
+  assert.equal(next[0].id, frames[0].id);
+  assert.notEqual(next[0].loaderId, frames[0].loaderId);
+  assert.equal(next[1].loaderId, frames[1].loaderId);
+  await assert.rejects(c.send('DOM.resolveNode', {backendNodeId:node.backendNodeId, executionContextId}));
+  await page.evaluate(() => window[0].frameElement.remove());
+  assert.deepEqual(await page.evaluate(() => [length, window[0].name]), [1, 'second']);
+  assert.deepEqual((await children()).map(f => f.id), [frames[1].id]);
+  await c.detach();
+};
 T.frameDocumentLifetime = async ({page,context}) => {
   await page.goto(base + '/');
   const c = await context.newCDPSession(page);

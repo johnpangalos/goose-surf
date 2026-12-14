@@ -40,7 +40,7 @@ const getter = (n, get, set) => Object.defineProperty(G, n, { get, set: set || f
 const vp = () => $.viewport();
 getter('innerWidth', () => $.viewport(true)[0]); getter('innerHeight', () => $.viewport(true)[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
-getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameElements().length); getter('closed', () => !!K.left);
+getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); getter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
 getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt($.embedder()[1]) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
@@ -612,8 +612,10 @@ let initialScript = false;
 K.runURL = (url, initial = false) => {
   K.abortNavigation?.();
   if (initial) { initialScript = true; loadGeneration++; }
+  // document.open() supersedes a queued javascript: navigation.
+  const generation = loadGeneration;
   queueTask(() => {
-    if (K.left) return;
+    if (K.left || generation !== loadGeneration) return;
     let code = url.slice(11), v;
     if (K.may('scripts')) {
       try { code = decodeURIComponent(code); } catch {}

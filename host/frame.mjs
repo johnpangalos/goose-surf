@@ -169,8 +169,9 @@ export class Frame {
   // its URL or load to an attaching CDP client would signal that the
   // requested document is ready, even before response headers arrive.
   opening = false;
-  get targetURL() { return this.opening ? '' : this.url; }
+  get targetURL() { return this.opening || this.#uncommitted ? '' : this.url; }
   #initialBlank = false;
+  #uncommitted = false;
   #reached(name) {
     if (this.opening) return;
     if (this.navigationPhases) {
@@ -395,7 +396,7 @@ export class Frame {
     if (other.page !== this.page) return other.page.openerFrame === this && this.allows('popups');
     return other.main && this.allows('top-navigation');
   }
-  #frame({ key, url, html, place, first, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
+  #frame({ key, url, html, place, first, uncommitted, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, place });
@@ -406,7 +407,7 @@ export class Frame {
     if (width !== undefined) child.size = { width, height, zoom, hidden };
     if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
     if (html !== null && html !== undefined) child.load({ url, html, mime, replace });
-    else if (url === 'about:blank') child.load({ url, html: '', keep: first && !object && !!place, replace });
+    else if (url === 'about:blank') child.load({ url, html: '', uncommitted, keep: first && !object && !!place, replace });
     else if (!first && !object && !fromInitial && method !== 'POST' && child.#fragment(url,replace))
       this.engine?.fetched(-1, {frameLoaded:key, stopped:true});
     else {
@@ -414,11 +415,11 @@ export class Frame {
       if (first || fromInitial) go(); else child.#soon(go, this.engine); // in turn with what the frame asked for itself
     }
   }
-  load({ url, html, mime = 'text/html', keep, replace }) {
+  load({ url, html, mime = 'text/html', keep, replace, uncommitted }) {
     this.#navigation++;
     this.page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
     if (this.repeatsAncestor(url)) return this.#skipEmbedding(newId());
-    this.commit({ url, html, mime, loaderId: newId(), replace: replace || !this.base, referrer: url === 'about:blank' && !keep && /^https?:/.test(this.parent?.site ?? '') ? new URL(this.parent.site).origin + '/' : this.parent?.site, keep });
+    this.commit({ url, html, mime, loaderId: newId(), replace: replace || !this.base, referrer: url === 'about:blank' && !keep && /^https?:/.test(this.parent?.site ?? '') ? new URL(this.parent.site).origin + '/' : this.parent?.site, keep, uncommitted });
   }
   resize({ width, height, zoom, hidden }) {
     this.size = { width, height, zoom, hidden };
@@ -663,7 +664,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, refresh, streaming = false, crossed = false }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, streaming = false, crossed = false }) {
     const { page } = this;
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
     if (this.watchSwap && this.engine && !keep) {
@@ -695,6 +696,7 @@ export class Frame {
     this.#start();
     this.#lifecycle = [];
     this.#initialBlank = keep;
+    this.#uncommitted = uncommitted;
     this.#doc++;
     const session = this.#commitEntry(url, replace, history);
     this.base = page.nextContext(CONTEXT_STEP);
