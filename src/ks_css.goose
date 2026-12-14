@@ -151,10 +151,15 @@ fn ua_css(b: u8[>..]&) {
     b.append(":focus-visible{outline:2px auto #101010}\n");
 }
 
+var W_PERSPECTIVE: i64 = -1;
+var W_WEBKIT_PERSPECTIVE: i64 = -1;
+
 fn css_init(es: Es&) {
     css_keywords(es);
+    W_PERSPECTIVE = atom(es, "perspective");
+    W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
-    for w in [atom(es, "perspective"), atom(es, "transform-style"), atom(es, "backface-visibility"), atom(es, "-webkit-perspective"), atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
+    for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
     for w in [atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
     var i: i64 = 0;
@@ -4532,8 +4537,13 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
         let order = es.rule_cand[ci];
         let ar = es.act[order];
         let r = es.rules[ar.rule];
+        let part = es.sel[r.sel + 3] == 'p';
         var slotted = false;
-        if ar.root >= 0 {
+        if part {
+            // A direct part is visible in the tree containing its host.
+            let outer = nd_host(es, root);
+            if outer < 0 || node_root(es, outer) != ar.root { continue; }
+        } else if ar.root >= 0 {
             slotted = es.sel[r.sel + 3] == 's';
             if slotted {
                 var at = slot;
@@ -4550,7 +4560,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             }
         }
         if filtered && ar.root < 0 && !bl_may(es, ar.rule) { continue; }
-        if sel_complex(es, n, r.sel, 0, root) {
+        if sel_complex(es, n, r.sel, 0, if part { ar.root as i64 } else { root }) {
             if r.cont >= 0 && !cq_holds(es, n, r.cont, pe >= 0) { continue; }
             if es.starting_rules.count > 0 && es.starting_rules.contains(ar.rule) {
                 if !es.include_starting { continue; }
@@ -4559,7 +4569,8 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             var layer = if r.layer < 0 { 4000 } else { css_layer_at(es, r.layer) };
             // what a shadow tree says of its host counts for less
             var origin: i64 = (ar.origin as i64) * 2;
-            if ar.root >= 0 && ar.root != root {
+            if part { origin += 1; }
+            else if ar.root >= 0 && ar.root != root {
                 origin -= 1;
                 // and what that of the slot does comes before it
                 if slotted { layer += 4096; }
@@ -5461,7 +5472,16 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
             if es.styles[st].parent < 0 { es.root_fs = s_fs(es, st); es.root_st = st; }
         }
         var hinted = es.hints.len == 0;
+        var inline_pending = inl > 0;
         for i in es.mlist.len {
+            // Normal outer-tree ::part rules outrank even an inline
+            // declaration in the shadow tree. Important order reverses.
+            if inline_pending && es.mkeys[i] >= 3 * 0x400000000000000 {
+                es.cur_root = -1;
+                if !hinted { style_hinted(es, st, pass); hinted = true; }
+                style_inline(es, st, inl, pass, false);
+                inline_pending = false;
+            }
             if !hinted && es.mkeys[i] >= 0x400000000000000 { es.cur_root = -1; style_hinted(es, st, pass); hinted = true; }
             es.cur_at = i;
             es.cur_key = es.mkeys[i];
@@ -5471,7 +5491,7 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
         }
         es.cur_root = -1;
         if !hinted { style_hinted(es, st, pass); }
-        if inl > 0 { style_inline(es, st, inl, pass, false); }
+        if inline_pending { style_inline(es, st, inl, pass, false); }
         if imps {
             var own = false;
             for j in es.ilist.len {

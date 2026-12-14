@@ -14,7 +14,19 @@ const SF_BLEND: i64 = 128;
 var dl_has_layer: bool = true;
 var dl_has_float: bool = true;
 
+// Retained declarations live on the style, outside the shared value row.
+fn perspective_value(es: const Es&, st: i64) -> i64 {
+    if !es.styles[st].deep { return W_NONE; }
+    let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [W_PERSPECTIVE, W_WEBKIT_PERSPECTIVE], false, false);
+    if v < 0 || es.cvars[v].val < 0 { return W_NONE; }
+    return es.cvars[v].val;
+}
 fn style_flags(es: const Es&, st: i64) -> i64 {
+    let fl = style_row_flags(es, st);
+    if st >= 0 && es.styles[st].deep && !str_eq_ascii(es, perspective_value(es, st), "none") { return fl | SF_FIX_BLK; }
+    return fl;
+}
+fn style_row_flags(es: const Es&, st: i64) -> i64 {
     if st < 0 { return 0; }
     let row = es.styles[st].values / NX;
     if row < style_row_cache.len && style_row_cache[row].sgen == style_row_gen { return style_row_cache[row].sflags; }
@@ -23,7 +35,7 @@ fn style_flags(es: const Es&, st: i64) -> i64 {
     if sv(es, st, X_TRANSFORM).k == CV_STR { fl = fl | SF_XFORM; }
     let flt = sv(es, st, X_FILTER).k == CV_STR || sv(es, st, X_BACKDROP_FILTER).k == CV_STR;
     if flt || s_says(es, st, X_WILL_CHANGE, "filter") { fl = fl | SF_FILTER; }
-    if s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content") || s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "layout") || s_says(es, st, X_WILL_CHANGE, "transform") { fl = fl | SF_FIX_BLK; }
+    if s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content") || s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "layout") || s_says(es, st, X_WILL_CHANGE, "transform") || s_says(es, st, X_WILL_CHANGE, "perspective") { fl = fl | SF_FIX_BLK; }
     let blend = s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL;
     if blend { fl = fl | SF_BLEND; }
     if s_num(es, st, X_OPACITY, 1.0) < 1.0 || blend || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE { fl = fl | SF_EFFECTS; }
@@ -327,7 +339,7 @@ fn keeps_depth(es: Es&, b: i64) -> bool {
 fn view_of(es: Es&, b: i64) -> f64 {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep { return -1.0; }
-    let s, _w = kept_of(es, x.st, "perspective", "-webkit-perspective", "perspective", false);
+    let s = perspective_value(es, x.st);
     if s < 0 || str_eq_ascii(es, s, "none") { return -1.0; }
     let mark = es.vt.len;
     css_tokens(es, es.strs[s].start, es.strs[s].start + es.strs[s].len);
@@ -630,8 +642,14 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
     while c >= 0 && c != to {
         let q = es.boxes[c];
         if transformed(es, c) { transform_matrix(es, c); if only_moves(es, c) { x -= es.tm[4]; y -= es.tm[5]; } }
-        if q.out == 4 { x -= es.doc_sx; y -= es.doc_sy; break; }
-        c = q.parent;
+        // Only viewport-fixed boxes include the document scroll added by
+        // placement. A local fixed containing block still contributes its
+        // own scroll and transforms, even across a shadow boundary.
+        if q.out == 4 {
+            c = if bx_top(es, c) > 0 { -1 } else { q.parent };
+            while c >= 0 && !holds_fixed(es, c) { c = es.boxes[c].parent; }
+            if c < 0 { x -= es.doc_sx; y -= es.doc_sy; break; }
+        } else { c = q.parent; }
         if q.out == 3 { while c >= 0 && !positioned(es, c) && !holds_fixed(es, c) { c = es.boxes[c].parent; } }
         if c >= 0 && es.boxes[c].node >= 0 && clips_content(es, c) { x += nd_sx(es, es.boxes[c].node); y += nd_sy(es, es.boxes[c].node); }
     }
@@ -2867,6 +2885,7 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
     let id = dict_or(es.css_ids, a, -1);
     if ps && id == X_CONTENT && s_kw(es, st, X_CONTENT) == W_NORMAL && !has_ascii_end(es, pe, "marker") { return W_NONE; }
     if id >= 0 { return resolved(es, n, st, id, ps); }
+    if a == W_PERSPECTIVE || a == W_WEBKIT_PERSPECTIVE { return perspective_value(es, st); }
     if str_eq_ascii(es, a, "margin") { return join_sides(es, n, st, X_MARGIN_TOP, X_MARGIN_RIGHT, X_MARGIN_BOTTOM, X_MARGIN_LEFT, ps); }
     if str_eq_ascii(es, a, "padding") { return join_sides(es, n, st, X_PADDING_TOP, X_PADDING_RIGHT, X_PADDING_BOTTOM, X_PADDING_LEFT, ps); }
     if str_eq_ascii(es, a, "inset") { return join_sides(es, n, st, X_TOP, X_RIGHT, X_BOTTOM, X_LEFT, ps); }

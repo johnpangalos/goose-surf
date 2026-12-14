@@ -1111,10 +1111,16 @@ const slotted = s => { const r = $.root(s), host = isRoot(r) ? $.hostOf(r) : nul
 const flattened = s => { const r = $.root(s); if (!isRoot(r)) return []; let l = slotted(s); if (!l.length) l = $.kids(s, false).filter(n => $.kind(n) === 1 || $.kind(n) === 3); const out = []; for (const n of l) if (isSlot(n) && isRoot($.root(n))) out.push(...flattened(n)); else out.push(n); return out; };
 const signalSlot = s => { slotsSignalled.add(s); queueObservers(); };
 // Work out again which nodes each slot of a tree shows.
-const assignSlots = root => {
+const assignSlots = (root, changed = null) => {
   const all = $.query(root, 'slot', true);
   if (isSlot(root)) all.unshift(root);
-  for (const s of all) { const now = slotted(s), was = s[ASSIGNED] || []; if (now.length !== was.length || now.some((n, i) => n !== was[i])) { hide(s, ASSIGNED, now); signalSlot(s); } }
+  for (const s of all) {
+    const now = slotted(s), was = s[ASSIGNED] || [];
+    if (s === changed || now.length !== was.length || now.some((n, i) => n !== was[i])) {
+      hide(s, ASSIGNED, now);
+      signalSlot(s);
+    }
+  }
 };
 const slotsAfterInsert = (parent, list) => {
   const sr = $.kind(parent) === 1 ? $.shadow(parent, false) : null, r = $.root(parent);

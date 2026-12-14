@@ -546,7 +546,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 else if es.sel_ns_any >= 0 { sp_simple(es, SK_NS, es.sel_ns_any, 0, 0, 0); }
                 sp_simple(es, SK_UNIV, 0, 0, 0, 0);
             }
-            else if (u == '#' || u == '.' || u == '[' || u == '&') && pe >= 0 { sp.err = true; return -1; }
+            else if (u == '#' || u == '.' || u == '[' || u == '&') && (pe >= 0 || comb == 'p') { sp.err = true; return -1; }
             else if u == '#' {
                 sp.pos += 1;
                 let id = sp_ident(es, sp, false);
@@ -628,24 +628,40 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 if comb == 's' && !dbl && !is_pseudo_el(es, nm) { sp.err = true; return -1; }
                 if pe >= 0 && !dbl && !sel_after_pe(es, pe, nm) { if func { sp_skip_paren(es, sp); } sp.err = true; return -1; }
                 if pe >= 0 && dbl && (str_eq_ascii(es, nm, "column") || str_eq_ascii(es, pe, "column") && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
-                if dbl && func && str_eq_ascii(es, nm, "slotted") {
-                    // from an element to the slot it is in
-                    if comb == 's' || pe >= 0 || sp.mode & 4 != 0 { sp.err = true; return -1; }
-                    let mode = sp.mode;
-                    sp.mode = mode | 6;
-                    let l = sel_parse_list(es, sp, true, false, false);
-                    sp.mode = mode;
-                    if sp.err || es.sel[l] != 1 { sp.err = true; return -1; }
-                    spec += sel_max_spec(es, l) + 1;
+                let part = dbl && func && str_eq_ascii(es, nm, "part");
+                if part || dbl && func && str_eq_ascii(es, nm, "slotted") {
+                    // Match the exposed element first, then its slot or host.
+                    if comb == 's' || comb == 'p' || pe >= 0 || sp.mode & 4 != 0 { sp.err = true; return -1; }
                     if es.ktmp.len == smark { sp_simple(es, SK_UNIV, 0, 0, 0, 0); }
                     let k = es.ktmp.len - smark;
                     let soff = es.sel.len;
                     for i in k { es.sel.push(es.ktmp[smark + i] as i32); }
                     es.ktmp.resize(smark);
                     es.ktmp.push(comb); es.ktmp.push(soff); es.ktmp.push(k / 5);
-                    comb = 's';
                     smark = es.ktmp.len;
-                    sp_simple(es, SK_IS, l, 0, 0, 0);
+                    spec += 1;
+                    if part {
+                        comb = 'p';
+                        sp_ws(es, sp);
+                        loop {
+                            let name = sp_ident(es, sp, false);
+                            if name < 0 { sp.err = true; return -1; }
+                            // Every name must occur in the same part token list.
+                            sp_simple(es, SK_ATTR, nm, '~', name, nm * 256);
+                            let separated = sp_ws(es, sp);
+                            if sp_unit(es, sp, 0) == ')' { sp.pos += 1; break; }
+                            if !separated { sp.err = true; return -1; }
+                        }
+                    } else {
+                        comb = 's';
+                        let mode = sp.mode;
+                        sp.mode = mode | 6;
+                        let l = sel_parse_list(es, sp, true, false, false);
+                        sp.mode = mode;
+                        if sp.err || es.sel[l] != 1 { sp.err = true; return -1; }
+                        spec += sel_max_spec(es, l);
+                        sp_simple(es, SK_IS, l, 0, 0, 0);
+                    }
                 }
                 else if dbl || (!func && is_pseudo_el(es, nm)) {
                     var target = nm;
@@ -799,7 +815,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         if comb == '+' || comb == '~' { es.sx_sib = true; }
         if es.sx_struct != struct0 { es.sx_struct_up = true; }
         if sp.mode & 2 != 0 { sp.err = true; return -1; }
-        if pe >= 0 || es.ktmp[es.ktmp.len - 3] == 's' { sp.err = true; return -1; }
+        if pe >= 0 || es.ktmp[es.ktmp.len - 3] == 'p' || es.ktmp[es.ktmp.len - 3] == 's' { sp.err = true; return -1; }
     }
     let n = (es.ktmp.len - cmark) / 3;
     let off = es.sel.len;
@@ -1722,6 +1738,10 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
         // below the fragment a query is made in
         return sel_relates(es, n, scope, comb);
     }
+    if comb == 'p' {
+        let host = nd_host(es, node_root(es, n));
+        return host >= 0 && sel_complex(es, host, c, i + 1, scope);
+    }
     if comb == 's' {
         var p = slot_of(es, n);
         while p >= 0 {
@@ -1766,7 +1786,7 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
 recursive fn sel_list_match(es: Es&, n: i64, l: i64, scope: i64) -> bool {
     for i in es.sel[l] {
         let c = es.sel[l + 1 + i];
-        if es.sel[c + 1] < 0 && es.sel[c + 3] != 's' && sel_complex(es, n, c, 0, scope) { return true; }
+        if es.sel[c + 1] < 0 && es.sel[c + 3] != 's' && es.sel[c + 3] != 'p' && sel_complex(es, n, c, 0, scope) { return true; }
     }
     return false;
 }

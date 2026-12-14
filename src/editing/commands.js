@@ -5801,6 +5801,26 @@ function toggleLists(tagName) {
 
     // "If mode is "disable", then while node list is not empty:"
     if (mode == "disable") {
+        // A flat list that fills the editing host becomes lines separated
+        // by breaks. Keep the existing inline nodes and range endpoints.
+        // Leave partial selections, nested blocks and styled items to the
+        // general splitting algorithm below.
+        var host = getEditingHostOf(range.startContainer);
+        var list = host && host.firstChild;
+        if (list && list == host.lastChild && isHtmlElement(list, tagName)
+        && !list.attributes.length && list.firstChild
+        && [].every.call(list.childNodes, function(item) {
+            return isHtmlElement(item, "li") && !item.attributes.length
+                && isContained(item, newRange) && item.firstChild
+                && [].every.call(item.childNodes, isInlineNode);
+        })) {
+            for (var item = list.firstChild; item; item = item.nextSibling) {
+                if (item != list.firstChild) host.insertBefore(document.createElement("br"), list);
+                while (item.firstChild) movePreservingRanges(item.firstChild, host, getNodeIndex(list));
+            }
+            host.removeChild(list);
+            return;
+        }
         while (nodeList.length) {
             // "Let sublist be an empty list of nodes."
             var sublist = [];

@@ -8974,6 +8974,72 @@ T.keyframeIndex = async ({page}) => {
   }), [true,true,true,'50%',true]);
 };
 
+T.fixedContainingBlock = async ({ page }) => {
+  await page.setContent(`<style>body {margin:0}</style>
+    <div style="width:200px;height:120px;margin:12px 0 0 42px">
+      <div style="position:fixed;left:2px;top:3px"></div>
+    </div>`);
+  const result = await page.evaluate(() => {
+    const host = document.querySelector('div'), target = host.firstElementChild;
+    return ['none','perspective:10px','will-change:perspective','transform:translateX(10px)','perspective:none'].map(declaration => {
+      host.style.cssText = 'width:200px;height:120px;margin:12px 0 0 42px;' + declaration;
+      return [target.offsetParent === host, target.offsetLeft, target.getBoundingClientRect().left];
+    });
+  });
+  assert.deepEqual(result, [[false, 2, 2], [true, 2, 44], [true, 2, 44], [true, 2, 54], [false, 2, 2]]);
+};
+T.toggleFlatList = async ({page}) => {
+  await page.goto(base);
+  const items = await page.evaluate(() => {
+    const results = [];
+    for (const [type, command] of [['ul', 'insertUnorderedList'], ['ol', 'insertOrderedList']]) {
+      const holder = document.body.appendChild(document.createElement('section'));
+      const parent = type === 'ul' ? holder.attachShadow({mode:'open'}) : holder;
+      const editor = parent.appendChild(document.createElement('div'));
+      editor.contentEditable = 'true';
+      editor.innerHTML = `<${type}><li>one</li><li><b>two</b></li><li>three</li></${type}>`;
+      editor.focus();
+      const list = editor.firstChild;
+      const selection = getSelection();
+      selection.setBaseAndExtent(list.firstChild.firstChild, 1, list.lastChild.firstChild, 2);
+      document.execCommand(command);
+      const [range] = selection.getComposedRanges({shadowRoots: parent === holder ? [] : [parent]});
+      results.push([editor.innerHTML, range.startContainer.data, range.startOffset,
+        range.endContainer.data, range.endOffset]);
+      holder.remove();
+    }
+    return results;
+  });
+  for (const result of items) assert.deepEqual(result, ['one<br><b>two</b><br>three', 'one', 1, 'three', 2]);
+};
+T.shadowParts = async ({page}) => {
+  await page.setContent(`<style>
+    section > x-box::part(panel scroll) { height: 80px; overflow: auto; }
+    section > x-box::part(panel) { width: 120px; padding-left: 5px !important; }
+    section > x-box.wide::part(panel) { width: 180px; }
+  </style><section></section>`);
+  for (const mode of ['open', 'closed']) {
+    const results = await page.evaluate(mode => {
+      const host = document.querySelector('section').appendChild(document.createElement('x-box'));
+      const root = host.attachShadow({mode});
+      root.innerHTML = '<style>div {width:40px;height:30px}</style><div part="scroll panel"><slot></slot></div><x-nested></x-nested>';
+      const panel = root.querySelector('div');
+      host.innerHTML = '<article style="height:500px"></article>';
+      const inner = root.querySelector('x-nested').attachShadow({mode});
+      inner.innerHTML = '<style>div { width: 35px }</style><div part="panel"></div>';
+      panel.style.cssText = 'width:70px;padding-left:0 !important';
+      panel.scrollTop = 100;
+      const before = [panel.offsetWidth, panel.clientHeight, panel.scrollTop];
+      host.className = 'wide';
+      const after = [panel.offsetWidth, panel.scrollTop, inner.querySelector('div').offsetWidth];
+      panel.setAttribute('part', 'panel');
+      const oneName = [panel.offsetWidth, panel.clientHeight];
+      panel.removeAttribute('part');
+      return [before, after, oneName, panel.offsetWidth, host.matches('x-box::part(panel)')];
+    }, mode);
+    assert.deepEqual(results, [[120, 80, 100], [180, 100, 35], [180, 30], 70, false]);
+  }
+};
 T.shadow = async ({ page }) => {
   await page.setContent('<my-el></my-el><script>customElements.define("my-el",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<style>button{color:red}</style><button>In shadow</button>";this.shadowRoot.querySelector("button").onclick=()=>this.title="clicked"}})</script>');
   await page.getByRole('button', { name: 'In shadow' }).click();

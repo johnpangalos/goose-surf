@@ -145,11 +145,11 @@ el('HTMLSlotElement', 'slot', 'name', {
     hide(this, MANUAL, next);
     $.setSlotNodes(this, next);
     const r = $.root(this);
-    if (isRoot(r)) {
-      dirty.add(r);
-      if (next.length !== prev.length || next.some((n, i) => n !== prev[i])) signalSlot(this);
-    }
-    for (const root of dirty) assignSlots(root);
+    if (isRoot(r)) dirty.add(r);
+    // Queue the target in tree order with slots that lost nodes. Its
+    // manual list can change even if none of its nodes are rendered.
+    const changed = next.length !== prev.length || next.some((n, i) => n !== prev[i]);
+    for (const root of dirty) assignSlots(root, changed && root === r ? this : null);
   },
 });
 const INSLOT = $.symbol('manual slot');
