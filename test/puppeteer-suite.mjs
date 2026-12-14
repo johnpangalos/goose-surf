@@ -11,9 +11,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildIds, verifySuiteManifest } from './manifest.mjs';
 
 const puppeteer = process.env.PUPPETEER_SRC ?? join(homedir(), '.cache/kitesurf-pptr/src');
 const upstream = process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo';
+const manifestCheck = verifySuiteManifest('puppeteer', { upstream, checkout: puppeteer, strict: !!process.env.VERIFY_MANIFEST });
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 for (const req of [
   join(puppeteer, 'node_modules/mocha/bin/mocha.js'),
@@ -115,7 +117,10 @@ const resultsPath = process.env.RESULTS ?? '/tmp/ks-pptr-results.json';
 writeFileSync(resultsPath, JSON.stringify(results, null, 1));
 if (process.env.SUMMARY) {
   writeFileSync(process.env.SUMMARY, JSON.stringify({
-    host: hostLabel, native: Boolean(native), puppeteer, upstream, retries,
+    suite: 'puppeteer',
+    build: buildIds({ hostPath: native || null }),
+    manifest: manifestCheck,
+    native: Boolean(native), retries,
     total: Object.keys(results).length, firstAttemptPass, retryPass,
     both, missing: missing.length, extra, neither, skipped,
     aborted, unreported,

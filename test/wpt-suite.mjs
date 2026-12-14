@@ -9,9 +9,13 @@ import { once } from 'node:events';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildIds, detectCoverage, verifySuiteManifest, writeTsv } from './manifest.mjs';
 
 const wpt = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 const upstream = resolve(process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo');
+const manifestCheck = verifySuiteManifest('wpt', { upstream, checkout: wpt, strict: !!process.env.VERIFY_MANIFEST });
+const nativeHost = process.env.KS_HOST || null;
+const wptHost = process.env.WPT_HOST ?? (nativeHost ? '127.0.0.1' : 'web-platform.test');
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const here = name => fileURLToPath(new URL(name, import.meta.url));
 const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
@@ -58,7 +62,9 @@ async function batch(base, list) {
   const hosts = [], endpoints = [];
   try {
     for (let i = 0; i < Math.min(lanes, list.length); i++) {
-      const host = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), here('../host/ks-serve.mjs'), '--port', '0'], {
+      const cmd = nativeHost || process.execPath;
+      const hostArgs = nativeHost ? ['--port', '0'] : ['--import', here('./wpt-hosts.mjs'), here('../host/ks-serve.mjs'), '--port', '0'];
+      const host = spawn(cmd, hostArgs, {
         stdio: ['ignore', 'pipe', flag('--verbose') ? 'inherit' : 'ignore'],
         env: { ...process.env, KS_TOUCH: '1', NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' },
       });
@@ -94,21 +100,29 @@ async function batch(base, list) {
 }
 
 try {
-  await batch('http://web-platform.test:8000', spread.filter(t => !t.includes('.https.')));
-  await batch('https://web-platform.test:8443', spread.filter(t => t.includes('.https.')));
+  await batch(`http://${wptHost}:8000`, spread.filter(t => !t.includes('.https.')));
+  if (!nativeHost) await batch(`https://${wptHost}:8443`, spread.filter(t => t.includes('.https.')));
 } finally {
   if (server && server.exitCode === null && server.signalCode === null) process.kill(-server.pid);
 }
 
 const results = {}, groups = {};
-let both = 0, missing = [], extra = 0, neither = 0;
+const actualCounts = {}, seenIds = [];
+let both = 0, missing = [], extra = 0, neither = 0, lostContext = 0, retryCount = 0;
 for (const r of rows) {
   const id = testId(r);
+  seenIds.push(id);
   const failed = (r.subtests ?? []).filter(s => s.status !== 'PASS');
-  results[id] = { actual: r.actual, theirs: theirs(id), reason: r.reason ?? r.harness?.message ?? null, pass: (r.subtests ?? []).length - failed.length, failed: failed.map(s => [s.name, s.status, s.message]) };
+  const reason = r.reason ?? r.harness?.message ?? null;
+  if (reason && /context|destroyed|target closed|detached/i.test(String(reason))) lostContext++;
+  if (r.retried || r.attempts > 1) retryCount++;
+  actualCounts[r.actual] = (actualCounts[r.actual] ?? 0) + 1;
+  results[id] = { actual: r.actual, theirs: theirs(id), reason, pass: (r.subtests ?? []).length - failed.length, failed: failed.map(s => [s.name, s.status, s.message]) };
   const g = (groups[id.split('/').slice(1, id.startsWith('/css/') || id.startsWith('/html/') || id.startsWith('/dom/') ? 3 : 2).join('/')] ??= [0, 0]);
   if (theirs(id) === 'PASS') { g[1]++; if (r.actual === 'PASS') { both++; g[0]++; } else missing.push(id); } else r.actual === 'PASS' ? extra++ : neither++;
 }
+const expectedRan = nativeHost ? spread.filter(t => !t.includes('.https.')) : spread;
+const coverage = detectCoverage(expectedRan, seenIds);
 missing.sort();
 if (flag('--list') || words.length) for (const id of missing) {
   const r = results[id];
@@ -117,5 +131,37 @@ if (flag('--list') || words.length) for (const id of missing) {
 }
 if (flag('--groups')) for (const [g, [a, b]] of Object.entries(groups).sort((x, y) => (y[1][1] - y[1][0]) - (x[1][1] - x[1][0]))) if (b > a) console.log(`${String(b - a).padStart(6)} missing of ${String(b).padStart(5)}  ${g}`);
 writeFileSync(process.env.RESULTS ?? '/tmp/ks-wpt-results.json', JSON.stringify(results, null, 1));
+if (process.env.TSV) {
+  const tsvRows = Object.entries(results).filter(([, r]) => r.actual !== 'PASS').sort(([a], [b]) => (a < b ? -1 : 1)).map(([id, r]) => [id, r.actual, r.theirs]);
+  writeTsv(process.env.TSV, ['path', 'first', 'kitesurfExpected'], tsvRows);
+}
+if (process.env.SUMMARY) {
+  writeFileSync(process.env.SUMMARY, JSON.stringify({
+    suite: 'wpt',
+    build: buildIds({ hostPath: nativeHost }),
+    manifest: manifestCheck,
+    workers: lanes,
+    timeoutMs: Number(process.env.TIMEOUT ?? 12000),
+    once: Boolean(process.env.ONCE),
+    wptHost,
+    ...(nativeHost ? {
+      nativeLimitations: {
+        skippedHttpsCount: spread.filter(t => t.includes('.https.')).length,
+        unavailableRouting: ['wpt-hosts.mjs DNS override for *.web-platform.test', 'self-signed HTTPS bypass'],
+        loadingPolicyPreserved: true,
+      },
+    } : {}),
+    total: Object.keys(results).length,
+    actual: actualCounts,
+    lostContext,
+    retries: retryCount,
+    upstreamPass: both + missing.length,
+    bothPass: both,
+    remainingUpstreamPasses: missing.length,
+    additionalPasses: extra,
+    neither,
+    coverage,
+  }, null, 2) + '\n');
+}
 console.log(`${both + missing.length} tests pass upstream: ${both} pass here too, ${missing.length} do not. ${extra} more pass only here; ${neither} fail in both.`);
-process.exit(missing.length ? 1 : 0);
+process.exit(missing.length || !coverage.ok ? 1 : 0);
