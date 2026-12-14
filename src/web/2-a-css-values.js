@@ -396,7 +396,7 @@ const mathTextOf = x => {
     case 'x': return x.s;
     case '-': return '-1 * ' + wrap(x.a[0]);
     case '/': return '1 / ' + wrap(x.a[0]);
-    case '+': { let o = ''; sorted(x.a).forEach((c, i) => { if (!i) o += c.k === '-' ? '(-1 * ' + wrap(c.a[0]) + ')' : bare(c); else if (c.k === '-') o += ' - ' + wrap(c.a[0]); else if (isN(c) && (c.v < 0)) o += ' - ' + numUnit(N(-c.v, c.u)); else o += ' + ' + bare(c); }); return o; }
+    case '+': { let o = ''; sorted(x.a).forEach((c, i) => { if (!i) o += c.k === '-' ? '(-1 * ' + wrap(c.a[0]) + ')' : bare(c); else if (c.k === '-') o += ' - ' + wrap(c.a[0]); else if (isN(c) && (c.v < 0 || Object.is(c.v, -0))) o += ' - ' + numUnit(N(-c.v, c.u)); else o += ' + ' + bare(c); }); return o; }
     case '*': { let o = ''; sorted(x.a).forEach((c, i) => { if (c.k === '/') o += (i ? ' / ' : '1 / ') + wrap(c.a[0]); else o += (i ? ' * ' : '') + wrap(c); }); return o; }
   }
   return `${x.name}(${x.how === 'no-clamp' ? 'no-clamp ' : ''}${[...(x.how && x.how !== 'nearest' && x.how !== 'no-clamp' ? [x.how] : []), ...x.a.map(mathTextOf)].join(', ')})`;

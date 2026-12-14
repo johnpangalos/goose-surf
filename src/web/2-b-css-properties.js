@@ -579,7 +579,7 @@ SYNTAX['lang-string'] = (T, i, k) => { const t = T[i]; return t && t.t === 's' &
 SYNTAX['tag-string'] = (T, i, k) => { const t = T[i]; return t && t.t === 's' && /^[ -~]{4}$/.test(t.v) ? k(i + 1, [CSSV.strText(t.v)]) : null; };
 // SVG path data in its canonical form, or null when it's broken.
 const ARGS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
-const pathText = s => {
+const pathText = (s, tokens = false) => {
   const out = [], re = /[ \t\n\r\f]*,?[ \t\n\r\f]*([+-]?(?:\d*\.\d+|\d+\.?)(?:e[+-]?\d+)?)/iy, flag = /[ \t\n\r\f]*,?[ \t\n\r\f]*([01])/y;
   let i = 0, cmd = '', first = true;
   const num = r => { r.lastIndex = i; const m = r.exec(s); if (!m) return null; i = r.lastIndex; return CSSV.numText(+m[1]); };
@@ -592,7 +592,46 @@ const pathText = s => {
     const n = ARGS[cmd.toUpperCase()];
     for (let j = 0; j < n; j++) { const v = num(n === 7 && (j === 3 || j === 4) ? flag : re); if (v === null) return null; out.push(v); }
   }
-  return out.join(' ') || null;
+  return tokens ? (out.length ? out : null) : out.join(' ') || null;
+};
+// The specified value retains relative commands. CSSOM exposes the resolved
+// path and path-to-path animations pair its absolute control points.
+const pathData = (text, absolute) => {
+  const match = /^path\(\s*(?:(evenodd|nonzero)\s*,\s*)?(["'])(.*?)\2\s*\)(.*)$/i.exec(text);
+  if (!match) return null;
+  const tokens = pathText(match[3], true);
+  if (!tokens) return null;
+  const segments = [];
+  let x = 0, y = 0, sx = 0, sy = 0;
+  for (let i = 0; i < tokens.length;) {
+    const cmd = tokens[i++], kind = cmd.toUpperCase(), n = ARGS[kind];
+    const args = tokens.slice(i, i + n).map(Number);
+    i += n;
+    if (absolute) {
+      if (cmd !== kind) {
+        if (kind === 'H') args[0] += x;
+        else if (kind === 'V') args[0] += y;
+        else for (let j = kind === 'A' ? 5 : 0; j < n; j += 2) {
+          args[j] += x;
+          args[j + 1] += y;
+        }
+      }
+      if (kind === 'H') x = args[0];
+      else if (kind === 'V') y = args[0];
+      else if (kind === 'Z') { x = sx; y = sy; }
+      else {
+        x = args[n - 2]; y = args[n - 1];
+        if (kind === 'M') { sx = x; sy = y; }
+      }
+    }
+    segments.push([absolute ? kind : cmd, args]);
+  }
+  return { segments, fill: match[1] === 'evenodd' ? 'evenodd, ' : '', box: match[4] };
+};
+const pathValue = ({segments, fill, box}) => {
+  const parts = [];
+  for (const [cmd, args] of segments) parts.push(cmd, ...args.map(CSSV.numText));
+  return 'path(' + fill + '"' + parts.join(' ') + '")' + box;
 };
 SYNTAX['path-string'] = (T, i, k) => { const t = T[i], s = t && t.t === 's' ? pathText(t.v) : null; return s === null ? null : k(i + 1, [CSSV.strText(s)]); };
 const STYLES = new Set('decimal decimal-leading-zero arabic-indic armenian upper-armenian lower-armenian bengali cambodian khmer cjk-decimal devanagari georgian gujarati gurmukhi hebrew kannada lao malayalam mongolian myanmar oriya persian lower-roman upper-roman tamil telugu thai tibetan lower-alpha lower-latin upper-alpha upper-latin lower-greek hiragana hiragana-iroha katakana katakana-iroha disc circle square disclosure-open disclosure-closed cjk-earthly-branch cjk-heavenly-stem japanese-informal japanese-formal korean-hangul-formal korean-hanja-informal korean-hanja-formal simp-chinese-informal simp-chinese-formal trad-chinese-informal trad-chinese-formal cjk-ideographic ethiopic-numeric'.split(' '));
@@ -665,6 +704,7 @@ SERIAL['polygon()'] = ps => {
   return s;
 };
 SERIAL['path()'] = ps => { const s = texts(ps); return s[0] === 'nonzero' ? s.slice(2) : s; };
+SERIAL['ray-args'] = ps => texts(ps).filter(x => x !== 'closest-side');
 SERIAL['arc-end'] = ps => { const s = texts(ps), r = s.indexOf('rotate'); if (r >= 0 && /^0(deg|rad|grad|turn)$/.test(s[r + 1])) s.splice(r, 2); return s.filter(x => x !== 'small' && x !== 'ccw'); };
 SERIAL['to-control'] = ps => { const s = texts(ps); return s[s.length - 2] === 'from' && s[s.length - 1] === 'origin' ? s.slice(0, -2) : s; };
 SERIAL['by-control'] = ps => { const s = texts(ps); return s[s.length - 2] === 'from' && s[s.length - 1] === 'start' ? s.slice(0, -2) : s; };
@@ -1422,5 +1462,5 @@ const parseNow = (p, text) => {
 const customText = text => { const s = text.trim(); let d = [], q = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\\') { i++; continue; } if (q) { if (c === q) q = ''; continue; } if (c === '"' || c === "'") q = c; else if (c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); if (e < 0) return s + '*/'; i = e + 1; } else if (c === '(') d.push(')'); else if (c === '[') d.push(']'); else if (c === '{') d.push('}'); else if (c === ')' || c === ']' || c === '}') d.pop(); } return s + q + d.reverse().join(''); };
 const bad = T => T.some(t => t.t === '!' || (t.t === 'c' && (t.v === ';' || t.v === '!'))) || some(T, t => t.t === '!');
 
-return { PROPS, SHORTS, ALIAS, parse, parseLonghand, resolveName, isProperty, initial, splitTop, splitList, four, customText, substitutes, value };
+return { PROPS, SHORTS, ALIAS, parse, parseLonghand, resolveName, isProperty, initial, splitTop, splitList, four, customText, substitutes, value, pathData, pathValue };
 })();

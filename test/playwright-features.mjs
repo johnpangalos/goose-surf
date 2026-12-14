@@ -3938,7 +3938,11 @@ T.shapeAnimation = async ({page}) => {
       sample('circle(10px at 25px 75%)', 'circle(50px at 50px center)'),
       sample('inset(20% 40% 50% 60% round 8% 2px)', 'inset(40% 50% 60% 70%)'),
       sample('polygon(10px 20px,50px 70%)', 'polygon(20% 30px,40% 50px)'),
-      sample('inset(20px)', 'inset(40px) padding-box')
+      sample('inset(20px)', 'inset(40px) padding-box'),
+      sample('path("m10 20 h50 v5 z l5 -10")', 'path("M20 40 H30 V10 Z L40 0")'),
+      sample('path("m10 20 a5 10 0 1 0 50 30")', 'path("M10 40 A10 40 30 0 1 20 0")'),
+      sample('shape(from 5% 5px, line to 10% 10px)', 'path("m15 15 L20 0")'),
+      sample('shape(from 5% 5px, line by 10% 10px)', 'path("m15 15 L20 0")')
     ];
   });
   assert.deepEqual(result, [
@@ -3947,7 +3951,11 @@ T.shapeAnimation = async ({page}) => {
     'circle(20px at 31.25px 68.75%)',
     'inset(25% 42.5% 52.5% 62.5% round 6% 1.5px)',
     'polygon(calc(5% + 7.5px) 22.5px, calc(10% + 37.5px) calc(52.5% + 12.5px))',
-    'inset(20px)'
+    'inset(20px)',
+    'path("M 12.5 25 H 52.5 V 21.25 Z L 21.25 7.5")',
+    'path("M 10 25 A 6.25 17.5 7.5 1 0 50 37.5")',
+    'shape(from calc(3.75% + 3.75px) 7.5px, line to calc(7.5% + 5px) 7.5px)',
+    'shape(from 5% 5px, line by 10% 10px)'
   ]);
 };
 

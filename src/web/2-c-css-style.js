@@ -432,7 +432,7 @@ const keyframed = (el, name, text) => {
     if (!PROPS.has(l) || native(l) || !(l in r)) continue;
     const p = physical(l, el, ''), t = r[l], up = el.parentElement;
     let v = WIDEWORD.has(lc(t)) ? t === 'inherit' || t === 'unset' && PROPS.get(p).inherited ? (up ? get(up, p, '') : initial(el, p, '')) : /^revert/.test(t) ? withCast(1, () => get(el, p, '')) : initial(el, p, '') : compute(contextOf(el, ''), p, t);
-    if (v !== null) out.push([p, finish(el, p, v, '')]);
+    if (v !== null) out.push([p, finish(el, p, v, '', true)]);
   }
   return out;
 };
@@ -494,7 +494,7 @@ const linearStops = t => {
   return l.map(x => `${x[0]} ${CSSV.numText(x[1])}%`).join(', ');
 };
 // Computed rect() and xywh() are insets, and a shape()'s words are places.
-const insetsOf = v => v.replace(/^(rect|xywh)\((.*)\)(.*)$/, (m, f, args, rest) => {
+const insetsOf = v => v.replace(/calc\((-?[\d.]+)% [+-] 0px\)/g, '$1%').replace(/^(rect|xywh)\((.*)\)(.*)$/, (m, f, args, rest) => {
   const l = CSSP.splitTop(args), r = l.indexOf('round'), round = r < 0 ? '' : ' ' + l.slice(r).join(' ');
   const sides = (r < 0 ? l : l.slice(0, r)).map(x => {
     if (x === 'auto') return null;
@@ -514,7 +514,13 @@ const imageSets = v => v.replace(/-webkit-image-set\(/g, 'image-set(').replace(/
   const [img, ...w] = CSSP.splitTop(o.trim()), type = w.find(x => x.startsWith('type(')), at = w.find(x => x !== type);
   return [img, at === undefined ? '1dppx' : at[0] === '-' ? '0dppx' : at.replace(/^([\d.]+)x$/, '$1dppx'), ...(type ? [type] : [])].join(' ');
 }).join(', ')})`);
-const finish = (el, p, v, pe) => {
+const finish = (el, p, v, pe, keyframe = false) => {
+  // Retain command types until mixed shape/path interpolation has
+  // paired its points. Only serialize the final computed path here.
+  if (!keyframe && !castOf && (p === 'd' || p === 'offset-path' || p === 'clip-path' || p === 'shape-outside') && v.startsWith('path(')) {
+    const path = CSSP.pathData(v, true);
+    if (path) return CSSP.pathValue(path);
+  }
   if (p === 'offset-rotate' && /^(auto|reverse)( |$)/.test(v)) {
     const angle = (parseFloat(v.split(' ')[1]) || 0) + (v.startsWith('reverse') ? 180 : 0);
     return 'auto ' + CSSV.numText(angle) + 'deg';

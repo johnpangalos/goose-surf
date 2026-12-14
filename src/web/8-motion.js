@@ -454,7 +454,7 @@ const sizePlan = (target, a, b, add = false) => {
 // Expand shared sides and radii before matching the two sets of coordinates.
 const shapeProperty = k => k === 'clip-path' || k === 'shape-outside' || k === 'offset-path';
 const shapeEndpoint = (el, prop, text) => {
-  if (!/^(circle|ellipse|inset|polygon|rect|xywh)\(/.test(text)) return text;
+  if (!/^(circle|ellipse|inset|polygon|rect|xywh|shape)\(/.test(text)) return text;
   const value = COMPUTED.compute(COMPUTED.contextOf(el, ''), prop, text);
   return value ? COMPUTED.insetsOf(value) : text;
 };
@@ -534,6 +534,104 @@ const basicPlan = (prop, from, to, add = false) => {
     return a.type + '(' + body + ')' + a.box;
   };
 };
+// When one endpoint is shape(), preserve relative SVG commands. A "by"
+// command only pairs with another "by", and a "to" with another "to".
+const fromSegment = ([cmd, data], index) => {
+  const name = cmd.toUpperCase();
+  const px = data.map(x => CSSV.numText(x) + 'px');
+  if (index === 0) return ['from', ...px];
+  if (name === 'Z') return ['close'];
+  const mode = cmd === name ? 'to' : 'by';
+  if (name === 'A') {
+    const arc = ['arc', mode, px[5], px[6], 'of', px[0], px[1]];
+    if (data[4]) arc.push('cw');
+    if (data[3]) arc.push('large');
+    if (data[2]) arc.push('rotate', data[2] + 'deg');
+    return arc;
+  }
+  if (name === 'Q' || name === 'C' || name === 'S') {
+    const curve = [name === 'S' ? 'smooth' : 'curve', mode, ...px.slice(-2), 'with', px[0], px[1]];
+    if (name === 'C') curve.push('/', px[2], px[3]);
+    return curve;
+  }
+  const verb = {M:'move', L:'line', H:'hline', V:'vline', T:'smooth'}[name];
+  return [verb, mode, ...px];
+};
+const commandList = text => {
+  const shape = /^shape\((?:(evenodd|nonzero) )?(.*)\)(.*)$/.exec(text);
+  if (shape) return { fill: shape[1] === 'evenodd', box: shape[3], commands: CSSP.splitList(shape[2]).map(CSSP.splitTop) };
+  const path = CSSP.pathData(text, false);
+  return path && { fill: !!path.fill, box: path.box, commands: path.segments.map(fromSegment) };
+};
+const arcParts = words => {
+  const r = words.indexOf('rotate'), i = words.indexOf('of');
+  if (i < 0) return null;
+  const x = words[i + 1], y = lengthParts(words[i + 2]) ? words[i + 2] : null;
+  return {x, y, cw: +words.includes('cw'), large: +words.includes('large'), angle: r < 0 ? 0 : parseFloat(words[r + 1])};
+};
+const arcPlan = (a, b) => {
+  const u = arcParts(a), v = arcParts(b);
+  if (!u || !v) return null;
+  // A single radius uses the normalized diagonal. Keep it separate from
+  // a pair of radii, which are relative to the width and height.
+  const r = coordinatePlan(u.y ? '0px' : u.x, v.y ? '0px' : v.x, false);
+  const x = coordinatePlan(u.y ? u.x : '0px', v.y ? v.x : '0px', false);
+  const y = coordinatePlan(u.y || '0px', v.y || '0px', false);
+  if (!r || !x || !y) return null;
+  return t => {
+    const angle = round(lerp(u.angle, v.angle, t), 6);
+    const pair = t === 0 ? u.y : t === 1 ? v.y : u.y || v.y;
+    const out = ['of', pair ? x(t) + ' ' + y(t) : r(t)];
+    if (lerp(u.cw, v.cw, t) > 0) out.push('cw');
+    if (lerp(u.large, v.large, t) > 0) out.push('large');
+    if (angle) out.push('rotate', angle + 'deg');
+    return out.join(' ');
+  };
+};
+const commandPlan = (from, to) => {
+  const a = commandList(from), b = commandList(to);
+  if (!a || !b || a.fill !== b.fill || a.box !== b.box || a.commands.length !== b.commands.length) return null;
+  const commands = [];
+  for (let i = 0; i < a.commands.length; i++) {
+    const x = a.commands[i], y = b.commands[i], arc = x[0] === 'arc';
+    if (x[0] !== y[0] || (!arc && x.length !== y.length)) return null;
+    const parts = [];
+    for (let j = 0; j < (arc ? 4 : x.length); j++) {
+      if (x[j] === y[j]) parts.push(x[j]);
+      else {
+        const coordinate = coordinatePlan(x[j], y[j], false);
+        if (!coordinate) return null;
+        parts.push(coordinate);
+      }
+    }
+    if (arc) {
+      const flags = arcPlan(x, y);
+      if (!flags) return null;
+      parts.push(flags);
+    }
+    commands.push(parts);
+  }
+  return t => {
+    const text = commands.map(parts => parts.map(p => typeof p === 'string' ? p : p(t)).join(' '));
+    return 'shape(' + (a.fill ? 'evenodd ' : '') + text.join(', ') + ')' + a.box;
+  };
+};
+const pathPlan = (from, to, add = false) => {
+  const a = CSSP.pathData(from, true), b = CSSP.pathData(to, true);
+  if (!a || !b || a.fill !== b.fill || a.box !== b.box || a.segments.length !== b.segments.length) return null;
+  for (let i = 0; i < a.segments.length; i++) if (a.segments[i][0] !== b.segments[i][0]) return null;
+  const samples = a.segments.map(([cmd, args]) => [cmd, args.slice()]);
+  return t => {
+    for (let i = 0; i < samples.length; i++) {
+      const [cmd, args] = samples[i], x = a.segments[i][1], y = b.segments[i][1];
+      for (let j = 0; j < args.length; j++) {
+        const value = add ? x[j] + y[j] : lerp(x[j], y[j], t);
+        args[j] = cmd === 'A' && (j === 3 || j === 4) ? +(value >= 0.5) : value;
+      }
+    }
+    return CSSP.pathValue({segments:samples, fill:a.fill, box:a.box});
+  };
+};
 const addShape = (k, base, extra) => {
   if (k === 'offset-path' && base.startsWith('ray(')) {
     const ray = /^ray\((-?[\d.]+)deg(.*)$/;
@@ -541,17 +639,24 @@ const addShape = (k, base, extra) => {
     if (a && b && a[2] === b[2]) return 'ray(' + (+a[1] + +b[1]) + 'deg' + a[2];
     return extra;
   }
-  const plan = k === 'shape-margin' ? coordinatePlan(base, extra, true, true) : basicPlan(k, base, extra, true);
+  const plan = base.startsWith('path(') ? pathPlan(base, extra, true) :
+    k === 'shape-margin' ? coordinatePlan(base, extra, true, true) : basicPlan(k, base, extra, true);
   return plan ? plan(1) : extra;
 };
 // Text between a and b at p, or null when the two do not mix.
 // A radius is never below zero.
 const above0 = t => t.replace(/-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%)/g, '0');
+// Return undefined for other interpolation types, null for a discrete pair.
+const geometryPlan = (prop, a, b) => {
+  if (shapeProperty(prop)) {
+    if (a.startsWith('shape(') || b.startsWith('shape(')) return commandPlan(a, b);
+    if (/^(circle|ellipse|inset|polygon)\(/.test(a)) return basicPlan(prop, a, b);
+  } else if (prop !== 'd') return;
+  if (a.startsWith('path(') && b.startsWith('path(')) return pathPlan(a, b);
+};
 const mix = (prop, a, b, p) => {
-  if (shapeProperty(prop) && /^(circle|ellipse|inset|polygon)\(/.test(a)) {
-    const plan = basicPlan(prop, a, b);
-    return plan ? plan(p) : null;
-  }
+  const shape = geometryPlan(prop, a, b);
+  if (shape !== undefined) return shape && shape(p);
   const t = mixed(prop, a, b, p);
   // An overshooting easing can move a gap outside its allowed range.
   // Clamp the sampled length before it can be rejected as a declaration.
@@ -667,7 +772,12 @@ const readFrames = input => {
       last = out.offset;
     }
     if (!easing(out.easing)) throw new TypeError(`'${out.easing}' is not a valid value for easing`);
-    for (const k of Object.keys(f)) if (k !== 'offset' && k !== 'easing' && k !== 'composite' && k !== 'computedOffset') out.props[k] = str(f[k]);
+    for (const k of Object.keys(f)) {
+      if (k === 'offset' || k === 'easing' || k === 'composite' || k === 'computedOffset') continue;
+      const text = str(f[k]);
+      if (k === 'd' && !CSSP.parseLonghand(k, text)) continue;
+      out.props[k] = text;
+    }
     return out;
   });
   const at = frames.map(f => ({ at: f.offset }));
@@ -776,7 +886,7 @@ const tracksOf = s => {
       // Normalize equivalent shape commands once, before comparing
       // their control points and interpolating the coordinates.
       if (k === 'interpolate-size') continue;
-      let value = (k === 'clip-path' || k === 'shape-outside') && /^shape\(/i.test(v)
+      let value = shapeProperty(k) && /^shape\(/i.test(v)
         ? CSSP.parseLonghand(k, v) || v : v;
       if (shapeProperty(k) && COMPUTED.native(k)) value = shapeEndpoint(s.target, k, value);
       if (k.startsWith('--') && treeFunction.test(value)) value = registeredFrame(s.target, k, value);
@@ -848,8 +958,10 @@ const sampleInto = (a, out, sample) => {
     if (x.plan === undefined) {
       if (k === 'transform') x.plan = transformPlan(x.value, y.value);
       else if (k === 'shape-margin') x.plan = coordinatePlan(x.value, y.value, true, false);
-      else if (shapeProperty(k) && /^(circle|ellipse|inset|polygon)\(/.test(x.value))
-        x.plan = basicPlan(k, x.value, y.value) || (p => p < 0.5 ? x.value : y.value);
+      else if (shapeProperty(k) || k === 'd') {
+        const plan = geometryPlan(k, x.value, y.value);
+        x.plan = plan === null ? (p => p < 0.5 ? x.value : y.value) : plan || null;
+      }
       else if (k === 'opacity' && Number.isFinite(+x.value) && Number.isFinite(+y.value)) {
         const from = +x.value, delta = +y.value - from;
         x.plan = p => str(Math.round((from + delta * p) * 1e6) / 1e6);
