@@ -10,8 +10,8 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 196 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers the one command that accepts a request without implementing its behavior, `Target.setRemoteLocations`.
+- **Handler** covers all 197 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** is empty. Every pinned command now has an explicit handler.
 - **Missing** would indicate an unrecognized command. All pinned commands are now recognized.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
@@ -38,7 +38,7 @@ sessions.
 | Page | addScriptToEvaluateOnNewDocument, bringToFront, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | — | — |
 | Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runIfWaitingForDebugger, runScript, setAsyncCallStackDepth, setCustomObjectFormatterEnabled | — | — |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
-| Target | activateTarget, attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | setRemoteLocations | — |
+| Target | activateTarget, attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets, setRemoteLocations | — | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
 
 ## Service workers
@@ -64,6 +64,18 @@ deliver the original 401 response. A supplied answer retries this
 request once, preserving its method and body. Goose does not cache the
 answer for later requests or redirects. Proxy challenges, other schemes
 and cross-origin fetches are outside this support.
+
+## Remote target locations
+
+`Target.setRemoteLocations` validates `locations` (`{ host, port }[]`)
+and enforces the loopback-only loading policy (`127.0.0.1`, `localhost`,
+`::1`); non-loopback hosts return an explicit error. Configured loopback
+endpoints are polled via `/json/list` when target discovery is enabled,
+surfacing discovered targets through `Target.getTargets`,
+`Target.getTargetInfo`, `Target.targetCreated`,
+`Target.targetInfoChanged` and `Target.targetDestroyed`. Replacing the
+list or passing `[]` clears stale targets and stops polling; closing the
+CDP client tears down only that connection’s remote locations.
 
 ## Debugger startup
 

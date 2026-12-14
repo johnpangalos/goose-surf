@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtemp, rm} from 'node:fs/promises';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -64,6 +65,7 @@ try {
   const tabsOnly = process.argv.includes('--tabs');
   if (!tabsOnly) await checkStartup(send, events, until);
   if (!reference || tabsOnly) await checkTabs(send, until);
+  if (!reference && !tabsOnly) await checkRemoteLocations(send, events, addr);
 } finally {
   ws?.close();
   host.kill();
@@ -190,4 +192,57 @@ async function checkTabs(send, until) {
   assert.deepEqual(await d.evaluate(state),['visible',true,'BODY']);
   for (const tab of [d,a]) await send('Target.closeTarget',{targetId:tab.targetId});
   console.log('Foreground, background, child frame and per-client focus checks passed');
+}
+
+async function checkRemoteLocations(send, events, addr) {
+  let targetsA = [{ id: 'remote-a1', type: 'page', title: 'Alpha', url: 'http://127.0.0.1/a' }];
+  let targetsB = [{ id: 'remote-b1', type: 'page', title: 'Beta', url: 'http://127.0.0.1/b' }];
+  const mk = get => createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(req.url === '/json/list' ? get() : []));
+  });
+  const srvA = mk(() => targetsA), srvB = mk(() => targetsB);
+  await Promise.all([new Promise(r => srvA.listen(0, '127.0.0.1', r)), new Promise(r => srvB.listen(0, '127.0.0.1', r))]);
+  const portA = srvA.address().port, portB = srvB.address().port;
+  try {
+    // Reject invalid params and non-loopback hosts under the loading policy.
+    await assert.rejects(send('Target.setRemoteLocations', { locations: 'bad' }), /array/i);
+    await assert.rejects(send('Target.setRemoteLocations', { locations: [{ host: 'example.com', port: 9222 }] }), /loopback/i);
+
+    await send('Target.setDiscoverTargets', { discover: true });
+    const mark = events.length;
+    await send('Target.setRemoteLocations', { locations: [{ host: '127.0.0.1', port: portA }] });
+    assert.ok(events.slice(mark).some(e => e.method === 'Target.targetCreated' && e.params.targetInfo.targetId === 'remote-a1'));
+    const listedA = (await send('Target.getTargets')).targetInfos;
+    assert.ok(listedA.some(t => t.targetId === 'remote-a1' && t.title === 'Alpha'));
+    assert.equal((await send('Target.getTargetInfo', { targetId: 'remote-a1' })).targetInfo.url, 'http://127.0.0.1/a');
+
+    // A second independent CDP connection does not see the first connection's remote locations.
+    const ws2 = new WebSocket(addr);
+    await once(ws2, 'open');
+    const targets2 = await new Promise((resolve, reject) => {
+      ws2.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id === 1) resolve(m.result.targetInfos); };
+      ws2.onerror = reject;
+      ws2.send(JSON.stringify({ id: 1, method: 'Target.getTargets', params: {} }));
+    });
+    ws2.close();
+    assert.ok(!targets2.some(t => t.targetId === 'remote-a1'));
+
+    // Replace location A with B: A is destroyed, B is created.
+    const mark2 = events.length;
+    await send('Target.setRemoteLocations', { locations: [{ host: 'localhost', port: portB }] });
+    assert.ok(events.slice(mark2).some(e => e.method === 'Target.targetDestroyed' && e.params.targetId === 'remote-a1'));
+    assert.ok(events.slice(mark2).some(e => e.method === 'Target.targetCreated' && e.params.targetInfo.targetId === 'remote-b1'));
+
+    // Empty list clears all remote targets.
+    const mark3 = events.length;
+    await send('Target.setRemoteLocations', { locations: [] });
+    assert.ok(events.slice(mark3).some(e => e.method === 'Target.targetDestroyed' && e.params.targetId === 'remote-b1'));
+    assert.ok(!(await send('Target.getTargets')).targetInfos.some(t => t.targetId === 'remote-b1'));
+    await send('Target.setDiscoverTargets', { discover: false });
+    console.log('Target.setRemoteLocations discovery, replacement, clearing and isolation passed');
+  } finally {
+    srvA.close();
+    srvB.close();
+  }
 }

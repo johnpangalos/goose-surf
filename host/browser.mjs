@@ -133,6 +133,11 @@ export class Browser {
   #autoAttach = new Map(); // browser session -> pause new page targets
   #automatic = new Map(); // child session -> auto-attach owner
   #discover = false;
+  #remoteLocations = [];
+  #remoteTargets = new Map(); // targetId -> TargetInfo
+  #remoteTimer = null;
+  #remoteSeq = 0;
+  #closed = false;
 
   constructor({ program, assets, send }) {
     this.program = program;
@@ -145,9 +150,96 @@ export class Browser {
   // An event of the browser, for the sessions that see all targets.
   emit(method, params) { if (this.#discover) this.send({ method, params }); }
   close() {
+    this.#closed = true;
+    clearTimeout(this.#remoteTimer);
+    this.#remoteTimer = null;
+    this.#remoteLocations = [];
+    this.#remoteTargets.clear();
     for (const c of this.#contexts.values()) { c.shared?.close(); c.services?.close(); }
     for (const p of this.#pages.values()) p.close();
     this.#pages.clear();
+  }
+  #stopRemotePoll() {
+    clearTimeout(this.#remoteTimer);
+    this.#remoteTimer = null;
+  }
+  async #syncRemoteTargets(seq) {
+    if (this.#closed || seq !== this.#remoteSeq) return;
+    const locations = this.#remoteLocations.slice();
+    const found = new Map();
+    for (const { host, port } of locations) {
+      if (this.#closed || seq !== this.#remoteSeq) return;
+      const hostPart = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 2000);
+      try {
+        const r = await fetch(`http://${hostPart}:${port}/json/list`, { method: 'GET', headers: [], signal: ac.signal });
+        if (!r.ok) { await r.body?.cancel(); continue; }
+        const parts = [];
+        if (r.body) for await (const chunk of r.body) parts.push(Buffer.from(chunk));
+        const list = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (!item || typeof item !== 'object' || item.id == null) continue;
+          const targetId = String(item.id);
+          if (this.#pages.has(targetId) || found.has(targetId)) continue;
+          found.set(targetId, {
+            targetId,
+            type: typeof item.type === 'string' ? item.type : 'page',
+            title: typeof item.title === 'string' ? item.title : '',
+            url: typeof item.url === 'string' ? item.url : '',
+            attached: false,
+            canAccessOpener: false,
+          });
+        }
+      } catch {}
+      finally { clearTimeout(timer); }
+    }
+    if (this.#closed || seq !== this.#remoteSeq) return;
+    for (const [id, info] of found) {
+      const prev = this.#remoteTargets.get(id);
+      this.#remoteTargets.set(id, info);
+      if (!prev) this.emit('Target.targetCreated', { targetInfo: info });
+      else if (prev.title !== info.title || prev.url !== info.url || prev.type !== info.type)
+        this.emit('Target.targetInfoChanged', { targetInfo: info });
+    }
+    for (const id of [...this.#remoteTargets.keys()]) {
+      if (!found.has(id)) {
+        this.#remoteTargets.delete(id);
+        this.emit('Target.targetDestroyed', { targetId: id });
+      }
+    }
+    if (this.#discover && this.#remoteLocations.length && seq === this.#remoteSeq && !this.#closed) {
+      this.#stopRemotePoll();
+      this.#remoteTimer = setTimeout(() => { this.#syncRemoteTargets(seq); }, 1000);
+    }
+  }
+  async #setRemoteLocations(locations) {
+    if (!Array.isArray(locations))
+      throw Object.assign(new Error('locations must be an array'), { code: -32602 });
+    const parsed = [], seen = new Set();
+    for (const entry of locations) {
+      if (!entry || typeof entry !== 'object' || typeof entry.host !== 'string' || !entry.host.trim() ||
+          !Number.isInteger(entry.port) || entry.port < 1 || entry.port > 65535)
+        throw Object.assign(new Error('Each remote location must have a host string and integer port 1-65535'), { code: -32602 });
+      const host = entry.host.trim().toLowerCase();
+      if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host))
+        throw Object.assign(new Error(`Target.setRemoteLocations only supports loopback hosts under the local loading policy: ${entry.host}`), { code: -32000 });
+      const key = `${host}:${entry.port}`;
+      if (!seen.has(key)) { seen.add(key); parsed.push({ host, port: entry.port }); }
+    }
+    this.#stopRemotePoll();
+    this.#remoteLocations = parsed;
+    const seq = ++this.#remoteSeq;
+    if (!parsed.length) {
+      for (const id of [...this.#remoteTargets.keys()]) {
+        this.#remoteTargets.delete(id);
+        this.emit('Target.targetDestroyed', { targetId: id });
+      }
+      return {};
+    }
+    await this.#syncRemoteTargets(seq);
+    return {};
   }
 
   #context(id) {
@@ -560,8 +652,17 @@ export class Browser {
       case 'Browser.setDownloadBehavior': this.#context(p.browserContextId).downloads = p; return {};
       case 'Browser.cancelDownload': return {};
       case 'Target.setDiscoverTargets':
-        this.#discover = p.discover;
-        if (p.discover) for (const q of this.#pages.values()) this.emit('Target.targetCreated', { targetInfo: q.info });
+        this.#discover = !!p.discover;
+        if (this.#discover) {
+          for (const q of this.#pages.values()) this.emit('Target.targetCreated', { targetInfo: q.info });
+          for (const info of this.#remoteTargets.values()) this.emit('Target.targetCreated', { targetInfo: info });
+          if (this.#remoteLocations.length) {
+            const seq = ++this.#remoteSeq;
+            return this.#syncRemoteTargets(seq).then(() => ({}));
+          }
+        } else {
+          this.#stopRemotePoll();
+        }
         return {};
       case 'Target.setAutoAttach': {
         const owner = sessionId ?? null;
@@ -587,9 +688,9 @@ export class Browser {
         }
         return {};
       }
-      case 'Target.getTargets': return { targetInfos: [...this.#pages.values()].map(q => q.info) };
+      case 'Target.getTargets': return { targetInfos: [...[...this.#pages.values()].map(q => q.info), ...this.#remoteTargets.values()] };
       case 'Target.getTargetInfo':
-        if (p.targetId) return { targetInfo: this.#page(p.targetId).info };
+        if (p.targetId) return { targetInfo: this.#remoteTargets.get(p.targetId) ?? this.#page(p.targetId).info };
         return { targetInfo: page?.info ?? { targetId: 'browser', type: 'browser', title: '', url: '', attached: true, canAccessOpener: false } };
       case 'Target.createBrowserContext': { const c = new Context(newId()); this.#contexts.set(c.id, c); return { browserContextId: c.id }; }
       case 'Target.getBrowserContexts': return { browserContextIds: [...this.#contexts.keys()].filter(k => k !== this.#default.id), defaultBrowserContextId: this.#default.id };
@@ -612,7 +713,7 @@ export class Browser {
         const tab = this.#page(p.targetId);
         return tab.tabs.activate(tab);
       }
-      case 'Target.setRemoteLocations': return {};
+      case 'Target.setRemoteLocations': return this.#setRemoteLocations(p.locations);
       case 'Storage.getCookies': return { cookies: this.#context(p.browserContextId ?? page?.context.id).cookies.list() };
       case 'Storage.setCookies': return this.setCookies(this.#context(p.browserContextId ?? page?.context.id), p.cookies);
       case 'Storage.clearCookies': { const c = this.#context(p.browserContextId ?? page?.context.id); c.cookies.clear(); this.cookiesChanged(c); return {}; }
