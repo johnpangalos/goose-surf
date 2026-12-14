@@ -70,7 +70,7 @@ export class Frame {
   #start() {
     const { browser } = this.page;
     const popup = this.main && this.page.popup;
-    const owner = popup && browser.page(this.page.opener)?.main;
+    const owner = popup && this.page.openerFrame;
     const localPopup = !!popup && owner?.engine === popup.engine && this.origin === popup.origin && !this.opaque;
     const shared = localPopup || (!!this.place && this.#sharesOrigin());
     if (this.engine && !this.engine.hasPopups && (this.engine instanceof Seat) === shared) return;
@@ -107,6 +107,14 @@ export class Frame {
   close(reason) {
     if (this.#closed) return;
     this.#closed = true;
+    // Both sides outlive individual documents. Only dropping the frame
+    // severs the link to an auxiliary browsing context.
+    if (this.main) this.page.openerFrame?.windowEvent(this, { type: 'closed' });
+    for (const popup of this.#windows.values()) {
+      popup.main.windowEvent(this, { type: 'closed' });
+      popup.openerReachable = false;
+    }
+    this.#windows.clear();
     this.#leave(reason);
     this.engine?.kill();
     this.page.abandon(this);
@@ -154,8 +162,14 @@ export class Frame {
     else if (m.dialog) this.page.openDialog(this, m);
   }
   #navigationStart = 0;
+  // The opener can use the initial empty document immediately. Exposing
+  // its URL or load to an attaching CDP client would signal that the
+  // requested document is ready, even before response headers arrive.
+  opening = false;
+  get targetURL() { return this.opening ? '' : this.url; }
   #initialBlank = false;
   #reached(name) {
+    if (this.opening) return;
     if (this.navigationPhases) {
       const elapsed = performance.now() - this.#navigationStart;
       if (name === 'DOMContentLoaded') this.navigationPhases.domContentLoadedMs = elapsed;
@@ -184,12 +198,13 @@ export class Frame {
     for (const [id, domains] of this.page.sessions) if (domains.has('lifecycle')) this.page.browser.send({ method: 'Page.lifecycleEvent', params, sessionId: id });
   }
   replayLifecycle(sessionId) {
+    if (this.opening) return;
     for (const name of this.#lifecycle) this.page.browser.send({ method: 'Page.lifecycleEvent', params: { frameId: this.id, loaderId: this.loaderId, name, timestamp: now() }, sessionId });
   }
   // networkIdle follows half a second without requests after load.
   networkChanged() {
     clearTimeout(this.#idleTimer);
-    if (this.#closed || this.page.network.busy(this) || !this.#lifecycle.includes('load') || this.#lifecycle.includes('networkIdle')) return;
+    if (this.#closed || this.opening || this.page.network.busy(this) || !this.#lifecycle.includes('load') || this.#lifecycle.includes('networkIdle')) return;
     this.#idleTimer = setTimeout(() => { this.#mark('networkAlmostIdle'); this.#mark('networkIdle'); }, 500);
   }
   async refreshTitle() {
@@ -226,7 +241,7 @@ export class Frame {
         this.#soon(() => this.reload());
         break;
       case 'history': if (!this.main && !this.allows('top-navigation')) break; this.#soon(() => page.main.traverse(page.main.at + data.delta).catch(() => {})); break;
-      case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(page, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
+      case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(this, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
       case 'close': if (page.opener && this.main) page.browser.closePage(page); break;
       case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
@@ -298,20 +313,21 @@ export class Frame {
       case 'top': return this.page.main;
       case 'frame': return this.children.get(Number(n));
       case 'popup': return this.#windows.get(Number(n))?.main;
-      case 'opener': return this.page.browser.page(this.page.opener)?.main;
+      case 'opener': return this.page.openerFrame;
     }
   }
   #nameOf(other) {
     if (other === this.parent) return 'parent';
     if (other.parent === this) return `frame:${other.key}`;
     if (other === this.page.main) return 'top';
-    if (other.page.id === this.page.opener) return 'opener';
+    if (other.page.id === this.page.opener && other.number === this.page.openerNumber) return 'opener';
     for (const [n, p] of this.#windows) if (p === other.page) return `popup:${n}`;
     return null;
   }
   // Another window did something this document can notice.
   windowEvent(other, event) {
     const from = this.#nameOf(other);
+    if (event.type === 'closed' && from?.startsWith('popup:')) this.#windows.delete(Number(from.slice(6)));
     if (!this.#closed && (from || event.type === 'message')) this.engine?.fetched(-1, { window: { ...event, from } });
   }
   #toWindow({ to, type, ...data }) {
@@ -327,7 +343,7 @@ export class Frame {
   #mayNavigate(other) {
     if (!this.sandbox) return true;
     for (let f = other; f; f = f.parent) if (f === this) return true;
-    if (other.page !== this.page) return this.allows('popups');
+    if (other.page !== this.page) return other.page.openerFrame === this && this.allows('popups');
     return other.main && this.allows('top-navigation');
   }
   #frame({ key, url, html, place, first, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
@@ -420,7 +436,7 @@ export class Frame {
     page.emit('Page', 'Page.frameStartedNavigating', { frameId: this.id, url, loaderId, navigationType: history ? 'historyDifferentDocument' : 'differentDocument' });
     page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
     const stop = errorText => {
-      if (!this.main && errorText !== 'net::ERR_ABORTED') this.commit({ url: 'chrome-error://chromewebdata/', html: '', mime: 'text/html', loaderId, replace: true });
+      if ((!this.main || this.opening) && errorText !== 'net::ERR_ABORTED') this.commit({ url: 'chrome-error://chromewebdata/', html: '', mime: 'text/html', loaderId, replace: true });
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
@@ -528,11 +544,18 @@ export class Frame {
   // Replaces the document.
   commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, refresh, streaming = false }) {
     const { page } = this;
+    this.opening = false;
     this.navigationPhases = this.memoryBaseline = null;
     page.dropDialog(this);
     page.clearTools(this);
     this.#leave('navigated', streaming ? loaderId : undefined);
-    this.#windows.clear();
+    // Window proxies belong to the document, but a popup can still
+    // post back to its opener after the opener navigates. Keep those
+    // routes separate from the new document's positive window numbers.
+    if (this.#windows.size) {
+      let key = 0;
+      this.#windows = new Map([...this.#windows.values()].map(child => [--key, child]));
+    }
     if (!this.main && this.base) page.dropContexts(this);
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
     // a frame's first document is in whatever sandbox its element says
@@ -567,7 +590,7 @@ export class Frame {
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
-        referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
+        referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         histLen: page.main.history.length, histIndex: page.main.at, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
         hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
@@ -609,7 +632,7 @@ export class Frame {
   describe() {
     const http = /^https?:/.test(this.site);
     return {
-      id: this.id, ...(this.parent ? { parentId: this.parent.id, name: this.name } : {}), loaderId: this.loaderId, url: this.url.split('#')[0], ...(this.url.includes('#') ? { urlFragment: '#' + this.url.split('#').slice(1).join('#') } : {}),
+      id: this.id, ...(this.parent ? { parentId: this.parent.id, name: this.name } : {}), loaderId: this.loaderId, url: this.targetURL.split('#')[0], ...(this.targetURL.includes('#') ? { urlFragment: '#' + this.url.split('#').slice(1).join('#') } : {}),
       domainAndRegistry: '', securityOrigin: http ? new URL(this.site).origin : '://', mimeType: this.mime,
       secureContextType: 'Secure', crossOriginIsolatedContextType: 'NotIsolated', gatedAPIFeatures: [],
     };

@@ -347,6 +347,9 @@ recursive fn handle(es: Es&, line: const u8[:]) -> bool {
     } else if str_eq_ascii(es, t, "enter") {
         enter(es, msg);
     } else if str_eq_ascii(es, t, "leave") {
+        // A popup can keep this process alive after the opener navigates.
+        // Retire the opener's DOM too, so messages use its new window.
+        if es.realm == 0 && !es.realms[0].gone { hook0(es, "leave"); }
         realm_end(es, es.realm);
     }
     return false;

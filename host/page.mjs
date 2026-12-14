@@ -126,11 +126,17 @@ export class Page {
       frame.hook('visibility', {hidden:this.hidden, blurred:this.tabBlurred, emulation}).catch(()=>{});
   }
 
+  // A popup can be opened by a subframe. Resolve its stable frame
+  // number on demand so the popup cannot keep a removed frame alive.
+  get openerFrame() {
+    const parent = this.openerReachable && this.browser.page(this.opener);
+    return parent ? parent.#frames.get(this.openerNumber) : undefined;
+  }
   get id() { return this.main.id; }
   get url() { return this.main.url; }
   get info() {
-    const { title, url } = this.main;
-    return { targetId: this.id, type: 'page', title: title || url, url, attached: this.sessions.size > 0, canAccessOpener: this.openerReachable, ...(this.opener ? { openerId: this.opener } : {}), browserContextId: this.context.id };
+    const { title, targetURL: url } = this.main;
+    return { targetId: this.id, type: 'page', title: title || url, url, attached: this.sessions.size > 0, canAccessOpener: this.openerReachable, ...(this.opener ? { openerId: this.opener, openerFrameId: this.openerFrameId } : {}), browserContextId: this.context.id };
   }
   close() {
     if (this.#closed) return;
@@ -264,9 +270,6 @@ export class Page {
   }
   infoChanged() { if (this.main) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
   cookiesChanged(from) { for (const f of this.main.tree()) if (f !== from && !f.opaque && /^https?:/.test(f.site)) f.engine?.fetched(-1, { cookies: this.context.cookies.forScript(f.site) }); }
-  // Another page has closed.
-  pageClosed(page) { this.main.windowEvent(page.main, { type: 'closed' }); }
-
   // ------------------------------------------------------------ frames
   adopt(frame) { this.#frames.set(this.#nextFrame, frame); return this.#nextFrame++; }
   abandon(frame) {

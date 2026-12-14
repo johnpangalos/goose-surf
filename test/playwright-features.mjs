@@ -5169,6 +5169,40 @@ T.initScripts = async ({ page }) => {
   await page.goto(base + '/');
   assert.deepEqual(await page.evaluate(() => [early, arg.x]), ['loading', 1]);
 };
+T.popupOrigin = async ({page}) => {
+  for (const flags of [
+    'allow-scripts allow-popups',
+    'allow-scripts allow-popups allow-popups-to-escape-sandbox',
+    'allow-scripts allow-popups allow-same-origin',
+  ]) {
+    await page.goto(base + '/');
+    const [popup] = await Promise.all([page.waitForEvent('popup'), page.evaluate(flags => {
+      window.received = [];
+      const frame = document.createElement('iframe');
+      frame.id = 'sender';
+      frame.sandbox = flags;
+      window.onmessage = e => received.push([e.source === frame.contentWindow, e.data]);
+      frame.srcdoc = `<script>
+        window.onmessage = e => parent.postMessage([e.data, e.source === child], '*');
+        const child = open('/two');
+      </script>`;
+      document.body.appendChild(frame);
+    }, flags)]);
+    try {
+      await popup.waitForURL('**/two');
+      const sent = await popup.evaluate(() => {
+        opener.postMessage('reply','*');
+        return [!!opener, window.origin];
+      });
+      await page.waitForFunction(() => received.length);
+      assert.deepEqual(sent, [true, flags === 'allow-scripts allow-popups' ? 'null' : base]);
+      assert.deepEqual(await page.evaluate(() => received), [[true,['reply',true]]]);
+      await page.evaluate(() => document.getElementById('sender').remove());
+      await popup.waitForFunction(() => window.opener === null);
+    } finally {await popup.close()}
+  }
+};
+
 T.popupAdoption = async ({page}) => {
   await page.goto(base);
   const [popup, initial] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => {
@@ -5202,7 +5236,16 @@ T.popupAdoption = async ({page}) => {
     assert.equal(await popup.evaluate(()=>sessionStorage.getItem('test')),'popup');
     await page.goto(base+'/two');
     assert.equal(await popup.evaluate(()=>document.title),'Two');
+    await page.evaluate(() => {
+      window.onmessage = e => e.source.postMessage('reply to ' + e.data, e.origin);
+    });
+    await popup.evaluate(() => {
+      window.onmessage = e => { if (e.source === opener) window.reply = e.data; };
+      opener.postMessage('popup', '*');
+    });
+    await popup.waitForFunction(() => window.reply === 'reply to popup');
     await page.close();
+    await popup.waitForFunction(() => window.opener === null);
     assert.equal(await popup.evaluate(()=>sessionStorage.getItem('test')),'popup');
     await popup.goto(base+'/');
     assert.equal(await popup.title(),'Home');
@@ -5210,13 +5253,26 @@ T.popupAdoption = async ({page}) => {
 };
 T.popups = async ({ page }) => {
   await page.goto(base + '/');
+  // Let the initial empty document finish while the response is pending.
+  await page.context().route(base + '/two', async route => {
+    await new Promise(resolve => setTimeout(resolve, 85));
+    await route.continue();
+  });
   const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('#blank')]);
+  assert.equal(popup.url(), base + '/two');
   await popup.waitForLoadState();
   assert.equal(await popup.title(), 'Two');
   await popup.close();
   const [w] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open('/two'); })]);
-  await w.waitForURL('**/two');
+  assert.equal(w.url(), base + '/two');
   await w.close();
+  const [blank] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => {
+    const aux = open('');
+    aux.document.write('<title>First</title>');
+    aux.document.close();
+  })]);
+  assert.equal(await blank.title(), 'First');
+  await blank.close();
 };
 T.files = async ({ page }) => {
   await page.setContent('<input type=file id=f multiple><pre id=o></pre><script>f.onchange=async()=>{o.textContent=(await Promise.all([...f.files].map(async x=>x.name+":"+await x.text()))).join()}</script>');

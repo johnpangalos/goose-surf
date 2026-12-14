@@ -193,20 +193,24 @@ export class Browser {
     if (!tabs.pages.length) windows.push(tabs);
     const background = !!opening.background && tabs.pages.length > 0;
     const page = new Page(this, context, { ...opening, tabs, background });
+    const navigate = url && url !== 'about:blank';
+    if (opening.opener && navigate) page.main.opening = true;
     tabs.add(page);
     this.#pages.set(page.id, page);
     this.emit('Target.targetCreated', { targetInfo: page.info });
     for (const [parent,wait] of this.#autoAttach) this.attach(page,wait,parent,true);
-    if (url && url !== 'about:blank') page.main.navigate(url).catch(() => {});
+    if (navigate) page.main.navigate(url).catch(() => {});
     return page;
   }
   page(id) { return this.#pages.get(id); }
-  openPopup(page, { url, noopener, place }, sandboxFlags = null) {
-    const opening = {tabs:page.tabs, opener:page.id, openerReachable:!noopener, sandboxFlags};
+  openPopup(frame, { url, noopener, place }, sandboxFlags = null) {
+    const {page} = frame;
+    const opening = {tabs:page.tabs, opener:page.id, openerNumber:frame.number, openerFrameId:frame.id,
+      openerReachable:!noopener, sandboxFlags};
     if (!noopener) {
       opening.sessionStorage = new Map([...page.sessionStorage].map(([key,values]) => [key,new Map(values)]));
-      if (place && !sandboxFlags && page.main.origin !== 'null' && page.main.engine instanceof Engine)
-        opening.popup = {place, engine:page.main.engine, origin:page.main.origin, site:page.main.site};
+      if (place && !sandboxFlags && frame.origin !== 'null' && frame.engine instanceof Engine)
+        opening.popup = {place, engine:frame.engine, origin:frame.origin, site:frame.site};
     }
     return this.#create(page.context, url, opening);
   }
@@ -220,7 +224,6 @@ export class Browser {
       windows.splice(windows.indexOf(page.tabs), 1);
     }
     for (const id of [...page.sessions.keys()]) this.detach(id);
-    for (const q of this.#pages.values()) q.pageClosed(page);
     this.emit('Target.targetDestroyed', { targetId: page.id });
     return true;
   }

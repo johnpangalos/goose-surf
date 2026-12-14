@@ -180,7 +180,10 @@ expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus'
 const otherWindow = (id, url, w = {}) => {
   Object.setPrototypeOf(w, Window.prototype);
   const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
-  const go = u => tell('navigate', { url: new URL(str(u), K.baseURL()).href });
+  const go = u => {
+    if (id.startsWith('popup:')) checkPopupNavigation(G);
+    tell('navigate', { url: new URL(str(u), K.baseURL()).href });
+  };
   const loc = {
     get href() {
       if (inside) fail('SecurityError', 'Cannot read the location of a cross-origin frame');
@@ -216,7 +219,7 @@ K.windowEvent = m => {
       break;
     }
   }
-  if (m.type === 'closed') { if (m.from) K.gone.add(m.from); }
+  if (m.type === 'closed') { if (m.from) { K.gone.add(m.from); windows.delete(m.from); } }
   else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) deliver(G, unwire(m.data), { origin: m.origin, source: m.from ? windowNamed(m.from) : null });
 };
 let windowSeq = 0;
@@ -476,7 +479,18 @@ K.runURL = (url, initial = false) => {
     } else if (initial) finishLoad();
   });
 };
+// A same-origin child may have a reference to another window's popup.
+// Its own allow-popups flag only permits it to navigate popups it opened.
+const checkPopupNavigation = opener => {
+  if (!treeState.sandboxed) return;
+  const caller = $.incumbent();
+  if (caller === G || caller === opener) return;
+  const frame = treeState.sandboxed.get(caller);
+  if (!frame || (localPopup && frame.may('top-navigation') && frame.top() === G)) return;
+  fail('SecurityError', 'This sandboxed document did not open the popup.');
+};
 const goTo = (u, replace, source = null, user = false) => {
+  if (localPopup) checkPopupNavigation(embedder.window());
   let t;
   try { t = new URL(str(u), K.baseURL()); } catch { fail('SyntaxError', `'${u}' is not a valid URL.`); }
   if (t.protocol === 'javascript:') { K.runURL(t.href); return; }
@@ -1256,7 +1270,9 @@ K.start = (url, html, o) => {
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
   originTicks = $.clockTicks();
-  K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null; const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null;
+  if (K.sandbox && embedder) (treeState.sandboxed ??= new WeakMap()).set(G, K);
+  const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');
   // Only process initial text directives in a top-level browsing context.
