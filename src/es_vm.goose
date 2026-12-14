@@ -746,11 +746,28 @@ fn truncate_indices(es: Es&, o: i64, n: i64) -> i64 {
     }
     return limit;
 }
-recursive fn set_length(es: Es&, o: i64, v: Val) -> bool {
+// ArraySetLength converts the same value to uint32 and to number.
+// An object can run a different conversion or freeze the array each time.
+recursive fn array_length_value(es: Es&, v: Val) -> i64, bool {
     let n, ok = to_number(es, v);
+    if !ok { return 0, false; }
+    if v.k == VK_OBJ {
+        let other, converted = to_number(es, v);
+        if !converted { return 0, false; }
+        let length = to_uint32(n);
+        if other != (length as f64) { return 0, throw_range(es, "Invalid array length"); }
+        return length, true;
+    }
+    if n < 0.0 || n != floor(n) || n > 4294967295.0 { return 0, throw_range(es, "Invalid array length"); }
+    return n as! i64, true;
+}
+recursive fn set_length(es: Es&, o: i64, v: Val) -> bool {
+    let len, ok = array_length_value(es, v);
     if !ok { return false; }
-    if n < 0.0 || n != floor(n) || n > 4294967295.0 { return throw_range(es, "Invalid array length"); }
-    let len = n as! i64;
+    if v.k == VK_OBJ && (pv_k(es.objs[o].pv) == VK_BOOL || pv_r(es.objs[o].pv) != 0) {
+        es.set_failed = len != es.objs[o].el_len;
+        return true;
+    }
     if len < es.objs[o].el_len {
         let limit = if es.objs[o].count > 0 || es.objs[o].seed_idx >= 0 { truncate_indices(es, o, len) } else { len };
         el_truncate(es, o, limit);
@@ -791,6 +808,14 @@ recursive fn proxy_receive(es: Es&, p: i64, key: i64, v: Val) -> bool {
     if done && !accepted { es.set_failed = true; }
     return done;
 }
+// A boxed string has virtual, non-writable own properties for its
+// length and each code unit, even when used as another object's prototype.
+fn string_own_index(es: const Es&, o: i64, key: i64) -> bool {
+    if key == A_LENGTH { return true; }
+    if key_is_sym(key) { return false; }
+    let i = str_index(es, key);
+    return i >= 0 && i < es.strs[pv_r(es.objs[o].pv)].len;
+}
 // [[Set]]; returns false on exception.
 recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool {
     let cls = es.objs[obj].cls;
@@ -821,6 +846,7 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
     var depth = 0;
     while o >= 0 {
         if o != obj && es.objs[o].cls == OC_PROXY { return proxy_set(es, o, key, v, receiver); }
+        if es.objs[o].cls == OC_STRING && string_own_index(es, o, key) { es.set_failed = true; return true; }
         if o != obj && has_elements(es, o) && !key_is_sym(key) {
             let idx = str_index(es, key);
             if idx >= 0 && el_get(es, o, idx).k != VK_HOLE {
@@ -874,6 +900,7 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
             return ok;
         }
     }
+    if es.objs[r].cls == OC_STRING && string_own_index(es, r, key) { es.set_failed = true; return true; }
     let p = own(es, r, key);
     if p >= 0 {
         if (es.props[p].flags & (PF_ACCESSOR | PF_WRITE)) == PF_WRITE { es.props[p].v = val_pack(v); }

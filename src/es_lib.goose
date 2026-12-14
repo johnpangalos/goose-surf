@@ -372,6 +372,17 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     def_fn(es, P_ARRAY, "with", 346, 2);
     def_fn(es, P_ARRAY, "toLocaleString", 347, 0);
 
+    let excluded = obj_new(es, -1, OC_PLAIN);
+    let list = "at copyWithin entries fill find findIndex findLast findLastIndex flat flatMap includes keys toReversed toSorted toSpliced values";
+    var left = 0;
+    for i in list.len + 1 {
+        if i == list.len || list[i] == ' ' {
+            put_prop(es, excluded, atom(es, list[left..i]), v_bool(true), PF_DEFAULT);
+            left = i + 1;
+        }
+    }
+    put_prop(es, P_ARRAY, key_sym(SYM_UNSCOPABLES), v_obj(excluded), PF_CONF);
+
     // String
     let c_string = def_ctor(es, "String", 400, 1, P_STRING);
     def_fn(es, c_string, "fromCharCode", 401, 1);
@@ -900,17 +911,22 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
     }
     // A read-only length prevents extensions but leaves existing elements writable.
     if cls == OC_ARRAY && key == A_LENGTH {
+        var len = 0;
+        if has_value {
+            let value, converted = array_length_value(es, d[2]);
+            if !converted { return false, false; }
+            len = value;
+        }
         if has_get || has_set || (has_c && truthy(es, d[1])) || (has_e && truthy(es, d[0])) { return false, true; }
         if pv_k(es.objs[o].pv) == VK_BOOL || pv_r(es.objs[o].pv) != 0 {
             if has_w && truthy(es, d[3]) { return false, true; }
             if !has_value { return true, true; }
-            let n, ok = to_number(es, d[2]);
-            return ok && n == (es.objs[o].el_len as f64), ok;
+            return len == es.objs[o].el_len, true;
         }
         var accepted = true;
         if has_value {
             es.set_failed = false;
-            if !set_length(es, o, d[2]) { return false, false; }
+            if !set_length(es, o, v_int(len)) { return false, false; }
             accepted = !es.set_failed;
             es.set_failed = false;
         }
@@ -1352,16 +1368,25 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if !has_own(es, o, key) { return v_bool(false), true; }
             return v_bool(own_enumerable(es, o, key)), true;
         },
-        133, 134 => {
+        134 => {
+            let method, read = get(es, this, A_TO_STRING);
+            if !read { return v_undef(), false; }
+            return call0(es, method, this);
+        },
+        133 => {
             if this.k == VK_UNDEF { return v_str(atom(es, "[object Undefined]")), true; }
             if this.k == VK_NULL { return v_str(atom(es, "[object Null]")), true; }
             let o, ok = to_object(es, this);
             if !ok { return v_undef(), false; }
+            // IsArray unwraps proxies before the observable @@toStringTag lookup.
+            let is_array, valid = array_receiver(es, v_obj(o));
+            if !valid { return v_undef(), false; }
             let tag, ok2 = get(es, v_obj(o), key_sym(SYM_TO_STRING_TAG));
             if !ok2 { return v_undef(), false; }
             var b: u8[>..] = [];
             b.append("[object ");
             if tag.k == VK_STR { str_utf8(es, tag.r, b); }
+            else if is_array { b.append("Array"); }
             else { b.append(obj_class_name(es, o)); }
             b.push(']');
             return v_str(atom(es, b[..])), true;
@@ -1784,9 +1809,9 @@ recursive fn merge_sort(es: Es&, vb: i64, tb: i64, lo: i64, hi: i64, cmp: Val) -
     return true;
 }
 
-recursive fn join_array(es: Es&, o: Val, sep: i64, len: i64) -> Val, bool {
+recursive fn join_array(es: Es&, o: Val, sep: i64, len: i64, locale: bool, locales: Val, options: Val) -> Val, bool {
     let mark = es.ktmp.len;
-    let dense = o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY && es.objs[o.r].el_len <= es.objs[o.r].el_cap &&
+    var dense = !locale && o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY && es.objs[o.r].el_len <= es.objs[o.r].el_cap &&
         es.objs[o.r].count == 0 && es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es);
     for i in len {
         var v = v_undef();
@@ -1799,7 +1824,24 @@ recursive fn join_array(es: Es&, o: Val, sep: i64, len: i64) -> Val, bool {
             v = gv;
         }
         if is_nullish(v) { es.ktmp.push(A_EMPTY); continue; }
+        if locale {
+            let method, read = get(es, v, atom(es, "toLocaleString"));
+            if !read { es.ktmp.resize(mark); return v_undef(), false; }
+            // The browser installs Intl with its web bindings. Standalone
+            // Array.toLocaleString calls each method without arguments.
+            if es.web_methods >= 0 {
+                let value, called = call2(es, method, v, locales, options);
+                if !called { es.ktmp.resize(mark); return v_undef(), false; }
+                v = value;
+            } else {
+                let value, called = call0(es, method, v);
+                if !called { es.ktmp.resize(mark); return v_undef(), false; }
+                v = value;
+            }
+        }
         if v.k == VK_STR { es.ktmp.push(v.r); continue; }
+        // Conversion can install an indexed getter or change the backing store.
+        if v.k == VK_OBJ { dense = false; }
         let s, ok3 = to_string(es, v);
         if !ok3 { es.ktmp.resize(mark); return v_undef(), false; }
         es.ktmp.push(s);
@@ -1916,9 +1958,6 @@ recursive fn splice_generic(es: Es&, receiver: Val, len: i64, start: i64, del: i
     if !set(es, v_obj(o), A_LENGTH, v_int(len - del + items)) { return v_undef(), false; }
     return v_obj(removed), true;
 }
-fn array_species_method(id: i64) -> bool {
-    return id == 314 || id == 315 || id == 316 || id == 326 || id == 327 || id == 334 || id == 335;
-}
 recursive fn native_array(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     es.set_failed = false;
     let v, ok = native_array_impl(es, id, f, this, ab, argc, construct, nt);
@@ -2022,7 +2061,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
     // prototype methods
     if is_nullish(this) { throw_type(es, "Array.prototype method called on null or undefined"); return v_undef(), false; }
     var o = this;
-    if o.k != VK_OBJ && (array_species_method(id) || id == 312 || id == 313) {
+    if o.k != VK_OBJ {
         let obj, boxed = to_object(es, o);
         if !boxed { return v_undef(), false; }
         o = v_obj(obj);
@@ -2040,9 +2079,12 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             }
             let len, ok = len_of(es, o);
             if !ok { return v_undef(), false; }
-            for i in argc { if !set_index(es, o, (len + i) as f64, es.stack[ab + i]) { return v_undef(), false; } }
-            if !set(es, o, A_LENGTH, v_int(len + argc)) { return v_undef(), false; }
-            return v_int(len + argc), true;
+            if len + argc > 9007199254740991 { throw_type(es, "Invalid array-like length"); return v_undef(), false; }
+            for i in argc {
+                if !splice_write(es, o.r, len + i, es.stack[ab + i]) { return v_undef(), false; }
+            }
+            let grew = array_result_length(es, o.r, false, len + argc);
+            return v_int(len + argc), grew;
         },
         311 => {
             if fast {
@@ -2058,12 +2100,14 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             }
             let len, ok = len_of(es, o);
             if !ok { return v_undef(), false; }
-            if len == 0 { set(es, o, A_LENGTH, v_int(0)); return v_undef(), true; }
-            let v, ok2 = get_index(es, o, (len - 1) as f64);
-            let k, ok3 = to_key(es, v_int(len - 1));
-            delete_prop(es, o.r, k);
-            set(es, o, A_LENGTH, v_int(len - 1));
-            return v, ok2;
+            if len == 0 {
+                let set_ok = array_result_length(es, o.r, false, 0);
+                return v_undef(), set_ok;
+            }
+            let v, read = get_index(es, o, (len - 1) as f64);
+            if !read || !splice_write(es, o.r, len - 1, v_hole()) { return v_undef(), false; }
+            let shrank = array_result_length(es, o.r, false, len - 1);
+            return v, shrank;
         },
         312 => {
             if fast {
@@ -2199,27 +2243,31 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                 }
                 removed = result;
             }
-            // collect all values
+            if id == 345 {
+                // Skipped properties must never be read. In particular a
+                // deleted segment can span a huge array-like receiver.
+                let out = array_new(es);
+                for i in start {
+                    let v, read = get_index(es, o, i as f64);
+                    if !read { return v_undef(), false; }
+                    el_push(es, out, v);
+                }
+                for j in items { el_push(es, out, es.stack[ab + 2 + j]); }
+                for i in start + del..len {
+                    let v, read = get_index(es, o, i as f64);
+                    if !read { return v_undef(), false; }
+                    el_push(es, out, v);
+                }
+                return v_obj(out), true;
+            }
             let vb = es.sp;
-            for i in len {
-                if id == 315 { push(es, el_get(es, o.r, i)); continue; }
-                let v, ok3 = get_index(es, o, i as f64);
-                if !ok3 { es.sp = vb; return v_undef(), false; }
-                push(es, v);
-            }
-            if id == 315 {
-                for i in start..start + del { el_push(es, removed, es.stack[vb + i]); }
-            }
-            var target: i64 = o.r;
-            if id == 345 { target = array_new(es); }
-            if es.objs[target].cls == OC_ARRAY {
-                es.objs[target].el_len = 0;
-                for i in start { el_push(es, target, es.stack[vb + i]); }
-                for j in items { el_push(es, target, es.stack[ab + 2 + j]); }
-                for i in start + del..len { el_push(es, target, es.stack[vb + i]); }
-            }
+            for i in len { push(es, el_get(es, o.r, i)); }
+            for i in start..start + del { el_push(es, removed, es.stack[vb + i]); }
+            es.objs[o.r].el_len = 0;
+            for i in start { el_push(es, o.r, es.stack[vb + i]); }
+            for j in items { el_push(es, o.r, es.stack[ab + 2 + j]); }
+            for i in start + del..len { el_push(es, o.r, es.stack[vb + i]); }
             es.sp = vb;
-            if id == 345 { return v_obj(target), true; }
             return v_obj(removed), true;
         },
         316 => {
@@ -2249,11 +2297,11 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             return v_obj(out), true;
         },
         317, 341, 347 => {
-            if id == 341 && !fast {
+            if id == 341 {
                 let j, ok = get(es, o, atom(es, "join"));
-                if ok && is_callable(es, j) && !(j.k == VK_OBJ && es.objs[j.r].cls == OC_NATIVE && es.objs[j.r].a == 317) {
-                    return call0(es, j, o);
-                }
+                if !ok { return v_undef(), false; }
+                if !is_callable(es, j) { return native_object(es, 133, f, o, ab, 0, false, v_undef()); }
+                if es.objs[j.r].cls != OC_NATIVE || es.objs[j.r].a != 317 { return call0(es, j, o); }
             }
             var sep = atom(es, ",");
             let jlen, jok = sequence_length(es, o, view);
@@ -2268,7 +2316,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             if o.k == VK_OBJ && es.host_obj_cache.contains((o.r as i64) + 9000000000000) { return v_str(A_EMPTY), true; }
             if o.k == VK_OBJ { es.host_obj_cache.insert((o.r as i64) + 9000000000000, 1); }
             JOIN_DEPTH += 1;
-            let r, ok = join_array(es, o, sep, jlen);
+            let r, ok = join_array(es, o, sep, jlen, id == 347, a0, a1);
             JOIN_DEPTH -= 1;
             if o.k == VK_OBJ { es.host_obj_cache.remove((o.r as i64) + 9000000000000); }
             return r, ok;
@@ -2291,10 +2339,13 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             var i: i64 = 0;
             var j = len - 1;
             while i < j {
-                let x, ok1 = get_index(es, o, i as f64);
-                let y, ok2 = get_index(es, o, j as f64);
-                set_index(es, o, i as f64, y);
-                set_index(es, o, j as f64, x);
+                let x, got_x = array_item(es, o.r, i);
+                if !got_x { return v_undef(), false; }
+                let y, got_y = array_item(es, o.r, j);
+                if !got_y { return v_undef(), false; }
+                if x.k != VK_HOLE || y.k != VK_HOLE {
+                    if !splice_write(es, o.r, i, y) || !splice_write(es, o.r, j, x) { return v_undef(), false; }
+                }
                 i += 1; j -= 1;
             }
             return o, true;
@@ -2305,7 +2356,12 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             if len > 4294967295 { throw_range(es, "Invalid array length"); return v_undef(), false; }
             let out = array_new(es);
             var i = len - 1;
-            while i >= 0 { let v, ok2 = get_index(es, o, i as f64); el_push(es, out, v); i -= 1; }
+            while i >= 0 {
+                let v, read = get_index(es, o, i as f64);
+                if !read { return v_undef(), false; }
+                el_push(es, out, v);
+                i -= 1;
+            }
             return v_obj(out), true;
         },
         319, 320, 321 => {
@@ -2324,9 +2380,12 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                 }
                 if view { i = min(i, typed_len(es, o.r) - 1); }
                 while i >= 0 {
-                    if !fast || el_get(es, o.r, i).k != VK_HOLE {
-                        let v, ok3 = get_index(es, o, i as f64);
-                        if strict_eq(es, v, a0) { return v_int(i), true; }
+                    if view {
+                        if strict_eq(es, typed_get(es, o.r, i), a0) { return v_int(i), true; }
+                    } else {
+                        let v, read = array_item(es, o.r, i);
+                        if !read { return v_undef(), false; }
+                        if v.k != VK_HOLE && strict_eq(es, v, a0) { return v_int(i), true; }
                     }
                     i -= 1;
                 }
@@ -2343,15 +2402,15 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             let stop = if view && id == 319 { min(len, typed_len(es, o.r)) } else { len };
             while i < stop {
                 var v = v_undef();
-                if fast {
-                    v = el_get(es, o.r, i);
-                    if v.k == VK_HOLE {
-                        if id == 319 { i += 1; continue; }
-                        v = v_undef();
-                    }
+                if view { v = typed_get(es, o.r, i); }
+                else if id == 319 {
+                    let elem, read = array_item(es, o.r, i);
+                    if !read { return v_undef(), false; }
+                    if elem.k == VK_HOLE { i += 1; continue; }
+                    v = elem;
                 } else {
-                    let x, ok3 = get_index(es, o, i as f64);
-                    if !ok3 { return v_undef(), false; }
+                    let x, read = get_index(es, o, i as f64);
+                    if !read { return v_undef(), false; }
                     v = x;
                 }
                 if id == 321 { if same_value_zero(es, v, a0) { return v_bool(true), true; } }
@@ -2483,7 +2542,6 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             var acc = v_undef();
             var have = argc > 1;
             if have { acc = a1; }
-            let is_arr = o.k == VK_OBJ && has_elements(es, o.r);
             let cb_plain_fn = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_FUNC &&
                 (es.tmpls[es.objs[a0.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0;
             while k < len {
@@ -2491,22 +2549,14 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                 if rev { i = len - 1 - k; }
                 k += 1;
                 var v = v_undef();
-                if is_arr {
-                    let el_len: i64 = es.objs[o.r].el_len;
-                    if i >= el_len { continue; }
-                    if el_len <= es.objs[o.r].el_cap {
-                        let u = es.els[(es.objs[o.r].el_start as i64) + i];
-                        if u == PV_HOLE { continue; }
-                        v = val_unpack(u);
-                    } else {
-                        let ev = el_get(es, o.r, i);
-                        if ev.k == VK_HOLE { continue; }
-                        v = ev;
-                    }
-                } else {
-                    let gv, ok2 = get_index(es, o, i as f64);
-                    if !ok2 { return v_undef(), false; }
-                    v = gv;
+                if view { v = typed_get(es, o.r, i); }
+                else {
+                    // Callbacks can add or remove inherited properties at
+                    // any time. A hole in the dense storage can be present.
+                    let elem, read = array_item(es, o.r, i);
+                    if !read { return v_undef(), false; }
+                    if elem.k == VK_HOLE { continue; }
+                    v = elem;
                 }
                 if !have { acc = v; have = true; continue; }
                 let base = es.sp;
@@ -2528,27 +2578,45 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             if !ok { return v_undef(), false; }
             if id == 344 && len > 4294967295 { throw_range(es, "Invalid array length"); return v_undef(), false; }
             let vb = es.sp;
-            var holes: i64 = 0;
+            // Sort reads only present properties. Its copying variant
+            // reads through holes and always creates a dense result.
             for i in len {
-                if fast && el_get(es, o.r, i).k == VK_HOLE { holes += 1; continue; }
-                let v, ok2 = get_index(es, o, i as f64);
-                if !ok2 { es.sp = vb; return v_undef(), false; }
-                push(es, v);
+                if fast {
+                    let elem = el_get(es, o.r, i);
+                    if elem.k != VK_HOLE { push(es, elem); }
+                    else if id == 344 { push(es, v_undef()); }
+                } else if id == 344 {
+                    let elem, read = get_index(es, o, i as f64);
+                    if !read { es.sp = vb; return v_undef(), false; }
+                    push(es, elem);
+                } else {
+                    let elem, read = array_item(es, o.r, i);
+                    if !read { es.sp = vb; return v_undef(), false; }
+                    if elem.k != VK_HOLE { push(es, elem); }
+                }
             }
             let n = es.sp - vb;
             let tb = es.sp;
             for i in n { push(es, es.stack[vb + i]); }
             let sorted, valid = sort_strings(es, a0, vb, tb, n);
             if !valid || (!sorted && !merge_sort(es, vb, tb, 0, n, a0)) { es.sp = vb; return v_undef(), false; }
-            var target = o;
-            if id == 344 { target = v_obj(array_new(es)); }
-            for i in n { if !set_index(es, target, i as f64, es.stack[vb + i]) { es.sp = vb; return v_undef(), false; } }
-            for h in holes {
-                if id == 344 { set_index(es, target, (n + h) as f64, v_undef()); }
-                else if fast { el_set(es, o.r, n + h, v_hole()); }
+            if id == 344 {
+                let out = array_new(es);
+                el_reserve(es, out, n);
+                for i in n { el_push(es, out, es.stack[vb + i]); }
+                es.sp = vb;
+                return v_obj(out), true;
+            }
+            // User comparators can change the receiver and its prototypes.
+            // Perform observable writes and delete the remaining indices.
+            for i in n {
+                if !splice_write(es, o.r, i, es.stack[vb + i]) { es.sp = vb; return v_undef(), false; }
+            }
+            for i in n..len {
+                if !splice_write(es, o.r, i, v_hole()) { es.sp = vb; return v_undef(), false; }
             }
             es.sp = vb;
-            return target, true;
+            return o, true;
         },
         334, 335 => {
             let len, got = len_of(es, o);
@@ -2571,8 +2639,8 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             if !ok { return v_undef(), false; }
             var start: i64 = 0;
             var end = len;
-            if argc > 1 { let n, ok2 = to_number(es, a1); start = rel_index(n, len); }
-            if argc > 2 && arg(es, ab, argc, 2).k != VK_UNDEF { let n, ok2 = to_number(es, arg(es, ab, argc, 2)); end = rel_index(n, len); }
+            if argc > 1 { let n, ok2 = to_number(es, a1); if !ok2 { return v_undef(), false; } start = rel_index(n, len); }
+            if argc > 2 && arg(es, ab, argc, 2).k != VK_UNDEF { let n, ok2 = to_number(es, arg(es, ab, argc, 2)); if !ok2 { return v_undef(), false; } end = rel_index(n, len); }
             if fast && len >= EL_REPEAT_MIN && start == 0 && end == len && es.objs[o.r].el_len == len &&
                 es.objs[o.r].extensible && pv_k(es.objs[o.r].pv) != VK_BOOL {
                 el_repeat(es, o.r, len, a0);
@@ -2585,7 +2653,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                 for i in start..end { es.els[s + i] = pv; }
                 return o, true;
             }
-            for i in start..end { if !set_index(es, o, i as f64, a0) { return v_undef(), false; } }
+            for i in start..end { if !splice_write(es, o.r, i, a0) { return v_undef(), false; } }
             return o, true;
         },
         337, 338, 339 => {
@@ -2603,6 +2671,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             let len, ok = len_of(es, o);
             if !ok { return v_undef(), false; }
             let n, ok2 = to_number(es, a0);
+            if !ok2 { return v_undef(), false; }
             var i = to_integer_f(n);
             if i < 0.0 { i = i + (len as f64); }
             if i < 0.0 || i >= (len as f64) { return v_undef(), true; }
@@ -2610,18 +2679,27 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
         },
         342 => {
             let len, ok = len_of(es, o);
+            if !ok { return v_undef(), false; }
             let n0, ok0 = to_number(es, a0);
+            if !ok0 { return v_undef(), false; }
             let target = rel_index(n0, len);
             let n1, ok1 = to_number(es, a1);
+            if !ok1 { return v_undef(), false; }
             let start = rel_index(n1, len);
             var end = len;
             let a2 = arg(es, ab, argc, 2);
-            if a2.k != VK_UNDEF { let n2, ok2 = to_number(es, a2); end = rel_index(n2, len); }
-            let count = min(end - start, len - target);
-            let vb = es.sp;
-            for i in count { let v, okv = get_index(es, o, (start + i) as f64); push(es, v); }
-            for i in max(count, 0) { set_index(es, o, (target + i) as f64, es.stack[vb + i]); }
-            es.sp = vb;
+            if a2.k != VK_UNDEF {
+                let n2, ok2 = to_number(es, a2);
+                if !ok2 { return v_undef(), false; }
+                end = rel_index(n2, len);
+            }
+            let count = min(max(end - start, 0), len - target);
+            let backward = start < target && target < start + count;
+            for step in count {
+                let i = if backward { count - step - 1 } else { step };
+                let elem, read = array_item(es, o.r, start + i);
+                if !read || !splice_write(es, o.r, target + i, elem) { return v_undef(), false; }
+            }
             return o, true;
         },
         346 => {
@@ -2635,7 +2713,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             let out = array_new(es);
             for j in len {
                 if j == (i as! i64) { el_push(es, out, a1); }
-                else { let v, okv = get_index(es, o, j as f64); el_push(es, out, v); }
+                else { let v, okv = get_index(es, o, j as f64); if !okv { return v_undef(), false; } el_push(es, out, v); }
             }
             return v_obj(out), true;
         },
