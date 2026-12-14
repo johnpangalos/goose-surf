@@ -34,7 +34,9 @@ K.frameDocument = n => frameAccess(n, false);
 const fillFrame = f => {
   if (!f || !f.place || f.inner || f.remote) return;
   f.inner = $.realm(f.place, f.size);
-  f.inner.start('about:blank', '', { tabHistory:K.tabHistory, frame: { name: frameName(f.el) }, sandbox: sandboxed(f.el) });
+  const srcAttr = $.attr(f.el, 'src');
+  const initialPending = srcAttr !== null && srcAttr.trim() !== '' && !/^about:blank(?:#|$)/i.test(srcAttr.trim());
+  f.inner.start('about:blank', '', { tabHistory:K.tabHistory, frame: { name: frameName(f.el) }, sandbox: sandboxed(f.el), allow: $.attr(f.el, 'allow'), initialPending });
   f.inner.boot();
   f.inner.readyState = 'complete';
 };
@@ -168,6 +170,25 @@ const frameSize = (n, previous) => {
 const ownSandbox = n => { const t = $.name(n) === 'iframe' ? $.attr(n, 'sandbox') : null; return t === null ? null : lc(t).split(/[ \t\n\f\r]+/).filter(w => w.startsWith('allow-')); };
 const sandboxed = n => { const own = ownSandbox(n); return own && K.sandbox ? own.filter(w => K.sandbox.includes(w)) : own || K.sandbox; };
 K.sandboxChanged = n => { const key = K.frameKey(n); if (key) $.post('frameSandbox', JSON.stringify({ key, sandbox: ownSandbox(n) })); };
+K.allowChanged = n => { const key = K.frameKey(n); if (key) $.post('frameAllow', JSON.stringify({ key, allow: $.attr(n, 'allow') })); };
+K.findFrameWindow = id => {
+  if (!id) return null;
+  let root = K;
+  while (root.frameParent) root = root.frameParent;
+  const walk = k => {
+    if (!k || k.left) return null;
+    if (k.frameId === id) return k.window();
+    for (const el of k.frameElements()) {
+      const f = k.frameWindow(el);
+      const inner = f && k.frameInner?.(el);
+      const hit = inner && walk(inner);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(root);
+};
+K.frameInner = el => frameOf(el)?.inner || null;
 let frameIndexCount = 0;
 const syncFrameIndices = () => {
   const n = frames.size;
@@ -205,7 +226,7 @@ const loadFrame = (n, url, html, o, quiet) => {
   // the empty document a frame starts with is there at once
   const blank = first && !o?.object && f.place && html === null && url === 'about:blank';
   if (!blank && !f.loading && !quiet) { f.loading = true; K.pending++; }
-  $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height, zoom, hidden }));
+  $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), allow: $.attr(n, 'allow'), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height, zoom, hidden }));
   if (blank && !quiet) fireSimple(n, 'load');
 };
 // Frames with loading=lazy, which load once they are near what is shown.

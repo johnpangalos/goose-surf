@@ -894,6 +894,95 @@ export class Page {
 
   #tools = new Map();
   #calls = new Map();
+  #pageTools = new Map(); // frame -> { docId, list: [...] }
+  #pageCalls = new Map(); // callId -> { callerFrame, callerDoc, targetFrame, targetDoc, name }
+  #toolVisibleTo(entry, viewer) {
+    if (!viewer || viewer.closed || !viewer.toolsAllowed) return false;
+    if (entry.originKey === viewer.originKey) return true;
+    return !viewer.opaque && Array.isArray(entry.exposedTo) && entry.exposedTo.includes(viewer.origin);
+  }
+  #visibleSig(list, viewer) {
+    return JSON.stringify(list.filter(e => this.#toolVisibleTo(e, viewer)).map(e => [e.name, e.title, e.description, e.input, e.output, e.notes, e.origin]));
+  }
+  pageToolsChanged(frame, data) {
+    if (frame.closed || (data.docId && data.docId !== frame.docId)) return;
+    const prev = this.#pageTools.get(frame)?.list ?? [];
+    const list = (data.tools || []).map(t => ({
+      ...t,
+      frameId: frame.id,
+      docId: frame.docId,
+      pageId: this.id,
+      origin: frame.origin,
+      originKey: frame.originKey,
+    }));
+    this.#pageTools.set(frame, { docId: frame.docId, list });
+    for (const other of this.main.tree()) {
+      if (other === frame || other.closed || !other.engine || !other.base) continue;
+      if (this.#visibleSig(prev, other) !== this.#visibleSig(list, other)) {
+        other.hook('remoteToolChange', {}).catch(() => {});
+      }
+    }
+  }
+  async pageGetTools(caller, { reqId, fromOrigins = [] }) {
+    const out = [];
+    if (!caller.closed && caller.toolsAllowed) {
+      await Promise.all([...this.main.tree()].filter(f => !f.closed && f.engine && f.base && f !== caller).map(async f => {
+        try {
+          const snap = await f.hook('flushTools', {});
+          if (snap && !f.closed && snap.docId === f.docId) {
+            const list = (snap.tools || []).map(t => ({
+              ...t, frameId: f.id, docId: f.docId, pageId: this.id, origin: f.origin, originKey: f.originKey,
+            }));
+            this.#pageTools.set(f, { docId: f.docId, list });
+          }
+        } catch {}
+      }));
+      for (const [f, rec] of this.#pageTools) {
+        if (f.closed || rec.docId !== f.docId) continue;
+        for (const entry of rec.list) {
+          if (!this.#toolVisibleTo(entry, caller)) continue;
+          if (entry.originKey !== caller.originKey && !fromOrigins.includes(entry.origin)) continue;
+          out.push(entry);
+        }
+      }
+      out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.frameId < b.frameId ? -1 : 1));
+    }
+    if (!caller.closed && caller.engine) caller.hook('pageToolsReply', { reqId, tools: out, frameId: caller.id, docId: caller.docId, pageId: this.id }).catch(() => {});
+  }
+  pageExecTool(caller, { callId, targetFrameId, targetDocId, name, inputText }) {
+    const target = [...this.main.tree()].find(f => f.id === targetFrameId);
+    if (!target || target.closed || !target.engine || (targetDocId && target.docId !== targetDocId)) {
+      if (!caller.closed && caller.engine) caller.hook('remoteToolDone', { callId, error: 'InvalidStateError' }).catch(() => {});
+      return;
+    }
+    const rec = this.#pageTools.get(target);
+    const entry = rec && rec.docId === target.docId ? rec.list.find(t => t.name === name) : null;
+    if (!entry || !this.#toolVisibleTo(entry, caller)) {
+      if (!caller.closed && caller.engine) caller.hook('remoteToolDone', { callId, error: 'NotFoundError' }).catch(() => {});
+      return;
+    }
+    this.#pageCalls.set(callId, { callerFrame: caller, callerDoc: caller.docId, targetFrame: target, targetDoc: target.docId, name });
+    target.hook('remoteExecTool', { callId, name, inputText }).catch(() => {
+      if (this.#pageCalls.delete(callId) && !caller.closed && caller.engine)
+        caller.hook('remoteToolDone', { callId, error: 'AbortError' }).catch(() => {});
+    });
+  }
+  pageToolDone(target, { callId, ok, result, error }) {
+    const call = this.#pageCalls.get(callId);
+    if (!call || call.targetFrame !== target) return;
+    this.#pageCalls.delete(callId);
+    if (!call.callerFrame.closed && call.callerFrame.engine && call.callerFrame.docId === call.callerDoc) {
+      call.callerFrame.hook('remoteToolDone', { callId, ok, result, error }).catch(() => {});
+    }
+  }
+  pageCancelTool(caller, { callId }) {
+    const call = this.#pageCalls.get(callId);
+    if (!call || call.callerFrame !== caller) return;
+    this.#pageCalls.delete(callId);
+    if (!call.targetFrame.closed && call.targetFrame.engine && call.targetFrame.docId === call.targetDoc) {
+      call.targetFrame.hook('remoteToolCancel', { callId }).catch(() => {});
+    }
+  }
   #watchingTools() {
     for (const domains of this.sessions.values()) if (domains.has('WebMCP')) return true;
     return false;
@@ -922,6 +1011,29 @@ export class Page {
     if (added.length) this.emit('WebMCP','WebMCP.toolsAdded',{tools:added});
   }
   clearTools(frame) {
+    if (this.#pageTools.has(frame)) {
+      const prev = this.#pageTools.get(frame)?.list ?? [];
+      this.#pageTools.delete(frame);
+      if (prev.length) {
+        for (const other of this.main.tree()) {
+          if (other === frame || other.closed || !other.engine || !other.base) continue;
+          if (prev.some(e => this.#toolVisibleTo(e, other))) other.hook('remoteToolChange', {}).catch(() => {});
+        }
+      }
+    }
+    for (const [callId, call] of [...this.#pageCalls]) {
+      if (call.targetFrame === frame) {
+        this.#pageCalls.delete(callId);
+        if (!call.callerFrame.closed && call.callerFrame.engine && call.callerFrame.docId === call.callerDoc) {
+          call.callerFrame.hook('remoteToolDone', { callId, error: 'AbortError' }).catch(() => {});
+        }
+      } else if (call.callerFrame === frame) {
+        this.#pageCalls.delete(callId);
+        if (!call.targetFrame.closed && call.targetFrame.engine && call.targetFrame.docId === call.targetDoc) {
+          call.targetFrame.hook('remoteToolCancel', { callId }).catch(() => {});
+        }
+      }
+    }
     if (this.#tools.has(frame)) {
       this.toolsChanged(frame,[]);
       this.#tools.delete(frame);

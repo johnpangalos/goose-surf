@@ -461,12 +461,18 @@ a timer with a nominal 16 ms interval multiplied by `everyNthFrame`.
 It can miss intermediate states. There is no compositor presentation
 clock or support for multiple unacknowledged frames.
 
-WebMCP forwards tool updates from each frame to subscribed sessions.
-Only the calling session can cancel an invocation. Navigation discards
-pending calls for that frame. The feature test runs against Chromium
-with `--enable-features=WebMCP`. It checks structured output, registration
-changes, cancellation and re-registration after navigation. Stack traces
-and persistent tool IDs are outside this subset.
+WebMCP coordinates `document.modelContext` registrations across all
+frames within a browsing-context tree (respecting `Permissions-Policy`,
+`<iframe allow="tools ...">`, `exposedTo` / `fromOrigins` origin
+filtering, and opaque-origin isolation) and forwards tool updates from
+each frame to subscribed CDP sessions. Only the calling session can
+cancel an invocation. Navigation, detachment, or pre-submission removal
+of a declarative form settles or cancels pending calls once with
+`AbortError` and fires `toolcancel`. The feature test runs against
+Chromium with `--enable-features=WebMCP`. It checks structured output,
+registration changes, cancellation and re-registration after navigation.
+Cross-navigation `resumeTool` tokens, stack traces, persistent tool IDs
+and insecure or frameless document contexts remain outside this subset.
 
 Input composition supports replacement, selection, cancellation and commit
 in editable input and textarea controls. Rich text composition is outside

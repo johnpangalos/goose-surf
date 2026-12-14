@@ -327,7 +327,7 @@ expose('open', (u, t, f) => {
   // document is synchronously accessible. The host checks the final URL.
   let slot = 0, win;
   const initialURL = /^about:blank(?:#|$)/.test(url) || url.startsWith('javascript:');
-  if (!noopener && !embedder && !K.sandbox &&
+  if (!noopener && !embedder && (!K.sandbox || (K.may('popups-to-escape-sandbox') && /^about:blank(?:#|$)/.test(url))) &&
       ((/^https?:/.test(K.url) && (initialURL || new URL(url).origin === K.originHere())) ||
        (/^about:blank(?:#|$)/.test(K.url) && /^about:blank(?:#|$)/.test(url)))) {
     [slot,win] = $.place();
@@ -1765,6 +1765,19 @@ K.start = (url, html, o) => {
     if (!embedder || restore) for (const [k, v] of (o[kind] || [])) s._m.set(k, v);
     hide(s, STORE_LOCAL, kind);
     Object.defineProperty(Object.getPrototypeOf(s), STORE_LOCAL, { value: '', writable: true, configurable: true });
+  }
+  if (o.toolsMeta) K.setToolMeta?.(o.toolsMeta);
+  else if (embedder && !localPopup) {
+    let allowOk = embedder.toolsAllowed !== false;
+    if (allowOk && typeof o.allow === 'string') {
+      for (const dir of o.allow.split(';')) {
+        const words = dir.trim().split(/\s+/).filter(Boolean);
+        if (!words.length || lc(words[0]) !== 'tools') continue;
+        const toks = words.slice(1).map(lc);
+        if (toks.length && !toks.includes('*') && !toks.includes("'self'") && !toks.includes("'src'")) allowOk = false;
+      }
+    }
+    K.setToolMeta?.({ frameId: K.frameId || '', docId: 0, pageId: embedder.pageId || '', toolsAllowed: allowOk, initialPending: !!o.initialPending });
   }
   if (!K.may('same-origin') && !embedder) seal();
   $.immutableProto(G);

@@ -60,12 +60,59 @@ export class Frame {
   get opaque() { return !this.allows('same-origin'); }
   get origin() {
     if (this.opaque) return 'null';
+    if (/^about:/.test(this.url)) {
+      if (this.parent && this.parent.origin === 'null') return 'null';
+      if (this.main && this.page.popup?.origin === 'null') return 'null';
+    }
     try { return new URL(this.site).origin; } catch { return 'null'; }
   }
+  get docId() { return this.#doc; }
   get originKey() {
     const o = this.origin;
     if (o !== 'null') return o;
+    if (this.opaque) return 'opaque:' + this.id;
     return this.parent && this.engine instanceof Seat ? this.parent.originKey : 'opaque:' + this.id;
+  }
+  #evalToolsAllowed(policyHeaders = []) {
+    for (const raw of policyHeaders) {
+      for (const item of raw.split(',')) {
+        const m = /^\s*tools\s*=\s*(.*)$/i.exec(item);
+        if (!m) continue;
+        const rhs = m[1].trim();
+        if (rhs === '()') return false;
+        if (rhs === '*') continue;
+        const inner = rhs.replace(/^\(|\)$/g, '').trim();
+        if (!inner) return false;
+        const parts = inner.split(/\s+/);
+        const ok = parts.some(p => p === '*' || p === 'self' || p.replace(/^"|"$/g, '') === this.origin);
+        if (!ok) return false;
+      }
+    }
+    if (this.main) return true;
+    if (!this.parent.toolsAllowed) return false;
+    const allow = this.allowAttr;
+    if (allow !== null && allow !== undefined) {
+      for (const dir of String(allow).split(';')) {
+        const words = dir.trim().split(/\s+/).filter(Boolean);
+        if (!words.length || words[0].toLowerCase() !== 'tools') continue;
+        const tokens = words.slice(1);
+        const srcMatches = () => {
+          if (!this.srcAttr || /^about:/i.test(this.srcAttr)) return /^about:/i.test(this.url);
+          try { return new URL(this.srcAttr, this.parent.site).origin === this.origin && this.origin !== 'null'; } catch { return false; }
+        };
+        if (!tokens.length) return srcMatches() || /^about:/i.test(this.url);
+        if (tokens.includes('*')) return true;
+        for (const tok of tokens) {
+          const low = tok.toLowerCase();
+          if (low === "'none'") return false;
+          if (low === "'self'" && this.originKey === this.parent.originKey) return true;
+          if (low === "'src'" && srcMatches()) return true;
+          try { if (this.origin !== 'null' && new URL(tok).origin === this.origin) return true; } catch {}
+        }
+        return false;
+      }
+    }
+    return this.originKey === this.parent.originKey;
   }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   // Same-origin seats share their parent’s in-memory Storage maps.
@@ -240,6 +287,11 @@ export class Frame {
       case 'violation': page.violation(data); break;
       case 'tools': page.toolsChanged(this,data); break;
       case 'toolResult': page.toolResult(this,data); break;
+      case 'pageTools': page.pageToolsChanged(this, data); break;
+      case 'pageGetTools': page.pageGetTools(this, data); break;
+      case 'pageExecTool': page.pageExecTool(this, data); break;
+      case 'pageToolDone': page.pageToolDone(this, data); break;
+      case 'pageCancelTool': page.pageCancelTool(this, data); break;
       case 'fetch': this.#fetch(data); break;
       case 'ask': this.#ask(data); break;
       case 'cancel': this.#streams.get(data.id)?.abort(); break;
@@ -284,7 +336,8 @@ export class Frame {
       case 'download': this.#download({ url: data.url, name: data.name }); break;
       case 'frame': this.#frame(data); break;
       case 'frameGone': { const c = this.children.get(data.key); if (c) this.#remove(c, 'remove'); break; }
-      case 'frameSandbox': { const c = this.children.get(data.key); if (c) c.flags = bothAllow(this.sandbox, data.sandbox); break; }
+      case 'frameSandbox': { const c = this.children.get(data.key); if (c) { c.ownSandbox = data.sandbox; c.flags = bothAllow(this.sandbox, data.sandbox); } break; }
+      case 'frameAllow': { const c = this.children.get(data.key); if (c) c.allowAttr = data.allow; break; }
       case 'frameIntrinsic':
         if (this.object && this.mime === 'image/svg+xml') this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:data.size});
         break;
@@ -402,7 +455,7 @@ export class Frame {
     if (other.page !== this.page) return other.page.openerFrame === this && this.allows('popups');
     return other.main && this.allows('top-navigation');
   }
-  #frame({ key, url, html, place, first, uncommitted, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
+  #frame({ key, url, html, place, first, uncommitted, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, allow, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, place });
@@ -411,7 +464,9 @@ export class Frame {
     }
     if (object) child.object = true;
     if (width !== undefined) child.size = { width, height, zoom, hidden };
-    if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
+    if (sandbox !== undefined) { child.ownSandbox = sandbox; child.flags = bothAllow(this.sandbox, sandbox); }
+    if (allow !== undefined) child.allowAttr = allow;
+    child.srcAttr = url;
     if (html !== null && html !== undefined) child.load({ url, html, mime, replace });
     else if (url === 'about:blank') child.load({ url, html: '', uncommitted, keep: first && !object && !!place, replace });
     else if (!first && !object && !fromInitial && method !== 'POST' && child.#fragment(url,replace))
@@ -529,14 +584,14 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '';
+    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [];
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, streaming, crossed });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -563,6 +618,7 @@ export class Frame {
         policy = header('referrer-policy').join().split(',').pop().trim();
         refresh = header('refresh')[0];
         lang = header('content-language')[0] || '';
+        permPolicy = header('permissions-policy');
         mime = r.mime || 'text/html';
         return true;
       };
@@ -680,7 +736,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', streaming = false, crossed = false }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false }) {
     const { page } = this;
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
     if (this.watchSwap && this.engine && !keep) {
@@ -710,6 +766,7 @@ export class Frame {
     // a frame's first document is in whatever sandbox its element says
     this.sandbox = sandbox;
     this.#start();
+    this.toolsAllowed = this.#evalToolsAllowed(permPolicy);
     this.#lifecycle = [];
     this.#initialBlank = keep;
     this.#uncommitted = uncommitted;
@@ -731,6 +788,7 @@ export class Frame {
       opts: {
         ...(refresh ? { refresh } : {}),
         ...(lang ? { lang } : {}),
+        toolsMeta: { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed },
         ...(streaming ? {documentStream:loaderId} : {}),
         ...(page.context.services ? {service:page.context.services.commit(this)} : {}),
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
@@ -750,6 +808,7 @@ export class Frame {
       },
       ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });
+    if (keep) this.hook('setToolMeta', { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed }).catch(() => {});
     page.watchTools(this);
     page.watchScripts(this);
     page.watchStyles(this);

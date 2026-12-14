@@ -166,7 +166,7 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,object,meta,[autofocus]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,object,meta,[autofocus],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
@@ -188,6 +188,7 @@ const nowIn = (el, n) => {
     else if (n === 'img') K.image(el);
     else if (n === 'audio' || n === 'video') K.media(el);
     else if (n === 'style') K.style(el);
+    else if (n === 'form' && $.attr(el, 'toolname') !== null) K.formToolTouched?.();
 };
 const customName = el => { const n = $.name(el); return n.includes('-') ? n : $.attr(el, 'is') || n; };
 const replaceAll = (parent, node) => {
@@ -1014,6 +1015,8 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
     else if (t === 'iframe' && n === 'loading') K.frameDue(el);
     else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
+    else if (t === 'iframe' && n === 'allow') K.allowChanged(el);
+    else if (t === 'form' && (n === 'toolname' || n === 'tooldescription')) K.formToolTouched?.();
     else if (t === 'meta' && (n === 'content' || n === 'http-equiv' || n === 'name')) K.meta(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
