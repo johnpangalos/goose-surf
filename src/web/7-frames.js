@@ -42,6 +42,7 @@ const frameName = n => $.attr(n, 'name') || $.attr(n, 'id') || '';
 // What documents in the frames ask.
 K.elementAt = place => { for (const f of frames.values()) if (f.place === place) return f.el; return null; };
 K.window = () => G;
+K.checkChildMedia = () => { for (const f of frames.values()) f.inner?.checkMedia?.(); };
 K.top = () => (K.frameParent ? K.frameParent.top() : K.inFrame ? windowFor('top', '') : G);
 K.frameRealm = (place, hooks) => {
   for (const f of frames.values()) if (f.place === place) {
@@ -531,6 +532,7 @@ const forHost = {
   heldMove(p) { return K.mouse(p,true); },
   endDrag: K.endDrag,
   viewportZoom: K.viewportZoom,
+  mediaChanged() { K.scheduleMediaCheck?.(); },
   clearImageCache: K.clearImageCache,
   images() { K.cssImages(true); return K.cssPending; },
   frameImage({ key, data }) { const f = frames.get(key); if (!f) return; const i = $.decodeImage(atob(data), f.image === undefined ? -1 : f.image); if (i) { f.image = i[0]; $.showImage(f.el, i[0]); } },

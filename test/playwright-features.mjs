@@ -8188,6 +8188,101 @@ T.dragAcrossFrames = async ({page}) => {
   assert.deepEqual(await child.evaluate(()=>log),[]);
   assert.deepEqual(await page.evaluate(()=>log.at(-1)),['end','none']);
 };
+T.mediaEmulation = async ({ page, context }) => {
+  await page.goto(base + '/');
+  await page.setContent(`<style>
+    #box { margin-left: 1px; margin-top: 1px; margin-right: 1px; margin-bottom: 1px; }
+    @media (prefers-contrast: more) { #box { margin-left: 10px; } }
+    @media (prefers-contrast: less) { #box { margin-left: 20px; } }
+    @media (prefers-contrast: custom) { #box { margin-left: 30px; } }
+    @media (forced-colors: active) { #box { margin-top: 15px; } }
+    @media (prefers-reduced-motion: reduce) { #box { margin-right: 25px; } }
+    @media print { #box { margin-bottom: 35px; } }
+  </style><div id=box>x</div><iframe srcdoc="<div id=c>y</div>"></iframe>`);
+  const second = await context.newPage();
+  try {
+    await second.setContent('<div id=s>z</div>');
+    const c = await context.newCDPSession(page);
+    await page.evaluate(() => {
+      window.changes = [];
+      for (const q of ['(prefers-contrast: more)', '(forced-colors: active)', '(prefers-reduced-motion: reduce)', 'print']) {
+        matchMedia(q).addEventListener('change', e => window.changes.push([q, e.matches]));
+      }
+      frames[0].changes = [];
+      frames[0].matchMedia('(forced-colors: active)').addEventListener('change', e => frames[0].changes.push(e.matches));
+    });
+    const waitFrame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const read = () => page.evaluate(() => {
+      const s = getComputedStyle(box);
+      return {
+        margins: [s.marginLeft, s.marginTop, s.marginRight, s.marginBottom],
+        contrast: [
+          matchMedia('(prefers-contrast)').matches,
+          matchMedia('(prefers-contrast: no-preference)').matches,
+          matchMedia('(prefers-contrast: more)').matches,
+          matchMedia('(prefers-contrast: less)').matches,
+          matchMedia('(prefers-contrast: custom)').matches,
+        ],
+        forced: [matchMedia('(forced-colors)').matches, matchMedia('(forced-colors: active)').matches, matchMedia('(forced-colors: none)').matches],
+        motion: [matchMedia('(prefers-reduced-motion)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches, matchMedia('(prefers-reduced-motion: no-preference)').matches],
+        childForced: frames[0].matchMedia('(forced-colors: active)').matches,
+        childContrast: frames[0].matchMedia('(prefers-contrast: more)').matches,
+      };
+    });
+    assert.deepEqual(await read(), {
+      margins: ['1px', '1px', '1px', '1px'],
+      contrast: [false, true, false, false, false],
+      forced: [false, false, true],
+      motion: [false, false, true],
+      childForced: false,
+      childContrast: false,
+    });
+    await c.send('Emulation.setEmulatedMedia', {
+      media: 'print',
+      features: [
+        { name: 'prefers-contrast', value: 'more' },
+        { name: 'forced-colors', value: 'active' },
+        { name: 'prefers-reduced-motion', value: 'reduce' },
+      ],
+    });
+    await waitFrame();
+    assert.deepEqual(await read(), {
+      margins: ['10px', '15px', '25px', '35px'],
+      contrast: [true, false, true, false, false],
+      forced: [true, true, false],
+      motion: [true, true, false],
+      childForced: true,
+      childContrast: true,
+    });
+    assert.deepEqual(await page.evaluate(() => window.changes), [
+      ['(prefers-contrast: more)', true],
+      ['(forced-colors: active)', true],
+      ['(prefers-reduced-motion: reduce)', true],
+      ['print', true],
+    ]);
+    assert.deepEqual(await second.evaluate(() => [
+      matchMedia('(prefers-contrast: no-preference)').matches,
+      matchMedia('(forced-colors: none)').matches,
+      matchMedia('(prefers-reduced-motion: no-preference)').matches,
+    ]), [true, true, true]);
+    await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'less' }] });
+    assert.deepEqual((await read()).margins, ['20px', '1px', '1px', '1px']);
+    await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'custom' }, { name: 'forced-colors', value: 'active' }] });
+    assert.deepEqual((await read()).margins, ['30px', '15px', '1px', '1px']);
+    await page.reload();
+    assert.deepEqual(await page.evaluate(() => [
+      matchMedia('(prefers-contrast: custom)').matches,
+      matchMedia('(prefers-contrast: no-preference)').matches,
+      matchMedia('(forced-colors: active)').matches,
+    ]), [true, false, true]);
+    await c.detach();
+    assert.deepEqual(await page.evaluate(() => [
+      matchMedia('(prefers-contrast: no-preference)').matches,
+      matchMedia('(forced-colors: none)').matches,
+      matchMedia('(prefers-reduced-motion: no-preference)').matches,
+    ]), [true, true, true]);
+  } finally { await second.close(); }
+};
 T.drag = async ({ page }) => {
   await page.setContent('<div id=a draggable=true style="width:50px;height:50px;background:red"></div><div id=b style="width:90px;height:90px;background:blue"></div><script>a.ondragstart=e=>e.dataTransfer.setData("text/plain","payload");b.ondragover=e=>e.preventDefault();b.ondrop=e=>{e.preventDefault();b.textContent=e.dataTransfer.getData("text/plain")}</script>');
   await page.dragAndDrop('#a', '#b');

@@ -94,7 +94,20 @@ export class Page {
   #diagnostics = [];
   #diagnosticUnits = 0;
   #bindings = new Map(); // session -> name -> registration
-  #media = {};
+  #mediaOverrides = new Map(); // sessionId -> Emulation.setEmulatedMedia params
+  get #media() {
+    let last = {};
+    for (const v of this.#mediaOverrides.values()) last = v;
+    return last;
+  }
+  async #applyMedia() {
+    if (this.#closed) return;
+    const media = this.#media;
+    await Promise.all([...this.main.tree()].filter(f => f.base).map(async f => {
+      await f.call('Emulation.setEmulatedMedia', media).catch(() => {});
+      if (f.engine) await f.hook('mediaChanged').catch(() => {});
+    }));
+  }
   #dragFrame = null;
   #dragSource = null;
   #interceptDrags = new Set();
@@ -693,6 +706,7 @@ export class Page {
     this.metrics = override ? p : {};
     const r = await this.main.call('Emulation.setDeviceMetricsOverride',p);
     if (this.#visual) await this.#setZoom({absolute:this.#visual.scale});
+    if (this.main.engine) await this.main.hook('mediaChanged').catch(() => {});
     return r;
   }
 
@@ -932,7 +946,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#interceptDrags.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.network.bypass.delete(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); if (this.#mediaOverrides.delete(sessionId)) this.#applyMedia().catch(() => {}); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#interceptDrags.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.network.bypass.delete(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -1337,7 +1351,11 @@ export class Page {
         this.scriptsDisabled = !!p.value;
         await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p)));
         return {};
-      case 'Emulation.setEmulatedMedia': this.#media = p; await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p))); return {};
+      case 'Emulation.setEmulatedMedia':
+        this.#mediaOverrides.delete(sessionId);
+        this.#mediaOverrides.set(sessionId, p);
+        await this.#applyMedia();
+        return {};
       case 'Emulation.setTouchEmulationEnabled': this.touch = p.enabled ? (p.maxTouchPoints || 1) : +(process.env.KS_TOUCH ?? 0); return {};
       case 'Emulation.setUserAgentOverride': case 'Network.setUserAgentOverride': this.userAgent = p.userAgent || USER_AGENT; return {};
       case 'Network.setBypassServiceWorker':

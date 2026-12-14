@@ -268,6 +268,8 @@ struct ScriptMark {
     reductions: i64, marks: i64, src: i64, files: i64, refs: i64, entry: i64 = -1,
 }
 struct TemplateSite { pc: i64, obj: i64 }
+struct EvalBind { name: i32, hops: i32, slot: i32, kind: i32, imported: i32 }
+struct EvalSite { start: i32, count: i32, max_hops: i32, strict: bool }
 // A script's text in Es.src, starting on `line` of its URL. l0 and ln
 // index the line breaks in Es.src_nl, populated on demand.
 struct Src { start: i64, end: i64, script_id: i64 = 0, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
@@ -448,6 +450,7 @@ struct Realm {
     quirks: bool = true, limited: bool = false,
     vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false,
     mobile: bool = false, print: bool = false, dark: bool = false, reduced: bool = false,
+    media_type: i64 = -1, contrast: i64 = 0, forced_colors: bool = false, reduced_transparency: bool = false, inverted_colors: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
     h: Hs = Hs {},
     h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
@@ -774,6 +777,8 @@ root struct Es {
     tmpl_tier: i16[>..] = [],
     script_literals: i64[>..] = [], // managed name and value operands of scripts
     scripts: ScriptMark[>..] = [], gc_script_next: i64 = 0,
+    eval_sites: EvalSite[>..] = [],
+    eval_binds: EvalBind[>..] = [],
     script_refs: i32[>..] = [], // word offsets of absolute bytecode operands
     gc_pack_at: i64 = 128,
     // Stable word offsets let the interpreter jump without decoding a stream.
@@ -1026,6 +1031,11 @@ root struct Es {
     paginating: bool = false,
     dark: bool = false,
     reduced: bool = false,
+    media_type: i64 = -1,
+    contrast: i64 = 0,
+    forced_colors: bool = false,
+    reduced_transparency: bool = false,
+    inverted_colors: bool = false,
     doc_sx: f64 = 0.0,
     // placing boxes: the scrollers along each axis, and sticky positioning
     stx: i64 = -1,

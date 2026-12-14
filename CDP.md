@@ -484,6 +484,15 @@ dynamic script elements, inline event attributes, noscript markup and
 the scripting media query. Automation can still evaluate expressions.
 The setting does not suspend existing timers or worker execution.
 
+`Emulation.setEmulatedMedia` updates the active media type and media
+features (`prefers-color-scheme`, `prefers-reduced-motion`,
+`prefers-contrast`, `forced-colors`, `prefers-reduced-transparency` and
+`inverted-colors`) across the page, its child frames and subsequent
+reloads, dispatching `MediaQueryList` `change` events on the next frame
+and resetting when the emulating session detaches. Each call replaces
+that session’s media override snapshot. Forced colors updates media
+queries without rewriting page color declarations.
+
 `Network.setCacheDisabled` bypasses completed image entries and asks for
 fresh responses on default HTTP requests while the session has Network
 enabled. Disabling Network or detaching clears that session’s override.

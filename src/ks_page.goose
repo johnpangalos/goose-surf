@@ -1826,7 +1826,21 @@ recursive fn set_viewport(es: Es&, p: Val) {
 }
 recursive fn set_media(es: Es&, p: Val) {
     let m = param_str(es, p, "media");
-    es.print = m >= 0 && str_eq_ascii(es, m, "print");
+    var media_type: i64 = -1;
+    var print = false;
+    if m >= 0 && es.strs[m].len > 0 {
+        let s = es.strs[m];
+        let u0 = es.units.len;
+        for i in s.len { es.units.push(ascii_lower(es.units[s.start + i] as i64) as! u16); }
+        media_type = intern(es, str_from_tail(es, u0));
+        print = str_eq_ascii(es, media_type, "print");
+    }
+    var dark = false;
+    var reduced = false;
+    var contrast: i64 = 0;
+    var forced_colors = false;
+    var reduced_transparency = false;
+    var inverted_colors = false;
     let f = param(es, p, "features");
     if f.k == VK_OBJ {
         for i in es.objs[f.r].el_len {
@@ -1834,11 +1848,38 @@ recursive fn set_media(es: Es&, p: Val) {
             let n = param_str(es, e, "name");
             let v = param_str(es, e, "value");
             if n < 0 || v < 0 { continue; }
-            if str_eq_ascii(es, n, "prefers-color-scheme") { es.dark = str_eq_ascii(es, v, "dark"); }
-            if str_eq_ascii(es, n, "prefers-reduced-motion") { es.reduced = str_eq_ascii(es, v, "reduce"); }
+            if str_eq_ascii(es, n, "prefers-color-scheme") { dark = str_eq_ascii(es, v, "dark"); }
+            else if str_eq_ascii(es, n, "prefers-reduced-motion") { reduced = str_eq_ascii(es, v, "reduce"); }
+            else if str_eq_ascii(es, n, "prefers-contrast") {
+                if str_eq_ascii(es, v, "more") { contrast = 1; }
+                else if str_eq_ascii(es, v, "less") { contrast = 2; }
+                else if str_eq_ascii(es, v, "custom") { contrast = 3; }
+                else { contrast = 0; }
+            }
+            else if str_eq_ascii(es, n, "forced-colors") { forced_colors = str_eq_ascii(es, v, "active"); }
+            else if str_eq_ascii(es, n, "prefers-reduced-transparency") { reduced_transparency = str_eq_ascii(es, v, "reduce"); }
+            else if str_eq_ascii(es, n, "inverted-colors") { inverted_colors = str_eq_ascii(es, v, "inverted"); }
         }
     }
-    touch_shown(es);
+    es.media_type = media_type;
+    es.print = print;
+    es.dark = dark;
+    es.reduced = reduced;
+    es.contrast = contrast;
+    es.forced_colors = forced_colors;
+    es.reduced_transparency = reduced_transparency;
+    es.inverted_colors = inverted_colors;
+    for i in es.realms.len {
+        es.realms[i].media_type = media_type;
+        es.realms[i].print = print;
+        es.realms[i].dark = dark;
+        es.realms[i].reduced = reduced;
+        es.realms[i].contrast = contrast;
+        es.realms[i].forced_colors = forced_colors;
+        es.realms[i].reduced_transparency = reduced_transparency;
+        es.realms[i].inverted_colors = inverted_colors;
+    }
+    dom_touch(es);
 }
 fn cdp_layout_metrics(es: Es&, id: i64) {
     layout_update(es);

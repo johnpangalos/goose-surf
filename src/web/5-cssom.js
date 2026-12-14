@@ -179,7 +179,7 @@ const mediaQuery = T => {
     if (t.t !== '(') return null;
     if (!t.a.length) return null;
     if (t.a[0].t === '(' || t.a[0].t === 'f' || (IS(t.a[0], 'not') && t.a[1] && (t.a[1].t === '(' || t.a[1].t === 'f'))) { const c = condition(t.a); return c === null ? null : `(${c})`; }
-    return feature(t.a) || (t.a[0].t === 'i' ? `(${CSSV.rawText(t.a)})` : null);
+    return feature(t.a) || `(${CSSV.rawText(t.a)})`;
   };
   const condition = A => {
     if (IS(A[0], 'not')) { const x = A.length === 2 ? inParens(A[1]) : null; return x === null ? null : `not ${x}`; }
@@ -204,6 +204,7 @@ const mediaQuery = T => {
   return type === 'all' && !mod ? c : `${mod}${CSSV.idText(type)} and ${c}`;
 };
 const mediaQueries = text => { if (!text.trim()) return []; const T = CSSV.tokenize(text); return CSSV.splitComma(T).map(q => (q.some(t => t.t === '!') ? null : mediaQuery(q)) || 'not all'); };
+K.mediaText = text => mediaQueries(text).join(', ');
 const ML = $.symbol('media list');
 class MediaList {
   constructor() { illegal(); }

@@ -244,6 +244,9 @@ fn gc_text(es: Es&) {
     for i in es.sources.len { gc_keep_text(es, es.sources[i].name); }
     for i in es.srcs.len { gc_keep_text(es, es.srcs[i].url); }
     for id in es.script_literals { gc_keep_text(es, id); }
+    for b in es.eval_binds { gc_keep_text(es, b.name); if b.imported >= 0 { gc_keep_text(es, b.imported); } }
+    gc_keep_text(es, es.media_type);
+    for i in es.realms.len { gc_keep_text(es, es.realms[i].media_type); }
     for t in es.async_traces { gc_keep_text(es, t.text); }
     for id in es.sel_names { gc_keep_text(es, id); }
     for file in es.file_faces { gc_keep_text(es, file.name); }

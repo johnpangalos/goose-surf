@@ -35,6 +35,7 @@ fn show_realm(es: Es&, r: i64) {
     es.realms[o].doc = es.doc; es.realms[o].focus = es.focus; es.realms[o].hover = es.hover; es.realms[o].adopted = es.adopted;
     es.realms[o].quirks = es.doc_quirks; es.realms[o].limited = es.doc_limited; es.realms[o].vw = es.vw; es.realms[o].vh = es.vh; es.realms[o].dpr = es.dpr;
     es.realms[o].mobile = es.mobile; es.realms[o].print = es.print; es.realms[o].dark = es.dark; es.realms[o].reduced = es.reduced;
+    es.realms[o].media_type = es.media_type; es.realms[o].contrast = es.contrast; es.realms[o].forced_colors = es.forced_colors; es.realms[o].reduced_transparency = es.reduced_transparency; es.realms[o].inverted_colors = es.inverted_colors;
     es.realms[o].sx = es.doc_sx; es.realms[o].sy = es.doc_sy;
     // its parser's stacks make room
     es.realms[o].h = es.h;
@@ -48,6 +49,7 @@ fn show_realm(es: Es&, r: i64) {
     es.doc = n.doc; es.focus = n.focus; es.hover = n.hover; es.adopted = n.adopted;
     es.doc_quirks = n.quirks; es.doc_limited = n.limited; es.vw = n.vw; es.vh = n.vh; es.dpr = n.dpr;
     es.mobile = n.mobile; es.print = n.print; es.dark = n.dark; es.reduced = n.reduced;
+    es.media_type = n.media_type; es.contrast = n.contrast; es.forced_colors = n.forced_colors; es.reduced_transparency = n.reduced_transparency; es.inverted_colors = n.inverted_colors;
     es.doc_sx = n.sx; es.doc_sy = n.sy;
     es.h = n.h;
     var at = n.h_at;
@@ -726,7 +728,14 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     let d = node_new(es, NK_DOCUMENT, atom(es, "#document"));
     let dpr = if parent == es.shown { es.dpr } else { es.realms[parent].dpr };
     let dark = if parent == es.shown { es.dark } else { es.realms[parent].dark };
-    es.realms[r] = Realm { embedded: embedded, frame_owner: owner, layout_off: es.realms[parent].layout_off, global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark };
+    let print = if parent == es.shown { es.print } else { es.realms[parent].print };
+    let reduced = if parent == es.shown { es.reduced } else { es.realms[parent].reduced };
+    let media_type = if parent == es.shown { es.media_type } else { es.realms[parent].media_type };
+    let contrast = if parent == es.shown { es.contrast } else { es.realms[parent].contrast };
+    let forced_colors = if parent == es.shown { es.forced_colors } else { es.realms[parent].forced_colors };
+    let reduced_transparency = if parent == es.shown { es.reduced_transparency } else { es.realms[parent].reduced_transparency };
+    let inverted_colors = if parent == es.shown { es.inverted_colors } else { es.realms[parent].inverted_colors };
+    es.realms[r] = Realm { embedded: embedded, frame_owner: owner, layout_off: es.realms[parent].layout_off, global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, print: print, dark: dark, reduced: reduced, media_type: media_type, contrast: contrast, forced_colors: forced_colors, reduced_transparency: reduced_transparency, inverted_colors: inverted_colors };
     es.doc_realm.insert(d, r);
     if embedded && es.seed_valid && seed_restore(es, r) {
         return r;

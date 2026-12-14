@@ -10,6 +10,7 @@ import es_math;
 // Value kinds CV_* are defined in es_core.goose.
 
 const U_VI: i64 = 31; const U_VB: i64 = 32;
+const U_DPI: i64 = 33; const U_DPCM: i64 = 34; const U_DPPX: i64 = 35;
 const U_CQW: i64 = 90; const U_CQH: i64 = 91; const U_CQMIN: i64 = 92; const U_CQMAX: i64 = 93;
 const U_PX: i64 = 0; const U_PCT: i64 = 1; const U_EM: i64 = 2; const U_REM: i64 = 3; const U_VW: i64 = 4;
 const U_VH: i64 = 5; const U_VMIN: i64 = 6; const U_VMAX: i64 = 7; const U_CH: i64 = 8; const U_EX: i64 = 9;
@@ -292,6 +293,7 @@ fn css_unit(es: const Es&, lo: i64, hi: i64) -> i64 {
         if w == '%' { return U_PCT; }
         if w == 'q' { return U_Q; }
         if w == 's' { return U_S; }
+        if w == 'x' { return U_DPPX; }
         return -2;
     }
     if w == 0x7078 { return U_PX; }        // px
@@ -326,6 +328,9 @@ fn css_unit(es: const Es&, lo: i64, hi: i64) -> i64 {
     if w == 0x7475726e { return U_TURN; }
     if w == 0x6d73 { return U_MS; }
     if w == 0x6c68 || w == 0x726c68 { return U_LH; }
+    if w == 0x647069 { return U_DPI; }
+    if w == 0x6470636d { return U_DPCM; }
+    if w == 0x64707078 { return U_DPPX; }
     return -2;
 }
 // Tokenize es.units[lo..hi] onto es.vt.
@@ -569,7 +574,7 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         return CVal {};
     }
     // l, f, w, h: lengths
-    if t.t == VT_DIM { if t.s < 0 || t.s == U_FR || t.s == U_DEG || t.s == U_S || t.s == U_MS || t.s == U_RAD || t.s == U_TURN || t.s == U_GRAD { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s as i32 }; }
+    if t.t == VT_DIM { if t.s < 0 || t.s == U_FR || t.s == U_DEG || t.s == U_S || t.s == U_MS || t.s == U_RAD || t.s == U_TURN || t.s == U_GRAD || t.s == U_DPI || t.s == U_DPCM || t.s == U_DPPX { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s as i32 }; }
     if t.t == VT_NUM { if t.a == 0.0 { return CVal { k: CV_DIM, a: 0.0, s: U_PX as i32 }; } return CVal {}; }
     if t.t == VT_IDENT { return cv_kw(t.s); }
     if t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") { return cv_kw(W_FIT_CONTENT); }
@@ -2539,9 +2544,10 @@ fn css_media_query(es: Es&, lo: i64, hi: i64) -> bool {
         }
         var ok: i64 = 0;
         if str_eq_ascii(es, w, "all") { ok = 1; }
-        else if str_eq_ascii(es, w, "screen") { ok = css_yes(!es.print); }
-        else if str_eq_ascii(es, w, "print") { ok = css_yes(es.print); }
         else if str_eq_ascii(es, w, "and") || str_eq_ascii(es, w, "or") || str_eq_ascii(es, w, "not") || str_eq_ascii(es, w, "only") || str_eq_ascii(es, w, "layer") { return false; }
+        else if es.print { ok = css_yes(str_eq_ascii(es, w, "print")); }
+        else if es.media_type >= 0 { ok = css_yes(w == es.media_type); }
+        else if str_eq_ascii(es, w, "screen") { ok = 1; }
         sp_ws(es, sp);
         if sp_unit(es, sp, 0) >= 0 {
             let x = sp_ident(es, sp, true);
@@ -2664,11 +2670,60 @@ fn css_media_len(es: Es&, t: VTok) -> f64 {
     es.cx_zoom = 1.0;
     return css_abs_px(es, t.a, t.s, 16.0);
 }
-// The number n tokens from m make, with a ratio's two parts divided, and
-// whether they make one.
-fn css_media_num(es: Es&, m: i64, n: i64) -> f64, bool {
+const FK_LEN: i64 = 1;
+const FK_RATIO: i64 = 2;
+const FK_INT: i64 = 3;
+const FK_RES: i64 = 4;
+const FK_DPR: i64 = 5;
+
+fn css_is_int_tok(es: const Es&, t: VTok) -> bool {
+    if t.t != VT_NUM { return false; }
+    for i in t.lo..t.hi {
+        let c = es.units[i] as i64;
+        if c == '.' || c == 'e' || c == 'E' { return false; }
+    }
+    return true;
+}
+fn css_res_unit(u: i64) -> bool { return u == U_DPI || u == U_DPCM || u == U_DPPX; }
+fn css_len_unit(u: i64) -> bool {
+    return u >= 0 && u != U_PCT && u != U_FR && u != U_DEG && u != U_S && u != U_MS && u != U_RAD && u != U_TURN && u != U_GRAD && !css_res_unit(u);
+}
+// The number n tokens from m make for a media feature of kind `fk`.
+fn css_media_num(es: Es&, m: i64, n: i64, fk: i64) -> f64, bool {
     let t = es.vt[m];
-    if n == 1 && (t.t == VT_NUM || t.t == VT_DIM) { let x = css_media_len(es, t); return x, true; }
+    if fk == FK_INT {
+        if n == 1 && css_is_int_tok(es, t) { return t.a, true; }
+        return 0.0, false;
+    }
+    if fk == FK_RATIO {
+        if n == 1 && t.t == VT_NUM && t.a >= 0.0 { return t.a, true; }
+        if n == 3 && t.t == VT_NUM && es.vt[m + 1].t == VT_CHAR && es.vt[m + 1].s == '/' && es.vt[m + 2].t == VT_NUM {
+            let a = t.a; let b = es.vt[m + 2].a;
+            if a < 0.0 || b < 0.0 { return 0.0, false; }
+            if b == 0.0 { return if a == 0.0 { 0.0 } else { 1.0e300 }, true; }
+            return a / b, true;
+        }
+        return 0.0, false;
+    }
+    if fk == FK_RES {
+        if n == 1 && t.t == VT_DIM && css_res_unit(t.s) && t.a >= 0.0 { return css_media_len(es, t), true; }
+        if n == 1 && t.t == VT_FUNC && css_is_math(es, t.s) {
+            let v = css_value(es, t, 'l');
+            if v.k == CV_CALC {
+                es.cx_node = -1; es.cx_st = -1; es.cx_lh = -1; es.cx_zoom = 1.0;
+                let x = css_calc(es, v.s, 16.0, 0.0);
+                if x >= 0.0 { return x, true; }
+            }
+        }
+        return 0.0, false;
+    }
+    if fk == FK_DPR {
+        if n == 1 && t.t == VT_NUM && t.a >= 0.0 { return t.a, true; }
+        if n == 1 && t.t == VT_DIM && css_res_unit(t.s) && t.a >= 0.0 { return css_media_len(es, t), true; }
+        return 0.0, false;
+    }
+    // FK_LEN
+    if n == 1 && ((t.t == VT_NUM && t.a == 0.0) || (t.t == VT_DIM && css_len_unit(t.s))) { let x = css_media_len(es, t); return x, true; }
     if n == 1 && t.t == VT_FUNC {
         for i in t.lo..t.hi { if es.units[i] as i64 == '%' { return 0.0, false; } }
         if es.mq_node < 0 && (str_eq_ascii(es, t.s, "sibling-index") || str_eq_ascii(es, t.s, "sibling-count") || units_have(es, t.lo, t.hi, "sibling-index(") || units_have(es, t.lo, t.hi, "sibling-count(")) { return 0.0, false; }
@@ -2690,19 +2745,29 @@ fn css_media_num(es: Es&, m: i64, n: i64) -> f64, bool {
         if v.k == CV_NUM || v.k == CV_LEN { return v.a, true; }
         return 0.0, false;
     }
-    if n == 3 && t.t == VT_NUM && es.vt[m + 1].t == VT_CHAR && es.vt[m + 1].s == '/' && es.vt[m + 2].t == VT_NUM { return t.a / es.vt[m + 2].a, true; }
     return 0.0, false;
 }
-// What the window has of a feature that is a range, or whether it is one.
-fn css_media_has(es: const Es&, name: const u16[:]) -> f64, bool {
-    if es.mq_node >= 0 { let x, ok = cq_has(es, name); return x, ok; }
-    if css_is(name, "width") || css_is(name, "device-width") { return es.vw, true; }
-    if css_is(name, "height") || css_is(name, "device-height") { return es.vh, true; }
-    if css_is(name, "aspect-ratio") || css_is(name, "device-aspect-ratio") { return es.vw / es.vh, true; }
-    if css_is(name, "resolution") || css_is(name, "device-pixel-ratio") { return es.dpr, true; }
-    if css_is(name, "color") { return 8.0, true; }
-    if css_is(name, "color-index") || css_is(name, "monochrome") { return 0.0, true; }
-    return 0.0, false;
+// What the window has of a feature that is a range, and its value kind (0 if not a range).
+fn css_media_has(es: const Es&, name: const u16[:]) -> f64, i64 {
+    if es.mq_node >= 0 {
+        let x, ok = cq_has(es, name);
+        if !ok { return 0.0, 0; }
+        if css_is(name, "aspect-ratio") { return x, FK_RATIO; }
+        return x, FK_LEN;
+    }
+    let sw = if es.shown > 0 { es.realms[0].vw } else { es.vw };
+    let sh = if es.shown > 0 { es.realms[0].vh } else { es.vh };
+    if css_is(name, "width") { return es.vw, FK_LEN; }
+    if css_is(name, "height") { return es.vh, FK_LEN; }
+    if css_is(name, "device-width") { return sw, FK_LEN; }
+    if css_is(name, "device-height") { return sh, FK_LEN; }
+    if css_is(name, "aspect-ratio") { return if es.vh == 0.0 { 0.0 } else { es.vw / es.vh }, FK_RATIO; }
+    if css_is(name, "device-aspect-ratio") { return if sh == 0.0 { 0.0 } else { sw / sh }, FK_RATIO; }
+    if css_is(name, "resolution") { return es.dpr, FK_RES; }
+    if css_is(name, "device-pixel-ratio") { return es.dpr, FK_DPR; }
+    if css_is(name, "color") { return 8.0, FK_INT; }
+    if css_is(name, "color-index") || css_is(name, "monochrome") { return 0.0, FK_INT; }
+    return 0.0, 0;
 }
 fn css_is(a: const u16[:], b: const u8[:]) -> bool {
     if a.len != b.len { return false; }
@@ -2727,10 +2792,10 @@ fn css_media_tokens(es: Es&, m: i64, n: i64) -> i64 {
         var how: i64 = 0;
         if name.len > 4 && css_is(name[0..4], "min-") { how = 1; name = name[4..]; }
         else if name.len > 4 && css_is(name[0..4], "max-") { how = 2; name = name[4..]; }
-        let has, range = css_media_has(es, name);
-        if range {
+        let has, fk = css_media_has(es, name);
+        if fk != 0 {
             if n == 1 { if how != 0 { return 2; } return css_yes(has != 0.0); }
-            let x, ok = css_media_num(es, m + 2, n - 2);
+            let x, ok = css_media_num(es, m + 2, n - 2, fk);
             if !ok { return 2; }
             if how == 1 { return css_yes(has >= x); }
             if how == 2 { return css_yes(has <= x); }
@@ -2742,49 +2807,148 @@ fn css_media_tokens(es: Es&, m: i64, n: i64) -> i64 {
             let ratio = es.strs[atom(es, "aspect-ratio")];
             let r, ok = cq_has(es, es.units[ratio.start..ratio.start + ratio.len]);
             if !ok { return 2; }
-            return css_yes(str_eq_ascii(es, es.vt[m + 2].s, "landscape") == (r > 1.0));
+            if str_eq_ascii(es, es.vt[m + 2].s, "landscape") { return css_yes(r > 1.0); }
+            if str_eq_ascii(es, es.vt[m + 2].s, "portrait") { return css_yes(r <= 1.0); }
+            return 2;
         }
         var v: i64 = -1;
         if n == 3 {
-            if es.vt[m + 2].t == VT_NUM && str_eq_ascii(es, t.s, "grid") { return css_yes(es.vt[m + 2].a == 0.0); }
+            if str_eq_ascii(es, t.s, "grid") {
+                if !css_is_int_tok(es, es.vt[m + 2]) { return 2; }
+                let g = es.vt[m + 2].a;
+                if g == 0.0 { return 1; }
+                if g == 1.0 { return 0; }
+                return 2;
+            }
             if es.vt[m + 2].t != VT_IDENT { return 2; }
             v = es.vt[m + 2].s;
         }
-        if v >= 0 && str_eq_ascii(es, v, "none") && !str_eq_ascii(es, t.s, "hover") && !str_eq_ascii(es, t.s, "any-hover") && !str_eq_ascii(es, t.s, "pointer") && !str_eq_ascii(es, t.s, "any-pointer") && !str_eq_ascii(es, t.s, "forced-colors") && !str_eq_ascii(es, t.s, "inverted-colors") && !str_eq_ascii(es, t.s, "scripting") && !str_eq_ascii(es, t.s, "update") && !str_eq_ascii(es, t.s, "overflow-block") && !str_eq_ascii(es, t.s, "overflow-inline") { return 2; }
-        if str_eq_ascii(es, t.s, "prefers-color-scheme") { if v < 0 { return 1; } return css_yes((str_eq_ascii(es, v, "dark") && es.dark) || (str_eq_ascii(es, v, "light") && !es.dark)); }
-        if str_eq_ascii(es, t.s, "prefers-reduced-motion") { if v < 0 { return css_yes(es.reduced); } return css_yes((str_eq_ascii(es, v, "reduce") && es.reduced) || (str_eq_ascii(es, v, "no-preference") && !es.reduced)); }
-        if str_eq_ascii(es, t.s, "orientation") { if v < 0 { return 1; } return css_yes((str_eq_ascii(es, v, "landscape") && es.vw > es.vh) || (str_eq_ascii(es, v, "portrait") && es.vw <= es.vh)); }
-        if str_eq_ascii(es, t.s, "hover") || str_eq_ascii(es, t.s, "any-hover") { if v < 0 { return css_yes(!es.mobile); } return css_yes((str_eq_ascii(es, v, "hover") && !es.mobile) || (str_eq_ascii(es, v, "none") && es.mobile)); }
-        if str_eq_ascii(es, t.s, "pointer") || str_eq_ascii(es, t.s, "any-pointer") { if v < 0 { return 1; } return css_yes((str_eq_ascii(es, v, "fine") && !es.mobile) || (str_eq_ascii(es, v, "coarse") && es.mobile)); }
-        if str_eq_ascii(es, t.s, "prefers-contrast") || str_eq_ascii(es, t.s, "prefers-reduced-transparency") || str_eq_ascii(es, t.s, "prefers-reduced-data") { return css_yes(v >= 0 && str_eq_ascii(es, v, "no-preference")); }
-        if str_eq_ascii(es, t.s, "forced-colors") || str_eq_ascii(es, t.s, "inverted-colors") { return css_yes(v >= 0 && str_eq_ascii(es, v, "none")); }
-        if str_eq_ascii(es, t.s, "scripting") {
-            if !es.hp_scripting { return css_yes(v >= 0 && str_eq_ascii(es, v, "none")); }
-            return css_yes(v < 0 || str_eq_ascii(es, v, "enabled"));
+        if str_eq_ascii(es, t.s, "prefers-color-scheme") {
+            if v < 0 { return 1; }
+            if str_eq_ascii(es, v, "dark") { return css_yes(es.dark); }
+            if str_eq_ascii(es, v, "light") { return css_yes(!es.dark); }
+            return 2;
         }
-        if str_eq_ascii(es, t.s, "update") { return css_yes(v < 0 || str_eq_ascii(es, v, "fast")); }
-        if str_eq_ascii(es, t.s, "overflow-block") || str_eq_ascii(es, t.s, "overflow-inline") { return css_yes(v < 0 || str_eq_ascii(es, v, "scroll")); }
-        if str_eq_ascii(es, t.s, "display-mode") { return css_yes(v < 0 || str_eq_ascii(es, v, "browser")); }
-        if str_eq_ascii(es, t.s, "color-gamut") { return css_yes(v < 0 || str_eq_ascii(es, v, "srgb")); }
-        if str_eq_ascii(es, t.s, "dynamic-range") || str_eq_ascii(es, t.s, "video-dynamic-range") { return css_yes(v < 0 || str_eq_ascii(es, v, "standard")); }
+        if str_eq_ascii(es, t.s, "prefers-reduced-motion") {
+            if v < 0 { return css_yes(es.reduced); }
+            if str_eq_ascii(es, v, "reduce") { return css_yes(es.reduced); }
+            if str_eq_ascii(es, v, "no-preference") { return css_yes(!es.reduced); }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "prefers-contrast") {
+            if v < 0 { return css_yes(es.contrast != 0); }
+            if str_eq_ascii(es, v, "no-preference") { return css_yes(es.contrast == 0); }
+            if str_eq_ascii(es, v, "more") { return css_yes(es.contrast == 1); }
+            if str_eq_ascii(es, v, "less") { return css_yes(es.contrast == 2); }
+            if str_eq_ascii(es, v, "custom") { return css_yes(es.contrast == 3); }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "forced-colors") {
+            if v < 0 { return css_yes(es.forced_colors); }
+            if str_eq_ascii(es, v, "active") { return css_yes(es.forced_colors); }
+            if str_eq_ascii(es, v, "none") { return css_yes(!es.forced_colors); }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "prefers-reduced-transparency") {
+            if v < 0 { return css_yes(es.reduced_transparency); }
+            if str_eq_ascii(es, v, "reduce") { return css_yes(es.reduced_transparency); }
+            if str_eq_ascii(es, v, "no-preference") { return css_yes(!es.reduced_transparency); }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "inverted-colors") {
+            if v < 0 { return css_yes(es.inverted_colors); }
+            if str_eq_ascii(es, v, "inverted") { return css_yes(es.inverted_colors); }
+            if str_eq_ascii(es, v, "none") { return css_yes(!es.inverted_colors); }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "prefers-reduced-data") {
+            if v < 0 { return 0; }
+            if str_eq_ascii(es, v, "no-preference") { return 1; }
+            if str_eq_ascii(es, v, "reduce") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "orientation") {
+            if v < 0 { return 1; }
+            if str_eq_ascii(es, v, "landscape") { return css_yes(es.vw > es.vh); }
+            if str_eq_ascii(es, v, "portrait") { return css_yes(es.vw <= es.vh); }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "hover") || str_eq_ascii(es, t.s, "any-hover") {
+            if v < 0 { return css_yes(!es.mobile); }
+            if str_eq_ascii(es, v, "hover") { return css_yes(!es.mobile); }
+            if str_eq_ascii(es, v, "none") { return css_yes(es.mobile); }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "pointer") || str_eq_ascii(es, t.s, "any-pointer") {
+            if v < 0 { return 1; }
+            if str_eq_ascii(es, v, "fine") { return css_yes(!es.mobile); }
+            if str_eq_ascii(es, v, "coarse") { return css_yes(es.mobile); }
+            if str_eq_ascii(es, v, "none") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "scripting") {
+            if v < 0 { return css_yes(es.hp_scripting); }
+            if str_eq_ascii(es, v, "enabled") { return css_yes(es.hp_scripting); }
+            if str_eq_ascii(es, v, "none") { return css_yes(!es.hp_scripting); }
+            if str_eq_ascii(es, v, "initial-only") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "update") {
+            if v < 0 || str_eq_ascii(es, v, "fast") { return 1; }
+            if str_eq_ascii(es, v, "slow") || str_eq_ascii(es, v, "none") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "overflow-block") {
+            if v < 0 || str_eq_ascii(es, v, "scroll") { return 1; }
+            if str_eq_ascii(es, v, "none") || str_eq_ascii(es, v, "paged") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "overflow-inline") {
+            if v < 0 || str_eq_ascii(es, v, "scroll") { return 1; }
+            if str_eq_ascii(es, v, "none") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "display-mode") {
+            if v < 0 || str_eq_ascii(es, v, "browser") { return 1; }
+            if str_eq_ascii(es, v, "fullscreen") || str_eq_ascii(es, v, "standalone") || str_eq_ascii(es, v, "minimal-ui") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "color-gamut") {
+            if v < 0 || str_eq_ascii(es, v, "srgb") { return 1; }
+            if str_eq_ascii(es, v, "p3") || str_eq_ascii(es, v, "rec2020") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "dynamic-range") || str_eq_ascii(es, t.s, "video-dynamic-range") {
+            if v < 0 || str_eq_ascii(es, v, "standard") { return 1; }
+            if str_eq_ascii(es, v, "high") { return 0; }
+            return 2;
+        }
+        if str_eq_ascii(es, t.s, "scan") {
+            if v < 0 || str_eq_ascii(es, v, "progressive") || str_eq_ascii(es, v, "interlace") { return 0; }
+            return 2;
+        }
         if str_eq_ascii(es, t.s, "grid") { return 0; }
         return 2;
     }
     // [x <=] width [<= y]
     var at: i64 = -1;
     var has = 0.0;
+    var rfk: i64 = 0;
     for i in n {
         let q = es.vt[m + i];
         if q.t != VT_IDENT { continue; }
         let s = es.strs[q.s];
-        let h, range = css_media_has(es, es.units[s.start..s.start + s.len]);
-        if !range || at >= 0 { return 2; }
+        let h, fk = css_media_has(es, es.units[s.start..s.start + s.len]);
+        if fk == 0 || at >= 0 { return 2; }
         at = i;
         has = h;
+        rfk = fk;
     }
     if at < 0 { return 2; }
     var res: i64 = 1;
     var sides: i64 = 0;
+    var raw_op0: i64 = 0;
+    var raw_op1: i64 = 0;
     for side in 2 {
         // the operator and the number on this side of the name
         var lo = m; var hi = m + at;
@@ -2792,23 +2956,35 @@ fn css_media_tokens(es: Es&, m: i64, n: i64) -> i64 {
         if lo >= hi { continue; }
         sides += 1;
         var k = lo;
-        if side == 0 { k = hi - 1; if k > lo && es.vt[k].t == VT_CHAR && es.vt[k].s == '=' && es.vt[k - 1].t == VT_CHAR { k -= 1; } }
+        if side == 0 {
+            k = hi - 1;
+            if k > lo && es.vt[k].t == VT_CHAR && es.vt[k].s == '=' && es.vt[k - 1].t == VT_CHAR && es.vt[k - 1].hi == es.vt[k].lo { k -= 1; }
+        }
         let op = es.vt[k];
         if op.t != VT_CHAR { return 2; }
-        let eq = k + 1 < hi && es.vt[k + 1].t == VT_CHAR && es.vt[k + 1].s == '=';
         var o = op.s;
-        if side == 0 { if o == '<' { o = '>'; } else if o == '>' { o = '<'; } hi = k; }
-        else { lo = k + 1; if eq { lo += 1; } }
+        if o != '<' && o != '>' && o != '=' { return 2; }
+        let eq = k + 1 < hi && es.vt[k + 1].t == VT_CHAR && es.vt[k + 1].s == '=' && op.hi == es.vt[k + 1].lo && o != '=';
+        if side == 0 {
+            if k + (if eq { 2 } else { 1 }) != hi { return 2; }
+            raw_op0 = o;
+            if o == '<' { o = '>'; } else if o == '>' { o = '<'; }
+            hi = k;
+        } else {
+            raw_op1 = o;
+            lo = k + 1;
+            if eq { lo += 1; }
+        }
         if hi <= lo { return 2; }
-        let x, ok = css_media_num(es, lo, hi - lo);
+        let x, ok = css_media_num(es, lo, hi - lo, rfk);
         if !ok { return 2; }
         var yes = has == x;
         if o == '<' { yes = has < x || (eq && has == x); }
         else if o == '>' { yes = has > x || (eq && has == x); }
-        else if o != '=' { return 2; }
         if !yes { res = 0; }
     }
     if sides == 0 { return 2; }
+    if sides == 2 && (raw_op0 != raw_op1 || (raw_op0 != '<' && raw_op0 != '>')) { return 2; }
     return res;
 }
 
@@ -2872,6 +3048,9 @@ fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
         U_CQH => { return v * cq_unit(es, true); },
         U_CQMIN => { let w = cq_unit(es, false); let h = cq_unit(es, true); return v * min(w, h); },
         U_CQMAX => { let w = cq_unit(es, false); let h = cq_unit(es, true); return v * max(w, h); },
+        U_DPI => { return v / 96.0; },
+        U_DPCM => { return v * 2.54 / 96.0; },
+        U_DPPX => { return v; },
         _ => { return v; },
     }
 }

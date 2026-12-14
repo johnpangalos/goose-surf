@@ -2607,6 +2607,52 @@ fn global_ic_fill(es: Es&, at: i64, world: i64, global: i64, name: i64, kind: i6
         key: name as i32, kind: kind as i32, idx: idx as i32,
     };
 }
+fn compile_direct_eval(es: Es&, s_id: i64, site: i64, world: i64) -> i64 {
+    let start = es.src.len;
+    let s = es.strs[s_id];
+    var i: i64 = 0;
+    while i < s.len {
+        var cp = es.units[s.start + i] as i64;
+        i += 1;
+        if cp >= 0xD800 && cp <= 0xDBFF && i < s.len {
+            let lo = es.units[s.start + i] as i64;
+            if lo >= 0xDC00 && lo <= 0xDFFF { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); i += 1; }
+        }
+        if cp < 0x80 { es.src.push(cp as! u8); }
+        else if cp < 0x800 { es.src.push((0xC0 | (cp >> 6)) as! u8); es.src.push((0x80 | (cp & 63)) as! u8); }
+        else if cp < 0x10000 { es.src.push((0xE0 | (cp >> 12)) as! u8); es.src.push((0x80 | ((cp >> 6) & 63)) as! u8); es.src.push((0x80 | (cp & 63)) as! u8); }
+        else { es.src.push((0xF0 | (cp >> 18)) as! u8); es.src.push((0x80 | ((cp >> 12) & 63)) as! u8); es.src.push((0x80 | ((cp >> 6) & 63)) as! u8); es.src.push((0x80 | (cp & 63)) as! u8); }
+    }
+    let unit = script_mark(es, start);
+    var p = Ps { collect_literals: es.gc_floor > 0 && !es.gc_host };
+    p.base = start;
+    p.s.append(es.src[start..es.src.len]);
+    let eflags = if es.eval_sites[site].strict { FN_STRICT } else { 0 };
+    let efi = parse_script(p, es, eflags);
+    es.scripts.push(unit);
+    es.srcs.push(Src { start: start, end: es.src.len, url: -1, line: 1 });
+    if p.err {
+        es.script_literals.resize(unit.literals);
+        es.thrown_pos = start + p.err_pos;
+        var b: u8[>..] = [];
+        b.append(p.err_msg[..]);
+        es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        es.syntax_error = es.exc.r;
+        return -1;
+    }
+    es.compile_world = world;
+    var c = Cs { relocatable: p.collect_literals };
+    let t = compile_eval_script(c, p, es, efi, site);
+    es.compile_world = 0;
+    if c.err {
+        var b: u8[>..] = [];
+        b.append(c.err_msg[..]);
+        es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        es.syntax_error = es.exc.r;
+        return -1;
+    }
+    return t;
+}
 // Out-of-line cold opcodes so run_loop stays compact in L1 I-cache and registers.
 recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_base: i64) -> i64, bool {
     var pc = pc_in;
@@ -2768,6 +2814,41 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             let k = sym_new(es, name);
             es.syms[k].private_kind = kind as! u8;
             push(es, v_sym(k));
+        },
+        OP_DIRECT_EVAL => {
+            let argc = code_operand(es, pc);
+            let site = code_operand(es, pc + 1);
+            pc += 2;
+            es.frames[fi].pc = pc;
+            es.frames[fi].env = env;
+            let argbase = es.sp - argc;
+            let fv = es.stack[argbase - 2];
+            if fv.k == VK_OBJ && es.objs[fv.r].cls == OC_NATIVE && es.objs[fv.r].a == 718 {
+                if argc == 0 {
+                    es.sp = argbase - 2;
+                    push(es, v_undef());
+                } else {
+                    let a0 = es.stack[argbase];
+                    if a0.k != VK_STR {
+                        es.sp = argbase - 2;
+                        push(es, a0);
+                    } else {
+                        let world = es.frames[fi].world;
+                        let t = compile_direct_eval(es, a0.r, site, world);
+                        if t < 0 {
+                            ok = false;
+                        } else {
+                            let cf = closure_in_world(es, t, env, world);
+                            es.objs[cf].ctor = false;
+                            let rv, ok2 = call0(es, v_obj(cf), es.frames[fi].thisv);
+                            if !ok2 { ok = false; }
+                            else { es.sp = argbase - 2; push(es, rv); }
+                        }
+                    }
+                }
+            } else {
+                ok = invoke(es, argbase, argc, false, v_undef());
+            }
         },
         OP_HAS_PRIVATE => {
             let b = pop(es);

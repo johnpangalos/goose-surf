@@ -189,6 +189,7 @@ const OP_PROLOGUE_DONE: i64 = 175;
 const OP_SET_HOME: i64 = 176;     // obj fn -> obj fn (sets fn home object)
 const OP_NEW_TARGET_CHECK: i64 = 177;
 const OP_PRIVATE_NAME: i64 = 178; // spelling kind -> hidden symbol
+const OP_DIRECT_EVAL: i64 = 179;  // argc site: fn this args... -> val
 
 // Binding kinds.
 const BK_VAR: i64 = 0;
@@ -929,7 +930,47 @@ recursive fn compile_call(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     }
     let spread = compile_args(c, p, es, n.b, n.c);
     if p.nodes[callee].k == N_DOT { mark_at(c, p.nodes[callee].end - es.strs[p.nodes[callee].b].len); } else { mark_at(c, n.pos); }
+    if !spread && n.f == 0 && p.nodes[callee].k == N_IDENT && str_eq_ascii(es, p.nodes[callee].a, "eval") {
+        let site = record_eval_site(c, es);
+        emit2(c, OP_DIRECT_EVAL, n.c, site);
+        return;
+    }
     if spread { emit(c, OP_CALL_SPREAD); } else { emit1(c, OP_CALL, n.c); }
+}
+
+// Capture the visible lexical bindings at a direct eval() call site.
+fn record_eval_site(c: const Cs&, es: Es&) -> i64 {
+    let start = es.eval_binds.len;
+    var max_hops: i64 = -1;
+    var hops: i64 = 0;
+    var seen = dictionary<i64, bool> {};
+    var s = c.cur_scope;
+    while s >= 0 && !c.scopes[s].script {
+        for bi in c.binds.len {
+            let b = c.binds[bi];
+            if b.scope != s { continue; }
+            if seen.contains(b.name) { continue; }
+            seen.insert(b.name, true);
+            es.eval_binds.push(EvalBind {
+                name: b.name as i32, hops: hops as i32, slot: b.slot as i32,
+                kind: b.kind as i32, imported: b.imported as i32,
+            });
+            if hops > max_hops { max_hops = hops; }
+        }
+        if c.scopes[s].materialized {
+            if hops > max_hops { max_hops = hops; }
+            hops += 1;
+        }
+        s = c.scopes[s].parent;
+    }
+    var strict = false;
+    if c.fctx.len > 0 {
+        let tm = c.fctx[c.fctx.len - 1].tmpl;
+        strict = (es.tmpls[tm].flags & TF_STRICT) != 0;
+    }
+    let id = es.eval_sites.len;
+    es.eval_sites.push(EvalSite { start: start as i32, count: (es.eval_binds.len - start) as i32, max_hops: max_hops as i32, strict: strict });
+    return id;
 }
 
 recursive fn compile_template(c: Cs&, p: const Ps&, es: Es&, id: i64) {
@@ -3042,6 +3083,97 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
     es.tmpls[t].src_end = fr.src_end as i32;
     c.result_depth = -1;
     let _e = eval_mode;
+    return t;
+}
+
+// Compile direct eval() source with synthetic scopes matching the caller's live Env chain.
+fn compile_eval_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, site_id: i64) -> i64 {
+    c.base = p.base;
+    init_compiler_atoms(es);
+    let site = es.eval_sites[site_id];
+    let fr = p.funcs[fi];
+    let strict = site.strict || (fr.flags & FN_STRICT) != 0;
+    let t = es.tmpls.len;
+    es.tmpls.push(Tmpl { world: es.compile_world as i32 });
+    es.tmpl_tier.push(0);
+    var tf: i64 = 0;
+    if strict { tf = TF_STRICT; }
+    es.tmpls[t].flags = tf as u16;
+    let mark = c.code.len;
+    let marks = c.mark_pc.len;
+    c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: fr.flags | (if strict { FN_STRICT } else { 0 }) });
+    let ss = push_scope(c, true, false);
+    c.scopes[ss].script = true;
+    let nhops: i64 = site.max_hops + 1;
+    if nhops > 0 {
+        let base_s = c.scopes.len;
+        for _h in nhops { let _ = push_scope(c, false, true); }
+        for k in site.start..(site.start + site.count) {
+            let eb = es.eval_binds[k];
+            let target_s = base_s + (site.max_hops - eb.hops);
+            let bid = c.binds.len;
+            c.binds.push(Binding { name: eb.name, slot: eb.slot, kind: eb.kind, scope: target_s, imported: eb.imported });
+            c.bind_map.insert(pkey(target_s, eb.name), bid);
+            c.scopes[target_s].nbind += 1;
+        }
+    }
+    let frame_s = push_scope(c, strict, true);
+    if strict {
+        for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], frame_s); }
+        collect_lexical(c, p, fr.body, fr.nbody, frame_s, true);
+    } else {
+        collect_lexical(c, p, fr.body, fr.nbody, frame_s, false);
+    }
+    c.fctx[c.fctx.len - 1].scope = frame_s;
+    if !strict {
+        let tmp_s = push_scope(c, true, false);
+        for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], tmp_s); }
+        var gnames: i64[>..] = [];
+        for b in c.binds { if b.scope == tmp_s { gnames.push(b.name); } }
+        pop_scope(c);
+        for g in gnames {
+            let _h, _sl, ex = resolve(c, g);
+            if ex < 0 { emit1(c, OP_DECL_GVAR, g); }
+        }
+    }
+    if strict {
+        hoist_functions(c, p, es, fr.body, fr.nbody);
+    } else {
+        for i in fr.nbody {
+            let st = p.lists[fr.body + i];
+            if p.nodes[st].k != N_FUNC_DECL { continue; }
+            let f = p.nodes[st].a;
+            let tt = compile_function(c, p, es, f);
+            emit1(c, OP_CLOSURE, tt);
+            emit2(c, OP_SET_GLOBAL, p.funcs[f].name, 2);
+            emit(c, OP_POP);
+        }
+    }
+    c.result_depth = c.fctx.len;
+    emit(c, OP_UNDEF);
+    for i in fr.nbody {
+        let st = p.lists[fr.body + i];
+        let k = p.nodes[st].k;
+        if k == N_FUNC_DECL { continue; }
+        if k == N_EXPR {
+            emit(c, OP_POP);
+            compile_expr(c, p, es, p.nodes[st].a);
+        } else {
+            compile_stmt(c, p, es, st);
+        }
+    }
+    emit(c, OP_RETURN);
+    es.tmpls[t].nslots = c.scopes[frame_s].nslots as i32;
+    pop_scope(c);
+    for _h in nhops { pop_scope(c); }
+    pop_scope(c);
+    let start = code_done(c, es, mark, marks);
+    c.fctx.pop();
+    es.tmpls[t].code_start = start as i32;
+    es.tmpls[t].code_len = (es.code.len - start) as i32;
+    es.tmpls[t].src_start = fr.src_start as i32;
+    es.tmpls[t].src_end = fr.src_end as i32;
+    c.result_depth = -1;
     return t;
 }
 

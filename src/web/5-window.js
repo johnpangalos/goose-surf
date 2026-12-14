@@ -45,7 +45,9 @@ getter('event', () => K.currentEvent);
 getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt($.embedder()[1]) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
 expose('name', ''); expose('status', '');
-expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
+const screenSize = () => (K.frameParent ? K.frameParent.screenSize() : vp());
+K.screenSize = screenSize;
+expose('screen', { get width() { return screenSize()[0]; }, get height() { return screenSize()[1]; }, get availWidth() { return screenSize()[0]; }, get availHeight() { return screenSize()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
 // Page scale clips a smaller window out of the layout viewport. Keep it
 // separate from devicePixelRatio and CSS pixels used by layout.
 const visual = { x:0, y:0, scale:1 };
@@ -131,6 +133,7 @@ const showFrame = () => {
   inFrame = true;
   try {
     K.flushAutofocus();
+    K.checkMedia();
     for (const [id, f] of l) {
       if (rafOff.has(id)) continue;
       try { f(t); } catch (e) { report(e); }
@@ -279,8 +282,45 @@ expose('open', (u, t, f) => {
 });
 expose('moveTo', () => {}); expose('resizeTo', () => {});
 for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) expose(name, { [name](...a) { return K.scrolls(a, by); } }[name]);
-class MediaQueryList extends EventTarget { constructor(q) { super(); hide(this, 'media', q); } get matches() { return $.media(this.media); } addListener(f) { this.addEventListener('change', f); } removeListener(f) { this.removeEventListener('change', f); } }
+const MQL_LAST = $.symbol('mql last');
+const mediaLists = new Set();
+K.checkMedia = () => {
+  if (K.left) return;
+  for (const mql of [...mediaLists]) {
+    if (!listOf(mql, 'change').length) { mediaLists.delete(mql); continue; }
+    const now = $.media(mql.media);
+    if (now !== mql[MQL_LAST]) {
+      mql[MQL_LAST] = now;
+      fire(mql, new MediaQueryListEvent('change', { media: mql.media, matches: now }));
+    }
+  }
+  K.checkChildMedia?.();
+};
+K.scheduleMediaCheck = () => { if (!K.left) scheduleFrame(); };
+class MediaQueryList extends EventTarget {
+  constructor(q) {
+    super();
+    const text = K.mediaText ? K.mediaText(q) : q;
+    hide(this, 'media', text);
+    hide(this, MQL_LAST, $.media(text));
+  }
+  get matches() { return $.media(this.media); }
+  addEventListener(type, cb, opts) {
+    super.addEventListener(type, cb, opts);
+    if (str(type) === 'change' && listOf(this, 'change').length) mediaLists.add(this);
+  }
+  addListener(f) { if (typeof f === 'function') this.addEventListener('change', f); }
+  removeListener(f) { if (typeof f === 'function') this.removeEventListener('change', f); }
+}
 onHandlers(MediaQueryList.prototype, ['change']);
+{
+  const desc = Object.getOwnPropertyDescriptor(MediaQueryList.prototype, 'onchange');
+  Object.defineProperty(MediaQueryList.prototype, 'onchange', {
+    configurable: true, enumerable: true,
+    get: desc.get,
+    set(v) { desc.set.call(this, v); if (listOf(this, 'change').length) mediaLists.add(this); },
+  });
+}
 tag(MediaQueryList, 'MediaQueryList');
 expose('matchMedia', q => new MediaQueryList(str(q)));
 const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { need(1, arguments, "'supports' on 'CSS'"); if (arguments.length < 2) return supportsText(str(p)); p = str(p); v = str(v); if (!p.startsWith('--')) p = lc(p); if (p === 'size' || p === 'page-orientation') return /^\s*(auto|upright|initial|inherit|unset|revert|revert-layer)\s*$/i.test(v); return CSSP.parse(p, v) !== null && !/!\s*important\s*$/i.test(v); } };
