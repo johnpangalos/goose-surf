@@ -568,7 +568,8 @@ fn world_init(es: Es&, r: i64) {
 fn world_install(es: Es&, r: i64) {
     let g = es.realms[r].global;
     // Keep globalThis writes on the same overlay as isolated declarations.
-    // Inherit DOM accessors and the current document from the page.
+    // Inherit DOM accessors, symbol-keyed state (including window listeners)
+    // and the current document. Only named globals need the checks below.
     let w = obj_new(es, g, OC_PLAIN);
     if es.realms[r].seed_dir >= 0 {
         let so = es.seed_objs[0];
@@ -576,7 +577,7 @@ fn world_install(es: Es&, r: i64) {
         let scount: i64 = so.count;
         for i in scount {
             let sp = es.seed_props[sfirst + i];
-            if (sp.flags & PF_ACCESSOR) != 0 || pv_k(sp.v) != VK_OBJ { continue; }
+            if key_is_sym(sp.key) || (sp.flags & PF_ACCESSOR) != 0 || pv_k(sp.v) != VK_OBJ { continue; }
             let ref: i64 = pv_r(sp.v);
             if ref == -2 - SEED_LINKS {
                 if es.realms[r].slot == 0 || !(str_eq_ascii(es, sp.key, "parent") || str_eq_ascii(es, sp.key, "top")) {
@@ -626,7 +627,7 @@ fn world_install(es: Es&, r: i64) {
     while p >= 0 {
         let pr = es.props[p];
         p = pr.next;
-        if (pr.flags & PF_ACCESSOR) != 0 || pv_k(pr.v) != VK_OBJ { continue; }
+        if key_is_sym(pr.key) || (pr.flags & PF_ACCESSOR) != 0 || pv_k(pr.v) != VK_OBJ { continue; }
         let pr_obj: i64 = pv_r(pr.v);
         let cls = es.objs[pr_obj].cls;
         if pr_obj == g {

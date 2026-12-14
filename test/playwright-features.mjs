@@ -3438,6 +3438,38 @@ T.locators = async ({ page }) => {
   await page.getByText('More').click();
   assert.ok(await page.locator('#more').isVisible());
 };
+T.trialActions = async ({ page }) => {
+  // Keep the first window listener in the client's isolated world. A page
+  // listener on window used to mask a lost capture listener in that world.
+  await page.setContent(`<button>Run</button><input type=checkbox><script>
+    window.events = [];
+    for (const type of ['click', 'dblclick', 'input', 'change'])
+      document.addEventListener(type, e => events.push(e.type));
+  </script>`);
+  const button = page.locator('button'), box = page.locator('input');
+  const events = () => page.evaluate(() => window.events);
+  await button.click({ trial: true });
+  await button.dblclick({ trial: true });
+  await box.check({ trial: true });
+  assert.equal(await box.isChecked(), false);
+  assert.deepEqual(await events(), []);
+
+  await box.check();
+  await box.uncheck({ trial: true });
+  assert.equal(await box.isChecked(), true);
+  assert.deepEqual(await events(), ['click', 'input', 'change']);
+  await box.uncheck();
+  await button.click();
+  assert.deepEqual(await events(), ['click', 'input', 'change', 'click', 'input', 'change', 'click']);
+
+  // A same-origin child builds its isolated global from a saved window.
+  await page.setContent('<iframe srcdoc="<input type=checkbox>"></iframe>');
+  const child = page.frameLocator('iframe').locator('input');
+  await child.check({ trial: true });
+  assert.equal(await child.isChecked(), false);
+  await child.check();
+  assert.equal(await child.isChecked(), true);
+};
 T.clicks = async ({ page }) => {
   await page.goto(base + '/app');
   await page.click('#count');

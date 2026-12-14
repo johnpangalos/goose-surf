@@ -87,8 +87,9 @@ The browser runs its own JavaScript engine.
 
 ### Try the prerelease
 
-**Avoid Playwright trial actions in this alpha.** A click with `trial: true`
-can fire the click and change the page.
+**Avoid Playwright trial actions in v0.1.0-alpha.1.** A trial click can fire a
+real click or toggle a checkbox. If you use `trial: true`, [build from
+source](#build-from-source) on `main` for the [fix](https://github.com/mewhhaha/goose-surf/issues/2).
 
 Download the archive and its matching `.sha256` file from the
 [GitHub prerelease](https://github.com/mewhhaha/goose-surf/releases/tag/v0.1.0-alpha.1).

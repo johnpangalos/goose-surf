@@ -11,6 +11,9 @@ K.baseURL = () => { const own = K.base || K.url; const b = G.document && $.query
 class Window extends EventTarget {}
 tag(Window, 'Window');
 Object.setPrototypeOf(G, Window.prototype);
+// Isolated globals inherit from this window. Create its listener map before
+// the first registration so a capture listener cannot shadow it on an overlay.
+hide(G, LIST, new Map());
 const WINDOW_EVENTS = ['afterprint', 'beforeprint', 'hashchange', 'popstate', 'beforeunload', 'unload', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'message', 'messageerror', 'storage', 'unhandledrejection', 'rejectionhandled', 'online', 'offline', 'languagechange'];
 onHandlers(G, [...ON, ...WINDOW_EVENTS]);
 // With a touch screen, what it does has handlers too.

@@ -11,7 +11,15 @@ The [v0.1.0-alpha.1 scorecard](docs/releases/v0.1.0-alpha.1/README.md)
 compares both native packages with the development host and lists the
 remaining test cases by name. Both packages passed **2,319 of 2,460**
 Playwright cases, including **1,862 of 1,884** expected by Kitesurf.
-Avoid Playwright trial actions on this version. They can change the page.
+Avoid Playwright trial actions in the alpha downloads. They can change the page.
+The [fix on main](https://github.com/mewhhaha/goose-surf/issues/2) lets
+Playwright check whether a target is reachable without firing a click or
+changing a checkbox. After the [source build](README.md#build-from-source),
+check the native browser and a same-origin frame with
+
+```sh
+KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-features.mjs trialActions
+```
 
 ## Acceptance record
 
