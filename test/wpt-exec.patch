@@ -1,0 +1,70 @@
+--- a/wpt-exec.mjs
++++ b/wpt-exec.mjs
+@@ -726,3 +726,3 @@
+
+-async function runCrashTest(page, testPath, deadline) {
++async function runCrashTest(page, testPath, deadline, departed) {
+   const probe = `(() => {
+@@ -730,3 +730,3 @@
+     return { waiting: !!de && de.classList.contains("test-wait"),
+-             path: location.pathname };
++             path: location.pathname, url: location.href, ready: document.readyState };
+   })()`;
+@@ -738,2 +738,8 @@
+     } catch (e) {
++      // The old context can disappear between goto and the first probe.
++      // Only a successful probe in a live document can finish the test.
++      if (/Execution context was destroyed/.test(e.message)) {
++        await sleep(CRASHTEST_POLL_INTERVAL_MS);
++        continue;
++      }
+       return {
+@@ -741,2 +747,10 @@
+         reason: `page unreachable: ${e.message}`,
++        subtests: [],
++        source: "crashtest",
++      };
++    }
++    if (departed() && last?.url === "about:blank" && last.ready === "complete" && !last.waiting) {
++      return {
++        actual: "PASS",
++        reason: "crashtest: test document finished before navigation, replacement responsive",
+         subtests: [],
+@@ -822,2 +836,7 @@
+   page.on("pageerror", onPageError);
++  const marker = isCrashTest ? crypto.randomUUID() : null;
++  let departed = false;
++  const onConsole = msg => {
++    if (msg.type() === "debug" && msg.text() === marker) departed = true;
++  };
+   let outcome;
+@@ -837,3 +856,19 @@
+       } catch {}
+-      await page.goto(url, { timeout: timeoutMs }).catch(() => {});
++      // A crashtest may finish by navigating away. Record readiness in the
++      // original top-level document while its DOM is still observable.
++      let hook;
++      if (isCrashTest) {
++        hook = await page.evaluateOnNewDocument((expected, marker) => {
++          if (window !== top || location.href !== expected) return;
++          addEventListener("beforeunload", event => {
++            const root = document.documentElement;
++            if (event.isTrusted && document.readyState === "complete" && root && !root.classList.contains("test-wait"))
++              console.debug(marker);
++          }, { once: true });
++        }, url, marker);
++        page.on("console", onConsole);
++      }
++      let navigated = true;
++      await page.goto(url, { timeout: timeoutMs }).catch(() => { navigated = false; });
++      if (hook) await page.removeScriptToEvaluateOnNewDocument(hook.identifier);
+       lap("gotoMs");
+@@ -849,3 +884,3 @@
+       if (isCrashTest) {
+-        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs);
++        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs, () => navigated && departed);
+         lap("crashPollMs");
+@@ -902,2 +937,3 @@
+   } finally {
++    if (isCrashTest) page.off("console", onConsole);
+     page.off("pageerror", onPageError);

@@ -185,8 +185,21 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 At `803a908`, the packaged page engine passed **89.0%** of the selected
 files and **99.5%** of Kitesurf’s expected passes on the first attempt.
 Among those expected passes, 39 files failed, four reported errors
-and one lost its evaluation context during navigation. The runner counts
-that last case as a crash. See the [complete list of remaining files](docs/releases/v0.1.0-alpha.1/wpt-remaining.tsv).
+and one lost its evaluation context during navigation. The alpha runner counted
+that last case as a crash. See the [original results](docs/releases/v0.1.0-alpha.1/wpt-remaining.tsv).
+
+The [link error test](https://github.com/mewhhaha/goose-surf/issues/3)
+also lost its context in Chromium 159. Both browsers left a completed
+document and responded in `about:blank`. The [local runner patch](test/wpt-exec.patch)
+checks for this transition in crash tests. It requires a completed test document
+without `test-wait` and a successful probe of the replacement. The suite applies
+the patch to a temporary copy of Kitesurf's runner. To run the case and the next
+link test on one worker, use the [WPT setup](#animation-checks) and run
+
+```sh
+ONCE=1 WORKERS=1 node test/wpt-suite.mjs --verbose \
+  link-error-handler-triggers-abort-crash.html link-href-attribute-crash.html
+```
 
 At `c82905c`, Goose passed 87.9% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.5% of the expected passes. The

@@ -3,15 +3,15 @@
 //   node test/wpt-suite.mjs [--list] [--passing] [--groups] [path prefix or substring...]
 // WPT_SRC is a web-platform-tests checkout at upstream's revision, KITESURF_SRC
 // an upstream Kitesurf checkout that can import puppeteer-core and pngjs.
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const wpt = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
-const upstream = process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo';
+const upstream = resolve(process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo');
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const here = name => fileURLToPath(new URL(name, import.meta.url));
 const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
@@ -26,6 +26,14 @@ const tests = json(process.env.TESTS ?? join(upstream, 'tests/wpt-tests.json'))
 // The order spreads slow neighbours over the lanes and is the same every time.
 const spread = tests.map((t, i) => [(i * 7919) % 10007, t]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
 const out = mkdtempSync(join(tmpdir(), 'ks-wpt-'));
+// Apply our navigation fix to a private copy of the pinned runner. Keep
+// the checkout untouched and fail loudly if the patch no longer applies.
+const runner = join(out, 'wpt-exec.mjs');
+copyFileSync(join(upstream, 'scripts/wpt-exec.mjs'), runner);
+for (const name of ['wpt-shared.mjs', 'wpt-testdriver.mjs', 'wpt-ref-cache.mjs'])
+  symlinkSync(join(upstream, 'scripts', name), join(out, name));
+symlinkSync(join(upstream, 'node_modules'), join(out, 'node_modules'));
+execFileSync('git', ['apply', '--no-index', here('wpt-exec.patch')], { cwd: out });
 // Every result is measured, so what upstream fails must not shorten a test.
 writeFileSync(join(out, 'expectations.json'), '{}');
 
@@ -60,7 +68,7 @@ async function batch(base, list) {
       ]);
       endpoints.push('--ws', /ws:\S+/.exec(String(line))[0]);
     }
-    const run = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), join(upstream, 'scripts/wpt-exec.mjs'),
+    const run = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), runner,
       ...endpoints, '--base', base, '-j', String(hosts.length), '--tests-file', selection,
       '--expectations', join(out, 'expectations.json'), '--json-out', report, '--timeout', process.env.TIMEOUT ?? '12000',
       ...(process.env.ONCE ? ['--no-rerun-crashes'] : []),
