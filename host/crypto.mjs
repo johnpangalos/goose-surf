@@ -122,10 +122,25 @@ const kangarooTwelve = (bits, msg, custom, outBits) => {
   return turboShake(parts, rate, 0x06, outLen);
 };
 const METHODS = new Set(['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey', 'encapsulateBits', 'encapsulateKey', 'decapsulateBits', 'decapsulateKey', 'getPublicKey']);
+// Ask the installed provider about optional algorithms. Avoid probing
+// unrelated experimental APIs when a page only uses standard algorithms.
+export const cryptoCapabilities = name => {
+  const api = webcrypto.subtle;
+  let available = true;
+  try {
+    if (/^(ML-DSA-|ML-KEM-|MLKEM|CHACHA20-)/.test(name))
+      available = api.constructor.supports?.('generateKey', name) === true;
+    else if (/^(SHA3-|CSHAKE|TURBOSHAKE|KT)/.test(name))
+      available = api.constructor.supports?.('digest', { name, outputLength: 32, domainSeparation: 7 }) === true;
+  } catch { available = false; }
+  return { methods: available ? [...METHODS].filter(op => typeof api[op] === 'function') : [] };
+};
 export const subtle = async (context, { method, args }) => {
   const keys = context.keys ??= new Map();
   try {
     if (!METHODS.has(method)) throw new TypeError('no such method');
+    if (typeof webcrypto.subtle[method] !== 'function')
+      return { error: 'NotSupportedError', message: 'Unsupported Web Crypto operation' };
     const parsed = read(keys, args);
     if (method === 'digest' && parsed[0] && typeof parsed[0] === 'object') {
       const name = String(parsed[0].name || '').toUpperCase();

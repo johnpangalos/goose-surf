@@ -1,7 +1,7 @@
 // Resolve document and subresource encodings before handing them to the VM.
 import { createHash } from 'node:crypto';
 import { intl } from './intl.mjs';
-import { subtle } from './crypto.mjs';
+import { cryptoCapabilities, subtle } from './crypto.mjs';
 import { fontFor } from './fonts.mjs';
 import { domainToASCII } from 'node:url';
 import { readFileSync } from 'node:fs';
@@ -184,6 +184,7 @@ export const answer = async (network, frame, o) => {
     case 'load': return network.loadForPage(frame, o, { control() {} });
     case 'compress': return { bytes: pack(o.format, Buffer.from(o.bytes, 'latin1')) };
     case 'decompress': return unpack(o.format, Buffer.from(o.bytes, 'latin1'), o.last);
+    case 'cryptoCapabilities': return cryptoCapabilities(o.name);
     case 'crypto': return subtle(frame.page.context, o);
     case 'hash': return { hash: createHash('sha' + o.bits).update(o.text).digest('base64') };
     case 'intl': return intl(o);

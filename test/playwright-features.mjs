@@ -4291,6 +4291,29 @@ T.hkdf = async ({page}) => {
   assert.deepEqual(values,[expected,expected.slice(0,32),'AES-GCM','InvalidAccessError','OperationError','SyntaxError']);
 };
 
+T.cryptoCapabilities = async ({page}) => {
+  await page.goto(base);
+  if (real && !await page.evaluate(() => typeof SubtleCrypto.supports === 'function')) return;
+  const rows = await page.evaluate(async () => {
+    const rows = [];
+    const probe = async (op, alg, ...args) => {
+      const reported = SubtleCrypto.supports(op, alg);
+      try {
+        await crypto.subtle[op](alg, ...args);
+        rows.push([alg.name || alg, reported, true]);
+      } catch (e) {
+        if (e.name !== 'NotSupportedError') throw e;
+        rows.push([alg.name || alg, reported, false]);
+      }
+    };
+    for (const name of ['SHA-256', 'SHA3-256']) await probe('digest', name, new Uint8Array());
+    await probe('generateKey', {name:'AES-GCM', length:128}, false, ['encrypt']);
+    await probe('generateKey', {name:'AES-KW', length:128}, false, ['wrapKey']);
+    await probe('generateKey', 'MLKEM768-X25519', false, ['encapsulateBits', 'decapsulateBits']);
+    return rows;
+  });
+  for (const [name, reported, actual] of rows) assert.equal(reported, actual, name);
+};
 T.symmetricCrypto = async ({page}) => {
   await page.goto(base);
   const values = await page.evaluate(async () => {

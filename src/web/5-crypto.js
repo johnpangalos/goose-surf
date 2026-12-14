@@ -84,6 +84,25 @@ const cryptoResult = v => {
   if ('sharedKey' in v && 'ciphertext' in v) return { sharedKey: cryptoResult(v.sharedKey), ciphertext: cryptoResult(v.ciphertext) };
   return { publicKey: newKey(v.publicKey), privateKey: newKey(v.privateKey) };
 };
+// Cache only names recognized by the tables below. Native availability
+// depends on one optional module, Node availability on each algorithm.
+const cryptoSupport = new Map();
+const cryptoHost = name => {
+  let profile = cryptoSupport.get(null) || cryptoSupport.get(name);
+  if (!profile) {
+    profile = K.ask('cryptoCapabilities', { name });
+    cryptoSupport.set(profile.native ? null : name, profile);
+  }
+  return profile;
+};
+const nativeSecret = name => ['AES-CBC', 'AES-CTR', 'AES-GCM', 'HMAC'].includes(name);
+const hostSupportsCrypto = (host, op, name) => {
+  if (!host.native) return !!host.methods?.includes(op);
+  if (op === 'digest') return /^SHA-(1|256|384|512)$/.test(name);
+  if (!host.keys) return false;
+  if (name === 'HKDF') return true;
+  return nativeSecret(name) && op !== 'wrapKey' && op !== 'unwrapKey';
+};
 class SubtleCrypto {
   constructor() { illegal(); }
   static supports(operation, algorithm, extra) {
@@ -163,6 +182,12 @@ class SubtleCrypto {
       const { name, obj } = parsed;
       const allowed = OPS[name];
       if (!allowed || !allowed.includes(operationName)) return false;
+      const host = cryptoHost(name);
+      if (!hostSupportsCrypto(host, operationName, name)) return false;
+      if (host.native && name === 'HMAC' && obj?.length !== undefined) {
+        const bits = Number(obj.length);
+        if (bits > 524288 || bits % 8) return false;
+      }
       const isRsa = name === 'RSASSA-PKCS1-V1_5' || name === 'RSA-PSS' || name === 'RSA-OAEP';
       const isAes = name === 'AES-CBC' || name === 'AES-CTR' || name === 'AES-GCM' || name === 'AES-KW';
       const isMlDsa = name === 'ML-DSA-44' || name === 'ML-DSA-65' || name === 'ML-DSA-87';
@@ -199,7 +224,7 @@ class SubtleCrypto {
           return Number.isInteger(l) && l >= 1 && l <= 128;
         }
         if (name === 'AES-GCM') {
-          if (!obj || !isBuf(obj.iv) || bufLen(obj.iv) < 1) return false;
+          if (!obj || !isBuf(obj.iv) || bufLen(obj.iv) < (host.native ? 12 : 1)) return false;
           if (obj.tagLength !== undefined && ![32, 64, 96, 104, 112, 120, 128].includes(Number(obj.tagLength))) return false;
           return true;
         }
@@ -235,7 +260,7 @@ class SubtleCrypto {
           return len === null || len <= maxBits;
         }
         if (name === 'HKDF') {
-          if (!obj || len === null || len % 8 !== 0) return false;
+          if (!obj || len === null || len % 8 !== 0 || (host.native && !len)) return false;
           const h = parseHash(obj.hash);
           if (!h || !isBuf(obj.salt) || !isBuf(obj.info)) return false;
           return len <= 255 * HASH_BITS[h];
@@ -250,7 +275,8 @@ class SubtleCrypto {
       }
       if (operationName === 'deriveKey') {
         const dst = norm(ext);
-        if (!dst || !RAW_SECRET.has(dst.name)) return false;
+        if (!dst || !RAW_SECRET.has(dst.name) || !hostSupportsCrypto(cryptoHost(dst.name), 'importKey', dst.name)) return false;
+        if (host.native && !nativeSecret(dst.name)) return false;
         let bits = null;
         if (dst.name === 'AES-CBC' || dst.name === 'AES-CTR' || dst.name === 'AES-GCM' || dst.name === 'AES-KW') {
           if (!dst.obj || ![128, 192, 256].includes(Number(dst.obj.length))) return false;
