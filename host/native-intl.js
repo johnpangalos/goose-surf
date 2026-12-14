@@ -146,6 +146,133 @@ function availableValues(name, call) {
   return valueLists.get(name);
 }
 
+// One precision plan drives both resolvedOptions and ICU. Combining
+// significant and fraction precision is different from rounding twice.
+function numberPlan(o, options, call, locale, plural, resolved) {
+  const notation = options.notation ?? 'standard', compact = notation === 'compact';
+  const display = options.compactDisplay ?? 'short';
+  const requested = options.roundingPriority ?? 'auto';
+  const increment = options.roundingIncrement ?? 1;
+  let min = 0, max = 3;
+  if (plural) {
+    o.type = options.type ?? 'cardinal';
+    o.notation = notation;
+    if (compact) o.compactDisplay = display;
+  } else {
+    if (resolved) o.numberingSystem = call('digits', locale);
+    o.style = options.style ?? 'decimal';
+    if (o.style === 'currency') {
+      o.currency = options.currency;
+      o.currencyDisplay = options.currencyDisplay ?? 'symbol';
+      o.currencySign = options.currencySign ?? 'standard';
+      if (notation === 'standard') min = max = call('currencyDigits', locale, o, o.currency);
+    } else if (o.style === 'unit') {
+      o.unit = options.unit;
+      o.unitDisplay = options.unitDisplay ?? 'short';
+    } else if (o.style === 'percent') max = 0;
+  }
+  if (increment !== 1) max = min;
+  const fraction = options.minimumFractionDigits !== undefined || options.maximumFractionDigits !== undefined;
+  const significant = options.minimumSignificantDigits !== undefined || options.maximumSignificantDigits !== undefined;
+  const implicit = compact && requested === 'auto' && !fraction && !significant;
+  const priority = implicit ? 'morePrecision' : requested;
+  o.minimumIntegerDigits = options.minimumIntegerDigits ?? 1;
+  if (implicit) {
+    if (!plural) { o.minimumFractionDigits = 0; o.maximumFractionDigits = 0; }
+    o.minimumSignificantDigits = 1;
+    o.maximumSignificantDigits = 2;
+  } else {
+    if (priority !== 'auto' || !significant) {
+      min = options.minimumFractionDigits ?? Math.min(min, options.maximumFractionDigits ?? min);
+      max = options.maximumFractionDigits ?? Math.max(max, min);
+      if (min > max || (increment !== 1 && min !== max)) throw new RangeError('Invalid fraction digits');
+      o.minimumFractionDigits = min;
+      o.maximumFractionDigits = max;
+    }
+    if (priority !== 'auto' || significant) {
+      o.minimumSignificantDigits = options.minimumSignificantDigits ?? 1;
+      o.maximumSignificantDigits = options.maximumSignificantDigits ?? 21;
+    }
+  }
+  if (plural) {
+    if (resolved) {
+      const categories = call('pluralCategories', locale, o);
+      o.pluralCategories = ['zero','one','two','few','many','other'].filter(s => categories.includes(s));
+    }
+  } else {
+    o.useGrouping = options.useGrouping ?? (compact ? 'min2' : 'auto');
+    o.notation = notation;
+    if (compact) o.compactDisplay = display;
+    o.signDisplay = options.signDisplay ?? 'auto';
+  }
+  o.roundingIncrement = increment;
+  o.roundingMode = options.roundingMode ?? 'halfExpand';
+  o.roundingPriority = priority;
+  o.trailingZeroDisplay = options.trailingZeroDisplay ?? 'auto';
+}
+
+function numberSkeleton(o) {
+  const stems = [];
+  if (o.notation === 'compact') stems.push('compact-' + o.compactDisplay);
+  else if (o.notation !== 'standard') stems.push(o.notation);
+  if (o.unit) {
+    stems.push('unit/' + o.unit, 'unit-width-' + (o.unitDisplay === 'long' ? 'full-name' : o.unitDisplay));
+  } else if (o.currency) {
+    const width = {symbol:'short', narrowSymbol:'narrow', code:'iso-code', name:'full-name'};
+    stems.push('currency/' + o.currency, 'unit-width-' + width[o.currencyDisplay]);
+  } else if (o.style === 'percent') stems.push('percent', 'scale/100');
+  if (o.useGrouping === false) stems.push('group-off');
+  if (o.useGrouping === 'always') stems.push('group-on-aligned');
+  if (o.useGrouping === 'min2') stems.push('group-min2');
+  if (o.signDisplay) {
+    const sign = {auto:'',never:'never',always:'always',exceptZero:'except-zero',negative:'negative'}[o.signDisplay];
+    const accounting = o.currencySign === 'accounting' && sign !== 'never';
+    if (accounting || sign) stems.push(['sign',accounting ? 'accounting' : '',sign].filter(Boolean).join('-'));
+  }
+  if (o.minimumIntegerDigits > 1) stems.push('integer-width/+' + '0'.repeat(o.minimumIntegerDigits));
+  const mode = {ceil:'ceiling', floor:'floor', expand:'up', trunc:'down', halfCeil:'half-ceiling',
+    halfFloor:'half-floor', halfExpand:'half-up', halfTrunc:'half-down', halfEven:'half-even'};
+  stems.push('rounding-mode-' + mode[o.roundingMode]);
+  const min = o.minimumFractionDigits ?? 0, max = o.maximumFractionDigits ?? 0;
+  let precision;
+  if (o.roundingIncrement !== 1) {
+    const digits = String(o.roundingIncrement).padStart(min + 1, '0');
+    precision = 'precision-increment/' + (min ? digits.slice(0,-min) + '.' + digits.slice(-min) : digits);
+  } else {
+    precision = max ? '.' + '0'.repeat(min) + '#'.repeat(max-min) : 'precision-integer';
+    if (o.maximumSignificantDigits !== undefined) {
+      const sig = '@'.repeat(o.minimumSignificantDigits) + '#'.repeat(o.maximumSignificantDigits-o.minimumSignificantDigits);
+      precision = o.roundingPriority === 'auto' ? sig : precision + '/' + sig + (o.roundingPriority === 'morePrecision' ? 'r' : 's');
+    }
+  }
+  if (o.trailingZeroDisplay === 'stripIfInteger') precision += '/w';
+  stems.push(precision);
+  return stems.join(' ');
+}
+
+// Keep a decimal argument exact, including integers wider than 53 bits.
+// Numeric strings follow JavaScript syntax, which also allows hex, binary,
+// octal, whitespace and an empty string.
+function decimalArgument(arg) {
+  if (typeof arg !== 'string') return arg.n ?? arg.b;
+  const text = arg.trim();
+  if (/^0(?:x[0-9a-f]+|b[01]+|o[0-7]+)$/i.test(text)) return String(BigInt(text));
+  const n = Number(text);
+  if (!Number.isFinite(n)) return String(n);
+  if (n === 0) return Object.is(n, -0) ? '-0' : '0';
+  return text;
+}
+
+const numberLocales = new Map();
+function numericLocale(tag, plural, call) {
+  const base = tag.split(/-[a-z0-9]-/i)[0], key = (plural ? 'p' : 'n') + base;
+  if (!numberLocales.has(key)) {
+    if (numberLocales.size >= 128) numberLocales.clear();
+    numberLocales.set(key,call(plural ? 'pluralLocale' : 'numberLocale', base));
+  }
+  return numberLocales.get(key);
+}
+let lastNumberPlan;
 function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
   const call = (method, locale, options, a, b) => {
     const json = bridge(25, 0, JSON.stringify({method, locale, options, a, b}));
@@ -158,7 +285,9 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
     if (method === 'supportedValuesOf') return {value:availableValues(args[0],call)};
     if (method === 'getCanonicalLocales') return {value:tags};
     if (cls === 'Locale') return {value:nativeLocale(tags[0], method, options, call)};
-    const accepts = tag => call(cls === 'Collator' ? 'collatorLocale' : 'supportedLocale', tag);
+    const numeric = cls === 'NumberFormat' || cls === 'PluralRules';
+    const accepts = tag => numeric ? !!numericLocale(tag, cls === 'PluralRules', call)
+      : call(cls === 'Collator' ? 'collatorLocale' : 'supportedLocale', tag);
     if (method === 'supportedLocalesOf') {
       if (options.localeMatcher !== undefined && !['lookup','best fit'].includes(options.localeMatcher))
         throw new RangeError('Invalid localeMatcher');
@@ -167,7 +296,18 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
     let locale = (tags.length > 1 ? tags.find(accepts) : tags[0]) || 'en-US';
     const o = {locale};
     const dateFormat = cls === 'DateTimeFormat' || cls === 'Date';
-    if (dateFormat || cls === 'NumberFormat' || cls === 'RelativeTimeFormat') {
+    if (numeric) {
+      // Only a supported nu keyword participates in number formatting.
+      // An option can override the digits without changing the locale tag.
+      const plural = cls === 'PluralRules';
+      const base = numericLocale(locale, plural, call) || numericLocale('en-US', plural, call) || 'en-US';
+      const nu = locale.split('-x-')[0].match(/-u-(?:[a-z0-9]{2,8}-)*?nu-([a-z0-9]{3,8})(?=-|$)/i)?.[1];
+      const valid = value => value && availableValues('numberingSystem', call).includes(value);
+      const preferred = cls === 'NumberFormat' && valid(nu) ? nu : '';
+      const digits = valid(options.numberingSystem) ? options.numberingSystem : preferred;
+      o.locale = base + (preferred && preferred === digits ? '-u-nu-' + preferred : '');
+      locale = base + (digits ? '-u-nu-' + digits : '');
+    } else if (dateFormat || cls === 'RelativeTimeFormat') {
       const ext = {};
       for (const key of dateFormat ? ['calendar','numberingSystem'] : ['numberingSystem']) {
         if (options[key] === undefined) continue;
@@ -224,48 +364,41 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
         const label = call('displayName',locale,o,code);
         return {value:label || (o.fallback === 'code' ? original : null)};
       }
-    } else if (cls === 'NumberFormat') {
-      o.style = choice('style', ['decimal','percent','currency','unit'], 'decimal');
-      if (resolved) o.numberingSystem = call('digits', locale);
-      if (o.style === 'unit') {
-        if (options.unit === undefined) throw new TypeError('Unit is required');
-        const parts = String(options.unit).split('-per-');
-        if (parts.length > 2 || parts.some(p => !units.includes(p))) throw new RangeError('Invalid unit');
-        o.unit = options.unit;
-        o.unitDisplay = choice('unitDisplay', ['long','short','narrow'], 'short');
+    } else if (cls === 'NumberFormat' || cls === 'PluralRules') {
+      const plural = cls === 'PluralRules';
+      if (resolved) {
+        numberPlan(o, options, call, locale, plural, true);
+        return {value:o};
       }
-      if (o.style === 'currency') {
-        if (options.currency === undefined) throw new TypeError('Currency code is required');
-        o.currency = String(options.currency).toUpperCase();
-        if (!/^[A-Z]{3}$/.test(o.currency)) throw new RangeError('Invalid currency');
+      const key = JSON.stringify([cls,locale,options]);
+      if (key !== lastNumberPlan?.key) {
+        const settings = {};
+        numberPlan(settings, options, call, locale, plural, false);
+        lastNumberPlan = {key, skeleton:numberSkeleton(settings), settings};
       }
-      const digits = (key, min, max, fallback) => {
-        if (options[key] === undefined) return fallback;
-        const x = Math.floor(Number(options[key]));
-        if (!(x >= min && x <= max)) throw new RangeError('Invalid option ' + key);
-        return x;
-      };
-      const fraction = o.currency ? call('currencyDigits', locale, o, o.currency) : 0;
-      o.minimumIntegerDigits = digits('minimumIntegerDigits',1,21,1);
-      o.minimumFractionDigits = digits('minimumFractionDigits',0,100,Math.min(fraction, options.maximumFractionDigits ?? fraction));
-      o.maximumFractionDigits = digits('maximumFractionDigits',o.minimumFractionDigits,100,
-        Math.max(o.minimumFractionDigits, o.style === 'decimal' || o.style === 'unit' ? 3 : fraction));
-      o.useGrouping = options.useGrouping ?? 'auto';
-      if (range || (o.unit && !resolved)) {
-        const min = o.minimumFractionDigits, max = o.maximumFractionDigits;
-        o.skeleton = ['rounding-mode-half-up', max ? '.'+'0'.repeat(min)+'#'.repeat(max-min) : 'precision-integer',
-          'integer-width/+'+'0'.repeat(o.minimumIntegerDigits), o.useGrouping ? '' : 'group-off',
-          o.unit ? 'unit/'+o.unit+' unit-width-'+(o.unitDisplay === 'long' ? 'full-name' : o.unitDisplay) :
-          o.currency ? 'currency/'+o.currency : o.style === 'percent' ? 'percent scale/100' : ''
-        ].filter(Boolean).join(' ');
-        const result = range ? interval('numberRange') : run('unitNumber');
-        // ICU marks a short percent unit as a percent sign. ECMA-402
-        // distinguishes unit formatting from scaling a decimal by 100.
-        if (o.unit === 'percent' && o.parts)
-          for (const part of result.value) if (part.type === 'percentSign') part.type = 'unit';
-        return result;
+      const {skeleton, settings} = lastNumberPlan;
+      o.skeleton = skeleton;
+      if (plural) o.type = settings.type;
+      if (!plural && method === 'formatMany') return {value:call('numbers', locale, o, args[0])};
+      const a = decimalArgument(args[0]);
+      const pair = range || method === 'selectRange';
+      const b = pair ? decimalArgument(args[1]) : undefined;
+      if (pair && (a === 'NaN' || b === 'NaN')) throw new RangeError('Invalid range');
+      const name = plural ? (pair ? 'pluralRange' : 'select') : (pair ? 'numberRange' : 'number');
+      let result = call(name, locale, o, a, b);
+      if (result === false && name === 'number') {
+        result = call(name, locale, {...settings, ...o}, a);
       }
-      if (method === 'format' || o.parts) return run('number');
+      if (o.parts) {
+        for (const part of result) {
+          if (settings.unit === 'percent' && part.type === 'percentSign') part.type = 'unit';
+          if (part.type !== 'integer') continue;
+          const input = part.source === 'endRange' ? b : a;
+          if (input === 'NaN') part.type = 'nan';
+          if (input === 'Infinity' || input === '-Infinity') part.type = 'infinity';
+        }
+      }
+      return {value:result};
     } else if (cls === 'DateTimeFormat' || cls === 'Date') {
       o.timeZone = options.timeZone ?? 'UTC';
       if (resolved) {
@@ -290,13 +423,6 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       if (method === 'format' || o.parts) {
         const parts = arg.length ? call('list', locale, o, arg) : [];
         return {value:o.parts ? parts : parts.map(p => p.value).join('')};
-      }
-    } else if (cls === 'PluralRules') {
-      o.type = choice('type', ['cardinal','ordinal'], 'cardinal');
-      if (method === 'select') return run('select');
-      if (method === 'selectRange') {
-        o.skeleton = 'rounding-mode-half-up .###';
-        return interval('pluralRange');
       }
     } else if (cls === 'RelativeTimeFormat') {
       o.style = choice('style', ['long','short','narrow'], 'long');

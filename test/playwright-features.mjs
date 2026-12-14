@@ -3147,6 +3147,38 @@ T.collation = async ({page}) => {
   };
   assert.deepEqual(await page.evaluate(values),values());
 };
+T.numericFormats = async ({page}) => {
+  const values = () => {
+    const format = new Intl.NumberFormat('en-US', {signDisplay:'always', roundingMode:'halfEven',
+      roundingIncrement:5, minimumFractionDigits:2, maximumFractionDigits:2});
+    const numbers = [0,-0,NaN,Infinity,-Infinity,2.025,2.075,-58.125,9876543.21,1e-14];
+    const labels = numbers.map(format.format);
+    const single = numbers.map(v => format.format(v));
+    const steps = [];
+    const sparse = numbers.slice();
+    delete sparse[7];
+    Object.defineProperty(sparse, 3, {get(){ steps.push('index'); sparse[9] = 3.25; return 42; }});
+    sparse[5] = {[Symbol.toPrimitive](hint){ steps.push(hint); sparse[8] = 4.25; return '1.075'; }};
+    const result = sparse.map(format.format);
+    class Custom extends Array {
+      static get [Symbol.species]() { steps.push('species'); return class {
+        constructor(n) { this.size = n; }
+      }; }
+    }
+    const custom = new Custom(...numbers).map(format.format);
+    const opts = Object.create(Object.defineProperty({}, 'notation', {get(){steps.push('notation');return 'engineering';}}));
+    Object.defineProperty(opts, 'other', {enumerable:true,get(){throw new Error('Unrelated option read');}});
+    const scientific = new Intl.NumberFormat('de', opts);
+    const exact = new Intl.NumberFormat('en', {style:'currency',currency:'USD',currencySign:'accounting'});
+    const plural = new Intl.PluralRules('en', {minimumFractionDigits:1});
+    const big = 12344501000000000000000000000000000n;
+    return [labels, single, steps, result.join('|'), 7 in result, custom.size, custom[1], custom[6],
+      scientific.formatToParts(0.00042), exact.formatToParts(-big),
+      exact.formatRangeToParts('9007199254740993.05','9007199254741094.85'),
+      format.format('9007199254740993.075'), plural.select(1), plural.selectRange(1,2)];
+  };
+  assert.deepEqual(await page.evaluate(values), values());
+};
 T.displayNames = async ({page}) => {
   const values = () => {
     const label = (l,type,code,options) => new Intl.DisplayNames(l,{type,...options}).of(code);

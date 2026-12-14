@@ -798,6 +798,7 @@ root struct Es {
     free_realms: i64[>..] = [],
     out_slot: i64 = 0,        // the place that the last line of output was about
     doc_realm: dictionary<i64, i64> = dictionary<i64, i64> {}, // document node -> its realm
+    number_map_key: i64 = 0, // private key for dense number formatting
     sort_key: i64 = 0, // private key for a built-in bulk comparison
     hidden_syms: dictionary<i64, i64> = dictionary<i64, i64> {}, // symbols of the prelude
     web_methods: i64 = -1,    // private stateless bindings shared by all page realms

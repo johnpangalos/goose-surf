@@ -255,6 +255,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "symbol", 1509);
     web_fn(es, o, "collatorSort", 1615);
     web_fn(es, o, "cssNumber", 1616);
+    web_fn(es, o, "numberMap", 1617);
     web_fn(es, o, "wipe", 1510);
     web_fn(es, o, "realmGone", 1511);
     web_fn(es, o, "addFont", 1520);
@@ -1125,15 +1126,18 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         units_num(es, a0.n);
         return v_str(str_from_tail(es, start)), true;
     }
-    if id == 1615 {
-        // Only the prelude can supply a side-effect-free bulk comparator.
-        let sort = arg(es, ab, argc, 1);
-        if a0.k == VK_OBJ && is_callable(es, sort) {
-            if es.sort_key == 0 {
-                es.sort_key = key_sym(es.syms.len);
+    if id == 1615 || id == 1617 {
+        // Only the prelude can supply a side-effect-free bulk operation.
+        let batch = arg(es, ab, argc, 1);
+        if a0.k == VK_OBJ && is_callable(es, batch) {
+            var key = if id == 1615 { es.sort_key } else { es.number_map_key };
+            if key == 0 {
+                key = key_sym(es.syms.len);
                 es.syms.push(Sym { private_kind: 2 });
+                if id == 1615 { es.sort_key = key; }
+                else { es.number_map_key = key; }
             }
-            put_prop(es, a0.r, es.sort_key, sort, 0);
+            put_prop(es, a0.r, key, batch, 0);
         }
         return v_undef(), true;
     }

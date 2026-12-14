@@ -397,10 +397,109 @@ adds(G.Math, {
     if (punct !== undefined) out.ignorePunctuation = !!punct;
     return out;
   };
+  // Option access and coercion can run page code. Read only the specified
+  // properties and defer the four precision conversions until the rounding
+  // priority is known. In particular an ignored value must not be coerced.
+  let sanctionedUnits;
+  const numberOptions = (o, plural) => {
+    const out = Object.create(null);
+    if (o === undefined) return out;
+    if (o === null) throw new TypeError('Invalid options');
+    const invalid = k => { throw new RangeError('Invalid option ' + k); };
+    const choice = (k, choices) => {
+      const v = o[k];
+      if (v === undefined) return;
+      const text = str(v);
+      if (!choices.includes(text)) invalid(k);
+      out[k] = text;
+    };
+    const digits = (k, v, lo, hi) => {
+      if (v === undefined) return;
+      const n = +v;
+      if (!(lo <= n && n <= hi)) invalid(k);
+      out[k] = Math.floor(n);
+    };
+    choice('localeMatcher', ['lookup', 'best fit']);
+    if (plural) {
+      choice('type', ['cardinal', 'ordinal']);
+    } else {
+      const nu = o.numberingSystem;
+      if (nu !== undefined) {
+        const text = str(nu);
+        if (!/^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i.test(text)) invalid('numberingSystem');
+        out.numberingSystem = text;
+      }
+      choice('style', ['decimal', 'percent', 'currency', 'unit']);
+      const currency = o.currency;
+      if (currency === undefined) {
+        if (out.style === 'currency') throw new TypeError('Currency is required');
+      } else {
+        const text = str(currency);
+        if (!/^[a-zA-Z]{3}$/.test(text)) invalid('currency');
+        out.currency = text.toUpperCase();
+      }
+      choice('currencyDisplay', ['code', 'symbol', 'narrowSymbol', 'name']);
+      choice('currencySign', ['standard', 'accounting']);
+      const unit = o.unit;
+      if (unit === undefined) {
+        if (out.style === 'unit') throw new TypeError('Unit is required');
+      } else {
+        const text = str(unit), units = text.split('-per-');
+        if (!sanctionedUnits) sanctionedUnits = new Set(ask({ cls:'Intl', method:'supportedValuesOf', args:['unit'] }));
+        if (units.length > 2 || units.some(u => !sanctionedUnits.has(u))) invalid('unit');
+        out.unit = text;
+      }
+      choice('unitDisplay', ['short', 'narrow', 'long']);
+    }
+    choice('notation', ['standard', 'scientific', 'engineering', 'compact']);
+    if (plural) choice('compactDisplay', ['short', 'long']);
+    digits('minimumIntegerDigits', o.minimumIntegerDigits, 1, 21);
+    const minF = o.minimumFractionDigits, maxF = o.maximumFractionDigits;
+    const minS = o.minimumSignificantDigits, maxS = o.maximumSignificantDigits;
+    digits('roundingIncrement', o.roundingIncrement, 1, 5000);
+    if (out.roundingIncrement !== undefined && ![1,2,5,10,20,25,50,100,200,250,500,1000,2000,2500,5000].includes(out.roundingIncrement)) invalid('roundingIncrement');
+    choice('roundingMode', ['ceil','floor','expand','trunc','halfCeil','halfFloor','halfExpand','halfTrunc','halfEven']);
+    choice('roundingPriority', ['auto','morePrecision','lessPrecision']);
+    choice('trailingZeroDisplay', ['auto','stripIfInteger']);
+    const significant = minS !== undefined || maxS !== undefined;
+    const both = out.roundingPriority && out.roundingPriority !== 'auto';
+    if (significant || both) {
+      digits('minimumSignificantDigits', minS, 1, 21);
+      digits('maximumSignificantDigits', maxS, out.minimumSignificantDigits || 1, 21);
+    }
+    if (!significant || both) {
+      digits('minimumFractionDigits', minF, 0, 100);
+      digits('maximumFractionDigits', maxF, 0, 100);
+      if (out.minimumFractionDigits > out.maximumFractionDigits) invalid('maximumFractionDigits');
+    }
+    if (out.roundingIncrement > 1) {
+      if (significant || both || (out.notation === 'compact' && minF === undefined && maxF === undefined))
+        throw new TypeError('An increment requires fraction digits');
+      if (out.minimumFractionDigits !== undefined && out.maximumFractionDigits !== undefined &&
+          out.minimumFractionDigits !== out.maximumFractionDigits) invalid('roundingIncrement');
+    }
+    if (!plural) {
+      choice('compactDisplay', ['short', 'long']);
+      const group = o.useGrouping;
+      if (group !== undefined) {
+        if (!group || group === true) out.useGrouping = group === true ? 'always' : false;
+        else {
+          const value = str(group);
+          if (!['min2','auto','always','true','false'].includes(value)) invalid('useGrouping');
+          if (value !== 'true' && value !== 'false') out.useGrouping = value;
+        }
+      }
+      choice('signDisplay', ['auto','never','always','exceptZero','negative']);
+    }
+    return out;
+  };
   // Formats alike share what they worked out.
   const shared = new Map();
   const setUp = (self, cls, l, o) => {
-    const list = locales(l), options = cls === 'Collator' ? collatorOptions(o) : plain(o) || {};
+    const list = locales(l);
+    const options = cls === 'Collator' ? collatorOptions(o)
+      : cls === 'NumberFormat' || cls === 'PluralRules' ? numberOptions(o, cls === 'PluralRules')
+      : plain(o) || {};
     if (cls === 'DateTimeFormat' && options.timeZone === undefined) options.timeZone = 'UTC';
     const s = { cls, locales: list.length ? list : [speak()], options, memo: null, resolved: null };
     const key = JSON.stringify([cls, s.locales, options]);
@@ -423,12 +522,29 @@ adds(G.Math, {
   };
   const stateOf = (o, cls) => { const s = o !== null && o !== undefined && Object.prototype.hasOwnProperty.call(o, STATE) && o[STATE]; if (!s || s.cls !== cls) throw new TypeError(`Method Intl.${cls} called on incompatible receiver`); return s; };
   const copy = v => (v !== null && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
+  const isPrototypeOf = Object.prototype.isPrototypeOf;
+  const legacy = Symbol('IntlLegacyConstructedSymbol');
+  const unwrap = (self, cls) => {
+    if ((cls === 'NumberFormat' || cls === 'DateTimeFormat') && !formats.has(self) && isPrototypeOf.call(Intl[cls].prototype, self))
+      return self[legacy];
+    return self;
+  };
+  const formats = new WeakMap();
   let intlProto = -117;
   const define = (cls, plainCall, methods) => {
     const C = { [cls]: function (l, o) {
-      if (!new.target) { if (plainCall) return new C(l, o); throw new TypeError(`Constructor Intl.${cls} requires 'new'`); }
+      if (!new.target) {
+        if (!plainCall) throw new TypeError('Constructor Intl.' + cls + " requires 'new'");
+        const instance = new C(l, o);
+        if ((cls === 'NumberFormat' || cls === 'DateTimeFormat') && isPrototypeOf.call(C.prototype, this)) {
+          Object.defineProperty(this, legacy, {value:instance});
+          return this;
+        }
+        return instance;
+      }
       if (cls === 'DisplayNames' && o === undefined) throw new TypeError('Cannot convert undefined or null to object');
       setUp(this, cls, l, o);
+      if (cls === 'NumberFormat' || cls === 'DateTimeFormat') formats.set(this, true);
     } }[cls];
     Object.defineProperty(C, 'length', { value: cls === 'DisplayNames' ? 2 : 0, configurable: true });
     Object.defineProperty(C, 'prototype', { writable: false, enumerable: false });
@@ -440,25 +556,49 @@ adds(G.Math, {
       const options = matcher === undefined ? {} : { localeMatcher: str(matcher) };
       return ask({ cls, locales: list, options, method: 'supportedLocalesOf' });
     } });
-    adds(C.prototype, { resolvedOptions() { return copy(stateOf(this, cls).resolved); } });
+    adds(C.prototype, { resolvedOptions() { return copy(stateOf(unwrap(this, cls), cls).resolved); } });
     adds(C.prototype, methods);
     named(C.prototype, `Intl.${cls}`);
     hide(Intl, cls, C);
     return C;
   };
-  const number = v => { if (typeof v === 'object' && v !== null) { const p = Object(v)[Symbol.toPrimitive] ? v[Symbol.toPrimitive]('number') : v.valueOf(); v = p !== null && typeof p === 'object' ? str(v) : p; } return typeof v === 'number' || typeof v === 'bigint' || typeof v === 'string' ? v : Number(v); };
+  // Preserve mathematical strings and BigInts for decimal formatting.
+  const primitive = v => (typeof v !== 'object' || v === null) && typeof v !== 'function';
+  const number = v => {
+    if (primitive(v)) return typeof v === 'string' || typeof v === 'bigint' ? v : +v;
+    const convert = v[Symbol.toPrimitive];
+    if (convert != null) {
+      const p = Reflect.apply(convert, v, ['number']);
+      if (primitive(p)) return number(p);
+    } else {
+      for (const key of ['valueOf', 'toString']) {
+        const f = v[key];
+        if (typeof f !== 'function') continue;
+        const p = Reflect.apply(f, v, []);
+        if (primitive(p)) return number(p);
+      }
+    }
+    throw new TypeError('Cannot convert object to primitive value');
+  };
   const parts = (cls, get) => ({
     formatToParts(v) { return copy(run(stateOf(this, cls), 'formatToParts', [get(v)])); },
     formatRange(a, b) { if (a === undefined || b === undefined) throw new TypeError('startDate or endDate cannot be undefined'); return run(stateOf(this, cls), 'formatRange', [get(a), get(b)]); },
     formatRangeToParts(a, b) { if (a === undefined || b === undefined) throw new TypeError('startDate or endDate cannot be undefined'); return copy(run(stateOf(this, cls), 'formatRangeToParts', [get(a), get(b)])); },
   });
-  const bound = (cls, name, f) => ({ get [name]() { const s = stateOf(this, cls); return s.bound || (s.bound = f(s)); } });
+  const bound = (cls, name, f) => ({ get [name]() { const s = stateOf(unwrap(this, cls), cls);
+    if (!s.bound) {
+      s.bound = f(s);
+      Object.defineProperty(s.bound, 'name', { value: '', configurable: true });
+    }
+    return s.bound; } });
   const withGetter = (o, g, name) => { Object.defineProperty(o, name, Object.getOwnPropertyDescriptor(g, name)); return o; };
   const grouped = n => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
   const quick = (s, v) => s.quick && typeof v === 'number' && Number.isInteger(v) && Math.abs(v) < 1e15 && !Object.is(v, -0);
   const NumberFormat = define('NumberFormat', true, withGetter(parts('NumberFormat', number), bound('NumberFormat', 'format', s => {
     s.quick = /^en(-US)?$/.test(s.resolved.locale) && Object.keys(s.options).length === 0;
-    return v => { v = number(v); return quick(s, v) ? (v < 0 ? '-' : '') + grouped(Math.abs(v)) : run(s, 'format', [v]); };
+    const format = v => { v = number(v); return quick(s, v) ? (v < 0 ? '-' : '') + grouped(Math.abs(v)) : run(s, 'format', [v]); };
+    $.numberMap(format, items => ask({ ...head(s), method:'formatMany', args:[items] }));
+    return format;
   }), 'format'));
   const date = v => { const t = v === undefined ? Date.now() : Number(v); if (t !== t || Math.abs(t) > 8.64e15) throw new RangeError('Invalid time value'); return t; };
   const DateTimeFormat = define('DateTimeFormat', true, withGetter(parts('DateTimeFormat', date), bound('DateTimeFormat', 'format', s => v => run(s, 'format', [date(v)])), 'format'));
@@ -468,7 +608,14 @@ adds(G.Math, {
     $.collatorSort(compare, items => ask({ ...head(s), method: 'order', args: [items] }));
     return compare;
   }), 'compare'));
-  define('PluralRules', false, { select(v) { return run(stateOf(this, 'PluralRules'), 'select', [Number(v)]); }, selectRange(a, b) { return run(stateOf(this, 'PluralRules'), 'selectRange', [Number(a), Number(b)]); } });
+  define('PluralRules', false, {
+    select(v) { return run(stateOf(this, 'PluralRules'), 'select', [+v]); },
+    selectRange(a, b) {
+      const s = stateOf(this, 'PluralRules');
+      if (a === undefined || b === undefined) throw new TypeError('A range needs two values');
+      return run(s, 'selectRange', [+a, +b]);
+    }
+  });
   define('RelativeTimeFormat', false, { format(v, unit) { return run(stateOf(this, 'RelativeTimeFormat'), 'format', [Number(v), str(unit)]); }, formatToParts(v, unit) { return copy(run(stateOf(this, 'RelativeTimeFormat'), 'formatToParts', [Number(v), str(unit)])); } });
   const strings = l => Array.from(l === undefined ? [] : l, x => { if (typeof x !== 'string') throw new TypeError('Iterable yielded a non-String value'); return x; });
   define('ListFormat', false, { format(l) { return run(stateOf(this, 'ListFormat'), 'format', [strings(l)]); }, formatToParts(l) { return copy(run(stateOf(this, 'ListFormat'), 'formatToParts', [strings(l)])); } });
@@ -560,10 +707,16 @@ adds(G.Math, {
   if (embedder) return;
   const replace = (o, methods) => { for (const k of Object.keys(methods)) hide(o, k, methods[k]); };
   const made = new Map();
-  const same = (C, l, o) => { if (l !== undefined && typeof l !== 'string') return new C(l, o); const key = `${C.name} ${l} ${o === undefined ? '' : JSON.stringify(plain(o))} ${speak()}`; let f = made.get(key); if (!f) { f = new C(l, o); if (made.size > 100) made.clear(); made.set(key, f); } return f; };
+  const same = (C, l, o) => {
+    if (o !== undefined || (l !== undefined && typeof l !== 'string')) return new C(l, o);
+    const key = JSON.stringify([C.name, l, speak()]);
+    let f = made.get(key);
+    if (!f) { f = new C(l); if (made.size > 100) made.clear(); made.set(key, f); }
+    return f;
+  };
   const numberOf = Number.prototype.valueOf, bigOf = BigInt.prototype.valueOf, timeOf = Date.prototype.getTime;
-  replace(Number.prototype, { toLocaleString(l, o) { return same(NumberFormat, l, o).format(numberOf.call(this)); } });
-  replace(BigInt.prototype, { toLocaleString(l, o) { return same(NumberFormat, l, o).format(bigOf.call(this)); } });
+  replace(Number.prototype, { toLocaleString(l = undefined, o = undefined) { const n = numberOf.call(this); return same(NumberFormat, l, o).format(n); } });
+  replace(BigInt.prototype, { toLocaleString(l = undefined, o = undefined) { const n = bigOf.call(this); return same(NumberFormat, l, o).format(n); } });
   const times = new Map();
   const local = (t, method, l, o) => {
     if (t !== t) return 'Invalid Date';

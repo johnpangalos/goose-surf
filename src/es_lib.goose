@@ -1693,6 +1693,35 @@ recursive fn throw_not_fn(es: Es&, v: Val) {
     b.append(" is not a function");
     throw_type(es, b[..]);
 }
+// For an intrinsic NumberFormat function, every dense primitive input
+// can be formatted together. Leave holes, accessors, custom species and
+// observable coercions to the general callback loop.
+recursive fn map_numbers(es: Es&, src: i64, cb: i64, out: i64, n: i64) -> bool, bool {
+    if n < 8 || n > 2048 || es.objs[src].cls != OC_ARRAY || es.objs[src].el_len != n ||
+        es.objs[out].el_cap < n || es.objs[cb].cls != OC_FUNC { return false, true; }
+    let p = own_prop(es, cb, es.number_map_key);
+    if p < 0 { return false, true; }
+    for i in n { if el_get(es, src, i).k != VK_NUM { return false, true; } }
+
+    let values = array_new(es);
+    el_reserve(es, values, n);
+    for i in n {
+        let v = el_get(es, src, i).n;
+        let s = if is_neg_zero(v) { atom(es, "-0") } else { num_to_str(es, v) };
+        el_push(es, values, v_str(s));
+    }
+    let base = es.sp;
+    push(es, val_unpack(es.props[p].v)); push(es, v_undef()); push(es, v_obj(values));
+    let result, ok = call_at(es, base + 2, 1);
+    es.sp = base;
+    if !ok { return false, false; }
+    if result.k != VK_OBJ || es.objs[result.r].cls != OC_ARRAY || es.objs[result.r].el_len != n { return false, true; }
+    for i in n { if el_get(es, result.r, i).k != VK_STR { return false, true; } }
+    let start = es.objs[out].el_start as i64;
+    for i in n { es.els[start + i] = val_pack(el_get(es, result.r, i)); }
+    return true, true;
+}
+
 // Merge sort helper with JS comparator. Returns false on exception.
 // A built-in collator on primitive strings can cross the host boundary
 // once. Objects need individual comparisons for their observable coercions.
@@ -2469,6 +2498,11 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                 }
             }
             let is_arr = o.k == VK_OBJ && has_elements(es, o.r);
+            if id == 327 && fresh && is_arr && es.number_map_key != 0 && a0.k == VK_OBJ {
+                let formatted, valid = map_numbers(es, o.r, a0.r, out, len);
+                if !valid { return v_undef(), false; }
+                if formatted { return v_obj(out), true; }
+            }
             let cb_plain_fn = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_FUNC &&
                 (es.tmpls[es.objs[a0.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0;
             for i in len {

@@ -44,6 +44,12 @@ const run = ({ cls, method, locales, options, args }) => {
     if (!Array.isArray(items) || items.length > 8192 || items.some(v => typeof v !== 'string')) throw new TypeError('Invalid sort input');
     return items.map((_, i) => i).sort((a, b) => f.compare(items[a], items[b]));
   }
+  if (cls === 'NumberFormat' && method === 'formatMany') {
+    const values = args[0];
+    if (!Array.isArray(values) || values.length > 2048 || values.some(x => typeof x !== 'string' || x.length > 32))
+      throw new TypeError('Invalid number input');
+    return values.map(x => f.format(Number(x)));
+  }
   if (method === 'segment') return [...f.segment(args[0])].map(s => [s.index, s.isWordLike]);
   if (!METHODS.has(method) || typeof f[method] !== 'function') throw new TypeError('not a function');
   return f[method](...args);

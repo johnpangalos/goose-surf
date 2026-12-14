@@ -63,6 +63,10 @@ static const char *number_part(int32_t id) {
 #if U_ICU_VERSION_MAJOR_NUM >= 71
         case UNUM_APPROXIMATELY_SIGN_FIELD: return "approximatelySign";
 #endif
+        case UNUM_EXPONENT_SYMBOL_FIELD: return "exponentSeparator";
+        case UNUM_EXPONENT_SIGN_FIELD: return "exponentMinusSign";
+        case UNUM_EXPONENT_FIELD: return "exponentInteger";
+        case UNUM_COMPACT_FIELD: return "compact";
         case UNUM_INTEGER_FIELD: return "integer";
         case UNUM_FRACTION_FIELD: return "fraction";
         case UNUM_DECIMAL_SEPARATOR_FIELD: return "decimal";
@@ -146,7 +150,10 @@ static json_object *list_format(const char *loc, json_object *o, json_object *li
     return out;
 }
 
+#if U_ICU_VERSION_MAJOR_NUM < 71
 static json_object *number(const char *loc, json_object *o, const char *input) {
+    // Ask the caller for the options consumed by the legacy formatter.
+    if (!json_object_object_get(o, "style")) return json_object_new_boolean(FALSE);
     UErrorCode status = U_ZERO_ERROR;
     const char *style = field(o, "style");
     UNumberFormatStyle kind = UNUM_DECIMAL;
@@ -178,6 +185,8 @@ static json_object *number(const char *loc, json_object *o, const char *input) {
     unum_close(fmt);
     return result;
 }
+
+#endif
 
 static json_object *date(const char *loc, json_object *o, const char *input) {
     UErrorCode status = U_ZERO_ERROR;
@@ -257,8 +266,14 @@ static json_object *value_parts(const UFormattedValue *v, json_object *o,
     json_object *out = json_object_new_array();
     for (int32_t i = 0; i < n; ) {
         int32_t j = i + 1;
-        while (j < n && fields[j] == fields[i] && source[j] == source[i]) j++;
+        while (j < n && fields[j] == fields[i] && (!date || source[j] == source[i])) j++;
+        if (!date && !unit) {
+            for (int32_t k = i+1; k < j; k++) {
+                if (source[k] != source[i]) { source[i] = 0; break; }
+            }
+        }
         const char *type = date ? date_part(fields[i]) : number_part(fields[i]);
+        if (!date && fields[i] == UNUM_SIGN_FIELD && (s[i] == '+' || s[i] == 0xff0b)) type = "plusSign";
         append_part(out, type, s+i, j-i);
         json_object *part = json_object_array_get_idx(out, json_object_array_length(out)-1);
         if (!unit) {
@@ -313,33 +328,118 @@ static json_object *date_range(const char *loc, json_object *o, double a, double
     return out;
 }
 
-static json_object *unit_number(const char *loc, json_object *o, const char *input) {
-    g_autofree UChar *skeleton = g_utf8_to_utf16(field(o, "skeleton"), -1, NULL, NULL, NULL);
+// A page usually formats many distinct values with one formatter.
+// Keep one compiled skeleton per service thread. No per-page keys or
+// formatted values are retained, and changing the locale replaces it.
+typedef struct {
+    char *locale, *skeleton;
+    UNumberFormatter *format;
+} NumberFormatter;
+
+static void close_number_formatter(gpointer data) {
+    NumberFormatter *f = data;
+    unumf_close(f->format);
+    g_free(f->locale);
+    g_free(f->skeleton);
+    g_free(f);
+}
+
+static const UNumberFormatter *number_formatter(const char *loc, const char *spec, UErrorCode *status) {
+    static GPrivate last = G_PRIVATE_INIT(close_number_formatter);
+    NumberFormatter *f = g_private_get(&last);
+    if (f && !strcmp(loc, f->locale) && !strcmp(spec, f->skeleton)) return f->format;
+    g_autofree UChar *skeleton = g_utf8_to_utf16(spec, -1, NULL, NULL, NULL);
+    if (!skeleton) return NULL;
+    UNumberFormatter *fmt = unumf_openForSkeletonAndLocale(skeleton, -1, loc, status);
+    if (U_FAILURE(*status) || !fmt) {
+        if (fmt) unumf_close(fmt);
+        return NULL;
+    }
+    f = g_new(NumberFormatter, 1);
+    f->format = fmt;
+    f->locale = g_strdup(loc);
+    f->skeleton = g_strdup(spec);
+    g_private_replace(&last, f);
+    return fmt;
+}
+
+// Single values use the same ICU precision and field positions as ranges.
+// Do not round a BigInt to a double to find the start/end of its fields.
+static json_object *format_number(const char *loc, json_object *o, const char *input, gboolean plural) {
     UErrorCode status = U_ZERO_ERROR;
-    UNumberFormatter *fmt = unumf_openForSkeletonAndLocale(skeleton, -1, loc, &status);
+    const UNumberFormatter *fmt = number_formatter(loc, field(o, "skeleton"), &status);
     if (!fmt) return NULL;
     UFormattedNumber *res = unumf_openResult(&status);
     json_object *out = NULL;
     if (res) {
-        unumf_formatDecimal(fmt, input, -1, res, &status);
-        const UFormattedValue *v = unumf_resultAsValue(res, &status);
-        out = value_parts(v, o, FALSE, "", status);
+        unumf_formatDecimal(fmt, input, (int32_t)strlen(input), res, &status);
+        if (plural) {
+            UPluralType type = !strcmp(field(o, "type"), "ordinal") ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;
+            UPluralRules *rules = uplrules_openForType(loc, type, &status);
+            if (rules) {
+                UChar buf[32];
+                int32_t n = uplrules_selectFormatted(rules, res, buf, G_N_ELEMENTS(buf), &status);
+                out = formatted(buf, n, status);
+                uplrules_close(rules);
+            }
+        } else {
+            const UFormattedValue *v = unumf_resultAsValue(res, &status);
+            out = value_parts(v, o, FALSE, "", status);
+        }
         unumf_closeResult(res);
     }
-    unumf_close(fmt);
     return out;
+}
+
+static json_object *number_batch(const char *loc, json_object *o, json_object *input) {
+    if (!json_object_is_type(input, json_type_array)) return NULL;
+    size_t n = json_object_array_length(input);
+    if (n > 2048) return NULL;
+    UErrorCode status = U_ZERO_ERROR;
+    const UNumberFormatter *fmt = number_formatter(loc, field(o, "skeleton"), &status);
+    if (!fmt) return NULL;
+    UFormattedNumber *res = unumf_openResult(&status);
+    if (!res) return NULL;
+    json_object *out = json_object_new_array();
+    for (size_t i = 0; i < n; i++) {
+        json_object *value = json_object_array_get_idx(input, i);
+        if (!json_object_is_type(value, json_type_string) || json_object_get_string_len(value) > 32) goto fail;
+        unumf_formatDecimal(fmt, json_object_get_string(value), json_object_get_string_len(value), res, &status);
+        const UFormattedValue *v = unumf_resultAsValue(res, &status);
+        json_object *label = value_parts(v, o, FALSE, "", status);
+        if (!label) goto fail;
+        json_object_array_add(out, label);
+    }
+    unumf_closeResult(res);
+    return out;
+fail:
+    unumf_closeResult(res);
+    json_object_put(out);
+    return NULL;
 }
 
 static json_object *number_range(const char *loc, json_object *o, const char *a, const char *b, gboolean plural) {
     g_autofree UChar *skeleton = g_utf8_to_utf16(field(o, "skeleton"), -1, NULL, NULL, NULL);
     UErrorCode status = U_ZERO_ERROR;
+    // ICU distinguishes opposite signs even when signDisplay suppresses
+    // them. Use the approximate form when the displayed values coincide.
+    if (!plural && ((*a == '-') != (*b == '-')) && strstr(field(o, "skeleton"), "sign-")) {
+        json_object *plain = json_object_new_object();
+        json_object_object_add(plain, "skeleton", json_object_get(json_object_object_get(o, "skeleton")));
+        json_object *left = format_number(loc, plain, a, FALSE);
+        json_object *right = format_number(loc, plain, b, FALSE);
+        if (left && right && json_object_equal(left, right)) b = a;
+        if (left) json_object_put(left);
+        if (right) json_object_put(right);
+        json_object_put(plain);
+    }
     UNumberRangeFormatter *fmt = unumrf_openForSkeletonWithCollapseAndIdentityFallback(skeleton, -1,
         UNUM_RANGE_COLLAPSE_AUTO, UNUM_IDENTITY_FALLBACK_APPROXIMATELY, loc, NULL, &status);
     if (!fmt) return NULL;
     UFormattedNumberRange *res = unumrf_openResult(&status);
     json_object *out = NULL;
     if (res) {
-        unumrf_formatDecimalRange(fmt, a, -1, b, -1, res, &status);
+        unumrf_formatDecimalRange(fmt, a, (int32_t)strlen(a), b, (int32_t)strlen(b), res, &status);
         if (plural) {
             UPluralType type = !strcmp(field(o, "type"), "ordinal") ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;
             UPluralRules *rules = uplrules_openForType(loc, type, &status);
@@ -769,7 +869,51 @@ static json_object *locale_data(const char *loc, const char *method) {
 
 #ifdef KS_ICU_ALIASES
 void ks_locale_canonical(char *, size_t, UErrorCode *);
+_Bool ks_plural_locale(const char *, UErrorCode *);
 #endif
+
+// Look up the closest supported parent before applying the nu keyword.
+// ICU indexes some language-region pairs only under an explicit script.
+static json_object *number_locale(const char *loc, gboolean plural) {
+#ifndef KS_ICU_ALIASES
+    (void)plural;
+#endif
+    UErrorCode status = U_ZERO_ERROR;
+    char base[ULOC_FULLNAME_CAPACITY];
+    uloc_getBaseName(loc, base, sizeof base, &status);
+    if (U_FAILURE(status)) return NULL;
+    while (*base) {
+        gboolean found = FALSE;
+#ifdef KS_ICU_ALIASES
+        if (plural) {
+            found = ks_plural_locale(base, &status);
+            if (U_FAILURE(status)) return NULL;
+        } else
+#endif
+        {
+            for (int32_t i = 0; i < unum_countAvailable(); ++i) {
+                const char *entry = unum_getAvailable(i);
+                if (!strcmp(base, entry)) { found = TRUE; break; }
+                const char *suffix = strchr(entry, '_');
+                if (suffix && strlen(suffix) > 5 && suffix[5] == '_' &&
+                    strcspn(base, "_") == (size_t)(suffix-entry) &&
+                    !strncmp(entry, base, suffix-entry) && !strcmp(suffix+5, base+(suffix-entry))) {
+                    found = TRUE;
+                    break;
+                }
+            }
+        }
+        if (found) {
+            char tag[ULOC_FULLNAME_CAPACITY];
+            uloc_toLanguageTag(base, tag, sizeof tag, TRUE, &status);
+            return status == U_ZERO_ERROR ? json_object_new_string(tag) : NULL;
+        }
+        char *end = strrchr(base, '_');
+        if (!end) break;
+        *end = 0;
+    }
+    return json_object_new_string("");
+}
 
 static json_object *operate(json_object *req) {
     const char *method = field(req, "method"), *tag = field(req, "locale");
@@ -789,6 +933,8 @@ static json_object *operate(json_object *req) {
         return result;
     }
     if (!strcmp(method, "localeInfo") || g_str_has_prefix(method, "get")) return locale_data(loc, method);
+    if (!strcmp(method, "numberLocale") || !strcmp(method, "pluralLocale"))
+        return number_locale(loc, !strcmp(method, "pluralLocale"));
     if (!strcmp(method, "collatorLocale")) {
         char base[ULOC_FULLNAME_CAPACITY];
         gboolean supported = collator_locale(loc, base, &status);
@@ -841,6 +987,22 @@ static json_object *operate(json_object *req) {
         }
         return out;
     }
+    if (!strcmp(method, "numbers")) {
+#if U_ICU_VERSION_MAJOR_NUM >= 71
+        return number_batch(loc, o, a);
+#else
+        return json_object_new_boolean(FALSE);
+#endif
+    }
+    if (!strcmp(method, "pluralCategories")) {
+        UPluralType type = !strcmp(field(o, "type"), "ordinal") ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;
+        UPluralRules *rules = uplrules_openForType(loc, type, &status);
+        if (!rules) return NULL;
+        UEnumeration *keywords = uplrules_getKeywords(rules, &status);
+        json_object *out = locale_list(keywords, NULL, status);
+        uplrules_close(rules);
+        return out;
+    }
     if (!strcmp(method, "list")) return list_format(loc, o, a);
     if (!json_object_is_type(a, json_type_string)) return NULL;
     const char *input = json_object_get_string(a);
@@ -848,7 +1010,8 @@ static json_object *operate(json_object *req) {
 #if U_ICU_VERSION_MAJOR_NUM >= 71
     const char *end = field(req, "b");
     if (!strcmp(method, "relative")) return relative_time(loc, o, g_ascii_strtod(input, NULL), end);
-    if (!strcmp(method, "unitNumber")) return unit_number(loc, o, input);
+    if (!strcmp(method, "number") || !strcmp(method, "select"))
+        return format_number(loc, o, input, !strcmp(method, "select"));
     if (!strcmp(method, "dateRange")) return date_range(loc, o, g_ascii_strtod(input, NULL), g_ascii_strtod(end, NULL));
     if (!strcmp(method, "numberRange") || !strcmp(method, "pluralRange"))
         return number_range(loc, o, input, end, !strcmp(method, "pluralRange"));
@@ -858,7 +1021,9 @@ static json_object *operate(json_object *req) {
         int32_t digits = ucurr_getDefaultFractionDigits(code, &status);
         return U_SUCCESS(status) ? json_object_new_int(digits) : NULL;
     }
+#if U_ICU_VERSION_MAJOR_NUM < 71
     if (!strcmp(method, "number")) return number(loc, o, input);
+#endif
     if (!strcmp(method, "date")) return date(loc, o, input);
     if (!strcmp(method, "segment")) return segments(loc, field(o, "granularity"), a);
     if (!strcmp(method, "select")) {
