@@ -528,6 +528,8 @@ const forHost = {
   watchScripts(enabled) { watchingScripts = enabled; return enabled ? recentScripts : []; },
   composition: K.composition,
   externalDrag: K.externalDrag,
+  heldMove(p) { return K.mouse(p,true); },
+  endDrag: K.endDrag,
   viewportZoom: K.viewportZoom,
   clearImageCache: K.clearImageCache,
   images() { K.cssImages(true); return K.cssPending; },

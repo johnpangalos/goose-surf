@@ -8145,6 +8145,49 @@ T.externalDrag = async ({page,context}) => {
   await send('dragCancel',120);
   assert.deepEqual(await page.evaluate(()=>log.map(e=>e[0])),['dragenter']);
 };
+T.dragAcrossFrames = async ({page}) => {
+  await page.setContent(`<style>body{margin:0}iframe{position:absolute;left:200px;top:0;border:0}</style>
+    <div draggable="true" style="width:100px;height:80px">outer</div>
+    <iframe srcdoc="<body style='margin:0'><div draggable='true' style='height:80px'>inner</div>"></iframe>`);
+  const child = page.frames()[1];
+  for (const f of [page,child]) await f.evaluate(() => {
+    window.log = [];
+    const el = document.querySelector('div');
+    el.ondragstart = e => {
+      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.setData('text/plain',el.textContent);
+    };
+    el.ondragenter = () => { if (window.removeAt === 'enter') el.remove(); };
+    el.ondragover = e => {
+      e.preventDefault();
+      if (window.removeAt === 'over') el.remove();
+    };
+    el.ondrop = e => {
+      e.preventDefault();
+      log.push(['drop',e.clientX,e.dataTransfer.getData('text/plain')]);
+    };
+    el.ondragend = e => log.push(['end',e.dataTransfer.dropEffect]);
+  });
+  const drag = async (x,y) => {
+    await page.mouse.move(x,35);
+    await page.mouse.down();
+    await page.mouse.move(y,35);
+    await page.mouse.up();
+  };
+  await drag(30,240);
+  await drag(240,30);
+  assert.deepEqual(await page.evaluate(()=>log),[['end','copy'],['drop',30,'inner']]);
+  assert.deepEqual(await child.evaluate(()=>log),[['drop',40,'outer'],['end','copy']]);
+  // At enter the destination can still change. Once the final over
+  // accepts, Chromium delivers drop even if that listener detached it.
+  await child.evaluate(()=>{window.removeAt='over'; log=[]; window.dest=document.querySelector('div');});
+  await drag(30,240);
+  assert.deepEqual(await child.evaluate(()=>log),[['drop',40,'outer']]);
+  await child.evaluate(()=>{document.body.append(dest); window.removeAt='enter'; log=[];});
+  await drag(30,240);
+  assert.deepEqual(await child.evaluate(()=>log),[]);
+  assert.deepEqual(await page.evaluate(()=>log.at(-1)),['end','none']);
+};
 T.drag = async ({ page }) => {
   await page.setContent('<div id=a draggable=true style="width:50px;height:50px;background:red"></div><div id=b style="width:90px;height:90px;background:blue"></div><script>a.ondragstart=e=>e.dataTransfer.setData("text/plain","payload");b.ondragover=e=>e.preventDefault();b.ondrop=e=>{e.preventDefault();b.textContent=e.dataTransfer.getData("text/plain")}</script>');
   await page.dragAndDrop('#a', '#b');

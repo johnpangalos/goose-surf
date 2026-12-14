@@ -1284,6 +1284,12 @@ const datasetOf = el => cached(el, 'dataset', () => {
     getOwnPropertyDescriptor: (t, k) => { const v = at(k); return v === null ? Reflect.getOwnPropertyDescriptor(t, k) : { value: v, writable: true, enumerable: true, configurable: true }; },
   });
 });
+K.draggable = el => {
+  if ($.ns(el) !== 0) return false;
+  const state = lc($.attr(el, 'draggable') || '');
+  if (state === 'true' || state === 'false') return state === 'true';
+  return $.name(el) === 'img' || ($.name(el) === 'a' && $.attr(el, 'href') !== null);
+};
 class HTMLElement extends Element {
   constructor() {
     const t = new.target;
@@ -1317,7 +1323,7 @@ class HTMLElement extends Element {
   get contentEditable() { const v = lc($.attr(this, 'contenteditable') ?? 'inherit'); return v === '' ? 'true' : v === 'true' || v === 'false' || v === 'plaintext-only' ? v : 'inherit'; }
   set contentEditable(v) { v = lc(str(v)); if (v === 'inherit') this.removeAttribute('contenteditable'); else if (v === 'true' || v === 'false' || v === 'plaintext-only') this.setAttribute('contenteditable', v); else throw new DOMException(`The value provided ('${v}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.`, 'SyntaxError'); }
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
-  get draggable() { return $.attr(this, 'draggable') === 'true'; }
+  get draggable() { return K.draggable(this); }
   set draggable(v) { this.setAttribute('draggable', !!v); }
   get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true, true)); }
   get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, false, true)); }

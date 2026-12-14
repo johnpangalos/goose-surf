@@ -453,11 +453,17 @@ coordinates and can repeat them. It does not simulate inertia, speed,
 overscroll or touch physics. Input suppression ends when its session
 detaches. Direct text insertion still works while events are suppressed.
 
-`Input.dispatchDragEvent` accepts text items and routes the drag to the
-frame under the pointer. The page can see the types while hovering. It
-gets the payload on drop if the target accepts an allowed operation.
-Cancelling clears the target. File drags and default text insertion are
-outside this subset.
+For text drags, enable `Input.setInterceptDrags` before moving the
+pressed mouse. A successful `dragstart` sends `Input.dragIntercepted`
+with the text items and allowed operations. Use `Input.dispatchDragEvent`
+to send `dragEnter`, any `dragOver` updates and either `drop` or
+`dragCancel`. Without interception, Goose routes mouse drags itself.
+
+The destination frame sees the formats while hovering and gets the text
+on drop if its `dragover` handler accepts an operation allowed by the
+source. The source receives the final effect in `dragend`. Cancelling
+ends the drag with effect `none`. Use a page `drop` handler to insert
+text. Automatic editing, native file drags and drag images are unsupported.
 
 `Input.synthesizePinchGesture` uses a desktop wheel gesture by default.
 A page can cancel the gesture. Zoom ranges from 1× to 4× around the

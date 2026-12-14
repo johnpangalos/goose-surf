@@ -803,8 +803,13 @@ const defaultKey = p => {
 // The element a space went down on.
 let spaced = null;
 // Whether the page kept the last key that went down from being typed.
-let held = false;
+let keyHeld = false;
 K.key = p => {
+  if (dragging && p.key === 'Escape' && (p.type === 'keyDown' || p.type === 'rawKeyDown')) {
+    K.externalDrag({type:'dragCancel'});
+    K.endDrag({...K.lastMouse, effect:'none'});
+    return;
+  }
   if (K.lastMouse) K.lastMouse.modifiers = p.modifiers || 0;
   if ((p.type === 'rawKeyDown' || p.type === 'keyDown') &&
       !(p.modifiers & 7) && !/^(Shift|Control|Alt|Meta)$/.test(p.key)) {
@@ -814,7 +819,7 @@ K.key = p => {
     if (focused && !$.matches(focused, ':focus-visible')) $.focus(focused, true);
   }
   const init = keyInit(p);
-  if (p.type === 'char') { if (p.text && !held) charKey(p, p.text); return; }
+  if (p.type === 'char') { if (p.text && !keyHeld) charKey(p, p.text); return; }
   if (p.type === 'keyUp') {
     const t = keyTarget();
     const ok = fire(t, new KeyboardEvent('keyup', init));
@@ -824,8 +829,8 @@ K.key = p => {
   }
   const on = $.focus();
   if (p.key === ' ') spaced = null;
-  held = !fire(keyTarget(), new KeyboardEvent('keydown', init));
-  if (held) return;
+  keyHeld = !fire(keyTarget(), new KeyboardEvent('keydown', init));
+  if (keyHeld) return;
   if (p.key === ' ' && $.focus() === on) spaced = on;
   if (p.text && !(p.modifiers & 2 && p.text !== '\r')) charKey(p, p.text);
   else defaultKey(p);
@@ -948,25 +953,66 @@ K.externalDrag = p => {
   };
   const target = type === 'leaveFrame' ? null : K.hitTest(p.x,p.y);
   if (target !== dragTarget) {
+    const replaced = !!dragTarget;
     if (target) send(target,'dragenter',dragTarget);
     if (dragTarget) send(dragTarget,'dragleave',target,'none');
     dragTarget = target;
     if (type !== 'drop') return;
+    // A replacement under the pointer never accepted the previous drag.
+    if (replaced) {
+      dragTarget = null;
+      if (target) send(target,'dragleave',null,'none');
+      return 'none';
+    }
   }
   if (!target) return;
   const effect = send(target,'dragover');
   if (type !== 'drop') return;
   dragTarget = null;
-  if (({copy:1,link:2,move:16}[effect] || 0) & ops) send(target,'drop',null,effect);
-  else send(target,'dragleave',null,'none');
+  if (({copy:1,link:2,move:16}[effect] || 0) & ops) {
+    send(target,'drop',null,effect);
+    return effect;
+  }
+  if ($.connected(target)) send(target,'dragleave',null,'none');
+  return 'none';
 };
-const dragEv = (type, p, o) => new DragEvent(type, mouseInit(p, { dataTransfer: dragging.data, ...o }));
-const dragMove = (t, p) => {
-  if (dragging.over !== t) { if (t) fire(t, dragEv('dragenter', p)); if (dragging.over) fire(dragging.over, dragEv('dragleave', p)); dragging.over = t; }
-  fire(dragging.el, dragEv('drag', p));
-  dragging.ok = !!t && !fire(t, dragEv('dragover', p));
+// Keep the writable store local to dragstart. The host can route its text
+// snapshot across frame boundaries using the same path as an external drag.
+const startDrag = (el, at, p) => {
+  const dt = new DataTransfer();
+  dt.effectAllowed = 'uninitialized';
+  if ($.name(el) === 'a' && el.href) {
+    dt.setData('text/uri-list',el.href);
+    dt.setData('text/plain',el.href);
+  }
+  if (!fire(el,new DragEvent('dragstart',mouseInit({...p,x:at.x,y:at.y},{dataTransfer:dt})))) return;
+  const mask = Object.keys(dragAllowed).find(k => dragAllowed[k] === dt.effectAllowed);
+  const items = dt.items._l.filter(i => i.kind === 'string').map(i => ({mimeType:i.type,data:i._v}));
+  const data = {items, dragOperationsMask:mask === undefined ? 19 : +mask};
+  dragging = {el, data, allowed:mask === undefined ? 'uninitialized' : dt.effectAllowed};
+  dt.items._reset([]);
+  hide(dt,'_external',true);
+  downAt = selecting = null;
+  letGo();
+  fire(over || el, pointer('pointercancel',{x:0,y:0},{cancelable:false}));
+  applyCapture(1,p,true);
+  quiet = false;
+  return data;
 };
-const dragEnd = p => { const d = dragging; if (d.over) { if (d.ok) fire(d.over, dragEv('drop', p)); else fire(d.over, dragEv('dragleave', p)); } fire(d.el, dragEv('dragend', p, { cancelable: false })); dragging = null; downAt = null; };
+const dragSource = (d, type, p) => {
+  const dt = new DataTransfer();
+  dt.effectAllowed = d.allowed;
+  dt.dropEffect = p.effect || 'none';
+  for (const item of d.data.items) dt.setData(item.mimeType,'');
+  hide(dt,'_external',true);
+  fire(d.el, new DragEvent(type,mouseInit(p,{dataTransfer:dt,cancelable:type !== 'dragend'})));
+  dt.items._reset([]);
+};
+K.endDrag = p => {
+  const d = dragging;
+  dragging = null;
+  if (d) dragSource(d,'dragend',p);
+};
 // Selecting with the mouse: from where, in a control or text.
 let selecting = null;
 // Whether the page prevented the mouse's events, of the pointer that's down.
@@ -1132,23 +1178,35 @@ K.rehit = () => {
   const p = K.lastMouse;
   if (p && !pointers.get(1)?.next && !dragging && !working && !selecting) hover(K.hitTest(p.x,p.y), p);
 };
-K.mouse = p => {
+K.mouse = (p, hosted = false) => {
   if (p.type !== 'mouseWheel') K.lastMouse = p;
   const captured = p.type !== 'mouseWheel' && applyCapture(1,p);
   const hit = captured || (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y, true) || document.documentElement;
   const t = Array.isArray(hit) ? hit[0] : hit;
   if (hit !== t) p[HIT_PSEUDO] = getPseudo(t,['','::before','::after','::marker'][hit[1]]);
   if (p.type === 'mouseMoved') {
-    if (dragging) { dragMove(t, p); K.mx = p.x; K.my = p.y; return; }
-    if (downAt && (p.buttons & 1) && Math.abs(p.x - downAt.x) + Math.abs(p.y - downAt.y) > 3 && !downAt.tried) {
-      downAt.tried = true;
-      const el = chain(downAt.t).find(n => $.attr(n, 'draggable') === 'true');
-      if (el) { dragging = { el, data: new DataTransfer(), over: null, ok: false }; if (fire(el, dragEv('dragstart', p))) { dragMove(t, p); K.mx = p.x; K.my = p.y; return; } dragging = null; }
+    if (dragging) {
+      dragSource(dragging,'drag',p);
+      if (!hosted) K.externalDrag({...p,type:'dragOver',data:dragging.data});
+      K.mx = p.x; K.my = p.y;
+      return;
     }
     const up = chain(t);
     hover(t, p);
     const at = up.find(n => $.connected(n)) || document.documentElement;
     fire(at, pointer('pointermove', p)); if (!quiet) fire(at, new MouseEvent('mousemove', mouseInit(p)));
+    if (downAt && (p.buttons & 1) && !downAt.tried && Math.abs(p.x-downAt.x) + Math.abs(p.y-downAt.y) > 3) {
+      downAt.tried = true;
+      const el = chain(downAt.t).find(K.draggable);
+      const data = el && $.connected(el) && startDrag(el,downAt,p);
+      if (data) {
+        dragSource(dragging,'drag',p);
+        K.mx = p.x; K.my = p.y;
+        if (hosted) return data;
+        K.externalDrag({...p,type:'dragEnter',data});
+        return;
+      }
+    }
     if (working && (p.buttons & 1)) { if (working.slider) slide(p); else dragList(t); }
     else if (selecting && (p.buttons & 1)) dragSelect(t, p);
   } else if (p.type === 'mousePressed') {
@@ -1160,6 +1218,7 @@ K.mouse = p => {
     quiet = !fire(t, pointer('pointerdown', p));
     lightDown(t, p);
     const ok = !quiet && fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
+    if (!ok) downAt.tried = true;
     if (ok) {
       let f = t;
       while (f && !($.kind(f) === 1 && focusable(f))) f = $.kind(f) === 11 ? $.hostOf(f) : $.parent(f);
@@ -1171,7 +1230,12 @@ K.mouse = p => {
     }
     if (p.button === 'right') fire(t, pointer('contextmenu', p));
   } else if (p.type === 'mouseReleased') {
-    if (dragging) { applyCapture(1,p,true); dragEnd(p); K.mx = p.x; K.my = p.y; return; }
+    if (dragging) {
+      const effect = K.externalDrag({...p,type:'drop',data:dragging.data});
+      K.endDrag({...p,effect});
+      K.mx = p.x; K.my = p.y;
+      return;
+    }
     const n = p.clickCount === undefined ? 1 : p.clickCount;
     selecting = null;
     hover(t, p);

@@ -96,6 +96,8 @@ export class Page {
   #bindings = new Map(); // session -> name -> registration
   #media = {};
   #dragFrame = null;
+  #dragSource = null;
+  #interceptDrags = new Set();
   #hoverFrame = null;
   #mouseQueue = Promise.resolve();
   #grab = null; // the frame the mouse button went down in
@@ -306,6 +308,7 @@ export class Page {
     if (this.#grab === frame) this.#grab = null;
     if (this.#hoverFrame === frame) this.#hoverFrame = null;
     if (this.#dragFrame === frame) this.#dragFrame = null;
+    if (this.#dragSource?.frame === frame) this.#dragSource = null;
     this.dropDialog(frame);
   }
   crashed(frame) {
@@ -718,7 +721,41 @@ export class Page {
     this.#mouseQueue = next.then(() => {}, () => {});
     return next;
   }
+  async #routeDrag(p) {
+    const old = this.#dragFrame;
+    if (p.type === 'dragCancel') {
+      this.#dragFrame = null;
+      if (old?.engine) await old.hook('externalDrag',{type:'dragCancel'});
+      return 'none';
+    }
+    const target = await this.main.hit(p.x, p.y);
+    // Hover needs only the list of available formats.
+    const formats = {dragOperationsMask:p.data.dragOperationsMask,
+      items:p.data.items.map(({mimeType}) => ({mimeType}))};
+    if (old?.engine && old !== target.frame) {
+      const [x,y] = await old.mapPoints([p.x,p.y], true);
+      await old.hook('externalDrag',{ ...p, data:formats, type:'leaveFrame', x, y });
+    }
+    this.#dragFrame = p.type === 'drop' ? null : target.frame;
+    return target.frame.hook('externalDrag',{ ...p, data:p.type === 'drop' ? p.data : formats, x:target.x, y:target.y });
+  }
+  async #finishDrag(cancel, point) {
+    const d = this.#dragSource;
+    this.#dragSource = this.#grab = null;
+    const {x,y,modifiers,data=d.data} = point ?? d.point;
+    if (d.engine !== d.frame.engine) cancel = true;
+    const effect = await this.#routeDrag({x,y,modifiers,type:cancel?'dragCancel':'drop',data});
+    if (d.frame.engine === d.engine) {
+      const [sx,sy] = await d.frame.mapPoints([x,y],true);
+      await d.frame.hook('endDrag',{x:sx,y:sy,modifiers,effect});
+    }
+  }
   async #routeMouse(p) {
+    const source = this.#dragSource;
+    if (source && (p.type === 'mouseReleased' || source.engine !== source.frame.engine)) {
+      await this.#finishDrag(false,p);
+      return {};
+    }
     const grabbed = this.#grab?.engine && p.type !== 'mousePressed' ? this.#grab : null;
     let target;
     if (grabbed) {
@@ -744,7 +781,20 @@ export class Page {
     if (p.type === 'mousePressed') { this.#grab = frame; this.focusFrame(frame); }
     if (p.type === 'mouseReleased') this.#grab = null;
     try {
-      return await frame.call('Input.dispatchMouseEvent', frame.main ? p : { ...p, x, y });
+      const local = frame.main ? p : { ...p, x, y };
+      if (grabbed && p.type === 'mouseMoved') {
+        const data = await frame.hook('heldMove',local);
+        if (data) this.#dragSource = {frame, engine:frame.engine, data};
+        if (this.#dragSource) {
+          this.#dragSource.point = p;
+          if (data && this.#interceptDrags.size) {
+            for (const sessionId of this.#interceptDrags)
+              this.browser.send({sessionId,method:'Input.dragIntercepted',params:{data}});
+          } else await this.#routeDrag({...p,type:data?'dragEnter':'dragOver',data:this.#dragSource.data});
+        }
+        return {};
+      }
+      return await frame.call('Input.dispatchMouseEvent', local);
     } catch (error) {
       // The click listener may have removed its own iframe during release.
       if (p.type === 'mouseReleased' && !frame.main && frame.closed &&
@@ -882,7 +932,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.network.bypass.delete(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#interceptDrags.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.network.bypass.delete(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -1491,6 +1541,10 @@ export class Page {
       case 'Emulation.setPageScaleFactor':
         if (!Number.isFinite(p.pageScaleFactor) || p.pageScaleFactor <= 0) throw Error('Invalid page scale');
         return this.#setZoom({absolute:p.pageScaleFactor});
+      case 'Input.setInterceptDrags':
+        if (p.enabled) this.#interceptDrags.add(sessionId);
+        else this.#interceptDrags.delete(sessionId);
+        return {};
       case 'Input.dispatchDragEvent': {
         const { type, x, y, data } = p;
         if (!['dragEnter','dragOver','drop','dragCancel'].includes(type) ||
@@ -1498,14 +1552,9 @@ export class Page {
             !data.items.every(i => typeof i?.mimeType === 'string' && typeof i.data === 'string') ||
             !Number.isInteger(data.dragOperationsMask)) throw Error('Invalid drag event');
         if (data.files?.length) throw Error('File drags are not supported');
-        const target = await this.main.hit(x, y);
-        const old = this.#dragFrame;
-        if (old?.engine && old !== target.frame) {
-          const [ox,oy] = await old.mapPoints([x,y], true);
-          await old.hook('externalDrag',{ ...p, type:'leaveFrame', x:ox, y:oy });
-        }
-        this.#dragFrame = type === 'dragCancel' || type === 'drop' ? null : target.frame;
-        await target.frame.hook('externalDrag',{ ...p, x:target.x, y:target.y });
+        if (this.#dragSource && (type === 'dragCancel' || type === 'drop')) {
+          await this.#finishDrag(type === 'dragCancel',p);
+        } else await this.#routeDrag(p);
         return {};
       }
       case 'Input.imeSetComposition': {
@@ -1527,6 +1576,12 @@ export class Page {
         }
         return {};
       }
+      case 'Input.dispatchKeyEvent':
+        if (p.key === 'Escape' && (p.type === 'keyDown' || p.type === 'rawKeyDown')) {
+          await this.#mouseQueue;
+          if (this.#dragSource) { await this.#finishDrag(true); return {}; }
+        }
+        break;
       case 'Input.dispatchMouseEvent': { const r = await this.#mouse(p); this.main.refreshTitle(); return r; }
       case 'Page.captureScreenshot': return this.#capture({...p,sceneTicket:undefined,sceneBase:undefined},sessionId);
       case 'Page.startScreencast': {
@@ -1566,5 +1621,5 @@ const STUBS = new Set([
   'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
   'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.setMaxCallStackSizeToCapture', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize',
-  'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
+  'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
 ]);
