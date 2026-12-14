@@ -1174,7 +1174,7 @@ class CustomElementRegistry {
     if (is && (ceValid(tag) || !tag || $.create(1, tag) instanceof G.HTMLUnknownElement)) fail('NotSupportedError', 'Expected a built-in HTML element');
     if (data.running) fail('NotSupportedError', 'A custom element definition is already in progress');
     const def = { name, tag, is, ctor, stack: [], registry: this,
-      report: K.realms && $.callbackReporter(ctor) || report };
+      report: K.realms && $.callbackHook(ctor) || report };
     data.running = true;
     try {
       const proto = ctor.prototype;

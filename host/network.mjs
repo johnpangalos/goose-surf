@@ -156,10 +156,16 @@ export class PageNetwork {
   // Does the frame's document have requests under way?
   busy(frame) { return [...this.#inflight.values()].some(r => r.frame === frame && !r.quiet); }
   // Abandons every request of the frame's document.
-  cancel(frame) { for (const r of this.#inflight.values()) if (r.frame === frame) r.control.abort(); }
+  cancelDocument(frame, id) {
+    const current = this.#inflight.get(id);
+    if (current?.frame === frame) current.control.abort();
+  }
+  cancel(frame, except) {
+    for (const [id,r] of this.#inflight) if (r.frame === frame && id !== except) r.control.abort();
+  }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, stream = false, bypassWorkers = false }) {
+  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
     const critical = ['document','stylesheet','image','script','font'].includes(kind);
@@ -353,6 +359,8 @@ export class PageNetwork {
         if (response.status >= 400) page.resourceError(hop,id,
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
+        const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
+        const partial = progress && kind === 'document' && mime === 'text/html' && displayable(last);
         const streams = kind === 'eventsource' || stream;
         if (streams) part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
         if (stream && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
@@ -368,6 +376,7 @@ export class PageNetwork {
               }
               size += chunk.length;
               if (size > MAX_BODY) { control.abort(); return fail('net::ERR_INSUFFICIENT_RESOURCES'); }
+              if (partial) progress(last, chunk);
               parts.push(chunk);
             }
           } catch (e) { return failed(e); }
@@ -375,7 +384,7 @@ export class PageNetwork {
         }
         this.#remember(id, bytes, mime);
         page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: bytes.length, encodedDataLength: bytes.length });
-        const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
+        last.bytes = bytes;
         // a document that will not be shown ends as a canceled load
         if (kind === 'document' && !displayable(last)) fail('net::ERR_ABORTED');
         else page.emit('Network', 'Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: 17 + response.statusText.length + response.headers.reduce((n, [k, v]) => n + k.length + v.length + 4, 0) + (wire ? wire.bytes + (get('transfer-encoding') === 'chunked' ? wire.framing : 0) : bytes.length) });

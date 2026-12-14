@@ -129,6 +129,9 @@ K.leave = () => {
   if (hasWinListener('unload')) fire(G, new Event('unload'));
   // Only the nodes still in the outgoing tree lose their listeners.
   clearDocumentListeners(document);
+  // Release the outgoing document's observers without removing a parent
+  // window's registrations on nodes adopted from this frame.
+  for (const observer of ownObservers) stopObserving(observer);
   K.left = true;
   if (focusOwner.current === K) {
     K.leftFocused = true;

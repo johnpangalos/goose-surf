@@ -631,8 +631,8 @@ fn units_escaped(es: Es&, id: i64, attr: bool) {
         if c == '&' { units_ascii(es, "&amp;"); }
         else if c == 0xA0 { units_ascii(es, "&nbsp;"); }
         else if c == '"' && attr { units_ascii(es, "&quot;"); }
-        else if c == '<' && !attr { units_ascii(es, "&lt;"); }
-        else if c == '>' && !attr { units_ascii(es, "&gt;"); }
+        else if c == '<' { units_ascii(es, "&lt;"); }
+        else if c == '>' { units_ascii(es, "&gt;"); }
         else { es.units.push(c as u16); }
     }
 }

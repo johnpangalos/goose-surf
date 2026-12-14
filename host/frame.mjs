@@ -4,7 +4,7 @@ import { Engine, Seat } from './engine.mjs';
 import { displayable } from './network.mjs';
 import { Worker, SharedWorkers } from './worker.mjs';
 import { ServiceWorkers } from './service-worker.mjs';
-import { answer, decodeAs, documentEncoding } from './encoding.mjs';
+import { answer, decodeAs, documentEncoding, streamDecoder } from './encoding.mjs';
 import { Sockets } from './socket.mjs';
 import { basename } from 'node:path';
 import { newId, now, safeDecode } from './common.mjs';
@@ -112,7 +112,7 @@ export class Frame {
     this.page.abandon(this);
   }
   // The document goes away.
-  #leave(reason) {
+  #leave(reason, except) {
     clearTimeout(this.#idleTimer);
     this.page.context.services?.leave(this);
     this.page.context.shared?.leave(this);
@@ -121,7 +121,7 @@ export class Frame {
       this.page.context.indexedDB.release(this.engine);
       this.page.context.releaseURLs(this.engine);
     }
-    this.page.network.cancel(this);
+    this.page.network.cancel(this, except);
     this.#streams.clear();
     this.#sockets.drop();
     for (const w of this.workers.values()) w.close();
@@ -216,6 +216,9 @@ export class Frame {
       case 'fetch': this.#fetch(data); break;
       case 'ask': this.#ask(data); break;
       case 'cancel': this.#streams.get(data.id)?.abort(); break;
+      case 'cancelDocument':
+        if (data.loaderId === this.loaderId) page.network.cancelDocument(this, data.loaderId);
+        break;
       case 'stop': this.stop(data.loading); break;
       case 'navigate': this.#scripted(data.url, data); break;
       case 'reload':
@@ -423,40 +426,97 @@ export class Frame {
     };
     let html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
     const u = new URL(url);
+    const begin = streaming => {
+      const ready = performance.now();
+      this.#pendingNavigation = 0;
+      committed(loaderId);
+      this.commit({ url: final, html, mime, charset, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy, refresh, streaming });
+      this.#navigationStart = start;
+      this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
+    };
     if (u.protocol === 'about:') html = '';
     else {
       this.navigationSource = source;
       const headers = contentType ? [['content-type', contentType]] : [];
+      const encoding = (bytes, r, partial) => {
+        const inherit = u.protocol === 'data:' || this.parent?.origin === new URL(r.url).origin;
+        return documentEncoding(bytes, r.type, r.mime || 'text/html', inherit ? this.parent?.charset : null, partial);
+      };
+      const prepare = r => {
+        const header = name => r.headers.filter(([k]) => k.toLowerCase() === name).map(([, v]) => v);
+        const frames = header('x-frame-options').join().trim().toLowerCase();
+        if (!this.main && (frames === 'deny' || (frames === 'sameorigin' && new URL(r.url).origin !== this.parent.origin))) return false;
+        final = r.url;
+        csp = header('content-security-policy');
+        policy = header('referrer-policy').join().split(',').pop().trim();
+        refresh = header('refresh')[0];
+        mime = r.mime || 'text/html';
+        return true;
+      };
+      // Keep the one-message path for responses that arrive together.
+      // While waiting for the next chunk, let the parser run any ready
+      // scripts. A replacement navigation owns a different loader.
+      let timer, decoder, chunks = [], disabled = false, cr = '';
+      const decode = (bytes, end) => {
+        let text = cr + decoder.decode(bytes, {stream:!end});
+        // html_feed normalizes each input. Keep CRLF together even if
+        // it straddles the boundary between two network reads.
+        cr = !end && text.endsWith('\r') ? '\r' : '';
+        return cr ? text.slice(0, -1) : text;
+      };
+      const flush = (r, end) => {
+        timer = null;
+        if (n !== this.#navigation || this.#closed || disabled) return;
+        const bytes = Buffer.concat(chunks);
+        if (!decoder) {
+          if (bytes.length < 3) return;
+          const name = encoding(bytes, r, true);
+          if (!name) return;
+          if (!prepare(r) || !(decoder = streamDecoder(name))) {
+            disabled = true;
+            chunks = [];
+            return;
+          }
+          charset = name;
+          html = decode(bytes, false);
+          begin(true);
+          html = '';
+        } else {
+          const text = decode(bytes, end);
+          if (text || end) this.engine?.fetched(-1, {documentStream:loaderId, text, end});
+        }
+        chunks = [];
+      };
+      const progress = (r, chunk) => {
+        if (disabled) return;
+        chunks.push(chunk);
+        if (!timer) timer = setTimeout(() => flush(r, false), 8);
+      };
       this.#pendingNavigation = n;
-      const r = await page.network.load(this, { kind: 'document', url, method, headers, body: body && Buffer.from(body, 'latin1'), referer, loaderId, requestId: loaderId });
+      const r = await page.network.load(this, { kind:'document', url, method, headers, body: body && Buffer.from(body, 'latin1'),
+        referer, loaderId, requestId:loaderId, progress });
+      clearTimeout(timer);
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
       this.#pendingNavigation = 0;
+      if (decoder) {
+        flush(r, true);
+        return { loaderId };
+      }
       if (r.error) return stop(r.error);
       if (r.status === 204 || r.status === 205) return stop('net::ERR_ABORTED');
       if (!displayable(r)) {
         this.#download({ url: r.url, name: /filename="?([^";]+)/i.exec(r.disposition)?.[1], bytes: r.bytes });
         return stop('net::ERR_ABORTED');
       }
-      const header = name => r.headers.filter(([k]) => k.toLowerCase() === name).map(([, v]) => v);
-      const frames = header('x-frame-options').join().trim().toLowerCase();
-      if (!this.main && (frames === 'deny' || (frames === 'sameorigin' && new URL(r.url).origin !== this.parent.origin))) return stop('net::ERR_BLOCKED_BY_RESPONSE');
-      final = r.url;
-      csp = header('content-security-policy');
-      policy = header('referrer-policy').join().split(',').pop().trim();
-      refresh = header('refresh')[0];
-      mime = r.mime || 'text/html';
+      if (!prepare(r)) return stop('net::ERR_BLOCKED_BY_RESPONSE');
       if (!mime.startsWith('image/') || isXML(mime)) {
-        charset = documentEncoding(r.bytes, r.type, mime, u.protocol === 'data:' || this.parent?.origin === new URL(r.url).origin ? this.parent?.charset : null);
+        charset = encoding(r.bytes, r, false);
         html = decodeAs(r.bytes, charset);
       }
     }
     if (mime.startsWith('image/') && !isXML(mime)) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
     else if (!/html/.test(mime) && !isXML(mime)) html = `<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">${escapeHTML(html)}</pre></body></html>`;
-    const ready = performance.now();
-    committed(loaderId);
-    this.commit({ url: final, html, mime, charset, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy, refresh });
-    this.#navigationStart = start;
-    this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
+    begin(false);
     return { loaderId };
   }
   // Chromium retains the newest 50 entries after dropping forward history.
@@ -466,12 +526,12 @@ export class Frame {
     this.at = this.history.length;
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, refresh }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, refresh, streaming = false }) {
     const { page } = this;
     this.navigationPhases = this.memoryBaseline = null;
     page.dropDialog(this);
     page.clearTools(this);
-    this.#leave('navigated');
+    this.#leave('navigated', streaming ? loaderId : undefined);
     this.#windows.clear();
     if (!this.main && this.base) page.dropContexts(this);
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
@@ -500,6 +560,7 @@ export class Frame {
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
+        ...(streaming ? {documentStream:loaderId} : {}),
         ...(page.context.services ? {service:page.context.services.commit(this)} : {}),
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),

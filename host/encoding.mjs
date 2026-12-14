@@ -35,7 +35,7 @@ const metaValue = text => text.replace(/&#(x[\da-f]+|\d+);?/gi, (_, n) => {
   const cp = /^x/i.test(n) ? parseInt(n.slice(1), 16) : parseInt(n, 10);
   return cp > 0 && cp < 128 ? String.fromCharCode(cp) : '\ufffd';
 }).replace(/&Tab;/g, '\t').replace(/&NewLine;/g, '\n').replace(/&lowbar;/g, '_');
-const inMeta = text => {
+const inMeta = (text, partial) => {
   const re = /<!--[^]*?(?:-->|$)|<[!?][^>]*>|<(\/?)([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
   let head = true;
   for (let m; (m = re.exec(text));) {
@@ -53,18 +53,25 @@ const inMeta = text => {
     if (!HEAD.has(tag) || (m[1] && (tag === 'head' || tag === 'html'))) head = false;
     if (!m[1] && RAW.has(tag)) { const end = new RegExp(`</${tag}(?=[\\s/>])`, 'gi'); end.lastIndex = re.lastIndex; const e = end.exec(text); if (!e) break; re.lastIndex = e.index; }
   }
-  return null;
+  // Keep the first bytes until a declaration or the end of the head
+  // lets us commit to an encoding. The next tag may be split in two.
+  return partial && head ? undefined : null;
 };
 const inXML = bytes => { const m = /^<\?xml\s[^>]*?encoding\s*=\s*["']([^"']+)/.exec(bytes.toString('latin1', 0, 256)); const name = m && encodingOf(m[1]); return name?.startsWith('UTF-16') ? 'UTF-8' : name; };
 const inCSS = bytes => { const m = /^@charset "([^"]*)";/.exec(bytes.toString('latin1', 0, 1024)); const name = m && encodingOf(m[1]); return name?.startsWith('UTF-16') ? 'UTF-8' : name; };
+export const streamDecoder = name => {
+  if (name === 'replacement' || name === 'x-user-defined') return null;
+  try { return decoderFor(name) ?? new TextDecoder(name); } catch { return null; }
+};
 // The encoding of a document.
-export const documentEncoding = (bytes, type, mime, parent = null) => {
+export const documentEncoding = (bytes, type, mime, parent = null, partial = false) => {
   const told = bom(bytes) ?? inHeader(type);
   if (told) return told;
   if (/xml/.test(mime)) return inXML(bytes) ?? 'UTF-8';
   if (/json/.test(mime)) return 'UTF-8';
   // A well-formed UTF-8 byte sequence is not an encoding declaration.
-  const meta = /html/.test(mime) ? inMeta(bytes.toString('latin1', 0, 65536)) : null;
+  const meta = /html/.test(mime) ? inMeta(bytes.toString('latin1', 0, 65536), partial && bytes.length < 65536) : null;
+  if (meta === undefined) return null;
   return meta ?? parent ?? (/html/.test(mime) || mime === 'text/plain' ? 'windows-1252' : 'UTF-8');
 };
 // The text of something a document in `fallback` loaded.

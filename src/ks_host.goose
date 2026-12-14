@@ -48,7 +48,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let bytes = arg(es, ab, argc, 3);
         if data.k != VK_STR || bytes.k != VK_STR { return v_null(), true; }
         let kind = charset_kind(es, data.r);
-        return charset_decode(es, kind, bytes.r, channel != 0, false, 0), true;
+        let state = if argc > 4 { arg(es, ab, argc, 4).n as! i64 } else { 0 };
+        return charset_decode(es, kind, bytes.r, (channel & 1) != 0, (channel & 2) != 0, state), true;
     }
     var buf: u8[>..] = [];
     if data.k == VK_STR { str_utf8(es, data.r, buf); }

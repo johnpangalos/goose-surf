@@ -124,10 +124,16 @@ class TextDecoder {
     this.encoding = encodingOf(label);
     if (!this.encoding) throw RangeError('Unsupported encoding');
   }
-  decode(bytes) {
-    const text = bridge(28, 0, this.encoding, bytes.toString('latin1'));
-    if (text === null) throw TypeError('Invalid encoded text');
-    return this.encoding.startsWith('UTF-') ? text.replace(/^\uFEFF/, '') : text;
+  decode(bytes, {stream = false} = {}) {
+    // The Goose decoder returns the unfinished byte sequence and shift
+    // state along with each chunk. Each response owns its own state.
+    const decoded = bridge(28, stream ? 2 : 0, this.encoding, bytes.toString('latin1'), this.state || 0);
+    if (decoded === null) throw TypeError('Invalid encoded text');
+    const text = stream ? decoded[0] : decoded;
+    this.state = stream ? decoded[1] : 0;
+    const strip = !this.started && this.encoding.startsWith('UTF-');
+    this.started = stream && (this.started || text.length > 0);
+    return strip ? text.replace(/^\uFEFF/, '') : text;
   }
 }
 const requests = new Map();

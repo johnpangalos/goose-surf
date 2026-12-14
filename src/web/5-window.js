@@ -836,10 +836,18 @@ const runScript = (n, text, quiet) => {
   catch (e) { report(e); }
   finally { K.currentScript = prev; K.quiet = q; }
 };
+// A script is prepared for a particular document. Removing it from the
+// tree alone does not cancel it, but adoption into a different document
+// suppresses both evaluation and the load/error steps at execution time.
+const scriptJob = (n, job) => {
+  const owner = document;
+  return () => { if (docOf(n) === owner) job(); };
+};
 // Loads a module script's graph; run() gets a function that evaluates it.
 const moduleScript = (n, run) => {
   const src = $.attr(n, 'src');
-  if (!allowed(n, 'script', src === null ? undefined : new URL(src, K.baseURL()).href)) { run(() => fireSimple(n, 'error')); return; }
+  const owner = document;
+  if (!allowed(n, 'script', src === null ? undefined : new URL(src, K.baseURL()).href)) { run(scriptJob(n, () => fireSimple(n, 'error'))); return; }
   K.pending++;
   const failed = f => { if (f.fetch) fireSimple(n, 'error'); else report(f.e || f); };
   (async () => {
@@ -852,7 +860,7 @@ const moduleScript = (n, run) => {
         try { const wait = runModule(m); if (wait) wait.then(done, e => { report(e); done(); }); else done(); } catch (e) { report(e); done(); }
       };
     } catch (f) { go = () => failed(f); }
-    run(go);
+    run(() => { if (docOf(n) === owner) go(); });
     K.settle();
   })();
 };
@@ -867,10 +875,17 @@ K.script = n => {
   const src = $.attr(n, 'src');
   if (src === null && !$.text(n)) return;
   $.setState(n, st | 16);
+  if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
   if (isModule(n)) { moduleScript(n, go => go()); return; }
   if ($.attr(n, 'nomodule') !== null) return;
   if (src === null) { if (allowed(n, 'script')) runScript(n, $.text(n)); return; }
-  fetchScript(n, t => { if (t === null) { fireSimple(n, 'error'); return; } runScript(n, t, true); fireSimple(n, 'load'); });
+  const owner = document;
+  fetchScript(n, t => {
+    if (docOf(n) !== owner) return;
+    if (t === null) { fireSimple(n, 'error'); return; }
+    runScript(n, t, true);
+    fireSimple(n, 'load');
+  });
 };
 const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange'); };
 // Templates with a shadowrootmode become shadow roots.
@@ -895,6 +910,7 @@ const stopParsing = () => {
   if (parser.on) parser.aborted = true;
   parser.on = false;
   parser.closed = true;
+  parser.network = null;
   parser.rest = parser.written = '';
   parser.wait = null;
   parser.deferred.length = 0;
@@ -935,11 +951,15 @@ const settleParsed = () => {
 const parsedScript = n => {
   if (K.scriptsDisabled) return;
   if ($.state(n) & 16 || !$.connected(n)) return;
-  if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (allowed(n, 'script')) K.importMap($.text(n)); return; }
+  if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (docOf(n) === document && allowed(n, 'script')) K.importMap($.text(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
   const src = $.attr(n, 'src'), later = $.attr(n, 'async') !== null;
   if (src === null && !$.text(n)) return;
   $.setState(n, $.state(n) | 16);
+  // A parser can still have an open element that another document
+  // adopted before this script arrived.
+  if (docOf(n) !== document) return;
+  if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
   if (isModule(n)) {
     if (later) { moduleScript(n, go => go()); return; }
     const job = { run: null };
@@ -950,14 +970,18 @@ const parsedScript = n => {
   if ($.attr(n, 'nomodule') !== null) return;
   if (src === null) {
     if (!allowed(n, 'script')) return;
-    const run = () => runScript(n, $.text(n));
+    const run = scriptJob(n, () => runScript(n, $.text(n)));
     if (K.sheets > 0) parser.wait = { get run() { return K.sheets > 0 ? null : run; } };
     else run();
     return;
   }
-  if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
   const job = { run: null };
-  const ready = t => () => { if (t === null) fireSimple(n, 'error'); else { runScript(n, t, later); fireSimple(n, 'load'); } };
+  const owner = document;
+  const ready = t => () => {
+    if (docOf(n) !== owner) return;
+    if (t === null) fireSimple(n, 'error');
+    else { runScript(n, t, later); fireSimple(n, 'load'); }
+  };
   if (later) { fetchScript(n, t => ready(t)()); return; }
   if ($.attr(n, 'defer') !== null) parser.deferred.push(job);
   else parser.wait = { get run() { return K.sheets > 0 ? null : job.run; } };
@@ -1093,6 +1117,12 @@ const parse = () => {
   } finally { parser.busy = false; }
 };
 K.boot = () => { settleParsed(); fetchAhead(parser.rest); parse(); };
+K.documentChunk = r => {
+  if (!parser.on || r.documentStream !== parser.network) return;
+  parser.rest += r.text;
+  if (r.end) { parser.network = null; parser.closed = true; }
+  parse();
+};
 // Scripts the page is sure to ask for are fetched side by side.
 const early = new Map(); // URL -> {result} or {then}
 const fetchAhead = html => {
@@ -1124,7 +1154,12 @@ const clearDocumentListeners = (d, keepWindow = false) => {
 };
 K.open = (d, keepWindow = false) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
-  if (d === document && (unloading || parser.aborted || parser.on || parser.level)) return;
+  const replacing = d === document && parser.network && !parser.busy;
+  if (d === document && (unloading || parser.aborted || (parser.on && !replacing) || parser.level)) return;
+  if (replacing) {
+    $.post('cancelDocument', JSON.stringify({loaderId:parser.network}));
+    early.clear();
+  }
   clearDocumentListeners(d, keepWindow);
   if (d !== document) { for (const c of $.kids(d, false)) removeNode(c); hide(d, WRITTEN, ''); return; }
   // document.open() from another same-origin window adopts the entry
@@ -1141,8 +1176,8 @@ K.open = (d, keepWindow = false) => {
   cancelRefresh();
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
-  Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, wait: null, deferred: [] });
-  $.parseOpen(d);
+  Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, network: null, wait: null, deferred: [] });
+  $.parseOpen(d, replacing);
   loadGeneration++;
   K.parsed = false; K.loadedSoon = false; K.loaded = false;
   K.readyState = 'loading';
@@ -1152,14 +1187,14 @@ K.write = (d, h) => {
   if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); return; }
   if (parser.aborted || K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
-  if (!parser.on) K.open(d);
+  if (!parser.on || (parser.network && !parser.busy)) K.open(d);
   parser.rest += h;
   parse();
 };
 K.close = d => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
   if (d !== document) { hide(d, WRITTEN, undefined); return; }
-  if (K.quiet || !parser.on || parser.closed || parser.level) return;
+  if (K.quiet || !parser.on || parser.network || parser.closed || parser.level) return;
   parser.closed = true;
   parse();
 };
@@ -1246,6 +1281,8 @@ K.start = (url, html, o) => {
     parser.xml = xmlReader(html, document, { seen: n => parser.seen.push(n) });
     return;
   }
+  parser.network = o.documentStream;
+  parser.closed = !parser.network;
   parser.rest = html;
   $.parseOpen(document);
 };

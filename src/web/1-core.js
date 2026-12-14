@@ -529,29 +529,59 @@ const onHandlers = (proto, names) => {
 };
 
 // ------------------------------------------------------- mutation records
-let observers = [];
-const pendingObservers = new Set(), slotsSignalled = new Set();
+// A same-process frame tree shares the delivery queue. A method from any
+// of its realms can edit a watched node, including during HTML parsing.
+const watches = K.watches = embedder?.watches || {
+  observers: [], state: new WeakMap(), pending: new Set(), slots: new Set(), scheduled: false
+};
+const {observers, pending:pendingObservers, slots:slotsSignalled} = watches;
+const ownObservers = new Set();
+// Records are exposed in the callback realm, or in the method's realm
+// when the caller takes them before the microtask checkpoint.
+const mutationList = queue => {
+  const list = [];
+  for (const r of queue) {
+    if (Object.getPrototypeOf(r.addedNodes) !== NodeList.prototype) r.addedNodes = nodeList([...r.addedNodes]);
+    if (Object.getPrototypeOf(r.removedNodes) !== NodeList.prototype) r.removedNodes = nodeList([...r.removedNodes]);
+    list.push(Object.setPrototypeOf(r, MutationRecord.prototype));
+  }
+  return list;
+};
+const deliverMutations = K.deliverMutations = (cb, observer, queue) => {
+  if (K.left) return;
+  try { Reflect.apply(cb, observer, [mutationList(queue), observer]); } catch (e) { report(e); }
+};
 const queueObservers = () => {
-  if (K.moScheduled) return;
-  K.moScheduled = true;
+  if (watches.scheduled) return;
+  watches.scheduled = true;
   queueMicrotask(() => {
-    K.moScheduled = false;
-    const list = [...pendingObservers].sort((a, b) => a._id - b._id), slots = [...slotsSignalled];
+    watches.scheduled = false;
+    const list = [...pendingObservers], slots = [...slotsSignalled];
     pendingObservers.clear();
     slotsSignalled.clear();
     for (const o of list) {
-      o._regs = o._regs.filter(r => !r.source);
-      const q = o._queue;
-      o._queue = [];
-      if (q.length) try { o._cb.call(o, q, o); } catch (e) { report(e); }
+      const state = watches.state.get(o);
+      state.regs = state.regs.filter(r => !r.source);
+      const q = state.queue;
+      state.queue = [];
+      if (q.length) state.deliver(state.cb, o, q);
     }
     for (const s of slots) fire(s, new Event('slotchange', { bubbles: true }));
   });
 };
+const stopObserving = o => {
+  const state = watches.state.get(o);
+  state.regs = [];
+  state.queue = [];
+  state.owner.delete(o);
+  const i = observers.indexOf(o);
+  if (i >= 0) observers.splice(i, 1);
+};
 const notify = rec => {
   for (const o of observers) {
     let wanted = false, old = false;
-    for (const r of o._regs) {
+    const state = watches.state.get(o);
+    for (const r of state.regs) {
       const p = r.opts;
       if (r.node !== rec.target && !(p.subtree && $.contains(r.node, rec.target))) continue;
       if (rec.type === 'childList' && !p.childList) continue;
@@ -561,7 +591,7 @@ const notify = rec => {
       if (rec.type === 'attributes' ? p.attributeOldValue : p.characterDataOldValue) old = true;
     }
     if (!wanted) continue;
-    o._queue.push(Object.setPrototypeOf(old || rec.oldValue === null ? { ...rec } : { ...rec, oldValue: null }, MutationRecord.prototype));
+    state.queue.push(old || rec.oldValue === null ? { ...rec } : { ...rec, oldValue: null });
     pendingObservers.add(o);
     queueObservers();
   }
@@ -572,11 +602,24 @@ const record = (type, target, x) => {
 };
 // A removed subtree is still watched until the observers have been told.
 const watchRemoved = (node, parent) => {
-  for (const o of observers) for (const r of o._regs.slice()) if (r.opts.subtree && $.contains(r.node, parent) && !o._regs.some(x => x.node === node && x.source === (r.source || r))) { o._regs.push({ node, opts: r.opts, source: r.source || r }); pendingObservers.add(o); queueObservers(); }
+  for (const o of observers) {
+    const {regs} = watches.state.get(o);
+    for (const r of regs.slice()) {
+      if (!r.opts.subtree || !$.contains(r.node, parent)) continue;
+      const source = r.source || r;
+      if (regs.some(x => x.node === node && x.source === source)) continue;
+      regs.push({node, opts:r.opts, source});
+      pendingObservers.add(o);
+      queueObservers();
+    }
+  }
 };
-let observerSeq = 0;
 class MutationObserver {
-  constructor(cb) { if (typeof cb !== 'function') throw new TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'."); hide(this, '_cb', cb); hide(this, '_regs', []); hide(this, '_queue', []); hide(this, '_id', ++observerSeq); }
+  constructor(cb) {
+    if (typeof cb !== 'function') throw new TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.");
+    const deliver = K.realms && $.callbackHook(cb, true) || deliverMutations;
+    watches.state.set(this, {cb, deliver, regs:[], queue:[], owner:ownObservers});
+  }
   observe(node, opts) {
     need(1, arguments, "'observe' on 'MutationObserver'");
     if (!$.isNode(node)) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.");
@@ -588,12 +631,21 @@ class MutationObserver {
     if ((o.attributeOldValue || o.attributeFilter) && !o.attributes) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object may only set 'attributeOldValue' to true when 'attributes' is true or not present.");
     if (o.characterDataOldValue && !o.characterData) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.");
     if (o.attributeFilter) o.attributeFilter = [...o.attributeFilter].map(str);
-    const old = this._regs.find(r => r.node === node && !r.source);
-    if (old) { this._regs = this._regs.filter(r => r.source !== old); old.opts = o; } else this._regs.push({ node, opts: o });
-    if (!observers.includes(this)) observers.push(this);
+    const state = watches.state.get(this);
+    const old = state.regs.find(r => r.node === node && !r.source);
+    if (old) { state.regs = state.regs.filter(r => r.source !== old); old.opts = o; }
+    else state.regs.push({ node, opts: o });
+    if (!state.owner.has(this)) {
+      state.owner.add(this);
+      observers.push(this);
+    }
   }
-  disconnect() { this._regs = []; this._queue = []; domWatch[0] = observers = observers.filter(o => o !== this); }
-  takeRecords() { const q = this._queue; this._queue = []; return q; }
+  disconnect() { stopObserving(this); }
+  takeRecords() {
+    const state = watches.state.get(this), q = state.queue;
+    state.queue = [];
+    return mutationList(q);
+  }
 }
 tag(MutationObserver, 'MutationObserver');
 class MutationRecord { constructor() { illegal(); } }

@@ -415,7 +415,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "backendId", 1588);
     web_fn(es, o, "inspectedNode", 1590);
     web_fn(es, o, "isConstructor", 1591);
-    web_fn(es, o, "callbackReporter", 1592);
+    web_fn(es, o, "callbackHook", 1592);
     web_fn(es, o, "nodeFilterCallback", 1612);
     web_fn(es, o, "listSnapshot", 1593);
     web_fn(es, o, "interfaceNames", 1596);
@@ -1292,13 +1292,17 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return hook_at(es, r, "acceptFilter"), true;
     }
     if id == 1592 {
-        // A callback defined in another document reports exceptions there.
+        // Run the relevant prelude hook in the realm of the callback.
         // Follow bound functions and proxies without invoking JS getters.
         if a0.k != VK_OBJ { return v_undef(), true; }
         var target: i64 = a0.r;
         while target >= 0 {
             let cls = es.objs[target].cls;
-            if cls == OC_FUNC { return hook_at(es, fn_world(es.objs[target].pv) >> 1, "report"), true; }
+            if cls == OC_FUNC {
+                let r = fn_world(es.objs[target].pv) >> 1;
+                if truthy(es, arg(es, ab, argc, 1)) { return hook_at(es, r, "deliverMutations"), true; }
+                return hook_at(es, r, "report"), true;
+            }
             if cls != OC_PROXY && cls != OC_BOUND { break; }
             target = es.objs[target].a;
         }
@@ -1554,7 +1558,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if t < 0 { return v_undef(), false; }
         return v_obj(module_value(es, t)), true;
     }
-    if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; es.doc_limited = false; return v_undef(), true; }
+    if id == 1445 {
+        // document.open can replace an unfinished network parser.
+        if truthy(es, arg(es, ab, argc, 1)) { h_close(es); }
+        html_open(es, node_of(es, a0));
+        es.doc_quirks = false; es.doc_limited = false;
+        return v_undef(), true;
+    }
     if id == 1462 { let t = web_str(es, a0); return fresh_text_result(es, utf8_of(es, t)), true; }
     if id == 1463 { let t = web_str(es, a0); return charset_decode(es, ENC_UTF8, t, false, false, 0), true; }
     if id == 1597 || id == 1598 {

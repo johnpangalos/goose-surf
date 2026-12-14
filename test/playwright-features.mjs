@@ -1680,6 +1680,145 @@ T.textBuffers = async ({page}) => {
     {read:5,written:10}, 'ß🪿A�', 'ß🪿A�', ['', ''], {read:2,written:2}, 37, 98,
   ]);
 };
+T.documentStream = async ({page}) => {
+  // The server waits for a request from each inline script. A browser
+  // that buffers the entire response cannot release the next chunk.
+  const cat = Buffer.from('🐈');
+  let i = 0, pending;
+  const server = createServer((q, r) => {
+    if (q.url === '/') {
+      pending = r;
+      r.writeHead(200, {'Content-Type':'text/html;charset=utf-8'});
+      r.write('\uFEFF<!doctype html><script>window.steps=[];function next(){steps.push(document.readyState);fetch("/more")}next()</script><pre id=a>A\r');
+    } else {
+      r.end();
+      if (q.url !== '/more') return;
+      if (++i === 1) {
+        pending.write('\nB</pre><script>next()</script><p id=b>');
+        pending.write(cat.subarray(0, 2));
+      } else if (i === 2) {
+        pending.write(cat.subarray(2));
+        pending.write('</p><script>next()</script><p id=c>&am');
+      } else {
+        pending.end('p;\uFEFF<i title="a>b"></i></p><script>document.write("<em>last</em>")</script>');
+      }
+    }
+  });
+  await new Promise(f => server.listen(0, '127.0.0.1', f));
+  try {
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    assert.deepEqual(await page.evaluate(() => [steps, document.readyState, document.querySelector('#a').textContent,
+      document.querySelector('#b').textContent, document.querySelector('#c').innerHTML,
+      document.querySelector('em').textContent]), [['loading','loading','loading'], 'complete', 'A\nB', '🐈', '&amp;\uFEFF<i title="a&gt;b"></i>', 'last']);
+  } finally { server.close(); server.closeAllConnections(); }
+};
+T.replaceStream = async ({page}) => {
+  let pending;
+  const server = createServer((q, r) => {
+    if (q.url === '/') {
+      pending = r;
+      r.writeHead(200, {'Content-Type':'text/html;charset=UTF-16LE'});
+      // Leave half a surrogate pair in the decoder. The inline script
+      // releases the other half without waiting for the page to load.
+      r.write(Buffer.from('<!doctype html><script>fetch("/tail")</script><p>\ud83d', 'utf16le'));
+    } else if (q.url === '/replace') {
+      pending = r;
+      r.writeHead(200, {'Content-Type':'text/html'});
+      r.write(`<!doctype html><body>old<script>
+        setTimeout(() => {
+          document.open();
+          document.write('<!doctype html><body>new');
+          document.close();
+          fetch('/release').then(() => window.done = true);
+        }, 0)
+      </script>`);
+    } else {
+      if (q.url === '/tail') pending.end(Buffer.from('\udc08</p>', 'utf16le'));
+      if (q.url === '/release') pending.end('<script>window.stale = true</script>late');
+      r.end();
+    }
+  });
+  await new Promise(f => server.listen(0, '127.0.0.1', f));
+  const url = 'http://127.0.0.1:' + server.address().port;
+  try {
+    await page.goto(url);
+    assert.deepEqual(await page.evaluate(() => [document.characterSet, document.querySelector('p').textContent]), ['UTF-16LE','🐈']);
+    await page.goto(url + '/replace', {waitUntil:'commit'});
+    await page.waitForFunction(() => window.done);
+    assert.deepEqual(await page.evaluate(() => [document.body.textContent, document.readyState, !!window.stale]), ['new','complete',false]);
+  } finally { server.close(); server.closeAllConnections(); }
+};
+T.adoptedScript = async ({page}) => {
+  let pending;
+  const server = createServer((q, r) => {
+    r.setHeader('Content-Type','text/html;charset=UTF-8');
+    if (q.url === '/frame') {
+      pending = r;
+      r.write('<!doctype html><div id=holder><script>parent.postMessage("ready","*")</script>');
+    } else {
+      if (q.url === '/next') pending.end('<script id=late>parent.ran++</script></div>');
+      r.end('<!doctype html><body>');
+    }
+  });
+  await new Promise(f => server.listen(0, '127.0.0.1', f));
+  try {
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    const result = await page.evaluate(async () => {
+      const frame = document.createElement('iframe'), other = document.implementation.createHTMLDocument();
+      window.ran = 0;
+      const records = [];
+      const observer = new MutationObserver(list => {
+        for (const r of list) records.push([r.addedNodes[0].id, r instanceof MutationRecord, r.addedNodes instanceof NodeList]);
+      });
+      const done = new Promise(resolve => {
+        addEventListener('message', e => {
+          if (e.data !== 'ready') return;
+          const source = frame.contentDocument, target = source.getElementById('holder');
+          other.body.append(target);
+          observer.observe(target,{childList:true});
+          frame.onload = () => {
+            source.body.append(target);
+            resolve();
+          };
+          fetch('/next');
+        }, {once:true});
+      });
+      frame.src = '/frame';
+      document.body.append(frame);
+      await done;
+      observer.disconnect();
+      return [records, frame.contentDocument.getElementById('late').ownerDocument === frame.contentDocument, window.ran];
+    });
+    assert.deepEqual(result, [[['late',true,true]], true, 0]);
+  } finally { server.close(); server.closeAllConnections(); }
+};
+T.observerRealms = async ({page}) => {
+  const events = await page.evaluate(async () => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const w = frame.contentWindow;
+    const node = document.createElement('i');
+    const events = [];
+    const child = new w.MutationObserver(records => events.push(['child', records instanceof Array,
+      records[0] instanceof MutationRecord, records[0].addedNodes instanceof NodeList]));
+    child.observe(node, {childList:true});
+    node.append('a');
+    await Promise.resolve();
+    node.append('b');
+    const records = child.takeRecords();
+    events.push(['taken', records instanceof w.Array, records[0] instanceof w.MutationRecord, records[0].addedNodes instanceof w.NodeList]);
+    const parent = new MutationObserver(records => events.push(['parent',records.length]));
+    const moved = w.document.createElement('span');
+    document.body.append(moved);
+    parent.observe(moved,{attributes:true});
+    frame.remove();
+    moved.id = 'updated';
+    node.append('c');
+    await Promise.resolve();
+    parent.disconnect();
+    return events;
+  });
+  assert.deepEqual(events,[['child',true,true,true],['taken',true,true,true],['parent',1]]);
+};
 T.documentEncoding = async ({page}) => {
   await page.goto(base + '/legacy');
   assert.deepEqual(await page.evaluate(() => [document.characterSet, document.title,

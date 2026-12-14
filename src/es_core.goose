@@ -2617,7 +2617,7 @@ fn seed_map_put_pv(es: Es&, tab: i64, pk_in: u64, pv: u64) {
     es.maptabs[tab].size += 1;
 }
 
-const SEED_LINKS: i64 = 7;
+const SEED_LINKS: i64 = 11;
 const SEED_CHUNK: i64 = 64;
 
 fn seed_map_alloc(es: Es&, r: i64) {

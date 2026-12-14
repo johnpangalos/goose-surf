@@ -24,6 +24,12 @@ fn seed_links(es: Es&, r: i64) -> bool {
     es.seed_refs.push(tree);
     es.seed_refs.push(seed_link(es, tree, "ranges"));
     es.seed_refs.push(seed_link(es, tree, "iterators"));
+    let watches = seed_link(es, h, "watches");
+    es.seed_refs.push(watches);
+    es.seed_refs.push(seed_link(es, watches, "observers"));
+    es.seed_refs.push(seed_link(es, watches, "pending"));
+    es.seed_refs.push(seed_link(es, watches, "slots"));
+    if es.seed_refs.len != SEED_LINKS { return false; }
     for id in es.seed_refs { if id < 0 { return false; } }
     return true;
 }

@@ -1165,7 +1165,10 @@ fn h_end_in(es: Es&, m: i64, name: i64, c: i64) -> bool {
             let t = h_top(es);
             h_pop(es);
             es.h.mode = es.h.omode;
-            if c == HT_SCRIPT && !es.h.frag && node_root(es, t) == es.h.root { es.h.script = t; }
+            // The open parent may have been adopted by another document.
+            // Still prepare connected scripts there so moving them back
+            // cannot turn them into newly inserted dynamic scripts.
+            if c == HT_SCRIPT && !es.h.frag && node_connected(es, t) { es.h.script = t; }
             return false;
         },
         IM_TABLE => { return h_table_end(es, name, c); },
