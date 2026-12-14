@@ -10,16 +10,22 @@ K.scroll = (n, x, y, gesture) => {
     if (isDoc) K.navigationScroll?.();
     const ev = isDoc ? document : n;
     if (gesture) gesture.scrolled.add(ev);
-    if (!scrollPending.has(ev)) {
-      scrollPending.add(ev);
-      setTimeout(() => {
-        scrollPending.delete(ev);
-        fireSimple(ev,'scroll',isDoc);
-        if (!K.touching?.scrolled.has(ev)) fireSimple(ev,'scrollend',isDoc);
-        K.frame();
-      },0);
-    }
+    scrollNotice(ev);
+    K.anchoring = true;
   }
+};
+// Explicit scrolling and anchor adjustments share a single pending event.
+const scrollNotice = ev => {
+  if (ev === document) scrollDirty = true;
+  if (scrollPending.has(ev)) return;
+  scrollPending.add(ev);
+  setTimeout(() => {
+    scrollPending.delete(ev);
+    const isDoc = ev === document;
+    fireSimple(ev,'scroll',isDoc);
+    if (!K.touching?.scrolled.has(ev)) fireSimple(ev,'scrollend',isDoc);
+    K.frame();
+  },0);
 };
 const alignTo = (mode, lo, hi, vlo, vhi) => {
   const size = hi - lo, view = vhi - vlo;
@@ -100,6 +106,13 @@ K.reveal = (n, o, area) => {
     if (!isRoot && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
     const m = $.metrics(p, 'scrollport'), r = area ? area() : $.rect(n), stuck = $.offset(n, null, true);
     r[0] -= stuck[0]; r[1] -= stuck[1];
+    if (o.focus && n.isContentEditable) {
+      // Focusing an editor reveals the insertion line, even when the
+      // editable block spans many viewports.
+      const css = getComputedStyle(n);
+      const h = parseFloat(css.lineHeight) || parseFloat(css.fontSize)*1.2;
+      if (h > 0) r[3] = Math.min(r[3],h);
+    }
     let vx, vy;
     if (isRoot) { vx = m[3]; vy = m[2]; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
     const w = m[0], h = m[1];
@@ -107,7 +120,8 @@ K.reveal = (n, o, area) => {
     const css = o.ifNeeded ? null : getComputedStyle(p);
     const pad = (side, size) => css ? usedScrollPadding(css, side, size) : 0;
     const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx + pad('left', w), vx + w - pad('right', w));
-    let dy = alignTo(block, r[1] - mt, r[1] + r[3] + mb, vy + pad('top', h), vy + h - pad('bottom', h));
+    const center = o.focus && (r[1] >= vy+h || r[1]+r[3] <= vy);
+    let dy = alignTo(center ? 'center' : block, r[1] - mt, r[1] + r[3] + mb, vy + pad('top', h), vy + h - pad('bottom', h));
     if (area) {
       const scale = G.devicePixelRatio || 1;
       dy = Math.round(dy * scale) / scale;
@@ -201,7 +215,7 @@ K.focus = (n, o) => {
   if (K.frameKey(n)) K.focusFrame(n);
   else if (!switchWindow && (K.inFrame || K.frameCount())) $.post('focus', '{}');
   if (isEditable(n)) hide(n, FOCUSV, n.value);
-  if (!(o && o.preventScroll)) K.reveal(n, { ifNeeded: true });
+  if (!(o && o.preventScroll)) K.reveal(n, { ifNeeded: true, focus: true });
   if (K.tabBlurred) return;
   fire(n, new FocusEvent('focus', { composed: true, relatedTarget: old }));
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));

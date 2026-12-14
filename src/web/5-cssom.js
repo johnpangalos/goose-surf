@@ -463,7 +463,7 @@ const nestedBody = (r, text, own) => {
         return;
       }
     }
-    DECLS.declare(map, n, v, imp, true);
+    DECLS.declare(map, n, v, imp, true,true);
   }, (head, body) => {
     const x = makeRule(head.trim(), body, r, null, rules);
     if (!x) return;

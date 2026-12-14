@@ -296,6 +296,10 @@ fn gc_text(es: Es&) {
         if es.gc_strings[id] {
             let s = es.strs[id];
             if es.inline_by_str.contains(id) || es.sheet_by_str.contains(id) { continue; }
+            if es.have_quirks_css {
+                let key = id | (1 << 31);
+                if es.inline_by_str.contains(key) || es.sheet_by_str.contains(key) { continue; }
+            }
             if s.len <= 128 && es.recent_text.len > 0 {
                 let at = (s.hash & 8191) as! i64;
                 if es.recent_text[at] == id { es.recent_text[at] = -1; }
@@ -1414,6 +1418,16 @@ fn gc_scripts(es: Es&) {
 // Do not recycle IDs referenced by the previous layout or animation state.
 // Free slots have kind zero and use next as a free list link.
 fn gc_dom(es: Es&) {
+    // Scroll anchors are weak. Drop references before reusing a DOM slot.
+    var live = 0;
+    for i in es.anchors.len {
+        var a = es.anchors[i];
+        if !es.gc_nodes[a.doc] || !es.gc_nodes[a.owner] { continue; }
+        if a.node >= 0 && !es.gc_nodes[a.node] { a.node = -1; }
+        es.anchors[live] = a;
+        live += 1;
+    }
+    es.anchors.resize(live);
     // A detached fragment target is weak. Never transfer its :target
     // state to an unrelated element reusing the same node slot.
     for r in es.realms.len {
@@ -1462,12 +1476,15 @@ fn gc_declarations(es: Es&) {
     var live: i64[>..] = [];
     for a in es.attrs {
         let text = if a.resolved >= 0 { a.resolved } else { a.val };
-        let hit = es.inline_by_str.get(text);
-        if hit {
-            live.push(text); live.push(hit);
-            for j in (hit & 65535) { es.gc_index[(hit >> 16) + j] = 0; }
-            // get borrows the dictionary slot until the last use of hit.
-            es.inline_by_str.remove(text);
+        for mode in (if es.have_quirks_css { 2 } else { 1 }) {
+            let key = text | (mode << 31);
+            let hit = es.inline_by_str.get(key);
+            if hit {
+                live.push(key); live.push(hit);
+                for j in (hit & 65535) { es.gc_index[(hit >> 16) + j] = 0; }
+                // get borrows the dictionary slot until the last use of hit.
+                es.inline_by_str.remove(key);
+            }
         }
     }
     var n: i64 = 0;

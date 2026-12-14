@@ -716,7 +716,12 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     let bh_ = es.boxes[b].h;
     if es.cur_tf == es.ext_tf && bw_ > 0.0 && bh_ > 0.0 { es.ext_l = min(es.ext_l, ax); es.ext_t = min(es.ext_t, ay); }
     if kind == BX_TEXT || kind == BX_BR { return ax, ay; }
-    if kind == BX_REPL { let rc = clip_with(es, clip, ax + bx_bl(es, b), ay + bx_bt(es, b), ax + bw_ - bx_br(es, b), ay + bh_ - bx_bb(es, b)); es.boxes[b].iclip = rc as i32; return ax + bw_, ay + bh_; }
+    if kind == BX_REPL {
+        let rc = clip_with(es, clip, ax + bx_bl(es, b), ay + bx_bt(es, b), ax + bw_ - bx_br(es, b), ay + bh_ - bx_bb(es, b));
+        es.boxes[b].iclip = rc as i32;
+        if es.boxes[b].ctl == CT_AREA { area_layout(es,b); }
+        return ax + bw_, ay + bh_;
+    }
     var kcb = cb;
     var kac = aclip;
     if own && (fl & SF_POS) != 0 { kcb = b; kac = clip; }
@@ -927,6 +932,7 @@ fn fits_height(es: Es&, st: i64) -> bool {
     return k == W_MIN_CONTENT || k == W_MAX_CONTENT || k == W_FIT_CONTENT;
 }
 recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64, clip: i64, alpha: f64) -> f64, f64 {
+    es.placed_absolute = true;
     var x0 = es.icb.x;
     var y0 = es.icb.y;
     var cw = es.icb.w;
@@ -1653,10 +1659,11 @@ fn scrolls_back(es: Es&, b: i64) -> i64 {
 }
 fn scroll_room(es: const Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
-    if !clips_content(es, b) || x.kind == BX_REPL { return 0.0, 0.0; }
+    let area = x.ctl == CT_AREA;
+    if !area && (!clips_content(es, b) || x.kind == BX_REPL) { return 0.0, 0.0; }
     let g = box_gutters(es, x);
-    let dx = if scroll_axis(es, x.st, X_OVERFLOW_X) { max(0.0, lb_sw(es, x) - (x.w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64))) } else { 0.0 };
-    let dy = if scroll_axis(es, x.st, X_OVERFLOW_Y) { max(0.0, lb_sh(es, x) - (x.h - lb_bt(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64))) } else { 0.0 };
+    let dx = if area || scroll_axis(es, x.st, X_OVERFLOW_X) { max(0.0, lb_sw(es, x) - (x.w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64))) } else { 0.0 };
+    let dy = if area || scroll_axis(es, x.st, X_OVERFLOW_Y) { max(0.0, lb_sh(es, x) - (x.h - lb_bt(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64))) } else { 0.0 };
     return dx, dy;
 }
 // The element standing for the viewport's scrolling: body in quirks mode.
@@ -1667,8 +1674,293 @@ fn scroll_node(es: Es&) -> i64 {
     while c >= 0 { if es.nodes[c].name == A_BODY { return c; } c = es.nodes[c].next; }
     return -1;
 }
+// The scroll position of a reader within a laid-out document. Keep DOM
+// indices, never box or style indices: both arenas can be rebuilt on a
+// mutation or a switch to an iframe. The indices are weak during GC.
+fn scroll_origin(es: const Es&, n: i64, root: i64) -> f64, f64 {
+    if n == es.doc { return es.doc_sx + es.icb.x, es.doc_sy + es.icb.y; }
+    let b = es.boxes[root];
+    return b.ax + lb_bl(es, b), b.ay + lb_bt(es, b);
+}
+fn anchor_padding(es: Es&, st: i64, axis: i64, size: f64) -> f64 {
+    let val, which = if axis < 0 { kept_of(es, st, "scroll-padding-right", "scroll-padding-block-start", "scroll-padding", false) }
+        else if axis > 0 { kept_of(es, st, "scroll-padding-left", "scroll-padding-block-start", "scroll-padding", false) }
+        else { kept_of(es, st, "scroll-padding-top", "scroll-padding-block-start", "scroll-padding", false) };
+    if val < 0 { return 0.0; }
+    let x = es.strs[val];
+    let mark = es.vt.len;
+    css_tokens(es, x.start, x.start + x.len);
+    let count = es.vt.len - mark;
+    var px = 0.0;
+    if count > 0 {
+        let i = if which != 2 || count == 1 || axis == 0 { 0 } else if axis > 0 && count == 4 { 3 } else { 1 };
+        let t = es.vt[mark + i];
+        es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node;
+        if t.t == VT_DIM || t.t == VT_FUNC { px = css_calc_tok(es, t, fs_for(es, st), size); }
+    }
+    es.vt.resize(mark);
+    return max(0.0, px);
+}
+fn anchor_excluded(es: Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.anon || x.kind == BX_TEXT || x.st < 0 { return false; }
+    let pos = s_kw(es, x.st, X_POSITION);
+    if pos == W_FIXED || pos == W_STICKY { return true; }
+    if es.styles[x.st].vars >= 0 {
+        let val, _which = kept_of(es, x.st, "overflow-anchor", "", "", false);
+        if val >= 0 && str_eq_ascii(es, val, "none") { return true; }
+    }
+    return false;
+}
+// Avoid scanning the entire paragraph for every candidate text node.
+// Only a long inline context needs the index. Keep a range and check
+// f.box within it, because bidi reordering can split a run.
+fn anchor_fragments(es: Es&, b: i64, root: i64) -> i64, i64 {
+    let a: i64 = es.boxes[root].f0;
+    let end = a + es.boxes[root].fn_;
+    if end - a < 64 { return a, end; }
+    if es.anchor_frags.len == 0 {
+        es.anchor_frags.resize(es.boxes.len, 0);
+        for i in es.frags.len {
+            let f = es.frags[i];
+            if f.k != 1 || f.box < 0 { continue; }
+            let old = es.anchor_frags[f.box];
+            let first = if old != 0 { old >> 32 } else { i };
+            es.anchor_frags[f.box] = (first << 32) | (i + 1);
+        }
+    }
+    let span = es.anchor_frags[b];
+    return max(a, span >> 32), min(end, span & 4294967295);
+}
+fn anchor_bounds(es: Es&, b: i64) -> Rect {
+    let x = es.boxes[b];
+    if x.kind == BX_TEXT {
+        let container = ifc_root(es, b);
+        if container >= 0 {
+            let r = es.boxes[container];
+            var left = 1.0e12; var top = 1.0e12;
+            var right = -1.0e12; var bottom = -1.0e12;
+            let start, end = anchor_fragments(es,b,container);
+            for i in start..end {
+                let f = es.frags[i];
+                if f.box != b || f.k != 1 { continue; }
+                left = min(left, f.x); top = min(top, f.y);
+                right = max(right, f.x + f.w); bottom = max(bottom, f.y + f.h);
+            }
+            if bottom > top { return Rect { x:r.ax + left, y:r.ay + top, w:right-left, h:bottom-top }; }
+        }
+    }
+    return Rect { x:x.ax, y:x.ay, w:x.w, h:x.h };
+}
+// Prefer the first fully visible box. A partially visible container
+// yields to a visible descendant, including a wrapped text run.
+recursive fn anchor_pick(es: Es&, b: i64, view: Rect, clip: i64, depth: i64) -> i64 {
+    if depth > 256 || anchor_excluded(es, b) { return -1; }
+    let x = es.boxes[b];
+    // An absolutely positioned subtree may have escaped this scroller.
+    // It does not move with the scroller and cannot anchor its contents.
+    if x.out >= 3 && clip >= 0 {
+        var c: i64 = x.clip;
+        while c >= 0 && c != clip { c = es.clips[c].in_; }
+        if c < 0 { return -1; }
+    }
+    let r = anchor_bounds(es, b);
+    let visible = r.w > 0.0 && r.h > 0.0 &&
+        r.y < view.y + view.h && r.x < view.x + view.w &&
+        r.y + r.h > view.y && r.x + r.w > view.x;
+    let eligible = visible && x.node >= 0 && x.kind != BX_INLINE && (!x.anon || x.kind == BX_TEXT) &&
+        es.nodes[x.node].box == b && s_kw(es, x.st, X_VISIBILITY) != W_HIDDEN;
+    if eligible && r.y >= view.y && r.x >= view.x &&
+        r.y + r.h <= view.y + view.h && r.x + r.w <= view.x + view.w { return b; }
+    if !visible && !x.anon && x.st >= 0 && (s_says(es,x.st,X_CONTAIN,"strict") ||
+        s_says(es,x.st,X_CONTAIN,"content") || s_says(es,x.st,X_CONTAIN,"paint")) { return -1; }
+    var descend = !clips_content(es,b);
+    if !descend && visible && x.kind != BX_REPL {
+        let rx, ry = scroll_room(es,b);
+        descend = rx <= 0.0 && ry <= 0.0;
+    }
+    if descend {
+        var c: i64 = x.first;
+        while c >= 0 {
+            let v = anchor_pick(es,c,view,clip,depth+1);
+            if v >= 0 { return v; }
+            c = es.boxes[c].next;
+        }
+    }
+    if eligible { return b; }
+    return -1;
+}
+// Suppress adjustments when a change to the anchor or its ancestors
+// themselves moved it. Use computed declarations, not the used height
+// of an auto-sized ancestor, which can change on every insertion.
+fn anchor_path(es: Es&, b: i64, root: i64) -> u64 {
+    var hash: u64 = 14695981039346656037;
+    var c = b;
+    while c != root && c >= 0 {
+        let x = es.boxes[c];
+        if anchor_excluded(es, c) { return 0; }
+        if !x.anon && x.kind != BX_TEXT && x.st >= 0 {
+            hash = damage_mix(hash, x.node as! u64);
+            for p in X_MARGIN_TOP..X_LEFT + 3 {
+                let prop = if p == X_LEFT + 1 { X_POSITION } else if p == X_LEFT + 2 { X_TRANSFORM } else { p };
+                let v = sv(es, x.st, prop);
+                hash = damage_mix(hash, v.k as! u64);
+                hash = damage_mix(hash, f64_bits(v.a));
+                hash = damage_mix(hash, f64_bits(v.b));
+                if v.s >= 0 && (v.k == CV_STR || v.k == CV_CALC || v.k == CV_VAR || v.k == CV_SIZE) {
+                    hash = damage_mix(hash, str_hash(es,v.s));
+                } else { hash = damage_mix(hash, v.s as! u64); }
+            }
+        }
+        c = x.parent;
+    }
+    if c != root { return 0; }
+    return hash;
+}
+fn anchor_position(es: Es&, a: ScrollAnchor, root: i64, b: i64) -> f64 {
+    let r = anchor_bounds(es,b);
+    let x, y = scroll_origin(es,a.owner,root);
+    let dx = if a.owner == es.doc { es.doc_sx } else { nd_sx(es,a.owner) };
+    let dy = if a.owner == es.doc { es.doc_sy } else { nd_sy(es,a.owner) };
+    if a.axis == 0 { return r.y - y + dy; }
+    return r.x - x + dx + (if a.axis < 0 { r.w } else { 0.0 });
+}
+fn anchor_select(es: Es&, n: i64, root: i64, sx: f64, sy: f64) -> ScrollAnchor {
+    let x = es.boxes[root];
+    let doc = n == es.doc;
+    let axis = if doc { document_axis(es,root) } else { writing_axis(s_kw(es,x.st,X_WRITING_MODE)) };
+    var a = ScrollAnchor { doc:es.doc, owner:n, axis:axis, focus:es.focus, version:es.dom_ver, offset:if axis == 0 { sy } else { sx } };
+    if a.offset == 0.0 || anchor_excluded(es,root) { return a; }
+    let dx = if doc { es.doc_sx } else { nd_sx(es,n) };
+    let dy = if doc { es.doc_sy } else { nd_sy(es,n) };
+    let ox, oy = scroll_origin(es,n,root);
+    let w = if doc { es.icb.w } else { x.w - lb_bl(es,x) - lb_br(es,x) };
+    let h = if doc { es.icb.h } else { x.h - lb_bt(es,x) - lb_bb(es,x) };
+    var view = Rect { x:ox + sx - dx, y:oy + sy - dy, w:w, h:h };
+    let clip = if doc { -1 } else { x.iclip as i64 };
+    let gap = anchor_padding(es,x.st,axis,if axis == 0 { h } else { w });
+    if axis == 0 { view.y += gap; view.h -= gap; }
+    else { if axis > 0 { view.x += gap; } view.w -= gap; }
+    // Give visible editing targets priority within their own scroller.
+    if es.focus >= 0 && sel_writable(es,es.focus) {
+        let f: i64 = es.nodes[es.focus].box;
+        if f >= 0 && f != root && anchor_path(es,f,root) != 0 {
+            var c: i64 = es.boxes[f].parent;
+            while c >= 0 && c != root && !clips_content(es,c) { c = es.boxes[c].parent; }
+            let picked = if c == root { anchor_pick(es,f,view,clip,0) } else { -1 };
+            if picked >= 0 {
+                a.node = es.boxes[picked].node;
+                a.pos = anchor_position(es,a,root,picked);
+                a.path = anchor_path(es,picked,root);
+                return a;
+            }
+        }
+    }
+    var c: i64 = x.first;
+    while c >= 0 {
+        let b = anchor_pick(es,c,view,clip,0);
+        if b >= 0 {
+            a.node = es.boxes[b].node;
+            a.pos = anchor_position(es,a,root,b);
+            a.path = anchor_path(es,b,root);
+            break;
+        }
+        c = es.boxes[c].next;
+    }
+    return a;
+}
+fn anchor_watch(es: Es&, n: i64, sx: f64, sy: f64) {
+    if es.print || es.root_box < 0 || es.realms[es.shown].layout_off { return; }
+    let root = if n == es.doc { es.root_box } else { es.nodes[n].box as i64 };
+    if root < 0 { return; }
+    let a = anchor_select(es,n,root,sx,sy);
+    for i in es.anchors.len {
+        if es.anchors[i].owner != n { continue; }
+        if a.offset != 0.0 { es.anchors[i] = a; }
+        else { es.anchors[i] = es.anchors[es.anchors.len-1]; es.anchors.pop(); }
+        return;
+    }
+    if a.offset != 0.0 { es.anchors.push(a); }
+}
+// Inspect the old box tree against the new styles while both are
+// available. An existing box entering or leaving normal flow suppresses
+// the adjustment for the scrollers containing it. Insertion does not.
+fn anchor_check_flow(es: Es&) {
+    var changed = false;
+    for i in es.anchors.len {
+        let a = es.anchors[i];
+        if a.doc == es.doc && a.version != es.dom_ver { changed = true; break; }
+    }
+    if !changed || es.root_box < 0 || es.boxes[es.root_box].node != doc_element(es) { return; }
+    for i in es.boxes.len {
+        let x = es.boxes[i];
+        if x.anon || x.node < 0 || x.node == es.doc || es.nodes[x.node].box != i { continue; }
+        let st: i64 = es.nodes[x.node].style;
+        if st < 0 { continue; }
+        let pos = s_kw(es,st,X_POSITION);
+        if (pos == W_FIXED || pos == W_ABSOLUTE) == (x.out >= 3) || s_kw(es,st,X_DISPLAY) == W_NONE { continue; }
+        for j in es.anchors.len {
+            if es.anchors[j].doc != es.doc { continue; }
+            let n = es.anchors[j].owner;
+            var c: i64 = x.parent;
+            while c >= 0 {
+                if n == es.doc || es.boxes[c].node == n { es.anchors[j].suppressed = true; break; }
+                c = es.boxes[c].parent;
+            }
+        }
+    }
+}
+// The final layout may already have clamped the offset. Apply the shift
+// to the pre-layout value and clamp once against the new scrollable range.
+fn anchor_adjust(es: Es&) -> bool {
+    if es.print { return false; }
+    var moved = false;
+    var end = 0;
+    for i in es.anchors.len {
+        var a = es.anchors[i];
+        if a.doc == es.doc {
+            let n = a.owner;
+            let doc = n == es.doc;
+            let root = if doc { es.root_box } else { es.nodes[n].box as i64 };
+            if root < 0 || es.root_box < 0 { continue; }
+            var sx = if doc { es.doc_sx } else { nd_sx(es,n) };
+            var sy = if doc { es.doc_sy } else { nd_sy(es,n) };
+            let b = if a.node >= 0 { es.nodes[a.node].box as i64 } else { -1 };
+            let previous = if a.pending { a.reported } else { a.offset };
+            if b >= 0 && !a.suppressed && a.offset != 0.0 && a.focus == es.focus && a.path != 0 && !anchor_excluded(es,root) && anchor_path(es,b,root) == a.path {
+                let pos = anchor_position(es,a,root,b);
+                let delta = floor(pos + 0.5) - floor(a.pos + 0.5);
+                if delta != 0.0 {
+                    let goal = a.offset + delta;
+                    if scroll_offset(es,n,if a.axis == 0 { sx } else { goal },if a.axis == 0 { goal } else { sy },false) {
+                        moved = true;
+                        sx = if doc { es.doc_sx } else { nd_sx(es,n) };
+                        sy = if doc { es.doc_sy } else { nd_sy(es,n) };
+                    }
+                }
+                a.offset = if a.axis == 0 { sy } else { sx };
+                a.pos = pos;
+            } else {
+                a = anchor_select(es,n,root,sx,sy);
+            }
+            // Coalesce intermediate layouts. Revealing and hiding the
+            // same block within a scroll handler must not retrigger it.
+            a.version = es.dom_ver;
+            a.reported = previous;
+            a.pending = a.offset != previous;
+            if a.offset == 0.0 && !a.pending { continue; }
+        }
+        es.anchors[end] = a;
+        end += 1;
+    }
+    es.anchors.resize(end);
+    return moved;
+}
 fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
     layout_update(es);
+    return scroll_offset(es,n,x,y,true);
+}
+fn scroll_offset(es: Es&, n: i64, x: f64, y: f64, explicit: bool) -> bool {
     if n < 0 { return false; }
     if n == es.doc || n == scroll_node(es) {
         let x0, x1 = scroll_span(es.doc_w - es.icb.w, es.doc_back);
@@ -1677,9 +1969,10 @@ fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
         let ny = max(y0, min(y, y1));
         if nx == es.doc_sx && ny == es.doc_sy { return false; }
         es.raster_ver = -1;
+        if explicit { anchor_watch(es,es.doc,nx,ny); }
         es.doc_sx = nx;
         es.doc_sy = ny;
-        es.layout_ver = -1;
+        if explicit && !reposition_scroll(es, true) { es.layout_ver = -1; }
         return true;
     }
     let b = es.nodes[n].box;
@@ -1692,9 +1985,14 @@ fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
     let ny = max(y0, min(y, y1));
     if nx == nd_sx(es, n) && ny == nd_sy(es, n) { return false; }
     es.raster_ver = -1;
+    if es.boxes[b].ctl == CT_AREA {
+        nd_set_sx(es,n,nx); nd_set_sy(es,n,ny);
+        return true;
+    }
+    if explicit { anchor_watch(es,n,nx,ny); }
     nd_set_sx(es, n, nx);
     nd_set_sy(es, n, ny);
-    es.layout_ver = -1;
+    if explicit && !reposition_scroll(es, false) { es.layout_ver = -1; }
     return true;
 }
 fn rect_array(es: Es&, x: f64, y: f64, w: f64, h: f64) -> Val {
@@ -1854,22 +2152,23 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
     let face = style_face(es, st);
     let fs = s_fs(es, st);
     let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
-    let left = q.ax + lb_bl(es, q) + lb_pl(es, q);
+    let left = q.ax + lb_bl(es, q) + lb_pl(es, q) - nd_sx(es, q.node);
     let w = q.w - hedge(es, b);
+    let wrap = area_wrap(es,q,w);
     let lh = line_height(es, st);
     let h = face_asc(es, face, fs) + face_desc(es, face, fs);
     let al = s_kw(es, st, X_TEXT_ALIGN);
     let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
     let align_right = al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl;
     let mark = es.rect_out.len;
-    var top = q.ay + lb_bt(es, q) + lb_pt(es, q);
+    var top = q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node);
     var s: i64 = 0;
     var out = offset;
     while s <= z.len {
         var e = z.len;
         var next = e + 1;
         if !single {
-            let last, following = area_line(es, st, start, s, z.len, w);
+            let last, following = area_line(es, st, start, s, z.len, wrap);
             e = last;
             next = following;
         }
@@ -1907,20 +2206,78 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
     es.ltext.resize(start);
     return out;
 }
-// One visual line of a textarea: from s to a newline, or the last space that
-// fits. Where it ends, and where the next starts.
+// Scroll geometry, painting, caret positions and hit tests all use the
+// same line boundaries. A negative width permits only hard line breaks.
+fn area_wrap(es: Es&, q: const LBox&, w: f64) -> f64 {
+    if says(es, attr_get(es,q.node,W_WRAP), "off") { return -1.0; }
+    return max(0.0, w);
+}
+fn area_layout(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    let n: i64 = q.node;
+    let cw = max(0.0, q.w - lb_bl(es,q) - lb_br(es,q));
+    let ch = max(0.0, q.h - lb_bt(es,q) - lb_bb(es,q));
+    let wrap = area_wrap(es,q,q.w - hedge(es,b));
+    let z = es.strs[control_value(es,n)];
+    let lo = es.ltext.len;
+    for i in z.len { es.ltext.push(es.units[z.start+i]); }
+    let lh = line_height(es,q.st);
+    let rtl = s_kw(es,q.st,X_DIRECTION) == W_RTL;
+    let inset = if rtl { lb_pr(es,q) } else { lb_pl(es,q) };
+    var sw = cw; var sh = lb_pt(es,q) + lb_pb(es,q);
+    var start: i64 = 0;
+    while start <= z.len {
+        let end, next = area_line(es,q.st,lo,start,z.len,wrap);
+        if wrap < 0.0 {
+            let advance = text_width(es,style_face(es,q.st),s_fs(es,q.st),s_len(es,q.st,X_LETTER_SPACING,0.0),lo+start,end-start);
+            sw = max(sw, floor(inset + advance + 0.5));
+        }
+        sh += lh;
+        start = next;
+    }
+    es.ltext.resize(lo);
+    bx_set_sw(es,b,sw); bx_set_sh(es,b,max(sh,ch));
+    es.boxes[b].back = if rtl { 1 } else { 0 };
+    let x0, x1 = scroll_span(sw-cw,rtl);
+    if nd_sx(es,n) < x0 || nd_sx(es,n) > x1 { nd_set_sx(es,n,max(x0,min(nd_sx(es,n),x1))); }
+    if nd_sy(es,n) > max(0.0,sh-ch) { nd_set_sy(es,n,max(0.0,sh-ch)); }
+}
+// Find the longest fitting prefix without measuring every prefix of a
+// long line. Then prefer the preceding word break, including a hanging space.
 fn area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, i64 {
+    if s >= n { return n, n + 1; }
     let face = style_face(es, st);
     let fs = s_fs(es, st);
+    let sp = s_len(es,st,X_LETTER_SPACING,0.0);
+    var good = s;
     var e = s;
-    var brk: i64 = -1;
-    while e < n && es.ltext[lo + e] != 10 {
-        if es.ltext[lo + e] == 32 { brk = e + 1; }
-        if e > s && text_width(es, face, fs, 0.0, lo + s, e - s + 1) > w { break; }
-        e += 1;
+    while true {
+        let stop = if w < 0.0 { n } else { min(n,s+max(8,(e-s)*2)) };
+        while e < stop && es.ltext[lo+e] != 10 { e += 1; }
+        if w >= 0.0 && e > s && text_width(es,face,fs,sp,lo+s,e-s) > w { break; }
+        if e == n || es.ltext[lo+e] == 10 { return e,e+1; }
+        good = e;
     }
-    if e < n && es.ltext[lo + e] != 10 { if brk > s { e = brk; } return e, e; }
-    return e, e + 1;
+    while good + 1 < e {
+        let mid = (good + e) / 2;
+        if text_width(es,face,fs,sp,lo+s,mid-s) > w { e = mid; }
+        else { good = mid; }
+    }
+    var i = good;
+    while i >= s {
+        if es.ltext[lo+i] == 32 {
+            var next = i + 1;
+            while next < n && es.ltext[lo+next] == 32 { next += 1; }
+            if next == n || es.ltext[lo+next] == 10 { return next,next+1; }
+            return next,next;
+        }
+        i -= 1;
+    }
+    good = max(s+1,good);
+    if good < n && es.ltext[lo+good] >= 0xdc00 && es.ltext[lo+good] <= 0xdfff {
+        if good == s+1 { good += 1; } else { good -= 1; }
+    }
+    return good,good;
 }
 
 // ---------------------------------------------------------------- innerText
@@ -2460,6 +2817,36 @@ fn resize_sizes(es: Es&, n: i64) -> Val {
 }
 
 recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
+    if id == 1618 {
+        layout_update(es);
+        for a in es.anchors {
+            if a.doc != es.doc || a.owner != es.doc || a.offset == 0.0 || a.node < 0 { continue; }
+            let n = if is_text(es.nodes[a.node].kind) { es.nodes[a.node].parent } else { a.node };
+            if n < 0 || es.nodes[n].kind != NK_ELEMENT || n == doc_element(es) { break; }
+            let o = array_new(es);
+            el_push(es,o,v_node(es,n));
+            el_push(es,o,v_int(a.axis));
+            return v_obj(o),true;
+        }
+        return v_null(),true;
+    }
+    if id == 1609 {
+        layout_update(es);
+        var events = -1;
+        var active = false;
+        for i in es.anchors.len {
+            if es.anchors[i].doc != es.doc { continue; }
+            active = active || es.anchors[i].offset != 0.0;
+            if es.anchors[i].pending {
+                es.anchors[i].pending = false;
+                if events < 0 { events = array_new(es); }
+                let node = v_node(es, es.anchors[i].owner);
+                el_push(es,events,node);
+            }
+        }
+        if events >= 0 { return v_obj(events), true; }
+        return v_bool(active), true;
+    }
     if id == 1457 { let q = web_str(es, a0); return v_bool(css_media(es, q)), true; }
     if id == 1459 {
         if es.ua_sheet < 0 { css_init(es); }
@@ -2716,7 +3103,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         var sw = lb_sw(es, x);
         var sh = lb_sh(es, x);
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
-        else if !clips_content(es, b) || x.kind == BX_REPL {
+        else if x.ctl != CT_AREA && (!clips_content(es, b) || x.kind == BX_REPL) {
             let mr, mb = visible_extent(es, b);
             sw = max(cw, mr - x.ax - lb_bl(es, x));
             sh = max(ch, mb - x.ay - lb_bt(es, x));

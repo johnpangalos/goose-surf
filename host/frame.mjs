@@ -264,6 +264,7 @@ export class Frame {
         if (e.doc === this.#doc) {
           if (data.navState !== undefined) e.navState = data.navState;
           if (data.state !== undefined) e.state = data.state;
+          if (data.scroll !== undefined) e.scroll = data.scroll;
         }
         break;
       }
@@ -637,7 +638,7 @@ export class Frame {
       const priorDoc = target.doc;
       for (const e of this.history) if (e.doc === priorDoc && sameOrigin(e)) e.doc = this.#doc;
       Object.assign(current, {id:target.id, key:target.key, navId:target.navId,
-        state:target.state, navState:target.navState});
+        state:target.state, navState:target.navState, scroll:target.scroll});
     } else if (type === 'replace' && sameOrigin(before)) current.key = before.key;
     this.history[this.at] = current;
     this.historyHead = -this.at;
@@ -648,7 +649,8 @@ export class Frame {
     this.historyHead = -start;
     const describe = e => ({
       url:e.censored && e.doc !== this.#doc ? null : e.url, key:e.key, id:e.navId, other:e.doc !== this.#doc || undefined,
-      state:e.doc === this.#doc ? e.state : undefined, navState:e.navState
+      state:e.doc === this.#doc ? e.state : undefined, navState:e.navState,
+      scroll:e.doc === this.#doc ? e.scroll : undefined
     });
     const from = type === 'replace' && sameOrigin(before) ? describe(before) :
       type === 'reload' ? this.at - start : this.history.indexOf(before) - start;

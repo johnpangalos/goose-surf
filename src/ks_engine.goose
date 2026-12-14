@@ -459,6 +459,9 @@ fn main() {
         }
     }
     web_bytes.clear();
+    // CSSOM, media and @supports can run before the first layout. Share
+    // the property tables and UA sheet with each fork of this engine.
+    if es.ua_sheet < 0 { css_init(es); }
     // Preserve clean namespace copies for lazy child isolated worlds before any page script runs.
     let jp = own_prop(es, es.global, atom(es, "JSON"));
     if jp >= 0 && pv_k(es.props[jp].v) == VK_OBJ {

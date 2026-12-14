@@ -15,8 +15,9 @@ K.settled = () => {
   // The host settles every realm after draining its due timers. Release
   // the timeline here so sampling it never schedules another wake-up.
   try { settledFrames(); } finally { resetTimeline(); }
+  if (scrollDirty) flushHistoryScroll();
   if (K.syncGL) K.syncGL();
-  if ((!sizeWatchers.size && !sightWatchers.size) || !G.document) return;
+  if ((!K.anchoring && !sizeWatchers.size && !sightWatchers.size) || !G.document) return;
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.
   const version = $.renderVersion(true);
@@ -293,4 +294,9 @@ K.frame = () => {
   // changes layout again.
   if (sizeWatchers.size && (inFrame || !K.rafOn)) tellSizes();
   if (sightWatchers.size) lookAtSight();
+  if (K.anchoring) {
+    const updates = $.scrollUpdates();
+    if (!updates) K.anchoring = false;
+    else if (updates !== true) for (const n of updates) scrollNotice(n);
+  }
 };

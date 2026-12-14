@@ -1428,7 +1428,7 @@ fn h_comment(es: Es&, data: i64) {
     if m == IM_AFTER_BODY { node_append(es, es.hp_stack[es.h.base], n); return; }
     h_put(es, n);
 }
-fn h_no_doctype(es: Es&) { if !es.h.frag { es.h.quirks = true; if es.h.root == es.doc { es.doc_quirks = true; } } }
+fn h_no_doctype(es: Es&) { if !es.h.frag && !es.h.srcdoc { es.h.quirks = true; if es.h.root == es.doc { es.doc_quirks = true; } } }
 fn h_doctype(es: Es&, name: i64, pub: i64, sys: i64, force: bool) {
     if es.h.mode != IM_INITIAL { return; }
     let n = node_new(es, NK_DOCTYPE, name);
@@ -1436,6 +1436,7 @@ fn h_doctype(es: Es&, name: i64, pub: i64, sys: i64, force: bool) {
     nd_set_value(es, n, sys);
     node_append(es, es.h.root, n);
     es.h.mode = IM_BEFORE_HTML;
+    if es.h.srcdoc { return; }
     var quirks = force || !str_eq_ascii(es, name, "html");
     if pub >= 0 {
         if str_is_nocase(es, pub, "-//W3O//DTD W3 HTML Strict 3.0//EN//") || str_is_nocase(es, pub, "-/W3C/DTD HTML 4.0 Transitional/EN") || str_is_nocase(es, pub, "HTML") { quirks = true; }

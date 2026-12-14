@@ -95,8 +95,18 @@ const decimalLength = (s, sign, whole, frac, unit) => {
   const magnitude = +whole + +frac * 1.0000000000000001e-7;
   return (sign === '-' && magnitude ? '-' : '') + magnitude + unit;
 };
-const declare = (map, name, text, imp, append) => {
+// Match the layout parser's unitless length quirk in CSSOM writes.
+// Do not change numbers in calculations, custom properties or strings.
+const legacyLength = /^(?:(?:min-|max-)?(?:width|height)|top|left|bottom|right|(?:margin|padding)(?:-(?:top|right|bottom|left))?|border(?:-(?:top|right|bottom|left))?-width|border-spacing|font-size|text-indent|vertical-align|letter-spacing|word-spacing|background-position|clip)$/;
+const legacyNumber = /(^|[\t\n\f\r ,])([+-]?(?:\d*\.\d+|\d+)(?:[eE][+-]?\d+)?)(?=$|[\t\n\f\r ,])/g;
+const legacyUnits = (p, value) => {
+  if (p === 'clip') return value.replace(/^rect\(([^()]*)\)$/i, (_,v) => 'rect(' + v.replace(legacyNumber,'$1$2px') + ')');
+  return value.includes('(') ? value : value.replace(legacyNumber,'$1$2px');
+};
+const declare = (map, name, text, imp, append, source) => {
   const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name);
+  if (!custom && source && /[0-9](?:$|[\s,)])/.test(text) && legacyLength.test(p) &&
+      (source === true ? $.quirks() : source.ownerDocument?.compatMode === 'BackCompat')) text = legacyUnits(p,text);
   if (!custom && text.length >= 9 && text.includes('.') && /\.\d{7}/.test(text)) {
     if (fastLengths.test(p)) text = text.replace(/^(-?)(\d*)\.(\d{7})\d*(px|%)$/i, decimalLength);
     else if (p === 'transform' && /^(?:translate[XYZ]|translate3d|rotateZ?)\([^()]+\)$/i.test(text))
@@ -157,7 +167,7 @@ const declare = (map, name, text, imp, append) => {
   }
   return true;
 };
-const read = (text, map = new Map()) => { split(text, (n, v, imp) => declare(map, n, v, imp, true)); return map; };
+const read = (text, map = new Map(), source) => { split(text, (n, v, imp) => declare(map, n, v, imp, true, source)); return map; };
 const WIDE = CSSV.WIDE;
 const shortText = (map, sh) => {
   let first = null, wide = 0, functions = false;
@@ -254,7 +264,7 @@ const lines = (map, cascade) => {
   }
   return out;
 };
-return { propName, split, strip, blockEnd, declare, read, get, priority, remove, lines, oneLine, shortText };
+return { legacyUnits, propName, split, strip, blockEnd, declare, read, get, priority, remove, lines, oneLine, shortText };
 })();
 
 const SD = $.symbol('style data');
@@ -316,9 +326,9 @@ const blockData = (load, save, extra) => ({
   set(p, v, imp) {
     const map = load();
     if (v === '') { if (DECLS.remove(map, p)) save(map); return; }
-    if (DECLS.declare(map, p, v, imp, false)) save(map, p);
+    if (DECLS.declare(map, p, v, imp, false, extra?.element || !!extra?.rule)) save(map, p);
   },
-  setText(v) { const map = load(); map.clear(); DECLS.read(v, map); save(map); },
+  setText(v) { const map = load(); map.clear(); DECLS.read(v,map,extra?.element || !!extra?.rule); save(map); },
   ...extra,
 });
 // Keep the CSSOM spelling separate from the URL used by the cascade.
@@ -359,7 +369,7 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
     const a = $.attr(el, 'style') || '';
     if (a !== src) {
       src = a;
-      map = DECLS.read(a);
+      map = DECLS.read(a,undefined,el);
       resolve(map, a);
     }
     return map;
@@ -382,7 +392,7 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
     const old = $.attr(el, 'style');
     $.setAttr(el, 'style', t, DECLS.lines(resolved, true).join(' '));
     attrChanged(el, 'style', old, t, null);
-  }];
+  },{element:el}];
 });
 const inlineStyle = el => makeStyle(blockData(...inlineBlock(el)));
 
@@ -488,7 +498,7 @@ const kept = (el, p, pe, plain) => {
   let text = null, from = el;
   if (hit) {
     from = hit[2];
-    const r = CSSP.parse(hit[0], hit[1]);
+    const r = CSSP.parse(hit[0], p === 'clip' && $.quirks() ? DECLS.legacyUnits(p,hit[1]) : hit[1]);
     if (r) { for (const l of [p, ...logical]) if (l in r) text = r[l]; } else if (!pe && from === el && d.inherited && hit[0] === p) { const up = el.parentElement; if (up) return get(up, p, ''); }
     if (hit[0] === 'all' && WIDEWORD.has(hit[1].trim())) text = hit[1].trim();
   }

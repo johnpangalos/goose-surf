@@ -1434,10 +1434,13 @@ fn draw_control(es: Es&, b: i64) {
         var y = q.ay + lb_bt(es, q) + lb_pt(es, q) + face_asc(es, face, fs) + floor((lh - face_asc(es, face, fs) - face_desc(es, face, fs)) / 2.0);
         let lo = es.ltext.len;
         for i in z.len { es.ltext.push(es.units[z.start + i]); }
+        let wrap = area_wrap(es,q,w);
+        let left = x - nd_sx(es,n);
+        y -= nd_sy(es,n);
         var s: i64 = 0;
-        while s <= z.len {
-            let e, next = area_line(es, st, lo, s, z.len, w);
-            draw_control_line(es, b, lo + s, e - s, s, x, w, y, c);
+        while s <= z.len && y - lh < q.ay + q.h {
+            let e, next = area_line(es, st, lo, s, z.len, wrap);
+            if y + lh > q.ay { draw_control_line(es, b, lo + s, e - s, s, left, w, y, c); }
             y += lh;
             if next <= s { break; }
             s = next;

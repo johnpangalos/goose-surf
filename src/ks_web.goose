@@ -104,7 +104,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -463,6 +463,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "style", 1452);
     web_fn(es, o, "metrics", 1453);
     web_fn(es, o, "scrollTo", 1454);
+    web_fn(es, o, "scrollUpdates", 1609);
+    web_fn(es, o, "scrollAnchor", 1618);
     web_fn(es, o, "rects", 1455);
     web_fn(es, o, "viewport", 1456);
     web_fn(es, o, "media", 1457);
@@ -1157,7 +1159,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // the document of the node asked about, if it is in one
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         let r = if k >= 0 { node_realm(es, k) } else { realm_now(es) };
-        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 { sync_frame_layout(es, r); }
+        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 { sync_frame_layout(es, r); }
         show_realm(es, r);
     }
     if (id >= 1490 && id < 1500) || id == 1601 || id == 1602 || id == 1606 || id == 1607 || id == 1608 { return native_page(es, id, f, this, ab, argc); }
@@ -1562,6 +1564,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // document.open can replace an unfinished network parser.
         if truthy(es, arg(es, ab, argc, 1)) { h_close(es); }
         html_open(es, node_of(es, a0));
+        es.h.srcdoc = truthy(es, a2);
         es.doc_quirks = false; es.doc_limited = false;
         return v_undef(), true;
     }

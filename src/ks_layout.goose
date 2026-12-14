@@ -210,7 +210,8 @@ fn layout_ensure(es: Es&, size_only: bool) {
     let watching = es.realms[es.shown].damage_mark > 0;
     if es.realms[es.shown].layout_off { rough_layout(es); }
     else {
-        layout_pass(es, size_only && !watching);
+        if es.anchors.len != 0 { anchor_check_flow(es); }
+        layout_pass(es, size_only && !watching && es.anchors.len == 0);
         // Containers' sizes bear on styles, and those on sizes.
         if es.cq_used {
             for _k in 8 {
@@ -221,6 +222,9 @@ fn layout_ensure(es: Es&, size_only: bool) {
                 es.cq_again = false;
                 layout_pass(es, false);
             }
+        }
+        if es.anchors.len != 0 && anchor_adjust(es) {
+            if !reposition_scroll(es, false) { layout_pass(es, false); }
         }
     }
     if start >= 0 { violation(es, "longLayout", "", limit, ((page_ticks(es) - start) as f64) / 10.0); }
@@ -347,6 +351,8 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.placement_pending = false;
     es.layout_ver = es.dom_ver;
     es.layout_seq += 1;
+    es.placed_absolute = false;
+    es.anchor_frags.clear();
     feats_look(es);
     if !es.flow_reuse {
         es.flow_checked = false;
@@ -455,14 +461,33 @@ fn inline_origin(es: const Es&, b: i64) -> f64 {
     let x = es.boxes[b];
     return lb_bl(es, x) + lb_pl(es, x) + (box_gutters(es, x).l as f64);
 }
+// Scrolling changes where boxes are painted, not how their text wraps.
+// Absolute descendants can run lay() during placement and append fragments.
+// Keep the full pass for those trees and for already invalid geometry.
+fn reposition_scroll(es: Es&, doc: bool) -> bool {
+    if es.placed_absolute || es.root_box < 0 || es.layout_ver != es.dom_ver ||
+        es.placement_pending || es.print || es.realms[es.shown].layout_off { return false; }
+    if doc && !es.saw_sticky && es.icb.w == es.vw && es.icb.h == es.vh { return true; }
+    es.layout_seq += 1;
+    es.clips.clear(); es.tforms.clear(); es.form3.clear();
+    es.cur_tf = -1;
+    layout_place(es);
+    return true;
+}
 fn layout_place(es: Es&) {
     es.placement_pending = false;
     let r = es.root_box;
     let b = es.boxes[r];
     let axis = if b.vertical_stack { document_axis(es, r) } else { 0 };
-    let mt = if axis == 0 { collapsed_top(es, r, es.icb.w) } else { es.icb.y + lb_mt(es, b) };
-    let left = if axis < 0 { es.vw - b.w - lb_mr(es, b) } else { es.icb.x + lb_ml(es, b) };
     let view = es.icb;
+    // The body’s propagated direction determines both the viewport's
+    // scroll origin and which edges of the root margin box meet it.
+    let rtl = doc_runs_left(es, r);
+    es.doc_back = if axis != 0 { axis < 0 } else { rtl };
+    es.doc_up = axis != 0 && (rtl != (axis == 2));
+    let mt = if axis == 0 { collapsed_top(es, r, view.w) }
+        else if es.doc_up { view.y + view.h - b.h - lb_mb(es, b) } else { view.y + lb_mt(es, b) };
+    let left = if es.doc_back { view.x + view.w - b.w - lb_mr(es, b) } else { view.x + lb_ml(es, b) };
     es.clips.push(Clip {
         x0: if view.x > 0.0 { es.doc_sx + view.x } else { -1.0e9 },
         y0: if view.y > 0.0 { es.doc_sy + view.y } else { -1.0e9 },
@@ -478,10 +503,10 @@ fn layout_place(es: Es&) {
     es.ext_l = view.x; es.ext_t = view.y; es.ext_tf = -1;
     let mr, mb = place(es, r, left, mt, 0, 0, -1, 1.0);
     es.unstuck = 0;
-    es.doc_back = if axis != 0 { axis < 0 } else { doc_runs_left(es, r) };
-    es.doc_up = axis != 0 && (doc_runs_left(es, r) != (axis == 2));
-    es.doc_w = max(view.w, if es.doc_back { view.x + view.w - es.ext_l } else { mr - view.x });
-    es.doc_h = max(view.h, if es.doc_up { view.y + view.h - es.ext_t } else { max(mb, mt + b.h + lb_mb(es, b)) - view.y });
+    es.doc_w = max(view.w, if es.doc_back { view.x + view.w - min(es.ext_l, left - lb_ml(es,b)) }
+        else { max(mr, left + b.w + lb_mr(es, b)) - view.x });
+    es.doc_h = max(view.h, if es.doc_up { view.y + view.h - min(es.ext_t, mt - lb_mt(es,b)) }
+        else { max(mb, mt + b.h + lb_mb(es, b)) - view.y });
     let x0, x1 = scroll_span(es.doc_w - view.w, es.doc_back);
     let y0, y1 = scroll_span(es.doc_h - view.h, es.doc_up);
     es.doc_sx = max(x0, min(es.doc_sx, x1));

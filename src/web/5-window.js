@@ -422,6 +422,7 @@ K.beforeUnload = () => {
   try {
     if (hasWinListener('beforeunload')) fire(G, new BeforeUnloadEvent('beforeunload', { cancelable:true }));
     cancelRefresh();
+    flushHistoryScroll();
     if (K.readyState !== 'complete') stopParsing();
     return true;
   } finally { unloading = false; }
@@ -453,12 +454,74 @@ const loadDocument = (url, o) => {
   if (K.frameParent) K.frameParent.frameNavigating(K.framePlace);
   $.post('navigate', JSON.stringify({ url, ...o }));
 };
-const saveHistoryScroll = h => { h.x = G.scrollX; h.y = G.scrollY; };
-const historyEntry = (url, state, restoration = 'auto') => ({
-  url, state, restoration, x: G.scrollX, y: G.scrollY
+// Scroll offsets belong to individual entries. Coalesce movement until
+// the end of the task, but finish the old entry before a history change.
+let scrollDirty = false, initialPosition = null, initialHash = null;
+// Retain a short path, never a DOM reference, in session history.
+// An ID survives sibling insertion. For anonymous descendants, use the
+// element name and position among peers with the same name.
+const anchorEdge = (n,axis) => {
+  const box = $.rect(n);
+  if (!box[2] || !box[3]) return null;
+  return axis === 0 ? box[1] : box[0] + (axis < 0 ? box[2] : 0);
+};
+const historyAnchor = () => {
+  const pair = $.scrollAnchor();
+  if (!pair) return;
+  let [n,axis] = pair;
+  const edge = anchorEdge(n,axis);
+  if (edge === null) return;
+  const path = [];
+  let budget = 96;
+  while (n && $.kind(n) === 1 && path.length < 24) {
+    const id = $.attr(n,'id'), tag = $.name(n);
+    if (tag.length > 64) return;
+    if (id && id.length <= 128) return {axis,edge,id,tag,path};
+    if (n === document.documentElement) return {axis,edge,tag,path};
+    let index = 0;
+    for (let p = $.prev(n); p; p = $.prev(p)) {
+      if (!--budget) return;
+      if ($.kind(p) === 1 && $.name(p) === tag) index++;
+    }
+    path.push(tag,index);
+    n = $.parent(n);
+  }
+};
+const findHistoryAnchor = anchor => {
+  const {id,tag,path,axis} = anchor;
+  let n = id ? document.getElementById(id) : document.documentElement;
+  if (!n || $.name(n) !== tag) return null;
+  let budget = 96;
+  for (let i=path.length-2; i>=0; i-=2) {
+    let count = path[i+1], p = $.first(n);
+    for (; p; p = $.next(p)) {
+      if (!--budget) return null;
+      if ($.kind(p) === 1 && $.name(p) === path[i] && count-- === 0) break;
+    }
+    if (!p) return null;
+    n = p;
+  }
+  return anchorEdge(n,axis);
+};
+const scrollState = h => ({
+  x:h.x, y:h.y, restoration:h.restoration,
+  anchor:h.restoration === 'auto' && (h.x || h.y) ? historyAnchor() : undefined
 });
+const saveHistoryScroll = h => {
+  const view = vp();
+  h.x = view[2]; h.y = view[3];
+  if (scrollDirty && K.tabHistory) $.post('entryState',JSON.stringify({scroll:scrollState(h)}));
+  scrollDirty = false;
+};
+const flushHistoryScroll = () => {
+  if (scrollDirty && !K.left) saveHistoryScroll(hist[histAt]);
+};
+const historyEntry = (url, state, restoration = 'auto') => {
+  const view = vp();
+  return {url,state,restoration,x:view[2],y:view[3]};
+};
 const restoredEntry = e => ({
-  ...historyEntry(e.url, e.state ?? null),
+  url:e.url, state:e.state ?? null, x:0, y:0, restoration:'auto', ...e.scroll,
   key:e.key, id:e.id, other:e.other,
   navState:e.navState ?? undefined
 });
@@ -468,11 +531,39 @@ const restoreHistory = (session, url) => {
   if (session?.entries) {
     hist.length = 0;
     for (const e of session.entries) hist.push(restoredEntry(e));
-  } else hist[0] = historyEntry(url, null);
+  } else hist[0] = {url,state:null,x:0,y:0,restoration:'auto'};
   const from = session?.from;
   K.activationEntry = hist[histAt];
   K.activationFrom = from && typeof from === 'object' ? restoredEntry(from) : hist[from];
   K.activationType = session?.type || (K.inFrame ? 'replace' : 'push');
+  const returning = session?.type === 'reload' || session?.type === 'traverse';
+  const h = hist[histAt];
+  scrollDirty = false;
+  initialPosition = returning && h.restoration === 'auto' && (h.x || h.y)
+    ? {entry:h,x:h.x,y:h.y,anchor:h.anchor,applied:false} : null;
+  initialHash = !returning && K.url.includes('#') ? K.url : null;
+};
+// The target can become reachable while parsing. Finish restoration
+// after pageshow if content or a load handler moved it in the meantime.
+const restorePosition = last => {
+  const pos = initialPosition;
+  if (!pos || (!last && pos.applied)) return;
+  if (last || pos.entry !== hist[histAt]) initialPosition = null;
+  if (pos.entry !== hist[histAt]) return;
+  let {x,y,anchor} = pos;
+  if (anchor) {
+    const edge = findHistoryAnchor(anchor);
+    if (edge !== null) {
+      const view = vp();
+      if (anchor.axis === 0) y = view[3] + edge - anchor.edge;
+      else x = view[2] + edge - anchor.edge;
+    }
+  }
+  K.scroll(document,x,y);
+  if (!last) {
+    const view = vp();
+    pos.applied = view[2] === x && view[3] === y;
+  }
 };
 const sameDoc = (url, state, push) => {
   if (K.navigate) return K.navigate({url, type:push ? 'push' : 'replace', classic:true, state});
@@ -498,7 +589,12 @@ const writeHistory = (url, state, push, navState) => {
   }
   K.url = fragmentURL(url);
   $.sameDocument(url, push ? 1 : 0);
-  if (K.tabHistory && (state !== null || navState !== undefined)) $.post('entryState', JSON.stringify({state,navState}));
+  scrollDirty = false;
+  if (K.tabHistory) {
+    const scroll = entry.x || entry.y || entry.restoration === 'manual' ? scrollState(entry) : undefined;
+    if (scroll || state !== null || navState !== undefined)
+      $.post('entryState', JSON.stringify({state,navState,scroll}));
+  }
 };
 // A string completion replaces the document. An initial empty frame
 // keeps its Window (and queued messages) across this first navigation.
@@ -651,7 +747,12 @@ const classicState = h => {
 };
 class History {
   get length() { return K.opener && K.initialBlank ? 0 : K.historyGroup.length; } get state() { return classicState(hist[histAt]); } get scrollRestoration() { return hist[histAt].restoration; }
-  set scrollRestoration(v) { if (v === 'auto' || v === 'manual') hist[histAt].restoration = v; }
+  set scrollRestoration(v) {
+    if (v === 'auto' || v === 'manual') {
+      hist[histAt].restoration = v;
+      scrollDirty = true;
+    }
+  }
   pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, s === null ? null : wire(serialize(s)), true); }
   replaceState(s, t, u) { const url = historyURL(u, 'replaceState'); sameDoc(url, s === null ? null : wire(serialize(s)), false); }
   // History.go takes a Web IDL long, not an arbitrary JavaScript value.
@@ -1202,6 +1303,7 @@ const parse = () => {
           parser.rest = n || !parser.closed ? $.rest() : '';
         }
         settleParsed();
+        if (initialPosition && document.body) restorePosition(false);
         if (n === true) continue;
         if (Array.isArray(n)) { prepared = constructParsed(n, false); continue; }
         if (n) {
@@ -1296,7 +1398,7 @@ K.open = (d, keepWindow = false) => {
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
   Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, network: null, wait: null, deferred: [] });
-  $.parseOpen(d, replacing);
+  $.parseOpen(d, replacing, K.srcdoc);
   loadGeneration++;
   K.parsed = false; K.loadedSoon = false; K.loaded = K.loadComplete = false;
   K.readyState = 'loading';
@@ -1325,7 +1427,11 @@ const finishLoad = () => {
     const target = updateFragmentTarget(pendingDirective);
     pendingDirective = null;
     if (target.n) K.revealFragment(target);
-  } else if (K.url.includes('#')) updateFragmentTarget(K.url);
+  } else if (K.url.includes('#')) {
+    const target = updateFragmentTarget(K.url);
+    if (target.n && initialHash === K.url) K.revealFragment(target);
+  }
+  initialHash = null;
   K.loaded = true;
   K.times.domComplete = K.now(); setReady('complete');
   K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();
@@ -1338,6 +1444,7 @@ const finishLoad = () => {
   // replaces this entry, even after the child's window load ended.
   K.loadComplete = true;
   if (!K.left && hasWinListener('pageshow')) fire(G, new PageTransitionEvent('pageshow'));
+  if (!K.left && initialPosition) restorePosition(true);
   if (!K.left && hasWinListener('pagereveal')) requestAnimationFrame(() => {
     if (!K.left) fire(G,new PageRevealEvent('pagereveal'));
   });
@@ -1438,7 +1545,8 @@ K.start = (url, html, o) => {
   parser.network = o.documentStream;
   parser.closed = !parser.network;
   parser.rest = html;
-  $.parseOpen(document);
+  K.srcdoc = !!o.frame && url === 'about:srcdoc';
+  $.parseOpen(document, false, K.srcdoc);
 };
 // Asks the host for something and waits for the answer.
 K.ask = (what, o) => JSON.parse($.dialog('sync', JSON.stringify({ what, ...o }), '') || '{"error":"net::ERR_FAILED"}');

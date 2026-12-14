@@ -2623,6 +2623,130 @@ T.debuggerSources = async ({page, context}) => {
   await other.detach();
   await client.detach();
 };
+T.scrollAnchors = async ({page}) => {
+  await page.setContent(`<!doctype html>
+    <style>body{margin:0}#reader{width:260px;height:120px;overflow:auto}
+      #before{height:100px}#entry{height:600px}</style>
+    <div id=reader><div id=before></div><div id=entry>Current article</div></div>
+    <div id=header style="height:100vh"></div><article style="height:300vh">Text</article>`);
+  const result = await page.evaluate(async () => {
+    const flush = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const reader = document.getElementById('reader'), before = reader.firstChild;
+    const entry = reader.lastChild, header = document.querySelector('#header');
+    const article = document.querySelector('article');
+    const top = el => el.getBoundingClientRect().top;
+    const log = [];
+    reader.scrollTop = 140;
+    scrollTo(0,top(article)+24);
+    const y = top(article);
+    await flush();
+    let count = 0;
+    reader.onscroll = () => count++;
+    before.style.height = '180px';
+    header.style.height = '50vh';
+    log.push(reader.scrollTop,top(article)-y);
+    await flush();
+    log.push(count);
+    // Two forced layouts, no net movement and no second event.
+    before.style.height = '200px';
+    log.push(reader.scrollTop);
+    before.style.height = '180px';
+    await flush();
+    log.push(reader.scrollTop,count);
+    entry.style.overflowAnchor = 'none';
+    before.style.height = '160px';
+    log.push(reader.scrollTop);
+    reader.scrollTop = 0;
+    entry.style.overflowAnchor = 'auto';
+    before.style.height = '200px';
+    log.push(reader.scrollTop);
+    return log;
+  });
+  assert.deepEqual(result,[220,0,1,240,220,1,220,0]);
+};
+T.scrollRestoration = async ({page}) => {
+  const path = base + '/reading';
+  await page.route(path+'**', r => r.fulfill({ contentType:'text/html', body:`<!doctype html>
+    <style>body{margin:0;height:5000px;width:2200px}header{height:700px}</style>
+    <header></header><article id=chapter style="height:3000px">Chapter</article>` }));
+  const pos = () => page.evaluate(() => [scrollX,scrollY,history.scrollRestoration]);
+  await page.goto(path+'#chapter');
+  assert.deepEqual(await pos(),[0,700,'auto']);
+  await page.evaluate(() => {
+    scrollTo(0,1040);
+    history.pushState({chapter:2},'', '?second');
+    scrollTo(42,1600);
+  });
+  await page.reload();
+  assert.deepEqual(await pos(),[42,1600,'auto']);
+  // Reload should also restore the reader's anchor for later layout changes.
+  assert.equal(await page.evaluate(() => {
+    document.querySelector('header').style.height='800px';
+    return scrollY;
+  }),1700);
+  await page.goto(path+'?away');
+  await page.goBack();
+  // The new document has its original header, so the chapter moves back.
+  assert.deepEqual(await pos(),[42,1600,'auto']);
+  await page.goBack();
+  assert.deepEqual(await pos(),[0,1040,'auto']);
+  await page.evaluate(() => { history.scrollRestoration='manual'; });
+  await page.reload();
+  assert.deepEqual(await pos(),[0,0,'manual']);
+};
+T.editorScroll = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    textarea{width:192px;height:80px;font:16px/24px monospace;padding:4px;border:1px solid}
+    article{height:300vh}body{margin:8px}</style>
+    <article contenteditable>Draft</article><textarea></textarea>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const editor=document.querySelector('article'), area=document.querySelector('textarea');
+    editor.focus();
+    const initial=scrollY;
+    area.value='one\ntwo\nthree\nfour\nfive\n';
+    area.scrollTop=500;
+    const before=[area.clientHeight,area.scrollHeight,area.scrollTop];
+    area.wrap='off';
+    area.value='long line '.repeat(24);
+    area.scrollLeft=56;
+    const after=[area.scrollLeft,area.scrollTop,area.scrollWidth>area.clientWidth];
+    area.value='short';
+    return [initial,before,after,area.scrollLeft];
+  }),[0,[88,152,64],[56,0,true],0]);
+};
+T.quirkLengths = async ({page}) => {
+  await page.goto(base+'/');
+  const results = await page.evaluate(async () => {
+    // Identical inline declarations and stylesheets in the shared engine
+    // must parse in the owning document's mode, regardless of load order.
+    const html = '<style>div{height:33;padding:2 4;border:red solid 5;position:relative}</style><div style="width:77;margin:3"></div>';
+    const rows = [];
+    for (const mode of ['quirks','standard','quirks','srcdoc']) {
+      const frame = document.createElement('iframe');
+      if (mode === 'srcdoc') {
+        frame.srcdoc = html;
+        await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+      } else {
+        document.body.append(frame);
+        const d = frame.contentDocument;
+        d.open(); d.write((mode === 'standard' ? '<!doctype html>' : '') + html); d.close();
+      }
+      const w = frame.contentWindow, el = w.document.querySelector('div');
+      const cs = w.getComputedStyle(el);
+      const initial=[w.document.compatMode,cs.width==='77px',cs.marginLeft,cs.height,cs.paddingLeft,cs.borderLeftWidth];
+      el.style.width=120;
+      el.style.left='-2.5';
+      el.style.margin='1px 3';
+      el.style.minWidth='calc(4)';
+      rows.push([...initial,el.style.width,el.style.left,el.style.marginRight,el.style.minWidth]);
+      frame.remove();
+    }
+    return rows;
+  });
+  const quirky=['BackCompat',true,'3px','33px','4px','0px','120px','-2.5px','3px',''];
+  const standard=['CSS1Compat',false,'0px','0px','0px','0px','','','',''];
+  assert.deepEqual(results,[quirky,standard,quirky,standard]);
+};
 T.scrollGutters = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     body { margin: 0 }

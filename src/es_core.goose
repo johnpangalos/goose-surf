@@ -365,7 +365,7 @@ struct Hs {
     root: i64 = -1,
     pos: i64 = 0, end: i64 = 0,   // the source left, in es.units
     final: bool = false,          // no more source follows
-    frag: bool = false, saw_p: bool = false,
+    frag: bool = false, srcdoc: bool = false, saw_p: bool = false,
     ctx: i64 = -1, ctx_ns: i64 = 0, ctx_point: bool = false, ctx_math: bool = false, // a fragment's context element
     mode: i64 = 0, omode: i64 = 0,
     head: i64 = -1, form: i64 = -1,
@@ -637,6 +637,12 @@ struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0,
 struct Form3 { up: i64, base: i64, clip: i64, box: i64, tf: i64 = -1, m: f64[16] = [0.0; 16] }
 // r: the innermost rounded clip around here; box and up are a rounded one's
 // box and the rounded one around it.
+struct ScrollAnchor {
+    doc: i64, owner: i64, node: i64 = -1, axis: i64,
+    offset: f64, pos: f64 = 0.0, path: u64 = 0,
+    focus: i64 = -1, version: i64, suppressed: bool = false,
+    reported: f64 = 0.0, pending: bool = false,
+}
 struct Rect { x: f64, y: f64, w: f64, h: f64 }
 struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1, in_: i64 = -1, own: Rect = Rect { x: -1.0e9, y: -1.0e9, w: 2.0e9, h: 2.0e9 } }
 // A colour in its space. `none` has a bit for each component given as that,
@@ -1003,6 +1009,7 @@ root struct Es {
     fclip: i64 = 0,
     saw_sticky: bool = false,
     doc_sy: f64 = 0.0,
+    anchors: ScrollAnchor[>..] = [],
     doc_w: f64 = 0.0, doc_back: bool = false, doc_up: bool = false,
     icb: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
     ext_l: f64 = 0.0, ext_t: f64 = 0.0, ext_tf: i64 = -1,   // how far left and up what is being placed reaches, in that transform
@@ -1028,6 +1035,7 @@ root struct Es {
     decls: CssDecl[>..] = [],
     rules: CssRule[>..] = [],
     sheets: CssSheet[>..] = [],
+    have_quirks_css: bool = false,
     sheet_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
     inline_count: i64 = 0, inline_next: i64 = 256, inline_units: i64 = 0,
     inline_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -1114,6 +1122,8 @@ root struct Es {
     flow_edit: i64 = 0, // -1 after a removal, 1 for a text edit or replacement
     flow_reuse: bool = false, flow_checked: bool = false,
     placement_pending: bool = false,
+    placed_absolute: bool = false,
+    anchor_frags: i64[>..] = [],
     flow_frags: i64 = 0, flow_text: i64 = 0,
     layout_seq: i64 = 0,        // counts layouts
     dl_ver: i64 = -1,

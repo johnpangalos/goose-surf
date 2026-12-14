@@ -806,6 +806,24 @@ fn css_value_sound(es: const Es&, lo: i64, hi: i64) -> bool {
     }
     return true;
 }
+// Quirks mode permits a bare number as a pixel length only on these
+// physical properties. A number inside a calculation remains a number.
+fn css_legacy_length(id: i64) -> bool {
+    return (id >= X_MARGIN_TOP && id <= X_LEFT) ||
+        (id >= X_BORDER_TOP_WIDTH && id <= X_BORDER_LEFT_WIDTH) ||
+        id == X_FONT_SIZE || id == X_TEXT_INDENT || id == X_VERTICAL_ALIGN ||
+        id == X_LETTER_SPACING || id == X_WORD_SPACING || id == X_BORDER_SPACING;
+}
+fn css_length_list(es: Es&, mark: i64, n: i64) -> bool {
+    for i in mark..(mark+n) {
+        let t = es.vt[i];
+        if t.t == VT_NUM && t.a != 0.0 && es.doc_quirks && !es.css_flow {
+            es.vt[i].t = VT_DIM;
+            es.vt[i].s = U_PX;
+        } else if t.t == VT_FUNC && css_is_math(es,t.s) && cq_dimension(es,t) == CQ_NUMBER { return false; }
+    }
+    return true;
+}
 // Parse `name: es.units[lo..hi]` into longhand declarations on es.decls.
 fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     var lo = lo0;
@@ -838,6 +856,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     if n > 0 {
         let id = dict_or(es.css_ids, name, -1);
         if id >= 0 {
+            if css_legacy_length(id) && !css_length_list(es,mark,n) { es.vt.resize(mark); return; }
             css_longhand(es, id, mark, n, lo, hi, imp);
             // layout takes less than all of these
             let t = es.vt[mark];
@@ -847,6 +866,8 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         }
         else {
             let code = dict_or(es.css_short, name, 0);
+            if (code == SH_MARGIN || code == SH_PADDING || code == SH_BWIDTH) &&
+                !css_length_list(es,mark,n) { es.vt.resize(mark); return; }
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
             if code <= 0 && !scrollbar_decl(es, name, mark, n) { es.vt.resize(mark); return; }
             // what layout knows nothing of is kept for getComputedStyle
@@ -998,17 +1019,57 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         css_push(es, id, css_deco(line), imp);
         return;
     }
+    if id == X_TEXT_INDENT && n == 1 && t.t == VT_IDENT && !css_wide(es,t) { return; }
     if id == X_TEXT_INDENT && n > 1 {
+        var length = CVal {};
+        var hanging = false;
+        var each_line = false;
         for i in m..(m + n) {
             let x = es.vt[i];
-            if x.t == VT_IDENT { if !str_eq_ascii(es, x.s, "hanging") && !str_eq_ascii(es, x.s, "each-line") { return; } continue; }
-            css_push(es, id, css_value(es, x, 'l'), imp);
+            if x.t == VT_IDENT {
+                if !hanging && str_eq_ascii(es,x.s,"hanging") { hanging = true; }
+                else if !each_line && str_eq_ascii(es,x.s,"each-line") { each_line = true; }
+                else { return; }
+            } else {
+                if length.k != CV_NONE { return; }
+                length = css_value(es,x,'l');
+                if length.k == CV_NONE { return; }
+            }
         }
+        css_push(es,id,length,imp);
         return;
     }
     if id == X_ANIMATION_NAME || id == X_TRANSITION_DURATION { es.css_motion = true; }
     if n == 2 && id >= X_BORDER_TOP_LEFT_RADIUS && id <= X_BORDER_BOTTOM_LEFT_RADIUS { css_radii(es, id, m, m + 1, imp); return; }
     if ty == 's' {
+        if id == X_BACKGROUND_POSITION {
+            var convert = false;
+            for i in m..(m+n) {
+                let v = es.vt[i];
+                if v.t == VT_NUM && v.a != 0.0 && es.doc_quirks { convert = true; continue; }
+                if v.t == VT_CHAR && v.s == ',' || v.t == VT_IDENT && (css_wide(es,v) ||
+                    v.s == W_LEFT || v.s == W_RIGHT || v.s == W_CENTER || v.s == W_TOP || v.s == W_BOTTOM) { continue; }
+                if v.t == VT_IDENT || v.t == VT_FUNC && css_is_math(es,v.s) && cq_dimension(es,v) == CQ_NUMBER ||
+                    css_value(es,v,'l').k == CV_NONE { return; }
+            }
+            // This property stores a token list for both paint and CSSOM.
+            // Copy it only after validation, preserving layer separators.
+            if convert {
+                var last = lo;
+                let start = es.units.len;
+                for i in m..(m+n) {
+                    let v = es.vt[i];
+                    if v.t != VT_NUM { continue; }
+                    for j in last..v.hi { es.units.push(es.units[j]); }
+                    units_ascii(es,"px");
+                    last = v.hi;
+                }
+                for j in last..hi { es.units.push(es.units[j]); }
+                let s = str_from_tail(es,start);
+                css_push(es,id,CVal { k:CV_STR,s:s as i32 },imp);
+                return;
+            }
+        }
         if (id == X_BOX_SHADOW || id == X_TEXT_SHADOW) && !css_shadow_ok(es, id == X_BOX_SHADOW, m, n) { return; }
         if (id == X_ANIMATION_NAME || id == X_CONTAINER_NAME) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp); return; }
         if (id == X_BACKGROUND_IMAGE || id == X_MASK_IMAGE || id == X_LIST_STYLE_IMAGE || id == X_BORDER_IMAGE_SOURCE) && !css_images_ok(es, m, n) { return; }
@@ -1072,7 +1133,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         if n > 2 { return; }
         let v = css_value(es, es.vt[k + n - 1], ty);
         let x = css_value(es, es.vt[k], ty);
-        if v.k == 0 || x.k == 0 { return; }
+        if v.k == 0 || x.k == 0 || n > 1 && (v.k == CV_KW || x.k == CV_KW) { return; }
         css_push(es, X_BORDER_SPACING_Y, v, imp);
     }
     css_push(es, id, css_value(es, es.vt[k], ty), imp);
@@ -1193,6 +1254,7 @@ fn css_line(es: Es&, pw: i64, ps: i64, pc: i64, m: i64, n: i64, imp: bool) {
         if col.k != CV_NONE { c = col; continue; }
         let x = css_value(es, t, 'w');
         if x.k != CV_NONE { w = x; }
+        else if t.t == VT_NUM { return; }
     }
     css_push(es, pw, w, imp);
     css_push(es, ps, s, imp);
@@ -1939,12 +2001,21 @@ fn css_scan(es: const Es&, p: i64, hi: i64, s1: i64, s2: i64, s3: i64) -> i64 {
     }
     return hi;
 }
+// A document and its same-origin frames share the declaration arena.
+// String IDs are nonnegative i32s. Reserve the next bit for the parser
+// mode and keep the high word free for the owner of an anonymous layer.
+fn css_text_key(es: Es&, text: i64) -> i64 {
+    if !es.doc_quirks { return text; }
+    es.have_quirks_css = true;
+    return text | (1 << 31);
+}
 // Parse the sheet text once; returns a sheet index.
 fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     // Identical sheets normally share rules. Each anonymous layer must
     // instead occupy the position of its owning sheet in document order.
-    let local = ((owner + 1) << 32) | text;
-    let hit = es.sheet_by_str.get(text);
+    let key = css_text_key(es, text);
+    let local = ((owner + 1) << 32) | key;
+    let hit = es.sheet_by_str.get(key);
     if hit {
         if hit >= 0 { return hit; }
         let own = es.sheet_by_str.get(local);
@@ -1970,12 +2041,12 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     let id = es.sheets.len - 1;
     for i in layer_start..es.layers.len {
         if es.layers[i].name < 0 {
-            es.sheet_by_str.insert(text, -1);
+            es.sheet_by_str.insert(key, -1);
             es.sheet_by_str.insert(local, id);
             return id;
         }
     }
-    es.sheet_by_str.insert(text, id);
+    es.sheet_by_str.insert(key, id);
     return id;
 }
 fn css_skip(es: const Es&, p: i64, hi: i64) -> i64 {
@@ -2310,13 +2381,14 @@ fn css_prop_name(es: Es&, sp: SelP&) -> i64 {
 }
 // Declarations of a style attribute (or any text): range packed as d0 * 65536 + n.
 fn css_inline(es: Es&, text: i64) -> i64 {
-    let hit = es.inline_by_str.get(text);
+    let key = css_text_key(es, text);
+    let hit = es.inline_by_str.get(key);
     if hit { return hit; }
     let st = es.strs[text];
     let d0 = es.decls.len;
     css_decl_list(es, st.start, st.start + st.len);
     let r = d0 * 65536 + min(65535, es.decls.len - d0);
-    es.inline_by_str.insert(text, r);
+    es.inline_by_str.insert(key, r);
     es.inline_count += 1;
     // A few data URLs can cost more than hundreds of short declarations.
     es.inline_units += st.len;
