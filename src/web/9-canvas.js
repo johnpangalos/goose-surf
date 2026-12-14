@@ -603,12 +603,14 @@ const methods = {
     $.draw(c.canvas.id, box(c.s.m, dx, dy, dw, dh), [4, c.s.alpha, ops.indexOf(c.s.op), 0, ...times([1 / kx, 0, 0, 1 / ky, x0 - dx / kx, y0 - dy / ky], u), id, 0, 0, c.s.smooth ? 1 : 0, Math.floor(x0), Math.floor(y0), Math.ceil(x1) - Math.floor(x0), Math.ceil(y1) - Math.floor(y0), 1], [], c.s.clips, shadowOf(c.s));
   },
   createImageData(a, b) {
+    const w = peerRealm(this); if (w) return w.CanvasRenderingContext2D.prototype.createImageData.apply(this, arguments);
     need(1, arguments, "'createImageData' on 'CanvasRenderingContext2D'");
     ctxOf(this);
     if (arguments.length === 1) { if (!(a instanceof ImageData)) throw new TypeError("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'."); return new ImageData(a.width, a.height); }
     return new ImageData(...imageSize('createImageData', a, b));
   },
   getImageData(sx, sy, sw, sh) {
+    const pw = peerRealm(this); if (pw) return pw.CanvasRenderingContext2D.prototype.getImageData.apply(this, arguments);
     need(4, arguments, "'getImageData' on 'CanvasRenderingContext2D'");
     const c = ctxOf(this), n = [sx, sy].map(v => wholeNumber(v)), raw = [sw, sh].map(v => wholeNumber(v));
     let [x, y] = n;

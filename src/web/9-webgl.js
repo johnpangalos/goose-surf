@@ -335,10 +335,11 @@
     for (const o of [WebGLRenderingContext,WebGLRenderingContext.prototype]) Object.defineProperty(o,name,{value,enumerable:true});
   }
   for (const cls of [WebGLRenderingContext,WebGLBuffer,WebGLProgram,WebGLShader,WebGLUniformLocation]) tag(cls,cls.name);
+  K.GL1_STATE = STATE;
   K.createGL=(owner,canvas,options)=>{
     const x=Object.create(WebGLRenderingContext.prototype);
     canvas.gl=hide(x,STATE,{owner,canvas,alpha:options?.alpha!==false,enabled:new Set(),pointers:new Map(),bound:new Map(),
-      error:0,program:null,viewport:[0,0,canvas.w,canvas.h],clear:[0,0,0,0]});
+      error:0,program:null,viewport:[0,0,canvas.w,canvas.h],clear:[0,0,0,0],colorSpace:'srgb',unpackColorSpace:'srgb'});
     return x;
   };
   K.resetGL=c=>{ if (!c.gl.alpha && c.id>=0) $.triangles(c.id,[0,0,0,1]); };

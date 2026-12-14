@@ -584,14 +584,14 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [];
+    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -619,6 +619,10 @@ export class Frame {
         refresh = header('refresh')[0];
         lang = header('content-language')[0] || '';
         permPolicy = header('permissions-policy');
+        const coop = (header('cross-origin-opener-policy').pop() || '').split(';')[0].trim().toLowerCase();
+        const coep = (header('cross-origin-embedder-policy').pop() || '').split(';')[0].trim().toLowerCase();
+        const secure = /^(https|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(final);
+        crossOriginIsolated = secure && (this.main ? coop === 'same-origin' : !!this.parent?.crossOriginIsolated) && (coep === 'require-corp' || coep === 'credentialless');
         mime = r.mime || 'text/html';
         return true;
       };
@@ -736,7 +740,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false }) {
     const { page } = this;
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
     if (this.watchSwap && this.engine && !keep) {
@@ -762,7 +766,7 @@ export class Frame {
     for (const e of this.history) {
       if (e.doc === this.#doc) e.censored = this.referrerPolicy === 'no-referrer';
     }
-    Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
+    Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '', crossOriginIsolated });
     // a frame's first document is in whatever sandbox its element says
     this.sandbox = sandbox;
     this.#start();
@@ -794,7 +798,7 @@ export class Frame {
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
-        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline,
+        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated,
         type: mime, charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&
@@ -852,7 +856,7 @@ export class Frame {
     return {
       id: this.id, ...(this.parent ? { parentId: this.parent.id, name: this.name } : {}), loaderId: this.loaderId, url: this.targetURL.split('#')[0], ...(this.targetURL.includes('#') ? { urlFragment: '#' + this.url.split('#').slice(1).join('#') } : {}),
       domainAndRegistry: '', securityOrigin: http ? new URL(this.site).origin : '://', mimeType: this.mime,
-      secureContextType: 'Secure', crossOriginIsolatedContextType: 'NotIsolated', gatedAPIFeatures: [],
+      secureContextType: 'Secure', crossOriginIsolatedContextType: this.crossOriginIsolated ? 'Isolated' : 'NotIsolated', gatedAPIFeatures: [],
     };
   }
   describeTree(extra = {}) {

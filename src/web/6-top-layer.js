@@ -288,6 +288,7 @@ const aim = (C, prop, attr) => Object.defineProperty(C.prototype, prop, {
 });
 for (const c of ['HTMLInputElement', 'HTMLButtonElement']) aim(G[c], 'popoverTargetElement', 'popovertarget');
 aim(G.HTMLButtonElement, 'commandForElement', 'commandfor');
+for (const c of ['HTMLAnchorElement', 'HTMLAreaElement', 'HTMLButtonElement', 'SVGAElement']) aim(G[c], 'interestForElement', 'interestfor');
 const POP_INPUTS = /^(submit|reset|image|button)$/;
 const popTarget = n => {
   if ($.attr(n, 'popovertarget') === null || $.disabled(n) || ($.name(n) === 'input' && !POP_INPUTS.test(n.type))) return null;

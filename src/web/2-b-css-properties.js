@@ -323,6 +323,8 @@ inset-block-start ~ auto | <inset-value> ~ auto
 inset-inline-end ~ auto | <inset-value> ~ auto
 inset-inline-start ~ auto | <inset-value> ~ auto
 interactivity ~ auto | inert ~ auto ~ i
+interest-delay-start ~ normal | <time0> ~ normal ~ i
+interest-delay-end ~ normal | <time0> ~ normal ~ i
 interpolate-size ~ numeric-only | allow-keywords ~ numeric-only ~ i
 isolation ~ auto | isolate ~ auto
 justify-content ~ normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ] ~ normal

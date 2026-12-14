@@ -1,16 +1,67 @@
 // -------------------------------------------------------------- controls
+const resolveRefTarget = (el, pred) => {
+  if (!el) return null;
+  let cur = el;
+  const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    if (pred(cur)) return el;
+    const s = K.shadows && $.kind(cur) === 1 ? $.shadow(cur, false) : null;
+    const rt = s?.referenceTarget;
+    if (!rt) break;
+    cur = $.query(s, '#' + CSS.escape(rt), false);
+  }
+  return null;
+};
+const resolveRefFinal = el => {
+  let cur = el;
+  const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const s = K.shadows && $.kind(cur) === 1 ? $.shadow(cur, false) : null;
+    const rt = s?.referenceTarget;
+    if (!rt) break;
+    cur = $.query(s, '#' + CSS.escape(rt), false);
+  }
+  return cur;
+};
+const isFormEl = f => $.name(f) === 'form' && $.ns(f) === 0;
+const isDatalistEl = d => $.name(d) === 'datalist' && $.ns(d) === 0;
 const formOf = n => {
   const id = $.connected(n) ? $.attr(n, 'form') : null;
-  if (id !== null) { const f = id && $.query($.root(n), '#' + CSS.escape(id), false); return f && $.name(f) === 'form' && $.ns(f) === 0 ? f : null; }
+  if (id !== null) { const f = id && $.query($.root(n), '#' + CSS.escape(id), false); return resolveRefTarget(f, isFormEl); }
   const o = n[OWNER_FORM];
   if (o && $.connected(o) && $.root(o) === $.root(n)) return o;
   return $.closest(n, 'form');
 };
 const OWNER_FORM = $.symbol('form owner');
-const labelControl = l => { const f = $.attr(l, 'for'), root = $.root(l), any = 'button,input,meter,output,progress,select,textarea,*'; if (f !== null) { const c = f ? $.query(root, '#' + CSS.escape(f), false) : null; return c && labelable(c) ? c : null; } return $.query(l, any, true).find(labelable) || null; };
+const labelControl = l => {
+  const f = $.attr(l, 'for'), root = $.root(l), any = 'button,input,meter,output,progress,select,textarea,*';
+  if (f !== null) { const c = f ? $.query(root, '#' + CSS.escape(f), false) : null; return resolveRefTarget(c, labelable); }
+  return $.query(l, any, true).find(labelable) || null;
+};
 const labelable = c => $.ns(c) === 0 && (LABELABLE.includes($.name(c)) ? $.name(c) !== 'input' || c.type !== 'hidden' : !!(customs.size && formAssociated(c)));
 const formAssociated = c => { const d = customs.get(customName(c)); return !!(d && d.formAssociated); };
-const labelsOf = n => (labelable(n) ? cached(n, 'labels', () => liveList(NodeList.prototype, () => (labelable(n) ? $.query($.root(n), 'label', true).filter(l => $.ns(l) === 0 && labelControl(l) === n) : []))) : null);
+const labelsOf = n => (labelable(n) ? cached(n, 'labels', () => liveList(NodeList.prototype, () => {
+  if (!labelable(n)) return [];
+  const out = $.query($.root(n), 'label', true).filter(l => $.ns(l) === 0 && labelControl(l) === n);
+  if (K.shadows) {
+    let cur = n;
+    while (cur) {
+      const r = $.root(cur);
+      if ($.kind(r) !== 11 || !$.hostOf(r)) break;
+      const host = $.hostOf(r);
+      const hid = $.attr(host, 'id');
+      if (hid && resolveRefFinal(host) === n) {
+        for (const l of $.query($.root(host), 'label', true)) {
+          if ($.ns(l) === 0 && $.attr(l, 'for') === hid && !out.includes(l)) out.push(l);
+        }
+      }
+      cur = host;
+    }
+  }
+  return out;
+})) : null);
 const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea'];
 const SELR = $.symbol('selection range'), FOCUSV = $.symbol('value at focus'), VALID = $.symbol('custom validity'), FILES = $.symbol('files'), DIRTY = $.symbol('dirty');
 const TEXTY = ['text', 'search', 'url', 'tel', 'password'];
@@ -366,7 +417,7 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
   },
   get files() { if (this.type !== 'file') return null; const f = this[FILES] || hide(this, FILES, []); return fileList(f); },
   set files(v) { if (this.type !== 'file' || v === null) return; if (!(v instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'."); hide(this, FILES, v); syncControl(this); },
-  get list() { const t = this.type; if (['hidden', 'password', 'checkbox', 'radio', 'file', 'submit', 'image', 'reset', 'button'].includes(t)) return null; const id = $.attr(this, 'list'), d = id ? $.query($.root(this), '#' + CSS.escape(id), false) : null; return d && $.name(d) === 'datalist' && $.ns(d) === 0 ? d : null; },
+  get list() { const t = this.type; if (['hidden', 'password', 'checkbox', 'radio', 'file', 'submit', 'image', 'reset', 'button'].includes(t)) return null; const id = $.attr(this, 'list'), d = id ? $.query($.root(this), '#' + CSS.escape(id), false) : null; return resolveRefTarget(d, isDatalistEl); },
   get width() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'width')) === null ? this.offsetWidth : leadingInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
   get height() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'height')) === null ? this.offsetHeight : leadingInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
   get willValidate() { return validates(this); },

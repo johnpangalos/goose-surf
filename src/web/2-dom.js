@@ -29,7 +29,8 @@ const PREFIX = $.symbol('prefix');
 // -------------------------------------------------------------- documents
 // A document other than the page's own notes what it is; a detached tree of
 // such a document notes which at its root.
-const DOC = $.symbol('document'), OWNER = $.symbol('owner document'), THOST = $.symbol('template');
+const DOC = $.symbol('document'), OWNER = $.symbol('owner document'), THOST = $.symbol('template'), REALM_WIN = $.symbol('realm window');
+const peerRealm = t => K.realms && t && t[REALM_WIN] && t[REALM_WIN] !== G ? t[REALM_WIN] : null;
 const HOME_DOC = $.symbol('node realm document');
 const docOf = n => {
   if ($.kind(n) === 2) { const o = n[AOWNER]; if (o) return docOf(o); return n[OWNER] || G.document; }
@@ -409,7 +410,7 @@ const splitText = (n, o) => {
 const isText = n => !!n && ($.kind(n) === 3 || $.kind(n) === 4);
 class Text extends CharacterData {
   constructor(d = '') { const n = $.create(3); $.setData(n, str(d)); return Object.setPrototypeOf(n, new.target.prototype); }
-  splitText(o) { need(1, arguments, "'splitText' on 'Text'"); return splitText(this, toULong(o)); }
+  splitText(o) { const w = peerRealm(this); if (w) return w.Text.prototype.splitText.apply(this, arguments); need(1, arguments, "'splitText' on 'Text'"); return splitText(this, toULong(o)); }
   get wholeText() { let n = this, s = ''; while (isText($.prev(n))) n = $.prev(n); for (; isText(n); n = $.next(n)) s += $.data(n); return s; }
   get assignedSlot() { return slotFor(this); }
 }
@@ -459,7 +460,7 @@ const ParentNode = {
     if (act && $.contains(n, act)) $.focus(act);
   },
   querySelector(s) { need(1, arguments, "'querySelector'"); return query(this, s, false); },
-  querySelectorAll(s) { need(1, arguments, "'querySelectorAll'"); return nodeList(query(this, s, true)); },
+  querySelectorAll(s) { const w = peerRealm(this); if (w) return w[$.kind(this) === 9 ? 'Document' : $.kind(this) === 11 ? 'DocumentFragment' : 'Element'].prototype.querySelectorAll.apply(this, arguments); need(1, arguments, "'querySelectorAll'"); return nodeList(query(this, s, true)); },
 };
 const hostTop = n => { for (;;) { const r = $.root(n), h = $.kind(r) === 11 ? $.hostOf(r) : null; if (!h) return r; n = h; } };
 const ChildNode = {
@@ -592,6 +593,8 @@ class ShadowRoot extends DocumentFragment {
   get slotAssignment() { return (this[SROOT] && this[SROOT].slotAssignment) || 'named'; }
   get clonable() { return !!(this[SROOT] && this[SROOT].clonable); }
   get serializable() { return !!(this[SROOT] && this[SROOT].serializable); }
+  get referenceTarget() { return this[SROOT]?.referenceTarget ?? null; }
+  set referenceTarget(v) { if (this[SROOT]) this[SROOT].referenceTarget = v === null ? null : str(v); }
   get innerHTML() { return $.html(this, false, htmlScripting(this)); }
   set innerHTML(v) { setHTML(this, this, v); }
   setHTMLUnsafe(v) { setHTML(this, this, v); declareShadows(this); }
@@ -620,6 +623,8 @@ const htmlWith = (node, options) => {
       if (s.serializable) out += ' shadowrootserializable=""';
       if (s.slotAssignment === 'manual') out += ' shadowrootslotassignment="manual"';
       if (s.clonable) out += ' shadowrootclonable=""';
+      if (s[SROOT]?.adoptedStylesheetsAttr != null) out += ` shadowrootadoptedstylesheets="${s[SROOT].adoptedStylesheetsAttr.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
+      if (s[SROOT]?.referenceTarget != null) out += ` shadowrootreferencetarget="${s[SROOT].referenceTarget.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
       const registry = registryFor(s);
       if (registry !== defaultRegistry && (registry || docOf(s).customElementRegistry)) out += ' shadowrootcustomelementregistry=""';
       out += `>${inside(s)}</template>`;
@@ -904,7 +909,7 @@ class Element extends Node {
     }
     const registry = init.customElementRegistry;
     if (registry !== undefined) checkRegistry(registry);
-    return makeShadow(this, mode, { registry, delegatesFocus: !!init.delegatesFocus, slotAssignment: slots, clonable: !!init.clonable, serializable: !!init.serializable });
+    return makeShadow(this, mode, { registry, delegatesFocus: !!init.delegatesFocus, slotAssignment: slots, clonable: !!init.clonable, serializable: !!init.serializable, referenceTarget: init.referenceTarget === undefined || init.referenceTarget === null ? null : str(init.referenceTarget) });
   }
   get shadowRoot() { const r = $.shadow(this, false); return r && this[SMODE] !== 'closed' ? r : null; }
   closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
@@ -1378,7 +1383,46 @@ class HTMLElement extends Element {
   set draggable(v) { this.setAttribute('draggable', !!v); }
   get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true, true)); }
   get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, false, true)); }
-  get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; const z = $.zoom(this); while (p) { if ($.name(p) === 'body' || $.zoom(p) !== z || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
+  get offsetParent() {
+    if (!$.rects(this).length || $.name(this) === 'body') return null;
+    const isFixedCB = e => {
+      const tf = $.style(e, 'transform'); if (tf && tf !== 'none') return true;
+      const fl = $.style(e, 'filter'); if (fl && fl !== 'none') return true;
+      const bf = $.style(e, 'backdrop-filter'); if (bf && bf !== 'none') return true;
+      const ps = $.style(e, 'perspective'); if (ps && ps !== 'none') return true;
+      const ct = $.style(e, 'contain'); if (ct && /\b(?:paint|layout|strict|content)\b/.test(ct)) return true;
+      const wc = $.style(e, 'will-change'); if (wc && /\b(?:transform|filter|backdrop-filter|perspective)\b/.test(wc)) return true;
+      return false;
+    };
+    const flatUp = n => {
+      if (K.shadows) { const s = slotFor(n, true); if (s) return s; }
+      const p = $.parent(n);
+      if (p) return $.kind(p) === 11 ? $.hostOf(p) : p;
+      return $.kind(n) === 11 ? $.hostOf(n) : null;
+    };
+    const z = $.zoom(this);
+    let fixed = $.style(this, 'position') === 'fixed';
+    let foundFixedCB = !fixed;
+    for (let p = flatUp(this); p && $.kind(p) === 1; p = flatUp(p)) {
+      const pos = $.style(p, 'position');
+      if (fixed) {
+        if (!foundFixedCB) {
+          if (isFixedCB(p)) {
+            foundFixedCB = true;
+            if (encloses(p, this)) return p;
+          }
+          continue;
+        }
+      } else if (pos === 'fixed') {
+        if (encloses(p, this)) return p;
+        fixed = true;
+        foundFixedCB = false;
+        continue;
+      }
+      if (encloses(p, this) && ($.name(p) === 'body' || $.zoom(p) !== z || pos !== 'static' || isFixedCB(p) || ['td', 'th', 'table'].includes($.name(p)))) return p;
+    }
+    return null;
+  }
   get offsetTop() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1] / $.zoom(this)); }
   get offsetLeft() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0] / $.zoom(this)); }
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), false); }

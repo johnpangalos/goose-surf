@@ -141,7 +141,6 @@ class Event {
   }
   get type() { return this[EV].type; }
   get target() { return this[EV].target; }
-  get pseudoTarget() { return this[EV].pseudo || null; }
   get srcElement() { return this[EV].target; }
   get currentTarget() { return this[EV].current; }
   composedPath() {
@@ -204,7 +203,7 @@ const MEMBERS = { ports: v => Object.freeze([...v]), view: v => { if (v !== null
 const INTS = new Set(['persistentDeviceId','detail', 'button', 'buttons', 'lineno', 'colno', 'location', 'keyCode', 'charCode', 'which', 'deltaMode', 'loaded', 'total', 'pointerId', 'tiltX', 'tiltY', 'twist']);
 const member = (k, v, was) => (v === undefined ? was : MEMBERS[k] && typeof was !== 'number' ? (k === 'code' ? str(v) : MEMBERS[k](v)) : typeof was === 'boolean' ? !!v : typeof was === 'string' ? str(v) : typeof was === 'number' ? (INTS.has(k) ? (k === 'button' ? (toLong(v) << 16) >> 16 : k === 'buttons' ? toULong(v) & 0xffff : k === 'loaded' || k === 'total' ? Math.trunc(Number(v)) || 0 : toLong(v)) : Number(v)) : v);
 const subEvent = (name, Base, fields, extra) => {
-  const keys = Object.keys(fields).sort(), aimed = name === 'ToggleEvent' || name === 'CommandEvent';
+  const keys = Object.keys(fields).sort(), aimed = name === 'ToggleEvent' || name === 'CommandEvent' || name === 'InterestEvent';
   const cls = ({ [name]: class extends Base {
     constructor(type, init) {
       if (arguments.length === 0) throw new TypeError(`Failed to construct '${name}': 1 argument required, but only 0 present.`);
@@ -245,7 +244,7 @@ const initMethod = (name, fields) => ({ [name](type, bubbles = false, cancelable
   fields.forEach((k, i) => { if (k === 'relatedTarget') this[EV].related = rest[i] === undefined ? null : rest[i]; else this[DATA][k] = member(k, rest[i], k === 'ports' ? Object.freeze([]) : typeof this[DATA][k] === 'number' ? 0 : typeof this[DATA][k] === 'boolean' ? false : typeof this[DATA][k] === 'string' ? '' : null); });
 } })[name];
 const CustomEvent = subEvent('CustomEvent', Event, { detail: null }, { initCustomEvent(type, b = false, c = false, d = null) { need(1, arguments, "'initCustomEvent' on 'CustomEvent'"); if (initEvent(this, type, b, c)) this[DATA].detail = d; } });
-const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null }, { initUIEvent: initMethod('initUIEvent', ['view', 'detail']), get which() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return 0; } });
+const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null }, { initUIEvent: initMethod('initUIEvent', ['view', 'detail']), get which() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return 0; }, get pseudoTarget() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return this[EV].pseudo || null; } });
 const MODS = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
 const MODIFIER = $.symbol('modifiers'), MODIFIERS = ['AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'NumLock', 'ScrollLock', 'Super', 'Symbol', 'SymbolLock'];
 const modState = { getModifierState(k) { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); need(1, arguments, "'getModifierState'"); k = str(k); return !!({ Control: this.ctrlKey, Shift: this.shiftKey, Alt: this.altKey, Meta: this.metaKey, Accel: this.ctrlKey })[k] || !!this[MODIFIER]?.includes(k); } };
@@ -388,6 +387,8 @@ subEvent('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
 const fromButton = () => ({ get source() { const s = this[DATA].source; return s && retarget(s, this.currentTarget); } });
 subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null }, fromButton());
 subEvent('CommandEvent', Event, { command: '', source: null }, fromButton());
+subEvent('InterestEvent', Event, { source: null }, fromButton());
+subEvent('GamepadEvent', Event, { gamepad: null });
 subEvent('FormDataEvent', Event, { formData: null });
 subEvent('MediaQueryListEvent', Event, { media: '', matches: false });
 const DeviceOrientationEvent = subEvent('DeviceOrientationEvent', Event, { alpha: null, beta: null, gamma: null, absolute: false });
@@ -449,7 +450,7 @@ K.rejected = (promise, reason) => {
 const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'scrollend', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
 const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
-  const src = $.attr(node, 'on' + type);
+  const src = $.attr(node, 'on' + lc(type));
   if (src === null || docInfo(node.ownerDocument) || !K.inlineAllowed()) return null;
   const cache = node[HAND] || hide(node, HAND, {});
   const key = '@' + type;
@@ -633,6 +634,8 @@ const dispatch = (target, ev, shown) => {
     let j = path.length - 1;
     while (j > 0 && !path[j].target) j--;
     e.target = path[j].target;
+  } else {
+    clear = true;
   }
   e.phase = 0;
   e.current = null;

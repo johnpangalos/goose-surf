@@ -36,6 +36,7 @@ export class Worker {
     const isData = typeof url === 'string' && url.startsWith('data:');
     const creator = parent || frame;
     this.#origin = isData ? 'null' : creator.origin;
+    this.crossOriginIsolated = !isData && !!creator.crossOriginIsolated;
     this.#originKey = isData ? 'opaque:' + this.id : (creator.originKey ?? creator.origin);
     this.#number = id;
     const { page } = frame;
@@ -43,7 +44,7 @@ export class Worker {
     this.#engine.onevent = m => this.#event(m);
     this.#engine.onexit = () => this.close();
     this.#engine.commit({
-      url, html: '', ctx: CONTEXT, opts: { hostIDB: !!this.#origin && this.#origin !== 'null', offline: page.network.offline, worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: this.#origin },
+      url, html: '', ctx: CONTEXT, opts: { hostIDB: !!this.#origin && this.#origin !== 'null', offline: page.network.offline, crossOriginIsolated: this.crossOriginIsolated, worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: this.#origin },
       metrics: {}, media: {}, bindings: [], scripts: [], worldScripts: [],
     });
     if (!service && !shared) {

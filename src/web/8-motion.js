@@ -931,7 +931,7 @@ const addShape = (k, base, extra) => {
 };
 // Text between a and b at p, or null when the two do not mix.
 // A radius is never below zero.
-const above0 = t => t.replace(/-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%)/g, '0');
+const above0 = t => t.replace(/-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%|s\b)/g, '0');
 // Return undefined for other interpolation types, null for a discrete pair.
 const geometryPlan = (prop, a, b) => {
   if (shapeProperty(prop)) {
@@ -1029,7 +1029,7 @@ const mix = (prop, a, b, p) => {
   const t = mixed(prop, a, b, p);
   // An overshooting easing can move a gap outside its allowed range.
   // Clamp the sampled length before it can be rejected as a declaration.
-  if ((prop === 'row-gap' || prop === 'column-gap') && t && t[0] === '-') return above0(t);
+  if ((prop === 'row-gap' || prop === 'column-gap' || prop === 'flex-basis' || prop === 'interest-delay-start' || prop === 'interest-delay-end') && t && t[0] === '-') return above0(t);
   if (t === null || prop !== 'clip-path' && prop !== 'shape-outside') return t;
   return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
 };

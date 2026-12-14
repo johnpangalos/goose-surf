@@ -81,7 +81,217 @@ const cryptoResult = v => {
   if ('sharedKey' in v && 'ciphertext' in v) return { sharedKey: cryptoResult(v.sharedKey), ciphertext: cryptoResult(v.ciphertext) };
   return { publicKey: newKey(v.publicKey), privateKey: newKey(v.privateKey) };
 };
-class SubtleCrypto { constructor() { illegal(); } }
+class SubtleCrypto {
+  constructor() { illegal(); }
+  static supports(operation, algorithm, extra) {
+    need(2, arguments, "'supports' on 'SubtleCrypto'");
+    const op = str(operation);
+    if (!/^(encrypt|decrypt|sign|verify|digest|generateKey|deriveKey|deriveBits|importKey|exportKey|wrapKey|unwrapKey|encapsulateKey|encapsulateBits|decapsulateKey|decapsulateBits|getPublicKey)$/.test(op)) return false;
+    const isBuf = v => v !== null && typeof v === 'object' && (isBuffer(v) || G.ArrayBuffer.isView(v));
+    const bufLen = v => { const b = bytesOf(v); return b === null ? -1 : b.length; };
+    const norm = a => {
+      if (a === null || a === undefined) return null;
+      if (typeof a === 'object' || typeof a === 'function') {
+        if (a.name === undefined) return null;
+        return { name: str(a.name).toUpperCase(), obj: a };
+      }
+      return { name: str(a).toUpperCase(), obj: null };
+    };
+    const HASH_BITS = { 'SHA-1': 160, 'SHA-256': 256, 'SHA-384': 384, 'SHA-512': 512 };
+    const HASH_BLOCK = { 'SHA-1': 512, 'SHA-256': 512, 'SHA-384': 1024, 'SHA-512': 1024 };
+    const CURVE_BITS = { 'P-256': 256, 'P-384': 384, 'P-521': 528 };
+    const parseHash = h => { const n = norm(h); return n && HASH_BITS[n.name] ? n.name : null; };
+    const checkRsaExp = (exp, modBits) => {
+      if (!isBuf(exp)) return false;
+      const u = new G.Uint8Array(exp.buffer ?? exp, exp.byteOffset ?? 0, exp.byteLength);
+      let s = 0; while (s < u.length && u[s] === 0) s++;
+      if (s === u.length) return false;
+      const last = u[u.length - 1];
+      if ((last & 1) === 0) return false;
+      const len = u.length - s;
+      if (len === 1 && u[s] < 3) return false;
+      const hi = u[s], bits = (len - 1) * 8 + (32 - Math.clz32(hi));
+      if (bits > modBits) return false;
+      if (bits === modBits) {
+        const rem = modBits - (len - 1) * 8;
+        const mask = rem === 8 ? 0xff : (1 << rem) - 1;
+        if (hi === mask) {
+          let allOnes = true;
+          for (let i = s + 1; i < u.length; i++) if (u[i] !== 0xff) { allOnes = false; break; }
+          if (allOnes) return false;
+        }
+      }
+      return true;
+    };
+    const OPS = {
+      'RSASSA-PKCS1-V1_5': ['generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'getPublicKey'],
+      'RSA-PSS': ['generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'getPublicKey'],
+      'RSA-OAEP': ['generateKey', 'importKey', 'exportKey', 'encrypt', 'decrypt', 'wrapKey', 'unwrapKey', 'getPublicKey'],
+      ECDSA: ['generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'getPublicKey'],
+      ECDH: ['generateKey', 'importKey', 'exportKey', 'deriveBits', 'deriveKey', 'getPublicKey'],
+      ED25519: ['generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'getPublicKey'],
+      X25519: ['generateKey', 'importKey', 'exportKey', 'deriveBits', 'deriveKey', 'getPublicKey'],
+      'AES-CBC': ['generateKey', 'importKey', 'exportKey', 'encrypt', 'decrypt', 'wrapKey', 'unwrapKey'],
+      'AES-CTR': ['generateKey', 'importKey', 'exportKey', 'encrypt', 'decrypt', 'wrapKey', 'unwrapKey'],
+      'AES-GCM': ['generateKey', 'importKey', 'exportKey', 'encrypt', 'decrypt', 'wrapKey', 'unwrapKey'],
+      'AES-KW': ['generateKey', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey'],
+      HMAC: ['generateKey', 'importKey', 'exportKey', 'sign', 'verify'],
+      'SHA-1': ['digest'], 'SHA-256': ['digest'], 'SHA-384': ['digest'], 'SHA-512': ['digest'],
+      'SHA3-256': ['digest'], 'SHA3-384': ['digest'], 'SHA3-512': ['digest'],
+      CSHAKE128: ['digest'], CSHAKE256: ['digest'], TURBOSHAKE128: ['digest'], TURBOSHAKE256: ['digest'],
+      KT128: ['digest'], KT256: ['digest'],
+      HKDF: ['importKey', 'deriveBits', 'deriveKey'],
+      PBKDF2: ['importKey', 'deriveBits', 'deriveKey'],
+      'ML-DSA-44': ['generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'getPublicKey'],
+      'ML-DSA-65': ['generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'getPublicKey'],
+      'ML-DSA-87': ['generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'getPublicKey'],
+      'ML-KEM-512': ['generateKey', 'importKey', 'exportKey', 'encapsulateKey', 'encapsulateBits', 'decapsulateKey', 'decapsulateBits', 'getPublicKey'],
+      'ML-KEM-768': ['generateKey', 'importKey', 'exportKey', 'encapsulateKey', 'encapsulateBits', 'decapsulateKey', 'decapsulateBits', 'getPublicKey'],
+      'ML-KEM-1024': ['generateKey', 'importKey', 'exportKey', 'encapsulateKey', 'encapsulateBits', 'decapsulateKey', 'decapsulateBits', 'getPublicKey'],
+      'MLKEM768-P256': ['generateKey', 'importKey', 'exportKey', 'encapsulateKey', 'encapsulateBits', 'decapsulateKey', 'decapsulateBits', 'getPublicKey'],
+      'MLKEM768-X25519': ['generateKey', 'importKey', 'exportKey', 'encapsulateKey', 'encapsulateBits', 'decapsulateKey', 'decapsulateBits', 'getPublicKey'],
+      'MLKEM1024-P384': ['generateKey', 'importKey', 'exportKey', 'encapsulateKey', 'encapsulateBits', 'decapsulateKey', 'decapsulateBits', 'getPublicKey'],
+      'CHACHA20-POLY1305': ['generateKey', 'importKey', 'exportKey', 'encrypt', 'decrypt', 'wrapKey', 'unwrapKey'],
+    };
+    const RAW_SECRET = new Set(['AES-CBC', 'AES-CTR', 'AES-GCM', 'AES-KW', 'CHACHA20-POLY1305', 'HMAC', 'HKDF', 'PBKDF2']);
+    const check = (operationName, algVal, ext) => {
+      const parsed = norm(algVal);
+      if (!parsed) return false;
+      const { name, obj } = parsed;
+      const allowed = OPS[name];
+      if (!allowed || !allowed.includes(operationName)) return false;
+      const isRsa = name === 'RSASSA-PKCS1-V1_5' || name === 'RSA-PSS' || name === 'RSA-OAEP';
+      const isAes = name === 'AES-CBC' || name === 'AES-CTR' || name === 'AES-GCM' || name === 'AES-KW';
+      const isMlDsa = name === 'ML-DSA-44' || name === 'ML-DSA-65' || name === 'ML-DSA-87';
+      const isKem = name.startsWith('ML-KEM-') || name.startsWith('MLKEM');
+      if (operationName === 'generateKey') {
+        if (isRsa) {
+          if (!obj) return false;
+          const ml = Number(obj.modulusLength);
+          if (!Number.isInteger(ml) || ml < 4 || !parseHash(obj.hash) || !checkRsaExp(obj.publicExponent, ml)) return false;
+        } else if (name === 'ECDSA' || name === 'ECDH') {
+          if (!obj || !CURVE_BITS[str(obj.namedCurve ?? '')]) return false;
+        } else if (isAes) {
+          if (!obj || ![128, 192, 256].includes(Number(obj.length))) return false;
+        } else if (name === 'HMAC') {
+          if (!obj || !parseHash(obj.hash)) return false;
+          if (obj.length !== undefined) { const l = Number(obj.length); if (!Number.isInteger(l) || l <= 0) return false; }
+        }
+        return true;
+      }
+      if (operationName === 'importKey') {
+        if (isRsa) return !!obj && !!parseHash(obj.hash);
+        if (name === 'ECDSA' || name === 'ECDH') return !!obj && !!CURVE_BITS[str(obj.namedCurve ?? '')];
+        if (name === 'HMAC') {
+          if (!obj || !parseHash(obj.hash)) return false;
+          if (obj.length !== undefined) { const l = Number(obj.length); if (!Number.isInteger(l) || l <= 0) return false; }
+        }
+        return true;
+      }
+      if (operationName === 'encrypt' || operationName === 'decrypt') {
+        if (name === 'AES-CBC') return !!obj && isBuf(obj.iv) && bufLen(obj.iv) === 16;
+        if (name === 'AES-CTR') {
+          if (!obj || !isBuf(obj.counter) || bufLen(obj.counter) !== 16) return false;
+          const l = Number(obj.length);
+          return Number.isInteger(l) && l >= 1 && l <= 128;
+        }
+        if (name === 'AES-GCM') {
+          if (!obj || !isBuf(obj.iv) || bufLen(obj.iv) < 1) return false;
+          if (obj.tagLength !== undefined && ![32, 64, 96, 104, 112, 120, 128].includes(Number(obj.tagLength))) return false;
+          return true;
+        }
+        if (name === 'CHACHA20-POLY1305') {
+          if (!obj || !isBuf(obj.iv) || bufLen(obj.iv) !== 12) return false;
+          if (obj.tagLength !== undefined && Number(obj.tagLength) !== 128) return false;
+          return true;
+        }
+        return true;
+      }
+      if (operationName === 'sign' || operationName === 'verify') {
+        if (name === 'RSA-PSS') {
+          if (!obj) return false;
+          const sl = Number(obj.saltLength);
+          return Number.isInteger(sl) && sl >= 0;
+        }
+        if (name === 'ECDSA') return !!obj && !!parseHash(obj.hash);
+        if (isMlDsa && obj && obj.context !== undefined) return isBuf(obj.context) && bufLen(obj.context) <= 255;
+        return true;
+      }
+      if (operationName === 'deriveBits') {
+        let len = ext === undefined ? null : ext;
+        if (len !== null) {
+          len = Number(len);
+          if (!Number.isInteger(len) || len < 0 || len > 4294967295) return false;
+        }
+        if (name === 'ECDH' || name === 'X25519') {
+          if (!obj || !obj.public || !obj.public[KEY]) return false;
+          const pk = obj.public[KEY];
+          if (pk.type !== 'public' || str(pk.algorithm?.name).toUpperCase() !== name) return false;
+          const maxBits = name === 'X25519' ? 256 : CURVE_BITS[str(pk.algorithm?.namedCurve ?? '')];
+          if (!maxBits) return false;
+          return len === null || len <= maxBits;
+        }
+        if (name === 'HKDF') {
+          if (!obj || len === null || len % 8 !== 0) return false;
+          const h = parseHash(obj.hash);
+          if (!h || !isBuf(obj.salt) || !isBuf(obj.info)) return false;
+          return len <= 255 * HASH_BITS[h];
+        }
+        if (name === 'PBKDF2') {
+          if (!obj || len === null || len % 8 !== 0) return false;
+          if (!parseHash(obj.hash) || !isBuf(obj.salt)) return false;
+          const it = Number(obj.iterations);
+          return Number.isInteger(it) && it > 0;
+        }
+        return false;
+      }
+      if (operationName === 'deriveKey') {
+        const dst = norm(ext);
+        if (!dst || !RAW_SECRET.has(dst.name)) return false;
+        let bits = null;
+        if (dst.name === 'AES-CBC' || dst.name === 'AES-CTR' || dst.name === 'AES-GCM' || dst.name === 'AES-KW') {
+          if (!dst.obj || ![128, 192, 256].includes(Number(dst.obj.length))) return false;
+          bits = Number(dst.obj.length);
+        } else if (dst.name === 'CHACHA20-POLY1305') {
+          bits = 256;
+        } else if (dst.name === 'HMAC') {
+          if (!dst.obj) return false;
+          const h = parseHash(dst.obj.hash);
+          if (!h) return false;
+          bits = dst.obj.length !== undefined ? Number(dst.obj.length) : HASH_BLOCK[h];
+          if (!Number.isInteger(bits) || bits <= 0) return false;
+        }
+        return check('deriveBits', algVal, bits);
+      }
+      if (operationName === 'wrapKey' || operationName === 'unwrapKey') {
+        if (ext !== undefined && ext !== null) {
+          const targetOp = operationName === 'wrapKey' ? 'exportKey' : 'importKey';
+          if (!check(targetOp, ext, null)) return false;
+        }
+        return true;
+      }
+      if (operationName === 'encapsulateKey' || operationName === 'decapsulateKey') {
+        if (!isKem) return false;
+        const dst = norm(ext);
+        if (!dst || !RAW_SECRET.has(dst.name)) return false;
+        const sharedBits = 256;
+        if (dst.name === 'AES-CBC' || dst.name === 'AES-CTR' || dst.name === 'AES-GCM' || dst.name === 'AES-KW') {
+          return !dst.obj || dst.obj.length === undefined || Number(dst.obj.length) === sharedBits;
+        }
+        if (dst.name === 'HMAC') {
+          if (!dst.obj || !parseHash(dst.obj.hash)) return false;
+          if (dst.obj.length !== undefined && Number(dst.obj.length) !== sharedBits) return false;
+          return true;
+        }
+        return true;
+      }
+      return true;
+    };
+    return check(op, algorithm, extra);
+  }
+}
+Object.defineProperty(SubtleCrypto.supports, 'length', { value: 2, configurable: true });
+Object.defineProperty(SubtleCrypto, 'supports', { enumerable: true });
 for (const [name, kinds] of Object.entries(SUBTLE)) {
   const least = name === 'deriveBits' ? 2 : kinds.length;
   const f = { [name](...l) {

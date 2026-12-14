@@ -503,21 +503,20 @@
     }
     for (const cls of [WebGL2RenderingContext,WebGLActiveInfo,WebGLShaderPrecisionFormat]) classes[cls.name] = cls;
     for (const [name,cls] of Object.entries(classes)) tag(cls,name);
+    K.GL2_STATE = STATE;
+    K.GL_C = C;
   }
   for (const n of ['WebGLVertexArrayObject','WebGLTexture','WebGLFramebuffer','WebGLRenderbuffer','WebGLSampler']) {
     classes[n] = class { constructor() { illegal(); } };
     Object.defineProperty(classes[n],'name',{value:n,configurable:true});
   }
-  for (const name of [...Object.keys(classes),'WebGL2RenderingContext','WebGLActiveInfo','WebGLShaderPrecisionFormat']) {
-    Object.defineProperty(G,name,{configurable:true,get() { initialize(); return classes[name]; },set(v) { expose(name,v); }});
-  }
+  K.initWebGL2 = initialize;
   K.createGL2 = (owner,canvas,options) => {
     const alpha = options?.alpha !== false, premultipliedAlpha = options?.premultipliedAlpha !== false;
     if (options?.failIfMajorPerformanceCaveat) return null;
     const flags = +alpha | (options?.depth !== false ? 2 : 0) | (options?.stencil ? 4 : 0);
     const id = $.graphics(0,'create',[Math.max(1,canvas.w),Math.max(1,canvas.h),flags,+premultipliedAlpha],null,null,0,0,0,0,canvas);
     if (!(id > 0)) return null;
-    initialize();
     if (!K.syncGL) K.syncGL = s => {
       if (s) return present(s);
       for (const item of pending) present(item);
@@ -525,7 +524,7 @@
     const attributes = {alpha,antialias:false,depth:options?.depth!==false,stencil:!!options?.stencil,premultipliedAlpha,
       preserveDrawingBuffer:!!options?.preserveDrawingBuffer,failIfMajorPerformanceCaveat:false,powerPreference:'default',desynchronized:false};
     canvas.gl2 = {id,owner,canvas,attributes,objects:new Map(),error:0,program:null,fb:null,initial:true,
-      flip:false,premultiply:false,colorspace:0x9244,lost:false};
+      flip:false,premultiply:false,colorspace:0x9244,colorSpace:'srgb',unpackColorSpace:'srgb',lost:false};
     return make(classes.WebGL2RenderingContext,canvas.gl2);
   };
 })();

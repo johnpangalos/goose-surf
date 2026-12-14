@@ -149,7 +149,18 @@ Object.defineProperties(G.visualViewport, {
   Object.setPrototypeOf(c, Object.create(Object.prototype));
   Object.defineProperty(c, Symbol.toStringTag, { value: 'console', configurable: true });
 }
-expose('crossOriginIsolated', false);
+roGetter('crossOriginIsolated', () => !!K.crossOriginIsolated);
+for (const name of ['setTimeout', 'setInterval']) {
+  const raw = G[name];
+  const fn = { [name](handler, timeout = 0, ...args) {
+    if (arguments.length < 1) throw new TypeError(`Failed to execute '${name}': 1 argument required, but only 0 present.`);
+    if (typeof handler === 'function') return raw(handler, timeout, ...args);
+    const code = str(handler);
+    return raw(() => { if (!K.scriptsDisabled && (!K.evalAllowed || K.evalAllowed())) (0, G.eval)(code); }, timeout);
+  } }[name];
+  Object.defineProperty(fn, 'length', { value: 1, configurable: true });
+  expose(name, fn);
+}
 class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return !K.offline; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return K.touchPoints || 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
 tag(Navigator, 'Navigator');
 const navigatorObj = Object.create(Navigator.prototype);
@@ -1341,10 +1352,30 @@ const declareShadow = t => {
   const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
   if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return;
   const has = a => $.attr(t, a) !== null;
-  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: lc($.attr(t, 'shadowrootslotassignment') || '') === 'manual' ? 'manual' : 'named' }), content = t.content;
+  const adoptedAttr = has('shadowrootadoptedstylesheets') ? $.attr(t, 'shadowrootadoptedstylesheets') : null;
+  const refTarget = has('shadowrootreferencetarget') ? $.attr(t, 'shadowrootreferencetarget') : null;
+  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: lc($.attr(t, 'shadowrootslotassignment') || '') === 'manual' ? 'manual' : 'named', referenceTarget: refTarget, adoptedStylesheetsAttr: adoptedAttr }), content = t.content;
   removeNode(t);
   declareShadows(content);
   insertNode(s, content, null);
+  if (adoptedAttr) {
+    const sheets = [];
+    for (const token of adoptedAttr.trim().split(/\s+/).filter(Boolean)) {
+      let url = null;
+      try { url = K.resolveImport?.(token, K.baseURL()) || new URL(token, K.baseURL()).href; } catch {}
+      if (url && /^data:text\/css/i.test(url)) {
+        const comma = url.indexOf(',');
+        if (comma >= 0) {
+          const meta = url.slice(5, comma), raw = url.slice(comma + 1);
+          const css = /;base64/i.test(meta) ? atob(raw) : decodeURIComponent(raw);
+          const sh = new G.CSSStyleSheet();
+          sh.replaceSync(css);
+          sheets.push(sh);
+        }
+      }
+    }
+    if (sheets.length) s.adoptedStyleSheets = sheets;
+  }
 };
 const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
@@ -1739,6 +1770,7 @@ K.start = (url, html, o) => {
   K.cacheDisabled = !!o.cacheDisabled;
   o = o || {};
   K.hostIDB = !!o.hostIDB;
+  K.crossOriginIsolated = !!o.crossOriginIsolated;
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
   originTicks = $.clockTicks();

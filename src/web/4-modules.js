@@ -33,6 +33,7 @@ const resolveModule = (spec, base) => {
   if (!hit) throw new TypeError(`Failed to resolve module specifier "${spec}". Relative references must start with either "/", "./", or "../".`);
   return hit;
 };
+K.resolveImport = resolveModule;
 // A late debugger attachment can inspect recent scripts without
 // streaming page sources to the host during normal execution.
 let watchingScripts = false, sourceUnits = 0, scriptSerial = 0;
