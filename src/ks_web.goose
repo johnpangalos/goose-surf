@@ -421,6 +421,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "callbackHook", 1592);
     web_fn(es, o, "nodeFilterCallback", 1612);
     web_fn(es, o, "listSnapshot", 1593);
+    web_fn(es, o, "childVersion", 1631);
+    web_fn(es, o, "typedCopyWithin", 1632);
     web_fn(es, o, "interfaceNames", 1596);
     web_fn(es, o, "publishMembers", 1599);
     web_fn(es, o, "publishHandlers", 1600);
@@ -979,13 +981,50 @@ fn attr_name_valid(es: const Es&, id: i64) -> bool {
 }
 fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
     if parent < 0 || es.realms.len != 1 || text.k != VK_STR ||
-        es.nodes[parent].kind != NK_ELEMENT || es.nodes[parent].parent >= 0 ||
-        es.nodes[parent].first >= 0 { return false; }
-    if es.strs[text.r].len > 0 {
-        let child = text_new(es, text.r);
-        node_append(es, parent, child);
+        es.nodes[parent].kind != NK_ELEMENT { return false; }
+    let f = es.nodes[parent].first;
+    let l = es.nodes[parent].last;
+    let tlen = es.strs[text.r].len;
+    if f < 0 {
+        if tlen > 0 {
+            let child = text_new(es, text.r);
+            node_append(es, parent, child);
+        }
+        return true;
     }
-    return true;
+    if f == l && es.nodes[f].kind == NK_TEXT {
+        if tlen > 0 {
+            change_text(es, f, text.r);
+        } else {
+            node_detach(es, f);
+        }
+        return true;
+    }
+    if tlen == 0 && es.focus < 0 && es.tops_shown.count == 0 && nd_shadow(es, parent) < 0 {
+        // Fast-clear ordinary subtrees with no frames, styles, scripts, shadows, or special hooks.
+        var n: i64 = f;
+        while n >= 0 {
+            let nk = es.nodes[n].kind;
+            if nk == NK_ELEMENT {
+                let tag = es.nodes[n].name;
+                if es.nodes[n].ns != 0 || nd_shadow(es, n) >= 0 ||
+                   tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK || tag == A_IMG ||
+                   tag == A_IFRAME || tag == A_FRAME || tag == A_OBJECT || tag == A_EMBED ||
+                   tag == A_META || tag == A_SLOT || tag == A_BASE ||
+                   tag == A_TEMPLATE || tag == A_FORM || tag == A_INPUT_TAG || tag == A_SELECT ||
+                   tag == A_TEXTAREA || tag == A_BUTTON { return false; }
+            } else if nk != NK_TEXT && nk != NK_COMMENT { return false; }
+            n = node_next(es, n, parent);
+        }
+        var c: i64 = f;
+        while c >= 0 {
+            let nx: i64 = es.nodes[c].next;
+            node_detach(es, c);
+            c = nx;
+        }
+        return true;
+    }
+    return false;
 }
 // Attribute writes with no type-specific follow-up. Keep conversion,
 // observer delivery, existing Attr wrappers and custom element reactions
@@ -1029,6 +1068,14 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
         es.sp = base - 1;
         return true;
     }
+    if op == 10 {
+        let n = node_of(es, es.stack[base - 1]);
+        if n < 0 { return false; }
+        let f = es.nodes[n].first;
+        es.stack[base - 2] = if f >= 0 { v_node(es, f) } else { v_null() };
+        es.sp = base - 1;
+        return true;
+    }
     if op == 5 || op == 9 { return false; } // guarded in scan_items and host_get
     let w = es.dom_watch;
     if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || es.objs[w].el_cap < 5 { return false; }
@@ -1063,9 +1110,13 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
             es.dom_doc_prop = d as i32;
             es.dom_doc_ver = es.proto_ver;
         }
-        if (es.props[d].flags & PF_ACCESSOR) != 0 { return false; }
-        let dv = es.props[d].v;
-        if dv < PV_TAG || ((dv >> 32) & 0xFFFF) != VK_OBJ || es.objs[pv_r(dv)].cls != OC_NODE || es.objs[pv_r(dv)].a != parent { return false; }
+        if (es.props[d].flags & PF_ACCESSOR) != 0 {
+            let g = es.accessors[prop_access(es.props[d])].getter;
+            if es.dom_doc_getter < 0 || g < 0 || es.objs[g].cls != OC_FUNC || es.objs[g].a != es.dom_doc_getter as i64 { return false; }
+        } else {
+            let dv = es.props[d].v;
+            if dv < PV_TAG || ((dv >> 32) & 0xFFFF) != VK_OBJ || es.objs[pv_r(dv)].cls != OC_NODE || es.objs[pv_r(dv)].a != parent { return false; }
+        }
         var name: i64 = v.r;
         if es.strs[name].atom != name {
             text_escape(es, v);
@@ -1130,7 +1181,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443, 1605 => { return; }, // synchronous post, traced hooks and queued callbacks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585, 1603 => { return; }, // asciiLower and hasName only read the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
@@ -1244,12 +1295,20 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 if v.k == VK_OBJ && es.objs[v.r].cls == OC_ARRAY { es.objs[v.r].c = WEAK_RECORDS; }
             }
         }
-        if !es.hosted && es.dom_watch < 0 && argc == 11 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
+        if !es.hosted && es.dom_watch < 0 && argc >= 11 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
             es.dom_watch = a0.r;
             es.dom_document = atom(es, "document");
             for i in 10 {
                 let v = es.stack[ab + 1 + i];
                 if v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { es.tmpl_tier[es.objs[v.r].a] = (-2 - i) as i16; }
+            }
+            if argc >= 12 {
+                let dg = es.stack[ab + 11];
+                if dg.k == VK_OBJ && es.objs[dg.r].cls == OC_FUNC { es.dom_doc_getter = es.objs[dg.r].a as i32; }
+            }
+            if argc >= 13 {
+                let fc = es.stack[ab + 12];
+                if fc.k == VK_OBJ && es.objs[fc.r].cls == OC_FUNC { es.tmpl_tier[es.objs[fc.r].a] = -12; }
             }
         }
         return v_undef(), true;
@@ -1330,6 +1389,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         return v_undef(), true;
     }
+    if id == 1631 {
+        let n = node_of(es, a0);
+        return v_int(if n >= 0 { es.nodes[n].child_ver as i64 } else { es.dom_ver }), true;
+    }
+    if id == 1632 {
+        return typed_copy_within(es, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2), arg(es, ab, argc, 3)), true;
+    }
     if id == 1593 {
         // Only the prelude can attach a snapshot. The proxy already
         // retains the JS array through the closure, and GC traces pv.
@@ -1337,13 +1403,16 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let a2 = arg(es, ab, argc, 2);
         let handler = arg(es, ab, argc, 3);
         let version = arg(es, ab, argc, 4);
+        let owner = node_of(es, arg(es, ab, argc, 5));
+        let cur_ver = if owner >= 0 { es.nodes[owner].child_ver as i64 } else { es.dom_ver };
         if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_PROXY &&
            a1.k == VK_OBJ && es.objs[a1.r].cls == OC_ARRAY &&
            a2.k == VK_OBJ && es.objs[a2.r].cls == OC_PLAIN &&
            handler.k == VK_OBJ && es.objs[a0.r].a == a2.r && es.objs[a0.r].b == handler.r &&
-           version.k == VK_NUM && version.n == es.dom_ver as f64 {
+           version.k == VK_NUM && version.n == cur_ver as f64 {
             es.objs[a0.r].pv = val_pack(a1);
-            es.objs[a0.r].d = es.dom_ver;
+            es.objs[a0.r].c = owner;
+            es.objs[a0.r].d = cur_ver;
         }
         return v_undef(), true;
     }

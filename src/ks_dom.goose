@@ -369,6 +369,7 @@ fn node_detach(es: Es&, n: i64) {
     }
     if d.prev >= 0 { es.nodes[d.prev].next = d.next; } else { es.nodes[d.parent].first = d.next; }
     if d.next >= 0 { es.nodes[d.next].prev = d.prev; } else { es.nodes[d.parent].last = d.prev; }
+    es.nodes[d.parent].child_ver += 1;
     es.nodes[n].parent = -1;
     es.nodes[n].next = -1;
     es.nodes[n].prev = -1;
@@ -385,6 +386,7 @@ fn node_insert(es: Es&, parent: i64, n: i64, before: i64) {
     es.nodes[n].next = before as i32;
     if prev >= 0 { es.nodes[prev].next = n as i32; } else { es.nodes[parent].first = n as i32; }
     if before >= 0 { es.nodes[before].prev = n as i32; } else { es.nodes[parent].last = n as i32; }
+    es.nodes[parent].child_ver += 1;
     touch_tree(es, parent, n, false);
 }
 fn node_append(es: Es&, parent: i64, n: i64) { node_insert(es, parent, n, -1); }

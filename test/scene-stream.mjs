@@ -171,6 +171,12 @@ export async function sceneStream(page,base) {
     prev = change;
   }
   assert.deepEqual(rawRgb(raw,width,height),await screenshot());
+  // Verify direct rect-fill (op 18) and scroll-shift (op 17) replay ops on retained surface.
+  const rectSeq = prev.seq + 100;
+  const filled = rawRgb(play(18, fields(rectSeq, prev.seq, 0, 0, width, 10, 0xff00ff00, 1)), width, height);
+  assert.deepEqual([filled[0], filled[1], filled[2]], [0, 255, 0]);
+  const scrolled = rawRgb(play(17, fields(rectSeq + 1, rectSeq, 0, -10, 0, 0, 1)), width, height);
+  assert.deepEqual([scrolled[10 * width * 3], scrolled[10 * width * 3 + 1], scrolled[10 * width * 3 + 2]], [0, 255, 0]);
   await start();
   await wait(5);
   play(1,fresh.batch);

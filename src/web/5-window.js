@@ -23,13 +23,6 @@ onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 // DOM method. The collector compacts ranges and iterators in place
 // after tracing their owning wrappers and any current selection.
 const domWatch = [observers, ranges, iterators, customs, false];
-$.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChild,
-  Element.prototype.append, Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set,
-  Object.getOwnPropertyDescriptor(NodeList.prototype, 'length').get,
-  Object.getOwnPropertyDescriptor(HTMLCollection.prototype, 'length').get,
-  Element.prototype.setAttribute, Object.getOwnPropertyDescriptor(Element.prototype, 'className').set,
-  Object.getOwnPropertyDescriptor(Element.prototype, 'id').set,
-  Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get);
 let document = $.document();
 K.document = document;
 const roGetter = (n, get) => _defProp(G, n, { get() { checkGlobal(this); return get(this); }, configurable: true, enumerable: true });
@@ -42,6 +35,15 @@ const selfOf = () => G;
 roGetter('window', selfOf);
 roGetter('document', () => document);
 roGetter('top', selfOf);
+$.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChild,
+  Element.prototype.append, Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set,
+  Object.getOwnPropertyDescriptor(NodeList.prototype, 'length').get,
+  Object.getOwnPropertyDescriptor(HTMLCollection.prototype, 'length').get,
+  Element.prototype.setAttribute, Object.getOwnPropertyDescriptor(Element.prototype, 'className').set,
+  Object.getOwnPropertyDescriptor(Element.prototype, 'id').set,
+  Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get,
+  Object.getOwnPropertyDescriptor(G, 'document').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'firstChild').get);
 for (const n of ['self', 'frames', 'parent']) getter(n, selfOf);
 // Elements are reachable from the global scope by id (and some by name).
 const wpNamed = k => {
@@ -198,7 +200,7 @@ const heldBack = () => {
 };
 // A callback that queues the next frame has already spent part of the
 // interval sampling styles and running script. Count that time once.
-let inFrame = false;
+let inFrame = false, rafDue = 0;
 const showFrame = () => {
   if (heldBack()) { setTimeout(showFrame, 8); return; }
   K.rafOn = false;
@@ -222,7 +224,9 @@ const showFrame = () => {
 const scheduleFrame = () => {
   if (!K.rafOn) {
     K.rafOn = true;
-    setTimeout(showFrame, inFrame ? Math.max(1, 16 - (K.now() - motionNow())) : 16);
+    const now = K.now(), step = 1000 / 60;
+    rafDue = inFrame && rafDue > 0 ? Math.max(now + 1, rafDue + step) : now + step;
+    setTimeout(showFrame, Math.max(1, Math.round(rafDue - now)));
   }
 };
 K.captureFlush = () => { for (let i = 0; i < 2 && K.rafOn; i++) showFrame(); };

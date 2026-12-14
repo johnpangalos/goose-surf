@@ -619,6 +619,26 @@ fn typed_numbers(es: Es&, src: Val, kind: i64, proto: i64, buffer_proto: i64) ->
     es.objs[buf].b = byte_len;
     return v_obj(typed_new(es, kind, buf, 0, n, proto));
 }
+fn typed_copy_within(es: Es&, view: Val, tv: Val, sv: Val, ev: Val) -> Val {
+    if view.k != VK_OBJ || es.objs[view.r].cls != OC_HOST || typed_lost(es, view.r) { return v_bool(false); }
+    if tv.k != VK_NUM || sv.k != VK_NUM || (ev.k != VK_UNDEF && ev.k != VK_NUM) { return v_bool(false); }
+    let x = es.objs[view.r];
+    let len = typed_len(es, view.r);
+    let ti = tv.n as! i64;
+    let si = sv.n as! i64;
+    let ei = if ev.k == VK_UNDEF { len } else { ev.n as! i64 };
+    if (ti as f64) != tv.n || (si as f64) != sv.n || (ev.k == VK_NUM && (ei as f64) != ev.n) { return v_bool(false); }
+    let to = if ti < 0 { max(len + ti, 0) } else { min(ti, len) };
+    let from = if si < 0 { max(len + si, 0) } else { min(si, len) };
+    let fin = if ei < 0 { max(len + ei, 0) } else { min(ei, len) };
+    let count = min(fin - from, len - to);
+    if count > 0 {
+        let size = typed_size(x.a);
+        let base = es.objs[x.b].a + x.c;
+        buffer_copy(es, base + from * size, base + to * size, count * size);
+    }
+    return v_bool(true);
+}
 // Primitives for web/1-typed.js, which checks every argument.
 recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);

@@ -110,6 +110,7 @@ recursive fn present_cast(es: Es&) {
         // A render-blocking resource may have postponed the callback.
         if es.now_ms < es.cast_due && capture_frame(es) == param_num(es, view, "since", -1.0) as! i64 { return; }
         cdp_call(es, es.cast_id, atom(es, "Page.captureScreenshot"), options);
+        out_flush(es);
     }
     es.cast_params = -1;
 }
@@ -262,6 +263,15 @@ fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
         out(es, ",\"totalSize\":"); out_int(es, total);
         out(es, ",\"peakSize\":"); out_int(es, peak);
         out(es, ",\"initialSize\":"); out_int(es, es.heap_initial);
+        var wasm_bytes: i64 = 0;
+        for m in es.w_mems { wasm_bytes += m.len; }
+        out(es, ",\"wasmBytes\":"); out_int(es, wasm_bytes);
+        out(es, ",\"regexProgBytes\":"); out_int(es, es.re_progs.len * 4 + es.re_code.len * 8);
+        out(es, ",\"glyphCacheBytes\":"); out_int(es, es.gcov.len);
+        out(es, ",\"rasterCacheBytes\":"); out_int(es, es.raster_rgba.len + es.raster_tags.len + es.raster_patches.len);
+        out(es, ",\"handleSlots\":"); out_int(es, es.handles.len);
+        out(es, ",\"scriptBytes\":"); out_int(es, es.code.len * 2 + es.src.len);
+        out(es, ",\"cssSlotCount\":"); out_int(es, es.css_slot.count);
     } else {
         reply_open(es, id);
         out(es, "{\"usedSize\":"); out_int(es, used);

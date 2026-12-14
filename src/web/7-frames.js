@@ -414,6 +414,7 @@ const discardFrame = f => {
   if (f.loading) K.settle();
 };
 K.framesGone = () => {
+  if (!hiddenObjects.size && !frames.size) return;
   for (const n of hiddenObjects) if (!$.connected(n)) hiddenObjects.delete(n);
   for (const f of frames.values()) if (!$.connected(f.el) || docOf(f.el) !== document) discardFrame(f);
 };

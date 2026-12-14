@@ -199,6 +199,7 @@ class TypedArray {
     for (let i = 0; i < n; i++) this[at + i] = src[i];
   }
   copyWithin(target, start, end = undefined) {
+    if ($.typedCopyWithin(this, target, start, end)) return this;
     const len = $.typedInfo(usable(this), 3);
     const to = relative(target, len, 0), from = relative(start, len, 0);
     const count = Math.min(relative(end, len, len) - from, len - to);

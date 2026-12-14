@@ -375,6 +375,7 @@ struct DNode {
     csrc: i32 = -1,      // the class attribute its class atoms are of
     c0: i32 = 0,         // and where they are in es.cls_pool
     cn: i32 = 0,
+    child_ver: i32 = 0,  // bumped only when direct children change
     ext: i32 = -1,       // index into es.node_ext, -1 when rare fields are default
 }
 const NS_CHECKED: i64 = 1;
@@ -415,7 +416,7 @@ struct FrameLayer {
     node: i64 = -1, key: f64[15] = [0.0;15],
     ink: InkRect = InkRect {}, tight: InkRect = InkRect {}, item: i64 = -1, kind: u8 = 0,
     clip_box: i32 = -1, clip_rbox: i32 = -1, clip_bounds: f64[4] = [0.0;4], bd_spread: bool = false,
-    dl_len: i32 = 0, motion_rev: i64 = -2, img_id: i32 = -2, raster_slot: i32 = -1,
+    dl_len: i32 = 0, motion_rev: i64 = -2, img_id: i32 = -2, raster_slot: i32 = -1, blend_mode: i8 = 0,
 }
 struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // One document of a process, with its own global object.
@@ -773,6 +774,7 @@ root struct Es {
     dom_map_size_ver: i64 = -1,
     dom_doc_ver: i64 = -1,
     dom_doc_prop: i32 = -1,
+    dom_doc_getter: i32 = -1,
     base_pmap: PMapSlot[>..] = [],
     pmap_slots: PMapSlot[>..] = [],
     pmap_count: i64 = 0,

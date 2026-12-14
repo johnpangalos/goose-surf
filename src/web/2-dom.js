@@ -234,7 +234,7 @@ class Node extends EventTarget {
   get parentNode() { return $.parent(this); }
   get parentElement() { const p = $.parent(this); return p && $.kind(p) === 1 ? p : null; }
   hasChildNodes() { return $.first(this) !== null; }
-  get childNodes() { return cached(this, 'childNodes', () => liveNodes(() => $.kids(this, false))); }
+  get childNodes() { return cached(this, 'childNodes', () => liveNodes(() => $.kids(this, false), this)); }
   get firstChild() { return $.first(this); }
   get lastChild() { return $.last(this); }
   get previousSibling() { return $.prev(this); }
@@ -438,7 +438,7 @@ const unscopable = (C, ...names) => { const o = Object.create(null); for (const 
 const nextElement = n => { while (n && $.kind(n) !== 1) n = $.next(n); return n; };
 const prevElement = n => { while (n && $.kind(n) !== 1) n = $.prev(n); return n; };
 const ParentNode = {
-  get children() { return cached(this, 'children', () => collection(() => $.kids(this, true))); },
+  get children() { return cached(this, 'children', () => collection(() => $.kids(this, true), null, this)); },
   get firstElementChild() { return nextElement($.first(this)); },
   get lastElementChild() { return prevElement($.last(this)); },
   get childElementCount() { return $.kids(this, true).length; },

@@ -574,6 +574,11 @@ fn gc_roots(es: Es&) {
         }
         gc_val(es, es.handles[i]);
     }
+    while es.handles.len > 0 && es.handle_group[es.handles.len - 1] == -2 {
+        es.handles.pop();
+        es.handle_group.pop();
+        if es.handle_worlds.len > es.handles.len { es.handle_worlds.pop(); }
+    }
     for i in es.vtmp.len { gc_val(es, es.vtmp[i]); }
     for i in es.timers.len {
         let t = es.timers[i];
@@ -1455,20 +1460,43 @@ fn gc_dom(es: Es&) {
     // Class spans are a lookup cache. The attribute holds the source.
     let classes = es.cls_pool.len > max(2048, es.nodes.len * 4);
     if classes { es.cls_pool.clear(); }
+    if es.gcov.len > 4194304 || es.gimgs.len > 8192 {
+        es.gcache.clear();
+        es.gimgs.clear();
+        es.gcov.clear();
+    }
     for i in es.nodes.len {
         if classes { es.nodes[i].csrc = -1; }
         if es.gc_nodes[i] { continue; }
         let d = es.nodes[i];
         if d.kind != NK_ELEMENT && d.kind != NK_TEXT && d.kind != NK_DOCUMENT && d.kind != NK_DOCTYPE { continue; }
-        if d.style >= 0 || d.box >= 0 || nd_shadow(es, i) >= 0 || nd_content(es, i) >= 0 ||
-            es.css_slot.contains(i) || es.anim_slot.contains(i) || es.anim_watch.contains(i) || es.css_over.contains(i) { continue; }
-        if es.pseudo_motion && d.kind == NK_ELEMENT {
-            var held = false;
-            for part in 1..4 {
-                let key = motion_key(i, part);
-                if es.css_slot.contains(key) || es.anim_slot.contains(key) || es.css_over.contains(key) { held = true; break; }
+        if d.style >= 0 || d.box >= 0 || nd_shadow(es, i) >= 0 || nd_content(es, i) >= 0 { continue; }
+        // Evict lingering animation/transition state on unreachable detached nodes.
+        if d.parent < 0 {
+            let slot = es.css_slot.get(i);
+            if slot { es.css_held[slot] = false; es.css_slot.remove(i); }
+            es.anim_slot.remove(i);
+            es.anim_watch.remove(i);
+            es.css_over.remove(i);
+            if es.pseudo_motion && d.kind == NK_ELEMENT {
+                for part in 1..4 {
+                    let key = motion_key(i, part);
+                    let pslot = es.css_slot.get(key);
+                    if pslot { es.css_held[pslot] = false; es.css_slot.remove(key); }
+                    es.anim_slot.remove(key);
+                    es.css_over.remove(key);
+                }
             }
-            if held { continue; }
+        } else {
+            if es.css_slot.contains(i) || es.anim_slot.contains(i) || es.anim_watch.contains(i) || es.css_over.contains(i) { continue; }
+            if es.pseudo_motion && d.kind == NK_ELEMENT {
+                var held = false;
+                for part in 1..4 {
+                    let key = motion_key(i, part);
+                    if es.css_slot.contains(key) || es.anim_slot.contains(key) || es.css_over.contains(key) { held = true; break; }
+                }
+                if held { continue; }
+            }
         }
         var a: i64 = d.attr;
         while a >= 0 {

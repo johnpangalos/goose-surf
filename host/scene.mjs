@@ -161,8 +161,9 @@ export class SceneRecorder {
     if ((partial || !h) && !canPatch) throw new Error('missing scene base');
     const identical = same && !partial && prev.image.h === full && prev.image.data === data;
     const unchanged = !h || !!(since && identical);
+    const scrollDeltaY = prev && prev.generation === generation && prev.scrollX === scrollX ? scrollY - prev.scrollY : 0;
     const result = {unchanged,partial,clip:partial ? {x:scrollX,y:scrollY+y,w,h}:null,
-      baseSeq:partial ? prev.seq : -1, scrollX, scrollY, layoutDirty:false,
+      baseSeq:partial ? prev.seq : -1, scrollX, scrollY, scrollDeltaY, layoutDirty:false,
       damageCount:partial ? 1 : 0,skipReason:canPatch ? '' : 'off'};
     if (unchanged) {
       prev.ticket = ticket;
@@ -171,7 +172,7 @@ export class SceneRecorder {
     const image = identical ? prev.image : {key:sceneKey(data),data,w,h};
     const scene = picture(image.key,w,h,Math.max(0,clip.x),Math.max(0,clip.y+y));
     if (!identical) this.#seq = this.#seq % 0xffffffff + 1;
-    const current = {generation,view,seq:identical ? prev.seq : this.#seq,ticket,image};
+    const current = {generation,view,scrollX,scrollY,seq:identical ? prev.seq : this.#seq,ticket,image};
     if (s) s.last = current;
     else this.#last = current;
     return {...result,seq:current.seq,image,scene};

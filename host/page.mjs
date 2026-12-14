@@ -1095,7 +1095,9 @@ export class Page {
   // Sample the current viewport. Only the owning session's acknowledgement
   // schedules the next capture, so an encoder or client can fall behind safely.
   #scheduleCast(cast, delay) {
-    cast.timer = setTimeout(async () => {
+    clearTimeout(cast.timer);
+    cast.timer = null;
+    const run = async () => {
       if (cast !== this.#cast) return;
       try {
         const { format, quality, maxWidth, maxHeight, includeOverlay } = cast.options;
@@ -1126,7 +1128,9 @@ export class Page {
         // Navigation can replace the execution context during capture.
         if (cast === this.#cast) this.#scheduleCast(cast, Math.max(250, cast.interval));
       }
-    }, delay);
+    };
+    if (delay <= 0) run();
+    else cast.timer = setTimeout(run, delay);
   }
 
   // ------------------------------------------------------- CDP methods

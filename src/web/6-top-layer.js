@@ -228,6 +228,7 @@ const blocked = n => {
 };
 // What was taken out of the document goes from the top layer.
 K.topGone = () => {
+  if (!popAuto.length && !popHint.length && !popManual.length && !openDialogs.length) return;
   for (const n of [...popAuto, ...popHint, ...popManual, ...openDialogs]) if (!$.connected(n)) leaveTop(n);
 };
 const leaveTop = n => {

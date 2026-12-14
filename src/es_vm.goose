@@ -353,11 +353,16 @@ fn strict_eq(es: Es&, a: Val, b: Val) -> bool {
         _ => a.r == b.r,
     }
 }
-// A live collection only keeps its dense snapshot until the DOM
-// version changes. Ordinary proxies do not have a snapshot.
+// A live collection only keeps its dense snapshot until its owner's
+// direct children (when scoped to a parent node) or DOM version changes.
 fn live_snapshot(es: const Es&, o: i64) -> i64 {
     let v = es.objs[o].pv;
-    if pv_k(v) == VK_OBJ && es.objs[o].d == es.dom_ver && es.objs[o].b >= 0 { return pv_r(v); }
+    if pv_k(v) != VK_OBJ || es.objs[o].b < 0 { return -1; }
+    let ow = es.objs[o].c;
+    let cur = if ow >= 0 {
+        if ow < es.nodes.len && es.nodes[ow].kind != 0 { es.nodes[ow].child_ver as i64 } else { return -1; }
+    } else { es.dom_ver };
+    if es.objs[o].d == cur { return pv_r(v); }
     return -1;
 }
 recursive fn scan_proto_check(es: Es&, proto: i64) -> i64 {
@@ -3640,6 +3645,18 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
         if for_call { push(es, v_undef()); }
         return true;
     }
+    if p >= 0 && (es.props[p].flags & PF_ACCESSOR) != 0 && name == es.dom_document &&
+       es.realms.len == 1 && es.dom_doc_getter >= 0 && es.doc >= 0 && es.doc < es.nodes.len {
+        let dw: i64 = es.nodes[es.doc].wrap;
+        let g = es.accessors[prop_access(es.props[p])].getter;
+        if dw >= 0 && g >= 0 && es.objs[g].cls == OC_FUNC && es.objs[g].a == es.dom_doc_getter as i64 {
+            mark_proto(es, global);
+            if (world & 1) == 0 { global_ic_fill(es, at, world, global, name, 3, p); }
+            push(es, v_obj(dw));
+            if for_call { push(es, v_undef()); }
+            return true;
+        }
+    }
     let found, ok2 = has_property(es, global, name);
     if !ok2 { return false; }
     if !found { return throw_not_defined(es, name); }
@@ -4306,6 +4323,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                         let idx: i64 = es.global_ic[at].idx;
                         if es.global_ic[at].kind == 1 {
                             u = es.env_vals[idx]; got_u = true;
+                        } else if es.global_ic[at].kind == 3 && es.realms.len == 1 && es.doc >= 0 && es.doc < es.nodes.len && es.nodes[es.doc].wrap >= 0 {
+                            u = pv_tag(VK_OBJ, es.nodes[es.doc].wrap); got_u = true;
                         } else if idx >= es.objs[global].first && idx <= es.objs[global].last && es.props[idx].key == name && (es.props[idx].flags & (PF_ACCESSOR | PF_DELETED)) == 0 {
                             u = es.props[idx].v; got_u = true;
                         }
@@ -4378,6 +4397,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                         let idx: i64 = es.global_ic[at].idx;
                         if es.global_ic[at].kind == 1 {
                             u = es.env_vals[idx]; got_u = true;
+                        } else if es.global_ic[at].kind == 3 && es.realms.len == 1 && es.doc >= 0 && es.doc < es.nodes.len && es.nodes[es.doc].wrap >= 0 {
+                            u = pv_tag(VK_OBJ, es.nodes[es.doc].wrap); got_u = true;
                         } else if idx >= es.objs[global].first && idx <= es.objs[global].last && es.props[idx].key == name && (es.props[idx].flags & (PF_ACCESSOR | PF_DELETED)) == 0 {
                             u = es.props[idx].v; got_u = true;
                         }

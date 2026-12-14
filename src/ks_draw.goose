@@ -2387,9 +2387,9 @@ fn layer_ink(src: const u8[:], w: i64, h: i64) -> i64[4] {
 }
 // Paint items lo..hi, all there is of box b, as one picture with its effects.
 recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
-    paint_effects_opacity(es, b, lo, hi, s_num(es, es.boxes[b].st, X_OPACITY, 1.0));
+    paint_effects_opacity(es, b, lo, hi, s_num(es, es.boxes[b].st, X_OPACITY, 1.0), true);
 }
-recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f64) {
+recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f64, use_blend: bool) {
     let q = es.boxes[b];
     let st = q.st;
     if opacity <= 0.0 { return; }
@@ -2458,7 +2458,7 @@ recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f
         }
         keep = (promote_slot >= 0 || resize_slot >= 0 || immediate_new) && es.raster_rgba.len + bytes <= 2097152;
     }
-    let mode = blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE));
+    let mode = if use_blend { blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE)) } else { 0 };
     backdrop(es, b);
     if retained >= 0 {
         let ink = es.raster_layers[retained].ink;

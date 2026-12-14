@@ -3668,7 +3668,6 @@ fn local_clip_path(es: Es&, st: i64) -> bool {
 
 fn local_group_effects(es: Es&, st: i64) -> bool {
     return s_kw(es, st, X_BACKDROP_FILTER) == W_NONE &&
-        s_kw(es, st, X_MIX_BLEND_MODE) == W_NORMAL &&
         local_clip_path(es, st) &&
         !filter_has_url(es, st, X_FILTER) &&
         local_mask(es, st);
@@ -3957,7 +3956,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         es.p_x = x0; es.p_y = y0; es.p_s = k;
         if replace >= 0 || resize_slot >= 0 || probe_changed { es.in_replace += 1; }
         if promote_slot >= 0 || immediate_new { es.in_promote += 1; }
-        if strip_effects_opacity { paint_effects_opacity(es, b, start + 1, hi, 1.0); }
+        if strip_effects_opacity { paint_effects_opacity(es, b, start + 1, hi, 1.0, false); }
         else { paint_range(es, start, hi); }
         if promote_slot >= 0 || immediate_new { es.in_promote -= 1; }
         if replace >= 0 || resize_slot >= 0 || probe_changed { es.in_replace -= 1; }
@@ -4311,8 +4310,23 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                 let sg = fast_trunc(g / a + 0.5);
                 let sb = fast_trunc(bl / a + 0.5);
                 if mode != 0 {
-                    let col = (sr << 24) | (sg << 16) | (sb << 8) | 255;
-                    blend(es, x, y, blended(es, x, y, col, mode), min(1.0, a / 255.0));
+                    if !es.in_layer && (mode == 11 || mode == 12) {
+                        var cov = min(1.0, a / 255.0);
+                        if cm_on && cm_m < 255 { cov = cov * (cm_m as f64) / 255.0; }
+                        let pos = es.fb_at + (y * pw + x) * 3;
+                        let dr = es.fb[pos] as i64;
+                        let dg = es.fb[pos + 1] as i64;
+                        let db = es.fb[pos + 2] as i64;
+                        let br = if mode == 11 { (2 * dr * sr + 255) / 510 } else { dr + sr - (2 * dr * sr + 255) / 510 };
+                        let bg = if mode == 11 { (2 * dg * sg + 255) / 510 } else { dg + sg - (2 * dg * sg + 255) / 510 };
+                        let bb = if mode == 11 { (2 * db * sb + 255) / 510 } else { db + sb - (2 * db * sb + 255) / 510 };
+                        es.fb[pos] = fast_trunc((dr as f64) + ((br - dr) as f64) * cov + 0.5) as! u8;
+                        es.fb[pos + 1] = fast_trunc((dg as f64) + ((bg - dg) as f64) * cov + 0.5) as! u8;
+                        es.fb[pos + 2] = fast_trunc((db as f64) + ((bb - db) as f64) * cov + 0.5) as! u8;
+                    } else {
+                        let col = (sr << 24) | (sg << 16) | (sb << 8) | 255;
+                        blend(es, x, y, blended(es, x, y, col, mode), min(1.0, a / 255.0));
+                    }
                 } else if !es.in_layer {
                     var cov = min(1.0, a / 255.0);
                     if cm_on && cm_m < 255 { cov = cov * (cm_m as f64) / 255.0; }
@@ -4455,6 +4469,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
         var ti: i64 = -1;
         var clip_id: i64 = 0;
         var bd_spread = false;
+        let bmode: i8 = blend_mode(es, s_kw(es, q.st, X_MIX_BLEND_MODE)) as! i8;
         var next_i = d.f as i64;
         var dl_len: i32 = (next_i - i) as i32;
         var motion_rev: i64 = -2;
@@ -4518,7 +4533,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                         let clip_box: i32 = if clip_id > 0 { es.clips[clip_id].box as i32 } else { -1 };
                         let clip_rbox: i32 = if clip_id > 0 && es.clips[clip_id].r >= 0 { es.clips[es.clips[clip_id].r].box as i32 } else { -1 };
                         if old.clip_box == clip_box && old.clip_rbox == clip_rbox &&
-                           old.revision == revision && opacity == old.key[6] &&
+                           old.revision == revision && old.blend_mode == bmode && opacity == old.key[6] &&
                            old.clip_bounds == frame_clip_bounds(es, clip_id) && t.a == old.key[0] && t.b == old.key[1] && t.c == old.key[2] &&
                            t.d == old.key[3] && t.e == old.key[4] && t.f == old.key[5] {
                             es.frame_layers[count].item = i;
@@ -4569,7 +4584,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                         let clip_box: i32 = if clip_id > 0 { es.clips[clip_id].box as i32 } else { -1 };
                         let clip_rbox: i32 = if clip_id > 0 && es.clips[clip_id].r >= 0 { es.clips[es.clips[clip_id].r].box as i32 } else { -1 };
                         if old.clip_box == clip_box && old.clip_rbox == clip_rbox &&
-                           old.revision == revision && opacity == old.key[6] &&
+                           old.revision == revision && old.blend_mode == bmode && opacity == old.key[6] &&
                            old.clip_bounds == frame_clip_bounds(es, clip_id) {
                             es.frame_layers[count].item = i;
                             count += 1;
@@ -4612,7 +4627,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
         }
         let old = es.frame_layers[count];
         if !same || old.node != q.node || old.kind != d.k || old.clip_box != clip_box || old.clip_rbox != clip_rbox || old.clip_bounds != frame_clip_bounds(es, clip_id) ||
-           old.bd_spread != bd_spread || old.key != sig || old.revision != revision {
+           old.bd_spread != bd_spread || old.blend_mode != bmode || old.key != sig || old.revision != revision {
             var rx0 = x; var ry0 = y; var rx1 = x1; var ry1 = y1;
             if ti >= 0 {
                 let r = tf_bounds(es, ti, floor(x), floor(y), ceil_f(x1) - floor(x), ceil_f(y1) - floor(y));
@@ -4667,7 +4682,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                 }
             }
             if same { frame_invalidate(es, old.tight); frame_invalidate(es, tight); }
-            es.frame_layers[count] = FrameLayer { revision: revision, node: q.node, key: sig, ink: ink, tight: tight, item: i, kind: d.k, clip_box: clip_box, clip_rbox: clip_rbox, clip_bounds: frame_clip_bounds(es, clip_id), bd_spread: bd_spread, dl_len: dl_len, motion_rev: motion_rev, img_id: img_id, raster_slot: rslot };
+            es.frame_layers[count] = FrameLayer { revision: revision, node: q.node, key: sig, ink: ink, tight: tight, item: i, kind: d.k, clip_box: clip_box, clip_rbox: clip_rbox, clip_bounds: frame_clip_bounds(es, clip_id), bd_spread: bd_spread, dl_len: dl_len, motion_rev: motion_rev, img_id: img_id, raster_slot: rslot, blend_mode: bmode };
         }
         es.frame_layers[count].item = i;
         count += 1;

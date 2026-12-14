@@ -798,7 +798,7 @@ fn re_compile(es: Es&, src: i64, flags: i64) -> i64 {
     var hn: i32 = 0;
     if rp.has_names { hn = 1; }
     es.re_progs.push(hn);
-    es.re_prog_cache.insert(key, id);
+    if es.re_prog_cache.count < 4096 { es.re_prog_cache.insert(key, id); }
     return id;
 }
 recursive fn re_fix_named(es: Es&, n: i64, names: const i64[:]) {

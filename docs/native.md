@@ -391,8 +391,9 @@ cycles, recycle plain objects, arrays, functions and iterators, and compact
 property, collection, array and lexical environment storage. They recycle
 unreachable promises and release settled reactions after queueing jobs.
 Live map and set iterators retain their entries. A bounded cache reuses short strings
-and their UTF-16 data across page updates. Weak collections still retain their keys
-while the collection is reachable. Live closures, suspended generators
+and their UTF-16 data across page updates. `WeakMap` and `WeakSet` trace entries as
+ephemerons and release unreachable keys and values; `WeakRef` and `FinalizationRegistry`
+clear targets and schedule cleanup when targets die. Live closures, suspended generators
 and async functions keep their scopes. Large temporary strings from
 operations such as repeat, padding, case conversion and JSON serialization
 can release UTF-16 storage.

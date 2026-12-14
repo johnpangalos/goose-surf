@@ -914,16 +914,16 @@ const liveHandler = Object.assign(Object.create(null), {
   },
   preventExtensions() { return false; },
 });
-const liveList = (proto, compute, names) => {
+const liveList = (proto, compute, names, owner) => {
   let seen = -1, items = null;
   const t = Object.create(proto);
   hide(t, ITEMS, () => {
-    const v = $.version();
+    const v = owner ? $.childVersion(owner) : $.version();
     if (v !== seen) {
       items = compute();
       seen = v;
       if (proto === NodeList.prototype || proto === HTMLCollection.prototype)
-        $.listSnapshot(t[SELF_LIST], items, t, liveHandler, v);
+        $.listSnapshot(t[SELF_LIST], items, t, liveHandler, v, owner || null);
     }
     return items;
   });
@@ -949,13 +949,13 @@ tag(NodeList, 'NodeList');
 tag(HTMLCollection, 'HTMLCollection');
 // A list that stays as it is.
 const nodeList = a => $.list(a, NodeList.prototype);
-const liveNodes = compute => liveList(NodeList.prototype, compute);
+const liveNodes = (compute, owner) => liveList(NodeList.prototype, compute, null, owner);
 const byName = (items, k) => { if (k === '') return null; for (const e of items) if ($.attr(e, 'id') === k || ($.ns(e) === 0 && $.attr(e, 'name') === k)) return e; return null; };
 const namesIn = items => { const out = []; for (const e of items) for (const n of [$.attr(e, 'id'), $.ns(e) === 0 ? $.attr(e, 'name') : null]) if (n && !out.includes(n)) out.push(n); return out; };
-const collection = (compute, proto) => {
+const collection = (compute, proto, owner) => {
   let self;
   const items = () => itemsOf(self);
-  self = liveList(proto || HTMLCollection.prototype, compute, { get: k => byName(items(), k), all: () => namesIn(items()) });
+  self = liveList(proto || HTMLCollection.prototype, compute, { get: k => byName(items(), k), all: () => namesIn(items()) }, owner);
   return self;
 };
 const query = (root, sel, all) => {

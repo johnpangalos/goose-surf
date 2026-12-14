@@ -2247,6 +2247,16 @@ fn w_exec(
                 ROP_BR_TEST_NZ => { if (frame[w_a(ins)] & w_u16(ins)) != 0 { pc = w_imm(ins) as! i64; } },
                 ROP_I32_ROTL => { let x = frame[w_b(ins)] as! u32; let k = (frame[w_c(ins)] as! u32) & 31; frame[w_a(ins)] = (if k == 0 { x } else { (x << k) | (x >> (32 - k)) }) as u64; },
                 ROP_I32_ROTR => { let x = frame[w_b(ins)] as! u32; let k = (frame[w_c(ins)] as! u32) & 31; frame[w_a(ins)] = (if k == 0 { x } else { (x >> k) | (x << (32 - k)) }) as u64; },
+                ROP_LD32_ADD => {
+                    let e = ((frame[w_c(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    let v = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24);
+                    frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) + v) as u64;
+                },
+                ROP_I32_XOR_MUL_I => {
+                    frame[w_a(ins)] = ((((frame[w_b(ins)] ^ frame[w_c(ins)]) as! u32) * (w_imm(ins) as! u32))) as u64;
+                },
                 _ => { return WT_UNREACHABLE, fp, 0, 0; },
             }
         } else {
