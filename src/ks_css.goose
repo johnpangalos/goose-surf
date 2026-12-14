@@ -57,7 +57,7 @@ fn ns_index(es: Es&, uri: i64) -> i64 {
     return 6 + es.ns_uris.len;
 }
 fn ua_css(b: u8[>..]&) {
-    b.append("@namespace url(http://www.w3.org/1999/xhtml);\n*|style,*|script,*|title,*|desc,*|metadata{display:none}*|*:root{color:canvastext}\n");
+    b.append("@namespace url(http://www.w3.org/1999/xhtml);\nstyle,script,title,desc,metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
     b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title,source,track{display:none}@media (scripting:enabled){noscript{display:none}}\n");
     b.append("[hidden]{display:none}\n");
@@ -4647,9 +4647,102 @@ fn svg_hint_geometry(es: Es&, n: i64) {
         i = e + 1;
     }
 }
+// A unitless SVG number and the first unit following it. No advance
+// indicates a missing number. Path data can omit the next separator.
+fn svg_number(es: const Es&, start: i64, hi: i64) -> f64, i64 {
+    if start >= hi { return 0.0, start; }
+    var i = start;
+    if es.units[i] as i64 == '-' || es.units[i] as i64 == '+' { i += 1; }
+    var digits: i64 = 0;
+    while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; digits += 1; }
+    if i < hi && es.units[i] as i64 == '.' { i += 1; while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; digits += 1; } }
+    if digits == 0 { return 0.0, start; }
+    if i < hi && (es.units[i] as i64 | 32) == 'e' {
+        var e = i + 1;
+        if e < hi && (es.units[e] as i64 == '-' || es.units[e] as i64 == '+') { e += 1; }
+        if e < hi && is_digit_unit(es.units[e] as i64) { i = e; while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; } }
+    }
+    let v = units_to_num(es.units[start..i]);
+    if v - v != 0.0 { return 0.0, start; }
+    return v, i;
+}
+
+// SVG presentation transforms are unitless and may rotate around a
+// point. Translate the SVG grammar into the CSS transform list used by
+// the cascade, resolved style, box geometry and painting.
+fn svg_translate(es: Es&, out: u16[>..]&, x: f64, y: f64) {
+    push_ascii(out, "translate(");
+    num_to_units(out, x, es.buf);
+    push_ascii(out, "px, ");
+    num_to_units(out, y, es.buf);
+    push_ascii(out, "px)");
+}
+fn svg_transform_value(es: Es&, source: i64) -> i64 {
+    let a = es.strs[source];
+    var sp = SelP { pos: a.start, end: a.start + a.len };
+    var out: u16[>..] = [];
+    sp_ws(es, sp);
+    while sp.pos < sp.end {
+        let word = sp_ident(es, sp, false);
+        if word < 0 { return -1; }
+        let translate = str_eq_ascii(es, word, "translate");
+        let scale = str_eq_ascii(es, word, "scale");
+        let rotate = str_eq_ascii(es, word, "rotate");
+        let matrix = str_eq_ascii(es, word, "matrix");
+        let skew = str_eq_ascii(es, word, "skewX") || str_eq_ascii(es, word, "skewY");
+        if !translate && !scale && !rotate && !matrix && !skew { return -1; }
+        sp_ws(es, sp);
+        if sp_unit(es, sp, 0) != '(' { return -1; }
+        sp.pos += 1;
+        sp_ws(es, sp);
+        var g: f64[6] = [0.0; 6];
+        var k: i64 = 0;
+        loop {
+            if k >= 6 { return -1; }
+            let value, after = svg_number(es, sp.pos, sp.end);
+            if after == sp.pos { return -1; }
+            g[k] = value;
+            sp.pos = after;
+            k += 1;
+            let space = sp_ws(es, sp);
+            if sp_unit(es, sp, 0) == ')' { sp.pos += 1; break; }
+            if sp_unit(es, sp, 0) == ',' { sp.pos += 1; sp_ws(es, sp); }
+            else if !space { return -1; }
+        }
+        if (matrix && k != 6) || (skew && k != 1) || (rotate && k != 1 && k != 3) || ((scale || translate) && k > 2) { return -1; }
+        if out.len > 0 { out.push(' '); }
+        if translate { svg_translate(es, out, g[0], g[1]); }
+        else {
+            if rotate && k == 3 { svg_translate(es, out, g[1], g[2]); out.push(' '); }
+            let name = es.strs[word];
+            out.append(es.units[name.start..name.start + name.len]);
+            out.push('(');
+            for j in (if rotate { 1 } else { k }) {
+                if j != 0 { push_ascii(out, ", "); }
+                num_to_units(out, g[j], es.buf);
+            }
+            if rotate || skew { push_ascii(out, "deg"); }
+            out.push(')');
+            if rotate && k == 3 { out.push(' '); svg_translate(es, out, 0.0 - g[1], 0.0 - g[2]); }
+        }
+        sp_ws(es, sp);
+        if sp_unit(es, sp, 0) == ',' {
+            sp.pos += 1;
+            sp_ws(es, sp);
+            if sp.pos == sp.end { return -1; }
+        }
+    }
+    if out.len == 0 { return -1; }
+    return traced_atom(es, out[..]);
+}
 fn svg_hints(es: Es&, n: i64) {
     if es.nodes[n].attr < 0 { return; }
     svg_hint_geometry(es, n);
+    let attr = attr_get(es, n, atom(es, "transform"));
+    if attr >= 0 {
+        let value = svg_transform_value(es, attr);
+        if value >= 0 { style_hint(es, X_TRANSFORM, CVal { k: CV_STR, s: value as i32 }); }
+    }
     if es.svg_names.len == 0 {
         let t = SVG_PROPS;
         var i: i64 = 0;

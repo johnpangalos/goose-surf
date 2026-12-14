@@ -124,7 +124,7 @@ fn transform_matrix(es: Es&, b: i64) {
     tm_reset(es);
     let x = es.boxes[b];
     if es.styles[x.st].parts { transform_parts(es, x.st, x.w, x.h); }
-    if sv(es, x.st, X_TRANSFORM).k == CV_STR { transform_list(es, b); }
+    if sv(es, x.st, X_TRANSFORM).k == CV_STR { transform_list(es, x.st, x.w, x.h); }
 }
 // What the properties that each make part of a transform say, into es.tm, for
 // something w x h big.
@@ -167,14 +167,13 @@ fn transform_parts(es: Es&, st: i64, w: f64, h: f64) {
         }
     }
 }
-fn transform_list(es: Es&, b: i64) {
-    let x = es.boxes[b];
-    let v = sv(es, x.st, X_TRANSFORM);
+fn transform_list(es: Es&, st: i64, width: f64, height: f64) {
+    let v = sv(es, st, X_TRANSFORM);
     let mark = es.vt.len;
     let s = es.strs[v.s];
     css_tokens(es, s.start, s.start + s.len);
     let end = es.vt.len;
-    let fs = fs_for(es, x.st);
+    let fs = fs_for(es, st);
     for i in mark..end {
         let t = es.vt[i];
         if t.t != VT_FUNC { continue; }
@@ -188,10 +187,10 @@ fn transform_list(es: Es&, b: i64) {
         for j in m2..es.vt.len {
             let a = es.vt[j];
             if a.t == VT_CHAR || k >= 16 { continue; }
-            es.cx_st = x.st; es.cx_lh = x.st; es.cx_node = x.node;
+            es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node;
             if is_len {
-                var base = x.w;
-                if k == 1 || only_y { base = x.h; }
+                var base = width;
+                if k == 1 || only_y { base = height; }
                 if k == 2 || a.t == VT_IDENT { base = 0.0; }
                 if a.t == VT_IDENT { g[k] = -1.0; k += 1; continue; }
                 if a.t == VT_FUNC { g[k] = css_finite(css_calc_tok(es, a, fs, base)); }
@@ -2022,15 +2021,18 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
             if scr >= 0 { if col { span = es.boxes[scr].h - vedge(es, scr); } else { span = es.boxes[scr].w - hedge(es, scr); } }
             return px_text(es, s_len(es, st, p, span) / z);
         }
-        if p == X_TRANSFORM && transformed(es, b) && sv(es, st, X_TRANSFORM).k == CV_STR {
-            tm_reset(es);
-            transform_list(es, b);
-            let u0 = es.units.len;
-            units_ascii(es, "matrix(");
-            for i in 6 { if i > 0 { units_ascii(es, ", "); } units_num(es, if i > 3 { es.tm[i] / z } else { es.tm[i] }); }
-            units_ascii(es, ")");
-            return str_from_tail(es, u0);
-        }
+    }
+    if p == X_TRANSFORM && !pseudo && sv(es, st, p).k == CV_STR {
+        // A non-replaced inline has no transform reference box. Its
+        // computed transform still resolves to a matrix for CSSOM.
+        let box = b >= 0 && es.boxes[b].kind != BX_INLINE;
+        tm_reset(es);
+        transform_list(es, st, if box { es.boxes[b].w } else { 0.0 }, if box { es.boxes[b].h } else { 0.0 });
+        let u0 = es.units.len;
+        units_ascii(es, "matrix(");
+        for i in 6 { if i > 0 { units_ascii(es, ", "); } units_num(es, if i > 3 { es.tm[i] / z } else { es.tm[i] }); }
+        units_ascii(es, ")");
+        return str_from_tail(es, u0);
     }
     if (p == X_GRID_TEMPLATE_COLUMNS || p == X_GRID_TEMPLATE_ROWS) && b >= 0 && !pseudo && bx_grid(es, b) >= 0 { return grid_resolved(es, b, p == X_GRID_TEMPLATE_ROWS); }
     let v = sv(es, st, p);
@@ -2483,8 +2485,17 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     let n = node_of(es, a0);
     if n < 0 { return v_undef(), true; }
-    if id == 1450 && es.nodes[n].ns == 1 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].box < 0 { let r = node_rect(es, n); return rect_array(es, r.x, r.y, r.w, r.h), true; }
-    if id == 1450 { let r = node_rect(es, n); let x = snap(r.x); let y = snap(r.y); return rect_array(es, x, y, snap(r.x + r.w) - x, snap(r.y + r.h) - y), true; }
+    if id == 1450 {
+        let r = node_rect(es, n);
+        let b = es.nodes[n].box;
+        // A transformed quad need not align to the layout grid. Keep
+        // the same fractional edges as getClientRects() after projection.
+        if (b >= 0 && bx_tf(es, b) >= 0) || (b < 0 && es.nodes[n].ns == 1 && es.nodes[n].kind == NK_ELEMENT) {
+            return rect_array(es, r.x, r.y, r.w, r.h), true;
+        }
+        let x = snap(r.x); let y = snap(r.y);
+        return rect_array(es, x, y, snap(r.x + r.w) - x, snap(r.y + r.h) - y), true;
+    }
     if id == 1529 {
         if truthy(es, a2) {
             // how far it has stuck

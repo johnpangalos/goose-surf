@@ -1122,18 +1122,10 @@ fn path_data(es: Es&, lo: i64, hi: i64) {
                 i += 1;
                 continue;
             }
-            let a = i;
-            if es.units[i] as i64 == '-' || es.units[i] as i64 == '+' { i += 1; }
-            var digits: i64 = 0;
-            while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; digits += 1; }
-            if i < hi && es.units[i] as i64 == '.' { i += 1; while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; digits += 1; } }
-            if digits == 0 { return; }
-            if i < hi && (es.units[i] as i64 | 32) == 'e' {
-                var e = i + 1;
-                if e < hi && (es.units[e] as i64 == '-' || es.units[e] as i64 == '+') { e += 1; }
-                if e < hi && is_digit_unit(es.units[e] as i64) { i = e; while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; } }
-            }
-            n[k] = units_to_num(es.units[a..i]);
+            let value, after = svg_number(es, i, hi);
+            if after == i { return; }
+            n[k] = value;
+            i = after;
         }
         var dx = 0.0; var dy = 0.0;
         if rel { dx = x; dy = y; }

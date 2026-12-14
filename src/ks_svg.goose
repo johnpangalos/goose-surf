@@ -216,12 +216,7 @@ fn svg_transform(es: Es&, n: i64, st: i64) {
         pm_mul(es, 1.0, 0.0, 0.0, 1.0, ox, oy);
         pm_list(es, s.start, s.start + s.len, fs, es.svg_w, es.svg_h);
         pm_mul(es, 1.0, 0.0, 0.0, 1.0, 0.0 - ox, 0.0 - oy);
-        return;
     }
-    let a = attr_get(es, n, atom(es, "transform"));
-    if a < 0 { return; }
-    let s = es.strs[a];
-    pm_list(es, s.start, s.start + s.len, 16.0, 0.0, 0.0);
 }
 // The element of n's tree with the id that es.units[lo..hi] has after a '#'.
 fn svg_ref(es: Es&, n: i64, lo0: i64, hi0: i64) -> i64 {

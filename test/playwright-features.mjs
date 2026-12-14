@@ -884,6 +884,34 @@ T.gridLines = async ({page}) => {
     ['subgrid [] [a b] [a b] [] []', 24],
   ]);
 };
+T.svgTransforms = async ({page}) => {
+  await page.setContent(`<!doctype html><style>body{margin:0}svg{display:block}</style>
+    <svg width="200" height="100" transform="rotate(45,10,20)">
+      <g transform="translate(10 20)"><rect width="20" height="10" x="4" y="3" fill="green"></rect></g>
+    </svg><span style="transform:translate(50%,50%)">text</span>`);
+  const result = await page.evaluate(() => {
+    const svg = document.querySelector('svg'), g = svg.querySelector('g'), rect = g.firstElementChild;
+    const position = () => {
+      const {x,y} = rect.getBoundingClientRect();
+      return [x, y, document.elementFromPoint(x+1,y+1) === rect];
+    };
+    const width = Math.round(svg.getBoundingClientRect().width * 1000);
+    const matrix = getComputedStyle(svg).transform;
+    svg.style.transform = 'none';
+    const translated = position();
+    g.style.transform = 'none';
+    const reset = position();
+    g.style.removeProperty('transform');
+    const restored = position();
+    g.setAttribute('transform','translate(10px,20px)');
+    return [width, matrix, translated, reset, restored, getComputedStyle(g).transform,
+            getComputedStyle(document.querySelector('span')).transform];
+  });
+  assert.deepEqual(result, [
+    212132, 'matrix(0.707107, 0.707107, -0.707107, 0.707107, 17.0711, -1.2132)',
+    [14,23,true], [4,3,true], [14,23,true], 'none', 'matrix(1, 0, 0, 1, 0, 0)'
+  ]);
+};
 T.svgDimensions = async ({page}) => {
   // Even a zero-size drawing decodes. Compare the DOM dimensions with
   // layout on both sides of a change to the grid item's alignment.
