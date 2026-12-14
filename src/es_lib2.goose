@@ -442,11 +442,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             let n, ok2 = to_number(es, a0);
             let c = to_integer_f(n);
             if c < 0.0 || c == 1.0 / 0.0 { throw_range(es, "Invalid count value"); return v_undef(), false; }
-            let cnt = c as! i64;
-            if cnt * len > 200000000 { throw_range(es, "Invalid string length"); return v_undef(), false; }
-            let st = es.units.len;
-            for k in cnt { for i in len { es.units.push(es.units[es.strs[s].start + i]); } }
-            return v_str(js_tail(es, st)), true;
+            return repeat_text(es, s, c);
         },
         435 => {
             let mark = es.ktmp.len;

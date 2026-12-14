@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const deps = process.env.KITESURF_TEST_DEPS ?? join(process.env.HOME, '.cache/kitesurf-goose-deps');
 const { chromium } = createRequire(deps + '/')('playwright-core');
 const host = spawn(process.env.KS_HOST ?? 'out/ks-serve', ['--port', '0'], {
-  env: { ...process.env, KS_MAX_ENGINES: '1', KS_MAX_PAGE_BYTES: '32768' },
+  env: { ...process.env, KS_MAX_ENGINES: '2', KS_MAX_PAGE_BYTES: '32768' },
   stdio: ['ignore', 'pipe', 'inherit']
 });
 let browser;
@@ -17,6 +17,8 @@ try {
   browser = await chromium.connectOverCDP(/ws:\S+/.exec(String(line))[0]);
   const context = browser.contexts()[0];
   const page = await context.newPage();
+  const peer = await context.newPage();
+  await peer.evaluate(() => { window.answer = 42; });
   await assert.rejects(context.newPage(), /Cannot start page engine/);
   assert.equal(await page.evaluate(() => 6 * 7), 42);
 
@@ -26,9 +28,20 @@ try {
       assert.rejects(action(), /Target crashed/)
     ]);
   }
-  await checkCrash(page, () => page.evaluate(() => 'x'.repeat(54000)));
+  // One protocol line includes the envelope and JSON escapes, in UTF-8.
+  const [plain, escaped] = await Promise.all([
+    page.evaluate(() => Array(8193).join('雪')),
+    page.evaluate(() => 'a"\n'.repeat(5000))
+  ]);
+  assert.equal(plain, '雪'.repeat(8192));
+  assert.equal(escaped, 'a"\n'.repeat(5000));
+  assert.equal(await page.evaluate(() => 6 * 7), 42);
+  // Even though the string alone fits, the serialized reply exceeds 32 KiB.
+  await checkCrash(page, () => page.evaluate(() => 'x'.repeat(32768)));
+  assert.equal(await peer.evaluate(() => window.answer), 42);
   const next = await context.newPage();
   await checkCrash(next, () => next.evaluate(s => s.length, 'x'.repeat(54000)));
+  assert.equal(await peer.evaluate(() => window.answer), 42);
   const recovered = await context.newPage();
   assert.equal(await recovered.evaluate(() => 6 * 7), 42);
   console.log('Native engine limit, oversized replies and requests, and recovery passed');

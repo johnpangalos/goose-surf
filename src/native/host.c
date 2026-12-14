@@ -137,7 +137,8 @@ typedef struct {
     int id, fd, pidfd;
     guint reader, writer;
     GString *input, *output;
-    GBytes *image;
+    GBytes *reply;
+    gboolean string_reply;
     gboolean started;
 } Page;
 static void drop_page(gpointer p) {
@@ -148,27 +149,37 @@ static void drop_page(gpointer p) {
         syscall(SYS_pidfd_send_signal, page->pidfd, SIGKILL, NULL, 0);
         close(page->pidfd);
     }
-    g_clear_pointer(&page->image, g_bytes_unref);
+    g_clear_pointer(&page->reply, g_bytes_unref);
     close(page->fd);
     g_string_free(page->input, TRUE);
     g_string_free(page->output, TRUE);
     g_free(page);
 }
-// A large image is already encoded and framed by the page. Keep one pending
-// reply per engine outside the string arena until the CDP envelope is ready.
-// The ordinary JS path remains available for subframe compositing.
+// Keep one large payload per engine outside the string arena until the CDP
+// header is ready. Only forward a single, unescaped string. Other replies
+// (including exceptions with extra fields) still go through the JSON parser.
+static gboolean plain_text(const char *data, gsize n) {
+    for (gsize i = 0; i < n; i++)
+        if ((unsigned char)data[i] < 32 || data[i] == '"' || data[i] == '\\') return FALSE;
+    return g_utf8_validate(data, n, NULL);
+}
+static const char image_prefix[] = ",\"result\":{\"data\":\"";
+static const char string_prefix[] = ",\"result\":{\"result\":{\"type\":\"string\",\"value\":\"";
 static void page_message(Page *page, const char *line, gsize len) {
-    if (len >= 4096 && !page->image && g_str_has_prefix(line, "{\"id\":")) {
+    if (len >= 4096 && !page->reply && g_str_has_prefix(line, "{\"id\":")) {
         const char *id = line + 6, *sep = id;
         while (g_ascii_isdigit(*sep)) sep++;
-        const char prefix[] = ",\"result\":{\"data\":\"";
-        if (sep > id && sep - id < 16 && g_str_has_prefix(sep, prefix) &&
-            !memcmp(line + len - 3, "\"}}", 3)) {
-            const char *data = sep + sizeof(prefix) - 1;
-            gsize n = line + len - 3 - data;
-            if (strspn(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") == n) {
-                page->image = g_bytes_new(data, n);
-                post(8, page->id, g_bytes_new(id, sep - id));
+        if (sep > id && sep - id < 16) {
+            gboolean text = g_str_has_prefix(sep, string_prefix);
+            const char *suffix = text ? "\"}}}" : "\"}}";
+            const char *end = line + len - strlen(suffix);
+            const char *data = sep + (text ? sizeof(string_prefix) : sizeof(image_prefix)) - 1;
+            gsize n = end - data;
+            if ((text || g_str_has_prefix(sep, image_prefix)) && !memcmp(end, suffix, strlen(suffix)) &&
+                (text ? plain_text(data, n) : strspn(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") == n)) {
+                page->reply = g_bytes_new(data, n);
+                page->string_reply = text;
+                post(text ? 16 : 8, page->id, g_bytes_new(id, sep - id));
                 return;
             }
         }
@@ -200,7 +211,11 @@ static gboolean receive_line(int fd, GIOCondition cond, gpointer p) {
                 page->pidfd = syscall(SYS_pidfd_open, pid, 0);
             page->started = TRUE;
         } else if (len) page_message(page, in->str, len);
-        g_string_erase(in, 0, len + 1);
+        if (len >= (1 << 20)) {
+            page->input = g_string_new_len(end + 1, in->len - len - 1);
+            g_string_free(in, TRUE);
+            in = page->input;
+        } else g_string_erase(in, 0, len + 1);
         start = 0;
     }
     if (in->len > max_page_bytes) return page_ended(page);
@@ -724,8 +739,8 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     }
     if (op == 14 || op == 15) {
         Page *page = g_hash_table_lookup(pages, KEY(id));
-        if (!page || !page->image) return -1;
-        current.data = g_steal_pointer(&page->image);
+        if (!page || !page->reply) return -1;
+        current.data = g_steal_pointer(&page->reply);
         if (op == 15) return -2;
         // A decimal connection number followed by a serialized CDP header.
         g_autofree char *header = g_strndup(data.data, data.len);
@@ -733,11 +748,11 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         int client = strtol(header, &end, 10);
         SoupWebsocketConnection *ws = g_hash_table_lookup(clients, KEY(client));
         if (ws && *end == '{' && soup_websocket_connection_get_state(ws) == SOUP_WEBSOCKET_STATE_OPEN) {
-            GString *out = g_string_sized_new(payload_size() + data.len + 32);
+            GString *out = g_string_sized_new(payload_size() + data.len + sizeof(string_prefix) + 4);
             g_string_append_len(out, end, strlen(end) - 1);
-            g_string_append(out, ",\"result\":{\"data\":\"");
+            g_string_append(out, page->string_reply ? string_prefix : image_prefix);
             g_string_append_len(out, g_bytes_get_data(current.data, NULL), payload_size());
-            g_string_append(out, "\"}}");
+            g_string_append(out, page->string_reply ? "\"}}}" : "\"}}");
             GBytes *frame = g_string_free_to_bytes(out);
             soup_websocket_connection_send_message(ws, SOUP_WEBSOCKET_DATA_TEXT, frame);
             g_bytes_unref(frame);

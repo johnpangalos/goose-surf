@@ -1841,7 +1841,31 @@ recursive fn merge_sort(es: Es&, vb: i64, tb: i64, lo: i64, hi: i64, cmp: Val) -
     return true;
 }
 
+// A compact array containing only holes produces one separator per gap.
+// Share the allocation limit and copy loop with String.prototype.repeat.
+fn repeat_text(es: Es&, s: i64, count: f64) -> Val, bool {
+    let text = es.strs[s];
+    if text.len == 0 || count == 0.0 { return v_str(A_EMPTY), true; }
+    if count * (text.len as f64) > 200000000.0 { throw_range(es, "Invalid string length"); return v_undef(), false; }
+    let size = (count as! i64) * text.len;
+    let start = es.units.len;
+    es.units.resize(start + size, 0);
+    es.units[start..start + text.len].copy_from(es.units[text.start..text.start + text.len]);
+    var used = text.len;
+    while used < size {
+        let n = if used < size - used { used } else { size - used };
+        es.units[start + used..start + used + n].copy_from(es.units[start..start + n]);
+        used += n;
+    }
+    return v_str(js_tail(es, start)), true;
+}
+
 recursive fn join_array(es: Es&, o: Val, sep: i64, len: i64, locale: bool, locales: Val, options: Val) -> Val, bool {
+    if len > 1 && o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY && el_uniform(es, o.r) &&
+        es.els[es.objs[o.r].el_start] == PV_HOLE && es.objs[o.r].count == 0 && es.objs[o.r].seed_idx < 0 &&
+        es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es) {
+        return repeat_text(es, sep, (len - 1) as f64);
+    }
     let mark = es.ktmp.len;
     var dense = !locale && o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY && es.objs[o.r].el_len <= es.objs[o.r].el_cap &&
         es.objs[o.r].count == 0 && es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es);

@@ -41,3 +41,20 @@ T(() => {
   const map = new Proxy(arr, {get(a, key) { return key === 'join' ? null : a[key]; }});
   return [arr.sort(), Object.keys(arr), Object.keys(sorted), Array.prototype.toString.call(map)];
 });
+// The length is captured before coercing the separator, but the coercion
+// can make a previously empty slot observable.
+T(() => {
+  const a = Array(8193);
+  const empty = a.join('🌊-');
+  const mutated = a.join({toString() {
+    Object.defineProperty(a, 4096, {get() { return 'middle'; }});
+    return '';
+  }});
+  return [empty.length, empty.slice(-6), mutated];
+});
+T(() => {
+  const a = Array(8193);
+  const before = a.join('');
+  Array.prototype[4000] = 'inherited';
+  try { return [before, a.join('')]; } finally { delete Array.prototype[4000]; }
+});
