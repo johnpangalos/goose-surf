@@ -384,6 +384,8 @@ const NS_SELECTED: i64 = 4;
 const NS_SEL_DIRTY: i64 = 8;
 const NS_SCRIPT_DONE: i64 = 16;
 const NS_INDETERMINATE: i64 = 32;
+const NS_FORM_ASSOC: i64 = 64;
+const NS_XML_DOC: i64 = 32768; // document or detached subtree owned by an XML document
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
 struct DAttr { name: i32, val: i32, resolved: i32 = -1, next: i32 = -1, ns: i32 = 0, local: i32 = -1 }
 struct ParseChange { parent: i64, node: i64, prev: i64, next: i64, added: bool }
@@ -844,6 +846,7 @@ root struct Es {
     web_methods: i64 = -1,    // private stateless bindings shared by all page realms
     // Bound once by the trusted prelude before the first page command.
     dom_watch: i64 = -1, dom_document: i64 = -1,
+    has_xml_docs: bool = false,
     prelude: i64 = -1,        // template of the prelude
     parsers: i64[>..] = [],   // stacks of the parsers of documents not shown
     compile_world: i64 = 0,

@@ -1419,7 +1419,7 @@ fn make_time(y: f64, mo: f64, d: f64, h: f64, mi: f64, s: f64, ms: f64) -> f64 {
     let days = days_from_civil(ym, mn + 1, 1) as f64 + trunc_f(d) - 1.0;
     let t = days * 86400000.0 + trunc_f(h) * 3600000.0 + trunc_f(mi) * 60000.0 + trunc_f(s) * 1000.0 + trunc_f(ms);
     if abs(t) > 8.64e15 { return 0.0 / 0.0; }
-    return t;
+    return t + 0.0;
 }
 struct DateParts { y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64, ms: i64, wd: i64 }
 fn date_parts(t: f64) -> DateParts {
@@ -1627,7 +1627,7 @@ recursive fn native_date(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 let pv, ok2 = to_primitive(es, a0, 0);
                 if !ok2 { return v_undef(), false; }
                 if pv.k == VK_STR { t = date_parse(es, pv.r); }
-                else { let n, ok3 = to_number(es, pv); if !ok3 { return v_undef(), false; } t = n; if abs(t) > 8.64e15 { t = 0.0 / 0.0; } else { t = trunc_f(t); } }
+                else { let n, ok3 = to_number(es, pv); if !ok3 { return v_undef(), false; } t = n; if abs(t) > 8.64e15 { t = 0.0 / 0.0; } else { t = trunc_f(t) + 0.0; } }
             }
         } else if argc > 1 {
             let pb = es.sp;

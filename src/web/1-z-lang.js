@@ -252,8 +252,16 @@ adds(G.Math, {
   replace('queueMicrotask', function queueMicrotask(f) { checkGlobal(this); need(1, arguments, "'queueMicrotask' on 'Window'"); if (typeof f !== 'function') throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'."); soon(() => { f(); }); });
   replace('btoa', function (s) { checkGlobal(this); need(1, arguments, "'btoa' on 'Window'"); s = str(s); try { return btoa(s); } catch { fail('InvalidCharacterError', "Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range."); } });
   replace('atob', function (s) { checkGlobal(this); need(1, arguments, "'atob' on 'Window'"); s = str(s).replace(/[\t\n\f\r ]+/g, ''); if (s.length % 4 === 0) s = s.replace(/==?$/, ''); if (s.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(s)) fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); try { return atob(s); } catch { fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); } });
-  replace('setTimeout', function setTimeout(fn, delay, ...a) { checkGlobal(this); return st(fn, delay, ...a); });
-  replace('setInterval', function setInterval(fn, delay, ...a) { checkGlobal(this); return si(fn, delay, ...a); });
+  // Check the original receiver before converting a handler to a string.
+  for (const [name, raw] of [['setTimeout',st],['setInterval',si]]) {
+    replace(name, { [name](handler, timeout = 0, ...args) {
+      checkGlobal(this);
+      need(1, arguments, "'" + name + "'");
+      if (typeof handler === 'function') return raw(handler, timeout, ...args);
+      const code = str(handler);
+      return raw(() => { if (!K.scriptsDisabled && (!K.evalAllowed || K.evalAllowed())) (0, G.eval)(code); }, timeout);
+    } }[name]);
+  }
   replace('clearTimeout', function clearTimeout(id) { checkGlobal(this); return ct(id); });
   replace('clearInterval', function clearInterval(id) { checkGlobal(this); return ci(id); });
   for (const k of ['atob', 'btoa']) Object.defineProperty(G[k], 'name', { value: k, configurable: true });

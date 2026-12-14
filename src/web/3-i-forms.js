@@ -44,7 +44,10 @@ const labelable = c => $.ns(c) === 0 && (LABELABLE.includes($.name(c)) ? $.name(
 const formAssociated = c => { const d = customs.get(customName(c)); return !!(d && d.formAssociated); };
 const labelsOf = n => (labelable(n) ? cached(n, 'labels', () => liveList(NodeList.prototype, () => {
   if (!labelable(n)) return [];
-  const out = $.query($.root(n), 'label', true).filter(l => $.ns(l) === 0 && labelControl(l) === n);
+  const root = $.root(n);
+  const labels = $.query(root, 'label', true);
+  if ($.kind(root) === 1 && $.ns(root) === 0 && $.name(root) === 'label') labels.unshift(root);
+  const out = labels.filter(l => $.ns(l) === 0 && labelControl(l) === n);
   if (K.shadows) {
     let cur = n;
     while (cur) {

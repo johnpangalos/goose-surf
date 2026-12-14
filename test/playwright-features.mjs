@@ -8706,6 +8706,47 @@ T.focusAndAccessKey = async ({ page }) => {
     return [afterFocus, fr.contentDocument.activeElement.tagName];
   }), [['fr', 'adopted'], 'BODY']);
 };
+T.mediaTrackLifecycle = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    const video = document.createElement('video'), track = document.createElement('track');
+    const tracks = video.textTracks, events = [];
+    track.default = true;
+    const record = e => events.push([e.type, track.track.mode]);
+    tracks.addEventListener('addtrack',record);
+    for (const type of ['play','waiting','pause']) video.addEventListener(type,record);
+    const waiting = new Promise(resolve => video.addEventListener('waiting',resolve,{once:true}));
+    video.appendChild(track);
+    const initial = [tracks.length,tracks[0] === track.track,track.track.cues,video.paused];
+    const pending = video.play().then(()=>'resolved',e=>e.name);
+    await waiting;
+    const playing = [video.paused,track.track.cues.length];
+    video.pause();
+    const result = await pending;
+    const removed = new Promise(resolve => tracks.addEventListener('removetrack',e=>resolve(e.track === track.track),{once:true}));
+    track.remove();
+    return [initial,events,playing,result,video.paused,tracks.length,await removed];
+  });
+  assert.deepEqual(values,[[1,true,null,true],
+    [['addtrack','disabled'],['play','showing'],['waiting','showing'],['pause','showing']],
+    [false,0],'AbortError',true,0,true]);
+};
+T.adoptedAttributeCase = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const doc = document.implementation.createDocument(null, 'root');
+    const a = doc.createElementNS('http://www.w3.org/1999/xhtml','a');
+    a.setAttribute('rel','NEXT');
+    const test = el => el.matches('[rel=next]');
+    const states = [test(a),test(a.cloneNode())];
+    doc.documentElement.appendChild(a);
+    states.push(test(a),test(document.importNode(a)));
+    document.body.appendChild(a);
+    states.push(test(a));
+    a.remove();
+    states.push(test(a),test(doc.adoptNode(a)));
+    return states;
+  });
+  assert.deepEqual(values,[false,false,false,true,true,true,false]);
+};
 T.mediaEmulation = async ({ page, context }) => {
   await page.goto(base + '/');
   await page.setContent(`<style>

@@ -1016,7 +1016,9 @@ fn bl_may(es: Es&, rule: i64) -> bool {
 fn is_css_space(c: i64) -> bool { return c == 32 || c == 9 || c == 10 || c == 13 || c == 12; }
 
 fn sel_attr(es: const Es&, n: i64, lower: i64, op: i64, val: i64, d: i64) -> bool {
-    let html = es.nodes[n].ns == 0;
+    // Connected nodes follow their current document, even after adoption.
+    let html = es.nodes[n].ns == 0 && (!es.has_xml_docs ||
+        (es.nodes[node_root(es, n)].state & (NS_XML_DOC as u16)) == 0);
     var name = lower;
     if !html { name = d / 256; }
     let ci = (d & AS_FOLD) != 0 || ((d & AS_HTML) != 0 && html);
@@ -1164,7 +1166,7 @@ recursive fn sel_nth(es: Es&, n: i64, a: i64, b: i64, kind: i64, of: i64, scope:
 }
 fn is_disableable(es: const Es&, n: i64) -> bool {
     let nm = es.nodes[n].name;
-    return es.nodes[n].ns == 0 && (nm == A_BUTTON || nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA || nm == A_OPTION || nm == A_OPTGROUP || nm == A_FIELDSET);
+    return es.nodes[n].ns == 0 && (nm == A_BUTTON || nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA || nm == A_OPTION || nm == A_OPTGROUP || nm == A_FIELDSET || (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0);
 }
 fn node_disabled(es: const Es&, n: i64) -> bool {
     if !is_disableable(es, n) { return false; }

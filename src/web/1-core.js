@@ -130,7 +130,7 @@ const trustGetter = { get isTrusted() { return this[EV].trusted; } };
 const isTrusted = { get: Object.getOwnPropertyDescriptor(trustGetter, 'isTrusted').get, enumerable: true, configurable: false };
 const HIT_PSEUDO = $.symbol('hit pseudo');
 class Event {
-  constructor(type, init) {
+  constructor(type, init = undefined) {
     if (arguments.length === 0) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present.");
     if (init !== undefined && init !== null && typeof init !== 'object' && typeof init !== 'function') throw new TypeError(`Failed to construct 'Event': The provided value is not of type 'EventInit'.`);
     init = init || {};
@@ -171,7 +171,7 @@ class Event {
   get eventPhase() { return this[EV].phase; }
   stopPropagation() { this[EV].stop = true; }
   get cancelBubble() { return this[EV].stop; }
-  set cancelBubble(v) { if (v) this[EV].stop = true; }
+  set cancelBubble(v) { const e = this[EV]; if (!e) throw new TypeError('Illegal invocation'); if (v) e.stop = true; }
   stopImmediatePropagation() { this[EV].stop = true; this[EV].now = true; }
   get bubbles() { return this[EV].bubbles; }
   get cancelable() { return this[EV].cancelable; }
@@ -675,7 +675,7 @@ const addListener = (t, type, l) => {
 const LEFT_DOC = $.symbol('document left');
 const inactiveTarget = t => K.realms && ($.isNode(t) ? docOf(t)[LEFT_DOC] : K.left);
 class EventTarget {
-  addEventListener(type, cb, opts) {
+  addEventListener(type, cb, opts = undefined) {
     const t = checkET(this);
     need(2, arguments, "'addEventListener' on 'EventTarget'");
     const key = str(type);
@@ -691,7 +691,7 @@ class EventTarget {
     addListener(t, key, l);
     if (signal) onAbort(signal, () => { if (!l.gone) removeListener(t, key, l); });
   }
-  removeEventListener(type, cb, opts) {
+  removeEventListener(type, cb, opts = undefined) {
     const t = checkET(this);
     need(2, arguments, "'removeEventListener' on 'EventTarget'");
     const key = str(type);

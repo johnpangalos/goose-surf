@@ -606,9 +606,9 @@ class FormData {
   constructor(form = undefined, submitter = null) {
     hide(this, '_l', []);
     if (form === undefined) return;
-    if (!$.isNode(form) || !(form instanceof G.HTMLFormElement)) throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
+    if (!$.isNode(form) || $.kind(form) !== 1 || $.ns(form) !== 0 || $.name(form) !== 'form') throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
     if (submitter !== null && submitter !== undefined) {
-      if (!(submitter instanceof HTMLElement)) throw new TypeError("Failed to construct 'FormData': parameter 2 is not of type 'HTMLElement'.");
+      if (!$.isNode(submitter) || $.kind(submitter) !== 1 || $.ns(submitter) !== 0) throw new TypeError("Failed to construct 'FormData': parameter 2 is not of type 'HTMLElement'.");
       if (!isSubmitButton(submitter)) throw new TypeError("Failed to construct 'FormData': The specified element is not a submit button.");
       if (formOf(submitter) !== form) fail('NotFoundError', "Failed to construct 'FormData': The specified element is not owned by this form element.");
     }

@@ -152,17 +152,6 @@ Object.defineProperties(G.visualViewport, {
   Object.defineProperty(c, Symbol.toStringTag, { value: 'console', configurable: true });
 }
 roGetter('crossOriginIsolated', () => !!K.crossOriginIsolated);
-for (const name of ['setTimeout', 'setInterval']) {
-  const raw = G[name];
-  const fn = { [name](handler, timeout = 0, ...args) {
-    if (arguments.length < 1) throw new TypeError(`Failed to execute '${name}': 1 argument required, but only 0 present.`);
-    if (typeof handler === 'function') return raw(handler, timeout, ...args);
-    const code = str(handler);
-    return raw(() => { if (!K.scriptsDisabled && (!K.evalAllowed || K.evalAllowed())) (0, G.eval)(code); }, timeout);
-  } }[name];
-  Object.defineProperty(fn, 'length', { value: 1, configurable: true });
-  expose(name, fn);
-}
 class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return !K.offline; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return K.touchPoints || 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
 tag(Navigator, 'Navigator');
 const navigatorObj = Object.create(Navigator.prototype);
@@ -471,7 +460,7 @@ const ctorFor = (name, as, make) => {
 };
 expose('Image', ctorFor('HTMLImageElement', 'Image', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
 expose('Option', ctorFor('HTMLOptionElement', 'Option', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));
-expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) a.setAttribute('src', str(s)); return a; }));
+expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) { a.setAttribute('src', str(s)); queueTask(() => fireSimple(a, 'loadstart')); } return a; }));
 
 // ------------------------------------------------- storage and cookies
 const STORE_LOCAL = $.symbol('store local');
@@ -1822,7 +1811,7 @@ K.start = (url, html, o) => {
   K.contentType = o.type || 'text/html';
   K.charset = o.charset || 'UTF-8';
   if (XML_TYPES.test(K.contentType)) {
-    domWatch[4] = true; K.xmlDocs = K.mainXML = true;
+    domWatch[4] = true; K.xmlDocs = K.mainXML = true; $.setState(document, $.state(document) | XML_OWNER);
     Object.setPrototypeOf(document, XMLDocument.prototype);
     parser.rest = '';
     $.quirks(false);

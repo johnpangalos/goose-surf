@@ -59,7 +59,7 @@ el('HTMLObjectElement', 'object', 'data:u type', {
 el('HTMLEmbedElement', 'embed', 'src:u type');
 el('HTMLMenuElement', 'menu');
 el('HTMLCanvasElement', 'canvas');
-const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', { play() { return Promise.reject(new DOMException('media is not supported', 'NotSupportedError')); }, pause() {}, load() {}, canPlayType() { return ''; }, get paused() { return true; }, get currentTime() { return 0; }, get duration() { return NaN; }, get readyState() { return 0; } });
+const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', { play() { return K.playMedia(this); }, pause() { K.pauseMedia(this); }, load() { K.pauseMedia(this); }, canPlayType() { return ''; }, get paused() { return !this[MEDIA_WAIT]; }, get currentTime() { return 0; }, get duration() { return NaN; }, get readyState() { return 0; } });
 el('HTMLVideoElement', 'video', 'poster:u width:n height:n', null, HTMLMediaElement);
 el('HTMLAudioElement', 'audio', '', null, HTMLMediaElement);
 // Live collections of an element, kept so that asking again gives the same one.
@@ -371,7 +371,28 @@ class Document extends Node {
   get scripts() { return cached(this, 'scripts', () => collection(() => $.query(this, 'script', true))); }
   get anchors() { return cached(this, 'anchors', () => collection(() => $.query(this, 'a[name]', true))); }
   get applets() { return cached(this, 'applets', () => collection(() => [])); }
-  get all() { return cached(this, 'all', () => collection(() => $.query(this, '*', true))); }
+  get all() {
+    return cached(this, 'all', () => {
+      const ALL_NAMED = new Set(['a', 'button', 'embed', 'form', 'frame', 'frameset', 'iframe', 'img', 'input', 'map', 'meta', 'object', 'select', 'textarea']);
+      let self;
+      const items = () => itemsOf(self);
+      const get = k => {
+        if (k === '') return null;
+        const hits = items().filter(e => $.attr(e, 'id') === k || ($.ns(e) === 0 && ALL_NAMED.has($.name(e)) && $.attr(e, 'name') === k));
+        return hits.length === 0 ? null : hits.length === 1 ? hits[0] : collection(() => hits);
+      };
+      const all = () => {
+        const out = [];
+        for (const e of items()) {
+          const id = $.attr(e, 'id'); if (id && !out.includes(id)) out.push(id);
+          if ($.ns(e) === 0 && ALL_NAMED.has($.name(e))) { const nm = $.attr(e, 'name'); if (nm && !out.includes(nm)) out.push(nm); }
+        }
+        return out;
+      };
+      self = liveList(HTMLCollection.prototype, () => $.query(this, '*', true), { get, all });
+      return self;
+    });
+  }
   getElementsByName(n) { n = str(n); return cached(this, 'name ' + n, () => liveNodes(() => $.query(this, '[name]', true).filter(e => $.ns(e) === 0 && $.attr(e, 'name') === n))); }
   get currentScript() { return docInfo(this) ? null : K.currentScript || null; }
   get defaultView() { return K.left || docInfo(this) ? null : G; }

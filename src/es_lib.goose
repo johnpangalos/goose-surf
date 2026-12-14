@@ -868,6 +868,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
         let copy = descriptor_object(es, d);
         let r, called = call3(es, trap, v_obj(handler), v_obj(target), key_to_val(es, key), v_obj(copy));
         if !called || !truthy(es, r) { return false, called; }
+        if es.objs[o].c == -2 { return true, true; }
         let current, got = from_property_descriptor(es, target, key);
         if !got { return false, false; }
         let ext, checked = is_extensible(es, target);

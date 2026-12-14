@@ -49,8 +49,25 @@ const docOf = n => {
   }
 };
 const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document ? !!K.mainXML : /^(text\/xml|application\/xml|[^;]*\+xml)$/i.test(d.contentType || ''));
-const own2 = (n, d) => { if (d !== G.document) hide(n, OWNER, d); return n; };
-const newDocument = (proto, info) => { domWatch[4] = true; K.docs = true; if (info.xml) K.xmlDocs = true; const d = $.create(9); Object.setPrototypeOf(d, proto); hide(d, DOC, info); if (K.located) K.located(d); return d; };
+const XML_OWNER = 32768; // NS_XML_DOC, independent of :tool-form-active.
+const markXML = (n, d) => {
+  const state = $.state(n), next = isXML(d) ? state | XML_OWNER : state & ~XML_OWNER;
+  if (state !== next) $.setState(n,next);
+};
+const own2 = (n, d) => {
+  if (d !== G.document) hide(n, OWNER, d);
+  if (K.xmlDocs && isXML(d)) $.setState(n, $.state(n) | XML_OWNER);
+  return n;
+};
+const newDocument = (proto, info) => {
+  domWatch[4] = true; K.docs = true;
+  const d = $.create(9);
+  if (info.xml) { K.xmlDocs = true; $.setState(d,XML_OWNER); }
+  Object.setPrototypeOf(d, proto);
+  hide(d, DOC, info);
+  if (K.located) K.located(d);
+  return d;
+};
 // Does an element go by HTML's rules for names?
 const htmlNames = n => $.ns(n) === 0 && !(K.xmlDocs && isXML(docOf(n)));
 const textIn = (d, s) => { const t = $.create(3); if (s !== '') $.setData(t, s); return d === G.document ? t : own2(t, d); };
@@ -129,6 +146,7 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
     if (batch) for (const el of customTree(c)) ceQueue(batch, el, 'adoptedCallback', [from, docOf(parent)]);
   }
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
+  if (name === 'video' || name === 'audio') K.syncTextTracks(parent);
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
   if ($.connected(parent)) inserted(list,batch,moving);
@@ -146,7 +164,9 @@ const removeNode = (node, quiet, batch, moving = false) => {
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
+  if ($.kind(node) === 1 && $.name(node) === 'track' && parent instanceof HTMLMediaElement) K.syncTextTracks(parent);
   if ($.kind(parent) === 1 && $.name(parent) === 'textarea' && $.ns(parent) === 0) K.textareaChildrenChanged(parent);
+  if (was && K.xmlDocs) markXML(node,was);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
   if (wasConnected) {
     // When a different window performs the removal, the old document
@@ -334,8 +354,7 @@ const cloneNode = (n, deep, d) => {
     if (deep) for (const k of $.kids(n, false)) rawInsert(c, cloneNode(k, true, c), null);
     return c;
   }
-  const c = $.clone(n, deep);
-  if (d !== G.document) hide(c, OWNER, d);
+  const c = own2($.clone(n, deep),d);
   if (treeState.prefixes || treeState.cloneShadows) copyNodeState(n, c, deep, d);
   if (customs.size && d === G.document) upgradeTree(c);
   return c;
@@ -492,6 +511,7 @@ const ADOPTED_LIST = $.symbol('adopted sheet list');
 // Template contents have an inert owner document. Keep their sheets
 // when moving in and out of a template within the same document.
 const clearForeignSheets = (node, destination) => {
+  if (K.xmlDocs && !$.parent(node)) markXML(node,destination);
   if (!destination.defaultView || $.kind(node) !== 1) return;
   const visit = host => {
     const shadow = $.shadow(host, false);
@@ -574,7 +594,7 @@ const DocumentOrShadow = {
     }
     return out;
   },
-  getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return G.getSelection(); },
+  getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return $.kind(this) === 9 && !this.defaultView ? null : G.getSelection(); },
   get adoptedStyleSheets() { return this[ADOPTED] || adopt(this, []); },
   set adoptedStyleSheets(v) { adopt(this, v); syncAdopted(); },
   get styleSheets() { return styleSheetsOf(this); },
@@ -1202,6 +1222,7 @@ const upgrade = (el, connected, registry = registryFor(el)) => {
       return;
     } finally { def.stack.pop(); }
     hide(el, UP, def);
+    if (def.formAssociated) $.setState(el, $.state(el) | 64);
     if (registry !== defaultRegistry) setRegistry(el, registry);
     const batch = [];
     for (const args of attrs) ceQueue(batch, el, 'attributeChangedCallback', args);
@@ -1325,7 +1346,7 @@ const datasetOf = el => cached(el, 'dataset', () => {
     const x = findAttrNS(el, null, n);
     putAttr(el, x || { name: n, local: n, i: 0, ns: null }, str(v));
   };
-  return new Proxy(Object.create(DOMStringMap.prototype), Object.assign(Object.create(null), {
+  return $.exoticDefine(new Proxy(Object.create(DOMStringMap.prototype), Object.assign(Object.create(null), {
     get: (t, k) => { const v = at(k); return v === null ? t[k] : v; },
     set: (t, k, v) => { if (typeof k === 'symbol') { t[k] = v; return true; } put(k, v); return true; },
     defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); if ('get' in d || 'set' in d) return false; put(k, d.value); return true; },
@@ -1333,7 +1354,7 @@ const datasetOf = el => cached(el, 'dataset', () => {
     deleteProperty: (t, k) => { const n = name(k); if (n !== null) { const x = findAttrNS(el, null, n); if (x) dropAttr(el, x); } else if (typeof k === 'symbol') delete t[k]; return true; },
     ownKeys: t => [...attrsOf(el).filter(a => a.i === 0 && /^data-[^A-Z]*$/.test(a.local)).map(a => a.local.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())), ...Reflect.ownKeys(t)],
     getOwnPropertyDescriptor: (t, k) => { const v = at(k); return v === null ? Reflect.getOwnPropertyDescriptor(t, k) : { value: v, writable: true, enumerable: true, configurable: true }; },
-  }));
+  })));
 });
 K.draggable = el => {
   if ($.ns(el) !== 0) return false;
@@ -1360,6 +1381,7 @@ class HTMLElement extends Element {
     const el = $.create(1, d.tag);
     if (d.is) $.setAttr(el, 'is', d.is);
     hide(el, UP, d);
+    if (d.formAssociated) $.setState(el, $.state(el) | 64);
     if (d.registry !== defaultRegistry) setRegistry(el, d.registry);
     return Object.setPrototypeOf(el, d.proto);
   }

@@ -112,6 +112,23 @@ var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
 var html_proto_arr: i32[512] = [0; 512];
 
+fn valid_custom_name(es: const Es&, nm: i64) -> bool {
+    if nm < 0 { return false; }
+    let u = str_units(es, nm);
+    if u.len < 2 || u[0] < 'a' || u[0] > 'z' { return false; }
+    var dash = false;
+    for i in 1..u.len {
+        let c = u[i] as i64;
+        if c == '-' { dash = true; }
+        else if c >= 'A' && c <= 'Z' { return false; }
+    }
+    if !dash { return false; }
+    if str_eq_ascii(es, nm, "annotation-xml") || str_eq_ascii(es, nm, "color-profile") ||
+       str_eq_ascii(es, nm, "font-face") || str_eq_ascii(es, nm, "font-face-src") ||
+       str_eq_ascii(es, nm, "font-face-uri") || str_eq_ascii(es, nm, "font-face-format") ||
+       str_eq_ascii(es, nm, "font-face-name") || str_eq_ascii(es, nm, "missing-glyph") { return false; }
+    return true;
+}
 fn node_interface(es: Es&, n: i64, nr: i64) -> i64 {
     let kind = es.nodes[n].kind;
     let ns = es.nodes[n].ns;
@@ -132,7 +149,7 @@ fn node_interface(es: Es&, n: i64, nr: i64) -> i64 {
                 let hit = es.protos.get(nm);
                 if hit { proto = hit; }
                 else {
-                    let fk = if has_dash(es, nm) { PK_HTML_DEFAULT } else { -6 };
+                    let fk = if valid_custom_name(es, nm) { PK_HTML_DEFAULT } else { -6 };
                     let fhit = es.protos.get(fk);
                     if fhit { proto = fhit; }
                 }
@@ -142,7 +159,7 @@ fn node_interface(es: Es&, n: i64, nr: i64) -> i64 {
             let hit = realm_proto(es, nr, nm);
             if hit >= 0 { proto = hit; }
             else {
-                let fk = if has_dash(es, nm) { PK_HTML_DEFAULT } else { -6 };
+                let fk = if valid_custom_name(es, nm) { PK_HTML_DEFAULT } else { -6 };
                 let fhit = realm_proto(es, nr, fk);
                 if fhit >= 0 { proto = fhit; }
             }
@@ -423,6 +440,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "listSnapshot", 1593);
     web_fn(es, o, "childVersion", 1631);
     web_fn(es, o, "typedCopyWithin", 1632);
+    web_fn(es, o, "exoticDefine", 1633);
     web_fn(es, o, "interfaceNames", 1596);
     web_fn(es, o, "publishMembers", 1599);
     web_fn(es, o, "publishHandlers", 1600);
@@ -888,6 +906,8 @@ fn can_append(es: Es&, parent: i64, child: i64) -> bool {
     let ck = es.nodes[child].kind;
     if pk != NK_ELEMENT && pk != NK_FRAGMENT { return false; }
     if ck != NK_ELEMENT && ck != NK_TEXT && ck != NK_COMMENT && ck != NK_FRAGMENT { return false; }
+    // Media element children update a live TextTrackList even when detached.
+    if pk == NK_ELEMENT && (es.nodes[parent].name == A_VIDEO || str_eq_ascii(es, es.nodes[parent].name, "audio")) { return false; }
     let root = node_root(es, parent);
     // A detached child can only contain parent if it is parent's root.
     if root == child { return false; }
@@ -1004,6 +1024,7 @@ fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
         return true;
     }
     if tlen == 0 && es.focus < 0 && es.tops_shown.count == 0 && nd_shadow(es, parent) < 0 {
+        if es.nodes[parent].name == A_VIDEO || str_eq_ascii(es, es.nodes[parent].name, "audio") { return false; }
         // Fast-clear ordinary subtrees with no frames, styles, scripts, shadows, or special hooks.
         var n: i64 = f;
         while n >= 0 {
@@ -1184,7 +1205,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443, 1605 => { return; }, // synchronous post, traced hooks and queued callbacks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632, 1633 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585, 1603 => { return; }, // asciiLower and hasName only read the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
@@ -1398,6 +1419,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1632 {
         return typed_copy_within(es, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2), arg(es, ab, argc, 3)), true;
+    }
+    if id == 1633 {
+        if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_PROXY { es.objs[a0.r].c = -2; }
+        return a0, true;
     }
     if id == 1593 {
         // Only the prelude can attach a snapshot. The proxy already
@@ -2213,7 +2238,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             return v_undef(), true;
         },
         1433 => { return v_int(es.nodes[n].state), true; },
-        1434 => { es.nodes[n].state = a1.n as! u16; touch_document(es, n); return v_undef(), true; },
+        1434 => {
+            es.nodes[n].state = a1.n as! u16;
+            if (es.nodes[n].state & (NS_XML_DOC as u16)) != 0 { es.has_xml_docs = true; }
+            touch_document(es, n);
+            return v_undef(), true;
+        },
         1439 => {
             // kids(n, elementsOnly)
             let out = array_new(es);

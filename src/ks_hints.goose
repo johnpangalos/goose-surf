@@ -57,7 +57,6 @@ fn hint_number(es: Es&, a: i64) -> f64, bool, bool {
     let end = s.start + s.len;
     var i = s.start;
     while i < end && is_css_space(es.units[i] as i64) { i += 1; }
-    if i < end && es.units[i] as i64 == '+' { i += 1; }
     var x = 0.0;
     var any = false;
     while i < end && es.units[i] as i64 >= '0' && es.units[i] as i64 <= '9' { x = x * 10.0 + ((es.units[i] as i64 - '0') as f64); any = true; i += 1; }
@@ -174,9 +173,34 @@ fn hint_sides(es: Es&, t: bool, r: bool, b: bool, l: bool, style: const u8[:]) {
     if b { say(es, "border-bottom-style:"); say(es, style); say(es, ";"); } else { say(es, "border-bottom-style:hidden;"); }
     if l { say(es, "border-left-style:"); say(es, style); say(es, ";"); } else { say(es, "border-left-style:hidden;"); }
 }
+fn hint_img_picture_size(es: Es&, n: i64) {
+    let p = es.nodes[n].parent;
+    if p >= 0 && es.nodes[p].kind == NK_ELEMENT && es.nodes[p].ns == 0 && str_eq_ascii(es, es.nodes[p].name, "picture") {
+        // HTML presentational hints: <picture><source width/height> applies to <img> when active.
+        var c = es.nodes[p].first;
+        while c >= 0 && c != n {
+            if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && str_eq_ascii(es, es.nodes[c].name, "source") {
+                let candidates = at(es, c, "srcset");
+                let media = at(es, c, "media");
+                let mime = at(es, c, "type");
+                let supported = mime < 0 || says(es, mime, "") || says(es, mime, "image/png") ||
+                    says(es, mime, "image/jpeg") || says(es, mime, "image/gif") ||
+                    says(es, mime, "image/webp") || says(es, mime, "image/svg+xml");
+                if candidates >= 0 && !says(es, candidates, "") && supported &&
+                    (media < 0 || says(es, media, "") || css_media(es, media)) {
+                    if at(es, c, "width") >= 0 { hint_size(es, c, "width", "width", false); }
+                    if at(es, c, "height") >= 0 { hint_size(es, c, "height", "height", false); }
+                    return;
+                }
+            }
+            c = es.nodes[c].next;
+        }
+    }
+}
 fn hint_replaced(es: Es&, n: i64) {
     hint_size(es, n, "width", "width", false);
     hint_size(es, n, "height", "height", false);
+    if es.nodes[n].name == A_IMG { hint_img_picture_size(es, n); }
     hint_size(es, n, "hspace", "margin-inline", false);
     hint_size(es, n, "vspace", "margin-block", false);
     let a = at(es, n, "align");
@@ -204,7 +228,7 @@ fn hints_of(es: Es&, n: i64) {
         let an = es.attrs[a0].name;
         if an == A_CLASS || an == A_ID || an == A_STYLE { no_hint_attr = true; }
     }
-    if no_hint_attr && !es.doc_quirks && (k < 11 || k > 14) { return; }
+    if no_hint_attr && !es.doc_quirks && (k < 11 || k > 14) && k != 1 { return; }
     es.hbuf.clear();
     if k == 1 { hint_replaced(es, n); hint_img_border(es, n); }
     else if k == 2 {
@@ -217,7 +241,7 @@ fn hints_of(es: Es&, n: i64) {
     else if k == 10 {
         if es.doc_quirks { say(es, "white-space:initial;line-height:initial;font-size:initial;font-weight:initial;font-style:initial;font-variant:initial;text-align:start;"); }
         hint_size(es, n, "width", "width", true);
-        hint_size(es, n, "height", "height", true);
+        hint_size(es, n, "height", "height", false);
         hint_size(es, n, "cellspacing", "border-spacing", false);
         hint_size(es, n, "hspace", "margin-inline", false);
         hint_size(es, n, "vspace", "margin-block", false);
@@ -367,6 +391,8 @@ fn hints_of(es: Es&, n: i64) {
     else if k == 27 {
         hint_size(es, n, "width", "width", false);
         hint_size(es, n, "height", "height", false);
+        hint_size(es, n, "hspace", "margin-inline", false);
+        hint_size(es, n, "vspace", "margin-block", false);
         hint_paint(es, n, "bgcolor", "background-color");
     }
     if es.hbuf.len == 0 { return; }
