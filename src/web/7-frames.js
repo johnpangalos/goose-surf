@@ -43,7 +43,7 @@ const frameName = n => $.attr(n, 'name') || $.attr(n, 'id') || '';
 // What documents in the frames ask.
 K.elementAt = place => { for (const f of frames.values()) if (f.place === place) return f.el; return null; };
 K.window = () => G;
-K.top = () => (embedder ? embedder.top() : K.inFrame ? windowFor('top', '') : G);
+K.top = () => (K.frameParent ? K.frameParent.top() : K.inFrame ? windowFor('top', '') : G);
 K.frameRealm = (place, hooks) => {
   for (const f of frames.values()) if (f.place === place) {
     if (!focusOwner.current && f.inner?.leftFocused) focusOwner.current = hooks;
@@ -392,7 +392,7 @@ const finishFrame = (f, stopped) => {
   const was = f.loading;
   f.loading = false;
   if (!stopped) fireSimple(f.el, 'load');
-  if (was) K.settle();
+  if (was) K.settle(false, stopped);
 };
 K.frameLoaded = (key, stopped, failed) => {
   const f = frames.get(key);
@@ -402,9 +402,9 @@ K.frameLoaded = (key, stopped, failed) => {
 };
 // Shared realms finish the iframe element's load in the same turn,
 // after the child's window load and before its pageshow.
-K.localFrameLoaded = (place, child) => {
+K.localFrameLoaded = (place, child, stopped = false) => {
   const f = frameOf(K.elementAt(place));
-  if (f?.inner === child) finishFrame(f, false);
+  if (f?.inner === child) finishFrame(f, stopped);
 };
 K.initialFrameLoaded = place => {
   const f = frameOf(K.elementAt(place));

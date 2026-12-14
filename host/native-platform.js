@@ -151,7 +151,7 @@ function fetched(kind, id, text) {
   if (!pending) return; // cancellation between reads
   const {resolve, reject} = pending;
   requests.delete(id);
-  if (kind === 7) return reject(Object.assign(new Error('HTTP request failed'), {code:'ECONNREFUSED'}));
+  if (kind === 7) return reject(Object.assign(new Error('HTTP request failed'), {code:text || 'ECONNREFUSED'}));
   if (kind === 14) return resolve({done:false, value:Buffer.from(text, 'base64')});
   if (kind === 15) {
     pending.wire.bytes = Number(text);

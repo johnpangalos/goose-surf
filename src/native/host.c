@@ -326,7 +326,7 @@ typedef struct {
     GCancellable *cancel;
     GInputStream *stream;
     gsize received;
-    gboolean busy;
+    gboolean busy, bad_certificate;
 } Request;
 static GHashTable *requests;
 static void header(const char *k, const char *v, gpointer list) {
@@ -347,7 +347,7 @@ static void finish_request(Request *r, gboolean ok) {
         guint64 wire = soup_message_metrics_get_response_body_bytes_received(metrics);
         char *length = g_strdup_printf("%" G_GUINT64_FORMAT, wire);
         post(15, r->id, g_bytes_new_take(length, strlen(length)));
-    } else post(7, r->id, NULL);
+    } else post(7, r->id, r->bad_certificate ? g_bytes_new_static("CERT_INVALID", 12) : NULL);
     g_hash_table_remove(requests, KEY(r->id));
     g_clear_object(&r->msg);
     g_clear_object(&r->stream);
@@ -369,7 +369,9 @@ static void read_body(GObject *stream, GAsyncResult *result, gpointer data) {
 }
 static void response(GObject *session, GAsyncResult *result, gpointer data) {
     Request *r = data;
-    r->stream = soup_session_send_finish(http, result, NULL);
+    g_autoptr(GError) error = NULL;
+    r->stream = soup_session_send_finish(http, result, &error);
+    r->bad_certificate = g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE);
     if (!r->stream || g_cancellable_is_cancelled(r->cancel)) { finish_request(r, FALSE); return; }
     r->busy = FALSE;
     json_object *response = json_object_new_object();

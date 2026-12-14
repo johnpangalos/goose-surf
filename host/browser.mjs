@@ -210,7 +210,8 @@ export class Browser {
       openerReachable:!noopener, sandboxFlags};
     if (!noopener) {
       opening.sessionStorage = new Map([...page.sessionStorage].map(([key,values]) => [key,new Map(values)]));
-      if (place && !sandboxFlags && frame.origin !== 'null' && frame.engine instanceof Engine)
+      if (place && !sandboxFlags && frame.engine instanceof Engine &&
+          (frame.origin !== 'null' || (!frame.opaque && /^about:blank(?:#|$)/.test(frame.url) && /^about:blank(?:#|$)/.test(url))))
         opening.popup = {place, engine:frame.engine, origin:frame.origin, site:frame.site};
     }
     return this.#create(page.context, url, opening);

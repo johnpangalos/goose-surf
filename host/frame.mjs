@@ -37,7 +37,7 @@ export class Frame {
   #doc = 0; // numbers documents, to tell same-document history entries
   #lifecycle = [];
   #navigation = 0;
-  #pendingNavigation = 0;
+  #pendingNavigation = null;
   #stops = 0;
   #idleTimer = null;
   #windows = new Map(); // window number -> page the document opened
@@ -72,7 +72,8 @@ export class Frame {
     const { browser } = this.page;
     const popup = this.main && this.page.popup;
     const owner = popup && this.page.openerFrame;
-    const localPopup = !!popup && owner?.engine === popup.engine && this.origin === popup.origin && !this.opaque;
+    const localPopup = !!popup && owner?.engine === popup.engine && this.origin === popup.origin && !this.opaque &&
+      (popup.origin !== 'null' || /^about:blank(?:#|$)/.test(this.url));
     const shared = localPopup || (!!this.place && this.#sharesOrigin());
     if (this.engine && !this.engine.hasPopups && (this.engine instanceof Seat) === shared) return;
     if (popup && !localPopup) {
@@ -238,7 +239,7 @@ export class Frame {
       case 'cancelDocument':
         if (data.loaderId === this.loaderId) page.network.cancelDocument(this, data.loaderId);
         break;
-      case 'stop': this.stop(data.loading); break;
+      case 'stop': this.stop(data.loading, data.local); break;
       case 'navigate': this.#scripted(data.url, data); break;
       case 'reload':
         page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: 'reload', url: this.url, disposition: 'currentTab' });
@@ -445,6 +446,10 @@ export class Frame {
 
   // -------------------------------------------------------- navigation
   #scripted(url, o) {
+    // A redirect from the old document cannot displace an in-flight
+    // browser navigation unless the user initiates a new navigation.
+    if (!o.user && !o.method && this.#pendingNavigation?.browserInitiated &&
+        this.#pendingNavigation.id === this.#navigation) return;
     this.page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: o.reason || (o.method === 'POST' ? 'formSubmissionPost' : 'scriptInitiated'), url, disposition: 'currentTab' });
     const source = this.site, stops = this.#stops;
     this.#soon(() => {
@@ -455,8 +460,8 @@ export class Frame {
     if (!this.engine || !this.base) return this.stop(true);
     return this.hook('stopLoading');
   }
-  stop(loading = false) {
-    const pending = this.#pendingNavigation && this.#pendingNavigation === this.#navigation;
+  stop(loading = false, local = false) {
+    const pending = this.#pendingNavigation?.id === this.#navigation;
     this.#stops++;
     this.#navigation++;
     this.page.network.cancel(this);
@@ -469,7 +474,7 @@ export class Frame {
     this.#streams.clear();
     if (loading || pending) {
       this.#stopped();
-      this.parent?.engine?.fetched(-1, { frameLoaded: this.key, stopped: true });
+      if (!local) this.parent?.engine?.fetched(-1, { frameLoaded: this.key, stopped: true });
     }
   }
   // A page can embed a copy of itself. A second matching ancestor
@@ -492,7 +497,7 @@ export class Frame {
   }
   // Loads a URL into the frame. Resolves once it commits (or turns out not
   // to) with {loaderId} and perhaps {errorText}; `committed` runs just before.
-  async navigate(url, { object = false, method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
+  async navigate(url, { browserInitiated = false, object = false, method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
     if (!URL.canParse(url)) throw Object.assign(new Error('Cannot navigate to invalid URL'), { code: -32000 });
     const { page } = this;
     const n = ++this.#navigation;
@@ -518,7 +523,7 @@ export class Frame {
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
-      this.#pendingNavigation = 0;
+      this.#pendingNavigation = null;
       committed(loaderId);
       this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, streaming, crossed });
       this.#navigationStart = start;
@@ -583,12 +588,12 @@ export class Frame {
         chunks.push(chunk);
         if (!timer) timer = setTimeout(() => flush(r, false), 8);
       };
-      this.#pendingNavigation = n;
+      this.#pendingNavigation = {id:n, browserInitiated};
       const r = await page.network.load(this, { kind:'document', url, method, headers, body: body && Buffer.from(body, 'latin1'),
         referer, loaderId, requestId:loaderId, progress:object ? undefined : progress });
       clearTimeout(timer);
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
-      this.#pendingNavigation = 0;
+      this.#pendingNavigation = null;
       if (decoder) {
         flush(r, true);
         return { loaderId };

@@ -178,7 +178,13 @@ expose('postMessage', function postMessage(message, options) {
 expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
 expose('prompt', (m, d) => (K.may('modals') ? $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)) : null));
-expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus', () => K.focusWindow()); expose('blur', () => {}); expose('close', () => { $.post('close', '{}'); });
+expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus', () => K.focusWindow()); expose('blur', () => {});
+K.closeTop = () => K.frameParent ? K.frameParent.closeTop() : $.post('close', '{}');
+expose('close', function () {
+  // A child can call its own close method with the popup as receiver.
+  if (K.frameParent && this === K.top()) return K.closeTop();
+  $.post('close', '{}');
+});
 // Another page's window, as far as a page in another process can see it.
 const otherWindow = (id, url, w = {}) => {
   Object.setPrototypeOf(w, Window.prototype);
@@ -246,8 +252,9 @@ expose('open', (u, t, f) => {
   // document is synchronously accessible. The host checks the final URL.
   let slot = 0, win;
   const initialURL = /^about:blank(?:#|$)/.test(url) || url.startsWith('javascript:');
-  if (!noopener && !embedder && !K.sandbox && /^https?:/.test(K.url) &&
-      (initialURL || new URL(url).origin === K.originHere())) {
+  if (!noopener && !embedder && !K.sandbox &&
+      ((/^https?:/.test(K.url) && (initialURL || new URL(url).origin === K.originHere())) ||
+       (/^about:blank(?:#|$)/.test(K.url) && /^about:blank(?:#|$)/.test(url)))) {
     [slot,win] = $.place();
     windows.set(id,win);
     popupPlaces.set(slot,id);
@@ -436,7 +443,7 @@ const navigate = (url, o, source = null, user = false, formData = null, explicit
     // Links and explicit targets push. Forms choose at submission time.
     const replace = !!o?.replace || (!source && !user && !explicit && !K.loadComplete) ||
       (url === K.url && !formData);
-    return K.navigate({url, type:replace ? 'replace' : 'push', source, user, formData, request:{...o,replace}});
+    return K.navigate({url, type:replace ? 'replace' : 'push', source, user, formData, request:{...o,replace,user}});
   }
   loadDocument(url,o);
 };
@@ -1148,9 +1155,15 @@ K.stopLoading = () => {
   // Stopping a subframe releases its parent's load delay. If only
   // children were outstanding, the parsed parent still fires load.
   const finish = loading && K.parsed && K.pending > 0 && K.stopFrameLoads() && !K.pending;
-  $.post('stop', JSON.stringify({ loading: loading && !finish }));
+  // Release a same-process parent's load delay before stop() returns.
+  // An asynchronous host reply could instead release a replacement frame.
+  const local = loading && !finish && K.localLoad && !!K.frameParent;
+  $.post('stop', JSON.stringify({ loading: loading && !finish, local }));
   if (finish) { K.loadedSoon = true; finishLoad(); }
-  else if (loading) stopParsing();
+  else if (loading) {
+    stopParsing();
+    if (local) K.frameParent.localFrameLoaded(K.framePlace, K, true);
+  }
 };
 // What the parser's new elements need done.
 const settleParsed = () => {
@@ -1454,7 +1467,7 @@ const finishLoad = () => {
   if (K.loaded) armRefresh();
 };
 // One resource finished; fire load when nothing is outstanding.
-K.settle = first => {
+K.settle = (first, immediate = false) => {
   if (!first) K.pending--;
   if (K.parsed && K.pending <= 0 && !K.loadedSoon) {
     K.loadedSoon = true;
@@ -1465,7 +1478,7 @@ K.settle = first => {
       if (K.pending > 0) { K.loadedSoon = false; return; }
       finishLoad();
     };
-    if (initialScript) complete();
+    if (initialScript || immediate) complete();
     else setTimeout(complete, 0);
   }
 };
