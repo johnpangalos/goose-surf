@@ -38,7 +38,10 @@ const run = ({ cls, method, locales, options, args }) => {
     if (method === 'lower') return args[0].toLocaleLowerCase(locales);
     if (method === 'upper') return args[0].toLocaleUpperCase(locales);
     if (method === 'validateTimeZone') return new Intl.DateTimeFormat('en', {timeZone:args[0]}).resolvedOptions().timeZone;
-    if (method === 'supportedValuesOf') return Intl.supportedValuesOf(args[0]);
+    if (method === 'supportedValuesOf') {
+      const list = Intl.supportedValuesOf(args[0]);
+      return args[0] === 'calendar' ? list.filter(c => c !== 'islamic' && c !== 'islamic-rgsa') : list;
+    }
   }
   if (cls === 'Date' && DATES.has(method)) return new Date(args[0])[method](locales, options);
   if (!CLASSES.has(cls)) throw new TypeError('not a constructor');
@@ -46,6 +49,13 @@ const run = ({ cls, method, locales, options, args }) => {
   // An unsupported option does not supersede a usable Unicode locale keyword.
   if (options?.numberingSystem && !Intl.supportedValuesOf('numberingSystem').includes(options.numberingSystem))
     options = {...options, numberingSystem:undefined};
+  if (cls === 'DateTimeFormat') {
+    const depCal = c => c === 'islamic' || c === 'islamic-rgsa';
+    if (depCal(options?.calendar)) options = { ...options, calendar: 'islamic-tbla' };
+    if (Array.isArray(locales) && locales.some(l => typeof l === 'string' && /-u-(?:.*-)?ca-(?:islamic(?:-rgsa)?)(?=-|$)/i.test(l))) {
+      locales = locales.map(l => typeof l === 'string' ? l.replace(/(-u-(?:.*-)?ca-)(islamic(?:-rgsa)?)(?=-|$)/i, '$1islamic-tbla') : l);
+    }
+  }
   const f = formatter(cls, locales, options);
   if (cls === 'DurationFormat' && (method === 'format' || method === 'formatToParts')) {
     const {locale, numberingSystem} = f.resolvedOptions();
@@ -71,6 +81,28 @@ const run = ({ cls, method, locales, options, args }) => {
   }
   if (method === 'segment') return [...f.segment(args[0])].map(s => [s.index, s.isWordLike]);
   if (!METHODS.has(method) || typeof f[method] !== 'function') throw new TypeError('not a function');
+  if (cls === 'DateTimeFormat' && (method === 'format' || method === 'formatToParts')) {
+    const ro = f.resolvedOptions();
+    if (ro.era && (ro.calendar === 'coptic' || ro.calendar.startsWith('islamic-'))) {
+      const pts = f.formatToParts(...args);
+      let patched = false;
+      if (ro.calendar === 'coptic' && !pts.some(p => p.type === 'era')) {
+        const refEra = f.formatToParts(Date.UTC(2000, 5, 15)).find(p => p.type === 'era')?.value;
+        if (refEra) {
+          pts.push({ type: 'era', value: refEra });
+          patched = true;
+        }
+      } else if (ro.calendar.startsWith('islamic-')) {
+        const y = pts.find(p => p.type === 'year');
+        const e = pts.find(p => p.type === 'era');
+        if (y && e && (y.value.startsWith('-') || y.value.startsWith('\u2212') || Number(args[0]) < Date.UTC(622, 6, 16))) {
+          e.value = ro.era === 'long' ? 'Before Hijra' : 'BH';
+          patched = true;
+        }
+      }
+      if (patched) return method === 'formatToParts' ? pts : pts.map(p => p.value).join('');
+    }
+  }
   return f[method](...args);
 };
 

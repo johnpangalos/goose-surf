@@ -364,14 +364,17 @@ adds(G.Math, {
     if (typeof l === 'string') return [languageTag(l)];
     if (l === null) throw new TypeError('Cannot convert undefined or null to object');
     if (l[STATE] && l[STATE].cls === 'Locale') return [l[STATE].tag];
-    const list = [], source = Object(l);
+    const list = [], seen = new Set(), source = Object(l);
     const length = Math.min(9007199254740991, Math.max(0, Math.trunc(+source.length) || 0));
     for (let i = 0; i < length; i++) {
       if (!(i in source)) continue;
       const x = source[i];
       if (typeof x !== 'string' && typeof x !== 'function' && (x === null || typeof x !== 'object')) throw new TypeError('Incorrect locale information provided');
       const name = x[STATE]?.cls === 'Locale' ? x[STATE].tag : languageTag(str(x));
-      if (!list.includes(name)) list[list.length] = name;
+      if (!seen.has(name)) {
+        seen.add(name);
+        Object.defineProperty(list, list.length, { value: name, writable: true, enumerable: true, configurable: true });
+      }
     }
     return list;
   };

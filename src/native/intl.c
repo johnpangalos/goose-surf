@@ -240,6 +240,21 @@ static void date_calendar(UCalendar *cal, UErrorCode *status) {
     if (type && !strcmp(type, "gregorian")) ucal_setGregorianChange(cal, -8640000000000000.0, status);
 }
 
+static void copy_era_symbol(UDateFormat *fmt, UDateFormatSymbolType kind, int32_t from, int32_t to) {
+    UErrorCode st = U_ZERO_ERROR;
+    UChar sym[64];
+    int32_t len = udat_getSymbols(fmt, kind, from, sym, G_N_ELEMENTS(sym), &st);
+    if (U_SUCCESS(st) && len > 0) udat_setSymbols(fmt, kind, to, sym, len, &st);
+}
+
+static void set_era_ascii(UDateFormat *fmt, UDateFormatSymbolType kind, int32_t index, const char *text) {
+    UErrorCode st = U_ZERO_ERROR;
+    UChar sym[32];
+    int32_t len = 0;
+    while (text[len] && len < 32) { sym[len] = (UChar)(unsigned char)text[len]; len++; }
+    udat_setSymbols(fmt, kind, index, sym, len, &st);
+}
+
 static json_object *date(const char *loc, json_object *o, double input) {
     UErrorCode status = U_ZERO_ERROR;
     g_autofree UChar *tz = g_utf8_to_utf16(field(o, "timeZone"), -1, NULL, NULL, NULL);
@@ -257,6 +272,22 @@ static json_object *date(const char *loc, json_object *o, double input) {
             if (U_SUCCESS(status)) udat_setCalendar(fmt, cal);
             ucal_close(cal);
         }
+    } else if (type && (!strcmp(type, "coptic") || g_str_has_prefix(type, "islamic"))) {
+        UErrorCode cst = U_ZERO_ERROR;
+        UCalendar *cal = ucal_clone(calendar, &cst);
+        if (cal && U_SUCCESS(cst)) {
+            ucal_setMillis(cal, input, &cst);
+            if (U_SUCCESS(cst)) {
+                if (!strcmp(type, "coptic") && ucal_get(cal, UCAL_ERA, &cst) == 0 && U_SUCCESS(cst)) {
+                    copy_era_symbol(fmt, UDAT_ERAS, 1, 0);
+                    copy_era_symbol(fmt, UDAT_ERA_NAMES, 1, 0);
+                } else if (g_str_has_prefix(type, "islamic") && ucal_get(cal, UCAL_EXTENDED_YEAR, &cst) <= 0 && U_SUCCESS(cst)) {
+                    set_era_ascii(fmt, UDAT_ERA_NAMES, 0, "Before Hijra");
+                    set_era_ascii(fmt, UDAT_ERAS, 0, "BH");
+                }
+            }
+        }
+        if (cal) ucal_close(cal);
     }
     gboolean split = json_object_get_boolean(json_object_object_get(o, "parts"));
     UFieldPositionIterator *it = split ? ufieldpositer_open(&status) : NULL;
@@ -841,6 +872,7 @@ static json_object *locale_list(UEnumeration *list, const char *key, UErrorCode 
         if (key) {
             if (!strcmp(key, "co") && (!strcmp(s, "standard") || !strcmp(s, "search"))) continue;
             s = uloc_toUnicodeLocaleType(key, s);
+            if (s && !strcmp(key, "ca") && (!strcmp(s, "islamic") || !strcmp(s, "islamic-rgsa"))) continue;
         }
         if (s) json_object_array_add(values, json_object_new_string(s));
     }
