@@ -190,6 +190,13 @@ const OP_SET_HOME: i64 = 176;     // obj fn -> obj fn (sets fn home object)
 const OP_NEW_TARGET_CHECK: i64 = 177;
 const OP_PRIVATE_NAME: i64 = 178; // spelling kind -> hidden symbol
 const OP_DIRECT_EVAL: i64 = 179;  // argc site: fn this args... -> val
+const OP_USING_ADD: i64 = 180;    // is_async: val arr -> val
+const OP_DISPOSE_SYNC: i64 = 181; // has_err: [err,] arr ->
+const OP_DISPOSE_START: i64 = 182; // has_err: [err,] arr -> err flag arr
+const OP_DISPOSE_POP: i64 = 183;  // jdone: ... arr -> ... arr val method kind
+const OP_DISPOSE_CALL: i64 = 184; // val method kind -> res need_await
+const OP_DISPOSE_SUPPRESS: i64 = 185; // err flag arr new_err -> err flag arr
+const OP_DISPOSE_FINISH: i64 = 186; // err flag arr ->
 
 // Binding kinds.
 const BK_VAR: i64 = 0;
@@ -216,6 +223,9 @@ struct Scope {
     over: bool = false, // the object of a with statement, in slot 0
     slot_host: i64 = -1, // materialized ancestor hosting flattened slots
     flat_ok: bool = false, // subtree has no closures, classes, or with
+    disp_slot: i64 = -1,
+    disp_async: bool = false,
+    disp_err: i64 = -1,
 }
 struct Target {
     label: i64,       // atom or -1
@@ -578,7 +588,7 @@ fn collect_lexical(c: Cs&, p: const Ps&, start: i64, count: i64, s: i64, include
         let n = p.nodes[st];
         if n.k == N_VAR && n.a != 0 {
             var kind = BK_LET;
-            if n.a == 2 { kind = BK_CONST; }
+            if n.a == 2 || n.a == 3 || n.a == 4 { kind = BK_CONST; }
             for j in n.c {
                 let d = p.lists[n.b + j];
                 collect_pattern_names(c, p, p.nodes[d].a, s, kind);
@@ -598,6 +608,28 @@ fn has_lexical(p: const Ps&, start: i64, count: i64) -> bool {
         if (n.k == N_VAR && n.a != 0) || n.k == N_CLASS_DECL || n.k == N_FUNC_DECL { return true; }
     }
     return false;
+}
+fn using_info(p: const Ps&, start: i64, count: i64) -> bool, bool {
+    var has_u = false;
+    var has_async = false;
+    for i in count {
+        let n = p.nodes[p.lists[start + i]];
+        if n.k == N_VAR && (n.a == 3 || n.a == 4) {
+            has_u = true;
+            if n.a == 4 { has_async = true; }
+        }
+    }
+    return has_u, has_async;
+}
+fn find_dispose(c: const Cs&) -> i64, i64 {
+    var hops = 0;
+    var s = c.cur_scope;
+    while s >= 0 {
+        if c.scopes[s].disp_slot >= 0 { return hops, c.scopes[s].disp_slot; }
+        if c.scopes[s].materialized { hops += 1; }
+        s = c.scopes[s].parent;
+    }
+    return 0, -1;
 }
 // Instantiate function declarations of a statement list into scope s.
 recursive fn hoist_functions(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) {
@@ -1632,11 +1664,56 @@ recursive fn emit_unwind(c: Cs&, p: const Ps&, es: Es&, to: i64, keep_iter: bool
         } else if t.kind == 9 {
             emit(c, OP_TRY_POP);
             emit_async_close(c);
+        } else if t.kind == 10 || t.kind == 11 {
+            emit(c, OP_TRY_POP);
+            emit_dispose_code(c, 0, t.fin_node, t.kind == 11, false);
         } else if t.kind == 6 || t.kind == 7 {
             emit(c, OP_POP);
         }
         i -= 1;
     }
+}
+fn emit_dispose_code(c: Cs&, hops: i64, dslot: i64, is_async: bool, has_err: bool) {
+    emit_get_var(c, hops, dslot);
+    if !is_async {
+        emit1(c, OP_DISPOSE_SYNC, if has_err { 1 } else { 0 });
+        return;
+    }
+    emit1(c, OP_DISPOSE_START, if has_err { 1 } else { 0 });
+    let loop_top = here(c);
+    let jcatch = emit_jump(c, OP_CATCH_PUSH);
+    let jdone = emit_jump(c, OP_DISPOSE_POP);
+    emit(c, OP_DISPOSE_CALL);
+    let jskip = emit_jump(c, OP_JF);
+    emit(c, OP_AWAIT);
+    patch(c, jskip);
+    emit(c, OP_POP);
+    emit(c, OP_TRY_POP);
+    emit1(c, OP_JMP, loop_top);
+    patch(c, jcatch);
+    emit(c, OP_DISPOSE_SUPPRESS);
+    emit1(c, OP_JMP, loop_top);
+    patch(c, jdone);
+    emit(c, OP_TRY_POP);
+    emit(c, OP_DISPOSE_FINISH);
+}
+fn begin_dispose(c: Cs&, s: i64) {
+    emit(c, OP_NEW_ARRAY);
+    emit_set_var(c, 0, c.scopes[s].disp_slot);
+    emit(c, OP_POP);
+    let jerr = emit_jump(c, OP_TRY_PUSH);
+    c.scopes[s].disp_err = jerr;
+    let tid = push_target(c, -1, if c.scopes[s].disp_async { 11 } else { 10 }, false);
+    c.targets[tid].fin_node = c.scopes[s].disp_slot;
+}
+fn end_dispose(c: Cs&, s: i64) {
+    c.targets.pop();
+    emit(c, OP_TRY_POP);
+    emit_dispose_code(c, 0, c.scopes[s].disp_slot, c.scopes[s].disp_async, false);
+    let jend = emit_jump(c, OP_JMP);
+    patch(c, c.scopes[s].disp_err);
+    emit_dispose_code(c, 0, c.scopes[s].disp_slot, c.scopes[s].disp_async, true);
+    patch(c, jend);
 }
 fn emit_async_close(c: Cs&) {
     emit(c, OP_ASYNC_CLOSE);
@@ -1705,7 +1782,8 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
         push_scope(c, false, false);
         return false;
     }
-    let host = flat_host(c);
+    let has_u, async_u = using_info(p, start, count);
+    let host = if has_u { -1 } else { flat_host(c) };
     if host >= 0 {
         let s = push_scope(c, false, false);
         c.scopes[s].slot_host = host;
@@ -1714,6 +1792,12 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
     }
     let s = push_scope(c, false, true);
     collect_lexical(c, p, start, count, s, true);
+    if has_u {
+        let dslot = c.scopes[s].nslots;
+        c.scopes[s].nslots += 1;
+        c.scopes[s].disp_slot = dslot;
+        c.scopes[s].disp_async = async_u;
+    }
     emit1(c, OP_PUSH_ENV, 0);
     let at = c.code.len - 1;
     push_target(c, -1, 4, false);
@@ -1722,10 +1806,12 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
     c.names.push(at);
     c.names.push(s);
     hoist_functions(c, p, es, start, count);
+    if has_u { begin_dispose(c, s); }
     return true;
 }
 fn leave_block(c: Cs&, pushed: bool) {
     if pushed {
+        if c.scopes[c.cur_scope].disp_slot >= 0 { end_dispose(c, c.cur_scope); }
         c.targets.pop();
         // patch PUSH_ENV size
         let s = c.names.pop();
@@ -1987,13 +2073,21 @@ fn needs_unwind(c: const Cs&) -> bool {
     let fmark = c.fctx[c.fctx.len - 1].targets_mark;
     for i in fmark..c.targets.len {
         let k = c.targets[i].kind;
-        if k == 3 || (k >= 5 && k <= 9) { return true; }
+        if k == 3 || (k >= 5 && k <= 11) { return true; }
     }
     return false;
 }
 
 recursive fn compile_var(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     let n = p.nodes[id];
+    let is_using = n.a == 3 || n.a == 4;
+    var dhops: i64 = 0;
+    var dslot: i64 = -1;
+    if is_using {
+        let h, sl = find_dispose(c);
+        dhops = h;
+        dslot = sl;
+    }
     for i in n.c {
         let d = p.lists[n.b + i];
         let dn = p.nodes[d];
@@ -2005,8 +2099,12 @@ recursive fn compile_var(c: Cs&, p: const Ps&, es: Es&, id: i64) {
             if p.nodes[dn.a].k == N_IDENT { name = p.nodes[dn.a].a; }
             compile_named(c, p, es, dn.b, name);
         }
+        if is_using && dslot >= 0 {
+            emit_get_var(c, dhops, dslot);
+            emit1(c, OP_USING_ADD, if n.a == 4 { 1 } else { 0 });
+        }
         var mode: i64 = 1;
-        if n.a == 2 { mode = 2; }
+        if n.a == 2 || is_using { mode = 2; }
         compile_pattern(c, p, es, dn.a, mode);
     }
 }
@@ -2290,11 +2388,13 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     var for_scope: i64 = -1;
     let init = n.a;
     var lexical = false;
+    var is_using = false;
     let fns = c.nfns;
     if init >= 0 && p.nodes[init].k == N_VAR && p.nodes[init].a != 0 {
         lexical = true;
-        let host = flat_host(c);
         let in_ = p.nodes[init];
+        is_using = in_.a == 3 || in_.a == 4;
+        let host = if is_using { -1 } else { flat_host(c) };
         if host >= 0 {
             let s = push_scope(c, false, false);
             c.scopes[s].slot_host = host;
@@ -2307,15 +2407,22 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
         } else {
             let s = push_scope(c, false, true);
             for_scope = s;
-            if !node_captures(p, id) { c.scopes[s].flat_ok = true; }
+            if !is_using && !node_captures(p, id) { c.scopes[s].flat_ok = true; }
             for i in in_.c {
                 var kind = BK_LET;
-                if in_.a == 2 { kind = BK_CONST; }
+                if in_.a == 2 || is_using { kind = BK_CONST; }
                 collect_pattern_names(c, p, p.nodes[p.lists[in_.b + i]].a, s, kind);
+            }
+            if is_using {
+                let dslot = c.scopes[s].nslots;
+                c.scopes[s].nslots += 1;
+                c.scopes[s].disp_slot = dslot;
+                c.scopes[s].disp_async = in_.a == 4;
             }
             emit1(c, OP_PUSH_ENV, 0);
             env_at = c.code.len - 1;
             push_target(c, -1, 4, false);
+            if is_using { begin_dispose(c, s); }
             pushed = true;
             scoped = true;
         }
@@ -2364,10 +2471,10 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             }
         }
         // An update expression can itself create a closure.
-        if pushed && step < 0 { emit(c, OP_COPY_ENV); }
+        if pushed && !is_using && step < 0 { emit(c, OP_COPY_ENV); }
         if step < 0 {
             compile_expr_discard(c, p, es, n.c);
-            if pushed && fns == c.nfns { c.code[copy] = OP_NOP; }
+            if pushed && !is_using && fns == c.nfns { c.code[copy] = OP_NOP; }
         } else {
             compile_expr(c, p, es, n.c);
             emit(c, OP_POP);
@@ -2375,7 +2482,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             c.code[step + 3] = if down { -skip } else { skip };
         }
     }
-    if n.c < 0 && pushed && fns != c.nfns { emit(c, OP_COPY_ENV); }
+    if n.c < 0 && pushed && !is_using && fns != c.nfns { emit(c, OP_COPY_ENV); }
     var scan_exit_at: i64 = -1;
     if plan >= 0 {
         if enter_scan >= 0 { c.code[enter_scan - 1] = OP_NOP; c.code[enter_scan] = OP_NOP; }
@@ -2397,6 +2504,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     plist_patch(c, c.targets[t].brk, here(c));
     c.targets.pop();
     if pushed {
+        if is_using { end_dispose(c, for_scope); }
         c.code[env_at] = c.scopes[for_scope].nslots;
         if fns == c.nfns { emit(c, OP_DROP_ENV); } else { emit(c, OP_POP_ENV); }
         c.targets.pop();
@@ -2451,11 +2559,12 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
     let body_pc = here(c);
     var pushed = false;
     var scoped = false;
+    let is_using = decl_kind == 3 || decl_kind == 4;
     if lexical {
-        let host = flat_host(c);
+        let host = if is_using { -1 } else { flat_host(c) };
         let ln = p.nodes[left];
         var bk = BK_LET;
-        if decl_kind == 2 { bk = BK_CONST; }
+        if decl_kind == 2 || is_using { bk = BK_CONST; }
         if host >= 0 {
             let s = push_scope(c, false, false);
             c.scopes[s].slot_host = host;
@@ -2464,8 +2573,19 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
         } else {
             let s = push_scope(c, false, true);
             collect_pattern_names(c, p, p.nodes[p.lists[ln.b]].a, s, bk);
+            if is_using {
+                let dslot = c.scopes[s].nslots;
+                c.scopes[s].nslots += 1;
+                c.scopes[s].disp_slot = dslot;
+                c.scopes[s].disp_async = decl_kind == 4;
+            }
             emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
             push_target(c, -1, 4, false);
+            if is_using {
+                emit(c, OP_NEW_ARRAY);
+                emit_set_var(c, 0, c.scopes[s].disp_slot);
+                emit(c, OP_POP);
+            }
             pushed = true;
             scoped = true;
         }
@@ -2473,14 +2593,26 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
     if p.nodes[left].k == N_VAR {
         let ln = p.nodes[left];
         let d = p.lists[ln.b];
+        if is_using {
+            emit_get_var(c, 0, c.scopes[c.cur_scope].disp_slot);
+            emit1(c, OP_USING_ADD, if decl_kind == 4 { 1 } else { 0 });
+        }
         var mode: i64 = 1;
-        if decl_kind == 2 { mode = 2; }
+        if decl_kind == 2 || is_using { mode = 2; }
         compile_pattern(c, p, es, p.nodes[d].a, mode);
+        if is_using {
+            let s = c.cur_scope;
+            let jerr = emit_jump(c, OP_TRY_PUSH);
+            c.scopes[s].disp_err = jerr;
+            let tid = push_target(c, -1, if c.scopes[s].disp_async { 11 } else { 10 }, false);
+            c.targets[tid].fin_node = c.scopes[s].disp_slot;
+        }
     } else {
         compile_pattern(c, p, es, left, 0);
     }
     compile_stmt(c, p, es, n.c);
     if pushed {
+        if is_using { end_dispose(c, c.cur_scope); }
         emit(c, OP_POP_ENV);
         c.targets.pop();
     }
@@ -2526,9 +2658,14 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
     // lexical scope across all case bodies
     let mark = p.stk.len;
     var has_lex = false;
+    var has_u = false;
+    var async_u = false;
     for i in n.c {
         let cn = p.nodes[p.lists[n.b + i]];
         if has_lexical(p, cn.b, cn.c) { has_lex = true; }
+        let hu, au = using_info(p, cn.b, cn.c);
+        if hu { has_u = true; }
+        if au { async_u = true; }
     }
     var pushed = false;
     if has_lex {
@@ -2537,6 +2674,12 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
             let cn = p.nodes[p.lists[n.b + i]];
             collect_lexical(c, p, cn.b, cn.c, s, true);
         }
+        if has_u {
+            let dslot = c.scopes[s].nslots;
+            c.scopes[s].nslots += 1;
+            c.scopes[s].disp_slot = dslot;
+            c.scopes[s].disp_async = async_u;
+        }
         emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
         push_target(c, -1, 4, false);
         pushed = true;
@@ -2544,6 +2687,7 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
             let cn = p.nodes[p.lists[n.b + i]];
             hoist_functions(c, p, es, cn.b, cn.c);
         }
+        if has_u { begin_dispose(c, s); }
     } else {
         push_scope(c, false, false);
         for i in n.c {
@@ -2579,6 +2723,7 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
     c.targets.pop();
     emit(c, OP_POP);
     if pushed {
+        if has_u { end_dispose(c, c.cur_scope); }
         emit(c, OP_POP_ENV);
         c.targets.pop();
     }
@@ -2873,7 +3018,16 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         compile_expr(c, p, es, fr.expr);
         emit(c, OP_RETURN);
     } else {
+        let has_u, async_u = using_info(p, fr.body, fr.nbody);
+        if has_u {
+            let dslot = c.scopes[s].nslots;
+            c.scopes[s].nslots += 1;
+            c.scopes[s].disp_slot = dslot;
+            c.scopes[s].disp_async = async_u;
+            begin_dispose(c, s);
+        }
         compile_block_list(c, p, es, fr.body, fr.nbody);
+        if has_u { end_dispose(c, s); }
         emit(c, OP_RET_UNDEF);
     }
     pop_scope(c);

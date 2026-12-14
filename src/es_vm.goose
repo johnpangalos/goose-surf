@@ -14,6 +14,15 @@ fn make_realm_error(es: Es&, r: i64, proto: i64, msg: const u8[:]) -> Val {
     put_prop(es, o, A_STACK, v_str(error_stack_text(es, proto, m)), PF_HIDDEN);
     return v_obj(o);
 }
+fn make_suppressed_error(es: Es&, err: Val, suppressed: Val) -> Val {
+    let o = obj_new(es, intrinsic_in(es, builtin_world(es), P_SUPPRESSED_ERROR), OC_ERROR);
+    let m = str_new(es, "An error was suppressed during disposal");
+    put_prop(es, o, A_MESSAGE, v_str(m), PF_HIDDEN);
+    put_prop(es, o, atom(es, "error"), err, PF_HIDDEN);
+    put_prop(es, o, atom(es, "suppressed"), suppressed, PF_HIDDEN);
+    put_prop(es, o, A_STACK, v_str(error_stack_text(es, P_SUPPRESSED_ERROR, m)), PF_HIDDEN);
+    return v_obj(o);
+}
 fn error_stack_text(es: Es&, proto: i64, m: i64) -> i64 {
     let st = es.units.len;
     if proto == P_TYPE_ERROR { push_ascii(es.units, "TypeError"); }
@@ -21,6 +30,7 @@ fn error_stack_text(es: Es&, proto: i64, m: i64) -> i64 {
     else if proto == P_SYNTAX_ERROR { push_ascii(es.units, "SyntaxError"); }
     else if proto == P_REFERENCE_ERROR { push_ascii(es.units, "ReferenceError"); }
     else if proto == P_URI_ERROR { push_ascii(es.units, "URIError"); }
+    else if proto == P_SUPPRESSED_ERROR { push_ascii(es.units, "SuppressedError"); }
     else { push_ascii(es.units, "Error"); }
     let ms = es.strs[m];
     if ms.len > 0 {
@@ -2849,6 +2859,162 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             } else {
                 ok = invoke(es, argbase, argc, false, v_undef());
             }
+        },
+        OP_USING_ADD => {
+            let is_async = code_operand(es, pc);
+            pc += 1;
+            es.frames[fi].pc = pc;
+            es.frames[fi].env = env;
+            let arr = pop(es);
+            let val = es.stack[es.sp - 1];
+            if is_nullish(val) {
+                if is_async != 0 {
+                    el_push(es, arr.r, v_undef());
+                    el_push(es, arr.r, v_undef());
+                    el_push(es, arr.r, v_int(1));
+                }
+            } else if val.k != VK_OBJ {
+                ok = throw_type(es, "Object expected in using declaration");
+            } else if is_async == 0 {
+                let m, ok1 = get(es, val, key_sym(SYM_DISPOSE));
+                if !ok1 { ok = false; }
+                else if !is_callable(es, m) { ok = throw_type(es, "Object is not disposable"); }
+                else {
+                    el_push(es, arr.r, val);
+                    el_push(es, arr.r, m);
+                    el_push(es, arr.r, v_int(0));
+                }
+            } else {
+                let am, ok1 = get(es, val, key_sym(SYM_ASYNC_DISPOSE));
+                if !ok1 { ok = false; }
+                else if !is_nullish(am) {
+                    if !is_callable(es, am) { ok = throw_type(es, "Object is not async disposable"); }
+                    else {
+                        el_push(es, arr.r, val);
+                        el_push(es, arr.r, am);
+                        el_push(es, arr.r, v_int(1));
+                    }
+                } else {
+                    let sm, ok2 = get(es, val, key_sym(SYM_DISPOSE));
+                    if !ok2 { ok = false; }
+                    else if !is_callable(es, sm) { ok = throw_type(es, "Object is not disposable"); }
+                    else {
+                        el_push(es, arr.r, val);
+                        el_push(es, arr.r, sm);
+                        el_push(es, arr.r, v_int(2));
+                    }
+                }
+            }
+        },
+        OP_DISPOSE_SYNC => {
+            let has_err = code_operand(es, pc);
+            pc += 1;
+            es.frames[fi].pc = pc;
+            es.frames[fi].env = env;
+            let arr = pop(es);
+            var state_err = v_undef();
+            var flag: i64 = 0; // 0 none, 1 thrown, 2 retsig
+            if has_err != 0 {
+                state_err = pop(es);
+                flag = if state_err.k == VK_RETSIG { 2 } else { 1 };
+            }
+            if arr.k == VK_OBJ {
+                loop {
+                    let len: i64 = es.objs[arr.r].el_len;
+                    if len < 3 { break; }
+                    let base = es.objs[arr.r].el_start + (len - 3);
+                    let val = val_unpack(es.els[base]);
+                    let method = val_unpack(es.els[base + 1]);
+                    es.els[base] = val_pack(v_undef());
+                    es.els[base + 1] = val_pack(v_undef());
+                    es.els[base + 2] = val_pack(v_undef());
+                    es.objs[arr.r].el_len = (len - 3) as! u32;
+                    if method.k != VK_UNDEF {
+                        let _, cok = call0(es, method, val);
+                        if !cok {
+                            let ne = es.exc;
+                            if flag == 1 { state_err = make_suppressed_error(es, ne, state_err); }
+                            else { state_err = ne; flag = 1; }
+                        }
+                    }
+                }
+            }
+            if flag != 0 { es.exc = state_err; ok = false; }
+        },
+        OP_DISPOSE_START => {
+            let has_err = code_operand(es, pc);
+            pc += 1;
+            let arr = pop(es);
+            var state_err = v_undef();
+            var flag: i64 = 0;
+            if has_err != 0 {
+                state_err = pop(es);
+                flag = if state_err.k == VK_RETSIG { 2 } else { 1 };
+            }
+            push(es, state_err);
+            push(es, v_int(flag));
+            push(es, arr);
+        },
+        OP_DISPOSE_POP => {
+            let target = code_base + code_operand(es, pc);
+            pc += 1;
+            let arr = es.stack[es.sp - 1];
+            let len: i64 = if arr.k == VK_OBJ { es.objs[arr.r].el_len } else { 0 };
+            if len < 3 {
+                pc = target;
+            } else {
+                let base = es.objs[arr.r].el_start + (len - 3);
+                let val = val_unpack(es.els[base]);
+                let method = val_unpack(es.els[base + 1]);
+                let kind = val_unpack(es.els[base + 2]);
+                es.els[base] = val_pack(v_undef());
+                es.els[base + 1] = val_pack(v_undef());
+                es.els[base + 2] = val_pack(v_undef());
+                es.objs[arr.r].el_len = (len - 3) as! u32;
+                push(es, val);
+                push(es, method);
+                push(es, kind);
+            }
+        },
+        OP_DISPOSE_CALL => {
+            es.frames[fi].pc = pc;
+            es.frames[fi].env = env;
+            let kind = pop(es);
+            let method = pop(es);
+            let val = pop(es);
+            if method.k == VK_UNDEF {
+                push(es, v_undef());
+                push(es, v_bool(true));
+            } else {
+                let r, cok = call0(es, method, val);
+                if !cok { ok = false; }
+                else if kind.n == 0.0 {
+                    push(es, v_undef());
+                    push(es, v_bool(false));
+                } else if kind.n == 1.0 {
+                    push(es, r);
+                    push(es, v_bool(true));
+                } else {
+                    push(es, v_undef());
+                    push(es, v_bool(true));
+                }
+            }
+        },
+        OP_DISPOSE_SUPPRESS => {
+            let ne = pop(es);
+            let flag = es.stack[es.sp - 2];
+            if flag.n == 1.0 {
+                es.stack[es.sp - 3] = make_suppressed_error(es, ne, es.stack[es.sp - 3]);
+            } else {
+                es.stack[es.sp - 3] = ne;
+                es.stack[es.sp - 2] = v_int(1);
+            }
+        },
+        OP_DISPOSE_FINISH => {
+            let _arr = pop(es);
+            let flag = pop(es);
+            let state_err = pop(es);
+            if flag.n != 0.0 { es.exc = state_err; ok = false; }
         },
         OP_HAS_PRIVATE => {
             let b = pop(es);
