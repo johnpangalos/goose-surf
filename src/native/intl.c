@@ -903,12 +903,25 @@ static json_object *locale_info(const char *loc) {
     char id[ULOC_FULLNAME_CAPACITY];
     UErrorCode status = U_ZERO_ERROR;
     json_object *result = json_object_new_object();
-    uloc_getBaseName(loc, id, sizeof id, &status);
-    if (!add_language_tag(result, "baseName", id, &status)) goto fail;
-    uloc_addLikelySubtags(loc, id, sizeof id, &status);
-    if (!add_language_tag(result, "max", id, &status)) goto fail;
-    uloc_minimizeSubtags(loc, id, sizeof id, &status);
-    if (!add_language_tag(result, "min", id, &status)) goto fail;
+    int32_t len = uloc_getBaseName(loc, id, sizeof id, &status);
+    if (U_FAILURE(status) || len >= (int32_t)sizeof id ||
+        !add_language_tag(result, "baseName", id, &status)) goto fail;
+    // Apply likely subtags only to the base. ICU 74 duplicates the
+    // private-use suffix when expanding und-x-... as a whole.
+    const char *suffix = strchr(loc, '@');
+    for (int minimize = 0; minimize <= 1; ++minimize) {
+        char adjusted[ULOC_FULLNAME_CAPACITY];
+        UErrorCode likely = U_ZERO_ERROR;
+        int32_t n = minimize ? uloc_minimizeSubtags(id, adjusted, sizeof adjusted, &likely)
+                             : uloc_addLikelySubtags(id, adjusted, sizeof adjusted, &likely);
+        // Keep the original locale if ICU cannot infer likely subtags,
+        // for example for an unregistered eight-letter language.
+        const char *tag = loc;
+        if (U_SUCCESS(likely) && n < (int32_t)sizeof adjusted &&
+            (!suffix || g_strlcat(adjusted, suffix, sizeof adjusted) < sizeof adjusted))
+            tag = adjusted;
+        if (!add_language_tag(result, minimize ? "min" : "max", tag, &status)) goto fail;
+    }
     return result;
 fail:
     json_object_put(result);
@@ -982,11 +995,32 @@ static json_object *available_values(const char *key) {
     return NULL;
 }
 
+// Some ICU versions honor a region override but ignore a subdivision
+// when choosing calendars. Use the subdivision's territory only if the
+// locale has neither a region override nor an explicit country.
+static const char *calendar_region(const char *loc, char adjusted[ULOC_FULLNAME_CAPACITY]) {
+    char country[ULOC_COUNTRY_CAPACITY], sd[9];
+    UErrorCode status = U_ZERO_ERROR;
+    if (uloc_getCountry(loc, country, sizeof country, &status) ||
+        uloc_getKeywordValue(loc, "rg", sd, sizeof sd, &status)) return loc;
+    int32_t n = uloc_getKeywordValue(loc, "sd", sd, sizeof sd, &status);
+    if (U_FAILURE(status) || n < 3 || n > 7) return loc;
+    int prefix = g_ascii_isdigit(sd[0]) ? 3 : 2;
+    if (n <= prefix || n > prefix + 4) return loc;
+    for (int i = 0; i < prefix; ++i)
+        if (prefix == 3 ? !g_ascii_isdigit(sd[i]) : !g_ascii_isalpha(sd[i])) return loc;
+    memcpy(sd + prefix, "zzzz", 5);
+    g_strlcpy(adjusted, loc, ULOC_FULLNAME_CAPACITY);
+    n = uloc_setKeywordValue("rg", sd, adjusted, ULOC_FULLNAME_CAPACITY, &status);
+    return U_SUCCESS(status) && n < ULOC_FULLNAME_CAPACITY ? adjusted : loc;
+}
+
 static json_object *locale_data(const char *loc, const char *method) {
     UErrorCode status = U_ZERO_ERROR;
     if (!strcmp(method, "localeInfo")) return locale_info(loc);
     if (!strcmp(method, "getCalendars")) {
-        UEnumeration *list = ucal_getKeywordValuesForLocale("calendar", loc, TRUE, &status);
+        char adjusted[ULOC_FULLNAME_CAPACITY];
+        UEnumeration *list = ucal_getKeywordValuesForLocale("calendar", calendar_region(loc, adjusted), TRUE, &status);
         return locale_list(list, "ca", status);
     }
     if (!strcmp(method, "getCollations")) {
