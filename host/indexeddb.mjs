@@ -77,9 +77,12 @@ export class IndexedDatabases {
   }
 
   clear(origin) {
-    const databases = this.#origins.get(origin);
-    if (databases) for (const db of databases.values())
-      for (const pending of db.queue) pending.resolve({error:'AbortError'});
-    this.#origins.delete(origin);
+    const targets = origin === '*' ? [...this.#origins.keys()] : [origin];
+    for (const o of targets) {
+      const databases = this.#origins.get(o);
+      if (databases) for (const db of databases.values())
+        for (const pending of db.queue) pending.resolve({error:'AbortError'});
+      this.#origins.delete(o);
+    }
   }
 }

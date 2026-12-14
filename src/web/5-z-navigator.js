@@ -3,6 +3,7 @@
 const NAV = new WeakMap(); // an object's own state
 const navMade = (C, state, base) => { const o = base || Object.create(C.prototype); NAV.set(o, state || {}); return o; };
 const navOwn = (o, C) => { const s = NAV.get(o); if (!s || !(o instanceof C)) throw new TypeError('Illegal invocation'); return s; };
+const navIs = (o, C) => !!(NAV.get(o) && o instanceof C);
 const chromeVersion = () => (/(?:Headless)?Chrome\/([\d.]+)/.exec(G.navigator.userAgent) || [, '151.0.0.0'])[1];
 
 // -- the network
@@ -422,29 +423,92 @@ const caches_ = navMade(CacheStorage);
 getter('caches', () => { if (!G.isSecureContext) throw new DOMException('Cache storage is disabled because the context is not secure.', 'SecurityError'); return caches_; });
 
 // -- cookies, read and written asynchronously
-const cookieList = () => (document.cookie ? document.cookie.split('; ').map(c => { const i = c.indexOf('='); return i < 0 ? { name: '', value: c } : { name: c.slice(0, i), value: c.slice(i + 1) }; }) : []);
-class CookieStore extends EventTarget {
+const cookieList = () => (G.document && document.cookie ? document.cookie.split('; ').map(c => { const i = c.indexOf('='); return i < 0 ? { name: '', value: c } : { name: c.slice(0, i), value: c.slice(i + 1) }; }) : []);
+class CookieChangeEvent extends Event {
+  constructor(type, eventInitDict = {}) {
+    need(1, arguments, "'CookieChangeEvent'");
+    super(type, eventInitDict);
+    const d = eventInitDict && typeof eventInitDict === 'object' ? eventInitDict : {};
+    NAV.set(this, {
+      changed: Object.freeze(d.changed ? [...d.changed] : []),
+      deleted: Object.freeze(d.deleted ? [...d.deleted] : []),
+    });
+  }
+  get changed() { return navOwn(this, CookieChangeEvent).changed; }
+  get deleted() { return navOwn(this, CookieChangeEvent).deleted; }
+}
+tag(CookieChangeEvent, 'CookieChangeEvent');
+class CookieStoreManager {
   constructor() { illegal(); }
-  get(name) { navOwn(this, CookieStore); const n = name && typeof name === 'object' ? name.name : name; return Promise.resolve(cookieList().find(c => n === undefined || c.name === str(n)) || null); }
-  getAll(name) { navOwn(this, CookieStore); const n = name && typeof name === 'object' ? name.name : name; return Promise.resolve(cookieList().filter(c => n === undefined || c.name === str(n))); }
-  set(name, value) {
-    navOwn(this, CookieStore);
-    const o = name && typeof name === 'object' ? name : { name, value };
-    let s = `${str(o.name)}=${str(o.value)}`;
-    if (o.expires != null) s += `; expires=${new Date(o.expires).toUTCString()}`;
-    if (o.domain) s += `; domain=${o.domain}`;
-    s += `; path=${o.path || '/'}`;
-    if (o.sameSite) s += `; samesite=${o.sameSite}`;
-    if (o.partitioned) s += '; partitioned';
-    document.cookie = s;
+  subscribe(subscriptions) {
+    if (!navIs(this, CookieStoreManager)) return Promise.reject(new TypeError('Illegal invocation'));
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'subscribe' on 'CookieStoreManager': 1 argument required, but only 0 present."));
+    const s = NAV.get(this);
+    try { for (const sub of subscriptions) s.subs.push({ name: sub.name, url: sub.url }); } catch (e) { return Promise.reject(e); }
     return Promise.resolve();
   }
-  delete(name) { navOwn(this, CookieStore); const o = name && typeof name === 'object' ? name : { name }; document.cookie = `${str(o.name)}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=${o.path || '/'}${o.domain ? '; domain=' + o.domain : ''}`; return Promise.resolve(); }
+  getSubscriptions() {
+    if (!navIs(this, CookieStoreManager)) return Promise.reject(new TypeError('Illegal invocation'));
+    return Promise.resolve([...NAV.get(this).subs]);
+  }
+  unsubscribe(subscriptions) {
+    if (!navIs(this, CookieStoreManager)) return Promise.reject(new TypeError('Illegal invocation'));
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'unsubscribe' on 'CookieStoreManager': 1 argument required, but only 0 present."));
+    const s = NAV.get(this);
+    try {
+      const rem = [...subscriptions];
+      s.subs = s.subs.filter(x => !rem.some(r => r.name === x.name && r.url === x.url));
+    } catch (e) { return Promise.reject(e); }
+    return Promise.resolve();
+  }
+}
+tag(CookieStoreManager, 'CookieStoreManager');
+K.makeCookieStoreManager = () => navMade(CookieStoreManager, { subs: [] });
+class CookieStore extends EventTarget {
+  constructor() { illegal(); }
+  get(name = undefined) {
+    if (!navIs(this, CookieStore)) return Promise.reject(new TypeError('Illegal invocation'));
+    try {
+      const n = name && typeof name === 'object' ? name.name : name;
+      return Promise.resolve(cookieList().find(c => n === undefined || c.name === str(n)) || null);
+    } catch (e) { return Promise.reject(e); }
+  }
+  getAll(name = undefined) {
+    if (!navIs(this, CookieStore)) return Promise.reject(new TypeError('Illegal invocation'));
+    try {
+      const n = name && typeof name === 'object' ? name.name : name;
+      return Promise.resolve(cookieList().filter(c => n === undefined || c.name === str(n)));
+    } catch (e) { return Promise.reject(e); }
+  }
+  set(name, value = undefined) {
+    if (!navIs(this, CookieStore)) return Promise.reject(new TypeError('Illegal invocation'));
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'set' on 'CookieStore': 1 argument required, but only 0 present."));
+    try {
+      const o = name && typeof name === 'object' ? name : { name, value };
+      let s = `${str(o.name)}=${str(o.value)}`;
+      if (o.expires != null) s += `; expires=${new Date(o.expires).toUTCString()}`;
+      if (o.domain) s += `; domain=${o.domain}`;
+      s += `; path=${o.path || '/'}`;
+      if (o.sameSite) s += `; samesite=${o.sameSite}`;
+      if (o.partitioned) s += '; partitioned';
+      if (G.document) document.cookie = s;
+      return Promise.resolve();
+    } catch (e) { return Promise.reject(e); }
+  }
+  delete(name) {
+    if (!navIs(this, CookieStore)) return Promise.reject(new TypeError('Illegal invocation'));
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'delete' on 'CookieStore': 1 argument required, but only 0 present."));
+    try {
+      const o = name && typeof name === 'object' ? name : { name };
+      if (G.document) document.cookie = `${str(o.name)}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=${o.path || '/'}${o.domain ? '; domain=' + o.domain : ''}`;
+      return Promise.resolve();
+    } catch (e) { return Promise.reject(e); }
+  }
 }
 tag(CookieStore, 'CookieStore');
 onHandlers(CookieStore.prototype, ['change']);
 const cookieStore_ = navMade(CookieStore, {}, Object.setPrototypeOf(new EventTarget(), CookieStore.prototype));
-getter('cookieStore', () => cookieStore_);
+Object.defineProperty(G, 'cookieStore', Object.getOwnPropertyDescriptor({ get cookieStore() { if (this !== undefined && this !== null && this !== G) throw new TypeError('Illegal invocation'); return cookieStore_; } }, 'cookieStore'));
 
 // -- trusted types: policies make the strings they say they make
 const TT = new WeakMap();
@@ -517,5 +581,5 @@ expose('webkitCancelAnimationFrame', G.cancelAnimationFrame);
 // What only a secure context has.
 const navInsecure = () => {
   for (const k of ['clipboard', 'credentials', 'storage', 'locks', 'mediaDevices', 'userAgentData', 'wakeLock', 'getInstalledRelatedApps', 'registerProtocolHandler', 'unregisterProtocolHandler', 'setAppBadge', 'clearAppBadge', 'requestMediaKeySystemAccess']) delete Navigator.prototype[k];
-  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
+  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'CookieStoreManager', 'CookieChangeEvent', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
 };

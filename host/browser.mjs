@@ -719,13 +719,21 @@ export class Browser {
       case 'Storage.clearCookies': { const c = this.#context(p.browserContextId ?? page?.context.id); c.cookies.clear(); this.cookiesChanged(c); return {}; }
       case 'Storage.clearDataForOrigin':
       case 'Storage.clearDataForStorageKey': {
-        const origin = method === 'Storage.clearDataForOrigin' ? p.origin : p.storageKey.replace(/\/$/, '');
+        const raw = method === 'Storage.clearDataForOrigin' ? p.origin : p.storageKey;
+        const origin = raw === '*' ? '*' : raw.replace(/\/$/, '');
         const context = this.#context(page?.context.id);
         const types = p.storageTypes.split(',').map(t=>t.trim());
-        if (types.includes('all') || types.includes('local_storage')) this.changeStorage(context,null,origin,{});
+        if (types.includes('all') || types.includes('cookies')) { context.cookies.clearOrigin(origin); this.cookiesChanged(context); }
+        if (types.includes('all') || types.includes('local_storage')) {
+          if (origin === '*') for (const o of [...context.localStorage.keys()]) this.changeStorage(context, null, o, {});
+          else this.changeStorage(context,null,origin,{});
+        }
         if (types.includes('all') || types.includes('indexeddb')) context.indexedDB.clear(origin);
         if (types.includes('all') || types.includes('service_workers')) context.services?.clear(origin);
-        if (types.includes('all') || types.includes('cache_storage')) context.httpCache.clearOrigin(origin);
+        if (types.includes('all') || types.includes('cache_storage')) {
+          if (origin === '*') context.httpCache.clear();
+          else context.httpCache.clearOrigin(origin);
+        }
         return {};
       }
       case 'Security.setIgnoreCertificateErrors': return {};

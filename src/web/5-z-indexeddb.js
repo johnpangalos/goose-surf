@@ -198,17 +198,19 @@ class IDBKeyRange {
   get upper() { return idbOut(idbOwn(this, IDBKeyRange).upper); }
   get lowerOpen() { return idbOwn(this, IDBKeyRange).lowerOpen; }
   get upperOpen() { return idbOwn(this, IDBKeyRange).upperOpen; }
-  includes(key) { const r = idbOwn(this, IDBKeyRange); return idbInRange(r, idbKey(key, "includes' on 'IDBKeyRange")); }
-  static only(v) { const k = idbKey(v, "only' on 'IDBKeyRange"); return idbRange(k, k, false, false); }
-  static lowerBound(v, open) { return idbRange(idbKey(v, "lowerBound' on 'IDBKeyRange"), undefined, !!open, true); }
-  static upperBound(v, open) { return idbRange(undefined, idbKey(v, "upperBound' on 'IDBKeyRange"), true, !!open); }
-  static bound(l, u, lo, uo) {
+  includes(key) { const r = idbOwn(this, IDBKeyRange); need(1, arguments, "'includes' on 'IDBKeyRange'"); return idbInRange(r, idbKey(key, "includes' on 'IDBKeyRange")); }
+  static only(v) { need(1, arguments, "'only' on 'IDBKeyRange'"); const k = idbKey(v, "only' on 'IDBKeyRange"); return idbRange(k, k, false, false); }
+  static lowerBound(v, open = false) { need(1, arguments, "'lowerBound' on 'IDBKeyRange'"); return idbRange(idbKey(v, "lowerBound' on 'IDBKeyRange"), undefined, !!open, true); }
+  static upperBound(v, open = false) { need(1, arguments, "'upperBound' on 'IDBKeyRange'"); return idbRange(undefined, idbKey(v, "upperBound' on 'IDBKeyRange"), true, !!open); }
+  static bound(l, u, lo = false, uo = false) {
+    need(2, arguments, "'bound' on 'IDBKeyRange'");
     const a = idbKey(l, "bound' on 'IDBKeyRange"), b = idbKey(u, "bound' on 'IDBKeyRange");
     const c = idbCmp(a, b);
     if (c > 0 || (c === 0 && (lo || uo))) throw idbErr('DataError', "Failed to execute 'bound' on 'IDBKeyRange': The lower key is greater than the upper key.");
     return idbRange(a, b, !!lo, !!uo);
   }
 }
+for (const k of ['only', 'lowerBound', 'upperBound', 'bound']) Object.defineProperty(IDBKeyRange, k, { enumerable: true });
 tag(IDBKeyRange, 'IDBKeyRange');
 const idbRange = (lower, upper, lowerOpen, upperOpen) => idbMake(IDBKeyRange, { lower, upper, lowerOpen: lower === undefined ? true : lowerOpen, upperOpen: upper === undefined ? true : upperOpen });
 const idbInRange = (r, k) => {
@@ -241,7 +243,7 @@ class IDBOpenDBRequest extends IDBRequest { constructor() { illegal(); } }
 tag(IDBOpenDBRequest, 'IDBOpenDBRequest');
 onHandlers(IDBOpenDBRequest.prototype, ['blocked', 'upgradeneeded']);
 class IDBVersionChangeEvent extends Event {
-  constructor(type, init) {
+  constructor(type, init = {}) {
     if (arguments.length < 1) throw new TypeError("Failed to construct 'IDBVersionChangeEvent': 1 argument required, but only 0 present.");
     super(type, init);
     IDB.set(this, { oldVersion: init && init.oldVersion !== undefined ? Number(init.oldVersion) : 0, newVersion: init && init.newVersion != null ? Number(init.newVersion) : null });
@@ -471,6 +473,14 @@ const idbBuildIndex = (store, ix) => {
   return true;
 };
 
+class IDBRecord {
+  constructor() { illegal(); }
+  get key() { return idbOut(idbOwn(this, IDBRecord).key); }
+  get primaryKey() { return idbOut(idbOwn(this, IDBRecord).primaryKey); }
+  get value() { return idbOwn(this, IDBRecord).value; }
+}
+tag(IDBRecord, 'IDBRecord');
+
 class IDBObjectStore {
   constructor() { illegal(); }
   get name() { return idbOwn(this, IDBObjectStore).store.name; }
@@ -488,8 +498,8 @@ class IDBObjectStore {
   get indexNames() { return idbNames([...idbOwn(this, IDBObjectStore).store.indexes.keys()]); }
   get transaction() { return idbOwn(this, IDBObjectStore).tx; }
   get autoIncrement() { return idbOwn(this, IDBObjectStore).store.autoIncrement; }
-  put(value, key) { return idbWrite(this, value, key, false, 'put'); }
-  add(value, key) { return idbWrite(this, value, key, true, 'add'); }
+  put(value, key = undefined) { return idbWrite(this, value, key, false, 'put'); }
+  add(value, key = undefined) { return idbWrite(this, value, key, true, 'add'); }
   delete(q) {
     const s = idbOwn(this, IDBObjectStore);
     idbWriting(s.tx, s.store, "delete' on 'IDBObjectStore");
@@ -503,11 +513,12 @@ class IDBObjectStore {
   }
   get(q) { const s = idbOwn(this, IDBObjectStore); idbActive(s.tx, "get' on 'IDBObjectStore"); const r = idbQuery(q, "get' on 'IDBObjectStore", true); return idbQueue(s.tx, this, () => { const rec = s.store.records[idbFirstIn(s.store.records, r)]; return rec && idbInRange(r, rec.key) ? idbValue(rec.value) : undefined; }); }
   getKey(q) { const s = idbOwn(this, IDBObjectStore); idbActive(s.tx, "getKey' on 'IDBObjectStore"); const r = idbQuery(q, "getKey' on 'IDBObjectStore", true); return idbQueue(s.tx, this, () => { const rec = s.store.records[idbFirstIn(s.store.records, r)]; return rec && idbInRange(r, rec.key) ? idbOut(rec.key) : undefined; }); }
-  getAll(q, count) { return idbGetAll(this, q, count, false, 'getAll'); }
-  getAllKeys(q, count) { return idbGetAll(this, q, count, true, 'getAllKeys'); }
-  count(q) { const s = idbOwn(this, IDBObjectStore); idbActive(s.tx, "count' on 'IDBObjectStore"); const r = idbQuery(q, "count' on 'IDBObjectStore", false); return idbQueue(s.tx, this, () => s.store.records.filter(rec => idbInRange(r, rec.key)).length); }
-  openCursor(q, dir) { return idbOpenCursor(this, q, dir, false); }
-  openKeyCursor(q, dir) { return idbOpenCursor(this, q, dir, true); }
+  getAll(q = undefined, count = undefined) { return idbGetAll(this, q, count, false, 'getAll'); }
+  getAllKeys(q = undefined, count = undefined) { return idbGetAll(this, q, count, true, 'getAllKeys'); }
+  getAllRecords(options = {}) { return idbGetAllRecords(this, options); }
+  count(q = undefined) { const s = idbOwn(this, IDBObjectStore); idbActive(s.tx, "count' on 'IDBObjectStore"); const r = idbQuery(q, "count' on 'IDBObjectStore", false); return idbQueue(s.tx, this, () => s.store.records.filter(rec => idbInRange(r, rec.key)).length); }
+  openCursor(q = undefined, dir = 'next') { return idbOpenCursor(this, q, dir, false); }
+  openKeyCursor(q = undefined, dir = 'next') { return idbOpenCursor(this, q, dir, true); }
   index(name) {
     const s = idbOwn(this, IDBObjectStore);
     if (IDB.get(s.tx).state === 'finished') throw idbErr('InvalidStateError', "Failed to execute 'index' on 'IDBObjectStore': The transaction has finished.");
@@ -516,7 +527,7 @@ class IDBObjectStore {
     if (!s.indexes.has(ix)) s.indexes.set(ix, idbMake(IDBIndex, { os: this, tx: s.tx, store: s.store, ix }));
     return s.indexes.get(ix);
   }
-  createIndex(name, keyPath, options) {
+  createIndex(name, keyPath, options = {}) {
     const s = idbOwn(this, IDBObjectStore), t = IDB.get(s.tx);
     if (t.mode !== 'versionchange') throw idbErr('InvalidStateError', "Failed to execute 'createIndex' on 'IDBObjectStore': The database is not running a version change transaction.");
     idbActive(s.tx, "createIndex' on 'IDBObjectStore");
@@ -590,6 +601,39 @@ const idbGetAll = (src, q, count, keys, what) => {
   });
 };
 
+const idbGetAllRecords = (src, options = {}) => {
+  const ix = src instanceof IDBIndex;
+  const s = idbOwn(src, ix ? IDBIndex : IDBObjectStore);
+  const where = `getAllRecords' on '${ix ? 'IDBIndex' : 'IDBObjectStore'}`;
+  idbActive(s.tx, where);
+  if (options !== null && options !== undefined && typeof options !== 'object') throw new TypeError(`Failed to execute '${where}': The provided value is not of type 'IDBGetAllOptions'.`);
+  const opt = options || {};
+  const dir = opt.direction === undefined ? 'next' : str(opt.direction);
+  if (!['next', 'nextunique', 'prev', 'prevunique'].includes(dir)) throw new TypeError(`Failed to execute '${where}': The provided value '${dir}' is not a valid enum value of type IDBCursorDirection.`);
+  const r = idbQuery(opt.query, where, false);
+  const n = opt.count === undefined || opt.count === 0 ? Infinity : opt.count >>> 0 || Infinity;
+  return idbQueue(s.tx, src, () => {
+    const out = [];
+    const list = ix ? s.ix.entries : s.store.records;
+    const order = /^prev/.test(dir) ? [...list].reverse() : list;
+    const unique = /unique$/.test(dir);
+    let lastKey;
+    for (const e of order) {
+      if (out.length >= n) break;
+      if (!idbInRange(r, e.key)) continue;
+      if (unique && lastKey !== undefined && idbCmp(e.key, lastKey) === 0) continue;
+      lastKey = e.key;
+      if (ix) {
+        const rec = s.store.records[idbFind(s.store.records, e.pk)];
+        out.push(idbMake(IDBRecord, { key: e.key, primaryKey: e.pk, value: idbValue(rec.value) }));
+      } else {
+        out.push(idbMake(IDBRecord, { key: e.key, primaryKey: e.key, value: idbValue(e.value) }));
+      }
+    }
+    return out;
+  });
+};
+
 class IDBIndex {
   constructor() { illegal(); }
   get name() { return idbOwn(this, IDBIndex).ix.name; }
@@ -609,11 +653,12 @@ class IDBIndex {
   get unique() { return idbOwn(this, IDBIndex).ix.unique; }
   get(q) { const s = idbOwn(this, IDBIndex); idbActive(s.tx, "get' on 'IDBIndex"); const r = idbQuery(q, "get' on 'IDBIndex", true); return idbQueue(s.tx, this, () => { const e = s.ix.entries[idbFirstIn(s.ix.entries, r)]; if (!e || !idbInRange(r, e.key)) return undefined; return idbValue(s.store.records[idbFind(s.store.records, e.pk)].value); }); }
   getKey(q) { const s = idbOwn(this, IDBIndex); idbActive(s.tx, "getKey' on 'IDBIndex"); const r = idbQuery(q, "getKey' on 'IDBIndex", true); return idbQueue(s.tx, this, () => { const e = s.ix.entries[idbFirstIn(s.ix.entries, r)]; return e && idbInRange(r, e.key) ? idbOut(e.pk) : undefined; }); }
-  getAll(q, count) { return idbGetAll(this, q, count, false, 'getAll'); }
-  getAllKeys(q, count) { return idbGetAll(this, q, count, true, 'getAllKeys'); }
-  count(q) { const s = idbOwn(this, IDBIndex); idbActive(s.tx, "count' on 'IDBIndex"); const r = idbQuery(q, "count' on 'IDBIndex", false); return idbQueue(s.tx, this, () => s.ix.entries.filter(e => idbInRange(r, e.key)).length); }
-  openCursor(q, dir) { return idbOpenCursor(this, q, dir, false); }
-  openKeyCursor(q, dir) { return idbOpenCursor(this, q, dir, true); }
+  getAll(q = undefined, count = undefined) { return idbGetAll(this, q, count, false, 'getAll'); }
+  getAllKeys(q = undefined, count = undefined) { return idbGetAll(this, q, count, true, 'getAllKeys'); }
+  getAllRecords(options = {}) { return idbGetAllRecords(this, options); }
+  count(q = undefined) { const s = idbOwn(this, IDBIndex); idbActive(s.tx, "count' on 'IDBIndex"); const r = idbQuery(q, "count' on 'IDBIndex", false); return idbQueue(s.tx, this, () => s.ix.entries.filter(e => idbInRange(r, e.key)).length); }
+  openCursor(q = undefined, dir = 'next') { return idbOpenCursor(this, q, dir, false); }
+  openKeyCursor(q = undefined, dir = 'next') { return idbOpenCursor(this, q, dir, true); }
 }
 tag(IDBIndex, 'IDBIndex');
 
@@ -631,7 +676,7 @@ class IDBCursor {
     if (!(n >= 1) || n > 4294967295 || !Number.isFinite(n)) throw new TypeError("Failed to execute 'advance' on 'IDBCursor': A count argument with value 0 (zero) was supplied, must be greater than 0.");
     idbCursorGo(this, c, "advance' on 'IDBCursor", () => idbCursorMove(c, null, null, Math.floor(n)));
   }
-  continue(key) {
+  continue(key = undefined) {
     const c = idbOwn(this, IDBCursor);
     let k = null;
     if (key !== undefined) {
@@ -743,7 +788,7 @@ class IDBDatabase extends EventTarget {
   get name() { return idbOwn(this, IDBDatabase).db.name; }
   get version() { return idbOwn(this, IDBDatabase).version; }
   get objectStoreNames() { const c = idbOwn(this, IDBDatabase); return idbNames(c.upgrading || c.closed ? [...c.db.stores.keys()] : [...c.db.stores.keys()]); }
-  createObjectStore(name, options) {
+  createObjectStore(name, options = {}) {
     const c = idbOwn(this, IDBDatabase);
     const tx = c.upgrading;
     if (!tx) throw idbErr('InvalidStateError', "Failed to execute 'createObjectStore' on 'IDBDatabase': The database is not running a version change transaction.");
@@ -767,7 +812,7 @@ class IDBDatabase extends EventTarget {
     c.db.stores.delete(name);
     IDB.get(tx).handles.delete(name);
   }
-  transaction(names, mode, options) {
+  transaction(names, mode = 'readonly', options = {}) {
     const c = idbOwn(this, IDBDatabase);
     if (c.upgrading) throw idbErr('InvalidStateError', "Failed to execute 'transaction' on 'IDBDatabase': A version change transaction is running.");
     if (c.closed) throw idbErr('InvalidStateError', "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.");
@@ -844,7 +889,7 @@ const idbVersionEvent = (type, oldVersion, newVersion) => new IDBVersionChangeEv
 
 class IDBFactory {
   constructor() { illegal(); }
-  open(name, version) {
+  open(name, version = undefined) {
     idbOwn(this, IDBFactory);
     if (arguments.length < 1) throw new TypeError("Failed to execute 'open' on 'IDBFactory': 1 argument required, but only 0 present.");
     name = str(name);
@@ -894,7 +939,7 @@ class IDBFactory {
     return req;
   }
   databases() {
-    idbOwn(this, IDBFactory);
+    try { idbOwn(this, IDBFactory); } catch (e) { return Promise.reject(e); }
     if (K.hostIDB) return K.hostAsk('indexedDB',{op:'list'});
     return Promise.resolve([...idbDatabases.values()].filter(d => d.version > 0).map(d => ({ name: d.name, version: d.version })));
   }
@@ -909,4 +954,5 @@ const idbAllowed = what => {
   if (K.sandbox && !K.may('same-origin') || /^(about|data):/.test(K.url) && !K.base) throw idbErr('SecurityError', `Failed to execute '${what}' on 'IDBFactory': access to the Indexed Database API is denied in this context.`);
 };
 const indexedDB_ = idbMake(IDBFactory, {});
-Object.defineProperty(G, 'indexedDB', { get() { return indexedDB_; }, configurable: true, enumerable: true });
+K.indexedDB = indexedDB_;
+Object.defineProperty(G, 'indexedDB', Object.getOwnPropertyDescriptor({ get indexedDB() { if (this !== undefined && this !== null && this !== G) throw new TypeError('Illegal invocation'); return indexedDB_; } }, 'indexedDB'));

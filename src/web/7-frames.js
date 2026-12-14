@@ -666,13 +666,19 @@ K.workerEvent = m => {
 K.enterWorker = o => {
   const name = o.worker.name;
   delete G.SharedWorker;
-  for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen']) delete G[k];
+  for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen', 'webkitURL', 'WebKitMutationObserver', 'webkitRequestAnimationFrame', 'webkitCancelAnimationFrame']) delete G[k];
   for (const k of Object.getOwnPropertyNames(G)) if (/^(HTML|SVG|CSSStyle)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|Range|Selection)$/.test(k)) delete G[k];
   if (o.worker.service) delete G.Worker;
-  else Object.defineProperty(G, 'FileReaderSync', { value: K.FileReaderSync, writable: true, configurable: true });
+  else {
+    for (const k of ['CookieStore', 'cookieStore', 'CookieStoreManager', 'CookieChangeEvent']) delete G[k];
+    if (G.ServiceWorkerRegistration) delete G.ServiceWorkerRegistration.prototype.cookies;
+    Object.defineProperty(G, 'FileReaderSync', { value: K.FileReaderSync, writable: true, configurable: true });
+  }
   class WorkerGlobalScope extends EventTarget {}
   class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
   tag(WorkerGlobalScope, 'WorkerGlobalScope'); tag(DedicatedWorkerGlobalScope, 'DedicatedWorkerGlobalScope');
+  delete G.indexedDB;
+  Object.defineProperty(WorkerGlobalScope.prototype, 'indexedDB', Object.getOwnPropertyDescriptor({ get indexedDB() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.indexedDB; } }, 'indexedDB'));
   onHandlers(WorkerGlobalScope.prototype, ['error', 'unhandledrejection', 'rejectionhandled', 'online', 'offline']);
   onHandlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror']);
   Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);

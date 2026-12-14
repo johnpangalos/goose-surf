@@ -605,11 +605,22 @@ export class PageNetwork {
           // Node fetch fills the per-attempt counter through Undici's diagnostic channel.
           if (r.wire) wire = r.wire;
           const clear = cookies && r.headers.get('clear-site-data');
-          if (clear && clear.split(',').some(t=>['"storage"','"*"'].includes(t.trim()))) {
+          if (clear) {
+            const parts = clear.split(',').map(t => t.trim());
+            const wild = parts.includes('"*"');
             const site = request.url === hop ? target : new URL(destination);
-            if (site.protocol === 'https:' || site.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(site.hostname)) {
-              page.context.services?.clear(site.origin);
-              page.browser.changeStorage(page.context,null,site.origin,{});
+            const trustworthy = site.protocol === 'https:' || site.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(site.hostname);
+            if (trustworthy) {
+              if (wild || parts.includes('"storage"')) {
+                page.context.services?.clear(site.origin);
+                page.context.indexedDB.clear(site.origin);
+                page.browser.changeStorage(page.context,null,site.origin,{});
+              }
+              if (wild || parts.includes('"cookies"')) {
+                page.context.cookies.clearOrigin(site.origin);
+                page.browser.cookiesChanged(page.context);
+              }
+              if (wild || parts.includes('"cache"')) page.context.httpCache.clearOrigin(site.origin);
             }
           }
           const list = wire.rawResponseHeaders ?? [...[...r.headers].filter(([k]) => k.toLowerCase() !== 'set-cookie'), ...r.headers.getSetCookie().map(c => ['set-cookie', c])];

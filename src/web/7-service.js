@@ -48,6 +48,7 @@
     get waiting() { return this[REG].waiting; }
     get active() { return this[REG].active; }
     get updateViaCache() { return this[REG].updateViaCache; }
+    get cookies() { const r = this[REG]; if (!r) throw new TypeError('Illegal invocation'); return r.cookies ||= K.makeCookieStoreManager(); }
     unregister() { return host({action:'unregister',scope:this.scope,registrationId:this[REG].id}); }
     async update() { return remember(await host({action:'update',scope:this.scope,registrationId:this[REG].id})); }
   }
@@ -238,9 +239,31 @@
       }
     }
     tag(Clients,'Clients');
+    const ECE = new WeakMap();
+    class ExtendableCookieChangeEvent extends ExtendableEvent {
+      constructor(type, eventInitDict = {}) {
+        need(1, arguments, "'ExtendableCookieChangeEvent'");
+        super(type, eventInitDict);
+        const d = eventInitDict && typeof eventInitDict === 'object' ? eventInitDict : {};
+        ECE.set(this, {
+          changed: Object.freeze(d.changed ? [...d.changed] : []),
+          deleted: Object.freeze(d.deleted ? [...d.deleted] : []),
+        });
+      }
+      get changed() { const s = ECE.get(this); if (!s) throw new TypeError('Illegal invocation'); return s.changed; }
+      get deleted() { const s = ECE.get(this); if (!s) throw new TypeError('Illegal invocation'); return s.deleted; }
+    }
+    tag(ExtendableCookieChangeEvent, 'ExtendableCookieChangeEvent');
+    delete G.CookieChangeEvent;
+    if (G.CookieStore) delete G.CookieStore.prototype.onchange;
     class ServiceWorkerGlobalScope extends WorkerGlobalScope {}
     tag(ServiceWorkerGlobalScope,'ServiceWorkerGlobalScope');
-    onHandlers(ServiceWorkerGlobalScope.prototype,['install','activate','fetch','message','messageerror']);
+    if (G.cookieStore) {
+      const cs = G.cookieStore;
+      delete G.cookieStore;
+      Object.defineProperty(ServiceWorkerGlobalScope.prototype, 'cookieStore', Object.getOwnPropertyDescriptor({ get cookieStore() { if (!(this instanceof ServiceWorkerGlobalScope)) throw new TypeError('Illegal invocation'); return cs; } }, 'cookieStore'));
+    }
+    onHandlers(ServiceWorkerGlobalScope.prototype,['install','activate','fetch','message','messageerror','cookiechange']);
     Object.setPrototypeOf(G,ServiceWorkerGlobalScope.prototype);
     delete G.DedicatedWorkerGlobalScope;
     const current = [reg.installing,reg.waiting,reg.active].find(w=>w && w[SW].id === info.selfId);

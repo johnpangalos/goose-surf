@@ -102,6 +102,14 @@ export class CookieJar {
     const host = domain ? domain.replace(/^\./, '') : url ? new URL(url).hostname : null;
     this.#cookies = this.#cookies.filter(c => !(c.name === name && (!host || c.domain === host || host.endsWith('.' + c.domain)) && (!path || c.path === path)));
   }
+  clearOrigin(origin) {
+    if (!origin || origin === '*') { this.clear(); return; }
+    let url;
+    try { url = new URL(origin); } catch { return; }
+    const host = url.hostname;
+    const secure = isSecure(url);
+    this.#cookies = this.#cookies.filter(c => !(domainMatches(host, c) && (!c.secure || secure)));
+  }
   clear() { this.#cookies = []; }
 }
 

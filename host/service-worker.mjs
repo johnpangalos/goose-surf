@@ -411,13 +411,14 @@ export class ServiceWorkers {
   // Clearing origin storage also cancels a script still being loaded and
   // any event held open by waitUntil(), even with a controlled page.
   clear(origin) {
-    for (const [scope,job] of this.#jobs) if (job.reg.origin === origin) {
+    const match = o => origin === '*' || o === origin;
+    for (const [scope,job] of this.#jobs) if (match(job.reg.origin)) {
       this.#jobs.delete(scope);
       job.reg.cleared = true;
       job.resolve();
     }
     const affected = new Set();
-    for (const v of [...this.#versions.values()]) if (v.reg.origin === origin) {
+    for (const v of [...this.#versions.values()]) if (match(v.reg.origin)) {
       const r = v.reg;
       r.cleared = r.removed = true;
       if (this.#registrations.get(r.scope) === r) this.#registrations.delete(r.scope);
