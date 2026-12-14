@@ -26,7 +26,7 @@ K.frameDocument = n => { const f = frameOf(n); fillFrame(f); return f && f.inner
 const fillFrame = f => {
   if (!f || !f.place || f.inner || f.remote) return;
   f.inner = $.realm(f.place, f.size);
-  f.inner.start('about:blank', '', { frame: { name: frameName(f.el) }, sandbox: sandboxed(f.el) });
+  f.inner.start('about:blank', '', { tabHistory:K.tabHistory, frame: { name: frameName(f.el) }, sandbox: sandboxed(f.el) });
   f.inner.boot();
   f.inner.readyState = 'complete';
 };
@@ -169,6 +169,11 @@ const loadFrame = (n, url, html, o, quiet) => {
     if (own === null || own.includes('allow-same-origin')) { const f = frames.get(key); [f.place, f.win] = $.place(true, n); K.realms = K.docs = true; }
   }
   const f = frames.get(key), size = frameSize(n, f.size), [width, height, zoom, hidden] = size;
+  if (!o && f.inner && !f.inner.initialBlank && !f.inner.left) {
+    const replace = url === f.inner.url || !f.inner.loadComplete;
+    if (!f.inner.prepareFrame(url,replace) || frameOf(n) !== f) return;
+    if (replace) o = {replace:true};
+  }
   // The initial document invokes beforeunload itself before delegating
   // a navigation to the parent while it has no host context.
   if (!o?.fromInitial && f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;
@@ -400,9 +405,15 @@ K.replaceFrame = (place, url, html) => {
   if (el) loadFrame(el, url, html, {replace:true});
 };
 // The frame a link or form targets by name; with a URL, also loads it there.
-K.frameNamed = (name, url, o) => {
+K.frameNamed = (name, url, o, source = null, user = false, entries = null) => {
   const n = K.frameElements().find(x => $.attr(x, 'name') === name);
-  if (n && url !== undefined) loadFrame(n, url, null, o);
+  if (n && url !== undefined) {
+    // The target window owns the navigate event. A remote frame has
+    // no accessible inner window in this realm.
+    const inner = frameOf(n)?.inner;
+    if (inner && !inner.initialBlank && !inner.left) inner.navigateTarget(url,o,source,user,entries);
+    else loadFrame(n,url,null,o);
+  }
   return n || null;
 };
 // Each DevTools session sees just the DOM nodes pushed to its client.

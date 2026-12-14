@@ -189,7 +189,12 @@ recursive fn enter(es: Es&, msg: Val) {
     let was = slot_realm(es, slot);
     if was <= 0 { out(es, "{\"committed\":false}\n"); return; }
     let keep = param_true(es, msg, "keep") && !es.realms[was].gone;
-    if !keep {
+    // Scripts in the parent can observe the initial Window while
+    // the same-origin response is in flight. Its first commit gives
+    // that Window a new Document without replacing the JS global.
+    let reuse = !es.realms[was].gone && es.realms[was].ctx == 0 &&
+        param_true(es, param(es, msg, "opts"), "initialWindow");
+    if !keep && !reuse {
         if !es.realms[was].gone { hook0(es, "leave"); }
         let parent = es.realms[was].parent;
         let r = realm_new(es, slot);

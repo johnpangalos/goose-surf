@@ -220,6 +220,7 @@ K.windowEvent = m => {
     }
   }
   if (m.type === 'closed') { if (m.from) { K.gone.add(m.from); windows.delete(m.from); } }
+  else if (m.type === 'fragment' && m.url.split('#')[0] === K.url.split('#')[0]) hashTo(m.url,m.replace,null,false,true);
   else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) deliver(G, unwire(m.data), { origin: m.origin, source: m.from ? windowNamed(m.from) : null });
 };
 let windowSeq = 0;
@@ -229,7 +230,7 @@ expose('open', (u, t, f) => {
   try { url = u === undefined || str(u) === '' ? 'about:blank' : new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${u}'.`); }
   t = t === undefined ? '_blank' : str(t);
   const noopener = /\bno(opener|referrer)\b/.test(str(f === undefined ? '' : f));
-  if (t === '_self' || (!K.inFrame && (t === '_top' || t === '_parent'))) { goTo(url); return G; }
+  if (t === '_self' || (!K.inFrame && (t === '_top' || t === '_parent'))) { goTo(url,false,null,false,true); return G; }
   if (K.inFrame && (t === '_top' || t === '_parent') && !K.may('top-navigation')) return null;
   if (t === '_top' || t === '_parent') { G[t.slice(1)].location = url; return G[t.slice(1)]; }
   if (named.has(t) && !K.gone.has(named.get(t))) { const w = windows.get(named.get(t)); if (url !== 'about:blank') w.location = url; return w; }
@@ -252,7 +253,7 @@ expose('open', (u, t, f) => {
   $.post('open', JSON.stringify({ url: slot && initialURL ? 'about:blank' : url, id: noopener ? 0 : windowSeq, noopener, place:slot }));
   if (slot) {
     const inner = $.realm(slot, G.innerWidth, G.innerHeight);
-    inner.start('about:blank','',{opener:K.url});
+    inner.start('about:blank','',{opener:K.url,tabHistory:K.tabHistory});
     inner.boot();
     inner.readyState = 'complete';
     if (initialURL && url !== 'about:blank') {
@@ -385,7 +386,9 @@ const armRefresh = () => {
   const task = refreshTask;
   if (!task || task.timer != null || task.seconds > 2147483) return;
   task.timer = setTimeout(() => {
-    if (task === refreshTask && !K.left) navigate(task.url, { replace:task.seconds <= 1, reason:task.reason });
+    if (task !== refreshTask || K.left) return;
+    if (task.url === K.url && K.navigate) K.navigate({url:K.url,type:'reload'});
+    else navigate(task.url, { replace:task.seconds <= 1, reason:task.reason });
   }, task.seconds * 1000);
 };
 const scheduleRefresh = (input, reason) => {
@@ -423,12 +426,24 @@ K.beforeUnload = () => {
     return true;
   } finally { unloading = false; }
 };
-const navigate = (url, o, source = null, user = false, formData = null) => {
+const navigate = (url, o, source = null, user = false, formData = null, explicit = false) => {
   if (K.navigate) {
-    const replace = o?.replace || (!user && !K.times.loadEventEnd) || url === K.url;
+    // During load, scripted redirects replace the current entry.
+    // Links and explicit targets push. Forms choose at submission time.
+    const replace = !!o?.replace || (!source && !user && !explicit && !K.loadComplete) ||
+      (url === K.url && !formData);
     return K.navigate({url, type:replace ? 'replace' : 'push', source, user, formData, request:{...o,replace}});
   }
   loadDocument(url,o);
+};
+// The parent supplies srcdoc contents, sandbox flags and frame size.
+// Only the child can dispatch navigate and decide whether to proceed.
+K.prepareFrame = (url, replace) => {
+  if (url.includes('#') && url.split('#')[0] === K.url.split('#')[0]) {
+    hashTo(url,replace);
+    return false;
+  }
+  return !K.navigate || K.navigate({url,type:replace ? 'replace' : 'push',frameRequest:true});
 };
 const loadDocument = (url, o) => {
   if (!K.beforeUnload()) return;
@@ -528,14 +543,14 @@ const checkPopupNavigation = opener => {
   if (!frame || (localPopup && frame.may('top-navigation') && frame.top() === G)) return;
   fail('SecurityError', 'This sandboxed document did not open the popup.');
 };
-const goTo = (u, replace, source = null, user = false) => {
+const goTo = (u, replace, source = null, user = false, explicit = false) => {
   if (localPopup) checkPopupNavigation(embedder.window());
   let t;
   try { t = new URL(str(u), K.baseURL()); } catch { fail('SyntaxError', `'${u}' is not a valid URL.`); }
   if (t.protocol === 'javascript:') { K.runURL(t.href); return; }
   const cur = new URL(K.url);
-  if (t.href.includes('#') && t.href.split('#')[0] === cur.href.split('#')[0]) { hashTo(t.href, replace, source, user); return; }
-  navigate(t.href, { replace: !!replace }, source, user);
+  if (t.href.includes('#') && t.href.split('#')[0] === cur.href.split('#')[0]) { hashTo(t.href, replace, source, user, explicit); return; }
+  navigate(t.href, { replace: !!replace }, source, user, null, explicit);
 };
 // HTML fragment matching tries IDs then legacy names for the raw value
 // before repeating that lookup with its percent-decoded value.
@@ -562,8 +577,8 @@ const updateFragmentTarget = (href, restore = false) => {
   $.target(n || null);
   return { n, id, range };
 };
-const hashTo = (href, replace, source = null, user = false) => {
-  if (K.navigate && href !== K.url) return K.navigate({url:href, type:replace || (!source && !K.times.loadEventEnd) ? 'replace' : 'push', fragment:true, source, user});
+const hashTo = (href, replace, source = null, user = false, explicit = false) => {
+  if (K.navigate && href !== K.url) return K.navigate({url:href, type:replace || (!source && !explicit && !K.loadComplete) ? 'replace' : 'push', fragment:true, source, user});
   const old = K.url;
   if (href !== old) writeHistory(href, null, !replace && !K.initialBlank, hist[histAt].navState);
   K.revealFragment(updateFragmentTarget(href));
@@ -671,14 +686,12 @@ const traverseHistory = (n, changed, intercepted = false, position) => {
   currentState = null;
   $.sameDocument(h.url, 2, n, position);
   if (changed) changed();
-  const pop = () => fire(G, new PopStateEvent('popstate', { state: classicState(h) }));
-  if (intercepted) setTimeout(pop,0);
-  else pop();
+  fire(G, new PopStateEvent('popstate', { state: classicState(h) }));
   // Restore target styling without jumping to the fragment's scroll position.
   // State writes alone leave the target untouched.
   updateFragmentTarget(h.url, true);
   if (!intercepted && h.restoration === 'auto') K.scroll(document, h.x, h.y);
-  if (old.split('#')[0] === h.url.split('#')[0] && old !== h.url)
+  if (!intercepted && old.split('#')[0] === h.url.split('#')[0] && old !== h.url)
     fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: h.url }));
   return true;
 };
@@ -1283,7 +1296,7 @@ K.open = (d, keepWindow = false) => {
   Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, network: null, wait: null, deferred: [] });
   $.parseOpen(d, replacing);
   loadGeneration++;
-  K.parsed = false; K.loadedSoon = false; K.loaded = false;
+  K.parsed = false; K.loadedSoon = false; K.loaded = K.loadComplete = false;
   K.readyState = 'loading';
 };
 K.write = (d, h) => {
@@ -1319,6 +1332,9 @@ const finishLoad = () => {
   if (firstFrame) embedder.initialFrameLoaded(K.framePlace);
   else if (K.frameParent && K.localLoad)
     K.frameParent.localFrameLoaded(K.framePlace, K);
+  // Navigation from the embedding element's load listener still
+  // replaces this entry, even after the child's window load ended.
+  K.loadComplete = true;
   if (!K.left && hasWinListener('pageshow')) fire(G, new PageTransitionEvent('pageshow'));
   if (!K.left && hasWinListener('pagereveal')) requestAnimationFrame(() => {
     if (!K.left) fire(G,new PageRevealEvent('pagereveal'));
@@ -1350,6 +1366,25 @@ const seal = () => {
 };
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
+  if (o.initialWindow && K.initialBlank) {
+    // The document itself is replaced. Keep references to its old tree
+    // valid and cancel any deferred load of the empty document.
+    loadGeneration++;
+    cancelRefresh();
+    hide(document, DOC, {url:K.url, type:K.contentType, charset:K.charset, quirks:$.quirks()});
+    document = K.document = $.document(true);
+    expose('document',document);
+    K.located(document);
+    K.parsed = K.loadedSoon = K.loaded = K.loadComplete = false;
+    K.readyState = 'loading';
+    K.times = {};
+    K.pending = 0;
+    parser.aborted = false;
+    parser.lines = 0;
+    hist.length = 0;
+    historyHead = 0;
+    currentState = null;
+  }
   if (o.debugMask !== undefined) {
     watchingScripts = true;
     $.debugMask(o.debugMask);
@@ -1371,6 +1406,7 @@ K.start = (url, html, o) => {
   if (K.frameParent) K.historyGroup = K.frameParent.historyGroup;
   if (o.histLen) K.historyChanged({at:o.histIndex, length:o.histLen});
   restoreHistory(o.session, url);
+  K.refreshActivation?.();
   if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');
   // Only process initial text directives in a top-level browsing context.
   // Same-document navigations can subsequently indicate text in a frame.

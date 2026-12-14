@@ -325,16 +325,22 @@ K.click = (target, ev, trusted) => {
       const href = resolved($.attr(a, 'href'));
       if (href === null) return true;
       const to = $.attr(a, 'target') || '';
-      if ($.attr(a, 'download') !== null) { $.post('download', JSON.stringify({ url: href, name: $.attr(a, 'download') })); return true; }
+      const name = $.attr(a, 'download');
+      if (name !== null) {
+        const download = {url:href,name};
+        if (K.navigate) K.navigate({url:href,type:'push',source:a,user:trusted,download});
+        else $.post('download',JSON.stringify(download));
+        return true;
+      }
       if (to === '_top' || to === '_parent') G.open(href, to);
-      else if (to && to !== '_self' && K.frameNamed(to, href)) return true;
+      else if (to && to !== '_self' && K.frameNamed(to, href, null, a, trusted)) return true;
       else if (to && to !== '_self') $.post('open', JSON.stringify({ url: href, link: true, noopener: !/\bopener\b/.test($.attr(a, 'rel') || '') }));
       else goTo(href, false, a, trusted);
       return true;
     }
     case 'input': case 'button':
       if ($.name(a) === 'button' && $.attr(a, 'commandfor') !== null && !(formOf(a) && lc($.attr(a, 'type') || '') !== 'button')) { K.buttonWorks(a, target); return true; }
-      if ((t === 'submit' || t === 'image') && formOf(a)) { const f = formOf(a); if ($.connected(f)) K.requestSubmit(f, a); return true; }
+      if ((t === 'submit' || t === 'image') && formOf(a)) { const f = formOf(a); if ($.connected(f)) K.requestSubmit(f, a, trusted); return true; }
       if (t === 'reset' && formOf(a)) { formOf(a).reset(); return true; }
       if (t === 'file' && $.name(a) === 'input') $.fileChooser(a, $.attr(a, 'multiple') !== null);
       if ($.attr(a, 'popovertarget') !== null) K.buttonWorks(a, target);
@@ -390,7 +396,9 @@ const urlencoded = (list, encoding) => {
   const one = s => (encoding === 'UTF-8' || !/[^\0-\x7f]/.test(s) ? encodeForm(s) : encodedText(s, encoding).replace(/[^*\-.0-9A-Z_a-z ]/g, c => hexByte(c.charCodeAt(0))).replace(/ /g, '+'));
   return list.map(([k, v]) => one(crlf(k)) + '=' + one(crlf(isWebBlob(v) ? v.name : v))).join('&');
 };
-K.submitForm = (form, btn) => {
+// Only the latest planned submission to a given browsing context runs.
+const plannedForms = new Map();
+K.submitForm = (form, btn, user = false) => {
   if (!$.connected(form) || !K.may('forms')) return;
   K.formSent(form);
   const at = (n, d) => (btn && $.attr(btn, 'form' + n) !== null ? $.attr(btn, 'form' + n) : $.attr(form, n)) ?? d;
@@ -405,9 +413,19 @@ K.submitForm = (form, btn) => {
   const u = resolveURL(at('action', '') || K.url);
   if (!u) return;
   const target = at('target', '') || '', go = o => {
-    let data = null;
-    if (K.navigate && method === 'post') { data = new FormData(); data._l = list.slice(); }
-    formTo(target, hrefOf(u), o, form, data);
+    const to = lc(target), url = hrefOf(u), source = btn || form;
+    const self = !to || to === '_self' || !K.inFrame && (to === '_top' || to === '_parent');
+    const key = self ? G : to === '_blank' ? o : target;
+    if (self && !user && !K.loadComplete && !plannedForms.has(key)) o.replace = true;
+    plannedForms.set(key,o);
+    // The request bytes are fixed. The target's navigate event, in
+    // contrast, observes a fresh entry list when its task runs.
+    const entries = method === 'post' ? () => K.formEntries(form,btn,encoding) : null;
+    queueTask(() => {
+      if (plannedForms.get(key) !== o) return;
+      plannedForms.delete(key);
+      if (!K.left) formTo(target,url,o,form,source,user,entries);
+    });
   };
   if (u.scheme === 'javascript') { goTo(hrefOf(u)); return; }
   if (method !== 'post') { if (u.scheme !== 'mailto' && u.scheme !== 'data') { u.query = urlencoded(list, encoding); } go({}); return; }
@@ -417,14 +435,20 @@ K.submitForm = (form, btn) => {
   else go({ method: 'POST', body: urlencoded(list, encoding), contentType: 'application/x-www-form-urlencoded' });
 };
 // Navigates the window a form or link names.
-const formTo = (target, url, o, n, data = null) => {
+K.navigateTarget = (url,o,source,user,entries) => {
+  if (!entries) return goTo(url,!!o?.replace,source,user,true);
+  let data = null;
+  if (K.navigate) { data = new FormData(); data._l = entries() || []; }
+  navigate(url,o,source,user,data,true);
+};
+const formTo = (target, url, o, n, source, user, entries) => {
   const to = lc(target);
-  if (to === '' || to === '_self') { navigate(url, o, n, false, data); return; }
-  if (to === '_top' || to === '_parent') { if (!K.inFrame) navigate(url, o, n, false, data); else G.open(url, to); return; }
-  if (to !== '_blank' && K.frameNamed(target, url, o)) return;
+  if (to === '' || to === '_self') { K.navigateTarget(url,o,source,user,entries); return; }
+  if (to === '_top' || to === '_parent') { if (!K.inFrame) K.navigateTarget(url,o,source,user,entries); else G.open(url, to); return; }
+  if (to !== '_blank' && K.frameNamed(target, url, o, source, user, entries)) return;
   $.post('open', JSON.stringify({ url, link: true, ...o, noopener: /\b(noopener|noreferrer)\b/.test($.attr(n, 'rel') || '') || (to === '_blank' && !/\bopener\b/.test($.attr(n, 'rel') || '')) }));
 };
-K.requestSubmit = (form, btn) => {
+K.requestSubmit = (form, btn, user = false) => {
   if (!$.connected(form) || form[SUBMITTING]) return;
   hide(form, SUBMITTING, true);
   try {
@@ -435,7 +459,7 @@ K.requestSubmit = (form, btn) => {
     }
     if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null)) { const bad = controls.filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) { K.focus(bad[0]); return; } }
     const run = K.formRuns(form);
-    if (fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: btn, agentInvoked: !!run })) && $.connected(form)) K.submitForm(form, btn);
+    if (fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: btn, agentInvoked: !!run })) && $.connected(form)) K.submitForm(form, btn, user);
     if (run && K.formRuns(form) === run) run.settle();
   } finally { hide(form, SUBMITTING, false); }
 };

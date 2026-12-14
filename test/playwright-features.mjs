@@ -4979,6 +4979,54 @@ T.frameHistoryEvents = async ({page}) => {
     ['PageTransitionEvent',false],'load'
   ]);
 };
+T.navigationTargets = async ({page}) => {
+  await page.goto(base+'/');
+  const actual = await page.evaluate(async () => {
+    const frame = document.createElement('iframe'), log = [];
+    frame.name = 'results';
+    frame.src = '/two';
+    const loaded = new Promise(resolve => frame.onload = resolve);
+    document.body.append(frame);
+    // An app can install handlers in the initial window before the
+    // response arrives. That window gets a new document.
+    const w = frame.contentWindow, prior = w.document, n = w.navigation;
+    n.onnavigate = e => {
+      e.preventDefault();
+      const url = new URL(e.destination.url);
+      log.push([url.pathname+url.search+url.hash,e.navigationType,e.hashChange,e.canIntercept,
+        e.sourceElement?.id || '',e.formData?.get('q') ?? null]);
+    };
+    await loaded;
+    await new Promise(resolve => setTimeout(resolve,0));
+    log.push([w.document !== prior,n === w.navigation,n.activation.navigationType]);
+    const link = document.createElement('a');
+    link.id = 'anchor';
+    link.target = frame.name;
+    link.href = '/two#part';
+    document.body.append(link);
+    link.click();
+    frame.srcdoc = '<p>new document</p>';
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = '/two?posted';
+    form.target = frame.name;
+    form.innerHTML = '<input name=q value=first><button id=send>Go</button>';
+    document.body.append(form);
+    const sent = new Promise(resolve => n.onnavigateerror = resolve);
+    form.submit();
+    form.requestSubmit(form.querySelector('button'));
+    form.querySelector('input').value = 'latest';
+    log.push('submitted');
+    await sent;
+    log.push(w.location.pathname);
+    return log;
+  });
+  assert.deepEqual(actual,[
+    [true,true,'replace'],['/two#part','push',true,true,'anchor',null],
+    ['srcdoc','push',false,false,'',null],'submitted',
+    ['/two?posted','push',false,true,'send','latest'],'/two'
+  ]);
+};
 T.navigationEntries = async ({page}) => {
   await page.goto(base+'/');
   const actual = await page.evaluate(async () => {

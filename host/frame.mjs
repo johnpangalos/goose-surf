@@ -364,11 +364,21 @@ export class Frame {
     if (event.type === 'closed' && from?.startsWith('popup:')) this.#windows.delete(Number(from.slice(6)));
     if (!this.#closed && (from || event.type === 'message')) this.engine?.fetched(-1, { window: { ...event, from } });
   }
+  // A named or remote target owns fragment navigation. The requesting
+  // realm has no access to the target's DOM, including the event source.
+  #fragment(url, replace) {
+    if (!this.base || !this.engine || !url.includes('#') || url.split('#')[0] !== this.url.split('#')[0]) return false;
+    this.engine.fetched(-1, {window:{type:'fragment', url, replace}});
+    return true;
+  }
   #toWindow({ to, type, ...data }) {
     const other = this.#windowAt(to);
     if (!other || other.closed) return;
     if (type === 'navigate' && !this.#mayNavigate(other)) return;
-    if (type === 'navigate') this.#soon(() => other.navigate(data.url, { source: this.site, replace: data.replace || !other.base }).catch(() => {}));
+    if (type === 'navigate') this.#soon(() => {
+      if (!other.#fragment(data.url, data.replace))
+        other.navigate(data.url, { source:this.site, replace:data.replace || !other.base }).catch(() => {});
+    });
     else if (type === 'reload') this.#soon(() => other.reload());
     else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => this.page.browser.closePage(other.page)); }
     else if (type === 'message') other.windowEvent(this, { type, ...data });
@@ -391,9 +401,11 @@ export class Frame {
     if (width !== undefined) child.size = { width, height, zoom, hidden };
     if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
     if (html !== null && html !== undefined) child.load({ url, html, mime, replace });
-    else if (url === 'about:blank') child.load({ url, html: '', keep: first && !object && !!place });
+    else if (url === 'about:blank') child.load({ url, html: '', keep: first && !object && !!place, replace });
+    else if (!first && !object && !fromInitial && method !== 'POST' && child.#fragment(url,replace))
+      this.engine?.fetched(-1, {frameLoaded:key, stopped:true});
     else {
-      const go = () => child.navigate(url, { source: this.site, replace: first || fromInitial, object, method, body, contentType }).catch(() => {});
+      const go = () => child.navigate(url, { source: this.site, replace: first || fromInitial || replace, object, method, body, contentType }).catch(() => {});
       if (first || fromInitial) go(); else child.#soon(go); // in turn with what the frame asked for itself
     }
   }
@@ -683,6 +695,8 @@ export class Frame {
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
         type: mime, charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
+        initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&
+          this.origin !== 'null' && this.origin === this.parent.origin,
         tabHistory:true, histLen:page.tabHistory.steps.length, histIndex:page.tabHistory.at, session,
         sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
         hostIDB: !this.opaque && this.origin !== 'null',

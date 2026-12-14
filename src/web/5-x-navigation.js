@@ -170,7 +170,11 @@
     try { fn(observer); } catch (e) { c.reject(e); f.reject(e); }
     return {committed:c.promise,finished:f.promise};
   };
-  const change = (from, type) => fire(nav,new NavigationCurrentEntryChangeEvent('currententrychange',{from,navigationType:type}));
+  const change = (from, type, defer = false) => {
+    const event = new NavigationCurrentEntryChangeEvent('currententrychange',{from,navigationType:type});
+    event[EV].deferCheckpoint = defer;
+    fire(nav,event);
+  };
   const abortError = () => new DOMException('Navigation was aborted','AbortError');
   const resetFocus = job => {
     if (!job.intercepted || !job.committed || job.focusReset === 'manual' || job.focusChanged) return;
@@ -186,11 +190,11 @@
     job.observer?.c.reject(reason);
     job.observer?.f.reject(reason);
     job.transitionCommit?.reject(reason);
-    job.transitionDone?.reject(reason);
     const at = errorPlace(reason);
     fire(nav,new ErrorEvent('navigateerror',{error:reason,message:String(reason),
       filename:at[0] || job.startURL,lineno:at[1],colno:at[2]}));
     if (transition?.[N] === job) transition=null;
+    job.transitionDone?.reject(reason);
   };
   const scroll = job => {
     job.scrolled = true;
@@ -206,9 +210,9 @@
     if (active !== job) return;
     if (job.intercepted && !job.scrolled && job.scroll !== 'manual') scroll(job);
     active = null;
+    job.observer?.f.resolve(job.committed);
     fire(nav,new Event('navigatesuccess'));
     if (transition?.[N] === job) transition=null;
-    job.observer?.f.resolve(job.committed);
     job.transitionDone?.resolve();
   };
   const commit = job => {
@@ -221,8 +225,18 @@
       job.committed = current();
       observer?.c.resolve(job.committed);
       job.transitionCommit?.resolve();
-      change(from,type);
+      // Resolve committed first, but finish dispatch and invoke all
+      // intercept handlers before running its promise reactions.
+      change(from,type,true);
       for (const h of disposed) if (h.object) fire(h.object,new Event('dispose'));
+      if (active !== job) return;
+      const promises=[];
+      for (const handler of job.handlers) {
+        try { promises.push(handler.call(undefined)); } catch (e) { promises.push(Promise.reject(e)); }
+      }
+      const done = promises.length === 1 ? Promise.resolve(promises[0]) : Promise.all(promises);
+      done.then(() => success(job),reason => failJob(job,reason,false));
+      if (to) $.checkpoint();
     };
     if (type === 'traverse') traverseHistory(hist.indexOf(to)-histAt,changed,job.intercepted,job.position);
     else {
@@ -241,18 +255,11 @@
       changed();
       if (active !== job) return;
       if (job.fragment && !job.classic) {
-        if (!job.intercepted) fire(G,new PopStateEvent('popstate',{state:null}));
+        if (!job.intercepted || !observer) fire(G,new PopStateEvent('popstate',{state:null}));
         if (!job.intercepted) scroll(job);
-        if (old !== url) queueTask(() => fire(G,new HashChangeEvent('hashchange',{oldURL:old,newURL:url})));
+        if (!job.intercepted && old !== url) queueTask(() => fire(G,new HashChangeEvent('hashchange',{oldURL:old,newURL:url})));
       }
     }
-    if (active !== job) return;
-    const promises=[];
-    for (const handler of job.handlers) {
-      try { promises.push(handler.call(undefined)); } catch (e) { promises.push(Promise.reject(e)); }
-    }
-    const done = promises.length === 1 ? Promise.resolve(promises[0]) : Promise.all(promises);
-    done.then(() => success(job),reason => failJob(job,reason,false));
   };
   const checkActive = () => {
     if (K.left || K.leaving || unloading) fail('InvalidStateError','The document is no longer active');
@@ -263,7 +270,9 @@
       // An initial or opaque document has no exposed navigation entries.
       // Its requests still run without events or observable completion.
       if (K.left) fail('InvalidStateError','The document is no longer active');
-      if (job.to) traverseHistory(hist.indexOf(job.to)-histAt);
+      if (job.frameRequest) return true;
+      if (job.download) $.post('download',JSON.stringify(job.download));
+      else if (job.to) traverseHistory(hist.indexOf(job.to)-histAt);
       else if (job.classic) writeHistory(job.url,job.state,job.type==='push');
       else if (job.fragment) {
         const oldURL = K.url;
@@ -288,7 +297,7 @@
     job.handlers=[];
     job.controller=new AbortController();
     const destinationEntry=to ? entry(to) : null;
-    if (type==='reload' && !job.hasState || to) job.navState=(to || hist[histAt]).navState;
+    if (type==='reload' && !job.hasState || job.fragment && !job.observer || to) job.navState=(to || hist[histAt]).navState;
     const sameDocument=!!((to && !to.other) || job.classic || job.fragment);
     const destination=object(NavigationDestination,{
       url,sameDocument,key:destinationEntry?.key || '',id:destinationEntry?.id || '',
@@ -299,7 +308,8 @@
     const e=new NavigateEvent('navigate',{
       cancelable:!to || (!to.other && !K.inFrame),navigationType:type,destination,canIntercept,userInitiated:job.user,
       hashChange:!!job.fragment || !!to && !!url && K.url!==url && K.url.split('#')[0]===url.split('#')[0],
-      signal:job.controller.signal,info:job.info,sourceElement:job.source,formData:job.formData
+      signal:job.controller.signal,info:job.info,sourceElement:job.source,formData:job.formData,
+      downloadRequest:job.download?.name
     });
     e[N].job=job;
     job.event=e;
@@ -320,8 +330,12 @@
         Promise.all(waiting).then(() => commit(job),reason => failJob(job,reason,false));
         return;
       }
+    } else if (job.download) {
+      $.post('download',JSON.stringify(job.download));
+      failJob(job,abortError(),true);
+      return;
     } else if (!sameDocument) {
-      if (to) return true;
+      if (to || job.frameRequest) return true;
       else if (type==='reload') { if (K.beforeUnload()) $.post('reload','{}'); }
       else loadDocument(url,job.request);
       return;
@@ -431,7 +445,7 @@
         const history=options?.history ?? 'auto';
         if (!['auto','push','replace'].includes(history)) throw new TypeError('Invalid history behavior');
         if (initial() && history==='push') fail('NotSupportedError','The initial document must be replaced');
-        const replace=initial() || history==='replace' || history==='auto' && (url===K.url || K.readyState!=='complete');
+        const replace=initial() || history==='replace' || history==='auto' && (url===K.url || !K.loadComplete);
         const fragment=url.includes('#') && url.split('#')[0]===K.url.split('#')[0];
         start({type:replace?'replace':'push',url,fragment,observer,info:options?.info,
           navState:snapshot(options?.state),request:{replace}});
@@ -462,9 +476,12 @@
       K.navigate=start;
       K.abortNavigation=() => { if (active) failJob(active,abortError(),true); };
       K.navigationFocus=() => { if (active?.intercepted) active.focusChanged=true; };
-      activation=enabled() ? object(NavigationActivation,{
-        entry:entry(K.activationEntry), from:entry(K.activationFrom), type:K.activationType
-      }) : null;
+      K.refreshActivation=() => {
+        activation=enabled() ? object(NavigationActivation,{
+          entry:entry(K.activationEntry), from:entry(K.activationFrom), type:K.activationType
+        }) : null;
+      };
+      K.refreshActivation();
     }
     return nav;
   });
