@@ -540,12 +540,18 @@ const fontEntry = T => {
   if (!t) return false;
   if (t.t === 'f' && t.l === 'local') return T.length === 1 && t.a.length > 0 && (t.a.length === 1 && t.a[0].t === 's' || t.a.every(x => x.t === 'i') && (t.a.length > 1 || !(CSSV.WIDE.has(t.a[0].l) || t.a[0].l === 'default')));
   if (!(t.t === 'u' || (t.t === 'f' && (t.l === 'url' || t.l === 'src')))) return false;
+  if (t.t === 'f' && t.l === 'url' && !CSSV.parseUrlFn(t)) return false;
+  if (t.t === 'f' && t.l === 'src' && (t.a.length !== 1 || t.a[0].t !== 's')) return false;
   let i = 1;
   if (T[i] && T[i].t === 'f' && T[i].l === 'format') { const a = T[i++].a; if (a.length !== 1 || (a[0].t !== 's' && !(a[0].t === 'i' && FORMATS.test(a[0].l)))) return false; }
   if (T[i] && T[i].t === 'f' && T[i].l === 'tech') { const l = CSSV.splitComma(T[i++].a); if (!l.length || !l.every(x => x.length === 1 && x[0].t === 'i' && TECHS.test(x[0].l) && !/^incremental|graphite/.test(x[0].l))) return false; }
   return i === T.length;
 };
-const fontSource = s => s.replace(/\s*,\s*/g, ', ').replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)/g, (m, a, b, c) => CSSV.urlText(a || b || c || '')).replace(/format\(\s*(?:'([^']*)'|"([^"]*)")\s*\)/g, (m, a, b) => `format("${a || b}")`);
+const fontSource = s => CSSV.splitComma(CSSV.tokenize(s)).map(T => T.map(t => {
+  if (t.t === 'u' || (t.t === 'f' && t.l === 'url')) { const u = CSSV.parseUrlFn(t); return u ? CSSV.formatUrlFn(u, u.url) : CSSV.tokText(t); }
+  if (t.t === 'f' && t.l === 'format' && t.a.length === 1 && t.a[0].t === 's') return `format(${CSSV.strText(t.a[0].v)})`;
+  return CSSV.tokText(t);
+}).join(' ')).join(', ');
 const descText = (head, map) => { const l = [...map].map(([k, v]) => `${k}: ${v};`); return l.length ? `${head} { ${l.join(' ')} }` : `${head} { }`; };
 const descStyle = (r, kind, map) => {
   const d = r[RU];
@@ -622,12 +628,20 @@ const makeRule = (head, body, parent, sheet, before) => {
     }
     case 'import': {
       if (parent || body !== null || !T.length) return null;
-      const u = T[0].t === 'u' || T[0].t === 's' ? T[0].v : T[0].t === 'f' && T[0].l === 'url' && T[0].a[0] ? T[0].a[0].v : null;
+      let u = null, uFormatted = null;
+      if (T[0].t === 's') { u = T[0].v; uFormatted = CSSV.urlText(u); }
+      else if (T[0].t === 'u') { u = T[0].v; uFormatted = CSSV.urlText(u); }
+      else if (T[0].t === 'f' && T[0].l === 'url') {
+        const parsed = CSSV.parseUrlFn(T[0]);
+        if (!parsed) return null;
+        u = parsed.url;
+        uFormatted = CSSV.formatUrlFn(parsed, u);
+      }
       if (u === null) return null;
       let i = 1, layer = null, supports = null;
       if (T[i] && T[i].t === 'i' && T[i].l === 'layer') { layer = ''; i++; } else if (T[i] && T[i].t === 'f' && T[i].l === 'layer') { layer = layerName(T[i].a); if (layer !== null) i++; }
       if (T[i] && T[i].t === 'f' && T[i].l === 'supports') { supports = CSSV.rawText(T[i].a); i++; }
-      const r = newRule(CSSImportRule, { ...base, type: 3, href: u, layer, supports, text() { const q = this.media.mediaText; return `@import ${CSSV.urlText(u)}${layer === null ? '' : layer === '' ? ' layer' : ` layer(${layer})`}${supports === null ? '' : ` supports(${supports})`}${q ? ' ' + q : ''};`; } });
+      const r = newRule(CSSImportRule, { ...base, type: 3, href: u, layer, supports, text() { const q = this.media.mediaText; return `@import ${uFormatted}${layer === null ? '' : layer === '' ? ' layer' : ` layer(${layer})`}${supports === null ? '' : ` supports(${supports})`}${q ? ' ' + q : ''};`; } });
       r[RU].media = mediaList(i < T.length ? prelude.slice(T[i].s) : '', () => ruleChanged(r));
       return r;
     }

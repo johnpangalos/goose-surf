@@ -161,15 +161,36 @@ el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigi
 el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, get async() { return $.attr(this, 'async') !== null || !!this[FORCE_ASYNC]; }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
 const FORCE_ASYNC = $.symbol('force async');
 const imageInfo = $.symbol('image');
+const imgBoxDim = (el, horiz) => {
+  if ($.connected(el) && $.rects(el).length) {
+    const r = $.rect(el), m = $.metrics(el);
+    const b1 = horiz ? (m[3] || 0) : (m[2] || 0);
+    const b2 = parseFloat($.style(el, horiz ? 'border-right-width' : 'border-bottom-width')) || 0;
+    const p1 = parseFloat($.style(el, horiz ? 'padding-left' : 'padding-top')) || 0;
+    const p2 = parseFloat($.style(el, horiz ? 'padding-right' : 'padding-bottom')) || 0;
+    return Math.max(0, Math.round((horiz ? r[2] : r[3]) - b1 - b2 - p1 - p2));
+  }
+  const attr = $.attr(el, horiz ? 'width' : 'height');
+  if (attr !== null) {
+    const m = /^[ \t\n\f\r]*([+]?\d+)/.exec(attr);
+    if (m) return parseInt(m[1], 10);
+  }
+  const i = el[imageInfo];
+  return i && i.ok ? (horiz ? i.w : i.h) : 0;
+};
 el('HTMLImageElement', 'img', 'alt src:u srcset:v sizes useMap:s:usemap crossOrigin:s:crossorigin loading decoding', {
   get complete() { const i = this[imageInfo]; return !i || i.done; }, get naturalWidth() { const i = this[imageInfo]; return i && i.ok ? i.w : 0; }, get naturalHeight() { const i = this[imageInfo]; return i && i.ok ? i.h : 0; },
-  get width() { return $.connected(this) ? this.offsetWidth : parseInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); }, get height() { return $.connected(this) ? this.offsetHeight : parseInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
-  get currentSrc() { return this.src; },
+  get width() { return imgBoxDim(this, true); }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
+  get height() { return imgBoxDim(this, false); }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
+  get currentSrc() { const i = this[imageInfo]; return (i && i.currentSrc) || ''; },
   decode() {
-    const i = this[imageInfo], bad = () => new DOMException('The source image cannot be decoded.', 'EncodingError');
-    if (!i) return Promise.reject(bad());
-    if (i.done) return i.ok ? Promise.resolve() : Promise.reject(bad());
-    return new Promise((yes, no) => { (i.waiting ??= []).push(() => (i.ok ? yes() : no(bad()))); });
+    const bad = () => new DOMException('The source image cannot be decoded.', 'EncodingError');
+    return Promise.resolve().then(() => {
+      const i = this[imageInfo];
+      if (!i) throw bad();
+      if (i.done) { if (i.ok) return; throw bad(); }
+      return new Promise((yes, no) => { (i.waiting ??= []).push(() => (i.ok ? yes() : no(bad()))); });
+    });
   },
 });
 tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);

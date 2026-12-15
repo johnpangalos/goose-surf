@@ -1094,23 +1094,165 @@ K.link = (n, parsed) => {
 K.ENABLED = $.symbol('enabled');
 const LINKED = $.symbol('linked'), SHEETURL = $.symbol('url of its sheet');
 K.SHEET_TAINTED = $.symbol('sheet tainted');
-// The candidate to load: from <picture> sources, srcset, or src.
-const pickSet = set => {
-  const scale = G.devicePixelRatio || 1, width = G.innerWidth;
-  let best = null;
-  for (const c of set.trim().split(/,\s+|,(?=\S+\s)/)) { const [u, d = '1x'] = c.trim().split(/\s+/); if (!u) continue; const x = d.endsWith('w') ? parseFloat(d) / width : parseFloat(d) || 1; if (!best || (best.x < scale ? x > best.x : x >= scale && x < best.x)) best = { u, x }; }
-  return best && best.u;
+// HTML standard "parse a srcset attribute" (ASCII whitespace only: \t \n \f \r space).
+const isAsciiWS = c => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r';
+const parseSrcset = input => {
+  const candidates = [];
+  let pos = 0, len = input.length;
+  while (pos < len) {
+    while (pos < len && (isAsciiWS(input[pos]) || input[pos] === ',')) pos++;
+    if (pos >= len) break;
+    const uStart = pos;
+    while (pos < len && !isAsciiWS(input[pos])) pos++;
+    let url = input.slice(uStart, pos);
+    const descs = [];
+    if (url.endsWith(',')) {
+      url = url.replace(/,+$/, '');
+    } else {
+      while (pos < len && isAsciiWS(input[pos])) pos++;
+      let state = 0; // 0 = in descriptor, 1 = in parens, 2 = after descriptor
+      let cur = '';
+      while (pos < len) {
+        const ch = input[pos];
+        if (state === 0) {
+          if (isAsciiWS(ch)) { if (cur) { descs.push(cur); cur = ''; state = 2; } }
+          else if (ch === ',') { pos++; if (cur) { descs.push(cur); cur = ''; } break; }
+          else if (ch === '(') { cur += ch; state = 1; }
+          else cur += ch;
+        } else if (state === 1) {
+          if (ch === ')') { cur += ch; state = 0; }
+          else cur += ch;
+        } else {
+          if (!isAsciiWS(ch)) { state = 0; pos--; }
+        }
+        pos++;
+      }
+      if (cur) descs.push(cur);
+    }
+    if (!url) continue;
+    let err = false, w = null, d = null, h = null;
+    for (const tok of descs) {
+      const last = tok[tok.length - 1], val = tok.slice(0, -1);
+      if (last === 'w') {
+        if (w !== null || d !== null || !/^\d+$/.test(val) || +val <= 0) err = true;
+        else w = +val;
+      } else if (last === 'x') {
+        if (w !== null || d !== null || h !== null || !/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(val) || !(+val >= 0)) err = true;
+        else d = +val;
+      } else if (last === 'h') {
+        if (h !== null || d !== null || !/^\d+$/.test(val) || +val <= 0) err = true;
+        else h = +val;
+      } else {
+        err = true;
+      }
+    }
+    if (!err && !(h !== null && w === null)) candidates.push({ url, w, d });
+  }
+  return candidates;
 };
+const evalSizeLen = (text, el) => {
+  const s = text.trim();
+  if (!s) return null;
+  const c = COMPUTED.contextOf(document.documentElement, '');
+  const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|vw|vh|vmin|vmax|vi|vb|cm|mm|q|in|pt|pc|ch|ex|lh|rlh|cap|ic)$/i.exec(s);
+  if (m) {
+    const v = +m[1], u = lc(m[2]);
+    if (v < 0) return null;
+    if (u === 'px') return v;
+    if (u === 'vw') return (v * G.innerWidth) / 100;
+    if (u === 'vh') return (v * G.innerHeight) / 100;
+    if (u === 'vmin') return (v * Math.min(G.innerWidth, G.innerHeight)) / 100;
+    if (u === 'vmax') return (v * Math.max(G.innerWidth, G.innerHeight)) / 100;
+    const r = CSSV.computing(c, () => CSSP.parseLonghand('width', s));
+    return r && r.endsWith('px') ? Math.max(0, parseFloat(r)) : null;
+  }
+  if (/^(?:calc|min|max|clamp)\(/i.test(s)) {
+    const r = CSSV.computing(c, () => CSSP.parseLonghand('width', s));
+    return r && r.endsWith('px') ? Math.max(0, parseFloat(r)) : null;
+  }
+  return null;
+};
+const parseSizesAttr = (sizesAttr, img) => {
+  const vw = G.innerWidth || 800;
+  const raw = (sizesAttr || '').trim();
+  if (!raw) return vw;
+  const parts = CSSP.splitList(raw);
+  // Check sizes="auto" (first entry case-insensitive "auto" when img allows auto-sizes: loading="lazy").
+  if (parts.length && lc(parts[0].trim()) === 'auto' && lc($.attr(img, 'loading') || '') === 'lazy') {
+    if ($.connected(img) && $.rects(img).length) {
+      const r = $.rect(img), m = $.metrics(img);
+      const b1 = m[3] || 0, b2 = parseFloat($.style(img, 'border-right-width')) || 0;
+      const p1 = parseFloat($.style(img, 'padding-left')) || 0, p2 = parseFloat($.style(img, 'padding-right')) || 0;
+      const cw = r[2] - b1 - b2 - p1 - p2;
+      if (cw > 0) return cw;
+    }
+    const wa = $.attr(img, 'width');
+    if (wa !== null && /^\s*\d+/.test(wa)) return Math.max(0, parseInt(wa, 10));
+    return 300;
+  }
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i].trim();
+    if (!p || lc(p) === 'auto') continue;
+    // Split media condition (if any) from trailing <source-size-value>.
+    const toks = CSSV.tokenize(p);
+    if (!toks.length) continue;
+    const last = toks[toks.length - 1];
+    const lenStr = p.slice(last.s, last.e);
+    const condStr = p.slice(0, last.s).trim();
+    if (condStr) {
+      if (i === parts.length - 1) continue; // last entry cannot have media condition without fallback? Actually it can; if it doesn't match, falls back to 100vw
+      if (!$.media(condStr)) continue;
+    }
+    const px = evalSizeLen(lenStr, img);
+    if (px !== null) return px;
+  }
+  return vw;
+};
+const pickCandidate = (candidates, img, sizesAttr, fallbackSrc) => {
+  const hasWidth = candidates.some(c => c.w !== null);
+  const sizePx = hasWidth ? parseSizesAttr(sizesAttr, img) : (G.innerWidth || 800);
+  const list = [];
+  const seenD = new Set();
+  for (const c of candidates) {
+    const d = c.w !== null ? c.w / Math.max(1e-6, sizePx) : (c.d === null ? 1 : c.d);
+    if (seenD.has(d)) continue;
+    seenD.add(d);
+    list.push({ url: c.url, d });
+  }
+  if (!hasWidth && fallbackSrc && !seenD.has(1)) list.push({ url: fallbackSrc, d: 1 });
+  if (!list.length) return null;
+  const dpr = G.devicePixelRatio || 1;
+  list.sort((a, b) => a.d - b.d);
+  for (const c of list) if (c.d >= dpr) return c.url;
+  return list[list.length - 1].url;
+};
+const SUPPORTED_IMG_MIME = /^image\/(png|jpeg|jpg|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|apng)(?:\s*;|$)/i;
 const imageSource = n => {
   const p = $.parent(n);
-  if (p && $.name(p) === 'picture') for (const s of $.kids(p, true)) {
-    if (s === n) break;
-    if ($.name(s) !== 'source' || !$.attr(s, 'srcset')) continue;
-    const m = $.attr(s, 'media'), t = $.attr(s, 'type');
-    if ((!m || $.media(m)) && (!t || /^image\/(png|jpeg|gif|webp|svg\+xml)/.test(t))) { const u = pickSet($.attr(s, 'srcset')); if (u) return u; }
+  if (p && $.kind(p) === 1 && $.name(p) === 'picture') {
+    for (const s of $.kids(p, true)) {
+      if (s === n) break;
+      if ($.name(s) !== 'source') continue;
+      const ss = $.attr(s, 'srcset');
+      if (!ss) continue;
+      const m = $.attr(s, 'media');
+      if (m && !$.media(K.mediaText ? K.mediaText(m) : m)) continue;
+      const t = ($.attr(s, 'type') || '').trim();
+      if (t && !SUPPORTED_IMG_MIME.test(t)) continue;
+      const cands = parseSrcset(ss);
+      if (!cands.length) continue;
+      const picked = pickCandidate(cands, n, $.attr(s, 'sizes') || $.attr(n, 'sizes'), null);
+      if (picked) return picked;
+    }
   }
-  const set = $.attr(n, 'srcset');
-  return (set && pickSet(set)) || $.attr(n, 'src');
+  const ss = $.attr(n, 'srcset');
+  const srcAttr = $.attr(n, 'src');
+  if (ss !== null) {
+    const cands = parseSrcset(ss);
+    const picked = pickCandidate(cands, n, $.attr(n, 'sizes'), srcAttr || null);
+    if (picked) return picked;
+  }
+  return srcAttr || '';
 };
 // Coalesce in-flight requests. Bound only completed entries, without
 // evicting pending callbacks or dropping pixels still in use by the page.
@@ -1191,14 +1333,26 @@ K.cssImages = now => {
     });
   }
 };
-K.image = n => {
+const imgPending = new WeakSet();
+const runImageUpdate = (n, force) => {
   const s = imageSource(n);
-  if (!s) { if (n[imageInfo]) { hide(n, imageInfo, null); $.showImage(n, -1); } return; }
-  if (n[imageInfo] && n[imageInfo].src === s) return;
+  const co = $.attr(n, 'crossorigin');
+  const mode = co === null ? 'no-cors' : 'cors';
+  const prev = n[imageInfo];
+  if (!s) {
+    if (prev) { hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: '', currentSrc: '', mode }); $.showImage(n, -1); }
+    const rawSrc = $.attr(n, 'src');
+    if (rawSrc === '' && force) setTimeout(() => { if (!imageSource(n)) fireSimple(n, 'error'); }, 0);
+    return;
+  }
   let url;
-  try { url = new URL(s, K.baseURL()).href; } catch { hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s }); setTimeout(() => fireSimple(n, 'error'), 0); return; }
-  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s });
-  const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors';
+  try { url = new URL(s, K.baseURL()).href; } catch {
+    hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s, currentSrc: '', mode });
+    setTimeout(() => fireSimple(n, 'error'), 0);
+    return;
+  }
+  if (!force && prev && prev.url === url && prev.mode === mode) return;
+  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s, currentSrc: url, mode });
   const here = imageLoads.get(mode + '\0' + url)?.result;
   let frag = '';
   try { frag = decodeURIComponent(new URL(url).hash.slice(1)); } catch {}
@@ -1206,7 +1360,7 @@ K.image = n => {
     if (n[imageInfo] !== info) return;
     info.done = true;
     info.ok = !r.error && r.status < 400;
-    info.cors = $.attr(n, 'crossorigin') !== null;
+    info.cors = co !== null;
     if (info.ok) {
       const image = r.image;
       const svg = image ? null : drawingOf(r);
@@ -1224,10 +1378,15 @@ K.image = n => {
     }
   };
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
-  // An image the document has is there at once.
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
   K.pending++;
-  loadImage(url, r => { K.settle(); show(r); told(); }, $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors');
+  loadImage(url, r => { K.settle(); show(r); told(); }, mode);
+};
+K.image = (n, force = false) => {
+  if (!force) { runImageUpdate(n, false); return; }
+  if (imgPending.has(n)) return;
+  imgPending.add(n);
+  Promise.resolve().then(() => { imgPending.delete(n); runImageUpdate(n, true); });
 };
 const mediaSrc = new WeakMap();
 K.media = n => {
@@ -1826,6 +1985,8 @@ K.start = (url, html, o) => {
   K.base = o.base || (o.worker && !/^https?:/.test(K.url) ? o.origin : undefined);
   const secure = o.worker?.service ? true : G.isSecureContext; if (!secure) { K.insecure(); navInsecure(); } K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   K.localLoad = o.frame?.localLoad;
+  K.isSubframe = !!o.frame;
+  if (o.frame?.sight) K.setFrameSight?.(o.frame.sight);
   K.tabHistory = o.tabHistory;
   if (K.frameParent) K.historyGroup = K.frameParent.historyGroup;
   if (o.histLen) K.historyChanged({at:o.histIndex, length:o.histLen});

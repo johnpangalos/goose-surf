@@ -536,6 +536,16 @@ K.settled = () => {
     inspectSheets.refresh();
     if (styleObservers.size) styleChanges();
   }
+  if (K.frameSightFor && frames.size) {
+    for (const [key, f] of frames) {
+      const s = K.frameSightFor(f.el);
+      const sig = JSON.stringify(s);
+      if (sig !== f.sightSig) {
+        f.sightSig = sig;
+        $.post('frameSight', JSON.stringify({ key, ...s }));
+      }
+    }
+  }
   if (!live.size && !painted.size && !fireSoon.length) {
     if (version === settledVersion || (K.sheets && !frames.size)) return;
   }
@@ -544,11 +554,24 @@ K.settled = () => {
   if (K.loaded) K.cssImages();
   for (const [key, f] of frames) {
     const size = frameSize(f.el, f.size), [width, height, zoom, hidden] = size;
-    if (f.size && width === f.size[0] && height === f.size[1] && zoom === f.size[2] && hidden === f.size[3]) continue;
-    f.size = size;
-    $.post('frameSize', JSON.stringify({ key, width, height, zoom, hidden }));
+    if (!f.size || width !== f.size[0] || height !== f.size[1] || zoom !== f.size[2] || hidden !== f.size[3]) {
+      f.size = size;
+      $.post('frameSize', JSON.stringify({ key, width, height, zoom, hidden }));
+    }
   }
 };
+K.syncFrameSights = () => {
+  if (!K.frameSightFor || !frames.size) return;
+  for (const [key, f] of frames) {
+    const s = K.frameSightFor(f.el);
+    const sig = JSON.stringify(s);
+    if (sig !== f.sightSig) {
+      f.sightSig = sig;
+      $.post('frameSight', JSON.stringify({ key, ...s }));
+    }
+  }
+};
+K.hasFrames = () => frames.size > 0;
 const forHost = {
   pageSwap: data => K.swap(data),
   moveHistory: ({delta,...options}) => K.traverse(delta,options),
@@ -587,6 +610,7 @@ const forHost = {
     const n = K.frameElement(key);
     return n && $.framePoints(n, points, inverse);
   },
+  frameSight(data) { K.setFrameSight?.(data); },
   frameHover({key,leave,p}) { K.frameHover(leave ? null : K.frameElement(key), p); },
   frameBlur() {
     const old = focusOwner.current;

@@ -672,7 +672,7 @@ const sizePlan = (target, a, b, add = false) => {
   }
   const basis = x.basis === 'any' ? y.basis : x.basis;
   const ax = percentBasis(a), by = percentBasis(b);
-  if (ax !== by) {
+  if (ax !== by && basis !== '100%') {
     const other = ax ? y : x;
     other.term = '0% + (' + other.term + ')';
   }

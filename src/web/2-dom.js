@@ -147,6 +147,14 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
   }
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
   if (name === 'video' || name === 'audio') K.syncTextTracks(parent);
+  if (name === 'picture') {
+    for (const c of list) {
+      if ($.kind(c) !== 1) continue;
+      const cn = $.name(c);
+      if (cn === 'img') K.image(c, true);
+      else if (cn === 'source') for (let s = $.next(c); s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
+    }
+  }
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
   if ($.connected(parent)) inserted(list,batch,moving);
@@ -159,12 +167,17 @@ const removeNode = (node, quiet, batch, moving = false) => {
   const was = K.docs || K.realms ? docOf(node) : null;
   const wasConnected = $.kind(node) === 1 && $.connected(node);
   const prev = observers.length ? $.prev(node) : null, next = observers.length ? $.next(node) : null;
+  const nextPic = $.kind(parent) === 1 && $.name(parent) === 'picture' && $.kind(node) === 1 && $.name(node) === 'source' ? $.next(node) : null;
   const act = wasConnected ? $.focus() : null;
   if (act && $.contains(node, act)) $.focus(null);
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
   if ($.kind(node) === 1 && $.name(node) === 'track' && parent instanceof HTMLMediaElement) K.syncTextTracks(parent);
+  if ($.kind(parent) === 1 && $.name(parent) === 'picture') {
+    if ($.kind(node) === 1 && $.name(node) === 'img') K.image(node, true);
+    else if (nextPic) for (let s = nextPic; s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
+  }
   if ($.kind(parent) === 1 && $.name(parent) === 'textarea' && $.ns(parent) === 0) K.textareaChildrenChanged(parent);
   if (was && K.xmlDocs) markXML(node,was);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
@@ -1107,7 +1120,16 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'input' && n === 'multiple') K.multipleChanged(el);
     else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
-    else if (t === 'img' && (n === 'src' || n === 'srcset')) K.image(el);
+    else if (t === 'img' && (n === 'src' || n === 'srcset' || n === 'sizes' || n === 'crossorigin' || n === 'loading' || n === 'referrerpolicy' || n === 'width' || n === 'height')) {
+      const coState = x => x === null ? 0 : lc(x) === 'use-credentials' ? 2 : 1;
+      const rpState = x => x !== null && /^(no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url)$/i.test(x) ? lc(x) : '';
+      const relevant = n === 'src' || n === 'srcset' || n === 'sizes' || n === 'loading'
+        || (n === 'crossorigin' && coState(old) !== coState(v))
+        || (n === 'referrerpolicy' && rpState(old) !== rpState(v))
+        || ((n === 'width' || n === 'height') && lc($.attr(el, 'sizes') || '').trim() === 'auto');
+      if (relevant) K.image(el, true);
+    }
+    else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
     else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);

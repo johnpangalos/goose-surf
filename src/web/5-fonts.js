@@ -50,11 +50,24 @@ class FontFace {
     f.status = 'loading';
     for (const s of f.sets) fontsChanged(s);
     const list = [...f.sources];
+    const checkFontCors = (s, r) => {
+      if (!s.crossOrigin) return true;
+      let uo = '';
+      try { uo = new URL(s.url).origin; } catch { return false; }
+      if (uo === location.origin || s.url.startsWith('data:')) return true;
+      const hdrs = r.headers || [];
+      const getH = k => { for (const [a, b] of hdrs) if (lc(a) === k) return String(b).trim(); return ''; };
+      const acao = getH('access-control-allow-origin');
+      if (s.crossOrigin === 'use-credentials') {
+        return acao === location.origin && getH('access-control-allow-credentials') === 'true';
+      }
+      return acao === '*' || acao === location.origin;
+    };
     const next = () => {
       const s = list.shift();
       if (!s) { fontFailed(this, makeError('NetworkError', 'A network error occurred.')); return; }
-      loadURL({ kind: 'font', url: s.url, policy: s.policy, method: 'GET', headers: [], body: null }, r => {
-        if (r.error || r.status >= 400) { next(); return; }
+      loadURL({ kind: 'font', url: s.url, policy: s.policy, mode: s.crossOrigin ? 'cors' : undefined, credentials: s.crossOrigin === 'use-credentials' ? 'include' : undefined, integrity: s.integrity || undefined, method: 'GET', headers: [], body: null }, r => {
+        if (r.error || r.status >= 400 || !checkFontCors(s, r)) { next(); return; }
         f.data = r.body || '';
         if (!takeFont(this, list.length > 0)) next();
       });
@@ -69,11 +82,28 @@ const makeError = (name, message) => { try { fail(name, message); } catch (e) { 
 const fontBytes = v => (isWebBlob(v) ? null : bytesOf(v));
 const fontSources = (src, base) => {
   const out = [];
-  for (const one of commas(src)) {
-    const m = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))(?:\s+[\w-]+\((?:"[^"]*"|'[^']*'|[^)"'])*\))*\s*\)\s*(?:format\(\s*["']?([\w-]+)["']?[^)]*\))?/i.exec(one);
-    if (!m || (m[4] && !/^(truetype|opentype|woff2?)$/i.test(m[4].replace(/-variations$/, '')))) continue;
-    const policy = /\sreferrer-policy\(\s*([\w-]+)\s*\)/i.exec(m[0]);
-    try { out.push({ url: new URL(m[1] ?? m[2] ?? m[3], base).href, policy: policy ? lc(policy[1]) : undefined }); } catch {}
+  for (const part of CSSV.splitComma(CSSV.tokenize(src))) {
+    if (!part.length) continue;
+    const t = part[0];
+    if (t.t === 'f' && t.l === 'local') continue;
+    const parsed = CSSV.parseUrlFn(t);
+    if (!parsed) continue;
+    let fmtOk = true;
+    for (let i = 1; i < part.length; i++) {
+      if (part[i].t === 'f' && part[i].l === 'format' && part[i].a.length === 1) {
+        const fv = part[i].a[0].t === 's' ? part[i].a[0].v : part[i].a[0].t === 'i' ? part[i].a[0].l : '';
+        if (fv && !/^(truetype|opentype|woff2?)$/i.test(fv.replace(/-variations$/, ''))) fmtOk = false;
+      }
+    }
+    if (!fmtOk) continue;
+    try {
+      out.push({
+        url: new URL(parsed.url, base).href,
+        policy: parsed.referrerPolicy || undefined,
+        crossOrigin: parsed.crossOrigin || undefined,
+        integrity: parsed.integrity || undefined,
+      });
+    } catch {}
   }
   return out;
 };

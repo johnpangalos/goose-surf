@@ -998,7 +998,7 @@ const get = (el, name, pe, plain) => {
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || ((p === 'grid-template-columns' || p === 'grid-template-rows') && /\(|\d(?!px)[a-z]/.test(raw)) || (p.endsWith('color') && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = computeFor(el, pe, p, raw);
-  return finish(el, p, v === null ? (p.startsWith('transition-') || p.startsWith('animation-') ? PROPS.get(p).initial : raw) : v, pe);
+  return finish(el, p, v === null ? (p.startsWith('transition-') || p.startsWith('animation-') || p === 'background-image' || p === 'mask-image' ? PROPS.get(p).initial : raw) : v, pe);
 };
 // Fast computed read for native animation/transition timing properties on connected elements.
 const motionProp = (el, p, rawVal) => {

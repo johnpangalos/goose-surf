@@ -386,6 +386,7 @@ export class Frame {
         if (this.object && this.mime === 'image/svg+xml') this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:data.size});
         break;
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
+      case 'frameSight': this.children.get(data.key)?.updateSight(data); break;
       case 'focus': page.focusFrame(this); break;
       case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
       case 'blobURL': page.context.blobURL(this.engine,this.origin,data); break;
@@ -531,6 +532,13 @@ export class Frame {
   resize({ width, height, zoom, hidden }) {
     this.size = { width, height, zoom, hidden };
     if (this.engine && this.base) this.call('Emulation.setDeviceMetricsOverride', this.#metrics()).catch(() => {});
+  }
+  updateSight(data) {
+    const sameOrigin = !this.main && !this.opaque && !this.parent?.opaque && this.origin !== 'null' && this.origin === this.parent?.origin;
+    const topSameOrigin = !this.main && !this.opaque && !this.page.main?.opaque && this.origin !== 'null' && this.origin === this.page.main?.origin;
+    const payload = { ...data, sameOrigin, topSameOrigin };
+    this.sight = payload;
+    if (this.engine && this.base) this.hook('frameSight', payload).catch(() => {});
   }
   #metrics() {
     const m = this.page.metrics;
@@ -834,6 +842,11 @@ export class Frame {
     page.emit('Page', 'Page.frameNavigated', { frame: this.describe(), type: 'Navigation' });
     page.announceContexts(this);
     this.#mark('commit');
+    if (this.sight) {
+      const sameOrigin = !this.main && !this.opaque && !this.parent?.opaque && this.origin !== 'null' && this.origin === this.parent?.origin;
+      const topSameOrigin = !this.main && !this.opaque && !this.page.main?.opaque && this.origin !== 'null' && this.origin === this.page.main?.origin;
+      this.sight = { ...this.sight, sameOrigin, topSameOrigin };
+    }
     this.engine.commit({
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
@@ -855,7 +868,7 @@ export class Frame {
         hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
-        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, object:this.object, localLoad:!keep && !this.object && this.engine instanceof Seat }, base: /^about:/.test(url) ? this.parent.site : null }),
+        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, object:this.object, localLoad:!keep && !this.object && this.engine instanceof Seat, sight: this.sight || null }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });
@@ -863,6 +876,7 @@ export class Frame {
     page.watchTools(this);
     page.watchScripts(this);
     page.watchStyles(this);
+    if (this.sight) this.updateSight(this.sight);
     if (this.main) page.infoChanged();
   }
   #sameDocument(url, how, delta, position) {

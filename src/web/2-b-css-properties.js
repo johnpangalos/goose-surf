@@ -777,6 +777,19 @@ const bgPosAxis = (isX) => ps => {
   flush();
   return out;
 };
+SERIAL['light-dark-image'] = ps => {
+  const s = texts(ps);
+  if (!CSSV.computed()) return s;
+  CSSV.useCtx();
+  // s is ['light-dark(', a, ',', b, ')'] or joined inner? Check fnMatch: light-dark( ... ) is a function token
+  const raw = s.length === 1 ? s[0] : s.join(' ');
+  const m = /^light-dark\((.*)\)$/.exec(raw);
+  if (!m) return s;
+  const parts = splitList(m[1]);
+  if (parts.length !== 2) return s;
+  const pick = (CSSV.computed().dark && CSSV.computed().dark() ? parts[1] : parts[0]).trim();
+  return [pick === 'none' ? 'image(rgba(0, 0, 0, 0))' : pick];
+};
 SERIAL["'background-position-x"] = bgPosAxis(true);
 SERIAL["'background-position-y"] = bgPosAxis(false);
 SERIAL["'background-clip"] = ps => {
@@ -1319,7 +1332,7 @@ short('background', [...BG, 'background-color'], T => {
   return out.join(', ');
 });
 const MK = ['image', 'position', 'size', 'repeat', 'origin', 'clip', 'composite', 'mode'].map(k => 'mask-' + k);
-const MB = ['source', 'slice', 'width', 'outset', 'repeat', 'mode'].map(k => 'mask-border-' + k);
+const MB = ['source', 'slice', 'width', 'outset', 'repeat'].map(k => 'mask-border-' + k);
 short('mask', [...MK, ...MB], T => {
   const r = layers(T, p => {
     const m = layerMatch('<=image> || <=mpos> || <=repeat> || <=geo> || <=noclip> || <=geo> || <=comp> || <=mode>', p);
@@ -1670,16 +1683,19 @@ const NOT_ALL = 1; // `all` is never in a longhand's list of shorthands to look 
 for (const d of PROPS.values()) if (d.in) d.in = d.in.filter(n => n !== 'all').sort((a, b) => SHORTS.get(b).longs.length - SHORTS.get(a).longs.length || (a[0] === '-') - (b[0] === '-') || (a < b ? -1 : 1));
 
 // ------------------------------------------------------------- reading
-const SUBSTITUTES = new Set(['var', 'env', 'attr', 'if', 'inherit']);
+const SUBSTITUTES = new Set(['var', 'env', 'attr', 'if', 'inherit', 'ident']);
 const substitutes = t => t.t === 'f' && (SUBSTITUTES.has(t.l) || (t.v.startsWith('--') && t.v.length > 2));
 // var(--x) and friends are well formed.
 const wellFormed = T => T.every(t => {
   if (t.t === '!') return false;
-  if (t.t === 'f' && (t.l === 'var' || t.l === 'env' || t.l === 'attr')) {
-    const p = CSSV.splitComma(t.a)[0];
+  if (t.t === 'f' && (t.l === 'var' || t.l === 'env' || t.l === 'attr' || t.l === 'inherit' || t.l === 'ident')) {
+    const parts = CSSV.splitComma(t.a);
+    const p = parts[0];
     if (!p.length || (p[0].t === '{' && !p[0].a.length) || (p.length > 1 && p.some(x => x.t === '{'))) return false;
     if (t.a.some(x => x.t === 'c' && (x.v === '!' || x.v === ';'))) return false;
     if (t.l === 'attr' && p[0].t !== 'i' && p[0].v !== '|' && !(p[0].t === 'f' && substitutes(p[0]))) return false;
+    if (t.l === 'inherit' && (p.length !== 1 || p[0].t !== 'i' || !p[0].v.startsWith('--') || p[0].v.length < 3)) return false;
+    if (t.l === 'ident' && (parts.length > 1 || t.a.some(x => x.t === '{'))) return false;
   }
   return !t.a || wellFormed(t.a);
 });

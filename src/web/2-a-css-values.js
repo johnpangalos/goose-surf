@@ -189,13 +189,13 @@ const UNITS = { deg: ['angle', 1], grad: ['angle', 0.9], rad: ['angle', 180 / Ma
 for (const u in LENGTHS) UNITS[u] = ['length', LENGTHS[u]];
 for (const u of RELATIVE) UNITS[u] = ['length', 0];
 const CANON = { length: 'px', angle: 'deg', time: 's', frequency: 'hz', resolution: 'dppx', flex: 'fr' };
-const perUnit = u => { if (!C) return 0; ctxUsed = true; const v = C.unit(u); return v === undefined ? 0 : v; };
+const perUnit = u => { if (!C) return undefined; ctxUsed = true; return C.unit(u); };
 // A numeric value in canonical units, as far as it is known now.
 const canon = (v, u) => {
   const d = UNITS[u];
   if (!d) return [v, u];
-  const k = d[1] || perUnit(u);
-  return k ? [v * k, CANON[d[0]]] : [v, u];
+  const k = d[1] !== 0 ? d[1] : perUnit(u);
+  return k !== undefined ? [v * k, CANON[d[0]]] : [v, u];
 };
 
 // --------------------------------------------------------------- math
@@ -443,6 +443,7 @@ const mathText = (t, want, lo, hi, pctHint = null) => {
     }
     return 'calc(' + numUnit(x) + ')';
   }
+  if (x.k === 'f' && t.l === 'calc' && /^(?:pow|sqrt|hypot|log|exp|abs|sign|sin|cos|tan|asin|acos|atan|atan2|progress)$/.test(x.name)) return 'calc(' + mathTextOf(x) + ')';
   return x.k === 'f' ? mathTextOf(x) : x.k === 'x' ? x.s : 'calc(' + mathTextOf(x) + ')';
 };
 const anchors = t => {
@@ -473,11 +474,44 @@ const numeric = (t, want, lo, hi, pctHint = null) => {
   }
   return numText(t.n) + t.u;
 };
+const REFERRER_POLICIES = new Set(['no-referrer','no-referrer-when-downgrade','same-origin','origin','strict-origin','origin-when-cross-origin','strict-origin-when-cross-origin','unsafe-url']);
+const parseUrlFn = t => {
+  if (t.t === 'u') return { url: t.v, crossOrigin: null, integrity: null, referrerPolicy: null };
+  if (t.t !== 'f' || t.l !== 'url' || !t.a.length || t.a[0].t !== 's') return null;
+  const out = { url: t.a[0].v, crossOrigin: null, integrity: null, referrerPolicy: null };
+  for (let i = 1; i < t.a.length; i++) {
+    const m = t.a[i];
+    if (m.t !== 'f' || m.a.length !== 1) return null;
+    const a = m.a[0];
+    if (m.l === 'cross-origin') {
+      if (out.crossOrigin !== null || a.t !== 'i' || (a.l !== 'anonymous' && a.l !== 'use-credentials')) return null;
+      out.crossOrigin = a.l;
+    } else if (m.l === 'integrity') {
+      if (out.integrity !== null || a.t !== 's') return null;
+      out.integrity = a.v;
+    } else if (m.l === 'referrer-policy') {
+      if (out.referrerPolicy !== null || a.t !== 'i' || !REFERRER_POLICIES.has(a.l)) return null;
+      out.referrerPolicy = a.l;
+    } else return null;
+  }
+  return out;
+};
+const formatUrlFn = (u, resolved) => {
+  const mods = [];
+  if (u.crossOrigin !== null) mods.push(`cross-origin(${u.crossOrigin})`);
+  if (u.integrity !== null) mods.push(`integrity(${strText(u.integrity)})`);
+  if (u.referrerPolicy !== null) mods.push(`referrer-policy(${u.referrerPolicy})`);
+  return `url(${strText(resolved)}${mods.length ? ' ' + mods.join(' ') : ''})`;
+};
 const LEAF = {
   string: t => (t.t === 's' ? strText(t.v) : null),
   url: t => {
-    if (t.t === 'u') { if (C && C.url) urlUsed = true; return urlText(C && C.url ? C.url(t.v) : t.v); }
-    if (t.t === 'f' && t.l === 'url' && t.a.length === 1 && t.a[0].t === 's') { if (C && C.url) urlUsed = true; return urlText(C && C.url ? C.url(t.a[0].v) : t.a[0].v); }
+    const u = parseUrlFn(t);
+    if (u) {
+      if (C && C.url) urlUsed = true;
+      const resolved = C && C.url ? C.url(u.url) : u.url;
+      return formatUrlFn(u, resolved);
+    }
     if (t.t === 'f' && t.l === 'src' && t.a.length === 1 && t.a[0].t === 's') return `src(${strText(t.a[0].v)})`;
     return null;
   },
@@ -934,6 +968,33 @@ const anyMatch = (a, all) => (T, i, k) => {
   return step(i, 0);
 };
 const repMatch = (m, lo, hi, comma) => (T, i, k) => {
+  if (hi > 64 && T.length - i > 64) {
+    // Iterative greedy repetition for long lists (e.g. 1000-stop gradients) to avoid stack overflow.
+    const pos = [i], chunks = [];
+    let cur = i, n = 0;
+    while (n < hi) {
+      let j = cur;
+      const sep = comma && n > 0;
+      if (sep) {
+        if (!T[cur] || T[cur].t !== 'c' || T[cur].v !== ',') break;
+        j = cur + 1;
+      }
+      let next = -1, got = null;
+      m(T, j, (e, q) => { if (e === j) return null; next = e; got = q; return true; });
+      if (next < 0) break;
+      chunks.push(sep ? [',', ...got] : got);
+      cur = next;
+      pos.push(cur);
+      n++;
+    }
+    for (let c = n; c >= lo; c--) {
+      const flat = [];
+      for (let x = 0; x < c; x++) for (let y = 0; y < chunks[x].length; y++) flat.push(chunks[x][y]);
+      const r = k(pos[c], flat);
+      if (r) return r;
+    }
+    return null;
+  }
   const step = (n, i, p) => {
     if (n < hi) {
       let j = i;
@@ -979,7 +1040,7 @@ class Parser {
     for (;;) {
       const x = this.k[this.i];
       let lo = 1, hi = 1, comma = false;
-      if (x === '?') lo = 0; else if (x === '*') { lo = 0; hi = 99; } else if (x === '+') hi = 99; else if (x === '#') { hi = 99; comma = true; }
+      if (x === '?') lo = 0; else if (x === '*') { lo = 0; hi = 1e9; } else if (x === '+') hi = 1e9; else if (x === '#') { hi = 1e9; comma = true; }
       else if (x && x[0] === '{' && x.length > 1) { [lo, hi] = this.range(x); }
       else if (x === '!') { this.i++; const y = m; m = (T, i, k) => y(T, i, (j, p) => (j === i ? null : k(j, p))); continue; }
       else return m;
@@ -988,7 +1049,7 @@ class Parser {
       m = lo === 0 && hi === 1 ? optional(m) : repMatch(m, lo, hi, comma);
     }
   }
-  range(x) { const p = x.slice(1, -1).split(','); return [+p[0], p.length === 1 ? +p[0] : p[1].trim() ? +p[1] : 99]; }
+  range(x) { const p = x.slice(1, -1).split(','); return [+p[0], p.length === 1 ? +p[0] : p[1].trim() ? +p[1] : 1e9]; }
   term() {
     const x = this.k[this.i++];
     if (x === '[') { const m = this.alt(); this.i++; return m; }
@@ -1013,7 +1074,7 @@ const matchAll = (m, T) => m(T, 0, (j, p) => (j === T.length ? p : null));
 const PROPS = new Map();
 
 return {
-  tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
+  tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, parseUrlFn, formatUrlFn, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
   sizeMath,
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },
