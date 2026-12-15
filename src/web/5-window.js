@@ -157,13 +157,14 @@ const navigatorObj = Object.create(Navigator.prototype);
 roGetter('navigator', () => navigatorObj);
 getter('clientInformation', () => navigatorObj);
 Object.defineProperty(G, 'getSelection', { value: { getSelection() { if (this !== undefined && this !== null && this !== G && !(this instanceof Window)) throw new TypeError('Illegal invocation'); return theSelection; } }.getSelection, writable: true, configurable: true, enumerable: true });
-expose('getComputedStyle', function getComputedStyle(el, pseudo) {
+expose('getComputedStyle', function getComputedStyle(el, pseudo = null) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
   const name = pseudo ? str(pseudo).replace(/^:+/, '') : '';
   // Only the pseudo-element name is ASCII case-insensitive.
   const pe = /^highlight\(/i.test(name) ? 'highlight' + name.slice(9) : lc(name);
   return COMPUTED.style(el, pe);
 });
+Object.defineProperty(G, 'getComputedStyle', { enumerable: true });
 const raf = new Map(), rafOff = new Set();
 let rafSeq = 0, presented = 1;
 // A positive number identifies a completed frame with a successor due.

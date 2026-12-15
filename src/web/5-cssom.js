@@ -227,7 +227,7 @@ class MediaList {
   item(i) { need(1, arguments, "'item' on 'MediaList'"); const v = mlBrand(this).get()[toULong(i)]; return v === undefined ? null : v; }
   appendMedium(m) { need(1, arguments, "'appendMedium' on 'MediaList'"); const ml = mlBrand(this), q = mediaQueries(str(m)); if (q.length !== 1) return; const l = ml.get(); if (!l.includes(q[0])) ml.set([...l, q[0]]); }
   deleteMedium(m) { need(1, arguments, "'deleteMedium' on 'MediaList'"); const ml = mlBrand(this), q = mediaQueries(str(m))[0], l = ml.get(); if (!l.includes(q)) fail('NotFoundError', `Failed to execute 'deleteMedium' on 'MediaList': Failed to delete '${m}'.`); ml.set(l.filter(x => x !== q)); }
-  toString() { return this.mediaText; }
+  toString() { return mlBrand(this).get().join(', '); }
 }
 hide(MediaList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(MediaList, 'MediaList');
@@ -300,7 +300,7 @@ const cssRulesOf = items => { const o = Object.create(CSSRuleList.prototype); hi
 class CSSRule {
   constructor() { illegal(); }
   get cssText() { return this[RU].text(); }
-  set cssText(v) {}
+  set cssText(v) { if (!this[RU]) throw new TypeError('Illegal invocation'); }
   get parentRule() { return this[RU].parent; }
   get parentStyleSheet() { return sheetOfRule(this); }
   get type() { return this[RU].type || 0; }
@@ -321,18 +321,17 @@ const inserting = (rules, text, i, make) => {
 const deleting = (rules, i) => { if (i >= rules.length) fail('IndexSizeError', `Failed to execute 'deleteRule': The index provided (${i}) is larger than the maximum index (${rules.length - 1}).`); hide(rules[i], RU, { ...rules[i][RU], gone: true, parent: null }); rules.splice(i, 1); };
 const groupOf = { get cssRules() { const d = this[RU]; return d.list || (d.list = cssRulesOf(() => d.rules)); }, insertRule(t, i = 0) { need(1, arguments, "'insertRule' on 'CSSGroupingRule'"); const d = this[RU]; if (/^\s*@(import|namespace)\b/i.test(str(t))) fail('HierarchyRequestError', "Failed to execute 'insertRule' on 'CSSGroupingRule': This rule can't be in a group."); inserting(d.rules, t, toULong(i), s => oneRule(s, this)); ruleChanged(this); return toULong(i); }, deleteRule(i) { need(1, arguments, "'deleteRule' on 'CSSGroupingRule'"); deleting(this[RU].rules, toULong(i)); ruleChanged(this); } };
 const mix = (C, o) => { for (const k of Object.keys(o)) mixMember(C, k, { ...Object.getOwnPropertyDescriptor(o, k), enumerable: true }); return C; };
-class CSSStyleRule extends CSSRule {
+class CSSGroupingRule extends CSSRule {}
+mix(CSSGroupingRule, groupOf);
+tag(CSSGroupingRule, 'CSSGroupingRule');
+class CSSStyleRule extends CSSGroupingRule {
   get selectorText() { return this[RU].sel; }
   set selectorText(v) { const s = SELECT.text(str(v), { nested: !!this[RU].parent, ns: namespaces(this) }); if (s !== null) { this[RU].sel = s; ruleChanged(this); } }
   get style() { return this[RU].style(); }
   set style(v) { Reflect.set(this.style, 'cssText', v); }
   get styleMap() { const d = this[RU]; return d.map2 || (d.map2 = declaredMap(() => d.decls, () => ruleChanged(this))); }
 }
-mix(CSSStyleRule, groupOf);
 tag(CSSStyleRule, 'CSSStyleRule');
-class CSSGroupingRule extends CSSRule {}
-mix(CSSGroupingRule, groupOf);
-tag(CSSGroupingRule, 'CSSGroupingRule');
 class CSSConditionRule extends CSSGroupingRule { get conditionText() { return this[RU].cond(); } }
 tag(CSSConditionRule, 'CSSConditionRule');
 class CSSMediaRule extends CSSConditionRule { get media() { return this[RU].media; } set media(v) { Reflect.set(this.media, 'mediaText', v); } get matches() { return $.media(this[RU].media.mediaText); } }
@@ -375,6 +374,16 @@ class CSSKeyframeRule extends CSSRule { get keyText() { return this[RU].key; } s
 tag(CSSKeyframeRule, 'CSSKeyframeRule');
 class CSSFontFaceRule extends CSSRule { get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSFontFaceRule, 'CSSFontFaceRule');
+class CSSPageDescriptors extends CSSStyleDeclaration {}
+for (const name of ['margin', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'size', 'pageOrientation', 'page-orientation', 'marks', 'bleed']) {
+  const prop = name.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+  Object.defineProperty(CSSPageDescriptors.prototype, name, {
+    configurable: true, enumerable: true,
+    get() { return this[SD].get(prop); },
+    set(v) { this[SD].set(prop, v === null ? '' : str(v), false); },
+  });
+}
+tag(CSSPageDescriptors, 'CSSPageDescriptors');
 class CSSPageRule extends CSSGroupingRule { get selectorText() { return this[RU].sel; } set selectorText(v) { const s = pageSelector(str(v)); if (s !== null) { this[RU].sel = s; ruleChanged(this); } } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSPageRule, 'CSSPageRule');
 class CSSMarginRule extends CSSRule { get name() { return this[RU].name; } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
@@ -556,7 +565,7 @@ const nestedDecls = (map, parent) => { const r = newRule(CSSNestedDeclarations, 
 const nestedBody = (r, text, own) => {
   const rules = [], isPage = r instanceof CSSPageRule;
   let map = new Map(), first = own;
-  const done = () => { if (first) { declared(r, map); } else if (map.size) rules.push(nestedDecls(map, r)); first = false; map = new Map(); };
+  const done = () => { if (first) { declared(r, map, isPage ? CSSPageDescriptors : CSSStyleProperties); } else if (map.size) rules.push(nestedDecls(map, r)); first = false; map = new Map(); };
   DECLS.split(text, (n, v, imp) => {
     if (isPage) {
       if (needsTree(CSSV.tokenize(v))) return;
@@ -1057,7 +1066,7 @@ class CSSStyleSheet extends StyleSheet {
   }
   get ownerRule() { return shBrand(this).rule || null; }
   get cssRules() { const d = originClean(this, 'cssRules'); return d.list || (d.list = cssRulesOf(() => sheetRules(this))); }
-  get rules() { return this.cssRules; }
+  get rules() { shBrand(this); return this.cssRules; }
   insertRule(t, i = 0) {
     need(1, arguments, "'insertRule' on 'CSSStyleSheet'");
     originClean(this, 'insertRule');

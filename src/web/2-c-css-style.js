@@ -409,7 +409,7 @@ class CSSStyleDeclaration {
   constructor() { illegal(); }
   getPropertyValue(p) { need(1, arguments, "'getPropertyValue' on 'CSSStyleDeclaration'"); p = str(p); return this[SD].get(p.startsWith('--') ? p : lc(p)); }
   getPropertyPriority(p) { need(1, arguments, "'getPropertyPriority' on 'CSSStyleDeclaration'"); p = str(p); return this[SD].priority(p.startsWith('--') ? p : lc(p)); }
-  setProperty(p, v, imp) {
+  setProperty(p, v, imp = undefined) {
     need(2, arguments, "'setProperty' on 'CSSStyleDeclaration'");
     p = str(p);
     if (p.startsWith('--')) { if (!/^--[^\s]+$/.test(p)) return; }
@@ -427,6 +427,11 @@ class CSSStyleDeclaration {
 }
 hide(CSSStyleDeclaration.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(CSSStyleDeclaration, 'CSSStyleDeclaration');
+class CSSStyleProperties extends CSSStyleDeclaration {
+  get cssFloat() { return this[SD].get('float'); }
+  set cssFloat(v) { this[SD].set('float', v === null ? '' : str(v), false); }
+}
+tag(CSSStyleProperties, 'CSSStyleProperties');
 // Every property's name as a style has it: backgroundColor, background-color.
 let propList = null;
 const propNames = () => propList || (propList = [...new Set([...CSSP.PROPS.keys(), ...CSSP.SHORTS.keys(), ...Object.keys(CSSP.ALIAS)].flatMap(p => { const c = p.replace(/^-webkit-/, 'webkit-').replace(/-([a-z])/g, (_, x) => x.toUpperCase()); return p === 'float' ? ['cssFloat', 'float'] : [c, p]; }))]);
@@ -443,16 +448,16 @@ const styleProxy = {
     return Reflect.set(t, k, v, t);
   },
   has(t, k) { if (typeof k === 'symbol' || k in t || t[SD].name(k)) return true; const i = indexKey(k); return i >= 0 && i < t[SD].names().length; },
-  ownKeys(t) { return [...t[SD].names().keys()].map(String).concat(propNames(), Reflect.ownKeys(t).filter(k => k !== SD)); },
+  ownKeys(t) { return [...t[SD].names().keys()].map(String).concat(propNames().filter(p => !(p in t)), Reflect.ownKeys(t).filter(k => k !== SD)); },
   getOwnPropertyDescriptor(t, k) {
     const i = indexKey(k);
     if (i >= 0) { const l = t[SD].names(); return i < l.length ? { value: l[i], enumerable: true, configurable: true, writable: false } : undefined; }
-    if (k === SD) return undefined;
+    if (k === SD || (k in t && !_hasOwn.call(t, k))) return undefined;
     const p = typeof k === 'symbol' ? null : t[SD].name(k);
     return p ? { value: t[SD].get(p), enumerable: true, configurable: true, writable: true } : Reflect.getOwnPropertyDescriptor(t, k);
   },
 };
-const makeStyle = (data, C = CSSStyleDeclaration) => { const s = Object.create(C.prototype); hide(s, SD, data); return new Proxy(s, styleProxy); };
+const makeStyle = (data, C = CSSStyleProperties) => { const s = Object.create(C.prototype); hide(s, SD, data); return new Proxy(s, styleProxy); };
 // A block of declarations: `load` gives its Map, `save` keeps what changed.
 const blockData = (load, save, extra) => ({
   name: DECLS.propName,

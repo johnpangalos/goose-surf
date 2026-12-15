@@ -640,9 +640,9 @@ const DocumentOrShadow = {
     return out;
   },
   getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return $.kind(this) === 9 && !this.defaultView ? null : G.getSelection(); },
-  get adoptedStyleSheets() { return this[ADOPTED] || adopt(this, []); },
-  set adoptedStyleSheets(v) { adopt(this, v); syncAdopted(); },
-  get styleSheets() { return styleSheetsOf(this); },
+  get adoptedStyleSheets() { if (!$.isNode(this) || ($.kind(this) !== 9 && !($.kind(this) === 11 && $.hostOf(this)))) throw new TypeError('Illegal invocation'); return this[ADOPTED] || adopt(this, []); },
+  set adoptedStyleSheets(v) { if (!$.isNode(this) || ($.kind(this) !== 9 && !($.kind(this) === 11 && $.hostOf(this)))) throw new TypeError('Illegal invocation'); adopt(this, v); syncAdopted(); },
+  get styleSheets() { if (!$.isNode(this) || ($.kind(this) !== 9 && !($.kind(this) === 11 && $.hostOf(this)))) throw new TypeError('Illegal invocation'); return styleSheetsOf(this); },
   get fullscreenElement() { return null; },
   get pointerLockElement() { return null; },
   get pictureInPictureElement() { return null; },

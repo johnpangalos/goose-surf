@@ -149,7 +149,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("[popover]:popover-open::backdrop{pointer-events:none}\n");
     b.append("option,optgroup{display:block}\n");
     b.append("slot{display:contents}\n");
-    b.append("marquee{display:inline-block;width:-webkit-fill-available;overflow:hidden;white-space:nowrap;text-align:initial;text-indent:initial}\n");
+    b.append("marquee{display:inline-block;width:-webkit-fill-available;overflow:hidden;white-space:nowrap;text-align:initial}\n");
     b.append("ruby{display:ruby}rb{display:ruby-base}rtc{display:ruby-text-container}rt{display:ruby-text;font-size:50%;line-height:normal;text-align:start;text-emphasis:none}ruby,rt{text-indent:0}\n");
     b.append("br[clear=left i]{clear:left}br[clear=right i]{clear:right}br[clear=all i],br[clear=both i]{clear:both}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
@@ -540,7 +540,7 @@ fn css_color(es: Es&, t: VTok) -> i64 {
     let p = 2.0 * l - q;
     return css_rgba(css_hue(p, q, h + 1.0 / 3.0) * 255.0, css_hue(p, q, h) * 255.0, css_hue(p, q, h - 1.0 / 3.0) * 255.0, al);
 }
-const CSS_MATH = "calc -webkit-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress random";
+const CSS_MATH = "calc -webkit-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress random calc-mix";
 fn css_is_math(es: const Es&, name: i64) -> bool { return css_math_at(es, name) >= 0; }
 // Which math function a name is: its place in the list.
 fn css_math_at(es: const Es&, name: i64) -> i64 {
@@ -3419,15 +3419,21 @@ fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
         U_PX => { return v; },
         U_EM => { return v * fs; },
         U_REM => { return v * es.root_fs; },
-        U_VW => { return v * es.vw / 100.0; },
-        U_VH => { return v * es.vh / 100.0; },
-        U_VI, U_VB => {
-            let vertical = es.cx_st >= 0 && s_kw(es, es.cx_st, X_WRITING_MODE) != W_HORIZONTAL_TB;
-            if (u == U_VI) == vertical { return v * es.vh / 100.0; }
-            return v * es.vw / 100.0;
+        U_VW, U_VH, U_VI, U_VB, U_VMIN, U_VMAX => {
+            var w = es.vw;
+            var h = es.vh;
+            let root = es.root_st;
+            if root >= 0 && es.cx_st >= 0 {
+                let x, y = viewport_tracks(es, root);
+                w = max(0.0, w - x);
+                h = max(0.0, h - y);
+            }
+            if u == U_VMIN { return v * min(w, h) / 100.0; }
+            if u == U_VMAX { return v * max(w, h) / 100.0; }
+            let vertical = root >= 0 && s_kw(es, root, X_WRITING_MODE) != W_HORIZONTAL_TB;
+            if u == U_VH || u == U_VI && vertical || u == U_VB && !vertical { return v * h / 100.0; }
+            return v * w / 100.0;
         },
-        U_VMIN => { return v * min(es.vw, es.vh) / 100.0; },
-        U_VMAX => { return v * max(es.vw, es.vh) / 100.0; },
         U_CH => { return v * unit_ch_of(es, es.cx_st, fs); },
         U_EX => { return v * unit_tall(es, es.cx_st, fs, false); },
         U_PT => { return v * 4.0 / 3.0; },
@@ -3483,6 +3489,45 @@ fn css_degrees(t: VTok) -> f64 {
     if t.s == U_RAD { return t.a * 57.29577951308232; }
     return t.a;
 }
+fn css_mix_limit(es: const Es&, start: i64, stop: i64) -> i64 {
+    if stop > start + 1 {
+        let last = es.vt[stop - 1];
+        let prev = es.vt[stop - 2];
+        if (last.t == VT_FUNC || (last.t == VT_DIM && last.s == U_PCT)) &&
+           (prev.t != VT_CHAR || prev.s == ')') { return stop - 1; }
+    }
+    return stop;
+}
+// A weight is separate from the sum and uses 100 as its percentage
+// basis. Keep unweighted terms separate until the total is known.
+recursive fn css_mix_eval(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var start = mark;
+    var weighted = 0.0;
+    var total = 0.0;
+    var missing = 0.0;
+    var count = 0.0;
+    while start < end {
+        var stop = start;
+        while stop < end && !(es.vt[stop].t == VT_CHAR && es.vt[stop].s == ',') { stop += 1; }
+        let limit = css_mix_limit(es, start, stop);
+        let v, _i = css_calc_sum(es, start, limit, fs, base);
+        if limit == stop { missing += v; count += 1.0; }
+        else {
+            var w = css_calc_tok(es, es.vt[limit], fs, 100.0);
+            if !(w > 0.0) { w = 0.0; }
+            if w > 100.0 { w = 100.0; }
+            if w > 0.0 { weighted += v * w; total += w; }
+        }
+        start = stop + 1;
+    }
+    es.vt.resize(mark);
+    if total >= 100.0 { return weighted / total; }
+    if count > 0.0 { weighted += missing * (100.0 - total) / count; }
+    return weighted / 100.0;
+}
 recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     if t.t == VT_NUM { return t.a; }
     if t.t == VT_DIM {
@@ -3507,6 +3552,7 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     let f = css_math_at(es, t.s);
     if f == 22 || f == 23 { es.node_dependent = true; return css_sibling(es, f == 22); }
     if f == 25 { return css_random_eval_tok(es, t, fs, base); }
+    if f == 26 { return css_mix_eval(es, t, fs, base); }
     let turn = es.calc_turn;
     es.calc_turn = false;
     let mark = es.vt.len;
@@ -5559,6 +5605,16 @@ fn style_under(es: Es&, n: i64, parent: i64) {
     es.mkeys.clear();
     es.mroots.clear();
     es.mhosts.clear();
+    if parent < 0 {
+        // Custom scrollbar tracks overlay the viewport in this renderer.
+        let pe = atom(es, "-webkit-scrollbar");
+        css_match_collect(es, n, pe);
+        es.root_custom_scrollbar = es.mlist.len > 0;
+        es.mlist.clear();
+        es.mkeys.clear();
+        es.mroots.clear();
+        es.mhosts.clear();
+    }
     motion_match(es, n, -1, n);
     es.hints.clear();
     style_hints(es, n);
@@ -6054,7 +6110,9 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
                 }
                 if !skip_res {
                     let slot = css_var_at(es, head, es.decls[i].name);
-                    if slot >= 0 && es.cvars[slot].val >= 0 { mv = es.cvars[slot].val; }
+                    // Do not hand a bare string back to the animation layer when
+                    // substitution would discard the attribute provenance.
+                    if slot >= 0 && es.cvars[slot].val >= 0 && !es.cvars[slot].taint { mv = es.cvars[slot].val; }
                 }
             }
             es.css_moves.push(CssMove { node: n, prop: -1 - es.decls[i].name, was: mv, now: -1 });
@@ -8257,7 +8315,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         if b - b != 0.0 { es.cvals[at] = cv_px(css_finite(b)); return; }
         let a = css_calc_raw(es, v.s, fs, 0.0);
         let c = css_calc_raw(es, v.s, fs, 1000.0);
-        if a == b && b == c { es.cvals[at] = CVal { k: CV_LEN, a: a, s: css_calc_percent(es, v.s) as i32 }; return; }
+        if a == b && b == c { let pct = css_calc_percent(es, v.s); es.cvals[at] = CVal { k: CV_LEN, a: a, s: pct as i32 }; return; }
         let slope = (b - a) / 100.0;
         if abs_f(a + slope * 1000.0 - c) < 0.001 { es.cvals[at] = CVal { k: CV_LEN, a: a, b: slope * 100.0, s: 1 }; return; }
         let sv_s2 = if css_has_random(es, v.s) { css_random_fix_expr(es, st, v.s) } else { v.s };
@@ -8372,9 +8430,34 @@ fn css_calc_bends(es: Es&, s: i64) -> bool {
     }
     return found && b - b == 0.0;
 }
-fn css_calc_percent(es: const Es&, s: i64) -> bool {
+// Percentages in mix weights never depend on the containing block.
+recursive fn css_percent_terms(es: Es&, lo: i64, hi: i64, mix: bool) -> bool {
+    let m = es.vt.len;
+    css_tokens(es, lo, hi);
+    let end = es.vt.len;
+    var start = m;
+    var found = false;
+    while start < end && !found {
+        var stop = start;
+        while stop < end && !(es.vt[stop].t == VT_CHAR && es.vt[stop].s == ',') { stop += 1; }
+        let limit = if mix { css_mix_limit(es, start, stop) } else { stop };
+        for i in start..limit {
+            let t = es.vt[i];
+            if t.t == VT_DIM && t.s == U_PCT || t.t == VT_FUNC && css_percent_terms(es, t.lo, t.hi, str_eq_ascii(es, t.s, "calc-mix")) { found = true; break; }
+        }
+        start = stop + 1;
+    }
+    es.vt.resize(m);
+    return found;
+}
+fn css_calc_percent(es: Es&, s: i64) -> bool {
     let x = es.strs[s];
-    for i in x.len { if es.units[x.start + i] as i64 == '%' { return true; } }
+    for i in x.len {
+        if es.units[x.start + i] as i64 == '%' {
+            if str_holds(es, s, "calc-mix(") { return css_percent_terms(es, x.start, x.start + x.len, false); }
+            return true;
+        }
+    }
     return false;
 }
 fn style_font_kw(es: const Es&, w: i64) -> f64 {
@@ -8732,7 +8815,7 @@ fn css_longhand_text(es: Es&, st: i64, p: i64, value: CVal) -> i64 {
     }
     else if v.k == CV_LEN {
         if v.b == 0.0 && v.s == 1 && v.a == 0.0 { units_ascii(es, "0%"); }
-        else if v.b == 0.0 && (v.s != 1 || p != X_VERTICAL_ALIGN && p != X_FLEX_BASIS) { units_num(es, css_finite(v.a)); units_ascii(es, "px"); }
+        else if v.b == 0.0 && (v.s != 1 || p != X_VERTICAL_ALIGN && p != X_FLEX_BASIS && p != X_TEXT_INDENT) { units_num(es, css_finite(v.a)); units_ascii(es, "px"); }
         else if v.a == 0.0 { units_num(es, (v.b as f32) as f64); units_ascii(es, "%"); }
         else { units_ascii(es, "calc("); units_num(es, v.b); if v.a < 0.0 { units_ascii(es, "% - "); units_num(es, 0.0 - v.a); } else { units_ascii(es, "% + "); units_num(es, v.a); } units_ascii(es, "px)"); }
     }

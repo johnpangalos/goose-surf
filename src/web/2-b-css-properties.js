@@ -210,7 +210,7 @@ border-start-end-radius ~ <lp0>{1,2} ~ 0px
 border-end-start-radius ~ <lp0>{1,2} ~ 0px
 border-end-end-radius ~ <lp0>{1,2} ~ 0px
 block-ellipsis ~ no-ellipsis | ellipsis | <string> ~ no-ellipsis ~ i
-border-clip ~ normal | [ <lp0> | <flex [0,∞]> ]+ ~ normal
+border-clip ~ normal | [ <zero> | <lp0> | <flex [0,∞]> ]+ ~ normal
 border-collapse ~ separate | collapse ~ separate ~ i
 border-image-outset ~ [ <number [0,∞]> | <length [0,∞]> ]{1,4} ~ 0
 border-image-repeat ~ [ stretch | repeat | round | space ]{1,2} ~ stretch
@@ -225,11 +225,11 @@ bookmark-state ~ open | closed ~ open
 bottom ~ auto | <inset-value> ~ auto
 box-decoration-break ~ slice | clone ~ slice
 box-shadow ~ none | <shadow># ~ none
-box-shadow-blur ~ <length [0,∞]># ~ 0px
+box-shadow-blur ~ [ <zero> | <length [0,∞]> ]# ~ 0px
 box-shadow-color ~ <color># ~ currentcolor
-box-shadow-offset ~ [ none | <length>{1,2} ]# ~ none
+box-shadow-offset ~ [ none | [ <zero> | <length> ]{1,2} ]# ~ none
 box-shadow-position ~ [ outset | inset ]# ~ outset
-box-shadow-spread ~ <length># ~ 0px
+box-shadow-spread ~ [ <zero> | <length> ]# ~ 0px
 box-sizing ~ content-box | border-box ~ content-box
 break-after ~ auto | avoid | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region ~ auto
 break-before ~ auto | avoid | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region ~ auto
@@ -839,6 +839,7 @@ const bgPosAxis = (isX) => ps => {
   if (!CSSV.computed()) return s;
   const ctx = CSSV.computed() || {};
   const hasLogical = s.some(v => v === 'x-start' || v === 'x-end' || v === 'y-start' || v === 'y-end');
+  if (hasLogical && s.length === 1) return s;
   if (hasLogical) CSSV.useCtx();
   const wm = ctx.wm || 'horizontal-tb', rtl = ctx.dir === 'rtl';
   const flipX = wm === 'vertical-rl' || wm === 'sideways-rl' || (wm === 'horizontal-tb' && rtl);
@@ -912,11 +913,21 @@ SERIAL["'border-shape"] = ps => {
   });
   return out;
 };
+SERIAL["'box-shadow-blur"] = SERIAL["'box-shadow-spread"] = ps =>
+  texts(ps).map(v => v === '0' && CSSV.computed() ? '0px' : v);
+SERIAL["'box-shadow-color"] = ps => {
+  const values = texts(ps);
+  if (!values.includes(',') || CSSV.computed()) return values;
+  return values.map(v => {
+    const bytes = CSSV.bytesOf({ l: v });
+    return bytes ? CSSV.rgbText(...bytes) : v;
+  });
+};
 SERIAL["'box-shadow-offset"] = ps => {
   const s = texts(ps), out = [];
   let cur = [];
   const flush = () => {
-    if (cur.length === 2 && cur[0] === cur[1] && CSSV.computed()) out.push(cur[0]);
+    if (cur.length === 2 && cur[0] === cur[1] && CSSV.computed()) out.push(cur[0] === '0' ? '0px' : cur[0]);
     else out.push(...cur);
     cur = [];
   };

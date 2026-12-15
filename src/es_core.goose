@@ -1227,7 +1227,7 @@ root struct Es {
     sub_units: u8 = 0, sub_image: bool = false,
     cvup: i64 = -1,
     style_ver: i64 = -1,
-    root_fs: f64 = 16.0, root_st: i64 = -1,
+    root_fs: f64 = 16.0, root_st: i64 = -1, root_custom_scrollbar: bool = false,
     // whose fonts, line height and siblings units and functions speak of
     cx_st: i64 = -1, cx_lh: i64 = -1, cx_node: i64 = -1,
     fs_base: f64 = 16.0, cx_zoom: f64 = 1.0, // cx_zoom: how much bigger than they say lengths are to be

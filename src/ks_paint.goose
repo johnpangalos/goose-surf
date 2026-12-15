@@ -5153,10 +5153,19 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
         es.span_bg == bg && es.png_bands.len > 0;
     // A forced repaint may use the same PNG encoder, but must read every
     // pixel afresh, without retaining any pixels, layers or bands.
-    es.frame_direct = capture_regions(es, bg);
+    var track_x = 0.0;
+    var track_y = 0.0;
+    if es.root_box >= 0 && (es.icb.w < es.vw || es.icb.h < es.vh) {
+        let tx, ty = viewport_tracks(es, es.boxes[es.root_box].st);
+        track_x = tx;
+        track_y = ty;
+    }
+    let tracks = track_x > 0.0 || track_y > 0.0;
+    es.frame_partial = false;
+    es.frame_direct = !tracks && capture_regions(es, bg);
     es.frame_ready = es.frame_direct && es.frame_allow;
     es.cm_for = -1;
-    es.span_ready = !es.frame_ready && capture_spans(es, bg, reuse);
+    es.span_ready = !tracks && !es.frame_ready && capture_spans(es, bg, reuse);
     if es.span_ready { es.frame_ready = true; return; }
     es.spans.clear(); es.span_images.clear();
     if es.frame_partial { paint_regions(es, bg); return; }
@@ -5195,6 +5204,16 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
         }
     } else {
         paint_range(es, 0, es.dl.len);
+    }
+    // The viewport's reserved tracks are outside the document canvas.
+    if tracks {
+        es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
+        es.cm_on = false;
+        let surface = (es.under << 24) | (es.under << 16) | (es.under << 8) | 255;
+        let right = dev_x(es, es.vw);
+        let bottom = dev_y(es, es.vh);
+        if track_x > 0.0 { fill_rect(es, dev_x(es, es.vw - track_x), dev_y(es, 0.0), right, bottom, surface, 1.0); }
+        if track_y > 0.0 { fill_rect(es, dev_x(es, 0.0), dev_y(es, es.vh - track_y), right, bottom, surface, 1.0); }
     }
 }
 

@@ -211,7 +211,7 @@ const canon = (v, u) => {
 };
 
 // --------------------------------------------------------------- math
-const MATH = new Set('calc -webkit-calc -moz-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress random'.split(' '));
+const MATH = new Set('calc calc-mix -webkit-calc -moz-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress random'.split(' '));
 const MAX_RANDOM_BASE = 0.999999;
 let randProp = '';
 const stampRandom = T => {
@@ -350,7 +350,60 @@ const mathValue = (T, i) => {
 };
 const ARITY = { calc: [1, 1], min: [1, 99], max: [1, 99], clamp: [3, 3], round: [1, 3], mod: [2, 2], rem: [2, 2], sin: [1, 1], cos: [1, 1], tan: [1, 1], asin: [1, 1], acos: [1, 1], atan: [1, 1], atan2: [2, 2], pow: [2, 2], sqrt: [1, 1], hypot: [1, 99], log: [1, 2], exp: [1, 1], abs: [1, 1], sign: [1, 1], progress: [3, 3] };
 const ROUNDING = ['nearest', 'up', 'down', 'to-zero'];
+// A mix takes sums of a common type. Its optional weights are percentages
+// in their own right, even when the surrounding property takes numbers.
+const mathMix = tokens => {
+  const a = [], weights = [];
+  for (const part of splitComma(tokens)) {
+    const [value, i] = mathSum(part, 0), t = part[i];
+    if (!value || i + 1 < part.length) return null;
+    let w = null;
+    if (t) {
+      if (t.t === 'p' && t.n >= 0 && t.n <= 100) w = N(t.n, '%');
+      else if (t.t === 'f') w = calculation(t, 'percentage');
+      if (!w) return null;
+    }
+    a.push(value);
+    weights.push(w);
+  }
+  return { k: 'f', name: 'calc-mix', a, weights };
+};
+const simplifyMix = x => {
+  const values = x.a.map(v => {
+    const term = simplify(v);
+    // Keep an explicit product around an unresolved tree-dependent operand.
+    return !C && v.k === '*' && term.k === 'x' ? { k: '*', a: [N(1), term] } : term;
+  });
+  let total = 0, missing = 0;
+  for (const w of x.weights) {
+    if (!w) { missing++; continue; }
+    // A computed weight can change every other weight, including omitted ones.
+    if (!isN(w) || (!C && (w.v < 0 || w.v > 100))) return { ...x, a: values };
+    total += clampTo(w.v, 0, 100);
+  }
+  const share = missing ? Math.max(0, 100 - total) / missing : 0;
+  const a = [], weights = [];
+  for (let i = 0; i < values.length; i++) {
+    const w = x.weights[i];
+    const percent = w ? clampTo(w.v, 0, 100) * 100 / Math.max(100, total) : share;
+    if (!percent) continue;
+    a.push(values[i]);
+    weights.push(N(percent, '%'));
+  }
+  if (!a.length) {
+    // Preserve the first argument's unit, including an unresolved percentage.
+    const first = values[0];
+    const unit = isN(first) ? first : first.a?.find(v => isN(v) && v.u);
+    if (unit || sameType(typeOf(first), {})) return N(0, unit?.u);
+    return { ...x, a: values };
+  }
+  if (a.every(v => isN(v) && v.u === a[0].u))
+    return N(a.reduce((sum, v, i) => sum + v.v * weights[i].v, 0) / 100, a[0].u);
+  if (C && a.every(isN)) return simplify({ k: '+', a: a.map((v, i) => N(v.v * weights[i].v / 100, v.u)) });
+  return { ...x, a, weights };
+};
 const mathFn = t => {
+  if (t.l === 'calc-mix') return mathMix(t.a);
   let name = t.l;
   if (name === '-webkit-calc' || name === '-moz-calc') name = 'calc';
   if (name === 'anchor' || name === 'anchor-size') { const s = anchors(t); return s ? { k: 'x', s, type: 'length' } : null; }
@@ -458,6 +511,7 @@ const simplify = x => {
       return { k: '*', a: [N(k), ...out] };
     }
   }
+  if (x.name === 'calc-mix') return simplifyMix(x);
   if (x.name === 'random') {
     const a = x.a.map(simplify);
     let opt = x.opt;
@@ -550,6 +604,15 @@ const mathTextOf = x => {
     case '/': return '1 / ' + wrap(x.a[0]);
     case '+': { let o = ''; sorted(x.a).forEach((c, i) => { if (!i) o += c.k === '-' ? '(-1 * ' + wrap(c.a[0]) + ')' : bare(c); else if (c.k === '-') o += ' - ' + wrap(c.a[0]); else if (isN(c) && (c.v < 0 || Object.is(c.v, -0))) o += ' - ' + numUnit(N(-c.v, c.u)); else o += ' + ' + bare(c); }); return o; }
     case '*': { let o = ''; sorted(x.a).forEach((c, i) => { if (c.k === '/') o += (i ? ' / ' : '1 / ') + wrap(c.a[0]); else o += (i ? ' * ' : '') + wrap(c); }); return o; }
+  }
+  if (x.name === 'calc-mix') {
+    const parts = x.a.map((v, i) => {
+      const w = x.weights[i];
+      if (!w) return mathTextOf(v);
+      const text = mathTextOf(w);
+      return mathTextOf(v) + ' ' + (w.k === 'f' || (isN(w) && w.v >= 0 && w.v <= 100) ? text : 'calc(' + text + ')');
+    });
+    return 'calc-mix(' + parts.join(', ') + ')';
   }
   if (x.name === 'random') {
     let optStr = '';
@@ -1055,10 +1118,10 @@ const missing = (col, sp) => {
     if (src.sp === 'lch' && sc[1] !== null && sc[1] <= 0.0015) { sc[1] = 0; none.add('H'); }
     else if (src.sp === 'oklch' && sc[1] !== null && sc[1] <= 0.000004) { sc[1] = 0; none.add('H'); }
     else if (src.sp === 'hsl') {
-      if ((sc[1] !== null && sc[1] <= 0.001) || (sc[2] !== null && (sc[2] <= 0.001 || sc[2] >= 99.999))) {
+      if ((sc[1] !== null && sc[1] <= 0.001) || (sc[2] !== null && (Math.abs(sc[2]) <= 0.001 || Math.abs(sc[2] - 100) <= 0.001))) {
         sc[1] = 0;
-        if (sc[2] !== null && sc[2] <= 0.001) sc[2] = 0;
-        if (sc[2] !== null && sc[2] >= 99.999) sc[2] = 100;
+        if (sc[2] !== null && Math.abs(sc[2]) <= 0.001) sc[2] = 0;
+        if (sc[2] !== null && Math.abs(sc[2] - 100) <= 0.001) sc[2] = 100;
         none.add('H');
       }
     } else if (src.sp === 'hwb' && (sc[1] !== null || sc[2] !== null)) {
@@ -1290,7 +1353,7 @@ const matchAll = (m, T) => m(T, 0, (j, p) => (j === T.length ? p : null));
 const PROPS = new Map();
 
 return {
-  tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, parseUrlFn, formatUrlFn, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
+  tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, parseUrlFn, formatUrlFn, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, bytesOf, rgbText, mathTextOf, readMethod, methodText, convert,
   sizeMath, withRandProp, stampRandom,
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },

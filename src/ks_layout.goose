@@ -414,12 +414,14 @@ fn layout_pass(es: Es&, size_only: bool) {
     let axis = document_axis(es, r);
     // The viewport still defines vw and vh. A stable gutter only reduces
     // the initial containing block, including for fixed descendants.
-    let gap, both = stable_gutter(es, es.boxes[r].st);
+    let root_style = es.boxes[r].st;
+    let vx, vy = viewport_tracks(es, root_style);
+    let gap, both = stable_gutter(es, root_style);
     let start = if both { gap } else { 0.0 };
     if axis == 0 {
-        es.icb = Rect { x: start, y: 0.0, w: max(0.0, es.vw - start - gap), h: es.vh };
+        es.icb = Rect { x: start, y: 0.0, w: max(0.0, es.vw - start - max(gap, vx)), h: max(0.0, es.vh - vy) };
     } else {
-        es.icb = Rect { x: 0.0, y: start, w: es.vw, h: max(0.0, es.vh - start - gap) };
+        es.icb = Rect { x: 0.0, y: start, w: max(0.0, es.vw - vx), h: max(0.0, es.vh - start - max(gap, vy)) };
     }
     if axis != 0 { lay_vertical_root(es, r, axis < 0); return; }
     box_edges(es, r, es.icb.w);
@@ -448,13 +450,25 @@ fn layout_pass(es: Es&, size_only: bool) {
 }
 // Match the regular and thin desktop scrollbar tracks. Scrollbars
 // overlay the page unless the author explicitly reserves a stable gutter.
+fn scrollbar_track(es: Es&, st: i64) -> f64 {
+    let size, _s = kept_of(es, st, "scrollbar-width", "", "", false);
+    if size >= 0 && str_holds(es, size, "none") { return 0.0; }
+    return if size >= 0 && str_holds(es, size, "thin") { 10.0 } else { 15.0 };
+}
+// Unconditional root tracks reduce both the initial containing block and
+// viewport units. Media queries still refer to the unadjusted viewport.
+fn viewport_tracks(es: Es&, root: i64) -> f64, f64 {
+    let y = s_kw(es, root, X_OVERFLOW_Y) == W_SCROLL;
+    let x = s_kw(es, root, X_OVERFLOW_X) == W_SCROLL;
+    if (!x && !y) || es.root_custom_scrollbar { return 0.0, 0.0; }
+    let gap = scrollbar_track(es, root);
+    return if y { gap } else { 0.0 }, if x { gap } else { 0.0 };
+}
 fn stable_gutter(es: Es&, st: i64) -> f64, bool {
     if es.styles[st].vars < 0 { return 0.0, false; }
     let val, _g = kept_of(es, st, "scrollbar-gutter", "", "", false);
     if val < 0 || !str_holds(es, val, "stable") { return 0.0, false; }
-    let size, _s = kept_of(es, st, "scrollbar-width", "", "", false);
-    if size >= 0 && str_holds(es, size, "none") { return 0.0, false; }
-    let gap = if size >= 0 && str_holds(es, size, "thin") { 10.0 } else { 15.0 };
+    let gap = scrollbar_track(es, st);
     return gap, str_holds(es, val, "both-edges");
 }
 // Gutters sit between the padding and border. Keep them separate so

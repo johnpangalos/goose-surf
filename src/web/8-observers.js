@@ -493,6 +493,9 @@ const syncSightDemand = () => {
 K.syncSightDemand = syncSightDemand;
 const PARENT_SIGHT = $.symbol('parentSight');
 hide(G, PARENT_SIGHT, () => parentSight);
+// Do not publish an intermediate frame's viewport as the top-level
+// viewport while the first projection is travelling down the frame tree.
+K.awaitingParentSight = () => K.isSubframe && !parentSight && !G.frameElement;
 K.setFrameSight = data => {
   parentSight = data;
   if (sightWatchers.size || (K.hasSightFrames && K.hasSightFrames())) K.frameSoon();

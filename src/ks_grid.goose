@@ -156,7 +156,7 @@ recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i
 }
 // How many times the automatic repetition in a track list fits in `room`, or
 // is needed to fill it.
-fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f64, fill: bool) -> i64 {
+fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f64, fill: bool, intrinsic: f64) -> i64 {
     let mark = es.vt.len;
     css_tokens(es, lo, hi);
     var rep = VTok { t: 0 };
@@ -175,7 +175,11 @@ fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f
     while p < rep.hi && es.units[p] as i64 != ',' { p += 1; }
     track_list(es, p + 1, rep.hi, fs, avail, 0);
     var each = 0.0;
-    for i in g0..es.gt.len { each += max(1.0, track_fixed(es.gt[i])); }
+    for i in g0..es.gt.len {
+        let t = es.gt[i];
+        let w = if t.mink != GK_PX && t.maxk != GK_PX && t.maxk != GK_FR { intrinsic } else { track_fixed(t) };
+        each += max(1.0, w);
+    }
     let neach = es.gt.len - g0;
     es.gt.resize(g0);
     es.gn_at = at;
@@ -192,6 +196,30 @@ fn track_prop(es: Es&, st: i64, p: i64, avail: f64, autos: i64) -> i64 {
     if v.k == CV_STR { let s = es.strs[v.s]; es.gn_sub = -1; track_list(es, s.start, s.start + s.len, fs_for(es, st), avail, autos); es.gn_sub = -1; }
     else if v.k == CV_KW && v.s != W_NONE && !str_eq_ascii(es, v.s, "subgrid") { var k = GK_AUTO; if v.s == W_MIN_CONTENT { k = GK_MIN; } else if v.s == W_MAX_CONTENT { k = GK_MAX; } es.gt.push(track_new(k, 0.0)); }
     return es.gt.len - g0;
+}
+// In grid lanes the repeat count can depend on the items themselves.
+// Measure definite contributions before placement, while the auto-placed
+// items are candidates for every lane. Keep the 1px floor for empty grids.
+fn lane_contribution(es: Es&, b: i64, rows: bool, size: f64) -> f64 {
+    let d = s_kw(es, es.boxes[b].st, X_DISPLAY);
+    if d != W_GRID_LANES && d != W_INLINE_GRID_LANES { return 0.0; }
+    var item = es.boxes[b].first;
+    var largest = 0.0;
+    while item >= 0 {
+        let box = es.boxes[item];
+        let start = if rows { X_GRID_ROW_START } else { X_GRID_COLUMN_START };
+        let end = if rows { X_GRID_ROW_END } else { X_GRID_COLUMN_END };
+        if box.out < 3 && !box.anon && s_kw(es, box.st, start) == W_AUTO && s_kw(es, box.st, end) == W_AUTO {
+            let p = if rows { X_HEIGHT } else { X_WIDTH };
+            let v = sv(es, box.st, p);
+            if v.k == CV_LEN && (size >= 0.0 || !s_pct(es, box.st, p)) {
+                let w = if rows { height_prop(es, item, p, size) } else { width_prop(es, item, p, size) };
+                largest = max(largest, w);
+            }
+        }
+        item = box.next;
+    }
+    return largest;
 }
 // The repetitions of grid b's template along an axis, `size` long or -1.
 fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64) -> i64 {
@@ -233,11 +261,13 @@ fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64) -> i64
         if mx >= 0.0 { room = max(0.0, max(mx, mn) - e); }
         else if mn >= 0.0 { room = max(0.0, mn - e); fill = true; }
     }
-    return track_autos(es, s.start, s.start + s.len, fs_for(es, st), size, gap, room, fill);
+    let intrinsic = lane_contribution(es, b, rows, size);
+    return track_autos(es, s.start, s.start + s.len, fs_for(es, st), size, gap, room, fill, intrinsic);
 }
 // All the tracks of an axis: `before` implicit ones, the template's, and as
 // many after them as it takes to make n.
-fn grid_tracks(es: Es&, st: i64, rows: bool, size: f64, autos: i64, before: i64, n: i64) {
+fn grid_tracks(es: Es&, b: i64, rows: bool, size: f64, autos: i64, before: i64, n: i64) {
+    let st = es.boxes[b].st;
     var p = X_GRID_TEMPLATE_COLUMNS;
     var q = X_GRID_AUTO_COLUMNS;
     if rows { p = X_GRID_TEMPLATE_ROWS; q = X_GRID_AUTO_ROWS; }
@@ -246,7 +276,18 @@ fn grid_tracks(es: Es&, st: i64, rows: bool, size: f64, autos: i64, before: i64,
     if m == 0 { es.gt.push(track_new(GK_AUTO, 0.0)); m = 1; }
     // the pattern is kept at the start for now
     for i in before { let g = es.gt[g0 + (m - 1 - (before - 1 - i) % m)]; es.gt.push(g); }
+    let first = es.gt.len;
     let _t = track_prop(es, st, p, size, autos);
+    let contribution = lane_contribution(es, b, rows, size);
+    if contribution > 0.0 {
+        for i in first..es.gt.len {
+            let t = es.gt[i];
+            if t.mink != GK_PX && t.maxk != GK_PX && t.maxk != GK_FR {
+                es.gt[i].mink = GK_PX;
+                es.gt[i].minv = contribution;
+            }
+        }
+    }
     var k: i64 = 0;
     while es.gt.len - g0 - m < n { let g = es.gt[g0 + k % m]; es.gt.push(g); k += 1; }
     for i in n { es.gt[g0 + i] = es.gt[g0 + m + i]; }
@@ -538,8 +579,8 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
     for i in gm..es.gi.len { let g = es.gi[i]; nc = max(nc, g.c + g.cs); nr = max(nr, g.r + g.rs); }
     s.nc = nc;
     s.nr = nr;
-    grid_tracks(es, st, false, cw, s.ac, s.oc, nc);
-    grid_tracks(es, st, true, ch, s.ar, s.orw, nr);
+    grid_tracks(es, b, false, cw, s.ac, s.oc, nc);
+    grid_tracks(es, b, true, ch, s.ar, s.orw, nr);
     // auto-fit tracks with nothing in them collapse
     for i in nc { if es.gt[s.t0 + i].afit { var used = false; for j in gm..es.gi.len { let g = es.gi[j]; if i >= g.c && i < g.c + g.cs { used = true; } } if !used { track_collapse(es, s.t0 + i); } } }
     for i in nr { if es.gt[s.t0 + nc + i].afit { var used = false; for j in gm..es.gi.len { let g = es.gi[j]; if i >= g.r && i < g.r + g.rs { used = true; } } if !used { track_collapse(es, s.t0 + nc + i); } } }
@@ -1469,7 +1510,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             room = max(total, mh);
             rgap = s_len(es, st, X_ROW_GAP, room);
             es.gt.resize(rt);
-            grid_tracks(es, st, true, room, s.ar, s.orw, s.nr);
+            grid_tracks(es, b, true, room, s.ar, s.orw, s.nr);
             track_size(es, rt, s.nr, gm, true, room, rgap, grid_stretches(ac), 0);
             let _t = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT));
             es.gt_total = total;

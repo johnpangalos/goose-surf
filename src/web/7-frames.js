@@ -571,19 +571,7 @@ K.settled = () => {
   settledVersion = version;
   K.motion(true);
   if (K.loaded) K.cssImages();
-  if (K.frameSightFor && sightWanted.size) {
-    for (const key of sightWanted) {
-      const f = frames.get(key);
-      if (!f) { sightWanted.delete(key); continue; }
-      const s = K.frameSightFor(f.el);
-      const sig = JSON.stringify(s);
-      if (sig !== f.sightSig) {
-        f.sightSig = sig;
-        if (f.inner) { f.inner.setFrameSight?.(s); f.inner.lookAtSight?.(); }
-        else $.post('frameSight', JSON.stringify({ key, ...s }));
-      }
-    }
-  }
+  K.syncFrameSights();
   for (const [key, f] of frames) {
     const size = frameSize(f.el, f.size), [width, height, zoom, hidden] = size;
     if (!f.size || width !== f.size[0] || height !== f.size[1] || zoom !== f.size[2] || hidden !== f.size[3]) {
@@ -594,7 +582,7 @@ K.settled = () => {
 };
 const sightWanted = new Set();
 K.syncFrameSights = () => {
-  if (!K.frameSightFor || !sightWanted.size) return;
+  if (!K.frameSightFor || !sightWanted.size || K.awaitingParentSight?.()) return;
   for (const key of sightWanted) {
     const f = frames.get(key);
     if (!f) { sightWanted.delete(key); continue; }
@@ -655,7 +643,7 @@ const forHost = {
     const had = sightWanted.size > 0;
     if (on) sightWanted.add(key); else sightWanted.delete(key);
     if ((sightWanted.size > 0) !== had) K.syncSightDemand?.();
-    if (on && K.frameSightFor) {
+    if (on && K.frameSightFor && !K.awaitingParentSight?.()) {
       const f = frames.get(key);
       if (f) {
         const s = K.frameSightFor(f.el);

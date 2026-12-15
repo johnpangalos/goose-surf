@@ -281,6 +281,20 @@ recursive fn cq_dimension(es: Es&, t: VTok) -> i64 {
         es.vt.resize(m);
         return dim;
     }
+    if f == 26 {
+        let m = es.vt.len;
+        css_tokens(es, t.lo, t.hi);
+        var stop = m;
+        while stop < es.vt.len && !(es.vt[stop].t == VT_CHAR && es.vt[stop].s == ',') { stop += 1; }
+        let limit = css_mix_limit(es, m, stop);
+        var dim: i64 = -1;
+        for i in m..limit {
+            let q = es.vt[i];
+            if q.t != VT_CHAR { dim = max(dim, cq_dimension(es, q)); }
+        }
+        es.vt.resize(m);
+        return dim;
+    }
     if f >= 11 && f <= 14 { return CQ_ANGLE; }
     if f >= 8 && f <= 10 || f == 15 || f == 16 || f == 18 || f == 19 || f >= 21 { return CQ_NUMBER; }
     let m = es.vt.len;
