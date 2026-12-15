@@ -25,6 +25,7 @@ fn host_script_event(es: Es&, file: i64, world: i64, failed: bool) {}
 fn host_timer_start(es: const Es&) -> i64 { return -1; }
 fn host_timer_done(es: Es&, start: i64, repeat: bool) {}
 fn host_clock(es: Es&) { es.now_ms = monotonic_ms(); }
+fn host_timer_base(es: Es&) -> i64 { return monotonic_ms() + 1; }
 fn host_now_ms(es: Es&) -> f64 { return (time_ns() as f64) / 1000000.0; }
 fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {}
 recursive fn host_report(es: Es&, e: Val) { report_uncaught(es, e); }

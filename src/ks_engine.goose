@@ -23,6 +23,7 @@ fn next_line(es: Es&, line: u8[>..]&) -> bool {
 }
 
 fn host_clock(es: Es&) { clock_tick(es); }
+fn host_timer_base(es: Es&) -> i64 { return page_ticks(es) / 10 + 1; }
 fn clock_tick(es: Es&) { es.now_ms = page_ticks(es) / 10; }
 
 // Posted messages and immediate navigations need no clock tick. Give each

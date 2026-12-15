@@ -85,6 +85,7 @@ fn es_init(es: Es&) {
     es.dom_map_size_ver = -1;
     es.dom_doc_ver = -1;
     es.dom_doc_prop = -1;
+    if es.zero_chunk.len == 0 { es.zero_chunk.resize(32768, 0); }
     A_EMPTY = atom(es, "");
     A_LENGTH = atom(es, "length");
     A_PROTOTYPE = atom(es, "prototype");
@@ -2052,6 +2053,19 @@ recursive fn native_array(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
 fn array_from_num_leaf(es: Es&, out_start: i64, start_i: i64, len: i64, nl: NumLeaf) {
     let out_els = es.els[out_start..out_start + len];
     var i = start_i;
+    if !nl.right_assoc && nl.second == 0 && nl.combine == OP_BAND && nl.first == OP_ADD && nl.sc == 0 &&
+        ((nl.sa == 2 && nl.sb == 0) || (nl.sa == 0 && nl.sb == 2)) {
+        let seed_f = if nl.sa == 0 { nl.va } else { nl.vb };
+        if seed_f == floor(seed_f) && seed_f >= -2147483648.0 && seed_f <= 2147483647.0 && len <= 2147483647 {
+            let s = seed_f as! i64;
+            let mask = to_int32(nl.vc) as! i32;
+            while i < len {
+                out_els[i] = binary::bits_of_f64(((((i + s) as! i32) & mask) as i64) as f64);
+                i += 1;
+            }
+            return;
+        }
+    }
     if num_leaf_is_bool(nl) {
         while i < len {
             out_els[i] = if eval_num_leaf_bool(nl, 0.0, i as f64, 0.0) { PV_TRUE } else { PV_FALSE };
@@ -2981,7 +2995,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                                         if init_ok {
                                             let buf_start = es.bytes.len;
                                             var buf_cap = min(len, max(kept + 64, 1024));
-                                            es.bytes.resize(buf_start + buf_cap * src_size, 0);
+                                            bytes_grow_zero(es, buf_cap * src_size);
                                             if kept > 0 { let _ = typed_write_els_checked(es, buf_start, src_kind, init_start, kept); }
                                             if init_start + (es.objs[out].el_cap as i64) == es.els.len {
                                                 es.els.resize(init_start);
@@ -2991,7 +3005,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                                             while i < bound {
                                                 if kept >= buf_cap {
                                                     buf_cap = min(len, max(buf_cap * 2, kept + 64));
-                                                    es.bytes.resize(buf_start + buf_cap * src_size, 0);
+                                                    bytes_grow_zero(es, buf_start + buf_cap * src_size - es.bytes.len);
                                                 }
                                                 let chunk_end = min(bound, i + (buf_cap - kept));
                                                 kept = typed_filter_chunk(es, src_base, buf_start, src_kind, src_size, i, chunk_end, kept, nl);

@@ -32,7 +32,8 @@ fn gc_budget(es: Es&) {
     es.gc_node_next = es.nodes.len + 4096;
     es.gc_script_next = es.scripts.len + 2048;
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
-    es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
+    let byte_slack = if es.gc_host { 2097152 } else { 4194304 };
+    es.gc_byte_next = es.bytes.len + max(byte_slack, es.bytes.len / 4);
 }
 // Pre-hash pre-fork strings, resolve twins, and deduplicate identical UTF-16
 // storage without changing any string ID. Keeps pre-fork Str pages read-only.

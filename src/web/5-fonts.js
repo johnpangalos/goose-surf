@@ -124,7 +124,7 @@ class FontFace {
     const next = () => {
       const s = list.shift();
       if (!s) { fontFailed(this, makeError('NetworkError', 'A network error occurred.')); return; }
-      loadURL({ kind: 'font', url: s.url, policy: s.policy, mode: s.crossOrigin ? 'cors' : undefined, credentials: s.crossOrigin === 'use-credentials' ? 'include' : undefined, integrity: s.integrity || undefined, method: 'GET', headers: [], body: null }, r => {
+      loadURL({ kind: 'font', url: s.url, policy: s.policy, mode: 'cors', credentials: s.crossOrigin === 'use-credentials' ? 'include' : undefined, integrity: s.integrity || undefined, method: 'GET', headers: [], body: null }, r => {
         if (r.error || r.status >= 400 || !checkFontCors(s, r)) { next(); return; }
         f.data = r.body || '';
         if (!takeFont(this, list.length > 0)) next();

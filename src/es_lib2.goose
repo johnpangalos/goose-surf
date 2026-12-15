@@ -1697,7 +1697,8 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             var fv = a0;
             if !is_callable(es, fv) { fv = v_undef(); }
             let trace = async_schedule(es, id);
-            es.timers.push(HostTimer { id: tid, due: es.now_ms + delay, fn_v: fv, interval: interval, live: !es.no_timers, trace: trace, realm: realm_now(es) });
+            let base = if (id == 711 || id == 713) && delay > 0 { host_timer_base(es) } else { es.now_ms };
+            es.timers.push(HostTimer { id: tid, due: base + delay, fn_v: fv, interval: interval, live: !es.no_timers, trace: trace, realm: realm_now(es) });
             // extra args bound through an array
             if argc > 2 && id != 719 {
                 let extra = array_new(es);

@@ -43,13 +43,13 @@ fn buffer_resize(es: Es&, o: i64, size: i64) {
         if v.a + capacity == es.bytes.len {
             // The arena already grows geometrically at its end.
             cap = size;
-            es.bytes.resize(v.a + size, 0);
+            bytes_grow_zero(es, size - capacity);
         } else {
             // Other buffers follow this one. Keep spare room for gradual
             // growth and let GC reclaim the old range at its next pass.
             cap = max(size, min(v.c, max(64, capacity + capacity / 2)));
             let at = es.bytes.len;
-            es.bytes.resize(at + cap, 0);
+            bytes_grow_zero(es, cap);
             es.bytes[at..at + v.b].copy_from(es.bytes[v.a..v.a + v.b]);
             es.objs[o].a = at;
         }
@@ -448,7 +448,7 @@ fn buffer_new(es: Es&, n: i64, proto: i64) -> i64 {
     let o = obj_new(es, proto, OC_BUFFER);
     es.objs[o].a = es.bytes.len;
     es.objs[o].b = n;
-    es.bytes.resize(es.bytes.len + n, 0);
+    bytes_grow_zero(es, n);
     return o;
 }
 fn buffer_copy(es: Es&, from: i64, to: i64, n: i64) {
@@ -469,27 +469,29 @@ fn typed_new(es: Es&, kind: i64, buf: i64, offset: i64, length: i64, proto: i64)
     es.objs[o].d = length;
     return o;
 }
-// Single-pass verified bulk write of n packed VK_NUM values from es.els[els_start..]
-// into es.bytes[at..]. Returns false if any element is not a packed number.
-fn typed_write_els_checked(es: Es&, at: i64, kind: i64, els_start: i64, n: i64) -> bool {
+fn f64_bits_to_i64_fast(bits: u64) -> i64 {
+    if bits < 0x3FF0000000000000 { return 0; }
+    if bits < 0x4330000000000000 {
+        return (((bits & 0xFFFFFFFFFFFFF) | 0x10000000000000) >> (1075 - (bits >> 52))) as! i64;
+    }
+    return f64_from(bits) as! i64;
+}
+// Bulk write of n pre-verified packed VK_NUM values from es.els[els_start..] into es.bytes[at..].
+fn typed_write_els_verified(es: Es&, at: i64, kind: i64, els_start: i64, n: i64) -> bool {
     if n <= 0 { return true; }
     let els = es.els[els_start..els_start + n];
     match kind {
         TK_U8, TK_I8 => {
             let dst = es.bytes[at..at + n];
             for i in n {
-                let bits = els[i];
-                if bits >= PV_TAG { return false; }
-                dst[i] = ((f64_from(bits) as! i64) & 255) as! u8;
+                dst[i] = (f64_bits_to_i64_fast(els[i]) & 255) as! u8;
             }
             return true;
         },
         TK_U8C => {
             let dst = es.bytes[at..at + n];
             for i in n {
-                let bits = els[i];
-                if bits >= PV_TAG { return false; }
-                var c = f64_from(bits);
+                var c = f64_from(els[i]);
                 if !(c > 0.0) { c = 0.0; }
                 if c > 255.0 { c = 255.0; }
                 let f = floor(c);
@@ -501,40 +503,51 @@ fn typed_write_els_checked(es: Es&, at: i64, kind: i64, els_start: i64, n: i64) 
         },
         TK_U16, TK_I16 => {
             let dst = es.bytes[at..at + n * 2];
-            for i in n {
-                let bits = els[i];
-                if bits >= PV_TAG { return false; }
-                let u = f64_from(bits) as! i64;
+            var i: i64 = 0;
+            while i + 4 <= n {
+                let u0 = f64_bits_to_i64_fast(els[i]);
+                let u1 = f64_bits_to_i64_fast(els[i + 1]);
+                let u2 = f64_bits_to_i64_fast(els[i + 2]);
+                let u3 = f64_bits_to_i64_fast(els[i + 3]);
+                let p = i * 2;
+                let d = dst[p..p + 8];
+                d[0] = (u0 & 255) as! u8; d[1] = ((u0 >> 8) & 255) as! u8;
+                d[2] = (u1 & 255) as! u8; d[3] = ((u1 >> 8) & 255) as! u8;
+                d[4] = (u2 & 255) as! u8; d[5] = ((u2 >> 8) & 255) as! u8;
+                d[6] = (u3 & 255) as! u8; d[7] = ((u3 >> 8) & 255) as! u8;
+                i += 4;
+            }
+            while i < n {
+                let u = f64_bits_to_i64_fast(els[i]);
                 dst[i * 2] = (u & 255) as! u8;
                 dst[i * 2 + 1] = ((u >> 8) & 255) as! u8;
+                i += 1;
             }
             return true;
         },
         TK_U32, TK_I32 => {
             let dst = es.bytes[at..at + n * 4];
             for i in n {
-                let bits = els[i];
-                if bits >= PV_TAG { return false; }
-                let u = f64_from(bits) as! i64;
+                let u = f64_bits_to_i64_fast(els[i]);
                 let p = i * 4;
-                dst[p] = (u & 255) as! u8;
-                dst[p + 1] = ((u >> 8) & 255) as! u8;
-                dst[p + 2] = ((u >> 16) & 255) as! u8;
-                dst[p + 3] = ((u >> 24) & 255) as! u8;
+                let d = dst[p..p + 4];
+                d[0] = (u & 255) as! u8;
+                d[1] = ((u >> 8) & 255) as! u8;
+                d[2] = ((u >> 16) & 255) as! u8;
+                d[3] = ((u >> 24) & 255) as! u8;
             }
             return true;
         },
         TK_F32 => {
             let dst = es.bytes[at..at + n * 4];
             for i in n {
-                let bits = els[i];
-                if bits >= PV_TAG { return false; }
-                let u = binary::bits_of_f32(f64_from(bits) as! f32);
+                let u = binary::bits_of_f32(f64_from(els[i]) as! f32);
                 let p = i * 4;
-                dst[p] = (u & 255) as! u8;
-                dst[p + 1] = ((u >> 8) & 255) as! u8;
-                dst[p + 2] = ((u >> 16) & 255) as! u8;
-                dst[p + 3] = ((u >> 24) & 255) as! u8;
+                let d = dst[p..p + 4];
+                d[0] = (u & 255) as! u8;
+                d[1] = ((u >> 8) & 255) as! u8;
+                d[2] = ((u >> 16) & 255) as! u8;
+                d[3] = ((u >> 24) & 255) as! u8;
             }
             return true;
         },
@@ -542,25 +555,23 @@ fn typed_write_els_checked(es: Es&, at: i64, kind: i64, els_start: i64, n: i64) 
             let dst = es.bytes[at..at + n * 8];
             for i in n {
                 let u = els[i];
-                if u >= PV_TAG { return false; }
                 let p = i * 8;
-                dst[p] = (u & 255) as! u8;
-                dst[p + 1] = ((u >> 8) & 255) as! u8;
-                dst[p + 2] = ((u >> 16) & 255) as! u8;
-                dst[p + 3] = ((u >> 24) & 255) as! u8;
-                dst[p + 4] = ((u >> 32) & 255) as! u8;
-                dst[p + 5] = ((u >> 40) & 255) as! u8;
-                dst[p + 6] = ((u >> 48) & 255) as! u8;
-                dst[p + 7] = ((u >> 56) & 255) as! u8;
+                let d = dst[p..p + 8];
+                d[0] = (u & 255) as! u8;
+                d[1] = ((u >> 8) & 255) as! u8;
+                d[2] = ((u >> 16) & 255) as! u8;
+                d[3] = ((u >> 24) & 255) as! u8;
+                d[4] = ((u >> 32) & 255) as! u8;
+                d[5] = ((u >> 40) & 255) as! u8;
+                d[6] = ((u >> 48) & 255) as! u8;
+                d[7] = ((u >> 56) & 255) as! u8;
             }
             return true;
         },
         TK_F16 => {
             let dst = es.bytes[at..at + n * 2];
             for i in n {
-                let bits = els[i];
-                if bits >= PV_TAG { return false; }
-                let u = half_of(f64_from(bits));
+                let u = half_of(f64_from(els[i]));
                 dst[i * 2] = (u & 255) as! u8;
                 dst[i * 2 + 1] = ((u >> 8) & 255) as! u8;
             }
@@ -568,6 +579,16 @@ fn typed_write_els_checked(es: Es&, at: i64, kind: i64, els_start: i64, n: i64) 
         },
         _ => { return false; },
     }
+}
+// Single-pass verified bulk write of n packed VK_NUM values from es.els[els_start..]
+// into es.bytes[at..]. Returns false if any element is not a packed number.
+fn typed_write_els_checked(es: Es&, at: i64, kind: i64, els_start: i64, n: i64) -> bool {
+    if n <= 0 { return true; }
+    let els = es.els[els_start..els_start + n];
+    var hi: u64 = 0;
+    for u in els { if u > hi { hi = u; } }
+    if hi >= PV_TAG { return false; }
+    return typed_write_els_verified(es, at, kind, els_start, n);
 }
 // Copy count primitive items from a packed Array into a TypedArray at offset.
 // Returns false if any hole, accessor, custom prototype or value conversion hook is possible.
@@ -591,8 +612,10 @@ fn typed_copy_from(es: Es&, dst: Val, src: Val, offset: i64, count: i64) -> bool
         }
         return true;
     }
-    for u in els { if u >= PV_TAG { return false; } }
-    return typed_write_els_checked(es, base + offset * size, kind, start, count);
+    var hi: u64 = 0;
+    for u in els { if u > hi { hi = u; } }
+    if hi >= PV_TAG { return false; }
+    return typed_write_els_verified(es, base + offset * size, kind, start, count);
 }
 // Reading a packed array of numbers needs no observable calls, so it is
 // already the snapshot required by IterableToList. Bail out before publishing
@@ -606,11 +629,16 @@ fn typed_numbers(es: Es&, src: Val, kind: i64, proto: i64, buffer_proto: i64) ->
     let next = own_prop(es, P_ARRAY_ITER, A_NEXT);
     if next < 0 || es.props[next].v != pv_tag(VK_OBJ, NATIVE_ITER_NEXT_OBJ as i32) { return v_undef(); }
     let start: i64 = a.el_start;
-    if n > 0 && es.els[start] >= PV_TAG { return v_undef(); }
+    if n > 0 {
+        let els = es.els[start..start + n];
+        var hi: u64 = 0;
+        for u in els { if u > hi { hi = u; } }
+        if hi >= PV_TAG { return v_undef(); }
+    }
     let byte_start = es.bytes.len;
     let byte_len = n * size;
-    es.bytes.resize(byte_start + byte_len, 0);
-    if !typed_write_els_checked(es, byte_start, kind, start, n) {
+    bytes_grow_zero(es, byte_len);
+    if !typed_write_els_verified(es, byte_start, kind, start, n) {
         es.bytes.resize(byte_start);
         return v_undef();
     }

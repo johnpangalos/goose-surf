@@ -857,6 +857,7 @@ root struct Es {
     debug_dyn_seq: i64 = 1000000,
     async_traces: AsyncTrace[>..] = [], async_serial: i32 = 0, async_current: i32 = 0,
     bytes: u8[>..] = [],      // contents of all array buffers
+    zero_chunk: u8[>..] = [], // shared zero block for bulk buffer allocation
     loading_prelude: bool = false,
     quiet_tmpls: i64 = 0,     // functions below this are left out of stack traces
     // The documents of one process. Code belongs to world 2r, the page's own,
@@ -3846,3 +3847,21 @@ fn st_set_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 
 fn st_set_marker(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].marker = v as i32; }
 fn st_set_bare_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_before = v as i32; }
 fn st_set_bare_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_after = v as i32; }
+
+// Grow es.bytes by n zero bytes using memcpy-backed chunks instead of a
+// scalar resize fill loop.
+fn bytes_grow_zero(es: Es&, n: i64) {
+    if n <= 0 { return; }
+    if n < 4096 {
+        es.bytes.resize(es.bytes.len + n, 0);
+        return;
+    }
+    if es.zero_chunk.len == 0 { es.zero_chunk.resize(32768, 0); }
+    let chunk = es.zero_chunk.len;
+    var rem = n;
+    while rem >= chunk {
+        es.bytes.append(es.zero_chunk[..]);
+        rem -= chunk;
+    }
+    if rem > 0 { es.bytes.append(es.zero_chunk[0..rem]); }
+}

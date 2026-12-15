@@ -204,7 +204,7 @@ fn w_table_grow(es: Es&, x: i64, n: u64, v: u64) -> i64 {
 fn w_mem_new(es: Es&, l: WLim) -> i64 {
     let n = (l.lo as! i64) * 65536;
     es.w_mems.push(WMem { start: es.bytes.len, len: n, cap: n, hi: l.hi, has: l.has, big: l.big, shared: l.shared });
-    es.bytes.resize(es.bytes.len + n, 0);
+    bytes_grow_zero(es, n);
     return es.w_mems.len - 1;
 }
 fn w_mem_grow(es: Es&, x: i64, n: u64) -> i64 {
@@ -216,12 +216,12 @@ fn w_mem_grow(es: Es&, x: i64, n: u64) -> i64 {
     let now = m.len + (n as! i64) * 65536;
     if now > 2147483648 { return -1; }
     if now > m.cap {
-        if m.start + m.cap == es.bytes.len { es.bytes.resize(m.start + now, 0); es.w_mems[x].cap = now; }
+        if m.start + m.cap == es.bytes.len { bytes_grow_zero(es, now - m.cap); es.w_mems[x].cap = now; }
         else {
             let cap = min(max(now, m.cap + m.cap / 2), (most as! i64) * 65536);
             let at = es.bytes.len;
-            es.bytes.resize(at + cap, 0);
-            for i in m.len { es.bytes[at + i] = es.bytes[m.start + i]; }
+            bytes_grow_zero(es, cap);
+            if m.len > 0 { es.bytes[at..at + m.len].copy_from(es.bytes[m.start..m.start + m.len]); }
             es.w_mems[x].start = at;
             es.w_mems[x].cap = cap;
         }
@@ -1598,10 +1598,12 @@ fn w_exec(
                     frame[w_a(ins)] = frame[w_b(ins)];
                     frame[w_c(ins)] = frame[(w_imm(ins) & 255) as! i64];
                 },
-                ROP_ZERO2 => {
-                    frame[w_a(ins)] = 0;
-                    frame[w_b(ins)] = 0;
-                    frame[w_c(ins)] = 0;
+                ROP_LD32_ADD => {
+                    let e = ((frame[w_c(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    let v = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24);
+                    frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) + v) as u64;
                 },
                 ROP_JMP => { pc = w_imm(ins) as! i64; },
                 ROP_BR_NZ => { if frame[w_a(ins)] != 0 { pc = w_imm(ins) as! i64; } },
@@ -1677,9 +1679,50 @@ fn w_exec(
                 ROP_BR_LT_S => { if (frame[w_a(ins)] as! i32) < (frame[w_b(ins)] as! i32) { pc = w_imm(ins) as! i64; } },
                 ROP_STEP_BR_LT_U => {
                     let a = w_a(ins);
-                    let v = ((frame[a] as! u32) + w_s8_c(ins)) as u64;
-                    frame[a] = v;
-                    if v < frame[w_b(ins)] { pc = w_imm(ins) as! i64; }
+                    let b = w_b(ins);
+                    let step = w_s8_c(ins);
+                    let v = ((frame[a] as! u32) + step) as u64;
+                    let lim = frame[b];
+                    let target = w_imm(ins) as! i64;
+                    if v < lim {
+                        if step == 4 && target == pc - 3 && lim <= 0x7FFFFFF8 && (lim as! i64) <= mm.len {
+                            let i0 = mc[target];
+                            let i1 = mc[target + 1];
+                            if ((i0 & 255) as! i64) == ROP_LD32_ADD_ST32 && ((i1 & 255) as! i64) == ROP_I32_XOR_MUL_I {
+                                let dst = w_a(i0);
+                                let st_off = w_imm(i0) as! i64;
+                                let h = w_a(i1);
+                                let b1 = w_b(i1);
+                                let c1 = w_c(i1);
+                                if w_b(i0) == dst && w_c(i0) == a && ((b1 == dst && c1 == h) || (b1 == h && c1 == dst)) &&
+                                    dst != a && dst != b && h != a && h != b && h != dst &&
+                                    st_off >= 0 && (lim as! i64) + st_off <= mm.len {
+                                    var p = v as! i64;
+                                    let end = lim as! i64;
+                                    var acc = frame[dst] as! u32;
+                                    var hval = frame[h] as! u32;
+                                    let mult = w_imm(i1) as! u32;
+                                    while p + 4 <= end {
+                                        let s = mm[p..p + 4];
+                                        acc = acc + ((s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24));
+                                        let d = mm[p + st_off..p + st_off + 4];
+                                        d[0] = acc as! u8; d[1] = (acc >> 8) as! u8; d[2] = (acc >> 16) as! u8; d[3] = (acc >> 24) as! u8;
+                                        hval = (hval ^ acc) * mult;
+                                        p += 4;
+                                    }
+                                    frame[dst] = acc as u64;
+                                    frame[h] = hval as u64;
+                                    frame[a] = p as! u64;
+                                    if (p as! u64) < lim { pc = target; }
+                                    continue;
+                                }
+                            }
+                        }
+                        frame[a] = v;
+                        pc = target;
+                    } else {
+                        frame[a] = v;
+                    }
                 },
                 ROP_STEP_BR_NE => {
                     let a = w_a(ins);
@@ -1781,21 +1824,18 @@ fn w_exec(
                     let s2 = mm[e2..e2 + 4];
                     s2[0] = v2 as! u8; s2[1] = (v2 >> 8) as! u8; s2[2] = (v2 >> 16) as! u8; s2[3] = (v2 >> 24) as! u8;
                 },
-                ROP_ST64_2 => {
-                    let ba = frame[w_a(ins)] & W_LOW32;
-                    let im = w_imm(ins);
-                    let e1 = (ba + (im & 65535)) as! i64;
-                    if e1 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
-                    let v1 = frame[w_b(ins)];
-                    let s1 = mm[e1..e1 + 8];
-                    s1[0] = v1 as! u8; s1[1] = (v1 >> 8) as! u8; s1[2] = (v1 >> 16) as! u8; s1[3] = (v1 >> 24) as! u8;
-                    s1[4] = (v1 >> 32) as! u8; s1[5] = (v1 >> 40) as! u8; s1[6] = (v1 >> 48) as! u8; s1[7] = (v1 >> 56) as! u8;
-                    let e2 = (ba + (im >> 16)) as! i64;
-                    if e2 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
-                    let v2 = frame[w_c(ins)];
-                    let s2 = mm[e2..e2 + 8];
-                    s2[0] = v2 as! u8; s2[1] = (v2 >> 8) as! u8; s2[2] = (v2 >> 16) as! u8; s2[3] = (v2 >> 24) as! u8;
-                    s2[4] = (v2 >> 32) as! u8; s2[5] = (v2 >> 40) as! u8; s2[6] = (v2 >> 48) as! u8; s2[7] = (v2 >> 56) as! u8;
+                ROP_LD32_ADD_ST32 => {
+                    let ptr = frame[w_c(ins)] & W_LOW32;
+                    let e1 = ptr as! i64;
+                    if e1 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let e2 = (ptr + w_imm(ins)) as! i64;
+                    if e2 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e1..e1 + 4];
+                    let v = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24);
+                    let acc = ((frame[w_b(ins)] as! u32) + v) as u64;
+                    frame[w_a(ins)] = acc;
+                    let d = mm[e2..e2 + 4];
+                    d[0] = acc as! u8; d[1] = (acc >> 8) as! u8; d[2] = (acc >> 16) as! u8; d[3] = (acc >> 24) as! u8;
                 },
                 ROP_ST32_IDX2 => {
                     let e = ((((frame[w_a(ins)] + (frame[w_c(ins)] << 2)) & W_LOW32) + w_imm(ins)) as! i64);
@@ -1815,13 +1855,8 @@ fn w_exec(
                     let sd = mm[edst..edst + 4];
                     sd[0] = v as! u8; sd[1] = (v >> 8) as! u8; sd[2] = (v >> 16) as! u8; sd[3] = (v >> 24) as! u8;
                 },
-                ROP_ADD_I_ST32 => {
-                    let v = ((frame[w_c(ins)] as! u32) + w_imm_s16(ins)) as u64;
-                    frame[w_b(ins)] = v;
-                    let e = ((frame[w_a(ins)] & W_LOW32) + (ins >> 48)) as! i64;
-                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
-                    let s = mm[e..e + 4];
-                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                ROP_I32_XOR_MUL_I => {
+                    frame[w_a(ins)] = ((((frame[w_b(ins)] ^ frame[w_c(ins)]) as! u32) * (w_imm(ins) as! u32))) as u64;
                 },
                 ROP_ST64 => {
                     let e = ((frame[w_a(ins)] & W_LOW32) + w_imm(ins)) as! i64;
@@ -2288,15 +2323,34 @@ fn w_exec(
                 ROP_BR_TEST_NZ => { if (frame[w_a(ins)] & w_u16(ins)) != 0 { pc = w_imm(ins) as! i64; } },
                 ROP_I32_ROTL => { let x = frame[w_b(ins)] as! u32; let k = (frame[w_c(ins)] as! u32) & 31; frame[w_a(ins)] = (if k == 0 { x } else { (x << k) | (x >> (32 - k)) }) as u64; },
                 ROP_I32_ROTR => { let x = frame[w_b(ins)] as! u32; let k = (frame[w_c(ins)] as! u32) & 31; frame[w_a(ins)] = (if k == 0 { x } else { (x >> k) | (x << (32 - k)) }) as u64; },
-                ROP_LD32_ADD => {
-                    let e = ((frame[w_c(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                ROP_ZERO2 => {
+                    frame[w_a(ins)] = 0;
+                    frame[w_b(ins)] = 0;
+                    frame[w_c(ins)] = 0;
+                },
+                ROP_ST64_2 => {
+                    let ba = frame[w_a(ins)] & W_LOW32;
+                    let im = w_imm(ins);
+                    let e1 = (ba + (im & 65535)) as! i64;
+                    if e1 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v1 = frame[w_b(ins)];
+                    let s1 = mm[e1..e1 + 8];
+                    s1[0] = v1 as! u8; s1[1] = (v1 >> 8) as! u8; s1[2] = (v1 >> 16) as! u8; s1[3] = (v1 >> 24) as! u8;
+                    s1[4] = (v1 >> 32) as! u8; s1[5] = (v1 >> 40) as! u8; s1[6] = (v1 >> 48) as! u8; s1[7] = (v1 >> 56) as! u8;
+                    let e2 = (ba + (im >> 16)) as! i64;
+                    if e2 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v2 = frame[w_c(ins)];
+                    let s2 = mm[e2..e2 + 8];
+                    s2[0] = v2 as! u8; s2[1] = (v2 >> 8) as! u8; s2[2] = (v2 >> 16) as! u8; s2[3] = (v2 >> 24) as! u8;
+                    s2[4] = (v2 >> 32) as! u8; s2[5] = (v2 >> 40) as! u8; s2[6] = (v2 >> 48) as! u8; s2[7] = (v2 >> 56) as! u8;
+                },
+                ROP_ADD_I_ST32 => {
+                    let v = ((frame[w_c(ins)] as! u32) + w_imm_s16(ins)) as u64;
+                    frame[w_b(ins)] = v;
+                    let e = ((frame[w_a(ins)] & W_LOW32) + (ins >> 48)) as! i64;
                     if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
                     let s = mm[e..e + 4];
-                    let v = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24);
-                    frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) + v) as u64;
-                },
-                ROP_I32_XOR_MUL_I => {
-                    frame[w_a(ins)] = ((((frame[w_b(ins)] ^ frame[w_c(ins)]) as! u32) * (w_imm(ins) as! u32))) as u64;
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
                 },
                 _ => { return WT_UNREACHABLE, fp, 0, 0; },
             }

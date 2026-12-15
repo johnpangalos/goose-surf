@@ -674,9 +674,10 @@ export class PageNetwork {
     const quietSW = !!(frame.serviceWorker || bypassWorkers);
     const emitNet = (method, params) => { if (!quietSW) page.emit('Network', method, params); };
     const fail = (text, blockedReason) => {
-      if (!quietSW && text !== 'net::ERR_ABORTED') page.resourceError(url,id,text);
+      const msg = text || blockedReason || 'net::ERR_FAILED';
+      if (!quietSW && text !== 'net::ERR_ABORTED') page.resourceError(url,id,msg);
       emitNet('Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED', ...(blockedReason ? { blockedReason } : {}) });
-      return { error: text };
+      return { error: msg };
     };
     // Both adapters track cancellation here, including when a native
     // transport reports only that the connection closed.
@@ -714,8 +715,6 @@ export class PageNetwork {
         const crossOrigin = kind !== 'document' && /^https?:$/.test(target.protocol) && target.origin !== origin;
         if (crossOrigin) tainted = true;
         if (/^https?:$/.test(target.protocol) && reqOrigin && reqOrigin !== 'null' && target.origin !== reqOrigin) navTainted = true;
-        if (script && origin.startsWith('https:') && target.protocol === 'http:' && !isTrustworthy(target) && n > 0)
-          return fail('net::ERR_BLOCKED_BY_MIXED_CONTENT', 'mixed-content');
         if (fetchSite !== 'none' && /^https?:$/.test(target.protocol)) {
           if (!origin || origin === 'null') fetchSite = 'cross-site';
           else if (target.origin !== origin) fetchSite = fetchSite !== 'cross-site' && sameSiteOrigin(origin, target) ? 'same-site' : 'cross-site';
@@ -756,11 +755,11 @@ export class PageNetwork {
             h.set('origin', origVal);
           }
         }
-        if (script && tainted && mode !== 'no-cors' && !h.has('origin')) h.set('origin', sent);
+        if ((script || kind === 'font') && tainted && mode !== 'no-cors' && !h.has('origin')) h.set('origin', sent);
         if (referer) h.set('referer', referer);
         if (/^https?:$/.test(target.protocol) && isTrustworthy(target)) {
           h.set('sec-fetch-dest', kind === 'document' ? (frame.main ? 'document' : 'iframe') : kind === 'stylesheet' ? 'style' : script ? 'empty' : kind);
-          h.set('sec-fetch-mode', kind === 'document' ? 'navigate' : script ? mode : kind === 'worker' ? 'same-origin' : 'no-cors');
+          h.set('sec-fetch-mode', kind === 'document' ? 'navigate' : (script || kind === 'font') ? mode : kind === 'worker' ? 'same-origin' : 'no-cors');
           h.set('sec-fetch-site', fetchSite);
         }
         const cookies = !script || (credentials !== 'omit' && (credentials === 'include' || !crossOrigin));
@@ -775,6 +774,10 @@ export class PageNetwork {
           ...(redirected ? { redirectResponse: redirected } : {}), type, frameId: frame.id, hasUserGesture: false,
         });
         if (this.offline && target.protocol !== 'data:') return fail('net::ERR_INTERNET_DISCONNECTED');
+        if (kind !== 'document' && target.protocol === 'http:' && !isTrustworthy(target) &&
+            /^https:/i.test(frame.site || frame.url) &&
+            ['font','script','module','stylesheet','worker','xhr','fetch','eventsource'].includes(kind))
+          return fail('', 'mixed-content');
         if (/^https?:$/.test(target.protocol) && page.browser.blockRequest?.(hop,type))
           return fail('net::ERR_BLOCKED_BY_CLIENT');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
