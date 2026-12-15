@@ -70,8 +70,9 @@ establish that boundary.
 ## Local evidence for independent review
 
 The [v0.1.0-alpha.1 scorecard](releases/v0.1.0-alpha.1/README.md)
-records local checks on both Linux packages at `803a908`. An independent
-review of isolation is still open.
+records local checks on both Linux packages at `803a908`. The
+[review of release evidence](alpha-1-review.md) links those results to
+the published archives. Independent review of isolation is still open.
 
 Earlier checks used the engine and host from
 [`715000b`](https://github.com/mewhhaha/goose-surf/commit/715000b94fe83804ddb0e8c89dd8be15bc0a05b0).

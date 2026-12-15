@@ -23,42 +23,108 @@ onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 // DOM method. The collector compacts ranges and iterators in place
 // after tracing their owning wrappers and any current selection.
 const domWatch = [observers, ranges, iterators, customs, false];
+let document = $.document();
+K.document = document;
+const roGetter = (n, get) => {
+  const fn = function () { checkGlobal(this); return get(this); };
+  _defProp(fn, 'name', { value: 'get ' + n, configurable: true });
+  return _defProp(G, n, { get: fn, configurable: true, enumerable: true });
+};
+const getter = (n, get, set) => {
+  const gfn = function () { checkGlobal(this); return get(this); };
+  _defProp(gfn, 'name', { value: 'get ' + n, configurable: true });
+  const sfn = set ? function (v) { checkGlobal(this); set(v, this); } : function (v) { checkGlobal(this); _defProp(this == null ? G : this, n, { value: v, writable: true, enumerable: true, configurable: true }); };
+  _defProp(sfn, 'name', { value: 'set ' + n, configurable: true });
+  return _defProp(G, n, { get: gfn, set: sfn, configurable: true, enumerable: true });
+};
+const exposeEnum = (name, value) => _defProp(G, name, { value, writable: true, configurable: true, enumerable: true });
+const selfOf = () => G;
+roGetter('window', selfOf);
+roGetter('document', () => document);
+roGetter('top', selfOf);
 $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChild,
   Element.prototype.append, Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set,
   Object.getOwnPropertyDescriptor(NodeList.prototype, 'length').get,
   Object.getOwnPropertyDescriptor(HTMLCollection.prototype, 'length').get,
   Element.prototype.setAttribute, Object.getOwnPropertyDescriptor(Element.prototype, 'className').set,
   Object.getOwnPropertyDescriptor(Element.prototype, 'id').set,
-  Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get);
-let document = $.document();
-expose('document', K.document = document);
-for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);
+  Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get,
+  Object.getOwnPropertyDescriptor(G, 'document').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'firstChild').get);
+for (const n of ['self', 'frames', 'parent']) getter(n, selfOf);
 // Elements are reachable from the global scope by id (and some by name).
-const namedItem = k => { if (typeof k === 'string' && /^\d+$/.test(k)) { const f = K.frameElements()[k]; return f ? K.frameWindow(f) : null; } if (typeof k !== 'string' || !G.document || !/^[\w-]+$/.test(k)) return null; const framed = K.frameCount() && K.frameElements().find(f => $.attr(f, 'name') === k); if (framed) return K.frameWindow(framed); if (!$.hasName(k)) return null; return $.query(G.document, `#${CSS.escape(k)}`, false) || $.query(G.document, `:is(form,img,embed,object)[name="${k}"]`, false); };
-Object.setPrototypeOf(Window.prototype, new Proxy(Object.create(EventTarget.prototype), { get: (t, k, r) => (k in t ? Reflect.get(t, k, r) : namedItem(k) || undefined), has: (t, k) => k in t || namedItem(k) !== null }));
-const getter = (n, get, set) => Object.defineProperty(G, n, { get, set: set || function (v) { Object.defineProperty(G, n, { value: v, writable: true, configurable: true }); }, configurable: true, enumerable: true });
+const wpNamed = k => {
+  if (typeof k !== 'string' || k === '' || !_hasOwn.call(G, 'document')) return null;
+  const framed = K.frameCount() && K.frameElements().find(f => $.attr(f, 'name') === k);
+  if (framed) return K.frameWindow(framed);
+  if (!$.hasName(k)) return null;
+  const esc = CSS.escape(k);
+  return $.query(document, `#${esc}`, false) || $.query(document, `:is(form,img,embed,object)[name="${esc}"]`, false);
+};
+const wpTarget = Object.create(EventTarget.prototype);
+Object.defineProperty(wpTarget, Symbol.toStringTag, { value: 'WindowProperties', writable: false, enumerable: false, configurable: true });
+let wpProxy;
+wpProxy = new Proxy(wpTarget, Object.assign(Object.create(null), {
+  getPrototypeOf() { return EventTarget.prototype; },
+  setPrototypeOf(t, p) { return p === EventTarget.prototype; },
+  isExtensible() { return true; },
+  preventExtensions() { return false; },
+  defineProperty() { return false; },
+  deleteProperty() { return false; },
+  ownKeys() { return [Symbol.toStringTag]; },
+  getOwnPropertyDescriptor(t, k) {
+    if (k === Symbol.toStringTag) return Reflect.getOwnPropertyDescriptor(t, k);
+    if (typeof k !== 'string' || k in EventTarget.prototype) return undefined;
+    const v = wpNamed(k);
+    return v ? { value: v, writable: true, enumerable: false, configurable: true } : undefined;
+  },
+  has(t, k) {
+    if (k === Symbol.toStringTag || k in EventTarget.prototype) return true;
+    return typeof k === 'string' && wpNamed(k) !== null;
+  },
+  get(t, k, r) {
+    if (k === Symbol.toStringTag || k in EventTarget.prototype) return Reflect.get(t, k, r);
+    return typeof k === 'string' ? (wpNamed(k) ?? undefined) : undefined;
+  },
+  set(t, k, v, r) {
+    if (r === wpProxy) {
+      if (k === '__proto__') {
+        if (v !== EventTarget.prototype) throw new TypeError('Cannot set prototype of WindowProperties');
+        return true;
+      }
+      return false;
+    }
+    if (k === Symbol.toStringTag || k in EventTarget.prototype) return Reflect.set(EventTarget.prototype, k, v, r);
+    if (r === null || (typeof r !== 'object' && typeof r !== 'function')) return false;
+    const d = Reflect.getOwnPropertyDescriptor(r, k);
+    if (d) {
+      if ('get' in d || 'set' in d) return d.set ? (d.set.call(r, v), true) : false;
+      if (!d.writable) return false;
+      return Reflect.defineProperty(r, k, { value: v });
+    }
+    return Reflect.defineProperty(r, k, { value: v, writable: true, enumerable: true, configurable: true });
+  },
+}));
+Object.setPrototypeOf(Window.prototype, wpProxy);
 const vp = () => $.viewport();
 getter('innerWidth', () => $.viewport(true)[0]); getter('innerHeight', () => $.viewport(true)[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
-getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); getter('closed', () => !!K.left);
+getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); roGetter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
-getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt($.embedder()[1]) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
+getter('origin', () => K.originHere()); roGetter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); roGetter('frameElement', () => (embedder && !K.left ? embedder.elementAt($.embedder()[1]) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
-expose('name', ''); expose('status', '');
-expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
+let windowName = '', windowStatus = '';
+getter('name', () => windowName, v => { windowName = str(v); });
+getter('status', () => windowStatus, v => { windowStatus = str(v); });
+const screenSize = () => (K.frameParent ? K.frameParent.screenSize() : vp());
+K.screenSize = screenSize;
+const screenObj = { get width() { return screenSize()[0]; }, get height() { return screenSize()[1]; }, get availWidth() { return screenSize()[0]; }, get availHeight() { return screenSize()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } };
+getter('screen', () => screenObj);
 // Page scale clips a smaller window out of the layout viewport. Keep it
 // separate from devicePixelRatio and CSS pixels used by layout.
 const visual = { x:0, y:0, scale:1 };
-expose('visualViewport', new EventTarget());
-Object.defineProperties(G.visualViewport, {
-  width: { get: () => $.viewport(true)[0] / visual.scale },
-  height: { get: () => $.viewport(true)[1] / visual.scale },
-  offsetLeft: { get: () => visual.x },
-  offsetTop: { get: () => visual.y },
-  pageLeft: { get: () => vp()[2] + visual.x },
-  pageTop: { get: () => vp()[3] + visual.y },
-  scale: { get: () => visual.scale }
-});
+const visualViewportObj = new EventTarget();
+getter('visualViewport', () => visualViewportObj);
 // The console: what counts and times is kept here.
 {
   // Wrap the native methods once per window. Mutating the shared console
@@ -84,10 +150,12 @@ Object.defineProperties(G.visualViewport, {
   Object.setPrototypeOf(c, Object.create(Object.prototype));
   Object.defineProperty(c, Symbol.toStringTag, { value: 'console', configurable: true });
 }
-expose('crossOriginIsolated', false);
-class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return true; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return K.touchPoints || 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
+roGetter('crossOriginIsolated', () => !!K.crossOriginIsolated);
+class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return !K.offline; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return K.touchPoints || 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
 tag(Navigator, 'Navigator');
-expose('navigator', Object.create(Navigator.prototype)); expose('clientInformation', G.navigator);
+const navigatorObj = Object.create(Navigator.prototype);
+roGetter('navigator', () => navigatorObj);
+getter('clientInformation', () => navigatorObj);
 Object.defineProperty(G, 'getSelection', { value: { getSelection() { if (this !== undefined && this !== null && this !== G && !(this instanceof Window)) throw new TypeError('Illegal invocation'); return theSelection; } }.getSelection, writable: true, configurable: true, enumerable: true });
 expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -120,7 +188,7 @@ const heldBack = () => {
 };
 // A callback that queues the next frame has already spent part of the
 // interval sampling styles and running script. Count that time once.
-let inFrame = false;
+let inFrame = false, rafDue = 0;
 const showFrame = () => {
   if (heldBack()) { setTimeout(showFrame, 8); return; }
   K.rafOn = false;
@@ -131,6 +199,7 @@ const showFrame = () => {
   inFrame = true;
   try {
     K.flushAutofocus();
+    K.checkMedia();
     for (const [id, f] of l) {
       if (rafOff.has(id)) continue;
       try { f(t); } catch (e) { report(e); }
@@ -143,9 +212,12 @@ const showFrame = () => {
 const scheduleFrame = () => {
   if (!K.rafOn) {
     K.rafOn = true;
-    setTimeout(showFrame, inFrame ? Math.max(1, 16 - (K.now() - motionNow())) : 16);
+    const now = K.now(), step = 1000 / 60;
+    rafDue = inFrame && rafDue > 0 ? Math.max(now + 1, rafDue + step) : now + step;
+    setTimeout(showFrame, Math.max(1, Math.round(rafDue - now)));
   }
 };
+K.captureFlush = () => { for (let i = 0; i < 2 && K.rafOn; i++) showFrame(); };
 expose('requestAnimationFrame', cb => {
   const id = ++rafSeq;
   raf.set(id, cb);
@@ -176,12 +248,15 @@ expose('postMessage', function postMessage(message, options) {
   if (K.left) return;
   queueTask(() => {
     if (!K.left && (target === '*' || target === K.originHere())) deliver(G, record, { origin, source });
-  });
+  }, 'postMessage');
 });
 expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
 expose('prompt', (m, d) => (K.may('modals') ? $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)) : null));
-expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus', () => K.focusWindow()); expose('blur', () => {});
+expose('print', function print() { checkGlobal(this); });
+expose('stop', function stop() { checkGlobal(this); K.stopLoading(); });
+expose('focus', function focus() { checkGlobal(this); K.focusWindow(); });
+expose('blur', function blur() { checkGlobal(this); });
 K.closeTop = () => K.frameParent ? K.frameParent.closeTop() : $.post('close', '{}');
 expose('close', function () {
   // A child can call its own close method with the popup as receiver.
@@ -189,29 +264,84 @@ expose('close', function () {
   $.post('close', '{}');
 });
 // Another page's window, as far as a page in another process can see it.
-const otherWindow = (id, url, w = {}) => {
+const CROSS_SAFE = new Set(['window', 'self', 'frames', 'parent', 'top', 'location', 'closed', 'opener', 'close', 'focus', 'blur', 'postMessage', 'length', 'then', Symbol.toStringTag, Symbol.hasInstance]);
+const otherWindow = (id, url, w) => {
+  const existing = !!w;
+  if (!w) w = {};
   Object.setPrototypeOf(w, Window.prototype);
   const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
   const go = (u, replace = false) => {
     if (id.startsWith('popup:')) checkPopupNavigation(G);
-    tell('navigate', { url: new URL(str(u), K.baseURL()).href, replace });
+    if (K.sandbox) {
+      if (id === 'top' || (id === 'parent' && K.top() === windowFor('parent', ''))) {
+        if (!K.may('top-navigation') && !(K.may('top-navigation-by-user-activation') && K.userActivation?.isActive)) {
+          fail('SecurityError', 'The frame attempting navigation of the top-level window is sandboxed without allow-top-navigation.');
+        }
+      } else if (id === 'parent' || id === 'opener') {
+        fail('SecurityError', 'The frame attempting navigation is sandboxed.');
+      }
+    }
+    tell('navigate', { url: new URL(str(u), K.baseURL()).href, replace, userActivation: !!K.userActivation?.isActive });
   };
-  const loc = {
+  const loc = new Proxy({
     get href() {
       if (inside) fail('SecurityError', 'Cannot read the location of a cross-origin frame');
       return url;
     },
     set href(v) { go(v); }, assign(v) { go(v); }, replace(v) { go(v, true); },
     reload() { tell('reload'); }, toString() { return this.href; },
-  };
+  }, {
+    get(t, k, r) {
+      if (k === 'href' || k === 'assign' || k === 'replace' || k === 'reload' || k === 'toString' || k === 'valueOf' || typeof k === 'symbol') return Reflect.get(t, k, r);
+      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+    },
+    set(t, k, v, r) {
+      if (k === 'href') { go(v); return true; }
+      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+    },
+  });
   Object.defineProperties(w, {
-    location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: /^(opener|parent|top)$/.test(id) ? null : G, writable: true, configurable: true },
+    location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: id === 'top' && K.topHasOpener ? windowFor('top-opener', '') : /^(opener|parent|top|top-opener)$/.test(id) ? null : G, writable: true, configurable: true },
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
-    postMessage: { value(message, options) { const [target, transfer] = postArgs(arguments); tell('message', { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: K.originHere(), targetOrigin: target }); } },
+    length: { get: () => 0, configurable: true },
+    postMessage: { value(message, options) {
+      const [target, transfer] = postArgs(arguments);
+      const payload = { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: K.originHere(), targetOrigin: target };
+      if (K.leaving) tell('message', payload);
+      else queueTask(() => tell('message', payload), 'postMessage');
+    } },
   });
   const inside = id.startsWith('frame:');
-  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (!inside || n === 'window' || n === 'self' || n === 'frames' ? w : n === 'parent' ? G : K.top()), configurable: true });
-  return w;
+  const deny = () => fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+  const proxy = existing ? w : new Proxy(w, {
+    get(t, k) {
+      if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return Reflect.get(t, k, t);
+      deny();
+    },
+    set(t, k, v) {
+      if (k === 'location') { go(v); return true; }
+      deny();
+    },
+    getOwnPropertyDescriptor(t, k) {
+      if (CROSS_SAFE.has(k)) return Reflect.getOwnPropertyDescriptor(t, k);
+      deny();
+    },
+    defineProperty: deny,
+    deleteProperty: deny,
+  });
+  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (n === 'window' || n === 'self' || n === 'frames' ? proxy : n === 'top' ? (inside ? K.top() : windowFor('top', '')) : inside ? G : id === 'parent' ? windowFor('top', '') : proxy), configurable: true });
+  if (existing) {
+    Object.defineProperty(w, Symbol.toStringTag, { value: 'Window', configurable: true });
+    Object.setPrototypeOf(w, new Proxy(Object.create(null), {
+      get(t, k) {
+        if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return undefined;
+        deny();
+      },
+      set: deny,
+      has(t, k) { return CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k)); },
+    }));
+  }
+  return proxy;
 };
 K.gone = new Set(); // windows that have closed
 const windows = new Map();
@@ -233,7 +363,10 @@ K.windowEvent = m => {
   }
   if (m.type === 'closed') { if (m.from) { K.gone.add(m.from); windows.delete(m.from); } }
   else if (m.type === 'fragment' && m.url.split('#')[0] === K.url.split('#')[0]) hashTo(m.url,m.replace,null,false,true);
-  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) deliver(G, unwire(m.data), { origin: m.origin, source: m.from ? windowNamed(m.from) : null });
+  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) {
+    const ev = { origin: m.origin, source: m.from ? windowNamed(m.from) : null };
+    queueTask(() => deliver(G, unwire(m.data), ev), 'postMessage');
+  }
 };
 let windowSeq = 0;
 const named = new Map();
@@ -255,9 +388,11 @@ expose('open', (u, t, f) => {
   // document is synchronously accessible. The host checks the final URL.
   let slot = 0, win;
   const initialURL = /^about:blank(?:#|$)/.test(url) || url.startsWith('javascript:');
-  if (!noopener && !embedder && !K.sandbox &&
-      ((/^https?:/.test(K.url) && (initialURL || new URL(url).origin === K.originHere())) ||
-       (/^about:blank(?:#|$)/.test(K.url) && /^about:blank(?:#|$)/.test(url)))) {
+  const cspSandboxed = policies.some(d => d.has('sandbox'));
+  const escapeSandbox = K.may('popups-to-escape-sandbox') && !cspSandboxed;
+  if (!noopener && !embedder && (!K.sandbox || escapeSandbox) &&
+      ((/^https?:/.test(K.url) && (initialURL || escapeSandbox || new URL(url).origin === K.originHere())) ||
+       (/^about:(?:blank|srcdoc)(?:#|$)/.test(K.url) && (initialURL || escapeSandbox)))) {
     [slot,win] = $.place();
     windows.set(id,win);
     popupPlaces.set(slot,id);
@@ -278,11 +413,54 @@ expose('open', (u, t, f) => {
   return noopener ? null : windowFor(id, url);
 });
 expose('moveTo', () => {}); expose('resizeTo', () => {});
-for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) expose(name, { [name](...a) { return K.scrolls(a, by); } }[name]);
-class MediaQueryList extends EventTarget { constructor(q) { super(); hide(this, 'media', q); } get matches() { return $.media(this.media); } addListener(f) { this.addEventListener('change', f); } removeListener(f) { this.removeEventListener('change', f); } }
+for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) exposeEnum(name, { [name](...a) { if (this != null && this !== G) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, by); } }[name]);
+const MQL_LAST = $.symbol('mql last');
+const mediaLists = new Set();
+K.checkMedia = () => {
+  if (K.left) return;
+  for (const mql of [...mediaLists]) {
+    if (!listOf(mql, 'change').length) { mediaLists.delete(mql); continue; }
+    const now = $.media(mql.media);
+    if (now !== mql[MQL_LAST]) {
+      mql[MQL_LAST] = now;
+      fire(mql, new MediaQueryListEvent('change', { media: mql.media, matches: now }));
+    }
+  }
+  K.checkChildMedia?.();
+};
+K.scheduleMediaCheck = () => { if (!K.left) scheduleFrame(); };
+const MQL_MEDIA = $.symbol('mql media');
+const mqlBrand = o => { if (!o || !(MQL_MEDIA in o)) throw new TypeError("Illegal invocation"); return o; };
+class MediaQueryList extends EventTarget {
+  constructor() { illegal(); }
+  get media() { return mqlBrand(this)[MQL_MEDIA]; }
+  get matches() { return $.media(mqlBrand(this)[MQL_MEDIA]); }
+  addEventListener(type, cb, opts) {
+    mqlBrand(this);
+    super.addEventListener(type, cb, opts);
+    if (str(type) === 'change' && listOf(this, 'change').length) mediaLists.add(this);
+  }
+  addListener(f) { mqlBrand(this); need(1, arguments, "'addListener' on 'MediaQueryList'"); if (typeof f === 'function') this.addEventListener('change', f); }
+  removeListener(f) { mqlBrand(this); need(1, arguments, "'removeListener' on 'MediaQueryList'"); if (typeof f === 'function') this.removeEventListener('change', f); }
+}
+const makeMQL = q => {
+  const o = Object.create(MediaQueryList.prototype);
+  const text = K.mediaText ? K.mediaText(q) : q;
+  hide(o, MQL_MEDIA, text);
+  hide(o, MQL_LAST, $.media(text));
+  return o;
+};
 onHandlers(MediaQueryList.prototype, ['change']);
+{
+  const desc = Object.getOwnPropertyDescriptor(MediaQueryList.prototype, 'onchange');
+  Object.defineProperty(MediaQueryList.prototype, 'onchange', {
+    configurable: true, enumerable: true,
+    get: desc.get,
+    set(v) { desc.set.call(this, v); if (listOf(this, 'change').length) mediaLists.add(this); },
+  });
+}
 tag(MediaQueryList, 'MediaQueryList');
-expose('matchMedia', q => new MediaQueryList(str(q)));
+exposeEnum('matchMedia', function matchMedia(q) { checkGlobal(this); need(1, arguments, "'matchMedia' on 'Window'"); return makeMQL(str(q)); });
 const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { need(1, arguments, "'supports' on 'CSS'"); if (arguments.length < 2) return supportsText(str(p)); p = str(p); v = str(v); if (!p.startsWith('--')) p = lc(p); if (p === 'size' || p === 'page-orientation') return /^\s*(auto|upright|initial|inherit|unset|revert|revert-layer)\s*$/i.test(v); return CSSP.parse(p, v) !== null && !/!\s*important\s*$/i.test(v); } };
 Object.assign(CSS, CSSFACTORIES);
 const SYNTAXES = /^(?:<(?:length|number|percentage|length-percentage|color|image|url|integer|angle|time|resolution|transform-function|transform-list|custom-ident|string)>[+#]?|(?!(?:initial|inherit|unset|revert|revert-layer|default)$)-?(?:[a-z_]|\\.)(?:[-\w]|\\.)*[+#]?|--[-\w]+[+#]?)$/i;
@@ -299,7 +477,7 @@ CSS.registerProperty = function registerProperty(o) {
     if (!syntax || !syntax.split('|').every(p => SYNTAXES.test(p.trim()) && !/^<transform-list>[+#]/.test(p.trim()))) fail('SyntaxError', F + 'The syntax provided is not a valid custom property syntax.');
     if (init === null) fail('SyntaxError', F + 'An initial value must be provided if the syntax is not \'*\'');
     const T = CSSV.tokenize(init);
-    if (/\b(?:var|env|attr)\(/i.test(init) || CSSV.matchAll(CSSV.compile(syntax), T) === null) fail('SyntaxError', F + 'The initial value provided does not parse for the given syntax.');
+    if (/(?:^|[^-\w])(?:var|env|attr|random|random-item)\(/i.test(init) || CSSV.matchAll(CSSV.compile(syntax), T) === null) fail('SyntaxError', F + 'The initial value provided does not parse for the given syntax.');
     if (/\d(?:em|rem|ex|rex|ch|rch|lh|rlh|cap|rcap|ic|ric)\b/i.test(init)) fail('SyntaxError', F + 'The initial value provided is not computationally independent.');
   }
   registeredHere.add(name);
@@ -308,16 +486,21 @@ CSS.registerProperty = function registerProperty(o) {
 const registeredHere = new Set();
 Object.defineProperty(CSS, Symbol.toStringTag, { value: 'CSS', configurable: true });
 expose('CSS', CSS);
+const PARSER_URL = $.symbol('parser url');
 class DOMParser {
+  constructor() { hide(this, PARSER_URL, () => K.url); }
   parseFromString(s, t) {
+    if (!this || !this[PARSER_URL]) throw new TypeError('Illegal invocation');
     need(2, arguments, "'parseFromString' on 'DOMParser'");
-    s = str(s); t = str(t);
-    if (t === 'text/html') return htmlDocument(s);
+    s = usv(s); t = str(t);
+    const url = this[PARSER_URL]();
+    if (t === 'text/html') return htmlDocument(s, url);
     if (!/^(text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml)$/.test(t)) throw new TypeError(`Failed to execute 'parseFromString' on 'DOMParser': The provided value '${t}' is not a valid enum value of type SupportedType.`);
-    return xmlDocument(s, t);
+    return xmlDocument(s, t, url);
   }
 }
 tag(DOMParser, 'DOMParser');
+$.proto('DOMParser', DOMParser.prototype, DOMParser);
 class XMLSerializer {
   serializeToString(n) {
     need(1, arguments, "'serializeToString' on 'XMLSerializer'");
@@ -327,20 +510,41 @@ class XMLSerializer {
 }
 tag(XMLSerializer, 'XMLSerializer');
 expose('customElements', defaultRegistry);
-const ctorFor = (name, as, make) => { const f = function (...a) { if (!new.target) throw new TypeError(`Failed to construct '${as}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`); return make(...a); }; Object.defineProperty(f, 'prototype', { value: G[name].prototype, writable: false, enumerable: false, configurable: false }); Object.defineProperty(f, 'name', { value: as, configurable: true }); Object.defineProperty(f, 'length', { value: 0, configurable: true }); return f; };
+const ctorFor = (name, as, make) => {
+  const f = function (...a) {
+    if (!new.target) throw new TypeError(`Failed to construct '${as}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`);
+    const o = make(...a);
+    const p = new.target.prototype;
+    if (p !== null && (typeof p === 'object' || typeof p === 'function')) Object.setPrototypeOf(o, p);
+    return o;
+  };
+  Object.defineProperty(f, 'prototype', { value: G[name].prototype, writable: false, enumerable: false, configurable: false });
+  Object.defineProperty(f, 'name', { value: as, configurable: true });
+  Object.defineProperty(f, 'length', { value: 0, configurable: true });
+  return f;
+};
 expose('Image', ctorFor('HTMLImageElement', 'Image', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
 expose('Option', ctorFor('HTMLOptionElement', 'Option', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));
-expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) a.setAttribute('src', str(s)); return a; }));
+expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) { a.setAttribute('src', str(s)); queueTask(() => fireSimple(a, 'loadstart')); } return a; }));
 
 // ------------------------------------------------- storage and cookies
+const STORE_LOCAL = $.symbol('store local');
 const makeStorage = kind => {
   const m = localPopup && kind === 'sessionStorage' ? new Map(embedder.stores[kind]) :
     embedder ? embedder.stores[kind] : new Map();
   K.stores[kind] = m;
   const api = Object.create(Storage.prototype);
   hide(api, '_m', m);
-  if (embedder && !localPopup) hide(api, '_local', kind);
-  return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, t) : m.has(k) ? m.get(k) : undefined), set: (t, k, v) => { t.setItem(k, v); return true; }, has: (t, k) => k in t || m.has(k), deleteProperty: (t, k) => { t.removeItem(k); return true; }, ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined) });
+  if (embedder && !localPopup) hide(api, STORE_LOCAL, kind);
+  return new Proxy(api, Object.assign(Object.create(null), {
+    get: (t, k, r) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, r) : m.has(k) ? m.get(k) : undefined),
+    set: (t, k, v, r) => { if (typeof k === 'symbol') return Reflect.set(t, k, v, r); t.setItem(k, v); return true; },
+    has: (t, k) => k in t || (typeof k === 'string' && m.has(k)),
+    deleteProperty: (t, k) => { if (typeof k === 'symbol') return Reflect.deleteProperty(t, k); t.removeItem(k); return true; },
+    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); if ('get' in d || 'set' in d) return false; t.setItem(k, d.value); return true; },
+    ownKeys: t => [...m.keys(), ...Reflect.ownKeys(t).filter(k => k !== '_m' && k !== STORE_LOCAL)],
+    getOwnPropertyDescriptor: (t, k) => (typeof k === 'symbol' ? (k === STORE_LOCAL ? undefined : Reflect.getOwnPropertyDescriptor(t, k)) : m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined),
+  }));
 };
 class Storage {
   get length() { return this._m.size; }
@@ -354,7 +558,7 @@ class Storage {
   }
   removeItem(k) { k = str(k); if (this._m.delete(k)) this._save(k, null); }
   clear() { if (this._m.size) { this._m.clear(); this._save(null, null); } }
-  _save(key, value) { if (this._local) $.post('storage', JSON.stringify({ kind: this._local, key, value })); }
+  _save(key, value) { if (this[STORE_LOCAL]) $.post('storage', JSON.stringify({ kind: this[STORE_LOCAL], key, value })); }
 }
 K.storageNow = ({kind, key, oldValue, newValue, url, apply, entries}) => {
   if (apply) {
@@ -371,7 +575,7 @@ K.storageNow = ({kind, key, oldValue, newValue, url, apply, entries}) => {
 tag(Storage, 'Storage');
 K.stores = {};
 expose('localStorage', makeStorage('localStorage')); expose('sessionStorage', makeStorage('sessionStorage'));
-hide(Storage.prototype, '_local', '');
+hide(Storage.prototype, STORE_LOCAL, '');
 let cookies = new Map();
 K.cookieGet = () => [...cookies].map(([k, v]) => (k ? k + '=' + v : v)).join('; ');
 K.cookiesNow = list => { cookies = new Map(list); };
@@ -709,7 +913,7 @@ for (const k of Object.getOwnPropertyNames(Location.prototype)) {
 }
 Object.defineProperty(location, 'valueOf', { value: G.Object.prototype.valueOf, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(location, Symbol.toPrimitive, { value: undefined, writable: false, enumerable: false, configurable: false });
-Object.defineProperty(G, 'location', { get: () => location, set: v => goTo(v), configurable: true, enumerable: true });
+Object.defineProperty(G, 'location', { get() { checkGlobal(this); return location; }, set(v) { checkGlobal(this); goTo(v); }, configurable: true, enumerable: true });
 const hist = [{ url: K.url, state: null, restoration: 'auto', x: 0, y: 0 }];
 let histAt = 0, historyHead = 0;
 K.historyGroup = {length:1, at:0};
@@ -814,62 +1018,271 @@ const traverseHistory = (n, changed, intercepted = false, position) => {
   return true;
 };
 tag(History, 'History');
-expose('history', Object.create(History.prototype));
+const historyObj = Object.create(History.prototype);
+roGetter('history', () => historyObj);
 
-// -------------------------------------------------------- stylesheets
+// -------------------------------------------------------- stylesheets & resource hints
 K.sheets = 0; // stylesheets scripts wait for
+const PRELOAD_KIND = { style: 'stylesheet', script: 'script', image: 'image', font: 'font', fetch: 'fetch' };
+const PRELOAD_CSP = { style: 'style', script: 'script', image: 'img', font: 'font', fetch: 'connect' };
+const preloaded = new Map(); // kind\0url -> { result, waiters }
+const PRELOADED = $.symbol('preloaded'), PREFETCHED = $.symbol('prefetched');
 K.link = (n, parsed) => {
-  if (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet')) return;
-  if ($.attr(n, 'disabled') !== null) {
-    // what it had is dropped
-    if (n[LINKED]) { hide(n, LINKED, null); K.detachLinkSheet(n); $.setValue(n, ''); readFonts(n, '', K.baseURL()); $.touch(); }
+  const rels = lc($.attr(n, 'rel') || '').split(/\s+/).filter(Boolean);
+  if (rels.includes('stylesheet')) {
+    if ($.attr(n, 'disabled') !== null) {
+      // what it had is dropped
+      if (n[LINKED]) { hide(n, LINKED, null); K.detachLinkSheet(n); $.setValue(n, ''); readFonts(n, '', K.baseURL()); $.touch(); }
+      return;
+    }
+    const h = $.attr(n, 'href');
+    if (!h || !$.connected(n) || n[LINKED] === h) return;
+    hide(n, LINKED, h);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    if (!allowed(n, 'style', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+    K.pending++;
+    if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
+    if (parsed) K.sheets++;
+    const inline = /^data:text\/css(?:;charset=[^;,]*)?(;base64)?,(.*)$/is.exec(url);
+    const got = r => {
+      const ok = !r.error && r.status >= 200 && r.status < 300;
+      const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
+      const isTainted = () => {
+        if (inline) return false;
+        if (!ok) return true;
+        if ($.attr(n, 'crossorigin') !== null) return false;
+        const pageOrigin = location.origin;
+        try {
+          if (new URL(url).origin !== pageOrigin) return true;
+          if (r.url && new URL(r.url).origin !== pageOrigin) return true;
+        } catch { return true; }
+        return false;
+      };
+      hide(n, K.SHEET_TAINTED, isTainted());
+      if (r.error) { hide(n, SHEETURL, url); if (n[LINKED] === h) giveText(n, ''); end(); return; }
+      hide(n, SHEETURL, url);
+      if (n[LINKED] !== h) { end(); return; }
+      if (!ok) { giveText(n, ''); end(); return; }
+      const kept = hide(n, IMPORTS, new Map());
+      withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t, r.url || url); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
+    };
+    const key = 'stylesheet\0' + url;
+    const hit = preloaded.get(key);
+    if (hit) {
+      preloaded.delete(key);
+      if (hit.result) Promise.resolve().then(() => got(hit.result));
+      else hit.waiters.push(got);
+      return;
+    }
+    // What the URL itself holds is there at once.
+    if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
+    loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
     return;
   }
-
-  const h = $.attr(n, 'href');
-  if (!h || !$.connected(n) || n[LINKED] === h) return;
-  hide(n, LINKED, h);
-  let url;
-  try { url = new URL(h, K.baseURL()).href; } catch { return; }
-  if (!allowed(n, 'style', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
-  K.pending++;
-  if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
-  if (parsed) K.sheets++;
-  const inline = /^data:text\/css(?:;charset=[^;,]*)?(;base64)?,(.*)$/is.exec(url);
-  const got = r => {
-    const ok = !r.error && r.status < 400;
-    const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
-    if (r.error) { end(); return; }
-    hide(n, SHEETURL, url);
-    if (n[LINKED] !== h) { end(); return; }
-    if (!ok) { giveText(n, ''); end(); return; }
-    const kept = hide(n, IMPORTS, new Map());
-    withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
-  };
-  // What the URL itself holds is there at once.
-  if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
-  loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
+  if (rels.includes('preload')) {
+    const h = $.attr(n, 'href'), as = lc($.attr(n, 'as') || ''), kind = PRELOAD_KIND[as];
+    if (!h || !kind || !$.connected(n)) return;
+    const sig = kind + '\0' + h;
+    if (n[PRELOADED] === sig) return;
+    hide(n, PRELOADED, sig);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    if (!allowed(n, PRELOAD_CSP[as], url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+    const key = kind + '\0' + url;
+    const entry = { result: null, waiters: [] };
+    preloaded.set(key, entry);
+    K.pending++;
+    loadURL({ kind, url, method: 'GET', headers: [], body: null }, r => {
+      entry.result = r;
+      const waiters = entry.waiters.splice(0);
+      for (const w of waiters) w(r);
+      if ($.connected(n) && n[PRELOADED] === sig) fireSimple(n, !r.error && r.status < 400 ? 'load' : 'error');
+      K.settle();
+    });
+    return;
+  }
+  if (rels.includes('prefetch')) {
+    const h = $.attr(n, 'href');
+    if (!h || !$.connected(n) || n[PREFETCHED] === h) return;
+    hide(n, PREFETCHED, h);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    K.pending++;
+    loadURL({ kind: 'prefetch', url, method: 'GET', headers: [], body: null }, r => {
+      if ($.connected(n) && n[PREFETCHED] === h) fireSimple(n, !r.error && r.status < 400 ? 'load' : 'error');
+      K.settle();
+    });
+  }
 };
 K.ENABLED = $.symbol('enabled');
 const LINKED = $.symbol('linked'), SHEETURL = $.symbol('url of its sheet');
-// The candidate to load: from <picture> sources, srcset, or src.
-const pickSet = set => {
-  const scale = G.devicePixelRatio || 1, width = G.innerWidth;
-  let best = null;
-  for (const c of set.trim().split(/,\s+|,(?=\S+\s)/)) { const [u, d = '1x'] = c.trim().split(/\s+/); if (!u) continue; const x = d.endsWith('w') ? parseFloat(d) / width : parseFloat(d) || 1; if (!best || (best.x < scale ? x > best.x : x >= scale && x < best.x)) best = { u, x }; }
-  return best && best.u;
-};
-const imageSource = n => {
-  const p = $.parent(n);
-  if (p && $.name(p) === 'picture') for (const s of $.kids(p, true)) {
-    if (s === n) break;
-    if ($.name(s) !== 'source' || !$.attr(s, 'srcset')) continue;
-    const m = $.attr(s, 'media'), t = $.attr(s, 'type');
-    if ((!m || $.media(m)) && (!t || /^image\/(png|jpeg|gif|webp|svg\+xml)/.test(t))) { const u = pickSet($.attr(s, 'srcset')); if (u) return u; }
+K.SHEET_TAINTED = $.symbol('sheet tainted');
+// HTML standard "parse a srcset attribute" (ASCII whitespace only: \t \n \f \r space).
+const isAsciiWS = c => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r';
+const parseSrcset = input => {
+  const candidates = [];
+  let pos = 0, len = input.length;
+  while (pos < len) {
+    while (pos < len && (isAsciiWS(input[pos]) || input[pos] === ',')) pos++;
+    if (pos >= len) break;
+    const uStart = pos;
+    while (pos < len && !isAsciiWS(input[pos])) pos++;
+    let url = input.slice(uStart, pos);
+    const descs = [];
+    if (url.endsWith(',')) {
+      url = url.replace(/,+$/, '');
+    } else {
+      while (pos < len && isAsciiWS(input[pos])) pos++;
+      let state = 0; // 0 = in descriptor, 1 = in parens, 2 = after descriptor
+      let cur = '';
+      while (pos < len) {
+        const ch = input[pos];
+        if (state === 0) {
+          if (isAsciiWS(ch)) { if (cur) { descs.push(cur); cur = ''; state = 2; } }
+          else if (ch === ',') { pos++; if (cur) { descs.push(cur); cur = ''; } break; }
+          else if (ch === '(') { cur += ch; state = 1; }
+          else cur += ch;
+        } else if (state === 1) {
+          if (ch === ')') { cur += ch; state = 0; }
+          else cur += ch;
+        } else {
+          if (!isAsciiWS(ch)) { state = 0; pos--; }
+        }
+        pos++;
+      }
+      if (cur) descs.push(cur);
+    }
+    if (!url) continue;
+    let err = false, w = null, d = null, h = null;
+    for (const tok of descs) {
+      const last = tok[tok.length - 1], val = tok.slice(0, -1);
+      if (last === 'w') {
+        if (w !== null || d !== null || !/^\d+$/.test(val) || +val <= 0) err = true;
+        else w = +val;
+      } else if (last === 'x') {
+        if (w !== null || d !== null || h !== null || !/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(val) || !(+val >= 0)) err = true;
+        else d = +val;
+      } else if (last === 'h') {
+        if (h !== null || d !== null || !/^\d+$/.test(val) || +val <= 0) err = true;
+        else h = +val;
+      } else {
+        err = true;
+      }
+    }
+    if (!err && !(h !== null && w === null)) candidates.push({ url, w, d });
   }
-  const set = $.attr(n, 'srcset');
-  return (set && pickSet(set)) || $.attr(n, 'src');
+  return candidates;
 };
+const evalSizeLen = (text, el) => {
+  const s = text.trim();
+  if (!s) return null;
+  const c = COMPUTED.contextOf(document.documentElement, '');
+  const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|vw|vh|vmin|vmax|vi|vb|cm|mm|q|in|pt|pc|ch|ex|lh|rlh|cap|ic)$/i.exec(s);
+  if (m) {
+    const v = +m[1], u = lc(m[2]);
+    if (v < 0) return null;
+    if (u === 'px') return v;
+    if (u === 'vw') return (v * G.innerWidth) / 100;
+    if (u === 'vh') return (v * G.innerHeight) / 100;
+    if (u === 'vmin') return (v * Math.min(G.innerWidth, G.innerHeight)) / 100;
+    if (u === 'vmax') return (v * Math.max(G.innerWidth, G.innerHeight)) / 100;
+    const r = CSSV.computing(c, () => CSSP.parseLonghand('width', s));
+    return r && r.endsWith('px') ? Math.max(0, parseFloat(r)) : null;
+  }
+  if (/^(?:calc|min|max|clamp)\(/i.test(s)) {
+    const r = CSSV.computing(c, () => CSSP.parseLonghand('width', s));
+    return r && r.endsWith('px') ? Math.max(0, parseFloat(r)) : null;
+  }
+  return null;
+};
+const parseSizesAttr = (sizesAttr, img) => {
+  const vw = G.innerWidth || 800;
+  const raw = (sizesAttr || '').trim();
+  if (!raw) return vw;
+  const parts = CSSP.splitList(raw);
+  // Check sizes="auto" (first entry case-insensitive "auto" when img allows auto-sizes: loading="lazy").
+  if (parts.length && lc(parts[0].trim()) === 'auto' && lc($.attr(img, 'loading') || '') === 'lazy') {
+    if ($.connected(img) && $.rects(img).length) {
+      const r = $.rect(img), m = $.metrics(img);
+      const b1 = m[3] || 0, b2 = parseFloat($.style(img, 'border-right-width')) || 0;
+      const p1 = parseFloat($.style(img, 'padding-left')) || 0, p2 = parseFloat($.style(img, 'padding-right')) || 0;
+      const cw = r[2] - b1 - b2 - p1 - p2;
+      if (cw > 0) return cw;
+    }
+    const wa = $.attr(img, 'width');
+    if (wa !== null && /^\s*\d+/.test(wa)) return Math.max(0, parseInt(wa, 10));
+    return 300;
+  }
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i].trim();
+    if (!p || lc(p) === 'auto') continue;
+    // Split media condition (if any) from trailing <source-size-value>.
+    const toks = CSSV.tokenize(p);
+    if (!toks.length) continue;
+    const last = toks[toks.length - 1];
+    const lenStr = p.slice(last.s, last.e);
+    const condStr = p.slice(0, last.s).trim();
+    if (condStr) {
+      if (i === parts.length - 1) continue; // last entry cannot have media condition without fallback? Actually it can; if it doesn't match, falls back to 100vw
+      if (!$.media(condStr)) continue;
+    }
+    const px = evalSizeLen(lenStr, img);
+    if (px !== null) return px;
+  }
+  return vw;
+};
+const pickCandidate = (candidates, img, sizesAttr, fallbackSrc) => {
+  const hasWidth = candidates.some(c => c.w !== null);
+  const sizePx = hasWidth ? parseSizesAttr(sizesAttr, img) : (G.innerWidth || 800);
+  const list = [];
+  const seenD = new Set();
+  for (const c of candidates) {
+    const d = c.w !== null ? c.w / Math.max(1e-6, sizePx) : (c.d === null ? 1 : c.d);
+    if (seenD.has(d)) continue;
+    seenD.add(d);
+    list.push({ url: c.url, d });
+  }
+  if (!hasWidth && fallbackSrc && !seenD.has(1)) list.push({ url: fallbackSrc, d: 1 });
+  if (!list.length) return null;
+  const dpr = G.devicePixelRatio || 1;
+  list.sort((a, b) => a.d - b.d);
+  for (const c of list) if (c.d >= dpr) return c;
+  return list[list.length - 1];
+};
+const SUPPORTED_IMG_MIME = /^image\/(png|jpeg|jpg|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|apng)(?:\s*;|$)/i;
+const imageSourceInfo = n => {
+  const tag = $.name(n);
+  if ($.ns(n) === 1 && tag === 'image') return { url: $.attr(n, 'href') ?? $.attr(n, 'xlink:href') ?? '', d: 1 };
+  if (tag === 'video') return { url: $.attr(n, 'poster') || '', d: 1 };
+  if (tag === 'embed' || tag === 'input') return { url: $.attr(n, 'src') || '', d: 1 };
+  const p = $.parent(n);
+  if (p && $.kind(p) === 1 && $.name(p) === 'picture') {
+    for (const s of $.kids(p, true)) {
+      if (s === n) break;
+      if ($.name(s) !== 'source') continue;
+      const ss = $.attr(s, 'srcset');
+      if (!ss) continue;
+      const m = $.attr(s, 'media');
+      if (m && !$.media(K.mediaText ? K.mediaText(m) : m)) continue;
+      const t = ($.attr(s, 'type') || '').trim();
+      if (t && !SUPPORTED_IMG_MIME.test(t)) continue;
+      const cands = parseSrcset(ss);
+      if (!cands.length) continue;
+      const picked = pickCandidate(cands, n, $.attr(s, 'sizes') || $.attr(n, 'sizes'), null);
+      if (picked) return picked;
+    }
+  }
+  const ss = $.attr(n, 'srcset');
+  const srcAttr = $.attr(n, 'src');
+  if (ss !== null) {
+    const cands = parseSrcset(ss);
+    const picked = pickCandidate(cands, n, $.attr(n, 'sizes'), srcAttr || null);
+    if (picked) return picked;
+  }
+  return { url: srcAttr || '', d: 1 };
+};
+const imageSource = n => imageSourceInfo(n).url;
 // Coalesce in-flight requests. Bound only completed entries, without
 // evicting pending callbacks or dropping pixels still in use by the page.
 const imageLoads = new Map();
@@ -883,33 +1296,34 @@ K.clearImageCache = disabled => {
   imageLoads.clear();
   for (const cache of [imageCache, inlineCache]) cache.queue.length = cache.bytes = 0;
 };
-const loadImage = (url, cb) => {
-  const l = imageLoads.get(url);
+const loadImage = (url, cb, mode = 'no-cors') => {
+  const key = mode + '\0' + url;
+  const l = imageLoads.get(key);
   if (l && l.result) { Promise.resolve().then(() => cb(l.result)); return; }
   if (l) { l.waiting.push(cb); return; }
   const load = { result: null, waiting: [cb] };
-  imageLoads.set(url, load);
-  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null }, r => {
+  imageLoads.set(key, load);
+  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null, mode }, r => {
     const waiting = load.waiting;
     load.waiting = null;
     // Clearing the cache during a request must neither silence its
     // callbacks nor let its completion replace a newer entry.
-    const current = imageLoads.get(url) === load;
+    const current = imageLoads.get(key) === load;
     if (r.error || r.status >= 400) {
-      if (current) imageLoads.delete(url);
+      if (current) imageLoads.delete(key);
     }
     else {
       const image = r.image || $.decodeImage(r.body || '', -1);
       r = load.result = { status: r.status, mime:r.mime, width: r.width, height: r.height, image, body: image ? '' : r.body };
-      if (current && K.cacheDisabled) imageLoads.delete(url);
+      if (current && K.cacheDisabled) imageLoads.delete(key);
       if (current && !K.cacheDisabled) {
         const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
         const cache = url.startsWith('data:') ? inlineCache : imageCache;
-        cache.queue.push({ url, bytes });
+        cache.queue.push({ key, bytes });
         cache.bytes += bytes;
         while (cache.queue.length > 64 || cache.bytes > cache.limit) {
           const old = cache.queue.shift();
-          imageLoads.delete(old.url);
+          imageLoads.delete(old.key);
           cache.bytes -= old.bytes;
         }
       }
@@ -948,40 +1362,119 @@ K.cssImages = now => {
     });
   }
 };
-K.image = n => {
-  const s = imageSource(n);
-  if (!s) { if (n[imageInfo]) { hide(n, imageInfo, null); $.showImage(n, -1); } return; }
-  if (n[imageInfo] && n[imageInfo].src === s) return;
+const imgPending = new WeakSet();
+const runImageUpdate = (n, force) => {
+  const { url: s, d: density } = imageSourceInfo(n);
+  const co = $.attr(n, 'crossorigin');
+  const mode = co === null ? 'no-cors' : 'cors';
+  const prev = n[imageInfo];
+  if (!s) {
+    if (prev) { hide(n, imageInfo, null); $.showImage(n, -1); }
+    const rawSrc = $.attr(n, 'src');
+    if (rawSrc === '' && force) setTimeout(() => { if (!imageSource(n)) fireSimple(n, 'error'); }, 0);
+    return;
+  }
   let url;
-  try { url = new URL(s, K.baseURL()).href; } catch { hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s }); setTimeout(() => fireSimple(n, 'error'), 0); return; }
-  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s });
-  const here = imageLoads.get(url)?.result;
+  try { url = new URL(s, K.baseURL()).href; } catch {
+    hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s, currentSrc: '', mode, density });
+    setTimeout(() => fireSimple(n, 'error'), 0);
+    return;
+  }
+  if (!force && prev && prev.url === url && prev.mode === mode && prev.density === density) return;
+  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s, currentSrc: url, mode, density });
+  const here = imageLoads.get(mode + '\0' + url)?.result;
+  let frag = '';
+  try { frag = decodeURIComponent(new URL(url).hash.slice(1)); } catch {}
   const show = r => {
     if (n[imageInfo] !== info) return;
     info.done = true;
     info.ok = !r.error && r.status < 400;
-    info.cors = $.attr(n, 'crossorigin') !== null;
+    info.cors = co !== null;
     if (info.ok) {
       const image = r.image;
       const svg = image ? null : drawingOf(r);
       if (svg) {
         const style = svg.style;
-        [info.w, info.h] = $.natural(n, svg, style.width, style.height, style.fontSize);
+        [info.w, info.h] = $.natural(n, svg, style.width, style.height, style.fontSize, frag, density);
       } else {
-        [info.w, info.h] = image ? image.slice(1) : [r.width || 0, r.height || 0];
+        const raw = image ? image.slice(1) : [r.width || 0, r.height || 0];
+        info.w = density !== 1 ? Math.floor(raw[0] / density) : raw[0];
+        info.h = density !== 1 ? Math.floor(raw[1] / density) : raw[1];
         $.natural(n, info.w, info.h);
       }
       info.pixels = image;
       info.image = image ? image[0] : -1;
-      if (image) $.showImage(n, image[0]); else if (svg) $.showImage(n, svg);
+      if (image) $.showImage(n, image[0]); else if (svg) $.showImage(n, svg, frag);
       if (!info.w && !image && !svg) info.ok = false;
     }
   };
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
-  // An image the document has is there at once.
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
+  if (url.startsWith('data:')) {
+    const m = /^data:([^,]*?)(;base64)?,([^]*)$/i.exec(url);
+    if (m) {
+      let body = null;
+      try { body = m[2] ? G.atob(decodeURIComponent(m[3]).replace(/\s+/g, '')) : decodeURIComponent(m[3]); } catch {}
+      if (body !== null) {
+        const image = $.decodeImage(body, -1);
+        const r = { status: 200, mime: m[1] || '', width: image ? image[1] : 0, height: image ? image[2] : 0, image, body: image ? '' : body };
+        if (!K.cacheDisabled) imageLoads.set(mode + '\0' + url, { result: r, waiting: null });
+        show(r);
+        setTimeout(told, 0);
+        return;
+      }
+    }
+  }
   K.pending++;
-  loadImage(url, r => { K.settle(); show(r); told(); });
+  loadImage(url, r => { K.settle(); show(r); told(); }, mode);
+};
+K.image = (n, force = false) => {
+  if (!force) { runImageUpdate(n, false); return; }
+  const s = imageSource(n);
+  const co = $.attr(n, 'crossorigin');
+  const mode = co === null ? 'no-cors' : 'cors';
+  if (!s) {
+    if (n[imageInfo]) { hide(n, imageInfo, null); $.showImage(n, -1); }
+  } else {
+    let url = '';
+    try { url = new URL(s, K.baseURL()).href; } catch {}
+    const p = $.parent(n);
+    const simple = $.attr(n, 'srcset') === null && !(p && $.kind(p) === 1 && $.name(p) === 'picture');
+    const here = simple && url ? imageLoads.get(mode + '\0' + url)?.result : null;
+    if (here && here.status < 400) { runImageUpdate(n, true); return; }
+    const prev = n[imageInfo];
+    hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url: '', src: '', currentSrc: prev?.currentSrc || '', mode });
+  }
+  if (imgPending.has(n)) return;
+  imgPending.add(n);
+  Promise.resolve().then(() => { imgPending.delete(n); runImageUpdate(n, true); });
+};
+const mediaSrc = new WeakMap();
+K.media = n => {
+  if (docOf(n) !== document) return;
+  const raw = $.attr(n, 'src');
+  if (raw === null) return;
+  let url;
+  try { url = new URL(raw, K.baseURL()).href; } catch { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+  if (mediaSrc.get(n) === url) return;
+  mediaSrc.set(n, url);
+  const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors';
+  Promise.resolve().then(() => {
+    if (mediaSrc.get(n) !== url) return;
+    let progressed = false, done = false;
+    const id = loadURL({ kind: 'media', url, method: 'GET', headers: [['Range', 'bytes=0-']], body: null, mode, stream: true }, r => {
+      if (done) return;
+      if (r.error || (r.status >= 400 && r.chunk === undefined)) { done = true; fireSimple(n, 'error'); return; }
+      if (r.chunk !== undefined && !progressed) {
+        progressed = true;
+        fireSimple(n, 'progress');
+        done = true;
+        cancelLoad(id);
+        return;
+      }
+      if (r.end && !progressed) { done = true; fireSimple(n, 'error'); }
+    });
+  });
 };
 
 // ------------------------------------------ Content-Security-Policy
@@ -1025,7 +1518,7 @@ const allowed = (n, kind, url) => {
 };
 K.style = (n, parsed) => {
   if (policies.length && !allowed(n, 'style')) { $.setValue(n, ''); return; }
-  if (n[IMPORTED]) { $.setValue(n, null); hide(n, IMPORTED, 0); }
+  if (n[IMPORTED] || $.value(n) !== null) { $.setValue(n, null); hide(n, IMPORTED, 0); }
   const type = $.attr(n, 'type');
   if (type && lc(type) !== 'text/css') return;
   const text = $.text(n);
@@ -1056,7 +1549,17 @@ let importSeq = 0;
 // ------------------------------------------------------------ scripts
 K.pending = 0;
 const LINE = $.symbol('line');
-const isClassic = n => { const t = lc(($.attr(n, 'type') || '').split(';')[0].trim()); return t === '' || t === 'text/javascript' || t === 'application/javascript' || t === 'text/ecmascript' || t === 'application/x-javascript' || t === 'application/ecmascript'; };
+const isClassic = n => {
+  const type = $.attr(n, 'type');
+  if (type === null) {
+    if ($.ns(n) === 1) return true;
+    const lang = $.attr(n, 'language');
+    if (lang === null || lang === '') return true;
+    return isJsMime('text/' + lc(lang));
+  }
+  if (type === '') return true;
+  return isJsMime(lc(type.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')));
+};
 const isModule = n => lc($.attr(n, 'type') || '') === 'module';
 const isImportMap = n => lc($.attr(n, 'type') || '') === 'importmap';
 const runScript = (n, text, quiet) => {
@@ -1099,7 +1602,7 @@ const moduleScript = (n, run) => {
     K.settle();
   })();
 };
-const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, done); };
+const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
 // A script element became connected, or got its source, other than by the parser.
 K.script = n => {
   if (K.scriptsDisabled) return;
@@ -1128,10 +1631,30 @@ const declareShadow = t => {
   const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
   if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return;
   const has = a => $.attr(t, a) !== null;
-  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: 'named' }), content = t.content;
+  const adoptedAttr = has('shadowrootadoptedstylesheets') ? $.attr(t, 'shadowrootadoptedstylesheets') : null;
+  const refTarget = has('shadowrootreferencetarget') ? $.attr(t, 'shadowrootreferencetarget') : null;
+  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: lc($.attr(t, 'shadowrootslotassignment') || '') === 'manual' ? 'manual' : 'named', referenceTarget: refTarget, adoptedStylesheetsAttr: adoptedAttr }), content = t.content;
   removeNode(t);
   declareShadows(content);
   insertNode(s, content, null);
+  if (adoptedAttr) {
+    const sheets = [];
+    for (const token of adoptedAttr.trim().split(/\s+/).filter(Boolean)) {
+      let url = null;
+      try { url = K.resolveImport?.(token, K.baseURL()) || new URL(token, K.baseURL()).href; } catch {}
+      if (url && /^data:text\/css/i.test(url)) {
+        const comma = url.indexOf(',');
+        if (comma >= 0) {
+          const meta = url.slice(5, comma), raw = url.slice(comma + 1);
+          const css = /;base64/i.test(meta) ? atob(raw) : decodeURIComponent(raw);
+          const sh = new G.CSSStyleSheet();
+          sh.replaceSync(css);
+          sheets.push(sh);
+        }
+      }
+    }
+    if (sheets.length) s.adoptedStyleSheets = sheets;
+  }
 };
 const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
@@ -1177,8 +1700,12 @@ const settleParsed = () => {
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if (name === 'link') K.link(n, true);
-    else if (name === 'img') K.image(n);
-    else if (name === 'iframe' || name === 'frame' || name === 'object') K.frameChanged(n);
+    else if (name === 'img' || (name === 'embed' && !K.isEmbedFrame(n)) || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image')) K.image(n);
+    else if (name === 'audio' || name === 'video') {
+      K.media(n);
+      if (name === 'video' && $.attr(n, 'poster')) K.image(n);
+    }
+    else if (name === 'iframe' || name === 'frame' || name === 'object' || (name === 'embed' && K.isEmbedFrame(n))) K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') {
       if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content')));
@@ -1525,13 +2052,17 @@ K.start = (url, html, o) => {
   K.cacheDisabled = !!o.cacheDisabled;
   o = o || {};
   K.hostIDB = !!o.hostIDB;
+  K.crossOriginIsolated = !!o.crossOriginIsolated;
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
   originTicks = $.clockTicks();
   K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null;
   if (K.sandbox && embedder) (treeState.sandboxed ??= new WeakMap()).set(G, K);
-  const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.base = o.base || (o.worker && !/^https?:/.test(K.url) ? o.origin : undefined);
+  const secure = o.worker?.service ? true : G.isSecureContext; if (!secure) { K.insecure(); navInsecure(); } K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   K.localLoad = o.frame?.localLoad;
+  K.isSubframe = !!o.frame;
+  if (o.frame?.sight) K.setFrameSight?.(o.frame.sight);
   K.tabHistory = o.tabHistory;
   if (K.frameParent) K.historyGroup = K.frameParent.historyGroup;
   if (o.histLen) K.historyChanged({at:o.histIndex, length:o.histLen});
@@ -1548,15 +2079,31 @@ K.start = (url, html, o) => {
     const restore = localPopup && kind === 'sessionStorage' && o.sessionStorage;
     if (restore) s._m.clear();
     if (!embedder || restore) for (const [k, v] of (o[kind] || [])) s._m.set(k, v);
-    hide(s, '_local', kind);
-    Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true });
+    hide(s, STORE_LOCAL, kind);
+    Object.defineProperty(Object.getPrototypeOf(s), STORE_LOCAL, { value: '', writable: true, configurable: true });
+  }
+  K.fullscreenAllowed = o.fullscreenAllowed !== undefined ? !!o.fullscreenAllowed : (!embedder ? true : embedder.fullscreenAllowed !== false && (typeof o.allow === 'string' ? !/\bfullscreen\s+'none'/i.test(o.allow) : true));
+  if (o.toolsMeta) K.setToolMeta?.(o.toolsMeta);
+  else if (embedder && !localPopup) {
+    let allowOk = embedder.toolsAllowed !== false;
+    if (allowOk && typeof o.allow === 'string') {
+      for (const dir of o.allow.split(';')) {
+        const words = dir.trim().split(/\s+/).filter(Boolean);
+        if (!words.length || lc(words[0]) !== 'tools') continue;
+        const toks = words.slice(1).map(lc);
+        if (toks.length && !toks.includes('*') && !toks.includes("'self'") && !toks.includes("'src'")) allowOk = false;
+      }
+    }
+    K.setToolMeta?.({ frameId: K.frameId || '', docId: 0, pageId: embedder.pageId || '', toolsAllowed: allowOk, initialPending: !!o.initialPending });
   }
   if (!K.may('same-origin') && !embedder) seal();
+  $.immutableProto(G);
+  $.docLang(o.lang || '');
   parser.on = true;
   K.contentType = o.type || 'text/html';
   K.charset = o.charset || 'UTF-8';
   if (XML_TYPES.test(K.contentType)) {
-    domWatch[4] = true; K.xmlDocs = K.mainXML = true;
+    domWatch[4] = true; K.xmlDocs = K.mainXML = true; $.setState(document, $.state(document) | XML_OWNER);
     Object.setPrototypeOf(document, XMLDocument.prototype);
     parser.rest = '';
     $.quirks(false);

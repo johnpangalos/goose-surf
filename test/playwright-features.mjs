@@ -2137,6 +2137,67 @@ T.compression = async ({ page }) => {
     assert.ok(result.invalid && result.truncated && result.extra, format);
   }
 };
+T.compressionStreaming = async ({ page }) => {
+  // Mix repeating and high-entropy spans so compressed output exceeds zlib's
+  // internal block buffer before close() in both Goose and Chromium.
+  const raw = Buffer.alloc(131072);
+  let seed = 1;
+  for (let i = 0; i < raw.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    raw[i] = (i & 128) ? (i & 31) : (seed >>> 24);
+  }
+  for (const [format, pack, unpack] of [
+    ['gzip', gzipSync, gunzipSync], ['deflate', deflateSync, inflateSync],
+    ['deflate-raw', deflateRawSync, inflateRawSync],
+  ]) {
+    const packed = pack(raw);
+    const res = await page.evaluate(async ({ format, rawArr, packedArr }) => {
+      const feedAndMeasure = async (Ctor, src, step) => {
+        const s = new Ctor(format);
+        const w = s.writable.getWriter(), r = s.readable.getReader();
+        const chunks = [];
+        let emittedBeforeClose = 0, closed = false;
+        const reading = (async () => {
+          for (;;) {
+            const { value, done } = await r.read();
+            if (done) break;
+            chunks.push(value);
+            if (!closed) emittedBeforeClose += value.byteLength;
+          }
+        })();
+        const t0 = performance.now();
+        for (let i = 0; i < src.length; i += step) {
+          await w.write(new Uint8Array(src.slice(i, i + step)));
+        }
+        closed = true;
+        await w.close();
+        await reading;
+        const ms = performance.now() - t0;
+        const total = chunks.reduce((a, c) => a + c.byteLength, 0);
+        const out = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+        return { out: Array.from(out), emittedBeforeClose, ms };
+      };
+      const enc = await feedAndMeasure(CompressionStream, rawArr, 1024);
+      const dec = await feedAndMeasure(DecompressionStream, packedArr, 256);
+      // Cancel many streams mid-flight to verify handle reuse without leaking slots.
+      for (let i = 0; i < 64; i++) {
+        const cs = new CompressionStream(format), ds = new DecompressionStream(format);
+        const cw = cs.writable.getWriter(), dw = ds.writable.getWriter();
+        cw.write(new Uint8Array(rawArr.slice(0, 128))).catch(() => {});
+        dw.write(new Uint8Array(packedArr.slice(0, 16))).catch(() => {});
+        await cs.readable.cancel();
+        await ds.readable.cancel();
+      }
+      return { enc, dec };
+    }, { format, rawArr: [...raw], packedArr: [...packed] });
+    assert.deepEqual(unpack(Buffer.from(res.enc.out)), raw, format + ' enc roundtrip');
+    assert.ok(res.enc.emittedBeforeClose > 0, format + ' enc emitted before close');
+    assert.deepEqual(Buffer.from(res.dec.out), raw, format + ' dec roundtrip');
+    assert.ok(res.dec.emittedBeforeClose > 0, format + ' dec emitted before close');
+  }
+};
 T.collectionChanges = async ({page}) => {
   await page.setContent('<main>' + '<b></b>'.repeat(80) + '</main>');
   const result = await page.evaluate(() => {
@@ -4152,6 +4213,60 @@ T.intlUnits = async ({page}) => {
   assert.deepEqual(values,['1.25 kilometers per hour',['integer','decimal','fraction','literal','unit'],
     '1.25 kilometers per hour','1 minute','3,5 kg',true,true,'RangeError','long','unit']);
 };
+T.temporalIntl = async ({page}) => {
+  await page.goto(base);
+  const values = await page.evaluate(() => {
+    const err = fn => { try { fn(); return null; } catch (e) { return e.name; } };
+    const pd = new Temporal.PlainDate(2024, 2, 29);
+    const pt = new Temporal.PlainTime(14, 30, 5, 123, 456, 789);
+    const pdt = new Temporal.PlainDateTime(2024, 2, 29, 14, 30, 5, 123, 456, 789);
+    const pym = new Temporal.PlainYearMonth(2024, 2);
+    const pmd = new Temporal.PlainMonthDay(2, 29);
+    const inst = Temporal.Instant.from('2024-02-29T14:30:05.123456789Z');
+    const dur = new Temporal.Duration(0, 0, 0, 0, 1, 2, 3);
+    const zdt = new Temporal.ZonedDateTime(inst.epochNanoseconds, 'UTC');
+    const dtf = new Intl.DateTimeFormat('en-US', { calendar: 'iso8601' });
+    const dtfLong = new Intl.DateTimeFormat('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', calendar: 'iso8601' });
+    const minDate = new Temporal.PlainDate(-271821, 4, 19);
+    const maxDate = new Temporal.PlainDate(275760, 9, 13);
+    const df = new Intl.DurationFormat('en', { style: 'digital' });
+    const cals = Intl.supportedValuesOf('calendar');
+    return {
+      iso: [pd.toString(), pt.toString(), pdt.toString(), pym.toString(), pmd.toString(), inst.toString(), dur.toString()],
+      valueOfErr: [err(() => +pd), err(() => +pt), err(() => +inst), err(() => +dur)],
+      invalidDate: err(() => new Temporal.PlainDate(2023, 2, 29)),
+      zdtErr: err(() => dtf.format(zdt)),
+      calMismatch: err(() => new Intl.DateTimeFormat('en', { calendar: 'hebrew' }).format(new Temporal.PlainDate(2024, 1, 1, 'gregory'))),
+      dissimilarErr: err(() => dtf.formatRange(pd, pym)),
+      pdFmt: dtf.format(pd),
+      rangeFmt: dtf.formatRange(pd, new Temporal.PlainDate(2024, 3, 2)).includes('2024'),
+      minOk: dtfLong.format(minDate).includes('19') && (dtfLong.format(minDate).includes('271821') || dtfLong.format(minDate).includes('271822')),
+      maxOk: dtfLong.format(maxDate).includes('13') && dtfLong.format(maxDate).includes('275760'),
+      durFmt: df.format(dur),
+      recFmt: df.format({ hours: 1, minutes: 2, seconds: 3 }),
+      noDeprecatedIslamic: !cals.includes('islamic') && !cals.includes('islamic-rgsa'),
+      islamicFallback: new Intl.DateTimeFormat('en', { calendar: 'islamic' }).resolvedOptions().calendar,
+      islamicLocaleFallback: new Intl.DateTimeFormat('ar-SA', { calendar: 'islamic' }).resolvedOptions().calendar,
+      dateStillWorks: new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' }).format(Date.UTC(2024, 1, 29)),
+    };
+  });
+  assert.deepEqual(values.iso, ['2024-02-29', '14:30:05.123456789', '2024-02-29T14:30:05.123456789', '2024-02', '02-29', '2024-02-29T14:30:05.123456789Z', 'PT1H2M3S']);
+  assert.deepEqual(values.valueOfErr, ['TypeError', 'TypeError', 'TypeError', 'TypeError']);
+  assert.equal(values.invalidDate, 'RangeError');
+  assert.equal(values.zdtErr, 'TypeError');
+  assert.equal(values.calMismatch, 'RangeError');
+  assert.equal(values.dissimilarErr, 'TypeError');
+  assert.equal(values.rangeFmt, true);
+  assert.equal(values.minOk, true);
+  assert.equal(values.maxOk, true);
+  assert.equal(values.durFmt, values.recFmt);
+  if (!real) {
+    assert.equal(values.noDeprecatedIslamic, true);
+    assert.notEqual(values.islamicFallback, 'islamic');
+    assert.notEqual(values.islamicLocaleFallback, 'islamic');
+  }
+  assert.equal(values.dateStillWorks, '2/29/2024');
+};
 
 T.hkdf = async ({page}) => {
   await page.goto(base);
@@ -4176,6 +4291,29 @@ T.hkdf = async ({page}) => {
   assert.deepEqual(values,[expected,expected.slice(0,32),'AES-GCM','InvalidAccessError','OperationError','SyntaxError']);
 };
 
+T.cryptoCapabilities = async ({page}) => {
+  await page.goto(base);
+  if (real && !await page.evaluate(() => typeof SubtleCrypto.supports === 'function')) return;
+  const rows = await page.evaluate(async () => {
+    const rows = [];
+    const probe = async (op, alg, ...args) => {
+      const reported = SubtleCrypto.supports(op, alg);
+      try {
+        await crypto.subtle[op](alg, ...args);
+        rows.push([alg.name || alg, reported, true]);
+      } catch (e) {
+        if (e.name !== 'NotSupportedError') throw e;
+        rows.push([alg.name || alg, reported, false]);
+      }
+    };
+    for (const name of ['SHA-256', 'SHA3-256']) await probe('digest', name, new Uint8Array());
+    await probe('generateKey', {name:'AES-GCM', length:128}, false, ['encrypt']);
+    await probe('generateKey', {name:'AES-KW', length:128}, false, ['wrapKey']);
+    await probe('generateKey', 'MLKEM768-X25519', false, ['encapsulateBits', 'decapsulateBits']);
+    return rows;
+  });
+  for (const [name, reported, actual] of rows) assert.equal(reported, actual, name);
+};
 T.symmetricCrypto = async ({page}) => {
   await page.goto(base);
   const values = await page.evaluate(async () => {
@@ -7401,6 +7539,37 @@ T.selectionTasks = async ({page}) => {
   });
   assert.deepEqual(counts, [[0, 0], [1, 1]]);
 };
+T.transferredPortRealms = async ({page}) => {
+  await page.goto(base + '/');
+  const log = await page.evaluate(async () => {
+    const receiver = document.body.appendChild(document.createElement('iframe')).contentWindow;
+    const { port1, port2 } = new MessageChannel();
+    const seen = [];
+    const result = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Transferred channel stalled')), 3000);
+      receiver.onmessage = ({ ports: [port] }) => {
+        port.onmessage = event => {
+          seen.push([event.data.n, event instanceof receiver.MessageEvent,
+            event.data instanceof receiver.Object, event.target === port]);
+          port.postMessage({ n: event.data.n });
+        };
+        port1.postMessage({ n: 2 });
+      };
+      port1.onmessage = event => {
+        if (event.data.n === 2) {
+          clearTimeout(timer);
+          port1.close();
+          resolve(seen);
+        }
+      };
+    });
+    port1.postMessage({ n: 1 });
+    receiver.postMessage('port', '*', [port2]);
+    port2.postMessage({ n: 0 });
+    return result;
+  });
+  assert.deepEqual(log, [[1, true, true, true], [2, true, true, true]]);
+};
 T.postedMessages = async ({page}) => {
   await page.goto(base + '/');
   const log = await page.evaluate(async () => {
@@ -8188,6 +8357,579 @@ T.dragAcrossFrames = async ({page}) => {
   assert.deepEqual(await child.evaluate(()=>log),[]);
   assert.deepEqual(await page.evaluate(()=>log.at(-1)),['end','none']);
 };
+T.nestedWorkersAndOffline = async ({ page, context }) => {
+  const srv = createServer((req, res) => {
+    if (req.url === '/page.html') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<iframe src="/frame.html"></iframe>');
+    } else if (req.url === '/frame.html') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<script>window.w = new Worker("/outer.js");</script>');
+    } else if (req.url === '/outer.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' });
+      res.end(`
+        self.events = [];
+        self.addEventListener('offline', () => self.events.push('offline'));
+        self.addEventListener('online', () => self.events.push('online'));
+        self.child = new Worker('/redir.js');
+        self.child.onmessage = e => console.log('nested:' + e.data);
+      `);
+    } else if (req.url === '/redir.js') {
+      res.writeHead(302, { location: '/sub/inner.js' });
+      res.end();
+    } else if (req.url === '/sub/inner.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' });
+      res.end(`fetch('data.txt').then(r => r.text()).then(t => postMessage(location.pathname + '|' + t));`);
+    } else if (req.url === '/sub/data.txt') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('from-server');
+    } else { res.writeHead(404); res.end(); }
+  });
+  await new Promise(f => srv.listen(0, '127.0.0.1', f));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    await page.route('**/sub/data.txt', r => r.fulfill({ status: 200, contentType: 'text/plain', body: 'from-route' }));
+    const workers = [], logs = [], reqs = [];
+    page.on('worker', w => workers.push(w));
+    page.on('console', m => logs.push(m.text()));
+    page.on('request', r => { if (r.url().endsWith('/sub/data.txt')) reqs.push(r); });
+    await page.goto(base + '/page.html');
+    const deadline = Date.now() + 5000;
+    while ((workers.length < 2 || !logs.includes('nested:/sub/inner.js|from-route')) && Date.now() < deadline)
+      await new Promise(f => setTimeout(f, 20));
+    assert.equal(workers.length, 2);
+    assert.ok(logs.includes('nested:/sub/inner.js|from-route'));
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].frame(), page.frames()[1]);
+
+    // Offline/online transitions propagate to page and worker.
+    const outer = workers.find(w => w.url().endsWith('/outer.js'));
+    await page.evaluate(() => {
+      window.ev = [];
+      addEventListener('offline', () => ev.push('offline'));
+      addEventListener('online', () => ev.push('online'));
+    });
+    const [mainW] = await Promise.all([
+      page.waitForEvent('worker'),
+      page.evaluate(() => { window.mw = new Worker(URL.createObjectURL(new Blob([`self.events=[];addEventListener('offline',()=>events.push('offline'));addEventListener('online',()=>events.push('online'));`], { type: 'application/javascript' }))); }),
+    ]);
+    await context.setOffline(true);
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
+    assert.equal(await outer.evaluate(() => navigator.onLine), false);
+    assert.equal(await mainW.evaluate(() => navigator.onLine), false);
+    assert.equal(await mainW.evaluate(() => fetch('/other.txt').then(() => 'ok', () => 'err')), 'err');
+    await context.setOffline(false);
+    assert.equal(await page.evaluate(() => navigator.onLine), true);
+    assert.equal(await outer.evaluate(() => navigator.onLine), true);
+    assert.equal(await mainW.evaluate(() => navigator.onLine), true);
+    assert.deepEqual(await page.evaluate(() => ev), ['offline', 'online']);
+    if (!real) assert.deepEqual(await mainW.evaluate(() => self.events), ['offline', 'online']);
+
+    // Navigation clears all workers including nested ones.
+    await page.goto('about:blank');
+    assert.equal(page.workers().length, 0);
+  } finally {
+    await context.setOffline(false).catch(() => {});
+    srv.close();
+  }
+};
+
+T.serviceWorkerRouting = async ({ page, context }) => {
+  let version = 'v1', registerOnLoad = true;
+  const srv = createServer((req, res) => {
+    if (req.url === '/plain.html' || (req.url === '/sw.html' && !registerOnLoad)) {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><p>plain</p>');
+    } else if (req.url === '/sw.html') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<script>
+        window.reg = navigator.serviceWorker.register('/sw.js');
+        window.ready = navigator.serviceWorker.controller ? Promise.resolve() : new Promise(r => navigator.serviceWorker.oncontrollerchange = r);
+      </script>`);
+    } else if (req.url === '/sw.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' });
+      res.end(`
+        const VER = ${JSON.stringify(version)};
+        self.addEventListener('install', () => self.skipWaiting());
+        self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+        self.addEventListener('fetch', e => {
+          const p = new URL(e.request.url).pathname;
+          if (p === '/synthetic') return e.respondWith(new Response('sw:' + VER, { headers: { 'content-type': 'text/plain' } }));
+          if (p === '/pass' || p === '/sw.html') return e.respondWith(fetch(e.request));
+          if (p === '/stream') {
+            let n = 0;
+            return e.respondWith(new Response(new ReadableStream({
+              pull(c) {
+                if (n < 3) c.enqueue(new TextEncoder().encode('chunk' + (++n) + ':'));
+                else c.close();
+              }
+            }), { headers: { 'content-type': 'text/plain' } }));
+          }
+          if (p === '/fail') return e.respondWith(Promise.reject(new Error('boom')));
+          if (p === '/hang') return e.respondWith(new Promise(() => {}));
+        });
+      `);
+    } else if (req.url === '/synthetic' || req.url === '/pass' || req.url === '/fallthrough') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('server:' + req.url);
+    } else { res.writeHead(404); res.end('missing'); }
+  });
+  await new Promise(f => srv.listen(0, '127.0.0.1', f));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const cdp = await context.newCDPSession(page);
+  try {
+    // 1. No worker + page route: route handles request, fromServiceWorker=false.
+    const seen = [];
+    await page.route('**/*', route => {
+      const path = new URL(route.request().url()).pathname;
+      seen.push(path);
+      if (path === '/synthetic' || path === '/fallthrough')
+        return route.fulfill({ status: 200, contentType: 'text/plain', body: 'route:' + path });
+      return route.continue();
+    });
+    const nav0 = await page.goto(base + '/plain.html');
+    assert.equal(nav0.fromServiceWorker(), false);
+    const [preRes, preBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/synthetic')),
+      page.evaluate(() => fetch('/synthetic').then(r => r.text())),
+    ]);
+    assert.equal(preBody, 'route:/synthetic');
+    assert.equal(preRes.fromServiceWorker(), false);
+
+    // 2. Active worker + page route: SW wins for respondWith, passthrough & stream;
+    // unhandled fetch falls through to route; rejected respondWith fires requestfailed.
+    const nav = await page.goto(base + '/sw.html');
+    assert.equal(nav.fromServiceWorker(), false);
+    await page.evaluate(() => window.ready);
+    seen.length = 0;
+    const [swRes, swBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/synthetic')),
+      page.evaluate(() => fetch('/synthetic').then(r => r.text())),
+    ]);
+    assert.equal(swBody, 'sw:v1');
+    assert.equal(swRes.fromServiceWorker(), true);
+    const [passRes, passBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/pass')),
+      page.evaluate(() => fetch('/pass').then(r => r.text())),
+    ]);
+    assert.equal(passBody, 'server:/pass');
+    assert.equal(passRes.fromServiceWorker(), true);
+    const [streamRes, streamBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/stream')),
+      page.evaluate(() => fetch('/stream').then(r => r.text())),
+    ]);
+    assert.equal(streamBody, 'chunk1:chunk2:chunk3:');
+    assert.equal(streamRes.fromServiceWorker(), true);
+    const [fallRes, fallBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/fallthrough')),
+      page.evaluate(() => fetch('/fallthrough').then(r => r.text())),
+    ]);
+    assert.equal(fallBody, 'route:/fallthrough');
+    assert.equal(fallRes.fromServiceWorker(), false);
+    const [failedReq] = await Promise.all([
+      page.waitForEvent('requestfailed'),
+      page.evaluate(() => fetch('/fail').catch(() => 'failed')),
+    ]);
+    assert.equal(failedReq.url(), base + '/fail');
+    assert.deepEqual(seen, ['/fallthrough']);
+
+    // 3. Bypass enabled: skips SW, route intercepts, fromServiceWorker=false.
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setBypassServiceWorker', { bypass: true });
+    seen.length = 0;
+    const [bypRes, bypBody] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/synthetic')),
+      page.evaluate(() => fetch('/synthetic').then(r => r.text())),
+    ]);
+    assert.equal(bypBody, 'route:/synthetic');
+    assert.equal(bypRes.fromServiceWorker(), false);
+    assert.deepEqual(seen, ['/synthetic']);
+    await cdp.send('Network.setBypassServiceWorker', { bypass: false });
+
+    // 4. Idle restart across tab close + streamed document navigation + replacement + unregister.
+    await page.close();
+    const page2 = await context.newPage();
+    try {
+      const nav2 = await page2.goto(base + '/sw.html');
+      assert.equal(nav2.fromServiceWorker(), true);
+      assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'sw:v1');
+      version = 'v2';
+      await page2.evaluate(async () => {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const changed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
+        await reg.update();
+        await changed;
+      });
+      assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'sw:v2');
+      // Pending interception settles cleanly when a controlled document closes.
+      const page3 = await context.newPage();
+      await page3.goto(base + '/sw.html');
+      const hanging = page3.evaluate(() => fetch('/hang')).catch(() => 'closed');
+      await page3.close();
+      assert.equal(await hanging, 'closed');
+      // Clearing origin storage removes the registration and restores network fetches.
+      const cdp2 = await context.newCDPSession(page2);
+      await cdp2.send('Storage.clearDataForOrigin', { origin: base, storageTypes: 'service_workers' });
+      await cdp2.detach();
+      // A fresh worker calls clients.claim() and could take over before
+      // the network assertion. Reload the same URL without registering.
+      registerOnLoad = false;
+      const cleared = await page2.reload();
+      assert.equal(cleared.fromServiceWorker(), false);
+      assert.equal(await page2.evaluate(async () =>
+        !navigator.serviceWorker.controller && !await navigator.serviceWorker.getRegistration()), true);
+      assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'server:/synthetic');
+      registerOnLoad = true;
+      await page2.reload();
+      await page2.evaluate(() => window.ready);
+      assert.equal(await page2.evaluate(() => fetch('/synthetic').then(r => r.text())), 'sw:v2');
+      assert.equal(await page2.evaluate(async () => (await navigator.serviceWorker.getRegistration()).unregister()), true);
+    } finally {
+      await page2.close().catch(() => {});
+    }
+  } finally {
+    await cdp.detach().catch(() => {});
+    srv.close();
+  }
+};
+
+T.editableAndUndo = async ({ page }) => {
+  await page.setContent(`
+    <div id=ed contenteditable="true"></div>
+    <div id=ed2 contenteditable="true"></div>
+    <input id=inp>
+    <div id=host></div>
+    <iframe id=fr srcdoc="<input id=fi>"></iframe>
+  `);
+  await page.evaluate(() => {
+    const sr = host.attachShadow({ mode: 'open' });
+    sr.innerHTML = '<div id=se contenteditable="true"><p>world</p></div>';
+  });
+  await page.focus('iframe');
+  await page.fill('#ed', 'hello\nworld');
+  assert.equal(await page.locator('#ed').innerText(), 'hello\nworld');
+  await page.locator('#ed2').type('123');
+  assert.equal(await page.textContent('#ed2'), '123');
+  await page.keyboard.press('Control+KeyZ');
+  assert.equal(await page.textContent('#ed2'), '');
+  await page.keyboard.press('Shift+Control+KeyZ');
+  assert.equal(await page.textContent('#ed2'), '123');
+  // Shadow DOM nested contenteditable starts at beginning
+  await page.locator('#host >> #se').type('hi ');
+  assert.equal(await page.locator('#host >> #se').textContent(), 'hi world');
+  // InputEvent.getTargetRanges() and beforeinput prevention
+  await page.evaluate(() => {
+    window.seen = [];
+    ed.innerHTML = '<p>abc</p>';
+    ed.addEventListener('beforeinput', e => {
+      const r = e.getTargetRanges();
+      window.seen.push([e.inputType, r.length, r[0]?.startOffset, r[0]?.endOffset]);
+      if (e.data === 'X') { e.preventDefault(); ed.textContent = 'handled'; }
+    });
+    ed.focus();
+    const sel = getSelection();
+    sel.collapse(ed.firstChild.firstChild, 2);
+  });
+  await page.keyboard.press('Backspace');
+  assert.equal(await page.textContent('#ed'), 'ac');
+  assert.deepEqual(await page.evaluate(() => seen[0]), ['deleteContentBackward', 1, 1, 2]);
+  await page.locator('#ed').fill('X');
+  assert.equal(await page.textContent('#ed'), 'handled');
+  // TextEvent surface
+  assert.deepEqual(await page.evaluate(() => {
+    let threw = false;
+    try { new TextEvent('textInput'); } catch (e) { threw = e instanceof TypeError; }
+    const e = document.createEvent('TextEvent');
+    e.initTextEvent('foo');
+    return [threw, e.data];
+  }), [true, 'undefined']);
+};
+T.ariaNotify = async ({ page, context }) => {
+  await page.setContent('<div id=d>hello</div>');
+  const surface = await page.evaluate(() => {
+    const check = fn => { try { return ['ok', fn()]; } catch (e) { return ['err', e.name]; } };
+    const dp = Object.getOwnPropertyDescriptor(Document.prototype, 'ariaNotify');
+    const ep = Object.getOwnPropertyDescriptor(Element.prototype, 'ariaNotify');
+    const det = document.createElement('div');
+    return {
+      docDesc: [dp.writable, dp.enumerable, dp.configurable, dp.value.length, dp.value.name],
+      elDesc: [ep.writable, ep.enumerable, ep.configurable, ep.value.length, ep.value.name],
+      noArgDoc: check(() => document.ariaNotify()),
+      noArgEl: check(() => d.ariaNotify()),
+      badThisDoc: check(() => Document.prototype.ariaNotify.call({}, 'hi')),
+      badThisEl: check(() => Element.prototype.ariaNotify.call(document, 'hi')),
+      badOpts: check(() => d.ariaNotify('hi', 123)),
+      badPrio: check(() => d.ariaNotify('hi', { priority: 'urgent' })),
+      badSym: check(() => d.ariaNotify(Symbol('x'))),
+      okNull: check(() => d.ariaNotify('hi', null)),
+      okDet: check(() => det.ariaNotify('off')),
+    };
+  });
+  assert.deepEqual(surface, {
+    docDesc: [true, true, true, 1, 'ariaNotify'],
+    elDesc: [true, true, true, 1, 'ariaNotify'],
+    noArgDoc: ['err', 'TypeError'],
+    noArgEl: ['err', 'TypeError'],
+    badThisDoc: ['err', 'TypeError'],
+    badThisEl: ['err', 'TypeError'],
+    badOpts: ['err', 'TypeError'],
+    badPrio: ['err', 'TypeError'],
+    badSym: ['err', 'TypeError'],
+    okNull: ['ok', undefined],
+    okDet: ['ok', undefined],
+  });
+  if (real) return;
+  const c = await context.newCDPSession(page);
+  try {
+    const notes = [];
+    const updates = [];
+    c.on('Kitesurf.ariaNotification', e => notes.push(e));
+    c.on('Accessibility.nodesUpdated', e => updates.push(e));
+    await c.send('Accessibility.enable');
+    const { node: root } = await c.send('Accessibility.getRootAXNode');
+    assert.ok(root);
+    await page.evaluate(() => {
+      const det = document.createElement('div');
+      det.ariaNotify('ignored');
+      d.ariaNotify('saved');
+      d.ariaNotify('saved');
+      document.ariaNotify('alert', { priority: 'high' });
+      document.title = 'updated';
+    });
+    await page.evaluate(() => new Promise(r => setTimeout(r, 30)));
+    assert.deepEqual(notes.map(n => [n.announcement, n.priority]), [
+      ['saved', 'normal'],
+      ['saved', 'normal'],
+      ['alert', 'high'],
+    ]);
+    assert.ok(notes[0].frameId && notes[0].backendDOMNodeId > 0);
+    assert.notEqual(notes[0].backendDOMNodeId, notes[2].backendDOMNodeId);
+    assert.ok(updates.length >= 1);
+  } finally { await c.detach(); }
+};
+T.focusAndAccessKey = async ({ page }) => {
+  await page.setContent(`
+    <button id=b1 accesskey="g">one</button>
+    <button id=bdis disabled>dis</button>
+    <input id=i1>
+    <button id=b2 tabindex="1">first</button>
+    <div id=host></div>
+    <iframe id=fr srcdoc="<button id=inner>in</button>"></iframe>
+  `);
+  await page.evaluate(() => {
+    window.log = [];
+    const sr = host.attachShadow({ mode: 'open' });
+    sr.innerHTML = '<button id=sb accesskey="s">shadow</button>';
+    const sb = sr.querySelector('#sb');
+    for (const el of [b1, i1, b2, sb]) {
+      for (const t of ['focus', 'blur', 'mousedown', 'pointerdown', 'click']) {
+        el.addEventListener(t, e => {
+          if (t === 'click') log.push([t, el.id, e.offsetX, e.offsetY]);
+          else log.push([t, el.id]);
+        });
+      }
+    }
+  });
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b2');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b1');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'i1');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b1');
+  await page.evaluate(() => { window.log = []; });
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 9, key: 'g', code: 'KeyG', text: 'g', unmodifiedText: 'g', windowsVirtualKeyCode: 71 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 9, key: 'g', code: 'KeyG', windowsVirtualKeyCode: 71 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 9, key: 's', code: 'KeyS', text: 's', unmodifiedText: 's', windowsVirtualKeyCode: 83 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 9, key: 's', code: 'KeyS', windowsVirtualKeyCode: 83 });
+  } finally { await cdp.detach(); }
+  assert.deepEqual(await page.evaluate(() => log), [['click', 'b1', 0, 0], ['blur', 'b1'], ['focus', 'sb'], ['click', 'sb', 0, 0]]);
+  // tabIndex defaults across HTML and SVG elements
+  assert.deepEqual(await page.evaluate(() => {
+    const h = document.createElement('input'); h.type = 'hidden';
+    const a = document.createElement('a');
+    const sa = document.createElementNS('http://www.w3.org/2000/svg', 'a');
+    const obj = document.createElement('object');
+    const det = document.createElement('details');
+    det.innerHTML = '<summary>1</summary><summary>2</summary>';
+    const ed = document.createElement('div'); ed.contentEditable = 'true';
+    return [h.tabIndex, a.tabIndex, sa.tabIndex, obj.tabIndex, det.children[0].tabIndex, det.children[1].tabIndex, ed.tabIndex];
+  }), [0, 0, 0, 0, 0, -1, -1]);
+  // Cross-realm adopted element focus/blur
+  assert.deepEqual(await page.evaluate(() => {
+    const inp = document.createElement('input');
+    inp.id = 'adopted';
+    fr.contentDocument.body.append(inp);
+    inp.focus();
+    const afterFocus = [document.activeElement.id, fr.contentDocument.activeElement.id];
+    inp.blur();
+    return [afterFocus, fr.contentDocument.activeElement.tagName];
+  }), [['fr', 'adopted'], 'BODY']);
+};
+T.mediaTrackLifecycle = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    const video = document.createElement('video'), track = document.createElement('track');
+    const tracks = video.textTracks, events = [];
+    track.default = true;
+    const record = e => events.push([e.type, track.track.mode]);
+    tracks.addEventListener('addtrack',record);
+    for (const type of ['play','waiting','pause']) video.addEventListener(type,record);
+    const waiting = new Promise(resolve => video.addEventListener('waiting',resolve,{once:true}));
+    video.appendChild(track);
+    const initial = [tracks.length,tracks[0] === track.track,track.track.cues,video.paused];
+    const pending = video.play().then(()=>'resolved',e=>e.name);
+    await waiting;
+    const playing = [video.paused,track.track.cues.length];
+    video.pause();
+    const result = await pending;
+    const removed = new Promise(resolve => tracks.addEventListener('removetrack',e=>resolve(e.track === track.track),{once:true}));
+    track.remove();
+    return [initial,events,playing,result,video.paused,tracks.length,await removed];
+  });
+  assert.deepEqual(values,[[1,true,null,true],
+    [['addtrack','disabled'],['play','showing'],['waiting','showing'],['pause','showing']],
+    [false,0],'AbortError',true,0,true]);
+};
+T.receiverConversionOrder = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const other = frame.contentWindow;
+    const input = document.createElement('input');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const trace = [];
+    const arg = name => ({ toString() { trace.push(name); return name; } });
+    const check = (ctor, fn) => {
+      try { fn(); } catch (e) { return e instanceof ctor; }
+      return false;
+    };
+    const rejected = [
+      check(TypeError, () => set.call(document.body, arg('wrong input'))),
+      check(other.TypeError, () => other.Element.prototype.setAttribute.call({}, arg('wrong receiver'), '')),
+      check(TypeError, () => Element.prototype.hasAttribute.call(document, arg('document'))),
+    ];
+    other.Element.prototype.setAttributeNS.call(input, arg('urn:test'), arg('name'), arg('value'));
+    const invalid = check(DOMException, () => input.setAttribute('bad name', arg('before validation')));
+    set.call(input, { toString() { input.type = 'number'; return 'invalid'; } });
+    return { rejected, trace, invalid, value:input.value, attr:input.getAttributeNS('urn:test', 'name') };
+  });
+  assert.deepEqual(values, { rejected:[true,true,true], trace:['urn:test','name','value','before validation'], invalid:true, value:'', attr:'value' });
+};
+
+T.adoptedAttributeCase = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const doc = document.implementation.createDocument(null, 'root');
+    const a = doc.createElementNS('http://www.w3.org/1999/xhtml','a');
+    a.setAttribute('rel','NEXT');
+    const test = el => el.matches('[rel=next]');
+    const states = [test(a),test(a.cloneNode())];
+    doc.documentElement.appendChild(a);
+    states.push(test(a),test(document.importNode(a)));
+    document.body.appendChild(a);
+    states.push(test(a));
+    a.remove();
+    states.push(test(a),test(doc.adoptNode(a)));
+    return states;
+  });
+  assert.deepEqual(values,[false,false,false,true,true,true,false]);
+};
+T.mediaEmulation = async ({ page, context }) => {
+  await page.goto(base + '/');
+  await page.setContent(`<style>
+    #box { margin-left: 1px; margin-top: 1px; margin-right: 1px; margin-bottom: 1px; }
+    @media (prefers-contrast: more) { #box { margin-left: 10px; } }
+    @media (prefers-contrast: less) { #box { margin-left: 20px; } }
+    @media (prefers-contrast: custom) { #box { margin-left: 30px; } }
+    @media (forced-colors: active) { #box { margin-top: 15px; } }
+    @media (prefers-reduced-motion: reduce) { #box { margin-right: 25px; } }
+    @media print { #box { margin-bottom: 35px; } }
+  </style><div id=box>x</div><iframe srcdoc="<div id=c>y</div>"></iframe>`);
+  const second = await context.newPage();
+  try {
+    await second.setContent('<div id=s>z</div>');
+    const c = await context.newCDPSession(page);
+    await page.evaluate(() => {
+      window.changes = [];
+      for (const q of ['(prefers-contrast: more)', '(forced-colors: active)', '(prefers-reduced-motion: reduce)', 'print']) {
+        matchMedia(q).addEventListener('change', e => window.changes.push([q, e.matches]));
+      }
+      frames[0].changes = [];
+      frames[0].matchMedia('(forced-colors: active)').addEventListener('change', e => frames[0].changes.push(e.matches));
+    });
+    const waitFrame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const read = () => page.evaluate(() => {
+      const s = getComputedStyle(box);
+      return {
+        margins: [s.marginLeft, s.marginTop, s.marginRight, s.marginBottom],
+        contrast: [
+          matchMedia('(prefers-contrast)').matches,
+          matchMedia('(prefers-contrast: no-preference)').matches,
+          matchMedia('(prefers-contrast: more)').matches,
+          matchMedia('(prefers-contrast: less)').matches,
+          matchMedia('(prefers-contrast: custom)').matches,
+        ],
+        forced: [matchMedia('(forced-colors)').matches, matchMedia('(forced-colors: active)').matches, matchMedia('(forced-colors: none)').matches],
+        motion: [matchMedia('(prefers-reduced-motion)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches, matchMedia('(prefers-reduced-motion: no-preference)').matches],
+        childForced: frames[0].matchMedia('(forced-colors: active)').matches,
+        childContrast: frames[0].matchMedia('(prefers-contrast: more)').matches,
+      };
+    });
+    assert.deepEqual(await read(), {
+      margins: ['1px', '1px', '1px', '1px'],
+      contrast: [false, true, false, false, false],
+      forced: [false, false, true],
+      motion: [false, false, true],
+      childForced: false,
+      childContrast: false,
+    });
+    await c.send('Emulation.setEmulatedMedia', {
+      media: 'print',
+      features: [
+        { name: 'prefers-contrast', value: 'more' },
+        { name: 'forced-colors', value: 'active' },
+        { name: 'prefers-reduced-motion', value: 'reduce' },
+      ],
+    });
+    await waitFrame();
+    assert.deepEqual(await read(), {
+      margins: ['10px', '15px', '25px', '35px'],
+      contrast: [true, false, true, false, false],
+      forced: [true, true, false],
+      motion: [true, true, false],
+      childForced: true,
+      childContrast: true,
+    });
+    assert.deepEqual(await page.evaluate(() => window.changes), [
+      ['(prefers-contrast: more)', true],
+      ['(forced-colors: active)', true],
+      ['(prefers-reduced-motion: reduce)', true],
+      ['print', true],
+    ]);
+    assert.deepEqual(await second.evaluate(() => [
+      matchMedia('(prefers-contrast: no-preference)').matches,
+      matchMedia('(forced-colors: none)').matches,
+      matchMedia('(prefers-reduced-motion: no-preference)').matches,
+    ]), [true, true, true]);
+    await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'less' }] });
+    assert.deepEqual((await read()).margins, ['20px', '1px', '1px', '1px']);
+    await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'custom' }, { name: 'forced-colors', value: 'active' }] });
+    assert.deepEqual((await read()).margins, ['30px', '15px', '1px', '1px']);
+    await page.reload();
+    assert.deepEqual(await page.evaluate(() => [
+      matchMedia('(prefers-contrast: custom)').matches,
+      matchMedia('(prefers-contrast: no-preference)').matches,
+      matchMedia('(forced-colors: active)').matches,
+    ]), [true, false, true]);
+    await c.detach();
+    assert.deepEqual(await page.evaluate(() => [
+      matchMedia('(prefers-contrast: no-preference)').matches,
+      matchMedia('(forced-colors: none)').matches,
+      matchMedia('(prefers-reduced-motion: no-preference)').matches,
+    ]), [true, true, true]);
+  } finally { await second.close(); }
+};
 T.drag = async ({ page }) => {
   await page.setContent('<div id=a draggable=true style="width:50px;height:50px;background:red"></div><div id=b style="width:90px;height:90px;background:blue"></div><script>a.ondragstart=e=>e.dataTransfer.setData("text/plain","payload");b.ondragover=e=>e.preventDefault();b.ondrop=e=>{e.preventDefault();b.textContent=e.dataTransfer.getData("text/plain")}</script>');
   await page.dragAndDrop('#a', '#b');
@@ -8241,10 +8983,754 @@ T.keyframeIndex = async ({page}) => {
   }), [true,true,true,'50%',true]);
 };
 
+T.fixedContainingBlock = async ({ page }) => {
+  await page.setContent(`<style>body {margin:0}</style>
+    <div style="width:200px;height:120px;margin:12px 0 0 42px">
+      <div style="position:fixed;left:2px;top:3px"></div>
+    </div>`);
+  const result = await page.evaluate(() => {
+    const host = document.querySelector('div'), target = host.firstElementChild;
+    return ['none','perspective:10px','will-change:perspective','transform:translateX(10px)','perspective:none'].map(declaration => {
+      host.style.cssText = 'width:200px;height:120px;margin:12px 0 0 42px;' + declaration;
+      return [target.offsetParent === host, target.offsetLeft, target.getBoundingClientRect().left];
+    });
+  });
+  assert.deepEqual(result, [[false, 2, 2], [true, 2, 44], [true, 2, 44], [true, 2, 54], [false, 2, 2]]);
+};
+T.toggleFlatList = async ({page}) => {
+  await page.goto(base);
+  const items = await page.evaluate(() => {
+    const results = [];
+    for (const [type, command] of [['ul', 'insertUnorderedList'], ['ol', 'insertOrderedList']]) {
+      const holder = document.body.appendChild(document.createElement('section'));
+      const parent = type === 'ul' ? holder.attachShadow({mode:'open'}) : holder;
+      const editor = parent.appendChild(document.createElement('div'));
+      editor.contentEditable = 'true';
+      editor.innerHTML = `<${type}><li>one</li><li><b>two</b></li><li>three</li></${type}>`;
+      editor.focus();
+      const list = editor.firstChild;
+      const selection = getSelection();
+      selection.setBaseAndExtent(list.firstChild.firstChild, 1, list.lastChild.firstChild, 2);
+      document.execCommand(command);
+      const [range] = selection.getComposedRanges({shadowRoots: parent === holder ? [] : [parent]});
+      results.push([editor.innerHTML, range.startContainer.data, range.startOffset,
+        range.endContainer.data, range.endOffset]);
+      holder.remove();
+    }
+    return results;
+  });
+  for (const result of items) assert.deepEqual(result, ['one<br><b>two</b><br>three', 'one', 1, 'three', 2]);
+};
+T.shadowParts = async ({page}) => {
+  await page.setContent(`<style>
+    section > x-box::part(panel scroll) { height: 80px; overflow: auto; }
+    section > x-box::part(panel) { width: 120px; padding-left: 5px !important; }
+    section > x-box.wide::part(panel) { width: 180px; }
+  </style><section></section>`);
+  for (const mode of ['open', 'closed']) {
+    const results = await page.evaluate(mode => {
+      const host = document.querySelector('section').appendChild(document.createElement('x-box'));
+      const root = host.attachShadow({mode});
+      root.innerHTML = '<style>div {width:40px;height:30px}</style><div part="scroll panel"><slot></slot></div><x-nested></x-nested>';
+      const panel = root.querySelector('div');
+      host.innerHTML = '<article style="height:500px"></article>';
+      const inner = root.querySelector('x-nested').attachShadow({mode});
+      inner.innerHTML = '<style>div { width: 35px }</style><div part="panel"></div>';
+      panel.style.cssText = 'width:70px;padding-left:0 !important';
+      panel.scrollTop = 100;
+      const before = [panel.offsetWidth, panel.clientHeight, panel.scrollTop];
+      host.className = 'wide';
+      const after = [panel.offsetWidth, panel.scrollTop, inner.querySelector('div').offsetWidth];
+      panel.setAttribute('part', 'panel');
+      const oneName = [panel.offsetWidth, panel.clientHeight];
+      panel.removeAttribute('part');
+      return [before, after, oneName, panel.offsetWidth, host.matches('x-box::part(panel)')];
+    }, mode);
+    assert.deepEqual(results, [[120, 80, 100], [180, 100, 35], [180, 30], 70, false]);
+  }
+};
 T.shadow = async ({ page }) => {
   await page.setContent('<my-el></my-el><script>customElements.define("my-el",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<style>button{color:red}</style><button>In shadow</button>";this.shadowRoot.querySelector("button").onclick=()=>this.title="clicked"}})</script>');
   await page.getByRole('button', { name: 'In shadow' }).click();
   assert.equal(await page.getAttribute('my-el', 'title'), 'clicked');
+};
+T.wasmEsmAndJspi = async ({ page }) => {
+  // Minimal Wasm module exporting add(i32, i32) -> i32 and importing env.get() -> i32 for JSPI.
+  const addWasm = Buffer.from([
+    0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+    0x01,0x07,0x01,0x60,0x02,0x7f,0x7f,0x01,0x7f,
+    0x03,0x02,0x01,0x00,
+    0x07,0x07,0x01,0x03,0x61,0x64,0x64,0x00,0x00,
+    0x0a,0x09,0x01,0x07,0x00,0x20,0x00,0x20,0x01,0x6a,0x0b,
+  ]);
+  const srv = createServer((req, res) => {
+    if (req.url === '/add.wasm') { res.writeHead(200, { 'content-type': 'application/wasm' }); return res.end(addWasm); }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<!doctype html><p>wasm</p>');
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    await page.goto(origin + '/');
+    const out = await page.evaluate(async () => {
+      // JSPI suspend/resume + catch rejected promise + WebAssembly.Function + string builtins.
+      const jspiBytes = new Uint8Array([
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+        0x01,0x05,0x01,0x60,0x00,0x01,0x7f,
+        0x02,0x09,0x01,0x01,0x6d,0x03,0x67,0x65,0x74,0x00,0x00,
+        0x03,0x02,0x01,0x00,
+        0x07,0x07,0x01,0x03,0x72,0x75,0x6e,0x00,0x01,
+        0x0a,0x09,0x01,0x07,0x00,0x10,0x00,0x41,0x01,0x6a,0x0b,
+      ]);
+      const inst = new WebAssembly.Instance(new WebAssembly.Module(jspiBytes), {
+        m: { get: new WebAssembly.Suspending(() => Promise.resolve(41)) },
+      });
+      const promised = await WebAssembly.promising(inst.exports.run)();
+      const res = { promised };
+      if (!navigator.userAgent.includes('HeadlessChrome')) {
+        const mod = await import('/add.wasm');
+        const src = await eval('import.source("/add.wasm")');
+        const fn = new WebAssembly.Function({ parameters: ['i32', 'i32'], results: ['i32'] }, (a, b) => a + b);
+        res.esmAdd = mod.add(19, 23);
+        res.isModule = src instanceof WebAssembly.Module;
+        res.nsInst = WebAssembly.namespaceInstance(mod) instanceof WebAssembly.Instance;
+        res.fnCall = fn(3, 4);
+        res.fnType = fn.type();
+      }
+      return res;
+    });
+    assert.equal(out.promised, 42);
+    if (!real) {
+      assert.equal(out.esmAdd, 42);
+      assert.equal(out.isModule, true);
+      assert.equal(out.nsInst, true);
+      assert.equal(out.fnCall, 7);
+      assert.deepEqual(out.fnType, { parameters: ['i32', 'i32'], results: ['i32'] });
+    }
+  } finally {
+    srv.close();
+  }
+};
+T.optionalPlatformApis = async ({ page }) => {
+  await page.goto(base);
+  const res = await page.evaluate(async () => {
+    const geoErr = await new Promise(resolve => {
+      navigator.geolocation.getCurrentPosition(
+        () => resolve({ ok: true }),
+        err => resolve({ code: err.code, denied: err.code === err.PERMISSION_DENIED }),
+      );
+    });
+    const perm = await navigator.permissions.query({ name: 'geolocation' });
+    const workerUrl = URL.createObjectURL(new Blob([`postMessage({
+      hasGeo: 'geolocation' in navigator,
+      hasVendor: 'vendor' in navigator,
+      hasPerms: 'permissions' in navigator,
+      hasML: 'ml' in navigator,
+      hasPayment: 'PaymentRequest' in self,
+      hasWebAuthn: 'PublicKeyCredential' in self,
+    });`], { type: 'text/javascript' }));
+    const w = new Worker(workerUrl);
+    const worker = await new Promise(resolve => { w.onmessage = e => resolve(e.data); });
+    w.terminate();
+    URL.revokeObjectURL(workerUrl);
+    return {
+      geoErr,
+      permState: perm.state,
+      hasPayment: 'PaymentRequest' in window,
+      hasWebAuthn: 'PublicKeyCredential' in window,
+      hasML: 'ml' in navigator,
+      hasGeoEl: 'HTMLGeolocationElement' in window,
+      hasUserMediaEl: 'HTMLUserMediaElement' in window,
+      worker,
+    };
+  });
+  assert.equal(typeof res.permState, 'string');
+  assert.equal(res.worker.hasGeo, false);
+  assert.equal(res.worker.hasVendor, false);
+  assert.equal(res.worker.hasPerms, true);
+  if (!real) {
+    assert.deepEqual(res.geoErr, { code: 1, denied: true });
+    assert.equal(res.hasPayment, false);
+    assert.equal(res.hasWebAuthn, false);
+    assert.equal(res.hasML, false);
+    assert.equal(res.hasGeoEl, false);
+    assert.equal(res.hasUserMediaEl, false);
+    assert.equal(res.worker.hasML, false);
+    assert.equal(res.worker.hasPayment, false);
+    assert.equal(res.worker.hasWebAuthn, false);
+  }
+};
+
+T.inspectorDomMutations = async ({ page, context }) => {
+  await page.setContent(`<!doctype html>
+    <div id="root"><p id="p1" data-a="1">hi</p></div>
+    <div id="host"></div>
+    <template id="tpl"><span class="in-tpl">tpl</span></template>
+    <iframe id="ifr" srcdoc="<em id='inside'>frame</em>"></iframe>
+    <style>#p1::before { content: "pre"; }</style>
+    <script>
+      const sr = host.attachShadow({ mode: 'closed' });
+      sr.innerHTML = '<b id="secret-node">hidden</b>';
+    </script>`);
+  const c = await context.newCDPSession(page);
+  const ev = { inserted: [], removed: [], count: [], attrMod: [], attrRem: [], charData: [], shadowPush: [] };
+  c.on('DOM.childNodeInserted', e => ev.inserted.push(e));
+  c.on('DOM.childNodeRemoved', e => ev.removed.push(e));
+  c.on('DOM.childNodeCountUpdated', e => ev.count.push(e));
+  c.on('DOM.attributeModified', e => ev.attrMod.push(e));
+  c.on('DOM.attributeRemoved', e => ev.attrRem.push(e));
+  c.on('DOM.characterDataModified', e => ev.charData.push(e));
+  c.on('DOM.shadowRootPushed', e => ev.shadowPush.push(e));
+  try {
+    await c.send('DOM.enable');
+    await c.send('Runtime.enable');
+    const doc0 = await c.send('DOM.getDocument', { depth: 0, pierce: true });
+    assert.equal(doc0.root.children, undefined);
+    assert.ok(doc0.root.documentURL);
+    const { root } = await c.send('DOM.getDocument', { depth: -1, pierce: true });
+    const find = (n, id) => {
+      if (!n) return null;
+      if (n.attributes) for (let i = 0; i < n.attributes.length; i += 2) if (n.attributes[i] === 'id' && n.attributes[i + 1] === id) return n;
+      for (const k of ['children', 'shadowRoots']) if (n[k]) for (const ch of n[k]) { const r = find(ch, id); if (r) return r; }
+      for (const k of ['templateContent', 'contentDocument']) if (n[k]) { const r = find(n[k], id); if (r) return r; }
+      return null;
+    };
+    const hostNode = find(root, 'host');
+    const p1Node = find(root, 'p1');
+    const tplNode = find(root, 'tpl');
+    const ifrNode = find(root, 'ifr');
+    assert.equal(hostNode.shadowRoots?.[0]?.shadowRootType, 'closed');
+    assert.ok(find(hostNode.shadowRoots[0], 'secret-node'));
+    assert.equal(tplNode.templateContent?.nodeName, '#document-fragment');
+    assert.ok(ifrNode.contentDocument);
+    assert.ok(p1Node.pseudoElements?.some(x => x.pseudoType === 'before'));
+
+    // describeNode with depth: 0 must not expand shadow root children.
+    const desc0 = await c.send('DOM.describeNode', { nodeId: hostNode.nodeId, depth: 0, pierce: false });
+    assert.equal(desc0.node.shadowRoots?.[0]?.children, undefined);
+
+    // Flattened document with pierce includes closed shadow descendants.
+    const flat = await c.send('DOM.getFlattenedDocument', { depth: -1, pierce: true });
+    assert.ok(flat.nodes.some(n => n.attributes?.includes('secret-node')));
+
+    // Search finds elements inside closed shadow roots.
+    const srch = await c.send('DOM.performSearch', { query: '#secret-node' });
+    assert.ok(srch.resultCount >= 1);
+    const res = await c.send('DOM.getSearchResults', { searchId: srch.searchId, fromIndex: 0, toIndex: 1 });
+    assert.equal(res.nodeIds.length, 1);
+    await c.send('DOM.discardSearchResults', { searchId: srch.searchId });
+
+    // Live mutation events for known nodes.
+    await page.evaluate(() => {
+      const r = document.getElementById('root');
+      const p1 = document.getElementById('p1');
+      p1.setAttribute('data-a', '2');
+      p1.removeAttribute('data-a');
+      p1.firstChild.data = 'bye';
+      const s = document.createElement('span');
+      s.id = 'added';
+      r.appendChild(s);
+      s.remove();
+      const h2 = document.createElement('div');
+      r.appendChild(h2);
+      h2.attachShadow({ mode: 'open' });
+    });
+    const until = async fn => {
+      for (let i = 0; i < 60 && !fn(); i++) await new Promise(r => setTimeout(r, 10));
+      assert.ok(fn());
+    };
+    await until(() => ev.attrMod.some(e => e.name === 'data-a' && e.value === '2') &&
+      ev.attrRem.some(e => e.name === 'data-a') &&
+      ev.charData.some(e => e.characterData === 'bye') &&
+      ev.inserted.some(e => e.node?.nodeName === 'SPAN') &&
+      ev.removed.length >= 1 &&
+      ev.shadowPush.some(e => e.root?.shadowRootType === 'open'));
+
+    // Inspected node ($0) clears on navigation.
+    const { root: r2 } = await c.send('DOM.getDocument', { depth: 1 });
+    const { nodeId: p1Id } = await c.send('DOM.querySelector', { nodeId: r2.nodeId, selector: '#p1' });
+    await c.send('DOM.setInspectedNode', { nodeId: p1Id });
+    const beforeNav = await c.send('Runtime.evaluate', { expression: '$0?.id', includeCommandLineAPI: true, returnByValue: true });
+    assert.equal(beforeNav.result.value, 'p1');
+    await page.goto(base + '/');
+    const afterNav = await c.send('Runtime.evaluate', { expression: '$0 === undefined', includeCommandLineAPI: true, returnByValue: true });
+    assert.equal(afterNav.result.value, true);
+  } finally { await c.detach(); }
+};
+
+T.inspectorCssFull = async ({ page, context }) => {
+  const srv = createServer((req, res) => {
+    if (req.url === '/imp.css') {
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end('.box { letter-spacing: 2px; }');
+    } else if (req.url === '/linked.css') {
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end('@import "/imp.css";\n.box { opacity: 0.9; }');
+    } else {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<!doctype html>
+        <link rel="stylesheet" href="/linked.css">
+        <style>
+          @layer base, theme;
+          @layer theme { .box { color: green; } }
+          @layer base { #target.box { color: blue; } }
+          .wrap { container-type: inline-size; width: 300px; }
+          @container (min-width: 200px) { .box { font-size: 20px; } }
+          @scope (.outer) to (.stop) { .box { padding: 4px; } }
+          .parent { & .box { margin: 5px; } }
+          .box::before { content: "x"; color: orange; }
+          .box:hover { z-index: 9; }
+        </style>
+        <div class="outer parent wrap"><div id="target" class="box">text</div></div>
+        <div id="shost"></div>
+        <script>
+          const cs = new CSSStyleSheet();
+          cs.replaceSync('.box { border-width: 2px; }');
+          document.adoptedStyleSheets = [cs];
+          const sr = shost.attachShadow({ mode: 'open' });
+          sr.innerHTML = '<style>:host { display: block; } .in { color: purple; }</style><span class="in">s</span>';
+        </script>`);
+    }
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}/`;
+  const c = await context.newCDPSession(page);
+  const added = [], changed = [];
+  c.on('CSS.styleSheetAdded', ({ header }) => added.push(header));
+  c.on('CSS.styleSheetChanged', e => changed.push(e.styleSheetId));
+  try {
+    await c.send('DOM.enable');
+    await c.send('CSS.enable');
+    await page.goto(url);
+    const { root } = await c.send('DOM.getDocument', { depth: -1, pierce: true });
+    const find = (n, pred) => {
+      if (!n) return null;
+      if (pred(n)) return n;
+      for (const k of ['children', 'shadowRoots']) if (n[k]) for (const ch of n[k]) { const r = find(ch, pred); if (r) return r; }
+      return null;
+    };
+    const target = find(root, n => n.attributes?.includes('target'));
+    const shadowSpan = find(root, n => n.nodeName === 'SPAN' && n.attributes?.includes('in'));
+    const ms = await c.send('CSS.getMatchedStylesForNode', { nodeId: target.nodeId });
+
+    // UA rules present before author rules.
+    assert.ok(ms.matchedCSSRules.some(m => m.rule.origin === 'user-agent'));
+    const firstAuth = ms.matchedCSSRules.findIndex(m => m.rule.origin === 'regular');
+    assert.ok(firstAuth > 0);
+
+    // Cascade order: @layer base (#target.box) comes BEFORE @layer theme (.box) despite higher specificity!
+    const authored = ms.matchedCSSRules.filter(m => m.rule.origin === 'regular');
+    const baseIdx = authored.findIndex(m => m.rule.selectorList.text === '#target.box');
+    const themeIdx = authored.findIndex(m => m.rule.selectorList.text === '.box' && m.rule.style.cssProperties.some(p => p.name === 'color' && p.value === 'green'));
+    assert.ok(baseIdx >= 0 && themeIdx >= 0 && baseIdx < themeIdx, `layer order: base=${baseIdx}, theme=${themeIdx}`);
+
+    // Imported, linked, constructed, container, scope, nested, pseudo-element rules all matched.
+    assert.ok(authored.some(m => m.rule.style.cssProperties.some(p => p.name === 'letter-spacing')));
+    assert.ok(authored.some(m => m.rule.style.cssProperties.some(p => p.name === 'opacity')));
+    assert.ok(authored.some(m => m.rule.style.cssProperties.some(p => p.name === 'border-width')));
+    assert.ok(authored.some(m => m.rule.containerQueries?.length));
+    assert.ok(authored.some(m => m.rule.scopes?.length));
+    assert.ok(authored.some(m => m.rule.style.shorthandEntries?.some(s => s.name === 'padding')));
+    assert.ok(authored.some(m => m.rule.style.shorthandEntries?.some(s => s.name === 'margin')));
+    assert.ok(authored.every(m => m.rule.style.range && m.rule.selectorList.selectors[0].range));
+    assert.ok(ms.pseudoElements?.some(p => p.pseudoType === 'before' && p.matches.length >= 1));
+
+    // Shadow DOM styles matched on shadow descendant.
+    const sms = await c.send('CSS.getMatchedStylesForNode', { nodeId: shadowSpan.nodeId });
+    assert.ok(sms.matchedCSSRules.some(m => m.rule.origin === 'regular' && m.rule.selectorList.text === '.in'));
+
+    // Constructed sheet replaceSync updates getStyleSheetText.
+    const constructedHeader = added.find(h => h.isConstructed);
+    assert.ok(constructedHeader);
+    await page.evaluate(() => document.adoptedStyleSheets[0].replaceSync('.box { border-width: 7px; }'));
+    const updatedConstructed = await c.send('CSS.getStyleSheetText', { styleSheetId: constructedHeader.styleSheetId });
+    assert.match(updatedConstructed.text, /7px/);
+
+    // Live edits: setStyleTexts, addRule, createStyleSheet, forcePseudoState.
+    const opacityRule = authored.find(m => m.rule.style.cssProperties.some(p => p.name === 'opacity')).rule;
+    await c.send('CSS.setStyleTexts', { edits: [{ styleSheetId: opacityRule.styleSheetId, range: opacityRule.style.range, text: ' opacity: 0.25; ' }] });
+    assert.equal(await page.evaluate(() => getComputedStyle(target).opacity), '0.25');
+
+    const { frameTree } = await c.send('Page.getFrameTree');
+    const { styleSheetId: inspId } = await c.send('CSS.createStyleSheet', { frameId: frameTree.frame.id });
+    await c.send('CSS.addRule', { styleSheetId: inspId, ruleText: '#target { tab-size: 12; }', location: { startLine: 0, startColumn: 0, endLine: 0, endColumn: 0 } });
+    assert.equal(await page.evaluate(() => getComputedStyle(target).tabSize), '12');
+
+    await c.send('CSS.forcePseudoState', { nodeId: target.nodeId, forcedPseudoClasses: ['hover'] });
+    assert.equal(await page.evaluate(() => getComputedStyle(target).zIndex), '9');
+    await c.send('CSS.forcePseudoState', { nodeId: target.nodeId, forcedPseudoClasses: [] });
+    assert.equal(await page.evaluate(() => getComputedStyle(target).zIndex), 'auto');
+  } finally {
+    await c.detach();
+    srv.close();
+  }
+};
+
+T.inspectorGeometryAndOverlay = async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 240 });
+  await page.setContent(`<!doctype html>
+    <style>
+      body { margin: 0; background: #ffffff; }
+      #rot {
+        position: absolute; left: 100px; top: 80px; width: 100px; height: 40px;
+        transform: rotate(45deg); background: #eeeeee;
+      }
+      #rot.big { width: 120px; }
+    </style>
+    <div id="rot"></div>`);
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('DOM.enable');
+    await c.send('CSS.enable');
+    await c.send('Overlay.enable');
+    const { root } = await c.send('DOM.getDocument', { depth: -1 });
+    const { nodeId } = await c.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#rot' });
+    const { model } = await c.send('DOM.getBoxModel', { nodeId });
+    const { quads } = await c.send('DOM.getContentQuads', { nodeId });
+    assert.equal(model.width, 100);
+    assert.equal(model.height, 40);
+    // Transformed quad is rotated: corner 0 and corner 1 must NOT share y!
+    const q = model.border;
+    assert.ok(Math.abs(q[1] - q[3]) > 20, `expected rotated border quad, got ${JSON.stringify(q)}`);
+    assert.ok(Math.abs(quads[0][1] - quads[0][3]) > 20, `expected rotated content quad, got ${JSON.stringify(quads[0])}`);
+
+    if (!real) {
+      const capture = async mark => {
+        const { data } = await c.send('Page.captureScreenshot', { format: 'png', includeOverlay: mark });
+        return colors(Buffer.from(data, 'base64'), 320, 240);
+      };
+      const clean = await capture(false);
+      await c.send('Overlay.highlightNode', { nodeId, highlightConfig: { contentColor: { r: 255, g: 0, b: 0, a: 0.5 } } });
+      const withOverlay = await capture(true);
+      const px = (buf, x, y) => buf.readUIntBE(3 * (y * 320 + x), 3);
+      // Center of rotated element (150, 100) MUST be highlighted; top-left of AABB (105, 55) is outside rotated quad and stays white!
+      assert.notEqual(px(withOverlay, 150, 100), px(clean, 150, 100));
+      assert.equal(px(withOverlay, 105, 55), 0xffffff);
+      // Subsequent ordinary screenshot must NOT leak overlay pixels!
+      assert.ok(clean.equals(await capture(false)));
+      await c.send('Overlay.hideHighlight');
+    }
+
+    // Track computed style updates across class change.
+    const updates = [];
+    c.on('CSS.computedStyleUpdated', e => updates.push(e.nodeId));
+    await c.send('CSS.trackComputedStyleUpdatesForNode', { nodeId });
+    await page.evaluate(() => document.getElementById('rot').classList.add('big'));
+    for (let i = 0; i < 40 && !updates.length; i++) await new Promise(r => setTimeout(r, 15));
+    assert.ok(updates.includes(nodeId));
+  } finally { await c.detach(); }
+};
+
+T.isolatedWorlds = async ({ page, context }) => {
+  await page.setContent('<div id="box">hi</div>');
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('Page.enable');
+    await c.send('Runtime.enable');
+    const { frameTree } = await c.send('Page.getFrameTree');
+    const frameId = frameTree.frame.id;
+    const { executionContextId: alpha } = await c.send('Page.createIsolatedWorld', { frameId, worldName: 'alpha' });
+    const { executionContextId: beta } = await c.send('Page.createIsolatedWorld', { frameId, worldName: 'beta' });
+    assert.notEqual(alpha, beta);
+    const ev = async (expression, contextId) => {
+      const r = await c.send('Runtime.evaluate', { expression, ...(contextId ? { contextId } : {}), returnByValue: true });
+      assert.ok(!r.exceptionDetails, r.exceptionDetails?.exception?.description);
+      return r.result.value;
+    };
+    // Global lexical (let/const), global properties, and DOM expandos must stay isolated across main, alpha, and beta.
+    await ev('let secret = "main"; const tag = "M"; window.shared = "main-w"; document.getElementById("box")._k = "main-exp";');
+    await ev('let secret = "alpha"; const tag = "A"; window.shared = "alpha-w"; document.getElementById("box")._k = "alpha-exp";', alpha);
+    await ev('let secret = "beta"; const tag = "B"; window.shared = "beta-w"; document.getElementById("box")._k = "beta-exp";', beta);
+    assert.deepEqual(await ev('[secret, tag, window.shared, document.getElementById("box")._k]'), ['main', 'M', 'main-w', 'main-exp']);
+    assert.deepEqual(await ev('[secret, tag, window.shared, document.getElementById("box")._k]', alpha), ['alpha', 'A', 'alpha-w', 'alpha-exp']);
+    assert.deepEqual(await ev('[secret, tag, window.shared, document.getElementById("box")._k]', beta), ['beta', 'B', 'beta-w', 'beta-exp']);
+
+    // Per-world bindings must not overwrite each other.
+    const calls = [];
+    c.on('Runtime.bindingCalled', e => calls.push([e.name, e.payload, e.executionContextId]));
+    await c.send('Runtime.addBinding', { name: 'report', executionContextName: 'alpha' });
+    await c.send('Runtime.addBinding', { name: 'report', executionContextName: 'beta' });
+    await ev('report("from-alpha")', alpha);
+    await ev('report("from-beta")', beta);
+    assert.equal(await ev('typeof report'), 'undefined');
+    assert.deepEqual(calls, [['report', 'from-alpha', alpha], ['report', 'from-beta', beta]]);
+
+    // Per-world init scripts run only in their named world after navigation.
+    await c.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.initTag = "A-init";', worldName: 'alpha' });
+    await c.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.initTag = "B-init";', worldName: 'beta' });
+    await page.goto(base + '/app');
+    const { frameTree: ft2 } = await c.send('Page.getFrameTree');
+    const { executionContextId: alpha2 } = await c.send('Page.createIsolatedWorld', { frameId: ft2.frame.id, worldName: 'alpha' });
+    const { executionContextId: beta2 } = await c.send('Page.createIsolatedWorld', { frameId: ft2.frame.id, worldName: 'beta' });
+    assert.equal(await ev('typeof window.initTag'), 'undefined');
+    assert.equal(await ev('window.initTag', alpha2), 'A-init');
+    assert.equal(await ev('window.initTag', beta2), 'B-init');
+  } finally { await c.detach(); }
+};
+
+T.debuggerBreakpointsAndStepping = async ({ page, context }) => {
+  const dbg = await context.newCDPSession(page);
+  const runner = await context.newCDPSession(page);
+  try {
+    await dbg.send('Debugger.enable');
+    const vendorSrc = 'function vendorWrap(fn) {\n  return fn();\n}\n//# sourceURL=vendor-lib.js';
+    const appSrc = [
+      'function helper(x) {',
+      '  let y = x + 1;',
+      '  return y * 2;',
+      '}',
+      'function runLoop() {',
+      '  let sum = 0;',
+      '  for (let i = 0; i < 5; i++) {',
+      '    sum += i;',
+      '  }',
+      '  let v = vendorWrap(() => helper(sum));',
+      '  return v;',
+      '}',
+      '//# sourceURL=step-test.js',
+    ].join('\n');
+    const parsed = new Map();
+    const waitScript = url => new Promise(resolve => {
+      if (parsed.has(url)) return resolve(parsed.get(url));
+      const onP = e => { if (e.url) parsed.set(e.url, e); if (e.url === url) { dbg.off('Debugger.scriptParsed', onP); resolve(e); } };
+      dbg.on('Debugger.scriptParsed', onP);
+    });
+    const vendorP = waitScript('vendor-lib.js');
+    const appP = waitScript('step-test.js');
+    await runner.send('Runtime.evaluate', { expression: vendorSrc });
+    await runner.send('Runtime.evaluate', { expression: appSrc });
+    await vendorP;
+    const appScript = await appP;
+    assert.ok(appScript, 'step-test.js not reported via scriptParsed');
+
+    // getPossibleBreakpoints returns executable locations.
+    const possible = await dbg.send('Debugger.getPossibleBreakpoints', {
+      start: { scriptId: appScript.scriptId, lineNumber: 0, columnNumber: 0 },
+      end: { scriptId: appScript.scriptId, lineNumber: 12, columnNumber: 0 },
+    });
+    assert.ok(possible.locations.length >= 4);
+
+    // Conditional breakpoint inside loop stops only when i === 3.
+    const condBp = await dbg.send('Debugger.setBreakpointByUrl', {
+      url: 'step-test.js', lineNumber: 7, condition: 'i === 3',
+    });
+    assert.ok(condBp.locations.length >= 1);
+    const waitPause = () => new Promise(r => dbg.once('Debugger.paused', r));
+    let pauseP = waitPause();
+    let evalP = runner.send('Runtime.evaluate', { expression: 'runLoop()', returnByValue: true });
+    let ev = await pauseP;
+    assert.ok(ev.hitBreakpoints.includes(condBp.breakpointId));
+    assert.equal(ev.callFrames[0].location.lineNumber, 7);
+    const iVal = await dbg.send('Debugger.evaluateOnCallFrame', { callFrameId: ev.callFrames[0].callFrameId, expression: 'i', returnByValue: true });
+    assert.equal(iVal.result.value, 3);
+
+    // Remove conditional breakpoint and step over to line 9, then stepInto skipping blackboxed vendor-lib.js!
+    await dbg.send('Debugger.removeBreakpoint', { breakpointId: condBp.breakpointId });
+    await dbg.send('Debugger.setBlackboxPatterns', { patterns: ['vendor-lib\\.js$'], skipAnonymous: true });
+    const line9Bp = await dbg.send('Debugger.setBreakpoint', { location: { scriptId: appScript.scriptId, lineNumber: 9, columnNumber: 0 } });
+    pauseP = waitPause();
+    await dbg.send('Debugger.resume');
+    ev = await pauseP;
+    assert.equal(ev.callFrames[0].location.lineNumber, 9);
+    await dbg.send('Debugger.removeBreakpoint', { breakpointId: line9Bp.breakpointId });
+
+    // stepInto on vendorWrap(() => helper(sum)) skips vendor-lib.js and enters helper or callback in step-test.js.
+    for (let s = 0; s < 6; s++) {
+      if (ev.callFrames[0].functionName === 'helper') break;
+      pauseP = waitPause();
+      await dbg.send('Debugger.stepInto');
+      ev = await pauseP;
+      assert.notEqual(ev.callFrames[0].url, 'vendor-lib.js');
+    }
+    assert.equal(ev.callFrames[0].functionName, 'helper');
+    // stepOut leaves helper back to runLoop/arrow.
+    pauseP = waitPause();
+    await dbg.send('Debugger.stepOut');
+    ev = await pauseP;
+    assert.notEqual(ev.callFrames[0].functionName, 'helper');
+    await dbg.send('Debugger.resume');
+    assert.equal((await evalP).result.value, 22);
+
+    // Debugger.pause stops at the next script statement (clear skipAnonymous first).
+    await dbg.send('Debugger.setBlackboxPatterns', { patterns: [], skipAnonymous: false });
+    await dbg.send('Debugger.pause');
+    pauseP = waitPause();
+    const p2 = runner.send('Runtime.evaluate', { expression: 'let q = 99; q + 1;', returnByValue: true });
+    ev = await pauseP;
+    assert.ok(ev.callFrames.length >= 1);
+    await dbg.send('Debugger.resume');
+    assert.equal((await p2).result.value, 100);
+  } finally {
+    await dbg.detach().catch(() => {});
+    await runner.detach().catch(() => {});
+  }
+};
+
+T.debuggerScopesAndEval = async ({ page, context }) => {
+  const dbg = await context.newCDPSession(page);
+  const dbg2 = await context.newCDPSession(page);
+  const runner = await context.newCDPSession(page);
+  try {
+    await dbg.send('Debugger.enable');
+    const code = [
+      'let topLet = 5;',
+      'function outer(a) {',
+      '  let captured = 10;',
+      '  function inner(b) {',
+      '    let localVar = a + b;',
+      '    {',
+      '      let blockVar = 3;',
+      '      debugger;',
+      '      return localVar + captured + blockVar + topLet + this.extra;',
+      '    }',
+      '  }',
+      '  return inner.call({ extra: 1 }, 4);',
+      '}',
+      'outer(2);',
+      '//# sourceURL=scopes.js',
+    ].join('\n');
+    const waitPause = c => new Promise(r => c.once('Debugger.paused', r));
+    const p1 = waitPause(dbg);
+    const evalP = runner.send('Runtime.evaluate', { expression: code, returnByValue: true });
+    const ev = await p1;
+    const top = ev.callFrames[0];
+    assert.equal(top.functionName, 'inner');
+    assert.ok(top.this.objectId, 'expected remote objectId for this');
+    const scopes = top.scopeChain;
+    const blockIdx = scopes.findIndex(s => s.type === 'block');
+    const localIdx = scopes.findIndex(s => s.type === 'local');
+    const closureIdx = scopes.findIndex(s => s.type === 'closure');
+    assert.ok(blockIdx >= 0 && localIdx >= 0 && closureIdx >= 0, `unexpected scopes: ${scopes.map(s => s.type)}`);
+
+    const propsOf = async objId => {
+      const { result } = await dbg.send('Runtime.getProperties', { objectId: objId });
+      return Object.fromEntries(result.map(p => [p.name, p.value?.value]));
+    };
+    assert.equal((await propsOf(scopes[blockIdx].object.objectId)).blockVar, 3);
+    assert.equal((await propsOf(scopes[localIdx].object.objectId)).localVar, 6);
+    assert.equal((await propsOf(scopes[closureIdx].object.objectId)).captured, 10);
+    assert.equal((await propsOf(top.this.objectId)).extra, 1);
+
+    // evaluateOnCallFrame on top frame and caller frame.
+    const rTop = await dbg.send('Debugger.evaluateOnCallFrame', {
+      callFrameId: top.callFrameId, expression: 'localVar + captured + blockVar + this.extra', returnByValue: true,
+    });
+    assert.equal(rTop.result.value, 20);
+    const caller = ev.callFrames.find(f => f.functionName === 'outer');
+    assert.ok(caller);
+    const rCaller = await dbg.send('Debugger.evaluateOnCallFrame', {
+      callFrameId: caller.callFrameId, expression: 'a + captured', returnByValue: true,
+    });
+    assert.equal(rCaller.result.value, 12);
+
+    // setVariableValue mutates live local & closure variables!
+    await dbg.send('Debugger.setVariableValue', {
+      callFrameId: top.callFrameId, scopeNumber: localIdx, variableName: 'localVar', newValue: { value: 100 },
+    });
+    await dbg.send('Debugger.setVariableValue', {
+      callFrameId: top.callFrameId, scopeNumber: closureIdx, variableName: 'captured', newValue: { value: 20 },
+    });
+
+    // Late second client enabling Debugger while paused joins and holds pause when first detaches.
+    const latePause = waitPause(dbg2);
+    await dbg2.send('Debugger.enable');
+    if (!real) {
+      const ev2 = await latePause;
+      assert.equal(ev2.callFrames[0].functionName, 'inner');
+      await dbg.detach();
+      await dbg2.send('Debugger.resume');
+    } else {
+      await dbg.send('Debugger.resume');
+      await dbg.detach();
+    }
+    // 100 (localVar) + 20 (captured) + 3 (blockVar) + 5 (topLet) + 1 (this.extra) = 129
+    assert.equal((await evalP).result.value, 129);
+
+    // Explicit Promise.reject pauses under uncaught exception pause mode.
+    await dbg2.send('Debugger.setPauseOnExceptions', { state: 'uncaught' });
+    const rejPause = waitPause(dbg2);
+    const rejEval = runner.send('Runtime.evaluate', { expression: 'Promise.reject(new Error("explicit-rej")); 0' });
+    const rejEv = await rejPause;
+    assert.equal(rejEv.reason, 'promiseRejection');
+    assert.match(rejEv.data.description, /explicit-rej/);
+    await dbg2.send('Debugger.resume');
+    await rejEval;
+    await dbg2.send('Debugger.setPauseOnExceptions', { state: 'none' });
+  } finally {
+    await dbg.detach().catch(() => {});
+    await dbg2.detach().catch(() => {});
+    await runner.detach().catch(() => {});
+  }
+};
+
+T.debuggerSourcesAndAsyncStacks = async ({ page, context }) => {
+  await page.goto(base + '/app');
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('Runtime.enable');
+    await c.send('Debugger.enable');
+    await c.send('Runtime.setAsyncCallStackDepth', { maxDepth: 8 });
+    const parsed = [], failed = [], logs = [];
+    c.on('Debugger.scriptParsed', e => parsed.push(e));
+    c.on('Debugger.scriptFailedToParse', e => failed.push(e));
+    c.on('Runtime.consoleAPICalled', e => logs.push(e));
+
+    // scriptFailedToParse on syntax error.
+    await c.send('Runtime.evaluate', { expression: 'const = ;\n//# sourceURL=bad-syntax.js' });
+    assert.ok(failed.some(e => e.url === 'bad-syntax.js'), 'expected scriptFailedToParse for bad-syntax.js');
+    assert.ok(!parsed.some(e => e.url === 'bad-syntax.js'));
+
+    // Dynamic eval with sourceURL emits scriptParsed and populates real scriptId in console stackTrace.
+    await c.send('Runtime.evaluate', { expression: 'eval("function dynTrace(){ console.trace(\'from-dyn\'); } dynTrace();\\n//# sourceURL=dyn-eval.js")' });
+    const dynScript = parsed.find(e => e.url === 'dyn-eval.js');
+    assert.ok(dynScript, 'expected scriptParsed for dynamic eval');
+    assert.match((await c.send('Debugger.getScriptSource', { scriptId: dynScript.scriptId })).scriptSource, /dynTrace/);
+    const dynLog = logs.find(e => e.type === 'trace' && e.args[0]?.value === 'from-dyn');
+    assert.ok(dynLog);
+    assert.equal(dynLog.stackTrace.callFrames[0].scriptId, dynScript.scriptId);
+
+    // Async stack across async/await, queueMicrotask, fetch, and postMessage + Debugger.paused.asyncStackTrace.
+    const asyncSrc = [
+      'async function leafAsync() {',
+      '  await Promise.resolve();',
+      '  console.trace("await-chain");',
+      '  debugger;',
+      '}',
+      'async function midAsync() {',
+      '  await Promise.resolve();',
+      '  await leafAsync();',
+      '}',
+      'function startFetchChain() {',
+      '  fetch("/app").then(() => queueMicrotask(() => window.postMessage("go", "*")));',
+      '}',
+      'window.addEventListener("message", () => { midAsync(); });',
+      'startFetchChain();',
+      '//# sourceURL=async-chain.js',
+    ].join('\n');
+    const pauseP = new Promise(r => c.once('Debugger.paused', r));
+    await c.send('Runtime.evaluate', { expression: asyncSrc });
+    const pausedEv = await pauseP;
+    const chainNames = [];
+    for (let st = pausedEv.asyncStackTrace; st; st = st.parent) {
+      chainNames.push(st.description);
+      for (const f of st.callFrames) if (f.functionName) chainNames.push(f.functionName);
+    }
+    assert.ok(pausedEv.asyncStackTrace, 'expected asyncStackTrace on Debugger.paused');
+    assert.ok(chainNames.includes('midAsync'), `missing midAsync in asyncStackTrace: ${JSON.stringify(chainNames)}`);
+    await c.send('Debugger.resume');
+
+    const traceLog = logs.find(e => e.type === 'trace' && e.args[0]?.value === 'await-chain');
+    assert.ok(traceLog?.stackTrace?.parent, 'expected async parent stack on console.trace');
+    const traceAll = [];
+    for (let st = traceLog.stackTrace; st; st = st.parent) {
+      if (st.description) traceAll.push(st.description);
+      for (const f of st.callFrames) if (f.functionName) traceAll.push(f.functionName);
+    }
+    assert.ok(traceAll.includes('midAsync') && traceAll.includes('postMessage'),
+      `expected async await+postMessage stack, got ${JSON.stringify(traceAll)}`);
+    if (!real) assert.ok(traceAll.includes('startFetchChain'),
+      `expected Goose fetch->microtask->postMessage->await stack, got ${JSON.stringify(traceAll)}`);
+  } finally { await c.detach(); }
 };
 
 // ---------------------------------------------------------------- runner

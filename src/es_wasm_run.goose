@@ -204,7 +204,7 @@ fn w_table_grow(es: Es&, x: i64, n: u64, v: u64) -> i64 {
 fn w_mem_new(es: Es&, l: WLim) -> i64 {
     let n = (l.lo as! i64) * 65536;
     es.w_mems.push(WMem { start: es.bytes.len, len: n, cap: n, hi: l.hi, has: l.has, big: l.big, shared: l.shared });
-    es.bytes.resize(es.bytes.len + n, 0);
+    bytes_grow_zero(es, n);
     return es.w_mems.len - 1;
 }
 fn w_mem_grow(es: Es&, x: i64, n: u64) -> i64 {
@@ -216,12 +216,12 @@ fn w_mem_grow(es: Es&, x: i64, n: u64) -> i64 {
     let now = m.len + (n as! i64) * 65536;
     if now > 2147483648 { return -1; }
     if now > m.cap {
-        if m.start + m.cap == es.bytes.len { es.bytes.resize(m.start + now, 0); es.w_mems[x].cap = now; }
+        if m.start + m.cap == es.bytes.len { bytes_grow_zero(es, now - m.cap); es.w_mems[x].cap = now; }
         else {
             let cap = min(max(now, m.cap + m.cap / 2), (most as! i64) * 65536);
             let at = es.bytes.len;
-            es.bytes.resize(at + cap, 0);
-            for i in m.len { es.bytes[at + i] = es.bytes[m.start + i]; }
+            bytes_grow_zero(es, cap);
+            if m.len > 0 { es.bytes[at..at + m.len].copy_from(es.bytes[m.start..m.start + m.len]); }
             es.w_mems[x].start = at;
             es.w_mems[x].cap = cap;
         }
@@ -311,7 +311,7 @@ recursive fn w_fn_js(es: Es&, f: i64) -> Val, bool {
 }
 fn w_obj_js(es: Es&, o: i64) -> Val {
     if es.w_objs[o].js >= 0 { return v_obj(es.w_objs[o].js); }
-    let j = obj_new(es, -1, OC_PLAIN);
+    let j = obj_new(es, -1, OC_WASM_OBJ);
     es.objs[j].extensible = false;
     es.w_objs[o].js = j;
     es.w_obj_of.insert(j, o);
@@ -421,10 +421,45 @@ fn w_frame(es: Es&, f: WFrame) {
 }
 // Call a function of scripts; its arguments are the top of the stack up to
 // w_sp, and the results come in their place.
+recursive fn w_suspend_err(es: Es&, msg: const u8[:]) {
+    let v, ok = call2(es, v_obj(realm_w_hook(es, 0)), v_undef(), v_str(str_new(es, msg)), v_int(1));
+    if ok { es.exc = v; }
+}
+recursive fn w_host_return(es: Es&, fid: i64, at: i64, r: Val) -> bool {
+    let f = es.w_fns[fid];
+    let t = es.w_types[f.ty];
+    if t.nr == 0 { return true; }
+    if es.w_st.len < at + f.rs + 16 { es.w_st.resize(at + f.rs + 4096, 0); }
+    if t.nr == 1 {
+        let x, ok2 = w_from_js(es, es.w_pool[t.start + t.np], r);
+        if !ok2 { return false; }
+        es.w_st[at] = x;
+        return true;
+    }
+    let mark = es.sp;
+    // several results come as an iterable
+    let l, ok3 = call2(es, v_obj(realm_w_hook(es, 3)), v_undef(), r, v_int(t.nr));
+    if !ok3 { return false; }
+    push(es, l);
+    var slot = at;
+    for i in t.nr {
+        let p = es.w_pool[t.start + t.np + i];
+        let x, ok4 = w_from_js(es, p, el_get(es, l.r, i));
+        if !ok4 { es.sp = mark; return false; }
+        es.w_st[slot] = x;
+        slot += w_wide(p);
+    }
+    es.sp = mark;
+    return true;
+}
 recursive fn w_host(es: Es&, fid: i64) -> bool {
     let f = es.w_fns[fid];
     let t = es.w_types[f.ty];
     let at = es.w_sp - f.ps;
+    if f.suspending && !es.w_can_suspend {
+        w_suspend_err(es, "trying to suspend JS frames");
+        return false;
+    }
     let mark = es.sp;
     push(es, f.host);
     push(es, v_undef());
@@ -436,30 +471,36 @@ recursive fn w_host(es: Es&, fid: i64) -> bool {
         push(es, v);
         slot += w_wide(p);
     }
+    let prev_susp = es.w_can_suspend;
+    es.w_can_suspend = false;
     let r, ok = call_at(es, mark + 2, t.np);
+    es.w_can_suspend = prev_susp;
     if !ok { return false; }
-    if t.nr == 0 { return true; }
-    if es.w_st.len < at + f.rs + 16 { es.w_st.resize(at + f.rs + 4096, 0); }
-    if t.nr == 1 {
-        let x, ok2 = w_from_js(es, es.w_pool[t.start + t.np], r);
-        if !ok2 { return false; }
-        es.w_st[at] = x;
+    if f.suspending {
+        es.w_suspended = true;
+        es.w_susp_val = r;
         return true;
     }
-    // several results come as an iterable
-    let l, ok3 = call2(es, v_obj(realm_w_hook(es, 3)), v_undef(), r, v_int(t.nr));
-    if !ok3 { return false; }
-    push(es, l);
-    slot = at;
-    for i in t.nr {
-        let p = es.w_pool[t.start + t.np + i];
-        let x, ok4 = w_from_js(es, p, el_get(es, l.r, i));
-        if !ok4 { es.sp = mark; return false; }
-        es.w_st[slot] = x;
-        slot += w_wide(p);
+    return w_host_return(es, fid, at, r);
+}
+fn w_save_susp(es: Es&, floor: i64, st_floor: i64, fid: i64, tail: bool, from_reg: bool, call_sp: i64) {
+    let st0 = es.w_susp_st.len;
+    let st_len = call_sp - st_floor;
+    if st_len > 0 { es.w_susp_st.append(es.w_st[st_floor..call_sp]); }
+    let fr0 = es.w_susp_fr.len;
+    let fr_len = es.w_fp - floor;
+    for i in fr_len {
+        var fr = es.w_fr[floor + i];
+        fr.base -= st_floor;
+        es.w_susp_fr.push(fr);
     }
-    es.sp = mark;
-    return true;
+    es.w_susps.push(WSusp {
+        active: true, fid: fid, outer_fid: -1, tail: tail, from_reg: from_reg,
+        call_sp_rel: call_sp - st_floor, st0: st0, st_len: st_len, fr0: fr0, fr_len: fr_len,
+    });
+    es.w_susp_id = es.w_susps.len - 1;
+    es.w_fp = floor;
+    es.w_sp = st_floor;
 }
 // Call any function; its arguments are in w_st up to w_sp, and w_sp comes back
 // after the results. False with es.exc set when it throws.
@@ -1557,10 +1598,12 @@ fn w_exec(
                     frame[w_a(ins)] = frame[w_b(ins)];
                     frame[w_c(ins)] = frame[(w_imm(ins) & 255) as! i64];
                 },
-                ROP_ZERO2 => {
-                    frame[w_a(ins)] = 0;
-                    frame[w_b(ins)] = 0;
-                    frame[w_c(ins)] = 0;
+                ROP_LD32_ADD => {
+                    let e = ((frame[w_c(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    let v = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24);
+                    frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) + v) as u64;
                 },
                 ROP_JMP => { pc = w_imm(ins) as! i64; },
                 ROP_BR_NZ => { if frame[w_a(ins)] != 0 { pc = w_imm(ins) as! i64; } },
@@ -1636,9 +1679,50 @@ fn w_exec(
                 ROP_BR_LT_S => { if (frame[w_a(ins)] as! i32) < (frame[w_b(ins)] as! i32) { pc = w_imm(ins) as! i64; } },
                 ROP_STEP_BR_LT_U => {
                     let a = w_a(ins);
-                    let v = ((frame[a] as! u32) + w_s8_c(ins)) as u64;
-                    frame[a] = v;
-                    if v < frame[w_b(ins)] { pc = w_imm(ins) as! i64; }
+                    let b = w_b(ins);
+                    let step = w_s8_c(ins);
+                    let v = ((frame[a] as! u32) + step) as u64;
+                    let lim = frame[b];
+                    let target = w_imm(ins) as! i64;
+                    if v < lim {
+                        if step == 4 && target == pc - 3 && lim <= 0x7FFFFFF8 && (lim as! i64) <= mm.len {
+                            let i0 = mc[target];
+                            let i1 = mc[target + 1];
+                            if ((i0 & 255) as! i64) == ROP_LD32_ADD_ST32 && ((i1 & 255) as! i64) == ROP_I32_XOR_MUL_I {
+                                let dst = w_a(i0);
+                                let st_off = w_imm(i0) as! i64;
+                                let h = w_a(i1);
+                                let b1 = w_b(i1);
+                                let c1 = w_c(i1);
+                                if w_b(i0) == dst && w_c(i0) == a && ((b1 == dst && c1 == h) || (b1 == h && c1 == dst)) &&
+                                    dst != a && dst != b && h != a && h != b && h != dst &&
+                                    st_off >= 0 && (lim as! i64) + st_off <= mm.len {
+                                    var p = v as! i64;
+                                    let end = lim as! i64;
+                                    var acc = frame[dst] as! u32;
+                                    var hval = frame[h] as! u32;
+                                    let mult = w_imm(i1) as! u32;
+                                    while p + 4 <= end {
+                                        let s = mm[p..p + 4];
+                                        acc = acc + ((s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24));
+                                        let d = mm[p + st_off..p + st_off + 4];
+                                        d[0] = acc as! u8; d[1] = (acc >> 8) as! u8; d[2] = (acc >> 16) as! u8; d[3] = (acc >> 24) as! u8;
+                                        hval = (hval ^ acc) * mult;
+                                        p += 4;
+                                    }
+                                    frame[dst] = acc as u64;
+                                    frame[h] = hval as u64;
+                                    frame[a] = p as! u64;
+                                    if (p as! u64) < lim { pc = target; }
+                                    continue;
+                                }
+                            }
+                        }
+                        frame[a] = v;
+                        pc = target;
+                    } else {
+                        frame[a] = v;
+                    }
                 },
                 ROP_STEP_BR_NE => {
                     let a = w_a(ins);
@@ -1740,21 +1824,18 @@ fn w_exec(
                     let s2 = mm[e2..e2 + 4];
                     s2[0] = v2 as! u8; s2[1] = (v2 >> 8) as! u8; s2[2] = (v2 >> 16) as! u8; s2[3] = (v2 >> 24) as! u8;
                 },
-                ROP_ST64_2 => {
-                    let ba = frame[w_a(ins)] & W_LOW32;
-                    let im = w_imm(ins);
-                    let e1 = (ba + (im & 65535)) as! i64;
-                    if e1 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
-                    let v1 = frame[w_b(ins)];
-                    let s1 = mm[e1..e1 + 8];
-                    s1[0] = v1 as! u8; s1[1] = (v1 >> 8) as! u8; s1[2] = (v1 >> 16) as! u8; s1[3] = (v1 >> 24) as! u8;
-                    s1[4] = (v1 >> 32) as! u8; s1[5] = (v1 >> 40) as! u8; s1[6] = (v1 >> 48) as! u8; s1[7] = (v1 >> 56) as! u8;
-                    let e2 = (ba + (im >> 16)) as! i64;
-                    if e2 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
-                    let v2 = frame[w_c(ins)];
-                    let s2 = mm[e2..e2 + 8];
-                    s2[0] = v2 as! u8; s2[1] = (v2 >> 8) as! u8; s2[2] = (v2 >> 16) as! u8; s2[3] = (v2 >> 24) as! u8;
-                    s2[4] = (v2 >> 32) as! u8; s2[5] = (v2 >> 40) as! u8; s2[6] = (v2 >> 48) as! u8; s2[7] = (v2 >> 56) as! u8;
+                ROP_LD32_ADD_ST32 => {
+                    let ptr = frame[w_c(ins)] & W_LOW32;
+                    let e1 = ptr as! i64;
+                    if e1 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let e2 = (ptr + w_imm(ins)) as! i64;
+                    if e2 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e1..e1 + 4];
+                    let v = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24);
+                    let acc = ((frame[w_b(ins)] as! u32) + v) as u64;
+                    frame[w_a(ins)] = acc;
+                    let d = mm[e2..e2 + 4];
+                    d[0] = acc as! u8; d[1] = (acc >> 8) as! u8; d[2] = (acc >> 16) as! u8; d[3] = (acc >> 24) as! u8;
                 },
                 ROP_ST32_IDX2 => {
                     let e = ((((frame[w_a(ins)] + (frame[w_c(ins)] << 2)) & W_LOW32) + w_imm(ins)) as! i64);
@@ -1774,13 +1855,8 @@ fn w_exec(
                     let sd = mm[edst..edst + 4];
                     sd[0] = v as! u8; sd[1] = (v >> 8) as! u8; sd[2] = (v >> 16) as! u8; sd[3] = (v >> 24) as! u8;
                 },
-                ROP_ADD_I_ST32 => {
-                    let v = ((frame[w_c(ins)] as! u32) + w_imm_s16(ins)) as u64;
-                    frame[w_b(ins)] = v;
-                    let e = ((frame[w_a(ins)] & W_LOW32) + (ins >> 48)) as! i64;
-                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
-                    let s = mm[e..e + 4];
-                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                ROP_I32_XOR_MUL_I => {
+                    frame[w_a(ins)] = ((((frame[w_b(ins)] ^ frame[w_c(ins)]) as! u32) * (w_imm(ins) as! u32))) as u64;
                 },
                 ROP_ST64 => {
                     let e = ((frame[w_a(ins)] & W_LOW32) + w_imm(ins)) as! i64;
@@ -2247,6 +2323,35 @@ fn w_exec(
                 ROP_BR_TEST_NZ => { if (frame[w_a(ins)] & w_u16(ins)) != 0 { pc = w_imm(ins) as! i64; } },
                 ROP_I32_ROTL => { let x = frame[w_b(ins)] as! u32; let k = (frame[w_c(ins)] as! u32) & 31; frame[w_a(ins)] = (if k == 0 { x } else { (x << k) | (x >> (32 - k)) }) as u64; },
                 ROP_I32_ROTR => { let x = frame[w_b(ins)] as! u32; let k = (frame[w_c(ins)] as! u32) & 31; frame[w_a(ins)] = (if k == 0 { x } else { (x >> k) | (x << (32 - k)) }) as u64; },
+                ROP_ZERO2 => {
+                    frame[w_a(ins)] = 0;
+                    frame[w_b(ins)] = 0;
+                    frame[w_c(ins)] = 0;
+                },
+                ROP_ST64_2 => {
+                    let ba = frame[w_a(ins)] & W_LOW32;
+                    let im = w_imm(ins);
+                    let e1 = (ba + (im & 65535)) as! i64;
+                    if e1 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v1 = frame[w_b(ins)];
+                    let s1 = mm[e1..e1 + 8];
+                    s1[0] = v1 as! u8; s1[1] = (v1 >> 8) as! u8; s1[2] = (v1 >> 16) as! u8; s1[3] = (v1 >> 24) as! u8;
+                    s1[4] = (v1 >> 32) as! u8; s1[5] = (v1 >> 40) as! u8; s1[6] = (v1 >> 48) as! u8; s1[7] = (v1 >> 56) as! u8;
+                    let e2 = (ba + (im >> 16)) as! i64;
+                    if e2 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v2 = frame[w_c(ins)];
+                    let s2 = mm[e2..e2 + 8];
+                    s2[0] = v2 as! u8; s2[1] = (v2 >> 8) as! u8; s2[2] = (v2 >> 16) as! u8; s2[3] = (v2 >> 24) as! u8;
+                    s2[4] = (v2 >> 32) as! u8; s2[5] = (v2 >> 40) as! u8; s2[6] = (v2 >> 48) as! u8; s2[7] = (v2 >> 56) as! u8;
+                },
+                ROP_ADD_I_ST32 => {
+                    let v = ((frame[w_c(ins)] as! u32) + w_imm_s16(ins)) as u64;
+                    frame[w_b(ins)] = v;
+                    let e = ((frame[w_a(ins)] & W_LOW32) + (ins >> 48)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                },
                 _ => { return WT_UNREACHABLE, fp, 0, 0; },
             }
         } else {
@@ -2260,11 +2365,44 @@ fn w_exec(
 // ------------------------------------------------------------- the machine
 // Run until there are no more than `floor` frames.
 recursive fn w_run(es: Es&, floor: i64) -> bool {
-    var pc = es.w_fr[es.w_fp - 1].pc;
-    var base = es.w_fr[es.w_fp - 1].base;
-    var ins = es.w_insts[es.w_fr[es.w_fp - 1].inst];
-    var sp = base;
-    if es.w_fr[es.w_fp - 1].code >= 0 { sp = base + es.w_codes[es.w_fr[es.w_fp - 1].code].ls; }
+    return w_run_ex(es, floor, 0, -1, -1, 0);
+}
+recursive fn w_run_ex(es: Es&, floor: i64, st_floor: i64, init_sp: i64, init_pc: i64, init_err: i64) -> bool {
+    var pc: i64 = 0;
+    var base: i64 = 0;
+    var ins = WInst {};
+    var sp: i64 = 0;
+    if init_err != 0 {
+        let x = es.w_exns[es.w_thrown];
+        var found: i64 = -1;
+        while es.w_fp > floor && found < 0 {
+            let fr = es.w_fr[es.w_fp - 1];
+            found = w_catcher(es, fr);
+            if found < 0 { es.w_fp -= 1; }
+        }
+        if found < 0 {
+            let xid = es.w_thrown;
+            let v, ok = w_exn_js(es, xid);
+            if ok { es.exc = v; }
+            return false;
+        }
+        let fr = es.w_fr[es.w_fp - 1];
+        base = fr.base;
+        ins = es.w_insts[fr.inst];
+        pc = es.w_code[found + 2];
+        sp = base + es.w_code[found + 4];
+        let kind = es.w_code[found];
+        if (kind & 4) != 0 { es.w_st[sp] = WR_EXN | (es.w_thrown as! u64); sp += 1; }
+        if (kind & 2) == 0 { for i in x.n { es.w_st[sp] = es.w_od[x.start + i]; sp += 1; } }
+        if (kind & 1) != 0 { es.w_st[sp] = WR_EXN | (es.w_thrown as! u64); sp += 1; }
+    } else {
+        pc = if init_pc >= 0 { init_pc } else { es.w_fr[es.w_fp - 1].pc };
+        base = es.w_fr[es.w_fp - 1].base;
+        ins = es.w_insts[es.w_fr[es.w_fp - 1].inst];
+        sp = base;
+        if init_sp >= 0 { sp = init_sp; }
+        else if es.w_fr[es.w_fp - 1].code >= 0 { sp = base + es.w_codes[es.w_fr[es.w_fp - 1].code].ls; }
+    }
     loop {
         // A register frame can call a stack frame and vice versa.
         let top_fr = es.w_fr[es.w_fp - 1];
@@ -2313,7 +2451,7 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
             if st_res == WE_GROW {
                 let mid = es.w_links[ci.mems];
                 let was = w_mem_grow(es, mid, b_out as! u64);
-                es.w_st[a_out] = w32(was as! u64);
+                es.w_st[a_out] = if es.w_mems[mid].big { was as! u64 } else { w32(was as! u64) };
                 continue;
             }
             if st_res == WE_COLD {
@@ -2335,6 +2473,10 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
             if f.code < 0 {
                 es.w_sp = call_sp;
                 if w_host(es, fid) {
+                    if es.w_suspended {
+                        w_save_susp(es, floor, st_floor, fid, tail, true, call_sp);
+                        return true;
+                    }
                     if tail {
                         let caller = es.w_fr[es.w_fp - 1];
                         let rs = f.rs;
@@ -2667,7 +2809,13 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
             es.w_fr[es.w_fp - 1].pc = next;
             if f.code < 0 {
                 es.w_sp = sp;
-                if w_host(es, fid) { sp = sp - f.ps + f.rs; pc = next; }
+                if w_host(es, fid) {
+                    if es.w_suspended {
+                        w_save_susp(es, floor, st_floor, fid, tail, false, sp);
+                        return true;
+                    }
+                    sp = sp - f.ps + f.rs; pc = next;
+                }
                 else {
                     // A tail call has already left the caller's handlers.
                     if tail { es.w_fp -= 1; }
@@ -2977,10 +3125,23 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             }
             return v_int(es.w_links[at + (a2.n as! i64)]), true;
         },
-        1547 => { // wasmFunc(function, type): a function of scripts as one of the machine's
-            let ty = a1.n as! i64;
+        1547 => { // wasmFunc(function, type | params, [results | suspending], [suspending])
+            var ty: i64 = 0;
+            var susp = false;
+            if a1.k == VK_OBJ && a2.k == VK_OBJ {
+                es.v_lt.clear();
+                let np = es.objs[a1.r].el_len;
+                for i in np { es.v_lt.push(el_get(es, a1.r, i).n as! i64); }
+                let nr = es.objs[a2.r].el_len;
+                for i in nr { es.v_lt.push(el_get(es, a2.r, i).n as! i64); }
+                ty = w_make_type(es, np);
+                susp = argc > 3 && truthy(es, a3);
+            } else {
+                ty = a1.n as! i64;
+                susp = argc > 2 && truthy(es, a2);
+            }
             let ps, rs = w_type_slots(es, ty);
-            es.w_fns.push(WFn { ty: ty, host: a0, ps: ps, rs: rs });
+            es.w_fns.push(WFn { suspending: susp, ty: ty, ps: ps, rs: rs, host: a0 });
             return v_int(es.w_fns.len - 1), true;
         },
         1548 => { // wasmFuncOf(value): the number of an exported function, or -1
@@ -2988,7 +3149,15 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             return v_int(-1), true;
         },
         1549 => { return w_fn_js(es, a0.n as! i64); }, // wasmFuncObject(function)
-        1550 => { return w_call_js(es, a0.n as! i64, a1.r); }, // wasmCall(function, arguments)
+        1550 => { // wasmCall(function, arguments[, mode])
+            if argc > 2 {
+                let mode = a2.n as! i64;
+                if mode == 1 { return w_call_promising(es, a0.n as! i64, a1.r); }
+                if mode == 2 { return w_resume(es, a0.n as! i64, false, a1); }
+                if mode == 3 { return w_resume(es, a0.n as! i64, true, a1); }
+            }
+            return w_call_js(es, a0.n as! i64, a1.r);
+        },
         1551 => { // wasmGlobal(type, mutable, value)
             let t = a0.n as! i64;
             var x: u64 = 0;
@@ -3058,12 +3227,53 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
                     if w == 0 { return v_bool(es.w_globs[k].mutable), true; }
                     return v_int(es.w_globs[k].t), true;
                 },
+                4 => {
+                    let t = es.w_types[es.w_tags[k]];
+                    let arr = array_new(es);
+                    for i in t.np { el_push(es, arr, v_int(es.w_pool[t.start + i])); }
+                    return v_obj(arr), true;
+                },
                 5 => { // the type of an import of a function or tag, or of a global
                     if w == 0 { return v_int(es.w_ftypes[k]), true; }
                     if w == 1 { return v_int(es.w_mglobs[k].t), true; }
                     return v_bool(es.w_mglobs[k].mutable), true;
                 },
                 6 => { if w == 0 { return v_int(es.w_mods[k].src), true; } return v_int(es.w_mods[k].len), true; },
+                7 => { // inspect WType: w == 0 => [np, ...params, ...results]; w == 1 => is (ref null (array (mut i16)))
+                    if w == 0 {
+                        let t = es.w_types[k];
+                        let arr = array_new(es);
+                        el_push(es, arr, v_int(t.np));
+                        for i in t.np + t.nr { el_push(es, arr, v_int(es.w_pool[t.start + i])); }
+                        return v_obj(arr), true;
+                    }
+                    if w == 1 {
+                        if k >= 48 && w_null_ok(k) {
+                            let ti = w_heap_of(k) - 16;
+                            let t = es.w_types[ti];
+                            if t.kind == 2 && es.w_pool[t.start] == T_I16 && es.w_pool[t.start + 1] == 1 {
+                                return v_bool(true), true;
+                            }
+                        }
+                        return v_bool(false), true;
+                    }
+                    return v_undef(), true;
+                },
+                8 => { return v_int(es.w_fns[k].ty), true; }, // WFn.ty
+                9 => { // GC (array (mut i16)) helpers: a1=arr, w=0 len | 1 get(a3) | 2 set(a3, a4)
+                    if a1.k != VK_OBJ { return v_int(-1), true; }
+                    let hit = es.w_obj_of.get(a1.r);
+                    if !hit { return v_int(-1), true; }
+                    let oid: i64 = hit;
+                    let ob = es.w_objs[oid];
+                    if w == 0 { return v_int(ob.n), true; }
+                    let idx = a3.n as! i64;
+                    if idx < 0 || idx >= ob.n { return v_int(-1), true; }
+                    if w == 1 { return v_int((es.w_od[ob.start + idx] & 65535) as! i64), true; }
+                    let val = arg(es, ab, argc, 4).n as! i64;
+                    es.w_od[ob.start + idx] = (val as! u64) & 65535;
+                    return v_undef(), true;
+                },
                 _ => { return v_undef(), true; },
             }
             return v_undef(), true;
@@ -3147,6 +3357,29 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     }
     return v_undef(), true;
 }
+// Convert Wasm results at es.w_st[mark..] for function fid back to a JS value.
+recursive fn w_finish_js(es: Es&, fid: i64, mark: i64) -> Val, bool {
+    let f = es.w_fns[fid];
+    let t = es.w_types[f.ty];
+    if t.nr == 0 { return v_undef(), true; }
+    if t.nr == 1 { return w_to_js(es, es.w_pool[t.start + t.np], es.w_st[mark]); }
+    let o = array_new(es);
+    es.w_sp = mark + t.nr;
+    for i in t.nr {
+        let v, ok2 = w_to_js(es, es.w_pool[t.start + t.np + i], es.w_st[mark + i]);
+        if !ok2 { es.w_sp = mark; return v_undef(), false; }
+        el_push(es, o, v);
+    }
+    es.w_sp = mark;
+    return v_obj(o), true;
+}
+fn w_jspi_res(es: Es&, status: i64, v: Val, sid: i64) -> Val, bool {
+    let o = array_new(es);
+    el_push(es, o, v_int(status));
+    el_push(es, o, v);
+    el_push(es, o, v_int(sid));
+    return v_obj(o), true;
+}
 // Call a function for scripts with a list of arguments.
 recursive fn w_call_js(es: Es&, fid: i64, args: i64) -> Val, bool {
     let f = es.w_fns[fid];
@@ -3164,18 +3397,152 @@ recursive fn w_call_js(es: Es&, fid: i64, args: i64) -> Val, bool {
         es.w_st[mark + i] = x;
         es.w_sp = mark + i + 1;
     }
+    let prev_susp = es.w_can_suspend;
+    es.w_can_suspend = false;
     let ok = w_call(es, fid);
+    es.w_can_suspend = prev_susp;
     es.w_sp = mark;
     if !ok { return v_undef(), false; }
-    if t.nr == 0 { return v_undef(), true; }
-    if t.nr == 1 { return w_to_js(es, es.w_pool[t.start + t.np], es.w_st[mark]); }
-    let o = array_new(es);
-    es.w_sp = mark + t.nr;
-    for i in t.nr {
-        let v, ok2 = w_to_js(es, es.w_pool[t.start + t.np + i], es.w_st[mark + i]);
-        if !ok2 { es.w_sp = mark; return v_undef(), false; }
-        el_push(es, o, v);
+    return w_finish_js(es, fid, mark);
+}
+recursive fn w_call_promising(es: Es&, fid: i64, args: i64) -> Val, bool {
+    let f = es.w_fns[fid];
+    let t = es.w_types[f.ty];
+    let mark = es.w_sp;
+    let floor = es.w_fp;
+    let need = mark + f.ps + f.rs + 16;
+    if es.w_st.len < need { es.w_st.resize(need + 4096, 0); }
+    for i in t.np + t.nr { if es.w_pool[t.start + i] == T_V128 { throw_type(es, "type incompatibility when transforming from/to JS"); return v_undef(), false; } }
+    for i in t.np {
+        var v = v_undef();
+        if i < es.objs[args].el_len { v = el_get(es, args, i); }
+        if v.k == VK_HOLE { v = v_undef(); }
+        let x, ok = w_from_js(es, es.w_pool[t.start + i], v);
+        if !ok { es.w_sp = mark; return v_undef(), false; }
+        es.w_st[mark + i] = x;
+        es.w_sp = mark + i + 1;
+    }
+    let prev_susp = es.w_can_suspend;
+    es.w_can_suspend = true;
+    es.w_suspended = false;
+    es.w_susp_id = -1;
+    var ok = false;
+    if f.code < 0 {
+        ok = w_host(es, fid);
+        if ok && es.w_suspended {
+            es.w_susps.push(WSusp { active: true, fid: fid, outer_fid: fid, tail: true, from_reg: false, call_sp_rel: 0, st0: 0, st_len: 0, fr0: 0, fr_len: 0 });
+            es.w_susp_id = es.w_susps.len - 1;
+        }
+    } else if !w_enter(es, fid, es.w_sp) {
+        w_trap(es, WT_STACK);
+    } else {
+        ok = w_run_ex(es, floor, mark, -1, -1, 0);
+    }
+    es.w_can_suspend = prev_susp;
+    if es.w_suspended {
+        let sid = es.w_susp_id;
+        es.w_susps[sid].outer_fid = fid;
+        let sv = es.w_susp_val;
+        es.w_suspended = false;
+        es.w_susp_val = v_undef();
+        es.w_sp = mark;
+        es.w_fp = floor;
+        return w_jspi_res(es, 2, sv, sid);
     }
     es.w_sp = mark;
-    return v_obj(o), true;
+    es.w_fp = floor;
+    if !ok {
+        let e = es.exc;
+        es.exc = v_undef();
+        return w_jspi_res(es, 1, e, -1);
+    }
+    let rv, ok2 = w_finish_js(es, fid, mark);
+    if !ok2 {
+        let e = es.exc;
+        es.exc = v_undef();
+        return w_jspi_res(es, 1, e, -1);
+    }
+    return w_jspi_res(es, 0, rv, -1);
+}
+recursive fn w_resume(es: Es&, sid: i64, is_throw: bool, val: Val) -> Val, bool {
+    let s = es.w_susps[sid];
+    es.w_susps[sid].active = false;
+    let outer_fid = s.outer_fid;
+    let mark = es.w_sp;
+    let floor = es.w_fp;
+    if s.fr_len == 0 {
+        if is_throw { return w_jspi_res(es, 1, val, -1); }
+        let ok = w_host_return(es, s.fid, mark, val);
+        if !ok { let e = es.exc; es.exc = v_undef(); return w_jspi_res(es, 1, e, -1); }
+        let rv, ok2 = w_finish_js(es, outer_fid, mark);
+        if !ok2 { let e = es.exc; es.exc = v_undef(); return w_jspi_res(es, 1, e, -1); }
+        return w_jspi_res(es, 0, rv, -1);
+    }
+    let need = mark + s.st_len + 256;
+    if es.w_st.len < need { es.w_st.resize(need + 4096, 0); }
+    for i in s.st_len { es.w_st[mark + i] = es.w_susp_st[s.st0 + i]; }
+    for i in s.fr_len {
+        var fr = es.w_susp_fr[s.fr0 + i];
+        fr.base += mark;
+        w_frame(es, fr);
+    }
+    let prev_susp = es.w_can_suspend;
+    es.w_can_suspend = true;
+    es.w_suspended = false;
+    es.w_susp_id = -1;
+    let f = es.w_fns[s.fid];
+    var ok = false;
+    var throw_now = is_throw;
+    var throw_val = val;
+    if !throw_now {
+        let at = mark + s.call_sp_rel - f.ps;
+        if !w_host_return(es, s.fid, at, val) {
+            throw_now = true;
+            throw_val = es.exc;
+            es.exc = v_undef();
+        }
+    }
+    if throw_now {
+        if s.tail { es.w_fp -= 1; }
+        es.w_thrown = w_exn_of_js(es, throw_val);
+        ok = w_run_ex(es, floor, mark, -1, -1, -1);
+    } else if s.from_reg && s.tail {
+        let caller = es.w_fr[es.w_fp - 1];
+        let src0 = mark + s.call_sp_rel - f.ps;
+        if src0 != caller.base { for i in f.rs { es.w_st[caller.base + i] = es.w_st[src0 + i]; } }
+        let end_sp = caller.base + f.rs;
+        es.w_fp -= 1;
+        if es.w_fp == floor { ok = true; }
+        else { ok = w_run_ex(es, floor, mark, end_sp, -1, 0); }
+    } else if s.from_reg {
+        ok = w_run_ex(es, floor, mark, -1, -1, 0);
+    } else {
+        let resume_sp = mark + s.call_sp_rel - f.ps + f.rs;
+        ok = w_run_ex(es, floor, mark, resume_sp, es.w_fr[es.w_fp - 1].pc, 0);
+    }
+    es.w_can_suspend = prev_susp;
+    if es.w_suspended {
+        let nsid = es.w_susp_id;
+        es.w_susps[nsid].outer_fid = outer_fid;
+        let sv = es.w_susp_val;
+        es.w_suspended = false;
+        es.w_susp_val = v_undef();
+        es.w_sp = mark;
+        es.w_fp = floor;
+        return w_jspi_res(es, 2, sv, nsid);
+    }
+    es.w_sp = mark;
+    es.w_fp = floor;
+    if !ok {
+        let e = es.exc;
+        es.exc = v_undef();
+        return w_jspi_res(es, 1, e, -1);
+    }
+    let rv, ok2 = w_finish_js(es, outer_fid, mark);
+    if !ok2 {
+        let e = es.exc;
+        es.exc = v_undef();
+        return w_jspi_res(es, 1, e, -1);
+    }
+    return w_jspi_res(es, 0, rv, -1);
 }

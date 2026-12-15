@@ -44,7 +44,7 @@ el('HTMLModElement', 'ins del', 'cite:u dateTime');
 el('HTMLTimeElement', 'time', 'dateTime');
 el('HTMLDataElement', 'data', 'value');
 el('HTMLPictureElement', 'picture');
-el('HTMLSourceElement', 'source', 'src:u srcset sizes media type');
+el('HTMLSourceElement', 'source', 'src:u srcset:v sizes media type');
 el('HTMLTrackElement', 'track', 'src:u kind label srclang');
 el('HTMLMapElement', 'map', 'name');
 el('HTMLAreaElement', 'area', 'alt href:u target');
@@ -56,10 +56,15 @@ el('HTMLObjectElement', 'object', 'data:u type', {
     return d && d.contentType === 'image/svg+xml' ? d : null;
   },
 });
-el('HTMLEmbedElement', 'embed', 'src:u type');
+el('HTMLEmbedElement', 'embed', 'src:u type', {
+  getSVGDocument() {
+    const d = K.frameDocument(this);
+    return d && d.contentType === 'image/svg+xml' ? d : null;
+  },
+});
 el('HTMLMenuElement', 'menu');
 el('HTMLCanvasElement', 'canvas');
-const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', { play() { return Promise.reject(new DOMException('media is not supported', 'NotSupportedError')); }, pause() {}, load() {}, canPlayType() { return ''; }, get paused() { return true; }, get currentTime() { return 0; }, get duration() { return NaN; }, get readyState() { return 0; } });
+const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', { play() { return K.playMedia(this); }, pause() { K.pauseMedia(this); }, load() { K.pauseMedia(this); }, canPlayType() { return ''; }, get paused() { return !this[MEDIA_WAIT]; }, get currentTime() { return 0; }, get duration() { return NaN; }, get readyState() { return 0; } });
 el('HTMLVideoElement', 'video', 'poster:u width:n height:n', null, HTMLMediaElement);
 el('HTMLAudioElement', 'audio', '', null, HTMLMediaElement);
 // Live collections of an element, kept so that asking again gives the same one.
@@ -70,7 +75,7 @@ const rowOf = (list, i, what) => { i = toLong(i); if (i < -1 || i >= list.length
 const tableRows = t => { const out = [], mid = [], end = []; for (const c of $.kids(t, true)) { if ($.ns(c) !== 0) continue; const n = $.name(c); if (n === 'thead') out.push(...kidsNamed(c, 'tr')); else if (n === 'tbody') mid.push(...kidsNamed(c, 'tr')); else if (n === 'tr') mid.push(c); else if (n === 'tfoot') end.push(...kidsNamed(c, 'tr')); } return [...out, ...mid, ...end]; };
 const tablePart = (t, n) => kidsNamed(t, n)[0] || null;
 const setTablePart = (t, n, v) => {
-  if (v !== null && (!$.isNode(v) || $.ns(v) !== 0 || $.name(v) !== n)) { if (v === undefined || !$.isNode(v) || $.kind(v) !== 1 || !/^(thead|tbody|tfoot|caption)$/.test($.name(v))) throw new TypeError(`Failed to set the '${n}' property: the value is not of the right type.`); hierarchy(`Not a ${n} element.`); }
+  if (v !== null && (!$.isNode(v) || $.ns(v) !== 0 || $.name(v) !== n)) { if (v === undefined || !$.isNode(v) || $.kind(v) !== 1 || $.ns(v) !== 0 || !/^(thead|tbody|tfoot|caption)$/.test($.name(v))) throw new TypeError(`Failed to set the '${n}' property: the value is not of the right type.`); hierarchy(`Not a ${n} element.`); }
   const was = tablePart(t, n);
   if (was) removeNode(was);
   if (!v) return;
@@ -124,11 +129,33 @@ K.templateOwner = doc => {
     });
   });
 };
-el('HTMLTemplateElement', 'template', 'shadowRootMode shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b shadowRootCustomElementRegistry', { get content() { const c = $.content(this); if (!c[THOST]) { K.docs = domWatch[4] = true; hide(c, THOST, this); } return c; } });
+el('HTMLTemplateElement', 'template', 'shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b shadowRootCustomElementRegistry', { get content() { const c = $.content(this); if (!c[THOST]) { K.docs = domWatch[4] = true; hide(c, THOST, this); } return c; } });
 el('HTMLSlotElement', 'slot', 'name', {
   assignedNodes(o) { return o && o.flatten ? flattened(this) : slotted(this); },
   assignedElements(o) { return this.assignedNodes(o).filter(n => $.kind(n) === 1); },
-  assign(...nodes) { for (const n of nodes) { if (!$.isNode(n) || ($.kind(n) !== 1 && $.kind(n) !== 3)) throw new TypeError("Failed to execute 'assign' on 'HTMLSlotElement': parameter is not of type 'Node'."); const was = n[INSLOT]; if (was && was[MANUAL]) was[MANUAL] = was[MANUAL].filter(x => x !== n); hide(n, INSLOT, this); } hide(this, MANUAL, [...new Set(nodes)]); const r = $.root(this); if (isRoot(r)) assignSlots(r); },
+  assign(...nodes) {
+    const dirty = new Set();
+    const prev = this[MANUAL] || [];
+    for (const n of nodes) {
+      if (!$.isNode(n) || ($.kind(n) !== 1 && $.kind(n) !== 3)) throw new TypeError("Failed to execute 'assign' on 'HTMLSlotElement': parameter is not of type 'Node'.");
+      const was = n[INSLOT];
+      if (was && was !== this && was[MANUAL]) {
+        was[MANUAL] = was[MANUAL].filter(x => x !== n);
+        const wr = $.root(was);
+        if (isRoot(wr)) dirty.add(wr);
+      }
+      hide(n, INSLOT, this);
+    }
+    const next = [...new Set(nodes)];
+    hide(this, MANUAL, next);
+    $.setSlotNodes(this, next);
+    const r = $.root(this);
+    if (isRoot(r)) dirty.add(r);
+    // Queue the target in tree order with slots that lost nodes. Its
+    // manual list can change even if none of its nodes are rendered.
+    const changed = next.length !== prev.length || next.some((n, i) => n !== prev[i]);
+    for (const root of dirty) assignSlots(root, changed && root === r ? this : null);
+  },
 });
 const INSLOT = $.symbol('manual slot');
 el('HTMLDetailsElement', 'details', 'open:b name');
@@ -139,21 +166,44 @@ el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigi
 el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, get async() { return $.attr(this, 'async') !== null || !!this[FORCE_ASYNC]; }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
 const FORCE_ASYNC = $.symbol('force async');
 const imageInfo = $.symbol('image');
-el('HTMLImageElement', 'img', 'alt src:u srcset sizes useMap:s:usemap crossOrigin:s:crossorigin loading decoding', {
+const imgBoxDim = (el, horiz) => {
+  if ($.connected(el) && $.rects(el).length) {
+    const r = $.rect(el), m = $.metrics(el);
+    const b1 = horiz ? (m[3] || 0) : (m[2] || 0);
+    const b2 = parseFloat($.style(el, horiz ? 'border-right-width' : 'border-bottom-width')) || 0;
+    const p1 = parseFloat($.style(el, horiz ? 'padding-left' : 'padding-top')) || 0;
+    const p2 = parseFloat($.style(el, horiz ? 'padding-right' : 'padding-bottom')) || 0;
+    return Math.max(0, Math.round((horiz ? r[2] : r[3]) - b1 - b2 - p1 - p2));
+  }
+  const attr = $.attr(el, horiz ? 'width' : 'height');
+  if (attr !== null) {
+    const m = /^[ \t\n\f\r]*([+]?\d+)/.exec(attr);
+    if (m) return parseInt(m[1], 10);
+  }
+  const i = el[imageInfo];
+  return i && i.ok ? (horiz ? i.w : i.h) : 0;
+};
+el('HTMLImageElement', 'img', 'alt src:u srcset:v sizes useMap:s:usemap crossOrigin:s:crossorigin loading decoding', {
   get complete() { const i = this[imageInfo]; return !i || i.done; }, get naturalWidth() { const i = this[imageInfo]; return i && i.ok ? i.w : 0; }, get naturalHeight() { const i = this[imageInfo]; return i && i.ok ? i.h : 0; },
-  get width() { return $.connected(this) ? this.offsetWidth : parseInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); }, get height() { return $.connected(this) ? this.offsetHeight : parseInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
-  get currentSrc() { return this.src; },
+  get width() { return imgBoxDim(this, true); }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
+  get height() { return imgBoxDim(this, false); }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
+  get x() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.offset(this, null)[0] / $.zoom(this)); },
+  get y() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.offset(this, null)[1] / $.zoom(this)); },
+  get currentSrc() { const i = this[imageInfo]; return (i && i.currentSrc) || ''; },
   decode() {
-    const i = this[imageInfo], bad = () => new DOMException('The source image cannot be decoded.', 'EncodingError');
-    if (!i) return Promise.reject(bad());
-    if (i.done) return i.ok ? Promise.resolve() : Promise.reject(bad());
-    return new Promise((yes, no) => { (i.waiting ??= []).push(() => (i.ok ? yes() : no(bad()))); });
+    const bad = () => new DOMException('The source image cannot be decoded.', 'EncodingError');
+    return Promise.resolve().then(() => {
+      const i = this[imageInfo];
+      if (!i) throw bad();
+      if (i.done) { if (i.ok) return; throw bad(); }
+      return new Promise((yes, no) => { (i.waiting ??= []).push(() => (i.ok ? yes() : no(bad()))); });
+    });
   },
 });
 tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);
 tokens(G.HTMLLinkElement, 'relList', 'rel', ['alternate', 'dns-prefetch', 'icon', 'manifest', 'modulepreload', 'preconnect', 'prefetch', 'preload', 'stylesheet']);
 tokens(G.HTMLLinkElement, 'sizes', 'sizes');
-const A = el('HTMLAnchorElement', 'a', 'href:u target download rel hreflang type ping', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, toString() { return this.href; }});
+const A = el('HTMLAnchorElement', 'a', 'href:u target download rel hreflang type ping:v', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, toString() { return this.href; }});
 tokens(A, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']);
 Object.defineProperty(MathMLElement.prototype, 'relList', { get() { return $.name(this) === 'a' ? cached(this, 'relList', () => tokenList(this, 'rel', ['noreferrer', 'noopener', 'opener'])) : undefined; }, set(v) { this.setAttribute('rel', str(v)); }, configurable: true, enumerable: true });
 tokens(G.HTMLAreaElement, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']);
@@ -224,9 +274,11 @@ class Document extends Node {
   get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
   caretPositionFromPoint(x, y, options = {}) {
+    if (!$.isNode(this) || $.kind(this) !== 9) illegal();
     need(2, arguments, "'caretPositionFromPoint' on 'Document'");
     x = Math.fround(+x); y = Math.fround(+y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError('Expected finite coordinates');
+    if (options !== undefined && options !== null && typeof options !== 'object') throw new TypeError("Failed to execute 'caretPositionFromPoint' on 'Document': parameter 3 is not of type 'CaretPositionFromPointOptions'.");
     const roots = options?.shadowRoots;
     const visible = new Set(roots === undefined ? [] : roots);
     for (const root of visible) if (!$.isNode(root) || !isRoot(root)) throw new TypeError('Expected a ShadowRoot');
@@ -236,14 +288,13 @@ class Document extends Node {
     if (!hit) return null;
     let [node,offset] = $.caretAt(x,y,hit) || [hit,0];
     // An unrequested shadow tree is represented by the boundary immediately
-    // before its host. Check each enclosing root, including nested hosts.
+    // before its host. Stop once we reach a shadow tree the caller requested.
     for (let root = $.root(node); isRoot(root);) {
+      if (visible.has(root)) break;
       const host = $.hostOf(root);
-      if (!visible.has(root)) {
-        node = $.parent(host);
-        if (!node) return null;
-        offset = indexOf(host);
-      }
+      node = $.parent(host);
+      if (!node) return null;
+      offset = indexOf(host);
       root = $.root(host);
     }
     const result = Object.create(CaretPosition.prototype);
@@ -266,6 +317,7 @@ class Document extends Node {
   getElementsByTagNameNS(ns, n) { need(2, arguments, "'getElementsByTagNameNS' on 'Document'"); return byTagNS(this, ns, n); }
   getElementsByClassName(n) { need(1, arguments, "'getElementsByClassName' on 'Document'"); return byClass(this, n); }
   createElement(n, o) {
+    const w = peerRealm(this); if (w) return w.Document.prototype.createElement.apply(this, arguments);
     if (n === undefined) needCount(1, $.argumentCount(), "'createElement' on 'Document'");
     n = str(n);
     if (o === undefined && this === G.document && !K.mainXML && !customs.size) {
@@ -278,6 +330,7 @@ class Document extends Node {
     return html ? makeElement(this, n, o) : own2($.create(1, n, 3), this);
   }
   createElementNS(ns, n, o) {
+    const w = peerRealm(this); if (w) return w.Document.prototype.createElementNS.apply(this, arguments);
     need(2, arguments, "'createElementNS' on 'Document'");
     const [uri, prefix, local] = extract(ns, n, true);
     const k = nsIndex(uri);
@@ -285,27 +338,33 @@ class Document extends Node {
     if (prefix !== null) { treeState.prefixes = true; hide(e, PREFIX, prefix); }
     return e;
   }
-  createDocumentFragment() { return fragmentIn(this); }
-  createTextNode(d) { need(1, arguments, "'createTextNode' on 'Document'"); return textIn(this, str(d)); }
-  createCDATASection(d) { need(1, arguments, "'createCDATASection' on 'Document'"); if (!isXML(this)) fail('NotSupportedError', "Failed to execute 'createCDATASection' on 'Document': This operation is not supported for HTML documents."); d = str(d); if (d.includes(']]>')) badChar("Failed to execute 'createCDATASection' on 'Document': String cannot contain ']]>' since that is the end delimiter of a CData section."); const t = own2($.create(4, '#cdata-section'), this); $.setData(t, d); return t; }
-  createComment(d) { need(1, arguments, "'createComment' on 'Document'"); const t = own2($.create(8), this); $.setData(t, str(d)); return t; }
-  createProcessingInstruction(t, d) { need(2, arguments, "'createProcessingInstruction' on 'Document'"); t = str(t); d = str(d); if (!XMLNAME.test(t)) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The target provided ('${t}') is not a valid name.`); if (d.includes('?>')) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('${d}') contains '?>'.`); const n = own2($.create(7, t), this); $.setData(n, d); return n; }
+  createDocumentFragment() { const w = peerRealm(this); if (w) return w.Document.prototype.createDocumentFragment.apply(this, arguments); return fragmentIn(this); }
+  createTextNode(d) { const w = peerRealm(this); if (w) return w.Document.prototype.createTextNode.apply(this, arguments); need(1, arguments, "'createTextNode' on 'Document'"); return textIn(this, str(d)); }
+  createCDATASection(d) { const w = peerRealm(this); if (w) return w.Document.prototype.createCDATASection.apply(this, arguments); need(1, arguments, "'createCDATASection' on 'Document'"); if (!isXML(this)) fail('NotSupportedError', "Failed to execute 'createCDATASection' on 'Document': This operation is not supported for HTML documents."); d = str(d); if (d.includes(']]>')) badChar("Failed to execute 'createCDATASection' on 'Document': String cannot contain ']]>' since that is the end delimiter of a CData section."); const t = own2($.create(4, '#cdata-section'), this); $.setData(t, d); return t; }
+  createComment(d) { const w = peerRealm(this); if (w) return w.Document.prototype.createComment.apply(this, arguments); need(1, arguments, "'createComment' on 'Document'"); const t = own2($.create(8), this); $.setData(t, str(d)); return t; }
+  createProcessingInstruction(t, d) { const w = peerRealm(this); if (w) return w.Document.prototype.createProcessingInstruction.apply(this, arguments); need(2, arguments, "'createProcessingInstruction' on 'Document'"); t = str(t); d = str(d); if (!XMLNAME.test(t)) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The target provided ('${t}') is not a valid name.`); if (d.includes('?>')) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('${d}') contains '?>'.`); const n = own2($.create(7, t), this); $.setData(n, d); return n; }
   importNode(n, deep = false) { need(1, arguments, "'importNode' on 'Document'"); isNode(n, 'importNode'); if ($.kind(n) === 9 || isRoot(n)) fail('NotSupportedError', "Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported."); return cloneNode(n, typeof deep === 'object' && deep ? !deep.selfOnly : !!deep, this); }
-  adoptNode(n) { need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); if ($.kind(n) === 11 && n[THOST]) return n; const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); clearForeignSheets(n,this); if (from !== this) { hide(n, OWNER, this); if (customs.size) for (const e of customTree(n)) ceCallback(e, 'adoptedCallback', from, this); } return n; }
-  createAttribute(n) { need(1, arguments, "'createAttribute' on 'Document'"); n = str(n); if (!okAttrName(n)) badChar(`Failed to execute 'createAttribute' on 'Document': The localName provided ('${n}') contains an invalid character.`); if (plainDoc(this)) n = lc(n); return newAttr(n, n, 0, '', this); }
-  createAttributeNS(ns, n) { need(2, arguments, "'createAttributeNS' on 'Document'"); const [uri, , local] = extract(ns, n, false); return newAttr(str(n), local, attrNs(uri), '', this); }
-  createEvent(t) { need(1, arguments, "'createEvent' on 'Document'"); const C = CREATABLE[lc(t)]; if (!C || !Object.hasOwn(CREATABLE, lc(t)) || (lc(t) === 'touchevent' && !K.touchPoints)) fail('NotSupportedError', `Failed to execute 'createEvent' on 'Document': The provided event type ('${t}') is invalid.`); const e = new C(''); e[EV].ready = false; return e; }
-  createRange() { const r = new Range(); setBoundary(r, this, 0, this, 0); return r; }
-  createNodeIterator(root, show = 0xffffffff, filter = null) { need(1, arguments, "'createNodeIterator' on 'Document'"); isNode(root, 'createNodeIterator'); return makeIterator(root, show, filter); }
-  createTreeWalker(root, show = 0xffffffff, filter = null) { need(1, arguments, "'createTreeWalker' on 'Document'"); isNode(root, 'createTreeWalker'); return makeWalker(root, show, filter); }
+  adoptNode(n) { need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); clearForeignSheets(n,this); if (from !== this) { K.docs = domWatch[4] = true; hide(n, OWNER, this); if (customs.size) for (const e of customTree(n)) ceCallback(e, 'adoptedCallback', from, this); } return n; }
+  createAttribute(n) { const w = peerRealm(this); if (w) return w.Document.prototype.createAttribute.apply(this, arguments); need(1, arguments, "'createAttribute' on 'Document'"); n = str(n); if (!okAttrName(n)) badChar(`Failed to execute 'createAttribute' on 'Document': The localName provided ('${n}') contains an invalid character.`); if (plainDoc(this)) n = lc(n); return newAttr(n, n, 0, '', this); }
+  createAttributeNS(ns, n) { const w = peerRealm(this); if (w) return w.Document.prototype.createAttributeNS.apply(this, arguments); need(2, arguments, "'createAttributeNS' on 'Document'"); const [uri, , local] = extract(ns, n, false); return newAttr(str(n), local, attrNs(uri), '', this); }
+  createEvent(t) { const w = peerRealm(this); if (w) return w.Document.prototype.createEvent.apply(this, arguments); need(1, arguments, "'createEvent' on 'Document'"); const C = CREATABLE[lc(t)]; if (!C || !Object.hasOwn(CREATABLE, lc(t)) || (lc(t) === 'touchevent' && !K.touchPoints)) fail('NotSupportedError', `Failed to execute 'createEvent' on 'Document': The provided event type ('${t}') is invalid.`); const e = C === TextEvent ? K.newTextEvent('') : new C(''); e[EV].ready = false; return e; }
+  createRange() { const w = peerRealm(this); if (w) return w.Document.prototype.createRange.apply(this, arguments); const r = new Range(); setBoundary(r, this, 0, this, 0); return r; }
+  createNodeIterator(root, show = 0xffffffff, filter = null) { const w = peerRealm(this); if (w) return w.Document.prototype.createNodeIterator.apply(this, arguments); need(1, arguments, "'createNodeIterator' on 'Document'"); isNode(root, 'createNodeIterator'); return makeIterator(root, show, filter); }
+  createTreeWalker(root, show = 0xffffffff, filter = null) { const w = peerRealm(this); if (w) return w.Document.prototype.createTreeWalker.apply(this, arguments); need(1, arguments, "'createTreeWalker' on 'Document'"); isNode(root, 'createTreeWalker'); return makeWalker(root, show, filter); }
   get location() { return docInfo(this) ? null : G.location; }
   set location(v) { if (!docInfo(this)) G.location.href = v; }
-  get domain() { return docInfo(this) ? '' : G.location.hostname; }
+  get domain() { const info = docInfo(this); return info ? (info.domain ?? '') : G.location.hostname; }
   set domain(v) {}
   get referrer() { return docInfo(this) ? '' : K.referrer || ''; }
   get cookie() { return docInfo(this) ? '' : K.cookieGet(); }
   set cookie(v) { if (!docInfo(this)) K.cookieSet(str(v)); }
-  get lastModified() { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}/${p(d.getDate())}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; }
+  get lastModified() {
+    const raw = docInfo(this)?.lastModified ?? K.lastModified;
+    const parsed = raw ? Date.parse(raw) : NaN;
+    const d = Number.isFinite(parsed) ? new Date(parsed) : new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}/${p(d.getDate())}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
   get readyState() { return docInfo(this) ? 'complete' : K.readyState; }
   get title() {
     const h = this.documentElement;
@@ -330,7 +389,9 @@ class Document extends Node {
   set dir(v) { const h = this.documentElement; if (h && $.name(h) === 'html') h.dir = v; }
   get body() { return namedChild(this, 'body'); }
   set body(v) {
-    if (!$.isNode(v) || $.kind(v) !== 1) throw new TypeError("Failed to set the 'body' property on 'Document': parameter 1 is not of type 'HTMLElement'.");
+    if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation');
+    if (v === null || v === undefined) hierarchy("The new body element is null. It must be either a 'BODY' or 'FRAMESET' element.");
+    if (!$.isNode(v) || $.kind(v) !== 1 || $.ns(v) !== 0) throw new TypeError("Failed to set the 'body' property on 'Document': parameter 1 is not of type 'HTMLElement'.");
     if ($.ns(v) !== 0 || !/^(body|frameset)$/.test($.name(v))) hierarchy("The new body element is of type '" + v.tagName + "'. It must be either a 'BODY' or 'FRAMESET' element.");
     const b = this.body;
     if (b === v) return;
@@ -345,16 +406,47 @@ class Document extends Node {
   get scripts() { return cached(this, 'scripts', () => collection(() => $.query(this, 'script', true))); }
   get anchors() { return cached(this, 'anchors', () => collection(() => $.query(this, 'a[name]', true))); }
   get applets() { return cached(this, 'applets', () => collection(() => [])); }
-  get all() { return cached(this, 'all', () => collection(() => $.query(this, '*', true))); }
+  get all() {
+    return cached(this, 'all', () => {
+      const ALL_NAMED = new Set(['a', 'button', 'embed', 'form', 'frame', 'frameset', 'iframe', 'img', 'input', 'map', 'meta', 'object', 'select', 'textarea']);
+      let self;
+      const items = () => itemsOf(self);
+      const get = k => {
+        if (k === '') return null;
+        const hits = items().filter(e => $.attr(e, 'id') === k || ($.ns(e) === 0 && ALL_NAMED.has($.name(e)) && $.attr(e, 'name') === k));
+        return hits.length === 0 ? null : hits.length === 1 ? hits[0] : collection(() => hits);
+      };
+      const all = () => {
+        const out = [];
+        for (const e of items()) {
+          const id = $.attr(e, 'id'); if (id && !out.includes(id)) out.push(id);
+          if ($.ns(e) === 0 && ALL_NAMED.has($.name(e))) { const nm = $.attr(e, 'name'); if (nm && !out.includes(nm)) out.push(nm); }
+        }
+        return out;
+      };
+      self = liveList(HTMLAllCollection.prototype, () => $.query(this, '*', true), { get, all });
+      return self;
+    });
+  }
   getElementsByName(n) { n = str(n); return cached(this, 'name ' + n, () => liveNodes(() => $.query(this, '[name]', true).filter(e => $.ns(e) === 0 && $.attr(e, 'name') === n))); }
   get currentScript() { return docInfo(this) ? null : K.currentScript || null; }
   get defaultView() { return K.left || docInfo(this) ? null : G; }
   get hidden() { return !!docInfo(this) || !!K.hidden; }
   get visibilityState() { return this.hidden ? 'hidden' : 'visible'; }
-  get fullscreenEnabled() { return false; }
+  get fullscreenEnabled() { return !docInfo(this) && !!K.fullscreenAllowed; }
+  set fullscreenEnabled(_) {}
   get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus() || K.focusedFrame(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
-  get scrollingElement() { if (docInfo(this)) return null; return !$.quirks() ? this.documentElement : this.body; }
-  get fonts() { return docInfo(this) ? null : pageFonts(); }
+  get scrollingElement() {
+    if (!$.isNode(this) || $.kind(this) !== 9) illegal();
+    if (docInfo(this)) return null;
+    if (!$.quirks()) return this.documentElement;
+    const b = this.body, d = this.documentElement;
+    if (!b) return null;
+    const scrolls = el => { const x = $.style(el, 'overflow-x'), y = $.style(el, 'overflow-y'); return x !== 'visible' && x !== 'clip' && y !== 'visible' && y !== 'clip'; };
+    if (d && scrolls(d) && scrolls(b)) return null;
+    return b;
+  }
+  get fonts() { if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation'); return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this) && K.hasWindowFocus(); }
   getElementById(id) { need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
   write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
@@ -377,6 +469,12 @@ const edits = (d, ask, c, or) => { c = lc(c); noXML(d); return d === document ? 
 const noXML = d => { if (isXML(d)) fail('InvalidStateError', 'Only HTML documents support dynamic markup insertion.'); };
 mixin(Document, ParentNode);
 mixin(Document, DocumentOrShadow);
+Object.defineProperty(Document.prototype, 'ariaNotify', {
+  configurable: true, enumerable: true, writable: true,
+  value: function ariaNotify(announcement, options = {}) {
+    K.runAriaNotify(this, 'Document', 9, arguments);
+  },
+});
 tag(Document, 'Document');
 unscopable(Document, ...PARENT, 'fullscreen');
 class HTMLDocument extends Document { constructor() { illegal(); } }
@@ -387,13 +485,14 @@ onHandlers(Document.prototype, [...ON, 'readystatechange', 'visibilitychange', '
 $.proto(-19, HTMLDocument.prototype);
 const htmlDocument = (html, url) => {
   const was = $.quirks(), d = newDocument(HTMLDocument.prototype, { xml: false, type: 'text/html', url: url || K.url, quirks: false });
-  if (html !== null) { const q = $.parse(d, null, html); d[DOC].quirks = !!q; $.quirks(was); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); }
+  if (html !== null) { const q = $.parse(d, null, html, 0, false); d[DOC].quirks = !!q; $.quirks(was); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); }
   return d;
 };
 class DOMImplementation {
   constructor() { illegal(); }
-  createDocumentType(n, pub, sys) { need(3, arguments, "'createDocumentType' on 'DOMImplementation'"); n = str(n); if (/[\t\n\f\r \0>]/.test(n)) badChar(`Failed to execute 'createDocumentType' on 'DOMImplementation': The qualified name provided ('${n}') contains an invalid character.`); const t = own2($.create(10, n), this[DOC]); $.doctype(t, str(pub), str(sys)); return t; }
+  createDocumentType(n, pub, sys) { const w = peerRealm(this); if (w) return w.DOMImplementation.prototype.createDocumentType.apply(this, arguments); need(3, arguments, "'createDocumentType' on 'DOMImplementation'"); n = str(n); if (/[\t\n\f\r \0>]/.test(n)) badChar(`Failed to execute 'createDocumentType' on 'DOMImplementation': The qualified name provided ('${n}') contains an invalid character.`); const t = own2($.create(10, n), this[DOC]); $.doctype(t, str(pub), str(sys)); return t; }
   createDocument(ns, qn, type = null) {
+    const w = peerRealm(this); if (w) return w.DOMImplementation.prototype.createDocument.apply(this, arguments);
     need(2, arguments, "'createDocument' on 'DOMImplementation'");
     ns = nsArg(ns); qn = qn === null ? '' : str(qn);
     if (type !== null && type !== undefined && !(type instanceof DocumentType)) throw new TypeError("Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.");
@@ -404,6 +503,7 @@ class DOMImplementation {
     return d;
   }
   createHTMLDocument(title) {
+    const w = peerRealm(this); if (w) return w.DOMImplementation.prototype.createHTMLDocument.apply(this, arguments);
     const d = htmlDocument(null, 'about:blank');
     const t = own2($.create(10, 'html'), d), add = (p, n) => { const e = $.create(1, n); rawInsert(p, e, null); return e; };
     rawInsert(d, t, null);
@@ -417,8 +517,8 @@ class DOMImplementation {
 tag(DOMImplementation, 'DOMImplementation');
 
 // ---------------------------------------------------------- traversal
-class NodeFilter { constructor() { illegal(); } }
-tag(NodeFilter, 'NodeFilter');
+const NodeFilter = { NodeFilter() { illegal(); } }.NodeFilter;
+expose('NodeFilter', NodeFilter);
 for (const [k, v] of Object.entries({ FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3, SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_ATTRIBUTE: 2, SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8, SHOW_ENTITY_REFERENCE: 16, SHOW_ENTITY: 32, SHOW_PROCESSING_INSTRUCTION: 64, SHOW_COMMENT: 128, SHOW_DOCUMENT: 256, SHOW_DOCUMENT_TYPE: 512, SHOW_DOCUMENT_FRAGMENT: 1024, SHOW_NOTATION: 2048 })) Object.defineProperty(NodeFilter, k, { value: v, enumerable: true });
 const W = $.symbol('walk');
 // Enter the callback object's realm before resolving or invoking its
@@ -573,16 +673,29 @@ const indexOf = n => { let i = 0, p = $.prev(n); while (p) { i++; p = $.prev(p);
 const cmpPoint = (a, ao, b, bo) => { if (a === b) return ao < bo ? -1 : ao > bo ? 1 : 0; const o = $.order(a, b); if (o === -1 && $.contains(a, b)) { let c = b; while ($.parent(c) !== a) c = $.parent(c); return indexOf(c) < ao ? 1 : -1; } if (o === 1 && $.contains(b, a)) { let c = a; while ($.parent(c) !== b) c = $.parent(c); return indexOf(c) < bo ? -1 : 1; } return o; };
 const rangesRemove = (node, parent) => {
   let i = -1;
+  const pRoot = $.root(parent);
+  const holdsWhole = n => { for (; n; n = $.hostOf($.root(n))) { if ($.contains(node, n)) return true; if ($.kind($.root(n)) !== 11) return false; } return false; };
   for (const r of ranges) {
-    const holds = r.whole ? n => { for (; n; n = $.hostOf($.root(n))) { if ($.contains(node, n)) return true; if ($.kind($.root(n)) !== 11) return false; } return false; } : n => $.contains(node, n);
     if (r.control !== undefined) {
-      if (r.control && holds(r.control)) disconnectValueRange(r);
+      if (r.control && holdsWhole(r.control)) disconnectValueRange(r);
       continue;
     }
-    if (holds(r.sc)) { if (i < 0) i = indexOf(node); r.sc = parent; r.so = i; }
-    else if (r.sc === parent) { if (i < 0) i = indexOf(node); if (r.so > i) r.so--; }
-    if (holds(r.ec)) { if (i < 0) i = indexOf(node); r.ec = parent; r.eo = i; }
-    else if (r.ec === parent) { if (i < 0) i = indexOf(node); if (r.eo > i) r.eo--; }
+    const sc = r.sc;
+    if (sc === parent) { if (i < 0) i = indexOf(node); if (r.so > i) r.so--; }
+    else {
+      const sr = $.root(sc);
+      if ((sr === pRoot || (r.whole && $.kind(sr) === 11)) && (r.whole ? holdsWhole(sc) : $.contains(node, sc))) {
+        if (i < 0) i = indexOf(node); r.sc = parent; r.so = i;
+      }
+    }
+    const ec = r.ec;
+    if (ec === parent) { if (i < 0) i = indexOf(node); if (r.eo > i) r.eo--; }
+    else {
+      const er = $.root(ec);
+      if ((er === pRoot || (r.whole && $.kind(er) === 11)) && (r.whole ? holdsWhole(ec) : $.contains(node, ec))) {
+        if (i < 0) i = indexOf(node); r.ec = parent; r.eo = i;
+      }
+    }
   }
   for (const w of iterators) {
     if (node === w.root || !$.contains(w.root, node)) continue;
@@ -707,8 +820,8 @@ class Range extends AbstractRange {
     if (isData(ec)) replaceData(ec, 0, eo, '');
     setBoundary(this, node, off, node, off);
   }
-  extractContents() { return takeContents(this, true); }
-  cloneContents() { return takeContents(this, false); }
+  extractContents() { const w = peerRealm(this); if (w) return w.Range.prototype.extractContents.apply(this, arguments); return takeContents(this, true); }
+  cloneContents() { const w = peerRealm(this); if (w) return w.Range.prototype.cloneContents.apply(this, arguments); return takeContents(this, false); }
   insertNode(n) {
     need(1, arguments, "'insertNode' on 'Range'");
     rangeNode(n, 'insertNode');
@@ -739,7 +852,7 @@ class Range extends AbstractRange {
     this.selectNode(n);
   }
   expand(unit = '') { expandRange(this, str(unit)); }
-  cloneRange() { const p = this[R]; return newRange(p.sc, p.so, p.ec, p.eo); }
+  cloneRange() { const w = peerRealm(this); if (w) return w.Range.prototype.cloneRange.apply(this, arguments); const p = this[R]; return newRange(p.sc, p.so, p.ec, p.eo); }
   detach() {}
   isPointInRange(n, o) { need(2, arguments, "'isPointInRange' on 'Range'"); rangeNode(n, 'isPointInRange'); const p = this[R]; if ($.root(n) !== $.root(p.sc)) return false; pointOk(n, toULong(o)); o = toULong(o); return cmpPoint(n, o, p.sc, p.so) >= 0 && cmpPoint(n, o, p.ec, p.eo) <= 0; }
   comparePoint(n, o) { need(2, arguments, "'comparePoint' on 'Range'"); rangeNode(n, 'comparePoint'); const p = this[R]; if ($.root(n) !== $.root(p.sc)) fail('WrongDocumentError', 'The node provided and the Range are not in the same tree.'); o = toULong(o); pointOk(n, o); return cmpPoint(n, o, p.sc, p.so) < 0 ? -1 : cmpPoint(n, o, p.ec, p.eo) > 0 ? 1 : 0; }
@@ -845,6 +958,7 @@ tag(class StaticRange extends AbstractRange {
 
 // ---------------------------------------------------------- selection
 const SEL = $.symbol('selection');
+const MOVE_SELECTION = $.symbol('move selection');
 // Whether a node is in the document, be it through shadow roots.
 const ours = n => hostTop(n) === G.document;
 // Compare boundary points across shadow roots: -1, 0, 1, or NaN for separate trees.
@@ -861,10 +975,11 @@ const cmpComposed = (a, ao, b, bo) => {
 const selected = (s, r, back, ends) => {
   const st = s[SEL], was = st.r, c = st.c;
   st.r = r;
+  st.inlinePosition = null;
   st.back = !!back;
-  st.dir = r ? (back ? 'backward' : 'forward') : 'none';
   if (ends) [c.sc, c.so, c.ec, c.eo] = ends;
   else if (r) { const p = r[R]; c.sc = p.sc; c.so = p.so; c.ec = p.ec; c.eo = p.eo; } else { c.sc = c.ec = null; }
+  st.dir = r && (c.sc !== c.ec || c.so !== c.eo) ? (back ? 'backward' : 'forward') : 'none';
   // Track the composed selection endpoints with the same weak records
   // as live ranges, even when the mutation comes from another window.
   if (!was && r) ranges.push(c);
@@ -932,7 +1047,7 @@ const selectFrom = (s, a, ao, b, bo) => {
 const selAnchor = s => { const { c, back } = s[SEL]; return back ? [c.ec, c.eo] : [c.sc, c.so]; };
 // Words, lines and characters, over the text of a document as it is shown.
 const UNSEEN = ['script', 'style', 'head', 'template', 'title', 'textarea', 'select', 'option'];
-const textRun = (root = document, visible = false) => {
+const textRun = (root = document, visible = false, editing = false) => {
   const list = [], starts = new Map(), extents = new Map(), breaks = new Set([0]);
   let text = '';
   const visit = n => {
@@ -943,6 +1058,11 @@ const textRun = (root = document, visible = false) => {
     const d = $.style(n, 'display');
     if (d === 'none' || visible && $.style(n, 'content-visibility') === 'hidden') return;
     starts.set(n, text.length);
+    if (editing && lc($.attr(n, 'contenteditable') || '') === 'false') {
+      list.push({ n, at: text.length, len: 1, text: false, atom: true });
+      text += '\ufffc';
+      return;
+    }
     if ($.name(n) === 'br') { breaks.add(text.length); list.push({ n, at: text.length, len: 1, text: false }); text += '\n'; breaks.add(text.length); return; }
     const line = !/^(inline|ruby|contents|none)/.test(d);
     if (line) breaks.add(text.length);
@@ -1032,20 +1152,121 @@ const expandRange = (range, unit) => {
   const first = runPoint(run, a, false), last = runPoint(run, b, true);
   if (first && last) setBoundary(range, first[0], first[1], last[0], last[1]);
 };
-const runWord = (run, p, forward) => {
-  const s = run.text, ws = i => /\s/.test(s[i]);
-  if (forward) { while (p < s.length && ws(p)) p++; while (p < s.length && !ws(p)) p++; return p; }
-  while (p > 0 && ws(p - 1)) p--;
-  while (p > 0 && !ws(p - 1)) p--;
+const charScriptClass = ch => {
+  if (!ch || /\s/.test(ch)) return 0;
+  const cp = ch.codePointAt(0);
+  if ((cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x3130 && cp <= 0x318f) || (cp >= 0xac00 && cp <= 0xd7af)) return 2;
+  if ((cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x4e00 && cp <= 0x9fff)) return 3;
+  if (/[A-Za-z0-9_]/.test(ch)) return 1;
+  return 4;
+};
+const wordStep = (s, p, forward) => {
+  if (forward) {
+    while (p < s.length && charScriptClass(s[p]) === 0) p++;
+    if (p < s.length) {
+      const cls = charScriptClass(s[p]);
+      while (p < s.length && charScriptClass(s[p]) === cls) p++;
+    }
+    return p;
+  }
+  while (p > 0 && charScriptClass(s[p - 1]) === 0) p--;
+  if (p > 0) {
+    const cls = charScriptClass(s[p - 1]);
+    while (p > 0 && charScriptClass(s[p - 1]) === cls) p--;
+  }
   return p;
 };
+K.wordStep = wordStep;
+const runWord = (run, p, forward) => wordStep(run.text, p, forward);
 const directionAt = n => { for (; n; n = $.parent(n)) if ($.kind(n) === 1) return $.style(n, 'direction'); return 'ltr'; };
 // Where a caret is: its left, top and height.
 const caretPlace = (n, o) => {
   if ($.kind(n) === 3) { const l = $.rangeRect(n, o, o); return l.length ? l[l.length - 1] : null; }
-  const k = $.kids(n, false)[o] || $.last(n);
-  const l = k ? ($.kind(k) === 3 ? $.rangeRect(k, 0, 0) : $.rects(k)) : $.kind(n) === 1 ? $.rects(n) : [];
-  return l.length ? l[0] : null;
+  const kids = $.kids(n, false);
+  for (let i = o; i < kids.length; i++) {
+    const k = kids[i];
+    const rects = $.kind(k) === 3 ? $.rangeRect(k, 0, 0) : $.rects(k);
+    if (rects.length) return rects[0];
+  }
+  for (let i = Math.min(o, kids.length) - 1; i >= 0; i--) {
+    const k = kids[i], end = $.kind(k) === 3 ? $.data(k).length : -1;
+    const rects = end >= 0 ? $.rangeRect(k, end, end) : $.rects(k);
+    if (rects.length) return rects[rects.length - 1];
+  }
+  // An editing host containing only hidden children has the same caret
+  // position as an empty host.
+  return $.kind(n) === 1 ? $.rects(n)[0] : null;
+};
+const caretIndent = n => !/[^\t\n\f\r ]/.test($.data(n)) &&
+  !$.rangeRect(n, 0, $.data(n).length).some(r => r[2] > 0);
+// A collapsed run has one visible space even across inline elements.
+// Jump over its hidden offsets without changing preformatted whitespace.
+const skipCollapsed = (run, p, step) => {
+  let entry, normal;
+  const collapses = i => {
+    if (!/[\t\n\f\r ]/.test(run.text.charAt(i))) return false;
+    if (!entry || i < entry.at || i >= entry.at + entry.len) {
+      entry = run.list.find(e => e.at <= i && i < e.at + e.len);
+      normal = entry?.text && /^(normal|nowrap)$/.test($.style($.parent(entry.n), 'white-space'));
+    }
+    return normal;
+  };
+  while (!run.breaks.has(p) && collapses(p - 1) && collapses(p)) p += step;
+  return p;
+};
+const editBoundary = (e, end) => e.text ? [e.n, end ? e.len : 0] :
+  [$.parent(e.n), indexOf(e.n) + (end && !($.kind(e.n) === 1 && $.name(e.n) === 'br') ? 1 : 0)];
+// Cross block edges separately from stepping over a character. A
+// non-editable subtree occupies one position in the editing host.
+const editStep = (run, n, offset, p, forward) => {
+  if ($.kind(n) === 3 && (forward ? offset < $.data(n).length : offset > 0) && !caretIndent(n)) return;
+  for (let i = 0; i < run.list.length; i++) {
+    const e = run.list[forward ? i : run.list.length - 1 - i];
+    const edge = forward ? e.at : e.at + e.len;
+    if (forward ? edge < p : edge > p) continue;
+    if (e.n === n || (e.text && caretIndent(e.n))) continue;
+    const dest = editBoundary(e, !forward);
+    if ((edge !== p || run.breaks.has(p)) && (dest[0] !== n || dest[1] !== offset)) return dest;
+    if (e.atom) {
+      const after = forward ? $.next(e.n) : $.prev(e.n);
+      if (after && $.kind(after) === 3) return [after, forward ? 0 : $.data(after).length];
+      return editBoundary(e, forward);
+    }
+    if (e.text) return;
+  }
+};
+// Keep the inline coordinate when crossing a short line or a margin.
+// In vertical writing the next line is to the left or right.
+const lineStep = (run, c, inline, forward, root, mode, paragraph) => {
+  const block = mode === 'horizontal-tb' ? 1 : 0;
+  const size = block + 2;
+  const sign = (forward ? 1 : -1) * (mode.endsWith('-rl') ? -1 : 1);
+  const mid = r => r[block] + r[size] / 2;
+  const hit = pos => {
+    const at = block ? $.caretAt(inline, pos, root) : $.caretAt(pos, inline, root);
+    if (!at || !run.starts.has(at[0])) return;
+    const rect = caretPlace(at[0], at[1]);
+    if (rect && rect[block] <= pos && pos < rect[block] + rect[size]) return at;
+  };
+  if (!paragraph) {
+    const direct = hit(mid(c) + sign * c[size]);
+    if (direct) return direct;
+  }
+  // Restrict paragraph motion to the line beyond a hard break.
+  let nearest = Infinity, target;
+  for (const e of run.list) {
+    if (e.atom || (paragraph && !paragraph(e))) continue;
+    const rects = e.text ? $.rangeRect(e.n, 0, e.len) : $.rects(e.n);
+    for (const r of rects) {
+      const distance = (mid(r) - mid(c)) * sign;
+      if (distance < c[size] / 2 || distance >= nearest || !(r[size] > 0)) continue;
+      nearest = distance;
+      target = [e, r];
+    }
+  }
+  if (!target) return;
+  const [e, r] = target;
+  return (e.text && hit(mid(r))) || editBoundary(e, false);
 };
 const isSelection = s => { if (s === null || s === undefined || !s[SEL]) throw new TypeError('Illegal invocation'); return s; };
 class Selection {
@@ -1057,12 +1278,12 @@ class Selection {
   get isCollapsed() { const r = selRange0(isSelection(this)); return !r || r.collapsed; }
   get rangeCount() { return selRange0(isSelection(this)) ? 1 : 0; }
   get type() { const r = selRange0(isSelection(this)); return r ? (r.collapsed ? 'Caret' : 'Range') : 'None'; }
-  get direction() { return selRange0(isSelection(this)) ? this[SEL].dir : 'none'; }
+  get direction() { const r = selRange0(isSelection(this)), c = this[SEL].c; return r && (c.sc !== c.ec || c.so !== c.eo) ? this[SEL].dir : 'none'; }
   getRangeAt(i) { isSelection(this); need(1, arguments, "'getRangeAt' on 'Selection'"); const r = selRange0(this); if (toULong(i) !== 0 || !r) fail('IndexSizeError', `Failed to execute 'getRangeAt' on 'Selection': ${i} is not a valid index.`); return r; }
-  addRange(r) { isSelection(this); need(1, arguments, "'addRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'."); if (!selRange0(this) && ours(r.startContainer)) selected(this, r); }
-  removeRange(r) { isSelection(this); need(1, arguments, "'removeRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'."); if (selRange0(this) !== r) fail('NotFoundError', 'The given range isn\'t in document.'); selected(this, null); }
-  removeAllRanges() { selected(isSelection(this), null); }
-  empty() { selected(isSelection(this), null); }
+  addRange(r) { isSelection(this); need(1, arguments, "'addRange' on 'Selection'"); if (!r || typeof r !== 'object' || !r[R] || r[R].control !== undefined) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'."); if (!selRange0(this) && ours(r.startContainer)) selected(this, r); }
+  removeRange(r) { isSelection(this); need(1, arguments, "'removeRange' on 'Selection'"); if (!r || typeof r !== 'object' || !r[R] || r[R].control !== undefined) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'."); if (selRange0(this) !== r) fail('NotFoundError', 'The given range isn\'t in document.'); selected(this, null); }
+  removeAllRanges() { K.lastSelControl = null; selected(isSelection(this), null); }
+  empty() { K.lastSelControl = null; selected(isSelection(this), null); }
   getComposedRanges(options = undefined) {
     isSelection(this);
     const roots = [];
@@ -1076,7 +1297,19 @@ class Selection {
     const c = this[SEL].c, [startContainer, startOffset] = out(c.sc, c.so, 0), [endContainer, endOffset] = out(c.ec, c.eo, 1);
     return [new G.StaticRange({ startContainer, startOffset, endContainer, endOffset })];
   }
-  collapse(n, o = 0) { isSelection(this); need(1, arguments, "'collapse' on 'Selection'"); if (n === null || n === undefined) { selected(this, null); return; } rangeNode(n, 'collapse'); o = toULong(o); pointOk(n, o); if (ours(n)) selected(this, newRange(n, o, n, o)); }
+  collapse(n, o = 0) {
+    isSelection(this);
+    need(1, arguments, "'collapse' on 'Selection'");
+    if (n === null || n === undefined) { selected(this, null); return; }
+    rangeNode(n, 'collapse');
+    o = toULong(o);
+    pointOk(n, o);
+    if (ours(n)) {
+      selected(this, newRange(n, o, n, o));
+      const host = K.richHost(n);
+      if (host && host !== $.focus()) K.focus(host, { preventScroll: true });
+    }
+  }
   setPosition(n, o = 0) { isSelection(this); need(1, arguments, "'setPosition' on 'Selection'"); this.collapse(n, o); }
   collapseToStart() { const r = selRange0(isSelection(this)); if (!r) fail('InvalidStateError', "Failed to execute 'collapseToStart' on 'Selection': there is no selection."); selected(this, newRange(r.startContainer, r.startOffset, r.startContainer, r.startOffset)); }
   collapseToEnd() { const r = selRange0(isSelection(this)); if (!r) fail('InvalidStateError', "Failed to execute 'collapseToEnd' on 'Selection': there is no selection."); selected(this, newRange(r.endContainer, r.endOffset, r.endContainer, r.endOffset)); }
@@ -1104,6 +1337,9 @@ class Selection {
   selectAllChildren(n) { isSelection(this); need(1, arguments, "'selectAllChildren' on 'Selection'"); rangeNode(n, 'selectAllChildren'); if ($.kind(n) === 10) fail('InvalidNodeTypeError', 'The node provided is of type DocumentType.'); if (!ours(n)) return; const k = $.kids(n, false).length; selected(this, newRange(n, 0, n, isData(n) ? 0 : k)); }
   modify(alter = '', direction = '', by = '') {
     isSelection(this);
+    this[MOVE_SELECTION](alter, direction, by, false);
+  }
+  [MOVE_SELECTION](alter, direction, by, keyboard) {
     alter = lc(str(alter)); direction = lc(str(direction)); by = lc(str(by));
     if (!['move', 'extend'].includes(alter) || !['forward', 'backward', 'left', 'right'].includes(direction) || !['character', 'word', 'sentence', 'line', 'paragraph', 'lineboundary', 'sentenceboundary', 'paragraphboundary', 'documentboundary'].includes(by)) return;
     const now = selRange0(this);
@@ -1111,21 +1347,41 @@ class Selection {
     const fn = this.focusNode, fo = this.focusOffset;
     const rtl = directionAt(fn) === 'rtl', forward = direction === 'forward' || direction === (rtl ? 'left' : 'right');
     const host = K.richHost(fn);
-    const run = textRun(host || $.root(fn), true);
-    let p = runPlace(run, fn, fo), point = null;
+    const run = textRun(host || $.root(fn), true, !!host);
+    let p = runPlace(run, fn, fo), point = null, inlinePosition = null;
     if (p < 0) return;
     if (alter === 'move' && !now.collapsed && by === 'character') { point = forward ? [now.endContainer, now.endOffset] : [now.startContainer, now.startOffset]; }
-    else if (by === 'line') {
+    else if (by === 'line' || by === 'paragraph') {
       const c = caretPlace(fn, fo);
       const root = K.richHost(fn) || document.documentElement;
-      const at = c && $.caretAt(c[0], forward ? c[1] + c[3] * 1.5 : c[1] - c[3] * 0.5, root);
-      if (at) { const q = caretPlace(at[0], at[1]); if (q && Math.abs(q[1] - c[1]) > 1) point = at; }
+      if (c) {
+        const mode = $.style($.kind(fn) === 3 ? $.parent(fn) : fn, 'writing-mode') || 'horizontal-tb';
+        inlinePosition = this[SEL].inlinePosition ?? c[mode === 'horizontal-tb' ? 0 : 1];
+        let paragraph;
+        if (by === 'paragraph') {
+          const e = run.list.find(e => e.n === fn);
+          const edge = e ? e.at + (forward ? e.len : 0) : p;
+          const cut = [...run.breaks].filter(b => forward ? b >= edge : b <= edge);
+          const boundary = forward ? cut[0] : cut[cut.length - 1];
+          paragraph = item => item.text && (forward ? item.at >= boundary : item.at + item.len <= boundary);
+        }
+        point = lineStep(run, c, inlinePosition, forward, root, mode, paragraph);
+      }
       if (!point) p = forward ? run.text.length : 0;
     } else if (by === 'documentboundary') p = forward ? run.text.length : 0;
-    else if (by === 'character') { const u = run.text.charCodeAt(forward ? p : p - 1); p = forward ? Math.min(p + (u >= 0xd800 && u < 0xdc00 ? 2 : 1), run.text.length) : Math.max(p - (u >= 0xdc00 && u < 0xe000 ? 2 : 1), 0); }
+    else if (by === 'character') {
+      if (host) point = editStep(run, fn, fo, p, forward);
+      if (!point) {
+        if (host && forward) p = skipCollapsed(run, p, 1);
+        const u = run.text.charCodeAt(forward ? p : p - 1);
+        p = forward ? Math.min(p + (u >= 0xd800 && u < 0xdc00 ? 2 : 1), run.text.length)
+                    : Math.max(p - (u >= 0xdc00 && u < 0xe000 ? 2 : 1), 0);
+        if (host && !forward) p = skipCollapsed(run, p, -1);
+      }
+    }
     else if (by === 'word') p = runWord(run, p, forward);
     else if (by.startsWith('sentence')) { const m = forward ? /[.!?]\s+/.exec(run.text.slice(p)) : null; p = forward ? (m ? p + m.index + m[0].length : run.text.length) : Math.max(0, ...[...run.text.slice(0, Math.max(0, p - 1)).matchAll(/[.!?]\s+/g)].map(x => x.index + x[0].length)); }
-    else { let best = forward ? run.text.length : 0; for (const b of run.breaks) if (forward ? b > p && b < best : b <= p && b > best) best = b; p = best; }
+    else { let best = forward ? run.text.length : 0; for (const b of run.breaks) if (forward ? b > p && b < best : (b === run.text.length || fo > 0 ? b < p : b <= p) && b > best) best = b; p = best; }
     if (!point) {
       // A boundary command lands on a rendered position, past any
       // indentation between block elements. Preserve preformatted text.
@@ -1148,11 +1404,31 @@ class Selection {
     }
     if (!point) return;
     if (alter === 'move') selectFrom(this, point[0], point[1], point[0], point[1]);
-    else { const [a, ao] = selAnchor(this); selectFrom(this, a, ao, point[0], point[1]); }
+    else {
+      const [a, ao] = selAnchor(this);
+      if (keyboard && now.collapsed && (a !== point[0] || ao !== point[1])) {
+        if (!fire(a, new Event('selectstart', { bubbles: true, cancelable: true }))) return;
+        if (selRange0(this) !== now || !now.collapsed || now.startContainer !== a ||
+            now.startOffset !== ao || !ours(point[0]) || point[1] > nodeLen(point[0])) return;
+      }
+      selectFrom(this, a, ao, point[0], point[1]);
+    }
+    this[SEL].inlinePosition = inlinePosition;
   }
   deleteFromDocument() { const r = selRange0(isSelection(this)); if (r) r.deleteContents(); }
   containsNode(n, part = false) { isSelection(this); need(1, arguments, "'containsNode' on 'Selection'"); rangeNode(n, 'containsNode'); const r = selRange0(this); if (!r || !ours(n)) return false; const q = $.parent(n); if (!q) return n === r.commonAncestorContainer && part; const i = indexOf(n), p = r[R]; const s = cmpPoint(p.sc, p.so, q, i), e = cmpPoint(p.ec, p.eo, q, i + 1); if (part) return cmpPoint(q, i, p.ec, p.eo) < 0 && cmpPoint(q, i + 1, p.sc, p.so) > 0; return s <= 0 && e >= 0; }
-  toString() { const a = $.focus(), r = selRange0(isSelection(this)); if (a && a.value !== undefined && a[SELR] && (!r || r.collapsed)) return a.value.slice(a[SELR].start, a[SELR].end); if (!r || r.collapsed) return ''; if (K.shadows || $.root(r.startContainer) !== document || K.inFrame) return r.toString(); showSelection(); return $.selectedText(document.documentElement); }
+  toString() {
+    const a = $.focus(), r = selRange0(isSelection(this));
+    if (a && a.value !== undefined && a[SELR] && (!r || r.collapsed)) return (K.rawValue ? K.rawValue(a) : a.value).slice(a[SELR].start, a[SELR].end);
+    if ((!r || r.collapsed) && K.lastSelControl && $.connected(K.lastSelControl) && K.lastSelControl[SELR]) {
+      const lc0 = K.lastSelControl;
+      if (lc0[SELR].start < lc0[SELR].end) return (K.rawValue ? K.rawValue(lc0) : lc0.value).slice(lc0[SELR].start, lc0[SELR].end);
+    }
+    if (!r || r.collapsed) return '';
+    if (K.shadows || $.root(r.startContainer) !== document || K.inFrame) return r.toString();
+    showSelection();
+    return $.selectedText(document.documentElement);
+  }
 }
 tag(Selection, 'Selection');
 const theSelection = Object.create(Selection.prototype);

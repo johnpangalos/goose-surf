@@ -51,8 +51,9 @@ fn cnt_int(es: Es&, i: i64, other: i64) -> i64 {
 }
 fn cnt_is_item(es: const Es&, st: i64) -> bool { return s_kw(es, st, X_DISPLAY) == W_LIST_ITEM; }
 // An element, or what comes before or after one, is come to.
-fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool) {
-    let item = !pseudo && cnt_is_item(es, st);
+fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool, can_item: bool = true) {
+    let item = can_item && cnt_is_item(es, st);
+    let li = cnt_list_item(es);
     var v = sv(es, st, X_COUNTER_RESET);
     if v.k == CV_KW && v.s != W_NONE { cnt_new(es, v.s, 0, false); }
     if v.k == CV_STR {
@@ -72,7 +73,6 @@ fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool) {
         es.vt.resize(m);
     }
     v = sv(es, st, X_COUNTER_INCREMENT);
-    let li = cnt_list_item(es);
     var counted = false;
     if v.k == CV_KW && v.s != W_NONE { cnt_add(es, v.s, 1); counted = v.s == li; }
     if v.k == CV_STR {
@@ -109,7 +109,11 @@ fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool) {
 }
 fn cnt_add(es: Es&, name: i64, k: i64) {
     let i = cnt_find(es, name, 0);
-    if i >= 0 { es.cnts[i].n += k; return; }
+    if i >= 0 {
+        let sum = es.cnts[i].n + k;
+        if sum >= -2147483648 && sum <= 2147483647 { es.cnts[i].n = sum; }
+        return;
+    }
     es.cnts.push(Counter { name: name, n: k, rev: false });
 }
 fn cnt_put(es: Es&, name: i64, k: i64) {
@@ -149,7 +153,10 @@ fn cnt_tally(es: Es&, st: i64, name: i64, own: bool, item: bool) -> bool {
 recursive fn cnt_scan(es: Es&, n: i64, name: i64) -> bool {
     if es.nodes[n].kind != NK_ELEMENT || es.cnt_done { return false; }
     let st = es.nodes[n].style;
-    if st < 0 || s_kw(es, st, X_DISPLAY) == W_NONE { return false; }
+    if st < 0 { return false; }
+    let d = s_kw(es, st, X_DISPLAY);
+    if d == W_NONE { return false; }
+    if d == W_CONTENTS { cnt_scan_in(es, n, name); return false; }
     if cnt_tally(es, st, name, false, cnt_is_item(es, st)) { return true; }
     cnt_scan_in(es, n, name);
     return false;
@@ -478,16 +485,45 @@ fn cnt_symbols(es: Es&, k: i64, text: i64, depth: i64) {
     es.cstyles.insert(text, body);
     cnt_custom(es, k, body, depth);
 }
+// Resolve `system: extends <base>` chain to the ultimate base style atom.
+fn cnt_extends_base(es: Es&, style0: i64) -> i64 {
+    var cur = style0;
+    for _step in 16 {
+        let b = dict_or(es.cstyles, cur, -1);
+        if b < 0 { return cur; }
+        let m = cnt_tokens(es, b, "system");
+        var next: i64 = -1;
+        if es.vt.len > m + 1 && es.vt[m].t == VT_IDENT && str_eq_ascii(es, es.vt[m].s, "extends") && es.vt[m + 1].t == VT_IDENT {
+            let t = es.vt[m + 1];
+            next = cnt_style_name(es, t);
+        }
+        es.vt.resize(m);
+        if next < 0 || next == cur { return cur; }
+        cur = next;
+    }
+    return cur;
+}
 // The text before or after a marker's number.
-fn cnt_affix(es: Es&, style: i64, name: const u8[:]) -> bool {
-    var body = es.cstyles.get(style);
-    if !body { return false; }
-    let b = dict_or(es.cstyles, style, -1);
-    let m = cnt_tokens(es, b, name);
-    let any = es.vt.len > m;
-    if any { let t = es.vt[m]; cnt_symbol(es, t); }
-    es.vt.resize(m);
-    return any;
+fn cnt_affix(es: Es&, style0: i64, name: const u8[:]) -> bool {
+    var cur = style0;
+    for _step in 16 {
+        let b = dict_or(es.cstyles, cur, -1);
+        if b < 0 { return false; }
+        let m = cnt_tokens(es, b, name);
+        let any = es.vt.len > m;
+        if any { let t = es.vt[m]; cnt_symbol(es, t); es.vt.resize(m); return true; }
+        es.vt.resize(m);
+        let sm = cnt_tokens(es, b, "system");
+        var next: i64 = -1;
+        if es.vt.len > sm + 1 && es.vt[sm].t == VT_IDENT && str_eq_ascii(es, es.vt[sm].s, "extends") && es.vt[sm + 1].t == VT_IDENT {
+            let t = es.vt[sm + 1];
+            next = cnt_style_name(es, t);
+        }
+        es.vt.resize(sm);
+        if next < 0 || next == cur { return false; }
+        cur = next;
+    }
+    return false;
 }
 // The text of a counter function's tokens.
 fn cnt_text(es: Es&, t: VTok) -> i64 {
@@ -580,8 +616,10 @@ fn cnt_marker(es: Es&, st: i64) -> i64 {
     cnt_affix(es, v.s, "prefix");
     cnt_write(es, k, v.s, 0);
     if !cnt_affix(es, v.s, "suffix") {
-        let cjk = has_word(es, v.s, "cjk-") || has_word(es, v.s, "hiragana") || has_word(es, v.s, "katakana") || has_word(es, v.s, "japanese") || has_word(es, v.s, "chinese");
-        if es.mark_kind > 0 || has_word(es, v.s, "disclosure") || v.k == CV_STR { es.cnt_buf.push(' '); }
+        let base = cnt_extends_base(es, v.s);
+        let space_base = base == W_DISC || base == W_CIRCLE || base == W_SQUARE || str_eq_ascii(es, base, "disclosure-closed") || str_eq_ascii(es, base, "disclosure-open");
+        let cjk = has_word(es, base, "cjk-") || has_word(es, base, "hiragana") || has_word(es, base, "katakana") || has_word(es, base, "japanese") || has_word(es, base, "chinese");
+        if es.mark_kind > 0 || space_base || has_word(es, base, "disclosure") || v.k == CV_STR { es.cnt_buf.push(' '); }
         else if cjk { push_code(es, 0x3001); }
         else { es.cnt_buf.push('.'); es.cnt_buf.push(' '); }
     }

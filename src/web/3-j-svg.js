@@ -16,23 +16,25 @@ const svgSize = (n, k) => { const m = $.metrics(n); return (m && m[k === 'width'
 const percentOf = (n, way) => { const [w, h] = viewportOf(n); return way === 'x' ? w : way === 'y' ? h : Math.sqrt((w * w + h * h) / 2); };
 const unitSize = (n, u, way) => { switch (u) { case '%': return percentOf(n, way) / 100; case 'em': return parseFloat($.style(n, 'font-size')) || 16; case 'ex': return (parseFloat($.style(n, 'font-size')) || 16) / 2; case 'cm': return 96 / 2.54; case 'mm': return 96 / 25.4; case 'in': return 96; case 'pt': return 96 / 72; case 'pc': return 16; } return 1; };
 class SVGLength {
+  constructor() { illegal(); }
   get unitType() { const i = LENGTH_UNITS.indexOf(lc(svgOf(this).get()[1] || ''), 1); return i < 0 ? 0 : i; }
   get value() { const s = svgOf(this), [v, u] = s.get(); return Math.fround(v * unitSize(s.n, lc(u || ''), s.way)); }
   set value(v) { const s = svgOf(this), u = s.get()[1]; s.put([svg_finite(v, 'SVGLength.value') / unitSize(s.n, lc(u || ''), s.way), u]); }
   get valueInSpecifiedUnits() { return Math.fround(svgOf(this).get()[0]); }
   set valueInSpecifiedUnits(v) { const s = svgOf(this); s.put([svg_finite(v, 'SVGLength.valueInSpecifiedUnits'), s.get()[1]]); }
   get valueAsString() { const [v, u] = svgOf(this).get(); return round(v, 6) + (u || ''); }
-  set valueAsString(t) { const m = LENGTH.exec(str(t)); if (!m) fail('SyntaxError', `The value provided ('${t}') is invalid.`); svgOf(this).put([+m[1], m[2] || '']); }
-  newValueSpecifiedUnits(u, v) { if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot set value with unknown or invalid units.'); svgOf(this).put([svg_finite(v, 'newValueSpecifiedUnits'), LENGTH_UNITS[u]]); }
-  convertToSpecifiedUnits(u) { if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot convert to unknown or invalid units.'); const s = svgOf(this), px = this.value; s.put([px / unitSize(s.n, LENGTH_UNITS[u], s.way), LENGTH_UNITS[u]]); }
+  set valueAsString(t) { const s = svgOf(this), m = LENGTH.exec(str(t)); if (!m) fail('SyntaxError', `The value provided ('${t}') is invalid.`); s.put([+m[1], m[2] || '']); }
+  newValueSpecifiedUnits(u, v) { const s = svgOf(this); if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot set value with unknown or invalid units.'); s.put([svg_finite(v, 'newValueSpecifiedUnits'), LENGTH_UNITS[u]]); }
+  convertToSpecifiedUnits(u) { const s = svgOf(this); if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot convert to unknown or invalid units.'); const px = this.value; s.put([px / unitSize(s.n, LENGTH_UNITS[u], s.way), LENGTH_UNITS[u]]); }
 }
 const constants = (C, names) => names.forEach((n, i) => { for (const o of [C, C.prototype]) Object.defineProperty(o, n, { value: i, enumerable: true }); });
 constants(SVGLength, ['SVG_LENGTHTYPE_UNKNOWN', 'SVG_LENGTHTYPE_NUMBER', 'SVG_LENGTHTYPE_PERCENTAGE', 'SVG_LENGTHTYPE_EMS', 'SVG_LENGTHTYPE_EXS', 'SVG_LENGTHTYPE_PX', 'SVG_LENGTHTYPE_CM', 'SVG_LENGTHTYPE_MM', 'SVG_LENGTHTYPE_IN', 'SVG_LENGTHTYPE_PT', 'SVG_LENGTHTYPE_PC']);
 svgPart(SVGLength, 'SVGLength');
 const ownLength = (n, way) => { let v = [0, '']; return newPart(SVGLength, { n, way, get: () => v, put: x => { v = x; } }); };
-class SVGNumber { get value() { return svgOf(this).get(); } set value(v) { svgOf(this).put(Math.fround(svg_finite(v, 'SVGNumber.value'))); } }
+class SVGNumber { constructor() { illegal(); } get value() { return svgOf(this).get(); } set value(v) { svgOf(this).put(Math.fround(svg_finite(v, 'SVGNumber.value'))); } }
 svgPart(SVGNumber, 'SVGNumber');
 class SVGAngle {
+  constructor() { illegal(); }
   get unitType() { return svgOf(this).u; }
   get value() { return svgOf(this).v; } set value(v) { svgOf(this).v = svg_finite(v, 'SVGAngle.value'); }
   get valueInSpecifiedUnits() { return svgOf(this).v; } set valueInSpecifiedUnits(v) { svgOf(this).v = svg_finite(v, 'SVGAngle.value'); }
@@ -193,18 +195,16 @@ const matrixTo = (n, all) => {
   return [m, null];
 };
 svgEl('SVGGraphicsElement', '', SVGElement, {
-  getBBox() { const r = $.svgInfo(this, 0); return new DOMRect(r[0], r[1], r[2], r[3]); },
-  getCTM() { const [m, svg] = matrixTo(this, false); return svg ? m : null; },
-  getScreenCTM() { const [m, svg] = matrixTo(this, true); if (!svg) return null; const r = $.rect(svg), b = $.metrics(svg); return new DOMMatrix().translateSelf(r[0] + (b[3] || 0) + (parseFloat($.style(svg, 'padding-left')) || 0), r[1] + (b[2] || 0) + (parseFloat($.style(svg, 'padding-top')) || 0)).multiply(m); },
-  get nearestViewportElement() { return this.viewportElement; },
-  get farthestViewportElement() { let r = null; for (let p = this.parentElement; p; p = p.parentElement) if (isViewport(p)) r = p; return r; },
+  getBBox() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const r = $.svgInfo(this, 0); return new DOMRect(r[0], r[1], r[2], r[3]); },
+  getCTM() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const [m, svg] = matrixTo(this, false); return svg ? m : null; },
+  getScreenCTM() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const [m, svg] = matrixTo(this, true); if (!svg) return null; const r = $.rect(svg), b = $.metrics(svg); return new DOMMatrix().translateSelf(r[0] + (b[3] || 0) + (parseFloat($.style(svg, 'padding-left')) || 0), r[1] + (b[2] || 0) + (parseFloat($.style(svg, 'padding-top')) || 0)).multiply(m); },
 });
 lazily(G.SVGGraphicsElement, 'transform', n => { const l = transformList(n, 'transform'); return newPart(SVGAnimatedTransformList, { get: () => l }); });
 svgEl('SVGGeometryElement', '', G.SVGGraphicsElement, {
-  getTotalLength() { const l = $.svgInfo(this, 1); if (l === null) fail('InvalidStateError', "Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element."); return Math.fround(l); },
-  getPointAtLength(d) { need(1, arguments, "'getPointAtLength' on 'SVGGeometryElement'"); const p = $.svgInfo(this, 2, svg_finite(d, 'getPointAtLength')); return new DOMPoint(Math.fround(p[0]), Math.fround(p[1])); },
-  isPointInFill(p = {}) { return $.svgInfo(this, 3, +p.x || 0, +p.y || 0); },
-  isPointInStroke(p = {}) { return $.svgInfo(this, 4, +p.x || 0, +p.y || 0); },
+  getTotalLength() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const l = $.svgInfo(this, 1); if (l === null) fail('InvalidStateError', "Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element."); return Math.fround(l); },
+  getPointAtLength(d) { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); need(1, arguments, "'getPointAtLength' on 'SVGGeometryElement'"); const p = $.svgInfo(this, 2, svg_finite(d, 'getPointAtLength')); return new DOMPoint(Math.fround(p[0]), Math.fround(p[1])); },
+  isPointInFill(p = {}) { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); return $.svgInfo(this, 3, +p.x || 0, +p.y || 0); },
+  isPointInStroke(p = {}) { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); return $.svgInfo(this, 4, +p.x || 0, +p.y || 0); },
 });
 svgNumbers(G.SVGGeometryElement, 'pathLength');
 const GEO = G.SVGGeometryElement, GRA = G.SVGGraphicsElement;
@@ -252,7 +252,17 @@ svgEl('SVGAElement', 'a', GRA); svgStrings(G.SVGAElement, 'href target'); tokens
 svgEl('SVGForeignObjectElement', 'foreignObject', GRA); svgLengths(G.SVGForeignObjectElement, 'x:x y:y width:x height:y');
 svgEl('SVGClipPathElement', 'clipPath', GRA); svgEnums(G.SVGClipPathElement, 'clipPathUnits', ['userSpaceOnUse', 'objectBoundingBox'], 1);
 svgEl('SVGMaskElement', 'mask'); svgLengths(G.SVGMaskElement, 'x:x=-10% y:y=-10% width:x=120% height:y=120%'); svgEnums(G.SVGMaskElement, 'maskUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGMaskElement, 'maskContentUnits', ['userSpaceOnUse', 'objectBoundingBox'], 1);
-svgEl('SVGMarkerElement', 'marker'); svgLengths(G.SVGMarkerElement, 'refX:x refY:y markerWidth:x=3 markerHeight:y=3'); svgEnums(G.SVGMarkerElement, 'markerUnits', ['userSpaceOnUse', 'strokeWidth'], 2); fitsBox(G.SVGMarkerElement);
+svgEl('SVGMarkerElement', 'marker', SVGElement, {
+  setOrientToAuto() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); this.setAttribute('orient', 'auto'); },
+  setOrientToAngle(a) { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); if (!(a instanceof SVGAngle)) throw new TypeError("parameter 1 is not of type 'SVGAngle'."); this.setAttribute('orient', a.valueAsString); },
+});
+svgLengths(G.SVGMarkerElement, 'refX:x refY:y markerWidth:x=3 markerHeight:y=3');
+svgEnums(G.SVGMarkerElement, 'markerUnits', ['userSpaceOnUse', 'strokeWidth'], 2);
+constants(G.SVGMarkerElement, ['SVG_MARKERUNITS_UNKNOWN', 'SVG_MARKERUNITS_USERSPACEONUSE', 'SVG_MARKERUNITS_STROKEWIDTH']);
+constants(G.SVGMarkerElement, ['SVG_MARKER_ORIENT_UNKNOWN', 'SVG_MARKER_ORIENT_AUTO', 'SVG_MARKER_ORIENT_ANGLE']);
+lazily(G.SVGMarkerElement, 'orientType', n => newPart(SVGAnimatedEnumeration, { get: () => { const v = ($.attr(n, 'orient') || '').trim(); return v === 'auto' || v === 'auto-start-reverse' ? 1 : 2; }, put: v => { v = toUShort(v); if (v === 1) n.setAttribute('orient', 'auto'); else if (v === 2) n.setAttribute('orient', '0'); else throw new TypeError(`The enumeration value provided is ${v}.`); } }));
+lazily(G.SVGMarkerElement, 'orientAngle', n => { const a = newPart(SVGAngle, { u: 1, v: 0 }); return newPart(SVGAnimatedAngle, { get: () => a }); });
+fitsBox(G.SVGMarkerElement);
 svgEl('SVGPatternElement', 'pattern'); svgLengths(G.SVGPatternElement, 'x:x y:y width:x height:y'); svgStrings(G.SVGPatternElement, 'href'); svgEnums(G.SVGPatternElement, 'patternUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGPatternElement, 'patternContentUnits', ['userSpaceOnUse', 'objectBoundingBox'], 1); fitsBox(G.SVGPatternElement);
 lazily(G.SVGPatternElement, 'patternTransform', n => { const l = transformList(n, 'patternTransform'); return newPart(SVGAnimatedTransformList, { get: () => l }); });
 svgEl('SVGGradientElement', ''); svgStrings(G.SVGGradientElement, 'href'); svgEnums(G.SVGGradientElement, 'gradientUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGGradientElement, 'spreadMethod', ['pad', 'reflect', 'repeat'], 1);
@@ -264,13 +274,64 @@ svgEl('SVGViewElement', 'view'); fitsBox(G.SVGViewElement);
 svgEl('SVGStyleElement', 'style', SVGElement, { get sheet() { return Object.getOwnPropertyDescriptor(G.HTMLStyleElement.prototype, 'sheet').get.call(this); }, get disabled() { const s = this.sheet; return s ? s.disabled : false; }, set disabled(v) { const s = this.sheet; if (s) s.disabled = !!v; } }); reflect(G.SVGStyleElement, 'type media title');
 svgEl('SVGScriptElement', 'script'); reflect(G.SVGScriptElement, 'type crossOrigin:s:crossorigin'); svgStrings(G.SVGScriptElement, 'href');
 svgEl('SVGFilterElement', 'filter'); svgLengths(G.SVGFilterElement, 'x:x=-10% y:y=-10% width:x=120% height:y=120%'); svgStrings(G.SVGFilterElement, 'href'); svgEnums(G.SVGFilterElement, 'filterUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGFilterElement, 'primitiveUnits', ['userSpaceOnUse', 'objectBoundingBox'], 1);
-for (const t of ['Blend', 'ColorMatrix', 'ComponentTransfer', 'Composite', 'ConvolveMatrix', 'DiffuseLighting', 'DisplacementMap', 'DistantLight', 'DropShadow', 'Flood', 'FuncA', 'FuncB', 'FuncG', 'FuncR', 'GaussianBlur', 'Image', 'Merge', 'MergeNode', 'Morphology', 'Offset', 'PointLight', 'SpecularLighting', 'SpotLight', 'Tile', 'Turbulence']) { const C = svgEl(`SVGFE${t}Element`, 'fe' + t); svgStrings(C, 'in1 result'); svgLengths(C, 'x:x y:y width:x=100% height:y=100%'); }
-svgNumbers(G.SVGFEGaussianBlurElement, 'stdDeviationX stdDeviationY'); svgNumbers(G.SVGFEOffsetElement, 'dx dy'); svgNumbers(G.SVGFEDropShadowElement, 'dx dy stdDeviationX stdDeviationY');
+svgEl('SVGComponentTransferFunctionElement', '', SVGElement);
+for (const t of ['Blend', 'ColorMatrix', 'ComponentTransfer', 'Composite', 'ConvolveMatrix', 'DiffuseLighting', 'DisplacementMap', 'DistantLight', 'DropShadow', 'Flood', 'GaussianBlur', 'Image', 'Merge', 'MergeNode', 'Morphology', 'Offset', 'PointLight', 'SpecularLighting', 'SpotLight', 'Tile', 'Turbulence']) { const C = svgEl(`SVGFE${t}Element`, 'fe' + t); svgStrings(C, 'in1 result'); svgLengths(C, 'x:x y:y width:x=100% height:y=100%'); }
+for (const t of ['FuncA', 'FuncB', 'FuncG', 'FuncR']) svgEl(`SVGFE${t}Element`, 'fe' + t, G.SVGComponentTransferFunctionElement);
+const svgConst = (C, pre, names) => names.forEach((n, i) => {
+  const k = pre + n;
+  Object.defineProperty(C, k, { value: i, enumerable: true });
+  Object.defineProperty(C.prototype, k, { value: i, enumerable: true });
+});
+svgConst(G.SVGFEBlendElement, 'SVG_FEBLEND_MODE_', ['UNKNOWN', 'NORMAL', 'MULTIPLY', 'SCREEN', 'DARKEN', 'LIGHTEN', 'OVERLAY', 'COLOR_DODGE', 'COLOR_BURN', 'HARD_LIGHT', 'SOFT_LIGHT', 'DIFFERENCE', 'EXCLUSION', 'HUE', 'SATURATION', 'COLOR', 'LUMINOSITY']);
+svgEnums(G.SVGFEBlendElement, 'mode', ['normal', 'multiply', 'screen', 'darken', 'lighten', 'overlay', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'], 1);
+svgStrings(G.SVGFEBlendElement, 'in2');
+svgConst(G.SVGFEColorMatrixElement, 'SVG_FECOLORMATRIX_TYPE_', ['UNKNOWN', 'MATRIX', 'SATURATE', 'HUEROTATE', 'LUMINANCETOALPHA']);
+svgEnums(G.SVGFEColorMatrixElement, 'type', ['matrix', 'saturate', 'hueRotate', 'luminanceToAlpha'], 1);
+lazily(G.SVGFEColorMatrixElement, 'values', n => { const l = numberList(n, 'values'); return newPart(SVGAnimatedNumberList, { get: () => l }); });
+svgConst(G.SVGFECompositeElement, 'SVG_FECOMPOSITE_OPERATOR_', ['UNKNOWN', 'OVER', 'IN', 'OUT', 'ATOP', 'XOR', 'ARITHMETIC']);
+svgEnums(G.SVGFECompositeElement, 'operator', ['over', 'in', 'out', 'atop', 'xor', 'arithmetic'], 1);
+svgStrings(G.SVGFECompositeElement, 'in2'); svgNumbers(G.SVGFECompositeElement, 'k1 k2 k3 k4');
+svgConst(G.SVGFEConvolveMatrixElement, 'SVG_EDGEMODE_', ['UNKNOWN', 'DUPLICATE', 'WRAP', 'NONE']);
+svgEnums(G.SVGFEConvolveMatrixElement, 'edgeMode', ['duplicate', 'wrap', 'none'], 1);
+svgNumbers(G.SVGFEConvolveMatrixElement, 'divisor bias kernelUnitLengthX kernelUnitLengthY');
+for (const k of ['orderX', 'orderY', 'targetX', 'targetY']) lazily(G.SVGFEConvolveMatrixElement, k, n => newPart(SVGAnimatedInteger, { get: () => parseInt($.attr(n, k) || '0', 10) || 0, put: v => n.setAttribute(k, str(toLong(v))) }));
+lazily(G.SVGFEConvolveMatrixElement, 'kernelMatrix', n => { const l = numberList(n, 'kernelMatrix'); return newPart(SVGAnimatedNumberList, { get: () => l }); });
+lazily(G.SVGFEConvolveMatrixElement, 'preserveAlpha', n => newPart(SVGAnimatedBoolean, { get: () => $.attr(n, 'preserveAlpha') === 'true', put: v => n.setAttribute('preserveAlpha', v ? 'true' : 'false') }));
+svgConst(G.SVGFEDisplacementMapElement, 'SVG_CHANNEL_', ['UNKNOWN', 'R', 'G', 'B', 'A']);
+svgEnums(G.SVGFEDisplacementMapElement, 'xChannelSelector', ['R', 'G', 'B', 'A'], 4);
+svgEnums(G.SVGFEDisplacementMapElement, 'yChannelSelector', ['R', 'G', 'B', 'A'], 4);
+svgStrings(G.SVGFEDisplacementMapElement, 'in2'); svgNumbers(G.SVGFEDisplacementMapElement, 'scale');
+svgConst(G.SVGFEMorphologyElement, 'SVG_MORPHOLOGY_OPERATOR_', ['UNKNOWN', 'ERODE', 'DILATE']);
+svgEnums(G.SVGFEMorphologyElement, 'operator', ['erode', 'dilate'], 1);
+svgNumbers(G.SVGFEMorphologyElement, 'radiusX radiusY');
+svgConst(G.SVGFETurbulenceElement, 'SVG_TURBULENCE_TYPE_', ['UNKNOWN', 'FRACTALNOISE', 'TURBULENCE']);
+svgConst(G.SVGFETurbulenceElement, 'SVG_STITCHTYPE_', ['UNKNOWN', 'STITCH', 'NOSTITCH']);
+svgEnums(G.SVGFETurbulenceElement, 'type', ['fractalNoise', 'turbulence'], 2);
+svgEnums(G.SVGFETurbulenceElement, 'stitchTiles', ['stitch', 'noStitch'], 2);
+svgNumbers(G.SVGFETurbulenceElement, 'baseFrequencyX baseFrequencyY seed');
+lazily(G.SVGFETurbulenceElement, 'numOctaves', n => newPart(SVGAnimatedInteger, { get: () => parseInt($.attr(n, 'numOctaves') || '1', 10) || 1, put: v => n.setAttribute('numOctaves', str(toLong(v))) }));
+svgConst(G.SVGComponentTransferFunctionElement, 'SVG_FECOMPONENTTRANSFER_TYPE_', ['UNKNOWN', 'IDENTITY', 'TABLE', 'DISCRETE', 'LINEAR', 'GAMMA']);
+svgEnums(G.SVGComponentTransferFunctionElement, 'type', ['identity', 'table', 'discrete', 'linear', 'gamma'], 1);
+lazily(G.SVGComponentTransferFunctionElement, 'tableValues', n => { const l = numberList(n, 'tableValues'); return newPart(SVGAnimatedNumberList, { get: () => l }); });
+svgNumbers(G.SVGComponentTransferFunctionElement, 'slope intercept amplitude exponent offset');
+svgNumbers(G.SVGFEDiffuseLightingElement, 'surfaceScale diffuseConstant kernelUnitLengthX kernelUnitLengthY');
+svgNumbers(G.SVGFESpecularLightingElement, 'surfaceScale specularConstant specularExponent kernelUnitLengthX kernelUnitLengthY');
+svgNumbers(G.SVGFEDistantLightElement, 'azimuth elevation');
+svgNumbers(G.SVGFEPointLightElement, 'x y z');
+svgNumbers(G.SVGFESpotLightElement, 'x y z pointsAtX pointsAtY pointsAtZ specularExponent limitingConeAngle');
+svgConst(G.SVGFEGaussianBlurElement, 'SVG_EDGEMODE_', ['UNKNOWN', 'DUPLICATE', 'WRAP', 'NONE']);
+svgEnums(G.SVGFEGaussianBlurElement, 'edgeMode', ['duplicate', 'wrap', 'none'], 1);
+svgNumbers(G.SVGFEGaussianBlurElement, 'stdDeviationX stdDeviationY');
+G.SVGFEGaussianBlurElement.prototype.setStdDeviation = function setStdDeviation(x, y) { need(2, arguments, "'setStdDeviation' on 'SVGFEGaussianBlurElement'"); this.setAttribute('stdDeviation', `${+x} ${+y}`); };
+svgNumbers(G.SVGFEOffsetElement, 'dx dy');
+svgNumbers(G.SVGFEDropShadowElement, 'dx dy stdDeviationX stdDeviationY');
+G.SVGFEDropShadowElement.prototype.setStdDeviation = function setStdDeviation(x, y) { need(2, arguments, "'setStdDeviation' on 'SVGFEDropShadowElement'"); this.setAttribute('stdDeviation', `${+x} ${+y}`); };
+svgStrings(G.SVGFEImageElement, 'href'); svgEnums(G.SVGFEImageElement, 'crossOrigin', ['anonymous', 'use-credentials'], 0); aspect(G.SVGFEImageElement);
 svgEl('SVGAnimationElement', '', SVGElement, { get targetElement() { const h = $.attr(this, 'href') ?? $.attr(this, 'xlink:href'); return h && h[0] === '#' ? document.getElementById(h.slice(1)) : this.parentElement; }, getStartTime() { return 0; }, getCurrentTime() { return 0; }, getSimpleDuration() { return 0; }, beginElement() {}, beginElementAt() {}, endElement() {}, endElementAt() {} });
 for (const [c, t] of [['Animate', 'animate'], ['AnimateMotion', 'animateMotion'], ['AnimateTransform', 'animateTransform'], ['Set', 'set']]) svgEl(`SVG${c}Element`, t, G.SVGAnimationElement);
 svgEl('SVGMPathElement', 'mpath'); svgStrings(G.SVGMPathElement, 'href');
-Object.defineProperty(SVGElement.prototype, 'viewportElement', { configurable: true, enumerable: true, get() { for (let p = this.parentElement; p && $.ns(p) === 1; p = p.parentElement) if (isViewport(p)) return p; return null; } });
-Object.defineProperty(SVGElement.prototype, 'ownerSVGElement', { configurable: true, enumerable: true, get() { return this.viewportElement; } });
+Object.defineProperty(SVGElement.prototype, 'viewportElement', { configurable: true, enumerable: true, get() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); for (let p = this.parentElement; p && $.ns(p) === 1; p = p.parentElement) if (isViewport(p)) return p; return null; } });
+Object.defineProperty(SVGElement.prototype, 'ownerSVGElement', { configurable: true, enumerable: true, get() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); return this.viewportElement; } });
 lazily(SVGElement, 'className', n => newPart(SVGAnimatedString, { get: () => $.attr(n, 'class') || '', put: v => n.setAttribute('class', v) }));
 for (const C of [G.SVGGraphicsElement]) { lazily(C, 'requiredExtensions', () => []); lazily(C, 'systemLanguage', () => []); }
 for (const [k, C] of [['SVGPoint', DOMPoint], ['SVGRect', DOMRect], ['SVGMatrix', DOMMatrix]]) expose(k, C);

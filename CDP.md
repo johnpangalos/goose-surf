@@ -10,8 +10,8 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 196 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers the one command that accepts a request without implementing its behavior, `Target.setRemoteLocations`.
+- **Handler** covers all 197 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** is empty. Every pinned command now has an explicit handler.
 - **Missing** would indicate an unrecognized command. All pinned commands are now recognized.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
@@ -38,7 +38,7 @@ sessions.
 | Page | addScriptToEvaluateOnNewDocument, bringToFront, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | — | — |
 | Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runIfWaitingForDebugger, runScript, setAsyncCallStackDepth, setCustomObjectFormatterEnabled | — | — |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
-| Target | activateTarget, attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | setRemoteLocations | — |
+| Target | activateTarget, attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets, setRemoteLocations | — | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
 
 ## Service workers
@@ -46,9 +46,12 @@ sessions.
 `Network.setBypassServiceWorker` lets a debugging session send page
 requests directly to the fixture server. Bypass stays in force for that
 page while any attached session requests it. Detaching removes that
-session’s request. Worker responses carry `fromServiceWorker` in Network
-events. The [worker notes](docs/native.md#workers) describe the supported
-fetch and registration behavior.
+session’s request. Controlling service workers run before page `Fetch`
+interception; unhandled fetches fall through to page routes, while
+service-worker internal fetches stay outside page `Network` events and
+page `Fetch` interception. Worker responses carry `fromServiceWorker` in
+Network events. The [worker notes](docs/native.md#workers) describe the
+supported fetch and registration behavior.
 
 ## HTTP challenges on local fixtures
 
@@ -62,22 +65,38 @@ request once, preserving its method and body. Goose does not cache the
 answer for later requests or redirects. Proxy challenges, other schemes
 and cross-origin fetches are outside this support.
 
+## Remote target locations
+
+`Target.setRemoteLocations` validates `locations` (`{ host, port }[]`)
+and enforces the loopback-only loading policy (`127.0.0.1`, `localhost`,
+`::1`); non-loopback hosts return an explicit error. Configured loopback
+endpoints are polled via `/json/list` when target discovery is enabled,
+surfacing discovered targets through `Target.getTargets`,
+`Target.getTargetInfo`, `Target.targetCreated`,
+`Target.targetInfoChanged` and `Target.targetDestroyed`. Replacing the
+list or passing `[]` clears stale targets and stops polling; closing the
+CDP client tears down only that connection’s remote locations.
+
 ## Debugger startup
 
 With `Target.setAutoAttach` and `waitForDebuggerOnStart`, the browser
 holds a new page’s first navigation or a dedicated worker’s first script
 until each waiting client sends `Runtime.runIfWaitingForDebugger` or
-detaches. An existing target keeps running. The initial empty document
+detaches. A late auto-attaching client that arrives while startup is
+still held also joins the pause; an already-started target keeps
+running. `Target.setDiscoverTargets`, `Target.setAutoAttach` and
+`Target.getTargets` honor CDP `TargetFilter` arrays and include
+dedicated worker targets alongside pages. The initial empty document
 is available during setup. Clients can install bindings and scripts
 before the requested document loads.
 
-The [startup check](test/target-start.mjs) exercises two browser sessions
-and workers with and without a pause. Run `node test/target-start.mjs`
+The [startup check](test/target-start.mjs) exercises two browser sessions,
+target filters, early detach, late attachment during startup, and
+dedicated workers with and without a pause. Run `node test/target-start.mjs`
 for the native host, add `--node` for the Node adapter or use
 `CHROMIUM=/path/to/chrome-headless-shell node test/target-start.mjs --chromium`
 for the startup comparison. Full headless Chrome sometimes resumes after
-the first client in this test. Message ordering during initial load and
-target filters remain partial.
+the first client in this test.
 
 `Page.bringToFront` and `Target.activateTarget` change the active tab in
 a window. Background tabs retain their active element. The host updates
@@ -94,14 +113,15 @@ either domain. Both update the same setting. The page uses the largest
 depth requested by any attached client. Set the depth to zero to release
 a subscription. `Debugger.disable` and disconnect also release it.
 
-Warnings, errors, traces and exceptions can include the code that scheduled
-a timer or registered a promise callback. Ordinary console logs keep the
-current stack. The [asynchronous stack check](test/playwright-features.mjs)
-resolves a promise in a different timer from the one that registered it.
-Goose keeps at most 512 scheduling records per engine, ten frames per
-record and 32 parent links per report. Older or oversized stacks can be
-omitted. Async functions, network callbacks and cross-frame chains have
-partial coverage.
+Warnings, errors, traces, exceptions and `Debugger.paused` events can
+include the scheduling stack across timers, `Promise.then`, `async`/`await`,
+`queueMicrotask`, `fetch`, `postMessage` and same-process cross-frame
+callbacks, on both pages and dedicated workers. Ordinary console logs
+keep the current stack. The [asynchronous stack checks](test/playwright-features.mjs)
+verify timer, promise, `await`, microtask, `fetch` and cross-frame chains
+against Chromium. Goose keeps at most 512 scheduling records per engine,
+ten frames per record and 32 parent links per report. Older or oversized
+stacks can be omitted.
 
 ## Accessibility snapshots
 
@@ -124,8 +144,15 @@ node for a partial tree query. Button names include literal text from
 have a different visual order.
 
 Complex relationships, generated text boxes and layout-based reading
-order remain incomplete. The browser does not implement `ariaNotify`.
-These snapshots cannot establish accessibility conformance.
+order remain incomplete. `Document.prototype.ariaNotify` and
+`Element.prototype.ariaNotify` deliver announcements for active
+documents and connected elements as `Kitesurf.ariaNotification` events
+(`{frameId, backendDOMNodeId, announcement, priority}`) to sessions with
+`Accessibility` enabled, preserving priority (`normal` or `high`) and
+repeated messages while ignoring disconnected elements. Standard
+`Accessibility.loadComplete` and `Accessibility.nodesUpdated`
+subscriptions are unaffected. These snapshots cannot establish
+accessibility conformance.
 
 ## Console and network history
 
@@ -177,31 +204,46 @@ or a software keyboard.
 ## Searching and editing the DOM
 
 `DOM.performSearch` searches text, tag and attribute names, attribute values,
-CSS selectors and XPath across frames. Use `DOM.getSearchResults` with
-a half-open range, then `DOM.discardSearchResults` when done. A search
-snapshots the matching nodes. An element can still be retrieved after it
-stops matching. Search handles belong to one client and expire on navigation.
+CSS selectors and XPath across frames, including open and closed shadow roots
+and `<template>` contents. Use `DOM.getSearchResults` with a half-open range,
+then `DOM.discardSearchResults` when done. A search snapshots the matching
+nodes. An element can still be retrieved after it stops matching. Search
+handles belong to one client and expire on navigation.
+
+While `DOM` is enabled, live DOM mutations (`DOM.childNodeInserted`,
+`DOM.childNodeRemoved`, `DOM.childNodeCountUpdated`, `DOM.attributeModified`,
+`DOM.attributeRemoved`, `DOM.characterDataModified`, `DOM.shadowRootPushed`
+and `DOM.inlineStyleInvalidated`) are delivered per session for nodes already
+pushed to that client. `DOM.getDocument`, `DOM.describeNode` and
+`DOM.getFlattenedDocument` honor `pierce` and `depth`, reporting `open` and
+`closed` `shadowRootType`, `templateContent`, `contentDocument`, `documentURL`,
+`baseURL` and generated `pseudoElements`. `DOM.setInspectedNode` (`$0`–`$4`)
+clears stale entries on navigation and `DOM.disable`.
 
 `DOM.markUndoableState` starts a group of inspector edits. `DOM.undo` and
 `DOM.redo` replay the group, including changes to attributes and character
 data, removals and moves within a document. Undo restores the original
 node and its listeners. A new edit drops the redo history. The history
 does not include changes made by page scripts. The [browser checks](test/playwright-features.mjs)
-exercise search ranges, frames, grouped edits and collection.
+exercise search ranges, frames, live mutations, shadow traversal, grouped edits
+and collection.
 
 ## Highlighting elements
 
-Enable `DOM`, then `Overlay`. `DOM.highlightNode` and
-`Overlay.highlightNode` accept a node handle and a `highlightConfig`
-with content, padding, border and margin colors. The highlight tracks
-the current box. Use `hideHighlight` in either domain to remove it.
-`Overlay.getHighlightObjectForTest` reports the rectangular paths.
+Enable `DOM`, then `Overlay`. `DOM.highlightNode` and `Overlay.highlightNode`
+accept a node handle and a `highlightConfig` with content, padding, border and
+margin colors; `Overlay.highlightQuad`, `Overlay.highlightRect` and
+`Overlay.highlightFrame` highlight arbitrary quads, rectangles and frames.
+`DOM.getBoxModel`, `DOM.getContentQuads` and
+`Overlay.getHighlightObjectForTest` report transformed 8-point viewport quads
+for rotated, scaled and nested-frame boxes. Use `hideHighlight` in either
+domain to remove an active highlight.
 
-Ordinary screenshots and screencasts omit inspector paint. Pass
-`includeOverlay: true` to `Page.captureScreenshot` or
-`Page.startScreencast` on the same session to include it in Goose Surf.
-Highlights follow viewport scrolling, zoom and frame offsets. They
-use axis-aligned box bounds and omit tooltips and rulers.
+Ordinary screenshots and screencasts omit inspector paint, and capturing with
+`includeOverlay: true` invalidates partial-raster framebuffer reuse so overlay
+pixels never leak into subsequent ordinary captures. Highlights follow
+viewport scrolling, zoom, CSS transforms and frame offsets; tooltips and
+rulers are omitted.
 
 ## Node creation traces
 
@@ -230,23 +272,24 @@ checks inherited values, independent sessions and pending requests.
 ## Stylesheet sources
 
 Enable `DOM` and `CSS`, listen for `CSS.styleSheetAdded`, then send
-`CSS.getStyleSheetText` with the header’s `styleSheetId`. Inspection
-tracks document stylesheets while a client is listening. Editing rules
-in an inline sheet can change its CSSOM while the original source stays
-the same. Replacing the style element’s text retires the old ID.
+`CSS.getStyleSheetText` with the header’s `styleSheetId`. Inspection tracks
+inline `<style>`, linked `<link>`, `@import`, constructed (`adoptedStyleSheets`),
+shadow-root and inspector-created stylesheets while a client is listening.
+Editing rules via CSSOM on an inline sheet emits `CSS.styleSheetChanged` while
+preserving the original source text; replacing a constructed sheet with
+`replaceSync` updates its inspected text and emits `CSS.styleSheetChanged`.
+Replacing an inline `<style>` element’s `textContent` retires the old ID.
 
-The [styleSources check](test/playwright-features.mjs) compares edits,
-removals and subscription behavior with Chromium. Source offsets are
-relative to the stylesheet. Shadow roots, imported stylesheets, linked
-source rewriting and constructed sheet updates have incomplete coverage.
-
-`CSS.getMatchedStylesForNode` reports author rules in document order,
-matching selector indices, inline declarations and inherited entries.
-The [matchedStyles check](test/playwright-features.mjs) covers functional
-selectors, active media and supports groups, stylesheet IDs, class changes
-and disabled sheets. Inspection omits user-agent rules, shadow styles,
-pseudo-elements, nested selectors, scoped rules and container queries.
-It does not reproduce DevTools cascade sorting or source ranges.
+`CSS.getMatchedStylesForNode` reports user-agent, author and inspector rules
+in native cascade order (origin, shadow scoping, `@layer`, specificity,
+`@scope` proximity and source order) with `SourceRange` offsets,
+`shorthandEntries`, matching selector indices, `media`, `supports`,
+`containerQueries`, `scopes`, `layers`, `nestingSelectors`, `pseudoElements`,
+`inlineStyle` and flat-tree `inherited` entries. Live edits are supported via
+`CSS.setStyleTexts`, `CSS.setStyleSheetText`, `CSS.setRuleSelector`,
+`CSS.addRule`, `CSS.createStyleSheet` and `CSS.forcePseudoState`. The
+[inspector checks](test/playwright-features.mjs) verify both hosts against
+Chromium.
 
 ## Compiled scripts
 
@@ -258,10 +301,12 @@ Disabling Runtime clears the session’s pending IDs. Bytecode still lives
 in the engine’s template storage for the lifetime of the process.
 
 The [compiledScripts check](test/playwright-features.mjs) covers exceptions,
-promise results, session boundaries, navigation and writes to the isolated
-global object. Use the same execution context for compilation and execution.
-Named isolated worlds share one overlay per document in Goose. This test
-does not establish full isolation between worlds.
+promise results, session boundaries, navigation and writes to isolated
+global objects. Use the same execution context for compilation and
+execution. Each named isolated world (`Page.createIsolatedWorld` /
+`Page.addScriptToEvaluateOnNewDocument` with `worldName`) owns its own
+global overlay, global lexical environment, DOM node expando table and
+`Runtime.addBinding` registrations.
 
 For `returnByValue`, the protocol serializer ignores page-defined
 `toJSON` methods. Scripts calling `JSON.stringify` still use those methods.
@@ -274,43 +319,56 @@ still complete its request.
 
 ## Pausing JavaScript
 
-Enable `Debugger` before running the script. A `debugger` statement
-suspends the page and reports the source location in `Debugger.paused`.
-Read the source with `Debugger.getScriptSource`, then send
-`Debugger.resume` to let the original call finish. A client waiting
-for that call to return before listening for events will miss the stop.
-Disconnecting the last paused client also releases the page.
+Enable `Debugger` before running the script (on a page or dedicated worker).
+`debugger` statements, line breakpoints (`Debugger.setBreakpointByUrl`,
+`Debugger.setBreakpoint`, `Debugger.removeBreakpoint`,
+`Debugger.getPossibleBreakpoints`, conditional breakpoints),
+`Debugger.pause`, stepping (`Debugger.stepInto`, `Debugger.stepOver`,
+`Debugger.stepOut`, `Debugger.continueToLocation`) and exceptions
+(including explicit `Promise.reject` / executor `reject` calls) suspend
+the engine and emit `Debugger.paused` with live `scopeChain`, remote
+`this` / `exception` objects, `hitBreakpoints` and `asyncStackTrace`.
 
-Use `setBreakpointsActive` for debugger statements and
-`setPauseOnExceptions` for caught, uncaught or all exceptions.
-`setSkipAllPauses` suppresses both. Each client can also ignore scripts
-by URL pattern or ranges of source positions. A range must cover the
-entire function. The [pause tests](test/playwright-features.mjs) compare
-two sessions, exception propagation, timer errors, promise rejections,
-source locations, blackboxing and detach behavior against Chromium.
+While paused, clients can inspect scopes and live objects via
+`Runtime.getProperties`, `Runtime.callFunctionOn`, `Runtime.releaseObject`,
+`Debugger.evaluateOnCallFrame` and `Debugger.setVariableValue`, install or
+remove breakpoints, or resume/step. Enabling `Debugger` on a second
+session while already paused attaches it to the active stop; disconnecting
+the last paused client releases the engine. Top-level `Runtime.evaluate`,
+`Runtime.runScript`, `Runtime.compileScript` and `Runtime.awaitPromise`
+remain rejected on the paused process until resumed.
 
-Goose reports up to 64 synchronous frames. It does not expose live
-scopes, support stepping or install breakpoints at arbitrary lines.
-Resume before evaluating code or inspecting live objects. Promise
-classification uses the handlers already attached at the throw site.
-A later handler can change whether the rejection goes unhandled.
+Use `setBreakpointsActive` for breakpoints and `debugger` statements,
+`setPauseOnExceptions` for caught, uncaught or all exceptions, and
+`setSkipAllPauses` to suppress both. `setBlackboxPatterns` (including
+`skipAnonymous`) and `setBlackboxedRanges` skip matching frames both on
+pauses and while stepping. The [debugger tests](test/playwright-features.mjs)
+verify breakpoints, stepping, live scopes, `evaluateOnCallFrame`,
+`setVariableValue`, blackboxing, worker debugging, multi-client detach
+and promise rejections against Chromium.
+
+Goose reports up to 64 synchronous frames. Promise rejection classification
+uses handlers already attached when the throw or `reject` call occurs.
 
 ## Script sources
 
-Enable `Debugger` to receive `Debugger.scriptParsed`. Use the reported
-`scriptId` with `Debugger.getScriptSource`. The [source retrieval
-test](test/playwright-features.mjs) compares the original source, its
-SHA-256 digest, JavaScript string length, module flag, session behavior
-and navigation with Chromium.
+Enable `Debugger` to receive `Debugger.scriptParsed` and
+`Debugger.scriptFailedToParse`. Use the reported `scriptId` with
+`Debugger.getScriptSource`. Stack traces in `Runtime.consoleAPICalled`,
+`Runtime.exceptionThrown`, `DOM.getNodeStackTraces` and `Debugger.paused`
+report matching script IDs. The [source retrieval tests](test/playwright-features.mjs)
+verify classic scripts, ES modules, dynamic `eval` / `new Function`,
+dedicated worker scripts (including `importScripts`), `scriptFailedToParse`,
+SHA-256 digests, UTF-16 lengths, session behavior and navigation against
+Chromium.
 
-Each document keeps up to 128 recent classic scripts and modules for
-late attachment, up to 1,048,576 UTF-16 units total. While attached,
-the host also reports successful Runtime evaluations, function calls
-and persisted compilations. The host keeps at most 256 records and
-2,097,152 units per page. Sources larger than 1,048,576 units are
-omitted. Navigation drops the old document’s records. Inline start
-columns are approximate. Worker, dynamic eval and failed script
-notifications are incomplete.
+Each document or worker keeps up to 128 recent scripts and modules for
+late attachment, up to 1,048,576 UTF-16 units total. While attached, the
+host also reports dynamic `eval`/`Function` scripts, parse failures,
+Runtime evaluations, function calls and persisted compilations. The host
+keeps at most 256 records and 2,097,152 units per target. Sources larger
+than 1,048,576 units are omitted. Navigation drops the old document’s
+records. Inline start columns are approximate.
 
 ## Heap measurements
 
@@ -439,12 +497,18 @@ a timer with a nominal 16 ms interval multiplied by `everyNthFrame`.
 It can miss intermediate states. There is no compositor presentation
 clock or support for multiple unacknowledged frames.
 
-WebMCP forwards tool updates from each frame to subscribed sessions.
-Only the calling session can cancel an invocation. Navigation discards
-pending calls for that frame. The feature test runs against Chromium
-with `--enable-features=WebMCP`. It checks structured output, registration
-changes, cancellation and re-registration after navigation. Stack traces
-and persistent tool IDs are outside this subset.
+WebMCP coordinates `document.modelContext` registrations across all
+frames within a browsing-context tree (respecting `Permissions-Policy`,
+`<iframe allow="tools ...">`, `exposedTo` / `fromOrigins` origin
+filtering, and opaque-origin isolation) and forwards tool updates from
+each frame to subscribed CDP sessions. Only the calling session can
+cancel an invocation. Navigation, detachment, or pre-submission removal
+of a declarative form settles or cancels pending calls once with
+`AbortError` and fires `toolcancel`. The feature test runs against
+Chromium with `--enable-features=WebMCP`. It checks structured output,
+registration changes, cancellation and re-registration after navigation.
+Cross-navigation `resumeTool` tokens, stack traces, persistent tool IDs
+and insecure or frameless document contexts remain outside this subset.
 
 Input composition supports replacement, selection, cancellation and commit
 in editable input and textarea controls. Rich text composition is outside
@@ -483,6 +547,15 @@ delivers events without synthesizing pinch zoom.
 dynamic script elements, inline event attributes, noscript markup and
 the scripting media query. Automation can still evaluate expressions.
 The setting does not suspend existing timers or worker execution.
+
+`Emulation.setEmulatedMedia` updates the active media type and media
+features (`prefers-color-scheme`, `prefers-reduced-motion`,
+`prefers-contrast`, `forced-colors`, `prefers-reduced-transparency` and
+`inverted-colors`) across the page, its child frames and subsequent
+reloads, dispatching `MediaQueryList` `change` events on the next frame
+and resetting when the emulating session detaches. Each call replaces
+that session’s media override snapshot. Forced colors updates media
+queries without rewriting page color declarations.
 
 `Network.setCacheDisabled` bypasses completed image entries and asks for
 fresh responses on default HTTP requests while the session has Network

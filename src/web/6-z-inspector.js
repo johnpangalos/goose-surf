@@ -50,7 +50,8 @@ function customPreviews(ids) {
 const domSearches = new Map(), domEdits = new Map();
 function inspectSearch(query) {
   const hits = new Set();
-  try { for (const n of document.querySelectorAll(query)) hits.add(n); } catch {}
+  const tryQsa = root => { try { for (const n of root.querySelectorAll(query)) hits.add(n); } catch {} };
+  tryQsa(document);
   if (query.startsWith('/') || query.startsWith('.//') || query.startsWith('(')) {
     try {
       const result = document.evaluate(query,document,null,7,null);
@@ -83,7 +84,12 @@ function inspectSearch(query) {
           }
         }
       }
-      if (n.shadowRoot) stack.push(n.shadowRoot);
+      const sh = $.shadow(n, false);
+      if (sh) { tryQsa(sh); stack.push(sh); }
+      if ($.name(n) === 'template' && $.ns(n) === 0) {
+        const tc = $.content(n);
+        if (tc) { tryQsa(tc); stack.push(tc); }
+      }
     } else if ((k === 3 || k === 8) && n.data.toLowerCase().includes(q)) hits.add(n);
     if (k === 1 || k === 9 || k === 11) {
       const children = $.kids(n,false);

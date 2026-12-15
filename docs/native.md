@@ -246,10 +246,10 @@ bytes and evict independently. Disabling Network or detaching clears that
 session’s cache. A new top-level document commit keeps only its own
 response. Durable messages are unsupported. HTTP content decoding uses libsoup,
 including Brotli on builds with that decoder. Character decoding is limited.
-Both hosts use the page engine’s Goose codec for gzip, deflate and
-deflate-raw in CompressionStream and DecompressionStream. Compression
-buffers the input until close. Decompression reprocesses the accumulated
-input on each write, which can be expensive for many small chunks.
+Both hosts use the page engine’s stateful Goose codec for gzip, deflate
+and deflate-raw in CompressionStream and DecompressionStream, emitting
+output incrementally with a bounded 32 KiB sliding window per active
+stream so small chunks run in linear time without replaying prior input.
 The native host admits up to 128 simultaneous page engines by default.
 Set `KS_MAX_ENGINES` to change this. `KS_MAX_PAGE_BYTES` defaults to
 134217728 (128 MiB). It limits each reply line and the pending write
@@ -270,7 +270,12 @@ Gregorian dates before 1582. Locale-aware casing handles contextual
 letters such as Greek final sigma and Turkish dotted I. Both hosts format
 duration records and ISO duration strings. They assemble clock fields
 before localizing the list and keep fractional seconds exact to the nanosecond.
-The browser does not yet expose the Temporal API.
+The browser exposes Temporal date, time, duration and instant types for
+formatting. The [Intl scorecard](../ROADMAP.md#javascript-compatibility)
+covers range formatting, calendar conversions and precision. Standalone
+Temporal conformance is still unverified. The Node development host uses
+the installed Node runtime for some calendar operations. In particular,
+Node 24 lacks the Temporal helpers needed for some non-ISO calendars.
 The native host also supplies `Intl.Locale`, canonical language tags and
 `Intl.supportedValuesOf`. Calendar, week, text direction, time zone and
 other locale queries use the installed ICU data. With ICU 67 or newer
@@ -391,8 +396,9 @@ cycles, recycle plain objects, arrays, functions and iterators, and compact
 property, collection, array and lexical environment storage. They recycle
 unreachable promises and release settled reactions after queueing jobs.
 Live map and set iterators retain their entries. A bounded cache reuses short strings
-and their UTF-16 data across page updates. Weak collections still retain their keys
-while the collection is reachable. Live closures, suspended generators
+and their UTF-16 data across page updates. `WeakMap` and `WeakSet` trace entries as
+ephemerons and release unreachable keys and values; `WeakRef` and `FinalizationRegistry`
+clear targets and schedule cleanup when targets die. Live closures, suspended generators
 and async functions keep their scopes. Large temporary strings from
 operations such as repeat, padding, case conversion and JSON serialization
 can release UTF-16 storage.
@@ -455,6 +461,18 @@ does not queue overflow entries for later recovery.
 Interned strings, older bytecode, DOM records and native descriptors can
 still grow. See [measurements and remaining limits](../ROADMAP.md#animated-cards-and-resource-lifetimes).
 A single long script runs to completion before this collector can reclaim memory.
+
+### Unexposed optional web APIs
+
+Goose intentionally leaves hardware-backed, payment, identity and tentative
+permission-element APIs unexposed rather than shipping non-functional stubs
+that break feature detection. Specifically, `<geolocation>`, `<usermedia>`,
+`<install>` (PEPC), Payment Request (`PaymentRequest`), Web Authentication
+(`PublicKeyCredential`), and WebNN (`navigator.ml` / `ML`) are absent so
+scripts probing for support take their fallback paths cleanly. Geolocation
+remains exposed on `Window` with its standard WebIDL surface and denies
+requests with a `GeolocationPositionError` (`PERMISSION_DENIED`), while workers
+expose `WorkerNavigator` without window-only properties.
 
 ## Checking the build
 

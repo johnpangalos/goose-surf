@@ -29,7 +29,8 @@ const PREFIX = $.symbol('prefix');
 // -------------------------------------------------------------- documents
 // A document other than the page's own notes what it is; a detached tree of
 // such a document notes which at its root.
-const DOC = $.symbol('document'), OWNER = $.symbol('owner document'), THOST = $.symbol('template');
+const DOC = $.symbol('document'), OWNER = $.symbol('owner document'), THOST = $.symbol('template'), REALM_WIN = $.symbol('realm window');
+const peerRealm = t => K.realms && t && t[REALM_WIN] && t[REALM_WIN] !== G ? t[REALM_WIN] : null;
 const HOME_DOC = $.symbol('node realm document');
 const docOf = n => {
   if ($.kind(n) === 2) { const o = n[AOWNER]; if (o) return docOf(o); return n[OWNER] || G.document; }
@@ -40,16 +41,33 @@ const docOf = n => {
     const kind = $.kind(r);
     // Follow the template itself so adoption also updates the document
     // of existing descendants, including nested templates and shadow trees.
-    if (kind === 11 && r[THOST]) { inert = true; n = r[THOST]; continue; }
+    if (kind === 11 && r[THOST] && !r[OWNER]) { inert = true; n = r[THOST]; continue; }
     const host = kind === 11 && $.hostOf(r);
     if (host) { n = host; continue; }
     const doc = kind === 9 ? r : r[OWNER] || (K.realms && r[HOME_DOC]) || G.document;
     return inert ? K.templateOwner(doc) : doc;
   }
 };
-const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document && !!K.mainXML);
-const own2 = (n, d) => { if (d !== G.document) hide(n, OWNER, d); return n; };
-const newDocument = (proto, info) => { domWatch[4] = true; K.docs = true; if (info.xml) K.xmlDocs = true; const d = $.create(9); Object.setPrototypeOf(d, proto); hide(d, DOC, info); if (K.located) K.located(d); return d; };
+const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document ? !!K.mainXML : /^(text\/xml|application\/xml|[^;]*\+xml)$/i.test(d.contentType || ''));
+const XML_OWNER = 32768; // NS_XML_DOC, independent of :tool-form-active.
+const markXML = (n, d) => {
+  const state = $.state(n), next = isXML(d) ? state | XML_OWNER : state & ~XML_OWNER;
+  if (state !== next) $.setState(n,next);
+};
+const own2 = (n, d) => {
+  if (d !== G.document) hide(n, OWNER, d);
+  if (K.xmlDocs && isXML(d)) $.setState(n, $.state(n) | XML_OWNER);
+  return n;
+};
+const newDocument = (proto, info) => {
+  domWatch[4] = true; K.docs = true;
+  const d = $.create(9);
+  if (info.xml) { K.xmlDocs = true; $.setState(d,XML_OWNER); }
+  Object.setPrototypeOf(d, proto);
+  hide(d, DOC, info);
+  if (K.located) K.located(d);
+  return d;
+};
 // Does an element go by HTML's rules for names?
 const htmlNames = n => $.ns(n) === 0 && !(K.xmlDocs && isXML(docOf(n)));
 const textIn = (d, s) => { const t = $.create(3); if (s !== '') $.setData(t, s); return d === G.document ? t : own2(t, d); };
@@ -77,21 +95,28 @@ const mayInsert = (parent, node, child, replacing) => {
   if (child && $.parent(child) !== parent) fail('NotFoundError', "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.");
   if (nk === 9 || nk === 2 || (nk === 10 && pk !== 9) || ((nk === 3 || nk === 4) && pk === 9)) hierarchy(`Nodes of type '${node.nodeName}' may not be inserted inside nodes of type '${parent.nodeName}'.`);
   if (pk !== 9) return;
-  const els = $.kids(parent, true).filter(c => !replacing || c !== child);
-  const elementOk = () => { if (els.length || (!replacing && child && $.kind(child) === 10) || typeAfter(child)) hierarchy('Only one element on document allowed.'); };
+  const els = replacing === 'all' ? [] : $.kids(parent, true).filter(c => !replacing || c !== child);
+  const elementOk = () => { if (els.length || (!replacing && child && $.kind(child) === 10) || (replacing !== 'all' && typeAfter(child))) hierarchy('Only one element on document allowed.'); };
   if (nk === 11) {
     const kids = $.kids(node, false), n = kids.filter(c => $.kind(c) === 1).length;
     if (n > 1 || kids.some(c => $.kind(c) === 3 || $.kind(c) === 4)) hierarchy('Only one element on document allowed.');
+    if (replacing === 'all') {
+      let seenEl = false, dt = 0;
+      for (const c of kids) {
+        if ($.kind(c) === 1) seenEl = true;
+        else if ($.kind(c) === 10) { if (++dt > 1 || seenEl) hierarchy('Only one doctype on document allowed.'); }
+      }
+    }
     if (n === 1) elementOk();
   } else if (nk === 1) elementOk();
   else if (nk === 10) {
-    if ($.kids(parent, false).some(c => $.kind(c) === 10 && !(replacing && c === child)) || elementBefore(child) || (!child && els.length)) hierarchy('Only one doctype on document allowed.');
+    if (replacing !== 'all' && ($.kids(parent, false).some(c => $.kind(c) === 10 && !(replacing && c === child)) || elementBefore(child) || (!child && els.length))) hierarchy('Only one doctype on document allowed.');
   }
 };
 // Insert with DOM semantics: adoption, fragments, records and insertion steps.
 const simpleTree = () => !observers.length && !K.shadows && !K.docs && !K.realms && !K.scoped &&
   !ranges.length && !iterators.length && !customs.size;
-const simpleAppend = (parent, node) => simpleTree() && $.tryAppend(parent, node);
+const simpleAppend = (parent, node) => simpleTree() && $.name(node) !== 'audio' && $.name(node) !== 'video' && $.tryAppend(parent, node);
 const insertNode = (parent, node, before) => {
   if (before === null && simpleAppend(parent, node)) return node;
   mayInsert(parent, node, before, false);
@@ -121,6 +146,15 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
     if (batch) for (const el of customTree(c)) ceQueue(batch, el, 'adoptedCallback', [from, docOf(parent)]);
   }
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
+  if (name === 'video' || name === 'audio') K.syncTextTracks(parent);
+  if (name === 'picture') {
+    for (const c of list) {
+      if ($.kind(c) !== 1) continue;
+      const cn = $.name(c);
+      if (cn === 'img') K.image(c, true);
+      else if (cn === 'source') for (let s = $.next(c); s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
+    }
+  }
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
   if ($.connected(parent)) inserted(list,batch,moving);
@@ -131,13 +165,23 @@ const removeNode = (node, quiet, batch, moving = false) => {
   const parent = $.parent(node);
   if (!parent) return;
   const was = K.docs || K.realms ? docOf(node) : null;
-  const wasConnected = $.kind(node) === 1 && $.connected(node);
+  const nk = $.kind(node), pk = $.kind(parent), pn = pk === 1 ? $.name(parent) : '';
+  const wasConnected = nk === 1 && $.connected(node);
   const prev = observers.length ? $.prev(node) : null, next = observers.length ? $.next(node) : null;
+  const nextPic = pn === 'picture' && nk === 1 && $.name(node) === 'source' ? $.next(node) : null;
   const act = wasConnected ? $.focus() : null;
   if (act && $.contains(node, act)) $.focus(null);
+  if (K.wheelActive) K.wheelNodeRemoved(node);
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
+  if (nk === 1 && $.name(node) === 'track' && parent instanceof HTMLMediaElement) K.syncTextTracks(parent);
+  if (pn === 'picture') {
+    if (nk === 1 && $.name(node) === 'img') K.image(node, true);
+    else if (nextPic) for (let s = nextPic; s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
+  }
+  if (pn === 'textarea' && $.ns(parent) === 0) K.textareaChildrenChanged(parent);
+  if (was && K.xmlDocs) markXML(node,was);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
   if (wasConnected) {
     // When a different window performs the removal, the old document
@@ -157,13 +201,13 @@ const inserted = (list,batch,moving) => {
   let last = null;
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
-    const all = batch ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,object,meta,[autofocus]', true)] : [node];
+    const all = batch || K.shadows ? customTree(node) :
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,iframe,frame,object,embed,meta,[autofocus],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
       // Scripts run and frames load once the rest is in place.
-      if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object') (last ||= []).push(el);
+      if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el))) (last ||= []).push(el);
       else nowIn(el, n);
       if (batch) {
         if (el[UP]) ceQueue(batch, el, moving && el[UP].connectedMoveCallback ? 'connectedMoveCallback' : 'connectedCallback');
@@ -171,14 +215,16 @@ const inserted = (list,batch,moving) => {
       }
     }
   }
-  if (batch) ceFlush(batch);
   if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
+  if (batch) ceFlush(batch);
 };
 const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
-    else if (n === 'img') K.image(el);
+    else if (n === 'img' || (n === 'embed' && !K.isEmbedFrame(el)) || (n === 'image' && $.ns(el) === 1) || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
+    else if (n === 'audio' || n === 'video') { K.media(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
     else if (n === 'style') K.style(el);
+    else if (n === 'form' && $.attr(el, 'toolname') !== null) K.formToolTouched?.();
 };
 const customName = el => { const n = $.name(el); return n.includes('-') ? n : $.attr(el, 'is') || n; };
 const replaceAll = (parent, node) => {
@@ -216,14 +262,21 @@ class Node extends EventTarget {
   constructor() { illegal(); }
   get nodeType() { return $.kind(this); }
   get nodeName() { const k = $.kind(this); return k === 1 ? this.tagName : k === 2 ? this.name : k === 4 ? '#cdata-section' : $.name(this); }
-  get baseURI() { const d = docOf(this); return d === G.document ? K.baseURL() : d.URL === 'about:blank' ? K.baseURL() : d.URL; }
+  get baseURI() {
+    const d = docOf(this);
+    if (d === G.document) return K.baseURL();
+    const own = d.URL === 'about:blank' ? K.baseURL() : d.URL;
+    const b = $.query(d, '*|base[href]', true).find(e => $.ns(e) === 0);
+    if (b) try { return new URL($.attr(b, 'href'), own).href; } catch {}
+    return own;
+  }
   get isConnected() { return $.connected(this); }
   get ownerDocument() { return $.kind(this) === 9 ? null : docOf(this); }
   getRootNode(opts) { let r = $.root(this); if (opts && opts.composed) while ($.kind(r) === 11 && $.hostOf(r)) r = $.root($.hostOf(r)); return r; }
   get parentNode() { return $.parent(this); }
   get parentElement() { const p = $.parent(this); return p && $.kind(p) === 1 ? p : null; }
   hasChildNodes() { return $.first(this) !== null; }
-  get childNodes() { return cached(this, 'childNodes', () => liveNodes(() => $.kids(this, false))); }
+  get childNodes() { return cached(this, 'childNodes', () => liveNodes(() => $.kids(this, false), this)); }
   get firstChild() { return $.first(this); }
   get lastChild() { return $.last(this); }
   get previousSibling() { return $.prev(this); }
@@ -234,7 +287,7 @@ class Node extends EventTarget {
   set textContent(v) {
     const k = $.kind(this);
     v = v === null || v === undefined ? '' : str(v);
-    if (k === 1 && simpleTree() && $.tryInitialText(this, v)) return;
+    if (k === 1 && simpleTree() && $.name(this) !== 'style' && $.name(this) !== 'script' && $.tryInitialText(this, v)) return;
     if (k === 1 || k === 11) replaceAll(this, v === '' ? null : textIn(docOf(this), v));
     else this.nodeValue = v;
   }
@@ -323,8 +376,7 @@ const cloneNode = (n, deep, d) => {
     if (deep) for (const k of $.kids(n, false)) rawInsert(c, cloneNode(k, true, c), null);
     return c;
   }
-  const c = $.clone(n, deep);
-  if (d !== G.document) hide(c, OWNER, d);
+  const c = own2($.clone(n, deep),d);
   if (treeState.prefixes || treeState.cloneShadows) copyNodeState(n, c, deep, d);
   if (customs.size && d === G.document) upgradeTree(c);
   return c;
@@ -399,7 +451,7 @@ const splitText = (n, o) => {
 const isText = n => !!n && ($.kind(n) === 3 || $.kind(n) === 4);
 class Text extends CharacterData {
   constructor(d = '') { const n = $.create(3); $.setData(n, str(d)); return Object.setPrototypeOf(n, new.target.prototype); }
-  splitText(o) { need(1, arguments, "'splitText' on 'Text'"); return splitText(this, toULong(o)); }
+  splitText(o) { const w = peerRealm(this); if (w) return w.Text.prototype.splitText.apply(this, arguments); need(1, arguments, "'splitText' on 'Text'"); return splitText(this, toULong(o)); }
   get wholeText() { let n = this, s = ''; while (isText($.prev(n))) n = $.prev(n); for (; isText(n); n = $.next(n)) s += $.data(n); return s; }
   get assignedSlot() { return slotFor(this); }
 }
@@ -408,7 +460,28 @@ class CDATASection extends Text { constructor() { illegal(); } }
 tag(CDATASection, 'CDATASection');
 class Comment extends CharacterData { constructor(d = '') { const n = $.create(8); $.setData(n, str(d)); return Object.setPrototypeOf(n, new.target.prototype); } }
 tag(Comment, 'Comment');
-class ProcessingInstruction extends CharacterData { constructor() { illegal(); } get target() { return $.name(this); } get sheet() { return null; } }
+class ProcessingInstruction extends CharacterData {
+  constructor() { illegal(); }
+  get target() { return $.name(this); }
+  get sheet() {
+    if ($.name(this) !== 'xml-stylesheet' || !$.connected(this)) return null;
+    const raw = $.data(this);
+    const attrs = Object.create(null);
+    const re = /([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m;
+    while ((m = re.exec(raw))) attrs[m[1]] = (m[2] !== undefined ? m[2] : m[3]).replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (_, e) => e === 'amp' ? '&' : e === 'lt' ? '<' : e === 'gt' ? '>' : e === 'quot' ? '"' : e === 'apos' ? "'" : String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)));
+    if (!attrs.href || (attrs.type && lc(attrs.type) !== 'text/css')) return null;
+    if (!this[PI_SHEET]) {
+      const s = new CSSStyleSheet();
+      const d = s[K.SH];
+      if (d) { d.owner = this; d.href = resolved(attrs.href) || attrs.href; }
+      if (attrs.media) s.media.mediaText = attrs.media;
+      hide(this, PI_SHEET, s);
+    }
+    return this[PI_SHEET];
+  }
+}
+const PI_SHEET = $.symbol('pi sheet');
 tag(ProcessingInstruction, 'ProcessingInstruction');
 class DocumentType extends Node { constructor() { illegal(); } get name() { return $.name(this); } get publicId() { return $.doctype(this)[0]; } get systemId() { return $.doctype(this)[1]; } }
 tag(DocumentType, 'DocumentType');
@@ -427,7 +500,7 @@ const unscopable = (C, ...names) => { const o = Object.create(null); for (const 
 const nextElement = n => { while (n && $.kind(n) !== 1) n = $.next(n); return n; };
 const prevElement = n => { while (n && $.kind(n) !== 1) n = $.prev(n); return n; };
 const ParentNode = {
-  get children() { return cached(this, 'children', () => collection(() => $.kids(this, true))); },
+  get children() { return cached(this, 'children', () => collection(() => $.kids(this, true), null, this)); },
   get firstElementChild() { return nextElement($.first(this)); },
   get lastElementChild() { return prevElement($.last(this)); },
   get childElementCount() { return $.kids(this, true).length; },
@@ -436,7 +509,7 @@ const ParentNode = {
     if (simpleTree() && $.tryAppendMany(this, a)) return;
     insertNode(this, toFragment(this, a), null);
   },
-  replaceChildren(...a) { const f = toFragment(this, a); mayInsert(this, f, null, false); replaceAll(this, f); },
+  replaceChildren(...a) { const f = toFragment(this, a); mayInsert(this, f, null, 'all'); replaceAll(this, f); },
   moveBefore(n, ref) {
     isNode(n, 'moveBefore'); ref = isNodeOrNull(ref, 'moveBefore', 2);
     const k = $.kind(n);
@@ -449,7 +522,7 @@ const ParentNode = {
     if (act && $.contains(n, act)) $.focus(act);
   },
   querySelector(s) { need(1, arguments, "'querySelector'"); return query(this, s, false); },
-  querySelectorAll(s) { need(1, arguments, "'querySelectorAll'"); return nodeList(query(this, s, true)); },
+  querySelectorAll(s) { const w = peerRealm(this); if (w) return w[$.kind(this) === 9 ? 'Document' : $.kind(this) === 11 ? 'DocumentFragment' : 'Element'].prototype.querySelectorAll.apply(this, arguments); need(1, arguments, "'querySelectorAll'"); return nodeList(query(this, s, true)); },
 };
 const hostTop = n => { for (;;) { const r = $.root(n), h = $.kind(r) === 11 ? $.hostOf(r) : null; if (!h) return r; n = h; } };
 const ChildNode = {
@@ -481,6 +554,7 @@ const ADOPTED_LIST = $.symbol('adopted sheet list');
 // Template contents have an inert owner document. Keep their sheets
 // when moving in and out of a template within the same document.
 const clearForeignSheets = (node, destination) => {
+  if (K.xmlDocs && !$.parent(node)) markXML(node,destination);
   if (!destination.defaultView || $.kind(node) !== 1) return;
   const visit = host => {
     const shadow = $.shadow(host, false);
@@ -524,7 +598,7 @@ const adopt = (root, list) => {
   };
   K.adopters.add(root);
   hide(root, ADOPTED_LIST, sheets);
-  return hide(root, ADOPTED, new Proxy(sheets, {
+  return hide(root, ADOPTED, new Proxy(sheets, Object.assign(Object.create(null), {
     set: update,
     defineProperty(t,k,d) {
       if (k !== 'length' && indexKey(k) < 0) return Reflect.defineProperty(t,k,d);
@@ -540,13 +614,32 @@ const adopt = (root, list) => {
       syncAdopted();
       return true;
     }
-  }));
+  })));
 };
 K.adopters = new Set(); // documents and shadow roots with adopted sheets
 const DocumentOrShadow = {
-  elementFromPoint(x, y) { let e = K.hitTest(x, y); for (let n = e; n; ) { const r = $.root(n); if (r === this) return n; n = $.hostOf(r); } return e; },
-  elementsFromPoint(x, y) { const out = []; let e = this.elementFromPoint(x, y); while (e) { out.push(e); e = e.parentElement; } return out; },
-  getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return G.getSelection(); },
+  elementFromPoint(x, y) { if (!$.isNode(this) || ($.kind(this) !== 9 && !isRoot(this))) illegal(); need(2, arguments, "'elementFromPoint' on 'Document'"); const e = K.hitTest(x, y); return e ? retarget(e, this) : null; },
+  elementsFromPoint(x, y) {
+    if (!$.isNode(this) || ($.kind(this) !== 9 && !isRoot(this))) illegal();
+    need(2, arguments, "'elementsFromPoint' on 'Document'");
+    const out = [];
+    let cur = K.hitTest(x, y);
+    const first = cur;
+    while (cur) {
+      if ($.kind(cur) === 1 && (cur === first || !K.shadows || $.rects(cur).length > 0)) {
+        const t = retarget(cur, this);
+        if (t && $.kind(t) === 1 && out[out.length - 1] !== t) out.push(t);
+      }
+      if (K.shadows) {
+        const s = slotFor(cur, true);
+        if (s) { cur = s; continue; }
+      }
+      const p = $.parent(cur);
+      cur = p || ($.kind(cur) === 11 ? $.hostOf(cur) : null);
+    }
+    return out;
+  },
+  getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return $.kind(this) === 9 && !this.defaultView ? null : G.getSelection(); },
   get adoptedStyleSheets() { return this[ADOPTED] || adopt(this, []); },
   set adoptedStyleSheets(v) { adopt(this, v); syncAdopted(); },
   get styleSheets() { return styleSheetsOf(this); },
@@ -565,30 +658,44 @@ class ShadowRoot extends DocumentFragment {
   get slotAssignment() { return (this[SROOT] && this[SROOT].slotAssignment) || 'named'; }
   get clonable() { return !!(this[SROOT] && this[SROOT].clonable); }
   get serializable() { return !!(this[SROOT] && this[SROOT].serializable); }
-  get innerHTML() { return $.html(this, false); }
+  get referenceTarget() { return this[SROOT]?.referenceTarget ?? null; }
+  set referenceTarget(v) { if (this[SROOT]) this[SROOT].referenceTarget = v === null ? null : str(v); }
+  get innerHTML() { return $.html(this, false, htmlScripting(this)); }
   set innerHTML(v) { setHTML(this, this, v); }
   setHTMLUnsafe(v) { setHTML(this, this, v); declareShadows(this); }
+  setHTML(v, opts = undefined) {
+    need(1, arguments, "'setHTML' on 'ShadowRoot'");
+    const f = fragmentFrom(this.host || own2($.create(1, 'body'), docOf(this)), str(v));
+    sanitizeNode(f, opts?.sanitizer);
+    replaceAll(this, f);
+  }
   getHTML(options) { return htmlWith(this, options); }
   get activeElement() { let a = $.focus(); while (a) { const r = $.root(a); if (r === this) return a; a = $.kind(r) === 11 ? $.hostOf(r) : null; } return null; }
-  get onslotchange() { return handlerOf(this, 'slotchange') || null; }
 }
 mixin(ShadowRoot, DocumentOrShadow);
+onHandlers(ShadowRoot.prototype, ['slotchange']);
 tag(ShadowRoot, 'ShadowRoot');
 const SMODE = $.symbol('shadow mode'), UP = $.symbol('upgraded');
 
 // Whether an element can have a shadow root.
 const canHost = n => { const t = $.name(n); return $.ns(n) === 0 && (t.includes('-') || /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(t)); };
 // What is inside a node as HTML, with the shadow roots asked for.
+const htmlScripting = n => { const d = docOf(n); return !docInfo(d) && K.may('scripts'); };
 const htmlWith = (node, options) => {
   const all = !!options?.serializableShadowRoots, named = options?.shadowRoots === undefined ? [] : Array.from(options.shadowRoots);
-  if (!all && !named.length) return $.html(node, false);
+  if (!all && !named.length) return $.html(node, false, htmlScripting(node));
   const wanted = n => { const s = $.kind(n) === 1 && $.shadow(n, false); return s && ((all && s.serializable) || named.includes(s)) ? s : null; };
   const inside = n => {
     let out = '';
     const s = wanted(n);
     if (s) {
       out += `<template shadowrootmode="${s.mode}"`;
-      for (const [k, v] of [['delegatesfocus', s.delegatesFocus], ['serializable', s.serializable], ['clonable', s.clonable]]) if (v) out += ` shadowroot${k}=""`;
+      if (s.delegatesFocus) out += ' shadowrootdelegatesfocus=""';
+      if (s.serializable) out += ' shadowrootserializable=""';
+      if (s.slotAssignment === 'manual') out += ' shadowrootslotassignment="manual"';
+      if (s.clonable) out += ' shadowrootclonable=""';
+      if (s[SROOT]?.adoptedStylesheetsAttr != null) out += ` shadowrootadoptedstylesheets="${s[SROOT].adoptedStylesheetsAttr.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
+      if (s[SROOT]?.referenceTarget != null) out += ` shadowrootreferencetarget="${s[SROOT].referenceTarget.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
       const registry = registryFor(s);
       if (registry !== defaultRegistry && (registry || docOf(s).customElementRegistry)) out += ' shadowrootcustomelementregistry=""';
       out += `>${inside(s)}</template>`;
@@ -616,7 +723,7 @@ const fragmentFrom = (ctxEl, html) => {
   const d = ctxEl ? docOf(ctxEl) : G.document, f = fragmentIn(d);
   const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) : null;
   if (K.xmlDocs && isXML(d)) K.parseXML(html, f, el);
-  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0, K.may('scripts'));
+  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0, !(el && $.name(el) === 'template' && $.ns(el) === 0) && !docInfo(d) && K.may('scripts'));
   if (ctxEl && K.scoped) {
     const registry = registryFor(ctxEl);
     if (registry !== d.customElementRegistry) for (const n of $.query(f, '*', true)) setRegistry(n, registry);
@@ -702,12 +809,14 @@ const attributeMap = el => {
   const list = () => { if (shown !== $.version()) { shown = $.version(); const html = htmlNames(el); names = [...new Set(attrsOf(el).map(x => x.name))].filter(n => !html || n === lc(n)); } return names; };
   const map = liveList(NamedNodeMap.prototype, () => attrsOf(el).map(x => attrNode(el, x)), { get: k => (list().includes(k) ? attrNode(el, findAttr(el, k)) : null), all: () => list() });
   const t = map; // the hidden link to the element lives on the list itself
+  LIST_HIDDEN.add(ELEMENT);
   Reflect.defineProperty(t, ELEMENT, { value: el, configurable: true });
   return t;
 };
 
 // ------------------------------------------------------------ token lists
 const TL = $.symbol('tokens'), WS = /[ \t\n\f\r]+/;
+LIST_HIDDEN.add(TL);
 const tokensOf = v => (v === null ? [] : [...new Set(v.split(WS))].filter(Boolean));
 class DOMTokenList {
   constructor() { illegal(); }
@@ -752,7 +861,7 @@ hide(DOMTokenList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(DOMTokenList, 'DOMTokenList');
 const tokenList = (el, attr, known) => { const l = liveList(DOMTokenList.prototype, () => tokensOf($.attr(el, attr))); Reflect.defineProperty(l, TL, { value: { el, attr, known }, configurable: true }); return l; };
 // A property that is an attribute's token list.
-const tokens = (C, prop, attr, known) => Object.defineProperty(C.prototype, prop, { get() { return cached(this, prop, () => tokenList(this, attr, known)); }, set(v) { this.setAttribute(attr, str(v)); }, configurable: true, enumerable: true });
+const tokens = (C, prop, attr, known) => Object.defineProperty(C.prototype, prop, { get() { return cached(this, prop, () => tokenList(this, attr, known)); }, set(v) { Reflect.set(this[prop], 'value', v); }, configurable: true, enumerable: true });
 
 // --------------------------------------------------------------- Element
 const CACHE = $.symbol('cache');
@@ -760,9 +869,10 @@ const cached = (el, key, make) => { const c = el[CACHE] || hide(el, CACHE, {}); 
 const byTag = (root, qn) => {
   qn = str(qn);
   if (qn === '*') return cached(root, 'tag *', () => collection(() => $.query(root, '*', true)));
-  return cached(root, 'tag ' + qn, () => {
-    const low = lc(qn), simple = low === qn && !qn.includes(':') && qn !== '', sel = simple ? CSS.escape(qn) : '*';
-    return collection(() => { const l = $.query(root, sel, true); if (simple && !K.xmlDocs && !treeState.prefixes) return l; const html = !isXML(docOf(root)); return l.filter(e => qualified(e) === (html && $.ns(e) === 0 ? low : qn)); });
+  const html = !isXML(docOf(root));
+  return cached(root, (html ? 'tagH ' : 'tagX ') + qn, () => {
+    const low = lc(qn), simple = html && low === qn && !qn.includes(':') && qn !== '', sel = simple ? CSS.escape(qn) : '*';
+    return collection(() => { const useSimple = simple && !K.xmlDocs && !treeState.prefixes; const l = $.query(root, useSimple ? sel : '*', true); if (useSimple) return l; return l.filter(e => qualified(e) === (html && $.ns(e) === 0 ? low : qn)); });
   });
 };
 const qualified = e => { const p = treeState.prefixes ? e[PREFIX] : undefined; return p ? p + ':' + $.name(e) : $.name(e); };
@@ -807,6 +917,11 @@ const setStringAttribute = (el, n, v) => {
   $.setAttr(el, n, v);
   attrChanged(el, n, old, v, null);
 };
+// A borrowed method accepts elements from other realms. Check the native
+// node before argument conversion, which can run arbitrary page code.
+const checkElementReceiver = el => {
+  if ($.kind(el) !== 1) throw new TypeError('Illegal invocation');
+};
 class Element extends Node {
   get customElementRegistry() { return registryFor(this); }
   constructor() { illegal(); }
@@ -814,28 +929,40 @@ class Element extends Node {
   get prefix() { return (treeState.prefixes && this[PREFIX]) || null; }
   get localName() { return $.name(this); }
   get tagName() { const n = qualified(this); return htmlNames(this) ? uc(n) : n; }
-  get id() { return $.attr(this, 'id') || ''; }
-  set id(v) { setStringAttribute(this, 'id', v); }
-  get className() { return $.attr(this, 'class') || ''; }
-  set className(v) { setStringAttribute(this, 'class', v); }
-  get slot() { return $.attr(this, 'slot') || ''; }
-  set slot(v) { setStringAttribute(this, 'slot', v); }
-  hasAttributes() { return $.attrNames(this).length > 0; }
-  get attributes() { return cached(this, 'attributes', () => attributeMap(this)); }
-  getAttributeNames() { return $.attrNames(this); }
-  getAttribute(n) { need(1, arguments, "'getAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)); }
-  getAttributeNS(ns, n) { need(2, arguments, "'getAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? x.value : null; }
+  get id() { checkElementReceiver(this); return $.attr(this, 'id') || ''; }
+  set id(v) { checkElementReceiver(this); setStringAttribute(this, 'id', v); }
+  get className() { checkElementReceiver(this); return $.attr(this, 'class') || ''; }
+  set className(v) { checkElementReceiver(this); setStringAttribute(this, 'class', v); }
+  get slot() { checkElementReceiver(this); return $.attr(this, 'slot') || ''; }
+  set slot(v) { checkElementReceiver(this); setStringAttribute(this, 'slot', v); }
+  hasAttributes() { checkElementReceiver(this); return $.attrNames(this).length > 0; }
+  get attributes() { checkElementReceiver(this); return cached(this, 'attributes', () => attributeMap(this)); }
+  getAttributeNames() { checkElementReceiver(this); return $.attrNames(this); }
+  getAttribute(n) { checkElementReceiver(this); need(1, arguments, "'getAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)); }
+  getAttributeNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'getAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? x.value : null; }
   setAttribute(n, v) {
+    checkElementReceiver(this);
     if (v === undefined) needCount(2, $.argumentCount(), "'setAttribute' on 'Element'");
     n = str(n);
+    v = str(v);
     if (!okAttrName(n)) badChar(`Failed to execute 'setAttribute' on 'Element': '${n}' is not a valid attribute name.`);
     if (htmlNames(this)) n = lc(n);
     setStringAttribute(this, n, v);
   }
-  setAttributeNS(ns, n, v) { need(3, arguments, "'setAttributeNS' on 'Element'"); const [uri, , local] = extract(ns, n, false); v = str(v); const x = findAttrNS(this, uri, local); putAttr(this, x || { name: str(n), local, i: attrNs(uri), ns: uri }, v); }
-  removeAttribute(n) { need(1, arguments, "'removeAttribute' on 'Element'"); n = htmlNames(this) ? lc(n) : str(n); if ($.attr(this, n) === null) return; dropAttr(this, findAttr(this, n)); }
-  removeAttributeNS(ns, n) { need(2, arguments, "'removeAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); if (x) dropAttr(this, x); }
+  setAttributeNS(ns, n, v) {
+    checkElementReceiver(this);
+    need(3, arguments, "'setAttributeNS' on 'Element'");
+    ns = nsArg(ns);
+    n = str(n);
+    v = str(v);
+    const [uri, , local] = extract(ns, n, false);
+    const x = findAttrNS(this, uri, local);
+    putAttr(this, x || { name: n, local, i: attrNs(uri), ns: uri }, v);
+  }
+  removeAttribute(n) { checkElementReceiver(this); need(1, arguments, "'removeAttribute' on 'Element'"); n = htmlNames(this) ? lc(n) : str(n); if ($.attr(this, n) === null) return; dropAttr(this, findAttr(this, n)); }
+  removeAttributeNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'removeAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); if (x) dropAttr(this, x); }
   toggleAttribute(n, force) {
+    checkElementReceiver(this);
     need(1, arguments, "'toggleAttribute' on 'Element'");
     n = str(n);
     if (!okAttrName(n)) badChar(`Failed to execute 'toggleAttribute' on 'Element': '${n}' is not a valid attribute name.`);
@@ -844,13 +971,13 @@ class Element extends Node {
     this.setAttribute(n, '');
     return true;
   }
-  hasAttribute(n) { need(1, arguments, "'hasAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)) !== null; }
-  hasAttributeNS(ns, n) { need(2, arguments, "'hasAttributeNS' on 'Element'"); return findAttrNS(this, nsArg(ns), str(n)) !== null; }
-  getAttributeNode(n) { need(1, arguments, "'getAttributeNode' on 'Element'"); const x = findAttr(this, htmlNames(this) ? lc(n) : str(n)); return x ? attrNode(this, x) : null; }
-  getAttributeNodeNS(ns, n) { need(2, arguments, "'getAttributeNodeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? attrNode(this, x) : null; }
-  setAttributeNode(a) { need(1, arguments, "'setAttributeNode' on 'Element'"); return setAttrNode(this, a); }
-  setAttributeNodeNS(a) { need(1, arguments, "'setAttributeNodeNS' on 'Element'"); return setAttrNode(this, a); }
-  removeAttributeNode(a) { need(1, arguments, "'removeAttributeNode' on 'Element'"); isAttr(a, 'removeAttributeNode'); const x = a[AOWNER] === this && findAttrNS(this, a.namespaceURI, a.localName); if (!x) fail('NotFoundError', "Failed to execute 'removeAttributeNode' on 'Element': The node provided is owned by another element."); dropAttr(this, x); return a; }
+  hasAttribute(n) { checkElementReceiver(this); need(1, arguments, "'hasAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)) !== null; }
+  hasAttributeNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'hasAttributeNS' on 'Element'"); return findAttrNS(this, nsArg(ns), str(n)) !== null; }
+  getAttributeNode(n) { checkElementReceiver(this); need(1, arguments, "'getAttributeNode' on 'Element'"); const x = findAttr(this, htmlNames(this) ? lc(n) : str(n)); return x ? attrNode(this, x) : null; }
+  getAttributeNodeNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'getAttributeNodeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? attrNode(this, x) : null; }
+  setAttributeNode(a) { checkElementReceiver(this); need(1, arguments, "'setAttributeNode' on 'Element'"); return setAttrNode(this, a); }
+  setAttributeNodeNS(a) { checkElementReceiver(this); need(1, arguments, "'setAttributeNodeNS' on 'Element'"); return setAttrNode(this, a); }
+  removeAttributeNode(a) { checkElementReceiver(this); need(1, arguments, "'removeAttributeNode' on 'Element'"); isAttr(a, 'removeAttributeNode'); const x = a[AOWNER] === this && findAttrNS(this, a.namespaceURI, a.localName); if (!x) fail('NotFoundError', "Failed to execute 'removeAttributeNode' on 'Element': The node provided is owned by another element."); dropAttr(this, x); return a; }
   attachShadow(init) {
     need(1, arguments, "'attachShadow' on 'Element'");
     init = init || {};
@@ -870,12 +997,12 @@ class Element extends Node {
     }
     const registry = init.customElementRegistry;
     if (registry !== undefined) checkRegistry(registry);
-    return makeShadow(this, mode, { registry, delegatesFocus: !!init.delegatesFocus, slotAssignment: slots, clonable: !!init.clonable, serializable: !!init.serializable });
+    return makeShadow(this, mode, { registry, delegatesFocus: !!init.delegatesFocus, slotAssignment: slots, clonable: !!init.clonable, serializable: !!init.serializable, referenceTarget: init.referenceTarget === undefined || init.referenceTarget === null ? null : str(init.referenceTarget) });
   }
   get shadowRoot() { const r = $.shadow(this, false); return r && this[SMODE] !== 'closed' ? r : null; }
-  closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s)); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
-  matches(s) { need(1, arguments, "'matches' on 'Element'"); const r = $.matches(this, str(s)); if (r === undefined) fail('SyntaxError', `Failed to execute 'matches' on 'Element': '${s}' is not a valid selector.`); return r; }
-  webkitMatchesSelector(s) { return this.matches(s); }
+  closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
+  matches(s) { need(1, arguments, "'matches' on 'Element'"); const r = $.matches(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'matches' on 'Element': '${s}' is not a valid selector.`); return r; }
+  webkitMatchesSelector(s) { need(1, arguments, "'webkitMatchesSelector' on 'Element'"); return this.matches(s); }
   getElementsByTagName(n) { need(1, arguments, "'getElementsByTagName' on 'Element'"); return byTag(this, n); }
   getElementsByTagNameNS(ns, n) { need(2, arguments, "'getElementsByTagNameNS' on 'Element'"); return byTagNS(this, ns, n); }
   getElementsByClassName(n) { need(1, arguments, "'getElementsByClassName' on 'Element'"); return byClass(this, n); }
@@ -891,9 +1018,9 @@ class Element extends Node {
     if ($.kind(ctx) === 1 && $.name(ctx) === 'html' && $.ns(ctx) === 0) ctx = own2($.create(1, 'body'), docOf(this));
     adjacent(this, w, fragmentFrom($.kind(ctx) === 1 ? ctx : null, str(html)), 'insertAdjacentHTML');
   }
-  get innerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, false) : $.html(this, false); }
+  get innerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, false) : $.html(this, false, htmlScripting(this)); }
   set innerHTML(v) { setHTML(this, this, v); }
-  get outerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, true) : $.html(this, true); }
+  get outerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, true) : $.html(this, true, htmlScripting(this)); }
   set outerHTML(v) {
     const p = $.parent(this);
     if (!p) return;
@@ -903,6 +1030,14 @@ class Element extends Node {
   }
   getHTML(options) { return htmlWith(this, options); }
   setHTMLUnsafe(v) { setHTML(this, this, v); const t = $.name(this) === 'template' ? this.content : this; declareShadows(t); }
+  setHTML(v, opts = undefined) {
+    need(1, arguments, "'setHTML' on 'Element'");
+    const cfg = normalizeSanitizer(opts?.sanitizer);
+    const ctx = this;
+    const f = fragmentFrom(ctx, str(v));
+    sanitizeNode(f, cfg);
+    replaceAll($.name(this) === 'template' && $.ns(this) === 0 ? this.content : this, f);
+  }
   get assignedSlot() { return slotFor(this); }
   getBoundingClientRect() { K.motionCheck(); const r = $.rect(this); return new DOMRect(r[0], r[1], r[2], r[3]); }
   getClientRects() { K.motionCheck(); return rectList($.rects(this)); }
@@ -916,17 +1051,38 @@ class Element extends Node {
   set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z); }
   get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
   set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z); }
-  scrollTo(...a) { return K.scrolls(a, false, this); }
-  scroll(...a) { return K.scrolls(a, false, this); }
-  scrollBy(...a) { return K.scrolls(a, true, this); }
-  scrollIntoView(opts) { K.reveal(this, opts); }
+  scrollTo(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
+  scroll(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
+  scrollBy(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, true, this); }
+  scrollIntoView(opts = undefined) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.reveal(this, opts); return Promise.resolve(); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
-  checkVisibility(o) { if (!$.connected(this)) return false; if (!$.rects(this).length) return false; return !(o && (o.checkVisibilityCSS || o.visibilityProperty)) || $.style(this, 'visibility') === 'visible'; }
+  checkVisibility(o = undefined) {
+    if (!$.connected(this)) return false;
+    if (!$.rects(this).length) return false;
+    const checkOp = !!(o && (o.checkOpacity || o.opacityProperty));
+    const checkVis = !!(o && (o.checkVisibilityCSS || o.visibilityProperty));
+    const checkCVA = !!(o && o.contentVisibilityAuto);
+    if (checkVis && $.style(this, 'visibility') !== 'visible') return false;
+    if (checkOp && parseFloat($.style(this, 'opacity')) === 0) return false;
+    for (let cur = this, first = true; cur; cur = flatUp(cur), first = false) {
+      if ($.kind(cur) !== 1) continue;
+      if (!first) {
+        const cv = $.style(cur, 'content-visibility');
+        if (cv === 'hidden') return false;
+        if (checkCVA && cv === 'auto') {
+          const r = $.rect(cur);
+          if (r[1] + r[3] < 0 || r[1] > innerHeight || r[0] + r[2] < 0 || r[0] > innerWidth) return false;
+        }
+        if (checkOp && parseFloat($.style(cur, 'opacity')) === 0) return false;
+      }
+    }
+    return true;
+  }
   setPointerCapture(id) { need(1,arguments,'setPointerCapture'); K.capturePointer(this,toLong(id),'set'); }
   releasePointerCapture(id) { need(1,arguments,'releasePointerCapture'); K.capturePointer(this,toLong(id),'release'); }
   hasPointerCapture(id) { need(1,arguments,'hasPointerCapture'); return K.capturePointer(this,toLong(id),'has'); }
   requestFullscreen() { return Promise.reject(new TypeError('fullscreen is not supported')); }
-  get currentCSSZoom() { return $.zoom(this); }
+  get currentCSSZoom() { return !$.connected(this) || !$.rects(this).length ? 1 : $.zoom(this); }
   computedStyleMap() { return cached(this, 'computed', () => computedMap(this)); }
 }
 tokens(Element, 'classList', 'class');
@@ -967,22 +1123,39 @@ tag(Element, 'Element');
 unscopable(Element, ...CHILD, ...PARENT, 'slot');
 const attrChanged = (el, n, old, v, ns) => {
   if (!ns && n.startsWith('aria-') && el[ARIA_REFS]) delete el[ARIA_REFS][n];
+  if (!ns && (n === 'popovertarget' || n === 'commandfor') && el[AIM]) delete el[AIM][n];
   if (observers.length) record('attributes', el, { name: n, ns, old });
   const t = $.name(el);
   if (!ns) {
+    if (n !== 'class' && n !== 'id') {
     if (t === 'input' && n === 'type') K.typeChanged(el, old, v);
     else if (t === 'input' && n === 'multiple') K.multipleChanged(el);
     else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
-    else if (t === 'img' && (n === 'src' || n === 'srcset')) K.image(el);
+    else if (t === 'img' && (n === 'src' || n === 'srcset' || n === 'sizes' || n === 'crossorigin' || n === 'loading' || n === 'referrerpolicy' || n === 'width' || n === 'height')) {
+      const coState = x => x === null ? 0 : lc(x) === 'use-credentials' ? 2 : 1;
+      const rpState = x => x !== null && /^(no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url)$/i.test(x) ? lc(x) : '';
+      const relevant = n === 'src' || n === 'srcset' || n === 'sizes' || n === 'loading'
+        || (n === 'crossorigin' && coState(old) !== coState(v))
+        || (n === 'referrerpolicy' && rpState(old) !== rpState(v))
+        || ((n === 'width' || n === 'height') && lc($.attr(el, 'sizes') || '').trim() === 'auto');
+      if (relevant) K.image(el, true);
+    }
+    else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
+    else if (t === 'image' && n === 'href' && $.ns(el) === 1) K.image(el, true);
+    else if (t === 'track' && n === 'src' && el[TRACK_STATE]) loadTrackElement(el);
+    else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
+    else if (t === 'embed' && (n === 'src' || n === 'type')) { if (K.isEmbedFrame(el)) K.frameChanged(el); else K.image(el, true); }
     else if (t === 'iframe' && n === 'loading') K.frameDue(el);
     else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
+    else if (t === 'iframe' && n === 'allow') K.allowChanged(el);
+    else if (t === 'form' && (n === 'toolname' || n === 'tooldescription')) K.formToolTouched?.();
     else if (t === 'meta' && (n === 'content' || n === 'http-equiv' || n === 'name')) K.meta(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
-    else if (t === 'link' && (n === 'href' || n === 'rel' || n === 'disabled')) K.link(el);
+    else if (t === 'link' && (n === 'href' || n === 'rel' || n === 'disabled' || n === 'as')) K.link(el);
     else if (n === 'open') { if (t === 'dialog') { if ((old === null) !== (v === null)) K.dialogChanged(el, v); } else if (t === 'details' && (old === null) !== (v === null)) K.detailsToggled(el, v !== null); }
     if (n === 'inert' && v !== null) K.inertChanged();
     if (n === 'popover' && $.ns(el) === 0) K.popoverChanged(el, old, v);
@@ -998,6 +1171,9 @@ const attrChanged = (el, n, old, v, ns) => {
       const arr = v === null ? win[LIST] && win[LIST].get(type) : listOf(win, type);
       if (arr) { const i = arr.findIndex(l => l.handler); if (v === null) { if (i >= 0) { arr[i].gone = true; arr.splice(i, 1); } } else if (i < 0) arr.push({ handler: true, capture: false }); }
     }
+    }
+  } else if (t === 'image' && n === 'href' && $.ns(el) === 1) {
+    K.image(el, true);
   }
   const def = el[UP];
   if (def && def.observed.includes(n)) ceCallback(el, 'attributeChangedCallback', n, old, v, ns === undefined ? null : ns);
@@ -1009,8 +1185,9 @@ const makeShadow = (host, mode, options) => {
   domWatch[4] = true; K.shadows = true;
   if (options.clonable) treeState.cloneShadows = true;
   hide(host, SMODE, mode);
-  const s = $.shadow(host, true);
+  const s = $.shadow(host, true, mode === 'closed');
   hide(s, SROOT, options);
+  if (options.slotAssignment === 'manual') $.setSlotMode(s, true);
   if (options.registry !== undefined) setRegistry(s, options.registry);
   return s;
 };
@@ -1030,10 +1207,16 @@ const slotted = s => { const r = $.root(s), host = isRoot(r) ? $.hostOf(r) : nul
 const flattened = s => { const r = $.root(s); if (!isRoot(r)) return []; let l = slotted(s); if (!l.length) l = $.kids(s, false).filter(n => $.kind(n) === 1 || $.kind(n) === 3); const out = []; for (const n of l) if (isSlot(n) && isRoot($.root(n))) out.push(...flattened(n)); else out.push(n); return out; };
 const signalSlot = s => { slotsSignalled.add(s); queueObservers(); };
 // Work out again which nodes each slot of a tree shows.
-const assignSlots = root => {
+const assignSlots = (root, changed = null) => {
   const all = $.query(root, 'slot', true);
   if (isSlot(root)) all.unshift(root);
-  for (const s of all) { const now = slotted(s), was = s[ASSIGNED] || []; if (now.length !== was.length || now.some((n, i) => n !== was[i])) { hide(s, ASSIGNED, now); signalSlot(s); } }
+  for (const s of all) {
+    const now = slotted(s), was = s[ASSIGNED] || [];
+    if (s === changed || now.length !== was.length || now.some((n, i) => n !== was[i])) {
+      hide(s, ASSIGNED, now);
+      signalSlot(s);
+    }
+  }
 };
 const slotsAfterInsert = (parent, list) => {
   const sr = $.kind(parent) === 1 ? $.shadow(parent, false) : null, r = $.root(parent);
@@ -1158,6 +1341,7 @@ const upgrade = (el, connected, registry = registryFor(el)) => {
       return;
     } finally { def.stack.pop(); }
     hide(el, UP, def);
+    if (def.formAssociated) $.setState(el, $.state(el) | 64);
     if (registry !== defaultRegistry) setRegistry(el, registry);
     const batch = [];
     for (const args of attrs) ceQueue(batch, el, 'attributeChangedCallback', args);
@@ -1273,16 +1457,23 @@ const innerFragment = v => {
 };
 const datasetOf = el => cached(el, 'dataset', () => {
   const name = k => (typeof k !== 'string' || /-[a-z]/.test(k) ? null : 'data-' + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()));
-  const at = k => { const n = name(k); return n === null ? null : $.attr(el, n); };
-  return new Proxy(Object.create(DOMStringMap.prototype), {
+  const at = k => { const n = name(k); if (n === null) return null; const x = findAttrNS(el, null, n); return x ? x.value : null; };
+  const put = (k, v) => {
+    const n = name(k);
+    if (n === null) fail('SyntaxError', `Failed to set a named property '${k}' on 'DOMStringMap': '${k}' is not a valid property name.`);
+    if (!okAttrName(n)) badChar(`Failed to set a named property '${k}' on 'DOMStringMap': '${n}' is not a valid attribute name.`);
+    const x = findAttrNS(el, null, n);
+    putAttr(el, x || { name: n, local: n, i: 0, ns: null }, str(v));
+  };
+  return $.exoticDefine(new Proxy(Object.create(DOMStringMap.prototype), Object.assign(Object.create(null), {
     get: (t, k) => { const v = at(k); return v === null ? t[k] : v; },
-    set: (t, k, v) => { if (typeof k === 'symbol') { t[k] = v; return true; } const n = name(k); if (n === null) fail('SyntaxError', `Failed to set a named property '${k}' on 'DOMStringMap': '${k}' is not a valid property name.`); el.setAttribute(n, v); return true; },
-    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); const n = name(k); if (n === null) fail('SyntaxError', `Failed to set a named property '${k}' on 'DOMStringMap': '${k}' is not a valid property name.`); el.setAttribute(n, d.value); return true; },
+    set: (t, k, v) => { if (typeof k === 'symbol') { t[k] = v; return true; } put(k, v); return true; },
+    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); if ('get' in d || 'set' in d) return false; put(k, d.value); return true; },
     has: (t, k) => at(k) !== null || k in t,
-    deleteProperty: (t, k) => { const n = name(k); if (n !== null) el.removeAttribute(n); else if (typeof k === 'symbol') delete t[k]; return true; },
-    ownKeys: t => [...$.attrNames(el).filter(n => /^data-[^A-Z]*$/.test(n)).map(n => n.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())), ...Reflect.ownKeys(t)],
+    deleteProperty: (t, k) => { const n = name(k); if (n !== null) { const x = findAttrNS(el, null, n); if (x) dropAttr(el, x); } else if (typeof k === 'symbol') delete t[k]; return true; },
+    ownKeys: t => [...attrsOf(el).filter(a => a.i === 0 && /^data-[^A-Z]*$/.test(a.local)).map(a => a.local.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())), ...Reflect.ownKeys(t)],
     getOwnPropertyDescriptor: (t, k) => { const v = at(k); return v === null ? Reflect.getOwnPropertyDescriptor(t, k) : { value: v, writable: true, enumerable: true, configurable: true }; },
-  });
+  })));
 });
 K.draggable = el => {
   if ($.ns(el) !== 0) return false;
@@ -1290,6 +1481,10 @@ K.draggable = el => {
   if (state === 'true' || state === 'false') return state === 'true';
   return $.name(el) === 'img' || ($.name(el) === 'a' && $.attr(el, 'href') !== null);
 };
+const FOCUS_IN = $.symbol('focus in'), BLUR_IN = $.symbol('blur in');
+K.FOCUS_IN = FOCUS_IN; K.BLUR_IN = BLUR_IN;
+const focusNode = (el, opts) => { const d = docOf(el); (d && d[FOCUS_IN] ? d[FOCUS_IN] : K.focus)(el, opts); };
+const blurNode = el => { const d = docOf(el); if (d && d[BLUR_IN]) d[BLUR_IN](el); else if ($.focus() === el) K.focus(null); };
 class HTMLElement extends Element {
   constructor() {
     const t = new.target;
@@ -1305,12 +1500,14 @@ class HTMLElement extends Element {
     const el = $.create(1, d.tag);
     if (d.is) $.setAttr(el, 'is', d.is);
     hide(el, UP, d);
+    if (d.formAssociated) $.setState(el, $.state(el) | 64);
     if (d.registry !== defaultRegistry) setRegistry(el, d.registry);
     return Object.setPrototypeOf(el, d.proto);
   }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
-  set style(v) { this.style.cssText = v; }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get dataset() { return datasetOf(this); }
   get innerText() { return $.connected(this) ? $.innerText(this) : $.text(this); }
   set innerText(v) {
@@ -1318,26 +1515,191 @@ class HTMLElement extends Element {
   }
   get hidden() { return this.hasAttribute('hidden'); }
   set hidden(v) { this.toggleAttribute('hidden', !!v); }
-  get tabIndex() { const v = parseInt($.attr(this, 'tabindex')); return Number.isNaN(v) ? (K.naturallyFocusable(this) ? 0 : -1) : v; }
-  set tabIndex(v) { this.setAttribute('tabindex', v); }
+  get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
+  set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
   get contentEditable() { const v = lc($.attr(this, 'contenteditable') ?? 'inherit'); return v === '' ? 'true' : v === 'true' || v === 'false' || v === 'plaintext-only' ? v : 'inherit'; }
   set contentEditable(v) { v = lc(str(v)); if (v === 'inherit') this.removeAttribute('contenteditable'); else if (v === 'true' || v === 'false' || v === 'plaintext-only') this.setAttribute('contenteditable', v); else throw new DOMException(`The value provided ('${v}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.`, 'SyntaxError'); }
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
   get draggable() { return K.draggable(this); }
   set draggable(v) { this.setAttribute('draggable', !!v); }
-  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true, true)); }
-  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, false, true)); }
-  get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; const z = $.zoom(this); while (p) { if ($.name(p) === 'body' || $.zoom(p) !== z || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
+  get offsetWidth() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.metrics(this, true, true)); }
+  get offsetHeight() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.metrics(this, false, true)); }
+  get scrollParent() {
+    if (!$.isNode(this) || $.kind(this) !== 1) illegal();
+    if (!$.connected(this) || !$.rects(this).length) return null;
+    for (let p = $.parent(this); p && $.kind(p) === 1; p = $.parent(p)) {
+      const ox = $.style(p, 'overflow-x'), oy = $.style(p, 'overflow-y');
+      if (ox !== 'visible' && ox !== 'clip' || oy !== 'visible' && oy !== 'clip') return p;
+    }
+    return document.scrollingElement;
+  }
+  get offsetParent() {
+    if (!$.rects(this).length || $.name(this) === 'body') return null;
+    const selfPos = $.style(this, 'position');
+    const isFixedCB = e => {
+      const tf = $.style(e, 'transform'); if (tf && tf !== 'none') return true;
+      const fl = $.style(e, 'filter'); if (fl && fl !== 'none') return true;
+      const bf = $.style(e, 'backdrop-filter'); if (bf && bf !== 'none') return true;
+      const ps = $.style(e, 'perspective'); if (ps && ps !== 'none') return true;
+      const ct = $.style(e, 'contain'); if (ct && /\b(?:paint|layout|strict|content)\b/.test(ct)) return true;
+      const wc = $.style(e, 'will-change'); if (wc && /\b(?:transform|filter|backdrop-filter|perspective)\b/.test(wc)) return true;
+      return false;
+    };
+    const flatUp = n => {
+      if (K.shadows) { const s = slotFor(n, true); if (s) return s; }
+      const p = $.parent(n);
+      if (p) return $.kind(p) === 11 ? $.hostOf(p) : p;
+      return $.kind(n) === 11 ? $.hostOf(n) : null;
+    };
+    const z = $.zoom(this);
+    let fixed = $.style(this, 'position') === 'fixed';
+    let foundFixedCB = !fixed;
+    for (let p = flatUp(this); p && $.kind(p) === 1; p = flatUp(p)) {
+      const pos = $.style(p, 'position');
+      if (fixed) {
+        if (!foundFixedCB) {
+          if (isFixedCB(p)) {
+            foundFixedCB = true;
+            if (encloses(p, this)) return p;
+          }
+          continue;
+        }
+      } else if (pos === 'fixed') {
+        if (encloses(p, this)) return p;
+        fixed = true;
+        foundFixedCB = false;
+        continue;
+      }
+      if (encloses(p, this) && ($.name(p) === 'body' || $.zoom(p) !== z || pos !== 'static' || isFixedCB(p) || (selfPos === 'static' && ['td', 'th', 'table'].includes($.name(p))))) return p;
+    }
+    return null;
+  }
   get offsetTop() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1] / $.zoom(this)); }
   get offsetLeft() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0] / $.zoom(this)); }
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), false); }
-  focus(opts) { K.focus(this, opts); }
-  blur() { if ($.focus() === this) K.focus(null); }
+  focus(opts) { focusNode(this, opts); }
+  blur() { blurNode(this); }
   attachInternals() { return { setFormValue() {}, setValidity() {}, states: new Set(), shadowRoot: $.shadow(this, false), form: null, checkValidity() { return true; } }; }
 }
 tag(HTMLElement, 'HTMLElement');
 class DOMStringMap {}
 tag(DOMStringMap, 'DOMStringMap');
+// HTML Sanitizer API (setHTML / Sanitizer)
+const SAN_UNSAFE = new Set(['script', 'iframe', 'object', 'embed', 'frame', 'frameset', 'base', 'applet', 'param', 'use']);
+const SAN_DEFAULT_DROP = new Set(['script', 'style', 'iframe', 'object', 'embed', 'frame', 'frameset', 'base', 'meta', 'link', 'noscript', 'noframes', 'noembed', 'plaintext', 'xmp', 'applet', 'param', 'title']);
+const SAN_DEFAULT_KEEP = new Set(['a', 'abbr', 'address', 'article', 'aside', 'b', 'bdi', 'bdo', 'blockquote', 'body', 'br', 'caption', 'cite', 'code', 'col', 'colgroup', 'data', 'dd', 'del', 'details', 'dfn', 'dialog', 'dir', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'i', 'img', 'ins', 'kbd', 'li', 'main', 'map', 'area', 'mark', 'menu', 'nav', 'ol', 'p', 'picture', 'pre', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'search', 'section', 'small', 'source', 'span', 'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'template', 'tfoot', 'th', 'thead', 'time', 'tr', 'u', 'ul', 'var', 'wbr', 'audio', 'video', 'track', 'meter', 'progress', 'output', 'label', 'fieldset', 'legend', 'optgroup', 'option', 'select', 'datalist', 'button', 'input', 'textarea', 'form']);
+const SAN_URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
+const normElSpec = e => {
+  if (typeof e === 'string' || typeof e !== 'object' || e === null) return { name: str(e), namespace: NS[0] };
+  if (e.attributes !== undefined && e.removeAttributes !== undefined) throw new TypeError('Cannot specify both attributes and removeAttributes on an element');
+  return { name: str(e.name), namespace: e.namespace === undefined ? NS[0] : e.namespace === null ? null : str(e.namespace), attributes: e.attributes, removeAttributes: e.removeAttributes };
+};
+const normAttrSpec = a => typeof a === 'string' || typeof a !== 'object' || a === null ? { name: str(a), namespace: null } : { name: str(a.name), namespace: a.namespace === undefined || a.namespace === null ? null : str(a.namespace) };
+const normalizeSanitizer = s => {
+  if (s === undefined || s === null) return { defaultMode: true, comments: false, dataAttributes: true };
+  if (s instanceof Sanitizer) return s._cfg;
+  if (typeof s !== 'object') throw new TypeError('Invalid sanitizer configuration');
+  if (s.elements !== undefined && s.removeElements !== undefined) throw new TypeError('Cannot specify both elements and removeElements');
+  if (s.attributes !== undefined && s.removeAttributes !== undefined) throw new TypeError('Cannot specify both attributes and removeAttributes');
+  const cfg = {
+    defaultMode: false,
+    elements: s.elements ? s.elements.map(normElSpec) : null,
+    removeElements: s.removeElements ? s.removeElements.map(normElSpec) : null,
+    replaceWithChildrenElements: s.replaceWithChildrenElements ? s.replaceWithChildrenElements.map(normElSpec) : null,
+    attributes: s.attributes ? s.attributes.map(normAttrSpec) : null,
+    removeAttributes: s.removeAttributes ? s.removeAttributes.map(normAttrSpec) : null,
+    comments: s.comments !== undefined ? !!s.comments : false,
+    dataAttributes: s.dataAttributes !== undefined ? !!s.dataAttributes : true,
+  };
+  return cfg;
+};
+const mergeAdjacentText = root => {
+  let c = $.first(root);
+  while (c) {
+    const k = $.kind(c);
+    if (k === 3) {
+      let nx = $.next(c);
+      while (nx && $.kind(nx) === 3) {
+        $.setData(c, $.data(c) + $.data(nx));
+        const after = $.next(nx);
+        $.remove(nx);
+        nx = after;
+      }
+      c = nx;
+    } else {
+      if (k === 1) {
+        mergeAdjacentText(c);
+        if ($.name(c) === 'template' && $.ns(c) === 0) mergeAdjacentText(c.content);
+      }
+      c = $.next(c);
+    }
+  }
+};
+const sanitizeNode = (root, rawCfg) => {
+  const cfg = rawCfg && typeof rawCfg === 'object' && 'defaultMode' in rawCfg ? rawCfg : normalizeSanitizer(rawCfg);
+  const elKey = (name, ns) => `${ns ?? ''}|${name}`;
+  const allowEls = cfg.elements ? new Map(cfg.elements.map(e => [elKey(e.name, e.namespace), e])) : null;
+  const dropEls = cfg.removeElements ? new Set(cfg.removeElements.map(e => elKey(e.name, e.namespace))) : null;
+  const unwrapEls = cfg.replaceWithChildrenElements ? new Set(cfg.replaceWithChildrenElements.map(e => elKey(e.name, e.namespace))) : null;
+  const allowAttrs = cfg.attributes ? new Set(cfg.attributes.map(a => elKey(a.name, a.namespace))) : null;
+  const dropAttrs = cfg.removeAttributes ? new Set(cfg.removeAttributes.map(a => elKey(a.name, a.namespace))) : null;
+  const walk = parent => {
+    let c = $.first(parent);
+    while (c) {
+      const nx = $.next(c);
+      const k = $.kind(c);
+      if (k === 8) {
+        if (!cfg.comments) $.remove(c);
+      } else if (k === 1) {
+        const nm = $.name(c), ns = NS[$.ns(c)] || null, key = elKey(nm, ns);
+        let action = 'keep', elRule = null;
+        if (dropEls && dropEls.has(key)) action = 'drop';
+        else if (unwrapEls && unwrapEls.has(key)) action = 'unwrap';
+        else if (SAN_UNSAFE.has(nm) && (ns === NS[0] || (ns === NS[1] && nm === 'script'))) action = 'drop';
+        else if (allowEls) { elRule = allowEls.get(key); if (!elRule) action = 'drop'; }
+        else if (cfg.defaultMode) {
+          if (ns !== NS[0] || SAN_DEFAULT_DROP.has(nm) || !SAN_DEFAULT_KEEP.has(nm)) action = 'drop';
+        }
+        if (action === 'drop') { $.remove(c); }
+        else if (action === 'unwrap') {
+          walk(c);
+          while ($.first(c)) { const gc = $.first(c); $.remove(gc); $.insert(parent, gc, c); }
+          $.remove(c);
+        } else {
+          // Sanitize attributes
+          const perAllow = elRule?.attributes ? new Set(elRule.attributes.map(a => elKey(normAttrSpec(a).name, normAttrSpec(a).namespace))) : null;
+          const perDrop = elRule?.removeAttributes ? new Set(elRule.removeAttributes.map(a => elKey(normAttrSpec(a).name, normAttrSpec(a).namespace))) : null;
+          for (const a of [...attrsOf(c)]) {
+            const ak = elKey(a.local, a.ns);
+            const isData = !a.ns && a.local.startsWith('data-');
+            const isEvent = !a.ns && a.local.startsWith('on');
+            let keepAttr = true;
+            if (isEvent) keepAttr = false;
+            else if (perDrop && perDrop.has(ak)) keepAttr = false;
+            else if (dropAttrs && dropAttrs.has(ak)) keepAttr = false;
+            else if (perAllow) keepAttr = perAllow.has(ak) || (allowAttrs && allowAttrs.has(ak)) || (cfg.dataAttributes && isData);
+            else if (allowAttrs) keepAttr = allowAttrs.has(ak) || (cfg.dataAttributes && isData);
+            else if (isData && !cfg.dataAttributes) keepAttr = false;
+            else if (cfg.defaultMode && !a.ns && a.local === 'rel') keepAttr = false;
+            if (keepAttr && !a.ns && SAN_URL_ATTRS.has(a.local) && /^\s*javascript:/i.test(a.value)) keepAttr = false;
+            if (!keepAttr) dropAttr(c, a);
+          }
+          walk(c);
+          if (nm === 'template' && $.ns(c) === 0) walk(c.content);
+        }
+      }
+      c = nx;
+    }
+  };
+  walk(root);
+  mergeAdjacentText(root);
+};
+class Sanitizer {
+  constructor(cfg = undefined) { hide(this, '_cfg', normalizeSanitizer(cfg)); }
+  get() { return { ...this._cfg }; }
+}
+tag(Sanitizer, 'Sanitizer');
+expose('Sanitizer', Sanitizer);
 
 // Reflected attributes: property -> attribute, by type.
 const reflect = (C, props) => {
@@ -1350,6 +1712,7 @@ const reflect = (C, props) => {
     else if (type === 'b') { get = function () { return $.attr(this, attr) !== null; }; set = function (v) { this.toggleAttribute(attr, !!v); }; }
     else if (type === 'n') { get = function () { const n = parseInt($.attr(this, attr)); return Number.isNaN(n) ? 0 : n; }; set = function (v) { this.setAttribute(attr, Math.trunc(+v) || 0); }; }
     else if (type === 'u') { get = function () { const v = $.attr(this, attr); if (v === null) return ''; return resolved(v, this) ?? v.toWellFormed(); }; set = function (v) { this.setAttribute(attr, usv(v)); }; }
+    else if (type === 'v') { get = function () { return ($.attr(this, attr) || '').toWellFormed(); }; set = function (v) { this.setAttribute(attr, usv(v)); }; }
     else { get = function () { return $.attr(this, attr) || ''; }; set = function (v) { this.setAttribute(attr, v); }; }
     Object.defineProperty(C.prototype, prop, { get, set, configurable: true, enumerable: true });
   }
@@ -1408,25 +1771,63 @@ for (const name of ['ActiveDescendant', 'Actions', 'Controls', 'DescribedBy', 'D
   });
 }
 
+const ARIA_NOTIFY_IN = $.symbol('aria notify in');
+K.ARIA_NOTIFY_IN = ARIA_NOTIFY_IN;
+const runAriaNotify = (self, iface, kind, args) => {
+  if (!$.isNode(self) || $.kind(self) !== kind) throw new TypeError('Illegal invocation');
+  need(1, args, `'ariaNotify' on '${iface}'`);
+  const announcement = str(args[0]);
+  const options = args[1];
+  let priority = 'normal';
+  if (options !== undefined && options !== null) {
+    if (typeof options !== 'object' && typeof options !== 'function')
+      throw new TypeError(`Failed to execute 'ariaNotify' on '${iface}': The provided value is not of type 'AriaNotificationOptions'.`);
+    if (options.priority !== undefined) {
+      priority = str(options.priority);
+      if (priority !== 'normal' && priority !== 'high')
+        throw new TypeError(`Failed to execute 'ariaNotify' on '${iface}': Failed to read the 'priority' property from 'AriaNotificationOptions': The provided value '${priority}' is not a valid enum value of type AriaNotifyPriority.`);
+    }
+  }
+  const d = docOf(self);
+  if (d && d[ARIA_NOTIFY_IN]) d[ARIA_NOTIFY_IN](self, announcement, priority);
+};
+K.runAriaNotify = runAriaNotify;
+Object.defineProperty(Element.prototype, 'ariaNotify', {
+  configurable: true, enumerable: true, writable: true,
+  value: function ariaNotify(announcement, options = {}) {
+    runAriaNotify(this, 'Element', 1, arguments);
+  },
+});
+
 class SVGElement extends Element {
   get dataset() { return datasetOf(this); }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
-  focus() { K.focus(this); } blur() {}
+  get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
+  set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
+  focus(opts) { focusNode(this, opts); }
+  blur() { blurNode(this); }
 }
 tag(SVGElement, 'SVGElement');
 class MathMLElement extends Element {
   get dataset() { return datasetOf(this); }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
-  set style(v) { this.style.cssText = v; }
+  set style(v) { Reflect.set(this.style, 'cssText', v); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
-  focus(opts) { K.focus(this, opts); } blur() { if ($.focus() === this) K.focus(null); }
+  get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
+  set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
+  focus(opts) { focusNode(this, opts); }
+  blur() { blurNode(this); }
 }
 tag(MathMLElement, 'MathMLElement');
 for (const c of [HTMLElement, SVGElement, MathMLElement]) onHandlers(c.prototype, ON);
-reflect(MathMLElement, 'tabIndex:n:tabindex');
 
-class DOMRectList { constructor() { illegal(); } get length() { return $.count(this); } item(i) { return this[toULong(i)] || null; } }
+class DOMRectList {
+  constructor() { illegal(); }
+  get length() { if (!(this instanceof DOMRectList) || this === DOMRectList.prototype) throw new TypeError('Illegal invocation'); return $.count(this); }
+  item(i) { if (!(this instanceof DOMRectList) || this === DOMRectList.prototype) throw new TypeError('Illegal invocation'); need(1, arguments, "'item' on 'DOMRectList'"); return this[toULong(i)] || null; }
+}
 hide(DOMRectList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 const rectList = l => $.list(l.map(r => new DOMRect(r[0], r[1], r[2], r[3])), DOMRectList.prototype);
 tag(DOMRectList, 'DOMRectList');

@@ -382,7 +382,8 @@ fn h_seen(es: Es&, n: i64, c: i64, name: i64) {
     if es.h.frag { return; }
     var dash = false;
     if c == 0 { let s = es.strs[name]; for i in s.len { if es.units[s.start + i] == '-' { dash = true; } } }
-    if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) { es.hp_seen.push(n); }
+    if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS ||
+       name == A_VIDEO || str_eq_ascii(es, name, "audio") || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) { es.hp_seen.push(n); }
 }
 fn h_insert(es: Es&, name: i64) -> i64 {
     let n = h_create(es, name);
@@ -1945,6 +1946,7 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool, scr
     es.h.end = s.start + s.len;
     es.h.final = true;
     es.h.frag = true;
+    es.h.scripting = es.h.scripting && scripts;
     if ctx < 0 {
         es.h.frag = false;
         loop { if h_run(es) < 0 { break; } }
@@ -1956,7 +1958,6 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool, scr
         return q;
     }
     es.h.quirks = quirks;
-    es.h.scripting = es.h.scripting && scripts;
     es.h.ctx = ctx;
     es.h.ctx_ns = ns;
     let c = tag_code(es, ctx);

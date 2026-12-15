@@ -189,6 +189,15 @@ const OP_PROLOGUE_DONE: i64 = 175;
 const OP_SET_HOME: i64 = 176;     // obj fn -> obj fn (sets fn home object)
 const OP_NEW_TARGET_CHECK: i64 = 177;
 const OP_PRIVATE_NAME: i64 = 178; // spelling kind -> hidden symbol
+const OP_DIRECT_EVAL: i64 = 179;  // argc site: fn this args... -> val
+const OP_USING_ADD: i64 = 180;    // is_async: val arr -> val
+const OP_DISPOSE_SYNC: i64 = 181; // has_err: [err,] arr ->
+const OP_DISPOSE_START: i64 = 182; // has_err: [err,] arr -> err flag arr
+const OP_DISPOSE_POP: i64 = 183;  // jdone: ... arr -> ... arr val method kind
+const OP_DISPOSE_CALL: i64 = 184; // val method kind -> res need_await
+const OP_DISPOSE_SUPPRESS: i64 = 185; // err flag arr new_err -> err flag arr
+const OP_DISPOSE_FINISH: i64 = 186; // err flag arr ->
+const OP_BREAK: i64 = 187; // patched breakpoint placeholder
 
 // Binding kinds.
 const BK_VAR: i64 = 0;
@@ -201,7 +210,7 @@ const BK_PSEUDO: i64 = 6;
 const BK_CATCH: i64 = 7;
 const BK_IMPORT: i64 = 8; // the slot holds a module namespace
 
-struct Binding { name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1 }
+struct Binding { name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1, next_bind: i64 = -1 }
 struct Scope {
     parent: i64,
     is_fn: bool,
@@ -215,6 +224,14 @@ struct Scope {
     over: bool = false, // the object of a with statement, in slot 0
     slot_host: i64 = -1, // materialized ancestor hosting flattened slots
     flat_ok: bool = false, // subtree has no closures, classes, or with
+    disp_slot: i64 = -1,
+    disp_async: bool = false,
+    disp_err: i64 = -1,
+    pc_start: i32 = 0,
+    pc_end: i32 = -1,
+    first_bind: i64 = -1,
+    last_bind: i64 = -1,
+    next_fscope: i64 = -1,
 }
 struct Target {
     label: i64,       // atom or -1
@@ -235,6 +252,8 @@ struct FnCtx {
     flags: i64,
     class_fields: bool = false,
     inner: i64 = 0,       // functions compiled before this one
+    first_scope: i64 = -1,
+    last_scope: i64 = -1,
 }
 
 root struct Cs {
@@ -323,6 +342,9 @@ fn emit(c: Cs&, op: i64) { c.code.push(op); }
 fn emit1(c: Cs&, op: i64, a: i64) {
     if c.relocatable && (op == OP_CONST || op == OP_CLOSURE || op == OP_REDUCE || op == OP_REDUCE_RESULT) { c.refs.push(c.code.len + 1); }
     c.code.push(op); c.code.push(a);
+    if op == OP_PUSH_ENV && c.cur_scope >= 0 && c.fctx.len > 0 && c.scopes[c.cur_scope].materialized {
+        c.scopes[c.cur_scope].pc_start = here(c) as i32;
+    }
 }
 fn emit2(c: Cs&, op: i64, a: i64, b: i64) { c.code.push(op); c.code.push(a); c.code.push(b); }
 fn emit3(c: Cs&, op: i64, a: i64, b: i64, d: i64) {
@@ -371,11 +393,83 @@ fn const_num(c: Cs&, es: Es&, n: f64) -> i64 {
 
 fn push_scope(c: Cs&, is_fn: bool, materialized: bool) -> i64 {
     let id = c.scopes.len;
-    c.scopes.push(Scope { parent: c.cur_scope, is_fn: is_fn, materialized: materialized, first: c.binds.len, nbind: 0, nslots: 0, fctx: c.fctx.len - 1 });
+    let fi = c.fctx.len - 1;
+    let p0 = if fi >= 0 { here(c) as i32 } else { 0 };
+    c.scopes.push(Scope { parent: c.cur_scope, is_fn: is_fn, materialized: materialized, first: c.binds.len, nbind: 0, nslots: 0, fctx: fi, pc_start: p0, pc_end: -1 });
+    if fi >= 0 {
+        let prev = c.fctx[fi].last_scope;
+        if prev >= 0 { c.scopes[prev].next_fscope = id; } else { c.fctx[fi].first_scope = id; }
+        c.fctx[fi].last_scope = id;
+    }
     c.cur_scope = id;
     return id;
 }
-fn pop_scope(c: Cs&) { c.cur_scope = c.scopes[c.cur_scope].parent; }
+fn add_bind(c: Cs&, s: i64, b: Binding) -> i64 {
+    let id = c.binds.len;
+    c.binds.push(b);
+    let prev = c.scopes[s].last_bind;
+    if prev >= 0 { c.binds[prev].next_bind = id; } else { c.scopes[s].first_bind = id; }
+    c.scopes[s].last_bind = id;
+    c.scopes[s].nbind += 1;
+    return id;
+}
+fn pop_scope(c: Cs&) {
+    if c.cur_scope >= 0 && c.fctx.len > 0 { c.scopes[c.cur_scope].pc_end = here(c) as i32; }
+    c.cur_scope = c.scopes[c.cur_scope].parent;
+}
+fn record_debug_scopes(c: const Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
+    if es.loading_prelude || fn_scope < 0 { return; }
+    let s0 = es.debug_scopes.len;
+    let my_fctx = c.scopes[fn_scope].fctx;
+    var local_map = dictionary<i64, i64> {};
+    var si = if my_fctx >= 0 { c.fctx[my_fctx].first_scope } else { -1 };
+    while si >= 0 {
+        let sc = c.scopes[si];
+        let next_si = sc.next_fscope;
+        if si < fn_scope || (si != fn_scope && sc.is_fn) { si = next_si; continue; }
+        let b0 = es.debug_binds.len;
+        var has_catch = false;
+        var bi = sc.first_bind;
+        while bi >= 0 {
+            let b = c.binds[bi];
+            bi = b.next_bind;
+            if b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO { continue; }
+            if b.kind == BK_CATCH { has_catch = true; }
+            es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
+        }
+        let bn = es.debug_binds.len - b0;
+        let kind = if si == fn_scope { if sc.script { 4 } else { 0 } } else if sc.over { 3 } else if has_catch { 2 } else { 1 };
+        let par = dict_or(local_map, sc.parent, -1);
+        let idx = es.debug_scopes.len;
+        local_map.insert(si, idx);
+        let pe = if sc.pc_end < 0 { here(c) as i32 } else { sc.pc_end };
+        es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: par as i32, kind: kind as i32, pc_start: sc.pc_start, pc_end: pe, b0: b0 as i32, bn: bn as i32, hops: 0, materialized: sc.materialized });
+        si = next_si;
+    }
+    // Capture enclosing function/block scopes as closure scopes above fn_scope.
+    // hops counts materialized envs above the function's captured outer env.
+    var up = c.scopes[fn_scope].parent;
+    var hops: i64 = 0;
+    while up >= 0 && !c.scopes[up].script {
+        let b0 = es.debug_binds.len;
+        var bi = c.scopes[up].first_bind;
+        while bi >= 0 {
+            let b = c.binds[bi];
+            bi = b.next_bind;
+            if b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO { continue; }
+            es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
+        }
+        let bn = es.debug_binds.len - b0;
+        if bn > 0 || c.scopes[up].over {
+            let k = if c.scopes[up].over { 3 } else { 5 };
+            es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: -1, kind: k as i32, pc_start: 0, pc_end: 0x7fffffff, b0: b0 as i32, bn: bn as i32, hops: hops as i32, materialized: c.scopes[up].materialized });
+        }
+        if c.scopes[up].materialized { hops += 1; }
+        up = c.scopes[up].parent;
+    }
+    let sn = es.debug_scopes.len - s0;
+    if sn > 0 { es.debug_tmpl_scopes.insert(tmpl, (s0 << 20) | sn); }
+}
 
 // Find binding in a single scope.
 fn scope_find(c: const Cs&, s: i64, name: i64) -> i64 {
@@ -392,10 +486,8 @@ fn declare(c: Cs&, s: i64, name: i64, kind: i64) -> i64 {
     let host = if c.scopes[s].slot_host >= 0 { c.scopes[s].slot_host } else { s };
     let slot = c.scopes[host].nslots;
     c.scopes[host].nslots += 1;
-    let id = c.binds.len;
-    c.binds.push(Binding { name: name, slot: slot, kind: kind, scope: s });
+    let id = add_bind(c, s, Binding { name: name, slot: slot, kind: kind, scope: s });
     c.bind_map.insert(pkey(s, name), id);
-    c.scopes[s].nbind += 1;
     return id;
 }
 // Nearest materialized enclosing scope that owns no closures and can host
@@ -577,7 +669,7 @@ fn collect_lexical(c: Cs&, p: const Ps&, start: i64, count: i64, s: i64, include
         let n = p.nodes[st];
         if n.k == N_VAR && n.a != 0 {
             var kind = BK_LET;
-            if n.a == 2 { kind = BK_CONST; }
+            if n.a == 2 || n.a == 3 || n.a == 4 { kind = BK_CONST; }
             for j in n.c {
                 let d = p.lists[n.b + j];
                 collect_pattern_names(c, p, p.nodes[d].a, s, kind);
@@ -597,6 +689,28 @@ fn has_lexical(p: const Ps&, start: i64, count: i64) -> bool {
         if (n.k == N_VAR && n.a != 0) || n.k == N_CLASS_DECL || n.k == N_FUNC_DECL { return true; }
     }
     return false;
+}
+fn using_info(p: const Ps&, start: i64, count: i64) -> bool, bool {
+    var has_u = false;
+    var has_async = false;
+    for i in count {
+        let n = p.nodes[p.lists[start + i]];
+        if n.k == N_VAR && (n.a == 3 || n.a == 4) {
+            has_u = true;
+            if n.a == 4 { has_async = true; }
+        }
+    }
+    return has_u, has_async;
+}
+fn find_dispose(c: const Cs&) -> i64, i64 {
+    var hops = 0;
+    var s = c.cur_scope;
+    while s >= 0 {
+        if c.scopes[s].disp_slot >= 0 { return hops, c.scopes[s].disp_slot; }
+        if c.scopes[s].materialized { hops += 1; }
+        s = c.scopes[s].parent;
+    }
+    return 0, -1;
 }
 // Instantiate function declarations of a statement list into scope s.
 recursive fn hoist_functions(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) {
@@ -929,7 +1043,47 @@ recursive fn compile_call(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     }
     let spread = compile_args(c, p, es, n.b, n.c);
     if p.nodes[callee].k == N_DOT { mark_at(c, p.nodes[callee].end - es.strs[p.nodes[callee].b].len); } else { mark_at(c, n.pos); }
+    if !spread && n.f == 0 && p.nodes[callee].k == N_IDENT && str_eq_ascii(es, p.nodes[callee].a, "eval") {
+        let site = record_eval_site(c, es);
+        emit2(c, OP_DIRECT_EVAL, n.c, site);
+        return;
+    }
     if spread { emit(c, OP_CALL_SPREAD); } else { emit1(c, OP_CALL, n.c); }
+}
+
+// Capture the visible lexical bindings at a direct eval() call site.
+fn record_eval_site(c: const Cs&, es: Es&) -> i64 {
+    let start = es.eval_binds.len;
+    var max_hops: i64 = -1;
+    var hops: i64 = 0;
+    var seen = dictionary<i64, bool> {};
+    var s = c.cur_scope;
+    while s >= 0 && !c.scopes[s].script {
+        for bi in c.binds.len {
+            let b = c.binds[bi];
+            if b.scope != s { continue; }
+            if seen.contains(b.name) { continue; }
+            seen.insert(b.name, true);
+            es.eval_binds.push(EvalBind {
+                name: b.name as i32, hops: hops as i32, slot: b.slot as i32,
+                kind: b.kind as i32, imported: b.imported as i32,
+            });
+            if hops > max_hops { max_hops = hops; }
+        }
+        if c.scopes[s].materialized {
+            if hops > max_hops { max_hops = hops; }
+            hops += 1;
+        }
+        s = c.scopes[s].parent;
+    }
+    var strict = false;
+    if c.fctx.len > 0 {
+        let tm = c.fctx[c.fctx.len - 1].tmpl;
+        strict = (es.tmpls[tm].flags & TF_STRICT) != 0;
+    }
+    let id = es.eval_sites.len;
+    es.eval_sites.push(EvalSite { start: start as i32, count: (es.eval_binds.len - start) as i32, max_hops: max_hops as i32, strict: strict });
+    return id;
 }
 
 recursive fn compile_template(c: Cs&, p: const Ps&, es: Es&, id: i64) {
@@ -1591,11 +1745,56 @@ recursive fn emit_unwind(c: Cs&, p: const Ps&, es: Es&, to: i64, keep_iter: bool
         } else if t.kind == 9 {
             emit(c, OP_TRY_POP);
             emit_async_close(c);
+        } else if t.kind == 10 || t.kind == 11 {
+            emit(c, OP_TRY_POP);
+            emit_dispose_code(c, 0, t.fin_node, t.kind == 11, false);
         } else if t.kind == 6 || t.kind == 7 {
             emit(c, OP_POP);
         }
         i -= 1;
     }
+}
+fn emit_dispose_code(c: Cs&, hops: i64, dslot: i64, is_async: bool, has_err: bool) {
+    emit_get_var(c, hops, dslot);
+    if !is_async {
+        emit1(c, OP_DISPOSE_SYNC, if has_err { 1 } else { 0 });
+        return;
+    }
+    emit1(c, OP_DISPOSE_START, if has_err { 1 } else { 0 });
+    let loop_top = here(c);
+    let jcatch = emit_jump(c, OP_CATCH_PUSH);
+    let jdone = emit_jump(c, OP_DISPOSE_POP);
+    emit(c, OP_DISPOSE_CALL);
+    let jskip = emit_jump(c, OP_JF);
+    emit(c, OP_AWAIT);
+    patch(c, jskip);
+    emit(c, OP_POP);
+    emit(c, OP_TRY_POP);
+    emit1(c, OP_JMP, loop_top);
+    patch(c, jcatch);
+    emit(c, OP_DISPOSE_SUPPRESS);
+    emit1(c, OP_JMP, loop_top);
+    patch(c, jdone);
+    emit(c, OP_TRY_POP);
+    emit(c, OP_DISPOSE_FINISH);
+}
+fn begin_dispose(c: Cs&, s: i64) {
+    emit(c, OP_NEW_ARRAY);
+    emit_set_var(c, 0, c.scopes[s].disp_slot);
+    emit(c, OP_POP);
+    let jerr = emit_jump(c, OP_TRY_PUSH);
+    c.scopes[s].disp_err = jerr;
+    let tid = push_target(c, -1, if c.scopes[s].disp_async { 11 } else { 10 }, false);
+    c.targets[tid].fin_node = c.scopes[s].disp_slot;
+}
+fn end_dispose(c: Cs&, s: i64) {
+    c.targets.pop();
+    emit(c, OP_TRY_POP);
+    emit_dispose_code(c, 0, c.scopes[s].disp_slot, c.scopes[s].disp_async, false);
+    let jend = emit_jump(c, OP_JMP);
+    patch(c, c.scopes[s].disp_err);
+    emit_dispose_code(c, 0, c.scopes[s].disp_slot, c.scopes[s].disp_async, true);
+    patch(c, jend);
 }
 fn emit_async_close(c: Cs&) {
     emit(c, OP_ASYNC_CLOSE);
@@ -1664,7 +1863,8 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
         push_scope(c, false, false);
         return false;
     }
-    let host = flat_host(c);
+    let has_u, async_u = using_info(p, start, count);
+    let host = if has_u { -1 } else { flat_host(c) };
     if host >= 0 {
         let s = push_scope(c, false, false);
         c.scopes[s].slot_host = host;
@@ -1673,6 +1873,12 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
     }
     let s = push_scope(c, false, true);
     collect_lexical(c, p, start, count, s, true);
+    if has_u {
+        let dslot = c.scopes[s].nslots;
+        c.scopes[s].nslots += 1;
+        c.scopes[s].disp_slot = dslot;
+        c.scopes[s].disp_async = async_u;
+    }
     emit1(c, OP_PUSH_ENV, 0);
     let at = c.code.len - 1;
     push_target(c, -1, 4, false);
@@ -1681,10 +1887,12 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
     c.names.push(at);
     c.names.push(s);
     hoist_functions(c, p, es, start, count);
+    if has_u { begin_dispose(c, s); }
     return true;
 }
 fn leave_block(c: Cs&, pushed: bool) {
     if pushed {
+        if c.scopes[c.cur_scope].disp_slot >= 0 { end_dispose(c, c.cur_scope); }
         c.targets.pop();
         // patch PUSH_ENV size
         let s = c.names.pop();
@@ -1846,6 +2054,7 @@ recursive fn compile_expr_discard(c: Cs&, p: const Ps&, es: Es&, id: i64) {
 recursive fn compile_stmt(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     if id < 0 { return; }
     let n = p.nodes[id];
+    if !es.loading_prelude && n.pos >= 0 && n.k != N_BLOCK && n.k != N_EMPTY && n.k != N_FUNC_DECL { mark_at(c, n.pos); }
     begin_result(c, n.k);
     match n.k {
         N_EXPR => {
@@ -1946,13 +2155,21 @@ fn needs_unwind(c: const Cs&) -> bool {
     let fmark = c.fctx[c.fctx.len - 1].targets_mark;
     for i in fmark..c.targets.len {
         let k = c.targets[i].kind;
-        if k == 3 || (k >= 5 && k <= 9) { return true; }
+        if k == 3 || (k >= 5 && k <= 11) { return true; }
     }
     return false;
 }
 
 recursive fn compile_var(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     let n = p.nodes[id];
+    let is_using = n.a == 3 || n.a == 4;
+    var dhops: i64 = 0;
+    var dslot: i64 = -1;
+    if is_using {
+        let h, sl = find_dispose(c);
+        dhops = h;
+        dslot = sl;
+    }
     for i in n.c {
         let d = p.lists[n.b + i];
         let dn = p.nodes[d];
@@ -1964,8 +2181,12 @@ recursive fn compile_var(c: Cs&, p: const Ps&, es: Es&, id: i64) {
             if p.nodes[dn.a].k == N_IDENT { name = p.nodes[dn.a].a; }
             compile_named(c, p, es, dn.b, name);
         }
+        if is_using && dslot >= 0 {
+            emit_get_var(c, dhops, dslot);
+            emit1(c, OP_USING_ADD, if n.a == 4 { 1 } else { 0 });
+        }
         var mode: i64 = 1;
-        if n.a == 2 { mode = 2; }
+        if n.a == 2 || is_using { mode = 2; }
         compile_pattern(c, p, es, dn.a, mode);
     }
 }
@@ -2249,11 +2470,13 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     var for_scope: i64 = -1;
     let init = n.a;
     var lexical = false;
+    var is_using = false;
     let fns = c.nfns;
     if init >= 0 && p.nodes[init].k == N_VAR && p.nodes[init].a != 0 {
         lexical = true;
-        let host = flat_host(c);
         let in_ = p.nodes[init];
+        is_using = in_.a == 3 || in_.a == 4;
+        let host = if is_using { -1 } else { flat_host(c) };
         if host >= 0 {
             let s = push_scope(c, false, false);
             c.scopes[s].slot_host = host;
@@ -2266,15 +2489,22 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
         } else {
             let s = push_scope(c, false, true);
             for_scope = s;
-            if !node_captures(p, id) { c.scopes[s].flat_ok = true; }
+            if !is_using && !node_captures(p, id) { c.scopes[s].flat_ok = true; }
             for i in in_.c {
                 var kind = BK_LET;
-                if in_.a == 2 { kind = BK_CONST; }
+                if in_.a == 2 || is_using { kind = BK_CONST; }
                 collect_pattern_names(c, p, p.nodes[p.lists[in_.b + i]].a, s, kind);
+            }
+            if is_using {
+                let dslot = c.scopes[s].nslots;
+                c.scopes[s].nslots += 1;
+                c.scopes[s].disp_slot = dslot;
+                c.scopes[s].disp_async = in_.a == 4;
             }
             emit1(c, OP_PUSH_ENV, 0);
             env_at = c.code.len - 1;
             push_target(c, -1, 4, false);
+            if is_using { begin_dispose(c, s); }
             pushed = true;
             scoped = true;
         }
@@ -2323,10 +2553,10 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             }
         }
         // An update expression can itself create a closure.
-        if pushed && step < 0 { emit(c, OP_COPY_ENV); }
+        if pushed && !is_using && step < 0 { emit(c, OP_COPY_ENV); }
         if step < 0 {
             compile_expr_discard(c, p, es, n.c);
-            if pushed && fns == c.nfns { c.code[copy] = OP_NOP; }
+            if pushed && !is_using && fns == c.nfns { c.code[copy] = OP_NOP; }
         } else {
             compile_expr(c, p, es, n.c);
             emit(c, OP_POP);
@@ -2334,7 +2564,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             c.code[step + 3] = if down { -skip } else { skip };
         }
     }
-    if n.c < 0 && pushed && fns != c.nfns { emit(c, OP_COPY_ENV); }
+    if n.c < 0 && pushed && !is_using && fns != c.nfns { emit(c, OP_COPY_ENV); }
     var scan_exit_at: i64 = -1;
     if plan >= 0 {
         if enter_scan >= 0 { c.code[enter_scan - 1] = OP_NOP; c.code[enter_scan] = OP_NOP; }
@@ -2356,6 +2586,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     plist_patch(c, c.targets[t].brk, here(c));
     c.targets.pop();
     if pushed {
+        if is_using { end_dispose(c, for_scope); }
         c.code[env_at] = c.scopes[for_scope].nslots;
         if fns == c.nfns { emit(c, OP_DROP_ENV); } else { emit(c, OP_POP_ENV); }
         c.targets.pop();
@@ -2410,11 +2641,12 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
     let body_pc = here(c);
     var pushed = false;
     var scoped = false;
+    let is_using = decl_kind == 3 || decl_kind == 4;
     if lexical {
-        let host = flat_host(c);
+        let host = if is_using { -1 } else { flat_host(c) };
         let ln = p.nodes[left];
         var bk = BK_LET;
-        if decl_kind == 2 { bk = BK_CONST; }
+        if decl_kind == 2 || is_using { bk = BK_CONST; }
         if host >= 0 {
             let s = push_scope(c, false, false);
             c.scopes[s].slot_host = host;
@@ -2423,8 +2655,19 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
         } else {
             let s = push_scope(c, false, true);
             collect_pattern_names(c, p, p.nodes[p.lists[ln.b]].a, s, bk);
+            if is_using {
+                let dslot = c.scopes[s].nslots;
+                c.scopes[s].nslots += 1;
+                c.scopes[s].disp_slot = dslot;
+                c.scopes[s].disp_async = decl_kind == 4;
+            }
             emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
             push_target(c, -1, 4, false);
+            if is_using {
+                emit(c, OP_NEW_ARRAY);
+                emit_set_var(c, 0, c.scopes[s].disp_slot);
+                emit(c, OP_POP);
+            }
             pushed = true;
             scoped = true;
         }
@@ -2432,14 +2675,26 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
     if p.nodes[left].k == N_VAR {
         let ln = p.nodes[left];
         let d = p.lists[ln.b];
+        if is_using {
+            emit_get_var(c, 0, c.scopes[c.cur_scope].disp_slot);
+            emit1(c, OP_USING_ADD, if decl_kind == 4 { 1 } else { 0 });
+        }
         var mode: i64 = 1;
-        if decl_kind == 2 { mode = 2; }
+        if decl_kind == 2 || is_using { mode = 2; }
         compile_pattern(c, p, es, p.nodes[d].a, mode);
+        if is_using {
+            let s = c.cur_scope;
+            let jerr = emit_jump(c, OP_TRY_PUSH);
+            c.scopes[s].disp_err = jerr;
+            let tid = push_target(c, -1, if c.scopes[s].disp_async { 11 } else { 10 }, false);
+            c.targets[tid].fin_node = c.scopes[s].disp_slot;
+        }
     } else {
         compile_pattern(c, p, es, left, 0);
     }
     compile_stmt(c, p, es, n.c);
     if pushed {
+        if is_using { end_dispose(c, c.cur_scope); }
         emit(c, OP_POP_ENV);
         c.targets.pop();
     }
@@ -2485,9 +2740,14 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
     // lexical scope across all case bodies
     let mark = p.stk.len;
     var has_lex = false;
+    var has_u = false;
+    var async_u = false;
     for i in n.c {
         let cn = p.nodes[p.lists[n.b + i]];
         if has_lexical(p, cn.b, cn.c) { has_lex = true; }
+        let hu, au = using_info(p, cn.b, cn.c);
+        if hu { has_u = true; }
+        if au { async_u = true; }
     }
     var pushed = false;
     if has_lex {
@@ -2496,6 +2756,12 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
             let cn = p.nodes[p.lists[n.b + i]];
             collect_lexical(c, p, cn.b, cn.c, s, true);
         }
+        if has_u {
+            let dslot = c.scopes[s].nslots;
+            c.scopes[s].nslots += 1;
+            c.scopes[s].disp_slot = dslot;
+            c.scopes[s].disp_async = async_u;
+        }
         emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
         push_target(c, -1, 4, false);
         pushed = true;
@@ -2503,6 +2769,7 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
             let cn = p.nodes[p.lists[n.b + i]];
             hoist_functions(c, p, es, cn.b, cn.c);
         }
+        if has_u { begin_dispose(c, s); }
     } else {
         push_scope(c, false, false);
         for i in n.c {
@@ -2538,6 +2805,7 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
     c.targets.pop();
     emit(c, OP_POP);
     if pushed {
+        if has_u { end_dispose(c, c.cur_scope); }
         emit(c, OP_POP_ENV);
         c.targets.pop();
     }
@@ -2832,9 +3100,19 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         compile_expr(c, p, es, fr.expr);
         emit(c, OP_RETURN);
     } else {
+        let has_u, async_u = using_info(p, fr.body, fr.nbody);
+        if has_u {
+            let dslot = c.scopes[s].nslots;
+            c.scopes[s].nslots += 1;
+            c.scopes[s].disp_slot = dslot;
+            c.scopes[s].disp_async = async_u;
+            begin_dispose(c, s);
+        }
         compile_block_list(c, p, es, fr.body, fr.nbody);
+        if has_u { end_dispose(c, s); }
         emit(c, OP_RET_UNDEF);
     }
+    record_debug_scopes(c, es, t, s);
     pop_scope(c);
     // move code into es.code
     let start = code_done(c, es, mark, marks);
@@ -3026,6 +3304,7 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
         let k = p.nodes[st].k;
         if k == N_FUNC_DECL { continue; }
         if k == N_EXPR {
+            if !es.loading_prelude && p.nodes[st].pos >= 0 { mark_at(c, p.nodes[st].pos); }
             emit(c, OP_POP);
             compile_expr(c, p, es, p.nodes[st].a);
         } else {
@@ -3033,6 +3312,7 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
         }
     }
     emit(c, OP_RETURN);
+    record_debug_scopes(c, es, t, s);
     pop_scope(c);
     let start = code_done(c, es, mark, marks);
     c.fctx.pop();
@@ -3042,6 +3322,95 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
     es.tmpls[t].src_end = fr.src_end as i32;
     c.result_depth = -1;
     let _e = eval_mode;
+    return t;
+}
+
+// Compile direct eval() source with synthetic scopes matching the caller's live Env chain.
+fn compile_eval_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, site_id: i64) -> i64 {
+    c.base = p.base;
+    init_compiler_atoms(es);
+    let site = es.eval_sites[site_id];
+    let fr = p.funcs[fi];
+    let strict = site.strict || (fr.flags & FN_STRICT) != 0;
+    let t = es.tmpls.len;
+    es.tmpls.push(Tmpl { world: es.compile_world as i32 });
+    es.tmpl_tier.push(0);
+    var tf: i64 = 0;
+    if strict { tf = TF_STRICT; }
+    es.tmpls[t].flags = tf as u16;
+    let mark = c.code.len;
+    let marks = c.mark_pc.len;
+    c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: fr.flags | (if strict { FN_STRICT } else { 0 }) });
+    let ss = push_scope(c, true, false);
+    c.scopes[ss].script = true;
+    let nhops: i64 = site.max_hops + 1;
+    if nhops > 0 {
+        let base_s = c.scopes.len;
+        for _h in nhops { let _ = push_scope(c, false, true); }
+        for k in site.start..(site.start + site.count) {
+            let eb = es.eval_binds[k];
+            let target_s = base_s + (site.max_hops - eb.hops);
+            let bid = add_bind(c, target_s, Binding { name: eb.name, slot: eb.slot, kind: eb.kind, scope: target_s, imported: eb.imported });
+            c.bind_map.insert(pkey(target_s, eb.name), bid);
+        }
+    }
+    let frame_s = push_scope(c, strict, true);
+    if strict {
+        for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], frame_s); }
+        collect_lexical(c, p, fr.body, fr.nbody, frame_s, true);
+    } else {
+        collect_lexical(c, p, fr.body, fr.nbody, frame_s, false);
+    }
+    c.fctx[c.fctx.len - 1].scope = frame_s;
+    if !strict {
+        let tmp_s = push_scope(c, true, false);
+        for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], tmp_s); }
+        var gnames: i64[>..] = [];
+        for b in c.binds { if b.scope == tmp_s { gnames.push(b.name); } }
+        pop_scope(c);
+        for g in gnames {
+            let _h, _sl, ex = resolve(c, g);
+            if ex < 0 { emit1(c, OP_DECL_GVAR, g); }
+        }
+    }
+    if strict {
+        hoist_functions(c, p, es, fr.body, fr.nbody);
+    } else {
+        for i in fr.nbody {
+            let st = p.lists[fr.body + i];
+            if p.nodes[st].k != N_FUNC_DECL { continue; }
+            let f = p.nodes[st].a;
+            let tt = compile_function(c, p, es, f);
+            emit1(c, OP_CLOSURE, tt);
+            emit2(c, OP_SET_GLOBAL, p.funcs[f].name, 2);
+            emit(c, OP_POP);
+        }
+    }
+    c.result_depth = c.fctx.len;
+    emit(c, OP_UNDEF);
+    for i in fr.nbody {
+        let st = p.lists[fr.body + i];
+        let k = p.nodes[st].k;
+        if k == N_FUNC_DECL { continue; }
+        if k == N_EXPR {
+            emit(c, OP_POP);
+            compile_expr(c, p, es, p.nodes[st].a);
+        } else {
+            compile_stmt(c, p, es, st);
+        }
+    }
+    emit(c, OP_RETURN);
+    es.tmpls[t].nslots = c.scopes[frame_s].nslots as i32;
+    pop_scope(c);
+    for _h in nhops { pop_scope(c); }
+    pop_scope(c);
+    let start = code_done(c, es, mark, marks);
+    c.fctx.pop();
+    es.tmpls[t].code_start = start as i32;
+    es.tmpls[t].code_len = (es.code.len - start) as i32;
+    es.tmpls[t].src_start = fr.src_start as i32;
+    es.tmpls[t].src_end = fr.src_end as i32;
+    c.result_depth = -1;
     return t;
 }
 
@@ -3071,17 +3440,17 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     es.tmpls[t].func_slot = c.binds[b_fn].slot as i16;
     let b_meta = declare(c, s, atom(es, "%meta"), BK_CONST);
     let b_import = declare(c, s, atom(es, "%import"), BK_CONST);
+    let b_import_source = declare(c, s, atom(es, "%import_source"), BK_CONST);
     module_arg(c, 0, c.binds[b_meta].slot);
     module_arg(c, 1, c.binds[b_import].slot);
+    module_arg(c, 2, c.binds[b_import_source].slot);
     let ndeps = p.reqs.len / 2;
     let first = c.scopes[s].nslots;
     c.scopes[s].nslots += ndeps;
-    for i in ndeps { module_arg(c, 2 + i, first + i); }
+    for i in ndeps { module_arg(c, 3 + i, first + i); }
     for m in p.imps {
-        let id = c.binds.len;
-        c.binds.push(Binding { name: m.local, slot: first + m.dep, kind: BK_IMPORT, scope: s, imported: m.name });
+        let id = add_bind(c, s, Binding { name: m.local, slot: first + m.dep, kind: BK_IMPORT, scope: s, imported: m.name });
         c.bind_map.insert(pkey(s, m.local), id);
-        c.scopes[s].nbind += 1;
     }
     for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], s); }
     collect_lexical(c, p, fr.body, fr.nbody, s, true);

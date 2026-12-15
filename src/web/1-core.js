@@ -23,7 +23,25 @@ K.may = what => !(what === 'scripts' && K.scriptsDisabled) && (!K.sandbox || K.s
 const embedder = $.embedder()?.[0] || null;
 K.realms = !!embedder; // is there another document here?
 
-const expose = (name, value) => Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });
+const _hasOwn = Object.prototype.hasOwnProperty, _getProto = Object.getPrototypeOf, _defProp = Object.defineProperty;
+const expose = (name, value) => _defProp(G, name, { value, writable: true, configurable: true, enumerable: false });
+const GLOBAL_BRAND = $.symbol('global');
+_defProp(G, GLOBAL_BRAND, { value: G, configurable: true });
+const isGlobal = t => t === G || (typeof t === 'object' && t !== null && $.classOf(t) !== 21 && (
+  (_hasOwn.call(t, GLOBAL_BRAND) && t[GLOBAL_BRAND] === G) ||
+  (_getProto(t) === G && _hasOwn.call(t, 'globalThis') && t.globalThis === t)
+));
+const checkGlobal = t => { if (t !== undefined && t !== null && !isGlobal(t)) throw new TypeError('Illegal invocation'); return G; };
+const checkET = t => {
+  if (t === undefined || t === null || isGlobal(t)) return G;
+  if (typeof t !== 'object') throw new TypeError('Illegal invocation');
+  if ($.isNode(t)) return t;
+  if ($.classOf(t) !== 21 && _hasOwn.call(t, GLOBAL_BRAND)) return t;
+  if (!(t instanceof EventTarget)) throw new TypeError('Illegal invocation');
+  if ((G.Window && t instanceof G.Window) || (K.WorkerGlobalScope && t instanceof K.WorkerGlobalScope)) throw new TypeError('Illegal invocation');
+  if (G.Node && t instanceof G.Node) throw new TypeError('Illegal invocation');
+  return t;
+};
 // Publish an interface: its members are enumerable, unlike a class's own.
 const members = $.publishMembers;
 const PLATFORM = new Set(); // the prototypes of the platform's interfaces
@@ -71,7 +89,40 @@ const DOMException = (() => {
 })();
 tag(DOMException, 'DOMException');
 for (const [c, n] of 'INDEX_SIZE_ERR DOMSTRING_SIZE_ERR HIERARCHY_REQUEST_ERR WRONG_DOCUMENT_ERR INVALID_CHARACTER_ERR NO_DATA_ALLOWED_ERR NO_MODIFICATION_ALLOWED_ERR NOT_FOUND_ERR NOT_SUPPORTED_ERR INUSE_ATTRIBUTE_ERR INVALID_STATE_ERR SYNTAX_ERR INVALID_MODIFICATION_ERR NAMESPACE_ERR INVALID_ACCESS_ERR VALIDATION_ERR TYPE_MISMATCH_ERR SECURITY_ERR NETWORK_ERR ABORT_ERR URL_MISMATCH_ERR QUOTA_EXCEEDED_ERR TIMEOUT_ERR INVALID_NODE_TYPE_ERR DATA_CLONE_ERR'.split(' ').entries()) for (const o of [DOMException, DOMException.prototype]) Object.defineProperty(o, n, { value: c + 1, enumerable: true });
-const fail = (name, msg) => { throw new DOMException(msg, name); };
+const QUOTA_ERR = $.symbol('quota error');
+const QuotaExceededError = (() => {
+  const Q = function QuotaExceededError(message = '', options = {}) {
+    if (!new.target) throw new TypeError("Failed to construct 'QuotaExceededError': Please use the 'new' operator");
+    if (options !== undefined && options !== null && typeof options !== 'object') throw new TypeError("Failed to construct 'QuotaExceededError': The provided value is not of type 'QuotaExceededErrorOptions'.");
+    const o = options || {};
+    const readOpt = k => {
+      const v = o[k];
+      if (v === undefined || v === null) return null;
+      const n = Number(v);
+      if (!Number.isFinite(n)) throw new TypeError(`Failed to construct 'QuotaExceededError': The ${k} value is not finite.`);
+      if (n < 0) throw new RangeError(`Failed to construct 'QuotaExceededError': The ${k} value cannot be negative.`);
+      return n;
+    };
+    const quota = readOpt('quota'), requested = readOpt('requested');
+    if (quota !== null && requested !== null && requested < quota) throw new RangeError("Failed to construct 'QuotaExceededError': requested must not be less than quota.");
+    const e = new DOMException(str(message), 'QuotaExceededError');
+    Object.setPrototypeOf(e, new.target.prototype);
+    hide(e, QUOTA_ERR, { quota, requested });
+    return e;
+  };
+  Q.prototype = Object.create(DOMException.prototype, { constructor: { value: Q, writable: true, configurable: true } });
+  Object.setPrototypeOf(Q, DOMException);
+  Object.defineProperty(Q, 'prototype', { writable: false });
+  Object.defineProperty(Q, 'length', { value: 0, configurable: true });
+  const of = t => { if (!t || !t[QUOTA_ERR]) throw new TypeError('Illegal invocation'); return t[QUOTA_ERR]; };
+  for (const k of ['quota', 'requested']) {
+    const desc = Object.getOwnPropertyDescriptor({ get [k]() { return of(this)[k]; } }, k);
+    Object.defineProperty(Q.prototype, k, { get: desc.get, enumerable: true, configurable: true });
+  }
+  return Q;
+})();
+tag(QuotaExceededError, 'QuotaExceededError');
+const fail = (name, msg) => { throw name === 'QuotaExceededError' ? new QuotaExceededError(msg) : new DOMException(msg, name); };
 
 // ---------------------------------------------------------------- events
 const LIST = $.symbol('listeners'), HAND = $.symbol('handlers'), EV = $.symbol('event');
@@ -79,7 +130,7 @@ const trustGetter = { get isTrusted() { return this[EV].trusted; } };
 const isTrusted = { get: Object.getOwnPropertyDescriptor(trustGetter, 'isTrusted').get, enumerable: true, configurable: false };
 const HIT_PSEUDO = $.symbol('hit pseudo');
 class Event {
-  constructor(type, init) {
+  constructor(type, init = undefined) {
     if (arguments.length === 0) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present.");
     if (init !== undefined && init !== null && typeof init !== 'object' && typeof init !== 'function') throw new TypeError(`Failed to construct 'Event': The provided value is not of type 'EventInit'.`);
     init = init || {};
@@ -90,7 +141,6 @@ class Event {
   }
   get type() { return this[EV].type; }
   get target() { return this[EV].target; }
-  get pseudoTarget() { return this[EV].pseudo || null; }
   get srcElement() { return this[EV].target; }
   get currentTarget() { return this[EV].current; }
   composedPath() {
@@ -121,7 +171,7 @@ class Event {
   get eventPhase() { return this[EV].phase; }
   stopPropagation() { this[EV].stop = true; }
   get cancelBubble() { return this[EV].stop; }
-  set cancelBubble(v) { if (v) this[EV].stop = true; }
+  set cancelBubble(v) { const e = this[EV]; if (!e) throw new TypeError('Illegal invocation'); if (v) e.stop = true; }
   stopImmediatePropagation() { this[EV].stop = true; this[EV].now = true; }
   get bubbles() { return this[EV].bubbles; }
   get cancelable() { return this[EV].cancelable; }
@@ -153,7 +203,7 @@ const MEMBERS = { ports: v => Object.freeze([...v]), view: v => { if (v !== null
 const INTS = new Set(['persistentDeviceId','detail', 'button', 'buttons', 'lineno', 'colno', 'location', 'keyCode', 'charCode', 'which', 'deltaMode', 'loaded', 'total', 'pointerId', 'tiltX', 'tiltY', 'twist']);
 const member = (k, v, was) => (v === undefined ? was : MEMBERS[k] && typeof was !== 'number' ? (k === 'code' ? str(v) : MEMBERS[k](v)) : typeof was === 'boolean' ? !!v : typeof was === 'string' ? str(v) : typeof was === 'number' ? (INTS.has(k) ? (k === 'button' ? (toLong(v) << 16) >> 16 : k === 'buttons' ? toULong(v) & 0xffff : k === 'loaded' || k === 'total' ? Math.trunc(Number(v)) || 0 : toLong(v)) : Number(v)) : v);
 const subEvent = (name, Base, fields, extra) => {
-  const keys = Object.keys(fields).sort(), aimed = name === 'ToggleEvent' || name === 'CommandEvent';
+  const keys = Object.keys(fields).sort(), aimed = name === 'ToggleEvent' || name === 'CommandEvent' || name === 'InterestEvent';
   const cls = ({ [name]: class extends Base {
     constructor(type, init) {
       if (arguments.length === 0) throw new TypeError(`Failed to construct '${name}': 1 argument required, but only 0 present.`);
@@ -166,8 +216,19 @@ const subEvent = (name, Base, fields, extra) => {
       }
       if (fields.elapsedTime !== undefined && !Number.isFinite(d.elapsedTime)) throw new TypeError('elapsedTime must be finite');
       if (aimed && d.source !== null && !($.isNode(d.source) && $.kind(d.source) === 1)) throw new TypeError(`Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`);
+      if (name === 'StorageEvent') d.url = d.url.toWellFormed();
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
       if (name === 'MouseEvent' && init && init[HIT_PSEUDO]) this[EV].pseudo = init[HIT_PSEUDO];
+      if (name === 'InputEvent') {
+        const tr = [];
+        if (init && init.targetRanges !== undefined) {
+          for (const r of init.targetRanges) {
+            if (!r || !(r instanceof G.StaticRange)) throw new TypeError("Failed to construct 'InputEvent': Failed to read the 'targetRanges' property from 'InputEventInit': Failed to convert value to 'StaticRange'.");
+            tr.push(r);
+          }
+        }
+        hide(this, TARGET_RANGES, tr);
+      }
       if (init && keys.includes('ctrlKey')) { const on = MODIFIERS.filter(m => init['modifier' + m]); if (on.length) hide(this, MODIFIER, on); }
     }
   } })[name];
@@ -180,10 +241,10 @@ const subEvent = (name, Base, fields, extra) => {
 const initMethod = (name, fields) => ({ [name](type, bubbles = false, cancelable = false, ...rest) {
   if (arguments.length < 1) throw new TypeError(`Failed to execute '${name}': 1 argument required, but only 0 present.`);
   if (!initEvent(this, type, bubbles, cancelable)) return;
-  fields.forEach((k, i) => { if (k === 'relatedTarget') this[EV].related = rest[i] === undefined ? null : rest[i]; else this[DATA][k] = member(k, rest[i], typeof this[DATA][k] === 'number' ? 0 : typeof this[DATA][k] === 'boolean' ? false : typeof this[DATA][k] === 'string' ? '' : null); });
+  fields.forEach((k, i) => { if (k === 'relatedTarget') this[EV].related = rest[i] === undefined ? null : rest[i]; else this[DATA][k] = member(k, rest[i], k === 'ports' ? Object.freeze([]) : typeof this[DATA][k] === 'number' ? 0 : typeof this[DATA][k] === 'boolean' ? false : typeof this[DATA][k] === 'string' ? '' : null); });
 } })[name];
 const CustomEvent = subEvent('CustomEvent', Event, { detail: null }, { initCustomEvent(type, b = false, c = false, d = null) { need(1, arguments, "'initCustomEvent' on 'CustomEvent'"); if (initEvent(this, type, b, c)) this[DATA].detail = d; } });
-const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null }, { initUIEvent: initMethod('initUIEvent', ['view', 'detail']), get which() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return 0; } });
+const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null }, { initUIEvent: initMethod('initUIEvent', ['view', 'detail']), get which() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return 0; }, get pseudoTarget() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return this[EV].pseudo || null; } });
 const MODS = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
 const MODIFIER = $.symbol('modifiers'), MODIFIERS = ['AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'NumLock', 'ScrollLock', 'Super', 'Symbol', 'SymbolLock'];
 const modState = { getModifierState(k) { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); need(1, arguments, "'getModifierState'"); k = str(k); return !!({ Control: this.ctrlKey, Shift: this.shiftKey, Alt: this.altKey, Meta: this.metaKey, Accel: this.ctrlKey })[k] || !!this[MODIFIER]?.includes(k); } };
@@ -196,12 +257,23 @@ const layerCoord = (e,axis) => {
   }
   return axis ? e.pageY : e.pageX;
 };
+const offsetBox = t => {
+  let n = t;
+  while (n && $.isNode(n) && $.kind(n) === 1 && $.style(n, 'display') === 'inline') {
+    const p = (K.shadows && slotFor(n, true)) || $.parent(n);
+    if (!p) break;
+    n = $.kind(p) === 11 ? $.hostOf(p) : p;
+  }
+  return n && n.getBoundingClientRect ? n : t;
+};
 const MouseEvent = subEvent('MouseEvent', UIEvent, { screenX: 0, screenY: 0, clientX: 0, clientY: 0, button: 0, buttons: 0, relatedTarget: null, movementX: 0, movementY: 0, ...MODS }, {
   ...modState,
-  get x() { return this.clientX; }, get y() { return this.clientY; },
-  get pageX() { return this.clientX + (G.scrollX || 0); }, get pageY() { return this.clientY + (G.scrollY || 0); },
-  get offsetX() { const t = this.target; return t && t.getBoundingClientRect ? this.clientX - t.getBoundingClientRect().left - (t.clientLeft || 0) : this.clientX; },
-  get offsetY() { const t = this.target; return t && t.getBoundingClientRect ? this.clientY - t.getBoundingClientRect().top - (t.clientTop || 0) : this.clientY; },
+  get x() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); return this.clientX; },
+  get y() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); return this.clientY; },
+  get pageX() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); return this.clientX + (G.scrollX || 0); },
+  get pageY() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); return this.clientY + (G.scrollY || 0); },
+  get offsetX() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target, b = t && t.getBoundingClientRect ? offsetBox(t) : null; return b ? this.clientX - b.getBoundingClientRect().left - (b.clientLeft || 0) : this.clientX; },
+  get offsetY() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target, b = t && t.getBoundingClientRect ? offsetBox(t) : null; return b ? this.clientY - b.getBoundingClientRect().top - (b.clientTop || 0) : this.clientY; },
   get layerX() { return layerCoord(this,0); }, get layerY() { return layerCoord(this,1); },
   get which() { return this.button + 1; },
   get fromElement() { const t = /out|leave/.test(this.type) ? this.target : this.relatedTarget; return t; }, get toElement() { return /out|leave/.test(this.type) ? this.relatedTarget : this.target; },
@@ -216,7 +288,44 @@ for (const [k, v] of [['DOM_DELTA_PIXEL', 0], ['DOM_DELTA_LINE', 1], ['DOM_DELTA
 const DragEvent = subEvent('DragEvent', MouseEvent, { dataTransfer: null });
 const KEY_PLACES = { DOM_KEY_LOCATION_STANDARD: 0, DOM_KEY_LOCATION_LEFT: 1, DOM_KEY_LOCATION_RIGHT: 2, DOM_KEY_LOCATION_NUMPAD: 3 };
 const KeyboardEvent = subEvent('KeyboardEvent', UIEvent, { key: '', code: '', location: 0, repeat: false, isComposing: false, keyCode: 0, charCode: 0, which: 0, ...MODS }, { ...modState, initKeyboardEvent: initMethod('initKeyboardEvent', ['view', 'key', 'location', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey']) });
-const InputEvent = subEvent('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null }, { getTargetRanges() { return []; } });
+const TARGET_RANGES = $.symbol('target ranges');
+const shadowVisible = (node, listenerTarget) => {
+  if (!listenerTarget || !$.isNode(listenerTarget)) return true;
+  let r = $.root(node);
+  while ($.kind(r) === 11) {
+    const lr = $.root(listenerTarget);
+    if (r === lr) return true;
+    const host = $.hostOf(r);
+    if (!host) return false;
+    r = $.root(host);
+  }
+  return true;
+};
+const InputEvent = subEvent('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null }, {
+  getTargetRanges() {
+    if (!this || !this[TARGET_RANGES]) throw new TypeError('Illegal invocation');
+    const ev = this[EV];
+    if (ev.trusted && !ev.dispatching) return [];
+    const list = this[TARGET_RANGES];
+    if (!list.length) return [];
+    if (ev.dispatching && ev.current) {
+      const cur = ev.current;
+      for (const r of list) {
+        const sr = $.root(r.startContainer);
+        if ($.kind(sr) === 11) {
+          let ok = false;
+          for (let c = cur; c && $.isNode(c); ) {
+            const cr = $.root(c);
+            if (cr === sr) { ok = true; break; }
+            c = $.kind(cr) === 11 ? $.hostOf(cr) : null;
+          }
+          if (!ok) return [];
+        }
+      }
+    }
+    return list.slice();
+  },
+});
 for (const o of [KeyboardEvent, KeyboardEvent.prototype]) for (const k of Object.keys(KEY_PLACES)) Object.defineProperty(o, k, { value: KEY_PLACES[k], enumerable: true });
 const FocusEvent = subEvent('FocusEvent', UIEvent, { relatedTarget: null });
 const SubmitEvent = subEvent('SubmitEvent', Event, { submitter: null, agentInvoked: false }, { respondWith(p) { need(1, arguments, "'respondWith' on 'SubmitEvent'"); K.formAnswered(this.target, Promise.resolve(p)); } });
@@ -227,7 +336,8 @@ class Touch {
   constructor(init) {
     const id = init?.identifier, target = init?.target;
     if (id === undefined || target == null) throw new TypeError('Touch requires identifier and target');
-    const data = {identifier:toLong(id), target:eventTarget(target,'target')};
+    const tgt = eventTarget(target,'target');
+    const data = {identifier:toLong(id), target:tgt, origin:tgt};
     for (const key of contactFields) {
       const value = Number(init[key] ?? 0);
       if (!Number.isFinite(value)) throw new TypeError('Invalid touch coordinate');
@@ -266,7 +376,7 @@ subEvent('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoEle
 subEvent('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '', animation: null });
 const ErrorEvent = subEvent('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: undefined });
 const PromiseRejectionEvent = subEvent('PromiseRejectionEvent', Event, { promise: null, reason: undefined });
-const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: Object.freeze([]) }, { initMessageEvent: initMethod('initMessageEvent', ['data', 'origin', 'lastEventId', 'source', 'ports']) });
+const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: Object.freeze([]), userActivation: null }, { initMessageEvent: initMethod('initMessageEvent', ['data', 'origin', 'lastEventId', 'source', 'ports']) });
 const ProgressEvent = subEvent('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
 const PopStateEvent = subEvent('PopStateEvent', Event, { state: null, hasUAVisualTransition: false });
 const HashChangeEvent = subEvent('HashChangeEvent', Event, { oldURL: '', newURL: '' });
@@ -280,14 +390,33 @@ subEvent('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
 const fromButton = () => ({ get source() { const s = this[DATA].source; return s && retarget(s, this.currentTarget); } });
 subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null }, fromButton());
 subEvent('CommandEvent', Event, { command: '', source: null }, fromButton());
+subEvent('InterestEvent', Event, { source: null }, fromButton());
+subEvent('GamepadEvent', Event, { gamepad: null });
 subEvent('FormDataEvent', Event, { formData: null });
 subEvent('MediaQueryListEvent', Event, { media: '', matches: false });
 const DeviceOrientationEvent = subEvent('DeviceOrientationEvent', Event, { alpha: null, beta: null, gamma: null, absolute: false });
 const DeviceMotionEvent = subEvent('DeviceMotionEvent', Event, { acceleration: null, accelerationIncludingGravity: null, rotationRate: null, interval: 0 });
-const TextEvent = subEvent('TextEvent', UIEvent, { data: '' }, { initTextEvent: initMethod('initTextEvent', ['view', 'data']) });
+const TEXT_EVENT_KEY = $.symbol('text event');
+class TextEvent extends UIEvent {
+  constructor(k, type, init) {
+    if (k !== TEXT_EVENT_KEY) throw new TypeError('Illegal constructor');
+    super(type, init);
+    const d = this[DATA] || hide(this, DATA, {});
+    d.data = member('data', init ? init.data : undefined, '');
+  }
+  get data() { if (!this?.[DATA]) throw new TypeError('Illegal invocation'); return this[DATA].data; }
+  initTextEvent(type, bubbles = false, cancelable = false, view = null, data = 'undefined') {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'initTextEvent': 1 argument required, but only 0 present.");
+    if (!initEvent(this, type, bubbles, cancelable)) return;
+    this[DATA].view = member('view', view, null);
+    this[DATA].data = str(data);
+  }
+}
+Object.defineProperty(TextEvent, 'length', { value: 0, configurable: true });
+tag(TextEvent, 'TextEvent');
+K.newTextEvent = (type, init) => new TextEvent(TEXT_EVENT_KEY, type, init);
 subEvent('SecurityPolicyViolationEvent', Event, {});
 // document.createEvent's names for them.
-Object.defineProperty(TextEvent, 'length', {value:0});
 const CREATABLE = { beforeunloadevent: BeforeUnloadEvent, compositionevent: CompositionEvent, customevent: CustomEvent, devicemotionevent: DeviceMotionEvent, deviceorientationevent: DeviceOrientationEvent, dragevent: DragEvent, event: Event, events: Event, focusevent: FocusEvent, hashchangeevent: HashChangeEvent, htmlevents: Event, keyboardevent: KeyboardEvent, messageevent: MessageEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, storageevent: StorageEvent, svgevents: Event, textevent: TextEvent, touchevent: TouchEvent, uievent: UIEvent, uievents: UIEvent };
 
 // Where an error is from: a URL, line and column.
@@ -307,6 +436,7 @@ const report = (e, explicit = false) => {
       e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e);
     const ev = new ErrorEvent('error', { cancelable: true, message: 'Uncaught ' + message, filename: at[0] || K.url || '', lineno: at[1], colno: at[2], error: e });
     ev[EV].trusted = true;
+    ev[EV].deferCheckpoint = true;
     dispatch(G, ev);
     if (!ev.defaultPrevented) $.report(e);
   } finally { K.reporting = false; }
@@ -323,7 +453,7 @@ K.rejected = (promise, reason) => {
 const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
 const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
-  const src = $.attr(node, 'on' + type);
+  const src = $.attr(node, 'on' + lc(type));
   if (src === null || docInfo(node.ownerDocument) || !K.inlineAllowed()) return null;
   const cache = node[HAND] || hide(node, HAND, {});
   const key = '@' + type;
@@ -359,6 +489,28 @@ const callHandler = (t, ev, fn) => {
     else if (r === false) ev.preventDefault();
   } catch (x) { report(x); }
 };
+K.invokeListener = (t, ev, cb, isHandler, inShadow) => {
+  const before = K.currentEvent;
+  if (!inShadow) K.currentEvent = ev;
+  try {
+    if (isHandler) callHandler(t, ev, cb);
+    else {
+      try {
+        if (typeof cb === 'function') cb.call(t, ev);
+        else {
+          const f = cb.handleEvent;
+          if (typeof f !== 'function') throw new TypeError("Failed to execute 'handleEvent' on 'EventListener': The object is not callable.");
+          f.call(cb, ev);
+        }
+      } catch (x) { report(x); }
+    }
+  } finally {
+    // Finish a standalone listener's queued jobs while its event is
+    // still current. Nested dispatch defers jobs to the calling script.
+    if (!ev[EV].deferCheckpoint) $.checkpoint();
+    K.currentEvent = before;
+  }
+};
 const runListeners = (ev, t, capture, type, inShadow) => {
   const e = ev[EV], map = t[LIST], arr = map && map.get(type);
   let found = false;
@@ -371,31 +523,19 @@ const runListeners = (ev, t, capture, type, inShadow) => {
     if (l.gone || l.capture !== capture) continue;
     found = true;
     if (l.once) removeListener(t, type, l);
-    const before = K.currentEvent;
-    if (!inShadow) K.currentEvent = ev;
     if (l.passive) e.passive = true;
     const timed = listenerLimit >= 0;
     const begin = timed ? K.now() : 0;
-    if (l.handler) { const fn = handlerOf(t, type); if (typeof fn === 'function') callHandler(t, ev, fn); }
-    else {
-      try {
-        if (typeof l.cb === 'function') l.cb.call(t, ev);
-        else {
-          const f = l.cb.handleEvent;
-          if (typeof f !== 'function') throw new TypeError("Failed to execute 'handleEvent' on 'EventListener': The object is not callable.");
-          f.call(l.cb, ev);
-        }
-      } catch (x) { report(x); }
+    const cb = l.handler ? handlerOf(t, type) : l.cb;
+    if (!l.handler || typeof cb === 'function') {
+      const invoke = $.eventListenerHook(cb);
+      if (invoke) invoke(t, ev, cb, !!l.handler, inShadow);
     }
     if (timed) {
       const duration = K.now() - begin;
       if (duration >= listenerLimit) $.post('violation', JSON.stringify({name:'handler',label:type,duration}));
     }
-    // Finish a standalone listener's queued jobs while its event is
-    // still current. Nested dispatch defers jobs to the calling script.
-    if (!e.deferCheckpoint) $.checkpoint();
     e.passive = false;
-    K.currentEvent = before;
     if (e.now) break;
   }
   return found;
@@ -446,13 +586,18 @@ const pathParent = (t, e, origin) => {
 // Dispatch with capture, target and bubble phases. Returns !defaultPrevented.
 const PRESSES = new Set(['mousedown', 'mouseup', 'click', 'dblclick']);
 const inShadowRoot = n => $.isNode(n) && isShadow($.root(n));
-const dispatchStep = (ev, e, path, i, phase, capture) => {
+const retargetTouches = (touches, at) => {
+  if (!touches) return;
+  for (const t of touches) t[TOUCH].target = retarget(t[TOUCH].origin, at);
+};
+const dispatchStep = (ev, e, path, i, phase, capture, touches) => {
   let j = i;
   while (!path[j].target) j--;
   e.target = path[j].target;
   e.related = path[i].related;
-  if (e.stop) return;
   const s = path[i];
+  retargetTouches(touches, s.at);
+  if (e.stop) return;
   e.current = s.at;
   e.phase = phase;
   if (!runListeners(ev, s.at, capture, e.type, s.shadow) && e.trusted && LEGACY[e.type]) { const type = e.type; e.type = LEGACY[type]; runListeners(ev, s.at, capture, e.type, s.shadow); e.type = type; }
@@ -464,6 +609,15 @@ const dispatch = (target, ev, shown) => {
   let related = retarget(origin, target);
   const path = [];
   let clear = false;
+  let touches = null;
+  if (ev instanceof TouchEvent && ev[DATA]) {
+    const seen = new Set();
+    for (const k of ['touches', 'targetTouches', 'changedTouches']) {
+      const list = ev[DATA][k]?.[TOUCHES];
+      if (list) for (const item of list) seen.add(item);
+    }
+    if (seen.size) touches = [...seen];
+  }
   if (target !== related || target === origin) {
     let t = target, from = target, tgt = shown || target;
     path[path.length] = { at: t, target: tgt, related, shadow: isRootShadow(t), closed: isClosed(t), slotClosed: false };
@@ -487,19 +641,24 @@ const dispatch = (target, ev, shown) => {
     while (last > 0 && !path[last].target) last--;
     if (last < 0) { e.dispatching = false; e.path = []; e.target = target; return !e.prevented; }
     clear = K.shadows && (inShadowRoot(path[last].target) || inShadowRoot(path[last].related));
-    for (let i = path.length - 1; i >= 0; i--) dispatchStep(ev, e, path, i, path[i].target ? 2 : 1, true);
+    for (let i = path.length - 1; i >= 0; i--) dispatchStep(ev, e, path, i, path[i].target ? 2 : 1, true, touches);
+    const formBubble = (e.type === 'submit' || e.type === 'reset') && $.isNode(target) && $.kind(target) === 1 && $.ns(target) === 0 && $.name(target) === 'form';
     for (let i = 0; i < path.length; i++) {
-      if (path[i].target) dispatchStep(ev, e, path, i, 2, false);
-      else if (e.bubbles) dispatchStep(ev, e, path, i, 3, false);
+      if (formBubble && i > 0 && $.isNode(path[i].at) && $.kind(path[i].at) === 1 && $.ns(path[i].at) === 0 && $.name(path[i].at) === 'form') break;
+      if (path[i].target) dispatchStep(ev, e, path, i, 2, false, touches);
+      else if (e.bubbles) dispatchStep(ev, e, path, i, 3, false, touches);
     }
     let j = path.length - 1;
     while (j > 0 && !path[j].target) j--;
     e.target = path[j].target;
+  } else {
+    clear = true;
   }
   e.phase = 0;
   e.current = null;
   e.path = [];
   e.dispatching = e.stop = e.now = false;
+  if (touches) retargetTouches(touches, clear || !path.length ? null : path[path.length - 1].at);
   if (clear) { e.target = null; e.related = null; }
   return !e.prevented;
 };
@@ -534,9 +693,10 @@ const addListener = (t, type, l) => {
 const LEFT_DOC = $.symbol('document left');
 const inactiveTarget = t => K.realms && ($.isNode(t) ? docOf(t)[LEFT_DOC] : K.left);
 class EventTarget {
-  addEventListener(type, cb, opts) {
+  addEventListener(type, cb, opts = undefined) {
+    const t = checkET(this);
     need(2, arguments, "'addEventListener' on 'EventTarget'");
-    const t = this || G, key = str(type);
+    const key = str(type);
     if (cb !== null && cb !== undefined && typeof cb !== 'function' && typeof cb !== 'object') throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
     let capture = false, once = false, passive = null, signal;
     if (typeof opts === 'object' && opts !== null || typeof opts === 'function') {
@@ -549,9 +709,10 @@ class EventTarget {
     addListener(t, key, l);
     if (signal) onAbort(signal, () => { if (!l.gone) removeListener(t, key, l); });
   }
-  removeEventListener(type, cb, opts) {
+  removeEventListener(type, cb, opts = undefined) {
+    const t = checkET(this);
     need(2, arguments, "'removeEventListener' on 'EventTarget'");
-    const t = this || G, key = str(type);
+    const key = str(type);
     if (cb !== null && cb !== undefined && typeof cb !== 'function' && typeof cb !== 'object') throw new TypeError("Failed to execute 'removeEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
     const capture = typeof opts === 'object' && opts ? !!opts.capture : !!opts;
     const arr = t[LIST] && t[LIST].get(key);
@@ -560,15 +721,15 @@ class EventTarget {
     if (l) removeListener(t, key, l);
   }
   dispatchEvent(ev) {
+    const t = checkET(this);
     need(1, arguments, "'dispatchEvent' on 'EventTarget'");
     if (ev === null || typeof ev !== 'object' || !ev[EV]) throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
     const e = ev[EV];
     if (e.dispatching || !e.ready) fail('InvalidStateError', "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.");
     e.trusted = false;
-    const t = this || G;
     if (inactiveTarget(t)) return false;
     // A synthetic click still activates controls.
-    if (e.type === 'click' && ev instanceof MouseEvent && $.isNode(t) && $.kind(t) === 1) return K.click(t, ev);
+    if (e.type === 'click' && ev instanceof MouseEvent && $.isNode(t)) return K.click(t, ev);
     return dispatch(t, ev);
   }
 }
@@ -581,16 +742,33 @@ const handlerTypes = { webkitanimationend: 'webkitAnimationEnd', webkitanimation
 // Some of body's handlers are really the window's.
 const handlerTarget = (t, n) => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
 const onHandlers = (proto, names) => {
-  const owns = proto === G ? function (o) { return o === G || o instanceof Window; } : Object.prototype.isPrototypeOf;
+  const isGlobalProto = proto === G || (K.WorkerGlobalScope && proto === K.WorkerGlobalScope.prototype);
+  const isNodeProto = !isGlobalProto && !!G.Node && G.Node.prototype.isPrototypeOf(proto);
+  const owns = isGlobalProto ? null : Object.prototype.isPrototypeOf;
   for (const n of names) {
     const type = handlerTypes[n] || n;
+    const lenient = n === 'mouseenter' || n === 'mouseleave';
     $.publishHandlers(proto, {
-      get ['on' + n]() { if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation'); return handlerOf(handlerTarget(this || G, n), type) || null; },
+      get ['on' + n]() {
+        if (isGlobalProto) {
+          if (this !== undefined && this !== null && !isGlobal(this)) { if (lenient) return null; throw new TypeError('Illegal invocation'); }
+          return handlerOf(G, type) || null;
+        }
+        if ((owns && !owns.call(proto, this)) || (isNodeProto && !$.isNode(this))) { if (lenient) return null; throw new TypeError('Illegal invocation'); }
+        return handlerOf(handlerTarget(this, n), type) || null;
+      },
       set ['on' + n](v) {
-        if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation');
-        const t = handlerTarget(this || G, n), h = t[HAND] || hide(t, HAND, {});
+        let target;
+        if (isGlobalProto) {
+          if (this !== undefined && this !== null && !isGlobal(this)) { if (lenient) return; throw new TypeError('Illegal invocation'); }
+          target = G;
+        } else {
+          if ((owns && !owns.call(proto, this)) || (isNodeProto && !$.isNode(this))) { if (lenient) return; throw new TypeError('Illegal invocation'); }
+          target = handlerTarget(this, n);
+        }
+        const h = target[HAND] || hide(target, HAND, {});
         h[type] = typeof v === 'function' || (v && typeof v === 'object') ? v : null;
-        const arr = listOf(t, type), i = arr.findIndex(l => l.handler);
+        const arr = listOf(target, type), i = arr.findIndex(l => l.handler);
         if (h[type] === null) { if (i >= 0) arr[i].gone = true, arr.splice(i, 1); } else if (i < 0) arr[arr.length] = { handler: true, capture: false };
       },
     });
@@ -724,8 +902,9 @@ tag(MutationRecord, 'MutationRecord');
 // A live list is a proxy over a function that computes its items; they hold
 // until the tree changes. names(), if any, finds items by name.
 const SELF_LIST = $.symbol('list'), ITEMS = $.symbol('items'), NAMES = $.symbol('names');
+const LIST_HIDDEN = new Set([ITEMS, NAMES, SELF_LIST]);
 const indexKey = k => { if (typeof k !== 'string' || k === '' || k.length > 10) return -1; const c = k.charCodeAt(0); if (c < 48 || c > 57) return -1; const n = Number(k); return n < 4294967295 && String(n) === k ? n : -1; };
-const liveHandler = {
+const liveHandler = Object.assign(Object.create(null), {
   get(t, k, r) {
     if (k === ITEMS) return r === t[SELF_LIST] ? t[ITEMS] : undefined;
     const i = indexKey(k);
@@ -743,26 +922,26 @@ const liveHandler = {
   },
   deleteProperty(t, k) { const i = indexKey(k); if (i >= 0) return i >= t[ITEMS]().length; if (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k)) return false; return Reflect.deleteProperty(t, k); },
   defineProperty(t, k, d) { if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k))) return false; return Reflect.defineProperty(t, k, d); },
-  ownKeys(t) { const out = t[ITEMS]().map((_, i) => String(i)); if (t[NAMES]) for (const n of t[NAMES].all()) if (!out.includes(n)) out.push(n); for (const k of Reflect.ownKeys(t)) if (k !== ITEMS && k !== NAMES && k !== SELF_LIST && !out.includes(k)) out.push(k); return out; },
+  ownKeys(t) { const out = t[ITEMS]().map((_, i) => String(i)); if (t[NAMES]) for (const n of t[NAMES].all()) if (!out.includes(n)) out.push(n); for (const k of Reflect.ownKeys(t)) if (!LIST_HIDDEN.has(k) && !out.includes(k)) out.push(k); return out; },
   getOwnPropertyDescriptor(t, k) {
     const i = indexKey(k);
     if (i >= 0) { const l = t[ITEMS](); return i < l.length ? { value: l[i], writable: !!(t[NAMES] && t[NAMES].set), enumerable: true, configurable: true } : undefined; }
     if (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t)) { const v = t[NAMES].get(k); if (v) return { value: v, writable: false, enumerable: !!t[NAMES].shown, configurable: true }; }
-    if (k === ITEMS || k === NAMES) return undefined;
+    if (LIST_HIDDEN.has(k)) return undefined;
     return Reflect.getOwnPropertyDescriptor(t, k);
   },
   preventExtensions() { return false; },
-};
-const liveList = (proto, compute, names) => {
+});
+const liveList = (proto, compute, names, owner) => {
   let seen = -1, items = null;
   const t = Object.create(proto);
   hide(t, ITEMS, () => {
-    const v = $.version();
+    const v = owner ? $.childVersion(owner) : $.version();
     if (v !== seen) {
       items = compute();
       seen = v;
-      if (proto === NodeList.prototype || proto === HTMLCollection.prototype)
-        $.listSnapshot(t[SELF_LIST], items, t, liveHandler, v);
+      if (proto === NodeList.prototype || proto === HTMLCollection.prototype || proto === HTMLAllCollection.prototype)
+        $.listSnapshot(t[SELF_LIST], items, t, liveHandler, v, owner || null);
     }
     return items;
   });
@@ -781,24 +960,37 @@ class HTMLCollection {
   item(i) { need(1, arguments, "'item' on 'HTMLCollection'"); return itemsOf(this)[toULong(i)] || null; }
   namedItem(n) { need(1, arguments, "'namedItem' on 'HTMLCollection'"); return this[NAMES] ? this[NAMES].get(str(n)) : null; }
 }
+class HTMLAllCollection {
+  constructor() { illegal(); }
+  get length() { return itemsOf(this).length; }
+  item(n = undefined) {
+    if (n === undefined) return null;
+    n = str(n);
+    const i = indexKey(n);
+    if (i >= 0) return itemsOf(this)[i] || null;
+    return this[NAMES] ? this[NAMES].get(n) : null;
+  }
+  namedItem(n) { need(1, arguments, "'namedItem' on 'HTMLAllCollection'"); return this[NAMES] ? this[NAMES].get(str(n)) : null; }
+}
 const ARRAY = own({}, Array.prototype);
 for (const m of ['entries', 'keys', 'values', 'forEach']) Object.defineProperty(NodeList.prototype, m, { value: ARRAY[m] || Array.prototype[m], writable: true, configurable: true, enumerable: true });
-for (const C of [NodeList, HTMLCollection]) hide(C.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
+for (const C of [NodeList, HTMLCollection, HTMLAllCollection]) hide(C.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(NodeList, 'NodeList');
 tag(HTMLCollection, 'HTMLCollection');
+tag(HTMLAllCollection, 'HTMLAllCollection');
 // A list that stays as it is.
 const nodeList = a => $.list(a, NodeList.prototype);
-const liveNodes = compute => liveList(NodeList.prototype, compute);
+const liveNodes = (compute, owner) => liveList(NodeList.prototype, compute, null, owner);
 const byName = (items, k) => { if (k === '') return null; for (const e of items) if ($.attr(e, 'id') === k || ($.ns(e) === 0 && $.attr(e, 'name') === k)) return e; return null; };
 const namesIn = items => { const out = []; for (const e of items) for (const n of [$.attr(e, 'id'), $.ns(e) === 0 ? $.attr(e, 'name') : null]) if (n && !out.includes(n)) out.push(n); return out; };
-const collection = (compute, proto) => {
+const collection = (compute, proto, owner) => {
   let self;
   const items = () => itemsOf(self);
-  self = liveList(proto || HTMLCollection.prototype, compute, { get: k => byName(items(), k), all: () => namesIn(items()) });
+  self = liveList(proto || HTMLCollection.prototype, compute, { get: k => byName(items(), k), all: () => namesIn(items()) }, owner);
   return self;
 };
 const query = (root, sel, all) => {
-  const r = $.query(root, str(sel), all);
+  const r = $.query(root, str(sel), all, docOf(root).compatMode === 'BackCompat');
   if (r === undefined) fail('SyntaxError', `Failed to execute 'querySelector${all ? 'All' : ''}' on '${root.constructor.name}': '${sel}' is not a valid selector.`);
   return r;
 };

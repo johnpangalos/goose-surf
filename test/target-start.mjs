@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtemp, rm} from 'node:fs/promises';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -63,7 +64,9 @@ try {
   // uses the pinned headless shell, which waits for both debugger clients.
   const tabsOnly = process.argv.includes('--tabs');
   if (!tabsOnly) await checkStartup(send, events, until);
+  if (!tabsOnly) await checkTargetFiltersAndWorkerDebug(send, events, until);
   if (!reference || tabsOnly) await checkTabs(send, until);
+  if (!reference && !tabsOnly) await checkRemoteLocations(send, events, addr);
 } finally {
   ws?.close();
   host.kill();
@@ -118,6 +121,89 @@ async function checkStartup(send, events, until) {
   await send('Target.closeTarget',{targetId});
   console.log('Two page sessions and both worker startup modes passed');
   await auto(undefined, false, false);
+}
+
+async function checkTargetFiltersAndWorkerDebug(send, events, until) {
+  // 1. TargetFilter on getTargets, setDiscoverTargets and setAutoAttach.
+  const {targetId: pageId} = await send('Target.createTarget', {url: 'about:blank'});
+  const {sessionId: pageSession} = await send('Target.attachToTarget', {targetId: pageId, flatten: true});
+  const call = (method, params = {}) => send(method, params, pageSession);
+  const evalPage = async expr => (await call('Runtime.evaluate', {expression: expr, returnByValue: true})).result.value;
+
+  const noPages = (await send('Target.getTargets', {filter: [{type: 'page', exclude: true}, {}]})).targetInfos;
+  assert.ok(!noPages.some(t => t.type === 'page'));
+  const onlyPages = (await send('Target.getTargets', {filter: [{type: 'page'}]})).targetInfos;
+  assert.ok(onlyPages.some(t => t.targetId === pageId));
+
+  // Discover only worker targets on a separate browser session.
+  const {sessionId: observer} = await send('Target.attachToBrowserTarget');
+  const mark0 = events.length;
+  await send('Target.setDiscoverTargets', {discover: true, filter: [{type: 'worker'}]}, observer);
+  assert.ok(!events.slice(mark0).some(e => e.sessionId === observer && e.method === 'Target.targetCreated' && e.params.targetInfo.type === 'page'));
+
+  // Auto-attach excluding workers must NOT attach a new dedicated worker.
+  await call('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{type: 'worker', exclude: true}]});
+  const mark1 = events.length;
+  await evalPage('window.w1 = new Worker("data:application/javascript,self.onmessage=e=>postMessage(e.data*2)"); 0');
+  await delay(80);
+  assert.ok(!events.slice(mark1).some(e => e.sessionId === pageSession && e.method === 'Target.attachedToTarget' && e.params.targetInfo.type === 'worker'));
+
+  // Worker target must be visible in Target.getTargets / getTargetInfo and manually attachable.
+  const workerTargets = (await send('Target.getTargets', {filter: [{type: 'worker'}]})).targetInfos;
+  assert.ok(workerTargets.length >= 1, 'expected worker in Target.getTargets');
+  const wInfo = (await send('Target.getTargetInfo', {targetId: workerTargets[0].targetId})).targetInfo;
+  assert.equal(wInfo.type, 'worker');
+  const {sessionId: manualW} = await send('Target.attachToTarget', {targetId: wInfo.targetId, flatten: true});
+  const evalW = (await send('Runtime.evaluate', {expression: '21 + 21', returnByValue: true}, manualW)).result.value;
+  assert.equal(evalW, 42);
+  await send('Target.detachFromTarget', {sessionId: manualW});
+  await evalPage('w1.terminate(); 0');
+
+  // 2. Worker Debugger: pause on debugger; inspect local scope + evaluateOnCallFrame + resume.
+  await call('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{type: 'worker'}]});
+  const mark2 = events.length;
+  const wCode = 'function calc(n) {\n  let bonus = 7;\n  debugger;\n  return n + bonus;\n}\npostMessage(calc(35));\n//# sourceURL=worker-calc.js';
+  await evalPage(`window.wAns = 0; window.w2 = new Worker(${JSON.stringify('data:application/javascript,' + encodeURIComponent(wCode))}); w2.onmessage = e => window.wAns = e.data; 0`);
+  const wAttached = await until(() => events.slice(mark2).find(e => e.sessionId === pageSession && e.method === 'Target.attachedToTarget' && e.params.targetInfo.type === 'worker')?.params);
+  assert.equal(wAttached.waitingForDebugger, true);
+  const wSid = wAttached.sessionId;
+  await send('Debugger.enable', {}, wSid);
+  const pauseMark = events.length;
+  await send('Runtime.runIfWaitingForDebugger', {}, wSid);
+  const wPaused = await until(() => events.slice(pauseMark).find(e => e.sessionId === wSid && e.method === 'Debugger.paused')?.params);
+  assert.equal(wPaused.callFrames[0].functionName, 'calc');
+  const wSrc = await send('Debugger.getScriptSource', {scriptId: wPaused.callFrames[0].location.scriptId}, wSid);
+  assert.equal(wSrc.scriptSource, wCode);
+  const wEval = await send('Debugger.evaluateOnCallFrame', {callFrameId: wPaused.callFrames[0].callFrameId, expression: 'n + bonus', returnByValue: true}, wSid);
+  assert.equal(wEval.result.value, 42);
+  await send('Debugger.resume', {}, wSid);
+  await until(async () => await evalPage('window.wAns') === 42);
+  await evalPage('w2.terminate(); 0');
+  await call('Target.setAutoAttach', {autoAttach: false, waitForDebuggerOnStart: false});
+  await send('Target.setDiscoverTargets', {discover: false}, observer);
+  await send('Target.detachFromTarget', {sessionId: observer});
+  await send('Target.closeTarget', {targetId: pageId});
+
+  // 3. Early detach during startup: detaching one waiting client keeps the other holding startup.
+  const {sessionId: b1} = await send('Target.attachToBrowserTarget');
+  const {sessionId: b2} = await send('Target.attachToBrowserTarget');
+  await send('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, b1);
+  await send('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, b2);
+  const mark3 = events.length;
+  const {targetId: heldId} = await send('Target.createTarget', {url: 'data:text/html,' + encodeURIComponent('<script>document.title="early-detach-ok"</script>')});
+  const a1 = await until(() => events.slice(mark3).find(e => e.sessionId === b1 && e.method === 'Target.attachedToTarget' && e.params.targetInfo.targetId === heldId)?.params);
+  const a2 = await until(() => events.slice(mark3).find(e => e.sessionId === b2 && e.method === 'Target.attachedToTarget' && e.params.targetInfo.targetId === heldId)?.params);
+  assert.ok(a1.waitingForDebugger && a2.waitingForDebugger);
+  // Detach b1 (dropping its auto-attached child session a1) without resuming; b2 must still hold navigation.
+  await send('Target.detachFromTarget', {sessionId: b1});
+  await delay(50);
+  assert.notEqual((await send('Target.getTargetInfo', {targetId: heldId})).targetInfo.title, 'early-detach-ok');
+  await send('Runtime.runIfWaitingForDebugger', {}, a2.sessionId);
+  await until(async () => (await send('Target.getTargetInfo', {targetId: heldId})).targetInfo.title === 'early-detach-ok');
+  await send('Target.setAutoAttach', {autoAttach: false, waitForDebuggerOnStart: false, flatten: true}, b2);
+  await send('Target.detachFromTarget', {sessionId: b2});
+  await send('Target.closeTarget', {targetId: heldId});
+  console.log('Target filters, worker discovery/debugger and early detach checks passed');
 }
 
 async function checkTabs(send, until) {
@@ -190,4 +276,57 @@ async function checkTabs(send, until) {
   assert.deepEqual(await d.evaluate(state),['visible',true,'BODY']);
   for (const tab of [d,a]) await send('Target.closeTarget',{targetId:tab.targetId});
   console.log('Foreground, background, child frame and per-client focus checks passed');
+}
+
+async function checkRemoteLocations(send, events, addr) {
+  let targetsA = [{ id: 'remote-a1', type: 'page', title: 'Alpha', url: 'http://127.0.0.1/a' }];
+  let targetsB = [{ id: 'remote-b1', type: 'page', title: 'Beta', url: 'http://127.0.0.1/b' }];
+  const mk = get => createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(req.url === '/json/list' ? get() : []));
+  });
+  const srvA = mk(() => targetsA), srvB = mk(() => targetsB);
+  await Promise.all([new Promise(r => srvA.listen(0, '127.0.0.1', r)), new Promise(r => srvB.listen(0, '127.0.0.1', r))]);
+  const portA = srvA.address().port, portB = srvB.address().port;
+  try {
+    // Reject invalid params and non-loopback hosts under the loading policy.
+    await assert.rejects(send('Target.setRemoteLocations', { locations: 'bad' }), /array/i);
+    await assert.rejects(send('Target.setRemoteLocations', { locations: [{ host: 'example.com', port: 9222 }] }), /loopback/i);
+
+    await send('Target.setDiscoverTargets', { discover: true });
+    const mark = events.length;
+    await send('Target.setRemoteLocations', { locations: [{ host: '127.0.0.1', port: portA }] });
+    assert.ok(events.slice(mark).some(e => e.method === 'Target.targetCreated' && e.params.targetInfo.targetId === 'remote-a1'));
+    const listedA = (await send('Target.getTargets')).targetInfos;
+    assert.ok(listedA.some(t => t.targetId === 'remote-a1' && t.title === 'Alpha'));
+    assert.equal((await send('Target.getTargetInfo', { targetId: 'remote-a1' })).targetInfo.url, 'http://127.0.0.1/a');
+
+    // A second independent CDP connection does not see the first connection's remote locations.
+    const ws2 = new WebSocket(addr);
+    await once(ws2, 'open');
+    const targets2 = await new Promise((resolve, reject) => {
+      ws2.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id === 1) resolve(m.result.targetInfos); };
+      ws2.onerror = reject;
+      ws2.send(JSON.stringify({ id: 1, method: 'Target.getTargets', params: {} }));
+    });
+    ws2.close();
+    assert.ok(!targets2.some(t => t.targetId === 'remote-a1'));
+
+    // Replace location A with B: A is destroyed, B is created.
+    const mark2 = events.length;
+    await send('Target.setRemoteLocations', { locations: [{ host: 'localhost', port: portB }] });
+    assert.ok(events.slice(mark2).some(e => e.method === 'Target.targetDestroyed' && e.params.targetId === 'remote-a1'));
+    assert.ok(events.slice(mark2).some(e => e.method === 'Target.targetCreated' && e.params.targetInfo.targetId === 'remote-b1'));
+
+    // Empty list clears all remote targets.
+    const mark3 = events.length;
+    await send('Target.setRemoteLocations', { locations: [] });
+    assert.ok(events.slice(mark3).some(e => e.method === 'Target.targetDestroyed' && e.params.targetId === 'remote-b1'));
+    assert.ok(!(await send('Target.getTargets')).targetInfos.some(t => t.targetId === 'remote-b1'));
+    await send('Target.setDiscoverTargets', { discover: false });
+    console.log('Target.setRemoteLocations discovery, replacement, clearing and isolation passed');
+  } finally {
+    srvA.close();
+    srvB.close();
+  }
 }

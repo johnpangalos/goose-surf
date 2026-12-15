@@ -10,12 +10,23 @@ const low = s => $.asciiLower(typeof s === 'string' ? s : str(s));
 // u url · n number (n, int) · p percentage · d dimension (n, u) · h hash
 // c any other character (v) · @ at-keyword · ( [ { block (a) · ! an error
 const RE_NUM = /[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?/iy;
-const RE_ID = /(?:--|-?(?:[a-z_\x80-￿]|\\[^\n\r\f]))(?:[-\w\x80-￿]|\\[^\n\r\f])*/iy;
-const RE_HASH = /(?:[-\w\x80-￿]|\\[^\n\r\f])+/iy;
+const RE_ID_ASCII = /(?:--|-?[a-z_])[-\w]*/iy;
+const RE_HASH_ASCII = /[-\w]+/iy;
+const RE_ID = /(?:--|-?(?:[a-z_\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f]))(?:[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f])*/iyu;
+const RE_HASH = /(?:[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f])+/iyu;
+const RE_ID_CH = /[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]/yu;
 const at = (re, text, p) => { re.lastIndex = p; const m = re.exec(text); return m ? m[0] : ''; };
 const escChar = h => { const n = parseInt(h, 16); return n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? '�' : String.fromCodePoint(n); };
 // An identifier may hold escapes: its extent, and what it says.
 const ident = (text, p, re) => {
+  const fast = re === RE_ID ? RE_ID_ASCII : re === RE_HASH ? RE_HASH_ASCII : null;
+  if (fast) {
+    const fm = at(fast, text, p);
+    if (fm) {
+      const end = p + fm.length;
+      if (end === text.length || (text.charCodeAt(end) < 128 && text.charCodeAt(end) !== 92)) return [fm, end];
+    }
+  }
   let m = at(re, text, p);
   if (!m.includes('\\')) return [m, p + m.length];
   let o = '', q = p;
@@ -25,14 +36,14 @@ const ident = (text, p, re) => {
       const x = /^\\(?:([\da-f]{1,6})(?:\r\n|[ \t\n\r\f])?|([^]))/i.exec(text.slice(q, q + 10));
       if (!x || /[\n\r\f]/.test(x[2] || '')) break;
       q += x[0].length; o += x[1] ? escChar(x[1]) : x[2];
-    } else if (/[-\w\x80-￿]/.test(c)) { o += c; q++; } else break;
+    } else { const ch = at(RE_ID_CH, text, q); if (ch) { o += ch; q += ch.length; } else break; }
   }
   return [o, q];
 };
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
 const tokenize = (text, comments) => {
   if (/[\0\ud800-\udfff]/.test(text)) text = text.replace(/\0/g, '\ufffd').toWellFormed();
-  let p = 0;
+  let p = 0, count = 0;
   const n = text.length;
   const read = close => {
     const out = [];
@@ -47,6 +58,7 @@ const tokenize = (text, comments) => {
         continue;
       }
       if (c === close) { p++; out.tail = w; return out; }
+      if (++count > 32768) { p = n; return [{ t: '!' }]; }
       const s = p, t = one(c);
       t.w = w; t.s = s; t.e = p;
       w = false;
@@ -188,17 +200,104 @@ const UNITS = { deg: ['angle', 1], grad: ['angle', 0.9], rad: ['angle', 180 / Ma
 for (const u in LENGTHS) UNITS[u] = ['length', LENGTHS[u]];
 for (const u of RELATIVE) UNITS[u] = ['length', 0];
 const CANON = { length: 'px', angle: 'deg', time: 's', frequency: 'hz', resolution: 'dppx', flex: 'fr' };
-const perUnit = u => { if (!C) return 0; ctxUsed = true; const v = C.unit(u); return v === undefined ? 0 : v; };
+const perUnit = u => { if (!C) return undefined; ctxUsed = true; return C.unit(u); };
 // A numeric value in canonical units, as far as it is known now.
 const canon = (v, u) => {
   const d = UNITS[u];
   if (!d) return [v, u];
-  const k = d[1] || perUnit(u);
-  return k ? [v * k, CANON[d[0]]] : [v, u];
+  if (!C && d[0] === 'resolution' && u !== 'dppx' && u !== 'x') return [v, u];
+  const k = d[1] !== 0 ? d[1] : perUnit(u);
+  return k !== undefined ? [v * k, CANON[d[0]]] : [v, u];
 };
 
 // --------------------------------------------------------------- math
-const MATH = new Set('calc -webkit-calc -moz-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress'.split(' '));
+const MATH = new Set('calc -webkit-calc -moz-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress random'.split(' '));
+const MAX_RANDOM_BASE = 0.999999;
+let randProp = '';
+const stampRandom = T => {
+  let idx = 0;
+  const walk = list => {
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
+      if (t.t === 'f' && t.l === 'random') t._ri = ++idx;
+      if (t.a) walk(t.a);
+    }
+  };
+  walk(T);
+  return idx;
+};
+const withRandProp = (prop, T, f) => {
+  const old = randProp;
+  randProp = prop || '';
+  if (T) stampRandom(T);
+  try { return f(); } finally { randProp = old; }
+};
+const evalRandom = (b0, mn, mx, step, hasStep) => {
+  if (b0 !== b0 || mn !== mn || mx !== mx || (hasStep && step !== step)) return NaN;
+  const b = Math.min(MAX_RANDOM_BASE, Math.max(0, b0));
+  if (mx <= mn) return mn;
+  const span = mx - mn;
+  if (!Number.isFinite(span)) return NaN;
+  if (!hasStep || step <= 0) return mn + b * span;
+  const n = Math.floor(span / step);
+  if (n <= 0) return mn;
+  if (!Number.isFinite(n)) return mn + b * span;
+  const k = Math.min(n, Math.max(0, Math.floor(b * (n + 1))));
+  return mn + k * step;
+};
+const randFixedText = b0 => {
+  if (!Number.isFinite(b0)) return '0';
+  const b = Math.min(MAX_RANDOM_BASE, Math.max(0, b0));
+  if (b === 0) return '0';
+  if (b < 0.0001) {
+    const micro = Math.round(b * 1000000);
+    if (micro <= 0) return '0';
+    return '0.' + String(micro).padStart(6, '0').replace(/0+$/, '');
+  }
+  return numText(b);
+};
+const isRandomOptTok = t => t && t.t === 'i' && (
+  t.l === 'auto' || t.l === 'fixed' || t.l === 'element-scoped' ||
+  t.l === 'property-scoped' || t.l === 'property-index-scoped' ||
+  t.v.startsWith('--') || (t.v.startsWith('ua-') && t.v.length > 3)
+);
+const parseRandomOpt = (seg, ri) => {
+  if (!seg.length || seg[0].t !== 'i') return null;
+  const first = seg[0];
+  if (first.l === 'auto') {
+    if (seg.length !== 1) return null;
+    return { kind: 'scope', dashed: '', elem: true, ua: randProp ? `ua-${randProp}-${ri || 1}` : '' };
+  }
+  if (first.l === 'fixed') {
+    if (seg.length !== 2) return null;
+    const t1 = seg[1];
+    if (t1.t === 'n') {
+      if (t1.n < 0 || t1.n > 1) return null;
+      return { kind: 'fixed', val: N(t1.n), fn: false };
+    }
+    if (t1.t === 'f' && MATH.has(t1.l)) {
+      const fv = mathFn(t1);
+      if (!fv) return null;
+      const ft = typeOf(fv);
+      if (!ft || !sameType(ft, {})) return null;
+      return { kind: 'fixed', val: fv, fn: true };
+    }
+    return null;
+  }
+  if (seg.length > 3) return null;
+  let dashed = '', elem = false, ua = '', hasProp = false;
+  for (const tk of seg) {
+    if (tk.t !== 'i') return null;
+    if (tk.l === 'element-scoped') { if (elem) return null; elem = true; }
+    else if (tk.l === 'property-scoped') { if (hasProp) return null; hasProp = true; ua = randProp ? `ua-${randProp}` : ''; }
+    else if (tk.l === 'property-index-scoped') { if (hasProp) return null; hasProp = true; ua = randProp ? `ua-${randProp}-${ri || 1}` : ''; }
+    else if (tk.v.startsWith('ua-') && tk.v.length > 3) { if (hasProp) return null; hasProp = true; ua = tk.v; }
+    else if (tk.v.startsWith('--')) { if (dashed) return null; dashed = tk.v; }
+    else return null;
+  }
+  if (!dashed && !elem && !hasProp) return null;
+  return { kind: 'scope', dashed, elem, ua };
+};
 let channels = null; // what r, g, b … mean inside a relative colour
 let sizeScope = false; // only within the second argument of calc-size()
 const N = (v, u = '') => ({ k: 'n', v, u });
@@ -256,6 +355,24 @@ const mathFn = t => {
   if (name === '-webkit-calc' || name === '-moz-calc') name = 'calc';
   if (name === 'anchor' || name === 'anchor-size') { const s = anchors(t); return s ? { k: 'x', s, type: 'length' } : null; }
   if (name === 'sibling-index' || name === 'sibling-count') { if (t.a.length) return null; if (C && C.sibling) ctxUsed = true; const v = C && C.sibling ? C.sibling(name) : undefined; return v === undefined ? { k: 'x', s: name + '()', type: '' } : N(v); }
+  if (name === 'random') {
+    const parts = splitComma(t.a);
+    if (parts.length < 2 || parts.length > 4 || parts.some(p => !p.length)) return null;
+    let opt, argParts;
+    if (isRandomOptTok(parts[0][0])) {
+      if (parts.length < 3 || parts.length > 4) return null;
+      opt = parseRandomOpt(parts[0], t._ri);
+      if (!opt) return null;
+      argParts = parts.slice(1);
+    } else {
+      if (parts.length < 2 || parts.length > 3) return null;
+      opt = { kind: 'scope', dashed: '', elem: true, ua: randProp ? `ua-${randProp}-${t._ri || 1}` : '' };
+      argParts = parts;
+    }
+    const a = argParts.map(mathArg);
+    if (a.some(x => !x)) return null;
+    return { k: 'f', name: 'random', opt, a };
+  }
   const ar = ARITY[name];
   if (!ar) return null;
   const parts = splitComma(t.a);
@@ -282,6 +399,12 @@ const typeOf = x => {
     case '+': return allSame(x.a);
     case '*': { let o = {}; for (const c of x.a) { const t = typeOf(c); if (!t) return null; o = powers(o, t, 1); } return o; }
   }
+  if (x.name === 'random') {
+    if (x.opt && x.opt.kind === 'fixed') {
+      const ft = typeOf(x.opt.val);
+      if (!ft || !sameType(ft, {})) return null;
+    }
+  }
   const args = x.a.filter(c => c.type !== null), was = pctBase;
   if (x.name === 'progress' && !pctBase) pctBase = 'percent';
   const t = allSame(args);
@@ -304,7 +427,7 @@ const isN = x => x.k === 'n';
 const simplify = x => {
   switch (x.k) {
     case 'n': { const [v, u] = canon(x.v, x.u); return N(v, u); }
-    case 'w': { const v = channels && channels.get(x.v); return typeof v === 'number' ? N(v) : x; }
+    case 'w': { const v = channels && channels.get(x.v); return typeof v === 'number' ? N(v) : v === null ? N(0) : x; }
     case 'x': return x;
     case '-': { const c = simplify(x.a[0]); return isN(c) ? N(-c.v, c.u) : c.k === '-' ? c.a[0] : c.k === '+' && c.a.every(isN) ? { k: '+', a: c.a.map(n => N(-n.v, n.u)) } : { k: '-', a: [c] }; }
     case '/': { const c = simplify(x.a[0]); return isN(c) && c.u === '' ? N(1 / c.v) : c.k === '/' ? c.a[0] : { k: '/', a: [c] }; }
@@ -329,14 +452,44 @@ const simplify = x => {
       }
       if (!had) return out.length === 1 ? out[0] : { k: '*', a: out };
       if (out.length === 1 && out[0].k === '+' && out[0].a.every(isN)) return { k: '+', a: out[0].a.map(c => N(c.v * k, c.u)) };
-      if (k === 1 && out.length === 1 && out[0].k !== '+') return out[0];
+      if (k === 1 && out.length === 1 && out[0].k !== '+' && out[0].k !== 'f') return out[0];
       const j = out.findIndex(isN);
       if (j >= 0 && out.filter(isN).length === 1) { out[j] = N(out[j].v * k, out[j].u); return { k: '*', a: out }; }
       return { k: '*', a: [N(k), ...out] };
     }
   }
-  const a = x.a.map(simplify), y = { k: 'f', name: x.name, a, how: x.how };
-  return solve(y) || y;
+  if (x.name === 'random') {
+    const a = x.a.map(simplify);
+    let opt = x.opt;
+    if (opt.kind === 'fixed') opt = { kind: 'fixed', val: simplify(opt.val), fn: opt.fn, computed: opt.computed };
+    const sameN = a.every(c => isN(c) && c.u === a[0].u);
+    if (!C) {
+      if (opt.kind === 'fixed' && isN(opt.val) && opt.val.u === '' && sameN && a[0].u !== '%') {
+        return N(evalRandom(opt.val.v, a[0].v, a[1].v, a.length > 2 ? a[2].v : 0, a.length > 2), a[0].u);
+      }
+      return { k: 'f', name: 'random', opt, a };
+    }
+    let b;
+    if (opt.kind === 'fixed') {
+      if (!isN(opt.val)) return { k: 'f', name: 'random', opt, a };
+      b = opt.val.v;
+    } else {
+      ctxUsed = true;
+      const pe = C.pe ? String(C.pe).replace(/^:+/, '') : '';
+      b = $.randomBase(C.el || null, pe, !!opt.elem, opt.dashed || '', opt.ua || '');
+    }
+    if (sameN && (a[0].u !== '%' || pctBase === 'percent' || C.resolvePct)) {
+      return N(evalRandom(b, a[0].v, a[1].v, a.length > 2 ? a[2].v : 0, a.length > 2), a[0].u);
+    }
+    const bc = b !== b ? NaN : Math.min(MAX_RANDOM_BASE, Math.max(0, b));
+    return { k: 'f', name: 'random', opt: { kind: 'fixed', val: N(bc), fn: false, computed: true }, a };
+  }
+  const savedPct = pctBase;
+  if (x.name === 'progress' && !pctBase) pctBase = 'percent';
+  try {
+    const a = x.a.map(simplify), y = { k: 'f', name: x.name, a, how: x.how };
+    return solve(y) || y;
+  } finally { pctBase = savedPct; }
 };
 const solve = ({ name, a, how }) => {
   if (name === 'clamp') {
@@ -362,10 +515,10 @@ const solve = ({ name, a, how }) => {
     case 'pow': return N(v[0] !== v[0] ? NaN : v[0] ** v[1]);
     case 'sqrt': return N(Math.sqrt(v[0]));
     case 'hypot': return N(v.some(z => z !== z) ? NaN : v.length === 1 ? Math.abs(v[0]) : Math.hypot(...v), u);
-    case 'log': return N(v.length > 1 ? (v[1] === 1 ? NaN : Math.log(v[0]) / Math.log(v[1])) : Math.log(v[0]));
+    case 'log': if (v.length > 1) { if (v[1] <= 0 || v[1] === 1 || v[0] !== v[0] || v[1] !== v[1]) return N(NaN); if (v[0] === 1) return N(0); return N(Math.log(v[0]) / Math.log(v[1])); } return N(Math.log(v[0]));
     case 'exp': return N(Math.exp(v[0]));
     case 'abs': return N(Math.abs(v[0]), u);
-    case 'sign': return N(Math.sign(v[0]));
+    case 'sign': if (!C && RELATIVE.has(u)) return null; return N(Math.sign(v[0]));
     case 'progress': { const [p, s, e] = v; return N(how ? (s === e ? (p === s ? 0 : p < s ? -Infinity : Infinity) : (p - s) / (e - s)) : s === e ? 0 : Math.min(1, Math.max(0, (p - s) / (e - s)))); }
   }
   return null;
@@ -398,15 +551,30 @@ const mathTextOf = x => {
     case '+': { let o = ''; sorted(x.a).forEach((c, i) => { if (!i) o += c.k === '-' ? '(-1 * ' + wrap(c.a[0]) + ')' : bare(c); else if (c.k === '-') o += ' - ' + wrap(c.a[0]); else if (isN(c) && (c.v < 0 || Object.is(c.v, -0))) o += ' - ' + numUnit(N(-c.v, c.u)); else o += ' + ' + bare(c); }); return o; }
     case '*': { let o = ''; sorted(x.a).forEach((c, i) => { if (c.k === '/') o += (i ? ' / ' : '1 / ') + wrap(c.a[0]); else o += (i ? ' * ' : '') + wrap(c); }); return o; }
   }
+  if (x.name === 'random') {
+    let optStr = '';
+    if (x.opt.kind === 'fixed') {
+      if (x.opt.computed) optStr = 'fixed ' + randFixedText(x.opt.val.v);
+      else if (x.opt.fn && (isN(x.opt.val) || x.opt.val.k !== 'f')) optStr = 'fixed calc(' + mathTextOf(x.opt.val) + ')';
+      else optStr = 'fixed ' + mathTextOf(x.opt.val);
+    } else {
+      const parts = [];
+      if (x.opt.dashed) parts.push(idText(x.opt.dashed));
+      if (x.opt.elem) parts.push('element-scoped');
+      if (x.opt.ua) parts.push(idText(x.opt.ua));
+      optStr = parts.join(' ');
+    }
+    return `random(${optStr ? optStr + ', ' : ''}${x.a.map(mathTextOf).join(', ')})`;
+  }
   return `${x.name}(${x.how === 'no-clamp' ? 'no-clamp ' : ''}${[...(x.how && x.how !== 'nearest' && x.how !== 'no-clamp' ? [x.how] : []), ...x.a.map(mathTextOf)].join(', ')})`;
 };
 const bare = c => (c.k === '+' ? '(' + mathTextOf(c) + ')' : isN(c) && !Number.isFinite(c.v) && c.u ? '(' + mathTextOf(c) + ')' : c.k === '*' ? '(' + mathTextOf(c) + ')' : mathTextOf(c));
 const wrap = c => (c.k === '+' || c.k === '*' || c.k === '-' || c.k === '/' || (isN(c) && c.u && !Number.isFinite(c.v)) ? '(' + mathTextOf(c) + ')' : mathTextOf(c));
 // The parsed and simplified calculation of a math function, or null when it
 // doesn't make a `want` ('length', 'length-percentage', 'number' …).
-const calculation = (t, want) => {
+const calculation = (t, want, pctHint = null) => {
   const old = pctBase, base = want.replace('-percentage', '').replace('integer', 'number');
-  pctBase = want === 'percentage' ? 'percent' : want.endsWith('-percentage') ? base : null;
+  pctBase = want === 'percentage' ? 'percent' : want.endsWith('-percentage') ? base : pctHint;
   try {
     const x = mathFn(t);
     const ty = x && typeOf(x);
@@ -423,18 +591,22 @@ const sizeMath = (a, allowSize) => {
   } finally { sizeScope = old; }
 };
 const clampTo = (v, lo, hi) => { if (v !== v) v = 0; if (lo !== undefined && v < lo) v = lo; if (hi !== undefined && v > hi) v = hi; return v; };
-const mathText = (t, want, lo, hi) => {
-  const x = calculation(t, want);
+const mathText = (t, want, lo, hi, pctHint = null) => {
+  const x = calculation(t, want, pctHint);
   if (!x) return null;
   if (isN(x)) {
     if (C) {
       let v = clampTo(x.v, lo, hi);
       if (want === 'integer') v = Math.floor(v + 0.5);
-      if (!Number.isFinite(v)) v = v > 0 ? 33554400 : -33554400;
+      if (!Number.isFinite(v)) {
+        const lim = x.u === 'px' || want === 'length' || (want === 'length-percentage' && x.u !== '%') ? 33554400 : 3.4028234663852886e38;
+        v = v > 0 ? lim : -lim;
+      }
       return numText(v) + x.u;
     }
     return 'calc(' + numUnit(x) + ')';
   }
+  if (x.k === 'f' && t.l === 'calc' && /^(?:pow|sqrt|hypot|log|exp|abs|sign|sin|cos|tan|asin|acos|atan|atan2|progress)$/.test(x.name)) return 'calc(' + mathTextOf(x) + ')';
   return x.k === 'f' ? mathTextOf(x) : x.k === 'x' ? x.s : 'calc(' + mathTextOf(x) + ')';
 };
 const anchors = t => {
@@ -445,8 +617,8 @@ const anchors = t => {
 // -------------------------------------------------- one-token values
 const WIDE = new Set(['initial', 'inherit', 'unset', 'revert', 'revert-layer', 'revert-rule']);
 const inRange = (v, lo, hi) => !(v < lo) && !(v > hi);
-const numeric = (t, want, lo, hi) => {
-  if (t.t === 'f') return MATH.has(t.l) || ((t.l === 'anchor' || t.l === 'anchor-size') && false) ? mathText(t, want, lo, hi) : null;
+const numeric = (t, want, lo, hi, pctHint = null) => {
+  if (t.t === 'f') return MATH.has(t.l) || ((t.l === 'anchor' || t.l === 'anchor-size') && false) ? mathText(t, want, lo, hi, pctHint) : null;
   const base = want.replace('-percentage', '');
   if (t.t === 'p') return (base !== want || want === 'percentage') && inRange(t.n, lo, hi) ? numText(t.n) + '%' : null;
   if (t.t === 'n') {
@@ -465,20 +637,82 @@ const numeric = (t, want, lo, hi) => {
   }
   return numText(t.n) + t.u;
 };
+const REFERRER_POLICIES = new Set(['no-referrer','no-referrer-when-downgrade','same-origin','origin','strict-origin','origin-when-cross-origin','strict-origin-when-cross-origin','unsafe-url']);
+const parseUrlFn = t => {
+  if (t.t === 'u') return { url: t.v, crossOrigin: null, integrity: null, referrerPolicy: null };
+  if (t.t !== 'f' || t.l !== 'url' || !t.a.length || t.a[0].t !== 's') return null;
+  const out = { url: t.a[0].v, crossOrigin: null, integrity: null, referrerPolicy: null };
+  for (let i = 1; i < t.a.length; i++) {
+    const m = t.a[i];
+    if (m.t !== 'f' || m.a.length !== 1) return null;
+    const a = m.a[0];
+    if (m.l === 'cross-origin') {
+      if (out.crossOrigin !== null || a.t !== 'i' || (a.l !== 'anonymous' && a.l !== 'use-credentials')) return null;
+      out.crossOrigin = a.l;
+    } else if (m.l === 'integrity') {
+      if (out.integrity !== null || a.t !== 's') return null;
+      out.integrity = a.v;
+    } else if (m.l === 'referrer-policy') {
+      if (out.referrerPolicy !== null || a.t !== 'i' || !REFERRER_POLICIES.has(a.l)) return null;
+      out.referrerPolicy = a.l;
+    } else return null;
+  }
+  return out;
+};
+const formatUrlFn = (u, resolved) => {
+  const mods = [];
+  if (u.crossOrigin !== null) mods.push(`cross-origin(${u.crossOrigin})`);
+  if (u.integrity !== null) mods.push(`integrity(${strText(u.integrity)})`);
+  if (u.referrerPolicy !== null) mods.push(`referrer-policy(${u.referrerPolicy})`);
+  return `url(${strText(resolved)}${mods.length ? ' ' + mods.join(' ') : ''})`;
+};
+const evalIdentFn = t => {
+  if (!t || t.t !== 'f' || t.l !== 'ident' || !t.a.length) return null;
+  if (!C) return `ident(${rawText(t.a)})`;
+  let out = '';
+  for (const a of t.a) {
+    if (a.t === 's' || a.t === 'i') out += a.v;
+    else if (a.t === 'n' && a.i) out += numText(a.n);
+    else if (a.t === 'f' && MATH.has(a.l)) {
+      const x = calculation(a, 'integer');
+      if (!x || !isN(x) || x.u !== '' || !Number.isFinite(x.v)) return null;
+      out += numText(Math.round(x.v));
+    } else return null;
+  }
+  return out ? idText(out) : null;
+};
 const LEAF = {
   string: t => (t.t === 's' ? strText(t.v) : null),
   url: t => {
-    if (t.t === 'u') { if (C && C.url) urlUsed = true; return urlText(C && C.url ? C.url(t.v) : t.v); }
-    if (t.t === 'f' && t.l === 'url' && t.a.length === 1 && t.a[0].t === 's') { if (C && C.url) urlUsed = true; return urlText(C && C.url ? C.url(t.a[0].v) : t.a[0].v); }
-    if (t.t === 'f' && t.l === 'src' && t.a.length === 1 && t.a[0].t === 's') return `src(${strText(t.a[0].v)})`;
+    const u = parseUrlFn(t);
+    if (u) {
+      if (C && C.url) urlUsed = true;
+      const resolved = C && C.url ? C.url(u.url) : u.url;
+      return formatUrlFn(u, resolved);
+    }
+    if (t.t === 'f' && t.l === 'src' && t.a.length === 1 && t.a[0].t === 's') {
+      if (C && C.url) { urlUsed = true; return `url(${strText(C.url(t.a[0].v))})`; }
+      return `src(${strText(t.a[0].v)})`;
+    }
     return null;
   },
-  ident: t => (t.t === 'i' ? idText(t.v) : null),
-  'custom-ident': t => (t.t === 'i' && !WIDE.has(t.l) && t.l !== 'default' ? idText(t.v) : null),
-  'dashed-ident': t => (t.t === 'i' && t.v.startsWith('--') ? idText(t.v) : null),
+  ident: t => (t.t === 'i' ? idText(t.v) : evalIdentFn(t)),
+  'custom-ident': t => {
+    if (t.t === 'i') return !WIDE.has(t.l) && t.l !== 'default' ? idText(t.v) : null;
+    const s = evalIdentFn(t);
+    if (!s) return null;
+    if (C && (WIDE.has(s.toLowerCase()) || s.toLowerCase() === 'default')) return null;
+    return s;
+  },
+  'dashed-ident': t => {
+    if (t.t === 'i') return t.v.startsWith('--') ? idText(t.v) : null;
+    const s = evalIdentFn(t);
+    return s && (!C || s.startsWith('--')) ? s : null;
+  },
   zero: t => (t.t === 'n' && t.n === 0 ? '0' : null),
   color: t => colorText(t),
-  alpha: t => { if (t.t === 'p') return numText(t.n / 100); const r = numeric(t, 'number') || numeric(t, 'percentage'); return r && r.endsWith('%') && !r.includes('(') ? numText(parseFloat(r) / 100) : r; },
+  alpha: t => { if (t.t === 'p') return numText(t.n / 100); const r = numeric(t, 'number', undefined, undefined, 'percent') || numeric(t, 'percentage'); return r && r.endsWith('%') && !r.includes('(') ? numText(parseFloat(r) / 100) : r; },
+  'lh-number': (t, lo, hi) => numeric(t, 'number', lo, hi, 'length'),
   'font-family-name': t => (t.t === 's' ? strText(t.v) : null),
 };
 for (const k of ['length', 'percentage', 'length-percentage', 'number', 'integer', 'angle', 'angle-percentage', 'time', 'resolution', 'flex', 'frequency']) LEAF[k] = (t, lo, hi) => numeric(t, k, lo, hi);
@@ -512,7 +746,7 @@ const RGBS = { srgb: [M_SRGB, 'srgb'], 'srgb-linear': [M_SRGB, 'lin'], 'display-
 const K50 = [0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585], EPS = 216 / 24389, KAP = 24389 / 27;
 const OK1 = [0.819022437996703, 0.3619062600528904, -0.1288737815209879, 0.0329836539323885, 0.9292868615863434, 0.0361446663506424, 0.0481771893596242, 0.2642395317527308, 0.6335478284694309];
 const OK2 = [0.210454268309314, 0.7936177747023054, -0.0040720430116193, 1.9779985324311684, -2.4285922420485799, 0.450593709617411, 0.0259040424655478, 0.7827717124575296, -0.8086757549230774];
-const polar = ([l, a, b], e) => { const c = Math.hypot(a, b); return [l, c, c < e ? 0 : ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360]; };
+const polar = ([l, a, b], e) => { const c = Math.hypot(a, b); return [l, c, c <= e ? 0 : ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360]; };
 const cart = ([l, c, h]) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
 // To and from XYZ with a D65 white.
 const toXYZ = (space, c) => {
@@ -558,7 +792,7 @@ const PCT = { rgb: [255, 255, 255], hsl: [0, 100, 100], hwb: [0, 100, 100], lab:
 // One component: a number, null for none, undefined when wrong, or text that
 // can't be known yet.
 const bareMath = x => (x.k === 'f' || x.k === 'x' ? mathTextOf(x) : 'calc(' + mathTextOf(x) + ')');
-const component = (t, scale, hue) => {
+const component = (t, scale, hue, keepCalc = false) => {
   if (t.t === 'i' && t.l === 'none') return null;
   if (t.t === 'i' && channels && channels.has(t.l)) { const v = channels.get(t.l); return typeof v === 'number' || v === null ? v : t.l; }
   if (t.t === 'n') return t.n;
@@ -568,13 +802,16 @@ const component = (t, scale, hue) => {
     for (const want of hue ? ['number', 'angle'] : ['number', 'percentage']) {
       const x = calculation(t, want);
       if (!x) continue;
-      if (isN(x)) return want === 'percentage' ? (x.v * scale) / 100 : x.v;
+      if (isN(x)) {
+        if (keepCalc) return 'calc(' + numUnit(x) + ')';
+        return want === 'percentage' ? (x.v * scale) / 100 : x.v;
+      }
       return bareMath(x);
     }
   }
   return undefined;
 };
-const alphaOf = t => { const v = component(t, 1, false); return typeof v === 'number' ? clampTo(v, 0, 1) : v; };
+const alphaOf = (t, keepCalc = false) => { const v = component(t, 1, false, keepCalc); return typeof v === 'number' ? clampTo(v, 0, 1) : v; };
 // Reads a colour: {text} when it can only be repeated, or a colour in hand.
 const readColor = t => {
   if (t.t === 'h') {
@@ -604,6 +841,26 @@ const readColor = t => {
     return C ? (C.dark && C.dark() ? b : a) : { text: `light-dark(${colText(a)}, ${colText(b)})` };
   }
   if (name === 'color-mix') return colorMix(t.a);
+  if (name === 'color-layers') {
+    const parts = splitComma(t.a);
+    if (!parts.length) return null;
+    const BLENDS = new Set(['normal','multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity']);
+    let blendMode = '';
+    if (parts[0].length === 1 && parts[0][0].t === 'i' && BLENDS.has(parts[0][0].l)) {
+      if (parts.length < 2) return null;
+      blendMode = parts.shift()[0].l;
+    }
+    const cols = [];
+    for (const p of parts) {
+      if (p.length !== 1) return null;
+      const c = readColor(p[0]);
+      if (!c) return null;
+      cols.push(c);
+    }
+    if (!cols.length) return null;
+    const pre = blendMode && blendMode !== 'normal' ? blendMode + ', ' : '';
+    return { text: `color-layers(${pre}${cols.map(colText).join(', ')})` };
+  }
   if (name === 'alpha') {
     const [f, o, s, a] = t.a;
     if (t.a.length !== 4 || f.t !== 'i' || f.l !== 'from' || s.t !== 'c' || s.v !== '/') return null;
@@ -668,28 +925,37 @@ const colorFn = (name, T) => {
     if (origin) {
       channels = new Map([...names, 'alpha'].map(n => [n, 'known']));
       if (!origin.text && C) {
-        const c = convert(origin, sp).map((v, j) => (v === null ? 0 : name === 'rgb' ? v * 255 : v));
+        const c = missing(origin, sp).map(v => (v === null ? null : name === 'rgb' ? v * 255 : v));
         names.forEach((n, j) => channels.set(n, c[j]));
-        channels.set('alpha', origin.a === null ? 0 : origin.a);
+        channels.set('alpha', origin.a);
       }
     }
     const pct = PCT[name] || [1, 1, 1];
-    const c = A.map((t, j) => component(t, pct[j], names[j] === 'h'));
-    let a = alpha ? alphaOf(alpha) : origin ? (C && !origin.text ? origin.a : undefined) : 1;
+    const keepCalc = !C && (name === 'color' || name === 'lab' || name === 'lch' || name === 'oklab' || name === 'oklch');
+    const c = A.map((t, j) => component(t, pct[j], names[j] === 'h', keepCalc));
+    let a = alpha ? alphaOf(alpha, keepCalc) : origin ? (C && !origin.text ? origin.a : undefined) : 1;
     if (c.includes(undefined) || (alpha && a === undefined)) return null;
     if (origin && !(C && !origin.text)) return { text: relativeText(name, sp, origin, A, c, names, alpha, a) };
     if (name === 'hsl' && typeof c[1] === 'number') c[1] = Math.max(0, c[1]);
+    if ((name === 'lab' || name === 'lch') && typeof c[0] === 'number') c[0] = clampTo(c[0], 0, 100);
+    if ((name === 'oklab' || name === 'oklch') && typeof c[0] === 'number') c[0] = clampTo(c[0], 0, 1);
+    if ((name === 'lch' || name === 'oklch') && typeof c[1] === 'number') c[1] = Math.max(0, c[1]);
     if (name === 'rgb' && c.some(v => typeof v === 'string')) c.forEach((v, j) => { if (typeof v === 'number') c[j] = clampTo(v, 0, 255); });
     if (c.some(v => typeof v === 'string') || typeof a === 'string') return { text: `${name}(${name === 'color' ? sp + ' ' : ''}${c.map(v => (v === null ? 'none' : typeof v === 'string' ? v : numText(v))).join(' ')}${a === 1 ? '' : ' / ' + (a === null ? 'none' : typeof a === 'string' ? a : numText(a))})` };
     const fix = (v, lo, hi) => (v === null ? null : clampTo(v, lo, hi));
     switch (name) {
       case 'rgb': if (origin) return { sp: 'srgb', c: c.map(v => (v === null ? null : v / 255)), a }; if (c.includes(null) || a === null) return { sp: 'srgb', c: c.map(v => (v === null ? null : fix(v, 0, 255) / 255)), a }; return { sp: 'srgb', c: c.map(v => fix(v === null ? 0 : v, 0, 255) / 255), a: a === null ? 0 : a, old: true };
       case 'hsl': case 'hwb': {
-        if (origin) { const z = c.map(v => v || 0); const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100); return { sp: 'srgb', c: r, a }; }
-        if (c.includes(null) || a === null) return { sp: name, c: [c[0] === null ? null : ((c[0] % 360) + 360) % 360, c[1] === null ? null : Math.max(0, c[1]), c[2]], a };
+        if (origin) {
+          if (c.includes(null) || a === null) return { sp: name, c: [c[0] === null ? null : ((c[0] % 360) + 360) % 360, c[1], c[2]], a };
+          const z = c.map(v => v || 0);
+          const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100);
+          return { sp: 'srgb', c: r, a, raw: { sp: name, c: [((c[0] % 360) + 360) % 360, c[1], c[2]], a } };
+        }
+        if (c.includes(null) || a === null) return { sp: name, c: [c[0] === null ? null : ((c[0] % 360) + 360) % 360, c[1] === null ? null : name === 'hsl' ? Math.max(0, c[1]) : c[1], c[2]], a };
         const z = [Number.isFinite(c[0]) ? c[0] : 0, name === 'hsl' ? Math.max(0, c[1] || 0) : c[1] || 0, c[2] || 0];
         const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100);
-        return { sp: 'srgb', c: r.map(v => clampTo(v, 0, 1)), a: a === null ? 0 : a, old: true, raw: { sp: name, c, a } };
+        return { sp: 'srgb', c: r.map(v => clampTo(v, 0, 1)), a: a === null ? 0 : a, old: true, raw: { sp: name, c: [((c[0] % 360) + 360) % 360, c[1], c[2]], a } };
       }
       case 'lab': case 'oklab': return { sp: name, c: [fix(c[0], 0, name === 'lab' ? 100 : 1), c[1], c[2]], a };
       case 'lch': case 'oklch': return { sp: name, c: [fix(c[0], 0, name === 'lch' ? 100 : 1), fix(c[1], 0), c[2] === null ? null : Number.isFinite(c[2]) ? ((c[2] % 360) + 360) % 360 : 0], a };
@@ -722,51 +988,98 @@ const colorMix = T => {
   for (const p of parts) {
     if (p.length < 1 || p.length > 2) return null;
     let k = p.findIndex(t => t.t === 'p' || (t.t === 'f' && MATH.has(t.l)));
-    let w, wt;
+    let w, wt, isCalc = false;
     if (p.length === 2) {
       if (k < 0) return null;
       wt = numeric(p[k], 'percentage', 0, 100);
       if (!wt) return null;
-      const x = p[k].t === 'f' ? calculation(p[k], 'percentage') : N(p[k].n, '%');
-      w = isN(x) ? clampTo(x.v, 0, 100) : undefined;
+      if (p[k].t === 'f') {
+        isCalc = true;
+        const x = calculation(p[k], 'percentage');
+        w = isN(x) ? clampTo(x.v, 0, 100) : undefined;
+        if (!C && isN(x)) wt = 'calc(' + numText(w) + '%)';
+      } else {
+        w = clampTo(p[k].n, 0, 100);
+      }
     }
     const c = readColor(p[p.length === 2 ? 1 - k : 0]);
     if (!c) return null;
-    cols.push({ c, w, wt });
+    cols.push({ c, w, wt, isCalc });
   }
   const known = cols.every(x => x.wt === undefined || x.w !== undefined);
+  const anyCalc = cols.some(x => x.isCalc);
   if (!C || cols.some(x => x.c.text) || !known) {
     let wts = cols.map(x => x.wt);
-    if (known && cols.length === 2) {
-      let [p, q] = cols.map(x => x.w);
-      if (p === undefined && q !== undefined) p = 100 - q; else if (q === undefined && p !== undefined) q = 100 - p;
-      if (p + q === 0) return cols[0].w === undefined || cols[1].w === undefined || p + q === 0 ? (p === 0 && q === 0 ? null : null) : null;
-      wts = p === undefined || (p === 50 && q === 50) ? [undefined, undefined] : p + q === 100 && q !== 0 ? [numText(p) + '%', undefined] : [numText(p) + '%', numText(q) + '%'];
+    if (!anyCalc && known && cols.some(x => x.w !== undefined)) {
+      const given = cols.reduce((s, x) => s + (x.w || 0), 0), open = cols.filter(x => x.w === undefined).length;
+      const ws = cols.map(x => (x.w === undefined ? Math.max(0, 100 - given) / open : x.w));
+      if ((ws.length === 1 && ws[0] === 100) || (ws.length === 2 && ws[0] === 50 && ws[1] === 50)) wts = ws.map(() => undefined);
+      else wts = ws.map(v => numText(v) + '%');
     }
     const meth = m.sp === 'oklab' ? '' : methodText(m) + ', ';
-    return { text: `color-mix(${said && m.sp === 'oklab' ? 'in oklab, ' : meth}${cols.map((x, i) => colText(x.c) + (wts[i] ? ' ' + wts[i] : '')).join(', ')})` };
+    return { text: `color-mix(${meth}${cols.map((x, i) => colText(x.c) + (wts[i] ? ' ' + wts[i] : '')).join(', ')})` };
   }
   const given = cols.reduce((s, x) => s + (x.w || 0), 0), open = cols.filter(x => x.w === undefined).length;
   const ws = cols.map(x => (x.w === undefined ? Math.max(0, 100 - given) / open : x.w)), sum = ws.reduce((s, x) => s + x, 0);
-  if (sum === 0) return null;
   const extra = sum < 100 ? sum / 100 : 1;
-  let acc = cols[0].c, at = ws[0] / sum;
-  for (let i = 1; i < cols.length; i++) { const w = ws[i] / sum, tot = at + w; acc = blend(m, acc, cols[i].c, tot === 0 ? 0 : at / tot); at = tot; }
+  let acc = cols[0].c;
+  if (cols.length === 1) {
+    const c = missing(acc, m.sp);
+    if ((m.sp === 'hsl' || m.sp === 'hwb') && !c.includes(null) && acc.a !== null) {
+      const z = c.map(v => v || 0);
+      acc = { sp: 'srgb', c: m.sp === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100), a: acc.a, raw: { sp: m.sp, c, a: acc.a } };
+    } else {
+      acc = { sp: m.sp, c, a: acc.a };
+    }
+  } else if (sum === 0) {
+    for (let i = 1; i < cols.length; i++) acc = blend(m, acc, cols[i].c, 0.5);
+  } else {
+    let at = ws[0] / sum;
+    for (let i = 1; i < cols.length; i++) { const w = ws[i] / sum, tot = at + w; acc = blend(m, acc, cols[i].c, tot === 0 ? 0.5 : at / tot); at = tot; }
+  }
   if (acc.a !== null) acc.a *= extra;
   return acc;
 };
 const carry = { srgb: 'rgb', 'srgb-linear': 'rgb', 'display-p3': 'rgb', 'display-p3-linear': 'rgb', 'a98-rgb': 'rgb', 'prophoto-rgb': 'rgb', rec2020: 'rgb', 'xyz-d50': 'rgb', 'xyz-d65': 'rgb' };
 const ROLE = { lab: ['L', 'a', 'b'], oklab: ['L', 'a', 'b'], lch: ['L', 'C', 'H'], oklch: ['L', 'C', 'H'], hsl: ['H', 'C', 'L'], hwb: ['H', 'w', 'k'] };
-const roles = sp => ROLE[sp] || (carry[sp] ? ['r', 'g', 'b'] : []);
+const roles = sp => ROLE[sp] || (carry[sp] ? ['R', 'G', 'B'] : []);
 const missing = (col, sp) => {
   const src = col.raw || col, r = roles(src.sp), none = new Set(src.c.map((v, i) => (v === null ? r[i] : '')).filter(Boolean));
-  const c = src.sp === sp ? src.c.slice() : convert({ sp: src.sp, c: src.c }, sp).slice(), q = roles(sp);
-  c.forEach((v, i) => { if (none.has(q[i])) c[i] = null; });
+  if (src.c.every(v => v === null)) return [null, null, null];
+  if (none.has('a') && none.has('b')) { none.add('C'); none.add('H'); }
+  if (none.has('C') && none.has('H')) { none.add('a'); none.add('b'); }
+  if (none.has('w') && none.has('k')) { none.add('C'); none.add('L'); }
+  if (none.has('C') && none.has('L')) { none.add('w'); none.add('k'); }
+  let sc = src.c.slice();
+  if (src.sp !== sp) {
+    if (src.sp === 'lch' && sc[1] !== null && sc[1] <= 0.0015) { sc[1] = 0; none.add('H'); }
+    else if (src.sp === 'oklch' && sc[1] !== null && sc[1] <= 0.000004) { sc[1] = 0; none.add('H'); }
+    else if (src.sp === 'hsl') {
+      if ((sc[1] !== null && sc[1] <= 0.001) || (sc[2] !== null && (sc[2] <= 0.001 || sc[2] >= 99.999))) {
+        sc[1] = 0;
+        if (sc[2] !== null && sc[2] <= 0.001) sc[2] = 0;
+        if (sc[2] !== null && sc[2] >= 99.999) sc[2] = 100;
+        none.add('H');
+      }
+    } else if (src.sp === 'hwb' && (sc[1] !== null || sc[2] !== null)) {
+      const w = sc[1] || 0, k = sc[2] || 0;
+      if (w + k >= 99.999) {
+        const g = (w / (w + k)) * 100;
+        sc = [0, g, 100 - g];
+        none.add('H');
+      }
+    }
+  }
+  const c = src.sp === sp ? sc : convert({ sp: src.sp, c: sc }, sp).slice(), q = roles(sp);
   if (POLAR.has(sp) && src.sp !== sp) {
     const h = q.indexOf('H');
-    const grey = sp === 'hsl' ? c[1] < 0.001 : sp === 'hwb' ? c[1] + c[2] >= 99.999 : c[1] < (sp === 'lch' ? 0.0015 : 0.000004);
-    if (grey) c[h] = null;
+    const grey = sp === 'hsl' ? c[1] <= 0.001 : sp === 'hwb' ? c[1] + c[2] >= 99.999 : c[1] <= (sp === 'lch' ? 0.0015 : 0.000004);
+    if (grey) {
+      c[h] = null;
+      if (sp === 'lch' || sp === 'oklch' || sp === 'hsl') c[1] = 0;
+    }
   }
+  c.forEach((v, i) => { if (none.has(q[i])) c[i] = null; });
   return c;
 };
 const blend = (m, A, B, p) => {
@@ -785,15 +1098,28 @@ const blend = (m, A, B, p) => {
     if (v === null) return null;
     if (i === hue) return (((v * p + y[i] * q) % 360) + 360) % 360;
     if (al === null) return v * p + y[i] * q;
-    return al === 0 ? v * p + y[i] * q : (v * a * p + y[i] * b * q) / al;
+    return al === 0 ? 0 : (v * a * p + y[i] * b * q) / al;
   });
-  if (m.sp === 'hsl' || m.sp === 'hwb') { const z = c.map(v => v || 0); return { sp: 'srgb', c: m.sp === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100), a: al }; }
+  if (m.sp === 'hsl' || m.sp === 'hwb') {
+    if (c.includes(null) || al === null) return { sp: m.sp, c, a: al };
+    const z = c.map(v => v || 0);
+    return { sp: 'srgb', c: m.sp === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100), a: al, raw: { sp: m.sp, c, a: al } };
+  }
   return { sp: m.sp, c, a: al };
 };
 const colText = c => {
   if (c.text) return c.text;
   if (c.old) return rgbText(c.c[0] * 255, c.c[1] * 255, c.c[2] * 255, c.a === null ? 0 : c.a);
-  const n = v => (v === null ? 'none' : v === Infinity ? 'calc(infinity)' : numText(v !== v ? 0 : +v.toPrecision(6))), p = v => (v === null ? 'none' : numText(v) + '%'), al = c.a === null ? ' / none' : c.a >= 1 ? '' : ' / ' + numText(c.a);
+  const fmt = v => {
+    if (v === null) return 'none';
+    if (v === Infinity) return 'calc(infinity)';
+    if (v === -Infinity) return 'calc(-infinity)';
+    if (v !== v) return '0';
+    if (Math.abs(v) < 1e-12) return '0';
+    const s = numText(+v.toPrecision(6));
+    return s.includes('e') ? (v.toFixed(6).replace(/\.?0+$/, '') || '0') : s;
+  };
+  const n = fmt, p = v => (v === null ? 'none' : fmt(v) + '%'), al = c.a === null ? ' / none' : c.a >= 1 ? '' : ' / ' + fmt(c.a);
   if (RGBS[c.sp] || c.sp.startsWith('xyz')) return `color(${c.sp} ${c.c.map(n).join(' ')}${al})`;
   if (c.sp === 'hsl' || c.sp === 'hwb') return `${c.sp}(${n(c.c[0])} ${p(c.c[1])} ${p(c.c[2])}${al})`;
   return `${c.sp}(${c.c.map(n).join(' ')}${al})`;
@@ -857,6 +1183,34 @@ const anyMatch = (a, all) => (T, i, k) => {
   return step(i, 0);
 };
 const repMatch = (m, lo, hi, comma) => (T, i, k) => {
+  if (hi > 64 && T.length - i > 64) {
+    // Iterative greedy repetition for long lists (e.g. 1000-stop gradients) to avoid stack overflow.
+    const pos = [i], chunks = [];
+    let cur = i, n = 0;
+    while (n < hi) {
+      let j = cur;
+      const sep = comma && n > 0;
+      if (sep) {
+        if (!T[cur] || T[cur].t !== 'c' || T[cur].v !== ',') break;
+        j = cur + 1;
+      }
+      let next = -1, got = null;
+      m(T, j, (e, q) => { if (e === j) return null; next = e; got = q; return true; });
+      if (next < 0) break;
+      chunks.push(sep ? [',', ...got] : got);
+      cur = next;
+      pos.push(cur);
+      n++;
+    }
+    const flat = [];
+    for (let x = 0; x < n; x++) for (let y = 0; y < chunks[x].length; y++) flat.push(chunks[x][y]);
+    for (let c = n; c >= lo; c--) {
+      const r = k(pos[c], flat);
+      if (r) return r;
+      if (c > lo) flat.length -= chunks[c - 1].length;
+    }
+    return null;
+  }
   const step = (n, i, p) => {
     if (n < hi) {
       let j = i;
@@ -902,7 +1256,7 @@ class Parser {
     for (;;) {
       const x = this.k[this.i];
       let lo = 1, hi = 1, comma = false;
-      if (x === '?') lo = 0; else if (x === '*') { lo = 0; hi = 99; } else if (x === '+') hi = 99; else if (x === '#') { hi = 99; comma = true; }
+      if (x === '?') lo = 0; else if (x === '*') { lo = 0; hi = 4096; } else if (x === '+') hi = 4096; else if (x === '#') { hi = 4096; comma = true; }
       else if (x && x[0] === '{' && x.length > 1) { [lo, hi] = this.range(x); }
       else if (x === '!') { this.i++; const y = m; m = (T, i, k) => y(T, i, (j, p) => (j === i ? null : k(j, p))); continue; }
       else return m;
@@ -911,7 +1265,7 @@ class Parser {
       m = lo === 0 && hi === 1 ? optional(m) : repMatch(m, lo, hi, comma);
     }
   }
-  range(x) { const p = x.slice(1, -1).split(','); return [+p[0], p.length === 1 ? +p[0] : p[1].trim() ? +p[1] : 99]; }
+  range(x) { const p = x.slice(1, -1).split(','); return [+p[0], p.length === 1 ? +p[0] : p[1].trim() ? +p[1] : 4096]; }
   term() {
     const x = this.k[this.i++];
     if (x === '[') { const m = this.alt(); this.i++; return m; }
@@ -936,11 +1290,12 @@ const matchAll = (m, T) => m(T, 0, (j, p) => (j === T.length ? p : null));
 const PROPS = new Map();
 
 return {
-  tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
-  sizeMath,
+  tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, parseUrlFn, formatUrlFn, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
+  sizeMath, withRandProp, stampRandom,
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },
   computed: () => C,
+  useCtx: () => { ctxUsed = true; },
   runTracked(f) {
     const prevCtx = ctxUsed, prevUrl = urlUsed;
     ctxUsed = false; urlUsed = false;

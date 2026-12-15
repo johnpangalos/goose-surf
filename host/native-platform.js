@@ -9,6 +9,8 @@ const newId = () => bridge(21);
 class AsyncLocalStorage { run(counter, f) { return f(); } }
 let handshake;
 const subscribe = (name, fn) => { if (name === 'undici:websocket:open') handshake = fn; };
+const rawFetch = null;
+const shaBase64 = (bits, bytes) => bridge(24, bits, btoa(bytes.bytes));
 const str = String, embedder = null;
 const need = (n, args) => { if (args.length < n) throw TypeError('Missing argument'); };
 const hide = (o, k, v) => Object.defineProperty(o, k, {value:v, writable:true});
@@ -68,6 +70,7 @@ async function answer(network, frame, o) {
     case 'font': return bridge(23, o.cp * 8 + (o.bold ? 1 : 0) + (o.emoji ? 2 : 0) + (o.mono ? 4 : 0)) || null;
     case 'intl': return nativeIntl(o);
     case 'hash': return {hash:bridge(24, Number(o.bits), btoa($.utf8(o.text)))};
+    case 'cryptoCapabilities': return { native: true, keys: !!bridge(26) };
     case 'crypto': {
       if (o.method !== 'digest') return nativeKeyOperation(frame.page.context, o);
       const [alg, bytes] = o.args;
@@ -93,8 +96,12 @@ class AbortController {
   }
 }
 class Headers extends Map {
-  constructor(init) { super(Array.isArray(init) ? init : Object.entries(init)); }
-  set(k,v) { return super.set(k.toLowerCase(), String(v)); }
+  constructor(init) {
+    super();
+    if (init) for (const [k, v] of Array.isArray(init) ? init : Object.entries(init)) this.append(k, v);
+  }
+  set(k, v) { return super.set(k.toLowerCase(), String(v)); }
+  append(k, v) { const key = k.toLowerCase(); return super.set(key, this.has(key) ? this.get(key) + ', ' + v : String(v)); }
 }
 
 class Buffer {
@@ -142,7 +149,8 @@ const requests = new Map();
 function fetch(url, {method, headers, signal, body}) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new Error('Aborted'));
-    const id = bridge(8, 0, JSON.stringify({url, method, headers:[...new Headers(headers)], body: body?.toString('base64')}));
+    const pairs = Array.isArray(headers) ? headers.map(([k, v]) => [String(k), String(v)]) : Object.entries(headers || {}).map(([k, v]) => [String(k), String(v)]);
+    const id = bridge(8, 0, JSON.stringify({url, method, headers: pairs, body: body?.toString('base64')}));
     if (id < 0) return reject(new Error('Only loopback fixtures are supported'));
     signal.addEventListener('abort', () => bridge(9, id));
     requests.set(id, {resolve, reject});
@@ -159,11 +167,17 @@ function fetched(kind, id, text) {
     pending.wire.bytes = Number(text);
     return resolve({done:true});
   }
-  const {headers, status, statusText, headerBytes} = JSON.parse(text);
-  const wire = {headerBytes, bytes:0, framing:0};
-  headers.get = k => headers.find(([key]) => key === k)?.[1];
-  headers.getSetCookie = () => headers.filter(([k]) => k === 'set-cookie').map(([,v]) => v);
-  const body = {
+  const {headers, requestHeaders, status, statusText, noBody} = JSON.parse(text);
+  const headersText = `HTTP/1.1 ${status} ${statusText}\r\n` + headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
+  const wire = {headerBytes:headersText.length, headersText, rawRequestHeaders:requestHeaders, rawResponseHeaders:headers, bytes:0, framing:0};
+  headers.get = k => { const low = k.toLowerCase(); const found = headers.filter(([key]) => key.toLowerCase() === low).map(([, v]) => v); return found.length ? found.join(', ') : null; };
+  headers.getSetCookie = () => headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v);
+  const body = noBody ? {
+    [Symbol.asyncIterator]() { return this; },
+    next() { return Promise.resolve({done:true}); },
+    async cancel() {},
+    async return() { return {done:true}; },
+  } : {
     [Symbol.asyncIterator]() { return this; },
     next() {
       return new Promise((resolve, reject) => {
@@ -171,7 +185,7 @@ function fetched(kind, id, text) {
         requests.set(id, {resolve, reject, wire});
       });
     },
-    cancel() { bridge(9, id); },
+    async cancel() { bridge(9, id); },
     async return() { this.cancel(); return {done:true}; },
   };
   resolve({status, statusText, headers, body, wire, ok:status >= 200 && status < 300});

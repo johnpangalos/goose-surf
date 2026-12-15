@@ -19,6 +19,7 @@ const WORDS = {
   behavior: { words: ['scroll', 'slide', 'alternate'], missing: 'scroll' },
   direction: { words: ['up', 'right', 'down', 'left'], missing: 'left' },
   shadow: { words: ['open', 'closed'] },
+  slotassign: { words: ['named', 'manual'], missing: 'named', invalid: 'named' },
 };
 const wordAttr = (proto, prop, attr, w) => {
   const missing = w.missing === undefined ? '' : w.missing, invalid = w.invalid === undefined ? missing : w.invalid;
@@ -59,7 +60,7 @@ for (const [n, s] of Object.entries({
   HTMLMetaElement: 'scheme',
   HTMLLinkElement: 'crossOrigin e:cors; as e:as; media; charset; rev; target; referrerPolicy e:policy; fetchPriority e:priority',
   HTMLAnchorElement: 'referrerPolicy e:policy; coords; charset; name; rev; shape',
-  HTMLAreaElement: 'coords; shape; download; ping; rel; hreflang; type; referrerPolicy e:policy; noHref b',
+  HTMLAreaElement: 'coords; shape; download; ping v; rel; hreflang; type; referrerPolicy e:policy; noHref b',
   HTMLImageElement: 'crossOrigin e:cors; isMap b; referrerPolicy e:policy; decoding e:decoding; loading e:loading; fetchPriority e:priority; name; lowsrc u; align; hspace U; vspace U; longDesc u; border S',
   HTMLIFrameElement: 'allowFullscreen b; referrerPolicy e:policy; loading e:loading; align; scrolling; frameBorder; longDesc u; marginHeight S; marginWidth S',
   HTMLFrameElement: 'name; scrolling; src u; frameBorder; longDesc u; noResize b; marginHeight S; marginWidth S',
@@ -76,12 +77,13 @@ for (const [n, s] of Object.entries({
   HTMLFormElement: 'acceptCharset s accept-charset; noValidate b; target; name', HTMLLabelElement: 'htmlFor s for', HTMLLegendElement: 'align',
   HTMLInputElement: 'align; useMap; dirName; size P:20; switch b', HTMLTextAreaElement: 'cols P:20; rows P:2',
   HTMLProgressElement: 'max D:1', HTMLSelectElement: 'size U',
+  HTMLTemplateElement: 'htmlFor s for; shadowRootMode e:shadow; shadowRootSlotAssignment e:slotassign',
 })) reflects(n, s);
 for (const c of ['Link', 'Script', 'Style']) tokens(G[`HTML${c}Element`], 'blocking', 'blocking', ['render']);
 tokens(G.HTMLMediaElement, 'controlsList', 'controlslist', ['nodownload', 'nofullscreen', 'noremoteplayback']);
 Object.defineProperty(G.HTMLInputElement.prototype, 'size', { configurable: true, enumerable: true, get: Object.getOwnPropertyDescriptor(G.HTMLInputElement.prototype, 'size').get, set(v) { v = toULong(v); if (v === 0) fail('IndexSizeError', "Failed to set the 'size' property on 'HTMLInputElement': The value provided is 0, which is an invalid size."); this.setAttribute('size', v > 2147483647 ? 20 : v); } });
 Object.defineProperties(HTMLElement.prototype, {
-  tabIndex: { configurable: true, enumerable: true, get() { return countIn($.attr(this, 'tabindex')) ?? (K.naturallyFocusable(this) ? 0 : -1); }, set(v) { this.setAttribute('tabindex', toLong(v)); } },
+  tabIndex: { configurable: true, enumerable: true, get() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }, set(v) { this.setAttribute('tabindex', toLong(v)); } },
   translate: { configurable: true, enumerable: true, get() { for (let e = this; e && $.kind(e) === 1; e = $.parent(e)) { const v = $.ns(e) === 0 ? $.attr(e, 'translate') : null; if (v === null) continue; const l = lc(v); if (l === 'yes' || l === '') return true; if (l === 'no') return false; } return true; }, set(v) { this.setAttribute('translate', v ? 'yes' : 'no'); } },
   nonce: { configurable: true, enumerable: true, get() { const h = this[NONCE], a = $.attr(this, 'nonce'); return h && h.attr === a ? h.value : a || ''; }, set(v) { hide(this, NONCE, { attr: $.attr(this, 'nonce'), value: str(v) }); } },
   accessKeyLabel: { configurable: true, enumerable: true, get() { const k = this.accessKey; return [...k].length === 1 ? `Alt+${k.toUpperCase()}` : ''; } },

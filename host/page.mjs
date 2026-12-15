@@ -1,7 +1,7 @@
 // A page target: its frames, and the CDP methods of its sessions.
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { DomInspector, highlightPaths, highlightRects } from './dom-inspector.mjs';
+import { DomInspector, highlightPaths, highlightQuads, highlightSingleQuad } from './dom-inspector.mjs';
 import { StyleUpdates } from './style-updates.mjs';
 import { SceneRecorder } from './scene.mjs';
 import { Frame } from './frame.mjs';
@@ -9,8 +9,9 @@ import { TabHistory } from './history.mjs';
 import { PageNetwork } from './network.mjs';
 import { scriptHash } from './encoding.mjs';
 import { newId } from './common.mjs';
+import { DebugSupport } from './engine.mjs';
 
-export const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
+export const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36';
 const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.pdf': 'application/pdf', '.csv': 'text/csv', '.svg': 'image/svg+xml' };
 async function inputFiles(paths, directory) {
   const files = [];
@@ -74,6 +75,9 @@ export class Page {
   #formatting = new Map(); // frame -> active formatter calls
   #compiled = new Map(); // Runtime session -> one-shot scripts
   #domInspectors = new Map();
+  #domClients = new Set();
+  #domNodes = new Map(); // sessionId -> Map<frame, Set<localId>>
+  #domExpanded = new Map(); // sessionId -> Map<frame, Set<localId>>
   #axClients = new Set();
   #highlights = new Map();
   #styleUpdates = new Map();
@@ -82,7 +86,11 @@ export class Page {
   #debuggers = new Set();
   #compiling = new Map();
   #breakOptions = new Map();
-  #paused;
+  #breakpoints = new Map();
+  #bpByPc = new Map(); // engine.owner -> Map<pc, Set<bpId>>
+  #nextBp = 1;
+  #paused = new Map(); // engine.owner -> stop
+  #stepping = new Map(); // engine.owner -> stepCmd
   #pauseId = 0;
   debugMask;
   #traceClients = new Map();
@@ -94,9 +102,24 @@ export class Page {
   #diagnostics = [];
   #diagnosticUnits = 0;
   #bindings = new Map(); // session -> name -> registration
-  #media = {};
+  #mediaOverrides = new Map(); // sessionId -> Emulation.setEmulatedMedia params
+  get #media() {
+    let last = {};
+    for (const v of this.#mediaOverrides.values()) last = v;
+    return last;
+  }
+  async #applyMedia() {
+    if (this.#closed) return;
+    const media = this.#media;
+    await Promise.all([...this.main.tree()].filter(f => f.base).map(async f => {
+      await f.call('Emulation.setEmulatedMedia', media).catch(() => {});
+      if (f.engine) await f.hook('mediaChanged').catch(() => {});
+    }));
+  }
   #dragFrame = null;
   #dragSource = null;
+  #touchFrame = null;
+  #touchActive = 0;
   #interceptDrags = new Set();
   #hoverFrame = null;
   #mouseQueue = Promise.resolve();
@@ -120,6 +143,7 @@ export class Page {
 
   // Auto-attached clients install bindings and init scripts before a
   // new target's first navigation. Each client owns its own pause.
+  get isWaitingForStart() { return this.#waiting.size > 0; }
   pauseStart(sessionId) {
     this.#waiting.add(sessionId);
     if (!this.startup) this.startup = new Promise(resolve => { this.#resume = resolve; });
@@ -265,9 +289,14 @@ export class Page {
         this.browser.send({sessionId,method,params:{...params,args}});
     });
   }
+  #callMaybePaused(frame, method, p) {
+    const owner = frame.engine?.owner;
+    if (owner && this.#paused.has(owner)) return frame.engine.callWhilePaused(method, p);
+    return frame.call(method, p);
+  }
   #runtimeCall(sessionId,frame,method,p) {
     const state = this.#formatters.get(sessionId), base = frame.base;
-    const request = frame.call(method,p);
+    const request = this.#callMaybePaused(frame, method, p);
     if (!state) return request;
     return request.then(async result => {
       await state.pending;
@@ -289,24 +318,26 @@ export class Page {
     for (const [id, domains] of this.sessions) {
       if (domain && !domains.has(domain)) continue;
       if (method === 'Runtime.bindingCalled') {
-        const binding = this.#bindings.get(id)?.get(params.name);
-        if (!binding) continue;
-        const expected = binding.contextId ?? (this.#frameOf(params).base + binding.world);
-        if (params.executionContextId !== expected) continue;
+        const list = this.#bindings.get(id)?.get(params.name);
+        if (!list?.length) continue;
+        const base = this.#frameOf(params).base;
+        if (!list.some(b => (b.contextId ?? (base + b.world)) === params.executionContextId)) continue;
       }
       this.#sendEvent(id,method,params);
     }
   }
-  infoChanged() { if (this.main) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
+  infoChanged() { if (this.main && this.browser.page(this.id)) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
   cookiesChanged(from) { for (const f of this.main.tree()) if (f !== from && !f.opaque && /^https?:/.test(f.site)) f.engine?.fetched(-1, { cookies: this.context.cookies.forScript(f.site) }); }
   // ------------------------------------------------------------ frames
   adopt(frame) { this.#frames.set(this.#nextFrame, frame); return this.#nextFrame++; }
+  frameByNumber(n) { return this.#frames.get(n); }
   abandon(frame) {
     this.clearTools(frame);
     this.#frames.delete(frame.number);
     if (this.focused === frame) this.focused = this.main;
     if (this.#grab === frame) this.#grab = null;
     if (this.#hoverFrame === frame) this.#hoverFrame = null;
+    if (this.#touchFrame === frame) { this.#touchFrame = null; this.#touchActive = 0; }
     if (this.#dragFrame === frame) this.#dragFrame = null;
     if (this.#dragSource?.frame === frame) this.#dragSource = null;
     this.dropDialog(frame);
@@ -324,10 +355,10 @@ export class Page {
   documentSetup() {
     const scripts = [...this.#scripts.values()];
     const bindings = [];
-    for (const entries of this.#bindings.values()) for (const binding of entries.values()) {
+    for (const entries of this.#bindings.values()) for (const list of entries.values()) for (const binding of list) {
       if (binding.contextId === undefined) bindings.push(binding);
     }
-    return { media: this.#media, traceNodes:this.#nodeTraces.size ? this.#traceEpoch : 0, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
+    return { media: this.#media, traceNodes:this.#nodeTraces.size ? this.#traceEpoch : 0, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => ({ world: this.#worlds.indexOf(s.world) + 1, source: s.source })) };
   }
   // Every change of subscribers starts a new interval. A node stores
   // one number even if several inspectors were watching its creation.
@@ -359,9 +390,157 @@ export class Page {
   }
   #stopDom(sessionId) {
     this.#highlights.delete(sessionId);
+    this.#inspected.delete(sessionId);
+    this.#domNodes.delete(sessionId);
+    this.#domExpanded.delete(sessionId);
     this.#domInspectors.get(sessionId)?.forget();
     this.#domInspectors.delete(sessionId);
+    if (this.#domClients.delete(sessionId) && !this.#domClients.size && !this.#closed) {
+      for (const f of this.main.tree()) if (f.base) f.hook('watchDom', false).catch(() => {});
+    }
     return this.#stopTracing(sessionId);
+  }
+  watchDom(frame) {
+    if (this.#domClients.size && frame.base) return frame.hook('watchDom', true).catch(() => {});
+  }
+  #recordDom(sessionId, frame, items) {
+    if (!this.#domClients.has(sessionId) || !frame) return;
+    let byFrame = this.#domNodes.get(sessionId);
+    if (!byFrame) this.#domNodes.set(sessionId, byFrame = new Map());
+    let expByFrame = this.#domExpanded.get(sessionId);
+    if (!expByFrame) this.#domExpanded.set(sessionId, expByFrame = new Map());
+    const walk = (f, list) => {
+      let known = byFrame.get(f);
+      if (!known) byFrame.set(f, known = new Set());
+      let expanded = expByFrame.get(f);
+      if (!expanded) expByFrame.set(f, expanded = new Set());
+      const stack = list.slice();
+      while (stack.length) {
+        const cur = stack.pop();
+        if (!cur) continue;
+        if (typeof cur === 'number') { if (cur > 0) known.add(cur % NODE_STEP); continue; }
+        const id = cur.nodeId;
+        if (id > 0) known.add(id % NODE_STEP);
+        if (Array.isArray(cur.children)) {
+          if (id > 0) expanded.add(id % NODE_STEP);
+          for (const ch of cur.children) stack.push(ch);
+        }
+        if (Array.isArray(cur.shadowRoots)) for (const sr of cur.shadowRoots) stack.push(sr);
+        if (cur.templateContent) stack.push(cur.templateContent);
+        if (cur.contentDocument && cur.frameId) {
+          const cf = [...this.#frames.values()].find(x => x.id === cur.frameId);
+          if (cf) walk(cf, [cur.contentDocument]);
+        }
+      }
+    };
+    walk(frame, items);
+  }
+  async #attachContentDocs(frame, node, depth, pierce) {
+    if (!node || typeof node !== 'object') return node;
+    const key = node.frameKey;
+    if (key !== undefined) delete node.frameKey;
+    if (key) {
+      const child = frame.children.get(key);
+      if (child) {
+        node.frameId = child.id;
+        if (pierce && depth !== 0 && child.engine && child.base) {
+          const nextD = depth < 0 ? -1 : depth - 1;
+          try {
+            const { root } = await this.#call(child, 'DOM.getDocument', { depth: nextD, pierce: true });
+            node.contentDocument = await this.#attachContentDocs(child, root, nextD, true);
+          } catch {}
+        }
+      }
+    }
+    const nextD = depth < 0 ? -1 : depth > 0 ? depth - 1 : 0;
+    if (Array.isArray(node.children)) {
+      for (const ch of node.children) await this.#attachContentDocs(frame, ch, nextD, pierce);
+    }
+    if (Array.isArray(node.shadowRoots)) {
+      const sd = pierce && depth !== 0 ? nextD : 0;
+      for (const sr of node.shadowRoots) await this.#attachContentDocs(frame, sr, sd, pierce);
+    }
+    if (node.templateContent) {
+      const td = pierce && depth !== 0 ? nextD : 0;
+      await this.#attachContentDocs(frame, node.templateContent, td, pierce);
+    }
+    return node;
+  }
+  domMuts(frame, muts) {
+    if (!this.#domClients.size || !Array.isArray(muts) || !muts.length) return;
+    const at = frame.number * NODE_STEP;
+    for (const sessionId of this.#domClients) {
+      const known = this.#domNodes.get(sessionId)?.get(frame);
+      if (!known || !known.size) continue;
+      const expanded = this.#domExpanded.get(sessionId)?.get(frame);
+      let overflow = false;
+      for (const m of muts) {
+        if (m.k === 7) { overflow = true; break; }
+        if (m.k === 1) {
+          if (!known.has(m.p)) continue;
+          if (expanded?.has(m.p)) {
+            const node = JSON.parse(JSON.stringify(m.node));
+            if (at) this.#shiftNodes(node, at);
+            known.add(m.node.nodeId);
+            this.browser.send({ sessionId, method: 'DOM.childNodeInserted', params: {
+              parentNodeId: m.p + at, previousNodeId: m.prev ? m.prev + at : 0, node
+            }});
+            if (node.nodeType === 1) this.#updates(sessionId).expose(frame, [node]).catch(() => {});
+          } else {
+            this.browser.send({ sessionId, method: 'DOM.childNodeCountUpdated', params: {
+              nodeId: m.p + at, childNodeCount: m.cnt
+            }});
+          }
+        } else if (m.k === 2) {
+          if (!known.has(m.p)) continue;
+          known.delete(m.id);
+          expanded?.delete(m.id);
+          if (expanded?.has(m.p)) {
+            this.browser.send({ sessionId, method: 'DOM.childNodeRemoved', params: {
+              parentNodeId: m.p + at, nodeId: m.id + at
+            }});
+          } else {
+            this.browser.send({ sessionId, method: 'DOM.childNodeCountUpdated', params: {
+              nodeId: m.p + at, childNodeCount: m.cnt
+            }});
+          }
+        } else if (m.k === 3) {
+          if (!known.has(m.id)) continue;
+          this.browser.send({ sessionId, method: 'DOM.attributeModified', params: {
+            nodeId: m.id + at, name: m.name, value: m.val
+          }});
+          if (m.name === 'style') {
+            this.browser.send({ sessionId, method: 'DOM.inlineStyleInvalidated', params: { nodeIds: [m.id + at] } });
+          }
+        } else if (m.k === 4) {
+          if (!known.has(m.id)) continue;
+          this.browser.send({ sessionId, method: 'DOM.attributeRemoved', params: {
+            nodeId: m.id + at, name: m.name
+          }});
+          if (m.name === 'style') {
+            this.browser.send({ sessionId, method: 'DOM.inlineStyleInvalidated', params: { nodeIds: [m.id + at] } });
+          }
+        } else if (m.k === 5) {
+          if (!known.has(m.id)) continue;
+          this.browser.send({ sessionId, method: 'DOM.characterDataModified', params: {
+            nodeId: m.id + at, characterData: m.val
+          }});
+        } else if (m.k === 6) {
+          if (!known.has(m.p)) continue;
+          const root = JSON.parse(JSON.stringify(m.node));
+          if (at) this.#shiftNodes(root, at);
+          known.add(m.node.nodeId);
+          this.browser.send({ sessionId, method: 'DOM.shadowRootPushed', params: {
+            hostId: m.p + at, root
+          }});
+        }
+      }
+      if (overflow) {
+        known.clear();
+        expanded?.clear();
+        this.browser.send({ sessionId, method: 'DOM.documentUpdated', params: {} });
+      }
+    }
   }
   #updates(sessionId) {
     if (!this.#styleUpdates.has(sessionId)) {
@@ -384,6 +563,12 @@ export class Page {
   accessibilityChanged(frame,{session,base,nodes}) {
     if (this.#axClients.has(session) && frame.base === base)
       this.browser.send({sessionId:session,method:'Accessibility.nodesUpdated',params:{nodes}});
+  }
+  ariaNotified(frame,{backendId,announcement,priority}) {
+    if (!this.#axClients.size || !frame.base) return;
+    const params = { frameId:frame.id, backendDOMNodeId:backendId + frame.number * NODE_STEP, announcement, priority };
+    for (const sessionId of this.#axClients)
+      this.browser.send({sessionId,method:'Kitesurf.ariaNotification',params});
   }
   #stopAX(sessionId) {
     if (!this.#axClients.delete(sessionId) || this.#closed) return;
@@ -437,14 +622,15 @@ export class Page {
     const updates = [];
     for (const f of this.main.tree()) if (f.base && f.engine) {
       const sent = f.hook('asyncDepth', next).catch(() => {});
-      if (f.engine !== this.#paused?.engine) updates.push(sent);
+      if (!this.#paused.has(f.engine.owner)) updates.push(sent);
     }
     await Promise.all(updates);
   }
+  fixStackTrace(frame, st) { DebugSupport.fixStackTrace(st, frame.base); }
   #breakSettings(session) {
     let opts = this.#breakOptions.get(session);
     if (!opts) {
-      opts = {skip:false, active:true, exceptions:0, patterns:[], ranges:new Map()};
+      opts = {skip:false, active:true, exceptions:0, patterns:[], skipAnonymous:false, ranges:new Map()};
       this.#breakOptions.set(session, opts);
     }
     return opts;
@@ -463,20 +649,60 @@ export class Page {
     for (const f of this.main.tree()) if (f.base && f.engine) f.hook('debugMask', mask).catch(() => {});
   }
   #ignored(session, top, range) {
-    const state = this.#breakOptions.get(session);
-    if (top.url && state.patterns.some(pattern => pattern.test(top.url))) return true;
-    const points = state.ranges.get(top.location.scriptId);
-    if (!points) return false;
-    const compare = (a,b) => a.lineNumber - b.lineNumber || a.columnNumber - b.columnNumber;
-    for (let i=0; i<points.length; i+=2) {
-      if (compare(points[i], range.begin || top.location) > 0) break;
-      if (!points[i+1] || compare(points[i+1], range.end || top.location) >= 0) return true;
-    }
-    return false;
+    return DebugSupport.isBlackboxed(this.#breakOptions.get(session), top, range);
   }
-  paused(frame, message) {
+  #pausedForSession(sessionId) {
+    for (const stop of this.#paused.values()) if (stop.owners.has(sessionId)) return stop;
+    return null;
+  }
+  #pausedForCallFrame(callFrameId) {
+    const [tok, idx] = String(callFrameId ?? '').split('.');
+    const token = Number(tok), index = Number(idx);
+    for (const stop of this.#paused.values()) {
+      if (stop.token === token && stop.rawFrames[index]) return { stop, frameIndex: stop.rawFrames[index].frameIndex };
+    }
+    return null;
+  }
+  async #resolveBreakpointOn(bp, scriptId, entry) {
+    if (!entry || !entry.frame.engine || bp.resolved.has(scriptId)) return null;
+    if (bp.scriptId ? bp.scriptId !== scriptId : !DebugSupport.matchesBreakpoint(bp, entry.params)) return null;
+    const serial = DebugSupport.serialFor(scriptId, entry.frame.base);
+    if (!serial) return null;
+    const res = await this.#callMaybePaused(entry.frame, 'Debugger.setBreakpoint', {
+      serial, lineNumber: bp.lineNumber, columnNumber: bp.columnNumber || 0,
+    }).catch(() => null);
+    if (!res || res.pc === undefined) return null;
+    const location = { scriptId, lineNumber: res.lineNumber, columnNumber: res.columnNumber };
+    const owner = entry.frame.engine.owner;
+    bp.resolved.set(scriptId, { frame: entry.frame, owner, pc: res.pc, location });
+    let byPc = this.#bpByPc.get(owner);
+    if (!byPc) { byPc = new Map(); this.#bpByPc.set(owner, byPc); }
+    let set = byPc.get(res.pc);
+    if (!set) { set = new Set(); byPc.set(res.pc, set); }
+    set.add(bp.id);
+    return location;
+  }
+  async #removeBreakpoint(bpId) {
+    const bp = this.#breakpoints.get(bpId);
+    if (!bp) return;
+    this.#breakpoints.delete(bpId);
+    for (const { frame, owner, pc } of bp.resolved.values()) {
+      const byPc = this.#bpByPc.get(owner);
+      const set = byPc?.get(pc);
+      if (set) {
+        set.delete(bpId);
+        if (!set.size) {
+          byPc.delete(pc);
+          if (!byPc.size) this.#bpByPc.delete(owner);
+          if (frame.engine) await this.#callMaybePaused(frame, 'Debugger.removeBreakpoint', { pc }).catch(() => {});
+        }
+      }
+    }
+  }
+  async paused(frame, message) {
     const engine = frame.engine;
-    if (this.#closed || this.#paused || !this.#debuggers.size) {
+    const owner = engine?.owner;
+    if (this.#closed || !owner || this.#paused.has(owner) || !this.#debuggers.size) {
       engine?.answerDialog(false, '');
       return;
     }
@@ -490,8 +716,30 @@ export class Page {
       const location = {scriptId,lineNumber:f.lineNumber || 0,columnNumber:f.columnNumber || 0};
       return {callFrameId:token+'.'+index, functionName:f.functionName, location,
         ...(f.begin ? {functionLocation:{scriptId,...f.begin}} : {}),
-        url:f.url || this.#sources.get(scriptId)?.params.url || '', scopeChain:[], this:f.this};
+        url:f.url || this.#sources.get(scriptId)?.params.url || '', scopeChain:f.scopeChain || [], this:f.this};
     });
+    const hitBreakpoints = [];
+    if (message.bpPc !== undefined) {
+      const bpIds = this.#bpByPc.get(owner)?.get(message.bpPc);
+      if (bpIds) {
+        for (const id of bpIds) {
+          const bp = this.#breakpoints.get(id);
+          if (!bp) continue;
+          if (bp.condition) {
+            const r = await engine.callWhilePaused('Debugger.evaluateOnCallFrame', {
+              frameIndex: message.frames[0]?.frameIndex ?? 0, expression: bp.condition, returnByValue: true,
+            }).catch(() => null);
+            if (!r || r.exceptionDetails || !r.result?.value) continue;
+          }
+          hitBreakpoints.push(id);
+        }
+      }
+      if (!hitBreakpoints.length) {
+        const stepCmd = this.#stepping.get(owner);
+        engine.answerDialog(stepCmd ? true : false, stepCmd || '');
+        return;
+      }
+    }
     const data = message.exception && {...message.exception,uncaught:message.uncaught};
     const kind = data ? (message.uncaught ? 4 : 2) : 1;
     const top = callFrames[0];
@@ -499,22 +747,34 @@ export class Page {
     for (const session of this.#debuggers) {
       if (top && (this.#stopMask(session) & kind) && !this.#ignored(session,top,message.frames[0])) owners.add(session);
     }
-    if (!owners.size) { engine?.answerDialog(false,''); return; }
-    this.#paused = {frame, engine, owners};
-    const params = {callFrames,reason:message.rejection ? 'promiseRejection' : data ? 'exception' : 'other',hitBreakpoints:[]};
+    if (!owners.size) {
+      const stepCmd = this.#stepping.get(owner);
+      engine?.answerDialog(stepCmd ? true : false, stepCmd || '');
+      return;
+    }
+    this.#stepping.delete(owner);
+    if (message.asyncStackTrace) DebugSupport.fixStackTrace(message.asyncStackTrace, frame.base);
+    const params = {callFrames,reason:message.rejection ? 'promiseRejection' : data ? 'exception' : 'other',hitBreakpoints};
     if (data) params.data = data;
+    if (message.asyncStackTrace) params.asyncStackTrace = message.asyncStackTrace;
+    this.#paused.set(owner, {frame, engine, owner, owners, token, rawFrames: message.frames, params, kind, top});
     for (const session of owners) this.#sendEvent(session, 'Debugger.paused', params);
   }
-  #resumeDebugger() {
-    const stop = this.#paused;
+  #resumeDebugger(stop, cmd = 'resume') {
     if (!stop) return;
-    this.#paused = undefined;
-    stop.engine?.answerDialog(false, '');
+    if (!this.#paused.delete(stop.owner)) return;
+    if (cmd === 'stepInto' || cmd === 'stepOver' || cmd === 'stepOut') this.#stepping.set(stop.owner, cmd);
+    else this.#stepping.delete(stop.owner);
+    if (cmd && cmd !== 'resume') stop.engine?.answerDialog(true, cmd);
+    else stop.engine?.answerDialog(false, '');
     for (const session of stop.owners) this.#sendEvent(session, 'Debugger.resumed', {});
   }
   #stopDebugger(sessionId) {
     this.#breakOptions.delete(sessionId);
-    if (this.#paused?.owners.delete(sessionId) && !this.#paused.owners.size) this.#resumeDebugger();
+    for (const [id, bp] of [...this.#breakpoints]) if (bp.sessionId === sessionId) this.#removeBreakpoint(id).catch(() => {});
+    for (const stop of [...this.#paused.values()]) {
+      if (stop.owners.delete(sessionId) && !stop.owners.size) this.#resumeDebugger(stop);
+    }
     if (!this.#debuggers.delete(sessionId)) return;
     this.#syncBreaks();
     if (this.#debuggers.size) return;
@@ -529,39 +789,70 @@ export class Page {
       this.parsed(frame, {text:entry.text, line:1}, String(id), entry.context);
     }
   }
+  dynScript(frame, {serial, text, url, line, ctx}) {
+    this.parsed(frame, {text, url, line, isModule:false, serial}, String(serial), ctx || frame.base);
+  }
+  scriptFailed(frame, {serial, text, url, line, ctx, errorLine, errorColumn, errorMessage}) {
+    if (!this.#debuggers.size || text.length > 1048576) return;
+    const m = DebugSupport.scriptMetrics(text, url, line);
+    const params = {
+      scriptId: String(serial), ...m,
+      executionContextId: ctx || frame.base, hash: scriptHash(text), isModule: false,
+      scriptLanguage: 'JavaScript', errorLine: errorLine || 0, errorColumn: errorColumn || 0,
+      errorMessage: errorMessage || 'SyntaxError',
+    };
+    this.emit('Debugger', 'Debugger.scriptFailedToParse', params);
+  }
   parsed(frame, {text, url, line, isModule = false, serial}, scriptId = frame.base + '.' + serial, context = frame.base) {
     if (!this.#debuggers.size || this.#sources.has(scriptId) || text.length > 1048576) return;
-    if (!url) url = /\/\/# sourceURL=([^\r\n]+)/.exec(text.slice(-512))?.[1].trim();
-    const startLine = Math.max(0, line-1);
-    let endLine = startLine, endColumn = 0;
-    for (let i=0; i<text.length; i++) {
-      const c = text.charCodeAt(i);
-      if (c === 13 || c === 10 || c === 8232 || c === 8233) {
-        if (c === 13 && text.charCodeAt(i+1) === 10) i++;
-        endLine++;
-        endColumn = 0;
-      } else endColumn++;
-    }
-    const params = {scriptId, url:url || '', startLine, startColumn:0, endLine, endColumn,
-      executionContextId:context, hash:scriptHash(text), length:text.length, isModule, scriptLanguage:'JavaScript'};
-    this.#sources.set(scriptId, {frame,text,params});
+    const m = DebugSupport.scriptMetrics(text, url, line);
+    const params = {scriptId, ...m,
+      executionContextId:context, hash:scriptHash(text), isModule, scriptLanguage:'JavaScript'};
+    const entry = {frame,text,params};
+    this.#sources.set(scriptId, entry);
     this.#sourceUnits += text.length;
     while (this.#sources.size > 256 || this.#sourceUnits > 2097152) this.#forgetSource(this.#sources.keys().next().value);
     this.emit('Debugger','Debugger.scriptParsed',params);
+    for (const bp of this.#breakpoints.values()) {
+      this.#resolveBreakpointOn(bp, scriptId, entry).then(loc => {
+        if (loc && this.#debuggers.has(bp.sessionId)) this.#sendEvent(bp.sessionId, 'Debugger.breakpointResolved', { breakpointId: bp.id, location: loc });
+      }).catch(() => {});
+    }
   }
   announceContexts(frame) {
-    if (frame.main) { this.#domInspectors.clear(); this.#highlights.clear(); }
+    if (frame.main) {
+      this.#domInspectors.clear(); this.#highlights.clear();
+      this.#domNodes.clear(); this.#domExpanded.clear();
+      this.#inspected.clear();
+    } else {
+      for (const m of this.#domNodes.values()) m.delete(frame);
+      for (const m of this.#domExpanded.values()) m.delete(frame);
+      for (const [sid, list] of this.#inspected) {
+        const kept = list.filter(item => item.frame !== frame);
+        if (kept.length) this.#inspected.set(sid, kept);
+        else this.#inspected.delete(sid);
+      }
+    }
     if (frame.main) for (const state of this.#styleUpdates.values()) state.forget(frame);
     if (frame.main) { this.#diagnostics = []; this.#diagnosticUnits = 0; }
     if (frame.main) {
       this.#sheets.clear(); this.#sources.clear(); this.#sourceUnits = 0;
       for (const opts of this.#breakOptions.values()) opts.ranges.clear();
+      for (const bp of this.#breakpoints.values()) bp.resolved.clear();
+      this.#bpByPc.clear();
     }
     if (frame.main) for (const scripts of this.#compiled.values()) scripts.clear();
     for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
   }
   dropContexts(frame) {
     for (const [id,h] of this.#highlights) if (h.frame === frame) this.#highlights.delete(id);
+    for (const m of this.#domNodes.values()) m.delete(frame);
+    for (const m of this.#domExpanded.values()) m.delete(frame);
+    for (const [sid, list] of this.#inspected) {
+      const kept = list.filter(item => item.frame !== frame);
+      if (kept.length) this.#inspected.set(sid, kept);
+      else this.#inspected.delete(sid);
+    }
     for (const agent of this.#domInspectors.values()) agent.forget(frame);
     for (const state of this.#styleUpdates.values()) state.forget(frame);
     this.#forgetDiagnostics(e => e.params.executionContextId === frame.base);
@@ -569,7 +860,10 @@ export class Page {
       this.#sheets.delete(styleSheetId);
       this.emit('CSS','CSS.styleSheetRemoved',{styleSheetId});
     }
-    for (const [id, entry] of this.#sources) if (entry.frame === frame) this.#forgetSource(id);
+    for (const [id, entry] of this.#sources) if (entry.frame === frame) {
+      this.#forgetSource(id);
+      for (const bp of this.#breakpoints.values()) bp.resolved.delete(id);
+    }
     for (const scripts of this.#compiled.values()) {
       for (const [id, entry] of scripts) if (entry.frame === frame) scripts.delete(id);
     }
@@ -633,8 +927,8 @@ export class Page {
   #shiftNodes(value, at) {
     if (!value || typeof value !== 'object') return;
     for (const k of Object.keys(value)) {
-      if (k === 'nodeId' || k === 'backendNodeId' || k === 'parentId') value[k] += at;
-      else if (k === 'nodeIds') value[k] = value[k].map(n => n + at);
+      if ((k === 'nodeId' || k === 'backendNodeId' || k === 'parentId') && value[k] > 0) value[k] += at;
+      else if (k === 'nodeIds') value[k] = value[k].map(n => n > 0 ? n + at : n);
       else this.#shiftNodes(value[k], at);
     }
   }
@@ -660,7 +954,9 @@ export class Page {
     this.emit('Page', 'Page.javascriptDialogClosed', { frameId: frame.id, result: accept, userInput: text ?? '' });
   }
   dropDialog(frame) {
-    if (this.#paused?.frame === frame) this.#resumeDebugger();
+    for (const stop of [...this.#paused.values()]) {
+      if (stop.frame === frame) this.#resumeDebugger(stop);
+    }
     if (this.#dialog?.frame === frame) this.#closeDialog(false, '');
   }
 
@@ -693,7 +989,20 @@ export class Page {
     this.metrics = override ? p : {};
     const r = await this.main.call('Emulation.setDeviceMetricsOverride',p);
     if (this.#visual) await this.#setZoom({absolute:this.#visual.scale});
+    if (this.main.engine) await this.main.hook('mediaChanged').catch(() => {});
     return r;
+  }
+  #setOffline(offline) {
+    if (this.network.offline === offline) return;
+    this.network.offline = offline;
+    const walk = w => {
+      w.engine?.fetched(-1, { offline });
+      for (const child of w.workers.values()) walk(child);
+    };
+    for (const f of this.main.tree()) {
+      f.engine?.fetched(-1, { offline });
+      for (const w of f.workers.values()) walk(w);
+    }
   }
 
   focusFrame(frame) {
@@ -829,12 +1138,17 @@ export class Page {
 
   async #overlay(sessionId) {
     const h = this.#highlights.get(sessionId);
-    if (!h || h.frame.base !== h.base) return;
+    if (!h) return;
+    if (h.quad) {
+      const quads = highlightSingleQuad(h.quad, h.color);
+      return quads.length ? quads : undefined;
+    }
+    if (h.frame.base !== h.base) return;
     try {
       const result = await this.#call(h.frame,'DOM.getBoxModel',{nodeId:h.nodeId});
       const {model} = await this.#offset(h.frame,result);
-      const rects = highlightRects(model,h.config);
-      if (rects.length) return rects;
+      const quads = highlightQuads(model,h.config);
+      if (quads.length) return quads;
     } catch { /* an element without a box has no highlight */ }
   }
 
@@ -846,7 +1160,7 @@ export class Page {
       options = {...options, clip:{x:v.pageX,y:v.pageY,width:v.clientWidth,height:v.clientHeight,scale:v.scale}};
     }
     const marks = options.includeOverlay ? await this.#overlay(sessionId) : undefined;
-    const params = {...options, highlightRects:marks, reportRaster:true,
+    const params = {...options, highlightQuads:marks, reportRaster:true,
       skipPartial:!this.browser.renderer.partialRaster, castViewport, checkImages:!!castViewport};
     let result = await this.main.call('Page.captureScreenshot', params);
     if (result.pendingImages) {
@@ -859,6 +1173,95 @@ export class Page {
 
   #tools = new Map();
   #calls = new Map();
+  #pageTools = new Map(); // frame -> { docId, list: [...] }
+  #pageCalls = new Map(); // callId -> { callerFrame, callerDoc, targetFrame, targetDoc, name }
+  #toolVisibleTo(entry, viewer) {
+    if (!viewer || viewer.closed || !viewer.toolsAllowed) return false;
+    if (entry.originKey === viewer.originKey) return true;
+    return !viewer.opaque && Array.isArray(entry.exposedTo) && entry.exposedTo.includes(viewer.origin);
+  }
+  #visibleSig(list, viewer) {
+    return JSON.stringify(list.filter(e => this.#toolVisibleTo(e, viewer)).map(e => [e.name, e.title, e.description, e.input, e.output, e.notes, e.origin]));
+  }
+  pageToolsChanged(frame, data) {
+    if (frame.closed || (data.docId && data.docId !== frame.docId)) return;
+    const prev = this.#pageTools.get(frame)?.list ?? [];
+    const list = (data.tools || []).map(t => ({
+      ...t,
+      frameId: frame.id,
+      docId: frame.docId,
+      pageId: this.id,
+      origin: frame.origin,
+      originKey: frame.originKey,
+    }));
+    this.#pageTools.set(frame, { docId: frame.docId, list });
+    for (const other of this.main.tree()) {
+      if (other === frame || other.closed || !other.engine || !other.base) continue;
+      if (this.#visibleSig(prev, other) !== this.#visibleSig(list, other)) {
+        other.hook('remoteToolChange', {}).catch(() => {});
+      }
+    }
+  }
+  async pageGetTools(caller, { reqId, fromOrigins = [] }) {
+    const out = [];
+    if (!caller.closed && caller.toolsAllowed) {
+      await Promise.all([...this.main.tree()].filter(f => !f.closed && f.engine && f.base && f !== caller).map(async f => {
+        try {
+          const snap = await f.hook('flushTools', {});
+          if (snap && !f.closed && snap.docId === f.docId) {
+            const list = (snap.tools || []).map(t => ({
+              ...t, frameId: f.id, docId: f.docId, pageId: this.id, origin: f.origin, originKey: f.originKey,
+            }));
+            this.#pageTools.set(f, { docId: f.docId, list });
+          }
+        } catch {}
+      }));
+      for (const [f, rec] of this.#pageTools) {
+        if (f.closed || rec.docId !== f.docId) continue;
+        for (const entry of rec.list) {
+          if (!this.#toolVisibleTo(entry, caller)) continue;
+          if (entry.originKey !== caller.originKey && !fromOrigins.includes(entry.origin)) continue;
+          out.push(entry);
+        }
+      }
+      out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.frameId < b.frameId ? -1 : 1));
+    }
+    if (!caller.closed && caller.engine) caller.hook('pageToolsReply', { reqId, tools: out, frameId: caller.id, docId: caller.docId, pageId: this.id }).catch(() => {});
+  }
+  pageExecTool(caller, { callId, targetFrameId, targetDocId, name, inputText }) {
+    const target = [...this.main.tree()].find(f => f.id === targetFrameId);
+    if (!target || target.closed || !target.engine || (targetDocId && target.docId !== targetDocId)) {
+      if (!caller.closed && caller.engine) caller.hook('remoteToolDone', { callId, error: 'InvalidStateError' }).catch(() => {});
+      return;
+    }
+    const rec = this.#pageTools.get(target);
+    const entry = rec && rec.docId === target.docId ? rec.list.find(t => t.name === name) : null;
+    if (!entry || !this.#toolVisibleTo(entry, caller)) {
+      if (!caller.closed && caller.engine) caller.hook('remoteToolDone', { callId, error: 'NotFoundError' }).catch(() => {});
+      return;
+    }
+    this.#pageCalls.set(callId, { callerFrame: caller, callerDoc: caller.docId, targetFrame: target, targetDoc: target.docId, name });
+    target.hook('remoteExecTool', { callId, name, inputText }).catch(() => {
+      if (this.#pageCalls.delete(callId) && !caller.closed && caller.engine)
+        caller.hook('remoteToolDone', { callId, error: 'AbortError' }).catch(() => {});
+    });
+  }
+  pageToolDone(target, { callId, ok, result, error }) {
+    const call = this.#pageCalls.get(callId);
+    if (!call || call.targetFrame !== target) return;
+    this.#pageCalls.delete(callId);
+    if (!call.callerFrame.closed && call.callerFrame.engine && call.callerFrame.docId === call.callerDoc) {
+      call.callerFrame.hook('remoteToolDone', { callId, ok, result, error }).catch(() => {});
+    }
+  }
+  pageCancelTool(caller, { callId }) {
+    const call = this.#pageCalls.get(callId);
+    if (!call || call.callerFrame !== caller) return;
+    this.#pageCalls.delete(callId);
+    if (!call.targetFrame.closed && call.targetFrame.engine && call.targetFrame.docId === call.targetDoc) {
+      call.targetFrame.hook('remoteToolCancel', { callId }).catch(() => {});
+    }
+  }
   #watchingTools() {
     for (const domains of this.sessions.values()) if (domains.has('WebMCP')) return true;
     return false;
@@ -887,6 +1290,29 @@ export class Page {
     if (added.length) this.emit('WebMCP','WebMCP.toolsAdded',{tools:added});
   }
   clearTools(frame) {
+    if (this.#pageTools.has(frame)) {
+      const prev = this.#pageTools.get(frame)?.list ?? [];
+      this.#pageTools.delete(frame);
+      if (prev.length) {
+        for (const other of this.main.tree()) {
+          if (other === frame || other.closed || !other.engine || !other.base) continue;
+          if (prev.some(e => this.#toolVisibleTo(e, other))) other.hook('remoteToolChange', {}).catch(() => {});
+        }
+      }
+    }
+    for (const [callId, call] of [...this.#pageCalls]) {
+      if (call.targetFrame === frame) {
+        this.#pageCalls.delete(callId);
+        if (!call.callerFrame.closed && call.callerFrame.engine && call.callerFrame.docId === call.callerDoc) {
+          call.callerFrame.hook('remoteToolDone', { callId, error: 'AbortError' }).catch(() => {});
+        }
+      } else if (call.callerFrame === frame) {
+        this.#pageCalls.delete(callId);
+        if (!call.targetFrame.closed && call.targetFrame.engine && call.targetFrame.docId === call.targetDoc) {
+          call.targetFrame.hook('remoteToolCancel', { callId }).catch(() => {});
+        }
+      }
+    }
     if (this.#tools.has(frame)) {
       this.toolsChanged(frame,[]);
       this.#tools.delete(frame);
@@ -932,7 +1358,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#interceptDrags.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.network.bypass.delete(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); if (this.#mediaOverrides.delete(sessionId)) this.#applyMedia().catch(() => {}); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#interceptDrags.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.network.bypass.delete(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -948,7 +1374,9 @@ export class Page {
   // Sample the current viewport. Only the owning session's acknowledgement
   // schedules the next capture, so an encoder or client can fall behind safely.
   #scheduleCast(cast, delay) {
-    cast.timer = setTimeout(async () => {
+    clearTimeout(cast.timer);
+    cast.timer = null;
+    const run = async () => {
       if (cast !== this.#cast) return;
       try {
         const { format, quality, maxWidth, maxHeight, includeOverlay } = cast.options;
@@ -979,7 +1407,9 @@ export class Page {
         // Navigation can replace the execution context during capture.
         if (cast === this.#cast) this.#scheduleCast(cast, Math.max(250, cast.interval));
       }
-    }, delay);
+    };
+    if (delay <= 0) run();
+    else cast.timer = setTimeout(run, delay);
   }
 
   // ------------------------------------------------------- CDP methods
@@ -988,11 +1418,15 @@ export class Page {
   async handle(method, p, sessionId, reply) {
     const domains = this.sessions.get(sessionId);
     const [domain, name] = method.split('.');
-    // A client waiting for a nested evaluation would never get to resume
-    // this engine. Source inspection and debugger configuration stay live.
-    if (this.#paused && domain === 'Runtime' &&
-        ['evaluate','callFunctionOn','runScript','compileScript','getProperties','awaitPromise'].includes(name))
-      throw new Error('Resume the debugger before inspecting live objects or executing code.');
+    // A client waiting for a top-level evaluation would never get to resume
+    // this engine. Paused inspection (getProperties, callFunctionOn, Debugger.*)
+    // and unrelated processes stay live.
+    if (this.#paused.size && domain === 'Runtime' &&
+        ['evaluate','runScript','compileScript','awaitPromise'].includes(name)) {
+      const targetFrame = this.#frameOf(p);
+      if (targetFrame?.engine && this.#paused.has(targetFrame.engine.owner))
+        throw new Error('Resume the debugger before inspecting live objects or executing code.');
+    }
     if (domain === 'Input' && this.#ignoreInput.size && (name.startsWith('dispatch') || name.startsWith('synthesize'))) return {};
     // CDP input positions are CSS pixels from the visible corner.
     if (domain === 'Input' && this.#visual && method !== 'Input.synthesizePinchGesture') {
@@ -1015,6 +1449,10 @@ export class Page {
             this.browser.send({sessionId,method:'WebMCP.toolsAdded',params:{tools:[...tools.values()]}});
         } else await Promise.all([...this.main.tree()].map(f => this.watchTools(f,true)));
       }
+      if (domain === 'DOM' && fresh) {
+        this.#domClients.add(sessionId);
+        if (this.#domClients.size === 1) await Promise.all([...this.main.tree()].map(f => this.watchDom(f)));
+      }
       if (domain === 'CSS' && fresh) {
         this.#styleClients.add(sessionId);
         for (const {header} of this.#sheets.values()) this.browser.send({sessionId,method:'CSS.styleSheetAdded',params:{header}});
@@ -1026,6 +1464,12 @@ export class Page {
           this.#syncBreaks();
           for (const {params} of this.#sources.values()) this.browser.send({sessionId,method:'Debugger.scriptParsed',params});
           if (this.#debuggers.size === 1) await Promise.all([...this.main.tree()].map(f => this.watchScripts(f)));
+          for (const stop of this.#paused.values()) {
+            if (stop.top && (this.#stopMask(sessionId) & stop.kind) && !this.#ignored(sessionId, stop.top, stop.rawFrames[0])) {
+              stop.owners.add(sessionId);
+              this.#sendEvent(sessionId, 'Debugger.paused', stop.params);
+            }
+          }
         }
         return {debuggerId:'debugger-' + this.id};
       }
@@ -1136,11 +1580,15 @@ export class Page {
           throw new Error('Specify either executionContextId or executionContextName');
         let entries = this.#bindings.get(sessionId);
         if (!entries) this.#bindings.set(sessionId,entries = new Map());
+        let list = entries.get(p.name);
+        if (!list) entries.set(p.name, list = []);
         if (p.executionContextId !== undefined) {
           const frame = this.#frameOf(p);
           const world = p.executionContextId - frame.base;
           if (!frame.base || world < 0 || world > this.#worlds.length) throw new Error('Cannot find context with specified id');
-          entries.set(p.name,{name:p.name,world,contextId:p.executionContextId});
+          const reg = {name:p.name,world,contextId:p.executionContextId};
+          const idx = list.findIndex(b => b.contextId === p.executionContextId);
+          if (idx >= 0) list[idx] = reg; else list.push(reg);
           await frame.call(method,{name:p.name,world});
           return {};
         }
@@ -1148,7 +1596,8 @@ export class Page {
         // engine can install the binding before document scripts execute.
         const world = p.executionContextName ? this.#world(this.main,p.executionContextName)-this.main.base : 0;
         const binding = {name:p.name,world};
-        entries.set(p.name,binding);
+        const idx = list.findIndex(b => b.contextId === undefined && b.world === world);
+        if (idx >= 0) list[idx] = binding; else list.push(binding);
         for (const f of this.main.tree()) if (f.base) await f.call(method,binding);
         return {};
       }
@@ -1177,10 +1626,154 @@ export class Page {
         if (text == null) throw new Error('No style sheet with given id found');
         return {text};
       }
-      case 'Debugger.resume':
-        if (!this.#paused?.owners.has(sessionId)) throw new Error('Can only perform operation while paused.');
-        this.#resumeDebugger();
+      case 'CSS.setStyleSheetText': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const entry = this.#sheets.get(p.styleSheetId);
+        if (!entry) throw new Error('No style sheet with given id found');
+        const res = await entry.frame.hook('inspectCss', { action: 'setStyleSheetText', id: entry.id, text: String(p.text ?? '') });
+        if (res?.error) throw new Error(res.error);
         return {};
+      }
+      case 'CSS.setStyleTexts': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        if (!Array.isArray(p.edits)) throw new Error('Invalid edits');
+        const byFrame = new Map();
+        const out = new Array(p.edits.length);
+        for (let i = 0; i < p.edits.length; i++) {
+          const ed = p.edits[i];
+          const entry = this.#sheets.get(ed.styleSheetId);
+          if (!entry) throw new Error('No style sheet with given id found');
+          if (!byFrame.has(entry.frame)) byFrame.set(entry.frame, []);
+          byFrame.get(entry.frame).push({ idx: i, id: entry.id, styleSheetId: ed.styleSheetId, range: ed.range, text: String(ed.text ?? '') });
+        }
+        for (const [frame, edits] of byFrame) {
+          const res = await frame.hook('inspectCss', { action: 'setStyleTexts', edits });
+          if (res?.error) throw new Error(res.error);
+          edits.forEach((ed, j) => { out[ed.idx] = res.styles[j]; });
+        }
+        return { styles: out };
+      }
+      case 'CSS.setRuleSelector': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const entry = this.#sheets.get(p.styleSheetId);
+        if (!entry) throw new Error('No style sheet with given id found');
+        const res = await entry.frame.hook('inspectCss', { action: 'setRuleSelector', id: entry.id, range: p.range, selector: String(p.text ?? '') });
+        if (res?.error) throw new Error(res.error);
+        return { selectorList: res.selectorList };
+      }
+      case 'CSS.addRule': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const entry = this.#sheets.get(p.styleSheetId);
+        if (!entry) throw new Error('No style sheet with given id found');
+        const res = await entry.frame.hook('inspectCss', { action: 'addRule', id: entry.id, styleSheetId: p.styleSheetId, location: p.location, ruleText: String(p.ruleText ?? '') });
+        if (res?.error) throw new Error(res.error);
+        return { rule: res.rule };
+      }
+      case 'CSS.createStyleSheet': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const frame = p.frameId ? this.#frameById(p.frameId) : this.main;
+        const res = await frame.hook('inspectCss', { action: 'createStyleSheet' });
+        if (res?.error || !res?.id) throw new Error(res?.error || 'Could not create style sheet');
+        return { styleSheetId: 'style-sheet-' + frame.base + '-' + res.id };
+      }
+      case 'CSS.forcePseudoState': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const frame = this.#frameOf(p);
+        const res = await frame.hook('inspectCss', { action: 'forcePseudoState', nodeId: p.nodeId % NODE_STEP, forcedPseudoClasses: p.forcedPseudoClasses ?? [] });
+        if (res?.error) throw new Error(res.error);
+        return {};
+      }
+      case 'Debugger.resume': {
+        const stop = this.#pausedForSession(sessionId);
+        if (!stop) throw new Error('Can only perform operation while paused.');
+        this.#resumeDebugger(stop, 'resume');
+        return {};
+      }
+      case 'Debugger.stepInto': case 'Debugger.stepOver': case 'Debugger.stepOut': {
+        const stop = this.#pausedForSession(sessionId);
+        if (!stop) throw new Error('Can only perform operation while paused.');
+        this.#resumeDebugger(stop, name);
+        return {};
+      }
+      case 'Debugger.pause': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        const sent = new Set();
+        for (const f of this.main.tree()) if (f.engine && !this.#paused.has(f.engine.owner) && !sent.has(f.engine.owner)) {
+          sent.add(f.engine.owner);
+          await f.call('Debugger.pause', {}).catch(() => {});
+        }
+        return {};
+      }
+      case 'Debugger.continueToLocation': {
+        const stop = this.#pausedForSession(sessionId);
+        if (!stop) throw new Error('Can only perform operation while paused.');
+        const loc = p.location;
+        const entry = this.#sources.get(loc?.scriptId);
+        if (!entry) throw new Error('No script with passed id.');
+        const serial = DebugSupport.serialFor(loc.scriptId, entry.frame.base);
+        const res = await this.#callMaybePaused(entry.frame, 'Debugger.getPossibleBreakpoints', {
+          serial, startLine: loc.lineNumber || 0, startColumn: loc.columnNumber || 0,
+        });
+        const first = res.locations?.[0];
+        if (!first) throw new Error('Could not resolve target location.');
+        this.#resumeDebugger(stop, 'toPc:' + first.pc);
+        return {};
+      }
+      case 'Debugger.setBreakpointByUrl': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        if (!Number.isInteger(p.lineNumber) || p.lineNumber < 0) throw new Error('Invalid parameters');
+        let urlRegex;
+        if (p.urlRegex !== undefined) {
+          try { urlRegex = new RegExp(p.urlRegex); }
+          catch (err) { throw new Error('Invalid urlRegex: ' + err.message); }
+        }
+        const id = 'bp:' + (this.#nextBp++);
+        const bp = { id, sessionId, url: p.url, urlRegex, scriptHash: p.scriptHash, lineNumber: p.lineNumber, columnNumber: p.columnNumber || 0, condition: p.condition || '', resolved: new Map() };
+        this.#breakpoints.set(id, bp);
+        const locations = [];
+        for (const [sid, entry] of this.#sources) {
+          const loc = await this.#resolveBreakpointOn(bp, sid, entry);
+          if (loc) locations.push(loc);
+        }
+        return { breakpointId: id, locations };
+      }
+      case 'Debugger.setBreakpoint': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        const loc = p.location;
+        const entry = this.#sources.get(loc?.scriptId);
+        if (!entry) throw new Error('No script with passed id.');
+        const id = 'bp:' + (this.#nextBp++);
+        const bp = { id, sessionId, scriptId: loc.scriptId, lineNumber: loc.lineNumber || 0, columnNumber: loc.columnNumber || 0, condition: p.condition || '', resolved: new Map() };
+        this.#breakpoints.set(id, bp);
+        const actualLocation = await this.#resolveBreakpointOn(bp, loc.scriptId, entry);
+        if (!actualLocation) { this.#breakpoints.delete(id); throw new Error('Could not resolve breakpoint'); }
+        return { breakpointId: id, actualLocation };
+      }
+      case 'Debugger.removeBreakpoint':
+        await this.#removeBreakpoint(p.breakpointId);
+        return {};
+      case 'Debugger.getPossibleBreakpoints': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        const start = p.start;
+        const entry = this.#sources.get(start?.scriptId);
+        if (!entry) throw new Error('No script with passed id.');
+        const serial = DebugSupport.serialFor(start.scriptId, entry.frame.base);
+        const res = await this.#callMaybePaused(entry.frame, 'Debugger.getPossibleBreakpoints', {
+          serial, startLine: start.lineNumber || 0, startColumn: start.columnNumber || 0,
+          ...(p.end ? { endLine: p.end.lineNumber || 0, endColumn: p.end.columnNumber || 0 } : {}),
+        });
+        return { locations: (res.locations || []).map(l => ({ scriptId: start.scriptId, lineNumber: l.lineNumber, columnNumber: l.columnNumber })) };
+      }
+      case 'Debugger.evaluateOnCallFrame': {
+        const hit = this.#pausedForCallFrame(p.callFrameId);
+        if (!hit || !hit.stop.owners.has(sessionId)) throw new Error('Can only perform operation while paused.');
+        return hit.stop.engine.callWhilePaused('Debugger.evaluateOnCallFrame', { ...p, frameIndex: hit.frameIndex });
+      }
+      case 'Debugger.setVariableValue': {
+        const hit = this.#pausedForCallFrame(p.callFrameId);
+        if (!hit || !hit.stop.owners.has(sessionId)) throw new Error('Can only perform operation while paused.');
+        return hit.stop.engine.callWhilePaused('Debugger.setVariableValue', { ...p, frameIndex: hit.frameIndex });
+      }
       case 'Debugger.setSkipAllPauses': case 'Debugger.setBreakpointsActive': {
         const key = name === 'setSkipAllPauses' ? 'skip' : 'active';
         if (typeof p[key] !== 'boolean') throw new Error('Invalid parameters');
@@ -1202,7 +1795,9 @@ export class Page {
         let patterns;
         try { patterns = p.patterns.map(pattern => new RegExp(pattern)); }
         catch (err) { throw new Error('Pattern parser error: ' + err.message); }
-        this.#breakSettings(sessionId).patterns = patterns;
+        const st = this.#breakSettings(sessionId);
+        st.patterns = patterns;
+        st.skipAnonymous = !!p.skipAnonymous;
         return {};
       }
       case 'Debugger.setBlackboxedRanges': {
@@ -1266,7 +1861,7 @@ export class Page {
         const frame = this.#frameOf({nodeId}), base = frame.base;
         const result = await this.#call(frame, 'DOM.requestNode', {nodeId});
         const list = this.#inspected.get(sessionId) ?? [];
-        list.unshift({base,id:result.nodeId % NODE_STEP});
+        list.unshift({frame,base,id:result.nodeId % NODE_STEP});
         if (list.length > 5) list.pop();
         this.#inspected.set(sessionId,list);
         return {};
@@ -1290,7 +1885,9 @@ export class Page {
         }
         return this.#runtimeCall(sessionId,frame,method,p);
       }
-      case 'Runtime.releaseObjectGroup': for (const f of this.main.tree()) if (f.base) f.call(method, p).catch(() => {}); return {};
+      case 'Runtime.releaseObject':
+        return this.#callMaybePaused(this.#frameOf(p), method, p);
+      case 'Runtime.releaseObjectGroup': for (const f of this.main.tree()) if (f.base) this.#callMaybePaused(f, method, p).catch(() => {}); return {};
       case 'Page.bringToFront': return this.tabs.activate(this);
       case 'Emulation.setFocusEmulationEnabled': return this.#emulateFocus(sessionId, p.enabled);
       case 'Page.navigate': {
@@ -1303,7 +1900,7 @@ export class Page {
         const result = await frame.navigate(p.url, { browserInitiated: true, referer: p.referrer || undefined, committed: loaderId => reply({ frameId: frame.id, loaderId }) });
         return { frameId: frame.id, ...result };
       }
-      case 'Page.reload': this.main.reload(); return {};
+      case 'Page.reload': this.main.reload(!!p.ignoreCache); return {};
       case 'Page.stopLoading': await this.main.stopLoading(); return {};
       case 'Page.getNavigationHistory': return this.tabHistory.describe();
       case 'Page.navigateToHistoryEntry': {
@@ -1337,7 +1934,11 @@ export class Page {
         this.scriptsDisabled = !!p.value;
         await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p)));
         return {};
-      case 'Emulation.setEmulatedMedia': this.#media = p; await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p))); return {};
+      case 'Emulation.setEmulatedMedia':
+        this.#mediaOverrides.delete(sessionId);
+        this.#mediaOverrides.set(sessionId, p);
+        await this.#applyMedia();
+        return {};
       case 'Emulation.setTouchEmulationEnabled': this.touch = p.enabled ? (p.maxTouchPoints || 1) : +(process.env.KS_TOUCH ?? 0); return {};
       case 'Emulation.setUserAgentOverride': case 'Network.setUserAgentOverride': this.userAgent = p.userAgent || USER_AGENT; return {};
       case 'Network.setBypassServiceWorker':
@@ -1348,8 +1949,8 @@ export class Page {
       case 'Network.setCacheDisabled': await this.cacheOverride(sessionId, p.cacheDisabled); return {};
       case 'Network.setExtraHTTPHeaders': this.network.extraHeaders = p.headers; return {};
       case 'Network.setBlockedURLs': this.network.blocked = p.urls ?? []; return {};
-      case 'Network.emulateNetworkConditions': this.network.offline = !!p.offline; return {};
-      case 'Network.emulateNetworkConditionsByRule': this.network.offline = !!p.offline; return {};
+      case 'Network.emulateNetworkConditions': this.#setOffline(!!p.offline); return {};
+      case 'Network.emulateNetworkConditionsByRule': this.#setOffline(!!p.offline); return {};
       case 'Network.getResponseBody': return this.network.body(sessionId, p.requestId);
       case 'Network.getCookies': return { cookies: this.context.cookies.list(p.urls ?? [this.url]) };
       case 'Network.getAllCookies': return { cookies: this.context.cookies.list() };
@@ -1382,16 +1983,46 @@ export class Page {
         this.#highlights.set(sessionId,{frame,base:frame.base,nodeId:node.nodeId,config:p.highlightConfig ?? {}});
         return {};
       }
+      case 'Overlay.highlightQuad': {
+        if (!domains.has('Overlay')) throw Error('Overlay must be enabled before a tool can be shown');
+        if (!Array.isArray(p.quad) || p.quad.length !== 8) throw Error('Expected an 8-point quad');
+        this.#highlights.set(sessionId,{quad:p.quad,color:p.color ?? {r:111,g:168,b:220,a:0.66}});
+        return {};
+      }
+      case 'Overlay.highlightRect': {
+        if (!domains.has('Overlay')) throw Error('Overlay must be enabled before a tool can be shown');
+        const {x=0,y=0,width=0,height=0} = p;
+        this.#highlights.set(sessionId,{quad:[x,y,x+width,y,x+width,y+height,x,y+height],color:p.color ?? {r:111,g:168,b:220,a:0.66}});
+        return {};
+      }
+      case 'Overlay.highlightFrame': {
+        if (!domains.has('Overlay')) throw Error('Overlay must be enabled before a tool can be shown');
+        const frame = this.#frameById(p.frameId);
+        if (frame.main) {
+          const {cssLayoutViewport:v} = await this.#metrics();
+          this.#highlights.set(sessionId,{quad:[0,0,v.clientWidth,0,v.clientWidth,v.clientHeight,0,v.clientHeight],color:p.contentColor ?? {r:111,g:168,b:220,a:0.66}});
+        } else {
+          const {nodeId} = await this.#call(frame.parent, 'DOM.getFrameOwner', { key: frame.key });
+          this.#highlights.set(sessionId,{frame:frame.parent,base:frame.parent.base,nodeId,config:{contentColor:p.contentColor ?? {r:111,g:168,b:220,a:0.66}}});
+        }
+        return {};
+      }
       case 'DOM.hideHighlight': case 'Overlay.hideHighlight':
         this.#highlights.delete(sessionId);
         return {};
       case 'Overlay.getHighlightObjectForTest': {
         const frame = this.#frameOf(p);
         const {model} = await this.#offset(frame,await this.#call(frame,'DOM.getBoxModel',p));
-        return {highlight:{paths:highlightPaths(model)}};
+        const active = this.#highlights.get(sessionId);
+        const cfg = active && active.nodeId === p.nodeId ? active.config : {};
+        return {highlight:{paths:highlightPaths(model, cfg)}};
       }
       case 'DOM.performSearch': return this.#dom(sessionId).search(this.main.tree(),p.query);
-      case 'DOM.getSearchResults': return this.#dom(sessionId).results(p,this.#updates(sessionId));
+      case 'DOM.getSearchResults': {
+        const res = await this.#dom(sessionId).results(p,this.#updates(sessionId));
+        for (const id of res.nodeIds) this.#recordDom(sessionId, this.#frameOf({nodeId:id}), [id]);
+        return res;
+      }
       case 'DOM.discardSearchResults': return this.#dom(sessionId).discard(p.searchId);
       case 'DOM.markUndoableState': return this.#dom(sessionId).mark();
       case 'DOM.undo': case 'DOM.redo': return this.#dom(sessionId).replay(name);
@@ -1399,16 +2030,28 @@ export class Page {
       case 'DOM.removeNode': case 'DOM.moveTo':
         return this.#dom(sessionId).edit(this.#frameOf(p),name,p);
       case 'DOM.getNodeStackTraces': {
-        const {epoch,creation} = await this.#call(this.#frameOf(p),method,p);
+        const frame = this.#frameOf(p);
+        const {epoch,creation} = await this.#call(frame,method,p);
         const tracked = this.#traceRanges.get(sessionId)?.some(r => epoch >= r.start && epoch < r.end);
+        if (tracked && creation) this.fixStackTrace(frame, creation);
         return tracked ? {creation} : {};
       }
       case 'DOM.setNodeStackTracesEnabled': return this.#traceNodes(sessionId, !!p.enable);
-      case 'DOM.getDocument':
+      case 'DOM.getDocument': {
+        const frame = this.#frameOf(p);
+        const depth = p.depth ?? 2, pierce = !!p.pierce;
+        const result = await this.#call(frame, method, p);
+        await this.#attachContentDocs(frame, result.root, depth, pierce);
+        this.#recordDom(sessionId, frame, [result.root]);
+        await this.#updates(sessionId).expose(frame, [result.root]);
+        return result;
+      }
       case 'DOM.querySelector': case 'DOM.querySelectorAll': case 'DOM.requestNode': {
         const frame = this.#frameOf(p);
         const result = await this.#call(frame, method, p);
-        await this.#updates(sessionId).expose(frame,result.nodeIds ?? [result.root ?? result.nodeId]);
+        const nodes = result.nodeIds ?? [result.nodeId];
+        this.#recordDom(sessionId, frame, nodes);
+        await this.#updates(sessionId).expose(frame, nodes);
         return result;
       }
       case 'DOM.getNodeForLocation': {
@@ -1420,6 +2063,8 @@ export class Page {
         if (!Number.isInteger(depth) || depth === 0 || depth < -1) throw new Error('Invalid depth');
         const frame = this.#frameOf(p);
         const {node} = await this.#call(frame, 'DOM.describeNode', {...p, depth});
+        await this.#attachContentDocs(frame, node, depth, !!p.pierce);
+        this.#recordDom(sessionId, frame, [node]);
         await this.#updates(sessionId).expose(frame,[node]);
         this.browser.send({sessionId, method:'DOM.setChildNodes', params:{parentId:node.nodeId, nodes:node.children ?? []}});
         return {};
@@ -1449,40 +2094,67 @@ export class Page {
         return result;
       }
       case 'DOM.getFlattenedDocument': {
-        const {root} = await this.#call(this.main, 'DOM.getDocument', p);
+        const depth = p.depth ?? -1, pierce = !!p.pierce;
+        const {root} = await this.#call(this.main, 'DOM.getDocument', { depth, pierce });
+        await this.#attachContentDocs(this.main, root, depth, pierce);
+        this.#recordDom(sessionId, this.main, [root]);
         await this.#updates(sessionId).expose(this.main,[root]);
         // CDP lists descendants before their parent, in tree order.
         const nodes = [], stack = [root];
         while (stack.length) {
           const node = stack.pop();
-          if (node.children?.length) {
-            const children = node.children;
-            delete node.children;
+          const subs = [];
+          if (node.children?.length) { subs.push(...node.children); delete node.children; }
+          if (pierce && node.shadowRoots?.length) { subs.push(...node.shadowRoots); }
+          if (pierce && node.templateContent) { subs.push(node.templateContent); }
+          if (pierce && node.contentDocument) { subs.push(node.contentDocument); }
+          if (subs.length && !node.__flattened) {
+            node.__flattened = true;
             stack.push(node);
-            for (let i=children.length-1; i>=0; i--) stack.push(children[i]);
-          } else nodes.push(node);
+            for (let i=subs.length-1; i>=0; i--) stack.push(subs[i]);
+          } else {
+            delete node.__flattened;
+            nodes.push(node);
+          }
         }
         return {nodes};
       }
       case 'DOM.pushNodeByPathToFrontend': {
         const path = p.path.split(',');
         if (path.length % 2) throw new Error('No node found for given path');
-        let {root:node} = await this.#call(this.main, 'DOM.getDocument', {depth:1});
+        let curFrame = this.main;
+        let {root:node} = await this.#call(curFrame, 'DOM.getDocument', {depth:1, pierce:true});
+        await this.#attachContentDocs(curFrame, node, 1, true);
         for (let i=0; i<path.length; i+=2) {
-          if (i) ({node} = await this.#call(this.main, 'DOM.describeNode', {nodeId:node.nodeId, depth:1}));
-          const children = (node.children ?? []).filter(n => n.nodeType !== 3 || n.nodeValue.trim());
-          node = children[Number(path[i])];
-          if (!node || node.nodeName !== path[i+1]) throw new Error('No node found for given path');
+          if (i) {
+            ({node} = await this.#call(curFrame, 'DOM.describeNode', {nodeId:node.nodeId, depth:1, pierce:true}));
+            await this.#attachContentDocs(curFrame, node, 1, true);
+          }
+          const idx = path[i], want = path[i+1];
+          if (idx === 'a' && (want === '#document-fragment' || want === 'shadowRoot')) {
+            node = node.shadowRoots?.[0];
+          } else if (idx === 'd' && want === '#document' && node.contentDocument) {
+            curFrame = [...this.#frames.values()].find(x => x.id === node.frameId) ?? curFrame;
+            node = node.contentDocument;
+          } else {
+            const children = (node.children ?? []).filter(n => n.nodeType !== 3 || n.nodeValue.trim());
+            node = children[Number(idx)];
+            if (!node || node.nodeName !== want) throw new Error('No node found for given path');
+          }
+          if (!node) throw new Error('No node found for given path');
         }
-        await this.#updates(sessionId).expose(this.main,[node.nodeId]);
+        this.#recordDom(sessionId, curFrame, [node.nodeId]);
+        await this.#updates(sessionId).expose(curFrame,[node.nodeId]);
         return {nodeId:node.nodeId};
       }
       case 'DOM.pushNodesByBackendIdsToFrontend': {
         const nodeIds = [];
         for (const backendNodeId of p.backendNodeIds) {
           try {
-            const {nodeId} = await this.#call(this.#frameOf({backendNodeId}), 'DOM.requestNode', {backendNodeId});
-            await this.#updates(sessionId).expose(this.#frameOf({nodeId}),[nodeId]);
+            const f = this.#frameOf({backendNodeId});
+            const {nodeId} = await this.#call(f, 'DOM.requestNode', {backendNodeId});
+            this.#recordDom(sessionId, f, [nodeId]);
+            await this.#updates(sessionId).expose(f,[nodeId]);
             nodeIds.push(nodeId);
           } catch (error) {
             if (!/find node|No node/.test(error.message)) throw error;
@@ -1505,10 +2177,8 @@ export class Page {
       }
       case 'DOM.describeNode': {
         const frame = this.#frameOf(p), r = await this.#call(frame, method, p);
-        const { frameKey, ...node } = r.node;
-        const child = frame.children.get(frameKey);
-        if (child) node.frameId = child.id;
-        else if (node.nodeType === 9 || node.nodeName === 'HTML') node.frameId = frame.id;
+        const node = await this.#attachContentDocs(frame, r.node, p.depth ?? 0, !!p.pierce);
+        if (!node.frameId && (node.nodeType === 9 || node.nodeName === 'HTML')) node.frameId = frame.id;
         return { node };
       }
       case 'DOM.getFrameOwner': {
@@ -1605,6 +2275,30 @@ export class Page {
       case 'Performance.getMetrics': return { metrics: [] };
     }
     if (STUBS.has(method)) return {};
+    if (method === 'Input.dispatchTouchEvent') {
+      const pts = Array.isArray(p.touchPoints) ? p.touchPoints : [];
+      let frame = this.#touchFrame?.engine ? this.#touchFrame : null;
+      if (!frame && p.type === 'touchStart' && pts.length) {
+        const hit = await this.main.hit(pts[0].x, pts[0].y);
+        frame = this.#touchFrame = hit.frame;
+      }
+      if (!frame) frame = this.focused.engine ? this.focused : this.main;
+      if (p.type === 'touchStart') this.#touchActive += pts.length;
+      else if (p.type === 'touchCancel') { this.#touchActive = 0; this.#touchFrame = null; }
+      else if (p.type === 'touchEnd') {
+        this.#touchActive = pts.length ? Math.max(0, this.#touchActive - pts.length) : 0;
+        if (!this.#touchActive) this.#touchFrame = null;
+      }
+      let mapped = p;
+      if (!frame.main && pts.length) {
+        const flat = pts.flatMap(pt => [pt.x, pt.y]);
+        const local = await frame.mapPoints(flat, true);
+        mapped = { ...p, touchPoints: pts.map((pt, i) => ({ ...pt, x: local[i * 2], y: local[i * 2 + 1] })) };
+      }
+      const result = await frame.call(method, mapped);
+      this.main.refreshTitle();
+      return result;
+    }
     if (domain === 'Input') {
       const result = await (this.focused.engine ? this.focused : this.main).call(method, p);
       this.main.refreshTitle(); // scripts may have changed the title

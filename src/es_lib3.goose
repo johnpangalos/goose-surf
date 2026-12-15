@@ -682,6 +682,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             let p, ok = promise_for_ctor(es, this);
             if !ok { return v_undef(), false; }
             promise_reject(es, p, a0);
+            debug_pause_rejection(es, p, a0);
             return v_obj(p), true;
         },
         906, 907, 909 => {
@@ -811,7 +812,8 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             if es.objs[rec].a != 0 { return v_undef(), true; }
             es.objs[rec].a = 1;
             let p = es.objs[f].b;
-            if id == 920 { promise_resolve_val(es, p, a0); } else { promise_reject(es, p, a0); }
+            if id == 920 { promise_resolve_val(es, p, a0); }
+            else { promise_reject(es, p, a0); debug_pause_rejection(es, p, a0); }
             return v_undef(), true;
         },
         _ => { return v_undef(), true; },
@@ -1040,6 +1042,7 @@ recursive fn proxy_has(es: Es&, p: i64, key: i64) -> bool, bool {
 }
 
 recursive fn delete_result(es: Es&, p: i64, key: i64) -> bool, bool {
+    if es.objs[p].cls == OC_WASM_OBJ { return false, throw_type(es, "Cannot delete property of WebAssembly object"); }
     if es.objs[p].cls != OC_PROXY { return delete_prop(es, p, key), true; }
     let handler = es.objs[p].b;
     let target = es.objs[p].a;
@@ -1243,6 +1246,7 @@ recursive fn is_extensible(es: Es&, o: i64) -> bool, bool {
 }
 
 recursive fn prevent_extensions(es: Es&, o: i64) -> bool, bool {
+    if es.objs[o].cls == OC_WASM_OBJ { return false, true; }
     if es.objs[o].cls != OC_PROXY { es.objs[o].extensible = false; return true, true; }
     let target = es.objs[o].a;
     let handler = es.objs[o].b;
@@ -1277,7 +1281,7 @@ recursive fn set_prototype(es: Es&, o: i64, v: Val) -> bool, bool {
     }
     let next = if v.k == VK_OBJ { v.r as i64 } else { -1 };
     if es.objs[o].proto == next { return true, true; }
-    if !es.objs[o].extensible || o == P_OBJECT { return false, true; }
+    if !es.objs[o].extensible || es.objs[o].immutable_proto || o == P_OBJECT { return false, true; }
     if es.objs[o].proto < 0 {
         for r in 1..es.realms.len {
             if o == intrinsic_in(es, r, P_OBJECT) { return false, true; }
@@ -1417,7 +1421,7 @@ fn make_time(y: f64, mo: f64, d: f64, h: f64, mi: f64, s: f64, ms: f64) -> f64 {
     let days = days_from_civil(ym, mn + 1, 1) as f64 + trunc_f(d) - 1.0;
     let t = days * 86400000.0 + trunc_f(h) * 3600000.0 + trunc_f(mi) * 60000.0 + trunc_f(s) * 1000.0 + trunc_f(ms);
     if abs(t) > 8.64e15 { return 0.0 / 0.0; }
-    return t;
+    return t + 0.0;
 }
 struct DateParts { y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64, ms: i64, wd: i64 }
 fn date_parts(t: f64) -> DateParts {
@@ -1625,7 +1629,7 @@ recursive fn native_date(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 let pv, ok2 = to_primitive(es, a0, 0);
                 if !ok2 { return v_undef(), false; }
                 if pv.k == VK_STR { t = date_parse(es, pv.r); }
-                else { let n, ok3 = to_number(es, pv); if !ok3 { return v_undef(), false; } t = n; if abs(t) > 8.64e15 { t = 0.0 / 0.0; } else { t = trunc_f(t); } }
+                else { let n, ok3 = to_number(es, pv); if !ok3 { return v_undef(), false; } t = n; if abs(t) > 8.64e15 { t = 0.0 / 0.0; } else { t = trunc_f(t) + 0.0; } }
             }
         } else if argc > 1 {
             let pb = es.sp;

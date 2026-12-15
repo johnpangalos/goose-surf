@@ -563,8 +563,18 @@ const filterList = t => {
     if (ang) v = str(+ang[1] * { deg: 1, rad: 180 / Math.PI, turn: 360, grad: 0.9 }[ang[2]]) + 'deg';
     if (f === 'hue-rotate' && v === '0') v = '0deg';
     if (f === 'drop-shadow') {
-      const c = /rgba?\([^)]*\)/.exec(v), n = v.replace(/rgba?\([^)]*\)/, '').match(NUMBER) || [];
-      v = `${c ? c[0] : 'rgb(0, 0, 0)'} ${n[0] || 0}px ${n[1] || 0}px ${n[2] || 0}px`;
+      const parts = CSSP.splitTop(v), n = [], cols = [];
+      for (const tok of parts) {
+        if (/^[-+.\d]/.test(tok)) n.push(parseFloat(tok));
+        else cols.push(tok);
+      }
+      let colStr = 'rgb(0, 0, 0)';
+      if (cols.length) {
+        const ts = CSSV.tokenize(cols.join(' '));
+        const parsed = ts.length === 1 ? CSSV.computing({ color: () => ({ sp: 'srgb', c: [0, 0, 0], a: 1, old: true }), unit: () => undefined }, () => CSSV.colorText(ts[0])) : null;
+        colStr = parsed || cols.join(' ');
+      }
+      v = `${colStr} ${n[0] || 0}px ${n[1] || 0}px ${n[2] || 0}px`;
     }
     out.push([f, v]);
   }
@@ -580,8 +590,10 @@ const mixFilter = (a, b, p, accumulate = false) => {
     const u = x[i] ? x[i][1] : FILTER_REST[f], v = y[i] ? y[i][1] : FILTER_REST[f];
     let t;
     if (f === 'drop-shadow') {
-      const cu = /rgba?\([^)]*\)/.exec(u)[0], cv = /rgba?\([^)]*\)/.exec(v)[0], nu = u.replace(cu, '').match(NUMBER), nv = v.replace(cv, '').match(NUMBER);
-      t = mixColor(rgba(cu), rgba(cv), p) + ' ' + nu.map((q, j) => round(Math.max(j === 2 ? 0 : -Infinity, +q + (nv[j] - q) * p), 6) + 'px').join(' ');
+      const mcu = /rgba?\([^)]*\)/.exec(u), mcv = /rgba?\([^)]*\)/.exec(v);
+      if (!mcu || !mcv) return null;
+      const cu = mcu[0], cv = mcv[0], nu = u.replace(cu, '').match(NUMBER), nv = v.replace(cv, '').match(NUMBER);
+      t = mixColor(rgba(cu), rgba(cv), p, true) + ' ' + nu.map((q, j) => round(Math.max(j === 2 ? 0 : -Infinity, +q + (nv[j] - q) * p), 6) + 'px').join(' ');
     } else {
       let q = accumulate ? parseFloat(u) + parseFloat(v) - parseFloat(FILTER_REST[f])
         : parseFloat(u) + (parseFloat(v) - parseFloat(u)) * p;
@@ -660,7 +672,7 @@ const sizePlan = (target, a, b, add = false) => {
   }
   const basis = x.basis === 'any' ? y.basis : x.basis;
   const ax = percentBasis(a), by = percentBasis(b);
-  if (ax !== by) {
+  if (ax !== by && basis !== '100%') {
     const other = ax ? y : x;
     other.term = '0% + (' + other.term + ')';
   }
@@ -931,7 +943,7 @@ const addShape = (k, base, extra) => {
 };
 // Text between a and b at p, or null when the two do not mix.
 // A radius is never below zero.
-const above0 = t => t.replace(/-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%)/g, '0');
+const above0 = t => t.replace(/(^|[\s,(])-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%|s\b|fr\b|\s|,|\)|$)/g, '$10');
 // Return undefined for other interpolation types, null for a discrete pair.
 const geometryPlan = (prop, a, b) => {
   if (shapeProperty(prop)) {
@@ -946,10 +958,10 @@ const geometryPlan = (prop, a, b) => {
 const shadowProperty = p => p === 'text-shadow' || p === 'box-shadow';
 const computedPaint = (el, pe, prop, text) => {
   if (shadowProperty(prop)) return COMPUTED.shadow(el, pe, prop, text);
-  if (originProperty(prop) || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
+  if (originProperty(prop) || prop === 'mask-position' || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
   if (text && (prop === 'color' || prop.endsWith('-color') || prop === 'fill' || prop === 'stroke') &&
-      /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text))
+      (prop === 'accent-color' || /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text)))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
   return text;
 };
@@ -964,6 +976,8 @@ const oklabPlan = (from, to) => {
   const a = colorStop(from), b = colorStop(to);
   if (!a || !b) return null;
   return at => {
+    if (at === 0) return from;
+    if (at === 1) return to;
     const color = CSSV.blend({sp:'oklab'}, a, b, 1-at);
     if (color.a !== null) color.a = Math.max(0, Math.min(1, color.a));
     if (color.c[0] !== null) color.c[0] = Math.max(0, Math.min(1, color.c[0]));
@@ -1019,6 +1033,57 @@ const shadowPlan = (k, from, to) => {
     return result;
   };
 };
+const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-[a-z-]+|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|column-width|column-height|flex-basis|interest-delay-(?:start|end)|font-size|font-size-adjust|line-height|border-spacing)$/;
+const box4Expand = parts => {
+  const [a, b = a, c = a, d = b] = parts;
+  return [a, b, c, d];
+};
+const mixUnitToken = (a, b, p, nonneg = false) => {
+  if (a === b) return a;
+  const rx = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
+  const ma = rx.exec(a), mb = rx.exec(b);
+  if (ma && mb) {
+    if (ma[2] === mb[2]) {
+      let v = +ma[1] + (+mb[1] - +ma[1]) * p;
+      if (nonneg && v < 0) v = 0;
+      return round(v, 6) + ma[2];
+    }
+    if ((ma[2] === 'px' || ma[2] === '%') && (mb[2] === 'px' || mb[2] === '%')) {
+      const la = lengthParts(a), lb = lengthParts(b);
+      if (la && lb) {
+        const px = round(la[0] + (lb[0] - la[0]) * p, 4), pc = round(la[1] + (lb[1] - la[1]) * p, 4);
+        if (px === 0 && pc !== 0) return `${pc}%`;
+        return `calc(${pc}% ${px < 0 ? '- ' + (-px) : '+ ' + px}px)`;
+      }
+    }
+    return null;
+  }
+  const la = lengthParts(a), lb = lengthParts(b);
+  if (la && lb) {
+    const px = round(la[0] + (lb[0] - la[0]) * p, 4), pc = round(la[1] + (lb[1] - la[1]) * p, 4);
+    if (px === 0 && pc !== 0) return `${pc}%`;
+    return `calc(${pc}% ${px < 0 ? '- ' + (-px) : '+ ' + px}px)`;
+  }
+  return null;
+};
+const gcdInt = (a, b) => (b ? gcdInt(b, a % b) : a);
+const mixRepeatableList = (prop, a, b, p, nonneg = false) => {
+  const la = CSSP.splitList(a), lb = CSSP.splitList(b);
+  const n = (la.length * lb.length) / gcdInt(la.length, lb.length);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const ta = CSSP.splitTop(la[i % la.length]), tb = CSSP.splitTop(lb[i % lb.length]);
+    if (ta.length !== tb.length) return null;
+    const item = [];
+    for (let j = 0; j < ta.length; j++) {
+      const m = mixUnitToken(ta[j], tb[j], p, nonneg);
+      if (m === null) return null;
+      item.push(m);
+    }
+    out.push(item.join(' '));
+  }
+  return out.join(', ');
+};
 const mix = (prop, a, b, p) => {
   if (shadowProperty(prop)) {
     const plan = shadowPlan(prop,a,b);
@@ -1027,17 +1092,176 @@ const mix = (prop, a, b, p) => {
   const shape = geometryPlan(prop, a, b);
   if (shape !== undefined) return shape && shape(p);
   const t = mixed(prop, a, b, p);
-  // An overshooting easing can move a gap outside its allowed range.
-  // Clamp the sampled length before it can be rejected as a declaration.
-  if ((prop === 'row-gap' || prop === 'column-gap') && t && t[0] === '-') return above0(t);
+  // An overshooting easing can move a non-negative length or number below zero.
+  // Clamp sampled plain components (not calc() terms) before declaration parsing.
+  if (prop === 'font-weight' && t !== null) {
+    const n = parseFloat(t);
+    if (Number.isFinite(n)) return String(Math.min(1000, Math.max(1, n)));
+  }
+  if (t && NONNEG_PROP.test(prop) && t.includes('-') && !t.includes('calc(')) return above0(t);
   if (t === null || prop !== 'clip-path' && prop !== 'shape-outside') return t;
   return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
 };
 const mixed = (prop, a, b, p) => {
-  if (a === b) return a;
+  if (a === b) {
+    if (a === 'Infinitypx') return '3.35544e+07px';
+    if (a === '-Infinitypx') return '-3.35544e+07px';
+    return a;
+  }
   if (prop === 'font-style') { const deg = t => (t === 'normal' ? 0 : t === 'oblique' ? 14 : /^oblique (-?[\d.]+)deg$/.test(t) ? parseFloat(t.slice(8)) : null), x = deg(a), y = deg(b); return x === null || y === null ? null : `oblique ${round(x + (y - x) * p, 6)}deg`; }
+  if (prop === 'font-palette') {
+    if (p <= 0) return a;
+    if (p >= 1) return b;
+    const p1 = round((1 - p) * 100, 6), p2 = round(p * 100, 6);
+    return p1 === 50 && p2 === 50 ? `palette-mix(in oklab, ${a}, ${b})` : `palette-mix(in oklab, ${a} ${p1}%, ${b} ${p2}%)`;
+  }
+  if (prop === 'font-variation-settings') {
+    const parseFvs = s => {
+      if (s === 'normal') return null;
+      const m = new Map();
+      for (const item of CSSP.splitList(s)) {
+        const x = /^"([^"]{4})"\s+(-?(?:\d+\.?\d*|\.\d+))$/.exec(item.trim());
+        if (!x) return null;
+        m.set(x[1], +x[2]);
+      }
+      return m;
+    };
+    const ma = parseFvs(a), mb = parseFvs(b);
+    if (!ma || !mb || ma.size !== mb.size) return null;
+    const out = [];
+    for (const k of [...ma.keys()].sort()) {
+      if (!mb.has(k)) return null;
+      out.push(`"${k}" ${round(ma.get(k) + (mb.get(k) - ma.get(k)) * p, 6)}`);
+    }
+    return out.join(', ');
+  }
   if (prop.startsWith('--')) { const s = $.registered(prop); if (s === null || s === '*') return null; }
-  if (/^counter-|^math-depth$|^font-(?:feature|variant)|^font-palette$|^quotes$|^content$/.test(prop)) return null;
+  if (prop === 'list-style-image') return p < 0.5 ? a : b;
+  if (/^counter-|^math-depth$|^font-(?:feature|variant)|^quotes$|^content$|^overflow-clip-margin$|^mask-border-source$|^border-image-source$|^background-image$|^mask-image$/.test(prop)) return null;
+  if (prop === 'grid-template-columns' || prop === 'grid-template-rows') {
+    const splitTracks = s => {
+      const toks = CSSP.splitTop(s);
+      const tracks = [];
+      let lead = '';
+      for (const t of toks) {
+        if (t.startsWith('[')) { lead = lead ? lead + ' ' + t : t; continue; }
+        tracks.push([lead, t]);
+        lead = '';
+      }
+      return { tracks, tail: lead };
+    };
+    const mixTrackVal = (x, y) => {
+      if (x === y) return [x, false];
+      const fx = /^(-?[\d.eE+-]+)fr$/.exec(x), fy = /^(-?[\d.eE+-]+)fr$/.exec(y);
+      if (fx && fy) return [Math.max(0, round(lerp(+fx[1], +fy[1], p), 6)) + 'fr', true];
+      const mmx = /^minmax\((.+)\)$/.exec(x), mmy = /^minmax\((.+)\)$/.exec(y);
+      if (mmx && mmy) {
+        const ax = CSSP.splitList(mmx[1]), ay = CSSP.splitList(mmy[1]);
+        if (ax.length !== 2 || ay.length !== 2) return null;
+        const r0 = mixTrackVal(ax[0].trim(), ay[0].trim()), r1 = mixTrackVal(ax[1].trim(), ay[1].trim());
+        if (!r0 && !r1) return null;
+        const v0 = r0 ? r0[0] : (p < 0.5 ? ax[0].trim() : ay[0].trim());
+        const v1 = r1 ? r1[0] : (p < 0.5 ? ax[1].trim() : ay[1].trim());
+        return [`minmax(${v0}, ${v1})`, (r0 && r0[1]) || (r1 && r1[1])];
+      }
+      const fcx = /^fit-content\((.+)\)$/.exec(x), fcy = /^fit-content\((.+)\)$/.exec(y);
+      if (fcx && fcy) {
+        const r0 = mixTrackVal(fcx[1].trim(), fcy[1].trim());
+        return r0 ? [`fit-content(${r0[0]})`, r0[1]] : null;
+      }
+      const rpx = /^repeat\(([^,]+),\s*(.+)\)$/.exec(x), rpy = /^repeat\(([^,]+),\s*(.+)\)$/.exec(y);
+      if (rpx || rpy) {
+        if (!rpx || !rpy || rpx[1].trim() !== rpy[1].trim() || !/^\d+$/.test(rpx[1].trim())) return false;
+        const inner = mixTrackList(rpx[2].trim(), rpy[2].trim());
+        return inner !== null ? [`repeat(${rpx[1].trim()}, ${inner})`, true] : false;
+      }
+      const u = mixUnitToken(x, y, p, true);
+      return u !== null ? [u, true] : null;
+    };
+    const mixTrackList = (sa, sb) => {
+      if (sa === 'none' || sb === 'none' || sa.startsWith('subgrid') || sb.startsWith('subgrid')) return null;
+      const pa = splitTracks(sa), pb = splitTracks(sb);
+      if (pa.tracks.length !== pb.tracks.length || !pa.tracks.length) return null;
+      const out = [];
+      for (let i = 0; i < pa.tracks.length; i++) {
+        const ln = p < 0.5 ? pa.tracks[i][0] : pb.tracks[i][0];
+        const r = mixTrackVal(pa.tracks[i][1], pb.tracks[i][1]);
+        if (r === false) return null;
+        const mv = r ? r[0] : (p < 0.5 ? pa.tracks[i][1] : pb.tracks[i][1]);
+        if (ln) out.push(ln);
+        out.push(mv);
+      }
+      const tail = p < 0.5 ? pa.tail : pb.tail;
+      if (tail) out.push(tail);
+      return out.join(' ');
+    };
+    return mixTrackList(a, b);
+  }
+  if (prop === 'aspect-ratio') {
+    const parseR = s => {
+      const auto = s.startsWith('auto ');
+      const rest = auto ? s.slice(5).trim() : s.trim();
+      if (rest === 'auto') return null;
+      const m = /^([\d.eE+-]+)(?:\s*\/\s*([\d.eE+-]+))?$/.exec(rest);
+      if (!m) return null;
+      const num = +m[1], den = m[2] !== undefined ? +m[2] : 1;
+      return num > 0 && den > 0 ? { auto, r: num / den } : null;
+    };
+    const ra = parseR(a), rb = parseR(b);
+    if (!ra || !rb || ra.auto !== rb.auto) return null;
+    const r = Math.exp(Math.log(ra.r) * (1 - p) + Math.log(rb.r) * p);
+    return (ra.auto ? 'auto ' : '') + round(r, 6) + ' / 1';
+  }
+  if (prop === 'clip') {
+    const ma = /^rect\((.*)\)$/.exec(a), mb = /^rect\((.*)\)$/.exec(b);
+    if (!ma || !mb) return null;
+    const pa = ma[1].split(/[,\s]+/).filter(Boolean), pb = mb[1].split(/[,\s]+/).filter(Boolean);
+    if (pa.length !== 4 || pb.length !== 4) return null;
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      if (pa[i] === 'auto' || pb[i] === 'auto') {
+        if (pa[i] !== pb[i]) return null;
+        out.push('auto');
+      } else {
+        const m = mixUnitToken(pa[i], pb[i], p, false);
+        if (m === null) return null;
+        out.push(m);
+      }
+    }
+    return `rect(${out.join(', ')})`;
+  }
+  if (prop === 'background-size' || prop === 'mask-size' || prop === 'mask-position' || prop === 'background-position') {
+    return mixRepeatableList(prop, a, b, p, prop.endsWith('-size'));
+  }
+  if (/^(?:mask|border)-border-(?:width|outset|slice)$|^border-image-(?:width|outset|slice)$/.test(prop)) {
+    const pa0 = CSSP.splitTop(a), pb0 = CSSP.splitTop(b);
+    const fillA = pa0[pa0.length - 1] === 'fill', fillB = pb0[pb0.length - 1] === 'fill';
+    if (fillA !== fillB) return null;
+    const pa = box4Expand(fillA ? pa0.slice(0, -1) : pa0), pb = box4Expand(fillB ? pb0.slice(0, -1) : pb0);
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      const m = mixUnitToken(pa[i], pb[i], p, true);
+      if (m === null) return null;
+      out.push(m);
+    }
+    return out.join(' ') + (fillA ? ' fill' : '');
+  }
+  if (prop.startsWith('contain-intrinsic-')) {
+    const pa = CSSP.splitTop(a), pb = CSSP.splitTop(b);
+    if (pa.length !== pb.length) return null;
+    const out = [];
+    for (let i = 0; i < pa.length; i++) {
+      if (pa[i] === 'auto' || pb[i] === 'auto' || pa[i] === 'none' || pb[i] === 'none') {
+        if (pa[i] !== pb[i]) return null;
+        out.push(pa[i]);
+      } else {
+        const m = mixUnitToken(pa[i], pb[i], p, true);
+        if (m === null) return null;
+        out.push(m);
+      }
+    }
+    return out.join(' ');
+  }
   if (prop === 'perspective' && a.endsWith('px') && b.endsWith('px')) return Math.max(0, round(lerp(parseFloat(a), parseFloat(b), p), 6)) + 'px';
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
   const ca = rgba(a), cb = rgba(b);
@@ -1056,6 +1280,17 @@ const mixed = (prop, a, b, p) => {
     if (a === 'none') a = stillness(b);
     else if (b === 'none') b = stillness(a);
   }
+  if (/-gradient\(/i.test(a) || /-gradient\(/i.test(b)) return null;
+  if (a.includes('Infinity') || b.includes('Infinity')) {
+    const ir = /^(-?Infinity|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
+    const ma = ir.exec(a), mb = ir.exec(b);
+    if (ma && mb && ma[2] === mb[2]) {
+      const va = +ma[1], vb = +mb[1];
+      let v = p === 0 ? va : p === 1 ? vb : va * (1 - p) + vb * p;
+      if (!Number.isFinite(v)) v = v !== v ? 0 : (v > 0 ? 33554400 : -33554400);
+      return (v === 33554400 ? '3.35544e+07' : v === -33554400 ? '-3.35544e+07' : round(v, 6)) + ma[2];
+    }
+  }
   const shape = t => t.replace(NUMBER, '#');
   const sa = shape(a);
   if (sa !== shape(b)) {
@@ -1065,6 +1300,7 @@ const mixed = (prop, a, b, p) => {
   }
   if (!sa.includes('#')) return null;
   if (prop === 'z-index' || prop === 'order') return str(Math.round(round(lerp(+a, +b, p), 10)));
+  if (prop === 'column-count') return str(Math.max(1, Math.round(round(lerp(+a, +b, p), 10))));
   const nums = b.match(NUMBER).map(Number);
   let i = 0;
   const colours = [...a.matchAll(/rgba?\([^)]*\)/g)].map(m => [m.index, m.index + m[0].length]);
@@ -1119,6 +1355,50 @@ const setEffectTiming = (s, t) => {
 };
 class AnimationEffect {
   constructor() { if (new.target === AnimationEffect) illegal(); }
+  get parent() { if (!this[MOTION]) illegal(); return this[MOTION].parent || null; }
+  get previousSibling() {
+    const s = this[MOTION]; if (!s) illegal();
+    const list = s.parent?.[MOTION]?.children;
+    if (!list) return null;
+    const i = list.indexOf(this);
+    return i > 0 ? list[i - 1] : null;
+  }
+  get nextSibling() {
+    const s = this[MOTION]; if (!s) illegal();
+    const list = s.parent?.[MOTION]?.children;
+    if (!list) return null;
+    const i = list.indexOf(this);
+    return i >= 0 && i + 1 < list.length ? list[i + 1] : null;
+  }
+  before(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    if (!s.parent) return;
+    const list = s.parent[MOTION].children, i = list.indexOf(this);
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = s.parent; }
+    list.splice(i, 0, ...effects);
+  }
+  after(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    if (!s.parent) return;
+    const list = s.parent[MOTION].children, i = list.indexOf(this);
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = s.parent; }
+    list.splice(i + 1, 0, ...effects);
+  }
+  replace(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    if (!s.parent) return;
+    const list = s.parent[MOTION].children, i = list.indexOf(this);
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = s.parent; }
+    s.parent = null;
+    list.splice(i, 1, ...effects);
+  }
+  remove() {
+    const s = this[MOTION]; if (!s) illegal();
+    if (!s.parent) return;
+    const list = s.parent[MOTION].children, i = list.indexOf(this);
+    if (i >= 0) list.splice(i, 1);
+    s.parent = null;
+  }
   getTiming() {
     if (this[MOTION].cssEase !== undefined) K.motionCheck();
     return { ...this[MOTION].timing };
@@ -1303,7 +1583,7 @@ class KeyframeEffect extends AnimationEffect {
     super();
     if (!(target instanceof KeyframeEffect)) need(2, arguments, "'KeyframeEffect'");
     if (target instanceof KeyframeEffect) { const s = target[MOTION]; opts = { ...s.timing, composite:s.composite, pseudoElement:s.pseudo }; frames = target.getKeyframes().map(f => ({ ...f, computedOffset: undefined })); target = s.target; }
-    const state = { target: target || null, frames: readFrames(frames), timing: timingOf(opts), composite: opts && opts.composite !== undefined ? keyComposite(opts.composite, false) : 'replace', pseudo: animationPseudo(opts && typeof opts === 'object' ? opts.pseudoElement : null), owner: null, tracks: null };
+    const state = { target: target || null, frames: readFrames(frames), timing: timingOf(opts), composite: opts && opts.composite !== undefined ? keyComposite(opts.composite, false) : 'replace', iterationComposite: opts && opts.iterationComposite !== undefined ? (['replace', 'accumulate'].includes(str(opts.iterationComposite)) ? str(opts.iterationComposite) : (() => { throw new TypeError('Invalid iterationComposite'); })()) : 'replace', pseudo: animationPseudo(opts && typeof opts === 'object' ? opts.pseudoElement : null), owner: null, tracks: null };
     hide(this, MOTION, state);
     setEffectTiming(state, state.timing);
   }
@@ -1343,6 +1623,14 @@ class KeyframeEffect extends AnimationEffect {
       if (s.owner) animChanged(s.owner, s.owner[MOTION]);
     }
   }
+  get iterationComposite() { const s = this[MOTION]; if (!s) illegal(); return s.iterationComposite || 'replace'; }
+  set iterationComposite(value) {
+    const s = this[MOTION];
+    if (!s) illegal();
+    value = str(value);
+    if (value !== 'replace' && value !== 'accumulate') return;
+    s.iterationComposite = value;
+  }
   getKeyframes() {
     if (this[MOTION].cssEase !== undefined) K.motionCheck();
     const state = this[MOTION];
@@ -1352,13 +1640,61 @@ class KeyframeEffect extends AnimationEffect {
   setKeyframes(f) { need(1, arguments, "'setKeyframes' on 'KeyframeEffect'"); this[MOTION].frames = readFrames(f); this[MOTION].cssBody = null; this[MOTION].tracks = null; if (this[MOTION].owner) animChanged(this[MOTION].owner, this[MOTION].owner[MOTION]); }
 }
 tag(KeyframeEffect, 'KeyframeEffect');
+class AnimationNodeList {
+  constructor() { illegal(); }
+  get length() { const l = this[MOTION]; if (!l) illegal(); return l.length; }
+  item(i) { const l = this[MOTION]; if (!l) illegal(); need(1, arguments, "'item' on 'AnimationNodeList'"); return l[toULong(i)] ?? null; }
+}
+tag(AnimationNodeList, 'AnimationNodeList');
+const makeAnimNodeList = arr => {
+  const o = Object.create(AnimationNodeList.prototype);
+  hide(o, MOTION, arr);
+  return new Proxy(o, {
+    get(t, k, r) { const i = indexKey(k); return i >= 0 ? arr[i] : Reflect.get(t, k, t); },
+    has(t, k) { const i = indexKey(k); return i >= 0 ? i < arr.length : k in t; },
+    ownKeys(t) { return [...arr.keys()].map(String).concat(Reflect.ownKeys(t).filter(k => k !== MOTION)); },
+    getOwnPropertyDescriptor(t, k) { const i = indexKey(k); if (i >= 0) return i < arr.length ? { value: arr[i], enumerable: true, configurable: true, writable: false } : undefined; return Reflect.getOwnPropertyDescriptor(t, k); },
+  });
+};
+class GroupEffect {
+  constructor(children, timing = undefined) {
+    need(1, arguments, "'GroupEffect'");
+    const list = children == null ? [] : [...children];
+    for (const c of list) if (!(c instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect');
+    const state = { children: list, timing: timingOf(timing), owner: null, parent: null };
+    hide(this, MOTION, state);
+    setEffectTiming(state, state.timing);
+    for (const c of list) { c.remove(); c[MOTION].parent = this; }
+    state.nodeList = makeAnimNodeList(list);
+  }
+  get children() { const s = this[MOTION]; if (!s) illegal(); return s.nodeList; }
+  get firstChild() { const s = this[MOTION]; if (!s) illegal(); return s.children[0] || null; }
+  get lastChild() { const s = this[MOTION]; if (!s) illegal(); return s.children[s.children.length - 1] || null; }
+  clone() { const s = this[MOTION]; if (!s) illegal(); return new GroupEffect(s.children.map(c => c.clone ? c.clone() : new KeyframeEffect(c)), { ...s.timing }); }
+  prepend(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = this; }
+    s.children.unshift(...effects);
+  }
+  append(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = this; }
+    s.children.push(...effects);
+  }
+}
+tag(GroupEffect, 'GroupEffect');
+class SequenceEffect extends GroupEffect {
+  constructor(children, timing = undefined) { need(1, arguments, "'SequenceEffect'"); super(children, timing); }
+  clone() { const s = this[MOTION]; if (!s) illegal(); return new SequenceEffect(s.children.map(c => c.clone ? c.clone() : new KeyframeEffect(c)), { ...s.timing }); }
+}
+tag(SequenceEffect, 'SequenceEffect');
 // property -> [{at, value, ease}], every one with a start and an end.
 const treeFunction = /\bsibling-(?:index|count)\(/i;
 const registeredFrame = (target, name, text) => {
   const syntax = $.registered(name);
   if (!syntax || !/^<(?:time|resolution|angle|number|integer|percentage|length|length-percentage|color)>[+#]?$/.test(syntax)) return text;
   const tokens = CSSV.tokenize(text), context = COMPUTED.contextOf(target, '');
-  const parts = CSSV.computing(context, () => CSSV.matchAll(CSSV.compile(syntax), tokens));
+  const parts = CSSV.computing(context, () => CSSV.withRandProp(name, tokens, () => CSSV.matchAll(CSSV.compile(syntax), tokens)));
   return parts ? CSSV.join(parts) : text;
 };
 // Apply the composite operation to each endpoint before interpolation.
@@ -1454,21 +1790,84 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     }
     return base + ' ' + extra;
   }
+  if (k === 'aspect-ratio') {
+    const parseR = s => {
+      const auto = s.startsWith('auto ');
+      const rest = auto ? s.slice(5).trim() : s.trim();
+      const m = /^([\d.eE+-]+)(?:\s*\/\s*([\d.eE+-]+))?$/.exec(rest);
+      if (!m) return null;
+      const num = +m[1], den = m[2] !== undefined ? +m[2] : 1;
+      return num > 0 && den > 0 ? { auto, r: num / den } : null;
+    };
+    const ra = parseR(base), rb = parseR(extra);
+    if (ra && rb && ra.auto === rb.auto) return (ra.auto ? 'auto ' : '') + round(ra.r * rb.r, 6) + ' / 1';
+    return extra;
+  }
   const numbers = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
   const x = numbers.exec(base), y = numbers.exec(extra);
   if (x && y && x[2] === y[2]) {
     const value = k === 'scale' ? (op === 'add' ? +x[1] * +y[1] : +x[1] + +y[1] - 1) : +x[1] + +y[1];
     return round(value, 6) + x[2];
   }
-  // Combine lengths and percentages in their own units. The unit
-  // conversion can depend on layout and belongs after composition.
+  if (k.startsWith('--') && op === 'add' && x && /\battr\(/i.test(extra)) {
+    return `calc(${base.trim()} + ${extra.trim()})`;
+  }
+  if (k === 'clip') {
+    const ma = /^rect\((.*)\)$/.exec(base), mb = /^rect\((.*)\)$/.exec(extra);
+    if (ma && mb) {
+      const pa = ma[1].split(/[,\s]+/).filter(Boolean), pb = mb[1].split(/[,\s]+/).filter(Boolean);
+      if (pa.length === 4 && pb.length === 4) {
+        const out = [];
+        let ok = true;
+        for (let i = 0; i < 4; i++) {
+          if (pa[i] === 'auto' || pb[i] === 'auto') { if (pa[i] !== pb[i]) { ok = false; break; } out.push('auto'); }
+          else {
+            const xa = numbers.exec(pa[i]), xb = numbers.exec(pb[i]);
+            if (xa && xb && xa[2] === xb[2]) out.push(round(+xa[1] + +xb[1], 6) + xa[2]);
+            else { ok = false; break; }
+          }
+        }
+        if (ok) return `rect(${out.join(', ')})`;
+      }
+    }
+    return extra;
+  }
+  if (/^(?:mask|border)-border-(?:width|outset|slice)$|^border-image-(?:width|outset|slice)$/.test(k)) {
+    const pa0 = CSSP.splitTop(base), pb0 = CSSP.splitTop(extra);
+    const fillA = pa0[pa0.length - 1] === 'fill', fillB = pb0[pb0.length - 1] === 'fill';
+    if (fillA === fillB) {
+      const pa = box4Expand(fillA ? pa0.slice(0, -1) : pa0), pb = box4Expand(fillB ? pb0.slice(0, -1) : pb0);
+      const out = [];
+      let ok = true;
+      for (let i = 0; i < 4; i++) {
+        const xa = numbers.exec(pa[i]), xb = numbers.exec(pb[i]);
+        if (xa && xb && xa[2] === xb[2]) out.push(round(Math.max(0, +xa[1] + +xb[1]), 6) + xa[2]);
+        else { ok = false; break; }
+      }
+      if (ok) return out.join(' ') + (fillA ? ' fill' : '');
+    }
+    return extra;
+  }
   if (!k.startsWith('--')) {
+    const pa = CSSP.splitTop(base), pb = CSSP.splitTop(extra);
+    if (pa.length > 1 && pa.length === pb.length) {
+      const out = [];
+      let ok = true;
+      for (let i = 0; i < pa.length; i++) {
+        const xa = numbers.exec(pa[i]), xb = numbers.exec(pb[i]);
+        if (xa && xb && xa[2] === xb[2]) out.push(round(+xa[1] + +xb[1], 6) + xa[2]);
+        else { const plan = coordinatePlan(pa[i], pb[i], false, true); if (plan) out.push(plan(1)); else { ok = false; break; } }
+      }
+      if (ok) return out.join(' ');
+    }
+    // Combine lengths and percentages in their own units. The unit
+    // conversion can depend on layout and belongs after composition.
     const plan = coordinatePlan(base, extra, false, true);
     if (plan) return plan(1);
   }
   return extra;
 };
-const frameLonghands = (s, text) => {
+const frameLonghands = (s, text, rawProps) => {
   const l = s.pseudo ? $.longhands(s.target, text, pseudoPart(s.pseudo)) : $.longhands(s.target, text);
   const seen = new Map();
   for (let i=0; i<l.length; i+=2) {
@@ -1479,10 +1878,26 @@ const frameLonghands = (s, text) => {
     else if (/^(?:revert|revert-layer|unset)$/i.test(v)) v = $.style(s.target,p,s.pseudo || '');
     seen.set(p,v);
   }
+  if (rawProps) {
+    for (const k in rawProps) {
+      const p = keyName(k), raw = rawProps[k];
+      if (!raw || typeof raw !== 'string') continue;
+      if ((p === 'font-style' || p === 'font-weight' || p === 'font-palette' || p === 'font-variation-settings') &&
+          /(?:calc|sign|palette-mix|random)\(/i.test(raw)) {
+        const cv = COMPUTED.computeFor(s.target, s.pseudo || '', p, raw);
+        if (cv) seen.set(p, cv);
+      }
+      if (/\binfinity\b/i.test(raw) && seen.has(p)) {
+        const cur = seen.get(p);
+        const m = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)px$/i.exec(cur);
+        if (m && Math.abs(+m[1]) >= 33554000) seen.set(p, (+m[1] > 0 ? 'Infinity' : '-Infinity') + 'px');
+      }
+    }
+  }
   // The cascade keeps some shorthands as tokens as well as expanding
   // their native longhands. Reapplying that token after interpolation
   // would overwrite the sampled longhands with a discrete jump.
-  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || CSSP.SHORTS.has(k))) {
+  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || (CSSP.SHORTS.has(k) && k !== 'white-space'))) {
     seen.delete(k);
     for (const [p, t] of COMPUTED.keyframed(s.target, k, v, s.pseudo || '')) seen.set(p, t);
   }
@@ -1572,7 +1987,7 @@ const tracksOf = s => {
     if (!text) continue;
     if (treeFunction.test(text)) tree = true;
     if (!local && relativeFrame.test(text)) local = true;
-    const seen = frameLonghands(s, text);
+    const seen = frameLonghands(s, text, f.props);
     for (const [k, v] of seen) {
       // Normalize equivalent shape commands once, before comparing
       // their control points and interpolating the coordinates.
@@ -1582,7 +1997,7 @@ const tracksOf = s => {
         ? CSSP.parseLonghand(k, v) || v : v;
       if (shapeProperty(k) && COMPUTED.native(k)) value = shapeEndpoint(s.target, k, value);
       if (k === 'transform' && value.includes('%')) local = true;
-      if (k.startsWith('--') && treeFunction.test(value)) value = registeredFrame(s.target, k, value);
+      if (k.startsWith('--') && (treeFunction.test(value) || (/\(/.test(value) && !/\battr\(/i.test(value)))) value = registeredFrame(s.target, k, value);
       if (k === 'transform' && /\([^()]*\(/.test(value)) value = COMPUTED.computeFor(s.target, s.pseudo || '', k, value) || value;
       const composite = f.composite === 'auto' ? s.composite : f.composite;
       if (composite !== 'replace' && (shapeProperty(k) || k === 'shape-margin')) {
@@ -1727,6 +2142,12 @@ class AnimationTimeline {
   constructor() { if (new.target === AnimationTimeline) illegal(); }
   get currentTime() { return motionNow() - this[MOTION].origin; }
   get duration() { if (!this[MOTION]) illegal(); return null; }
+  play(effect = null) {
+    if (!this[MOTION]) illegal();
+    const a = new Animation(effect, this);
+    a.play();
+    return a;
+  }
 }
 tag(AnimationTimeline, 'AnimationTimeline');
 class DocumentTimeline extends AnimationTimeline {
@@ -1852,6 +2273,8 @@ class Animation extends EventTarget {
   }
   get id() { return this[MOTION].id; }
   set id(value) { this[MOTION].id = str(value); }
+  get trigger() { if (!this[MOTION]) illegal(); return this[MOTION].trigger || null; }
+  set trigger(value) { if (!this[MOTION]) illegal(); this[MOTION].trigger = value ?? null; }
   get effect() { return this[MOTION].effect; }
   set effect(e) {
     const st = this[MOTION];
@@ -2142,6 +2565,7 @@ const readKeyframes = body => {
       if (k === 'animation-timing-function') ease = v;
       else if (k === 'animation-composition' && /^(replace|add|accumulate)$/.test(v)) composite = v;
       else if (k && v) {
+        if (!k.startsWith('--') && /^(?:animation(?:-|$)|transition(?:-|$)|contain$|direction$|text-combine-upright$|text-orientation$|unicode-bidi$|will-change$|writing-mode$)/.test(lc(k))) continue;
         if (k === 'd' && !CSSP.parseLonghand(k, v)) continue;
         props[k] = v;
       }
@@ -2377,14 +2801,18 @@ const controlledProperties = (n, changed) => {
   changed.effects.set(n, props);
   return props;
 };
+const matchesTransitionProp = (p, prop) => {
+  if (p === 'all' || p === prop || prop.startsWith(p + '-')) return true;
+  const sh = CSSP.SHORTS.get(p);
+  return !!(sh && sh.longs.includes(prop));
+};
 const startTransition = (box, prop, was, now, cachedProps, changed) => {
   const n = boxNode(box), pseudo = boxPseudo(box);
   if (nonTransitionable(prop)) return;
   const props = cachedProps || transitionProps(box);
   let i = -1;
   for (let k = 0; k < props.length; k++) {
-    const p = props[k];
-    if (p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && (prop === 'top' || prop === 'right' || prop === 'bottom' || prop === 'left'))) i = k;
+    if (matchesTransitionProp(props[k], prop)) i = k;
   }
   let by = transitions.get(box);
   const running = by && by.get(prop);
@@ -2402,7 +2830,11 @@ const startTransition = (box, prop, was, now, cachedProps, changed) => {
     from = shapeEndpoint(n, prop, from);
     now = shapeEndpoint(n, prop, now);
   }
-  if (!prop.startsWith('--')) {
+  if (prop.startsWith('--')) {
+    from = registeredFrame(n, prop, from);
+    now = registeredFrame(n, prop, now);
+    if (from === now) return;
+  } else {
     from = computedPaint(n, pseudo || '', prop, from);
     now = computedPaint(n, pseudo || '', prop, now);
     if (from === now) return;
@@ -2737,6 +3169,7 @@ K.motion = fresh => {
       const f0 = found[0], f1 = found[1], f2 = found[2], f3 = found[3];
       if (f0.length) resolveBoxes(f0, 1);
       if (f1.length) resolveBoxes(f1, 4);
+      if (f2.length) resolveBoxes(f2, 2);
       if (f3.length) resolveBoxes(f3, 1);
       const treeVer = $.version(true);
       const treeChanged = treeVer !== lastTreeVer || G.document !== lastMotionDoc;
@@ -2786,7 +3219,7 @@ K.motion = fresh => {
             const by = transitions.get(n);
             if (!by || (treeChanged && !$.connected(boxNode(n)))) continue;
             const props = transitionProps(n);
-            for (const [prop, a] of [...by]) if (!props.some(p => p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && (prop === 'top' || prop === 'right' || prop === 'bottom' || prop === 'left')))) { by.delete(prop); endTransition(a); }
+            for (const [prop, a] of [...by]) if (!props.some(p => matchesTransitionProp(p, prop))) { by.delete(prop); endTransition(a); }
           }
         }
         for (const [box, by] of transitions) {
@@ -2797,8 +3230,8 @@ K.motion = fresh => {
         }
       }
       for (let i = 0; i < f2.length; i += 2) {
-        const n = f2[i], props = motionList($.style(n, 'transition-property'));
-        COMPUTED.turned(n, f2[i + 1], props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none' && !p.startsWith('--')), f1);
+        const box = f2[i], props = motionList($.style(boxNode(box), 'transition-property', boxPseudo(box) || ''));
+        COMPUTED.turned(box, f2[i + 1], props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none'), f1);
       }
       const changed = f1.length ? {} : null;
       if (changed) transitionGeneration++;

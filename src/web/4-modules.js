@@ -33,6 +33,7 @@ const resolveModule = (spec, base) => {
   if (!hit) throw new TypeError(`Failed to resolve module specifier "${spec}". Relative references must start with either "/", "./", or "../".`);
   return hit;
 };
+K.resolveImport = resolveModule;
 // A late debugger attachment can inspect recent scripts without
 // streaming page sources to the host during normal execution.
 let watchingScripts = false, sourceUnits = 0, scriptSerial = 0;
@@ -47,25 +48,90 @@ const rememberScript = (text, url, line, isModule = false) => {
   return entry.serial;
 };
 const newModule = url => ({ url, ns: Object.create(null, { [Symbol.toStringTag]: { value: 'Module' } }), reqs: [], deps: [], imports: [], exports: [], body: null, async: false, linked: false, ran: false, failure: null, waiting: undefined, loaded: undefined });
-const fillModule = (m, text, type) => {
+const isJsMime = e => /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/.test(e);
+const mimeEssence = headers => mimeOf({ list: lowerHeaders(headers || []) })?.essence || '';
+const moduleMimeOk = (headers, type) => {
+  if (type === 'text') return true;
+  const e = mimeEssence(headers);
+  if (!e) return false;
+  if (type === '%source') return e === 'application/wasm';
+  if (type === 'json') return e === 'application/json' || e === 'text/json' || e.endsWith('+json');
+  if (type === 'css') return e === 'text/css';
+  return isJsMime(e) || (type === undefined && e === 'application/wasm');
+};
+const wasmSources = new Map(); // url -> WebAssembly.Module
+const wasmReserved = s => s.startsWith('wasm:') || s.startsWith('wasm-js:');
+const compileWasmESM = (url, body) => {
+  let mod = wasmSources.get(url);
+  if (!mod) {
+    mod = new G.WebAssembly.Module(unpack(body), {
+      builtins: ['js-string'],
+      importedStringConstants: 'wasm:js/string-constants',
+    });
+    wasmSources.set(url, mod);
+  }
+  return mod;
+};
+const fillModule = (m, text, type, essence = '') => {
   try {
+    if (type === '%source') {
+      const mod = compileWasmESM(m.url, text);
+      m.sourcePhase = true;
+      m.ns = mod;
+      m.linked = true;
+      m.ran = true;
+      return;
+    }
+    if (type === undefined && essence === 'application/wasm') {
+      const mod = compileWasmESM(m.url, text);
+      const imps = G.WebAssembly.Module.imports(mod);
+      const exps = G.WebAssembly.Module.exports(mod);
+      for (const imp of imps) {
+        if (wasmReserved(imp.module) || wasmReserved(imp.name)) {
+          throw new G.WebAssembly.LinkError(`Reserved WebAssembly ESM import name: "${imp.module}" "${imp.name}"`);
+        }
+      }
+      for (const exp of exps) {
+        if (wasmReserved(exp.name)) {
+          throw new G.WebAssembly.LinkError(`Reserved WebAssembly ESM export name: "${exp.name}"`);
+        }
+      }
+      m.isWasm = true;
+      m.wasmMod = mod;
+      m.wasmImports = imps;
+      m.wasmExports = exps;
+      const depOrder = [];
+      const depIdx = new Map();
+      for (const imp of imps) {
+        if (!depIdx.has(imp.module)) {
+          depIdx.set(imp.module, depOrder.length);
+          depOrder.push(imp.module);
+        }
+      }
+      m.reqs = depOrder.map(spec => [spec, undefined]);
+      m.imports = imps.map(imp => [depIdx.get(imp.module), imp.name]);
+      m.exports = exps.map(exp => [exp.name, -1, null]);
+      m.deps = depOrder.map(spec => fetchModule(resolveModule(spec, m.url), undefined));
+      return;
+    }
     if (type === 'json') { const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
+    if (type === 'text') { m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => text]; return; }
     if (type === 'css') { const v = new G.CSSStyleSheet(); v.replaceSync(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
-    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1);
-    rememberScript(text, m.url, m.line || 1, true);
+    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1, (s, u, l) => rememberScript(s, u, l, true));
     m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
   } catch (e) { m.failure = { e }; }
 };
 const fetchModule = (url, type) => {
   type = type ?? undefined;
-  if (type !== undefined && type !== 'json' && (type !== 'css' || !G.CSSStyleSheet)) throw new TypeError(`'${type}' is not a valid module type.`);
+  if (type !== undefined && type !== '%source' && type !== 'json' && type !== 'text' && (type !== 'css' || !G.CSSStyleSheet)) throw new TypeError(`'${type}' is not a valid module type.`);
   const key = (type || '') + ' ' + url;
   let m = moduleMap.get(key);
   if (m) return m;
   if (!allowed(null, 'script', url)) { m = newModule(url); m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; return m; }
   moduleMap.set(key, m = newModule(url));
-  m.loaded = new Promise(done => loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => {
-    if (r.error || r.status >= 400) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type);
+  m.loaded = new Promise(done => loadURL({ kind: 'module', url, method: 'GET', headers: [], body: null }, r => {
+    const essence = mimeEssence(r.headers);
+    if (r.error || r.status >= 400 || !moduleMimeOk(r.headers, type)) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type, essence);
     done();
   }));
   return m;
@@ -82,20 +148,53 @@ const loadGraph = async m => {
     await Promise.all(x.deps.map(walk));
   };
   await walk(m);
-  const fresh = [...all].filter(x => !x.linked);
+  const fresh = [...all].filter(x => !x.linked && !x.sourcePhase);
   for (const x of fresh) {
     x.linked = true;
+    if (x.isWasm) {
+      x.names = new Map();
+      x.body = () => {
+        const importObj = Object.create(null);
+        for (let i = 0; i < x.reqs.length; i++) {
+          const spec = x.reqs[i][0], dep = x.deps[i];
+          importObj[spec] = dep.isWasm ? dep.wasmInst.exports : dep.ns;
+        }
+        x.wasmInst = new G.WebAssembly.Instance(x.wasmMod, importObj);
+        K.wasmNSInst?.set(x.ns, x.wasmInst);
+      };
+      for (const exp of x.wasmExports) {
+        const name = exp.name, kind = exp.kind;
+        x.names.set(name, () => {
+          if (!x.wasmInst) throw new ReferenceError(`Cannot access '${name}' before initialization`);
+          const val = x.wasmInst.exports[name];
+          if (kind === 'global') {
+            if (K.wasmGlobalIsV128?.(val)) throw new ReferenceError(`Cannot access v128 global export '${name}'`);
+            return val.value;
+          }
+          return val;
+        });
+      }
+      continue;
+    }
     const at = x.url, make = x.make, meta = Object.create(null);
     meta.url = at;
-    meta.resolve = s => resolveModule(str(s), at);
-    const [body, ...getters] = make(meta, importer(() => at), ...x.deps.map(d => d.ns));
+    meta.resolve = { resolve(s) { return resolveModule(str(s), at); } }.resolve;
+    const [body, ...getters] = make(meta, importer(() => at), sourceImporter(() => at), ...x.deps.map(d => d.ns));
     x.body = body;
     let g = 0;
     x.names = new Map(); // what each export reads
     for (const [name, dep, imported] of x.exports) if (name !== null) x.names.set(name, dep < 0 ? getters[g++] : imported === null ? () => x.deps[dep].ns : () => x.deps[dep].ns[imported]);
   }
   for (const x of fresh) {
-    for (const [name, dep] of starNames(x, new Set())) if (!x.names.has(name)) x.names.set(name, () => dep.ns[name]);
+    const star = new Map();
+    const AMBIGUOUS = {};
+    for (const [name, dep, origMod, origName] of starNames(x, new Set())) {
+      if (x.names.has(name)) continue;
+      const prev = star.get(name);
+      if (!prev) star.set(name, { dep, origMod, origName });
+      else if (prev !== AMBIGUOUS && (prev.origMod !== origMod || prev.origName !== origName)) star.set(name, AMBIGUOUS);
+    }
+    for (const [name, entry] of star) if (entry !== AMBIGUOUS) x.names.set(name, () => entry.dep.ns[name]);
     for (const [name, get] of [...x.names].sort((a, b) => (a[0] < b[0] ? -1 : 1))) Object.defineProperty(x.ns, name, { get, enumerable: true });
   }
   for (const x of fresh) {
@@ -103,31 +202,62 @@ const loadGraph = async m => {
     Object.preventExtensions(x.ns);
   }
 };
-// [name, module] of everything `export *` brings in.
+// A named re-export may itself refer to a star export. Track both the
+// module and requested name, since an alias can revisit the same module.
+const exportOrigin = (m, name, seen = new Map()) => {
+  let names = seen.get(m);
+  if (!names) seen.set(m, names = new Set());
+  if (names.has(name)) return null;
+  names.add(name);
+  for (const [n, dep, imported] of m.exports) {
+    if (n !== name) continue;
+    if (dep < 0) return [m, name];
+    if (imported === null) return [m.deps[dep], null];
+    return exportOrigin(m.deps[dep], imported, seen);
+  }
+  if (name !== 'default') for (const [n, dep] of m.exports) {
+    if (n !== null) continue;
+    const origin = exportOrigin(m.deps[dep], name, seen);
+    // The exporting module checks ambiguity separately when it links.
+    if (origin) return origin;
+  }
+  return null;
+};
+// [name, directDep, origMod, origName] of everything `export *` brings in.
 const starNames = (m, seen) => {
   const out = [];
   seen.add(m);
   for (const [name, dep] of m.exports) if (name === null && !seen.has(m.deps[dep])) {
     const d = m.deps[dep];
-    for (const [n] of d.exports) if (n !== null && n !== 'default') out.push([n, d]);
-    out.push(...starNames(d, seen));
+    for (const [n] of d.exports) if (n !== null && n !== 'default') {
+      const [om, on] = exportOrigin(d, n) || [d, n];
+      out.push([n, d, om, on]);
+    }
+    const explicit = new Set(d.exports.map(e => e[0]));
+    for (const [n, , om, on] of starNames(d, seen)) if (!explicit.has(n)) out.push([n, d, om, on]);
   }
+  seen.delete(m);
   return out;
 };
 // Runs a linked module after those it imports. Returns a promise when any of
 // them awaits at its top level.
-const runModule = m => {
+const evalModule = m => {
   if (m.ran) { if (m.failure) throw m.failure.e; return m.waiting; }
   m.ran = true;
   const failed = e => { m.failure = { e }; m.waiting = undefined; throw e; };
   try {
-    const waits = m.deps.map(runModule).filter(Boolean);
+    const waits = [];
+    for (const d of m.deps) {
+      const w = evalModule(d);
+      if (w) waits.push(w);
+    }
     if (waits.length) m.waiting = Promise.all(waits).then(() => writeless(m.body));
     else { const r = writeless(m.body); if (m.async) m.waiting = r; }
     if (m.waiting) m.waiting = m.waiting.then(() => { m.waiting = undefined; }, failed);
     return m.waiting;
   } catch (e) { failed(e); }
 };
+const runModule = m => { try { return evalModule(m); } catch (e) { return Promise.reject(e); } };
 // import() for code whose URL is base().
 const writeless = f => { const q = K.quiet; K.quiet = true; try { return f(); } finally { K.quiet = q; } };
 const importer = base => async (spec, o) => {
@@ -144,4 +274,12 @@ const importer = base => async (spec, o) => {
   await runModule(m);
   return m.ns;
 };
+const sourceImporter = base => async spec => {
+  if (K.inServiceWorker) throw new TypeError('Dynamic import is disallowed in service workers');
+  spec = str(spec);
+  const m = fetchModule(resolveModule(spec, base()), '%source');
+  await loadGraph(m).catch(f => { throw f.e || f; });
+  return m.ns;
+};
 Object.defineProperty(G, '%import', { value: importer(() => K.baseURL()) });
+Object.defineProperty(G, '%import_source', { value: sourceImporter(() => K.baseURL()) });

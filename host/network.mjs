@@ -1,22 +1,54 @@
 // Page-initiated HTTP: redirects, cookies, interception, CDP Network events.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
-import { textOf } from './encoding.mjs';
+import { textOf, extractMime, isNoSniff, shaBase64, sniffBom, decodeAs, inHeader } from './encoding.mjs';
 import { site } from './cookies.mjs';
+import { rawFetch } from './raw-http.mjs';
 
-// How many body bytes a fetch received, before decompression.
+// How many body bytes a fetch received, before decompression, plus raw wire headers.
 const fetching = new AsyncLocalStorage(), counters = new WeakMap();
 subscribe('undici:request:create', ({ request }) => { const c = fetching.getStore(); if (c) counters.set(request, c); });
+subscribe('undici:client:sendHeaders', ({ request, headers }) => {
+  const c = counters.get(request);
+  if (!c || typeof headers !== 'string') return;
+  const lines = headers.split('\r\n');
+  const out = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const colon = line.indexOf(':');
+    if (colon > 0) out.push([line.slice(0, colon), line.slice(colon + 1).replace(/^[\t ]+/, '')]);
+  }
+  c.rawRequestHeaders = out;
+});
+subscribe('undici:request:headers', ({ request, response }) => {
+  const c = counters.get(request);
+  if (!c || !response) return;
+  const raw = [];
+  const list = response.headers || [];
+  let text = `HTTP/1.1 ${response.statusCode} ${response.statusText || ''}\r\n`;
+  for (let i = 0; i + 1 < list.length; i += 2) {
+    const k = Buffer.isBuffer(list[i]) ? list[i].toString('latin1') : String(list[i]);
+    const v = Buffer.isBuffer(list[i + 1]) ? list[i + 1].toString('latin1') : String(list[i + 1]);
+    raw.push([k, v]);
+    text += `${k}: ${v}\r\n`;
+  }
+  text += '\r\n';
+  c.rawResponseHeaders = raw;
+  c.headersText = text;
+  c.headerBytes = text.length;
+});
 subscribe('undici:request:bodyChunkReceived', ({ request, chunk }) => { const c = counters.get(request); if (c) { c.bytes += chunk.length; c.framing += chunk.length.toString(16).length + 4; } });
 
 // Ports no page may reach.
-const BAD_PORTS = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+const BAD_PORTS = new Set([0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+const isBadPort = url => { const p = new URL(url).port; return p !== '' && BAD_PORTS.has(Number(p)); };
 const MAX_REDIRECTS = 20;
 const MAX_BODY = 64 * 1024 * 1024;
 const KEEP_BODIES = 200;
 export const javascriptMime = mime =>
   /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i.test(mime);
-const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script' };
+const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', module: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script', prefetch: 'Other', media: 'Media' };
 const ACCEPT = {
   document: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
   stylesheet: 'text/css,*/*;q=0.1', image: 'image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
@@ -24,8 +56,10 @@ const ACCEPT = {
 // Headers a page may not set.
 const FORBIDDEN = /^(accept-charset|accept-encoding|access-control-request-.*|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|proxy-.*|sec-.*)$/i;
 
-const errorText = e => {
+const errorText = (e, beforeHeaders = false) => {
   const code = e?.cause?.code ?? e?.code;
+  if (code === 'EMPTY_RESPONSE' || (beforeHeaders && code === 'UND_ERR_SOCKET'))
+    return 'net::ERR_EMPTY_RESPONSE';
   if (code === 'ECONNREFUSED') return 'net::ERR_CONNECTION_REFUSED';
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'net::ERR_NAME_NOT_RESOLVED';
   if (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET') return 'net::ERR_CONNECTION_RESET';
@@ -33,6 +67,16 @@ const errorText = e => {
   if (/CERT|SIGNED|SSL|TLS/.test(String(code))) return 'net::ERR_CERT_AUTHORITY_INVALID';
   if (e?.name === 'AbortError') return 'net::ERR_ABORTED';
   return 'net::ERR_FAILED';
+};
+const needsRaw = list => list.some(([, v]) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v));
+const rawRetryable = (e, method) => {
+  // A response parser error can happen after the server committed a write.
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  const code = e?.cause?.code ?? e?.code;
+  if (code === 'ERR_ASSERTION' || code === 'UND_ERR_INVALID_ARG' || String(code || '').startsWith('HPE_')) return true;
+  if (code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH') return true;
+  const msg = String(e?.cause?.message || e?.message || '');
+  return /Response does not match the HTTP\/1\.1 protocol|Invalid header value char|invalid .* header|Duplicate Content-Length|Expected LF/i.test(msg);
 };
 // The Referer a policy lets a document at `from` send to `target`.
 const refererFor = (policy, from, target) => {
@@ -57,7 +101,7 @@ const safelisted = (name, value) => {
     case 'accept': return !UNSAFE_BYTE.test(value);
     case 'accept-language': case 'content-language': return /^[\w *,\-.;=]*$/.test(value) && !value.includes('_');
     case 'content-type': return !UNSAFE_BYTE.test(value) && SIMPLE_TYPE.test(value);
-    case 'range': { const m = /^bytes=(\d{1,18})-(\d{0,18})$/.exec(value); return !!m && (!m[2] || Number(m[1]) <= Number(m[2])); }
+    case 'range': { const m = /^bytes=(\d+)-(\d*)$/.exec(value); return !!m && (!m[2] || BigInt(m[1]) <= BigInt(m[2])); }
     default: return false;
   }
 };
@@ -87,10 +131,54 @@ const keptFrom = (policy, origin, url) => {
   return site(origin) !== site(url) || (from.protocol !== 'https:' && url.startsWith('https:'));
 };
 // Header names as browsers write them.
-const CASES = new Map(['Accept', 'Accept-Encoding', 'Accept-Language', 'Authorization', 'Cache-Control', 'Content-Type', 'Cookie', 'Origin', 'Pragma', 'Referer', 'User-Agent'].map(n => [n.toLowerCase(), n]));
+const CASES = new Map(['Accept', 'Accept-Encoding', 'Accept-Language', 'Authorization', 'Cache-Control', 'Content-Type', 'Cookie', 'Origin', 'Pragma', 'Referer', 'Sec-Fetch-Dest', 'Sec-Fetch-Mode', 'Sec-Fetch-Site', 'Sec-Fetch-User', 'User-Agent'].map(n => [n.toLowerCase(), n]));
+const VALID_RP = new Set(['no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url']);
+const isTrustworthy = u => u.protocol === 'https:' || u.hostname === 'localhost' || u.hostname.endsWith('.localhost') || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+const sameSiteOrigin = (fromOrigin, targetUrl) => {
+  if (!fromOrigin || fromOrigin === 'null') return false;
+  try {
+    const f = new URL(fromOrigin);
+    return f.protocol === targetUrl.protocol && site(fromOrigin) === site(targetUrl.href);
+  } catch { return false; }
+};
+const isValidUtf8 = buf => {
+  const s = buf.bytes, n = buf.length;
+  let i = 0;
+  while (i < n) {
+    const b0 = s !== undefined ? s.charCodeAt(i) : buf[i];
+    if (b0 < 0x80) { i++; continue; }
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+      if (i + 1 >= n) return false;
+      const b1 = s !== undefined ? s.charCodeAt(i + 1) : buf[i + 1];
+      if ((b1 & 0xC0) !== 0x80) return false;
+      i += 2;
+    } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+      if (i + 2 >= n) return false;
+      const b1 = s !== undefined ? s.charCodeAt(i + 1) : buf[i + 1];
+      const b2 = s !== undefined ? s.charCodeAt(i + 2) : buf[i + 2];
+      if ((b1 & 0xC0) !== 0x80 || (b2 & 0xC0) !== 0x80) return false;
+      if ((b0 === 0xE0 && b1 < 0xA0) || (b0 === 0xED && b1 >= 0xA0)) return false;
+      i += 3;
+    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+      if (i + 3 >= n) return false;
+      const b1 = s !== undefined ? s.charCodeAt(i + 1) : buf[i + 1];
+      const b2 = s !== undefined ? s.charCodeAt(i + 2) : buf[i + 2];
+      const b3 = s !== undefined ? s.charCodeAt(i + 3) : buf[i + 3];
+      if ((b1 & 0xC0) !== 0x80 || (b2 & 0xC0) !== 0x80 || (b3 & 0xC0) !== 0x80) return false;
+      if ((b0 === 0xF0 && b1 < 0x90) || (b0 === 0xF4 && b1 >= 0x90)) return false;
+      i += 4;
+    } else return false;
+  }
+  return true;
+};
 const headerObject = list => {
   const out = {};
-  for (const [k, v] of list) out[k] = k in out ? out[k] + (k === 'set-cookie' ? '\n' : ', ') + v : v;
+  for (const [k, v] of list) out[k] = k in out ? out[k] + (k.toLowerCase() === 'set-cookie' ? '\n' : ', ') + v : v;
+  return out;
+};
+const rawHeaderObject = list => {
+  const out = {};
+  for (const [k, v] of list) out[k] = k in out ? out[k] + '\n' + v : v;
   return out;
 };
 export const globToRegExp = pattern => new RegExp('^' + pattern.replace(/\\([*?\\])|([*?])|[.+^${}()|[\]\\/]/g, (m, esc, wild) => (esc ? '\\' + esc : wild === '*' ? '.*' : wild === '?' ? '.' : '\\' + m)) + '$', 's');
@@ -135,6 +223,419 @@ const fromData = url => {
   return { status: 200, statusText: 'OK', headers: [['content-type', m[1] || 'text/plain;charset=US-ASCII']], bytes };
 };
 
+// Bounded in-memory HTTP cache per browser context (RFC 9111 subset).
+const CACHE_MAX_ENTRIES = 256;
+const CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const CACHE_MAX_ITEM = 4 * 1024 * 1024;
+const CACHEABLE_STATUS = new Set([200, 203, 204, 206, 300, 301, 404, 405, 410, 414, 501]);
+
+const parseCC = header => {
+  const out = {};
+  if (!header) return out;
+  const re = /([!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,\s]*)))?/g;
+  for (let m; (m = re.exec(header)); ) {
+    const k = m[1].toLowerCase();
+    if (!(k in out)) out[k] = m[2] !== undefined ? m[2].replace(/\\(.)/g, '$1') : (m[3] ?? true);
+  }
+  return out;
+};
+const headerLookup = (list, name) => {
+  const low = name.toLowerCase();
+  const vals = list.filter(([k]) => k.toLowerCase() === low).map(([, v]) => v);
+  return vals.length ? vals.join(', ') : null;
+};
+
+const parseNvs = raw => {
+  if (!raw || typeof raw !== 'string') return null;
+  let keyOrder = false, params = false, except = null;
+  let seenAny = false;
+  let i = 0;
+  const n = raw.length;
+  const skipWs = () => { while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i++; };
+  const readStr = () => {
+    if (raw[i] !== '"') return null;
+    i++;
+    let s = '';
+    while (i < n && raw[i] !== '"') {
+      if (raw[i] === '\\' && i + 1 < n) { i++; s += raw[i++]; }
+      else s += raw[i++];
+    }
+    if (i >= n) return null;
+    i++;
+    return s;
+  };
+  const readList = () => {
+    if (raw[i] !== '(') return null;
+    i++;
+    const items = [];
+    for (;;) {
+      skipWs();
+      if (i >= n) return null;
+      if (raw[i] === ')') { i++; return items; }
+      const s = readStr();
+      if (s === null) return null;
+      items.push(s);
+      if (i < n && raw[i] !== ')' && raw[i] !== ' ' && raw[i] !== '\t') return null;
+    }
+  };
+  while (i < n) {
+    skipWs();
+    if (i >= n) break;
+    const start = i;
+    while (i < n && /[a-z0-9_\-.*]/.test(raw[i])) i++;
+    const key = raw.slice(start, i);
+    if (!key) return null;
+    let val = true;
+    if (i < n && raw[i] === '=') {
+      i++;
+      if (raw[i] === '?') {
+        if (raw[i + 1] === '1') { val = true; i += 2; }
+        else if (raw[i + 1] === '0') { val = false; i += 2; }
+        else return null;
+      } else if (raw[i] === '(') {
+        val = readList();
+        if (val === null) return null;
+      } else return null;
+    }
+    // Skip any RFC 8941 parameters on member (e.g. ;foo=bar) or reject? Wait: ignore unknown keys.
+    skipWs();
+    if (i < n) {
+      if (raw[i] !== ',') return null;
+      i++;
+    }
+    if (key === 'key-order') {
+      if (typeof val !== 'boolean') return null;
+      keyOrder = val; seenAny = true;
+    } else if (key === 'params') {
+      if (typeof val !== 'boolean' && !Array.isArray(val)) return null;
+      params = val; seenAny = true;
+    } else if (key === 'except') {
+      if (!Array.isArray(val)) return null;
+      except = val; seenAny = true;
+    }
+  }
+  if (!seenAny) return null;
+  if (except !== null && params !== true) return null;
+  return { keyOrder, params, except };
+};
+const nvsBase = url => { const i = url.indexOf('?'); return i < 0 ? url : url.slice(0, i); };
+const nvsPairs = (url, nvs) => {
+  const i = url.indexOf('?');
+  if (i < 0) return [];
+  const raw = url.slice(i + 1);
+  if (!raw) return [];
+  const pairs = raw.split('&').map(part => {
+    const eq = part.indexOf('=');
+    const k = eq < 0 ? part : part.slice(0, eq);
+    const v = eq < 0 ? '' : part.slice(eq + 1);
+    const dk = (() => { try { return decodeURIComponent(k.replace(/\+/g, ' ')); } catch { return k; } })();
+    const dv = (() => { try { return decodeURIComponent(v.replace(/\+/g, ' ')); } catch { return v; } })();
+    return [dk, dv];
+  });
+  let kept;
+  if (nvs.params === true) {
+    const exc = new Set(nvs.except || []);
+    kept = pairs.filter(([k]) => exc.has(k));
+  } else if (Array.isArray(nvs.params)) {
+    const ign = new Set(nvs.params);
+    kept = pairs.filter(([k]) => !ign.has(k));
+  } else {
+    kept = pairs;
+  }
+  if (nvs.keyOrder) kept.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return kept;
+};
+const nvsMatches = (a, b, nvs) => {
+  if (nvsBase(a) !== nvsBase(b)) return false;
+  const pa = nvsPairs(a, nvs), pb = nvsPairs(b, nvs);
+  if (pa.length !== pb.length) return false;
+  for (let i = 0; i < pa.length; i++) if (pa[i][0] !== pb[i][0] || pa[i][1] !== pb[i][1]) return false;
+  return true;
+};
+const parseByteRange = raw => {
+  if (!raw) return null;
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(raw.trim());
+  if (!m || (!m[1] && !m[2])) return null;
+  if (!m[1]) return { suffix: Number(m[2]) };
+  const start = Number(m[1]), end = m[2] ? Number(m[2]) : null;
+  if (end !== null && end < start) return null;
+  return { start, end };
+};
+const parseContentRange = raw => {
+  if (!raw) return null;
+  const m = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(raw.trim());
+  if (!m) return null;
+  return { start: Number(m[1]), end: Number(m[2]), total: m[3] === '*' ? null : Number(m[3]) };
+};
+const sliceForRange = (entry, range) => {
+  if (entry.status === 200) {
+    const total = entry.bytes.length;
+    let s, e;
+    if (range.suffix !== undefined) {
+      if (range.suffix <= 0 || total === 0) return null;
+      s = Math.max(0, total - range.suffix);
+      e = total - 1;
+    } else {
+      s = range.start;
+      e = range.end === null ? total - 1 : Math.min(range.end, total - 1);
+      if (s >= total || s > e) return null;
+    }
+    const bytes = entry.bytes.subarray(s, e + 1);
+    const headers = entry.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+    headers.push(['content-range', `bytes ${s}-${e}/${total}`], ['content-length', String(bytes.length)]);
+    return { status: 206, statusText: 'Partial Content', headers, bytes, fromDiskCache: true };
+  }
+  if (entry.status === 206 && entry.contentRange) {
+    const { start: S, end: E, total: T } = entry.contentRange;
+    if (range.suffix !== undefined) {
+      if (T === null || E !== T - 1 || range.suffix <= 0 || range.suffix > entry.bytes.length) return null;
+      const bytes = entry.bytes.subarray(entry.bytes.length - range.suffix);
+      const s = T - range.suffix, e = T - 1;
+      const headers = entry.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+      headers.push(['content-range', `bytes ${s}-${e}/${T}`], ['content-length', String(bytes.length)]);
+      return { status: 206, statusText: 'Partial Content', headers, bytes, fromDiskCache: true };
+    }
+    const s = range.start, e = range.end;
+    if (s < S) return null;
+    if (e === null) {
+      if (T === null || E !== T - 1) return null;
+      const off = s - S;
+      if (off >= entry.bytes.length) return null;
+      const bytes = entry.bytes.subarray(off);
+      const headers = entry.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+      headers.push(['content-range', `bytes ${s}-${E}/${T}`], ['content-length', String(bytes.length)]);
+      return { status: 206, statusText: 'Partial Content', headers, bytes, fromDiskCache: true };
+    }
+    if (e > E) return null;
+    const off = s - S;
+    if (off >= entry.bytes.length) return null;
+    const bytes = entry.bytes.subarray(off, Math.min(e - S + 1, entry.bytes.length));
+    const headers = entry.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+    headers.push(['content-range', `bytes ${s}-${e}/${T ?? '*'}`], ['content-length', String(bytes.length)]);
+    return { status: 206, statusText: 'Partial Content', headers, bytes, fromDiskCache: true };
+  }
+  return null;
+};
+
+export class HttpCache {
+  #entries = new Map(); // url -> entry[] (variants by Vary/cred)
+  #byBase = new Map(); // base url -> Set<url> for No-Vary-Search entries
+  #bytes = 0;
+  #count = 0;
+
+  #dropUrl(key) {
+    const list = this.#entries.get(key);
+    if (!list) return;
+    for (const e of list) { this.#bytes -= e.bytes.length; this.#count--; }
+    this.#entries.delete(key);
+    const b = nvsBase(key);
+    const set = this.#byBase.get(b);
+    if (set) { set.delete(key); if (!set.size) this.#byBase.delete(b); }
+  }
+  clear() { this.#entries.clear(); this.#byBase.clear(); this.#bytes = 0; this.#count = 0; }
+  clearOrigin(origin) {
+    for (const [k] of [...this.#entries]) {
+      try { if (new URL(k).origin === origin) this.#dropUrl(k); } catch {}
+    }
+  }
+  invalidate(url) { this.#dropUrl(url); }
+  lookup(url, reqHeaders, cred = true) {
+    const matchList = list => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const entry = list[i];
+        if (entry.cred !== cred) continue;
+        if (entry.vary.every(([name, expected]) => (headerLookup(reqHeaders, name) ?? '') === expected))
+          return entry;
+      }
+      return null;
+    };
+    const exact = this.#entries.get(url);
+    if (exact) {
+      const hit = matchList(exact);
+      if (hit) return hit;
+    }
+    const candidates = this.#byBase.get(nvsBase(url));
+    if (candidates) {
+      for (const u of candidates) {
+        if (u === url) continue;
+        const list = this.#entries.get(u);
+        if (!list) continue;
+        for (let i = list.length - 1; i >= 0; i--) {
+          const entry = list[i];
+          if (entry.cred !== cred || !entry.nvs) continue;
+          if (!nvsMatches(entry.url, url, entry.nvs)) continue;
+          if (entry.vary.every(([name, expected]) => (headerLookup(reqHeaders, name) ?? '') === expected))
+            return entry;
+        }
+      }
+    }
+    return null;
+  }
+  elapsed(entry, now = Date.now()) {
+    return Math.max(0, (now - entry.storedAt) / 1000) + entry.age;
+  }
+  lifetime(entry) {
+    if (entry.maxAge !== null) return entry.maxAge;
+    if (entry.expiresLifetime !== null) return entry.expiresLifetime;
+    if (entry.heuristicLifetime !== null) return entry.heuristicLifetime;
+    return null;
+  }
+  isFresh(entry, reqCC = null, now = Date.now()) {
+    if (entry.noCache) return false;
+    const life = this.lifetime(entry);
+    if (life === null) return false;
+    const elapsed = this.elapsed(entry, now);
+    if (reqCC) {
+      const ma = typeof reqCC['max-age'] === 'string' && /^\d+$/.test(reqCC['max-age']) ? Number(reqCC['max-age']) : null;
+      const mf = typeof reqCC['min-fresh'] === 'string' && /^\d+$/.test(reqCC['min-fresh']) ? Number(reqCC['min-fresh']) : null;
+      const msRaw = reqCC['max-stale'];
+      const ms = msRaw === true ? true : (typeof msRaw === 'string' && /^\d+$/.test(msRaw) ? Number(msRaw) : null);
+      if (ma !== null && elapsed >= ma) return false;
+      if (mf !== null && elapsed + mf >= life) return false;
+      if (elapsed < life) return true;
+      return ms !== null && !entry.mustRevalidate && (ms === true || elapsed - life < ms);
+    }
+    return elapsed < life;
+  }
+  canSwr(entry, now = Date.now()) {
+    if (entry.noCache || entry.swr === null) return false;
+    const life = this.lifetime(entry);
+    if (life === null) return false;
+    return this.elapsed(entry, now) < life + entry.swr;
+  }
+  store(url, status, statusText, resHeaders, reqHeaders, bytes, cred = true, method = 'GET') {
+    if (status === 304 || !bytes || bytes.length > CACHE_MAX_ITEM) return;
+    const cc = parseCC(headerLookup(resHeaders, 'cache-control') || '');
+    if (cc['no-store']) { this.#dropUrl(url); return; }
+    const varyRaw = headerLookup(resHeaders, 'vary') || '';
+    const varyNames = varyRaw.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+    if (varyNames.includes('*')) { this.#dropUrl(url); return; }
+    if (headerLookup(reqHeaders, 'authorization') !== null && !cc.public && !cc['must-revalidate'] && cc['s-maxage'] === undefined)
+      return;
+    const maxAgeRaw = cc['max-age'];
+    const maxAge = typeof maxAgeRaw === 'string' && /^\d+$/.test(maxAgeRaw) ? Number(maxAgeRaw) : null;
+    const expiresRaw = headerLookup(resHeaders, 'expires');
+    const dateRaw = headerLookup(resHeaders, 'date');
+    const dateMs = dateRaw ? Date.parse(dateRaw) : NaN;
+    const now = Date.now();
+    const refMs = Number.isFinite(dateMs) ? dateMs : now;
+    let expiresLifetime = null;
+    if (expiresRaw !== null) {
+      const expMs = Date.parse(expiresRaw);
+      expiresLifetime = Number.isFinite(expMs) ? (expMs - refMs) / 1000 : 0;
+    }
+    const ageRaw = headerLookup(resHeaders, 'age');
+    const age = Math.max((now - refMs) / 1000, ageRaw && /^\d+$/.test(ageRaw.trim()) ? Number(ageRaw.trim()) : 0);
+    const etag = headerLookup(resHeaders, 'etag');
+    const lastModified = headerLookup(resHeaders, 'last-modified');
+    const explicit = maxAge !== null || expiresLifetime !== null || cc.public || cc.private || cc['no-cache'] || etag || lastModified;
+    if (method !== 'GET' && maxAge === null && expiresLifetime === null) return;
+    if (!CACHEABLE_STATUS.has(status) && !explicit) return;
+    const noCache = !!cc['no-cache'] || (!headerLookup(resHeaders, 'cache-control') && /no-cache/i.test(headerLookup(resHeaders, 'pragma') || ''));
+    let heuristicLifetime = null;
+    if (maxAge === null && expiresLifetime === null && !noCache && lastModified && (CACHEABLE_STATUS.has(status) || cc.public)) {
+      const lmMs = Date.parse(lastModified);
+      if (Number.isFinite(lmMs) && lmMs < refMs) heuristicLifetime = ((refMs - lmMs) / 1000) * 0.1;
+    }
+    const swrRaw = cc['stale-while-revalidate'];
+    const swr = typeof swrRaw === 'string' && /^\d+$/.test(swrRaw) ? Number(swrRaw) : null;
+    const nvs = parseNvs(headerLookup(resHeaders, 'no-vary-search'));
+    const contentRange = status === 206 ? parseContentRange(headerLookup(resHeaders, 'content-range')) : null;
+    const vary = varyNames.map(name => [name, headerLookup(reqHeaders, name) ?? '']);
+    const entry = {
+      url, status, statusText, headers: resHeaders.filter(([k]) => !/^set-cookie2?$/i.test(k)).map(([k, v]) => [k, v]), bytes,
+      storedAt: now, age, maxAge, expiresLifetime, heuristicLifetime, swr, noCache,
+      mustRevalidate: !!cc['must-revalidate'], etag, lastModified, vary, cred, nvs, contentRange,
+    };
+    const list = this.#entries.get(url) ?? [];
+    // Replace only an existing variant with the same Vary + cred signature.
+    const sig = JSON.stringify([cred, vary]);
+    const prevIdx = list.findIndex(e => JSON.stringify([e.cred, e.vary]) === sig);
+    if (prevIdx >= 0) {
+      this.#bytes -= list[prevIdx].bytes.length;
+      this.#count--;
+      list.splice(prevIdx, 1);
+    }
+    list.push(entry);
+    this.#entries.delete(url);
+    this.#entries.set(url, list);
+    if (nvs) {
+      const b = nvsBase(url);
+      let set = this.#byBase.get(b);
+      if (!set) { set = new Set(); this.#byBase.set(b, set); }
+      set.add(url);
+    }
+    this.#bytes += bytes.length;
+    this.#count++;
+    while (this.#count > CACHE_MAX_ENTRIES || this.#bytes > CACHE_MAX_BYTES) {
+      const oldest = this.#entries.keys().next().value;
+      this.#dropUrl(oldest);
+    }
+  }
+}
+
+const parseIntegrity = raw => {
+  if (!raw || typeof raw !== 'string') return [];
+  const out = [];
+  for (const tok of raw.split(/[\t\n\f\r ]+/)) {
+    const dash = tok.indexOf('-');
+    if (dash <= 0) continue;
+    const alg = tok.slice(0, dash).toLowerCase();
+    if (alg !== 'sha256' && alg !== 'sha384' && alg !== 'sha512') continue;
+    const rest = tok.slice(dash + 1);
+    const q = rest.indexOf('?');
+    const digest = q < 0 ? rest : rest.slice(0, q);
+    if (!digest) continue;
+    out.push({ bits: Number(alg.slice(3)), digest });
+  }
+  return out;
+};
+const verifyIntegrity = (list, bytes) => {
+  if (!list.length) return true;
+  const maxBits = Math.max(...list.map(x => x.bits));
+  const strongest = list.filter(x => x.bits === maxBits);
+  const actual = shaBase64(maxBits, bytes).replace(/=+$/, '');
+  for (const item of strongest) {
+    if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(item.digest)) continue;
+    const norm = item.digest.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+    if (norm === actual) return true;
+  }
+  return false;
+};
+const ORB_NEVER_SNIFFED = new Set([
+  'application/gzip', 'application/pdf', 'application/x-gzip', 'application/x-protobuf',
+  'application/zip', 'text/event-stream', 'text/vtt', 'multipart/byteranges',
+]);
+const isOrbNeverSniffed = mime => mime.startsWith('font/') || ORB_NEVER_SNIFFED.has(mime);
+const isOrbBlocklisted = mime => mime === 'text/html' || mime === 'text/xml' || mime === 'application/xml' ||
+  (mime.endsWith('+xml') && mime !== 'image/svg+xml') || mime === 'application/json' || mime === 'text/json' ||
+  mime.endsWith('+json') || mime === 'text/plain';
+const hasMediaMagic = b => {
+  if (b.length < 4) return false;
+  const s = b.toString('latin1', 0, Math.min(b.length, 16));
+  return s.startsWith('\x89PNG') || s.startsWith('\xff\xd8\xff') || s.startsWith('GIF87a') || s.startsWith('GIF89a') ||
+    (s.startsWith('RIFF') && s.slice(8, 12) === 'WEBP') || s.startsWith('BM') || s.startsWith('\0\0\x01\0') ||
+    s.startsWith('OggS') || s.startsWith('\x1a\x45\xdf\xa3') || s.startsWith('ID3') || s.startsWith('fLaC') ||
+    (s.length >= 8 && s.slice(4, 8) === 'ftyp') || (s.startsWith('RIFF') && s.slice(8, 12) === 'WAVE');
+};
+const orbAllowsSniffedBody = (bytes, contentType) => {
+  if (!bytes.length) return false;
+  if (hasMediaMagic(bytes)) return true;
+  const enc = sniffBom(bytes) ?? inHeader(contentType);
+  let text;
+  if (enc) {
+    text = decodeAs(bytes, enc);
+  } else {
+    text = decodeAs(bytes, 'UTF-8');
+    if (text.includes('\ufffd')) text = bytes.toString('latin1');
+  }
+  const trimmed = text.replace(/^\ufeff/, '').trim();
+  if (!trimmed) return false;
+  if (/^<(?:!doctype|html|head|script|iframe|h1|div|font|table|a|style|title|b|body|br|p|!--|\?xml)\b/i.test(trimmed)) return false;
+  try { JSON.parse(trimmed); return false; } catch {}
+  try { new Function(text); return true; } catch { return false; }
+};
+
 export class PageNetwork {
   #page;
   #nextId = 0;
@@ -151,7 +652,7 @@ export class PageNetwork {
 
   constructor(page) { this.#page = page; }
   // Whether the emulated conditions keep requests from a URL.
-  unreachable(url) { return this.offline || BAD_PORTS.has(Number(new URL(url).port)) || this.blocked.some(p => globToRegExp('*' + p + '*').test(url)); }
+  unreachable(url) { return this.offline || isBadPort(url) || this.blocked.some(p => globToRegExp('*' + p + '*').test(url)); }
 
   // Does the frame's document have requests under way?
   busy(frame) { return [...this.#inflight.values()].some(r => r.frame === frame && !r.quiet); }
@@ -161,25 +662,28 @@ export class PageNetwork {
     if (current?.frame === frame) current.control.abort();
   }
   cancel(frame, except) {
-    for (const [id,r] of this.#inflight) if (r.frame === frame && id !== except) r.control.abort();
+    for (const [id,r] of this.#inflight) if (r.frame === frame && id !== except && !r.keepalive) r.control.abort();
   }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false }) {
+  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite, keepalive = false, bodySourceNull = false }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
-    const critical = ['document','stylesheet','image','script','font'].includes(kind);
-    this.#inflight.set(id, { control, frame, critical, quiet: kind === 'eventsource' });
+    const critical = ['document','stylesheet','image','script','module','font'].includes(kind);
+    this.#inflight.set(id, { control, frame, critical, quiet: kind === 'eventsource', keepalive: !!keepalive });
     const type = TYPES[kind] ?? 'Other';
     const started = performance.now() / 1000;
-    const fail = text => {
-      if (text !== 'net::ERR_ABORTED') page.resourceError(url,id,text);
-      page.emit('Network', 'Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED' });
-      return { error: text };
+    const quietSW = !!(frame.serviceWorker || bypassWorkers);
+    const emitNet = (method, params) => { if (!quietSW) page.emit('Network', method, params); };
+    const fail = (text, blockedReason) => {
+      const msg = text || blockedReason || 'net::ERR_FAILED';
+      if (!quietSW && text !== 'net::ERR_ABORTED') page.resourceError(url,id,msg);
+      emitNet('Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED', ...(blockedReason ? { blockedReason } : {}) });
+      return { error: msg };
     };
     // Both adapters track cancellation here, including when a native
     // transport reports only that the connection closed.
-    const failed = e => fail(control.signal.aborted ? 'net::ERR_ABORTED' : errorText(e));
+    const failed = (e, beforeHeaders = false) => fail(control.signal.aborted ? 'net::ERR_ABORTED' : errorText(e, beforeHeaders));
     const script = kind === 'fetch' || kind === 'xhr' || kind === 'eventsource';
     const origin = frame.origin;
     const refuse = (hop, why) => {
@@ -187,67 +691,183 @@ export class PageNetwork {
       return fail('net::ERR_FAILED');
     };
     let tainted = false; // some hop left the page's origin
-    let sent = origin; // the Origin header's value
+    let navTainted = false; // some navigation hop left its originating origin
+    const reqOrigin = kind === 'document'
+      ? (frame.navigationSource && /^https?:/.test(frame.navigationSource) ? new URL(frame.navigationSource).origin : origin)
+      : (frame.opaque ? 'null' : origin);
+    let sent = reqOrigin; // the Origin header's value
     let pass = null; // the preflight that let this request through
     const forget = () => { for (const k of pass ? [...allowed.keys()] : []) if (k.startsWith(pass)) allowed.delete(k); };
-    if (script && BAD_PORTS.has(Number(new URL(url).port))) return fail('net::ERR_UNSAFE_PORT');
+    if (script && isBadPort(url)) return fail('net::ERR_UNSAFE_PORT');
     try {
-      const cased = k => headers.find(([x]) => x.toLowerCase() === k)?.[0] ?? CASES.get(k) ?? k;
-      let hop = url, redirected = null, crossed = false;
+      const cased = (k, overrides) => {
+        const low = k.toLowerCase();
+        return overrides?.find(([x]) => x.toLowerCase() === low)?.[0]
+          ?? headers.find(([x]) => x.toLowerCase() === low)?.[0]
+          ?? Object.keys(this.extraHeaders).find(x => x.toLowerCase() === low)
+          ?? CASES.get(low) ?? k;
+      };
+      let hop = url, redirected = null, redirectHasExtraInfo = false, crossed = false, droppedBody = false, prevInterceptionId = null;
+      const firstFrom = kind === 'document' ? frame.navigationSource : (sourceSite || frame.site);
+      let fetchSite = kind === 'document' && (!firstFrom || !/^https?:/.test(firstFrom)) ? 'none' : 'same-origin';
       for (let n = 0; n <= MAX_REDIRECTS; n++) {
         const target = new URL(hop);
-        const from = kind === 'document' ? frame.navigationSource : frame.site;
+        if (script && isBadPort(hop)) return fail('net::ERR_UNSAFE_PORT');
+        const from = kind === 'document' ? frame.navigationSource : (sourceSite || frame.site);
         const crossOrigin = kind !== 'document' && /^https?:$/.test(target.protocol) && target.origin !== origin;
         if (crossOrigin) tainted = true;
+        if (/^https?:$/.test(target.protocol) && reqOrigin && reqOrigin !== 'null' && target.origin !== reqOrigin) navTainted = true;
+        if (fetchSite !== 'none' && /^https?:$/.test(target.protocol)) {
+          if (!origin || origin === 'null') fetchSite = 'cross-site';
+          else if (target.origin !== origin) fetchSite = fetchSite !== 'cross-site' && sameSiteOrigin(origin, target) ? 'same-site' : 'cross-site';
+        }
         if (script && mode === 'same-origin' && crossOrigin) return refuse(hop, 'the request\'s mode is "same-origin".');
         const login = target.username ? 'Basic ' + Buffer.from(`${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`).toString('base64') : null;
         target.username = target.password = '';
         const bare = target.href;
         const h = new Headers({ accept: ACCEPT[kind] ?? '*/*', 'accept-language': 'en-US,en;q=0.9', 'user-agent': page.userAgent });
-        for (const [k, v] of headers) if (!FORBIDDEN.test(k)) h.set(k, v);
+        const seenHeaders = new Set();
+        for (const [k, v] of headers) {
+          if (FORBIDDEN.test(k)) continue;
+          const low = k.toLowerCase();
+          if (seenHeaders.has(low)) h.append(k, v);
+          else { seenHeaders.add(low); h.set(k, v); }
+        }
         for (const [k, v] of Object.entries(this.extraHeaders)) h.set(k, v);
+        if (!rawFetch && h.has('range') && !h.has('accept-encoding')) h.set('accept-encoding', 'identity');
         if (this.cacheDisabled && cache === 'default') cache = 'reload';
+        if (cache === 'default' && ['if-modified-since', 'if-none-match', 'if-unmodified-since', 'if-match', 'if-range'].some(k => h.has(k))) cache = 'no-store';
         if (cache === 'no-cache' && !h.has('cache-control')) h.set('cache-control', 'max-age=0');
         if (cache === 'no-store' || cache === 'reload') { if (!h.has('pragma')) h.set('pragma', 'no-cache'); if (!h.has('cache-control')) h.set('cache-control', 'no-cache'); }
         if (from && /^https?:/.test(from)) {
-          const r = referrer === '' ? null : refererFor(policy || frame.referrerPolicy, referrer && referrer !== 'about:client' ? referrer : from, target);
+          const rp = policy || frame.referrerPolicy;
+          const r = referrer === '' ? null : refererFor(rp, referrer && referrer !== 'about:client' ? referrer : from, target);
           if (r) h.set('referer', r);
-          if (method !== 'GET' && method !== 'HEAD') h.set('origin', kind !== 'document' && frame.opaque ? 'null' : new URL(from).origin);
+          if (script) referrer = r ?? '';
+          if (method !== 'GET' && method !== 'HEAD') {
+            let origVal = sent;
+            const nonCors = kind === 'document' || mode !== 'cors';
+            if (nonCors) {
+              const downgrade = /^https:/.test(from) && target.protocol !== 'https:';
+              if (rp === 'no-referrer' || (rp === 'same-origin' && target.origin !== reqOrigin) ||
+                  ((rp === 'no-referrer-when-downgrade' || rp === 'strict-origin' || rp === 'strict-origin-when-cross-origin') && downgrade)) {
+                origVal = 'null';
+              }
+            }
+            h.set('origin', origVal);
+          }
         }
-        if (script && tainted && (mode !== 'no-cors' || (method !== 'GET' && method !== 'HEAD'))) h.set('origin', sent);
+        if ((script || kind === 'font') && tainted && mode !== 'no-cors' && !h.has('origin')) h.set('origin', sent);
         if (referer) h.set('referer', referer);
+        if (/^https?:$/.test(target.protocol) && isTrustworthy(target)) {
+          h.set('sec-fetch-dest', kind === 'document' ? (frame.main ? 'document' : 'iframe') : kind === 'stylesheet' ? 'style' : script ? 'empty' : kind);
+          h.set('sec-fetch-mode', kind === 'document' ? 'navigate' : (script || kind === 'font') ? mode : kind === 'worker' ? 'same-origin' : 'no-cors');
+          h.set('sec-fetch-site', fetchSite);
+        }
         const cookies = !script || (credentials !== 'omit' && (credentials === 'include' || !crossOrigin));
         const cookie = !cookies ? '' : page.context.cookies.header(target.href, from && /^https?:/.test(from) ? from : null, kind === 'document');
         if (login && cookies && !(script && tainted) && !h.has('authorization')) h.set('authorization', login);
         if (cookie) h.set('cookie', cookie);
         let request = { url: hop, method, headers: [...h], body };
-        page.emit('Network', 'Network.requestWillBeSent', {
+        emitNet('Network.requestWillBeSent', {
           requestId: id, loaderId: loaderId ?? frame.loaderId, documentURL: kind === 'document' ? hop : frame.url,
           request: this.#describe(request), timestamp: performance.now() / 1000, wallTime: Date.now() / 1000,
-          initiator: { type: kind === 'document' ? 'other' : kind === 'fetch' || kind === 'xhr' ? 'script' : 'parser' }, redirectHasExtraInfo: false,
+          initiator: { type: kind === 'document' ? 'other' : kind === 'fetch' || kind === 'xhr' ? 'script' : 'parser' }, redirectHasExtraInfo,
           ...(redirected ? { redirectResponse: redirected } : {}), type, frameId: frame.id, hasUserGesture: false,
         });
         if (this.offline && target.protocol !== 'data:') return fail('net::ERR_INTERNET_DISCONNECTED');
+        if (kind !== 'document' && target.protocol === 'http:' && !isTrustworthy(target) &&
+            /^https:/i.test(frame.site || frame.url) &&
+            ['font','script','module','stylesheet','worker','xhr','fetch','eventsource'].includes(kind))
+          return fail('', 'mixed-content');
         if (/^https?:$/.test(target.protocol) && page.browser.blockRequest?.(hop,type))
           return fail('net::ERR_BLOCKED_BY_CLIENT');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
-        let response = null, wire = null;
-        const client = this.#intercepts.size ? this.#intercept(hop,type) : null;
+        let response = null, wire = null, overrideHeaders = null, revalidated = null;
+        const client = !quietSW && this.#intercepts.size ? this.#intercept(hop,type) : null;
         let interceptionId;
         if (kind === 'document' && target.protocol === 'data:') {
           response = fromData(hop);
           if (!response) return fail('net::ERR_INVALID_URL');
-        } else if (client) {
-          interceptionId = `interception-${id}-${++this.#nextId}`;
-          const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {networkId:id});
-          if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
-          if (verdict.action === 'fulfill') response = verdict.response;
-          else request = { ...request, ...verdict.request };
+        } else {
+          if (page.context.services && !this.bypass.size && !bypassWorkers &&
+              !frame.serviceWorker && !tainted) {
+            response = await page.context.services.intercept(frame,request,kind,control.signal,loaderId);
+            if (response?.error) return fail(control.signal.aborted ? 'net::ERR_ABORTED' : 'net::ERR_FAILED');
+          }
+          if (!response && client) {
+            interceptionId = `interception-${id}-${++this.#nextId}`;
+            const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {networkId:id, ...(prevInterceptionId ? {redirectedRequestId:prevInterceptionId} : {})});
+            if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
+            if (verdict.action === 'fulfill') response = verdict.response;
+            else {
+              if (verdict.request.headers) {
+                let vh = verdict.request.headers;
+                if (droppedBody) vh = vh.filter(([k]) => !/^content-(encoding|language|location|type)$/i.test(k));
+                overrideHeaders = vh;
+                verdict.request = { ...verdict.request, headers: vh };
+              }
+              request = { ...request, ...verdict.request };
+              // Always refresh cookies from the browser cookie store on continue.
+              const finalUrl = request.url === hop ? target : new URL(request.url);
+              const sendCookies = !script || (credentials !== 'omit' && (credentials === 'include' || finalUrl.origin === origin));
+              const freshCookie = !sendCookies ? '' : page.context.cookies.header(finalUrl.href, from && /^https?:/.test(from) ? from : null, kind === 'document');
+              request.headers = request.headers.filter(([k]) => k.toLowerCase() !== 'cookie');
+              if (freshCookie) request.headers.push(['cookie', freshCookie]);
+            }
+          }
         }
-        if (!response && page.context.services && !this.bypass.size && !bypassWorkers &&
-            !frame.serviceWorker && !tainted && request.url === hop) {
-          response = await page.context.services.intercept(frame,request,kind,control.signal,loaderId);
-          if (response?.error) return fail(control.signal.aborted ? 'net::ERR_ABORTED' : 'net::ERR_FAILED');
+        const httpCache = page.context.httpCache;
+        const reqCC = parseCC(headerLookup(request.headers, 'cache-control') || '');
+        const reqNoStore = !!reqCC['no-store'];
+        const reqNoCache = !!reqCC['no-cache'] || reqCC['max-age'] === '0';
+        const reqOnlyIfCached = !!reqCC['only-if-cached'];
+        const reqRangeRaw = headerLookup(request.headers, 'range');
+        const reqRange = parseByteRange(reqRangeRaw);
+        const canUseCache = !response && httpCache && /^https?:$/.test(target.protocol) &&
+          request.method === 'GET' && !this.cacheDisabled && !this.#intercepts.size && cache !== 'no-store' && cache !== 'reload' && !reqNoStore;
+        const callerConditional = request.headers.some(([k]) => /^if-(modified-since|none-match|match|unmodified-since|range)$/i.test(k));
+        if (canUseCache) {
+          const cached = httpCache.lookup(request.url === hop ? bare : request.url, request.headers, cookies);
+          const serveCached = entry => {
+            if (reqRange) {
+              const sliced = sliceForRange(entry, reqRange);
+              if (sliced) { emitNet('Network.requestServedFromCache', { requestId: id }); return sliced; }
+              return null;
+            }
+            // A full read must see one complete representation, including
+            // when the response is streamed before we have all its bytes.
+            if (entry.status === 206) return null;
+            emitNet('Network.requestServedFromCache', { requestId: id });
+            return { status: entry.status, statusText: entry.statusText, headers: entry.headers, bytes: entry.bytes, fromDiskCache: true };
+          };
+          if (cache === 'only-if-cached' || reqOnlyIfCached) {
+            const served = cached ? serveCached(cached) : null;
+            if (!served) {
+              if (reqOnlyIfCached && cache !== 'only-if-cached') {
+                response = { status: 504, statusText: 'Gateway Timeout', headers: [], bytes: Buffer.alloc(0) };
+              } else return fail('net::ERR_CACHE_MISS');
+            } else response = served;
+          } else if (cache === 'force-cache') {
+            if (cached) response = serveCached(cached);
+          } else if (cached && !callerConditional) {
+            if (cache === 'default' && !reqNoCache && httpCache.isFresh(cached, reqCC)) {
+              response = serveCached(cached);
+            } else if (cache === 'default' && !reqNoCache && httpCache.canSwr(cached)) {
+              response = serveCached(cached);
+              if (response) {
+                this.load(frame, { kind, url: bare, method: 'GET', headers, credentials, mode, cache: 'reload', bypassWorkers: true, sourceSite }).catch(() => {});
+              }
+            } else if (!reqRange && cached.status !== 206 && (cached.etag || cached.lastModified)) {
+              revalidated = cached;
+              if (cached.etag) request.headers.push(['if-none-match', cached.etag]);
+              if (cached.lastModified) request.headers.push(['if-modified-since', cached.lastModified]);
+            }
+          }
+        } else if (!response && (cache === 'only-if-cached' || reqOnlyIfCached)) {
+          if (reqOnlyIfCached && cache !== 'only-if-cached') {
+            response = { status: 504, statusText: 'Gateway Timeout', headers: [], bytes: Buffer.alloc(0) };
+          } else return fail('net::ERR_CACHE_MISS');
         }
         if (!response) {
           if (request.url !== hop && page.browser.blockRequest?.(request.url,type))
@@ -255,16 +875,29 @@ export class PageNetwork {
           if (!/^https?:$/.test(target.protocol)) return fail('net::ERR_UNKNOWN_URL_SCHEME');
           if (script && tainted && mode !== 'no-cors') {
             const unsafe = unsafeHeaders(request.headers.filter(([k]) => headers.some(([x]) => x.toLowerCase() === k.toLowerCase())));
-            const plain = /^(GET|HEAD|POST)$/.test(request.method), key = `${credentials === 'include'} ${sent} ${bare}`;
-            const known = (plain || isAllowed(key, 'method', request.method) || isAllowed(key, 'method', '*')) && unsafe.every(k => isAllowed(key, 'header', k) || (k !== 'authorization' && isAllowed(key, 'header', '*')));
+            const plain = /^(GET|HEAD|POST)$/.test(request.method), open = credentials !== 'include', key = `${!open} ${sent} ${bare}`;
+            const known = (plain || isAllowed(key, 'method', request.method) || (open && isAllowed(key, 'method', '*'))) && unsafe.every(k => isAllowed(key, 'header', k) || (open && k !== 'authorization' && isAllowed(key, 'header', '*')));
             if (!known || (redirected && !plain)) {
+              const preflightUrl = request.url === hop ? bare : request.url;
+              const preflightTarget = new URL(preflightUrl);
+              const preflightHeaders = {
+                accept: '*/*', origin: sent, 'access-control-request-method': request.method,
+                ...(unsafe.length ? { 'access-control-request-headers': unsafe.join(',') } : {}),
+                ...(h.has('referer') ? { referer: h.get('referer') } : {}),
+                ...(isTrustworthy(preflightTarget) ? {
+                  'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors',
+                  'sec-fetch-site': !origin || origin === 'null' ? 'cross-site' : preflightTarget.origin === origin ? 'same-origin' : sameSiteOrigin(origin, preflightTarget) ? 'same-site' : 'cross-site',
+                } : {}),
+                'user-agent': page.userAgent,
+              };
               let ok;
               try {
-                ok = await fetch(request.url === hop ? bare : request.url, { method: 'OPTIONS', redirect: 'manual', signal: control.signal, headers: { accept: '*/*', origin: sent, 'access-control-request-method': request.method, ...(unsafe.length ? { 'access-control-request-headers': unsafe.join(',') } : {}), 'user-agent': page.userAgent } });
+                ok = rawFetch && preflightTarget.hostname.endsWith('.')
+                  ? await rawFetch(preflightUrl, { method: 'OPTIONS', headers: Object.entries(preflightHeaders), signal: control.signal })
+                  : await fetch(preflightUrl, { method: 'OPTIONS', redirect: 'manual', signal: control.signal, headers: preflightHeaders });
                 await ok.body?.cancel();
-              } catch (e) { return failed(e); }
+              } catch (e) { return failed(e, true); }
               const say = k => ok.headers.get('access-control-' + k) ?? '';
-              const open = credentials !== 'include';
               const methods = tokens(say('allow-methods')), names = tokens(say('allow-headers'))?.map(x => x.toLowerCase());
               const anyway = l => open && l.includes('*');
               const why = !ok.ok ? 'It does not have HTTP ok status.' : say('allow-origin') !== sent && !(open && say('allow-origin') === '*') ? `No matching 'Access-Control-Allow-Origin' header is present on the requested resource.`
@@ -273,23 +906,39 @@ export class PageNetwork {
                 : !plain && !methods.includes(request.method) && !anyway(methods) ? `Method ${request.method} is not allowed by Access-Control-Allow-Methods in preflight response.`
                 : unsafe.some(k => !names.includes(k) && (k === 'authorization' || !anyway(names))) ? `Request header field ${unsafe.find(k => !names.includes(k))} is not allowed by Access-Control-Allow-Headers in preflight response.` : null;
               if (why) return refuse(hop, 'Response to preflight request doesn\'t pass access control check: ' + why);
-              const age = /^\d+$/.test(say('max-age')) ? Math.min(Number(say('max-age')), 7200) : 5;
-              for (const m of plain ? methods : [...methods, request.method]) allowed.set(`${key} method ${m}`, Date.now() + age * 1000);
-              for (const k of names) allowed.set(`${key} header ${k}`, Date.now() + age * 1000);
+              const maxAgeRaw = say('max-age').trim();
+              const age = /^-?\d+$/.test(maxAgeRaw) ? Math.max(0, Math.min(Number(maxAgeRaw), 7200)) : 5;
+              if (age > 0) {
+                for (const m of plain ? methods : [...methods, request.method]) allowed.set(`${key} method ${m}`, Date.now() + age * 1000);
+                for (const k of names) allowed.set(`${key} header ${k}`, Date.now() + age * 1000);
+              }
             }
             pass = key;
           }
           let r;
           const destination = request.url === hop ? bare : request.url;
-          let outbound = request.headers.map(([k, v]) => [cased(k), v]);
+          let outbound = request.headers.map(([k, v]) => [cased(k, overrideHeaders), v]);
           for (let attempt = 0; ; attempt++) {
             wire = { bytes: 0, framing: 5 };
+            const reqBody = request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined;
+            const doFetch = async () => {
+              // Undici injects Pragma/Cache-Control: no-cache when conditional headers are present;
+              // use rawFetch on Node for internal cache revalidation so wire headers stay exact.
+              if (rawFetch && (revalidated || target.hostname.endsWith('.') || needsRaw(outbound))) return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
+              try {
+                return await fetching.run(wire, () => fetch(destination, {
+                  method: request.method, headers: outbound, redirect: 'manual', signal: control.signal, body: reqBody,
+                  ...(script && (mode === 'no-cors' || mode === 'same-origin') ? { mode } : {}),
+                }));
+              } catch (e) {
+                if (rawFetch && !control.signal.aborted && rawRetryable(e, request.method))
+                  return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
+                throw e;
+              }
+            };
             try {
-              r = await fetching.run(wire, () => fetch(destination, {
-                method: request.method, headers: outbound, redirect: 'manual', signal: control.signal,
-                body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
-              }));
-            } catch (e) { forget(); return failed(e); }
+              r = await doFetch();
+            } catch (e) { forget(); return failed(e, true); }
             if (r.status !== 401 || !client?.auth || attempt || !cookies || tainted ||
                 this.#intercepts.get(client.session) !== client) break;
             const challenge = r.headers.get('www-authenticate') || '';
@@ -305,66 +954,158 @@ export class PageNetwork {
             outbound = outbound.filter(([key]) => key.toLowerCase() !== 'authorization');
             outbound.push(['Authorization', 'Basic ' + Buffer.from(verdict.value).toString('base64')]);
           }
-          // Native fetch reports transfer metrics per response. Node fills
-          // the per-attempt counter through Undici's diagnostic channel.
+          // Native fetch and rawFetch report transfer metrics per response.
+          // Node fetch fills the per-attempt counter through Undici's diagnostic channel.
           if (r.wire) wire = r.wire;
           const clear = cookies && r.headers.get('clear-site-data');
-          if (clear && clear.split(',').some(t=>['"storage"','"*"'].includes(t.trim()))) {
+          if (clear) {
+            const parts = clear.split(',').map(t => t.trim());
+            const wild = parts.includes('"*"');
             const site = request.url === hop ? target : new URL(destination);
-            if (site.protocol === 'https:' || site.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(site.hostname)) {
-              page.context.services?.clear(site.origin);
-              page.browser.changeStorage(page.context,null,site.origin,{});
+            const trustworthy = site.protocol === 'https:' || site.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(site.hostname);
+            if (trustworthy) {
+              if (wild || parts.includes('"storage"')) {
+                page.context.services?.clear(site.origin);
+                page.context.indexedDB.clear(site.origin);
+                page.browser.changeStorage(page.context,null,site.origin,{});
+              }
+              if (wild || parts.includes('"cookies"')) {
+                page.context.cookies.clearOrigin(site.origin);
+                page.browser.cookiesChanged(page.context);
+              }
+              if (wild || parts.includes('"cache"')) page.context.httpCache.clearOrigin(site.origin);
             }
           }
-          const list = [...r.headers].filter(([k]) => k !== 'set-cookie');
-          for (const c of r.headers.getSetCookie()) list.push(['set-cookie', c]);
-          response = { status: r.status, statusText: r.statusText, headers: list, stream: r };
+          const list = wire.rawResponseHeaders ?? [...[...r.headers].filter(([k]) => k.toLowerCase() !== 'set-cookie'), ...r.headers.getSetCookie().map(c => ['set-cookie', c])];
+          if (r.status === 304 && revalidated) {
+            await r.body?.cancel();
+            const freshNames = new Set(list.map(([k]) => k.toLowerCase()));
+            const merged = [...revalidated.headers.filter(([k]) => !freshNames.has(k.toLowerCase())), ...list];
+            wire.rawResponseHeaders = merged;
+            wire.headersText = `HTTP/1.1 ${revalidated.status} ${revalidated.statusText}\r\n` + merged.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
+            wire.headerBytes = wire.headersText.length;
+            response = { status: revalidated.status, statusText: revalidated.statusText, headers: merged, bytes: revalidated.bytes, extraInfo: true, revalidated: true };
+          } else {
+            response = { status: r.status, statusText: r.statusText, headers: list, stream: r, extraInfo: true };
+          }
+        }
+        if (httpCache && /^https?:$/.test(target.protocol) && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && response.status < 400) {
+          const dest = request.url === hop ? bare : request.url;
+          httpCache.invalidate(dest);
+          for (const hName of ['location', 'content-location']) {
+            const loc = headerLookup(response.headers, hName);
+            if (loc) try { const u = new URL(loc, dest); if (u.origin === target.origin) httpCache.invalidate(u.href); } catch {}
+          }
         }
         if (cookies) for (const [k, v] of response.headers) if (k.toLowerCase() === 'set-cookie') page.context.cookies.setHeader(hop, v);
-        const get = k => response.headers.find(([x]) => x.toLowerCase() === k)?.[1] ?? '';
-        const mime = get('content-type').split(';')[0].trim().toLowerCase();
+        const get = k => response.headers.filter(([x]) => x.toLowerCase() === k).map(([, v]) => v).join(', ');
+        const extracted = extractMime(response.headers.filter(([x]) => x.toLowerCase() === 'content-type').map(([, v]) => v));
+        const mime = extracted?.essence ?? '';
+        const nosniff = isNoSniff(response.headers);
         const headerBytes = wire?.headerBytes ?? (17 + response.statusText.length +
           response.headers.reduce((n, [k, v]) => n + k.length + v.length + 4, 0));
+        const hasExtraInfo = !!response.extraInfo;
+        if (hasExtraInfo) {
+          emitNet('Network.requestWillBeSentExtraInfo', {
+            requestId: id, associatedCookies: [],
+            headers: rawHeaderObject(wire?.rawRequestHeaders ?? request.headers),
+          });
+          emitNet('Network.responseReceivedExtraInfo', {
+            requestId: id, blockedCookies: [],
+            headers: rawHeaderObject(wire?.rawResponseHeaders ?? response.headers),
+            headersText: wire?.headersText ?? (`HTTP/1.1 ${response.status} ${response.statusText}\r\n` + response.headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n'),
+            resourceIPAddressSpace: 'Local', statusCode: response.status,
+          });
+        }
         const described = {
-          url: hop, status: response.status, statusText: response.statusText, headers: headerObject(response.headers), mimeType: mime, charset: /charset=([^;]+)/i.exec(get('content-type'))?.[1] ?? '',
-          connectionReused: false, connectionId: 0, fromDiskCache: false, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
+          url: hop, status: response.status, statusText: response.statusText, headers: headerObject(response.headers), mimeType: mime, charset: extracted?.params.get('charset') ?? '',
+          connectionReused: false, connectionId: 0, fromDiskCache: !!response.fromDiskCache, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
           timing: { requestTime: started, proxyStart: -1, proxyEnd: -1, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1, workerStart: -1, workerReady: -1, workerFetchStart: -1, workerRespondWithSettled: -1, sendStart: 0, sendEnd: 0, pushStart: 0, pushEnd: 0, receiveHeadersStart: 0, receiveHeadersEnd: (performance.now() / 1000 - started) * 1000 },
           responseTime: Date.now(), protocol: 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
         };
         // Checks of a response from another origin, for the redirects too.
         const barred = async why => {
-          await response.stream?.body?.cancel();
-          page.emit('Network', 'Network.responseReceived', { requestId: id, loaderId: frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
+          if (response.stream?.body && !response.stream.body.locked) await Promise.resolve(response.stream.body.cancel()).catch(() => {});
+          emitNet('Network.responseReceived', { requestId: id, loaderId: frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
           return refuse(hop, why);
         };
         if (kind !== 'document' && mode === 'no-cors' && crossOrigin && keptFrom(get('cross-origin-resource-policy'), origin, hop)) return barred('the response\'s Cross-Origin-Resource-Policy keeps it.');
-        if ((kind === 'script' || kind === 'worker' || kind === 'stylesheet') && response.status < 400 && !(response.status >= 300 && get('location')) && /^\s*nosniff\s*$/i.test(get('x-content-type-options').split(',')[0]) && !(kind === 'stylesheet' ? /^text\/css\b/i : /^\s*(text|application)\/(x-)?(java|ecma|live|j)script\b/i).test(get('content-type'))) return barred('its MIME type isn\'t one for that, and sniffing is off.');
+        if ((kind === 'script' || kind === 'worker' || kind === 'stylesheet') && response.status < 400 && !(response.status >= 300 && get('location')) && nosniff && !(kind === 'stylesheet' ? mime === 'text/css' : javascriptMime(mime))) return barred('its MIME type isn\'t one for that, and sniffing is off.');
         // A cross-origin response is readable only with the server's leave.
         if (script && tainted && mode !== 'no-cors') {
-          const allow = get('access-control-allow-origin').trim(), include = credentials === 'include';
+          const allow = get('access-control-allow-origin').replace(/^[\t ]+|[\t ]+$/g, ''), include = credentials === 'include';
           const why = allow !== sent && !(allow === '*' && !include) ? `No matching 'Access-Control-Allow-Origin' header is present on the requested resource.` : include && get('access-control-allow-credentials') !== 'true' ? `The value of the 'Access-Control-Allow-Credentials' header in the response is '${get('access-control-allow-credentials')}' which must be 'true' when the request's credentials mode is 'include'.` : '';
           if (why) { forget(); return barred(why); }
         }
-        const location = get('location');
-        if ([301, 302, 303, 307, 308].includes(response.status) && location && redirect !== 'manual') {
+        if (bodySourceNull && response.status === 401) {
           await response.stream?.body?.cancel();
-          if (redirect === 'error') return fail('net::ERR_FAILED');
-          redirected = described;
-          const next = new URL(location.replace(/[\x80-\xff]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), hop);
+          return fail('net::ERR_FAILED');
+        }
+        const locations = response.headers.filter(([x]) => x.toLowerCase() === 'location');
+        if ([301, 302, 303, 307, 308].includes(response.status) && locations.length && redirect !== 'manual') {
+          await response.stream?.body?.cancel();
+          if (bodySourceNull && response.status !== 303) return fail('net::ERR_FAILED');
+          if (httpCache && /^https?:$/.test(target.protocol) && request.method === 'GET' && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
+            httpCache.store(request.url === hop ? bare : request.url, response.status, response.statusText, response.headers, request.headers, Buffer.from('', 'latin1'), cookies);
+          }
+          if (redirect === 'error' || locations.length > 1) return fail('net::ERR_FAILED');
+          const location = locations[0][1];
+          if (!location.trim()) return fail('net::ERR_FAILED');
+          let next;
+          try { next = new URL(location.replace(/[\x80-\xff]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), hop); }
+          catch { return fail('net::ERR_FAILED'); }
           if (script && !/^https?:$/.test(next.protocol)) return fail('net::ERR_UNSAFE_REDIRECT');
           if (script && mode === 'cors' && (next.username || next.password) && (tainted || next.origin !== origin)) return refuse(hop, 'the redirect has credentials in its URL.');
+          redirected = described;
+          redirectHasExtraInfo = hasExtraInfo;
+          prevInterceptionId = interceptionId ?? prevInterceptionId;
+          const rp = get('referrer-policy');
+          if (rp) {
+            let nextPolicy = null;
+            for (const tok of rp.split(',')) { const t = tok.trim().toLowerCase(); if (VALID_RP.has(t)) nextPolicy = t; }
+            if (nextPolicy) policy = nextPolicy;
+          }
           if (next.origin !== target.origin) crossed = true;
-          if (tainted && next.origin !== target.origin) sent = 'null';
+          if ((tainted || navTainted) && next.origin !== target.origin) sent = 'null';
           if (next.origin !== target.origin) headers = headers.filter(([k]) => !/^(authorization|proxy-authorization|cookie|host)$/i.test(k));
           if (kind === 'document' && frame.repeatsAncestor(next.href))
             return { ...fail('net::ERR_ABORTED'), repeated:true };
           hop = next.href;
           if (!next.hash && target.hash) hop += target.hash;
-          if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) { method = 'GET'; body = null; headers = headers.filter(([k]) => !/^content-/i.test(k)); }
+          if (((response.status === 301 || response.status === 302) && method === 'POST') ||
+              (response.status === 303 && method !== 'GET' && method !== 'HEAD')) {
+            method = 'GET';
+            body = null;
+            droppedBody = true;
+            headers = headers.filter(([k]) => !/^content-(encoding|language|location|type)$/i.test(k));
+          }
           continue;
         }
-        page.emit('Network', 'Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
-        if (response.status >= 400) page.resourceError(hop,id,
+        const sri = parseIntegrity(integrity);
+        const orbOpaque = kind !== 'document' && tainted && mode === 'no-cors' && !response.worker;
+        if (sri.length && orbOpaque) return barred('integrity check requires a non-opaque response.');
+        let orbSniff = false;
+        if (orbOpaque) {
+          if (response.status === 206) {
+            if (!mime || isOrbBlocklisted(mime) || isOrbNeverSniffed(mime)) return barred('ORB blocked opaque 206 response.');
+            if (!/^bytes[\t ]+0-\d+\/(?:\d+|\*)$/i.test(get('content-range').trim())) return barred('ORB blocked opaque partial response not starting at byte 0.');
+          } else if (response.status < 200 || response.status >= 300) {
+            return barred('ORB blocked opaque non-ok response.');
+          }
+          if (isOrbNeverSniffed(mime)) return barred('ORB blocked opaque response MIME type.');
+          if (nosniff && (!mime || isOrbBlocklisted(mime))) return barred('ORB blocked opaque response with nosniff.');
+          if (isOrbBlocklisted(mime)) orbSniff = true;
+        }
+        const bufferBeforeStream = sri.length > 0;
+        let orbPending = orbSniff;
+        let orbSent = false;
+        const emitReceived = () => {
+          if (orbSent) return;
+          orbSent = true;
+          emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
+        };
+        if (!bufferBeforeStream && !orbPending) emitReceived();
+        if (!quietSW && response.status >= 400) page.resourceError(hop,id,
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
         const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
@@ -376,15 +1117,39 @@ export class PageNetwork {
         }
         const partial = progress && kind === 'document' && mime === 'text/html' && displayable(last);
         const streams = kind === 'eventsource' || stream;
-        if (streams) part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
-        if (stream && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
+        const sendStreamHead = () => part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
+        if (streams && !bufferBeforeStream && !orbPending) sendStreamHead();
+        if (stream && !bufferBeforeStream && !orbPending && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
         if (!bytes) {
           const parts = [];
           let size = 0;
+          const orbChunks = [];
+          let orbSize = 0;
+          let orbBlocked = false;
           try {
             if (response.stream.body) for await (const chunk of response.stream.body) {
-              if (streams) {
-                page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: 0 });
+              if (orbPending) {
+                orbChunks.push(Buffer.from(chunk));
+                orbSize += chunk.length;
+                if (orbSize >= 1024) {
+                  const sniffBuf = Buffer.concat(orbChunks);
+                  if (!orbAllowsSniffedBody(sniffBuf, get('content-type'))) { orbBlocked = true; break; }
+                  orbPending = false;
+                  if (!bufferBeforeStream) {
+                    emitReceived();
+                    if (streams) {
+                      sendStreamHead();
+                      if (stream && sniffBuf.length) part({ more: true, chunk: sniffBuf.toString('latin1') });
+                    }
+                  }
+                  parts.push(sniffBuf);
+                  size += sniffBuf.length;
+                  orbChunks.length = 0;
+                }
+                continue;
+              }
+              if (streams && !bufferBeforeStream) {
+                emitNet('Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: 0 });
                 part({ more: true, chunk: Buffer.from(chunk).toString('latin1') });
                 if (kind === 'eventsource') continue;
               }
@@ -394,18 +1159,62 @@ export class PageNetwork {
               parts.push(chunk);
             }
           } catch (e) { return failed(e); }
+          if (orbBlocked) return barred('ORB blocked opaque response body.');
+          if (orbPending) {
+            const sniffBuf = Buffer.concat(orbChunks);
+            if (!orbAllowsSniffedBody(sniffBuf, get('content-type'))) return barred('ORB blocked opaque response body.');
+            orbPending = false;
+            if (!bufferBeforeStream) {
+              emitReceived();
+              if (streams) {
+                sendStreamHead();
+                if (stream && sniffBuf.length) part({ more: true, chunk: sniffBuf.toString('latin1') });
+              }
+            }
+            if (sniffBuf.length) parts.push(sniffBuf);
+          }
           bytes = Buffer.concat(parts);
+        } else if (orbPending) {
+          if (!orbAllowsSniffedBody(bytes, get('content-type'))) return barred('ORB blocked opaque response body.');
+          orbPending = false;
+          if (!bufferBeforeStream) {
+            emitReceived();
+            if (streams) {
+              sendStreamHead();
+              if (stream && bytes.length) part({ more: true, chunk: bytes.toString('latin1') });
+            }
+          }
         }
-        this.#remember(id, bytes, mime);
+        if (sri.length && !verifyIntegrity(sri, bytes)) {
+          emitReceived();
+          return fail('net::ERR_FAILED');
+        }
+        if (bufferBeforeStream) {
+          emitReceived();
+          if (streams) {
+            sendStreamHead();
+            if (stream && bytes.length) part({ more: true, chunk: bytes.toString('latin1') });
+          }
+        }
+        if (!quietSW) this.#remember(id, bytes, mime);
+        const destUrl = request.url === hop ? bare : request.url;
+        const canStorePost = (request.method === 'POST' || request.method === 'PATCH') && response.status < 400 && (() => {
+          const cl = headerLookup(response.headers, 'content-location');
+          if (!cl) return false;
+          try { return new URL(cl, destUrl).href === destUrl; } catch { return false; }
+        })();
+        if (httpCache && /^https?:$/.test(target.protocol) && (request.method === 'GET' || canStorePost) && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
+          httpCache.store(destUrl, response.status, response.statusText, response.headers, request.headers, bytes, cookies, request.method);
+        }
         // Streams already reported each decoded chunk. Report encoded
         // bytes once, at EOF, when the complete wire count is available.
         const bodyBytes = wire ? wire.bytes + (get('transfer-encoding') === 'chunked' ? wire.framing : 0) : bytes.length;
-        page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000,
+        emitNet('Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000,
           dataLength: streams && !response.bytes ? 0 : bytes.length, encodedDataLength: bodyBytes });
         last.bytes = bytes;
         // a document that will not be shown ends as a canceled load
         if (kind === 'document' && !displayable(last)) fail('net::ERR_ABORTED');
-        else page.emit('Network', 'Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: headerBytes + bodyBytes });
+        else emitNet('Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: headerBytes + bodyBytes });
         return last;
       }
       return fail('net::ERR_TOO_MANY_REDIRECTS');
@@ -434,7 +1243,7 @@ export class PageNetwork {
       out.mime = r.mime;
       [out.width, out.height] = imageSize(r.bytes, r.mime);
     }
-    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
+    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' || o.kind === 'prefetch' || (o.kind === 'module' && r.mime === 'application/wasm') ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
     return out;
   }
   text(frame, r, kind) { return textOf(r.bytes, { type: r.type, kind, fallback: frame.charset }); }
@@ -485,7 +1294,7 @@ export class PageNetwork {
   body(session, requestId) {
     const b = this.#bodies.get(session)?.entries.get(requestId);
     if (!b) throw new Error('No resource with given identifier found');
-    const text = /^text\/|json|javascript|xml/.test(b.mime);
+    const text = /^text\/|json|javascript|xml/.test(b.mime) && isValidUtf8(b.bytes);
     return { body: b.bytes.toString(text ? 'utf8' : 'base64'), base64Encoded: !text };
   }
 
@@ -546,7 +1355,7 @@ export class PageNetwork {
     if (p.url) request.url = p.url;
     if (p.method) request.method = p.method;
     if (p.postData !== undefined) request.body = Buffer.from(p.postData, 'base64');
-    if (p.headers) request.headers = p.headers.filter(h => !/^(host|content-length|connection)$/i.test(h.name)).map(h => [h.name, h.value]);
+    if (p.headers) request.headers = p.headers.filter(h => !/^(host|content-length|connection|cookie)$/i.test(h.name)).map(h => [h.name, h.value]);
     return this.#resume(session,p.requestId, { action: 'continue', request });
   }
   fulfillRequest(session,p) {

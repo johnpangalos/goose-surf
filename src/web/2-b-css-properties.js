@@ -20,6 +20,15 @@ anchor-size() = anchor-size( [ <dashed-ident> || [ width | height | block | inli
 inset-value = <lp> | <anchor()> | <anchor-size()>
 line-width = <length [0,∞]> | thin | medium | thick | hairline
 line-style = none | hidden | dotted | dashed | solid | double | groove | ridge | inset | outset
+gap-width-repeat = repeat( <integer [1,∞]> , <line-width># )
+gap-width-auto = repeat( auto , <line-width># )
+gap-width-list = [ <line-width> | <gap-width-repeat> ]# | [ [ <line-width> | <gap-width-repeat> ]# , ]? <gap-width-auto> [ , [ <line-width> | <gap-width-repeat> ]# ]?
+gap-style-repeat = repeat( <integer [1,∞]> , <line-style># )
+gap-style-auto = repeat( auto , <line-style># )
+gap-style-list = [ <line-style> | <gap-style-repeat> ]# | [ [ <line-style> | <gap-style-repeat> ]# , ]? <gap-style-auto> [ , [ <line-style> | <gap-style-repeat> ]# ]?
+gap-color-repeat = repeat( <integer [1,∞]> , <color># )
+gap-color-auto = repeat( auto , <color># )
+gap-color-list = [ <color> | <gap-color-repeat> ]# | [ [ <color> | <gap-color-repeat> ]# , ]? <gap-color-auto> [ , [ <color> | <gap-color-repeat> ]# ]?
 image = <url> | <gradient> | image( <color> ) | <image-set()> | <cross-fade()> | <element()> | <paint()> | <light-dark-image>
 light-dark-image = light-dark( [ <image> | none ] , [ <image> | none ] )
 gradient = <linear-gradient()> | <repeating-linear-gradient()> | <radial-gradient()> | <repeating-radial-gradient()> | <conic-gradient()> | <repeating-conic-gradient()> | <legacy-gradient>
@@ -49,7 +58,7 @@ image-set-image = <url> | <gradient> | <cross-fade()>
 cross-fade() = cross-fade( [ [ <image> | <color> ] && <percentage [0,100]>? ]# ) | -webkit-cross-fade( <image> , <image> , <np> )
 element() = element( <hash> )
 paint() = paint( <ident> [ , <any> ]? )
-position = [ left | center | right ] || [ top | center | bottom ] | [ x-start | x-end | left | right | center | <lp> ] [ y-start | y-end | top | center | bottom | <lp> ]? | [ [ left | right | x-start | x-end ] <lp> ] && [ [ top | bottom | y-start | y-end ] <lp> ]
+position = [ left | center | right | x-start | x-end ] || [ top | center | bottom | y-start | y-end ] | [ x-start | x-end | left | right | center | <lp> ] [ y-start | y-end | top | center | bottom | <lp> ]? | [ [ left | right | x-start | x-end ] <lp> ] && [ [ top | bottom | y-start | y-end ] <lp> ]
 bg-position = [ left | center | right ] || [ top | center | bottom ] | [ left | center | right | <lp> ] [ top | center | bottom | <lp> ]? | [ center | [ left | right ] <lp>? ] && [ center | [ top | bottom ] <lp>? ]
 bg-size = [ <lp0> | auto ]{1,2} | cover | contain
 repeat-style = repeat-x | repeat-y | [ repeat | space | round | no-repeat ]{1,2}
@@ -58,18 +67,21 @@ visual-box = border-box | padding-box | content-box
 coord-box = border-box | padding-box | content-box | fill-box | stroke-box | view-box
 mask-box = border-box | padding-box | content-box | fill-box | stroke-box | view-box
 geometry-box = border-box | padding-box | content-box | margin-box | fill-box | stroke-box | view-box
+border-shape-box = border-box | padding-box | content-box | margin-box | fill-box | stroke-box | view-box | half-border-box
 shape-box = border-box | padding-box | content-box | margin-box
 shadow = <color>? && <shadow-lengths> && inset?
 shadow-lengths = <length>{2} [ <length [0,∞]> <length>? ]?
 text-shadow-one = <color>? && [ <length>{2} <length [0,∞]>? ]
 ratio = <number [0,∞]> [ / <number [0,∞]> ]?
 basic-shape = <inset()> | <xywh()> | <rect()> | <circle()> | <ellipse()> | <polygon()> | <path()> | <shape()>
+shape-basic-shape = <inset()> | <xywh()> | <rect()> | <circle()> | <ellipse1()> | <polygon()> | <path()> | <shape()>
 inset() = inset( <lp>{1,4} [ round <radius> ]? )
 xywh() = xywh( <lp>{2} <lp0>{2} [ round <radius> ]? )
 rect() = rect( [ <lp> | auto ]{4} [ round <radius> ]? )
 radius = <lp0>{1,4} [ / <lp0>{1,4} ]?
 circle() = circle( [ <radial-extent> | <lp0> ]? [ at <position> ]? )
-ellipse() = ellipse( [ [ <radial-extent> | <lp0> ]{2} ]? [ at <position> ]? )
+ellipse() = ellipse( [ [ <radial-extent> | <lp0> ]{1,2} ]? [ at <position> ]? )
+ellipse1() = ellipse( [ [ <radial-extent> | <lp0> ]{2} ]? [ at <position> ]? )
 polygon() = polygon( [ [ [ nonzero | evenodd ] [ round <length [0,∞]> ]? | round <length [0,∞]> ] , ]? [ <lp> <lp> ]# )
 path() = path( [ [ nonzero | evenodd ] , ]? <path-string> )
 shape() = shape( [ nonzero | evenodd ]? from <shape-point> , <shape-command># )
@@ -82,7 +94,7 @@ shape-control = <position> | <lp>{2} [ from [ start | end | origin ] ]?
 filter-list = [ <filter-fn> | <url> ]+
 filter-fn = blur( <length [0,∞]>? ) | brightness( <np-filter>? ) | contrast( <np-filter>? ) | grayscale( <np-filter>? ) | invert( <np-filter>? ) | opacity( <np-filter>? ) | saturate( <np-filter>? ) | sepia( <np-filter>? ) | hue-rotate( [ <angle0> ]? ) | drop-shadow( <color>? && [ <length>{2} <length [0,∞]>? ] )
 np-filter = <number [0,∞]> | <percentage [0,∞]>
-transform-fn = matrix( <number>#{6} ) | matrix3d( <number>#{16} ) | translate( <lp> [ , <lp> ]? ) | translateX( <lp> ) | translateY( <lp> ) | translateZ( <length> ) | translate3d( <lp> , <lp> , <length> ) | scale( <np> [ , <np> ]? ) | scaleX( <np> ) | scaleY( <np> ) | scaleZ( <np> ) | scale3d( <np> , <np> , <np> ) | rotate( <angle0> ) | rotateX( <angle0> ) | rotateY( <angle0> ) | rotateZ( <angle0> ) | rotate3d( <number> , <number> , <number> , <angle0> ) | skew( <angle0> [ , <angle0> ]? ) | skewX( <angle0> ) | skewY( <angle0> ) | perspective( [ <length [0,∞]> | none ] )
+transform-fn = matrix( <number>#{6} ) | matrix3d( <number>#{16} ) | translate( <lp> [ , <lp> ]? ) | translateX( <lp> ) | translateY( <lp> ) | translateZ( <length> ) | translate3d( <lp> , <lp> , <length> ) | scale( <np> [ , <np> ]? ) | scalex( <np> ) | scaley( <np> ) | scalez( <np> ) | scale3d( <np> , <np> , <np> ) | rotate( <angle0> ) | rotateX( <angle0> ) | rotateY( <angle0> ) | rotateZ( <angle0> ) | rotate3d( <number> , <number> , <number> , <angle0> ) | skew( <angle0> [ , <angle0> ]? ) | skewx( <angle0> ) | skewy( <angle0> ) | perspective( [ <length [0,∞]> | none ] )
 easing = linear | ease | ease-in | ease-out | ease-in-out | step-start | step-end | cubic-bezier( <number [0,1]> , <number> , <number [0,1]> , <number> ) | steps( <integer [1,∞]> [ , [ jump-start | jump-end | jump-none | jump-both | start | end ] ]? ) | linear( [ <number> && <percentage>{0,2} ]# )
 line-names = ⟦ <custom-ident^span,auto>* ⟧
 track-breadth = <lp0> | <flex [0,∞]> | min-content | max-content | auto
@@ -91,7 +103,8 @@ track-size = <track-breadth> | minmax( <inflexible-breadth> , <track-breadth> ) 
 fixed-size = <lp0> | minmax( <lp0> , <track-breadth> ) | minmax( <inflexible-breadth> , <lp0> )
 track-repeat = repeat( <integer [1,∞]> , [ <line-names>? <track-size> ]+ <line-names>? )
 fixed-repeat = repeat( <integer [1,∞]> , [ <line-names>? <fixed-size> ]+ <line-names>? )
-auto-repeat = repeat( [ auto-fill | auto-fit ] , [ <line-names>? <fixed-size> ]+ <line-names>? )
+auto-repeat-size = <fixed-size> | min-content | max-content | auto | fit-content( <lp0> ) | minmax( [ min-content | max-content | auto ] , [ min-content | max-content | auto ] )
+auto-repeat = repeat( [ auto-fill | auto-fit ] , [ <line-names>? <auto-repeat-size> ]+ <line-names>? )
 track-list = [ <line-names>? [ <track-size> | <track-repeat> ] ]+ <line-names>?
 auto-track-list = [ <line-names>? [ <fixed-size> | <fixed-repeat> ] ]* <line-names>? <auto-repeat> [ <line-names>? [ <fixed-size> | <fixed-repeat> ] ]* <line-names>?
 explicit-track-list = [ <line-names>? <track-size> ]+ <line-names>?
@@ -113,6 +126,7 @@ feature-tag = <tag-string> [ <integer [0,∞]> | on | off ]?
 corner = round | scoop | bevel | notch | square | squircle | superellipse( [ <number> | infinity | -infinity ] )
 time0 = <time [0,∞]>
 range-edge = normal | <lp> | <range-name> <lp>?
+trigger-range-edge = auto | <range-edge>
 range-name = cover | contain | entry | exit | entry-crossing | exit-crossing | scroll
 timeline = auto | none | <dashed-ident> | scroll( [ root | nearest | self ] || [ block | inline | x | y ] ) | scroll() | view( [ block | inline | x | y ] || [ [ auto | <lp> ]{1,2} ] ) | view()
 area = [ left | center | right | span-left | span-right | x-start | x-end | span-x-start | span-x-end | self-x-start | self-x-end | span-self-x-start | span-self-x-end | span-all ] || [ top | center | bottom | span-top | span-bottom | y-start | y-end | span-y-start | span-y-end | self-y-start | self-y-end | span-self-y-start | span-self-y-end | span-all ] | [ block-start | center | block-end | span-block-start | span-block-end | span-all ] || [ inline-start | center | inline-end | span-inline-start | span-inline-end | span-all ] | [ self-block-start | center | self-block-end | span-self-block-start | span-self-block-end | span-all ] || [ self-inline-start | center | self-inline-end | span-self-inline-start | span-self-inline-end | span-all ] | [ start | center | end | span-start | span-end | span-all ]{1,2} | [ self-start | center | self-end | span-self-start | span-self-end | span-all ]{1,2}
@@ -142,6 +156,8 @@ animation-name ~ [ none | <name-string> | <custom-ident> ]# ~ none
 animation-play-state ~ [ running | paused ]# ~ running
 animation-range-start ~ <range-edge># ~ normal
 animation-range-end ~ <range-edge># ~ normal
+timeline-trigger-active-range-start ~ <trigger-range-edge># ~ auto
+timeline-trigger-active-range-end ~ <trigger-range-edge># ~ auto
 animation-timeline ~ <timeline># ~ auto
 animation-timing-function ~ <easing># ~ ease
 app-region ~ none | drag | no-drag ~ none
@@ -151,7 +167,7 @@ backdrop-filter ~ none | <filter-list> ~ none
 backface-visibility ~ visible | hidden ~ visible
 background-attachment ~ <attachment># ~ scroll
 background-blend-mode ~ [ normal | multiply | screen | overlay | darken | lighten | color-dodge | color-burn | hard-light | soft-light | difference | exclusion | hue | saturation | color | luminosity ]# ~ normal
-background-clip ~ [ <visual-box> | text | border-area ]# ~ border-box
+background-clip ~ [ <visual-box> | text | border-area | [ border-area && text ] ]# ~ border-box
 background-color ~ <color> ~ transparent
 background-image ~ [ none | <image> ]# ~ none
 background-origin ~ <visual-box># ~ padding-box
@@ -193,17 +209,27 @@ border-start-start-radius ~ <lp0>{1,2} ~ 0px
 border-start-end-radius ~ <lp0>{1,2} ~ 0px
 border-end-start-radius ~ <lp0>{1,2} ~ 0px
 border-end-end-radius ~ <lp0>{1,2} ~ 0px
+block-ellipsis ~ no-ellipsis | ellipsis | <string> ~ no-ellipsis ~ i
+border-clip ~ normal | [ <lp0> | <flex [0,∞]> ]+ ~ normal
 border-collapse ~ separate | collapse ~ separate ~ i
 border-image-outset ~ [ <number [0,∞]> | <length [0,∞]> ]{1,4} ~ 0
 border-image-repeat ~ [ stretch | repeat | round | space ]{1,2} ~ stretch
 border-image-slice ~ [ <number [0,∞]> | <percentage [0,∞]> ]{1,4} && fill? ~ 100%
 border-image-source ~ none | <image> ~ none
 border-image-width ~ [ <number [0,∞]> | <lp0> | auto ]{1,4} ~ 1
-border-shape ~ none ~ none
+border-shape ~ none | [ <basic-shape> <border-shape-box>? ]{1,2} ~ none
 border-spacing ~ <length [0,∞]>{1,2} ~ 0px ~ i
+bookmark-label ~ content() | <string> ~ content()
+bookmark-level ~ none | <integer [1,∞]> ~ none
+bookmark-state ~ open | closed ~ open
 bottom ~ auto | <inset-value> ~ auto
 box-decoration-break ~ slice | clone ~ slice
 box-shadow ~ none | <shadow># ~ none
+box-shadow-blur ~ <length [0,∞]># ~ 0px
+box-shadow-color ~ <color># ~ currentcolor
+box-shadow-offset ~ [ none | <length>{1,2} ]# ~ none
+box-shadow-position ~ [ outset | inset ]# ~ outset
+box-shadow-spread ~ <length># ~ 0px
 box-sizing ~ content-box | border-box ~ content-box
 break-after ~ auto | avoid | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region ~ auto
 break-before ~ auto | avoid | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region ~ auto
@@ -211,7 +237,7 @@ break-inside ~ auto | avoid | avoid-page | avoid-column | avoid-region ~ auto
 buffered-rendering ~ auto | dynamic | static ~ auto
 caption-side ~ top | bottom ~ top ~ i
 caret-animation ~ auto | manual ~ auto ~ i
-caret-color ~ auto | <color> ~ auto ~ i
+caret-color ~ auto | <color> [ auto | <color> ]? ~ auto ~ i
 caret-shape ~ auto | bar | block | underscore ~ auto ~ i
 clear ~ none | left | right | both | inline-start | inline-end ~ none
 clip ~ auto | <clip-rect> ~ auto
@@ -226,10 +252,11 @@ column-count ~ auto | <integer [1,∞]> ~ auto
 column-fill ~ auto | balance | balance-all ~ balance
 column-gap ~ normal | <lp0> ~ normal
 column-height ~ auto | <length [0,∞]> ~ auto
-column-rule-color ~ <color> ~ currentcolor
-column-rule-style ~ <line-style> ~ none
-column-rule-width ~ <line-width># ~ medium
-column-span ~ none | all ~ none
+column-rule-color ~ <gap-color-list> ~ currentcolor
+column-rule-style ~ <gap-style-list> ~ none
+continue ~ normal | discard | collapse | -webkit-legacy ~ normal
+column-rule-width ~ <gap-width-list> ~ medium
+column-span ~ none | all | auto ~ none
 column-width ~ auto | <length [0,∞]> ~ auto
 column-wrap ~ auto | nowrap | wrap ~ auto
 contain ~ none | strict | content | [ size | inline-size ] || layout || style || paint ~ none
@@ -239,7 +266,7 @@ contain-intrinsic-inline-size ~ auto? [ none | <length [0,∞]> ] ~ none
 contain-intrinsic-width ~ auto? [ none | <length [0,∞]> ] ~ none
 block-size ~ auto | <lp0> | <size-word> ~ auto
 container-name ~ none | <custom-ident^none,and,or,not>+ ~ none
-container-type ~ normal | [ size | inline-size ] || scroll-state ~ normal
+container-type ~ normal | [ size | inline-size ] || scroll-state || anchored ~ normal
 content ~ normal | none | [ <image> | [ <string> | <image> | <counter> | open-quote | close-quote | no-open-quote | no-close-quote | <target> | <attr()> ]+ ] [ / [ <string> | <counter> | <attr()> ]+ ]? ~ normal
 content-visibility ~ visible | auto | hidden ~ visible
 corner-top-left-shape ~ <corner> ~ round
@@ -253,7 +280,7 @@ corner-end-end-shape ~ <corner> ~ round
 counter-increment ~ none | [ <custom-ident^none> <integer>? ]+ ~ none
 counter-reset ~ none | [ [ <custom-ident^none> | reversed( <custom-ident^none> ) ] <integer>? ]+ ~ none
 counter-set ~ none | [ <custom-ident^none> <integer>? ]+ ~ none
-cursor ~ [ [ <url> | <cursor-set> ] [ <number>{2} ]? , ]* [ auto | default | none | context-menu | help | pointer | progress | wait | cell | crosshair | text | vertical-text | alias | copy | move | no-drop | not-allowed | e-resize | n-resize | ne-resize | nw-resize | s-resize | se-resize | sw-resize | w-resize | ew-resize | ns-resize | nesw-resize | nwse-resize | col-resize | row-resize | all-scroll | zoom-in | zoom-out | grab | grabbing | -webkit-grab | -webkit-grabbing | -webkit-zoom-in | -webkit-zoom-out ] ~ auto ~ i
+cursor ~ [ [ <url> | <cursor-set> | <cursor-ld> ] [ <number>{2} ]? , ]* [ auto | default | none | context-menu | help | pointer | progress | wait | cell | crosshair | text | vertical-text | alias | copy | move | no-drop | not-allowed | e-resize | n-resize | ne-resize | nw-resize | s-resize | se-resize | sw-resize | w-resize | ew-resize | ns-resize | nesw-resize | nwse-resize | col-resize | row-resize | all-scroll | zoom-in | zoom-out | grab | grabbing | -webkit-grab | -webkit-grabbing | -webkit-zoom-in | -webkit-zoom-out ] ~ auto ~ i
 cx ~ <lp> ~ 0px
 cy ~ <lp> ~ 0px
 d ~ none | path( <path-string> ) ~ none
@@ -299,23 +326,28 @@ font-variation-settings ~ normal | [ <tag-string> <number> ]# ~ normal ~ i
 font-weight ~ normal | bold | bolder | lighter | <number [1,1000]> ~ normal ~ i
 font-width ~ normal | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded | <percentage [0,∞]> ~ normal ~ i
 forced-color-adjust ~ auto | none | preserve-parent-color ~ auto ~ i
+fit-tolerance ~ normal | infinite | <lp0> ~ normal
 grid-auto-columns ~ <track-size>+ ~ auto
 grid-auto-flow ~ [ row | column ] || dense ~ row
 grid-auto-rows ~ <track-size>+ ~ auto
 grid-column-end ~ <grid-line> ~ auto
 grid-column-start ~ <grid-line> ~ auto
+grid-lanes-direction ~ <grid-lanes-dir> ~ normal
+grid-lanes-pack ~ normal | dense ~ normal
 grid-row-end ~ <grid-line> ~ auto
 grid-row-start ~ <grid-line> ~ auto
 grid-template-areas ~ none | <area-strings> ~ none
 grid-template-columns ~ <template> ~ none
 grid-template-rows ~ <template> ~ none
-hanging-punctuation ~ none | first || [ force-end | allow-end ] || last ~ none ~ i
+hanging-punctuation ~ <hanging-punc> ~ none ~ i
 height ~ auto | <lp0> | <size-word> ~ auto
 hyphenate-character ~ auto | <string> ~ auto ~ i
 hyphenate-limit-chars ~ [ auto | <integer [1,∞]> ]{1,3} ~ auto ~ i
+hyphenate-limit-lines ~ no-limit | <integer [1,∞]> ~ no-limit ~ i
 hyphens ~ none | manual | auto ~ manual ~ i
 image-orientation ~ from-image | none ~ from-image ~ i
 image-rendering ~ auto | smooth | high-quality | pixelated | crisp-edges | -webkit-optimize-contrast ~ auto ~ i
+image-resolution ~ [ from-image || <resolution> ] && snap? ~ 1dppx ~ i
 initial-letter ~ normal | <number [1,∞]> [ <integer [1,∞]> | drop | raise ]? ~ normal
 inline-size ~ auto | <lp0> | <size-word> ~ auto
 inset-block-end ~ auto | <inset-value> ~ auto
@@ -323,6 +355,8 @@ inset-block-start ~ auto | <inset-value> ~ auto
 inset-inline-end ~ auto | <inset-value> ~ auto
 inset-inline-start ~ auto | <inset-value> ~ auto
 interactivity ~ auto | inert ~ auto ~ i
+interest-delay-start ~ normal | <time0> ~ normal ~ i
+interest-delay-end ~ normal | <time0> ~ normal ~ i
 interpolate-size ~ numeric-only | allow-keywords ~ numeric-only ~ i
 isolation ~ auto | isolate ~ auto
 justify-content ~ normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ] ~ normal
@@ -332,7 +366,7 @@ left ~ auto | <inset-value> ~ auto
 letter-spacing ~ normal | <lp> ~ normal ~ i
 lighting-color ~ <color> ~ white
 line-break ~ auto | loose | normal | strict | anywhere ~ auto ~ i
-line-height ~ normal | <number [0,∞]> | <lp0> ~ normal ~ i
+line-height ~ normal | <lh-number [0,∞]> | <lp0> ~ normal ~ i
 list-style-image ~ none | <image> ~ none ~ i
 list-style-position ~ inside | outside ~ outside ~ i
 list-style-type ~ none | <string> | <counter-style> ~ disc ~ i
@@ -344,6 +378,7 @@ margin-block-start ~ auto | <lp> | <anchor-size()> ~ 0px
 margin-block-end ~ auto | <lp> | <anchor-size()> ~ 0px
 margin-inline-start ~ auto | <lp> | <anchor-size()> ~ 0px
 margin-inline-end ~ auto | <lp> | <anchor-size()> ~ 0px
+margin-trim ~ none | block | [ block-start || block-end ] ~ none
 marker-end ~ none | <url> ~ none ~ i
 marker-mid ~ none | <url> ~ none ~ i
 marker-start ~ none | <url> ~ none ~ i
@@ -368,13 +403,18 @@ math-style ~ normal | compact ~ normal ~ i
 max-block-size ~ none | <lp0> | <size-word> ~ none
 max-height ~ none | <lp0> | <size-word> ~ none
 max-inline-size ~ none | <lp0> | <size-word> ~ none
+max-lines ~ auto | [ <integer [1,∞]> || auto ] ~ auto
+nav-down ~ auto | <hash> [ current | root | <string> ]? ~ auto
+nav-left ~ auto | <hash> [ current | root | <string> ]? ~ auto
+nav-right ~ auto | <hash> [ current | root | <string> ]? ~ auto
+nav-up ~ auto | <hash> [ current | root | <string> ]? ~ auto
 max-width ~ none | <lp0> | <size-word> ~ none
 min-block-size ~ auto | <lp0> | <size-word> ~ auto
 min-height ~ auto | <lp0> | <size-word> ~ auto
 min-inline-size ~ auto | <lp0> | <size-word> ~ auto
 min-width ~ auto | <lp0> | <size-word> ~ auto
 mix-blend-mode ~ normal | multiply | screen | overlay | darken | lighten | color-dodge | color-burn | hard-light | soft-light | difference | exclusion | hue | saturation | color | luminosity | plus-lighter ~ normal
-object-fit ~ fill | contain | cover | none | scale-down ~ fill
+object-fit ~ fill | none | [ contain | cover ] || scale-down ~ fill
 object-position ~ <position> ~ 50% 50%
 object-view-box ~ none | <inset()> | <xywh()> | <rect()> ~ none
 offset-anchor ~ auto | <position> ~ auto
@@ -386,12 +426,12 @@ opacity ~ <alpha> ~ 1
 order ~ <integer> ~ 0
 orphans ~ <integer [1,∞]> ~ 2 ~ i
 outline-color ~ auto | <color> ~ auto
-outline-offset ~ <length> ~ 0px
+outline-offset ~ inset | <length> ~ 0px
 outline-style ~ auto | none | dotted | dashed | solid | double | groove | ridge | inset | outset ~ none
 outline-width ~ <line-width> ~ medium
 overflow-anchor ~ auto | none ~ auto
 overflow-block ~ visible | hidden | clip | scroll | auto ~ visible
-overflow-clip-margin ~ <visual-box> || <length [0,∞]> ~ 0px
+overflow-clip-margin ~ <visual-box> || <length> ~ 0px
 overflow-inline ~ visible | hidden | clip | scroll | auto ~ visible
 overflow-wrap ~ normal | break-word | anywhere ~ normal ~ i
 overflow-x ~ visible | hidden | clip | scroll | auto | overlay | -webkit-paged-x ~ visible
@@ -429,9 +469,13 @@ resize ~ none | both | horizontal | vertical | block | inline ~ none
 right ~ auto | <inset-value> ~ auto
 rotate ~ none | <angle> | [ x | y | z | <number>{3} ] && <angle> ~ none
 row-gap ~ normal | <lp0> ~ normal
+row-rule-color ~ <gap-color-list> ~ currentcolor
+row-rule-style ~ <gap-style-list> ~ none
+row-rule-width ~ <gap-width-list> ~ medium
 ruby-align ~ start | center | space-between | space-around ~ space-around ~ i
-ruby-overhang ~ auto | none ~ auto ~ i
-ruby-position ~ [ alternate || [ over | under ] ] | inter-character ~ over ~ i
+ruby-merge ~ separate | merge | auto ~ separate ~ i
+ruby-overhang ~ auto | spaces | none ~ auto ~ i
+ruby-position ~ [ alternate || [ over | under ] ] | inter-character ~ alternate ~ i
 rx ~ auto | <lp0> ~ auto
 ry ~ auto | <lp0> ~ auto
 scale ~ none | <np>{1,3} ~ none
@@ -445,7 +489,7 @@ scroll-margin-block-start ~ <length> ~ 0px
 scroll-margin-block-end ~ <length> ~ 0px
 scroll-margin-inline-start ~ <length> ~ 0px
 scroll-margin-inline-end ~ <length> ~ 0px
-scroll-marker-group ~ none | before | after ~ none
+scroll-marker-group ~ none | [ before | after ] [ tabs | links ]? ~ none
 scroll-padding-top ~ auto | <lp0> ~ auto
 scroll-padding-right ~ auto | <lp0> ~ auto
 scroll-padding-bottom ~ auto | <lp0> ~ auto
@@ -465,7 +509,7 @@ scrollbar-gutter ~ auto | stable && both-edges? ~ auto
 scrollbar-width ~ auto | thin | none ~ auto
 shape-image-threshold ~ <alpha> ~ 0
 shape-margin ~ <lp0> ~ 0px
-shape-outside ~ none | <basic-shape> || <shape-box> | <image> ~ none
+shape-outside ~ none | <shape-basic-shape> || <shape-box> | <image> ~ none
 shape-rendering ~ auto | optimizespeed | crispedges | geometricprecision ~ auto ~ i
 speak ~ none | normal | spell-out | digits | literal-punctuation | no-punctuation ~ normal ~ i
 stop-color ~ <color> ~ black
@@ -480,7 +524,8 @@ stroke-opacity ~ <alpha> ~ 1 ~ i
 stroke-width ~ <lp0> | <number [0,∞]> ~ 1px ~ i
 tab-size ~ <number [0,∞]> | <length [0,∞]> ~ 8 ~ i
 table-layout ~ auto | fixed ~ auto
-text-align ~ start | end | left | right | center | justify | match-parent | -webkit-left | -webkit-right | -webkit-center ~ start ~ i
+text-align ~ start | end | left | right | center | justify | justify-all | match-parent | -webkit-left | -webkit-right | -webkit-center ~ start ~ i
+text-align-all ~ start | end | left | right | center | justify | match-parent ~ start ~ i
 text-align-last ~ auto | start | end | left | right | center | justify | match-parent ~ auto ~ i
 text-anchor ~ start | middle | end ~ start ~ i
 text-autospace ~ normal | auto | no-autospace | [ ideograph-alpha || ideograph-numeric || punctuation ] || [ insert | replace ] ~ normal ~ i
@@ -491,11 +536,14 @@ text-decoration-color ~ <color> ~ currentcolor
 text-decoration-inset ~ auto | <lp>{1,2} ~ 0px
 text-decoration-line ~ none | underline || overline || line-through || blink | spelling-error | grammar-error ~ none
 text-decoration-skip-ink ~ auto | none | all ~ auto ~ i
+text-decoration-skip-spaces ~ none | all | start || end ~ start end ~ i
 text-decoration-style ~ solid | double | dotted | dashed | wavy ~ solid
 text-decoration-thickness ~ auto | from-font | <lp> ~ auto
 text-emphasis-color ~ <color> ~ currentcolor ~ i
 text-emphasis-position ~ auto | [ over | under ] && [ right | left ]? ~ auto ~ i
 text-emphasis-style ~ none | [ filled | open ] || [ dot | circle | double-circle | triangle | sesame ] | <string> ~ none ~ i
+text-fit ~ none | [ grow | shrink ] [ consistent | per-line | per-line-all ]? <percentage [0,∞]>? ~ none ~ i
+text-group-align ~ none | start | end | left | right | center ~ none
 text-indent ~ <lp> && hanging? && each-line? ~ 0px ~ i
 text-justify ~ auto | none | inter-word | inter-character | distribute ~ auto ~ i
 text-orientation ~ mixed | upright | sideways | sideways-right ~ mixed ~ i
@@ -534,10 +582,12 @@ view-transition-group ~ normal | contain | nearest | <custom-ident> ~ normal
 view-transition-name ~ none | match-element | <custom-ident^auto> ~ none
 visibility ~ visible | hidden | collapse ~ visible ~ i
 white-space-collapse ~ collapse | preserve | preserve-breaks | preserve-spaces | break-spaces ~ collapse ~ i
+white-space-trim ~ none | discard-before || discard-after || discard-inner ~ none
 widows ~ <integer [1,∞]> ~ 2 ~ i
 width ~ auto | <lp0> | <size-word> ~ auto
 will-change ~ auto | [ scroll-position | contents | <custom-ident^will-change,none,all,auto> ]# ~ auto
-word-break ~ normal | break-all | keep-all | break-word | auto-phrase ~ normal ~ i
+word-break ~ normal | break-all | keep-all | break-word | auto-phrase | manual ~ normal ~ i
+word-space-transform ~ <word-space-xf> ~ none ~ i
 word-spacing ~ normal | <lp> ~ normal ~ i
 writing-mode ~ horizontal-tb | vertical-rl | vertical-lr | sideways-rl | sideways-lr | lr | lr-tb | rl | rl-tb | tb | tb-rl ~ horizontal-tb ~ i
 x ~ <lp> ~ 0px
@@ -640,10 +690,65 @@ SYNTAX.target = 'target-counter( [ <string> | <url> ] , <custom-ident> [ , <coun
 SYNTAX['sub-list'] = '[ <sub-names> | <name-repeat> ]+';
 SERIAL['sub-list'] = ps => (texts(ps).filter(s => s.startsWith('repeat(auto-fill')).length > 1 ? null : ps);
 SYNTAX['cursor-set'] = 'image-set( [ [ <url> | <string-url> ] [ <resolution> || type( <string> ) ]? ]# ) | -webkit-image-set( [ [ <url> | <string-url> ] [ <resolution> || type( <string> ) ]? ]# )';
+SYNTAX['cursor-ld'] = 'light-dark( [ <url> | <cursor-set> ] , [ <url> | <cursor-set> ] )';
 SYNTAX['attr()'] = 'attr( <ident> <any> )';
 SYNTAX['clip-rect'] = 'rect( [ <length> | auto ] , [ <length> | auto ] , [ <length> | auto ] , [ <length> | auto ] ) | rect( [ <length> | auto ]{4} )';
+SYNTAX['hanging-punc'] = (T, i, k) => {
+  if (T[i] && T[i].t === 'i' && T[i].l === 'none') return k(i + 1, ['none']);
+  const out = []; let hasFirst = false, hasEnd = false, hasLast = false, j = i;
+  while (j < T.length && T[j].t === 'i') {
+    const w = T[j].l;
+    if (w === 'first' && !hasFirst) { hasFirst = true; out.push(w); j++; }
+    else if ((w === 'force-end' || w === 'allow-end') && !hasEnd) { hasEnd = true; out.push(w); j++; }
+    else if (w === 'last' && !hasLast) { hasLast = true; out.push(w); j++; }
+    else break;
+  }
+  return out.length ? k(j, out) : null;
+};
+SYNTAX['word-space-xf'] = (T, i, k) => {
+  if (T[i] && T[i].t === 'i' && T[i].l === 'none') return k(i + 1, ['none']);
+  const out = []; let hasSp = false, hasAuto = false, j = i;
+  while (j < T.length && T[j].t === 'i') {
+    const w = T[j].l;
+    if ((w === 'space' || w === 'ideographic-space') && !hasSp) { hasSp = true; out.push(w); j++; }
+    else if (w === 'auto-phrase' && !hasAuto) { hasAuto = true; out.push(w); j++; }
+    else break;
+  }
+  return hasSp ? k(j, out) : null;
+};
+SYNTAX['grid-lanes-dir'] = (T, i, k) => {
+  if (!T[i] || T[i].t !== 'i') return null;
+  if (T[i].l === 'normal') return k(i + 1, ['normal']);
+  if (T[i].l !== 'row' && T[i].l !== 'column') return null;
+  const axis = T[i].l; let j = i + 1; const rev = [];
+  while (j < T.length && T[j].t === 'i' && (T[j].l === 'fill-reverse' || T[j].l === 'track-reverse') && !rev.includes(T[j].l)) rev.push(T[j++].l);
+  if (CSSV.computed() && rev.length === 2) return k(j, [axis, 'fill-reverse', 'track-reverse']);
+  return k(j, [axis, ...rev]);
+};
 SYNTAX['try-tactic'] = (T, i, k) => { const s = []; while (T[i] && T[i].t === 'i' && /^flip-(block|inline|start|x|y)$/.test(T[i].l) && !s.includes(T[i].l)) s.push(T[i++].l); return s.length ? k(i, s) : null; };
 SYNTAX.palette = '<dashed-ident> | palette-mix( <interpolation> , [ [ normal | light | dark | <palette> ] && <percentage [0,100]>? ]#{2} )';
+SERIAL.palette = ps => {
+  const s = texts(ps);
+  if (!CSSV.computed() || s.length !== 1 || !s[0].startsWith('palette-mix(')) return s;
+  const inner = s[0].slice(12, -1);
+  const parts = splitList(inner);
+  if (parts.length !== 3) return s;
+  const parseStop = str => {
+    const p = splitTop(str.trim());
+    let pct = null, pal = [];
+    for (const x of p) {
+      if (x.endsWith('%')) pct = parseFloat(x);
+      else pal.push(x);
+    }
+    return [pal.join(' '), pct];
+  };
+  let [a, p1] = parseStop(parts[1]), [b, p2] = parseStop(parts[2]);
+  if (p1 === null && p2 === null) return [`palette-mix(${parts[0].trim()}, ${a}, ${b})`];
+  if (p1 !== null && p2 === null) p2 = Math.round((100 - p1) * 1e6) / 1e6;
+  else if (p1 === null && p2 !== null) p1 = Math.round((100 - p2) * 1e6) / 1e6;
+  if (p1 === 50 && p2 === 50) return [`palette-mix(${parts[0].trim()}, ${a}, ${b})`];
+  return [`palette-mix(${parts[0].trim()}, ${a} ${CSSV.numText(p1)}%, ${b} ${CSSV.numText(p2)}%)`];
+};
 SYNTAX['dynamic-range'] = 'standard | no-limit | constrained | dynamic-range-limit-mix( [ <dynamic-range> && <percentage [0,100]> ]#{1,} )';
 SYNTAX['transform-origin-value'] = '[ [ left | center | right ] && [ top | center | bottom ] ] <length>? | [ left | center | right | <lp> ] [ top | center | bottom | <lp> ] <length>? | left | center | right | top | bottom | <lp>';
 SYNTAX['display-value'] = '[ block | inline | run-in ] || [ flow | flow-root | table | flex | grid | ruby | math | grid-lanes ] | [ block | inline | run-in ]? && [ flow | flow-root ]? && list-item | table-row-group | table-header-group | table-footer-group | table-row | table-cell | table-column-group | table-column | table-caption | ruby-base | ruby-text | ruby-base-container | ruby-text-container | contents | none | inline-block | inline-table | inline-flex | inline-grid | inline-grid-lanes | -webkit-box | -webkit-inline-box | -webkit-flex | -webkit-inline-flex';
@@ -654,14 +759,14 @@ SERIAL['display-value'] = ps => {
   if (!inner || inner === 'flow') return [outer || 'block'];
   const out = outer || (inner === 'ruby' ? 'inline' : inner === 'math' ? 'inline' : 'block');
   if (out === 'block') return [inner === 'ruby' || inner === 'math' ? 'block ' + inner : inner];
-  if (out === 'inline') return [inner === 'flow-root' ? 'inline-block' : inner === 'ruby' || inner === 'math' ? inner : 'inline-' + inner];
+  if (out === 'inline') return [inner === 'flow-root' ? 'inline-block' : inner === 'ruby' || inner === 'math' ? inner : inner === 'grid-lanes' ? 'inline grid-lanes' : 'inline-' + inner];
   return [out + ' ' + inner];
 };
 const twice = ps => { const s = texts(ps); return s.length === 2 && s[0] === s[1] ? [s[0]] : s; };
 const four = s => { let [a, b = a, c = a, d = b] = s; return d === b ? (c === a ? (b === a ? [a] : [a, b]) : [a, b, c]) : [a, b, c, d]; };
 const box4 = ps => four(texts(ps));
 const KX = new Set(['left', 'right', 'x-start', 'x-end']), KY = new Set(['top', 'bottom', 'y-start', 'y-end']);
-const PX = { left: '0%', center: '50%', right: '100%', top: '0%', bottom: '100%' };
+const PX = { left: '0%', center: '50%', right: '100%', top: '0%', bottom: '100%', 'x-start': '0%', 'x-end': '100%', 'y-start': '0%', 'y-end': '100%' };
 // left and friends, computed: the distance from the start edge.
 // Percentage positions with a zero length resolve to percentages, even
 // for right and bottom offsets and when subtraction produced negative zero.
@@ -683,8 +788,18 @@ const positioned = ps => {
     else if (xs === 0) s = [s[0], s[1], s[2], ''];
   }
   if (!CSSV.computed()) return s;
-  if (s.length === 2) return s.map(v => PX[v] || positionValue(v));
-  const edge = (k, v) => (k === 'center' ? '50%' : KX.has(k) || KY.has(k) ? (k === 'right' || k === 'bottom' ? fromEnd(v || '0px') : positionValue(v || '0%')) : k);
+  const ctx = CSSV.computed() || {};
+  const hasLogical = s.some(v => v === 'x-start' || v === 'x-end' || v === 'y-start' || v === 'y-end');
+  if (hasLogical) CSSV.useCtx();
+  const wm = ctx.wm || 'horizontal-tb', rtl = ctx.dir === 'rtl';
+  const flipX = wm === 'vertical-rl' || wm === 'sideways-rl' || ((wm === 'horizontal-tb') && rtl);
+  const flipY = (wm === 'vertical-rl' || wm === 'vertical-lr' || wm === 'sideways-rl') ? rtl : wm === 'sideways-lr' ? !rtl : false;
+  const resolveSide = k => k === 'x-start' ? (flipX ? 'right' : 'left') : k === 'x-end' ? (flipX ? 'left' : 'right') : k === 'y-start' ? (flipY ? 'bottom' : 'top') : k === 'y-end' ? (flipY ? 'top' : 'bottom') : k;
+  if (s.length === 2) return s.map(v => { const r = resolveSide(v); return PX[r] || positionValue(r); });
+  const edge = (k, v) => {
+    const r = resolveSide(k);
+    return r === 'center' ? '50%' : KX.has(r) || KY.has(r) ? (r === 'right' || r === 'bottom' ? fromEnd(v || '0px') : positionValue(v || '0%')) : r;
+  };
   return [edge(s[0], s[1]), edge(s[2], s[3])];
 };
 SERIAL.position = positioned;
@@ -701,7 +816,7 @@ SERIAL['inset()'] = ps => roundZero(texts(ps), four);
 SERIAL['xywh()'] = ps => roundZero(texts(ps), x => x);
 SERIAL['rect()'] = ps => roundZero(texts(ps), x => x);
 SERIAL['circle()'] = ps => { const s = texts(ps); if (s[0] === 'closest-side') s.shift(); return s; };
-SERIAL['ellipse()'] = ps => { const s = texts(ps); if (s[0] === 'closest-side' && s[1] === 'closest-side') s.splice(0, 2); return s; };
+SERIAL['ellipse()'] = ps => { const s = texts(ps); if (s[0] === 'closest-side' && s[1] === 'closest-side') s.splice(0, 2); else if (s[0] === 'closest-side' && (s.length === 1 || s[1] === 'at')) s.splice(0, 1); return s; };
 SERIAL['polygon()'] = ps => {
   const s = texts(ps);
   if (s[0] === 'nonzero') s.shift();
@@ -719,7 +834,137 @@ SERIAL['shape()'] = ps => { const s = texts(ps); return s[0] === 'nonzero' ? s.s
 SERIAL["'clip-path"] = SERIAL["'shape-outside"] = ps => { const s = texts(ps); return s.length === 2 && s[1] === (s.box || 'border-box') ? [s[0]] : s; };
 SERIAL["'shape-outside"] = ps => { const s = texts(ps); return s.length === 2 && s[1] === 'margin-box' ? [s[0]] : s; };
 SERIAL["'offset-path"] = SERIAL["'clip-path"];
-SERIAL["'background-position-x"] = SERIAL["'background-position-y"] = ps => texts(ps);
+const bgPosAxis = (isX) => ps => {
+  const s = texts(ps);
+  if (!CSSV.computed()) return s;
+  const ctx = CSSV.computed() || {};
+  const hasLogical = s.some(v => v === 'x-start' || v === 'x-end' || v === 'y-start' || v === 'y-end');
+  if (hasLogical) CSSV.useCtx();
+  const wm = ctx.wm || 'horizontal-tb', rtl = ctx.dir === 'rtl';
+  const flipX = wm === 'vertical-rl' || wm === 'sideways-rl' || (wm === 'horizontal-tb' && rtl);
+  const flipY = (wm === 'vertical-rl' || wm === 'vertical-lr' || wm === 'sideways-rl') ? rtl : wm === 'sideways-lr' ? !rtl : false;
+  const resolve = w => w === 'x-start' ? (flipX ? 'right' : 'left') : w === 'x-end' ? (flipX ? 'left' : 'right') : w === 'y-start' ? (flipY ? 'bottom' : 'top') : w === 'y-end' ? (flipY ? 'top' : 'bottom') : w;
+  const out = [];
+  let cur = [];
+  const flush = () => {
+    if (!cur.length) return;
+    if (cur.length === 1) {
+      const w = resolve(cur[0]);
+      out.push(w === 'center' ? '50%' : (w === 'left' || w === 'top') ? '0%' : (w === 'right' || w === 'bottom') ? '100%' : positionValue(w));
+    } else {
+      const k = resolve(cur[0]), v = cur[1];
+      if (k === 'left' || k === 'top') out.push(positionValue(v));
+      else if (k === 'right' || k === 'bottom') out.push(fromEnd(v));
+      else out.push(k, positionValue(v));
+    }
+    cur = [];
+  };
+  for (const x of s) if (x === ',') { flush(); out.push(','); } else cur.push(x);
+  flush();
+  return out;
+};
+SERIAL['light-dark-image'] = ps => {
+  const s = texts(ps);
+  if (!CSSV.computed()) return s;
+  CSSV.useCtx();
+  // s is ['light-dark(', a, ',', b, ')'] or joined inner? Check fnMatch: light-dark( ... ) is a function token
+  const raw = s.length === 1 ? s[0] : s.join(' ');
+  const m = /^light-dark\((.*)\)$/.exec(raw);
+  if (!m) return s;
+  const parts = splitList(m[1]);
+  if (parts.length !== 2) return s;
+  const pick = (CSSV.computed().dark && CSSV.computed().dark() ? parts[1] : parts[0]).trim();
+  return [pick === 'none' ? 'image(rgba(0, 0, 0, 0))' : pick];
+};
+SERIAL["'background-position-x"] = bgPosAxis(true);
+SERIAL["'background-position-y"] = bgPosAxis(false);
+SERIAL["'background-clip"] = ps => {
+  const s = texts(ps), out = [];
+  let cur = [];
+  const flush = () => {
+    if (cur.length === 2 && cur.includes('border-area') && cur.includes('text')) out.push('border-area', 'text');
+    else out.push(...cur);
+    cur = [];
+  };
+  for (const x of s) if (x === ',') { flush(); out.push(','); } else cur.push(x);
+  flush();
+  return out;
+};
+SERIAL["'border-shape"] = ps => {
+  const s = texts(ps);
+  if (s.length <= 1) return s;
+  const isBox = w => /^(border|padding|content|margin|fill|stroke|view|half-border)-box$/.test(w);
+  const shapes = [];
+  for (let i = 0; i < s.length; i++) {
+    const sh = s[i];
+    const box = i + 1 < s.length && isBox(s[i + 1]) ? s[++i] : '';
+    shapes.push([sh, box]);
+  }
+  if (shapes.length === 2) {
+    const b0 = shapes[0][1] || 'border-box', b1 = shapes[1][1] || 'padding-box';
+    if (shapes[0][0] === shapes[1][0] && b0 === b1) shapes.splice(1, 1);
+  }
+  const out = [];
+  shapes.forEach(([sh, box], idx) => {
+    out.push(sh);
+    const def = shapes.length === 1 ? 'half-border-box' : idx === 0 ? 'border-box' : 'padding-box';
+    if (box && box !== def) out.push(box);
+  });
+  return out;
+};
+SERIAL["'box-shadow-offset"] = ps => {
+  const s = texts(ps), out = [];
+  let cur = [];
+  const flush = () => {
+    if (cur.length === 2 && cur[0] === cur[1] && CSSV.computed()) out.push(cur[0]);
+    else out.push(...cur);
+    cur = [];
+  };
+  for (const x of s) if (x === ',') { flush(); out.push(','); } else cur.push(x);
+  flush();
+  return out;
+};
+SERIAL["'margin-trim"] = ps => {
+  const s = texts(ps);
+  if (s.length === 2 && s.includes('block-start') && s.includes('block-end')) return ['block'];
+  return s;
+};
+SERIAL["'max-lines"] = ps => {
+  const s = texts(ps);
+  if (s.length === 2 && s[0] === 'auto') return [s[1], 'auto'];
+  return s;
+};
+SERIAL["'object-fit"] = ps => {
+  const s = texts(ps);
+  if (s.length === 2 && s.includes('contain') && s.includes('scale-down')) return ['scale-down'];
+  if (s.length === 2 && s[0] === 'scale-down') return [s[1], 'scale-down'];
+  return s;
+};
+SERIAL["'scroll-marker-group"] = ps => {
+  const s = texts(ps);
+  if (CSSV.computed() && s.length === 1 && (s[0] === 'before' || s[0] === 'after')) return [s[0], 'links'];
+  return s;
+};
+const clampFilter = (fn, clamp1, defVal) => ps => {
+  const s = texts(ps);
+  if (!s.length) return CSSV.computed() ? [defVal] : [];
+  let v = s[0];
+  if (CSSV.computed() && v.endsWith('%') && !v.includes('(')) {
+    let n = parseFloat(v) / 100;
+    if (clamp1) n = Math.min(1, Math.max(0, n));
+    return [CSSV.numText(n)];
+  }
+  if (clamp1 && !v.includes('(')) {
+    if (v.endsWith('%')) { const n = Math.min(100, Math.max(0, parseFloat(v))); return [CSSV.numText(n) + '%']; }
+    const n = Math.min(1, Math.max(0, parseFloat(v)));
+    return [CSSV.numText(n)];
+  }
+  return s;
+};
+SERIAL['blur()'] = ps => { const s = texts(ps); return !s.length ? (CSSV.computed() ? ['0px'] : []) : s; };
+SERIAL['hue-rotate()'] = ps => { const s = texts(ps); return !s.length ? (CSSV.computed() ? ['0deg'] : []) : s; };
+for (const f of ['brightness', 'contrast', 'saturate']) SERIAL[f + '()'] = clampFilter(f, false, '1');
+for (const f of ['grayscale', 'invert', 'opacity', 'sepia']) SERIAL[f + '()'] = clampFilter(f, true, '1');
 SERIAL['steps()'] = ps => { const s = texts(ps); if (s[2] === 'jump-none' && !(+s[0] >= 2) && (num(s[0]) || /NaN/.test(s[0]))) return null; return s[2] === 'end' || s[2] === 'jump-end' ? [s[0]] : s; };
 SERIAL['cubic-bezier()'] = ps => texts(ps);
 SERIAL.easing = ps => { const s = texts(ps)[0]; if (s === 'step-start') return ['steps(1, start)']; if (s === 'step-end') return ['steps(1)']; return ps; };
@@ -738,7 +983,19 @@ SERIAL["'paint-order"] = ps => {
   return full[1] === all.find(x => x !== full[0]) ? s.slice(0, 1) : s.slice(0, 2);
 };
 SERIAL["'text-emphasis-position"] = ps => { const s = texts(ps); return s.length === 2 && s[1] === 'right' ? [s[0]] : s; };
-SERIAL["'text-emphasis-style"] = ps => { const s = texts(ps); if (s.length === 2 && s[0] === 'filled') return [s[1]]; return s; };
+SERIAL["'text-emphasis-style"] = ps => {
+  const s = texts(ps);
+  if (CSSV.computed() && s.length === 1 && (s[0] === 'filled' || s[0] === 'open')) {
+    CSSV.useCtx();
+    const wm = (CSSV.computed() || {}).wm || 'horizontal-tb';
+    const shape = wm.startsWith('vertical') || wm.startsWith('sideways') ? 'sesame' : 'circle';
+    return s[0] === 'filled' ? [shape] : ['open', shape];
+  }
+  if (s.length === 2 && s[0] === 'filled') return [s[1]];
+  return s;
+};
+SERIAL["'ruby-overhang"] = ps => texts(ps).map(x => x === 'none' ? 'spaces' : x);
+SERIAL["'text-fit"] = ps => { const s = texts(ps); return CSSV.computed() ? s.filter(x => x !== 'consistent') : s; };
 SERIAL["'ruby-position"] = ps => { const s = texts(ps); return s.length === 2 && s[1] === 'over' ? ['alternate'] : s; };
 SERIAL["'font-size-adjust"] = ps => { const s = texts(ps); return s.length === 2 && s[0] === 'ex-height' ? [s[1]] : s; };
 SERIAL['feature-tag'] = ps => { const s = texts(ps); return s[1] === '1' || s[1] === 'on' ? [s[0]] : s[1] === 'off' ? [s[0], '0'] : s; };
@@ -749,7 +1006,7 @@ SERIAL.ratio = ps => { const s = texts(ps); return s.length === 1 ? [s[0], '/', 
 SERIAL["'rotate"] = ps => { const s = texts(ps); if (s.length === 1) return s; const a = s.pop(), r = s; if (r.length === 3) { const [x, y, z] = r; if (!r.some(v => v.includes('('))) { const back = a[0] === '-' ? a.slice(1) : a.includes('(') || +a.replace(/[a-z]+$/, '') === 0 ? a : '-' + a; if (+x === 0 && +y === 0 && +z) return [+z < 0 ? back : a]; if (+y === 0 && +z === 0 && +x) return ['x', +x < 0 ? back : a]; if (+x === 0 && +z === 0 && +y) return ['y', +y < 0 ? back : a]; } return [...r, a]; } return r[0] === 'z' ? [a] : [r[0], a]; };
 const scaleRatios = ps => texts(ps).map(v =>
   v.endsWith('%') && !v.includes('(') ? CSSV.numText(parseFloat(v) / 100) : v);
-for (const name of ['scale', 'scaleX', 'scaleY', 'scaleZ', 'scale3d']) SERIAL[name + '()'] = scaleRatios;
+for (const name of ['scale', 'scalex', 'scaley', 'scalez', 'scale3d']) SERIAL[name + '()'] = scaleRatios;
 SERIAL["'scale"] = ps => { let s = scaleRatios(ps); if (s.length === 3 && s[2] === '1') s = s.slice(0, 2); return s.length === 2 && s[0] === s[1] ? [s[0]] : s; };
 SERIAL["'translate"] = ps => { let s = texts(ps); const z = v => v === '0px'; if (s.length === 3 && z(s[2])) s = s.slice(0, 2); if (s.length === 2 && z(s[1])) s = s.slice(0, 1); return s; };
 SERIAL['transform-origin-value'] = ps => { let s = texts(ps); if (s.length === 1) s = KY.has(s[0]) ? ['center', s[0]] : [s[0], 'center']; if (CSSV.computed() && s.length === 3 && s[2] === '0px') s = s.slice(0, 2); return CSSV.computed() ? s.map(v => PX[v] || positionValue(v)) : s; };
@@ -808,18 +1065,20 @@ SERIAL.area = ps => {
   if (b === 'span-all' && !any.test(a)) return [a];
   return s;
 };
-SERIAL["'font-style"] = ps => { const s = texts(ps); if (s[0] !== 'oblique' || s.length < 2) return s; if (s[1] === '14deg' || s[1] === '0deg' && false) return ['oblique']; const m = /^(-?[\d.]+)(deg|rad|grad|turn)$/.exec(s[1]); if (m) { const d = +m[1] * CSSV.UNITS[m[2]][1]; if (d < -90.0001 || d > 90.0001) return null; if (d === 0) return ['normal']; } return s; };
+SERIAL["'font-style"] = ps => { const s = texts(ps); if (s[0] !== 'oblique' || s.length < 2) return s; const m = /^(-?[\d.]+)(deg|rad|grad|turn)$/.exec(s[1]); if (m) { const d = +m[1] * CSSV.UNITS[m[2]][1]; if (CSSV.computed()) return [d === 0 ? 'normal' : `oblique ${CSSV.numText(Math.max(-90, Math.min(90, d)))}deg`]; if (d < -90.0001 || d > 90.0001) return null; if (d === 0) return ['normal']; } return s; };
 SERIAL["'color-scheme"] = ps => texts(ps);
 SERIAL["'text-decoration-line"] = ps => texts(ps);
 SERIAL["'hyphenate-limit-chars"] = ps => { let s = texts(ps); if (s.length === 3 && s[2] === s[1]) s = s.slice(0, 2); if (s.length === 2 && s[1] === 'auto') s = s.slice(0, 1); return s; };
-SERIAL["'overflow-clip-margin"] = ps => { const s = texts(ps); if (s.length === 2) { if (s[0] === 'padding-box') return [s[1]]; if (s[1] === '0px') return [s[0]]; } return s; };
+SERIAL["'overflow-clip-margin"] = ps => { const s = texts(ps); if (s.length === 1 && s[0] === 'padding-box') return ['0px']; if (s.length === 2) { if (s[0] === 'padding-box') return [s[1]]; if (s[1] === '0px') return [s[0]]; } return s; };
 SERIAL["'position-visibility"] = ps => texts(ps).map(x => x === 'anchors-visible' ? 'anchor-visible' : x);
 SERIAL['scroll()'] = ps => texts(ps).filter(x => x !== 'nearest' && x !== 'block');
 SERIAL['view()'] = ps => { const s = texts(ps).filter(x => x !== 'block'); const v = s.filter(x => x !== 'x' && x !== 'y' && x !== 'inline'); if (v.length === 2 && v[0] === v[1]) s.pop(); if (v.length && v.every(x => x === 'auto')) return s.filter(x => x !== 'auto'); return s; };
 SERIAL["'view-timeline-inset"] = ps => { const out = []; let cur = []; const end = () => { out.push(...(cur.length === 2 && cur[0] === cur[1] ? [cur[0]] : cur)); cur = []; }; for (const s of texts(ps)) if (s === ',') { end(); out.push(','); } else cur.push(s); end(); return out; };
-const edgeText = end => ps => { const out = []; let cur = []; const done = () => { if (cur.length === 2 && cur[1] === (end ? '100%' : '0%')) cur.pop(); out.push(...cur); cur = []; }; for (const s of texts(ps)) if (s === ',') { done(); out.push(','); } else cur.push(s); done(); return out; };
+const edgeText = end => ps => { const out = []; let cur = []; const done = () => { if (cur.length === 2 && (cur[1] === (end ? '100%' : '0%') || cur[1] === (end ? 'calc(100%)' : 'calc(0%)'))) cur.pop(); out.push(...cur); cur = []; }; for (const s of texts(ps)) if (s === ',') { done(); out.push(','); } else cur.push(s); done(); return out; };
 SERIAL["'animation-range-start"] = edgeText(false);
 SERIAL["'animation-range-end"] = edgeText(true);
+SERIAL["'timeline-trigger-active-range-start"] = edgeText(false);
+SERIAL["'timeline-trigger-active-range-end"] = edgeText(true);
 SERIAL["'mask-clip"] = ps => texts(ps);
 
 // ------------------------------------------------------------- aliases
@@ -1029,6 +1288,28 @@ short('border-radius', CORNERS.map(c => `border-${c}-radius`), T => {
   CORNERS.forEach((c, i) => { const x = v[0][i], y = (v[1] || v[0])[i]; r[`border-${c}-radius`] = x === y ? x : `${x} ${y}`; });
   return r;
 }, g => { const raw = CORNERS.map(c => splitTop(g(`border-${c}-radius`))); const a = four(raw.map(x => x[0])).join(' '), b = four(raw.map(x => x[1] || x[0])).join(' '); return a === b ? a : `${a} / ${b}`; });
+for (const [side, pair] of [
+  ['top', ['top-left', 'top-right']], ['right', ['top-right', 'bottom-right']],
+  ['bottom', ['bottom-left', 'bottom-right']], ['left', ['top-left', 'bottom-left']],
+  ['block-start', ['start-start', 'start-end']], ['block-end', ['end-start', 'end-end']],
+  ['inline-start', ['start-start', 'end-start']], ['inline-end', ['start-end', 'end-end']],
+]) {
+  const longs = pair.map(c => `border-${c}-radius`);
+  short(`border-${side}-radius`, longs, T => {
+    const p = chars(T, '/');
+    if (p.length > 2) return null;
+    const v = p.map(q => { if (q.length < 1 || q.length > 2) return null; const s = q.map(t => value('border-top-left-radius', [t])); if (s.includes(null)) return null; const [a, b = a] = s; return [a, b]; });
+    if (v.includes(null)) return null;
+    const r = {};
+    longs.forEach((l, i) => { const x = v[0][i], y = (v[1] || v[0])[i]; r[l] = x === y ? x : `${x} ${y}`; });
+    return r;
+  }, g => {
+    const raw = longs.map(l => splitTop(g(l)));
+    const pair2 = xs => (xs[0] === xs[1] ? xs[0] : `${xs[0]} ${xs[1]}`);
+    const a = pair2(raw.map(x => x[0])), b = pair2(raw.map(x => x[1] || x[0]));
+    return a === b ? a : `${a} / ${b}`;
+  });
+}
 // A value's parts, split on spaces outside brackets.
 const splitTop = s => {
   if (!s.includes(' ')) return s ? [s] : [];
@@ -1099,9 +1380,10 @@ Object.assign(SHORTS.get('background-position'), {
 });
 const BG = ['image', 'position-x', 'position-y', 'size', 'repeat', 'attachment', 'origin', 'clip'].map(k => 'background-' + k);
 const layerMatch = (src, p) => CSSV.matchAll(CSSV.compile(src), p);
-SYNTAX['=image'] = '[ none | <image> ]'; SYNTAX['=pos'] = '<bg-position> [ / <=size> ]?'; SYNTAX['=size'] = '<bg-size>'; SYNTAX['=repeat'] = '<repeat-style>'; SYNTAX['=attach'] = '<attachment>'; SYNTAX['=box'] = '<visual-box>'; SYNTAX['=clip'] = 'text | border-area'; SYNTAX['=color'] = '<color>'; SYNTAX['=mpos'] = '<position> [ / <=size> ]?'; SYNTAX['=geo'] = '<mask-box>'; SYNTAX['=noclip'] = 'no-clip'; SYNTAX['=comp'] = 'add | subtract | intersect | exclude'; SYNTAX['=mode'] = 'alpha | luminance | match-source';
+SYNTAX['=image'] = '[ none | <image> ]'; SYNTAX['=pos'] = '<bg-position> [ / <=size> ]?'; SYNTAX['=size'] = '<bg-size>'; SYNTAX['=repeat'] = '<repeat-style>'; SYNTAX['=attach'] = '<attachment>'; SYNTAX['=box'] = '<visual-box>'; SYNTAX['=clip'] = '[ border-area && text ] | border-area | text'; SYNTAX['=color'] = '<color>'; SYNTAX['=mpos'] = '<position> [ / <=size> ]?'; SYNTAX['=geo'] = '<mask-box>'; SYNTAX['=noclip'] = 'no-clip'; SYNTAX['=comp'] = 'add | subtract | intersect | exclude'; SYNTAX['=mode'] = 'alpha | luminance | match-source';
 const marked = (k, ps) => [{ m: k, s: join(ps) }];
-for (const k of ['image', 'size', 'repeat', 'attach', 'box', 'clip', 'color', 'geo', 'noclip', 'comp', 'mode']) SERIAL['=' + k] = ps => marked(k, ps);
+for (const k of ['image', 'size', 'repeat', 'attach', 'box', 'color', 'geo', 'noclip', 'comp', 'mode']) SERIAL['=' + k] = ps => marked(k, ps);
+SERIAL['=clip'] = ps => { const s = texts(ps); return [{ m: 'clip', s: s.length === 2 ? 'border-area text' : s[0] }]; };
 SERIAL['=mpos'] = SERIAL['=pos'] = ps => { const i = ps.findIndex(p => p === '/'); return [{ m: 'pos', s: join(i < 0 ? ps : ps.slice(0, i)) }, ...(i < 0 ? [] : ps.slice(i + 1))]; };
 const posParts = text => SHORTS.get('background-position').parse(tokenize(text));
 short('background', [...BG, 'background-color'], T => {
@@ -1114,7 +1396,8 @@ short('background', [...BG, 'background-color'], T => {
     if (o.color) color = o.color;
     if (o.clip && boxes.length > 1) return null;
     const pos = o.pos ? posParts(o.pos) : { 'background-position-x': '0%', 'background-position-y': '0%' };
-    return { 'background-image': o.image || 'none', ...pos, 'background-size': o.size || 'auto', 'background-repeat': o.repeat || 'repeat', 'background-attachment': o.attach || 'scroll', 'background-origin': boxes[0] || 'padding-box', 'background-clip': o.clip || boxes[1] || boxes[0] || 'border-box' };
+    const origin = boxes[0] || (o.clip && o.clip.includes('border-area') ? 'border-box' : 'padding-box');
+    return { 'background-image': o.image || 'none', ...pos, 'background-size': o.size || 'auto', 'background-repeat': o.repeat || 'repeat', 'background-attachment': o.attach || 'scroll', 'background-origin': origin, 'background-clip': o.clip || boxes[1] || boxes[0] || 'border-box' };
   });
   if (r) r['background-color'] = color;
   return r;
@@ -1131,10 +1414,18 @@ short('background', [...BG, 'background-color'], T => {
       continue;
     }
     if (im !== 'none') o.push(im);
-    if (x !== '0%' || y !== '0%' || size !== 'auto') o.push(`${x} ${y}` + (size !== 'auto' ? ` / ${size}` : ''));
+    if (x !== '0%' || y !== '0%' || size !== 'auto') {
+      const isKw = s => /^(?:left|right|top|bottom|center|x-start|x-end|y-start|y-end)$/.test(s);
+      const bx = x.includes(' ') && !y.includes(' ') && !isKw(y) ? `${x} top ${y}` : !x.includes(' ') && y.includes(' ') && !isKw(x) ? `left ${x} ${y}` : `${x} ${y}`;
+      o.push(bx + (size !== 'auto' ? ` / ${size}` : ''));
+    }
     if (rep !== 'repeat') o.push(rep);
     if (att !== 'scroll') o.push(att);
-    if (org !== 'padding-box' || clip !== 'border-box') { if (org === clip) o.push(org); else o.push(org, clip); }
+    if (org !== 'padding-box' || clip !== 'border-box') {
+      if (org === clip) o.push(org);
+      else if (org === 'border-box' && (clip === 'border-area' || clip === 'border-area text')) o.push(clip);
+      else o.push(org, clip);
+    }
     if (i === n - 1 && col !== 'transparent') o.push(col);
     out.push(o.join(' ') || 'none');
   }
@@ -1224,6 +1515,16 @@ short('animation-range', ['animation-range-start', 'animation-range-end'], T => 
   }
   return null;
 }), g => { const v = columns(g, ['animation-range-start', 'animation-range-end']); return v ? v[0].map((a, i) => { const b = v[1][i], m = /^(cover|contain|entry|exit|entry-crossing|exit-crossing|scroll)\b/.exec(a); return b === (m ? m[1] : 'normal') ? a : `${a} ${b}`; }).join(', ') : ''; });
+short('timeline-trigger-active-range', ['timeline-trigger-active-range-start', 'timeline-trigger-active-range-end'], T => layers(T, p => {
+  for (let i = p.length; i >= 1; i--) {
+    const a = value('timeline-trigger-active-range-start', p.slice(0, i));
+    if (a === null) continue;
+    if (i === p.length) { const m = /^(entry-crossing|exit-crossing|cover|contain|entry|exit|scroll)\b/.exec(a); return { 'timeline-trigger-active-range-start': a, 'timeline-trigger-active-range-end': m ? m[1] : 'auto' }; }
+    const b = value('timeline-trigger-active-range-end', p.slice(i));
+    if (b !== null) return { 'timeline-trigger-active-range-start': a, 'timeline-trigger-active-range-end': b };
+  }
+  return null;
+}), g => { const v = columns(g, ['timeline-trigger-active-range-start', 'timeline-trigger-active-range-end']); return v ? v[0].map((a, i) => { const b = v[1][i], m = /^(entry-crossing|exit-crossing|cover|contain|entry|exit|scroll)\b/.exec(a); return b === (m ? m[1] : 'auto') ? a : `${a} ${b}`; }).join(', ') : ''; });
 short('scroll-timeline', ['scroll-timeline-name', 'scroll-timeline-axis'], T => layers(T, p => { const n = value('scroll-timeline-name', p.slice(0, 1)); if (n === null || p.length > 2) return null; const a = p.length > 1 ? value('scroll-timeline-axis', p.slice(1)) : 'block'; return a === null ? null : { 'scroll-timeline-name': n, 'scroll-timeline-axis': a }; }), g => { const v = columns(g, ['scroll-timeline-name', 'scroll-timeline-axis']); return v ? v[0].map((n, i) => (v[1][i] === 'block' ? n : `${n} ${v[1][i]}`)).join(', ') : ''; });
 short('view-timeline', ['view-timeline-name', 'view-timeline-axis', 'view-timeline-inset'], T => layers(T, p => { const n = value('view-timeline-name', p.slice(0, 1)); if (n === null) return null; const r = p.length > 1 ? CSSV.matchAll(CSSV.compile("<'view-timeline-axis'> || <'view-timeline-inset'>"), p.slice(1)) : []; if (!r) return null; const o = { 'view-timeline-name': n, 'view-timeline-axis': 'block', 'view-timeline-inset': 'auto' }; for (const x of r) o[x.p] = x.s; return o; }), g => { const v = columns(g, ['view-timeline-name', 'view-timeline-axis', 'view-timeline-inset']); return v ? v[0].map((n, i) => [n, v[1][i] === 'block' ? '' : v[1][i], v[2][i] === 'auto' ? '' : v[2][i]].filter(Boolean).join(' ')).join(', ') : ''; });
 
@@ -1303,7 +1604,34 @@ pairShort('place-content', 'align-content', 'justify-content', x => (/baseline/.
 pairShort('place-items', 'align-items', 'justify-items', x => x);
 pairShort('place-self', 'align-self', 'justify-self', x => x);
 anyShort('outline', 'outline-color outline-style outline-width');
-Object.assign(SHORTS.get('outline'), { parse: T => { const o = {}; if (T.length < 1 || T.length > 3) return null; for (const t of T) { let hit = false; for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) { const s = value(k, [t]); if (s !== null && !(k === 'outline-color' && s === 'auto')) { o[k] = s; hit = true; break; } } if (!hit && t.t === 'i' && t.l === 'auto' && !('outline-color' in o)) { o['outline-color'] = 'auto'; hit = true; } if (!hit) return null; } for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) o[k] = initial(k); return o; }, text: g => { const v = ['outline-color', 'outline-style', 'outline-width'].filter(l => g(l) !== initial(l)).map(g); return v.length ? v.join(' ') : g('outline-style'); } });
+Object.assign(SHORTS.get('outline'), { parse: T => { const o = {}; if (T.length < 1 || T.length > 3) return null; for (const t of T) { let hit = false; for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) { const s = value(k, [t]); if (s !== null && !(k === 'outline-color' && s === 'auto')) { o[k] = s; hit = true; break; } } if (!hit && t.t === 'i' && t.l === 'auto' && !('outline-color' in o)) { o['outline-color'] = 'auto'; hit = true; } if (!hit) return null; } for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) o[k] = initial(k); return o; }, text: g => { const v = ['outline-width', 'outline-style', 'outline-color'].filter(l => g(l) !== initial(l)).map(g); return v.length ? v.join(' ') : g('outline-style'); } });
+short('line-clamp', ['max-lines', 'block-ellipsis', 'continue'], T => {
+  if (T.length === 1 && T[0].t === 'i' && T[0].l === 'none') return { 'max-lines': 'auto', 'block-ellipsis': 'no-ellipsis', continue: 'normal' };
+  const m = CSSV.matchAll(CSSV.compile('[ <integer [1,∞]> || auto || [ no-ellipsis | ellipsis | <string> ] ] -webkit-legacy?'), T);
+  if (!m) return null;
+  const s = texts(m);
+  const legacy = s.includes('-webkit-legacy');
+  const intV = s.find(x => /^\d+$/.test(x));
+  const hasAuto = s.includes('auto');
+  const ell = s.find(x => x === 'no-ellipsis' || x === 'ellipsis' || x.startsWith('"'));
+  const maxLines = intV && hasAuto ? `${intV} auto` : intV || 'auto';
+  return { 'max-lines': maxLines, 'block-ellipsis': ell || 'ellipsis', continue: legacy ? '-webkit-legacy' : 'collapse' };
+}, g => {
+  const ml = g('max-lines'), be = g('block-ellipsis'), cont = g('continue');
+  if (cont === 'normal' && ml === 'auto' && be === 'no-ellipsis') return 'none';
+  if (cont !== 'collapse' && cont !== '-webkit-legacy') return '';
+  const out = [];
+  if (ml === 'auto') {
+    if (be === 'no-ellipsis' && cont === '-webkit-legacy') out.push('no-ellipsis');
+    else if (be !== 'no-ellipsis') { out.push('auto'); if (be !== 'ellipsis') out.push(be); }
+    else out.push('auto', 'no-ellipsis');
+  } else {
+    out.push(ml);
+    if (be !== 'ellipsis') out.push(be);
+  }
+  if (cont === '-webkit-legacy') out.push('-webkit-legacy');
+  return out.join(' ');
+});
 short('marker', 'marker-start marker-mid marker-end', T => {
   const marker = value('marker-start', T);
   return marker === null ? null : { 'marker-start':marker, 'marker-mid':marker, 'marker-end':marker };
@@ -1311,7 +1639,103 @@ short('marker', 'marker-start marker-mid marker-end', T => {
   const start = get('marker-start');
   return start === get('marker-mid') && start === get('marker-end') ? start : '';
 });
-anyShort('column-rule', 'column-rule-width column-rule-style column-rule-color');
+const parseGapRule = T => {
+  if (!T.length || T.length > 3) return null;
+  let w = null, s = null, c = null;
+  for (const t of T) {
+    let hit = false;
+    if (w === null) { const v = CSSV.matchAll(CSSV.production('line-width'), [t]); if (v) { w = join(v); hit = true; } }
+    if (!hit && s === null) { const v = CSSV.matchAll(CSSV.production('line-style'), [t]); if (v) { s = join(v); hit = true; } }
+    if (!hit && c === null) { const v = CSSV.matchAll(CSSV.compile('<color>'), [t]); if (v) { c = join(v); hit = true; } }
+    if (!hit) return null;
+  }
+  return [w || 'medium', s || 'none', c || 'currentcolor'];
+};
+const parseGapRuleList = T => {
+  const parts = CSSV.splitComma(T);
+  if (!parts.length) return null;
+  let hasAuto = false;
+  const ws = [], ss = [], cs = [];
+  for (const p of parts) {
+    if (!p.length) return null;
+    if (p.length === 1 && p[0].t === 'f' && p[0].l === 'repeat') {
+      const rp = CSSV.splitComma(p[0].a);
+      if (rp.length < 2 || !rp[0].length) return null;
+      let count;
+      if (rp[0].length === 1 && rp[0][0].t === 'i' && rp[0][0].l === 'auto') {
+        if (hasAuto) return null;
+        hasAuto = true;
+        count = 'auto';
+      } else {
+        const iv = CSSV.matchAll(CSSV.compile('<integer [1,∞]>'), rp[0]);
+        if (!iv) return null;
+        count = join(iv);
+      }
+      const rw = [], rs = [], rc = [];
+      for (let i = 1; i < rp.length; i++) {
+        const r = parseGapRule(rp[i]);
+        if (!r) return null;
+        rw.push(r[0]); rs.push(r[1]); rc.push(r[2]);
+      }
+      ws.push(`repeat(${count}, ${rw.join(', ')})`);
+      ss.push(`repeat(${count}, ${rs.join(', ')})`);
+      cs.push(`repeat(${count}, ${rc.join(', ')})`);
+    } else {
+      const r = parseGapRule(p);
+      if (!r) return null;
+      ws.push(r[0]); ss.push(r[1]); cs.push(r[2]);
+    }
+  }
+  return [ws.join(', '), ss.join(', '), cs.join(', ')];
+};
+const formatGapRuleList = (wText, sText, cText) => {
+  const ws = splitList(wText), ss = splitList(sText), cs = splitList(cText);
+  if (ws.length !== ss.length || ws.length !== cs.length) return '';
+  const fmtOne = (w, s, c) => {
+    const o = [];
+    if (w !== 'medium') o.push(w);
+    if (s !== 'none') o.push(s);
+    if (c !== 'currentcolor') o.push(c);
+    return o.length ? o.join(' ') : 'medium';
+  };
+  const out = [];
+  for (let i = 0; i < ws.length; i++) {
+    const mw = /^repeat\(([^,]+),\s*(.+)\)$/.exec(ws[i]);
+    const ms = /^repeat\(([^,]+),\s*(.+)\)$/.exec(ss[i]);
+    const mc = /^repeat\(([^,]+),\s*(.+)\)$/.exec(cs[i]);
+    if (mw || ms || mc) {
+      if (!mw || !ms || !mc || mw[1] !== ms[1] || mw[1] !== mc[1]) return '';
+      const rw = splitList(mw[2]), rs = splitList(ms[2]), rc = splitList(mc[2]);
+      if (rw.length !== rs.length || rw.length !== rc.length) return '';
+      out.push(`repeat(${mw[1]}, ${rw.map((x, j) => fmtOne(x, rs[j], rc[j])).join(', ')})`);
+    } else {
+      out.push(fmtOne(ws[i], ss[i], cs[i]));
+    }
+  }
+  return out.join(', ');
+};
+short('column-rule', ['column-rule-width', 'column-rule-style', 'column-rule-color'], T => {
+  const r = parseGapRuleList(T);
+  return r ? { 'column-rule-width': r[0], 'column-rule-style': r[1], 'column-rule-color': r[2] } : null;
+}, g => formatGapRuleList(g('column-rule-width'), g('column-rule-style'), g('column-rule-color')));
+short('row-rule', ['row-rule-width', 'row-rule-style', 'row-rule-color'], T => {
+  const r = parseGapRuleList(T);
+  return r ? { 'row-rule-width': r[0], 'row-rule-style': r[1], 'row-rule-color': r[2] } : null;
+}, g => formatGapRuleList(g('row-rule-width'), g('row-rule-style'), g('row-rule-color')));
+short('rule', ['column-rule-width', 'column-rule-style', 'column-rule-color', 'row-rule-width', 'row-rule-style', 'row-rule-color'], T => {
+  const r = parseGapRuleList(T);
+  return r ? { 'column-rule-width': r[0], 'column-rule-style': r[1], 'column-rule-color': r[2], 'row-rule-width': r[0], 'row-rule-style': r[1], 'row-rule-color': r[2] } : null;
+}, g => {
+  const a = formatGapRuleList(g('column-rule-width'), g('column-rule-style'), g('column-rule-color'));
+  const b = formatGapRuleList(g('row-rule-width'), g('row-rule-style'), g('row-rule-color'));
+  return a && a === b ? a : '';
+});
+for (const part of ['width', 'style', 'color']) {
+  short('rule-' + part, ['column-rule-' + part, 'row-rule-' + part], T => {
+    const v = value('column-rule-' + part, T);
+    return v === null ? null : { ['column-rule-' + part]: v, ['row-rule-' + part]: v };
+  }, g => { const a = g('column-rule-' + part), b = g('row-rule-' + part); return a === b ? a : ''; });
+}
 anyShort('list-style', 'list-style-position list-style-image list-style-type');
 Object.assign(SHORTS.get('list-style'), { parse: T => {
   const o = {}; let none = 0;
@@ -1326,20 +1750,54 @@ Object.assign(SHORTS.get('list-style'), { parse: T => {
   if (none) { if (none === 2 || free.length === 1) for (const k of free) o[k] = 'none'; else { o['list-style-type'] = 'none'; o['list-style-image'] = 'none'; } }
   for (const k of SHORTS.get('list-style').longs) if (!(k in o)) o[k] = initial(k);
   return o;
-}, text: g => { const p = g('list-style-position'), i = g('list-style-image'), t = g('list-style-type'), v = []; if (p !== 'outside' || t === 'inside' || t === 'outside') v.push(p); if (i !== 'none') v.push(i); if (t !== 'disc') v.push(t); return v.length ? v.join(' ') : 'outside'; } });
+}, text: (g, computed) => { const p = g('list-style-position'), i = g('list-style-image'), t = g('list-style-type'); const v = []; if (p !== 'outside' || t === 'inside' || t === 'outside') v.push(p); if (i !== 'none') v.push(i); if (t !== 'disc') v.push(t); return v.length ? v.join(' ') : (computed ? 'outside none disc' : 'outside'); } });
 anyShort('text-decoration', 'text-decoration-line text-decoration-thickness text-decoration-style text-decoration-color');
 anyShort('text-emphasis', 'text-emphasis-style text-emphasis-color');
 anyShort('-webkit-text-stroke', '-webkit-text-stroke-width -webkit-text-stroke-color');
 anyShort('caret', 'caret-color caret-animation caret-shape');
 anyShort('text-wrap', 'text-wrap-mode text-wrap-style');
-short('white-space', ['white-space-collapse', 'text-wrap-mode'], T => {
+short('white-space', ['white-space-collapse', 'text-wrap-mode', 'white-space-trim'], T => {
   const pre = { normal: ['collapse', 'wrap'], pre: ['preserve', 'nowrap'], 'pre-wrap': ['preserve', 'wrap'], 'pre-line': ['preserve-breaks', 'wrap'] };
-  if (T.length === 1 && T[0].t === 'i' && pre[T[0].l]) return { 'white-space-collapse': pre[T[0].l][0], 'text-wrap-mode': pre[T[0].l][1] };
-  const o = {};
-  if (T.length < 1 || T.length > 2) return null;
-  for (const t of T) { const a = value('white-space-collapse', [t]); if (a !== null && !('white-space-collapse' in o)) { o['white-space-collapse'] = a; continue; } const b = value('text-wrap-mode', [t]); if (b === null || 'text-wrap-mode' in o) return null; o['text-wrap-mode'] = b; }
-  return { 'white-space-collapse': 'collapse', 'text-wrap-mode': 'wrap', ...o };
-}, g => { const a = g('white-space-collapse'), b = g('text-wrap-mode'); if (a === 'collapse') return b === 'wrap' ? 'normal' : b; if (a === 'preserve') return b === 'wrap' ? 'pre-wrap' : 'pre'; if (a === 'preserve-breaks' && b === 'wrap') return 'pre-line'; return b === 'wrap' ? a : `${a} ${b}`; });
+  if (T.length === 1 && T[0].t === 'i' && pre[T[0].l]) return { 'white-space-collapse': pre[T[0].l][0], 'text-wrap-mode': pre[T[0].l][1], 'white-space-trim': 'none' };
+  const o = {}, trims = [];
+  if (!T.length || T.length > 5) return null;
+  const trimOrder = ['discard-before', 'discard-after', 'discard-inner'];
+  for (const t of T) {
+    if (t.t === 'i' && trimOrder.includes(t.l)) { if (trims.includes(t.l)) return null; trims.push(t.l); continue; }
+    const a = value('white-space-collapse', [t]); if (a !== null && !('white-space-collapse' in o)) { o['white-space-collapse'] = a; continue; }
+    const b = value('text-wrap-mode', [t]); if (b === null || 'text-wrap-mode' in o) return null; o['text-wrap-mode'] = b;
+  }
+  const trim = trims.length ? trimOrder.filter(k => trims.includes(k)).join(' ') : 'none';
+  return { 'white-space-collapse': 'collapse', 'text-wrap-mode': 'wrap', 'white-space-trim': trim, ...o };
+}, g => {
+  const a = g('white-space-collapse'), b = g('text-wrap-mode'), c = g('white-space-trim');
+  if (c === 'none') {
+    if (a === 'collapse') return b === 'wrap' ? 'normal' : b;
+    if (a === 'preserve') return b === 'wrap' ? 'pre-wrap' : 'pre';
+    if (a === 'preserve-breaks' && b === 'wrap') return 'pre-line';
+    return b === 'wrap' ? a : `${a} ${b}`;
+  }
+  return [a !== 'collapse' ? a : '', b !== 'wrap' ? b : '', c].filter(Boolean).join(' ');
+});
+short('text-spacing', ['text-spacing-trim', 'text-autospace'], T => {
+  if (T.length === 1 && T[0].t === 'i') {
+    if (T[0].l === 'normal') return { 'text-spacing-trim': 'normal', 'text-autospace': 'normal' };
+    if (T[0].l === 'none') return { 'text-spacing-trim': 'space-all', 'text-autospace': 'no-autospace' };
+    if (T[0].l === 'auto') return { 'text-spacing-trim': 'auto', 'text-autospace': 'auto' };
+  }
+  if (T.some(t => t.t === 'i' && (t.l === 'auto' || t.l === 'none'))) return null;
+  const r = CSSV.matchAll(CSSV.compile("<'text-spacing-trim'> || <'text-autospace'>"), T);
+  if (!r) return null;
+  const o = { 'text-spacing-trim': 'normal', 'text-autospace': 'normal' };
+  for (const p of r) o[p.p] = p.s;
+  return o;
+}, g => {
+  const t = g('text-spacing-trim'), a = g('text-autospace');
+  if (t === 'normal' && a === 'normal') return 'normal';
+  if (t === 'space-all' && a === 'no-autospace') return 'none';
+  if (t === 'auto' && a === 'auto') return 'auto';
+  return [t !== 'normal' ? t : '', a !== 'normal' ? a : ''].filter(Boolean).join(' ');
+});
 short('text-box', ['text-box-trim', 'text-box-edge'], T => { if (T.length === 1 && T[0].t === 'i' && T[0].l === 'normal') return { 'text-box-trim': 'none', 'text-box-edge': 'auto' }; const r = CSSV.matchAll(CSSV.compile("<'text-box-trim'> || <'text-box-edge'>"), T); if (!r) return null; const o = { 'text-box-trim': 'trim-both', 'text-box-edge': 'auto' }; for (const p of r) o[p.p] = p.s; return o; }, g => { const t = g('text-box-trim'), e = g('text-box-edge'); if (t === 'none' && e === 'auto') return 'normal'; if (e === 'auto') return t; if (t === 'trim-both') return e; return `${t} ${e}`; });
 short('columns', ['column-width', 'column-count', 'column-height', 'column-wrap'], T => {
   const p = chars(T, '/');
@@ -1443,6 +1901,60 @@ short('grid', [...GRID, ...AUTO], T => {
   return rows === 'none' && ac === 'auto' ? `auto-flow${dense}${ar === 'auto' ? '' : ' ' + ar} / ${cols}` : '';
 });
 short('grid-template', GRID, templateParse, templateText);
+short('grid-lanes', ['grid-template-rows', 'grid-template-columns', 'grid-template-areas', 'grid-lanes-direction'], T => {
+  if (!T.length) return null;
+  let area = null, dir = null, trackToks = [];
+  let i = 0;
+  while (i < T.length) {
+    const t = T[i];
+    if (t.t === 's') {
+      if (area !== null) return null;
+      const a = value('grid-template-areas', [t]);
+      if (a === null) return null;
+      area = a; i++; continue;
+    }
+    if (t.t === 'i' && (t.l === 'normal' || t.l === 'row' || t.l === 'column')) {
+      if (dir !== null) return null;
+      let j = i + 1;
+      while (j < T.length && T[j].t === 'i' && (T[j].l === 'fill-reverse' || T[j].l === 'track-reverse')) j++;
+      const d = value('grid-lanes-direction', T.slice(i, j));
+      if (d === null) return null;
+      dir = d; i = j; continue;
+    }
+    if (trackToks.length) return null;
+    let j = i;
+    while (j < T.length && T[j].t !== 's' && !(T[j].t === 'i' && (T[j].l === 'normal' || T[j].l === 'row' || T[j].l === 'column'))) j++;
+    trackToks = T.slice(i, j);
+    i = j;
+  }
+  let tracks = 'none';
+  if (trackToks.length) {
+    tracks = value('grid-template-columns', trackToks);
+    if (tracks === null) return null;
+  }
+  const d = dir || 'column';
+  const isRow = d.startsWith('row');
+  let areasOut = area || 'none';
+  if (area && isRow) {
+    const words = CSSV.tokenize(area)[0].v.split(/\s+/).filter(Boolean);
+    areasOut = words.map(w => CSSV.strText(w)).join(' ');
+  }
+  return {
+    'grid-template-rows': isRow ? tracks : 'none',
+    'grid-template-columns': isRow ? 'none' : tracks,
+    'grid-template-areas': areasOut,
+    'grid-lanes-direction': d,
+  };
+}, g => {
+  const d = g('grid-lanes-direction'), isRow = d.startsWith('row');
+  const tracks = isRow ? g('grid-template-rows') : g('grid-template-columns');
+  let areas = g('grid-template-areas');
+  if (areas !== 'none' && isRow) {
+    const strs = tokenize(areas).filter(t => t.t === 's').map(t => t.v);
+    areas = CSSV.strText(strs.join(' '));
+  }
+  return [areas !== 'none' ? areas : '', tracks !== 'none' ? tracks : '', d].filter(Boolean).join(' ');
+});
 const custom = s => { if (s === 'auto') return false; const t = tokenize(s); return t.length === 1 && t[0].t === 'i'; };
 const lineShort = (name, longs) => short(name, longs, T => {
   const p = chars(T, '/');
@@ -1465,16 +1977,26 @@ const NOT_ALL = 1; // `all` is never in a longhand's list of shorthands to look 
 for (const d of PROPS.values()) if (d.in) d.in = d.in.filter(n => n !== 'all').sort((a, b) => SHORTS.get(b).longs.length - SHORTS.get(a).longs.length || (a[0] === '-') - (b[0] === '-') || (a < b ? -1 : 1));
 
 // ------------------------------------------------------------- reading
-const SUBSTITUTES = new Set(['var', 'env', 'attr', 'if', 'inherit']);
+const SUBSTITUTES = new Set(['var', 'env', 'attr', 'if', 'inherit', 'ident', 'random-item']);
 const substitutes = t => t.t === 'f' && (SUBSTITUTES.has(t.l) || (t.v.startsWith('--') && t.v.length > 2));
 // var(--x) and friends are well formed.
 const wellFormed = T => T.every(t => {
   if (t.t === '!') return false;
-  if (t.t === 'f' && (t.l === 'var' || t.l === 'env' || t.l === 'attr')) {
-    const p = CSSV.splitComma(t.a)[0];
+  if (t.t === 'f' && (t.l === 'var' || t.l === 'env' || t.l === 'attr' || t.l === 'inherit' || t.l === 'ident' || t.l === 'random-item')) {
+    const parts = CSSV.splitComma(t.a);
+    const p = parts[0];
     if (!p.length || (p[0].t === '{' && !p[0].a.length) || (p.length > 1 && p.some(x => x.t === '{'))) return false;
     if (t.a.some(x => x.t === 'c' && (x.v === '!' || x.v === ';'))) return false;
     if (t.l === 'attr' && p[0].t !== 'i' && p[0].v !== '|' && !(p[0].t === 'f' && substitutes(p[0]))) return false;
+    if (t.l === 'inherit' && (p.length !== 1 || p[0].t !== 'i' || !p[0].v.startsWith('--') || p[0].v.length < 3)) return false;
+    if (t.l === 'ident' && (parts.length > 1 || t.a.some(x => x.t === '{'))) return false;
+    if (t.l === 'random-item') {
+      if (parts.length < 2) return false;
+      for (let i = 1; i < parts.length; i++) {
+        const seg = parts[i];
+        if (seg.some(x => x.t === '{') && seg.length > 1) return false;
+      }
+    }
   }
   return !t.a || wellFormed(t.a);
 });
@@ -1554,7 +2076,7 @@ const parseLonghand = (p, text) => {
   return r;
 };
 const ANCHORED = /^(top|left|right|bottom|inset-.*)$/;
-const longhandNow = (p, text) => { const T = tokenize(text); return T.length ? value(p, T) : null; };
+const longhandNow = (p, text) => { const T = tokenize(text); return T.length ? CSSV.withRandProp(p, T, () => value(p, T)) : null; };
 // What setting property p (any kind) to the text gives: {longhand: text} — or
 // {raw: text} for a value that has to wait for its var()s — or null.
 const parse = (p, text) => {
@@ -1569,17 +2091,41 @@ const parse = (p, text) => {
   if (r === undefined) { if (cache.size > 4000) cache.clear(); r = parseNow(p, text); cache.set(key, r); }
   return r;
 };
+const stripOuter = s => {
+  let a = 0, b = s.length;
+  const ws = c => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+  while (a < b) {
+    if (ws(s.charCodeAt(a))) { a++; continue; }
+    if (s.charCodeAt(a) === 47 && s.charCodeAt(a + 1) === 42) { const e = s.indexOf('*/', a + 2); a = e < 0 ? b : e + 2; continue; }
+    break;
+  }
+  while (b > a) {
+    if (ws(s.charCodeAt(b - 1))) { b--; continue; }
+    if (b - a >= 4 && s.charCodeAt(b - 2) === 42 && s.charCodeAt(b - 1) === 47) {
+      const k = s.lastIndexOf('/*', b - 4);
+      if (k >= a && s.indexOf('*/', k + 2) === b - 2) { b = k; continue; }
+    }
+    break;
+  }
+  return s.slice(a, b);
+};
 const parseNow = (p, text) => {
-  if (p.startsWith('--')) { if (p.length < 3) return null; const T = tokenize(text); return bad(T) || !wellFormed(T) ? null : { [p]: customText(text) }; }
+  if (p.startsWith('--')) {
+    if (p.length < 3) return null;
+    const T = tokenize(text);
+    if (bad(T) || !wellFormed(T)) return null;
+    const s = stripOuter(text);
+    return { [p]: s === '' ? ' ' : customText(s) };
+  }
   const T = tokenize(text), sh = SHORTS.get(p);
   if (!T.length || bad(T)) return null;
   if (!sh && !PROPS.has(p)) return null;
   const longs = sh ? sh.longs : [p];
   if (T.length === 1 && T[0].t === 'i' && WIDE.has(T[0].l)) return Object.fromEntries(longs.map(l => [l, T[0].l]));
-  if (some(T, substitutes)) return wellFormed(T) ? { raw: customText(text) } : null;
+  if (some(T, substitutes)) return wellFormed(T) ? { raw: stripOuter(text) } : null;
   if (some(T, t => t.t === 'f' && t.l === 'anchor') && !ANCHORED.test(longs[0])) return null;
-  if (!sh) { const v = value(p, T); return v === null ? null : { [p]: v }; }
-  return sh.parse(T, text);
+  if (!sh) { const v = CSSV.withRandProp(p, T, () => value(p, T)); return v === null ? null : { [p]: v }; }
+  return CSSV.withRandProp(p, T, () => sh.parse(T, text));
 };
 const customText = text => { const s = text.trim(); let d = [], q = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\\') { i++; continue; } if (q) { if (c === q) q = ''; continue; } if (c === '"' || c === "'") q = c; else if (c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); if (e < 0) return s + '*/'; i = e + 1; } else if (c === '(') d.push(')'); else if (c === '[') d.push(']'); else if (c === '{') d.push('}'); else if (c === ')' || c === ']' || c === '}') d.pop(); } return s + q + d.reverse().join(''); };
 const bad = T => T.some(t => t.t === '!' || (t.t === 'c' && (t.v === ';' || t.v === '!'))) || some(T, t => t.t === '!');

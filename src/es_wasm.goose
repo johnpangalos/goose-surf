@@ -52,7 +52,7 @@ const WO_CONST2: i64 = 0xEA;
 const ROP_MOV: i64 = 0;
 const ROP_MOV_I32: i64 = 1;
 const ROP_MOV2: i64 = 2;
-const ROP_ZERO2: i64 = 3;
+const ROP_LD32_ADD: i64 = 3;
 const ROP_JMP: i64 = 4;
 const ROP_BR_NZ: i64 = 5;
 const ROP_BR_Z: i64 = 6;
@@ -88,10 +88,10 @@ const ROP_LD32_IDX2: i64 = 35;
 const ROP_LD8U: i64 = 36;
 const ROP_ST32: i64 = 37;
 const ROP_ST32_2: i64 = 38;
-const ROP_ST64_2: i64 = 39;
+const ROP_LD32_ADD_ST32: i64 = 39;
 const ROP_ST32_IDX2: i64 = 40;
 const ROP_CPY32: i64 = 41;
-const ROP_ADD_I_ST32: i64 = 42;
+const ROP_I32_XOR_MUL_I: i64 = 42;
 const ROP_ST64: i64 = 43;
 const ROP_I32_ADD: i64 = 44;
 const ROP_I32_SUB: i64 = 45;
@@ -235,14 +235,17 @@ const ROP_I64_EXT_S: i64 = 178;
 const ROP_BR_TEST_NZ: i64 = 179;
 const ROP_I32_ROTL: i64 = 180;
 const ROP_I32_ROTR: i64 = 181;
+const ROP_ZERO2: i64 = 182;
+const ROP_ST64_2: i64 = 183;
+const ROP_ADD_I_ST32: i64 = 184;
 
 // The WE_COLD exit dispatches less frequent operations outside w_exec.
-const ROP_COLD_BASE: i64 = 182;
-const ROP_MEM_COPY: i64 = 182;
-const ROP_MEM_FILL: i64 = 183;
-const ROP_I64_UN: i64 = 184;
-const ROP_FP_LIBM: i64 = 185;
-const ROP_CONV_SAT: i64 = 186;
+const ROP_COLD_BASE: i64 = 185;
+const ROP_MEM_COPY: i64 = 185;
+const ROP_MEM_FILL: i64 = 186;
+const ROP_I64_UN: i64 = 187;
+const ROP_FP_LIBM: i64 = 188;
+const ROP_CONV_SAT: i64 = 189;
 
 fn w_wide(t: i64) -> i64 { if t == T_V128 { return 2; } return 1; }
 fn w_slots(es: const Es&, s: i64, n: i64) -> i64 {
@@ -2719,6 +2722,21 @@ fn wr_op_mem(es: Es&, op: i64, dead: bool) {
         }
         let ra = vr_to_reg(es, ea);
         let rv = vr_to_reg(es, ev);
+        // Fuse LD32_ADD(dst, acc, ptr, 0) + ST32(ptr, dst, off) with any 32-bit off
+        if rop == ROP_ST32 && es.w_rc.len > es.v_rbar {
+            let p = es.w_rc.len - 1;
+            let w = es.w_rc[p];
+            let pop = (w & 255) as! i64;
+            let pa = ((w >> 8) & 255) as! i64;
+            let pb = ((w >> 16) & 255) as! i64;
+            let pc2 = ((w >> 24) & 255) as! i64;
+            let pimm = w >> 32;
+            if pop == ROP_LD32_ADD && pa == rv && pc2 == ra && pimm == 0 && pa != ra {
+                vr_clear_pc(es, p);
+                es.w_rc[p] = vr_ins(ROP_LD32_ADD_ST32, pa, pb, ra, off);
+                return;
+            }
+        }
         // Fuse twin ST32 (same base, both offsets <= 65535) and ADD_I/SUB_I + ST32
         if rop == ROP_ST32 && off <= 65535 && es.w_rc.len > es.v_rbar {
             let p = es.w_rc.len - 1;
@@ -2961,11 +2979,18 @@ fn wr_op_num(es: Es&, op: i64, dead: bool) {
             }
             if folded { vr_push(es, T_I32, 2, 0, r, -1); return; }
         }
-        // Fuse base + (idx << k) and base + (idx >> k)
+        // Fuse base + (idx << k), base + (idx >> k), and acc + i32.load(ptr + off)
         if op == 0x6A {
             if eb.kind == 0 && eb.pc >= es.v_rbar && eb.pc == es.w_rc.len - 1 && (ea.kind == 0 || ea.kind == 1) {
                 let w = es.w_rc[eb.pc];
                 let pop = (w & 255) as! i64;
+                if pop == ROP_LD32 {
+                    let ld_ptr = ((w >> 16) & 255) as! i64;
+                    let ld_off = (w >> 32) as! i64;
+                    es.w_rc[eb.pc] = vr_ins(ROP_LD32_ADD, dst, ea.reg, ld_ptr, ld_off);
+                    vr_push(es, T_I32, 0, dst, 0, eb.pc);
+                    return;
+                }
                 if pop == ROP_I32_SHL_I || pop == ROP_I32_SHR_U_I {
                     let sh_src = ((w >> 16) & 255) as! i64;
                     let sh_k = (w >> 32) as! i64;
@@ -2978,6 +3003,13 @@ fn wr_op_num(es: Es&, op: i64, dead: bool) {
             if ea.kind == 0 && ea.pc >= es.v_rbar && ea.pc == es.w_rc.len - 1 && (eb.kind == 0 || eb.kind == 1) {
                 let w = es.w_rc[ea.pc];
                 let pop = (w & 255) as! i64;
+                if pop == ROP_LD32 {
+                    let ld_ptr = ((w >> 16) & 255) as! i64;
+                    let ld_off = (w >> 32) as! i64;
+                    es.w_rc[ea.pc] = vr_ins(ROP_LD32_ADD, dst, eb.reg, ld_ptr, ld_off);
+                    vr_push(es, T_I32, 0, dst, 0, ea.pc);
+                    return;
+                }
                 if pop == ROP_I32_SHL_I || pop == ROP_I32_SHR_U_I {
                     let sh_src = ((w >> 16) & 255) as! i64;
                     let sh_k = (w >> 32) as! i64;
@@ -3083,6 +3115,14 @@ fn wr_op_num(es: Es&, op: i64, dead: bool) {
                 vr_push(es, T_I32, 0, dst, 0, p);
                 return;
             }
+            if op == 0x6C && ea.kind == 0 && ea.pc >= es.v_rbar && ea.pc == es.w_rc.len - 1 {
+                let w = es.w_rc[ea.pc];
+                if ((w & 255) as! i64) == ROP_I32_XOR {
+                    es.w_rc[ea.pc] = vr_ins(ROP_I32_XOR_MUL_I, dst, ((w >> 16) & 255) as! i64, ((w >> 24) & 255) as! i64, imm as! i64);
+                    vr_push(es, T_I32, 0, dst, 0, ea.pc);
+                    return;
+                }
+            }
             var iop: i64 = -1;
             match op {
                 0x6A => { iop = ROP_I32_ADD_I; },
@@ -3106,6 +3146,14 @@ fn wr_op_num(es: Es&, op: i64, dead: bool) {
         // Immediate LHS forms (commutative ops + rsub)
         if ea.kind == 2 {
             let imm = ea.val;
+            if op == 0x6C && eb.kind == 0 && eb.pc >= es.v_rbar && eb.pc == es.w_rc.len - 1 {
+                let w = es.w_rc[eb.pc];
+                if ((w & 255) as! i64) == ROP_I32_XOR {
+                    es.w_rc[eb.pc] = vr_ins(ROP_I32_XOR_MUL_I, dst, ((w >> 16) & 255) as! i64, ((w >> 24) & 255) as! i64, imm as! i64);
+                    vr_push(es, T_I32, 0, dst, 0, eb.pc);
+                    return;
+                }
+            }
             var iop: i64 = -1;
             match op {
                 0x6A => { iop = ROP_I32_ADD_I; },

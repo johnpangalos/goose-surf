@@ -1,6 +1,14 @@
 // Text tracks of media elements, and their cues.
 const TRACK = $.symbol('text track');
-const indexed = (cls, list) => { const o = Object.create(cls.prototype); hide(o, TRACK, list); return new Proxy(o, { get: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? t[TRACK][k] : Reflect.get(t, k, o)), has: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? k in t[TRACK] : k in t) }); };
+const indexed = (cls, list) => {
+  const o = Object.create(cls.prototype);
+  hide(o, TRACK, list);
+  return new Proxy(o, {
+    get: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? t[TRACK][k] : Reflect.get(t, k, o)),
+    has: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? k in t[TRACK] : k in t),
+    set: (t, k, v) => (typeof k === 'string' && /^\d+$/.test(k) ? false : Reflect.set(t, k, v, t)),
+  });
+};
 class TextTrackList extends EventTarget {
   constructor() { illegal(); }
   get length() { return this[TRACK].length; }
@@ -26,7 +34,25 @@ class TextTrackCue extends EventTarget {
 }
 onHandlers(TextTrackCue.prototype, ['enter', 'exit']);
 tag(TextTrackCue, 'TextTrackCue');
+const REGION = $.symbol('vtt region');
+const regionOf = t => { if (!t || !t[REGION]) throw new TypeError('Illegal invocation'); return t[REGION]; };
+const pct0100 = (v, m) => { v = asDouble(v, m); if (v < 0 || v > 100) fail('IndexSizeError', `The value provided (${v}) is outside the range [0, 100].`); return v; };
+class VTTRegion {
+  constructor() {
+    hide(this, REGION, { id: '', width: 100, lines: 3, regionAnchorX: 0, regionAnchorY: 100, viewportAnchorX: 0, viewportAnchorY: 100, scroll: '' });
+  }
+  get id() { return regionOf(this).id; } set id(v) { regionOf(this).id = str(v); }
+  get width() { return regionOf(this).width; } set width(v) { regionOf(this).width = pct0100(v, 'VTTRegion'); }
+  get lines() { return regionOf(this).lines; } set lines(v) { regionOf(this).lines = toULong(v); }
+  get regionAnchorX() { return regionOf(this).regionAnchorX; } set regionAnchorX(v) { regionOf(this).regionAnchorX = pct0100(v, 'VTTRegion'); }
+  get regionAnchorY() { return regionOf(this).regionAnchorY; } set regionAnchorY(v) { regionOf(this).regionAnchorY = pct0100(v, 'VTTRegion'); }
+  get viewportAnchorX() { return regionOf(this).viewportAnchorX; } set viewportAnchorX(v) { regionOf(this).viewportAnchorX = pct0100(v, 'VTTRegion'); }
+  get viewportAnchorY() { return regionOf(this).viewportAnchorY; } set viewportAnchorY(v) { regionOf(this).viewportAnchorY = pct0100(v, 'VTTRegion'); }
+  get scroll() { return regionOf(this).scroll; } set scroll(v) { const r = regionOf(this); v = str(v); if (v === '' || v === 'up') r.scroll = v; }
+}
+tag(VTTRegion, 'VTTRegion');
 const CUE_WORDS = { vertical: ['', 'rl', 'lr'], lineAlign: ['start', 'center', 'end'], positionAlign: ['line-left', 'center', 'line-right', 'auto'], align: ['start', 'center', 'end', 'left', 'right'] };
+const cueOf = t => { if (!t || !t[TRACK] || !('align' in t[TRACK])) throw new TypeError('Illegal invocation'); return t[TRACK]; };
 class VTTCue extends TextTrackCue {
   constructor(startTime, endTime, text) {
     need(3, arguments, "'VTTCue'");
@@ -35,23 +61,97 @@ class VTTCue extends TextTrackCue {
     if (Number.isNaN(end) || end === -Infinity) throw new TypeError("Failed to construct 'VTTCue': The provided double value is non-finite.");
     hide(this, TRACK, { track: null, id: '', start, end, pause: false, text: str(text), region: null, vertical: '', snapToLines: true, line: 'auto', lineAlign: 'start', position: 'auto', positionAlign: 'auto', size: 100, align: 'center' });
   }
-  get text() { return this[TRACK].text; } set text(v) { this[TRACK].text = str(v); }
-  get region() { return this[TRACK].region; } set region(v) { this[TRACK].region = v; }
-  get snapToLines() { return this[TRACK].snapToLines; } set snapToLines(v) { this[TRACK].snapToLines = !!v; }
-  get line() { return this[TRACK].line; } set line(v) { this[TRACK].line = v === 'auto' ? v : asDouble(v, 'VTTCue'); }
-  get position() { return this[TRACK].position; } set position(v) { if (v !== 'auto') { v = asDouble(v, 'VTTCue'); if (v < 0 || v > 100) fail('IndexSizeError', 'The value provided is outside the range [0, 100].'); } this[TRACK].position = v; }
-  get size() { return this[TRACK].size; } set size(v) { v = asDouble(v, 'VTTCue'); if (v < 0 || v > 100) fail('IndexSizeError', 'The value provided is outside the range [0, 100].'); this[TRACK].size = v; }
+  get text() { return cueOf(this).text; } set text(v) { cueOf(this).text = str(v); }
+  get region() { return cueOf(this).region; } set region(v) { const c = cueOf(this); if (v !== null && !(v instanceof VTTRegion)) throw new TypeError("Failed to set the 'region' property on 'VTTCue': parameter is not of type 'VTTRegion'."); c.region = v; }
+  get snapToLines() { return cueOf(this).snapToLines; } set snapToLines(v) { cueOf(this).snapToLines = !!v; }
+  get line() { return cueOf(this).line; } set line(v) { cueOf(this).line = v === 'auto' ? v : asDouble(v, 'VTTCue'); }
+  get position() { return cueOf(this).position; } set position(v) { const c = cueOf(this); if (v !== 'auto') { v = asDouble(v, 'VTTCue'); if (v < 0 || v > 100) fail('IndexSizeError', 'The value provided is outside the range [0, 100].'); } c.position = v; }
+  get size() { return cueOf(this).size; } set size(v) { const c = cueOf(this); v = asDouble(v, 'VTTCue'); if (v < 0 || v > 100) fail('IndexSizeError', 'The value provided is outside the range [0, 100].'); c.size = v; }
   getCueAsHTML() { const f = document.createDocumentFragment(); f.append(this.text.replace(/<[^>]*>/g, '')); return f; }
 }
-for (const k of Object.keys(CUE_WORDS)) Object.defineProperty(VTTCue.prototype, k, { get() { return this[TRACK][k]; }, set(v) { v = str(v); if (CUE_WORDS[k].includes(v)) this[TRACK][k] = v; }, enumerable: true, configurable: true });
+for (const k of Object.keys(CUE_WORDS)) Object.defineProperty(VTTCue.prototype, k, { get() { return cueOf(this)[k]; }, set(v) { const c = cueOf(this); v = str(v); if (CUE_WORDS[k].includes(v)) c[k] = v; }, enumerable: true, configurable: true });
 tag(VTTCue, 'VTTCue');
 const cuesSorted = t => t[TRACK].all.sort((a, b) => a.startTime - b.startTime || b.endTime - a.endTime);
+const parseVttTime = s => {
+  const m = /^(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})$/.exec(s.trim());
+  if (!m) return NaN;
+  return (m[1] ? Number(m[1]) * 3600 : 0) + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
+};
+const parseWebVTT = (text, track) => {
+  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  if (!/^WEBVTT(?:[ \t]|$)/.test(lines[0] || '')) return false;
+  let i = 1;
+  while (i < lines.length && lines[i].trim() !== '') i++;
+  while (i < lines.length) {
+    while (i < lines.length && lines[i].trim() === '') i++;
+    if (i >= lines.length) break;
+    if (/^(NOTE|STYLE|REGION)(?:[ \t]|$)/.test(lines[i])) {
+      while (i < lines.length && lines[i].trim() !== '') i++;
+      continue;
+    }
+    let id = '';
+    if (!lines[i].includes('-->')) {
+      id = lines[i++];
+      if (i >= lines.length || !lines[i].includes('-->')) {
+        while (i < lines.length && lines[i].trim() !== '') i++;
+        continue;
+      }
+    }
+    const timing = lines[i++].split('-->');
+    const start = parseVttTime(timing[0]);
+    const rest = (timing[1] || '').trim().split(/[ \t]+/);
+    const end = parseVttTime(rest[0] || '');
+    const body = [];
+    while (i < lines.length && lines[i].trim() !== '') body.push(lines[i++]);
+    if (Number.isFinite(start) && Number.isFinite(end)) {
+      const cue = new VTTCue(start, end, body.join('\n'));
+      cue.id = id;
+      track.addCue(cue);
+    }
+  }
+  return true;
+};
+const loadTrackElement = el => {
+  const src = $.attr(el, 'src');
+  const st = el[TRACK_STATE] || hide(el, TRACK_STATE, { readyState: 0, loadedSrc: null, generation: 0 });
+  if (st.loadedSrc === src && st.readyState >= 1) return;
+  const generation = ++st.generation;
+  if (st.loadedSrc !== null) {
+    const cues = el.track[TRACK].all;
+    for (const cue of cues) cue[TRACK].track = null;
+    cues.length = 0;
+  }
+  st.loadedSrc = src;
+  if (!src || el.track.mode === 'disabled') { st.readyState = 0; return; }
+  st.readyState = 1;
+  const url = resolved(src);
+  if (!url) { st.readyState = 3; setTimeout(() => { if (st.generation === generation) fireSimple(el, 'error'); }, 0); return; }
+  G.fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))).then(txt => {
+    if (st.generation !== generation) return;
+    const tr = el.track;
+    if (parseWebVTT(txt, tr)) { st.readyState = 2; fireSimple(el, 'load'); }
+    else { st.readyState = 3; fireSimple(el, 'error'); }
+  }).catch(() => {
+    if (st.generation !== generation) return;
+    st.readyState = 3;
+    fireSimple(el, 'error');
+  });
+};
+const TRACK_STATE = $.symbol('track state');
 class TextTrack extends EventTarget {
   constructor() { illegal(); }
   get cues() { const t = this[TRACK]; return t.mode === 'disabled' ? null : t.cues; }
   get activeCues() { const t = this[TRACK]; return t.mode === 'disabled' ? null : t.active; }
   get mode() { return this[TRACK].mode; }
-  set mode(v) { v = str(v); const t = this[TRACK]; if (!['disabled', 'hidden', 'showing'].includes(v) || v === t.mode) return; t.mode = v; const l = t.media && t.media[TRACK]; if (l) setTimeout(() => fireSimple(l, 'change'), 0); }
+  set mode(v) {
+    v = str(v);
+    const t = this[TRACK];
+    if (!['disabled', 'hidden', 'showing'].includes(v) || v === t.mode) return;
+    t.mode = v;
+    if (t.of && v !== 'disabled') loadTrackElement(t.of);
+    const l = t.media && t.media[TRACK];
+    if (l) setTimeout(() => fireSimple(l, 'change'), 0);
+  }
   addCue(cue) { need(1, arguments, "'addCue' on 'TextTrack'"); if (!(cue instanceof TextTrackCue)) throw new TypeError("Failed to execute 'addCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'."); const was = cue.track; if (was) { if (was === this) return; was.removeCue(cue); } cue[TRACK].track = this; this[TRACK].all.push(cue); cuesSorted(this); }
   removeCue(cue) { need(1, arguments, "'removeCue' on 'TextTrack'"); if (!(cue instanceof TextTrackCue)) throw new TypeError("Failed to execute 'removeCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'."); if (cue.track !== this) fail('NotFoundError', "Failed to execute 'removeCue' on 'TextTrack': The specified cue is not listed in the TextTrack's list of cues."); const l = this[TRACK].all; l.splice(l.indexOf(cue), 1); cue[TRACK].track = null; }
 }
@@ -59,11 +159,76 @@ for (const k of ['kind', 'label', 'language', 'id']) Object.defineProperty(TextT
 onHandlers(TextTrack.prototype, ['cuechange']);
 tag(TextTrack, 'TextTrack');
 const madeTrack = o => { const t = Reflect.construct(EventTarget, [], TextTrack), all = []; hide(t, TRACK, { all, cues: indexed(TextTrackCueList, all), active: indexed(TextTrackCueList, []), ...o }); return t; };
-const textTracksOf = media => { if (!media[TRACK]) { const o = Reflect.construct(EventTarget, [], TextTrackList); hide(o, TRACK, []); hide(media, TRACK, o); hide(media, TRACKS, new Proxy(o, { get: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? t[TRACK][k] : typeof t[k] === 'function' ? t[k].bind(t) : Reflect.get(t, k, t)), has: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? k in t[TRACK] : k in t), set: (t, k, v) => Reflect.set(t, k, v, t) })); } return media[TRACKS]; };
+const textTracksOf = media => {
+  if (!media[TRACK]) {
+    const o = Reflect.construct(EventTarget, [], TextTrackList);
+    hide(o, TRACK, []);
+    hide(media, TRACK, o);
+    hide(media, TRACKS, new Proxy(o, {
+      get: (t, k) => {
+        if (typeof k === 'string' && /^\d+$/.test(k)) return t[TRACK][k];
+        const v = Reflect.get(t, k, t);
+        return typeof v === 'function' && !(typeof k === 'string' && k.startsWith('on')) ? v.bind(t) : v;
+      },
+      has: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? k in t[TRACK] : k in t),
+      set: (t, k, v) => (typeof k === 'string' && /^\d+$/.test(k) ? false : Reflect.set(t, k, v, t)),
+    }));
+  }
+  return media[TRACKS];
+};
 const TRACKS = $.symbol('text tracks');
 subEvent('TrackEvent', Event, { track: null });
+// Element tracks precede script-added ones. Update the existing list so a
+// previously saved reference reflects DOM edits before addtrack is delivered.
+K.syncTextTracks = media => {
+  const view = textTracksOf(media), target = media[TRACK], list = target[TRACK];
+  const elements = $.kids(media,true).filter(c => $.name(c) === 'track' && $.ns(c) === 0).map(c => c.track);
+  const added = elements.filter(t => !list.includes(t));
+  const emit = (type, track) => queueTask(() => fire(target, new G.TrackEvent(type, {track})));
+  for (const t of list) if (t[TRACK].of && !elements.includes(t)) {
+    t[TRACK].media = null;
+    emit('removetrack',t);
+  }
+  const scripted = list.filter(t => !t[TRACK].of);
+  list.length = 0;
+  list.push(...elements, ...scripted);
+  for (const t of added) {
+    t[TRACK].media = media;
+    emit('addtrack',t);
+    if (t[TRACK].of.default) queueTask(() => {
+      if (t[TRACK].media !== media || !t[TRACK].of.default || t.mode !== 'disabled') return;
+      const group = k => k === 'captions' ? 'subtitles' : k;
+      if (!list.some(other => other.mode === 'showing' && group(other.kind) === group(t.kind)))
+        t.mode = t.kind === 'metadata' ? 'hidden' : 'showing';
+    });
+  }
+  return view;
+};
+// A source-less media element enters the waiting state. There is no
+// decoded frame to resolve play() with. Pausing aborts the pending calls.
+const MEDIA_WAIT = $.symbol('pending play');
+K.playMedia = media => {
+  if ($.attr(media,'src') !== null || $.kids(media,true).some(c => $.name(c) === 'source'))
+    return Promise.reject(new DOMException('media is not supported', 'NotSupportedError'));
+  if (!media[MEDIA_WAIT]) {
+    K.syncTextTracks(media);
+    hide(media,MEDIA_WAIT,[]);
+    queueTask(() => fireSimple(media,'play'));
+    queueTask(() => fireSimple(media,'waiting'));
+  }
+  return new Promise((_,reject) => media[MEDIA_WAIT].push(reject));
+};
+K.pauseMedia = media => {
+  const pending = media[MEDIA_WAIT];
+  if (!pending) return;
+  media[MEDIA_WAIT] = null;
+  queueTask(() => {
+    fireSimple(media,'pause');
+    for (const reject of pending) reject(new DOMException('Playback interrupted by pause','AbortError'));
+  });
+};
 Object.defineProperties(G.HTMLMediaElement.prototype, {
-  textTracks: { get() { const l = textTracksOf(this); for (const c of $.kids(this, true)) if ($.name(c) === 'track' && !this[TRACK][TRACK].includes(c.track)) this[TRACK][TRACK].push(c.track); return l; }, enumerable: true, configurable: true },
+  textTracks: { get() { return K.syncTextTracks(this); }, enumerable: true, configurable: true },
   addTextTrack: { value: function addTextTrack(kind, label = '', language = '') {
     need(1, arguments, "'addTextTrack' on 'HTMLMediaElement'");
     kind = str(kind);
@@ -71,12 +236,14 @@ Object.defineProperties(G.HTMLMediaElement.prototype, {
     textTracksOf(this);
     const t = madeTrack({ kind, label: str(label), language: str(language), id: '', mode: 'hidden', media: this });
     this[TRACK][TRACK].push(t);
-    setTimeout(() => fire(this[TRACK], new G.TrackEvent('addtrack', { track: t })), 0);
+    queueTask(() => fire(this[TRACK], new G.TrackEvent('addtrack', { track: t })));
     return t;
   }, enumerable: true, configurable: true, writable: true },
 });
 Object.defineProperties(G.HTMLTrackElement.prototype, {
-  track: { get() { return cached(this, 'track', () => madeTrack({ of: this, mode: 'disabled', media: null })); }, enumerable: true, configurable: true },
-  readyState: { get() { return 0; }, enumerable: true, configurable: true },
+  track: { get() {
+    return cached(this, 'track', () => madeTrack({ of: this, mode: 'disabled', media: null }));
+  }, enumerable: true, configurable: true },
+  readyState: { get() { return this[TRACK_STATE]?.readyState || 0; }, enumerable: true, configurable: true },
 });
 for (const [k, v] of [['NONE', 0], ['LOADING', 1], ['LOADED', 2], ['ERROR', 3]]) for (const o of [G.HTMLTrackElement, G.HTMLTrackElement.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });

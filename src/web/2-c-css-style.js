@@ -47,10 +47,28 @@ const split = (text, each, nested) => {
       let name = strip(text.slice(s, colon)), v = text.slice(colon + 1, i), imp = false;
       const m = /!\s*(?:\/\*[^]*?\*\/\s*)?important\s*(?:\/\*[^]*?\*\/\s*)?$/i.exec(v);
       if (m) { v = v.slice(0, m.index); imp = true; }
-      if (/^-?-?[a-zA-Z_\\\x80-￿][-\w\\\x80-￿]*$/.test(name) || /^--/.test(name)) { if (name.includes('\\')) { const t = CSSV.tokenize(name); if (t.length === 1 && t[0].t === 'i') name = t[0].v; } if (nested || true) each(name.startsWith('--') ? name : lc(name), v.trim(), imp); }
+      if (/^-?-?[a-zA-Z_\\\x80-￿][-\w\\\x80-￿]*$/.test(name) || /^--/.test(name)) { if (name.includes('\\')) { const t = CSSV.tokenize(name); if (t.length === 1 && t[0].t === 'i') name = t[0].v; } { const custom = name.startsWith('--'), trimmed = stripOuterDecl(v); each(custom ? name : lc(name), custom ? (trimmed === '' ? ' ' : trimmed) : trimmed, imp); } }
     } else if (nested && text[s] === '@') nested(text.slice(s, i), null);
     i++;
   }
+};
+const stripOuterDecl = s => {
+  let a = 0, b = s.length;
+  const ws = c => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+  while (a < b) {
+    if (ws(s.charCodeAt(a))) { a++; continue; }
+    if (s.charCodeAt(a) === 47 && s.charCodeAt(a + 1) === 42) { const e = s.indexOf('*/', a + 2); a = e < 0 ? b : e + 2; continue; }
+    break;
+  }
+  while (b > a) {
+    if (ws(s.charCodeAt(b - 1))) { b--; continue; }
+    if (b - a >= 4 && s.charCodeAt(b - 2) === 42 && s.charCodeAt(b - 1) === 47) {
+      const k = s.lastIndexOf('/*', b - 4);
+      if (k >= a && s.indexOf('*/', k + 2) === b - 2) { b = k; continue; }
+    }
+    break;
+  }
+  return s.slice(a, b);
 };
 const strip = s => (s.includes('/*') ? s.replace(/\/\*[^]*?(?:\*\/|$)/g, ' ') : s).trim();
 const blockEnd = (text, i) => {
@@ -106,6 +124,7 @@ const legacyUnits = (p, value) => {
   if (p === 'clip') return value.replace(/^rect\(([^()]*)\)$/i, (_,v) => 'rect(' + v.replace(legacyNumber,'$1$2px') + ')');
   return value.includes('(') ? value : value.replace(legacyNumber,'$1$2px');
 };
+let fromSeq = 0;
 const declare = (map, name, text, imp, append, source) => {
   const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name);
   if (!custom && source && /[0-9](?:$|[\s,)])/.test(text) && legacyLength.test(p) &&
@@ -140,24 +159,25 @@ const declare = (map, name, text, imp, append, source) => {
       if (text.includes('e') || text.length > (px ? 9 : 7)) {
         const value = CSSV.numText(parseFloat(text)) + (px ? 'px' : '');
         if (value !== text) {
-          map.set(p, {v:value, exact:text, imp, from:null});
+          map.set(p, {v:value, exact:text, imp, from:null, seq:++fromSeq});
           return true;
         }
       }
     }
     const prev = map.get(p);
-    if (prev && !prev.from && prev.absolute === undefined && prev.exact === undefined && prev.typed === undefined) { prev.v = text; prev.imp = imp; }
-    else map.set(p, { v: text, imp, from: null });
+    if (prev && !prev.from && prev.absolute === undefined && prev.exact === undefined && prev.typed === undefined) { prev.v = text; prev.imp = imp; prev.seq = ++fromSeq; }
+    else map.set(p, { v: text, imp, from: null, seq: ++fromSeq });
     return true;
   }
   const r = CSSP.parse(name, text);
   if (!r) return false;
   invalidateLines(map);
-  const put = (l, e) => { if (append) { const o = entry(map,l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
+  const put = (l, e) => { e.seq = ++fromSeq; if (append) { const o = entry(map,l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
   if (r.raw !== undefined) {
+    const exact = CSSP.customText(r.raw);
     const sh = SHORTS.get(p);
-    if (!sh) { put(p, { v: r.raw, imp, from: null }); return true; }
-    const from = { p, text: r.raw };
+    if (!sh) { const e = { v: r.raw, imp, from: null }; if (exact !== r.raw) e.exact = exact; put(p, e); return true; }
+    const from = { p, text: r.raw, exact: exact !== r.raw ? exact : undefined, seq: ++fromSeq };
     for (const l of sh.longs) put(l, { v: '', imp, from });
     return true;
   }
@@ -171,7 +191,7 @@ const declare = (map, name, text, imp, append, source) => {
     if (l === p && e.v !== text) {
       // CSS closes open functions at EOF. Finish them before the
       // declaration separator is added, retaining full numeric precision.
-      if (p === 'perspective-origin' || p === 'transform') e.exact = CSSP.customText(text);
+      if (p === 'perspective-origin' || p === 'transform' || (p.endsWith('color') && /\bfrom\s|color-mix\(/i.test(text)) || /(?:^|[^\d.])(?:-0(?:\.0*)?[a-z%])/i.test(text)) e.exact = CSSP.customText(text);
       else {
         const c0 = text.charCodeAt(0);
         if (((c0 >= 48 && c0 <= 57) || c0 === 45 || c0 === 43 || c0 === 46) && dimensional.test(text)) e.exact = text;
@@ -203,7 +223,7 @@ const shortText = (map, sh, hasAll = map.has('all')) => {
   if (functions) {
     for (let i = 0; i < len; i++) {
       const l = longs[i];
-      if (/(^|[^-\w])(var|env|attr|if)\(/i.test((hasAll ? entry(map, l) : map.get(l)).v)) return '';
+      if (/(^|[^-\w])(var|env|attr|if|random-item)\(|--[^\s(]+\(/i.test((hasAll ? entry(map, l) : map.get(l)).v)) return '';
     }
   }
   return sh.text(hasAll ? l => entry(map, l).v : l => map.get(l).v);
@@ -258,7 +278,7 @@ const oneLine = (map, cascade, hint) => {
     if (e && !e.from) return `${declaredName(hint)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`;
   }
   for (const [l, e] of map) {
-    if (e.from) return '';
+    if (e.from) return cascade ? lines(map, true).join(' ') : `${declaredName(l)}: ${e.v}${e.imp ? ' !important' : ''};`;
     if (oneLong.has(l)) return lines(map, cascade).join(' ');
     return `${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`;
   }
@@ -271,8 +291,8 @@ const lines = (map, cascade) => {
   if (map._size === size && map[cacheKey]) return map[cacheKey];
   if (size === 1) {
     for (const [l, e] of map) {
-      if (e.from) { map._size = 1; return map[cacheKey] = []; }
-      if (!oneLong.has(l)) { map._size = 1; return map[cacheKey] = [`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`]; }
+      if (e.from && !cascade) { map._size = 1; return map[cacheKey] = [`${declaredName(l)}: ${e.v}${e.imp ? ' !important' : ''};`]; }
+      if (!e.from && !oneLong.has(l)) { map._size = 1; return map[cacheKey] = [`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`]; }
     }
   }
   const all = map.get('all');
@@ -290,6 +310,36 @@ const lines = (map, cascade) => {
       return map[cacheKey] = out;
     }
   }
+  if (cascade) {
+    let hasPartialFrom = false;
+    for (const [, e] of map) if (e.from) { hasPartialFrom = true; break; }
+    if (hasPartialFrom) {
+      const seenFrom = new Set(), items = [];
+      for (const [l, e] of map) {
+        if (all && resettable.has(l)) continue;
+        if (e.from) {
+          if (!seenFrom.has(e.from)) {
+            seenFrom.add(e.from);
+            // Resolve var() as a shorthand, but let lower rules supply
+            // any longhand removed from the declaration block. Keep
+            // these internal resets out of the public CSSOM text.
+            const priority = e.imp ? ' !important' : '';
+            let text = `${e.from.p}: ${e.from.exact || e.from.text}${priority};`;
+            for (const prop of SHORTS.get(e.from.p).longs) {
+              if (!map.has(prop)) text += ` ${prop}: revert-layer${priority};`;
+            }
+            items.push([e.from.seq || 0, text]);
+          }
+          continue;
+        }
+        items.push([e.seq || 0, `${declaredName(l)}: ${e.exact || e.v}${e.imp ? ' !important' : ''};`]);
+      }
+      items.sort((a, b) => a[0] - b[0]);
+      const out = items.map(x => x[1]);
+      map._size = size;
+      return map[cacheKey] = out;
+    }
+  }
   let done = null, failed = null;
   const out = [];
   if (size > 300) {
@@ -301,6 +351,15 @@ const lines = (map, cascade) => {
     }
   }
   const hasAll = !!all;
+  const order = size > 2 ? new Map() : null;
+  if (order) { let idx = 0; for (const k of map.keys()) order.set(k, idx++); }
+  const logGroup = p => {
+    const m = /^(margin|padding|scroll-margin|scroll-padding|border|inset|overflow|overscroll-behavior|contain-intrinsic|corner)-(?:top|right|bottom|left|block|inline|start|end|x|y|width|height)/.exec(p);
+    if (m) return m[1];
+    if (/^(top|right|bottom|left)$/.test(p)) return 'inset';
+    if (/^(?:(min-|max-)?(?:width|height|(?:inline|block)-size))$/.test(p)) return (p.startsWith('min-') ? 'min-' : p.startsWith('max-') ? 'max-' : '') + 'size';
+    return '';
+  };
   for (const [l, e] of map) {
     if ((done && done.has(l)) || (all && resettable.has(l))) continue;
     const d = PROPS.get(l);
@@ -312,10 +371,18 @@ const lines = (map, cascade) => {
         if (len > size) continue;
         const s = sh.name;
         if (failed && failed.has(s)) continue;
-        let ok = true;
+        let ok = true, lo = 1e9, hi = -1;
         for (let li = 0; li < len; li++) {
           const x = longs[li], o = map.get(x);
           if (!o || o.imp !== e.imp || (done && done.has(x))) { ok = false; break; }
+          if (order) { const pos = order.get(x); if (pos < lo) lo = pos; if (pos > hi) hi = pos; }
+        }
+        if (ok && order && hi - lo >= len) {
+          const grp = logGroup(longs[0]);
+          if (grp) {
+            const set = new Set(longs);
+            for (const [k, pos] of order) if (pos > lo && pos < hi && !set.has(k) && logGroup(k) === grp) { ok = false; break; }
+          }
         }
         if (!ok) { if (size > 2) (failed || (failed = new Set())).add(s); continue; }
         const v = shortText(map, sh, hasAll);
@@ -327,7 +394,7 @@ const lines = (map, cascade) => {
         break;
       }
     }
-    if (hit || e.from) continue;
+    if (hit || (cascade && e.from)) continue;
     out.push(`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`);
   }
   map._size = size;
@@ -345,7 +412,8 @@ class CSSStyleDeclaration {
   setProperty(p, v, imp) {
     need(2, arguments, "'setProperty' on 'CSSStyleDeclaration'");
     p = str(p);
-    if (!p.startsWith('--')) p = lc(p);
+    if (p.startsWith('--')) { if (!/^--[^\s]+$/.test(p)) return; }
+    else p = lc(p);
     imp = imp === undefined || imp === null ? '' : lc(imp);
     if (imp !== '' && imp !== 'important') return;
     this[SD].set(p, v === null ? '' : str(v), imp !== '');
@@ -486,29 +554,45 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
     if (size === 0) { src = ''; map = m; putPlain(''); return; }
     if (size === 1) {
       const t = DECLS.oneLine(m, true, hint);
-      src = t; map = m;
+      const specT = DECLS.oneLine(m, false, hint);
+      src = specT; map = m;
       if (t.includes('url(')) {
         for (const [name, e] of m) {
           if (!e.exact && !e.from && !DECLS.oneLong.has(name)) {
             if (e.v.includes('url(') && !(e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) {
               if (e.absolute === undefined) e.absolute = resolveInlineURLs(e.v);
               if (e.absolute !== e.v) {
-                putResolved(t, `${name.startsWith('--') ? CSSV.idText(name) : name}: ${e.absolute}${e.imp ? ' !important' : ''};`);
+                putResolved(specT, `${name.startsWith('--') ? CSSV.idText(name) : name}: ${e.absolute}${e.imp ? ' !important' : ''};`);
                 return;
               }
             }
-            putPlain(t);
+            if (t !== specT) putResolved(specT, t); else putPlain(t);
             return;
           }
         }
         const resolved = resolve(m, t);
-        if (resolved) { putResolved(t, DECLS.lines(resolved, true).join(' ')); return; }
+        if (resolved) { putResolved(specT, DECLS.lines(resolved, true).join(' ')); return; }
       }
-      putPlain(t);
+      if (t !== specT) putResolved(specT, t); else putPlain(t);
       return;
     }
     const arr = DECLS.lines(m, true), t = arr.join(' ');
-    src = t; map = m;
+    const specArr = DECLS.lines(m, false), specT = specArr.join(' ');
+    src = specT; map = m;
+    const expandForEngine = /(?:border-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)-radius|line-clamp):|background:[^;]*border-area/.test(t);
+    if ((expandForEngine || t !== specT) && !t.includes('url(')) {
+      if (expandForEngine) {
+        const longArr = [];
+        for (const [name, e] of m) {
+          if (e.from) continue;
+          longArr.push(`${name.startsWith('--') ? CSSV.idText(name) : name}: ${e.exact || e.v}${e.imp ? ' !important' : ''};`);
+        }
+        putResolved(specT, longArr.join(' '));
+      } else {
+        putResolved(specT, t);
+      }
+      return;
+    }
     if (!t.includes('url(')) { putPlain(t); return; }
     let changed = null, allDirect = !m.has('all');
     for (const [name, e] of m) {
@@ -555,7 +639,7 @@ const native = p => { let v = known.get(p); if (v === undefined) { v = $.support
 // What layout keeps as it was written, computed here.
 const TEXTUAL = new Set('font-style d container-type container-name font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant color-scheme mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode background-origin background-attachment background-blend-mode corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape backdrop-filter border-image-source border-image-slice border-image-width border-image-outset border-image-repeat border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius stroke-dasharray counter-reset counter-increment counter-set quotes list-style-type'.split(' '));
 for (const p of [...PROPS.keys(), ...SHORTS.keys(), ...Object.keys(CSSP.ALIAS)]) $.knowProps(p);
-const COLOURED = /color$/, MATHY = /^(?:min|max|clamp|round|mod|rem|abs|sign|hypot)\(|^calc\(.*\(/;
+const COLOURED = /color$/, MATHY = /^(?:min|max|clamp|round|mod|rem|abs|sign|hypot|random)\(|^calc\(.*\(/;
 const px = (el, p, pe) => parseFloat($.style(el, p, pe)) || 0;
 const contextOf = (el, pe) => {
   let view = null, fs;
@@ -566,14 +650,28 @@ const contextOf = (el, pe) => {
       case 'rem': return px(document.documentElement, 'font-size', '');
       case 'ex': case 'ch': case 'cap': case 'ic': case 'lh': case 'rlh': case 'rex': case 'rch': case 'rcap': case 'ric': case 'cqw': case 'cqh': case 'cqi': case 'cqb': case 'cqmin': case 'cqmax': return $.unitPx(el, u, pe);
     }
-    if (!view) view = $.viewport();
+    if (!view) {
+      const [vw0, vh0] = $.viewport();
+      const root = document.documentElement;
+      const rw = root && $.style(root, 'overflow-y', '') === 'scroll' ? Math.max(0, vw0 - 15) : vw0;
+      const rh = root && $.style(root, 'overflow-x', '') === 'scroll' ? Math.max(0, vh0 - 15) : vh0;
+      view = [rw, rh];
+    }
     const m = /^(?:[sld]?v|cq)(w|h|i|b|min|max)$/.exec(u);
     if (!m) return undefined;
     const [w, h] = view;
-    switch (m[1]) { case 'w': case 'i': return w / 100; case 'h': case 'b': return h / 100; case 'min': return Math.min(w, h) / 100; }
+    const vert = $.style(el, 'writing-mode', pe) !== 'horizontal-tb';
+    switch (m[1]) {
+      case 'w': return w / 100;
+      case 'h': return h / 100;
+      case 'i': return (vert ? h : w) / 100;
+      case 'b': return (vert ? w : h) / 100;
+      case 'min': return Math.min(w, h) / 100;
+    }
     return Math.max(w, h) / 100;
   };
   return {
+    el, pe,
     stdUrl: true,
     unit,
     color: () => { const t = CSSV.tokenize($.style(el, 'color', pe)); return (t.length && CSSV.readColor(t[0])) || { sp: 'srgb', c: [0, 0, 0], a: 1, old: true }; },
@@ -581,6 +679,8 @@ const contextOf = (el, pe) => {
     dark: () => /^dark$/.test(get(el, 'color-scheme', pe)) || (/dark/.test(get(el, 'color-scheme', pe)) && $.media('(prefers-color-scheme: dark)')),
     url: u => { try { return !u || u.startsWith('#') ? u : new URL(u, CSSP.baseURL()).href; } catch { return u; } },
     sibling: n => { const p = $.parent(el); if (!p) return 1; const l = $.kids(p).filter(x => $.kind(x) === 1); return n === 'sibling-count' ? l.length : l.indexOf(el) + 1; },
+    get wm() { return $.style(el, 'writing-mode', pe); },
+    get dir() { return $.style(el, 'direction', pe); },
   };
 };
 const FLOW = { 'horizontal-tb': ['top', 'bottom', 'left', 'right'], 'vertical-rl': ['right', 'left', 'top', 'bottom'], 'sideways-rl': ['right', 'left', 'top', 'bottom'], 'vertical-lr': ['left', 'right', 'top', 'bottom'], 'sideways-lr': ['left', 'right', 'bottom', 'top'] };
@@ -653,16 +753,31 @@ const keyframed = (el, name, text, pe = '') => {
 };
 const underlying = (el, p, pe = '') => p.startsWith('--') || native(p) ? $.style(el, p, pe) : withCast(1, () => get(el, p, pe));
 const longsOf = name => { const p = CSSP.resolveName(name), s = SHORTS.get(p); return s ? s.longs : [p]; };
-const turned = (el, moved, list, out) => {
+const turned = (box, moved, list, out) => {
+  const el = Array.isArray(box) ? box[0] : box;
+  const pe = Array.isArray(box) ? (['', '::before', '::after', '::marker'][box[1]] || '') : '';
   const seen = new Set(), wanted = list && new Set(list.flatMap(longsOf));
   for (const name of moved) {
+    if (name.startsWith('--')) {
+      if (seen.has(name) || (wanted && !wanted.has(name))) continue;
+      const syn = $.registered(name);
+      if (!syn || syn === '*') continue;
+      seen.add(name);
+      const read = m => {
+        const hit = $.cascaded(el, name, true, pe, m);
+        return hit ? hit[1] : '';
+      };
+      const was = read(2), now = read(1);
+      if (was !== now && was && now) out.push(box, name, was, now);
+      continue;
+    }
     for (const l of name === 'all' ? list || [] : longsOf(name)) {
       if (!PROPS.has(l) || native(l)) continue;
-      const p = physical(l, el, '');
+      const p = physical(l, el, pe);
       if (seen.has(p) || native(p) || wanted && !wanted.has(p) && !wanted.has(l)) continue;
       seen.add(p);
-      const was = withCast(2, () => get(el, p, '')), now = withCast(1, () => get(el, p, ''));
-      if (was !== now) out.push(el, p, was, now);
+      const was = withCast(2, () => get(el, p, pe)), now = withCast(1, () => get(el, p, pe));
+      if (was !== now) out.push(box, p, was, now);
     }
   }
 };
@@ -784,8 +899,17 @@ const finish = (el, p, v, pe, keyframe = false) => {
       const [a, b] = w.map(x => x.replace(/(?:block|inline)-/, ''));
       return a === b ? a : `${a} ${b}`;
     }
-    case 'clip-path': case 'shape-outside': case 'offset-path': return insetsOf(v);
-    case 'background-image': case 'list-style-image': case 'border-image-source': case 'mask-image': return v.includes('image-set(') ? imageSets(v) : v;
+    case 'clip': return v && v.startsWith('rect(') && v.endsWith(')') ? 'rect(' + v.slice(5, -1).split(/[,\s]+/).filter(Boolean).join(', ') + ')' : v;
+    case 'clip-path': case 'shape-outside': case 'offset-path': case 'border-shape': return insetsOf(v);
+    case 'background-image': case 'list-style-image': case 'border-image-source': case 'mask-image': case 'content': return v.includes('image-set(') ? imageSets(v) : v;
+    case 'filter': case 'backdrop-filter': return v === 'none' || !v ? v : CSSP.splitTop(v).map(part => {
+      if (!part.startsWith('drop-shadow(') || !part.endsWith(')')) return part;
+      const inner = part.slice(12, -1).trim();
+      const l = CSSP.splitTop(inner), n = l.filter(x => /^[-+.\d]|^calc\(/.test(x)), c = l.find(x => !n.includes(x));
+      while (n.length < 3) n.push('0px');
+      const col = c === undefined || c === 'currentcolor' ? $.style(el, 'color', pe) : c;
+      return `drop-shadow(${col} ${n.join(' ')})`;
+    }).join(' ');
     case 'box-shadow': case 'text-shadow': return v === 'none' || !v ? v : CSSP.splitList(v).map(t => {
       const l = CSSP.splitTop(t.trim()), inset = l.includes('inset'), n = l.filter(x => /^[-+.\d]/.test(x)), c = l.find(x => x !== 'inset' && !n.includes(x));
       while (n.length < (p === 'box-shadow' ? 4 : 3)) n.push('0px');
@@ -799,7 +923,7 @@ const finish = (el, p, v, pe, keyframe = false) => {
       for (const x of CSSP.splitList(v)) by.set(x.trim().split(' ')[0], x.trim());
       return [...by.keys()].sort().map(k => by.get(k)).join(', ');
     }
-    case 'font-style': return v === 'oblique 14deg' ? 'oblique' : v === 'oblique 0deg' ? 'normal' : v;
+    case 'font-style': return v === 'oblique 0deg' ? 'normal' : v;
     case 'font-size-adjust': {
       const m = /^(?:(\S+) )?from-font$/.exec(v);
       if (!m) return v;
@@ -848,9 +972,27 @@ const get = (el, name, pe, plain) => {
   const sh = SHORTS.get(p);
   if (p === 'background-position') return position(el, pe);
   if (p === 'background-position-x' || p === 'background-position-y') { const own = $.cascaded(el, p + ' background-position', false, pe); if (!own || own[0] !== p) { const i = p.endsWith('x') ? 0 : 1; return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', '); } return kept(el, p, pe); }
-  if (p === 'white-space' && native(p)) return $.style(el, p, pe);
-  if (p === 'text-wrap-mode') { const ws = $.style(el, 'white-space', pe); return ws === 'nowrap' || ws === 'pre' ? 'nowrap' : 'wrap'; }
-  if (p === 'white-space-collapse') { if (!$.cascaded(el, p + ' text-wrap', true, pe)) { const r = CSSP.parse('white-space', $.style(el, 'white-space', pe)); return r ? r[p] : initial(el, p, pe); } return kept(el, p, pe); }
+  const rawInl = (inl, k) => { const e = inl && inl.get(k); return e && !e.from && e.v && !WIDEWORD.has(lc(e.v)) && !/\bvar\(/i.test(e.v) ? e.v : ''; };
+  if (p === 'white-space') {
+    if (get(el, 'white-space-trim', pe) !== 'none' || get(el, 'white-space-collapse', pe) === 'preserve-spaces') return sh.text(l => get(el, l, pe), true);
+    if (native(p)) return $.style(el, p, pe);
+  }
+  if (p === 'text-wrap-mode') {
+    const ws = $.style(el, 'white-space', pe);
+    return ws === 'nowrap' || ws === 'pre' ? 'nowrap' : 'wrap';
+  }
+  if (p === 'white-space-collapse') {
+    const r = CSSP.parse('white-space', $.style(el, 'white-space', pe));
+    const base = r ? r[p] : initial(el, p, pe);
+    if (base === 'collapse' && kept(el, p, pe) === 'preserve-spaces') return 'preserve-spaces';
+    return base;
+  }
+  if (p === 'white-space-trim') {
+    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
+    const iv = rawInl(inl, p);
+    if (iv) return iv;
+    return kept(el, p, pe);
+  }
   if (sh) {
     if (sh.longs.length > 100) return '';
     if (p === 'outline' || /^border-(top|right|bottom|left|(block|inline)-(start|end))$/.test(p)) return ['width', 'style', 'color'].map(x => get(el, `${p}-${x}`, pe)).join(' ');
@@ -862,26 +1004,106 @@ const get = (el, name, pe, plain) => {
   }
   if (!PROPS.has(p)) return '';
   if (pe && /first-l/.test(pe) && !OF_FIRST.test(p)) return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
+  if (pe === 'marker' && !OF_MARKER.test(p)) return p === 'display' ? 'inline' : PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
   if (p in WHOLE && !plain) { const v = (p.endsWith('-width') || p.endsWith('-height')) && $.style(el, p, pe) !== 'fit-content' ? '' : kept(el, p, pe); if (WHOLE[p].test(v)) return v; }
-  if (p === 'caret-color' && !plain) { const v = kept(el, p, pe); return v === 'auto' ? $.style(el, 'color', pe) : finish(el, p, v, pe); }
+  if (p === 'caret-color' && !plain) {
+    const v = kept(el, p, pe);
+    if (castOf) return v;
+    const cur = $.style(el, 'color', pe);
+    const rawParts = CSSP.splitTop(v);
+    const parts = rawParts.map(x => x === 'auto' ? cur : finish(el, p, x, pe));
+    if (parts.length === 2 && rawParts[1] === 'auto') parts.pop();
+    return parts.join(' ');
+  }
+  if (p === 'outline-color' && !plain) {
+    const cas = $.cascaded(el, p, false, pe);
+    if (cas) {
+      const raw = cas[1].trim();
+      if (raw === 'auto') return $.style(el, 'outline-style', pe) === 'auto' ? 'auto' : $.style(el, 'color', pe);
+    }
+  }
+  if (p === 'grid-template-rows' || p === 'grid-template-columns' || p === 'grid-template-areas') {
+    const hit = $.cascaded(el, `grid-lanes ${p}`, false, pe);
+    if (hit && hit[0] === 'grid-lanes') {
+      const r = CSSP.parse('grid-lanes', hit[1]);
+      if (r && r[p] !== undefined) return computeFor(el, pe, p, r[p]) || r[p];
+    }
+    if (p !== 'grid-template-areas') {
+      const disp = get(el, 'display', pe);
+      if (disp !== 'grid-lanes' && disp !== 'inline-grid-lanes' && disp !== 'inline grid-lanes') {
+        const raw = $.style(el, p, pe);
+        if (/\brepeat\(\s*auto-(?:fill|fit)\s*,[^)]*\b(?:auto|min-content|max-content|fit-content)\b/i.test(raw)) return 'none';
+      }
+    }
+  }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }
   if (CLAMPED_NATIVE.has(p) && native(p)) { const v = $.style(el, p, pe); return v[0] === '-' ? '0' + (/[a-z%]+$/.exec(v) || [''])[0] : p.endsWith('opacity') && +v > 1 ? '1' : v; }
   if (p === 'outline-width' && !plain) { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
+  if (p === 'display' && pe === 'first-line') return 'inline';
   if (p === 'display' && pe === 'first-letter') return $.style(el, 'float', pe) === 'none' ? 'inline' : 'block';
-  if (p === 'outline-offset') { const n = parseFloat($.style(el, p, pe)); return (n ? Math.sign(n) * Math.max(1, Math.floor(Math.abs(n))) : 0) + 'px'; }
+  if (p === 'display' && !plain) {
+    const blockified = /^(absolute|fixed)$/.test($.style(el, 'position', pe)) || $.style(el, 'float', pe) !== 'none';
+    const inl = !pe && $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'display') : '';
+    const d = inl && (inl.includes(' ') || inl === 'math' || inl === 'run-in' || inl === 'grid-lanes' || inl === 'inline-grid-lanes' || inl === 'ruby-base') ? inl : kept(el, p, pe);
+    if (d === 'math' || d === 'inline math' || d === 'math inline') {
+      if (pe || $.ns(el) !== 2) return blockified ? 'block' : 'inline';
+      return blockified ? 'block math' : 'math';
+    }
+    if (d === 'block math' || d === 'math block') {
+      return pe || $.ns(el) !== 2 ? 'block' : 'block math';
+    }
+    if (!pe) {
+      if (d === 'ruby-base' && blockified) return 'block';
+      if (d && (d.includes(' ') || d === 'run-in' || d === 'grid-lanes' || d === 'inline-grid-lanes')) {
+        if (blockified) {
+          if (d === 'inline-grid-lanes' || d === 'inline grid-lanes') return 'grid-lanes';
+          if (d === 'inline flow-root') return 'flow-root';
+          if (d === 'inline list-item') return 'list-item';
+          if (d === 'inline flow-root list-item') return 'flow-root list-item';
+          if (d.startsWith('inline ')) return d.slice(7);
+        }
+        return d;
+      }
+    }
+  }
+  if (p === 'object-fit' && !plain && !pe) {
+    const inl = $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'object-fit') : '';
+    if (inl && inl.includes(' ')) return inl;
+  }
+  if (p === 'outline-offset') {
+    const inl = !pe && $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'outline-offset') : '';
+    if (inl === 'inset') return 'inset';
+    const kv = kept(el, p, pe);
+    if (kv === 'inset') return 'inset';
+    const n = parseFloat($.style(el, p, pe)); return (n ? Math.sign(n) * Math.max(1, Math.floor(Math.abs(n))) : 0) + 'px';
+  }
+  if ((p === 'color' || p.endsWith('-color')) && !plain && !pe && $.attr(el, 'style')) {
+    const e = inlineBlock(el)[0]().get(p);
+    const colSrc = e && (e.exact || e.v);
+    if (colSrc && /\bfrom\s|color-mix\(/i.test(colSrc)) {
+      const v = computeFor(el, pe, p, colSrc);
+      if (v !== null) return finish(el, p, v, pe);
+    }
+  }
+  if (plain && p === 'color') {
+    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]().get('color') : null;
+    if (inl && lc(inl.v.trim()) === 'currentcolor') return 'currentcolor';
+    const cas = $.cascaded(el, 'color', false, pe);
+    if (cas && lc(cas[1].trim()) === 'currentcolor') return 'currentcolor';
+  }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !p.endsWith('-color') && p !== 'border-spacing' && $.computed(el, p, pe)) || (plain && p !== 'color' && p.endsWith('color') && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
   // On a time-based timeline an automatic duration resolves to zero.
   if (!plain && p === 'animation-duration' && raw.includes('auto') && get(el, 'animation-timeline', pe) === 'auto') return raw.replace(/\bauto\b/g, '0s');
   if (plain && p === 'transform' && raw !== 'none') return compute(contextOf(el, pe), p, raw) || raw;
   if (raw.startsWith('calc-size(')) return compute(contextOf(el, pe), p, raw) || raw;
-  if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && $.style(el, '-webkit-line-clamp', pe) !== 'none' && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
+  if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe)) && ($.style(el, '-webkit-line-clamp', pe) !== 'none' || /^(collapse|discard|-webkit-legacy)$/.test(get(el, 'continue', pe)))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || ((p === 'grid-template-columns' || p === 'grid-template-rows') && /\(|\d(?!px)[a-z]/.test(raw)) || (p.endsWith('color') && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = computeFor(el, pe, p, raw);
-  return finish(el, p, v === null ? (p.startsWith('transition-') || p.startsWith('animation-') ? PROPS.get(p).initial : raw) : v, pe);
+  return finish(el, p, v === null ? (p.startsWith('transition-') || p.startsWith('animation-') || p === 'background-image' || p === 'mask-image' ? PROPS.get(p).initial : raw) : v, pe);
 };
 // Fast computed read for native animation/transition timing properties on connected elements.
 const motionProp = (el, p, rawVal) => {
@@ -892,6 +1114,7 @@ const motionProp = (el, p, rawVal) => {
 };
 // What ::first-letter and ::first-line take.
 const OF_FIRST = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;
+const OF_MARKER = /^(--|font|line-height$|white-space|text-wrap|color$|text-combine-upright$|unicode-bidi$|direction$|content$|quotes$|animation|transition|hyphens$|letter-spacing$|line-break$|overflow-wrap$|tab-size$|text-transform$|word-break$|word-spacing$|text-decoration-skip-ink$|text-emphasis|text-shadow$|cursor$)/;
 const position = (el, pe) => {
   const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe);
   return CSSP.splitList(raw).map(t => {
@@ -922,12 +1145,17 @@ return { style, get, customs, contextOf, compute, computeFor, shadow, motionProp
 K.inspectStyle = (el, inline) => {
   if (typeof inline === 'string') return K.matchedStyles(el, inline);
   if (inline) {
+    const raw = $.attr(el, 'style') || '';
+    if (K.inspectDeclBlock) {
+      const parsed = K.inspectDeclBlock(raw, 0, raw.length);
+      return JSON.stringify({inlineStyle:{cssText:raw, ...parsed}});
+    }
     const data = blockData(...inlineBlock(el));
     const cssProperties = data.names().map(name => {
       const value = data.get(name);
       return data.priority(name) === 'important' ? {name, value:value+' !important', important:true} : {name, value};
     });
-    return JSON.stringify({inlineStyle:{cssText:$.attr(el, 'style') || '', cssProperties, shorthandEntries:[]}});
+    return JSON.stringify({inlineStyle:{cssText:raw, cssProperties, shorthandEntries:[]}});
   }
   K.motionCheck();
   const names = [...COMPUTED.longhands(), ...COMPUTED.customs(el)];

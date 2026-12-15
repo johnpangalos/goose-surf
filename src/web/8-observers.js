@@ -17,7 +17,7 @@ K.settled = () => {
   try { settledFrames(); } finally { resetTimeline(); }
   if (scrollDirty) flushHistoryScroll();
   if (K.syncGL) K.syncGL();
-  if ((!K.lastMouse && !K.anchoring && !sizeWatchers.size && !sightWatchers.size) || !G.document) return;
+  if ((!K.lastMouse && !K.anchoring && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames())) || !G.document) return;
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.
   const version = $.renderVersion(true);
@@ -148,10 +148,11 @@ class IntersectionObserver {
     if (this[WATCH].on.has(target)) return;
     this[WATCH].on.set(target, { step: -1, seen: false, at: -Infinity });
     sightWatchers.add(this);
+    syncSightDemand();
     K.frameSoon();
   }
-  unobserve(target) { need(1, arguments, "'unobserve' on 'IntersectionObserver'"); elementArg(target, "'unobserve' on 'IntersectionObserver'"); this[WATCH].on.delete(target); if (!this[WATCH].on.size) sightWatchers.delete(this); }
-  disconnect() { this[WATCH].on.clear(); sightWatchers.delete(this); }
+  unobserve(target) { need(1, arguments, "'unobserve' on 'IntersectionObserver'"); elementArg(target, "'unobserve' on 'IntersectionObserver'"); this[WATCH].on.delete(target); if (!this[WATCH].on.size) { sightWatchers.delete(this); syncSightDemand(); } }
+  disconnect() { this[WATCH].on.clear(); sightWatchers.delete(this); syncSightDemand(); }
   takeRecords() { const w = this[WATCH], q = w.queue; w.queue = []; return q; }
 }
 tag(IntersectionObserver, 'IntersectionObserver');
@@ -161,8 +162,33 @@ const holdsFixed = n => $.style(n, 'transform') !== 'none' || $.style(n, 'filter
 const holdsAbsolute = n => $.style(n, 'position') !== 'static' || holdsFixed(n);
 // The box about what a clip-path leaves of a box.
 const clipPathBox = (n, [l, t, r, b]) => {
-  const p = $.style(n, 'clip-path');
+  const p = $.style(n, 'clip-path') || ($.ns(n) === 1 ? $.attr(n, 'clip-path') : '') || '';
   if (!p || p === 'none') return null;
+  const u = /url\(\s*["']?#([^"')]+)["']?\s*\)/i.exec(p);
+  if (u && $.ns(n) === 1 && n.ownerDocument) {
+    const cp = n.ownerDocument.getElementById(u[1]);
+    if (cp && cp.children && cp.children.length) {
+      const ctm = n.getScreenCTM && n.getScreenCTM();
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const ch of cp.children) {
+        let bx = null;
+        if (ch.getBBox) { const bb = ch.getBBox(); if (bb.width > 0 || bb.height > 0) bx = [bb.x, bb.y, bb.x + bb.width, bb.y + bb.height]; }
+        if (!bx) {
+          const tn = lc($.name(ch));
+          if (tn === 'circle') { const cx = parseFloat($.attr(ch, 'cx')) || 0, cy = parseFloat($.attr(ch, 'cy')) || 0, rad = parseFloat($.attr(ch, 'r')) || 0; bx = [cx - rad, cy - rad, cx + rad, cy + rad]; }
+          else if (tn === 'rect') { const rx = parseFloat($.attr(ch, 'x')) || 0, ry = parseFloat($.attr(ch, 'y')) || 0, rw = parseFloat($.attr(ch, 'width')) || 0, rh = parseFloat($.attr(ch, 'height')) || 0; bx = [rx, ry, rx + rw, ry + rh]; }
+        }
+        if (!bx) continue;
+        const pts = [[bx[0], bx[1]], [bx[2], bx[1]], [bx[2], bx[3]], [bx[0], bx[3]]];
+        for (const [px, py] of pts) {
+          const sx = ctm ? ctm.a * px + ctm.c * py + ctm.e : px;
+          const sy = ctm ? ctm.b * px + ctm.d * py + ctm.f : py;
+          if (sx < x0) x0 = sx; if (sy < y0) y0 = sy; if (sx > x1) x1 = sx; if (sy > y1) y1 = sy;
+        }
+      }
+      if (x0 < x1 && y0 < y1) return [x0, y0, x1, y1];
+    }
+  }
   const w = r - l, h = b - t, len = (s, size) => { s = s.trim(); const c = /^calc\((-?[\d.]+)% ([-+]) (-?[\d.]+)px\)$/.exec(s); if (c) return (c[1] * size) / 100 + (c[2] === '-' ? -c[3] : +c[3]); return s.endsWith('%') ? (parseFloat(s) * size) / 100 : parseFloat(s) || 0; };
   let m = /inset\(([^)]*?)(?: round [^)]*)?\)/.exec(p);
   if (m) { const v = CSSP.splitTop(m[1].trim()), e = [v[0], v[1] || v[0], v[2] || v[0], v[3] || v[1] || v[0]]; const x0 = l + len(e[3], w), y0 = t + len(e[0], h); return [x0, y0, Math.max(x0, r - len(e[1], w)), Math.max(y0, b - len(e[2], h))]; }
@@ -175,24 +201,393 @@ const clipPathBox = (n, [l, t, r, b]) => {
 const edgesOf = n => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
 const insideOf = (n, [l, t]) => { const m = $.metrics(n); return [l + m[3], t + m[2], l + m[3] + m[0], t + m[2] + m[1]]; };
 const NOWHERE = { rect: [0, 0, 0, 0], part: [0, 0, 0, 0], root: [0, 0, 0, 0], on: false, ratio: 0 };
+
+// 4x4 matrix helpers for transforming rects through CSS 2D/3D transforms and iframes.
+const matFromArr = a => new DOMMatrix(a);
+const matToArr = m => [m.m11, m.m12, m.m13, m.m14, m.m21, m.m22, m.m23, m.m24, m.m31, m.m32, m.m33, m.m34, m.m41, m.m42, m.m43, m.m44];
+const parseOrigin = (el, w, h) => {
+  const s = (G.getComputedStyle ? G.getComputedStyle(el).transformOrigin : $.style(el, 'transform-origin')) || '50% 50%';
+  const p = s.split(/\s+/);
+  const val = (t, sz) => {
+    if (!t || t === 'center') return sz / 2;
+    if (t === 'left' || t === 'top') return 0;
+    if (t === 'right' || t === 'bottom') return sz;
+    return t.endsWith('%') ? (parseFloat(t) * sz) / 100 : parseFloat(t) || 0;
+  };
+  return [val(p[0], w), val(p[1], h), parseFloat(p[2]) || 0];
+};
+const parseTransformMatrix = s => {
+  if (!s || s === 'none') return new DOMMatrix();
+  try { return new DOMMatrix(s); } catch { return new DOMMatrix(); }
+};
+const mulVec4 = (m, x, y, z, w) => [
+  m[0]*x + m[4]*y + m[8]*z + m[12]*w,
+  m[1]*x + m[5]*y + m[9]*z + m[13]*w,
+  m[2]*x + m[6]*y + m[10]*z + m[14]*w,
+  m[3]*x + m[7]*y + m[11]*z + m[15]*w,
+];
+const clipPolyNear = pts => {
+  const eps = 1e-4, out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const ia = a[3] >= eps, ib = b[3] >= eps;
+    if (ia) out.push(a);
+    if (ia !== ib) {
+      const t = (eps - a[3]) / (b[3] - a[3]);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, eps]);
+    }
+  }
+  return out;
+};
+const clipPolyRect = (poly, [l, t, r, b]) => {
+  const planes = [
+    p => p[0] - l, p => r - p[0],
+    p => p[1] - t, p => b - p[1],
+  ];
+  let cur = poly;
+  for (const fn of planes) {
+    if (!cur.length) return [];
+    const next = [];
+    for (let i = 0; i < cur.length; i++) {
+      const a = cur[i], c = cur[(i + 1) % cur.length];
+      const da = fn(a), dc = fn(c);
+      if (da >= 0) next.push(a);
+      if ((da >= 0) !== (dc >= 0)) {
+        const k = da / (da - dc);
+        next.push([a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k]);
+      }
+    }
+    cur = next;
+  }
+  return cur;
+};
+const polyArea = poly => {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    a += p[0] * q[1] - q[0] * p[1];
+  }
+  return Math.abs(a) / 2;
+};
+// Check if a 4x4 matrix maps the z=0 plane to a degenerate 2D line/point (e.g. rotateX(90deg)).
+const isDegeneratePlane = m => {
+  const a = m[0], b = m[4], c = m[12], d = m[1], e = m[5], f = m[13], g = m[3], h = m[7], i = m[15];
+  return Math.abs(a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)) < 1e-6;
+};
+const projectQuad = (m, [l, t, r, b]) => {
+  if (isDegeneratePlane(m)) return null;
+  const c0 = mulVec4(m, l, t, 0, 1), c1 = mulVec4(m, r, t, 0, 1), c2 = mulVec4(m, r, b, 0, 1), c3 = mulVec4(m, l, b, 0, 1);
+  const clipped = clipPolyNear([c0, c1, c2, c3]);
+  if (!clipped.length) return null;
+  const p2 = clipped.map(v => [v[0] / v[3], v[1] / v[3]]);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of p2) { if (x < minX) minX = x; if (y < minY) minY = y; if (x > maxX) maxX = x; if (y > maxY) maxY = y; }
+  return { box: [minX, minY, maxX, maxY], poly: p2 };
+};
+const isPureTranslation = m => Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[1]) < 1e-6 && Math.abs(m[4]) < 1e-6 && Math.abs(m[5] - 1) < 1e-6 && Math.abs(m[3]) < 1e-6 && Math.abs(m[7]) < 1e-6 && Math.abs(m[15] - 1) < 1e-6;
+// 2D inverse of the z=0 plane homography for mapping parent clips back to child coords.
+const invProject2D = (m, poly2d) => {
+  // Forward for z=0: [X, Y, W]^T = H * [x, y, 1]^T where H = [[m0,m4,m12],[m1,m5,m13],[m3,m7,m15]]
+  const a = m[0], b = m[4], c = m[12], d = m[1], e = m[5], f = m[13], g = m[3], h = m[7], i = m[15];
+  const det = a*(e*i - f*h) - b*(d*i - f*g) + c*(d*h - e*g);
+  if (Math.abs(det) < 1e-9) return null;
+  const inv = [
+    (e*i - f*h)/det, (c*h - b*i)/det, (b*f - c*e)/det,
+    (f*g - d*i)/det, (a*i - c*g)/det, (c*d - a*f)/det,
+    (d*h - e*g)/det, (b*g - a*h)/det, (a*e - b*d)/det,
+  ];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [px, py] of poly2d) {
+    const w = inv[6]*px + inv[7]*py + inv[8];
+    if (Math.abs(w) < 1e-9) return null;
+    const x = (inv[0]*px + inv[1]*py + inv[2]) / w;
+    const y = (inv[3]*px + inv[4]*py + inv[5]) / w;
+    if (x < minX) minX = x; if (y < minY) minY = y; if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+  }
+  return [minX, minY, maxX, maxY];
+};
+// Build the 4x4 matrix from an iframe element's content box (0,0) into its ownerDocument viewport.
+const iframeContentMatrix = frame => {
+  const met = $.metrics(frame);
+  const padL = pxOf(frame, 'padding-left'), padT = pxOf(frame, 'padding-top');
+  const cxOff = (met[3] || 0) + padL, cyOff = (met[2] || 0) + padT;
+  const chain = [];
+  let hasTf = false;
+  for (let p = frame; p; p = holderOf(p)) {
+    chain.push(p);
+    if ($.style(p, 'transform') !== 'none' || !/^(?:none|)$/.test($.style(p, 'perspective'))) hasTf = true;
+  }
+  if (!hasTf) {
+    const e = edgesOf(frame);
+    const tx = e[0] + cxOff, ty = e[1] + cyOff;
+    return [1,0,0,0, 0,1,0,0, 0,0,1,0, tx,ty,0,1];
+  }
+  // Compute untransformed border-box position of frame relative to viewport by walking offset chain,
+  // applying each element's CSS transform around its transform-origin.
+  const doc = frame.ownerDocument, of = doc.compatMode === 'BackCompat' && doc.body || doc.documentElement;
+  let M = new DOMMatrix().translate(cxOff, cyOff);
+  for (let i = 0; i < chain.length; i++) {
+    const el = chain[i];
+    const tf = $.style(el, 'transform');
+    const em = $.metrics(el);
+    const bw = em[0] + em[3] + (parseFloat($.style(el, 'border-right-width')) || 0);
+    const bh = em[1] + em[2] + (parseFloat($.style(el, 'border-bottom-width')) || 0);
+    if (tf && tf !== 'none') {
+      const [ox, oy, oz] = parseOrigin(el, bw, bh);
+      const T = new DOMMatrix().translate(ox, oy, oz).multiply(parseTransformMatrix(tf)).translate(-ox, -oy, -oz);
+      M = T.multiply(M);
+    }
+    const par = i + 1 < chain.length ? chain[i + 1] : null;
+    if (par) {
+      // Relative offset of el's border-box inside par's border-box using offsetLeft/offsetTop when un-transformed,
+      // or fallback to edgesOf difference when par has no transform.
+      const pm = $.metrics(par);
+      const dx = (el.offsetParent === par ? el.offsetLeft + (pm[3] || 0) : (edgesOf(el)[0] - edgesOf(par)[0])) - (par.scrollLeft || 0);
+      const dy = (el.offsetParent === par ? el.offsetTop + (pm[2] || 0) : (edgesOf(el)[1] - edgesOf(par)[1])) - (par.scrollTop || 0);
+      M = new DOMMatrix().translate(dx, dy).multiply(M);
+    } else {
+      const r = edgesOf(el);
+      // Root element (html) offset in viewport is -scrollX, -scrollY (already reflected in edgesOf(html))
+      M = new DOMMatrix().translate(r[0], r[1]).multiply(M);
+    }
+  }
+  return matToArr(M);
+};
+const matMulArr = (a, b) => matToArr(matFromArr(a).multiply(matFromArr(b)));
+
+// Collect occluding rects overlying element `target` in its document, plus effect status.
+const effectsClean = el => {
+  for (let p = el; p; p = holderOf(p)) {
+    if (+$.style(p, 'opacity') < 1 || $.style(p, 'filter') !== 'none' || $.style(p, 'mix-blend-mode') !== 'normal' || !plainShift($.style(p, 'transform'))) return false;
+  }
+  return $.style(el, 'visibility') === 'visible';
+};
+const shadowRects = (text, box, out) => {
+  for (const s of CSSP.splitList(text)) {
+    if (/\binset\b/.test(s)) continue;
+    const cleaned = s.replace(/rgba?\([^)]*\)|color\([^)]*\)|hsla?\([^)]*\)|oklch\([^)]*\)|oklab\([^)]*\)|lch\([^)]*\)|lab\([^)]*\)/gi, '').replace(/\b[a-z]+\b/gi, ' ');
+    const nums = (cleaned.match(/-?(?:\d+\.?\d*|\.\d+)(?:px)?/g) || []).map(parseFloat);
+    if (nums.length < 2) continue;
+    const x = nums[0], y = nums[1], blur = nums[2] || 0, grow = nums[3] || 0, g = blur + grow;
+    out.push([box[0] + x - g, box[1] + y - g, box[2] + x + g, box[3] + y + g]);
+  }
+};
+const filterInflatedRects = (n, e, out) => {
+  const flt = $.style(n, 'filter');
+  if (!flt || flt === 'none') return;
+  for (const m of flt.matchAll(/drop-shadow\(((?:[^()]|\([^()]*\))*)\)/gi)) shadowRects(m[1], e, out);
+  for (const m of flt.matchAll(/blur\(\s*(-?[\d.]+)px\s*\)/gi)) {
+    const r = Math.max(0, parseFloat(m[1]) || 0) * 3;
+    if (r > 0) out.push([e[0] - r, e[1] - r, e[2] + r, e[3] + r]);
+  }
+  for (const m of flt.matchAll(/url\(\s*["']?#([^"')]+)["']?\s*\)/gi)) {
+    const fel = n.ownerDocument && n.ownerDocument.getElementById(m[1]);
+    if (!fel) continue;
+    let pad = 0;
+    for (const fe of fel.querySelectorAll ? fel.querySelectorAll('*') : []) {
+      const tn = lc($.name(fe));
+      if (tn === 'fegaussianblur') {
+        const sd = ($.attr(fe, 'stdDeviation') || '0').trim().split(/[\s,]+/).map(Number);
+        pad = Math.max(pad, Math.max(sd[0] || 0, sd[1] || sd[0] || 0) * 3);
+      } else if (tn === 'fedropshadow') {
+        const dx = parseFloat($.attr(fe, 'dx') || '2') || 0, dy = parseFloat($.attr(fe, 'dy') || '2') || 0;
+        const sd = parseFloat($.attr(fe, 'stdDeviation') || '2') || 0;
+        out.push([e[0] + dx - sd * 3, e[1] + dy - sd * 3, e[2] + dx + sd * 3, e[3] + dy + sd * 3]);
+      } else if (tn === 'feoffset') {
+        const dx = parseFloat($.attr(fe, 'dx') || '0') || 0, dy = parseFloat($.attr(fe, 'dy') || '0') || 0;
+        out.push([e[0] + dx, e[1] + dy, e[2] + dx, e[3] + dy]);
+      }
+    }
+    if (pad > 0) out.push([e[0] - pad, e[1] - pad, e[2] + pad, e[3] + pad]);
+    else {
+      // Generic SVG filter region default (-10% to 110%)
+      const w = e[2] - e[0], h = e[3] - e[1];
+      out.push([e[0] - w * 0.1, e[1] - h * 0.1, e[2] + w * 0.1, e[3] + h * 0.1]);
+    }
+  }
+};
+const reflectRects = (n, e, out) => {
+  const ref = getComputedStyle(n).getPropertyValue('-webkit-box-reflect');
+  if (!ref || ref === 'none') return;
+  const m = /^(below|above|left|right)(?:\s+(-?[\d.]+)px)?/i.exec(ref.trim());
+  if (!m) return;
+  const dir = lc(m[1]), off = parseFloat(m[2]) || 0, w = e[2] - e[0], h = e[3] - e[1];
+  if (dir === 'below') out.push([e[0], e[3] + off, e[2], e[3] + off + h]);
+  else if (dir === 'above') out.push([e[0], e[1] - off - h, e[2], e[1] - off]);
+  else if (dir === 'right') out.push([e[2] + off, e[1], e[2] + off + w, e[3]]);
+  else if (dir === 'left') out.push([e[0] - off - w, e[1], e[0] - off, e[3]]);
+};
+const zExtent3D = el => {
+  const tf = getComputedStyle(el).transform;
+  if (!tf || tf === 'none') return [0, 0];
+  const em = $.metrics(el);
+  const bw = em[0] + em[3] + (parseFloat($.style(el, 'border-right-width')) || 0);
+  const bh = em[1] + em[2] + (parseFloat($.style(el, 'border-bottom-width')) || 0);
+  const [ox, oy, oz] = parseOrigin(el, bw, bh);
+  const T = new DOMMatrix().translate(ox, oy, oz).multiply(parseTransformMatrix(tf)).translate(-ox, -oy, -oz);
+  const m = matToArr(T);
+  let minZ = Infinity, maxZ = -Infinity;
+  for (const [x, y] of [[0, 0], [bw, 0], [bw, bh], [0, bh]]) {
+    const v = mulVec4(m, x, y, 0, 1);
+    const z = Math.abs(v[3]) > 1e-6 ? v[2] / v[3] : v[2];
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return [minZ, maxZ];
+};
+const occluderRectsFor = (target, boxOnly = false) => {
+  const up = [];
+  for (let p = target; p; p = holderOf(p)) up.push(p);
+  const [l, t, r, b] = edgesOf(target), chain = new Set(up), mine = layersOf(target);
+  const par3d = holderOf(target) && getComputedStyle(holderOf(target)).transformStyle === 'preserve-3d';
+  const myZ = par3d ? zExtent3D(target) : [0, 0];
+  const hits = [];
+  for (const n of $.query(target.ownerDocument, '*', true)) {
+    if (chain.has(n) || target.contains(n) || $.style(n, 'visibility') !== 'visible') continue;
+    const isSvgEl = $.ns(n) === 1;
+    const hasR = $.rects(n).length > 0 || isSvgEl;
+    if (!hasR) continue;
+    let e = edgesOf(n);
+    if (e[2] <= e[0] || e[3] <= e[1]) {
+      if (isSvgEl && lc($.name(n)) === 'foreignobject' && n.ownerSVGElement) {
+        const sr = edgesOf(n.ownerSVGElement);
+        const fx = parseFloat($.attr(n, 'x')) || 0, fy = parseFloat($.attr(n, 'y')) || 0;
+        const fw = parseFloat($.attr(n, 'width')) || 0, fh = parseFloat($.attr(n, 'height')) || 0;
+        if (fw > 0 && fh > 0) e = [sr[0] + fx, sr[1] + fy, sr[0] + fx + fw, sr[1] + fy + fh];
+        else continue;
+      } else if (!$.rects(n).length) continue;
+    }
+    const rects = [e];
+    const bs = getComputedStyle(n).boxShadow;
+    if (bs && bs !== 'none') shadowRects(bs, e, rects);
+    const ts = getComputedStyle(n).textShadow;
+    if (ts && ts !== 'none') shadowRects(ts, e, rects);
+    filterInflatedRects(n, e, rects);
+    reflectRects(n, e, rects);
+    const overlapping = rects.filter(q => q[0] < r && q[2] > l && q[1] < b && q[3] > t && q[2] > q[0] && q[3] > q[1]);
+    if (!overlapping.length) continue;
+    let faint = false;
+    for (let p = n; p && !faint; p = holderOf(p)) faint = +$.style(p, 'opacity') === 0;
+    if (faint) continue;
+    let over = overlies(layersOf(n), mine);
+    if (par3d && holderOf(n) === holderOf(target)) {
+      const [nMinZ, nMaxZ] = zExtent3D(n);
+      if (nMaxZ > myZ[0] + 1e-3) over = true;
+      else if (nMaxZ < myZ[0] - 1e-3) over = false;
+    }
+    if (over) {
+      if (!boxOnly) return [overlapping[0]];
+      hits.push(...overlapping);
+    }
+  }
+  return hits;
+};
+
+let parentSight = null, sightDemand = false;
+const syncSightDemand = () => {
+  const want = sightWatchers.size > 0 || !!(K.hasSightFrames && K.hasSightFrames());
+  if (want === sightDemand) return;
+  sightDemand = want;
+  if (K.isSubframe) $.post('watchSight', JSON.stringify({ on: want }));
+};
+K.syncSightDemand = syncSightDemand;
+const PARENT_SIGHT = $.symbol('parentSight');
+hide(G, PARENT_SIGHT, () => parentSight);
+K.setFrameSight = data => {
+  parentSight = data;
+  if (sightWatchers.size || (K.hasSightFrames && K.hasSightFrames())) K.frameSoon();
+};
+K.frameSightFor = el => {
+  const doc = el.ownerDocument, of = doc.compatMode === 'BackCompat' && doc.body || doc.documentElement;
+  const page = [0, 0, of.clientWidth, of.clientHeight];
+  if (!$.connected(el) || !$.rects(el).length) return { m: null, v: null, topBounds: parentSight ? parentSight.topBounds : page, v2Effect: true, occluders: [], scrollClips: [] };
+  let vl = page[0], vt = page[1], vr = page[2], vb = page[3], on = true;
+  const scrollClips = [];
+  const clipV = e => { vl = Math.max(vl, e[0]); vt = Math.max(vt, e[1]); vr = Math.min(vr, e[2]); vb = Math.min(vb, e[3]); if (vr < vl || vb < vt) on = false; };
+  let mode = $.style(el, 'position');
+  for (let p = holderOf(el); p; p = holderOf(p)) {
+    const holder = mode === 'fixed' ? holdsFixed(p) : mode === 'absolute' ? holdsAbsolute(p) : true;
+    const disp = $.style(p, 'display');
+    const flow = $.style(p, 'overflow-x'), boxed = (($.ns(p) === 1 && $.name(p) === 'svg') || !/^(?:inline|contents|none|table|inline-table)$/.test(disp)) && p !== doc.documentElement && !(p === doc.body && $.style(doc.documentElement, 'overflow-x') === 'visible');
+    const clips = boxed && (flow !== 'visible' || /paint|strict|content/.test($.style(p, 'contain'))), scrolls = clips && /auto|scroll|hidden/.test(flow);
+    const edges = edgesOf(p);
+    const cut = clipPathBox(p, edges);
+    if (cut) clipV(cut);
+    if (!holder) continue;
+    if (clips) {
+      const ins = insideOf(p, edges);
+      clipV(ins);
+      if (scrolls) scrollClips.push(ins);
+    }
+    mode = $.style(p, 'position');
+  }
+  const localM = iframeContentMatrix(el);
+  let m = localM;
+  let v = on ? [vl, vt, vr, vb] : null;
+  let hardV = null;
+  let topBounds = page;
+  let v2Effect = !effectsClean(el);
+  let occluders = occluderRectsFor(el, true);
+  let outScrolls = [...scrollClips, page];
+  if (parentSight) {
+    topBounds = parentSight.topBounds;
+    v2Effect = v2Effect || !!parentSight.v2Effect;
+    if (!parentSight.m) {
+      m = null; v = null; hardV = false; outScrolls = [];
+    } else {
+      m = matMulArr(parentSight.m, localM);
+      if (!parentSight.v || !v) {
+        v = null;
+      } else {
+        const projV = projectQuad(parentSight.m, v);
+        if (!projV) { v = null; }
+        else {
+          const pv = parentSight.v, b2 = projV.box;
+          const nl = Math.max(b2[0], pv[0]), nt = Math.max(b2[1], pv[1]), nr = Math.min(b2[2], pv[2]), nb = Math.min(b2[3], pv[3]);
+          v = nr >= nl && nb >= nt ? [nl, nt, nr, nb] : null;
+        }
+      }
+      const mappedOcc = [];
+      for (const o of occluders) { const pr = projectQuad(parentSight.m, o); if (pr) mappedOcc.push(pr.box); }
+      occluders = mappedOcc.concat(parentSight.occluders || []);
+      const mappedScrolls = [];
+      for (const sc of [...scrollClips, page]) { const pr = projectQuad(parentSight.m, sc); if (pr) mappedScrolls.push(pr.box); }
+      if (parentSight.sameOrigin) {
+        mappedScrolls.push(...(parentSight.scrollClips || []));
+        hardV = parentSight.hardV ?? null;
+      } else {
+        hardV = parentSight.v || false;
+      }
+      outScrolls = mappedScrolls;
+    }
+  }
+  return { m, v, hardV, topBounds, v2Effect, occluders, scrollClips: outScrolls };
+};
+
 const sightOf = (w, target) => {
   const root = w.root, rootIsElement = root && $.kind(root) === 1, rootDoc = root && (rootIsElement ? root.ownerDocument : root);
   let doc = target.ownerDocument;
-  if (!$.connected(target) || target === root || (rootDoc && doc !== rootDoc) || (rootIsElement && !$.connected(root)) || !$.rects(target).length) return NOWHERE;
-  const rect = edgesOf(target);
+  const isSvg = $.ns(target) === 1;
+  if (!$.connected(target) || target === root || (rootDoc && doc !== rootDoc) || (rootIsElement && !$.connected(root)) || (!isSvg && !$.rects(target).length)) return NOWHERE;
+  const rect = isSvg ? (() => { K.motionCheck(); const sr = $.rect(target, true); return [sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3]]; })() : edgesOf(target);
+  if (isSvg && !$.rects(target).length && rect[2] === rect[0] && rect[3] === rect[1] && $.name(target) !== 'g') return NOWHERE;
   let [l, t, r, b] = rect, on = true, dx = 0, dy = 0, n = target, bounds = null;
   const clip = e => { l = Math.max(l, e[0]); t = Math.max(t, e[1]); r = Math.min(r, e[2]); b = Math.min(b, e[3]); if (r < l || b < t) on = false; };
+  const selfCut = clipPathBox(target, rect);
+  if (selfCut) clip(selfCut);
   for (;;) {
     let mode = $.style(n, 'position');
     for (let p = holderOf(n); p && !bounds; p = holderOf(p)) {
       const holder = mode === 'fixed' ? holdsFixed(p) : mode === 'absolute' ? holdsAbsolute(p) : true;
-      const flow = $.style(p, 'overflow-x'), boxed = !/^(?:inline|contents|none)$/.test($.style(p, 'display')) && p !== doc.documentElement && !(p === doc.body && $.style(doc.documentElement, 'overflow-x') === 'visible');
+      const disp = $.style(p, 'display');
+      const flow = $.style(p, 'overflow-x'), boxed = (($.ns(p) === 1 && $.name(p) === 'svg') || !/^(?:inline|contents|none|table|inline-table)$/.test(disp)) && p !== doc.documentElement && !(p === doc.body && $.style(doc.documentElement, 'overflow-x') === 'visible');
       const clips = boxed && (flow !== 'visible' || /paint|strict|content/.test($.style(p, 'contain'))), scrolls = clips && /auto|scroll|hidden/.test(flow);
       const edges = edgesOf(p);
       if (p === root) {
         if (!holder) return NOWHERE;
-        bounds = widened(clips ? insideOf(p, edges) : edges, w.rootMargin);
-        clip(bounds);
+        const rootBox = clips ? insideOf(p, edges) : edges;
+        bounds = widened(rootBox, w.rootMargin);
+        clip(scrolls ? widened(bounds, w.scrollMargin) : bounds);
         break;
       }
       const cut = clipPathBox(p, edges);
@@ -206,13 +601,120 @@ const sightOf = (w, target) => {
     const view = viewAbout(doc), of = doc.compatMode === 'BackCompat' && doc.body || doc.documentElement, page = [0, 0, of.clientWidth, of.clientHeight];
     const frame = root || !view ? null : view.frameElement;
     if (!frame) {
-      if (root || view === view.top) bounds = widened(page, w.rootMargin);
-      clip(bounds || page);
+      const ps = view === G ? parentSight : view?.[PARENT_SIGHT]?.();
+      if (!root && ps) {
+        // Remote (cross-origin or separate-process) iframe: project through ps.m!
+        const useMargin = ps.sameOrigin;
+        clip(useMargin ? widened(page, w.scrollMargin) : page);
+        if (ps.topSameOrigin) bounds = widened(ps.topBounds, w.rootMargin);
+        if (!on || !ps.m || (!ps.v && !(useMargin && ps.scrollClips?.length))) {
+          on = false;
+        } else {
+          const proj = projectQuad(ps.m, [l, t, r, b]);
+          if (!proj) {
+            on = false;
+          } else {
+            let clipV = ps.v;
+            if (useMargin && ps.scrollClips?.length) {
+              if (ps.hardV === false) {
+                clipV = null;
+              } else {
+                let sl = -1e9, st = -1e9, sr = 1e9, sb = 1e9;
+                if (ps.hardV) {
+                  [sl, st, sr, sb] = ps.hardV;
+                }
+                for (const sc of ps.scrollClips) {
+                  const ws = widened(sc, w.scrollMargin);
+                  sl = Math.max(sl, ws[0]); st = Math.max(st, ws[1]); sr = Math.min(sr, ws[2]); sb = Math.min(sb, ws[3]);
+                }
+                if (ps.topSameOrigin) {
+                  const tb = widened(widened(ps.topBounds, w.scrollMargin), w.rootMargin);
+                  sl = Math.max(sl, tb[0]); st = Math.max(st, tb[1]); sr = Math.min(sr, tb[2]); sb = Math.min(sb, tb[3]);
+                }
+                clipV = [sl, st, sr, sb];
+              }
+            } else if (ps.topSameOrigin && clipV) {
+              const tb = widened(ps.topBounds, w.rootMargin);
+              clipV = [Math.max(clipV[0], tb[0]), Math.max(clipV[1], tb[1]), Math.min(clipV[2], tb[2]), Math.min(clipV[3], tb[3])];
+            }
+            if (!clipV || clipV[2] < clipV[0] || clipV[3] < clipV[1]) {
+              on = false;
+            } else if (isPureTranslation(ps.m)) {
+              const tx = ps.m[12], ty = ps.m[13];
+              l = Math.max(l, clipV[0] - tx); t = Math.max(t, clipV[1] - ty);
+              r = Math.min(r, clipV[2] - tx); b = Math.min(b, clipV[3] - ty);
+              if (r < l || b < t) on = false;
+            } else {
+              const clippedPoly = clipPolyRect(proj.poly, clipV);
+              if (!clippedPoly.length) {
+                on = false;
+              } else {
+                const back = invProject2D(ps.m, clippedPoly);
+                if (back) { l = Math.max(l, back[0]); t = Math.max(t, back[1]); r = Math.min(r, back[2]); b = Math.min(b, back[3]); if (r < l || b < t) on = false; }
+                else on = false;
+              }
+            }
+          }
+        }
+        break;
+      }
+      if (root || view === view.top) {
+        bounds = widened(page, w.rootMargin);
+        clip(widened(bounds, w.scrollMargin));
+      } else {
+        clip(page);
+      }
       break;
     }
     clip(widened(page, w.scrollMargin));
-    const e = insideOf(frame, edgesOf(frame)), x = e[0] + pxOf(frame, 'padding-left'), y = e[1] + pxOf(frame, 'padding-top');
-    l += x; r += x; t += y; b += y; dx += x; dy += y;
+    const fm = iframeContentMatrix(frame);
+    if (!isPureTranslation(fm)) {
+      const pView = viewAbout(frame.ownerDocument);
+      const ps = { ...K.frameSightFor(frame), sameOrigin: true, topSameOrigin: pView === pView?.top };
+      if (ps.topSameOrigin) bounds = widened(ps.topBounds, w.rootMargin);
+      if (!on || !ps.m || (!ps.v && !ps.scrollClips?.length)) {
+        on = false;
+      } else {
+        const proj = projectQuad(ps.m, [l, t, r, b]);
+        if (!proj) {
+          on = false;
+        } else {
+          let clipV = ps.v;
+          if (ps.scrollClips?.length) {
+            if (ps.hardV === false) clipV = null;
+            else {
+              let sl = -1e9, st = -1e9, sr = 1e9, sb = 1e9;
+              if (ps.hardV) [sl, st, sr, sb] = ps.hardV;
+              for (const sc of ps.scrollClips) {
+                const ws = widened(sc, w.scrollMargin);
+                sl = Math.max(sl, ws[0]); st = Math.max(st, ws[1]); sr = Math.min(sr, ws[2]); sb = Math.min(sb, ws[3]);
+              }
+              if (ps.topSameOrigin) {
+                const tb = widened(widened(ps.topBounds, w.scrollMargin), w.rootMargin);
+                sl = Math.max(sl, tb[0]); st = Math.max(st, tb[1]); sr = Math.min(sr, tb[2]); sb = Math.min(sb, tb[3]);
+              }
+              clipV = [sl, st, sr, sb];
+            }
+          }
+          if (!clipV || clipV[2] < clipV[0] || clipV[3] < clipV[1]) {
+            on = false;
+          } else {
+            const clippedPoly = clipPolyRect(proj.poly, clipV);
+            if (!clippedPoly.length) {
+              on = false;
+            } else {
+              const back = invProject2D(ps.m, clippedPoly);
+              if (back) { l = Math.max(l, back[0]); t = Math.max(t, back[1]); r = Math.min(r, back[2]); b = Math.min(b, back[3]); if (r < l || b < t) on = false; }
+              else on = false;
+            }
+          }
+        }
+      }
+      break;
+    } else {
+      const x = fm[12], y = fm[13];
+      l += x; r += x; t += y; b += y; dx += x; dy += y;
+    }
     n = frame; doc = frame.ownerDocument;
   }
   const area = (rect[2] - rect[0]) * (rect[3] - rect[1]);
@@ -221,24 +723,31 @@ const sightOf = (w, target) => {
 // Is it all to be seen, with nothing over it and as it was drawn?
 const plainShift = t => t === 'none' || /^matrix\(([\d.e-]+), 0, 0, \1, /.test(t) && parseFloat(t.slice(7)) > 0 || /^matrix3d\(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, /.test(t);
 const shownWhole = target => {
-  const up = [];
-  for (let p = target; p; p = holderOf(p)) {
-    up.push(p);
-    if (+$.style(p, 'opacity') < 1 || $.style(p, 'filter') !== 'none' || $.style(p, 'mix-blend-mode') !== 'normal' || !plainShift($.style(p, 'transform'))) return false;
+  if (!effectsClean(target)) return false;
+  if (occluderRectsFor(target, false).length) return false;
+  // Walk up same-origin frameElement chain for parent effects & occluders
+  for (let view = viewAbout(target.ownerDocument), cur = target; view && view.frameElement;) {
+    const f = view.frameElement;
+    if (!effectsClean(f)) return false;
+    const occs = occluderRectsFor(f, true);
+    if (occs.length) {
+      const fm = iframeContentMatrix(f);
+      const pr = projectQuad(fm, edgesOf(cur));
+      if (!pr) return false;
+      const [pl, pt, pr2, pb] = pr.box;
+      if (occs.some(q => q[0] < pr2 && q[2] > pl && q[1] < pb && q[3] > pt)) return false;
+    }
+    cur = f;
+    view = viewAbout(f.ownerDocument);
   }
-  if ($.style(target, 'visibility') !== 'visible') return false;
-  const [l, t, r, b] = edgesOf(target), chain = new Set(up), mine = layersOf(target);
-  for (const n of $.query(target.ownerDocument, '*', true)) {
-    if (chain.has(n) || target.contains(n) || $.style(n, 'visibility') !== 'visible' || !$.rects(n).length) continue;
-    const e = edgesOf(n), rects = [e];
-    const shadow = (text, box) => { for (const s of CSSP.splitList(text)) { if (/\binset\b/.test(s)) continue; const [x, y, blur, grow = 0] = (s.replace(/rgba?\([^)]*\)|color\([^)]*\)/g, '').match(/-?[\d.]+(?=px)/g) || []).map(Number), g = (blur || 0) + grow; rects.push([box[0] + x - g, box[1] + y - g, box[2] + x + g, box[3] + y + g]); } };
-    const bs = getComputedStyle(n).boxShadow;
-    if (bs && bs !== 'none') shadow(bs, e);
-    for (const m of $.style(n, 'filter').matchAll(/drop-shadow\(((?:[^()]|\([^()]*\))*)\)/g)) shadow(m[1], e);
-    if (!rects.some(q => q[0] < r && q[2] > l && q[1] < b && q[3] > t && q[2] > q[0] && q[3] > q[1])) continue;
-    let faint = false;
-    for (let p = n; p && !faint; p = holderOf(p)) faint = +$.style(p, 'opacity') === 0;
-    if (!faint && overlies(layersOf(n), mine)) return false;
+  if (parentSight) {
+    if (parentSight.v2Effect) return false;
+    if (parentSight.occluders?.length && parentSight.m) {
+      const pr = projectQuad(parentSight.m, edgesOf(target));
+      if (!pr) return false;
+      const [pl, pt, pr2, pb] = pr.box;
+      if (parentSight.occluders.some(q => q[0] < pr2 && q[2] > pl && q[1] < pb && q[3] > pt)) return false;
+    }
   }
   return true;
 };
@@ -248,7 +757,7 @@ const layersOf = n => {
   const out = [];
   for (let p = n, kid = null; p; kid = p, p = holderOf(p)) {
     const pos = $.style(p, 'position'), z = $.style(p, 'z-index'), placed = pos !== 'static', upper = holderOf(p), item = upper && /flex|grid/.test($.style(upper, 'display'));
-    const own = (placed || item) && z !== 'auto' || pos === 'fixed' || pos === 'sticky' || +$.style(p, 'opacity') < 1 || $.style(p, 'transform') !== 'none' || $.style(p, 'filter') !== 'none' || $.style(p, 'isolation') === 'isolate' || !upper;
+    const own = (placed || item) && z !== 'auto' || pos === 'fixed' || pos === 'sticky' || +$.style(p, 'opacity') < 1 || $.style(p, 'transform') !== 'none' || $.style(p, 'filter') !== 'none' || $.style(p, 'isolation') === 'isolate' || getComputedStyle(p).getPropertyValue('-webkit-box-reflect') !== 'none' || !upper;
     if (own || placed || !kid) out.unshift({ n: p, own, level: own || placed ? ((placed || item) && z !== 'auto' ? parseInt(z, 10) : 0) : -0.5 });
   }
   return out;
@@ -266,7 +775,9 @@ const lookAtSight = () => {
   for (const o of sightWatchers) {
     const w = o[WATCH];
     for (const [n, at] of w.on) {
-      if (!w.root && !viewAbout(n.ownerDocument)) continue;
+      const vw = viewAbout(n.ownerDocument);
+      if (!w.root && !vw) continue;
+      if (!w.root && K.isSubframe && !parentSight && !vw.frameElement) continue;
       if (w.delay > 0) {
         if (now - at.at < w.delay) { wait = Math.min(wait, w.delay - (now - at.at)); continue; }
         at.at = now;
@@ -283,9 +794,10 @@ const lookAtSight = () => {
   }
   if (wait < Infinity && !sightTimer) { sightTimer = true; setTimeout(() => { sightTimer = false; K.frame(); }, Math.ceil(wait)); }
   if (told) setTimeout(() => {
-    for (const o of sightWatchers) { const w = o[WATCH], q = w.queue; if (!q.length) continue; w.queue = []; try { w.call.call(o, q, o); } catch (e) { report(e); } $.checkpoint(); }
+    for (const o of sightWatchers) { const w = o[WATCH], q = w.queue; if (!q.length) continue; w.queue = []; try { w.call.call(o, q, o); } catch (e) { (K.realms && $.callbackHook(w.call) || report)(e); } $.checkpoint(); }
   }, 0);
 };
+K.lookAtSight = () => { if (sightWatchers.size) lookAtSight(); K.syncFrameSights?.(); };
 let sightTimer = false;
 K.frame = () => {
   if (!G.document) return;
@@ -294,6 +806,8 @@ K.frame = () => {
   // changes layout again.
   if (sizeWatchers.size && (inFrame || !K.rafOn)) tellSizes();
   if (sightWatchers.size) lookAtSight();
+  K.syncFrameSights?.();
+  K.snapCheck?.();
   if (K.lastMouse) K.rehit();
   if (K.anchoring) {
     const updates = $.scrollUpdates();

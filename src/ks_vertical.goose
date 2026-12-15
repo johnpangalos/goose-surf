@@ -367,6 +367,46 @@ recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
     return natural;
 }
 
+// Min-content and max-content height (logical inline size) of an orthogonal child.
+recursive fn orthogonal_intrinsic_height(es: Es&, b: i64) -> f64, f64 {
+    let x = es.boxes[b];
+    let axis = writing_axis(s_kw(es, x.st, X_WRITING_MODE));
+    let cross = es.axis_box >= 0;
+    let back = if cross { !es.axis_lr } else { axis < 0 };
+    let up = if cross { es.axis_lr && es.axis_sideways } else { axis == 2 };
+    let had_edges = x.edges >= 0;
+    let edges = if had_edges { es.b_edges[x.edges] } else { BoxEdges {} };
+    let imin = bx_imin(es, b);
+    let imax = bx_imax(es, b);
+    let imh = bx_imh(es, b);
+    let ih = es.ih;
+    let outer = es.axis_box;
+    let previous_root = es.horizontal_root;
+    if cross { es.horizontal_root = b; }
+    let was_lr = es.axis_lr;
+    let was_sideways = es.axis_sideways;
+    es.axis_sideways = !cross && (axis == 2 || s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_RL);
+    es.axis_box = if cross { -1 } else { b };
+    es.axis_lr = !cross && !back;
+    let mark = es.axis_styles.len;
+    axis_open_subtree(es, b, back, up, cross);
+    box_edges(es, b, 0.0);
+    bx_set_imin(es, b, -1.0);
+    es.ih = -1.0;
+    let lo, hi = intrinsic(es, b);
+    es.ih = ih;
+    es.axis_box = outer;
+    es.horizontal_root = previous_root;
+    es.axis_lr = was_lr;
+    es.axis_sideways = was_sideways;
+    axis_leave(es, back, mark);
+    if had_edges && es.boxes[b].edges >= 0 { es.b_edges[es.boxes[b].edges] = edges; }
+    bx_set_imin(es, b, imin);
+    bx_set_imax(es, b, imax);
+    bx_set_imh(es, b, imh);
+    return lo, hi;
+}
+
 // The box's own line baselines are perpendicular to the lines of the
 // containing flow. A grid can use them to align items within a column.
 recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64, f64, f64 {
@@ -424,7 +464,14 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
         let sw = lb_sw(es, y); let sh = lb_sh(es, y);
         es.boxes[b].w = y.h; es.boxes[b].h = y.w;
         bx_set_sw(es, b, sh); bx_set_sh(es, b, sw);
-        if y.edges >= 0 { es.b_edges[y.edges] = edges; }
+        if y.edges >= 0 {
+            var oe = edges;
+            if b == es.pad_shim_box && (es.pad_shim_top != 0.0 || es.pad_shim_bot != 0.0) {
+                if up { oe.pr += es.pad_shim_top; oe.pl += es.pad_shim_bot; }
+                else { oe.pl += es.pad_shim_top; oe.pr += es.pad_shim_bot; }
+            }
+            es.b_edges[y.edges] = oe;
+        }
     } else { axis_close_subtree(es, b, 0.0, 0.0, back, up); }
     // Outer dimensions, margins and the inline baseline are physical again.
     es.boxes[b].x = x.x; es.boxes[b].y = x.y;

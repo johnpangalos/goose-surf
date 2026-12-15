@@ -1,4 +1,4 @@
-import { Engine } from './engine.mjs';
+import { Engine, matchesTargetFilter } from './engine.mjs';
 // The browser of one CDP connection: its contexts, targets and sessions.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,7 +6,8 @@ import { sceneAsset } from './encoding.mjs';
 import { requestFilter } from './url-filter.mjs';
 import { fixtureStores } from './storage-state.mjs';
 import { IndexedDatabases } from './indexeddb.mjs';
-import { CookieJar } from './cookies.mjs';
+import { CookieJar, site } from './cookies.mjs';
+import { HttpCache } from './network.mjs';
 import { Page, USER_AGENT } from './page.mjs';
 import { newId } from './common.mjs';
 
@@ -73,6 +74,7 @@ class Context {
   ports = new Ports();
   cookies = new CookieJar();
   indexedDB = new IndexedDatabases();
+  httpCache = new HttpCache();
   localStorage = new Map(); // origin -> items
   // Keep the bytes in the creating document or worker. Only reads from a
   // different engine need a trip through the host.
@@ -100,7 +102,8 @@ class Context {
     const owner = this.#urls?.get(url);
     if (owner && url.startsWith('blob:'+origin+'/')) {
       owner.blobReads = (owner.blobReads || 0) + 1;
-      const range = request.headers?.find(([k])=>k.toLowerCase()==='range')?.[1];
+      const ranges = (request.headers || []).filter(([k])=>k.toLowerCase()==='range').map(([,v])=>v);
+      const range = ranges.length ? ranges.join(', ') : undefined;
       try {
         const argument = {url:request.url,method:request.method || 'GET',range};
         const result = await owner.call('Host.call',{name:'blob',argument});
@@ -121,15 +124,21 @@ export class Browser {
   renderer = {enabled:true, active:false, framesRendered:0, partialFramesRendered:0,
     relaunchCount:0, rendererWasmBytes:null, rendererWasmDeltaBytes:null, initialRes:null, partialRaster:true};
   #pages = new Map();
+  #workers = new Map();
   #nextWindow = 1;
   #connectionId = newId();
   #contexts = new Map();
   #default = new Context(newId());
   #sceneHost;
-  #sessions = new Map(); // sessionId -> page, or null for the browser itself
-  #autoAttach = new Map(); // browser session -> pause new page targets
+  #sessions = new Map(); // sessionId -> page/worker, or null for the browser itself
+  #autoAttach = new Map(); // browser session -> { wait, filter }
   #automatic = new Map(); // child session -> auto-attach owner
-  #discover = false;
+  #discover = new Map(); // browser session (or null) -> TargetFilter | null
+  #remoteLocations = [];
+  #remoteTargets = new Map(); // targetId -> TargetInfo
+  #remoteTimer = null;
+  #remoteSeq = 0;
+  #closed = false;
 
   constructor({ program, assets, send }) {
     this.program = program;
@@ -139,12 +148,120 @@ export class Browser {
   }
 
   send(message) { this.write(JSON.stringify(message)); }
-  // An event of the browser, for the sessions that see all targets.
-  emit(method, params) { if (this.#discover) this.send({ method, params }); }
+  // An event of the browser, for the sessions that see matching targets.
+  emit(method, params, explicitType) {
+    if (!this.#discover.size) return;
+    const type = explicitType ?? params.targetInfo?.type ?? this.#pages.get(params.targetId)?.info.type ?? this.#workers.get(params.targetId)?.info.type ?? this.#remoteTargets.get(params.targetId)?.type;
+    for (const [owner, filter] of this.#discover) {
+      if (type == null || matchesTargetFilter(filter, type)) {
+        this.send({ method, params, ...(owner ? { sessionId: owner } : {}) });
+      }
+    }
+  }
+  registerWorker(worker) {
+    this.#workers.set(worker.id, worker);
+    this.emit('Target.targetCreated', { targetInfo: worker.info }, 'worker');
+    for (const [parent, sub] of this.#autoAttach) {
+      if (Array.isArray(sub.filter) && sub.filter.some(e => e?.type === 'worker') && matchesTargetFilter(sub.filter, 'worker')) {
+        this.attach(worker, sub.wait, parent, true);
+      }
+    }
+  }
+  unregisterWorker(worker) {
+    if (!this.#workers.delete(worker.id)) return;
+    this.emit('Target.targetDestroyed', { targetId: worker.id }, 'worker');
+  }
   close() {
+    this.#closed = true;
+    clearTimeout(this.#remoteTimer);
+    this.#remoteTimer = null;
+    this.#remoteLocations = [];
+    this.#remoteTargets.clear();
     for (const c of this.#contexts.values()) { c.shared?.close(); c.services?.close(); }
     for (const p of this.#pages.values()) p.close();
     this.#pages.clear();
+  }
+  #stopRemotePoll() {
+    clearTimeout(this.#remoteTimer);
+    this.#remoteTimer = null;
+  }
+  async #syncRemoteTargets(seq) {
+    if (this.#closed || seq !== this.#remoteSeq) return;
+    const locations = this.#remoteLocations.slice();
+    const found = new Map();
+    for (const { host, port } of locations) {
+      if (this.#closed || seq !== this.#remoteSeq) return;
+      const hostPart = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 2000);
+      try {
+        const r = await fetch(`http://${hostPart}:${port}/json/list`, { method: 'GET', headers: [], signal: ac.signal });
+        if (!r.ok) { await r.body?.cancel(); continue; }
+        const parts = [];
+        if (r.body) for await (const chunk of r.body) parts.push(Buffer.from(chunk));
+        const list = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (!item || typeof item !== 'object' || item.id == null) continue;
+          const targetId = String(item.id);
+          if (this.#pages.has(targetId) || found.has(targetId)) continue;
+          found.set(targetId, {
+            targetId,
+            type: typeof item.type === 'string' ? item.type : 'page',
+            title: typeof item.title === 'string' ? item.title : '',
+            url: typeof item.url === 'string' ? item.url : '',
+            attached: false,
+            canAccessOpener: false,
+          });
+        }
+      } catch {}
+      finally { clearTimeout(timer); }
+    }
+    if (this.#closed || seq !== this.#remoteSeq) return;
+    for (const [id, info] of found) {
+      const prev = this.#remoteTargets.get(id);
+      this.#remoteTargets.set(id, info);
+      if (!prev) this.emit('Target.targetCreated', { targetInfo: info });
+      else if (prev.title !== info.title || prev.url !== info.url || prev.type !== info.type)
+        this.emit('Target.targetInfoChanged', { targetInfo: info });
+    }
+    for (const id of [...this.#remoteTargets.keys()]) {
+      if (!found.has(id)) {
+        this.#remoteTargets.delete(id);
+        this.emit('Target.targetDestroyed', { targetId: id });
+      }
+    }
+    if (this.#discover.size && this.#remoteLocations.length && seq === this.#remoteSeq && !this.#closed) {
+      this.#stopRemotePoll();
+      this.#remoteTimer = setTimeout(() => { this.#syncRemoteTargets(seq); }, 1000);
+    }
+  }
+  async #setRemoteLocations(locations) {
+    if (!Array.isArray(locations))
+      throw Object.assign(new Error('locations must be an array'), { code: -32602 });
+    const parsed = [], seen = new Set();
+    for (const entry of locations) {
+      if (!entry || typeof entry !== 'object' || typeof entry.host !== 'string' || !entry.host.trim() ||
+          !Number.isInteger(entry.port) || entry.port < 1 || entry.port > 65535)
+        throw Object.assign(new Error('Each remote location must have a host string and integer port 1-65535'), { code: -32602 });
+      const host = entry.host.trim().toLowerCase();
+      if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host))
+        throw Object.assign(new Error(`Target.setRemoteLocations only supports loopback hosts under the local loading policy: ${entry.host}`), { code: -32000 });
+      const key = `${host}:${entry.port}`;
+      if (!seen.has(key)) { seen.add(key); parsed.push({ host, port: entry.port }); }
+    }
+    this.#stopRemotePoll();
+    this.#remoteLocations = parsed;
+    const seq = ++this.#remoteSeq;
+    if (!parsed.length) {
+      for (const id of [...this.#remoteTargets.keys()]) {
+        this.#remoteTargets.delete(id);
+        this.emit('Target.targetDestroyed', { targetId: id });
+      }
+      return {};
+    }
+    await this.#syncRemoteTargets(seq);
+    return {};
   }
 
   #context(id) {
@@ -157,6 +274,24 @@ export class Browser {
     const p = this.#pages.get(id);
     if (!p) throw new Error('No target with given id found');
     return p;
+  }
+  #target(id) {
+    const t = this.#pages.get(id) ?? this.#workers.get(id);
+    if (!t) throw new Error('No target with given id found');
+    return t;
+  }
+  #alreadyAutoAttached(target, owner) {
+    for (const [sid, parent] of this.#automatic) {
+      if (parent === owner && this.#sessions.get(sid) === target) return true;
+    }
+    return false;
+  }
+  // Goose represents each tab directly as a page target rather than wrapping
+  // it in a separate tab target. Clients like Puppeteer exclude page targets
+  // from browser-level auto-attach while allowing tab targets (`[{type:'page',
+  // exclude:true}, {}]`) expecting to receive each tab via auto-attach.
+  #matchesPageAutoAttach(filter) {
+    return matchesTargetFilter(filter, 'page') || matchesTargetFilter(filter, 'tab');
   }
   // Starts a session with a page, or with a worker under a session of its page.
   attach(target, waiting = false, parent = null, automatic = false) {
@@ -177,6 +312,7 @@ export class Browser {
     if (!this.#sessions.delete(sessionId)) return;
     this.#automatic.delete(sessionId);
     this.#autoAttach.delete(sessionId);
+    this.#discover.delete(sessionId);
     this.#detachAutomatic(sessionId);
     for (const q of this.#pages.values()) q.detachScene(sessionId);
     if (!target) return;
@@ -197,8 +333,10 @@ export class Browser {
     if (opening.opener && navigate) page.main.opening = true;
     tabs.add(page);
     this.#pages.set(page.id, page);
-    this.emit('Target.targetCreated', { targetInfo: page.info });
-    for (const [parent,wait] of this.#autoAttach) this.attach(page,wait,parent,true);
+    this.emit('Target.targetCreated', { targetInfo: page.info }, 'page');
+    for (const [parent, sub] of this.#autoAttach) {
+      if (this.#matchesPageAutoAttach(sub.filter)) this.attach(page, sub.wait, parent, true);
+    }
     // A newly opened window replaces its initial empty document.
     if (navigate) page.main.navigate(url, {replace:!!opening.opener}).catch(() => {});
     return page;
@@ -211,7 +349,8 @@ export class Browser {
     if (!noopener) {
       opening.sessionStorage = new Map([...page.sessionStorage].map(([key,values]) => [key,new Map(values)]));
       if (place && !sandboxFlags && frame.engine instanceof Engine &&
-          (frame.origin !== 'null' || (!frame.opaque && /^about:blank(?:#|$)/.test(frame.url) && /^about:blank(?:#|$)/.test(url))))
+          (frame.origin !== 'null' || (!frame.cspSandboxed && frame.allows('popups-to-escape-sandbox')) ||
+           (/^about:blank(?:#|$)/.test(url) && !frame.opaque && /^about:blank(?:#|$)/.test(frame.url))))
         opening.popup = {place, engine:frame.engine, origin:frame.origin, site:frame.site};
     }
     return this.#create(page.context, url, opening);
@@ -226,17 +365,35 @@ export class Browser {
       windows.splice(windows.indexOf(page.tabs), 1);
     }
     for (const id of [...page.sessions.keys()]) this.detach(id);
-    this.emit('Target.targetDestroyed', { targetId: page.id });
+    this.emit('Target.targetDestroyed', { targetId: page.id }, 'page');
     return true;
   }
-  // Tells the other documents and workers of an origin.
-  broadcast(frame, from, message) {
-    frame.page.context.services?.broadcast(frame.origin,from,message);
-    frame.page.context.shared?.broadcast(frame.origin,from,message);
-    for (const p of this.#pages.values()) if (p.context === frame.page.context) for (const f of p.main.tree()) {
-      // an opaque origin is the same as no other
-      if (f.origin !== frame.origin || (f.origin === 'null' && f !== frame)) continue;
-      for (const e of [f.engine, ...[...f.workers.values()].map(w => w.engine)]) if (e && e !== from) e.fetched(-1, { broadcast: message });
+  // Route between engines in the same context, origin and top-level site.
+  // Use the same approximation of a registrable domain as the cookie jar.
+  broadcast(sender, from, message) {
+    const origin = sender.origin, originKey = sender.originKey ?? origin;
+    const context = sender.page.context;
+    const topSite = page => {
+      const url = page.main.site;
+      return new URL(url).protocol + site(url);
+    };
+    const partition = topSite(sender.page);
+    const matches = page => page.context === context && topSite(page) === partition;
+    if (origin !== 'null') context.services?.broadcast(origin, from, message, matches);
+    context.shared?.broadcast(originKey, from, message, matches);
+    const sent = new Set();
+    if (from) sent.add(from.owner ?? from);
+    for (const p of this.#pages.values()) if (matches(p)) for (const f of p.main.tree()) {
+      if (f.originKey === originKey && f.engine) {
+        const owner = f.engine.owner ?? f.engine;
+        if (!sent.has(owner)) { sent.add(owner); f.engine.fetched(-1, { broadcast: message }); }
+      }
+      for (const w of f.workers.values()) for (const n of w.allWorkers()) {
+        if (n.originKey === originKey && n.engine) {
+          const owner = n.engine.owner ?? n.engine;
+          if (!sent.has(owner)) { sent.add(owner); n.engine.fetched(-1, { broadcast: message }); }
+        }
+      }
     }
   }
   // Keep the persistent copy here. Pages send one operation per mutation,
@@ -481,9 +638,12 @@ export class Browser {
   // A browser-level method; undefined when it is not one.
   #handle(method, p, page, sessionId) {
     switch (method) {
-      case 'Network.clearBrowserCache':
+      case 'Network.clearBrowserCache': {
+        const contexts = page ? [page.context] : [...this.#contexts.values()];
+        for (const c of contexts) c.httpCache.clear();
         return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
           .map(q => q.clearImageCache())).then(() => ({}));
+      }
       case 'Kitesurf.setOutboundFilters':
         try {
           this.blockRequest = requestFilter(p);
@@ -509,7 +669,7 @@ export class Browser {
         if (!this.#sceneHost) this.#sceneHost = sceneAsset(this.assets);
         const {wasm,sha256} = this.#sceneHost;
         if (method === 'Kitesurf.getSceneHostManifest')
-          return {abi:4,wireVersion:18,wasm:'scene_host.wasm',sha256,bytes:wasm.length,retainedFrames:true};
+          return {abi:4,wireVersion:18,wasm:'scene_host.wasm',sha256,bytes:wasm.length,retainedFrames:true,scrollDeltas:true,rectFill:true};
         const {offset,length} = p;
         if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 1 || length > 4194304)
           throw new Error('invalid scene-host read parameters');
@@ -538,7 +698,7 @@ export class Browser {
         for (const q of this.#pages.values()) byTarget[q.id] = {pending:q.network.critical};
         return {byTarget};
       }
-      case 'Browser.getVersion': return { protocolVersion: '1.3', product: 'Chrome/148.0.0.0', revision: '@kitesurf-goose', userAgent: USER_AGENT, jsVersion: '0' };
+      case 'Browser.getVersion': return { protocolVersion: '1.3', product: 'Chrome/151.0.0.0', revision: '@kitesurf-goose', userAgent: USER_AGENT, jsVersion: '0' };
       case 'Browser.close': setImmediate(() => this.onclose?.()); return {};
       case 'Browser.getWindowForTarget': case 'Browser.getWindowBounds': {
         const window = method === 'Browser.getWindowForTarget'
@@ -551,11 +711,32 @@ export class Browser {
       case 'Browser.setWindowBounds': case 'Browser.setContentsSize': case 'Browser.grantPermissions': case 'Browser.resetPermissions': case 'Browser.setPermission': return {};
       case 'Browser.setDownloadBehavior': this.#context(p.browserContextId).downloads = p; return {};
       case 'Browser.cancelDownload': return {};
-      case 'Target.setDiscoverTargets':
-        this.#discover = p.discover;
-        if (p.discover) for (const q of this.#pages.values()) this.emit('Target.targetCreated', { targetInfo: q.info });
+      case 'Target.setDiscoverTargets': {
+        if (p.filter !== undefined && !Array.isArray(p.filter)) throw Object.assign(new Error('Invalid filter'), { code: -32602 });
+        const owner = sessionId ?? null;
+        if (p.discover) {
+          const filter = p.filter ?? null;
+          this.#discover.set(owner, filter);
+          const sendTarget = info => {
+            if (matchesTargetFilter(filter, info.type)) {
+              this.send({ method: 'Target.targetCreated', params: { targetInfo: info }, ...(owner ? { sessionId: owner } : {}) });
+            }
+          };
+          for (const q of this.#pages.values()) sendTarget(q.info);
+          for (const w of this.#workers.values()) sendTarget(w.info);
+          for (const info of this.#remoteTargets.values()) sendTarget(info);
+          if (this.#remoteLocations.length) {
+            const seq = ++this.#remoteSeq;
+            return this.#syncRemoteTargets(seq).then(() => ({}));
+          }
+        } else {
+          this.#discover.delete(owner);
+          if (!this.#discover.size) this.#stopRemotePoll();
+        }
         return {};
+      }
       case 'Target.setAutoAttach': {
+        if (p.filter !== undefined && !Array.isArray(p.filter)) throw Object.assign(new Error('Invalid filter'), { code: -32602 });
         const owner = sessionId ?? null;
         const subscriptions = page ? page.autoAttach : this.#autoAttach;
         if (!subscriptions) return {}; // workers have no child targets
@@ -564,22 +745,40 @@ export class Browser {
           this.#detachAutomatic(owner);
           return {};
         }
-        const fresh = !subscriptions.has(owner);
-        subscriptions.set(owner,!!p.waitForDebuggerOnStart);
-        // Existing targets have already started. Do not pause them again.
-        if (fresh) {
-          if (page) {
-            for (const frame of page.main.tree()) for (const worker of frame.workers.values())
-              this.attach(worker,false,owner,true);
-          } else {
-            for (const q of this.#pages.values()) this.attach(q,false,owner,true);
+        const sub = { wait: !!p.waitForDebuggerOnStart, filter: p.filter ?? null };
+        subscriptions.set(owner, sub);
+        const attachExisting = (target, matches) => {
+          if (!matches || this.#alreadyAutoAttached(target, owner)) return;
+          // Existing started targets do not pause again; targets still waiting on startup join the pause.
+          this.attach(target, sub.wait && !!target.isWaitingForStart, owner, true);
+        };
+        if (page?.main) {
+          for (const frame of page.main.tree()) for (const worker of frame.workers.values())
+            attachExisting(worker, matchesTargetFilter(sub.filter, worker.info.type));
+        } else if (page?.workers) {
+          for (const worker of page.workers.values())
+            attachExisting(worker, matchesTargetFilter(sub.filter, worker.info.type));
+        } else {
+          if (this.#matchesPageAutoAttach(sub.filter)) {
+            for (const q of this.#pages.values()) attachExisting(q, true);
+          }
+          if (Array.isArray(sub.filter) && sub.filter.some(e => e?.type === 'worker') && matchesTargetFilter(sub.filter, 'worker')) {
+            for (const w of this.#workers.values()) attachExisting(w, true);
           }
         }
         return {};
       }
-      case 'Target.getTargets': return { targetInfos: [...this.#pages.values()].map(q => q.info) };
+      case 'Target.getTargets': {
+        if (p.filter !== undefined && !Array.isArray(p.filter)) throw Object.assign(new Error('Invalid filter'), { code: -32602 });
+        const all = [
+          ...[...this.#pages.values()].map(q => q.info),
+          ...[...this.#workers.values()].map(w => w.info),
+          ...this.#remoteTargets.values(),
+        ];
+        return { targetInfos: all.filter(info => matchesTargetFilter(p.filter, info.type)) };
+      }
       case 'Target.getTargetInfo':
-        if (p.targetId) return { targetInfo: this.#page(p.targetId).info };
+        if (p.targetId) return { targetInfo: this.#remoteTargets.get(p.targetId) ?? this.#target(p.targetId).info };
         return { targetInfo: page?.info ?? { targetId: 'browser', type: 'browser', title: '', url: '', attached: true, canAccessOpener: false } };
       case 'Target.createBrowserContext': { const c = new Context(newId()); this.#contexts.set(c.id, c); return { browserContextId: c.id }; }
       case 'Target.getBrowserContexts': return { browserContextIds: [...this.#contexts.keys()].filter(k => k !== this.#default.id), defaultBrowserContextId: this.#default.id };
@@ -595,25 +794,34 @@ export class Browser {
         background:p.background, tabs:p.newWindow ? new Tabs(this.#nextWindow++) : undefined
       }).id };
       case 'Target.closeTarget': return { success: this.closePage(this.#page(p.targetId)) };
-      case 'Target.attachToTarget': return { sessionId: this.attach(this.#page(p.targetId), false, sessionId) };
+      case 'Target.attachToTarget': return { sessionId: this.attach(this.#target(p.targetId), false, sessionId ?? null) };
       case 'Target.attachToBrowserTarget': { const s = newId(); this.#sessions.set(s, null); return { sessionId: s }; }
       case 'Target.detachFromTarget': this.detach(p.sessionId ?? sessionId); return {};
       case 'Target.activateTarget': {
         const tab = this.#page(p.targetId);
         return tab.tabs.activate(tab);
       }
-      case 'Target.setRemoteLocations': return {};
+      case 'Target.setRemoteLocations': return this.#setRemoteLocations(p.locations);
       case 'Storage.getCookies': return { cookies: this.#context(p.browserContextId ?? page?.context.id).cookies.list() };
       case 'Storage.setCookies': return this.setCookies(this.#context(p.browserContextId ?? page?.context.id), p.cookies);
       case 'Storage.clearCookies': { const c = this.#context(p.browserContextId ?? page?.context.id); c.cookies.clear(); this.cookiesChanged(c); return {}; }
       case 'Storage.clearDataForOrigin':
       case 'Storage.clearDataForStorageKey': {
-        const origin = method === 'Storage.clearDataForOrigin' ? p.origin : p.storageKey.replace(/\/$/, '');
+        const raw = method === 'Storage.clearDataForOrigin' ? p.origin : p.storageKey;
+        const origin = raw === '*' ? '*' : raw.replace(/\/$/, '');
         const context = this.#context(page?.context.id);
         const types = p.storageTypes.split(',').map(t=>t.trim());
-        if (types.includes('all') || types.includes('local_storage')) this.changeStorage(context,null,origin,{});
+        if (types.includes('all') || types.includes('cookies')) { context.cookies.clearOrigin(origin); this.cookiesChanged(context); }
+        if (types.includes('all') || types.includes('local_storage')) {
+          if (origin === '*') for (const o of [...context.localStorage.keys()]) this.changeStorage(context, null, o, {});
+          else this.changeStorage(context,null,origin,{});
+        }
         if (types.includes('all') || types.includes('indexeddb')) context.indexedDB.clear(origin);
         if (types.includes('all') || types.includes('service_workers')) context.services?.clear(origin);
+        if (types.includes('all') || types.includes('cache_storage')) {
+          if (origin === '*') context.httpCache.clear();
+          else context.httpCache.clearOrigin(origin);
+        }
         return {};
       }
       case 'Security.setIgnoreCertificateErrors': return {};

@@ -1680,14 +1680,15 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         },
         710 => {
             if !is_callable(es, a0) { throw_type(es, "The callback provided as parameter 1 is not a function."); return v_undef(), false; }
-            enqueue(es, Job { kind: JOB_CALLBACK, trace: es.async_current, a: a0, b: v_undef(), c: v_undef() });
+            let tr = async_schedule(es, TRACE_MICROTASK);
+            enqueue(es, Job { kind: JOB_CALLBACK, trace: tr, a: a0, b: v_undef(), c: v_undef() });
             return v_undef(), true;
         },
         711, 713, 719, 720 => {
             let dv = arg(es, ab, argc, 1);
             var delay: i64 = 0;
             if id == 719 { delay = 16; }
-            if (id == 711 || id == 713) && dv.k != VK_UNDEF { let n, ok = to_number(es, dv); if n == n && n > 0.0 { delay = n as! i64; } }
+            if (id == 711 || id == 713) && dv.k != VK_UNDEF { let n, ok = to_number(es, dv); if !ok { return v_undef(), false; } let d = to_int32(n); if d > 0 { delay = d; } }
             host_clock(es);
             es.timer_seq += 1;
             let tid = es.timer_seq;
@@ -1696,7 +1697,8 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             var fv = a0;
             if !is_callable(es, fv) { fv = v_undef(); }
             let trace = async_schedule(es, id);
-            es.timers.push(HostTimer { id: tid, due: es.now_ms + delay, fn_v: fv, interval: interval, live: !es.no_timers, trace: trace, realm: realm_now(es) });
+            let base = if (id == 711 || id == 713) && delay > 0 { host_timer_base(es) } else { es.now_ms };
+            es.timers.push(HostTimer { id: tid, due: base + delay, fn_v: fv, interval: interval, live: !es.no_timers, trace: trace, realm: realm_now(es) });
             // extra args bound through an array
             if argc > 2 && id != 719 {
                 let extra = array_new(es);
@@ -1768,7 +1770,11 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             append_str_utf8_src(es, a0.r);
             // Indirect eval runs in the world that supplied the builtin,
             // even if the caller borrowed it from another window.
+            let file = es.srcs.len;
             let script, world = compile_global_in(es, start, es.src.len, pv_r(es.objs[f].pv));
+            if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop && es.srcs.len > file {
+                host_script_event(es, file, world, script < 0);
+            }
             if script < 0 { return v_undef(), false; }
             return call0(es, v_obj(script), v_obj(realm_this(es, world)));
         },

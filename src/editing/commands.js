@@ -586,14 +586,23 @@ function myQueryCommandEnabled(command, range) {
         // editable or an editing host, its end node is either editable or an
         // editing host, and there is some editing host that is an inclusive
         // ancestor of both its start node and its end node."
-        return ["copy", "defaultparagraphseparator", "selectall", "stylewithcss",
-        "usecss"].indexOf(command) != -1
-            || (
-                getActiveRange() !== null
-                && (isEditable(getActiveRange().startContainer) || isEditingHost(getActiveRange().startContainer))
-                && (isEditable(getActiveRange().endContainer) || isEditingHost(getActiveRange().endContainer))
-                && (getInclusiveAncestors(getActiveRange().commonAncestorContainer).some(isEditingHost))
-            );
+        if (["copy", "defaultparagraphseparator", "selectall", "stylewithcss",
+        "usecss"].indexOf(command) != -1) {
+            return true;
+        }
+        var range = getActiveRange();
+        if (range === null
+        || (!isEditable(range.startContainer) && !isEditingHost(range.startContainer))
+        || (!isEditable(range.endContainer) && !isEditingHost(range.endContainer))
+        || !getInclusiveAncestors(range.commonAncestorContainer).some(isEditingHost)) {
+            return false;
+        }
+        if (isPlainTextOnlyEditingHost(range.commonAncestorContainer)
+        && ["delete", "forwarddelete", "inserthtml", "insertlinebreak",
+            "insertparagraph", "inserttext"].indexOf(command) == -1) {
+            return false;
+        }
+        return true;
     }})(command));
 }
 
@@ -741,6 +750,7 @@ function isEditingHost(node) {
     return node
         && isHtmlElement(node)
         && (node.contentEditable == "true"
+        || node.contentEditable == "plaintext-only"
         || (node.parentNode
         && node.parentNode.nodeType == Node.DOCUMENT_NODE
         && node.parentNode.designMode == "on"));
@@ -790,6 +800,23 @@ function getEditingHostOf(node) {
     }
 }
 
+function isPlainTextOnlyEditingHost(node) {
+    var host = getEditingHostOf(node);
+    if (!host || (host.ownerDocument && host.ownerDocument.designMode == "on")) {
+        return false;
+    }
+    var outer = host;
+    for (var cur = host.parentNode; cur && isHtmlElement(cur); cur = cur.parentNode) {
+        if (cur.contentEditable == "false") {
+            break;
+        }
+        if (cur.contentEditable == "true" || cur.contentEditable == "plaintext-only") {
+            outer = cur;
+        }
+    }
+    return outer.contentEditable == "plaintext-only";
+}
+
 // "Two nodes are in the same editing host if the editing host of the first is
 // non-null and the same as the editing host of the second."
 function inSameEditingHost(node1, node2) {
@@ -797,11 +824,89 @@ function inSameEditingHost(node1, node2) {
         && getEditingHostOf(node1) == getEditingHostOf(node2);
 }
 
+// Fast structural check for isCollapsedLineBreak / isExtraneousLineBreak when
+// the enclosing block has normal flow and only inline descendants.
+// Returns { collapsed, extraneous } or null to fall back to offsetHeight.
+function fastLineBreakState(br) {
+    var ref = br.parentNode;
+    while (ref && ref.nodeType == Node.ELEMENT_NODE && getComputedStyle(ref).display == "inline") {
+        ref = ref.parentNode;
+    }
+    if (!ref || ref.nodeType != Node.ELEMENT_NODE) {
+        return null;
+    }
+    if (getComputedStyle(ref).display == "none" || getComputedStyle(br).display == "none") {
+        return null;
+    }
+    if (getComputedStyle(ref).whiteSpace != "normal") {
+        return null;
+    }
+    var seen = false;
+    var beforeKind = 0; // 0 none, 1 text/img on line, 2 prev br
+    var afterVisible = false;
+    var cur = ref.firstChild;
+    while (cur && cur != ref) {
+        if (cur == br) {
+            seen = true;
+        } else if (cur.nodeType == Node.TEXT_NODE) {
+            var d = cur.data;
+            var hasNonWs = false;
+            for (var k = 0; k < d.length; k++) {
+                var ch = d.charCodeAt(k);
+                if (ch != 32 && ch != 9 && ch != 10 && ch != 13) { hasNonWs = true; break; }
+            }
+            if (hasNonWs) {
+                if (!seen) beforeKind = 1;
+                else { afterVisible = true; break; }
+            }
+        } else if (cur.nodeType == Node.ELEMENT_NODE) {
+            if (isHtmlElement(cur, "br")) {
+                if (getComputedStyle(cur).display == "none") {
+                    // ignore hidden br
+                } else if (!seen) {
+                    beforeKind = 2;
+                } else {
+                    afterVisible = true;
+                    break;
+                }
+            } else if (isHtmlElement(cur, "img")) {
+                if (getComputedStyle(cur).display != "none") {
+                    if (!seen) beforeKind = 1;
+                    else { afterVisible = true; break; }
+                }
+            } else {
+                var disp = getComputedStyle(cur).display;
+                if (disp != "inline") {
+                    return null;
+                }
+                if (cur.firstChild) {
+                    cur = cur.firstChild;
+                    continue;
+                }
+            }
+        }
+        while (cur != ref && !cur.nextSibling) {
+            cur = cur.parentNode;
+        }
+        if (cur == ref) break;
+        cur = cur.nextSibling;
+    }
+    if (!seen) return null;
+    if (afterVisible) {
+        return { collapsed: false, extraneous: false };
+    }
+    return { collapsed: true, extraneous: beforeKind == 1 };
+}
+
 // "A collapsed line break is a br that begins a line box which has nothing
 // else in it, and therefore has zero height."
 function isCollapsedLineBreak(br) {
     if (!isHtmlElement(br, "br")) {
         return false;
+    }
+    var fast = fastLineBreakState(br);
+    if (fast !== null) {
+        return fast.collapsed;
     }
 
     // Add a zwsp after it and see if that changes the height of the nearest
@@ -852,6 +957,10 @@ function isExtraneousLineBreak(br) {
     if (isHtmlElement(br.parentNode, "li")
     && br.parentNode.childNodes.length == 1) {
         return false;
+    }
+    var fast = fastLineBreakState(br);
+    if (fast !== null) {
+        return fast.extraneous;
     }
 
     // Make the line break disappear and see if that changes the block's
@@ -1011,10 +1120,10 @@ function isVisible(node) {
         return false;
     }
 
-    if (getAncestors(node).concat(node)
-    .filter(function(node) { return node.nodeType == Node.ELEMENT_NODE })
-    .some(function(node) { return getComputedStyle(node).display == "none" })) {
-        return false;
+    for (var cur = node; cur; cur = cur.parentNode) {
+        if (cur.nodeType == Node.ELEMENT_NODE && getComputedStyle(cur).display == "none") {
+            return false;
+        }
     }
 
     if (isBlockNode(node)
@@ -1087,8 +1196,8 @@ function getActiveRange() {
     || [Node.TEXT_NODE, Node.ELEMENT_NODE].indexOf(ret.endContainer.nodeType) == -1
     || !ret.startContainer.ownerDocument
     || !ret.endContainer.ownerDocument
-    || !isDescendant(ret.startContainer, ret.startContainer.ownerDocument)
-    || !isDescendant(ret.endContainer, ret.endContainer.ownerDocument)) {
+    || !ret.startContainer.isConnected
+    || !ret.endContainer.isConnected) {
         throw "Invalid active range; test bug?";
     }
     return ret;
@@ -1324,16 +1433,17 @@ function removeExtraneousLineBreaksBefore(node) {
 
     // "While ref is invisible but not an extraneous line break, and ref does
     // not equal node's parent, set ref to the node before it in tree order."
-    while (isInvisible(ref)
-    && !isExtraneousLineBreak(ref)
-    && ref != node.parentNode) {
+    var refExtraneous = false;
+    while (ref != node.parentNode) {
+        refExtraneous = isHtmlElement(ref, "br") && isExtraneousLineBreak(ref);
+        if (refExtraneous || isVisible(ref)) break;
         ref = previousNode(ref);
     }
 
     // "If ref is an editable extraneous line break, remove it from its
     // parent."
     if (isEditable(ref)
-    && isExtraneousLineBreak(ref)) {
+    && (refExtraneous || (ref == node.parentNode && isExtraneousLineBreak(ref)))) {
         ref.parentNode.removeChild(ref);
     }
 }
@@ -1349,15 +1459,16 @@ function removeExtraneousLineBreaksAtTheEndOf(node) {
 
     // "While ref is invisible but not an extraneous line break, and ref does
     // not equal node, set ref to the node before it in tree order."
-    while (isInvisible(ref)
-    && !isExtraneousLineBreak(ref)
-    && ref != node) {
+    var refExtraneous = false;
+    while (ref != node) {
+        refExtraneous = isHtmlElement(ref, "br") && isExtraneousLineBreak(ref);
+        if (refExtraneous || isVisible(ref)) break;
         ref = previousNode(ref);
     }
 
     // "If ref is an editable extraneous line break:"
     if (isEditable(ref)
-    && isExtraneousLineBreak(ref)) {
+    && (refExtraneous || (ref == node && isExtraneousLineBreak(ref)))) {
         // "While ref's parent is editable and invisible, set ref to its
         // parent."
         while (isEditable(ref.parentNode)
@@ -4744,14 +4855,6 @@ function deleteSelection(flags) {
         // "Remove node from parent."
         parent_.removeChild(node);
 
-        // "If the block node of parent has no visible children, and parent is
-        // editable or an editing host, call createElement("br") on the context
-        // object and append the result as the last child of parent."
-        if (![].some.call(getBlockNodeOf(parent_).childNodes, isVisible)
-        && (isEditable(parent_) || isEditingHost(parent_))) {
-            parent_.appendChild(document.createElement("br"));
-        }
-
         // "If strip wrappers is true or parent is not an ancestor container of
         // start node, while parent is an editable inline node with length 0,
         // let grandparent be the parent of parent, then remove parent from
@@ -4765,6 +4868,14 @@ function deleteSelection(flags) {
                 grandparent.removeChild(parent_);
                 parent_ = grandparent;
             }
+        }
+
+        // "If the block node of parent has no visible children, and parent is
+        // editable or an editing host, call createElement("br") on the context
+        // object and append the result as the last child of parent."
+        if (![].some.call(getBlockNodeOf(parent_).childNodes, isVisible)
+        && (isEditable(parent_) || isEditingHost(parent_))) {
+            parent_.appendChild(document.createElement("br"));
         }
     }
 
@@ -5801,6 +5912,26 @@ function toggleLists(tagName) {
 
     // "If mode is "disable", then while node list is not empty:"
     if (mode == "disable") {
+        // A flat list that fills the editing host becomes lines separated
+        // by breaks. Keep the existing inline nodes and range endpoints.
+        // Leave partial selections, nested blocks and styled items to the
+        // general splitting algorithm below.
+        var host = getEditingHostOf(range.startContainer);
+        var list = host && host.firstChild;
+        if (list && list == host.lastChild && isHtmlElement(list, tagName)
+        && !list.attributes.length && list.firstChild
+        && [].every.call(list.childNodes, function(item) {
+            return isHtmlElement(item, "li") && !item.attributes.length
+                && isContained(item, newRange) && item.firstChild
+                && [].every.call(item.childNodes, isInlineNode);
+        })) {
+            for (var item = list.firstChild; item; item = item.nextSibling) {
+                if (item != list.firstChild) host.insertBefore(document.createElement("br"), list);
+                while (item.firstChild) movePreservingRanges(item.firstChild, host, getNodeIndex(list));
+            }
+            host.removeChild(list);
+            return;
+        }
         while (nodeList.length) {
             // "Let sublist be an empty list of nodes."
             var sublist = [];
@@ -6583,7 +6714,7 @@ commands["delete"] = {
 //@{
 // "A formattable block name is "address", "dd", "div", "dt", "h1", "h2", "h3",
 // "h4", "h5", "h6", "p", or "pre"."
-var formattableBlockNames = ["address", "dd", "div", "dt", "h1", "h2", "h3",
+var formattableBlockNames = ["address", "blockquote", "dd", "div", "dt", "h1", "h2", "h3",
     "h4", "h5", "h6", "p", "pre"];
 
 commands.formatblock = {
@@ -7442,6 +7573,52 @@ commands.insertlinebreak = {
             getActiveRange().setEnd(newNode, newOffset);
         }
 
+        // In plaintext-only or inline hosts with preformatted white-space, prefer a
+        // literal linefeed over <br> while preserving a trailing padding <br>
+        // when the newline ends an empty last line.
+        var hostEl = getEditingHostOf(getActiveRange().startContainer);
+        var styleEl = getActiveRange().startContainer.nodeType == Node.ELEMENT_NODE
+            ? getActiveRange().startContainer
+            : getActiveRange().startContainer.parentNode;
+        var wsStyle = styleEl ? getComputedStyle(styleEl).whiteSpace : "";
+        if (hostEl && (hostEl.contentEditable == "plaintext-only" || !isBlockNode(hostEl))
+        && (wsStyle == "pre" || wsStyle == "pre-wrap" || wsStyle == "pre-line" || wsStyle == "break-spaces")) {
+            var r0 = getActiveRange();
+            var c0 = r0.startContainer, o0 = r0.startOffset;
+            var tn, toff;
+            if (c0.nodeType == Node.TEXT_NODE) {
+                c0.insertData(o0, "\n");
+                tn = c0;
+                toff = o0 + 1;
+            } else {
+                var nl = document.createTextNode("\n");
+                r0.insertNode(nl);
+                tn = nl;
+                toff = 1;
+            }
+            var hasAfter = toff < tn.data.length;
+            if (!hasAfter) {
+                var blk = isBlockNode(hostEl) ? (getBlockNodeOf(tn) || hostEl) : hostEl;
+                for (var probe = nextNode(tn); probe && isDescendant(probe, blk); probe = nextNode(probe)) {
+                    if (isHtmlElement(probe, "br") || isHtmlElement(probe, "img") || isBlockNode(probe)) {
+                        hasAfter = true;
+                        break;
+                    }
+                    if (probe.nodeType == Node.TEXT_NODE && probe.data.length > 0 && !isCollapsedWhitespaceNode(probe)) {
+                        hasAfter = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasAfter) {
+                tn.parentNode.insertBefore(document.createElement("br"), tn.nextSibling);
+            }
+            getSelection().collapse(tn, toff);
+            getActiveRange().setStart(tn, toff);
+            getActiveRange().setEnd(tn, toff);
+            return true;
+        }
+
         // "Let br be the result of calling createElement("br") on the context
         // object."
         var br = document.createElement("br");
@@ -7530,6 +7707,12 @@ commands.insertparagraph = {
             offset = getNodeIndex(node);
             node = node.parentNode;
         }
+        if (node.nodeType == Node.ELEMENT_NODE
+        && /^(AREA|BASE|BR|COL|EMBED|HR|IMG|INPUT|LINK|META|PARAM|SOURCE|TRACK|WBR)$/.test(node.tagName)
+        && node.parentNode) {
+            offset = getNodeIndex(node);
+            node = node.parentNode;
+        }
 
         // "Call collapse(node, offset) on the context object's Selection."
         getSelection().collapse(node, offset);
@@ -7570,6 +7753,15 @@ commands.insertparagraph = {
             if (isHtmlElement(outerContainer, ["dd", "dt", "li"])) {
                 container = outerContainer;
             }
+        }
+
+        // An inline / inline-block editing host without an editable block
+        // single-line container inside inserts a line break instead of blocks.
+        var editHost = getEditingHostOf(node);
+        if (editHost && !isBlockNode(editHost)
+        && (!isEditable(container) || !inSameEditingHost(container, node)
+            || !isSingleLineContainer(container) || !isBlockNode(container))) {
+            return commands.insertlinebreak.action();
         }
 
         // "If container is not editable or not in the same editing host as
@@ -7660,7 +7852,10 @@ commands.insertparagraph = {
             //
             // Work around browser bugs: some browsers select the
             // newly-inserted node, not per spec.
-            if (!isDescendant(nextNode(br), container)) {
+            var prevBr = br.previousSibling;
+            var afterNl = prevBr && prevBr.nodeType == Node.TEXT_NODE
+                && prevBr.data.length > 0 && prevBr.data[prevBr.data.length - 1] == "\n";
+            if (!afterNl && !isDescendant(nextNode(br), container)) {
                 getActiveRange().insertNode(document.createElement("br"));
                 getSelection().collapse(node, offset + 1);
                 getActiveRange().setEnd(node, offset + 1);
@@ -7705,6 +7900,19 @@ commands.insertparagraph = {
             return true;
         }
 
+        // Collect editable inline formatting ancestors (excluding <a>) so an
+        // empty split half retains active inline styles around its padding <br>.
+        var inlineAncestors = [];
+        for (var ia = getActiveRange().startContainer; ia && ia != container; ia = ia.parentNode) {
+            if (ia.nodeType == Node.ELEMENT_NODE && isEditable(ia) && isInlineNode(ia)
+            && !isHtmlElement(ia, "a") && !isHtmlElement(ia, "br")
+            && !(isHtmlElement(ia, "span") && !ia.attributes.length)) {
+                inlineAncestors.unshift(ia);
+            }
+        }
+        var inlineContainerWrap = (container.tagName == "P" || container.tagName == "DIV")
+            && !isBlockNode(container) && container.parentNode && isBlockNode(container.parentNode);
+
         // "Let new line range be a new range whose start is the same as
         // the active range's, and whose end is (container, length of
         // container)."
@@ -7731,9 +7939,12 @@ commands.insertparagraph = {
         // "Let end of line be true if new line range contains either nothing
         // or a single br, and false otherwise."
         var containedInNewLineRange = getContainedNodes(newLineRange);
-        var endOfLine = !containedInNewLineRange.length
-            || (containedInNewLineRange.length == 1
-            && isHtmlElement(containedInNewLineRange[0], "br"));
+        var visibleInNewLine = containedInNewLineRange.filter(function(n) {
+            return isVisible(n) || isHtmlElement(n, "br");
+        });
+        var endOfLine = !visibleInNewLine.length
+            || (visibleInNewLine.length == 1
+            && isHtmlElement(visibleInNewLine[0], "br"));
 
         // "If the local name of container is "h1", "h2", "h3", "h4", "h5", or
         // "h6", and end of line is true, let new container name be the default
@@ -7811,21 +8022,50 @@ commands.insertparagraph = {
         // "If container has no visible children, call createElement("br") on
         // the context object, and append the result as the last child of
         // container."
+        var wrapInlineClones = function(target) {
+            var cur = target;
+            for (var ci = 0; ci < inlineAncestors.length; ci++) {
+                var cl = inlineAncestors[ci].cloneNode(false);
+                cl.removeAttribute("id");
+                cur.appendChild(cl);
+                cur = cl;
+            }
+            cur.appendChild(document.createElement("br"));
+            return cur;
+        };
         if (![].some.call(container.childNodes, isVisible)) {
-            container.appendChild(document.createElement("br"));
+            if (inlineAncestors.length && !container.hasChildNodes()) {
+                wrapInlineClones(container);
+            } else {
+                container.appendChild(document.createElement("br"));
+            }
         }
 
         // "If new container has no visible children, call createElement("br")
         // on the context object, and append the result as the last child of
         // new container."
+        var caretNode = newContainer;
         if (![].some.call(newContainer.childNodes, isVisible)) {
-            newContainer.appendChild(document.createElement("br"));
+            if (inlineAncestors.length && !newContainer.hasChildNodes()) {
+                caretNode = wrapInlineClones(newContainer);
+            } else {
+                newContainer.appendChild(document.createElement("br"));
+            }
         }
 
-        // "Call collapse(new container, 0) on the context object's Selection."
-        getSelection().collapse(newContainer, 0);
-        getActiveRange().setStart(newContainer, 0);
-        getActiveRange().setEnd(newContainer, 0);
+        if (inlineContainerWrap) {
+            var w1 = document.createElement("div");
+            container.parentNode.insertBefore(w1, container);
+            w1.appendChild(container);
+            var w2 = document.createElement("div");
+            newContainer.parentNode.insertBefore(w2, newContainer);
+            w2.appendChild(newContainer);
+        }
+
+        // "Call collapse(caretNode, 0) on the context object's Selection."
+        getSelection().collapse(caretNode, 0);
+        getActiveRange().setStart(caretNode, 0);
+        getActiveRange().setEnd(caretNode, 0);
 
         // "Return true."
         return true;

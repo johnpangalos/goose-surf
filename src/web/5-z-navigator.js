@@ -3,7 +3,8 @@
 const NAV = new WeakMap(); // an object's own state
 const navMade = (C, state, base) => { const o = base || Object.create(C.prototype); NAV.set(o, state || {}); return o; };
 const navOwn = (o, C) => { const s = NAV.get(o); if (!s || !(o instanceof C)) throw new TypeError('Illegal invocation'); return s; };
-const chromeVersion = () => (/(?:Headless)?Chrome\/([\d.]+)/.exec(G.navigator.userAgent) || [, '148.0.0.0'])[1];
+const navIs = (o, C) => !!(NAV.get(o) && o instanceof C);
+const chromeVersion = () => (/(?:Headless)?Chrome\/([\d.]+)/.exec(G.navigator.userAgent) || [, '151.0.0.0'])[1];
 
 // -- the network
 class NetworkInformation extends EventTarget {
@@ -164,18 +165,83 @@ class MediaDevices extends EventTarget {
 tag(MediaDevices, 'MediaDevices');
 onHandlers(MediaDevices.prototype, ['devicechange']);
 
+class GeolocationPositionError {
+  constructor() { illegal(); }
+  get code() { return navOwn(this, GeolocationPositionError).code; }
+  get message() { return navOwn(this, GeolocationPositionError).message; }
+}
+for (const [k, value] of [['PERMISSION_DENIED', 1], ['POSITION_UNAVAILABLE', 2], ['TIMEOUT', 3]]) {
+  const d = { value, writable: false, enumerable: true, configurable: false };
+  Object.defineProperty(GeolocationPositionError, k, d);
+  Object.defineProperty(GeolocationPositionError.prototype, k, d);
+}
+tag(GeolocationPositionError, 'GeolocationPositionError');
+
+class GeolocationCoordinates {
+  constructor() { illegal(); }
+  get accuracy() { return navOwn(this, GeolocationCoordinates).accuracy; }
+  get latitude() { return navOwn(this, GeolocationCoordinates).latitude; }
+  get longitude() { return navOwn(this, GeolocationCoordinates).longitude; }
+  get altitude() { return navOwn(this, GeolocationCoordinates).altitude ?? null; }
+  get altitudeAccuracy() { return navOwn(this, GeolocationCoordinates).altitudeAccuracy ?? null; }
+  get heading() { return navOwn(this, GeolocationCoordinates).heading ?? null; }
+  get speed() { return navOwn(this, GeolocationCoordinates).speed ?? null; }
+  toJSON() {
+    navOwn(this, GeolocationCoordinates);
+    return { accuracy: this.accuracy, latitude: this.latitude, longitude: this.longitude, altitude: this.altitude, altitudeAccuracy: this.altitudeAccuracy, heading: this.heading, speed: this.speed };
+  }
+}
+tag(GeolocationCoordinates, 'GeolocationCoordinates');
+
+class GeolocationPosition {
+  constructor() { illegal(); }
+  get coords() { return navOwn(this, GeolocationPosition).coords; }
+  get timestamp() { return navOwn(this, GeolocationPosition).timestamp; }
+  toJSON() { navOwn(this, GeolocationPosition); return { coords: this.coords, timestamp: this.timestamp }; }
+}
+tag(GeolocationPosition, 'GeolocationPosition');
+
 class Geolocation {
   constructor() { illegal(); }
-  getCurrentPosition(ok, fail) { navOwn(this, Geolocation); if (typeof fail === 'function') setTimeout(() => fail({ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }), 0); }
-  watchPosition(ok, fail) { this.getCurrentPosition(ok, fail); return 1; }
-  clearWatch() {}
+  getCurrentPosition(ok, fail = null, options = {}) {
+    navOwn(this, Geolocation);
+    need(1, arguments, "'getCurrentPosition' on 'Geolocation'");
+    if (typeof ok !== 'function') throw new TypeError("Failed to execute 'getCurrentPosition' on 'Geolocation': parameter 1 is not of type 'Function'.");
+    if (fail !== null && fail !== undefined && typeof fail !== 'function') throw new TypeError("Failed to execute 'getCurrentPosition' on 'Geolocation': parameter 2 is not of type 'Function'.");
+    if (typeof fail === 'function') setTimeout(() => fail(navMade(GeolocationPositionError, { code: 1, message: 'User denied Geolocation' })), 0);
+  }
+  watchPosition(ok, fail = null, options = {}) {
+    navOwn(this, Geolocation);
+    need(1, arguments, "'watchPosition' on 'Geolocation'");
+    if (typeof ok !== 'function') throw new TypeError("Failed to execute 'watchPosition' on 'Geolocation': parameter 1 is not of type 'Function'.");
+    if (fail !== null && fail !== undefined && typeof fail !== 'function') throw new TypeError("Failed to execute 'watchPosition' on 'Geolocation': parameter 2 is not of type 'Function'.");
+    if (typeof fail === 'function') setTimeout(() => fail(navMade(GeolocationPositionError, { code: 1, message: 'User denied Geolocation' })), 0);
+    return 1;
+  }
+  clearWatch(watchId) {
+    navOwn(this, Geolocation);
+    need(1, arguments, "'clearWatch' on 'Geolocation'");
+  }
 }
 tag(Geolocation, 'Geolocation');
 
+const activationState = () => treeState.activation ??= { ever: false, at: 0 };
+K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = Date.now(); };
+K.consumeActivation = () => {
+  const a = activationState();
+  if (!a.ever || !a.at || Date.now() - a.at >= 5000) return false;
+  a.at = 0;
+  return true;
+};
+const activationLive = a => !!a.ever && !!a.at && Date.now() - a.at < 5000;
+const activationSnapshot = () => {
+  const a = activationState();
+  return { hasBeenActive: !!a.ever, isActive: activationLive(a) };
+};
 class UserActivation {
   constructor() { illegal(); }
-  get hasBeenActive() { navOwn(this, UserActivation); return !!K.everActive; }
-  get isActive() { navOwn(this, UserActivation); return !!K.everActive && Date.now() - (K.activeAt || 0) < 5000; }
+  get hasBeenActive() { return navOwn(this, UserActivation).hasBeenActive ?? !!activationState().ever; }
+  get isActive() { return navOwn(this, UserActivation).isActive ?? activationLive(activationState()); }
 }
 tag(UserActivation, 'UserActivation');
 
@@ -206,7 +272,11 @@ class CredentialsContainer {
 tag(CredentialsContainer, 'CredentialsContainer');
 
 const navOnce = new Map();
-const navObject = (k, f) => () => { if (!navOnce.has(k)) navOnce.set(k, f()); return navOnce.get(k); };
+const navObject = (k, f, C = Navigator) => function () {
+  if (!(this instanceof C)) throw new TypeError('Illegal invocation');
+  if (!navOnce.has(k)) navOnce.set(k, f());
+  return navOnce.get(k);
+};
 getters(Navigator.prototype, {
   connection: navObject('connection', () => navMade(NetworkInformation, {}, Object.setPrototypeOf(new EventTarget(), NetworkInformation.prototype))),
   userAgentData: navObject('uad', () => navMade(NavigatorUAData)),
@@ -221,10 +291,10 @@ getters(Navigator.prototype, {
   mediaCapabilities: navObject('mediaCapabilities', () => navMade(MediaCapabilities)),
   mediaSession: navObject('mediaSession', () => navMade(MediaSession)),
   credentials: navObject('credentials', () => navMade(CredentialsContainer)),
-  deviceMemory: () => 8,
-  pdfViewerEnabled: () => false,
-  productSub: () => '20030107',
-  vendorSub: () => '',
+  deviceMemory: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return 8; },
+  pdfViewerEnabled: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return false; },
+  productSub: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return '20030107'; },
+  vendorSub: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return ''; },
 });
 Navigator.prototype.getGamepads = function getGamepads() { return [null, null, null, null]; };
 Navigator.prototype.getBattery = function getBattery() { return Promise.resolve({ charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1, addEventListener() {}, removeEventListener() {} }); };
@@ -238,7 +308,14 @@ members(Navigator.prototype);
 
 // -- notifications: not allowed
 class Notification extends EventTarget {
-  constructor(title, options) { super(); if (arguments.length < 1) throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present."); NAV.set(this, { title: str(title), ...(options || {}) }); setTimeout(() => this.dispatchEvent(new Event('error')), 0); }
+  constructor(title, options) {
+    super();
+    if (arguments.length < 1) throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present.");
+    const o = options && typeof options === 'object' ? options : {};
+    const clonedData = o.data !== undefined ? deserialize(serialize(o.data, [], "construct 'Notification'", true)).value : null;
+    NAV.set(this, { title: str(title), body: o.body, tag: o.tag, data: clonedData });
+    setTimeout(() => this.dispatchEvent(new Event('error')), 0);
+  }
   static get permission() { return 'denied'; }
   static requestPermission(cb) { if (typeof cb === 'function') setTimeout(() => cb('denied'), 0); return Promise.resolve('denied'); }
   static get maxActions() { return 2; }
@@ -340,7 +417,10 @@ getter('external', () => external_);
 getter('originAgentCluster', () => true);
 getter('credentialless', () => false);
 expose('offscreenBuffering', true);
-expose('moveBy', function moveBy() {}); expose('moveTo', G.moveTo || function moveTo() {}); expose('resizeBy', function resizeBy() {}); expose('resizeTo', G.resizeTo || function resizeTo() {});
+exposeEnum('moveBy', function moveBy(x, y) { checkGlobal(this); need(2, arguments, "'moveBy' on 'Window'"); });
+exposeEnum('moveTo', function moveTo(x, y) { checkGlobal(this); need(2, arguments, "'moveTo' on 'Window'"); });
+exposeEnum('resizeBy', function resizeBy(x, y) { checkGlobal(this); need(2, arguments, "'resizeBy' on 'Window'"); });
+exposeEnum('resizeTo', function resizeTo(x, y) { checkGlobal(this); need(2, arguments, "'resizeTo' on 'Window'"); });
 expose('captureEvents', function captureEvents() {}); expose('releaseEvents', function releaseEvents() {});
 
 // -- the screen
@@ -353,7 +433,7 @@ class ScreenOrientation extends EventTarget {
 }
 tag(ScreenOrientation, 'ScreenOrientation');
 onHandlers(ScreenOrientation.prototype, ['change']);
-class Screen extends EventTarget {
+class Screen {
   constructor() { illegal(); }
   get width() { navOwn(this, Screen); return vp()[0]; }
   get height() { navOwn(this, Screen); return vp()[1]; }
@@ -367,14 +447,65 @@ class Screen extends EventTarget {
   get orientation() { return navOwn(this, Screen).orientation; }
 }
 tag(Screen, 'Screen');
-onHandlers(Screen.prototype, ['change']);
-const screen_ = navMade(Screen, { orientation: navMade(ScreenOrientation, {}, Object.setPrototypeOf(new EventTarget(), ScreenOrientation.prototype)) }, Object.setPrototypeOf(new EventTarget(), Screen.prototype));
+const screen_ = navMade(Screen, { orientation: navMade(ScreenOrientation, {}, Object.setPrototypeOf(new EventTarget(), ScreenOrientation.prototype)) }, Object.create(Screen.prototype));
 delete G.screen;
 getter('screen', () => screen_);
-class VisualViewport extends EventTarget { constructor() { illegal(); } }
+class VisualViewport extends EventTarget {
+  constructor() { illegal(); }
+  get offsetLeft() { if (this !== visualViewportObj) illegal(); return visual.x; }
+  get offsetTop() { if (this !== visualViewportObj) illegal(); return visual.y; }
+  get pageLeft() { if (this !== visualViewportObj) illegal(); return vp()[2] + visual.x; }
+  get pageTop() { if (this !== visualViewportObj) illegal(); return vp()[3] + visual.y; }
+  get width() { if (this !== visualViewportObj) illegal(); return $.viewport(true)[0] / visual.scale; }
+  get height() { if (this !== visualViewportObj) illegal(); return $.viewport(true)[1] / visual.scale; }
+  get scale() { if (this !== visualViewportObj) illegal(); return visual.scale; }
+}
 tag(VisualViewport, 'VisualViewport');
 onHandlers(VisualViewport.prototype, ['resize', 'scroll', 'scrollend']);
-Object.setPrototypeOf(G.visualViewport, VisualViewport.prototype);
+Object.setPrototypeOf(visualViewportObj, VisualViewport.prototype);
+{
+  const geomBox = (node, box) => {
+    if (node instanceof Document) return new DOMRect(0, 0, vp()[0], vp()[1]);
+    if (node instanceof Element) return node.getBoundingClientRect();
+    if (node instanceof Text) { const r = document.createRange(); r.selectNodeContents(node); return r.getBoundingClientRect(); }
+    if (node instanceof CSSPseudoElement) return node.element.getBoundingClientRect();
+    return new DOMRect();
+  };
+  const checkGeom = o => { if (!(o instanceof Text) && !(o instanceof Element) && !(o instanceof CSSPseudoElement) && !(o instanceof Document)) illegal(); };
+  const geomMethods = {
+    getBoxQuads(options = {}) {
+      checkGeom(this);
+      const r = geomBox(this, options?.box);
+      if (this instanceof Element) {
+        const rs = this.getClientRects();
+        if (rs.length) return [...rs].map(x => DOMQuad.fromRect(x));
+      }
+      return [DOMQuad.fromRect(r)];
+    },
+    convertQuadFromNode(quad, from, options = {}) {
+      checkGeom(this); need(2, arguments, "'convertQuadFromNode'"); checkGeom(from);
+      const q = DOMQuad.fromQuad(quad), fr = geomBox(from), tr = geomBox(this), dx = fr.left - tr.left, dy = fr.top - tr.top;
+      return new DOMQuad(
+        { x: q.p1.x + dx, y: q.p1.y + dy, z: q.p1.z, w: q.p1.w },
+        { x: q.p2.x + dx, y: q.p2.y + dy, z: q.p2.z, w: q.p2.w },
+        { x: q.p3.x + dx, y: q.p3.y + dy, z: q.p3.z, w: q.p3.w },
+        { x: q.p4.x + dx, y: q.p4.y + dy, z: q.p4.z, w: q.p4.w }
+      );
+    },
+    convertRectFromNode(rect, from, options = {}) {
+      checkGeom(this); need(2, arguments, "'convertRectFromNode'"); checkGeom(from);
+      return this.convertQuadFromNode(DOMQuad.fromRect(rect), from, options);
+    },
+    convertPointFromNode(point, from, options = {}) {
+      checkGeom(this); need(2, arguments, "'convertPointFromNode'"); checkGeom(from);
+      const p = DOMPoint.fromPoint(point), fr = geomBox(from), tr = geomBox(this);
+      return new DOMPoint(p.x + fr.left - tr.left, p.y + fr.top - tr.top, p.z, p.w);
+    },
+  };
+  for (const C of [Text, Element, CSSPseudoElement, Document])
+    for (const [k, fn] of Object.entries(geomMethods))
+      _defProp(C.prototype, k, { value: fn, writable: true, configurable: true, enumerable: true });
+}
 
 // -- caches a page keeps of responses, in memory for as long as it lives
 const cacheStores = new Map();
@@ -403,10 +534,17 @@ class Cache {
     const r = req instanceof Request ? req : new Request(cacheKey(req));
     if (r.method !== 'GET') return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Request method '" + r.method + "' is unsupported"));
     if (!/^https?:/.test(r.url)) return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Request scheme '" + r.url.split(':')[0] + "' is unsupported"));
-    return res.arrayBuffer().then(body => { const k = cacheKey(r); m.delete(k); m.set(k, { req: r, res: new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }) }); });
+    const storedReq = new Request(r.url, {
+      method: r.method, headers: r.headers,
+      mode: r.mode === 'navigate' ? 'same-origin' : r.mode,
+      credentials: r.credentials, cache: r.cache, redirect: r.redirect,
+      referrer: r.referrer, referrerPolicy: r.referrerPolicy,
+      integrity: r.integrity, keepalive: r.keepalive, signal: null,
+    });
+    return res.arrayBuffer().then(body => { const k = cacheKey(r); m.delete(k); m.set(k, { req: storedReq, res: new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }) }); });
   }
   delete(req, options) { const m = navOwn(this, Cache).map; const k = cacheKey(req); const had = m.delete(k); return Promise.resolve(had); }
-  keys(req) { const m = navOwn(this, Cache).map; return Promise.resolve([...m.entries()].filter(([k]) => req === undefined || k === cacheKey(req)).map(([, e]) => e.req)); }
+  keys(req) { const m = navOwn(this, Cache).map; return Promise.resolve([...m.entries()].filter(([k]) => req === undefined || k === cacheKey(req)).map(([, e]) => e.req.clone())); }
 }
 tag(Cache, 'Cache');
 class CacheStorage {
@@ -422,29 +560,92 @@ const caches_ = navMade(CacheStorage);
 getter('caches', () => { if (!G.isSecureContext) throw new DOMException('Cache storage is disabled because the context is not secure.', 'SecurityError'); return caches_; });
 
 // -- cookies, read and written asynchronously
-const cookieList = () => (document.cookie ? document.cookie.split('; ').map(c => { const i = c.indexOf('='); return i < 0 ? { name: '', value: c } : { name: c.slice(0, i), value: c.slice(i + 1) }; }) : []);
-class CookieStore extends EventTarget {
+const cookieList = () => (G.document && document.cookie ? document.cookie.split('; ').map(c => { const i = c.indexOf('='); return i < 0 ? { name: '', value: c } : { name: c.slice(0, i), value: c.slice(i + 1) }; }) : []);
+class CookieChangeEvent extends Event {
+  constructor(type, eventInitDict = {}) {
+    need(1, arguments, "'CookieChangeEvent'");
+    super(type, eventInitDict);
+    const d = eventInitDict && typeof eventInitDict === 'object' ? eventInitDict : {};
+    NAV.set(this, {
+      changed: Object.freeze(d.changed ? [...d.changed] : []),
+      deleted: Object.freeze(d.deleted ? [...d.deleted] : []),
+    });
+  }
+  get changed() { return navOwn(this, CookieChangeEvent).changed; }
+  get deleted() { return navOwn(this, CookieChangeEvent).deleted; }
+}
+tag(CookieChangeEvent, 'CookieChangeEvent');
+class CookieStoreManager {
   constructor() { illegal(); }
-  get(name) { navOwn(this, CookieStore); const n = name && typeof name === 'object' ? name.name : name; return Promise.resolve(cookieList().find(c => n === undefined || c.name === str(n)) || null); }
-  getAll(name) { navOwn(this, CookieStore); const n = name && typeof name === 'object' ? name.name : name; return Promise.resolve(cookieList().filter(c => n === undefined || c.name === str(n))); }
-  set(name, value) {
-    navOwn(this, CookieStore);
-    const o = name && typeof name === 'object' ? name : { name, value };
-    let s = `${str(o.name)}=${str(o.value)}`;
-    if (o.expires != null) s += `; expires=${new Date(o.expires).toUTCString()}`;
-    if (o.domain) s += `; domain=${o.domain}`;
-    s += `; path=${o.path || '/'}`;
-    if (o.sameSite) s += `; samesite=${o.sameSite}`;
-    if (o.partitioned) s += '; partitioned';
-    document.cookie = s;
+  subscribe(subscriptions) {
+    if (!navIs(this, CookieStoreManager)) return Promise.reject(new TypeError('Illegal invocation'));
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'subscribe' on 'CookieStoreManager': 1 argument required, but only 0 present."));
+    const s = NAV.get(this);
+    try { for (const sub of subscriptions) s.subs.push({ name: sub.name, url: sub.url }); } catch (e) { return Promise.reject(e); }
     return Promise.resolve();
   }
-  delete(name) { navOwn(this, CookieStore); const o = name && typeof name === 'object' ? name : { name }; document.cookie = `${str(o.name)}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=${o.path || '/'}${o.domain ? '; domain=' + o.domain : ''}`; return Promise.resolve(); }
+  getSubscriptions() {
+    if (!navIs(this, CookieStoreManager)) return Promise.reject(new TypeError('Illegal invocation'));
+    return Promise.resolve([...NAV.get(this).subs]);
+  }
+  unsubscribe(subscriptions) {
+    if (!navIs(this, CookieStoreManager)) return Promise.reject(new TypeError('Illegal invocation'));
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'unsubscribe' on 'CookieStoreManager': 1 argument required, but only 0 present."));
+    const s = NAV.get(this);
+    try {
+      const rem = [...subscriptions];
+      s.subs = s.subs.filter(x => !rem.some(r => r.name === x.name && r.url === x.url));
+    } catch (e) { return Promise.reject(e); }
+    return Promise.resolve();
+  }
+}
+tag(CookieStoreManager, 'CookieStoreManager');
+K.makeCookieStoreManager = () => navMade(CookieStoreManager, { subs: [] });
+class CookieStore extends EventTarget {
+  constructor() { illegal(); }
+  get(name = undefined) {
+    if (!navIs(this, CookieStore)) return Promise.reject(new TypeError('Illegal invocation'));
+    try {
+      const n = name && typeof name === 'object' ? name.name : name;
+      return Promise.resolve(cookieList().find(c => n === undefined || c.name === str(n)) || null);
+    } catch (e) { return Promise.reject(e); }
+  }
+  getAll(name = undefined) {
+    if (!navIs(this, CookieStore)) return Promise.reject(new TypeError('Illegal invocation'));
+    try {
+      const n = name && typeof name === 'object' ? name.name : name;
+      return Promise.resolve(cookieList().filter(c => n === undefined || c.name === str(n)));
+    } catch (e) { return Promise.reject(e); }
+  }
+  set(name, value = undefined) {
+    if (!navIs(this, CookieStore)) return Promise.reject(new TypeError('Illegal invocation'));
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'set' on 'CookieStore': 1 argument required, but only 0 present."));
+    try {
+      const o = name && typeof name === 'object' ? name : { name, value };
+      let s = `${str(o.name)}=${str(o.value)}`;
+      if (o.expires != null) s += `; expires=${new Date(o.expires).toUTCString()}`;
+      if (o.domain) s += `; domain=${o.domain}`;
+      s += `; path=${o.path || '/'}`;
+      if (o.sameSite) s += `; samesite=${o.sameSite}`;
+      if (o.partitioned) s += '; partitioned';
+      if (G.document) document.cookie = s;
+      return Promise.resolve();
+    } catch (e) { return Promise.reject(e); }
+  }
+  delete(name) {
+    if (!navIs(this, CookieStore)) return Promise.reject(new TypeError('Illegal invocation'));
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'delete' on 'CookieStore': 1 argument required, but only 0 present."));
+    try {
+      const o = name && typeof name === 'object' ? name : { name };
+      if (G.document) document.cookie = `${str(o.name)}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=${o.path || '/'}${o.domain ? '; domain=' + o.domain : ''}`;
+      return Promise.resolve();
+    } catch (e) { return Promise.reject(e); }
+  }
 }
 tag(CookieStore, 'CookieStore');
 onHandlers(CookieStore.prototype, ['change']);
 const cookieStore_ = navMade(CookieStore, {}, Object.setPrototypeOf(new EventTarget(), CookieStore.prototype));
-getter('cookieStore', () => cookieStore_);
+Object.defineProperty(G, 'cookieStore', Object.getOwnPropertyDescriptor({ get cookieStore() { if (this !== undefined && this !== null && this !== G) throw new TypeError('Illegal invocation'); return cookieStore_; } }, 'cookieStore'));
 
 // -- trusted types: policies make the strings they say they make
 const TT = new WeakMap();
@@ -517,5 +718,37 @@ expose('webkitCancelAnimationFrame', G.cancelAnimationFrame);
 // What only a secure context has.
 const navInsecure = () => {
   for (const k of ['clipboard', 'credentials', 'storage', 'locks', 'mediaDevices', 'userAgentData', 'wakeLock', 'getInstalledRelatedApps', 'registerProtocolHandler', 'unregisterProtocolHandler', 'setAppBadge', 'clearAppBadge', 'requestMediaKeySystemAccess']) delete Navigator.prototype[k];
-  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
+  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'GeolocationPosition', 'GeolocationCoordinates', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'CookieStoreManager', 'CookieChangeEvent', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
+};
+
+// WorkerNavigator omits Window-only navigator members such as vendor, productSub and geolocation.
+K.setupWorkerNavigator = secure => {
+  class WorkerNavigator {
+    constructor() { illegal(); }
+    get userAgent() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; }
+    get appVersion() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return this.userAgent.slice(8); }
+    get platform() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Linux x86_64'; }
+    get product() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Gecko'; }
+    get appName() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Netscape'; }
+    get appCodeName() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Mozilla'; }
+    get language() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'en-US'; }
+    get languages() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return Object.freeze(['en-US']); }
+    get onLine() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return !K.offline; }
+    get hardwareConcurrency() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 4; }
+    get deviceMemory() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 8; }
+    get webdriver() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return true; }
+  }
+  const extra = {
+    connection: navObject('connection', () => navMade(NetworkInformation, {}, Object.setPrototypeOf(new EventTarget(), NetworkInformation.prototype)), WorkerNavigator),
+    permissions: navObject('permissions', () => navMade(Permissions), WorkerNavigator),
+    mediaCapabilities: navObject('mediaCapabilities', () => navMade(MediaCapabilities), WorkerNavigator),
+  };
+  if (secure) {
+    extra.userAgentData = navObject('uad', () => navMade(NavigatorUAData), WorkerNavigator);
+    extra.storage = navObject('storage', () => navMade(StorageManager), WorkerNavigator);
+    extra.locks = navObject('locks', () => navMade(LockManager), WorkerNavigator);
+  }
+  getters(WorkerNavigator.prototype, extra);
+  tag(WorkerNavigator, 'WorkerNavigator');
+  return Object.create(WorkerNavigator.prototype);
 };

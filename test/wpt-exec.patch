@@ -13,17 +13,46 @@
        globalThis.__ks_wpt_result = {
 +        initialPath,
          harness: {
-@@ -726,3 +731,3 @@
+@@ -505,6 +510,27 @@
+ async function waitForReftestReady(page, deadline) {
++  // Match WPT's test-wait.js. Some tests start their mutation only once
++  // the harness reports the initial render. Signal once per navigation.
++  let first = true;
+   while (Date.now() < deadline) {
+     let waiting = false;
+     try {
+-      waiting = await page.evaluate(`document.documentElement.classList.contains("reftest-wait")`);
++      waiting = await page.evaluate(async (first) => {
++        const root = document.documentElement;
++        const pending = () => root.classList.contains("reftest-wait");
++        const paints = () => new Promise(resolve =>
++          requestAnimationFrame(() => requestAnimationFrame(resolve)));
++        if (first) {
++          if (!pending()) return false;
++          if (document.readyState !== "complete")
++            await new Promise(resolve => addEventListener("load", resolve, { once: true }));
++          await document.fonts?.ready;
++          await paints();
++          if (!pending()) return false;
++          root.dispatchEvent(new Event("TestRendered", { bubbles: true }));
++        }
++        if (pending()) return true;
++        await paints();
++        return pending();
++      }, first);
++      first = false;
+     } catch {
+@@ -726,3 +752,3 @@
 
 -async function runCrashTest(page, testPath, deadline) {
 +async function runCrashTest(page, testPath, deadline, departed) {
    const probe = `(() => {
-@@ -730,3 +735,3 @@
+@@ -730,3 +756,3 @@
      return { waiting: !!de && de.classList.contains("test-wait"),
 -             path: location.pathname };
 +             path: location.pathname, url: location.href, ready: document.readyState };
    })()`;
-@@ -738,2 +743,8 @@
+@@ -738,2 +764,8 @@
      } catch (e) {
 +      // The old context can disappear between goto and the first probe.
 +      // Only a successful probe in a live document can finish the test.
@@ -32,7 +61,7 @@
 +        continue;
 +      }
        return {
-@@ -741,2 +752,10 @@
+@@ -741,2 +773,10 @@
          reason: `page unreachable: ${e.message}`,
 +        subtests: [],
 +        source: "crashtest",
@@ -43,7 +72,7 @@
 +        actual: "PASS",
 +        reason: "crashtest: test document finished before navigation, replacement responsive",
          subtests: [],
-@@ -822,2 +841,7 @@
+@@ -822,2 +862,7 @@
    page.on("pageerror", onPageError);
 +  const marker = isCrashTest ? crypto.randomUUID() : null;
 +  let departed = false;
@@ -51,7 +80,7 @@
 +    if (msg.type() === "debug" && msg.text() === marker) departed = true;
 +  };
    let outcome;
-@@ -837,3 +861,19 @@
+@@ -837,3 +882,19 @@
        } catch {}
 -      await page.goto(url, { timeout: timeoutMs }).catch(() => {});
 +      // A crashtest may finish by navigating away. Record readiness in the
@@ -72,19 +101,19 @@
 +      await page.goto(url, { timeout: timeoutMs }).catch(() => { navigated = false; });
 +      if (hook) await page.removeScriptToEvaluateOnNewDocument(hook.identifier);
        lap("gotoMs");
-@@ -849,3 +889,3 @@
+@@ -849,3 +910,3 @@
        if (isCrashTest) {
 -        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs);
 +        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs, () => navigated && departed);
          lap("crashPollMs");
-@@ -883,3 +923,4 @@
+@@ -883,3 +944,4 @@
 -          // Reused pages may retain an old #log; reject readable pathname mismatches only.
 -          if (livePath && livePath !== testUrlPath) {
 +          // A harness may call pushState before completion. Only a hook
 +          // installed on this test's original path can attest to that.
 +          if (livePath && livePath !== testUrlPath && scraped.value.initialPath !== testUrlPath) {
            } else {
-@@ -902,2 +943,3 @@
+@@ -902,2 +964,3 @@
    } finally {
 +    if (isCrashTest) page.off("console", onConsole);
      page.off("pageerror", onPageError);

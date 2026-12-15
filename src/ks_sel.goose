@@ -33,7 +33,7 @@ const PS_OPTIONAL: i64 = 13; const PS_READ_ONLY: i64 = 14; const PS_READ_WRITE: 
 const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64 = 19; const PS_OPEN: i64 = 20;
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
 const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30; const PS_FOCUS_VISIBLE: i64 = 31;
-const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33;
+const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33; const PS_VISITED: i64 = 34;
 
 var ever_parsed_host: bool = false;
 
@@ -59,8 +59,12 @@ fn sp_ws(es: const Es&, sp: SelP&) -> bool {
     }
     return sp.pos > st;
 }
-fn is_css_ident_start(c: i64) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80 || c == '\\'; }
+fn is_css_non_ascii_ident(c: i64) -> bool {
+    return c >= 0x80;
+}
+fn is_css_ident_start(c: i64) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '\\' || c == 0 || (c >= 0x80 && is_css_non_ascii_ident(c)); }
 fn is_css_ident(c: i64) -> bool { return is_css_ident_start(c) || (c >= '0' && c <= '9') || c == '-'; }
+fn is_css_nl(c: i64) -> bool { return c == 10 || c == 12 || c == 13; }
 fn css_hex(c: i64) -> i64 {
     if c >= '0' && c <= '9' { return c - '0'; }
     if c >= 'a' && c <= 'f' { return c - 'a' + 10; }
@@ -78,13 +82,19 @@ fn sp_escape(es: const Es&, sp: SelP&, out: u16[>..]&) {
     }
     if n > 0 {
         let c = sp_unit(es, sp, 0);
-        if c == 32 || c == 9 || c == 10 { sp.pos += 1; }
+        if c == 32 || c == 9 || c == 10 || c == 12 || c == 13 {
+            sp.pos += 1;
+            if c == 13 && sp_unit(es, sp, 0) == 10 { sp.pos += 1; }
+        }
         if v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) { v = 0xFFFD; }
         push_cp(out, v);
         return;
     }
     let c = sp_unit(es, sp, 0);
-    if c >= 0 { out.push(c as u16); sp.pos += 1; }
+    if c < 0 { out.push(0xFFFD as u16); return; }
+    sp.pos += 1;
+    if c == 0 { out.push(0xFFFD as u16); return; }
+    out.push(c as u16);
 }
 // Identifier as an atom, or -1.
 fn sp_ident(es: Es&, sp: SelP&, lower: bool) -> i64 {
@@ -96,7 +106,8 @@ fn sp_name(es: Es&, sp: SelP&, lower: bool, class_name: bool) -> i64 {
     if c0 == '-' {
         let c1 = sp_unit(es, sp, 1);
         if !is_css_ident_start(c1) && c1 != '-' { return -1; }
-    } else if !is_css_ident_start(c0) { return -1; }
+        if c1 == '\\' && is_css_nl(sp_unit(es, sp, 2)) { return -1; }
+    } else if !is_css_ident_start(c0) || (c0 == '\\' && is_css_nl(sp_unit(es, sp, 1))) { return -1; }
     sp_ident_rest(es, sp, b, lower);
     if class_name {
         let id = traced_atom(es, b[..]);
@@ -109,9 +120,16 @@ fn sp_ident_rest(es: const Es&, sp: SelP&, b: u16[>..]&, lower: bool) {
     loop {
         let c = sp_unit(es, sp, 0);
         if c < 0 || !is_css_ident(c) { break; }
+        if c == '\\' {
+            if is_css_nl(sp_unit(es, sp, 1)) { break; }
+            sp.pos += 1;
+            sp_escape(es, sp, b);
+            continue;
+        }
         sp.pos += 1;
-        if c == '\\' { sp_escape(es, sp, b); continue; }
-        if lower && c >= 'A' && c <= 'Z' { b.push((c + 32) as u16); } else { b.push(c as u16); }
+        if c == 0 { b.push(0xFFFD as u16); }
+        else if lower && c >= 'A' && c <= 'Z' { b.push((c + 32) as u16); }
+        else { b.push(c as u16); }
     }
 }
 fn sp_string(es: Es&, sp: SelP&) -> i64 {
@@ -290,11 +308,12 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
     if str_eq_ascii(es, n, "valid") { return PS_VALID; }
     if str_eq_ascii(es, n, "user-invalid") { return PS_USER_INVALID; }
     if str_eq_ascii(es, n, "invalid") { return PS_INVALID; }
-    if str_eq_ascii(es, n, "visited") || str_eq_ascii(es, n, "fullscreen")
+    if str_eq_ascii(es, n, "visited") { return PS_VISITED; }
+    if str_eq_ascii(es, n, "fullscreen")
         || str_eq_ascii(es, n, "autofill") || str_eq_ascii(es, n, "playing") || str_eq_ascii(es, n, "paused") { return PS_NEVER; }
     if str_eq_ascii(es, n, "tool-form-active") || str_eq_ascii(es, n, "tool-submit-active") { return PS_TOOL; }
     if str_eq_ascii(es, n, "target") { return PS_TARGET; }
-    if str_eq_ascii(es, n, "target-within") || str_eq_ascii(es, n, "picture-in-picture") { return PS_NEVER; }
+    if str_eq_ascii(es, n, "target-within") || str_eq_ascii(es, n, "picture-in-picture") || str_eq_ascii(es, n, "current") { return PS_NEVER; }
     return -1;
 }
 fn is_pseudo_el(es: const Es&, n: i64) -> bool {
@@ -305,10 +324,12 @@ fn is_pseudo_el(es: const Es&, n: i64) -> bool {
 fn sel_after_pe(es: const Es&, pe: i64, c: i64) -> bool {
     if str_eq_ascii(es, pe, "picker") && str_eq_ascii(es, c, "popover-open") { return false; }
     if str_eq_ascii(es, pe, "part") || pe_starts(es, pe, "-webkit-") || pe_starts(es, pe, "scroll-") || pe_starts(es, pe, "picker") { return true; }
-    if str_eq_ascii(es, pe, "file-selector-button") || str_eq_ascii(es, pe, "placeholder") || str_eq_ascii(es, pe, "details-content") || str_eq_ascii(es, pe, "checkmark") || str_eq_ascii(es, pe, "cue") { return true; }
+    if str_eq_ascii(es, pe, "file-selector-button") || str_eq_ascii(es, pe, "placeholder") || str_eq_ascii(es, pe, "details-content") || str_eq_ascii(es, pe, "checkmark") || str_eq_ascii(es, pe, "cue") {
+        return str_eq_ascii(es, c, "hover") || str_eq_ascii(es, c, "active") || str_eq_ascii(es, c, "focus") || str_eq_ascii(es, c, "focus-visible") || str_eq_ascii(es, c, "focus-within") || str_eq_ascii(es, c, "enabled") || str_eq_ascii(es, c, "disabled") || str_eq_ascii(es, c, "state") || str_eq_ascii(es, c, "window-inactive") || str_eq_ascii(es, c, "horizontal") || str_eq_ascii(es, c, "vertical") || str_eq_ascii(es, c, "is") || str_eq_ascii(es, c, "where") || str_eq_ascii(es, c, "not") || str_eq_ascii(es, c, "past") || str_eq_ascii(es, c, "future") || str_eq_ascii(es, c, "popover-open") || str_eq_ascii(es, c, "open");
+    }
     if pe_starts(es, pe, "view-transition-") { return str_eq_ascii(es, c, "only-child"); }
     if str_eq_ascii(es, pe, "selection") { return str_eq_ascii(es, c, "window-inactive"); }
-    return str_eq_ascii(es, pe, "search-text") && str_eq_ascii(es, c, "current");
+    return str_eq_ascii(es, pe, "search-text") && (str_eq_ascii(es, c, "current") || str_eq_ascii(es, c, "not"));
 }
 fn pe_starts(es: const Es&, s: i64, t: const u8[:]) -> bool {
     let x = es.strs[s];
@@ -528,7 +549,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 else if es.sel_ns_any >= 0 { sp_simple(es, SK_NS, es.sel_ns_any, 0, 0, 0); }
                 sp_simple(es, SK_UNIV, 0, 0, 0, 0);
             }
-            else if (u == '#' || u == '.' || u == '[' || u == '&') && pe >= 0 { sp.err = true; return -1; }
+            else if (u == '#' || u == '.' || u == '[' || u == '&') && (pe >= 0 || comb == 'p') { sp.err = true; return -1; }
             else if u == '#' {
                 sp.pos += 1;
                 let id = sp_ident(es, sp, false);
@@ -608,26 +629,43 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 let func = sp_unit(es, sp, 0) == '(';
                 if func { sp.pos += 1; }
                 if comb == 's' && !dbl && !is_pseudo_el(es, nm) { sp.err = true; return -1; }
-                if pe >= 0 && !dbl && !sel_after_pe(es, pe, nm) { if func { sp_skip_paren(es, sp); } sp.err = true; return -1; }
-                if pe >= 0 && dbl && (str_eq_ascii(es, nm, "column") || str_eq_ascii(es, pe, "column") && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
-                if dbl && func && str_eq_ascii(es, nm, "slotted") {
-                    // from an element to the slot it is in
-                    if comb == 's' || pe >= 0 || sp.mode & 4 != 0 { sp.err = true; return -1; }
-                    let mode = sp.mode;
-                    sp.mode = mode | 6;
-                    let l = sel_parse_list(es, sp, true, false, false);
-                    sp.mode = mode;
-                    if sp.err || es.sel[l] != 1 { sp.err = true; return -1; }
-                    spec += sel_max_spec(es, l) + 1;
+                if pe >= 0 && !dbl && (!sel_after_pe(es, pe, nm) || (func && str_eq_ascii(es, nm, "current"))) { if func { sp_skip_paren(es, sp); } sp.err = true; return -1; }
+                let pe_col = pe >= 0 && (str_eq_ascii(es, pe, "column") || str_eq_ascii(es, pe, "before::column") || str_eq_ascii(es, pe, "after::column"));
+                if pe >= 0 && dbl && (str_eq_ascii(es, nm, "column") && pe != W_BEFORE && pe != W_AFTER || pe_col && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
+                let part = dbl && func && str_eq_ascii(es, nm, "part");
+                if part || dbl && func && str_eq_ascii(es, nm, "slotted") {
+                    // Match the exposed element first, then its slot or host.
+                    if comb == 's' || comb == 'p' || pe >= 0 || sp.mode & 4 != 0 { sp.err = true; return -1; }
                     if es.ktmp.len == smark { sp_simple(es, SK_UNIV, 0, 0, 0, 0); }
                     let k = es.ktmp.len - smark;
                     let soff = es.sel.len;
                     for i in k { es.sel.push(es.ktmp[smark + i] as i32); }
                     es.ktmp.resize(smark);
                     es.ktmp.push(comb); es.ktmp.push(soff); es.ktmp.push(k / 5);
-                    comb = 's';
                     smark = es.ktmp.len;
-                    sp_simple(es, SK_IS, l, 0, 0, 0);
+                    spec += 1;
+                    if part {
+                        comb = 'p';
+                        sp_ws(es, sp);
+                        loop {
+                            let name = sp_ident(es, sp, false);
+                            if name < 0 { sp.err = true; return -1; }
+                            // Every name must occur in the same part token list.
+                            sp_simple(es, SK_ATTR, nm, '~', name, nm * 256);
+                            let separated = sp_ws(es, sp);
+                            if sp_unit(es, sp, 0) == ')' { sp.pos += 1; break; }
+                            if !separated { sp.err = true; return -1; }
+                        }
+                    } else {
+                        comb = 's';
+                        let mode = sp.mode;
+                        sp.mode = mode | 6;
+                        let l = sel_parse_list(es, sp, true, false, false);
+                        sp.mode = mode;
+                        if sp.err || es.sel[l] != 1 { sp.err = true; return -1; }
+                        spec += sel_max_spec(es, l);
+                        sp_simple(es, SK_IS, l, 0, 0, 0);
+                    }
                 }
                 else if dbl || (!func && is_pseudo_el(es, nm)) {
                     var target = nm;
@@ -643,7 +681,17 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }
-                    pe = target;
+                    if pe >= 0 {
+                        let ok_pair = ((pe == W_BEFORE || pe == W_AFTER) && (str_eq_ascii(es, nm, "marker") || str_eq_ascii(es, nm, "column"))) ||
+                            ((str_eq_ascii(es, pe, "column") || str_eq_ascii(es, pe, "before::column") || str_eq_ascii(es, pe, "after::column")) && str_eq_ascii(es, nm, "scroll-marker")) ||
+                            (str_eq_ascii(es, pe, "details-content") && (nm == W_BEFORE || nm == W_AFTER));
+                        if !ok_pair { sp.err = true; return -1; }
+                        let u0 = es.units.len;
+                        units_add(es, pe);
+                        units_ascii(es, "::");
+                        units_add(es, target);
+                        pe = intern(es, str_from_tail(es, u0));
+                    } else { pe = target; }
                     // ::highlight(*) has zero specificity.
                     if target != nm || !str_eq_ascii(es, nm, "highlight") { spec += 1; }
                 }
@@ -781,7 +829,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         if comb == '+' || comb == '~' { es.sx_sib = true; }
         if es.sx_struct != struct0 { es.sx_struct_up = true; }
         if sp.mode & 2 != 0 { sp.err = true; return -1; }
-        if pe >= 0 || es.ktmp[es.ktmp.len - 3] == 's' { sp.err = true; return -1; }
+        if pe >= 0 || es.ktmp[es.ktmp.len - 3] == 'p' || es.ktmp[es.ktmp.len - 3] == 's' { sp.err = true; return -1; }
     }
     let n = (es.ktmp.len - cmark) / 3;
     let off = es.sel.len;
@@ -998,7 +1046,9 @@ fn bl_may(es: Es&, rule: i64) -> bool {
 fn is_css_space(c: i64) -> bool { return c == 32 || c == 9 || c == 10 || c == 13 || c == 12; }
 
 fn sel_attr(es: const Es&, n: i64, lower: i64, op: i64, val: i64, d: i64) -> bool {
-    let html = es.nodes[n].ns == 0;
+    // Connected nodes follow their current document, even after adoption.
+    let html = es.nodes[n].ns == 0 && (!es.has_xml_docs ||
+        (es.nodes[node_root(es, n)].state & (NS_XML_DOC as u16)) == 0);
     var name = lower;
     if !html { name = d / 256; }
     let ci = (d & AS_FOLD) != 0 || ((d & AS_HTML) != 0 && html);
@@ -1146,7 +1196,7 @@ recursive fn sel_nth(es: Es&, n: i64, a: i64, b: i64, kind: i64, of: i64, scope:
 }
 fn is_disableable(es: const Es&, n: i64) -> bool {
     let nm = es.nodes[n].name;
-    return es.nodes[n].ns == 0 && (nm == A_BUTTON || nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA || nm == A_OPTION || nm == A_OPTGROUP || nm == A_FIELDSET);
+    return es.nodes[n].ns == 0 && (nm == A_BUTTON || nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA || nm == A_OPTION || nm == A_OPTGROUP || nm == A_FIELDSET || (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0);
 }
 fn node_disabled(es: const Es&, n: i64) -> bool {
     if !is_disableable(es, n) { return false; }
@@ -1320,10 +1370,12 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         },
         PS_DISABLED => { return node_disabled(es, n); },
         PS_ENABLED => { return is_disableable(es, n) && !node_disabled(es, n); },
-        PS_FOCUS => { return es.focus == n; },
-        PS_FOCUS_VISIBLE => { return es.focus == n && es.focus_seen; },
-        PS_FOCUS_WITHIN => { return es.focus >= 0 && node_contains(es, n, es.focus); },
-        PS_HOVER => { return es.hover >= 0 && node_contains(es, n, es.hover); },
+        PS_ACTIVE => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0; },
+        PS_FOCUS => { return es.focus == n || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
+        PS_FOCUS_VISIBLE => { return (es.focus == n && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
+        PS_FOCUS_WITHIN => { return (es.focus >= 0 && node_contains(es, n, es.focus)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
+        PS_HOVER => { return (es.hover >= 0 && node_contains(es, n, es.hover)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
+        PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
         PS_REQUIRED => { return attr_has(es, n, A_REQUIRED) && (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA); },
         PS_OPTIONAL => { return !attr_has(es, n, A_REQUIRED) && (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA); },
@@ -1335,6 +1387,7 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_ALWAYS => { return true; },
         PS_TOOL => { return (es.nodes[n].state & 128) != 0; },
         PS_TARGET => {
+            if es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 64) != 0 { return true; }
             let t = dict_or(es.targets, node_realm(es, n), -1);
             if t < 0 { return t == -2 - n; }
             let v = attr_get(es, n, A_ID);
@@ -1368,6 +1421,13 @@ fn sel_writable(es: Es&, n: i64) -> bool {
     }
     return false;
 }
+fn sel_editing_host(es: Es&, n: i64) -> bool {
+    if n < 0 || es.nodes[n].kind != NK_ELEMENT { return false; }
+    let v = attr_get(es, n, atom(es, "contenteditable"));
+    if v < 0 || str_eq_ascii(es, v, "false") { return false; }
+    let p = es.nodes[n].parent;
+    return p < 0 || es.nodes[p].kind != NK_ELEMENT || !sel_writable(es, p);
+}
 // The form's first submit button, or what starts out chosen.
 fn sel_default(es: Es&, n: i64) -> bool {
     if is_el(es, n, A_OPTION) { return attr_has(es, n, A_SELECTED); }
@@ -1400,19 +1460,73 @@ fn sel_range(es: Es&, n: i64) -> i64 {
     return 1;
 }
 fn has_dash(es: const Es&, id: i64) -> bool { for c in str_units(es, id) { if c == '-' { return true; } } return false; }
+// Extract a single pragma/header Content-Language tag (HTML §4.2.5.3).
+fn parse_lang_tag(es: Es&, id: i64, allow_comma: bool) -> i64 {
+    let s = es.strs[id];
+    var i = 0;
+    while i < s.len && is_css_space(es.units[s.start + i]) { i += 1; }
+    var j = i;
+    while j < s.len && !is_css_space(es.units[s.start + j]) && es.units[s.start + j] != ',' { j += 1; }
+    if j == i { return -1; }
+    if !allow_comma {
+        var k = j;
+        while k < s.len && is_css_space(es.units[s.start + k]) { k += 1; }
+        if k < s.len { return -1; }
+    }
+    var b: u16[>..] = [];
+    for k in i..j { b.push(es.units[s.start + k]); }
+    return atom_units(es, b[..]);
+}
 // The language of an element against a :lang() list.
 fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
     let a_lang = atom(es, "lang");
-    let a_xml = atom(es, "xml:lang");
     var v: i64 = -1;
     var c = n;
+    var doc: i64 = -1;
     while c >= 0 && v < 0 {
+        if es.nodes[c].kind == NK_DOCUMENT { doc = c; break; }
         if es.nodes[c].kind == NK_ELEMENT {
-            let a = attr_find(es, c, a_xml);
-            if a >= 0 && es.attrs[a].ns == 5 { v = es.attrs[a].val; }
-            if v < 0 { v = attr_get(es, c, a_lang); }
+            var a = es.nodes[c].attr;
+            while a >= 0 {
+                if es.attrs[a].ns == 5 {
+                    let s = es.strs[es.attrs[a].name];
+                    var lo = 0;
+                    for j in s.len { if es.units[s.start + j] == ':' { lo = j + 1; break; } }
+                    if s.len - lo == 4 && es.units[s.start + lo] == 'l' && es.units[s.start + lo + 1] == 'a' && es.units[s.start + lo + 2] == 'n' && es.units[s.start + lo + 3] == 'g' {
+                        v = es.attrs[a].val;
+                        break;
+                    }
+                }
+                a = es.attrs[a].next;
+            }
+            if v < 0 && es.nodes[c].ns == 0 {
+                a = es.nodes[c].attr;
+                while a >= 0 {
+                    if es.attrs[a].ns == 0 && es.attrs[a].name == a_lang { v = es.attrs[a].val; break; }
+                    a = es.attrs[a].next;
+                }
+            }
         }
         if es.nodes[c].parent < 0 { c = nd_host(es, c); } else { c = es.nodes[c].parent; }
+    }
+    if v < 0 && doc >= 0 {
+        let a_he = atom(es, "http-equiv");
+        let a_ct = atom(es, "content");
+        var m = node_next(es, doc, doc);
+        while m >= 0 {
+            if is_el(es, m, A_META) {
+                let he = attr_get(es, m, a_he);
+                if he >= 0 && str_is_fold(es, he, "content-language") {
+                    let ct = attr_get(es, m, a_ct);
+                    if ct >= 0 {
+                        let parsed = parse_lang_tag(es, ct, false);
+                        if parsed >= 0 { v = parsed; break; }
+                    }
+                }
+            }
+            m = node_next(es, m, doc);
+        }
+        if v < 0 && doc == es.doc && es.doc_lang >= 0 { v = es.doc_lang; }
     }
     if v < 0 { return false; }
     for i in es.sel[l] { if lang_matches(es, v, es.sel[l + 1 + i]) { return true; } }
@@ -1479,31 +1593,51 @@ fn dir_apart(es: Es&, n: i64) -> bool {
     let nm = es.nodes[n].name;
     return nm == A_SCRIPT || nm == A_STYLE || nm == A_TEXTAREA || nm == atom(es, "bdi") || has_dir(es, n);
 }
+// First strong character among the assigned nodes of a <slot>, plus whether any were assigned.
+recursive fn slot_text_dir(es: Es&, n: i64) -> i64, bool {
+    let root = node_root(es, n);
+    let host = nd_host(es, root);
+    if host < 0 { return -1, false; }
+    var any = false;
+    if nd_slot_manual(es, root) {
+        let s0 = nd_slot_start(es, n);
+        let sn = nd_slot_len(es, n);
+        for i in sn {
+            let c = es.slot_pool[s0 + i];
+            if c < 0 || c >= es.nodes.len || es.nodes[c].parent != host || nd_slot_node(es, c) != n { continue; }
+            any = true;
+            var d: i64 = -1;
+            if is_text(es.nodes[c].kind) { let v = es.strs[es.nodes[c].data]; d = units_dir(es, v.start, v.start + v.len); }
+            else if es.nodes[c].kind == NK_ELEMENT && !dir_apart(es, c) { d = text_dir(es, c); }
+            if d >= 0 { return d, true; }
+        }
+        return -1, any;
+    }
+    let mine = attr_get(es, n, A_NAME_ATTR);
+    let named = mine >= 0 && es.strs[mine].len > 0;
+    var c = es.nodes[host].first;
+    while c >= 0 {
+        var d: i64 = -1;
+        if is_text(es.nodes[c].kind) { if !named { any = true; let v = es.strs[es.nodes[c].data]; d = units_dir(es, v.start, v.start + v.len); } }
+        else if es.nodes[c].kind == NK_ELEMENT && slot_of(es, c) == n { any = true; if !dir_apart(es, c) { d = text_dir(es, c); } }
+        if d >= 0 { return d, true; }
+        c = es.nodes[c].next;
+    }
+    return -1, any;
+}
 // By what is in n: does it read from right to left?
 recursive fn auto_rtl(es: Es&, n: i64) -> bool {
     es.sx_auto_dir = true;
     if is_el(es, n, A_TEXTAREA) || is_el(es, n, A_INPUT_TAG) {
-        if is_el(es, n, A_INPUT_TAG) && !is_text_control(es, n) && !input_type_is(es, n, "hidden") && !input_type_is(es, n, "submit") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "button") { return false; }
+        if is_el(es, n, A_INPUT_TAG) && ((!is_text_control(es, n) && !input_type_is(es, n, "hidden") && !input_type_is(es, n, "submit") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "button")) ||
+            input_type_is(es, n, "number") || input_type_is(es, n, "date") || input_type_is(es, n, "month") || input_type_is(es, n, "week") || input_type_is(es, n, "time") || input_type_is(es, n, "datetime-local")) { return false; }
         let v = es.strs[control_value(es, n)];
         return units_dir(es, v.start, v.start + v.len) == 1;
     }
     if is_el(es, n, A_SLOT) {
-        let root = node_root(es, n);
-        let host = nd_host(es, root);
-        if host >= 0 {
-            var any = false;
-            let mine = attr_get(es, n, A_NAME_ATTR);
-            let named = mine >= 0 && es.strs[mine].len > 0;
-            var c = es.nodes[host].first;
-            while c >= 0 {
-                var d: i64 = -1;
-                if is_text(es.nodes[c].kind) { if !named { any = true; let v = es.strs[es.nodes[c].data]; d = units_dir(es, v.start, v.start + v.len); } }
-                else if es.nodes[c].kind == NK_ELEMENT && slot_of(es, c) == n { any = true; if !dir_apart(es, c) { d = text_dir(es, c); } }
-                if d >= 0 { return d == 1; }
-                c = es.nodes[c].next;
-            }
-            if any { return false; }
-        }
+        let d, any = slot_text_dir(es, n);
+        if d >= 0 { return d == 1; }
+        if any { return false; }
     }
     return text_dir(es, n) == 1;
 }
@@ -1567,6 +1701,11 @@ fn slot_of(es: Es&, n: i64) -> i64 {
     let p = es.nodes[n].parent;
     if p < 0 || es.nodes[p].kind != NK_ELEMENT || nd_shadow(es, p) < 0 { return -1; }
     let root = nd_shadow(es, p);
+    if nd_slot_manual(es, root) {
+        let s = nd_slot_node(es, n);
+        if s >= 0 && s < es.nodes.len && is_el(es, s, A_SLOT) && node_root(es, s) == root { return s; }
+        return -1;
+    }
     let s = attr_get(es, n, A_SLOT);
     var c = node_next(es, root, root);
     while c >= 0 {
@@ -1594,26 +1733,109 @@ fn sel_hosts(es: const Es&, c: i64, i: i64) -> bool {
     for k in es.sel[c + 5 + i * 3] { if es.sel[simples + k * 5] == SK_HOST { return true; } }
     return false;
 }
+// Does element n expose part name `want` to tree `target_root` (directly or via exportparts)?
+// Returns the shadow host in `target_root`, or -1.
+fn part_exposed_host(es: Es&, n: i64, target_root: i64, want: i64) -> i64 {
+    let part_attr = attr_get(es, n, atom(es, "part"));
+    if part_attr < 0 { return -1; }
+    var host = nd_host(es, node_root(es, n));
+    if host < 0 { return -1; }
+    if node_root(es, host) == target_root {
+        if has_word(es, part_attr, want, false) { return host; }
+        return -1;
+    }
+    var cur: i64[>..] = [];
+    let ps = es.strs[part_attr];
+    var i = ps.start;
+    let pe = ps.start + ps.len;
+    while i < pe {
+        while i < pe && is_css_space(es.units[i] as i64) { i += 1; }
+        let a = i;
+        while i < pe && !is_css_space(es.units[i] as i64) { i += 1; }
+        if i > a { cur.push(atom_units(es, es.units[a..i])); }
+    }
+    if cur.len == 0 { return -1; }
+    let exp_atom = atom(es, "exportparts");
+    var next_names: i64[>..] = [];
+    var depth: i64 = 0;
+    while host >= 0 && node_root(es, host) != target_root && depth < 16 {
+        let ex = attr_get(es, host, exp_atom);
+        if ex < 0 { return -1; }
+        next_names.clear();
+        let xs = es.strs[ex];
+        var p = xs.start;
+        let xe = xs.start + xs.len;
+        while p < xe {
+            var q = p;
+            while q < xe && es.units[q] as i64 != ',' { q += 1; }
+            var sp = SelP { pos: p, end: q };
+            sp_ws(es, sp);
+            let from_start = sp.pos;
+            while sp.pos < sp.end && !is_css_space(es.units[sp.pos] as i64) && es.units[sp.pos] as i64 != ':' { sp.pos += 1; }
+            if sp.pos > from_start {
+                let from_a = atom_units(es, es.units[from_start..sp.pos]);
+                var to_a = from_a;
+                sp_ws(es, sp);
+                if sp.pos < sp.end && es.units[sp.pos] as i64 == ':' {
+                    sp.pos += 1;
+                    sp_ws(es, sp);
+                    let to_start = sp.pos;
+                    while sp.pos < sp.end && !is_css_space(es.units[sp.pos] as i64) && es.units[sp.pos] as i64 != ':' { sp.pos += 1; }
+                    if sp.pos > to_start { to_a = atom_units(es, es.units[to_start..sp.pos]); }
+                    else { to_a = -1; }
+                }
+                if to_a >= 0 {
+                    sp_ws(es, sp);
+                    if sp.pos == sp.end {
+                        for nm in cur { if nm == from_a { next_names.push(to_a); break; } }
+                    }
+                }
+            }
+            p = q + 1;
+        }
+        if next_names.len == 0 { return -1; }
+        cur.clear();
+        for nm in next_names { cur.push(nm); }
+        host = nd_host(es, node_root(es, host));
+        depth += 1;
+    }
+    if host < 0 || node_root(es, host) != target_root { return -1; }
+    for nm in cur { if nm == want { return host; } }
+    return -1;
+}
 // Does element n match complex selector c from compound i leftwards?
 recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     let at = c + 3 + i * 3;
     let comb = es.sel[at];
     let simples = es.sel[at + 1];
     let nsim = es.sel[at + 2];
-    for k in nsim {
-        let sat = simples + k * 5;
-        let sk = es.sel[sat];
-        if sk == SK_TAG {
-            let a = es.sel[sat + 1];
-            if es.nodes[n].ns == 0 { if es.nodes[n].name != a { return false; } }
-            else if es.nodes[n].name != es.sel[sat + 2] { return false; }
-        } else if sk == SK_CLASS && !es.doc_quirks {
-            let a = es.sel[sat + 1];
-            let c0, cn = node_classes(es, n);
-            var ok = false;
-            for j in cn { if es.cls_pool[c0 + j] == a { ok = true; break; } }
-            if !ok { return false; }
-        } else if !sel_simple(es, n, sat, scope) { return false; }
+    var part_host: i64 = -1;
+    if comb == 'p' {
+        let part_atom = atom(es, "part");
+        for k in nsim {
+            let sat = simples + k * 5;
+            if es.sel[sat] == SK_ATTR && es.sel[sat + 1] == part_atom && es.sel[sat + 2] == '~' {
+                let h = part_exposed_host(es, n, es.part_target_root, es.sel[sat + 3]);
+                if h < 0 { return false; }
+                part_host = h;
+            } else if !sel_simple(es, n, sat, scope) { return false; }
+        }
+    } else {
+        for k in nsim {
+            let sat = simples + k * 5;
+            let sk = es.sel[sat];
+            if sk == SK_TAG {
+                let a = es.sel[sat + 1];
+                if es.nodes[n].ns == 0 { if es.nodes[n].name != a { return false; } }
+                else if es.nodes[n].name != es.sel[sat + 2] { return false; }
+            } else if sk == SK_CLASS && !es.doc_quirks {
+                let a = es.sel[sat + 1];
+                let c0, cn = node_classes(es, n);
+                var ok = false;
+                for j in cn { if es.cls_pool[c0 + j] == a { ok = true; break; } }
+                if !ok { return false; }
+            } else if !sel_simple(es, n, sat, scope) { return false; }
+        }
     }
     if i + 1 >= es.sel[c + 2] {
         if comb == 0 { return true; }
@@ -1622,6 +1844,11 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     if scope >= 0 && es.nodes[scope].kind == NK_FRAGMENT && i + 2 == es.sel[c + 2] && (comb == '>' || comb == ' ') && es.sel[at + 5] == 1 && es.sel[es.sel[at + 4]] == SK_PSEUDO && es.sel[es.sel[at + 4] + 1] == PS_SCOPE {
         // below the fragment a query is made in
         return sel_relates(es, n, scope, comb);
+    }
+    if comb == 'p' {
+        let host = if part_host >= 0 { part_host } else { nd_host(es, node_root(es, n)) };
+        es.part_matched_host = host as i32;
+        return host >= 0 && sel_complex(es, host, c, i + 1, scope);
     }
     if comb == 's' {
         var p = slot_of(es, n);
@@ -1643,7 +1870,11 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     }
     if comb == '>' {
         let p = es.nodes[n].parent;
-        return p >= 0 && es.nodes[p].kind == NK_ELEMENT && sel_complex(es, p, c, i + 1, scope);
+        if p >= 0 && es.nodes[p].kind == NK_ELEMENT { return sel_complex(es, p, c, i + 1, scope); }
+        if p >= 0 && es.nodes[p].kind == NK_FRAGMENT && scope >= 0 && nd_host(es, p) == scope {
+            return sel_complex(es, scope, c, i + 1, scope);
+        }
+        return false;
     }
     if comb == '+' {
         let p = prev_el(es, es.nodes[n].prev);
@@ -1662,12 +1893,15 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
         if sel_complex(es, p, c, i + 1, scope) { return true; }
         p = es.nodes[p].parent;
     }
+    if p >= 0 && es.nodes[p].kind == NK_FRAGMENT && scope >= 0 && nd_host(es, p) == scope {
+        return sel_complex(es, scope, c, i + 1, scope);
+    }
     return false;
 }
 recursive fn sel_list_match(es: Es&, n: i64, l: i64, scope: i64) -> bool {
     for i in es.sel[l] {
         let c = es.sel[l + 1 + i];
-        if es.sel[c + 1] < 0 && es.sel[c + 3] != 's' && sel_complex(es, n, c, 0, scope) { return true; }
+        if es.sel[c + 1] < 0 && es.sel[c + 3] != 's' && es.sel[c + 3] != 'p' && sel_complex(es, n, c, 0, scope) { return true; }
     }
     return false;
 }

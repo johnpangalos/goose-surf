@@ -80,7 +80,7 @@ assert.deepEqual(out.filter(x=>x.post&&x.post!=='fetch').map(x=>[x.post,x.data.i
 assert.deepEqual(posts.map(x=>[x.post,x.data.kind,x.data.id,x.data.url,x.data.method]),
   routes.map((path,i)=>['fetch','fetch',i+1,origin+path,i?'GET':'POST']));
 assert.equal(posts[0].data.body,bytes('żółć'));
-assert(posts[0].data.headers.some(([k,v])=>k==='x-fixture'&&v==='yes'));
+assert(posts[0].data.headers.some(([k,v])=>k.toLowerCase()==='x-fixture'&&v==='yes'));
 const replies=out.filter(x=>Object.hasOwn(x,'id'));
 assert.deepEqual(replies.map(x=>x.id),Array.from({length:seq},(_,i)=>i+1));
 assert(replies.every(x=>x.result&&!x.error&&!x.result.exceptionDetails),JSON.stringify(replies));

@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "baselineRelease": "v0.1.0-alpha.1",
+  "loadingPolicy": "docs/loading-policy.md",
+  "revisions": {
+    "upstream": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "wpt": "ed5a113c628a2fe255aad1861b2b6e6c230b1817",
+    "playwright": "e3950d9c140d007bd52853b45813c6274b24e36f",
+    "puppeteer": "a207faf527ce4305b33a6c0f9706b090c21c115e",
+    "test262": "feba3add9e5c6956027c5bf699adc8099688bf70"
+  },
+  "suites": {
+    "wpt": {
+      "testsFile": "tests/wpt-tests.json",
+      "testsSha256": "0f8f352ee06b136b9dd376bb6e340772d41067ad58badb3179b934825bf887cc",
+      "testsCount": 12862,
+      "expectationsFile": "tests/wpt-expectations.json",
+      "expectationsSha256": "f12c4b3478bc9f49830f5de3e0f5b6627a824b4d3cf3a8f7e031f7def41a0969",
+      "patches": {
+        "test/wpt-exec.patch": "802fba67613c1593734c048257541fa2fa33db8a84f7da3b6c1e25cc87b6a782",
+        "test/wpt-testdriver.patch": "88314813c24a86762f07eba243f8f6cded87fe4275d75e284071d601f6d7d6d1",
+        "test/wpt-hosts.mjs": "60ebdc3ef9e3172242c6bb3d15f34939157c29c0d4050db009d5e9aa2c3b4fc1"
+      },
+      "defaultWorkers": 5,
+      "defaultTimeoutMs": 31000,
+      "firstAttemptFlag": "ONCE=1",
+      "hosts": {
+        "nodeBaseline": {
+          "adapter": "Node host (host/ks-serve.mjs) with packaged ks-engine and test/wpt-hosts.mjs",
+          "supportsWebPlatformTestDomains": true,
+          "preservesLoadingPolicy": true
+        },
+        "nativeLoopback": {
+          "adapter": "Packaged native host (KS_HOST=out/ks-serve)",
+          "supportsWebPlatformTestDomains": false,
+          "unavailableRouting": [
+            "test/wpt-hosts.mjs DNS override for *.web-platform.test and *.not-web-platform.test",
+            "self-signed WPT HTTPS certificate bypass (NODE_TLS_REJECT_UNAUTHORIZED=0)"
+          ],
+          "supportedFixtures": "Loopback HTTP fixtures on 127.0.0.1:8000 (WPT_HOST=127.0.0.1)",
+          "preservesLoadingPolicy": true
+        }
+      }
+    },
+    "playwright": {
+      "testsFile": "tests/pw-tests.json",
+      "testsSha256": "be8ae00fe1e134fcfeda1baffa090c242fc76bc3b179a025c91e67fa46a1fa22",
+      "specsCount": 123,
+      "casesCount": 2460,
+      "expectationsFile": "tests/pw-expectations.json",
+      "expectationsSha256": "3f75ad2471f5ae97ff3a9aa5c60a071905bb8b3c114eb4d5e715be2a00c5955a",
+      "defaultWorkers": 4,
+      "defaultTimeoutMs": 30000
+    },
+    "puppeteer": {
+      "testsFile": "tests/pptr-tests.json",
+      "testsSha256": "2703daf23436b658a33a668102d328247062fd44a9dca707b1259c1f9aa44618",
+      "specsCount": 10,
+      "expectationsFile": "tests/pptr-expectations.json",
+      "expectationsSha256": "e25a9faec80e2b86ee0704389f2e3a23b7cc35f44419ffebf09f6078176d0dbe",
+      "defaultRetries": 0
+    },
+    "intl402": {
+      "directory": "test/intl402",
+      "selection": "Positive synchronous Intl scripts outside the standalone Temporal subtree",
+      "expectedCount": 1353,
+      "defaultIncludes": [
+        "harness/assert.js",
+        "harness/sta.js"
+      ],
+      "excludeFlags": [
+        "async",
+        "module",
+        "raw",
+        "CanBlockIsFalse",
+        "noStrict"
+      ],
+      "excludeNegative": true,
+      "excludeFixtures": true,
+      "excludePatterns": [
+        "^intl402/Temporal/",
+        "_FIXTURE.js$"
+      ]
+    }
+  }
+}

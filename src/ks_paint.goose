@@ -1755,6 +1755,7 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
             was = q.st;
             draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p);
         }
+        if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
         first = false;
         p = q.parent;
@@ -1772,6 +1773,7 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
             while b >= 0 {
                 if b == owner { return i; }
                 let q = es.boxes[b];
+                if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
                 if q.out != 0 || q.kind != BX_INLINE && q.kind != BX_TEXT && q.inl { break; }
                 b = q.parent;
             }
@@ -2115,16 +2117,18 @@ fn paint_item(es: Es&, d: DItem) {
         let hi = if es.hi_spans.len > 0 { dict_or(es.hi_at, q.node, -1) } else { -1 };
         if (hi >= 0 || sz > sa) && draw_highlights(es, d.f, hi, x, y, sa, sz) { return; }
         if sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
+        let text_st = if f.st >= 0 && style_face(es, q.st) == style_face(es, es.boxes[d.box].st) && s_fs(es, q.st) == s_fs(es, es.boxes[d.box].st) { f.st as i64 } else { q.st };
+        let text_col = if f.st >= 0 && s_color_own(es, q.st) == s_color_own(es, es.boxes[d.box].st) { s_color_own(es, f.st as i64) } else { s_color_own(es, text_st) };
         if q.vertical_stack {
             draw_text_shadows(es, f, q.ax + f.base, y);
-            draw_oriented_run(es, q.st, f, q.ax + f.base, y, s_color_own(es, q.st));
+            draw_oriented_run(es, text_st, f, q.ax + f.base, y, text_col);
             return;
         }
         // justified spaces and letters carry their own widths
         if es.record_spans && sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { es.span_failed = true; return; }
         draw_text_shadows(es, f, x, q.ay + f.base);
         draw_lines(es, d.f, x, false);
-        draw_text(es, q.st, f.s, f.n, x, q.ay + f.base, s_color_own(es, q.st), 1.0, 0.0);
+        draw_text(es, text_st, f.s, f.n, x, q.ay + f.base, text_col, 1.0, 0.0);
         draw_lines(es, d.f, x, true);
         return;
     }
@@ -2169,6 +2173,16 @@ fn paint_item(es: Es&, d: DItem) {
         if shown { draw_image(es, d.box, shown); }
         else if drawing { draw_drawing(es, d.box, drawing); }
         else if es.nodes[q.node].ns == 1 { svg_box_draw(es, d.box); }
+        else if content_is_image(es, q.st) {
+            let cv = sv(es, q.st, X_CONTENT);
+            let s = es.strs[cv.s];
+            let mark = es.vt.len;
+            css_tokens(es, s.start, s.start + s.len);
+            let pic = if es.vt.len > mark { pic_of(es, es.vt[mark]) } else { Pic { k: 0 } };
+            es.vt.resize(mark);
+            if pic.k == 1 { draw_image(es, d.box, pic.img); }
+            else if pic.k == 2 { draw_drawing(es, d.box, pic.node); }
+        }
         else { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {
             var at = dict_or(es.hi_at, q.node, -1);
@@ -2230,6 +2244,9 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     let q = es.boxes[b];
     let cw = q.w - hedge(es, b); let ch = q.h - vedge(es, b);
     if cw <= 0.0 || ch <= 0.0 { return; }
+    let prev_view = es.svg_view_node;
+    let frag = es.node_svg_frag.get(q.node);
+    es.svg_view_node = if frag { svg_view_el(es, n, frag) } else { -1 };
     let iw, ih, r = svg_size(es, n);
     var w = iw; var h = ih;
     if w <= 0.0 { w = 300.0; if r > 0.0 && h > 0.0 { w = h * r; } }
@@ -2244,7 +2261,7 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
         tw = w * k; th = h * k;
     }
     let pw = max(1, r0(tw * es.p_s) as! i64); let ph = max(1, r0(th * es.p_s) as! i64);
-    if pw > 4000 || ph > 4000 { return; }
+    if pw > 4000 || ph > 4000 { es.svg_view_node = prev_view; return; }
     set_clip(es, q.iclip);
     let dx, dy = object_offset(es, q.st, cw - tw, ch - th);
     let x = q.ax + lb_bl(es, q) + lb_pl(es, q); let y = q.ay + lb_bt(es, q) + lb_pt(es, q);
@@ -2253,6 +2270,7 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     let x1 = min(es.cx1, r0(dev_x(es, x + cw)) as! i64);
     let y1 = min(es.cy1, r0(dev_y(es, y + ch)) as! i64);
     svg_tile(es, n, pw, ph, tw * es.p_s, th * es.p_s);
+    es.svg_view_node = prev_view;
     es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1;
     layer_onto(es, r0(dev_x(es, x + dx)) as! i64, r0(dev_y(es, y + dy)) as! i64, pw, ph, 1.0, 0);
     set_clip(es, q.clip);
@@ -3664,7 +3682,6 @@ fn local_clip_path(es: Es&, st: i64) -> bool {
 
 fn local_group_effects(es: Es&, st: i64) -> bool {
     return s_kw(es, st, X_BACKDROP_FILTER) == W_NONE &&
-        s_kw(es, st, X_MIX_BLEND_MODE) == W_NORMAL &&
         local_clip_path(es, st) &&
         !filter_has_url(es, st, X_FILTER) &&
         local_mask(es, st);
@@ -3953,7 +3970,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         es.p_x = x0; es.p_y = y0; es.p_s = k;
         if replace >= 0 || resize_slot >= 0 || probe_changed { es.in_replace += 1; }
         if promote_slot >= 0 || immediate_new { es.in_promote += 1; }
-        if strip_effects_opacity { paint_effects_opacity(es, b, start + 1, hi, 1.0); }
+        if strip_effects_opacity { paint_effects_opacity(es, b, start + 1, hi, 1.0, false); }
         else { paint_range(es, start, hi); }
         if promote_slot >= 0 || immediate_new { es.in_promote -= 1; }
         if replace >= 0 || resize_slot >= 0 || probe_changed { es.in_replace -= 1; }
@@ -4307,8 +4324,23 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                 let sg = fast_trunc(g / a + 0.5);
                 let sb = fast_trunc(bl / a + 0.5);
                 if mode != 0 {
-                    let col = (sr << 24) | (sg << 16) | (sb << 8) | 255;
-                    blend(es, x, y, blended(es, x, y, col, mode), min(1.0, a / 255.0));
+                    if !es.in_layer && (mode == 11 || mode == 12) {
+                        var cov = min(1.0, a / 255.0);
+                        if cm_on && cm_m < 255 { cov = cov * (cm_m as f64) / 255.0; }
+                        let pos = es.fb_at + (y * pw + x) * 3;
+                        let dr = es.fb[pos] as i64;
+                        let dg = es.fb[pos + 1] as i64;
+                        let db = es.fb[pos + 2] as i64;
+                        let br = if mode == 11 { (2 * dr * sr + 255) / 510 } else { dr + sr - (2 * dr * sr + 255) / 510 };
+                        let bg = if mode == 11 { (2 * dg * sg + 255) / 510 } else { dg + sg - (2 * dg * sg + 255) / 510 };
+                        let bb = if mode == 11 { (2 * db * sb + 255) / 510 } else { db + sb - (2 * db * sb + 255) / 510 };
+                        es.fb[pos] = fast_trunc((dr as f64) + ((br - dr) as f64) * cov + 0.5) as! u8;
+                        es.fb[pos + 1] = fast_trunc((dg as f64) + ((bg - dg) as f64) * cov + 0.5) as! u8;
+                        es.fb[pos + 2] = fast_trunc((db as f64) + ((bb - db) as f64) * cov + 0.5) as! u8;
+                    } else {
+                        let col = (sr << 24) | (sg << 16) | (sb << 8) | 255;
+                        blend(es, x, y, blended(es, x, y, col, mode), min(1.0, a / 255.0));
+                    }
                 } else if !es.in_layer {
                     var cov = min(1.0, a / 255.0);
                     if cm_on && cm_m < 255 { cov = cov * (cm_m as f64) / 255.0; }
@@ -4451,6 +4483,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
         var ti: i64 = -1;
         var clip_id: i64 = 0;
         var bd_spread = false;
+        let bmode: i8 = blend_mode(es, s_kw(es, q.st, X_MIX_BLEND_MODE)) as! i8;
         var next_i = d.f as i64;
         var dl_len: i32 = (next_i - i) as i32;
         var motion_rev: i64 = -2;
@@ -4514,7 +4547,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                         let clip_box: i32 = if clip_id > 0 { es.clips[clip_id].box as i32 } else { -1 };
                         let clip_rbox: i32 = if clip_id > 0 && es.clips[clip_id].r >= 0 { es.clips[es.clips[clip_id].r].box as i32 } else { -1 };
                         if old.clip_box == clip_box && old.clip_rbox == clip_rbox &&
-                           old.revision == revision && opacity == old.key[6] &&
+                           old.revision == revision && old.blend_mode == bmode && opacity == old.key[6] &&
                            old.clip_bounds == frame_clip_bounds(es, clip_id) && t.a == old.key[0] && t.b == old.key[1] && t.c == old.key[2] &&
                            t.d == old.key[3] && t.e == old.key[4] && t.f == old.key[5] {
                             es.frame_layers[count].item = i;
@@ -4565,7 +4598,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                         let clip_box: i32 = if clip_id > 0 { es.clips[clip_id].box as i32 } else { -1 };
                         let clip_rbox: i32 = if clip_id > 0 && es.clips[clip_id].r >= 0 { es.clips[es.clips[clip_id].r].box as i32 } else { -1 };
                         if old.clip_box == clip_box && old.clip_rbox == clip_rbox &&
-                           old.revision == revision && opacity == old.key[6] &&
+                           old.revision == revision && old.blend_mode == bmode && opacity == old.key[6] &&
                            old.clip_bounds == frame_clip_bounds(es, clip_id) {
                             es.frame_layers[count].item = i;
                             count += 1;
@@ -4608,7 +4641,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
         }
         let old = es.frame_layers[count];
         if !same || old.node != q.node || old.kind != d.k || old.clip_box != clip_box || old.clip_rbox != clip_rbox || old.clip_bounds != frame_clip_bounds(es, clip_id) ||
-           old.bd_spread != bd_spread || old.key != sig || old.revision != revision {
+           old.bd_spread != bd_spread || old.blend_mode != bmode || old.key != sig || old.revision != revision {
             var rx0 = x; var ry0 = y; var rx1 = x1; var ry1 = y1;
             if ti >= 0 {
                 let r = tf_bounds(es, ti, floor(x), floor(y), ceil_f(x1) - floor(x), ceil_f(y1) - floor(y));
@@ -4663,7 +4696,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                 }
             }
             if same { frame_invalidate(es, old.tight); frame_invalidate(es, tight); }
-            es.frame_layers[count] = FrameLayer { revision: revision, node: q.node, key: sig, ink: ink, tight: tight, item: i, kind: d.k, clip_box: clip_box, clip_rbox: clip_rbox, clip_bounds: frame_clip_bounds(es, clip_id), bd_spread: bd_spread, dl_len: dl_len, motion_rev: motion_rev, img_id: img_id, raster_slot: rslot };
+            es.frame_layers[count] = FrameLayer { revision: revision, node: q.node, key: sig, ink: ink, tight: tight, item: i, kind: d.k, clip_box: clip_box, clip_rbox: clip_rbox, clip_bounds: frame_clip_bounds(es, clip_id), bd_spread: bd_spread, dl_len: dl_len, motion_rev: motion_rev, img_id: img_id, raster_slot: rslot, blend_mode: bmode };
         }
         es.frame_layers[count].item = i;
         count += 1;
@@ -6848,6 +6881,57 @@ fn paint_caret(es: Es&, caret: Val) {
 }
 // Inspector paint is separate from document layout. The host resolves
 // each rectangle in viewport CSS pixels, including any frame offsets.
+fn in_quad(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, px: f64, py: f64) -> bool {
+    let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0) + (x2 - x0) * (y3 - y0) - (y2 - y0) * (x3 - x0);
+    if abs_f(area) < 0.001 { return false; }
+    let c0 = (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0);
+    let c1 = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
+    let c2 = (x3 - x2) * (py - y2) - (y3 - y2) * (px - x2);
+    let c3 = (x0 - x3) * (py - y3) - (y0 - y3) * (px - x3);
+    return (c0 >= 0.0 && c1 >= 0.0 && c2 >= 0.0 && c3 >= 0.0) || (c0 <= 0.0 && c1 <= 0.0 && c2 <= 0.0 && c3 <= 0.0);
+}
+fn paint_overlay_quads(es: Es&, quads: Val) {
+    if quads.k != VK_OBJ || es.clips.len == 0 { return; }
+    set_clip(es, 0);
+    var i: i64 = 0;
+    let n = es.objs[quads.r].el_len;
+    while i + 17 < n {
+        let ox0 = dev_x(es, el_get(es, quads.r, i).n + es.doc_sx);
+        let oy0 = dev_y(es, el_get(es, quads.r, i + 1).n + es.doc_sy);
+        let ox1 = dev_x(es, el_get(es, quads.r, i + 2).n + es.doc_sx);
+        let oy1 = dev_y(es, el_get(es, quads.r, i + 3).n + es.doc_sy);
+        let ox2 = dev_x(es, el_get(es, quads.r, i + 4).n + es.doc_sx);
+        let oy2 = dev_y(es, el_get(es, quads.r, i + 5).n + es.doc_sy);
+        let ox3 = dev_x(es, el_get(es, quads.r, i + 6).n + es.doc_sx);
+        let oy3 = dev_y(es, el_get(es, quads.r, i + 7).n + es.doc_sy);
+        let has_in = el_get(es, quads.r, i + 8).n != 0.0;
+        let ix0 = dev_x(es, el_get(es, quads.r, i + 9).n + es.doc_sx);
+        let iy0 = dev_y(es, el_get(es, quads.r, i + 10).n + es.doc_sy);
+        let ix1 = dev_x(es, el_get(es, quads.r, i + 11).n + es.doc_sx);
+        let iy1 = dev_y(es, el_get(es, quads.r, i + 12).n + es.doc_sy);
+        let ix2 = dev_x(es, el_get(es, quads.r, i + 13).n + es.doc_sx);
+        let iy2 = dev_y(es, el_get(es, quads.r, i + 14).n + es.doc_sy);
+        let ix3 = dev_x(es, el_get(es, quads.r, i + 15).n + es.doc_sx);
+        let iy3 = dev_y(es, el_get(es, quads.r, i + 16).n + es.doc_sy);
+        let color = el_get(es, quads.r, i + 17).n as! i64;
+        i += 18;
+        if (color & 255) == 0 { continue; }
+        let a = ((color & 255) as f64) / 255.0;
+        let x0 = max(es.cx0, floor(min(min(ox0, ox1), min(ox2, ox3))) as! i64);
+        let y0 = max(es.cy0, floor(min(min(oy0, oy1), min(oy2, oy3))) as! i64);
+        let x1 = min(es.cx1, ceil_f(max(max(ox0, ox1), max(ox2, ox3))) as! i64);
+        let y1 = min(es.cy1, ceil_f(max(max(oy0, oy1), max(oy2, oy3))) as! i64);
+        for y in y0..y1 {
+            let py = (y as f64) + 0.5;
+            for x in x0..x1 {
+                let px = (x as f64) + 0.5;
+                if !in_quad(ox0, oy0, ox1, oy1, ox2, oy2, ox3, oy3, px, py) { continue; }
+                if has_in && in_quad(ix0, iy0, ix1, iy1, ix2, iy2, ix3, iy3, px, py) { continue; }
+                blend(es, x, y, color, a);
+            }
+        }
+    }
+}
 fn paint_overlay(es: Es&, rects: Val) {
     if rects.k != VK_OBJ || es.clips.len == 0 { return; }
     set_clip(es, 0);
@@ -6913,17 +6997,19 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     if pw < 1.0 || ph < 1.0 || pw * ph > 200000000.0 { reply_error(es, id, "Unable to capture screenshot"); return; }
     es.fa.clear();
     let overlay = param(es, p, "highlightRects");
-    es.frame_direct = overlay.k != VK_OBJ && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
+    let overlay_q = param(es, p, "highlightQuads");
+    let has_overlay = overlay.k == VK_OBJ || overlay_q.k == VK_OBJ;
+    es.frame_direct = !has_overlay && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
     es.frame_allow = es.frame_direct && es.hi_spans.len == 0 && !param_true(es, p, "skipPartial");
     es.under = 255;
     if transparent && !jpeg {
         // what differs between a black and a white canvas is transparent
         es.under = 0;
-        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay);
+        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q);
         es.itmp.clear();
         es.itmp.append(es.fb[..]);
         es.under = 255;
-        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay);
+        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q);
         let pixels = es.pw * es.ph;
         es.fa.resize(pixels, 0);
         let fb = es.fb[0..pixels * 3];
@@ -6950,7 +7036,8 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
             }
         }
         es.itmp.clear();
-    } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); }
+    } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
+    if has_overlay { es.frame_ready = false; es.raster_ver = -1; }
     var top: i64 = 0;
     var height = es.ph;
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); }

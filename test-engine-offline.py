@@ -17,11 +17,11 @@ IMAGE = (
     "GNUnxXMwMDAwMDAxAADABN4ARiFyh/cAAAAAElFTkSuQmCC"
 )
 HTML = f"""<title>Offline fixture</title><style>body{{background:#e8c0a0}}
-#block{{width:24px;height:20px;background:#a83010}}</style>
+#block{{width:24px;height:50%;background:#a83010}}</style>
 <p id=first>Hello</p><div id=block></div><img id=picture src="data:image/png;base64,{IMAGE}">
 <script>window.count=40;Promise.resolve(2).then(n=>count+=n)</script>"""
 EXPR = """({mode:document.compatMode,title:document.title,
-    y:document.querySelector('#first').getBoundingClientRect().y,
+    h:document.querySelector('#block').getBoundingClientRect().height,
     result:count,image:[picture.naturalWidth,picture.naturalHeight]})"""
 
 
@@ -160,9 +160,9 @@ def check_noise():
 # The host uses a new engine process for each top-level document.
 standards = "<!doctype html>" + HTML
 first, quirks, returned = (read(html) for html in (standards, HTML, standards))
-assert first[0] == {"mode": "CSS1Compat", "title": "Offline fixture", "y": 16,
+assert first[0] == {"mode": "CSS1Compat", "title": "Offline fixture", "h": 0,
                     "result": 42, "image": [3, 2]}, first[0]
-assert quirks[0] == {**first[0], "mode": "BackCompat", "y": 8}, quirks[0]
+assert quirks[0] == {**first[0], "mode": "BackCompat", "h": 24}, quirks[0]
 assert all(a != b for a, b in zip(first[1], quirks[1], strict=True)), "Geometry change must affect paint"
 assert first == returned, "Returning to standards mode must restore the exact paint"
 print("Offline engine: DOM and microtasks, bundled data PNG, standards/quirks switching, PNG/JPEG/WebP")

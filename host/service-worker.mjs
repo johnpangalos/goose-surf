@@ -143,7 +143,7 @@ export class ServiceWorkers {
       this.#notify(r);
       return describe(r);
     }
-    const v = {reg:r,id:newId(),url,module,state:'installing',requests:new Map(),sequence:0,release,
+    const v = {reg:r,id:newId(),url,module,state:'installing',requests:new Map(),streams:new Set(),starting:0,sequence:0,release,
       text,expires:expires(result)};
     this.#versions.set(v.id,v);
     const registration = {...describe(r),installing:version(v),updateViaCache};
@@ -163,7 +163,10 @@ export class ServiceWorkers {
   // An incoming message or navigation can recreate the global scope
   // without dispatching install or activate a second time.
   #run(v,frame,registration = describe(v.reg)) {
-    if (v.running) return v.running;
+    if (v.running) {
+      if (v.source && v.source.page.main.closed) v.source.page = frame.page;
+      return v.running;
+    }
     const r = v.reg;
     const {url,module,text} = v;
     v.source = {page:frame.page,origin:r.origin,site:url,url,charset:'UTF-8',id:frame.id,
@@ -198,7 +201,7 @@ export class ServiceWorkers {
     }
   }
   #idle(v) {
-    if (v.idle || !v.worker || v.state !== 'activated' || v.requests.size || v.busy) return;
+    if (v.idle || !v.worker || v.state !== 'activated' || v.requests.size || v.streams.size || v.starting || v.busy) return;
     if (this.#context.shared?.hasClient(v)) return;
     const client = this.#clients(v.reg.origin).next().value;
     if (client) {
@@ -212,14 +215,14 @@ export class ServiceWorkers {
   }
   #suspend(v) {
     this.#touch(v);
-    if (!v.worker || v.requests.size || v.busy || this.#context.shared?.hasClient(v)) return;
+    if (!v.worker || v.requests.size || v.streams.size || v.starting || v.busy || this.#context.shared?.hasClient(v)) return;
     for (const f of this.#clients(v.reg.origin)) if (f.controller === v) return;
     const worker = v.worker;
     v.worker = v.running = v.source = null;
     worker.close();
   }
   #touch(v) { clearTimeout(v.idle); v.idle = null; }
-  #send(v,service) { v.worker.engine.fetched(-1,{service}); }
+  #send(v,service) { v.worker?.engine.fetched(-1,{service}); }
   #notify(r) {
     const registration = describe(r);
     for (const frame of this.#clients(r.origin)) {
@@ -288,7 +291,10 @@ export class ServiceWorkers {
         for (const f of this.#clients(r.origin)) if (clientId(f) === m.id)
           tell(f,{type:'message',registration:describe(r),source:version(v),data:m.data});
         break;
-      case 'response': v.requests.get(m.id)?.(m.response); break;
+      case 'response':
+        if (m.response?.stream) v.streams.add(m.id);
+        v.requests.get(m.id)?.(m.response);
+        break;
     }
   }
   async message(frame,{scope,id,data}) {
@@ -296,13 +302,14 @@ export class ServiceWorkers {
     if (!v || v.reg.scope !== scope || v.reg.origin !== frame.origin) return;
     const client = info(frame);
     this.#touch(v);
-    if (await this.#run(v,frame) && v.state !== 'redundant') {
-      this.#send(v,{type:'message',client,data});
-      this.#idle(v);
-    }
+    v.starting++;
+    let ok;
+    try { ok = await this.#run(v,frame); } finally { v.starting--; }
+    if (ok && v.state !== 'redundant') this.#send(v,{type:'message',client,data});
+    this.#idle(v);
   }
-  broadcast(origin,from,broadcast) {
-    for (const v of this.#versions.values()) if (v.reg.origin === origin && v.worker?.engine !== from)
+  broadcast(origin,from,broadcast,matches) {
+    for (const v of this.#versions.values()) if (v.reg.origin === origin && v.worker && v.worker.engine !== from && matches(v.worker.page))
       v.worker?.engine.fetched(-1,{broadcast});
   }
   async intercept(frame,request,kind,signal,loaderId) {
@@ -310,7 +317,10 @@ export class ServiceWorkers {
     if (!r || new URL(request.url).origin !== r.reg.origin ||
         frame.opaque || frame.serviceWorker) return null;
     this.#touch(r);
-    if (!await this.#run(r,frame) || r.state === 'redundant') return {error:true};
+    r.starting++;
+    let ok;
+    try { ok = await this.#run(r,frame); } finally { r.starting--; }
+    if (!ok || r.state === 'redundant') { this.#idle(r); return {error:true}; }
     const id = ++r.sequence;
     const response = await new Promise(resolve => {
       const done = value => {
@@ -329,26 +339,30 @@ export class ServiceWorkers {
         url:request.url,method:request.method,body:request.body?.toString('latin1'),
         headers:request.headers.filter(([k])=>!/^(cookie|authorization|proxy-authorization|host|connection)$/i.test(k))});
     });
-    if (!response || response.error) return response;
+    if (!response || response.error) { this.#idle(r); return response; }
     const {status,statusText,headers,body} = response;
     const result = {status,statusText,headers,worker:true};
     if (response.stream) result.stream = {body:this.#reader(r,id,signal)};
-    else result.bytes = Buffer.from(body,'latin1');
+    else { result.bytes = Buffer.from(body,'latin1'); this.#idle(r); }
     return result;
   }
   // Request one chunk at a time. The page can cancel an idle reader even
   // if the worker has never produced a single byte.
   #reader(v,id,signal) {
+    v.streams.add(id);
     let ended = false;
     const send = type => this.#send(v,{type,id});
     const finish = () => {
+      if (ended) return;
       ended = true;
       signal.removeEventListener?.('abort',cancel);
+      v.streams.delete(id);
+      this.#idle(v);
     };
     const cancel = () => {
       if (ended) return;
       finish();
-      if (v.state !== 'redundant') send('cancel');
+      if (v.state !== 'redundant' && v.worker) send('cancel');
       v.requests.get(id)?.({error:true});
     };
     signal.addEventListener('abort',cancel,{once:true});
@@ -357,7 +371,7 @@ export class ServiceWorkers {
       [Symbol.asyncIterator]() { return this; },
       next() {
         if (ended) return Promise.resolve({done:true});
-        if (v.state === 'redundant') return Promise.reject(new Error('Worker closed'));
+        if (v.state === 'redundant' || !v.worker) { finish(); return Promise.reject(new Error('Worker closed')); }
         return new Promise((resolve,reject) => {
           const timer = setTimeout(cancel,30000);
           v.requests.set(id,m=>{
@@ -391,18 +405,20 @@ export class ServiceWorkers {
     v.start(false);
     v.release();
     for (const done of [...v.requests.values()]) done({error:true});
+    v.streams.clear();
     v.worker?.close();
   }
   // Clearing origin storage also cancels a script still being loaded and
   // any event held open by waitUntil(), even with a controlled page.
   clear(origin) {
-    for (const [scope,job] of this.#jobs) if (job.reg.origin === origin) {
+    const match = o => origin === '*' || o === origin;
+    for (const [scope,job] of this.#jobs) if (match(job.reg.origin)) {
       this.#jobs.delete(scope);
       job.reg.cleared = true;
       job.resolve();
     }
     const affected = new Set();
-    for (const v of [...this.#versions.values()]) if (v.reg.origin === origin) {
+    for (const v of [...this.#versions.values()]) if (match(v.reg.origin)) {
       const r = v.reg;
       r.cleared = r.removed = true;
       if (this.#registrations.get(r.scope) === r) this.#registrations.delete(r.scope);

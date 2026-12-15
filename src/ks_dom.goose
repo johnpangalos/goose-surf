@@ -77,8 +77,26 @@ fn backend_id(es: Es&, n: i64) -> i64 {
     if id > 0xFFFFFFFF { return 0; }
     es.next_backend += 1;
     nd_set_backend(es, n, id);
-    es.backend_nodes.insert(id, BackendNode { node: n as i32, realm: realm_now(es) as i32 });
+    let nr = node_realm(es, n);
+    let r = if nr >= 0 && nr < es.realms.len { nr } else { realm_now(es) };
+    es.backend_nodes.insert(id, BackendNode { node: n as i32, realm: r as i32 });
     return id;
+}
+fn dom_mut_realm(es: const Es&, n: i64) -> i64 {
+    if !es.any_dom_inspect || n < 0 { return -1; }
+    let doc = node_outer_root(es, n);
+    let r = es.doc_realm.get(doc);
+    if r && es.realms[r].dom_inspect { return r; }
+    return -1;
+}
+fn dom_mut_push(es: Es&, r: i64, kind: i64, parent: i64, node: i64, prev: i64, name: i64, val: i64) {
+    if es.dom_muts.len >= 2048 {
+        if es.dom_muts[es.dom_muts.len - 1].kind != 7 || es.dom_muts[es.dom_muts.len - 1].realm != r as i32 {
+            es.dom_muts.push(DomMut { kind: 7, realm: r as i32, parent: -1, node: -1, prev: -1, name: -1, val: -1 });
+        }
+        return;
+    }
+    es.dom_muts.push(DomMut { kind: kind as i32, realm: r as i32, parent: parent as i32, node: node as i32, prev: prev as i32, name: name as i32, val: val as i32 });
 }
 fn backend_node(es: const Es&, id: i64) -> i64 {
     let entry = es.backend_nodes.get(id);
@@ -224,13 +242,20 @@ fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     // it after invalidation, just before mutating the attribute.
     mark_attr_change(es, n, name, was, now);
     if name == A_CLASS { es.nodes[n].csrc = -1; }
+    if es.any_dom_inspect {
+        let r = dom_mut_realm(es, n);
+        if r >= 0 {
+            if now >= 0 { dom_mut_push(es, r, 3, -1, n, -1, name, now); }
+            else if was >= 0 { dom_mut_push(es, r, 4, -1, n, -1, name, -1); }
+        }
+    }
 }
 fn mark_attr_change(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     if !touch_node(es, n) { return; }
     let k = es.nodes[n].name;
     let p = es.nodes[n].parent;
     if es.sx_has > 0 && (es.has_attr.contains(name) || (name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) { es.sd_full = true; return; }
-    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && nd_shadow(es, p) >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; return; }
+    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || nd_shadow(es, n) >= 0 || (p >= 0 && nd_shadow(es, p) >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; return; }
     style_mark(es, n);
     if es.sx_auto_dir && name == atom(es, "dir") { touch_direction(es, p); }
     if (name == A_CLASS || name == A_STYLE) && es.layout_ver == es.dom_ver - 1 {
@@ -323,6 +348,10 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
 fn change_text(es: Es&, n: i64, data: i64) {
     let old = es.nodes[n].data;
     es.nodes[n].data = data as i32;
+    if es.any_dom_inspect {
+        let r = dom_mut_realm(es, n);
+        if r >= 0 { dom_mut_push(es, r, 5, -1, n, -1, -1, data); }
+    }
     let p = es.nodes[n].parent;
     if !touch_node(es, n) || p < 0 { return; }
     if es.sx_auto_dir { touch_direction(es, p); }
@@ -363,12 +392,17 @@ fn node_detach(es: Es&, n: i64) {
     if es.hp_observe || (es.hp_slots && nd_shadow(es, d.parent) >= 0) {
         es.hp_changes.push(ParseChange { parent: d.parent, node: n, prev: d.prev, next: d.next, added: false });
     }
+    if es.any_dom_inspect {
+        let r = dom_mut_realm(es, d.parent);
+        if r >= 0 { dom_mut_push(es, r, 2, d.parent, n, -1, -1, -1); }
+    }
     touch_tree(es, d.parent, n, true);
     if d.style >= 0 && es.css_motion && (es.starting_rules.count > 0 || es.css_slot.count > 0) {
         motion_detach(es, n);
     }
     if d.prev >= 0 { es.nodes[d.prev].next = d.next; } else { es.nodes[d.parent].first = d.next; }
     if d.next >= 0 { es.nodes[d.next].prev = d.prev; } else { es.nodes[d.parent].last = d.prev; }
+    es.nodes[d.parent].child_ver += 1;
     es.nodes[n].parent = -1;
     es.nodes[n].next = -1;
     es.nodes[n].prev = -1;
@@ -385,6 +419,11 @@ fn node_insert(es: Es&, parent: i64, n: i64, before: i64) {
     es.nodes[n].next = before as i32;
     if prev >= 0 { es.nodes[prev].next = n as i32; } else { es.nodes[parent].first = n as i32; }
     if before >= 0 { es.nodes[before].prev = n as i32; } else { es.nodes[parent].last = n as i32; }
+    es.nodes[parent].child_ver += 1;
+    if es.any_dom_inspect {
+        let r = dom_mut_realm(es, parent);
+        if r >= 0 { dom_mut_push(es, r, 1, parent, n, prev, -1, -1); }
+    }
     touch_tree(es, parent, n, false);
 }
 fn node_append(es: Es&, parent: i64, n: i64) { node_insert(es, parent, n, -1); }
@@ -458,6 +497,14 @@ fn attr_get(es: const Es&, n: i64, name: i64) -> i64 {
     let a = attr_find(es, n, name);
     if a < 0 { return -1; }
     return es.attrs[a].val;
+}
+fn attr_get_ns0(es: const Es&, n: i64, name: i64) -> i64 {
+    var a = es.nodes[n].attr;
+    while a >= 0 {
+        if es.attrs[a].ns == 0 && es.attrs[a].name == name { return es.attrs[a].val; }
+        a = es.attrs[a].next;
+    }
+    return -1;
 }
 fn attr_has(es: const Es&, n: i64, name: i64) -> bool { return attr_find(es, n, name) >= 0; }
 // Does a style attribute say anything about transitions or animations?
@@ -644,11 +691,12 @@ fn is_void_tag(es: const Es&, name: i64) -> bool {
     if u.len < 2 || u.len > 8 { return false; }
     return str_eq_ascii(es, name, "br") || str_eq_ascii(es, name, "img") || str_eq_ascii(es, name, "input") || str_eq_ascii(es, name, "hr")
         || name == A_META || name == A_LINK || str_eq_ascii(es, name, "area") || name == A_BASE
+        || str_eq_ascii(es, name, "basefont") || str_eq_ascii(es, name, "bgsound") || str_eq_ascii(es, name, "keygen")
         || str_eq_ascii(es, name, "col") || str_eq_ascii(es, name, "embed") || str_eq_ascii(es, name, "source") || str_eq_ascii(es, name, "track")
         || str_eq_ascii(es, name, "wbr") || str_eq_ascii(es, name, "param") || name == A_FRAME;
 }
-fn is_raw_tag(es: const Es&, name: i64) -> bool {
-    return name == A_SCRIPT || name == A_STYLE || str_eq_ascii(es, name, "xmp") || name == A_IFRAME || str_eq_ascii(es, name, "noembed") || str_eq_ascii(es, name, "noframes") || str_eq_ascii(es, name, "noscript");
+fn is_raw_tag(es: const Es&, name: i64, scripting: bool) -> bool {
+    return name == A_SCRIPT || name == A_STYLE || str_eq_ascii(es, name, "xmp") || name == A_IFRAME || str_eq_ascii(es, name, "noembed") || str_eq_ascii(es, name, "noframes") || (scripting && str_eq_ascii(es, name, "noscript"));
 }
 fn units_escaped(es: Es&, id: i64, attr: bool) {
     let s = es.strs[id];
@@ -662,23 +710,39 @@ fn units_escaped(es: Es&, id: i64, attr: bool) {
         else { es.units.push(c as u16); }
     }
 }
+fn units_attr_name(es: Es&, ns: i64, name: i64) {
+    if ns != 4 && ns != 5 && ns != 6 { units_add(es, name); return; }
+    let s = es.strs[name];
+    var lo = 0;
+    for j in s.len { if es.units[s.start + j] == ':' { lo = j + 1; break; } }
+    if ns == 5 {
+        units_ascii(es, "xml:");
+    } else if ns == 4 {
+        units_ascii(es, "xlink:");
+    } else if ns == 6 {
+        let rem = s.len - lo;
+        let is_xmlns = rem == 5 && es.units[s.start + lo] == 'x' && es.units[s.start + lo + 1] == 'm' && es.units[s.start + lo + 2] == 'l' && es.units[s.start + lo + 3] == 'n' && es.units[s.start + lo + 4] == 's';
+        if !is_xmlns { units_ascii(es, "xmlns:"); }
+    }
+    for j in lo..s.len { es.units.push(es.units[s.start + j]); }
+}
 // Append the HTML of node n to the unit arena.
-recursive fn serialize_node(es: Es&, n: i64) {
+recursive fn serialize_node(es: Es&, n: i64, scripting: bool) {
     let d = es.nodes[n];
     if is_text(d.kind) {
-        if d.parent >= 0 && es.nodes[d.parent].kind == NK_ELEMENT && is_raw_tag(es, es.nodes[d.parent].name) { units_add(es, d.data); }
+        if d.parent >= 0 && es.nodes[d.parent].kind == NK_ELEMENT && es.nodes[d.parent].ns == 0 && is_raw_tag(es, es.nodes[d.parent].name, scripting) { units_add(es, d.data); }
         else { units_escaped(es, d.data, false); }
         return;
     }
     if d.kind == NK_COMMENT { units_ascii(es, "<!--"); units_add(es, d.data); units_ascii(es, "-->"); return; }
     if d.kind == NK_DOCTYPE { units_ascii(es, "<!DOCTYPE "); units_add(es, d.name); units_ascii(es, ">"); return; }
-    if d.kind != NK_ELEMENT { serialize_children(es, n); return; }
+    if d.kind != NK_ELEMENT { serialize_children(es, n, scripting); return; }
     units_ascii(es, "<");
     units_add(es, d.name);
     var a = d.attr;
     while a >= 0 {
         units_ascii(es, " ");
-        units_add(es, es.attrs[a].name);
+        units_attr_name(es, es.attrs[a].ns, es.attrs[a].name);
         units_ascii(es, "=\"");
         units_escaped(es, es.attrs[a].val, true);
         units_ascii(es, "\"");
@@ -686,20 +750,22 @@ recursive fn serialize_node(es: Es&, n: i64) {
     }
     units_ascii(es, ">");
     if d.ns == 0 && is_void_tag(es, d.name) { return; }
-    serialize_children(es, n);
+    serialize_children(es, n, scripting);
     units_ascii(es, "</");
     units_add(es, d.name);
     units_ascii(es, ">");
 }
-recursive fn serialize_children(es: Es&, n: i64) {
+recursive fn serialize_children(es: Es&, n: i64, scripting: bool) {
+    let d = es.nodes[n];
+    if d.kind == NK_ELEMENT && d.ns == 0 && is_void_tag(es, d.name) { return; }
     var from = n;
     let nc = nd_content(es, n);
     if nc >= 0 { from = nc; }
     var c = es.nodes[from].first;
-    while c >= 0 { serialize_node(es, c); c = es.nodes[c].next; }
+    while c >= 0 { serialize_node(es, c, scripting); c = es.nodes[c].next; }
 }
-fn html_of(es: Es&, n: i64, outer: bool) -> i64 {
+fn html_of(es: Es&, n: i64, outer: bool, scripting: bool) -> i64 {
     let start = es.units.len;
-    if outer { serialize_node(es, n); } else { serialize_children(es, n); }
+    if outer { serialize_node(es, n, scripting); } else { serialize_children(es, n, scripting); }
     return str_from_tail(es, start);
 }

@@ -115,12 +115,14 @@ const OC_WEAKSET: i64 = 20;
 const OC_PROXY: i64 = 21;
 const OC_WEAKREF: i64 = 23; // pv holds a weak target, cleared before slot reuse
 const OC_FINALIZATION: i64 = 24; // pv = callback, elements = triples of target, holdings and token
+const OC_WASM_OBJ: i64 = 25;     // exported WebAssembly GC struct/array object
 const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
 
 struct Obj {
     proto: i32 = -1,
     cls: i8 = 0,
     extensible: bool = true,
+    immutable_proto: bool = false,
     callable: bool = false,
     ctor: bool = false,
     indexed: bool = false, // named properties have entries in pmap
@@ -268,6 +270,8 @@ struct ScriptMark {
     reductions: i64, marks: i64, src: i64, files: i64, refs: i64, entry: i64 = -1,
 }
 struct TemplateSite { pc: i64, obj: i64 }
+struct EvalBind { name: i32, hops: i32, slot: i32, kind: i32, imported: i32 }
+struct EvalSite { start: i32, count: i32, max_hops: i32, strict: bool }
 // A script's text in Es.src, starting on `line` of its URL. l0 and ln
 // index the line breaks in Es.src_nl, populated on demand.
 struct Src { start: i64, end: i64, script_id: i64 = 0, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
@@ -334,6 +338,7 @@ fn motion_part(key: i64) -> i64 {
     return -key & 3;
 }
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
+struct DomMut { kind: i32, realm: i32, parent: i32, node: i32, prev: i32, name: i32, val: i32 }
 struct BackendNode { node: i32, realm: i32 }
 struct DNodeExt {
     creation_trace: i32 = -1,
@@ -342,6 +347,11 @@ struct DNodeExt {
     content: i32 = -1,   // template content fragment (or free-list link when freed)
     shadow: i32 = -1,    // attached shadow root fragment
     host: i32 = -1,      // for a shadow root fragment: its host element
+    slot_node: i32 = -1, // for a slottable child: manual <slot> element it is assigned to
+    slot_start: i32 = 0, // for a manual <slot> element: start in es.slot_pool
+    slot_len: i32 = 0,   // for a manual <slot> element: count in es.slot_pool
+    slot_manual: bool = false, // for a shadow root fragment: slotAssignment === "manual"
+    shadow_closed: bool = false, // for a shadow root fragment: mode === "closed"
     value: i32 = -1,     // live control value (string id), -1 when pristine
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
@@ -367,6 +377,7 @@ struct DNode {
     csrc: i32 = -1,      // the class attribute its class atoms are of
     c0: i32 = 0,         // and where they are in es.cls_pool
     cn: i32 = 0,
+    child_ver: i32 = 0,  // bumped only when direct children change
     ext: i32 = -1,       // index into es.node_ext, -1 when rare fields are default
 }
 const NS_CHECKED: i64 = 1;
@@ -375,6 +386,8 @@ const NS_SELECTED: i64 = 4;
 const NS_SEL_DIRTY: i64 = 8;
 const NS_SCRIPT_DONE: i64 = 16;
 const NS_INDETERMINATE: i64 = 32;
+const NS_FORM_ASSOC: i64 = 64;
+const NS_XML_DOC: i64 = 32768; // document or detached subtree owned by an XML document
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
 struct DAttr { name: i32, val: i32, resolved: i32 = -1, next: i32 = -1, ns: i32 = 0, local: i32 = -1 }
 struct ParseChange { parent: i64, node: i64, prev: i64, next: i64, added: bool }
@@ -407,7 +420,7 @@ struct FrameLayer {
     node: i64 = -1, key: f64[15] = [0.0;15],
     ink: InkRect = InkRect {}, tight: InkRect = InkRect {}, item: i64 = -1, kind: u8 = 0,
     clip_box: i32 = -1, clip_rbox: i32 = -1, clip_bounds: f64[4] = [0.0;4], bd_spread: bool = false,
-    dl_len: i32 = 0, motion_rev: i64 = -2, img_id: i32 = -2, raster_slot: i32 = -1,
+    dl_len: i32 = 0, motion_rev: i64 = -2, img_id: i32 = -2, raster_slot: i32 = -1, blend_mode: i8 = 0,
 }
 struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // One document of a process, with its own global object.
@@ -419,6 +432,7 @@ struct Realm {
     embedded: bool = false,
     frame_owner: i64 = -1, frame_ver: i64 = -1,
     trace_nodes: i32 = 0,
+    dom_inspect: bool = false,
     async_depth: i32 = 0, debug_mask: i32 = 0,
     task_limit: f64 = -1.0,
     layout_limit: f64 = -1.0,
@@ -445,9 +459,10 @@ struct Realm {
     // the state of the document while another is shown
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
-    quirks: bool = true, limited: bool = false,
+    quirks: bool = true, doc_lang: i64 = -1, limited: bool = false,
     vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false,
     mobile: bool = false, print: bool = false, dark: bool = false, reduced: bool = false,
+    media_type: i64 = -1, contrast: i64 = 0, forced_colors: bool = false, reduced_transparency: bool = false, inverted_colors: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
     h: Hs = Hs {},
     h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
@@ -464,34 +479,42 @@ const CV_STR: u8 = 6;     // s = text
 const CV_CALC: u8 = 7;    // s = text of a math function; a = font size it resolves against
 const CV_VAR: u8 = 8;     // s = text holding var()
 const CV_SIZE: u8 = 9;    // s = calc-size() text, b = innermost sizing basis
+const CV_ANCHOR: u8 = 10; // s = anchor(...) function text
 
 // CSS values, declarations, rules and computed styles (ks_css).
 struct AxisStyles { at: i64, mode: CVal, up: bool }
 struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
-struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false }
-struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1, need: i64 = 0 }
+struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false, base: i32 = -1 }
+struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1, scope: i32 = -1, need: i64 = 0 }
 // The condition of an @container rule, and the one it is in.
 struct CssCont { text: i64, up: i64 }
+// An @scope rule: optional start/end selector lists, enclosing scope and sheet owner node.
+struct CssScope { start: i32, end: i32, up: i32, owner: i32 }
 // A custom property registered by @property or by script (syntax and initial
 // value are strings; -1 for none), and where in es.cvars its initial value is.
 struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
+struct CssFuncParam { name: i64, syntax: i64, def: i64 }
+struct CssFunc { name: i64, p0: i64, pn: i64, ret_syntax: i64, body: i64, media: i64 = -1, layer: i64 = -1 }
+struct CssFnLocal { name: i64, raw: i64, val: i64, syntax: i64, init_val: i64, state: u8 = 0, is_param: bool = false, has_local: bool = false, taint: bool = false, image_taint: bool = false, unit_deps: u8 = 0 }
+struct CssFnFrame { func_idx: i64, def_root: i64, loc0: i64, locn: i64, parent_frame: i64 = -1, cyclic: bool = false, hyp_node: i64 = 0 }
+struct CssDep { kind: u8, id: i64 }
 struct CssFontRule { offset: i64, layer: i64, media: i64 }
-struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0 }
+struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0 }
 struct ActRule { rule: i32, origin: i32, root: i32 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
 // a cycle, 3 known (val is -1 when there is none).
-struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false, unit_deps: u8 = 0, image_taint: bool = false, lev: i64 = 0 }
+struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false, unit_deps: u8 = 0, image_taint: bool = false, lev: i64 = 0, scope: i32 = -1 }
 // A cascade layer inside another (or -1), where it is named, and its place in
 // the order once sheets are collected.
 struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
 // A mention of a layer, under a media condition.
 struct CssLayerUse { layer: i64, media: i64 }
-struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false }
+struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false, try_rule: bool = false }
 // A counter: its name and value, whether it counts down.
-struct Counter { name: i64, n: i64, rev: bool }
+struct Counter { name: i64, n: i64, rev: bool, local: bool = false }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
@@ -516,6 +539,7 @@ struct Face {
     whole: bool = false,              // takes the text on by whole pixels
     nokern: bool = false, varied: bool = false, subs_at: i64 = 0, subs_n: i64 = 0, // as the features a style asks for have it
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
+    base_hang: f64 = 0.0, base_ideo: f64 = 0.0, has_hang: bool = false, has_ideo: bool = false,
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
 struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
@@ -572,7 +596,8 @@ struct BoxExt {
     cont: f64 = 0.0,          // how tall what is in it is
     sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
     ostx: i32 = -1, osty: i32 = -1,   // what scrolls it along each axis
-    stx: i32 = -1, sty: i32 = -1,     // what scrolls its contents along each axis
+    stx: i32 = -1, sty: i32 = -1,     // what scrolls it along each axis
+    fl_st: i32 = -1,                  // ::first-line style, or -1
 }
 struct LBox {
     node: i32 = -1, st: i32 = -1,
@@ -603,7 +628,7 @@ struct LBox {
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct HighlightSpan { pe: i64, lo: i64, hi: i64, next: i64 }
 struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false }
-struct Frag { k: u8, box: i32, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
+struct Frag { k: u8, box: i32, st: i32 = -1, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
 struct ColLine { y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
 struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
@@ -631,10 +656,10 @@ struct GTrack {
     mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0,
     fit: f64 = -1.0, gb: f64 = 0.0, afit: bool = false, gone: bool = false, grow: bool = false, on: bool = false, plan: f64 = 0.0, inc: f64 = 0.0,
 }
-struct GItem { projected_line: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
+struct GItem { projected_line: f64 = -1.0, known_h: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, cbase_row: bool = false, cbase_col: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
 // A grid with its parent's tracks: how many columns and rows of it (0: its own), where they
 // start, the parent's names of them (es.gn from n0 up to n1), and the sizes, in es.sub_at, or -1.
-struct SubGrid { projected: i64 = -1, cross: bool = false, back_c: bool = false, back_r: bool = false, cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1 }
+struct SubGrid { projected: i64 = -1, cross: bool = false, back_c: bool = false, back_r: bool = false, cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1, cgap: f64 = 0.0, rgap: f64 = 0.0 }
 struct GName { col: bool, line: i64, name: i64, area: bool = false }
 struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 // A laid out grid's tracks: their sizes in es.gsz from `at` (rows from `rat`).
@@ -646,7 +671,8 @@ struct GAbs {
     l: f64 = 0.0, r: f64 = 0.0, t: f64 = 0.0, d: f64 = 0.0,
     col: bool = false, row: bool = false, box: i64 = -1,
     // Insets before transforms, resolved against the actual containing block.
-    left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0
+    left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0,
+    tried: bool = false
 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
@@ -698,7 +724,10 @@ struct OpenI { box: i64, x: f64, shift: f64, cont: bool = false }
 // Where a line is: its box's content edges, its baseline and extent.
 struct LineAt { x0: f64, y0: f64, y: f64, base: f64, a: f64, d: f64, xh: f64, asc: f64, desc: f64 }
 
-struct PageTask { callback: i32, realm: i32 }
+struct DebugScope { tmpl: i32, parent: i32, kind: i32, pc_start: i32, pc_end: i32, b0: i32, bn: i32, hops: i32, materialized: bool = false }
+struct DebugBind { name: i32, slot: i32, kind: i32, imported: i32 }
+struct PausedScope { frame: i32, env: i32, scope_idx: i32, kind: i32, scope_num: i32 = 0, world: i64 = 0 }
+struct PageTask { callback: i32, realm: i32, trace: i32 = 0 }
 struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, trace: i32 = 0, realm: i64 = 0 }
 
 root struct Es {
@@ -763,6 +792,7 @@ root struct Es {
     dom_map_size_ver: i64 = -1,
     dom_doc_ver: i64 = -1,
     dom_doc_prop: i32 = -1,
+    dom_doc_getter: i32 = -1,
     base_pmap: PMapSlot[>..] = [],
     pmap_slots: PMapSlot[>..] = [],
     pmap_count: i64 = 0,
@@ -774,6 +804,8 @@ root struct Es {
     tmpl_tier: i16[>..] = [],
     script_literals: i64[>..] = [], // managed name and value operands of scripts
     scripts: ScriptMark[>..] = [], gc_script_next: i64 = 0,
+    eval_sites: EvalSite[>..] = [],
+    eval_binds: EvalBind[>..] = [],
     script_refs: i32[>..] = [], // word offsets of absolute bytecode operands
     gc_pack_at: i64 = 128,
     // Stable word offsets let the interpreter jump without decoding a stream.
@@ -808,8 +840,24 @@ root struct Es {
     jobs: Job[>..] = [],
     debug_escape: i64 = 0, debug_resume_pc: i64 = -1,
     debug_eval: bool = false, debug_silent: bool = false, debug_script: i64 = 0,
+    debug_scopes: DebugScope[>..] = [],
+    debug_binds: DebugBind[>..] = [],
+    debug_tmpl_scopes: dictionary<i64, i64> = dictionary<i64, i64> {},
+    debug_bps: dictionary<i64, i64> = dictionary<i64, i64> {},
+    debug_step: i64 = 0,
+    debug_step_fp: i64 = 0,
+    debug_step_file: i64 = -1,
+    debug_step_line: i64 = -1,
+    debug_step_col: i64 = -1,
+    debug_step_pc: i64 = -1,
+    debug_skip_once_pc: i64 = -1,
+    paused_scopes: PausedScope[>..] = [],
+    paused_scope_handles: dictionary<i64, i64> = dictionary<i64, i64> {},
+    in_pause_loop: bool = false,
+    debug_dyn_seq: i64 = 1000000,
     async_traces: AsyncTrace[>..] = [], async_serial: i32 = 0, async_current: i32 = 0,
     bytes: u8[>..] = [],      // contents of all array buffers
+    zero_chunk: u8[>..] = [], // shared zero block for bulk buffer allocation
     loading_prelude: bool = false,
     quiet_tmpls: i64 = 0,     // functions below this are left out of stack traces
     // The documents of one process. Code belongs to world 2r, the page's own,
@@ -830,6 +878,7 @@ root struct Es {
     web_methods: i64 = -1,    // private stateless bindings shared by all page realms
     // Bound once by the trusted prelude before the first page command.
     dom_watch: i64 = -1, dom_document: i64 = -1,
+    has_xml_docs: bool = false,
     prelude: i64 = -1,        // template of the prelude
     parsers: i64[>..] = [],   // stacks of the parsers of documents not shown
     compile_world: i64 = 0,
@@ -856,6 +905,8 @@ root struct Es {
     vtmp: Val[>..] = [],
     // well-known objects
     global: i64 = -1,
+    iso_worlds: dictionary<i64, i64> = dictionary<i64, i64> {},
+    iso_world_keys: i64[>..] = [],
     global_lex: dictionary<i64, i64> = dictionary<i64, i64> {},
     global_lex_env: i64 = -1,
     timers: HostTimer[>..] = [],
@@ -909,6 +960,9 @@ root struct Es {
     free_node_ext: i32 = -1,
     backend_nodes: dictionary<i64, BackendNode> = dictionary<i64, BackendNode> {},
     next_backend: i64 = 1,
+    any_dom_inspect: bool = false,
+    dom_muts: DomMut[>..] = [],
+    forced_pseudo: dictionary<i64, i64> = dictionary<i64, i64> {},
     free_node: i64 = -1, free_attr: i64 = -1, gc_node_next: i64 = 0,
     attrs: DAttr[>..] = [],
     doc: i64 = -1,
@@ -971,6 +1025,8 @@ root struct Es {
     hp_scripting: bool = true,
     hp_annotation: i64 = -1, hp_encoding: i64 = -1, hp_color: i64 = -1, hp_face: i64 = -1, hp_is: i64 = -1, hp_autofocus: i64 = -1,
     doc_quirks: bool = true,
+    doc_lang: i64 = -1,
+    slot_pool: i64[>..] = [],
     doc_limited: bool = false, // the document's doctype is nearly one for quirks mode
     tag_codes: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_tags: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -997,6 +1053,7 @@ root struct Es {
     sub_node: i64 = -1, sub_taint: bool = false, sub_deep: i64 = 0,   // for attr()
     names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
+    try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
     css_motion: bool = false,  // some style animates or transitions
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // motion key -> declarations of its running animations
     pseudo_prev: dictionary<i64,i64> = dictionary<i64,i64> {}, // previous values for generated boxes
@@ -1026,6 +1083,11 @@ root struct Es {
     paginating: bool = false,
     dark: bool = false,
     reduced: bool = false,
+    media_type: i64 = -1,
+    contrast: i64 = 0,
+    forced_colors: bool = false,
+    reduced_transparency: bool = false,
+    inverted_colors: bool = false,
     doc_sx: f64 = 0.0,
     // placing boxes: the scrollers along each axis, and sticky positioning
     stx: i64 = -1,
@@ -1035,7 +1097,7 @@ root struct Es {
     // what holds fixed boxes, if not the viewport, and its clip
     fcb: i64 = -1,
     fclip: i64 = 0,
-    saw_sticky: bool = false,
+    saw_sticky: bool = false, anchor_redo: bool = false, anchor_pass: i64 = 0,
     doc_sy: f64 = 0.0,
     anchors: ScrollAnchor[>..] = [],
     doc_w: f64 = 0.0, doc_back: bool = false, doc_up: bool = false,
@@ -1078,10 +1140,14 @@ root struct Es {
     // container queries: the one being read, the sizes of containers (node,
     // width, height) at the last layout, and the one being asked
     conts: CssCont[>..] = [], css_cont: i64 = -1, cq_used: bool = false, cq_self: bool = false, cq_again: bool = false, cq_list: f64[>..] = [], cq_at: dictionary<i64, i64> = dictionary<i64, i64> {},
+    scopes: CssScope[>..] = [], css_scope: i64 = -1, cur_sheet_owner: i64 = -1,
+    part_target_root: i64 = -1, part_matched_host: i32 = -1, quirks_color_prop: bool = false,
+    font_vars: i64[>..] = [],
     over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
     css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
     rule_cand: i64[>..] = [],
-    named_use: i64[>..] = [],      // active keyframes and counter styles
+    named_use: i64[>..] = [],      // active keyframes, counter styles and position-try rules
+    named_roots: i64[>..] = [],    // tree root of each active named rule
     css_seq: i64 = 0,
     named_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of each active named rule
     hints: CssHint[>..] = [],      // presentational hints of the element being styled
@@ -1089,15 +1155,17 @@ root struct Es {
     sel_anchor: i64 = -1, sel_ns_any: i64 = -1, sel_ns_open: bool = false,
     imp_props: i64[>..] = [],      // properties an !important declaration sets on it
     cur_imp: bool = false,
-    cur_at: i64 = 0, cur_key: i64 = 0,   // the place in mlist of the rule being applied, and its key
+    cur_at: i64 = 0, cur_key: i64 = 0, cur_root: i32 = -1, cur_host: i32 = -1,   // the place in mlist of the rule being applied, its key, tree root and ::part host
     ilist: i64[>..] = [], ikeys: i64[>..] = [],     // places in mlist, in order for !important
-    ua_sheet: i64 = -1,
-    ua_selectors: i64 = 0, ua_layers: i64 = 0, ua_conts: i64 = 0,
+    ua_sheet: i64 = -1, ua_quirks: i64 = -1,
+    ua_selectors: i64 = 0, ua_layers: i64 = 0, ua_conts: i64 = 0, ua_scopes: i64 = 0,
     sheet_limit: i64 = 256, selector_limit: i64 = 65536,
     sheet_units: i64 = 0, sheet_unit_limit: i64 = 524288,
     act: ActRule[>..] = [],
     mlist: i64[>..] = [],       // matched rules of the element being styled
     mkeys: i64[>..] = [],
+    mroots: i32[>..] = [],
+    mhosts: i32[>..] = [],
     styles: Style[>..] = [],
     style_ext: StyleExtra[>..] = [],
     motion_values: MotionValue[>..] = [],
@@ -1112,13 +1180,17 @@ root struct Es {
     cvars: CssVar[>..] = [],
     root_vars: i64 = -1,
     root_var_at: dictionary<i64, i64> = dictionary<i64, i64> {},
-    told_vars: CssVar[>..] = [], told_styles: Style[>..] = [], css_told: bool = true, kept_seen: i64[>..] = [], css_easing: i64[>..] = [],  // the styles when motion() was last asked; elements with transitions
+    told_vars: CssVar[>..] = [], told_styles: Style[>..] = [], told_pseudo: dictionary<i64, i64> = dictionary<i64, i64> {}, css_told: bool = true, kept_seen: i64[>..] = [], css_easing: i64[>..] = [],  // the styles when motion() was last asked; elements with transitions
     // styles of pseudo-elements only script asks for, by 65536 * style + name
     style_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
     // registered custom properties: those read, the places of those in effect,
     // those script registers, and what counts
     css_regs: CssReg[>..] = [], reg_use: i64[>..] = [], reg_js: CssReg[>..] = [], regs: CssReg[>..] = [], reg_at: dictionary<i64, i64> = dictionary<i64, i64> {}, reg_st: i64 = -1,
-    cvstack: i64[>..] = [],
+    css_funcs: CssFunc[>..] = [], css_fparams: CssFuncParam[>..] = [], func_use: i64[>..] = [], func_roots: i64[>..] = [], funcs: dictionary<i64, i64> = dictionary<i64, i64> {},
+    fn_frames: CssFnFrame[>..] = [], fn_locals: CssFnLocal[>..] = [], fn_frame: i64 = -1, fn_scope: i64 = -1, re_resolving_font_vars: bool = false,
+    rand_cache: dictionary<i64, f64> = dictionary<i64, f64> {},
+    rand_fn_seq: i64 = 0, rand_hyp_node: i64 = 0, rand_prop: i64 = -1, rand_idx: i64 = 0, rand_early_idx: i64 = 0, rand_item_idx: i64 = 0, rand_pe: i64 = 0,
+    dep_stack: CssDep[>..] = [],
     attr_chain: i64[>..] = [], attr_cycle: i64 = -1,
     sub_units: u8 = 0, sub_image: bool = false,
     cvup: i64 = -1,
@@ -1197,7 +1269,7 @@ root struct Es {
     gi: GItem[>..] = [],
     gn: GName[>..] = [], gn_at: i64 = -1, gn_col: bool = false,
     gar: GArea[>..] = [],
-    gstack: i64[>..] = [], ih: f64 = -1.0, gap_px: u8[>..] = [], free_box: i64 = -1, grid_of: i64 = -1, grid_in: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
+    gstack: i64[>..] = [], ih: f64 = -1.0, gap_px: u8[>..] = [], free_box: i64 = -1, grid_of: i64 = -1, grid_in: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, pad_shim_box: i64 = -1, pad_shim_top: f64 = 0.0, pad_shim_bot: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
     gocc: i64[>..] = [],
     clips: Clip[>..] = [],
     dl: DItem[>..] = [],
@@ -1279,6 +1351,10 @@ root struct Es {
     feat_of: dictionary<i64, i64> = dictionary<i64, i64> {}, feat_faces: dictionary<i64, i64> = dictionary<i64, i64> {}, caps_st: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_lent: i64[>..] = [], line_blank: bool = false, svg_w: f64 = 0.0, svg_h: f64 = 0.0, schars: SChar[>..] = [], slist: f64[>..] = [], sspans: i64[>..] = [], svg_sp: bool = false, svg_names: i64[>..] = [],
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
+    node_svg_frag: dictionary<i64, i64> = dictionary<i64, i64> {},
+    svg_view_node: i64 = -1,
+    sheet_base: dictionary<i64, i64> = dictionary<i64, i64> {},
+    cur_sheet_base: i64 = -1,
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images
     imgs: Img[>..] = [], paint_serial: i64 = 0,
@@ -1302,6 +1378,12 @@ root struct Es {
     // 8,192 entries for PNG bands, 65,536 for small images, WebP or zlib.
     zhash: i32[>..] = [],
     zhash_base: i64 = 1,
+    // Persistent CompressionStream / DecompressionStream codec handles.
+    codecs: CodecStream[>..] = [],
+    codec_win: u8[>..] = [],
+    codec_tail: u8[>..] = [],
+    codec_huf: i64[>..] = [],
+    codec_hash: i32[>..] = [],
     root_box: i64 = -1,
     // WebAssembly: what the modules say
     w_src: u8[>..] = [],
@@ -1378,6 +1460,13 @@ root struct Es {
     w_fr: WFrame[>..] = [],
     w_fp: i64 = 0,
     w_thrown: i64 = -1,
+    w_can_suspend: bool = false,
+    w_suspended: bool = false,
+    w_susp_val: Val = Val {},
+    w_susp_id: i64 = -1,
+    w_susps: WSusp[>..] = [],
+    w_susp_st: u64[>..] = [],
+    w_susp_fr: WFrame[>..] = [],
 }
 // WebAssembly, see es_wasm. Types of values are numbers: 1 i32, 2 i64, 3 f32,
 // 4 f64, 5 v128, 6 and 7 the packed i8 and i16, and 16 + 2 * heap type + (1
@@ -1403,7 +1492,29 @@ struct WMod {
     datas: i64 = 0, ndatas: i64 = 0, count: i64 = -1, codes: i64 = 0, ncodes: i64 = 0, fcalls: i64 = 0, customs: i64 = 0, ncustoms: i64 = 0, refs: i64 = 0, src: i64 = 0, len: i64 = 0,
 }
 struct WInst { owner: i64 = -1, mod: i64 = 0, funcs: i64 = 0, tabs: i64 = 0, mems: i64 = 0, globs: i64 = 0, tags: i64 = 0, elems: i64 = 0, datas: i64 = 0 }
-struct WFn { escaped: bool = false, ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
+const CODEC_WIN: i64 = 32768;
+const CODEC_TAIL: i64 = 65536;
+const CODEC_HUF: i64 = 912; // 3 * (16 + 288)
+const CODEC_HASH: i64 = 8192;
+struct CodecStream {
+    live: bool = false,
+    decode: bool = false,
+    fmt: u8 = 0,          // 0=deflate, 1=deflate-raw, 2=gzip
+    phase: u8 = 0,
+    bfinal: bool = false,
+    header_sent: bool = false,
+    acc: u64 = 0,
+    nbits: i64 = 0,
+    check: i64 = 0,
+    total: i64 = 0,
+    total_all: i64 = 0,
+    stored_rem: i64 = 0,
+    win_len: i64 = 0,
+    win_origin: i64 = 1,
+    tail_len: i64 = 0,
+}
+struct WFn { escaped: bool = false, suspending: bool = false, ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
+struct WSusp { active: bool = false, fid: i64 = -1, outer_fid: i64 = -1, tail: bool = false, from_reg: bool = false, call_sp_rel: i64 = 0, st0: i64 = 0, st_len: i64 = 0, fr0: i64 = 0, fr_len: i64 = 0 }
 struct WTab { t: i64 = 0, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false }
 struct WSharedView { memory: i64, buffer: i64 }
 struct WMem { instance: i64 = -1, owner: i64 = -1, pinned: bool = false, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false, shared: bool = false, buf: i64 = -1 }
@@ -2413,7 +2524,7 @@ fn node_realm(es: const Es&, n: i64) -> i64 {
 
 // The realm of the code that is running.
 fn realm_now(es: const Es&) -> i64 {
-    if es.fp > 0 { return es.frames[es.fp - 1].world >> 1; }
+    if es.fp > 0 { return world_realm(es.frames[es.fp - 1].world); }
     return es.realm;
 }
 // Native operations use their callee's realm. A callback above that
@@ -2456,13 +2567,27 @@ fn js_intrinsic(es: const Es&, root: i64) -> i64 {
 fn child_builtin(o: Obj) -> bool {
     return o.cls == OC_NATIVE && o.a < 1400 && pv_k(o.pv) == VK_NULL && pv_r(o.pv) > 0;
 }
-fn realm_this(es: const Es&, world: i64) -> i64 {
-    if (world & 1) != 0 { return es.realms[world >> 1].alone; }
-    let proxy = es.realms[world >> 1].window_proxy;
-    if proxy >= 0 { return proxy; }
-    return es.realms[world >> 1].global;
+fn dict_or(d: const dictionary<i64, i64>&, k: i64, other: i64) -> i64 {
+    let hit = d.get(k);
+    if hit { return hit; }
+    return other;
 }
-fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world >> 1].global; }
+fn world_make(r: i64, off: i64) -> i64 { return (r << 8) | (off & 255); }
+fn world_realm(w: i64) -> i64 { return w >> 8; }
+fn world_off(w: i64) -> i64 { return w & 255; }
+fn world_iso(es: const Es&, w: i64) -> i64 {
+    let off = w & 255;
+    if off == 0 { return -1; }
+    if off == 1 { return es.realms[w >> 8].alone; }
+    return dict_or(es.iso_worlds, w, -1);
+}
+fn realm_this(es: const Es&, world: i64) -> i64 {
+    if world_off(world) != 0 { return world_iso(es, world); }
+    let proxy = es.realms[world_realm(world)].window_proxy;
+    if proxy >= 0 { return proxy; }
+    return es.realms[world_realm(world)].global;
+}
+fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world_realm(world)].global; }
 // Is the function part of the prelude?
 fn is_prelude(es: const Es&, t: i64) -> bool { return t < es.quiet_tmpls; }
 fn pmap_hash(k: u64) -> u64 {
@@ -2748,9 +2873,9 @@ recursive fn seed_obj_for(es: Es&, r: i64, ref: i64) -> i64 {
         o.b = if so.b >= 0 { -2 - so.b } else { -1 };
         o.c = -1;
         o.d = -1;
-        o.pv = fn_pv(r * 2, fn_mat(so.pv), fn_pending(so.pv));
+        o.pv = fn_pv(world_make(r, 0), fn_mat(so.pv), fn_pending(so.pv));
     } else if o.cls == OC_NATIVE {
-        o.pv = pv_tag(1, (r * 2) as i32);
+        o.pv = pv_tag(1, world_make(r, 0) as i32);
     } else if o.cls == OC_NODE {
         o.a = es.realms[r].doc;
         es.nodes[es.realms[r].doc].wrap = id as i32;
@@ -3682,6 +3807,11 @@ fn nd_backend(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 
 fn nd_content(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].content; }
 fn nd_shadow(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].shadow; }
 fn nd_host(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].host; }
+fn nd_slot_node(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].slot_node; }
+fn nd_slot_start(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_start; }
+fn nd_slot_len(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_len; }
+fn nd_slot_manual(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].slot_manual; }
+fn nd_shadow_closed(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].shadow_closed; }
 fn nd_value(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].value; }
 fn nd_sx(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sx; }
 fn nd_sy(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sy; }
@@ -3689,6 +3819,10 @@ fn nd_set_backend(es: Es&, n: i64, v: i64) { if v == 0 && es.nodes[n].ext < 0 { 
 fn nd_set_content(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].content = v as i32; }
 fn nd_set_shadow(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].shadow = v as i32; }
 fn nd_set_host(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].host = v as i32; }
+fn nd_set_slot_node(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].slot_node = v as i32; }
+fn nd_set_slot_span(es: Es&, n: i64, s0: i64, sn: i64) { let x = nd_ext_at(es, n); es.node_ext[x].slot_start = s0 as i32; es.node_ext[x].slot_len = sn as i32; }
+fn nd_set_slot_manual(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].slot_manual = v; }
+fn nd_set_shadow_closed(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].shadow_closed = v; }
 fn nd_set_value(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].value = v as i32; }
 fn nd_set_sx(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sx = v; }
 fn nd_set_sy(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sy = v; }
@@ -3713,3 +3847,21 @@ fn st_set_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 
 fn st_set_marker(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].marker = v as i32; }
 fn st_set_bare_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_before = v as i32; }
 fn st_set_bare_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_after = v as i32; }
+
+// Grow es.bytes by n zero bytes using memcpy-backed chunks instead of a
+// scalar resize fill loop.
+fn bytes_grow_zero(es: Es&, n: i64) {
+    if n <= 0 { return; }
+    if n < 4096 {
+        es.bytes.resize(es.bytes.len + n, 0);
+        return;
+    }
+    if es.zero_chunk.len == 0 { es.zero_chunk.resize(32768, 0); }
+    let chunk = es.zero_chunk.len;
+    var rem = n;
+    while rem >= chunk {
+        es.bytes.append(es.zero_chunk[..]);
+        rem -= chunk;
+    }
+    if rem > 0 { es.bytes.append(es.zero_chunk[0..rem]); }
+}

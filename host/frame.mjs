@@ -42,7 +42,10 @@ export class Frame {
   #idleTimer = null;
   #windows = new Map(); // window number -> page the document opened
   #sockets = new Sockets();
+  #deferred = new Map();
   #streams = new Map(); // fetch number -> controller of a response still arriving
+  #sightChildren = new Set();
+  #sightOn = false;
   #closed = false;
 
   // `place`: where documents of the parent's origin go in its engine
@@ -60,7 +63,103 @@ export class Frame {
   get opaque() { return !this.allows('same-origin'); }
   get origin() {
     if (this.opaque) return 'null';
+    if (/^about:/.test(this.url)) {
+      if (this.parent && this.parent.origin === 'null') return 'null';
+      if (this.main && this.page.popup?.origin === 'null') return 'null';
+    }
     try { return new URL(this.site).origin; } catch { return 'null'; }
+  }
+  get docId() { return this.#doc; }
+  get originKey() {
+    const o = this.origin;
+    if (o !== 'null') return o;
+    if (this.opaque) return 'opaque:' + this.id;
+    return this.parent && this.engine instanceof Seat ? this.parent.originKey : 'opaque:' + this.id;
+  }
+  #evalToolsAllowed(policyHeaders = []) {
+    for (const raw of policyHeaders) {
+      for (const item of raw.split(',')) {
+        const m = /^\s*tools\s*=\s*(.*)$/i.exec(item);
+        if (!m) continue;
+        const rhs = m[1].trim();
+        if (rhs === '()') return false;
+        if (rhs === '*') continue;
+        const inner = rhs.replace(/^\(|\)$/g, '').trim();
+        if (!inner) return false;
+        const parts = inner.split(/\s+/);
+        const ok = parts.some(p => p === '*' || p === 'self' || p.replace(/^"|"$/g, '') === this.origin);
+        if (!ok) return false;
+      }
+    }
+    if (this.main) return true;
+    if (!this.parent.toolsAllowed) return false;
+    const allow = this.allowAttr;
+    if (allow !== null && allow !== undefined) {
+      for (const dir of String(allow).split(';')) {
+        const words = dir.trim().split(/\s+/).filter(Boolean);
+        if (!words.length || words[0].toLowerCase() !== 'tools') continue;
+        const tokens = words.slice(1);
+        const srcMatches = () => {
+          if (!this.srcAttr || /^about:/i.test(this.srcAttr)) return /^about:/i.test(this.url);
+          if (this.srcAttr === this.url) return true;
+          try { return new URL(this.srcAttr, this.parent.site).origin === this.origin && this.origin !== 'null'; } catch { return false; }
+        };
+        if (!tokens.length) return srcMatches() || /^about:/i.test(this.url);
+        if (tokens.includes('*')) return true;
+        for (const tok of tokens) {
+          const low = tok.toLowerCase();
+          if (low === "'none'") return false;
+          if (low === "'self'" && this.originKey === this.parent.originKey) return true;
+          if (low === "'src'" && srcMatches()) return true;
+          try { if (this.origin !== 'null' && new URL(tok).origin === this.origin) return true; } catch {}
+        }
+        return false;
+      }
+    }
+    return this.originKey === this.parent.originKey;
+  }
+  #evalFullscreenAllowed(policyHeaders = []) {
+    for (const raw of policyHeaders) {
+      for (const item of raw.split(',')) {
+        const m = /^\s*fullscreen\s*=\s*(.*)$/i.exec(item);
+        if (!m) continue;
+        const rhs = m[1].trim();
+        if (rhs === '()') return false;
+        if (rhs === '*') continue;
+        const inner = rhs.replace(/^\(|\)$/g, '').trim();
+        if (!inner) return false;
+        const parts = inner.split(/\s+/);
+        const ok = parts.some(p => p === '*' || p === 'self' || p.replace(/^"|"$/g, '') === this.origin);
+        if (!ok) return false;
+      }
+    }
+    if (this.main) return true;
+    if (!this.parent.fullscreenAllowed) return false;
+    const allow = this.allowAttr;
+    if (allow !== null && allow !== undefined) {
+      for (const dir of String(allow).split(';')) {
+        const words = dir.trim().split(/\s+/).filter(Boolean);
+        if (!words.length || words[0].toLowerCase() !== 'fullscreen') continue;
+        const tokens = words.slice(1);
+        const srcMatches = () => {
+          if (!this.srcAttr || /^about:/i.test(this.srcAttr)) return /^about:/i.test(this.url);
+          if (this.srcAttr === this.url) return true;
+          try { return new URL(this.srcAttr, this.parent.site).origin === this.origin && this.origin !== 'null'; } catch { return false; }
+        };
+        if (!tokens.length) return srcMatches() || /^about:/i.test(this.url);
+        if (tokens.includes('*')) return true;
+        for (const tok of tokens) {
+          const low = tok.toLowerCase();
+          if (low === "'none'") return false;
+          if (low === "'self'" && this.originKey === this.parent.originKey) return true;
+          if (low === "'src'" && srcMatches()) return true;
+          try { if (this.origin !== 'null' && new URL(tok).origin === this.origin) return true; } catch {}
+        }
+        return false;
+      }
+    }
+    if (this.allowFullscreenAttr) return true;
+    return this.originKey === this.parent.originKey;
   }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   // Same-origin seats share their parent’s in-memory Storage maps.
@@ -122,7 +221,16 @@ export class Frame {
     this.page.abandon(this);
   }
   // The document goes away.
+  #finishDeferred(id, activate) {
+    const request = this.#deferred.get(id);
+    if (!request) return;
+    this.#deferred.delete(id);
+    if (activate) this.page.network.loadForPage(this,
+      { ...request, kind:'fetch', keepalive:true, stream:true },
+      { control() {}, part() {} }).catch(() => {});
+  }
   #leave(reason, except) {
+    for (const id of this.#deferred.keys()) this.#finishDeferred(id, true);
     clearTimeout(this.#idleTimer);
     this.page.context.services?.leave(this);
     this.page.context.shared?.leave(this);
@@ -135,12 +243,34 @@ export class Frame {
     this.#streams.clear();
     this.#imageResponse = null;
     this.#sockets.drop();
+    this.#sightOn = false;
+    this.#sightChildren.clear();
+    this.parent?.setChildSight(this.key, false);
     for (const w of this.workers.values()) w.close();
     this.workers.clear();
     for (const c of [...this.children.values()]) this.#remove(c, reason);
   }
+  async unloadTree(nested = false) {
+    if (this.#closed) return;
+    const tasks = [];
+    for (const c of [...this.children.values()]) tasks.push(c.unloadTree(true));
+    if (this.engine && (!nested || !(this.engine instanceof Seat))) {
+      tasks.push(Promise.race([
+        this.hook('leave', false).catch(() => {}),
+        new Promise(r => setTimeout(r, 200)),
+      ]));
+    }
+    if (tasks.length) await Promise.all(tasks);
+  }
+  #detachSubtree(child) {
+    for (const d of [...child.children.values()]) this.#detachSubtree(d);
+    this.page.abandon(child);
+    this.page.dropContexts(child);
+    this.page.emit('Page', 'Page.frameDetached', { frameId: child.id, reason: 'remove' });
+  }
   #remove(child, reason) {
     this.children.delete(child.key);
+    this.setChildSight(child.key, false);
     child.close(reason);
     if (reason === 'page closed') return;
     this.page.dropContexts(child);
@@ -151,7 +281,11 @@ export class Frame {
   #event(m) {
     if (m.event) {
       if (m.event === 'Page.fileChooserOpened') this.page.choosing(this, m.params);
-      else this.page.emit(m.event.split('.')[0], m.event, m.params);
+      else {
+        if (m.event === 'Runtime.consoleAPICalled' && m.params?.stackTrace) this.page.fixStackTrace(this, m.params.stackTrace);
+        if (m.event === 'Runtime.exceptionThrown' && m.params?.exceptionDetails?.stackTrace) this.page.fixStackTrace(this, m.params.exceptionDetails.stackTrace);
+        this.page.emit(m.event.split('.')[0], m.event, m.params);
+      }
     }
     else if (m.lifecycle) {
       // The initial blank frame can finish synchronously before its host
@@ -227,13 +361,24 @@ export class Frame {
     const { page } = this;
     switch (type) {
       case 'axNodes': page.accessibilityChanged(this,data); break;
+      case 'ariaNotify': page.ariaNotified(this,data); break;
       case 'styleUpdate': page.styleUpdate(this,data); break;
+      case 'domMuts': page.domMuts(this,data); break;
       case 'sheet': page.sheetEvent(this,data); break;
       case 'script': page.parsed(this, data); break;
+      case 'dynScript': page.dynScript(this, data); break;
+      case 'scriptFailed': page.scriptFailed(this, data); break;
       case 'runtimeScript': page.runtimeScript(this, data); break;
       case 'violation': page.violation(data); break;
       case 'tools': page.toolsChanged(this,data); break;
       case 'toolResult': page.toolResult(this,data); break;
+      case 'pageTools': page.pageToolsChanged(this, data); break;
+      case 'pageGetTools': page.pageGetTools(this, data); break;
+      case 'pageExecTool': page.pageExecTool(this, data); break;
+      case 'pageToolDone': page.pageToolDone(this, data); break;
+      case 'pageCancelTool': page.pageCancelTool(this, data); break;
+      case 'deferFetch': this.#deferred.set(data.id, data); break;
+      case 'finishDeferred': this.#finishDeferred(data.id, data.activate); break;
       case 'fetch': this.#fetch(data); break;
       case 'ask': this.#ask(data); break;
       case 'cancel': this.#streams.get(data.id)?.abort(); break;
@@ -272,17 +417,35 @@ export class Frame {
       }
       case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(this, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
-      case 'close': if (page.opener && this.main) page.browser.closePage(page); break;
+      case 'close': if (page.opener && this.main) this.unloadTree().finally(() => page.browser.closePage(page)); break;
       case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
       case 'storage': if (this.opaque) break; page.browser.changeStorage(page.context, data.kind === 'sessionStorage' ? page : null, this.origin, data, this); break;
       case 'download': this.#download({ url: data.url, name: data.name }); break;
       case 'frame': this.#frame(data); break;
-      case 'frameGone': { const c = this.children.get(data.key); if (c) this.#remove(c, 'remove'); break; }
-      case 'frameSandbox': { const c = this.children.get(data.key); if (c) c.flags = bothAllow(this.sandbox, data.sandbox); break; }
+      case 'frameGone': {
+        const c = this.children.get(data.key);
+        if (c) {
+          this.children.delete(data.key);
+          this.setChildSight(c.key, false);
+          if (c.engine && !(c.engine instanceof Seat)) {
+            this.#detachSubtree(c);
+            c.unloadTree().finally(() => c.close('page closed'));
+          } else this.#remove(c, 'remove');
+        }
+        break;
+      }
+      case 'frameSandbox': { const c = this.children.get(data.key); if (c) { c.ownSandbox = data.sandbox; c.flags = bothAllow(this.sandbox, data.sandbox); } break; }
+      case 'frameAllow': { const c = this.children.get(data.key); if (c) c.allowAttr = data.allow; break; }
       case 'frameIntrinsic':
         if (this.object && this.mime === 'image/svg+xml') this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:data.size});
         break;
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
+      case 'frameSight': this.children.get(data.key)?.updateSight(data); break;
+      case 'watchSight': {
+        this.#sightOn = !!data.on;
+        this.parent?.setChildSight(this.key, this.#sightOn || this.#sightChildren.size > 0);
+        break;
+      }
       case 'focus': page.focusFrame(this); break;
       case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
       case 'blobURL': page.context.blobURL(this.engine,this.origin,data); break;
@@ -344,21 +507,23 @@ export class Frame {
 
   // ----------------------------------------------------------- windows
   #windowAt(to) {
-    const [kind, n] = to.split(':');
+    const [kind, n, sub] = to.split(':');
     switch (kind) {
       case 'parent': return this.parent;
       case 'top': return this.page.main;
       case 'frame': return this.children.get(Number(n));
       case 'popup': return this.#windows.get(Number(n))?.main;
+      case 'popup-frame': return this.#windows.get(Number(n))?.frameByNumber(Number(sub));
       case 'opener': return this.page.openerFrame;
+      case 'top-opener': return this.page.openerFrame;
     }
   }
   #nameOf(other) {
     if (other === this.parent) return 'parent';
     if (other.parent === this) return `frame:${other.key}`;
     if (other === this.page.main) return 'top';
-    if (other.page.id === this.page.opener && other.number === this.page.openerNumber) return 'opener';
-    for (const [n, p] of this.#windows) if (p === other.page) return `popup:${n}`;
+    if (other.page.id === this.page.opener && other.number === this.page.openerNumber) return this.main ? 'opener' : 'top-opener';
+    for (const [n, p] of this.#windows) if (p === other.page) return other.main ? `popup:${n}` : `popup-frame:${n}:${other.number}`;
     return null;
   }
   // Another window did something this document can notice.
@@ -380,23 +545,24 @@ export class Frame {
   #toWindow({ to, type, ...data }) {
     const other = this.#windowAt(to);
     if (!other || other.closed) return;
-    if (type === 'navigate' && !this.#mayNavigate(other)) return;
+    if (type === 'navigate' && !this.#mayNavigate(other, !!data.userActivation)) return;
     if (type === 'navigate') this.#soon(() => {
       if (!other.#fragment(data.url, data.replace))
         other.navigate(data.url, { source:this.site, replace:data.replace || !other.base }).catch(() => {});
     });
     else if (type === 'reload') this.#soon(() => other.reload());
-    else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => this.page.browser.closePage(other.page)); }
+    else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => other.unloadTree().finally(() => this.page.browser.closePage(other.page))); }
     else if (type === 'message') other.windowEvent(this, { type, ...data });
   }
   // May this document navigate the other's window?
-  #mayNavigate(other) {
+  #mayNavigate(other, userActivation = false) {
     if (!this.sandbox) return true;
     for (let f = other; f; f = f.parent) if (f === this) return true;
     if (other.page !== this.page) return other.page.openerFrame === this && this.allows('popups');
-    return other.main && this.allows('top-navigation');
+    if (other.main && (this.allows('top-navigation') || (userActivation && this.allows('top-navigation-by-user-activation')))) return true;
+    return false;
   }
-  #frame({ key, url, html, place, first, uncommitted, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
+  #frame({ key, url, html, place, first, uncommitted, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, allow, allowfullscreen, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, place });
@@ -405,7 +571,10 @@ export class Frame {
     }
     if (object) child.object = true;
     if (width !== undefined) child.size = { width, height, zoom, hidden };
-    if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
+    if (sandbox !== undefined) { child.ownSandbox = sandbox; child.flags = bothAllow(this.sandbox, sandbox); }
+    if (allow !== undefined) child.allowAttr = allow;
+    if (allowfullscreen !== undefined) child.allowFullscreenAttr = !!allowfullscreen;
+    child.srcAttr = url;
     if (html !== null && html !== undefined) child.load({ url, html, mime, replace });
     else if (url === 'about:blank') child.load({ url, html: '', uncommitted, keep: first && !object && !!place, replace });
     else if (!first && !object && !fromInitial && method !== 'POST' && child.#fragment(url,replace))
@@ -424,6 +593,19 @@ export class Frame {
   resize({ width, height, zoom, hidden }) {
     this.size = { width, height, zoom, hidden };
     if (this.engine && this.base) this.call('Emulation.setDeviceMetricsOverride', this.#metrics()).catch(() => {});
+  }
+  setChildSight(key, on) {
+    const had = this.#sightChildren.has(key);
+    if (on) this.#sightChildren.add(key); else this.#sightChildren.delete(key);
+    if (had !== on && this.engine && this.base) this.hook('watchFrameSight', { key, on }).catch(() => {});
+    this.parent?.setChildSight(this.key, this.#sightOn || this.#sightChildren.size > 0);
+  }
+  updateSight(data) {
+    const sameOrigin = !this.main && !this.opaque && !this.parent?.opaque && this.origin !== 'null' && this.origin === this.parent?.origin;
+    const topSameOrigin = !this.main && !this.opaque && !this.page.main?.opaque && this.origin !== 'null' && this.origin === this.page.main?.origin;
+    const payload = { ...data, sameOrigin, topSameOrigin };
+    this.sight = payload;
+    if (this.engine && this.base) this.hook('frameSight', payload).catch(() => {});
   }
   #metrics() {
     const m = this.page.metrics;
@@ -502,7 +684,7 @@ export class Frame {
   }
   // Loads a URL into the frame. Resolves once it commits (or turns out not
   // to) with {loaderId} and perhaps {errorText}; `committed` runs just before.
-  async navigate(url, { browserInitiated = false, object = false, method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
+  async navigate(url, { browserInitiated = false, object = false, method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, cache = 'default', committed = () => {} } = {}) {
     if (!URL.canParse(url)) throw Object.assign(new Error('Cannot navigate to invalid URL'), { code: -32000 });
     const { page } = this;
     const n = ++this.#navigation;
@@ -523,14 +705,14 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
+    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, streaming, crossed });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -556,6 +738,12 @@ export class Frame {
         csp = header('content-security-policy');
         policy = header('referrer-policy').join().split(',').pop().trim();
         refresh = header('refresh')[0];
+        lang = header('content-language')[0] || '';
+        permPolicy = header('permissions-policy');
+        const coop = (header('cross-origin-opener-policy').pop() || '').split(';')[0].trim().toLowerCase();
+        const coep = (header('cross-origin-embedder-policy').pop() || '').split(';')[0].trim().toLowerCase();
+        const secure = /^(https|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(final);
+        crossOriginIsolated = secure && (this.main ? coop === 'same-origin' : !!this.parent?.crossOriginIsolated) && (coep === 'require-corp' || coep === 'credentialless');
         mime = r.mime || 'text/html';
         return true;
       };
@@ -600,7 +788,7 @@ export class Frame {
       };
       this.#pendingNavigation = {id:n, browserInitiated};
       const r = await page.network.load(this, { kind:'document', url, method, headers, body: body && Buffer.from(body, 'latin1'),
-        referer, loaderId, requestId:loaderId, progress:object ? undefined : progress });
+        referer, loaderId, requestId:loaderId, cache, progress:object ? undefined : progress });
       clearTimeout(timer);
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
       this.#pendingNavigation = null;
@@ -673,8 +861,9 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, streaming = false, crossed = false }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false }) {
     const { page } = this;
+    this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
     if (this.watchSwap && this.engine && !keep) {
       this.watchSwap = false;
@@ -699,10 +888,12 @@ export class Frame {
     for (const e of this.history) {
       if (e.doc === this.#doc) e.censored = this.referrerPolicy === 'no-referrer';
     }
-    Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
+    Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '', crossOriginIsolated });
     // a frame's first document is in whatever sandbox its element says
     this.sandbox = sandbox;
     this.#start();
+    this.toolsAllowed = this.#evalToolsAllowed(permPolicy);
+    this.fullscreenAllowed = this.#evalFullscreenAllowed(permPolicy);
     this.#lifecycle = [];
     this.#initialBlank = keep;
     this.#uncommitted = uncommitted;
@@ -719,16 +910,23 @@ export class Frame {
     page.emit('Page', 'Page.frameNavigated', { frame: this.describe(), type: 'Navigation' });
     page.announceContexts(this);
     this.#mark('commit');
+    if (this.sight) {
+      const sameOrigin = !this.main && !this.opaque && !this.parent?.opaque && this.origin !== 'null' && this.origin === this.parent?.origin;
+      const topSameOrigin = !this.main && !this.opaque && !this.page.main?.opaque && this.origin !== 'null' && this.origin === this.page.main?.origin;
+      this.sight = { ...this.sight, sameOrigin, topSameOrigin };
+    }
     this.engine.commit({
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
+        ...(lang ? { lang } : {}),
+        toolsMeta: { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed },
         ...(streaming ? {documentStream:loaderId} : {}),
         ...(page.context.services ? {service:page.context.services.commit(this)} : {}),
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
-        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
+        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed,
         type: mime, charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&
@@ -738,13 +936,15 @@ export class Frame {
         hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
-        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, object:this.object, localLoad:!keep && !this.object && this.engine instanceof Seat }, base: /^about:/.test(url) ? this.parent.site : null }),
+        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, parentIsTop:this.parent === page.main, topHasOpener:!!page.openerFrame, object:this.object, localLoad:!keep && !this.object && this.engine instanceof Seat, sight: this.sight || null }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });
+    if (keep) this.hook('setToolMeta', { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed }).catch(() => {});
     page.watchTools(this);
     page.watchScripts(this);
     page.watchStyles(this);
+    page.watchDom(this);
     if (this.main) page.infoChanged();
   }
   #sameDocument(url, how, delta, position) {
@@ -769,7 +969,7 @@ export class Frame {
     this.page.emit('Page', 'Page.navigatedWithinDocument', { frameId: this.id, url, navigationType: how === 2 ? 'other' : 'historyApi' });
     if (this.main) this.page.infoChanged();
   }
-  reload() { return this.navigate(this.url, { history: this.at }).catch(() => {}); }
+  reload(ignoreCache = false) { return this.navigate(this.url, { history: this.at, cache: ignoreCache ? 'reload' : 'no-cache' }).catch(() => {}); }
   async traverse(at, request, position) {
     const entry = this.history[at];
     if (!entry || this.closed) return false;
@@ -785,7 +985,7 @@ export class Frame {
     return {
       id: this.id, ...(this.parent ? { parentId: this.parent.id, name: this.name } : {}), loaderId: this.loaderId, url: this.targetURL.split('#')[0], ...(this.targetURL.includes('#') ? { urlFragment: '#' + this.url.split('#').slice(1).join('#') } : {}),
       domainAndRegistry: '', securityOrigin: http ? new URL(this.site).origin : '://', mimeType: this.mime,
-      secureContextType: 'Secure', crossOriginIsolatedContextType: 'NotIsolated', gatedAPIFeatures: [],
+      secureContextType: 'Secure', crossOriginIsolatedContextType: this.crossOriginIsolated ? 'Isolated' : 'NotIsolated', gatedAPIFeatures: [],
     };
   }
   describeTree(extra = {}) {

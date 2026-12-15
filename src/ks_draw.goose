@@ -1112,6 +1112,43 @@ fn draw_backgrounds(es: Es&, b: i64, s: const Shape&, r: Rect) {
     let color = s_color(es, st, X_BACKGROUND_COLOR);
     let images = sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR;
     if (color & 255) == 0 && !images { return; }
+    let bk = es.boxes[b].kind;
+    if bk == BX_ROW || bk == BX_GROUP || bk == BX_COL {
+        var tbl = es.boxes[b].parent;
+        while tbl >= 0 && es.boxes[tbl].kind != BX_TABLE { tbl = es.boxes[tbl].parent; }
+        if tbl >= 0 && !table_collapsed(es, tbl) && (table_spacing(es, tbl) > 0.0 || table_rowspacing(es, tbl) > 0.0) && bx_tbl(es, tbl) >= 0 {
+            let t = es.tinfo[bx_tbl(es, tbl)];
+            let ox0 = es.cx0; let oy0 = es.cy0; let ox1 = es.cx1; let oy1 = es.cy1;
+            let last = list_len(es, st, X_BACKGROUND_IMAGE) - 1;
+            let how = named_box(es, st, X_BACKGROUND_CLIP, last);
+            let c = shape_part(es, b, s, how);
+            for i in t.cells..t.cells + t.cells_n {
+                let g = es.tcells[i];
+                let cell = g.box;
+                if es.boxes[cell].hid { continue; }
+                var hit = false;
+                if bk == BX_ROW { hit = es.boxes[cell].parent == b; }
+                else if bk == BX_GROUP { let rp = es.boxes[cell].parent; hit = rp >= 0 && es.boxes[rp].parent == b; }
+                else {
+                    for col in g.c..g.c + g.cs {
+                        if es.tcols[t.cols + col * 2] == b || es.tcols[t.cols + col * 2 + 1] == b { hit = true; break; }
+                    }
+                }
+                if !hit { continue; }
+                let q = es.boxes[cell];
+                let cx0 = max(ox0, r0(dev_x(es, q.ax)) as! i64);
+                let cy0 = max(oy0, r0(dev_y(es, q.ay)) as! i64);
+                let cx1 = min(ox1, r0(dev_x(es, q.ax + q.w)) as! i64);
+                let cy1 = min(oy1, r0(dev_y(es, q.ay + q.h)) as! i64);
+                if cx1 <= cx0 || cy1 <= cy0 { continue; }
+                es.cx0 = cx0; es.cy0 = cy0; es.cx1 = cx1; es.cy1 = cy1;
+                fill_shape(es, c, color, 1.0);
+                if images { draw_layers(es, b, b, s, r, false); }
+            }
+            es.cx0 = ox0; es.cy0 = oy0; es.cx1 = ox1; es.cy1 = oy1;
+            return;
+        }
+    }
     let last = list_len(es, st, X_BACKGROUND_IMAGE) - 1;
     let how = named_box(es, st, X_BACKGROUND_CLIP, last);
     if how == 4 { draw_text_background(es, b, s, r, color); return; }
@@ -2387,9 +2424,9 @@ fn layer_ink(src: const u8[:], w: i64, h: i64) -> i64[4] {
 }
 // Paint items lo..hi, all there is of box b, as one picture with its effects.
 recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
-    paint_effects_opacity(es, b, lo, hi, s_num(es, es.boxes[b].st, X_OPACITY, 1.0));
+    paint_effects_opacity(es, b, lo, hi, s_num(es, es.boxes[b].st, X_OPACITY, 1.0), true);
 }
-recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f64) {
+recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f64, use_blend: bool) {
     let q = es.boxes[b];
     let st = q.st;
     if opacity <= 0.0 { return; }
@@ -2458,7 +2495,7 @@ recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f
         }
         keep = (promote_slot >= 0 || resize_slot >= 0 || immediate_new) && es.raster_rgba.len + bytes <= 2097152;
     }
-    let mode = blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE));
+    let mode = if use_blend { blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE)) } else { 0 };
     backdrop(es, b);
     if retained >= 0 {
         let ink = es.raster_layers[retained].ink;
@@ -2590,10 +2627,11 @@ fn backdrop(es: Es&, b: i64) {
     }
     // SVG filter regions use coordinates relative to the copied layer.
     let saved = es.flt;
-    es.flt.tx -= x0 as f64;
-    es.flt.ty -= y0 as f64;
+    es.flt = Flt { n: q.node, kx: es.p_s, ky: es.p_s, tx: dev_x(es, q.ax), ty: dev_y(es, q.ay), bx: area.x - q.ax, by: area.y - q.ay, bw: area.w, bh: area.h, vw: es.vw, vh: es.vh };
     filter_layer(es, q.st, X_BACKDROP_FILTER, w, h);
     es.flt = saved;
+    let cbase = es.cv_cov.len;
+    if clip_cover(es, b, ClipTarget { w: w, h: h }) { cover_layer(es, cbase, w * h); }
     let fx = x0 as f64; let fy = y0 as f64;
     let fade = s_num(es, q.st, X_OPACITY, 1.0);
     var flut: u8[256] = [0; 256];

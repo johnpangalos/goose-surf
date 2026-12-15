@@ -127,6 +127,7 @@ fn prelude_record(es: Es&, base: PreludeBase, web_bytes: const u8[:]) -> bool {
     enc_sv(sec3, es.gc_free);
     enc_sv(sec3, es.dom_watch);
     enc_sv(sec3, es.dom_document);
+    enc_sv(sec3, es.dom_doc_getter as i64);
     enc_sv(sec3, es.realms[0].hooks);
     enc_sv(sec3, es.realms[0].alone);
     enc_sv(sec3, if es.gc_host { -1 } else { es.nodes[0].wrap as i64 });
@@ -307,6 +308,7 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
         let gc_free = dec_sv(src, r);
         let dom_watch = dec_sv(src, r);
         let dom_doc = dec_sv(src, r);
+        let dom_doc_getter = dec_sv(src, r);
         let hooks = dec_sv(src, r);
         let alone = dec_sv(src, r);
         let doc_wrap = dec_sv(src, r);
@@ -469,6 +471,7 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
         es.gc_free = gc_free;
         es.dom_watch = dom_watch;
         es.dom_document = dom_doc;
+        es.dom_doc_getter = dom_doc_getter as i32;
         es.realms[0].hooks = hooks;
         es.realms[0].alone = alone;
         if !es.gc_host { es.nodes[0].wrap = doc_wrap as i32; }

@@ -85,6 +85,7 @@ fn es_init(es: Es&) {
     es.dom_map_size_ver = -1;
     es.dom_doc_ver = -1;
     es.dom_doc_prop = -1;
+    if es.zero_chunk.len == 0 { es.zero_chunk.resize(32768, 0); }
     A_EMPTY = atom(es, "");
     A_LENGTH = atom(es, "length");
     A_PROTOTYPE = atom(es, "prototype");
@@ -235,7 +236,7 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     P_FUNCTION = obj_new(es, P_OBJECT, OC_NATIVE);
     es.objs[P_FUNCTION].a = 206;
     es.objs[P_FUNCTION].callable = true;
-    es.objs[P_FUNCTION].pv = pv_tag(1, (es.installing_realm * 2) as i32);
+    es.objs[P_FUNCTION].pv = pv_tag(1, world_make(es.installing_realm, 0) as i32);
     P_ARRAY = obj_new(es, P_OBJECT, OC_ARRAY);
     P_STRING = obj_new(es, P_OBJECT, OC_STRING);
     es.objs[P_STRING].pv = pv_tag(VK_STR, A_EMPTY as i32);
@@ -868,6 +869,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
         let copy = descriptor_object(es, d);
         let r, called = call3(es, trap, v_obj(handler), v_obj(target), key_to_val(es, key), v_obj(copy));
         if !called || !truthy(es, r) { return false, called; }
+        if es.objs[o].c == -2 { return true, true; }
         let current, got = from_property_descriptor(es, target, key);
         if !got { return false, false; }
         let ext, checked = is_extensible(es, target);
@@ -910,6 +912,21 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
             var value = v_int(es.strs[text].len);
             if key != A_LENGTH { value = v_str(str_slice(es, text, index, index + 1)); }
             return same_value(es, d[2], value), true;
+        }
+    }
+    if cls == OC_NODE && es.objs[o].b > 0 && !key_is_sym(key) {
+        let idx = str_index(es, key);
+        if idx >= 0 {
+            if es.objs[o].b == NODE_SELECT {
+                if has_get || has_set { return false, true; }
+                let _h, ok = node_named_set(es, o, key, if has_value { d[2] } else { v_undef() });
+                return ok, ok;
+            }
+            if es.objs[o].b == NODE_FORM { return false, true; }
+        } else if node_could(es, o, key) {
+            let _v, has, ok = node_named(es, o, key);
+            if !ok { return false, false; }
+            if has { return false, true; }
         }
     }
     // A read-only length prevents extensions but leaves existing elements writable.
@@ -1071,7 +1088,7 @@ recursive fn native_call(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     let old_r = es.builtin_realm;
     let old_fp = es.builtin_fp;
-    es.builtin_realm = pv_r(es.objs[f].pv) >> 1;
+    es.builtin_realm = world_realm(pv_r(es.objs[f].pv));
     es.builtin_fp = es.fp;
     let result, ok = native_dispatch(es, id, f, this, ab, argc, construct, nt);
     es.builtin_fp = old_fp;
@@ -1276,7 +1293,10 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             return a0, set_prototype_or_throw(es, a0.r, p);
         },
         112, 114 => {
-            if a0.k == VK_OBJ { freeze_obj(es, a0.r, id == 112); }
+            if a0.k == VK_OBJ {
+                if es.objs[a0.r].cls == OC_WASM_OBJ { return v_undef(), throw_type(es, "Cannot prevent extensions"); }
+                freeze_obj(es, a0.r, id == 112);
+            }
             return a0, true;
         },
         113, 115 => {
@@ -1508,7 +1528,11 @@ recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc:
             if argc > 0 { let s = es.ktmp[mark + argc - 1]; append_str_utf8_src(es, s); }
             es.src.append("\n})");
             es.ktmp.resize(mark);
+            let file = es.srcs.len;
             let script, world = compile_global_in(es, start, es.src.len, pv_r(es.objs[f].pv));
+            if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop && es.srcs.len > file {
+                host_script_event(es, file, world, script < 0);
+            }
             if script < 0 { return v_undef(), false; }
             let fnv, ok = call0(es, v_obj(script), v_obj(realm_this(es, world)));
             if ok && construct && nt.k == VK_OBJ && nt.r != f {
@@ -2029,6 +2053,19 @@ recursive fn native_array(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
 fn array_from_num_leaf(es: Es&, out_start: i64, start_i: i64, len: i64, nl: NumLeaf) {
     let out_els = es.els[out_start..out_start + len];
     var i = start_i;
+    if !nl.right_assoc && nl.second == 0 && nl.combine == OP_BAND && nl.first == OP_ADD && nl.sc == 0 &&
+        ((nl.sa == 2 && nl.sb == 0) || (nl.sa == 0 && nl.sb == 2)) {
+        let seed_f = if nl.sa == 0 { nl.va } else { nl.vb };
+        if seed_f == floor(seed_f) && seed_f >= -2147483648.0 && seed_f <= 2147483647.0 && len <= 2147483647 {
+            let s = seed_f as! i64;
+            let mask = to_int32(nl.vc) as! i32;
+            while i < len {
+                out_els[i] = binary::bits_of_f64(((((i + s) as! i32) & mask) as i64) as f64);
+                i += 1;
+            }
+            return;
+        }
+    }
     if num_leaf_is_bool(nl) {
         while i < len {
             out_els[i] = if eval_num_leaf_bool(nl, 0.0, i as f64, 0.0) { PV_TRUE } else { PV_FALSE };
@@ -2958,7 +2995,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                                         if init_ok {
                                             let buf_start = es.bytes.len;
                                             var buf_cap = min(len, max(kept + 64, 1024));
-                                            es.bytes.resize(buf_start + buf_cap * src_size, 0);
+                                            bytes_grow_zero(es, buf_cap * src_size);
                                             if kept > 0 { let _ = typed_write_els_checked(es, buf_start, src_kind, init_start, kept); }
                                             if init_start + (es.objs[out].el_cap as i64) == es.els.len {
                                                 es.els.resize(init_start);
@@ -2968,7 +3005,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                                             while i < bound {
                                                 if kept >= buf_cap {
                                                     buf_cap = min(len, max(buf_cap * 2, kept + 64));
-                                                    es.bytes.resize(buf_start + buf_cap * src_size, 0);
+                                                    bytes_grow_zero(es, buf_start + buf_cap * src_size - es.bytes.len);
                                                 }
                                                 let chunk_end = min(bound, i + (buf_cap - kept));
                                                 kept = typed_filter_chunk(es, src_base, buf_start, src_kind, src_size, i, chunk_end, kept, nl);

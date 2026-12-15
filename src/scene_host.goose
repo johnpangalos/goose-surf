@@ -147,6 +147,42 @@ fn rgba() -> i64 {
     }
     return span_bits(response);
 }
+fn scroll_surface(dx: i64, dy: i64) {
+    if dx == 0 && dy == 0 { return; }
+    if dx >= sw || dx <= -sw || dy >= sh || dy <= -sh { return; }
+    let row_bytes = sw * 4;
+    if dy > 0 {
+        for y in 0..sh - dy {
+            let dst = 8 + y * row_bytes;
+            let src = 8 + (y + dy) * row_bytes;
+            surface[dst..dst + row_bytes].copy_from(surface[src..src + row_bytes]);
+        }
+    } else if dy < 0 {
+        let shift = -dy;
+        var y = sh - 1;
+        while y >= shift {
+            let dst = 8 + y * row_bytes;
+            let src = 8 + (y - shift) * row_bytes;
+            surface[dst..dst + row_bytes].copy_from(surface[src..src + row_bytes]);
+            y -= 1;
+        }
+    }
+}
+fn fill_rect(rx: i64, ry: i64, rw: i64, rh: i64, r: u8, g: u8, b: u8, a: u8) {
+    let x0 = max(0, rx);
+    let y0 = max(0, ry);
+    let x1 = min(sw, rx + rw);
+    let y1 = min(sh, ry + rh);
+    if x0 >= x1 || y0 >= y1 { return; }
+    if a < 255 { opaque = false; }
+    for y in y0..y1 {
+        let base = 8 + y * sw * 4;
+        for x in x0..x1 {
+            let p = base + x * 4;
+            surface[p] = r; surface[p + 1] = g; surface[p + 2] = b; surface[p + 3] = a;
+        }
+    }
+}
 fn render(op: i64) -> i64 {
     var at: i64 = 0;
     var dx: i64 = 0;
@@ -215,6 +251,36 @@ export fn ks_call(code: i32, ptr: i32, n: i32) -> i64 {
         else { word(0); }
     }
     else if op == 12 { ansi = true; }
+    else if op == 17 {
+        // Scroll-shift retained surface by (scrollDx, scrollDy) and optionally blit exposed strip.
+        // Layout: [seq, baseSeq, scrollDx, scrollDy, patchDx, patchDy, rawFlag, scene...]
+        if request.len < 28 || retained != le(4) { return 0; }
+        let sdx = signed(le(8));
+        let sdy = signed(le(12));
+        let pdx = signed(le(16));
+        let pdy = signed(le(20));
+        let raw = le(24);
+        if request.len > 28 {
+            if !has_image(28) || !decode() { return 0; }
+            scroll_surface(sdx, sdy);
+            blit(pdx, pdy);
+        } else {
+            scroll_surface(sdx, sdy);
+        }
+        retained = le(0);
+        if raw == 0 { surface_png(0, 0, sw, sh); return span_bits(response); }
+        return rgba();
+    }
+    else if op == 18 {
+        // Direct solid-rect paint op on retained surface: [seq, baseSeq, x, y, w, h, rgba, rawFlag]
+        if request.len != 32 || retained != le(4) { return 0; }
+        let c = le(24);
+        fill_rect(signed(le(8)), signed(le(12)), signed(le(16)), signed(le(20)),
+            (c & 255) as! u8, ((c >> 8) & 255) as! u8, ((c >> 16) & 255) as! u8, ((c >> 24) & 255) as! u8);
+        retained = le(0);
+        if le(28) == 0 { surface_png(0, 0, sw, sh); return span_bits(response); }
+        return rgba();
+    }
     return span_bits(response);
 }
 fn main() {}

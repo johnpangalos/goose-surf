@@ -32,7 +32,8 @@ fn gc_budget(es: Es&) {
     es.gc_node_next = es.nodes.len + 4096;
     es.gc_script_next = es.scripts.len + 2048;
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
-    es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
+    let byte_slack = if es.gc_host { 2097152 } else { 4194304 };
+    es.gc_byte_next = es.bytes.len + max(byte_slack, es.bytes.len / 4);
 }
 // Pre-hash pre-fork strings, resolve twins, and deduplicate identical UTF-16
 // storage without changing any string ID. Keeps pre-fork Str pages read-only.
@@ -244,6 +245,9 @@ fn gc_text(es: Es&) {
     for i in es.sources.len { gc_keep_text(es, es.sources[i].name); }
     for i in es.srcs.len { gc_keep_text(es, es.srcs[i].url); }
     for id in es.script_literals { gc_keep_text(es, id); }
+    for b in es.eval_binds { gc_keep_text(es, b.name); if b.imported >= 0 { gc_keep_text(es, b.imported); } }
+    gc_keep_text(es, es.media_type);
+    for i in es.realms.len { gc_keep_text(es, es.realms[i].media_type); }
     for t in es.async_traces { gc_keep_text(es, t.text); }
     for id in es.sel_names { gc_keep_text(es, id); }
     for file in es.file_faces { gc_keep_text(es, file.name); }
@@ -462,7 +466,16 @@ fn gc_realm(es: Es&, r: Realm) {
 fn gc_realm_roots(es: Es&) {
     for i in es.envs.len {
         let key = env_gkey(es, es.envs[i]);
-        if key >= 0 && es.realms[key >> 40].marked { gc_scope(es, i); }
+        if key >= 0 && es.realms[world_realm(key >> 40)].marked { gc_scope(es, i); }
+    }
+    if es.iso_world_keys.len > 0 {
+        for wk in es.iso_world_keys {
+            let r = world_realm(wk);
+            if r >= 0 && r < es.realms.len && es.realms[r].marked {
+                let obj = dict_or(es.iso_worlds, wk, -1);
+                if obj >= 0 { gc_mark(es, obj); }
+            }
+        }
     }
     // An image can keep a decoded buffer or a parsed SVG alive, but
     // CSS resources of an unreachable document are not roots.
@@ -532,6 +545,7 @@ fn gc_roots(es: Es&) {
     // value pool. Keep the pool and wrappers stable for the page lifetime
     // while allowing unrelated JavaScript garbage to be collected.
     for v in es.w_hosts { gc_val(es, v); }
+    gc_val(es, es.w_susp_val);
     for i in es.w_fns.len {
         let f = es.w_fns[i];
         if f.escaped || (f.inst >= 0 && es.w_insts[f.inst].owner < 0) {
@@ -557,19 +571,26 @@ fn gc_roots(es: Es&) {
     gc_mark(es, es.clean_json); gc_mark(es, es.clean_math); gc_mark(es, es.clean_reflect);
     gc_val(es, es.exc);
     for i in es.consts.len { gc_pv(es, es.consts[i]); }
+    for b in es.debug_binds { if b.name >= 0 { gc_keep_text(es, b.name); } }
     // CDP invalidates remote objects when their execution context
     // disappears. Playwright may never explicitly release these handles.
     for i in es.handles.len {
         if i < es.handle_worlds.len && es.handle_group[i] != -2 {
-            let r = es.handle_worlds[i] >> 1;
+            let r = world_realm(es.handle_worlds[i]);
             if es.realms[r].gone {
                 es.handles[i] = v_undef();
                 es.handle_group[i] = -2;
                 continue;
             }
             gc_mark(es, es.realms[r].global);
+            if world_off(es.handle_worlds[i]) > 0 { gc_mark(es, world_iso(es, es.handle_worlds[i])); }
         }
         gc_val(es, es.handles[i]);
+    }
+    while es.handles.len > 0 && es.handle_group[es.handles.len - 1] == -2 {
+        es.handles.pop();
+        es.handle_group.pop();
+        if es.handle_worlds.len > es.handles.len { es.handle_worlds.pop(); }
     }
     for i in es.vtmp.len { gc_val(es, es.vtmp[i]); }
     for i in es.timers.len {
@@ -792,6 +813,15 @@ fn gc_trace(es: Es&, request: Val) {
     }
     if es.nodes.len > 0 { gc_node(es, es.doc); }
     gc_node(es, es.focus); gc_node(es, es.hover);
+    for m in es.dom_muts {
+        if m.realm >= 0 && m.realm < es.realms.len && !es.realms[m.realm].gone {
+            if m.parent >= 0 { gc_node(es, m.parent); }
+            if m.node >= 0 { gc_node(es, m.node); }
+            if m.prev >= 0 { gc_node(es, m.prev); }
+            if m.name >= 0 { gc_keep_text(es, m.name); }
+            if m.val >= 0 { gc_keep_text(es, m.val); }
+        }
+    }
     for n in es.tops { gc_node(es, n); }
     gc_roots(es);
     if es.fp > 0 {
@@ -800,7 +830,8 @@ fn gc_trace(es: Es&, request: Val) {
         for i in es.fp {
             let frame = es.frames[i];
             gc_mark(es, frame.fobj);
-            gc_mark(es, es.realms[frame.world >> 1].global);
+            gc_mark(es, es.realms[world_realm(frame.world)].global);
+            if world_off(frame.world) > 0 { gc_mark(es, world_iso(es, frame.world)); }
             gc_scope(es, frame.env); gc_scope(es, frame.entry_env);
             gc_val(es, frame.thisv); gc_val(es, frame.newtarget);
         }
@@ -931,7 +962,10 @@ fn gc_drain(es: Es&) {
                 gc_keep_text(es, if pending < 0 { -pending - 1 } else { pending - 1 });
             }
             let world = fn_world(o.pv);
-            if world > 0 { gc_mark(es, es.realms[world >> 1].global); }
+            if world > 0 {
+                gc_mark(es, es.realms[world_realm(world)].global);
+                if world_off(world) > 0 { gc_mark(es, world_iso(es, world)); }
+            }
         }
         // Only these untagged fields hold string IDs. Other classes
         // use the same words for unrelated object or template indices.
@@ -957,7 +991,9 @@ fn gc_drain(es: Es&) {
         else if o.cls == OC_GENERATOR { gc_suspended(es, o.a); }
         else if gc_reply(o) {
             es.gc_await[o.b] = 0;
-            gc_mark(es, es.realms[es.awaits[o.b].world >> 1].global);
+            let aw = es.awaits[o.b].world;
+            gc_mark(es, es.realms[world_realm(aw)].global);
+            if world_off(aw) > 0 { gc_mark(es, world_iso(es, aw)); }
         }
         else if gc_callback(o) {
             // pv above contains the value/thrower or the paired callback.
@@ -972,7 +1008,10 @@ fn gc_drain(es: Es&) {
         }
         else if o.cls == OC_NATIVE && (o.a == 718 || child_builtin(o)) {
             let w = pv_r(o.pv);
-            if w > 0 { gc_mark(es, es.realms[w >> 1].global); }
+            if w > 0 {
+                gc_mark(es, es.realms[world_realm(w)].global);
+                if world_off(w) > 0 { gc_mark(es, world_iso(es, w)); }
+            }
         }
         else if o.cls == OC_NODE { gc_node(es, o.a); }
         else if o.cls == OC_HOST { gc_mark(es, o.b); }
@@ -1452,20 +1491,43 @@ fn gc_dom(es: Es&) {
     // Class spans are a lookup cache. The attribute holds the source.
     let classes = es.cls_pool.len > max(2048, es.nodes.len * 4);
     if classes { es.cls_pool.clear(); }
+    if es.gcov.len > 4194304 || es.gimgs.len > 8192 {
+        es.gcache.clear();
+        es.gimgs.clear();
+        es.gcov.clear();
+    }
     for i in es.nodes.len {
         if classes { es.nodes[i].csrc = -1; }
         if es.gc_nodes[i] { continue; }
         let d = es.nodes[i];
         if d.kind != NK_ELEMENT && d.kind != NK_TEXT && d.kind != NK_DOCUMENT && d.kind != NK_DOCTYPE { continue; }
-        if d.style >= 0 || d.box >= 0 || nd_shadow(es, i) >= 0 || nd_content(es, i) >= 0 ||
-            es.css_slot.contains(i) || es.anim_slot.contains(i) || es.anim_watch.contains(i) || es.css_over.contains(i) { continue; }
-        if es.pseudo_motion && d.kind == NK_ELEMENT {
-            var held = false;
-            for part in 1..4 {
-                let key = motion_key(i, part);
-                if es.css_slot.contains(key) || es.anim_slot.contains(key) || es.css_over.contains(key) { held = true; break; }
+        if d.style >= 0 || d.box >= 0 || nd_shadow(es, i) >= 0 || nd_content(es, i) >= 0 { continue; }
+        // Evict lingering animation/transition state on unreachable detached nodes.
+        if d.parent < 0 {
+            let slot = es.css_slot.get(i);
+            if slot { es.css_held[slot] = false; es.css_slot.remove(i); }
+            es.anim_slot.remove(i);
+            es.anim_watch.remove(i);
+            es.css_over.remove(i);
+            if es.pseudo_motion && d.kind == NK_ELEMENT {
+                for part in 1..4 {
+                    let key = motion_key(i, part);
+                    let pslot = es.css_slot.get(key);
+                    if pslot { es.css_held[pslot] = false; es.css_slot.remove(key); }
+                    es.anim_slot.remove(key);
+                    es.css_over.remove(key);
+                }
             }
-            if held { continue; }
+        } else {
+            if es.css_slot.contains(i) || es.anim_slot.contains(i) || es.anim_watch.contains(i) || es.css_over.contains(i) { continue; }
+            if es.pseudo_motion && d.kind == NK_ELEMENT {
+                var held = false;
+                for part in 1..4 {
+                    let key = motion_key(i, part);
+                    if es.css_slot.contains(key) || es.anim_slot.contains(key) || es.css_over.contains(key) { held = true; break; }
+                }
+                if held { continue; }
+            }
         }
         var a: i64 = d.attr;
         while a >= 0 {
@@ -1474,7 +1536,7 @@ fn gc_dom(es: Es&) {
             es.free_attr = a;
             a = next;
         }
-        es.node_img.remove(i); es.node_svg.remove(i);
+        es.node_img.remove(i); es.node_svg.remove(i); es.node_svg_frag.remove(i); es.sheet_base.remove(i);
         es.img_size.remove(i); es.tops_shown.remove(i);
         if d.ext >= 0 { nd_ext_free(es, d.ext); }
         es.nodes[i] = DNode { kind: 0, next: es.free_node as i32 };

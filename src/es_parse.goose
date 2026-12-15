@@ -249,6 +249,7 @@ root struct Ps {
     ub: u16[>..] = [],
     raw: u16[>..] = [],
     no_in: bool = false,
+    allow_using: bool = false,
 }
 
 fn ps_error(p: Ps&, msg: const u8[:]) {
@@ -1673,12 +1674,15 @@ recursive fn parse_function_body(p: Ps&, es: Es&, fi: i64) {
     let no_in = p.no_in;
     p.no_in = false;
     var directive = true;
+    let prev_using = p.allow_using;
     while !is_p(p, P_RBRACE) && p.tok.t != T_EOF {
         if directive && p.tok.t == T_STR {
             if str_eq_ascii(es, p.tok.sv, "use strict") { p.funcs[fi].flags = p.funcs[fi].flags | FN_STRICT; }
         } else { directive = false; }
+        p.allow_using = true;
         p.stk.push(parse_statement(p, es));
     }
+    p.allow_using = prev_using;
     p.no_in = no_in;
     expect(p, es, P_RBRACE);
     let s, n = take_list(p, mark);
@@ -1904,10 +1908,16 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
                 next(p, es);
                 var hidden: const u8[:] = "%import";
                 if eat(p, es, P_DOT) {
-                    if !p.module { ps_error(p, "Cannot use 'import.meta' outside a module"); }
-                    if !is_kw(p, es, "meta") { ps_error(p, "Unexpected token"); }
-                    next(p, es);
-                    hidden = "%meta";
+                    if is_kw(p, es, "source") {
+                        next(p, es);
+                        if !is_p(p, P_LPAREN) { ps_error(p, "Unexpected token"); }
+                        hidden = "%import_source";
+                    } else {
+                        if !p.module { ps_error(p, "Cannot use 'import.meta' outside a module"); }
+                        if !is_kw(p, es, "meta") { ps_error(p, "Unexpected token"); }
+                        next(p, es);
+                        hidden = "%meta";
+                    }
                 } else if !is_p(p, P_LPAREN) { ps_error(p, "Unexpected token"); }
                 let id = node(p, N_IDENT, pos);
                 let h = atom(es, hidden);
@@ -1932,19 +1942,30 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
 // ---------------------------------------------------------------------------
 // Statements
 
-recursive fn parse_var(p: Ps&, es: Es&, kind: i64, pos: i64) -> i64 {
-    // current token after var/let/const
+recursive fn parse_var_ex(p: Ps&, es: Es&, kind: i64, pos: i64, in_for: bool) -> i64 {
+    // current token after var/let/const/using/await using
     let mark = p.stk.len;
+    let is_using = kind == 3 || kind == 4;
     loop {
         let dpos = p.tok.start;
-        let target = parse_binding_target(p, es);
+        let target = if is_using { binding_ident(p, es) } else { parse_binding_target(p, es) };
+        if is_using && p.nodes[target].k == N_IDENT {
+            let nm = p.nodes[target].a;
+            if str_eq_ascii(es, nm, "let") { ps_error(p, "let is disallowed as a lexically bound name"); }
+            else if (p.in_func_flags & (FN_ASYNC | FN_MODULE)) != 0 && str_eq_ascii(es, nm, "await") { ps_error(p, "Unexpected reserved word"); }
+        }
         var init: i64 = -1;
         if eat(p, es, P_ASSIGN) { init = parse_assign(p, es); }
+        else if is_using && !in_for { ps_error(p, "Missing initializer in using declaration"); }
         p.stk.push(node2(p, N_DECL, dpos, target, init));
         if !eat(p, es, P_COMMA) { break; }
     }
     let s, n = take_list(p, mark);
     return node3(p, N_VAR, pos, kind, s, n);
+}
+
+recursive fn parse_var(p: Ps&, es: Es&, kind: i64, pos: i64) -> i64 {
+    return parse_var_ex(p, es, kind, pos, false);
 }
 
 fn let_starts_decl(p: Ps&, es: Es&) -> bool {
@@ -1956,17 +1977,55 @@ fn let_starts_decl(p: Ps&, es: Es&) -> bool {
     return r;
 }
 
+fn using_starts_decl(p: Ps&, es: Es&, in_for: bool) -> bool {
+    // current token is unescaped 'using'
+    let st = save(p);
+    next(p, es);
+    if p.tok.t != T_IDENT || p.tok.nl || (reserved_word(es, p.tok.sv) && !p.tok.escaped) {
+        restore(p, st);
+        return false;
+    }
+    if in_for && !p.tok.escaped && str_eq_ascii(es, p.tok.sv, "of") {
+        next(p, es);
+        let ok = is_p(p, P_ASSIGN);
+        restore(p, st);
+        return ok;
+    }
+    restore(p, st);
+    return true;
+}
+
+fn await_using_starts_decl(p: Ps&, es: Es&, in_for: bool) -> bool {
+    // current token is unescaped 'await' in an async/module context
+    let st = save(p);
+    next(p, es);
+    if p.tok.t != T_IDENT || p.tok.escaped || p.tok.nl || !str_eq_ascii(es, p.tok.sv, "using") {
+        restore(p, st);
+        return false;
+    }
+    next(p, es);
+    let r = p.tok.t == T_IDENT && !p.tok.nl && (!reserved_word(es, p.tok.sv) || p.tok.escaped);
+    let _f = in_for;
+    restore(p, st);
+    return r;
+}
+
 recursive fn parse_block_body(p: Ps&, es: Es&) -> i64, i64 {
     expect(p, es, P_LBRACE);
     let mark = p.stk.len;
+    let prev_using = p.allow_using;
     while !is_p(p, P_RBRACE) && p.tok.t != T_EOF {
+        p.allow_using = true;
         p.stk.push(parse_statement(p, es));
     }
+    p.allow_using = prev_using;
     expect(p, es, P_RBRACE);
     return take_list(p, mark);
 }
 
 recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
+    let allow_using = p.allow_using;
+    p.allow_using = false;
     let pos = p.tok.start;
     if p.tok.t == T_PUNCT {
         if p.tok.p == P_LBRACE {
@@ -1980,6 +2039,13 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
         if str_eq_ascii(es, a, "var") { next(p, es); let v = parse_var(p, es, 0, pos); semicolon(p, es); finish(p, v); return v; }
         if str_eq_ascii(es, a, "const") { next(p, es); let v = parse_var(p, es, 2, pos); semicolon(p, es); finish(p, v); return v; }
         if str_eq_ascii(es, a, "let") && let_starts_decl(p, es) { next(p, es); let v = parse_var(p, es, 1, pos); semicolon(p, es); finish(p, v); return v; }
+        if allow_using && str_eq_ascii(es, a, "using") && using_starts_decl(p, es, false) {
+            next(p, es); let v = parse_var_ex(p, es, 3, pos, false); semicolon(p, es); finish(p, v); return v;
+        }
+        if allow_using && str_eq_ascii(es, a, "await") && (p.in_func_flags & (FN_ASYNC | FN_MODULE)) != 0 && await_using_starts_decl(p, es, false) {
+            if (p.in_func_flags & FN_MODULE) != 0 { p.tla = true; }
+            next(p, es); next(p, es); let v = parse_var_ex(p, es, 4, pos, false); semicolon(p, es); finish(p, v); return v;
+        }
         if str_eq_ascii(es, a, "function") {
             next(p, es);
             let f = parse_function_expr(p, es, pos, 0, true);
@@ -2093,9 +2159,12 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
                 else { expect_kw(p, es, "default"); }
                 expect(p, es, P_COLON);
                 let smark = p.stk.len;
+                let prev_using = p.allow_using;
                 while !is_p(p, P_RBRACE) && !is_kw(p, es, "case") && !is_kw(p, es, "default") && p.tok.t != T_EOF {
+                    p.allow_using = true;
                     p.stk.push(parse_statement(p, es));
                 }
+                p.allow_using = prev_using;
                 let ss, sn = take_list(p, smark);
                 p.stk.push(node3(p, N_CASE, cpos, test, ss, sn));
             }
@@ -2159,12 +2228,23 @@ recursive fn parse_for(p: Ps&, es: Es&, pos: i64) -> i64 {
         next(p, es); init = parse_var(p, es, 2, ipos);
     } else if is_kw(p, es, "let") && let_starts_decl(p, es) {
         next(p, es); init = parse_var(p, es, 1, ipos);
+    } else if is_kw(p, es, "using") && using_starts_decl(p, es, true) {
+        next(p, es); init = parse_var_ex(p, es, 3, ipos, true);
+    } else if is_kw(p, es, "await") && (p.in_func_flags & (FN_ASYNC | FN_MODULE)) != 0 && await_using_starts_decl(p, es, true) {
+        if (p.in_func_flags & FN_MODULE) != 0 { p.tla = true; }
+        next(p, es); next(p, es); init = parse_var_ex(p, es, 4, ipos, true);
     } else {
         init = parse_expression(p, es);
     }
     p.no_in = false;
+    let init_is_using = init >= 0 && p.nodes[init].k == N_VAR && (p.nodes[init].a == 3 || p.nodes[init].a == 4);
     if is_kw(p, es, "of") || is_kw(p, es, "in") {
         let is_of = is_kw(p, es, "of");
+        if init_is_using {
+            if !is_of { ps_error(p, "Invalid 'using' in for-in loop"); }
+            else if p.nodes[init].c != 1 { ps_error(p, "Invalid left-hand side in for-of loop: Must have a single binding."); }
+            else if p.nodes[p.lists[p.nodes[init].b]].b >= 0 { ps_error(p, "for-of loop variable declaration may not have an initializer."); }
+        }
         next(p, es);
         var left = init;
         if p.nodes[init].k != N_VAR { left = to_pattern(p, init, false); }
@@ -2177,6 +2257,12 @@ recursive fn parse_for(p: Ps&, es: Es&, pos: i64) -> i64 {
         let id = node3(p, k, pos, left, right, body);
         if is_await { p.nodes[id].f = 1; }
         return id;
+    }
+    if init_is_using {
+        let un = p.nodes[init];
+        for i in un.c {
+            if p.nodes[p.lists[un.b + i]].b < 0 { ps_error(p, "Missing initializer in using declaration"); }
+        }
     }
     expect(p, es, P_SEMI);
     var test: i64 = -1;
@@ -2195,19 +2281,27 @@ recursive fn parse_for(p: Ps&, es: Es&, pos: i64) -> i64 {
 // Modules
 
 // The specifier string and perhaps `with {type: '...'}`. Returns its index in reqs / 2.
-fn module_request(p: Ps&, es: Es&) -> i64 {
-    if p.tok.t != T_STR { ps_error(p, "Unexpected token"); return 0; }
+fn module_request_ex(p: Ps&, es: Es&, source_phase: bool) -> i64 {
+    if p.tok.t != T_STR { ps_error(p, "Expected module specifier"); return 0; }
     let spec = p.tok.sv;
     next(p, es);
-    var ty: i64 = -1;
+    var ty: i64 = if source_phase { atom(es, "%source") } else { -1 };
     if is_kw(p, es, "with") || (is_kw(p, es, "assert") && !p.tok.nl) {
         next(p, es);
         expect(p, es, P_LBRACE);
+        var saw_type = false;
         while !is_p(p, P_RBRACE) && p.tok.t != T_EOF && !p.err {
+            if p.tok.t != T_IDENT && p.tok.t != T_STR { ps_error(p, "Unexpected token"); break; }
+            let k = p.tok.sv;
             next(p, es);
             expect(p, es, P_COLON);
-            ty = p.tok.sv;
+            if p.tok.t != T_STR { ps_error(p, "Import attribute value must be a string"); break; }
+            let v = p.tok.sv;
             next(p, es);
+            if !str_eq_ascii(es, k, "type") { ps_error(p, "Unsupported import attribute"); break; }
+            if saw_type { ps_error(p, "Duplicate import attribute"); break; }
+            saw_type = true;
+            if !source_phase { ty = v; }
             if !eat(p, es, P_COMMA) { break; }
         }
         expect(p, es, P_RBRACE);
@@ -2221,6 +2315,7 @@ fn module_request(p: Ps&, es: Es&) -> i64 {
     p.reqs.push(ty);
     return i / 2;
 }
+fn module_request(p: Ps&, es: Es&) -> i64 { return module_request_ex(p, es, false); }
 // An identifier or string naming an export.
 fn module_export_name(p: Ps&, es: Es&) -> i64 {
     if p.tok.t != T_IDENT && p.tok.t != T_STR { ps_error(p, "Unexpected token"); }
@@ -2232,9 +2327,22 @@ fn module_local_name(p: Ps&, es: Es&) -> i64 { let b = binding_ident(p, es); ret
 // The rest of a declaration after `import`.
 fn parse_import(p: Ps&, es: Es&) {
     let mark = p.imps.len;
+    var source_phase = false;
     if p.tok.t != T_STR {
         var more = true;
-        if p.tok.t == T_IDENT {
+        if p.tok.t == T_IDENT && is_kw(p, es, "source") {
+            let st = save(p);
+            next(p, es);
+            if p.tok.t == T_IDENT && !is_kw(p, es, "from") && !p.tok.nl {
+                let local = module_local_name(p, es);
+                if is_kw(p, es, "from") {
+                    source_phase = true;
+                    more = false;
+                    p.imps.push(ImportRec { dep: -1, name: -1, local: local });
+                } else { restore(p, st); }
+            } else { restore(p, st); }
+        }
+        if !source_phase && p.tok.t == T_IDENT {
             let local = module_local_name(p, es);
             p.imps.push(ImportRec { dep: -1, name: A_DEFAULT_NAME(es), local: local });
             more = eat(p, es, P_COMMA);
@@ -2258,7 +2366,7 @@ fn parse_import(p: Ps&, es: Es&) {
         }
         expect_kw(p, es, "from");
     }
-    let dep = module_request(p, es);
+    let dep = module_request_ex(p, es, source_phase);
     for i in mark..p.imps.len { p.imps[i].dep = dep; }
     semicolon(p, es);
 }
@@ -2389,6 +2497,7 @@ fn parse_script(p: Ps&, es: Es&, flags: i64) -> i64 {
         if directive && p.tok.t == T_STR {
             if str_eq_ascii(es, p.tok.sv, "use strict") { p.funcs[fi].flags = p.funcs[fi].flags | FN_STRICT; }
         } else { directive = false; }
+        p.allow_using = p.module;
         p.stk.push(parse_statement(p, es));
     }
     let s, n = take_list(p, mark);

@@ -7,14 +7,16 @@ accepts input through Playwright and Puppeteer over WebSocket CDP. Use
 with trusted fixtures. Public browsing and untrusted input remain outside
 the verified boundary.
 
-The [v0.1.0-alpha.1 scorecard](docs/releases/v0.1.0-alpha.1/README.md)
-compares both native packages with the development host and lists the
-remaining test cases by name. Both packages passed **2,319 of 2,460**
-Playwright cases, including **1,862 of 1,884** expected by Kitesurf.
-Avoid Playwright trial actions in the alpha downloads. They can change the page.
-The [fix on main](https://github.com/mewhhaha/goose-surf/issues/2) lets
-Playwright check whether a target is reachable without firing a click or
-changing a checkbox. After the [source build](README.md#build-from-source),
+The [alpha 2 scorecard](docs/releases/v0.1.0-alpha.2/README.md) compares both
+packages with the development host and lists outstanding cases. Release
+checks include the seven local applications, 269 feature checks and a
+comparison with Chromium on the pinned Puppeteer selection. The
+[roadmap tracker](https://github.com/mewhhaha/goose-surf/issues/1) lists
+ongoing work.
+
+Alpha 2 includes the [trial action fix](https://github.com/mewhhaha/goose-surf/issues/2).
+Playwright can check whether a target is reachable without firing a click
+or changing a checkbox. After the [source build](README.md#build-from-source),
 check the native browser and a same-origin frame with
 
 ```sh
@@ -28,13 +30,13 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 231 local Playwright cases pass on both native packages and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 269 local Playwright cases pass on both native packages and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 196 have handlers and 1 is acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| CDP coverage | All 197 pinned commands have handlers or event subscriptions. Some support is partial. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | On the first attempt 11,442 of 12,862 files passed, including 9,651 of 9,695 expected by Kitesurf. The packaged Linux engine ran with the Node host. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | In alpha 1, on the first attempt 11,442 of 12,862 files passed, including 9,651 of 9,695 expected by Kitesurf. The packaged Linux engine ran with the Node host. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -139,6 +141,28 @@ the packaged Linux browser passed **1,279 of 1,353**. Of the [74 remaining
 cases](docs/releases/v0.1.0-alpha.1/intl-remaining.tsv), 66 reported a
 missing `Temporal` global. These selections cover only part of Test262.
 
+At `e4f1593`, the sealed native Linux build with ICU 78.3 passed **1,353
+of 1,353**. The same runner reproduced all 74 alpha failures by name on
+the published Linux x64 package. With the locale changes in `b0117ed`,
+Ubuntu 24.04 with ICU 74.2 passed **1,349 of 1,353**, up from 1,267 on
+its alpha package. Four cases remain around time zone aliases, numbering
+systems and compact notation. The Node development host passed 1,298
+with Node 24.19.0 and 1,318 with Node 26.13.1. The selection includes
+Intl calls with Temporal arguments and excludes standalone
+`intl402/Temporal/` tests.
+
+To repeat the comparison, use the [test dependencies](#animation-checks)
+and the [vendored Test262 snapshot](https://github.com/mewhhaha/scriptw/tree/feba3add9e5c6956027c5bf699adc8099688bf70/test262/vendor/test262)
+in a checkout of `scriptw` at the pinned revision. Run from this repository
+after building the native browser. The runner writes results even when a
+test fails and returns a nonzero exit code for failures.
+
+```sh
+TEST262=../scriptw/test262/vendor/test262
+node tools/scorecard.mjs --run-intl --test262 "$TEST262" --host out/ks-serve --out out/intl.json
+node tools/scorecard.mjs --diff --intl out/intl.json --host out/ks-serve --out out/intl-diff
+```
+
 At `f978952`, a fresh browser package passed the seven live app checks
 and both recorded site checks above. The standalone interpreter matched
 Node on 347 results, including [proxy invariants](fixtures/js/proxy-invariants.js)
@@ -187,6 +211,13 @@ files and **99.5%** of Kitesurf’s expected passes on the first attempt.
 Among those expected passes, 39 files failed, four reported errors
 and one lost its evaluation context during navigation. The alpha runner counted
 that last case as a crash. See the [original results](docs/releases/v0.1.0-alpha.1/wpt-remaining.tsv).
+
+The local runner also sends `TestRendered` on waiting reference-test
+documents, following the [WPT executor](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/tools/wptrunner/wptrunner/executors/test-wait.js).
+Three tests for dynamic `dir=auto` changes produced byte-identical images
+after this runner correction. Their scripts had previously waited for the
+event until the screenshot deadline. This is a harness correction and
+does not change the published alpha measurements.
 
 The [link error test](https://github.com/mewhhaha/goose-surf/issues/3)
 also lost its context in Chromium 159. Both browsers left a completed
@@ -433,9 +464,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `803a908` the scripted 500-row page took **11.57 ms** and
-**19.67 MiB** of browser-tree PSS. Goose Surf was fastest on **20 of 24 tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement, the record filter, typed array construction, and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `b610137` the scripted 500-row page took **66.87 ms** and
+**24.09 MiB** of browser-tree PSS. Goose Surf was fastest on **11 of 24 tasks** and used the least
+memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -510,12 +541,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `803a908` was measured on 2026-12-14.
+Goose Surf `b610137` was measured on 2026-12-15.
 Chromium and Kitesurf use saved results from 2026-12-14 (`b2d7a5f`).
+The median one-minute system load before each task was 44.7 for Goose Surf and 10.1 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 63.35 | 20.39 ms | 3.95 ms | 25.88 MiB |
+| Goose Surf | 163 | 52.28 | 34.50 ms | 7.70 ms | 29.32 MiB |
 | Chromium 159 | 179 | 60.06 | 17.69 ms | 3.46 ms | 181.23 MiB |
 | Kitesurf | 180 | 62.50 | 17.98 ms | 4.32 ms | 702.95 MiB |
 
@@ -551,16 +583,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `803a908` includes the engine, native host,
+for each browser. Goose Surf `b610137` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 11.61 | 280.23 | 272.49 |
-| With libraries linked to the executables | 29.76 | 298.49 | 275.45 |
-| With service libraries too | 81.29 | 298.49 | 275.45 |
+| Browser runtime | 12.52 | 280.23 | 272.49 |
+| With libraries linked to the executables | 30.67 | 298.49 | 275.45 |
+| With service libraries too | 82.20 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
@@ -1933,8 +1965,8 @@ require a fresh draw.
    and multiply blended layers remain expensive. The [live capture test](#live-capture-during-animation)
    checks delivery under sustained script and layout work. Closing the
    gaps in CPU per image and the longest client waits remains open.
-4. **Broader compatibility.** The [CDP inventory](CDP.md) records 196
-   handlers and one acknowledgment. Every pinned
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 197
+   handlers or subscriptions with varying levels of support. Every pinned
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
    console history and network errors. [Debugger clients](CDP.md#pausing-javascript)
    can pause on exceptions and debugger statements and resume the page. Crypto, Intl and browser automation

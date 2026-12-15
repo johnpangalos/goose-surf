@@ -121,7 +121,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         if o.el_len > o.el_cap { seed_reject(es); return; }
         o.proto = seed_id(es, o.proto) as i32;
         if o.cls == OC_FUNC {
-            if fn_world(o.pv) != r * 2 || !is_prelude(es, o.a) || (o.b >= 0 && o.b < env) { seed_reject(es); return; }
+            if fn_world(o.pv) != world_make(r, 0) || !is_prelude(es, o.a) || (o.b >= 0 && o.b < env) { seed_reject(es); return; }
             if o.b >= 0 { o.b = es.gc_env[o.b]; }
             o.c = seed_id(es, o.c); o.d = seed_id(es, o.d);
         } else if o.cls == OC_NATIVE {

@@ -71,6 +71,57 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         else if tag == 0x48564152 { f.hvar = off; }
         else if tag == 0x47504f53 { f.gpos = off; }
         else if tag == 0x47535542 { f.gsub = off; }
+        else if tag == 0x42415345 {  // BASE
+            let tlen = fu32(es, e + 12);
+            if tlen >= 8 && off + tlen <= es.fdata.len {
+                let horiz = fu16(es, off + 4);
+                if horiz > 0 && horiz + 4 <= tlen {
+                    let h = off + horiz;
+                    let bt = fu16(es, h);
+                    let bs = fu16(es, h + 2);
+                    var hang_idx: i64 = -1;
+                    var ideo_idx: i64 = -1;
+                    if bt > 0 && horiz + bt + 2 <= tlen {
+                        let cnt = fu16(es, h + bt);
+                        if horiz + bt + 2 + cnt * 4 <= tlen {
+                            for bti in cnt {
+                                let btag = fu32(es, h + bt + 2 + bti * 4);
+                                if btag == 0x68616e67 { hang_idx = bti; }
+                                else if btag == 0x6964656f { ideo_idx = bti; }
+                            }
+                        }
+                    }
+                    if bs > 0 && horiz + bs + 2 <= tlen && (hang_idx >= 0 || ideo_idx >= 0) {
+                        let scnt = fu16(es, h + bs);
+                        var pick: i64 = -1;
+                        if horiz + bs + 2 + scnt * 6 <= tlen {
+                            for si in scnt {
+                                let stag = fu32(es, h + bs + 2 + si * 6);
+                                let soff = fu16(es, h + bs + 6 + si * 6);
+                                if pick < 0 || stag == 0x44464c54 || stag == 0x6c61746e { pick = h + bs + soff; if stag == 0x44464c54 { break; } }
+                            }
+                        }
+                        if pick >= off && pick + 6 <= off + tlen {
+                            let bv = fu16(es, pick);
+                            if bv > 0 && pick + bv + 4 <= off + tlen {
+                                let vp = pick + bv;
+                                let vcnt = fu16(es, vp + 2);
+                                if vp + 4 + vcnt * 2 <= off + tlen {
+                                    if hang_idx >= 0 && hang_idx < vcnt {
+                                        let coff = fu16(es, vp + 4 + hang_idx * 2);
+                                        if vp + coff + 4 <= off + tlen { f.base_hang = fi16(es, vp + coff + 2) as f64; f.has_hang = true; }
+                                    }
+                                    if ideo_idx >= 0 && ideo_idx < vcnt {
+                                        let coff = fu16(es, vp + 4 + ideo_idx * 2);
+                                        if vp + coff + 4 <= off + tlen { f.base_ideo = fi16(es, vp + coff + 2) as f64; f.has_ideo = true; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         else if tag == 0x4f532f32 {  // OS/2
             f.avg = fi16(es, off + 2) as f64;
             let up = fi16(es, off + 68) as f64;
@@ -323,6 +374,20 @@ fn style_face_plain(es: Es&, st: i64) -> i64 {
     }
     return f;
 }
+fn is_generic_family(w: const u8[:]) -> bool {
+    if w.len == 5 && has_sub(w, "serif") { return true; }
+    if w.len == 10 && has_sub(w, "sans-serif") { return true; }
+    if w.len == 9 && has_sub(w, "monospace") { return true; }
+    if w.len == 7 && (has_sub(w, "cursive") || has_sub(w, "fantasy")) { return true; }
+    if w.len == 9 && has_sub(w, "system-ui") { return true; }
+    if w.len == 4 && has_sub(w, "math") { return true; }
+    if w.len == 8 && has_sub(w, "ui-serif") { return true; }
+    if w.len == 13 && has_sub(w, "ui-sans-serif") { return true; }
+    if w.len == 12 && has_sub(w, "ui-monospace") { return true; }
+    if w.len == 10 && has_sub(w, "ui-rounded") { return true; }
+    if w.len > 9 && has_sub(w[0..8], "generic(") && w[w.len - 1] == ')' { return true; }
+    return false;
+}
 fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64 {
     var text: u8[>..] = [];
     str_utf8(es, list, text);
@@ -331,19 +396,32 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
     let from = es.links.len;
     var i: i64 = 0;
     while i < text.len && r < 0 {
-        while i < text.len && (text[i] == ' ' || text[i] == '"' || text[i] == '\'' || text[i] == ',') { i += 1; }
+        while i < text.len && (text[i] == ' ' || text[i] == ',') { i += 1; }
+        if i >= text.len { break; }
+        var quoted = false;
+        var qch: u8 = 0;
+        if text[i] == '"' || text[i] == '\'' { quoted = true; qch = text[i]; i += 1; }
         var e = i;
-        while e < text.len && text[e] != ',' && text[e] != '"' && text[e] != '\'' { e += 1; }
-        if e > i {
-            var z = e;
-            while z > i && text[z - 1] == ' ' { z -= 1; }
-            if es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
-            r = family_word(text[i..e]);
-            if r == 2 && es.hosted && z-i == 9 && has_sub(text[i..z],"monospace") {
-                let mono = system_mono(es,kind);
-                if mono >= 0 {
-                    if es.links.len == from { return mono; }
-                    return face_chain(es,from,mono);
+        if quoted {
+            while e < text.len && text[e] != qch { e += 1; }
+        } else {
+            while e < text.len && text[e] != ',' { e += 1; }
+        }
+        var z = e;
+        if !quoted { while z > i && text[z - 1] == ' ' { z -= 1; } }
+        if z > i {
+            let is_gen = is_generic_family(text[i..z]);
+            let generic = !quoted && is_gen;
+            if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
+            if !(quoted && is_gen) {
+                r = family_word(text[i..z]);
+                if generic && r < 0 { r = 1; }
+                if !quoted && r == 2 && es.hosted && z - i == 9 && has_sub(text[i..z], "monospace") {
+                    let mono = system_mono(es, kind);
+                    if mono >= 0 {
+                        if es.links.len == from { return mono; }
+                        return face_chain(es, from, mono);
+                    }
                 }
             }
         }
@@ -440,7 +518,7 @@ fn has_sub(b: const u8[:], s: const u8[:]) -> bool {
 fn family_word(w: const u8[:]) -> i64 {
     if w.len > 8 && has_sub(w[0..8], "-webkit-") { return -1; }
     if has_sub(w, "mono") || has_sub(w, "courier") || has_sub(w, "consol") || has_sub(w, "menlo") { return 2; }
-    if has_sub(w, "sans") || has_sub(w, "arial") || has_sub(w, "helvetica") || has_sub(w, "system-ui") || has_sub(w, "verdana") || has_sub(w, "tahoma") || has_sub(w, "segoe") || has_sub(w, "roboto") || has_sub(w, "inter") || has_sub(w, "apple-system") { return 0; }
+    if has_sub(w, "sans") || has_sub(w, "arial") || has_sub(w, "helvetica") || has_sub(w, "system-ui") || has_sub(w, "ui-rounded") || has_sub(w, "verdana") || has_sub(w, "tahoma") || has_sub(w, "segoe") || has_sub(w, "roboto") || has_sub(w, "inter") || has_sub(w, "apple-system") { return 0; }
     if has_sub(w, "serif") || has_sub(w, "times") || has_sub(w, "georgia") { return 1; }
     return -1;
 }

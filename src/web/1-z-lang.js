@@ -247,12 +247,28 @@ adds(G.Math, {
 
 // -- what the engine's own do a little differently
 (() => {
-  const { queueMicrotask: soon, atob, btoa } = G;
+  const { queueMicrotask: soon, atob, btoa, setTimeout: st, setInterval: si, clearTimeout: ct, clearInterval: ci } = G;
   const replace = (k, f) => Object.defineProperty(G, k, { value: f, writable: true, enumerable: true, configurable: true });
-  replace('queueMicrotask', function queueMicrotask(f) { need(1, arguments, "'queueMicrotask' on 'Window'"); if (typeof f !== 'function') throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'."); soon(() => { f(); }); });
-  replace('btoa', function (s) { need(1, arguments, "'btoa' on 'Window'"); s = str(s); try { return btoa(s); } catch { fail('InvalidCharacterError', "Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range."); } });
-  replace('atob', function (s) { need(1, arguments, "'atob' on 'Window'"); s = str(s).replace(/[\t\n\f\r ]+/g, ''); if (s.length % 4 === 0) s = s.replace(/==?$/, ''); if (s.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(s)) fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); try { return atob(s); } catch { fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); } });
+  replace('queueMicrotask', function queueMicrotask(f) { checkGlobal(this); need(1, arguments, "'queueMicrotask' on 'Window'"); if (typeof f !== 'function') throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'."); soon(() => { f(); }); });
+  replace('btoa', function (s) { checkGlobal(this); need(1, arguments, "'btoa' on 'Window'"); s = str(s); try { return btoa(s); } catch { fail('InvalidCharacterError', "Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range."); } });
+  replace('atob', function (s) { checkGlobal(this); need(1, arguments, "'atob' on 'Window'"); s = str(s).replace(/[\t\n\f\r ]+/g, ''); if (s.length % 4 === 0) s = s.replace(/==?$/, ''); if (s.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(s)) fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); try { return atob(s); } catch { fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); } });
+  // Check the original receiver before converting a handler to a string.
+  for (const [name, raw] of [['setTimeout',st],['setInterval',si]]) {
+    replace(name, { [name](handler, timeout = 0, ...args) {
+      checkGlobal(this);
+      need(1, arguments, "'" + name + "'");
+      if (typeof handler === 'function') return raw(handler, timeout, ...args);
+      const code = str(handler);
+      return raw(() => { if (!K.scriptsDisabled && (!K.evalAllowed || K.evalAllowed())) (0, G.eval)(code); }, timeout);
+    } }[name]);
+  }
+  replace('clearTimeout', function clearTimeout(id) { checkGlobal(this); return ct(id); });
+  replace('clearInterval', function clearInterval(id) { checkGlobal(this); return ci(id); });
   for (const k of ['atob', 'btoa']) Object.defineProperty(G[k], 'name', { value: k, configurable: true });
+  Object.defineProperty(G.setTimeout, 'length', { value: 1, configurable: true });
+  Object.defineProperty(G.setInterval, 'length', { value: 1, configurable: true });
+  Object.defineProperty(G.clearTimeout, 'length', { value: 0, configurable: true });
+  Object.defineProperty(G.clearInterval, 'length', { value: 0, configurable: true });
 })();
 
 // -- Atomics, over memory that no one else has
@@ -264,13 +280,68 @@ adds(G.Math, {
   const value = (a, v) => (big(a) ? G.BigInt(v) : Math.trunc(Number(v)) || 0);
   const change = f => (a, i, v) => { const k = at(a, i), x = value(a, v), was = a[k]; a[k] = f(was, x); return was; };
   for (const [k, f] of [['add', (x, y) => x + y], ['sub', (x, y) => x - y], ['and', (x, y) => x & y], ['or', (x, y) => x | y], ['xor', (x, y) => x ^ y], ['exchange', (x, y) => y]]) { const g = change(f); hide(Atomics, k, { [k](a, i, v) { return g(a, i, v); } }[k]); }
+  const waiters = new WeakMap();
+  const waitCheck = (a, i) => {
+    if (!(a instanceof Int32Array || (BigInt64Array && a instanceof BigInt64Array))) throw new TypeError('[object Array] is not an int32 or BigInt64 typed array.');
+    if (!(a.buffer instanceof G.SharedArrayBuffer)) throw new TypeError('Atomics.wait requires a SharedArrayBuffer');
+    return at(a, i);
+  };
+  const waitTimeout = t => { if (t === undefined) return Infinity; const n = Number(t); return n !== n ? Infinity : Math.max(0, n); };
   adds(Atomics, {
     compareExchange(a, i, was, v) { const k = at(a, i), t = new a.constructor(1); t[0] = value(a, was); const x = value(a, v), old = a[k]; if (old === t[0]) a[k] = x; return old; },
     isLockFree(n) { return [1, 2, 4, 8].includes(Math.trunc(Number(n))); },
     load(a, i) { return a[at(a, i)]; },
     store(a, i, v) { const k = at(a, i), x = value(a, v); a[k] = x; return x; },
-    notify(a, i, n) { if (!(a instanceof Int32Array || (BigInt64Array && a instanceof BigInt64Array))) throw new TypeError('[object Array] is not an int32 or BigInt64 typed array.'); at(a, i); return 0; },
-    wait(a, i) { if (!(a instanceof Int32Array || (BigInt64Array && a instanceof BigInt64Array))) throw new TypeError('[object Array] is not an int32 or BigInt64 typed array.'); at(a, i); throw new TypeError('Atomics.wait cannot be called in this context'); },
+    notify(a, i, count = Infinity) {
+      if (!(a instanceof Int32Array || (BigInt64Array && a instanceof BigInt64Array))) throw new TypeError('[object Array] is not an int32 or BigInt64 typed array.');
+      const k = at(a, i);
+      const c = count === undefined ? Infinity : Math.max(0, Math.trunc(Number(count)) || 0);
+      if (!(a.buffer instanceof G.SharedArrayBuffer) || c <= 0) return 0;
+      const byByte = waiters.get(a.buffer);
+      const byteOff = a.byteOffset + k * a.BYTES_PER_ELEMENT;
+      const q = byByte?.get(byteOff);
+      if (!q || !q.length) return 0;
+      let woken = 0;
+      while (woken < c && q.length) {
+        const w = q.shift();
+        if (w.timer) G.clearTimeout(w.timer);
+        w.resolve('ok');
+        woken++;
+      }
+      return woken;
+    },
+    wait(a, i, expected, timeout) {
+      const k = waitCheck(a, i);
+      const exp = value(a, expected);
+      const t = waitTimeout(timeout);
+      if (!K.worker) throw new TypeError('Atomics.wait cannot be called in this context');
+      if (a[k] !== exp) return 'not-equal';
+      return 'timed-out';
+    },
+    waitAsync(a, i, expected, timeout) {
+      const k = waitCheck(a, i);
+      const exp = value(a, expected);
+      const t = waitTimeout(timeout);
+      if (a[k] !== exp) return { async: false, value: 'not-equal' };
+      if (t === 0) return { async: false, value: 'timed-out' };
+      let byByte = waiters.get(a.buffer);
+      if (!byByte) { byByte = new Map(); waiters.set(a.buffer, byByte); }
+      const byteOff = a.byteOffset + k * a.BYTES_PER_ELEMENT;
+      let q = byByte.get(byteOff);
+      if (!q) { q = []; byByte.set(byteOff, q); }
+      let entry;
+      const valuePromise = new Promise(resolve => {
+        entry = { resolve, timer: null };
+        if (Number.isFinite(t)) {
+          entry.timer = G.setTimeout(() => {
+            const idx = q.indexOf(entry);
+            if (idx >= 0) { q.splice(idx, 1); resolve('timed-out'); }
+          }, t);
+        }
+        q.push(entry);
+      });
+      return { async: true, value: valuePromise };
+    },
     pause() {},
   });
   named(Atomics, 'Atomics');
@@ -364,14 +435,17 @@ adds(G.Math, {
     if (typeof l === 'string') return [languageTag(l)];
     if (l === null) throw new TypeError('Cannot convert undefined or null to object');
     if (l[STATE] && l[STATE].cls === 'Locale') return [l[STATE].tag];
-    const list = [], source = Object(l);
+    const list = [], seen = new Set(), source = Object(l);
     const length = Math.min(9007199254740991, Math.max(0, Math.trunc(+source.length) || 0));
     for (let i = 0; i < length; i++) {
       if (!(i in source)) continue;
       const x = source[i];
       if (typeof x !== 'string' && typeof x !== 'function' && (x === null || typeof x !== 'object')) throw new TypeError('Incorrect locale information provided');
       const name = x[STATE]?.cls === 'Locale' ? x[STATE].tag : languageTag(str(x));
-      if (!list.includes(name)) list[list.length] = name;
+      if (!seen.has(name)) {
+        seen.add(name);
+        Object.defineProperty(list, list.length, { value: name, writable: true, enumerable: true, configurable: true });
+      }
     }
     return list;
   };
@@ -650,6 +724,7 @@ adds(G.Math, {
     const styles = ['full','long','medium','short'];
     choice('dateStyle', styles);
     choice('timeStyle', styles);
+    const raw = Object.assign(Object.create(null), out);
     const fields = list => list.some(k => out[k] !== undefined);
     const date = fields(['weekday','year','month','day']);
     const time = fields(['hour','minute','second','dayPeriod','fractionalSecondDigits']);
@@ -661,8 +736,10 @@ adds(G.Math, {
       if (!justTime) out.year = out.month = out.day = 'numeric';
       if (method && !justDate) out.hour = out.minute = out.second = 'numeric';
     }
+    hide(out, RAW_OPTS, raw);
     return out;
   };
+  const RAW_OPTS = $.symbol('date raw options');
   // Formats alike share what they worked out.
   const shared = new Map();
   const setUp = (self, cls, l, o) => {
@@ -673,7 +750,7 @@ adds(G.Math, {
       : cls === 'DateTimeFormat' ? dateOptions(o)
       : cls === 'DurationFormat' ? durationOptions(o)
       : otherOptions(cls, o);
-    const s = { cls, locales: list.length ? list : [speak()], options, memo: null, resolved: null };
+    const s = { cls, locales: list.length ? list : [speak()], options, raw: options?.[RAW_OPTS] || null, memo: null, resolved: null };
     const key = JSON.stringify([cls, s.locales, options]);
     let m = shared.get(key);
     if (!m) { m = { resolved: ask({ ...head(s), method: 'resolvedOptions' }), memo: new Map() }; if (shared.size > 200) shared.clear(); shared.set(key, m); }
@@ -776,7 +853,46 @@ adds(G.Math, {
     if (!(Math.abs(t) <= 8.64e15)) throw new RangeError('Invalid time value');
     return Math.trunc(t);
   };
-  const DateTimeFormat = define('DateTimeFormat', true, withGetter(parts('DateTimeFormat', date), bound('DateTimeFormat', 'format', s => v => run(s, 'format', [date(v)])), 'format'));
+  const runTemporal = (s, method, kind, opts, vals) => {
+    const args = vals.map(wire);
+    const key = method + ':' + kind + JSON.stringify(opts) + JSON.stringify(args);
+    if (s.memo.has(key)) return s.memo.get(key);
+    const r = ask({ cls: s.cls, locales: s.locales, options: opts, method, args });
+    if (s.memo.size > 5000) s.memo.clear();
+    s.memo.set(key, r);
+    return r;
+  };
+  const dateFormatOne = (s, method, v) => {
+    if (v !== undefined && K.isTemporalDateTime?.(v)) {
+      const { kind, opts, ms } = K.handleTemporalDateTime(s, v);
+      const r = runTemporal(s, method, kind, opts, [ms]);
+      return method === 'formatToParts' ? copy(r) : r;
+    }
+    const r = run(s, method, [date(v)]);
+    return method === 'formatToParts' ? copy(r) : r;
+  };
+  const dateFormatRange = (s, method, a, b) => {
+    if (a === undefined || b === undefined) throw new TypeError('startDate or endDate cannot be undefined');
+    const ta = K.isTemporalDateTime?.(a), tb = K.isTemporalDateTime?.(b);
+    const x = ta ? a : +a;
+    const y = tb ? b : +b;
+    if (ta || tb) {
+      if (!ta || !tb || K.temporalKind(x) !== K.temporalKind(y))
+        throw new TypeError('DateTimeFormat.prototype.' + method + ' requires matching Temporal types');
+      const h1 = K.handleTemporalDateTime(s, x);
+      const h2 = K.handleTemporalDateTime(s, y);
+      const r = runTemporal(s, method, h1.kind, h1.opts, [h1.ms, h2.ms]);
+      return method === 'formatRangeToParts' ? copy(r) : r;
+    }
+    if (!(Math.abs(x) <= 8.64e15) || !(Math.abs(y) <= 8.64e15)) throw new RangeError('Invalid time value');
+    const r = run(s, method, [Math.trunc(x), Math.trunc(y)]);
+    return method === 'formatRangeToParts' ? copy(r) : r;
+  };
+  const DateTimeFormat = define('DateTimeFormat', true, withGetter({
+    formatToParts(v) { return dateFormatOne(stateOf(this, 'DateTimeFormat'), 'formatToParts', v); },
+    formatRange(a, b) { return dateFormatRange(stateOf(this, 'DateTimeFormat'), 'formatRange', a, b); },
+    formatRangeToParts(a, b) { return dateFormatRange(stateOf(this, 'DateTimeFormat'), 'formatRangeToParts', a, b); },
+  }, bound('DateTimeFormat', 'format', s => v => dateFormatOne(s, 'format', v)), 'format'));
   const Collator = define('Collator', true, withGetter({}, bound('Collator', 'compare', s => {
     const compare = (a, b) => run(s, 'compare', [str(a), str(b)]);
     Object.defineProperty(compare, 'name', { value: '', configurable: true });
@@ -811,6 +927,8 @@ adds(G.Math, {
     return d;
   };
   const duration = input => {
+    const td = K.temporalDuration?.(input);
+    if (td) return td;
     const d = typeof input === 'string' ? durationString(input) : input;
     if (!d || typeof d !== 'object' && typeof d !== 'function') throw new TypeError('Invalid duration');
     const record = Object.create(null);
@@ -912,6 +1030,9 @@ adds(G.Math, {
     supportedValuesOf(key) { return ask({ cls: 'Intl', method: 'supportedValuesOf', args: [str(key)] }); },
   });
   named(Intl, 'Intl');
+  K.intlAsk = ask;
+  K.intlZones = zones;
+  K.intlSpeak = speak;
   expose('Intl', Intl);
 
   // Intrinsic prototypes are shared. Replacing localeCompare twice

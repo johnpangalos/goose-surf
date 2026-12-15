@@ -102,12 +102,22 @@ export class CookieJar {
     const host = domain ? domain.replace(/^\./, '') : url ? new URL(url).hostname : null;
     this.#cookies = this.#cookies.filter(c => !(c.name === name && (!host || c.domain === host || host.endsWith('.' + c.domain)) && (!path || c.path === path)));
   }
+  clearOrigin(origin) {
+    if (!origin || origin === '*') { this.clear(); return; }
+    let url;
+    try { url = new URL(origin); } catch { return; }
+    const host = url.hostname;
+    const secure = isSecure(url);
+    this.#cookies = this.#cookies.filter(c => !(domainMatches(host, c) && (!c.secure || secure)));
+  }
   clear() { this.#cookies = []; }
 }
 
-// Registrable domain, approximately: the last two labels.
+// Registrable domain, approximately: the last two labels (three with trailing dot).
 export const site = href => {
   const { protocol, hostname } = new URL(href);
   if (!/^https?:$/.test(protocol)) return href;
-  return /^[\d.]+$|:/.test(hostname) ? hostname : hostname.split('.').slice(-2).join('.');
+  if (/^[\d.]+$|:/.test(hostname)) return hostname;
+  const parts = hostname.split('.');
+  return parts.slice(hostname.endsWith('.') ? -3 : -2).join('.');
 };

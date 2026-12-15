@@ -68,10 +68,12 @@ fn svg_image_value(es: Es&, a: i64, fs: f64, font: bool) -> f64 {
         let t = es.vt[mark];
         let u = t.s;
         let v = t.a;
-        if t.t == VT_NUM { result = max(0.0, v); }
+        if t.t == VT_NUM { if v >= 0.0 { result = v; } }
         else if t.t == VT_DIM {
-            let scale = max(0.0, v);
+            if v < 0.0 { es.vt.resize(mark); return -1.0; }
+            let scale = v;
             if u == U_PCT && font { result = scale * fs / 100.0; }
+            else if u == U_PCT && v == 0.0 { result = 0.0; }
             else if u == U_EM || u == U_REM || u == U_IC || u == U_RIC { result = scale * fs; }
             else if u == U_CH || u == U_RCH || u == U_EX || u == U_REX || u == U_CAP || u == U_RCAP || u == U_LH || u == U_RLH {
                 // Initial serif face, independent of the embedding page.
@@ -129,9 +131,12 @@ fn svg_layout_ratio(w: f64, h: f64, r: f64) -> f64 {
     }
     return r;
 }
-fn svg_intrinsic_image(es: Es&, n: i64, width: i64, height: i64, font: i64) -> ImageSize {
-    let iw, ih, ratio = svg_image_dimensions(es, n, width, height, font);
+fn svg_intrinsic_image(es: Es&, n: i64, width: i64, height: i64, font: i64, density: f64) -> ImageSize {
+    let iw0, ih0, ratio = svg_image_dimensions(es, n, width, height, font);
     let r = if ratio > 0.0 && ratio < 1e100 { ratio } else { 0.0 };
+    let d = if density > 0.0 { density } else { 1.0 };
+    let iw = if iw0 >= 0.0 && d != 1.0 { iw0 / d } else { iw0 };
+    let ih = if ih0 >= 0.0 && d != 1.0 { ih0 / d } else { ih0 };
     var w = iw;
     var h = ih;
     if r > 0.0 && w < 0.0 && h >= 0.0 { w = h * r; }
@@ -233,6 +238,20 @@ fn svg_ref(es: Es&, n: i64, lo0: i64, hi0: i64) -> i64 {
         if es.nodes[c].kind == NK_ELEMENT {
             let v = attr_get(es, c, aid);
             if v >= 0 && str_eq(es, v, id) { return c; }
+        }
+        c = node_next(es, c, root);
+    }
+    return -1;
+}
+fn svg_view_el(es: Es&, root: i64, frag: i64) -> i64 {
+    if root < 0 || frag < 0 || es.strs[frag].len == 0 { return -1; }
+    let aid = atom(es, "id");
+    let aview = atom(es, "view");
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].name == aview {
+            let v = attr_get(es, c, aid);
+            if v >= 0 && str_eq(es, v, frag) { return c; }
         }
         c = node_next(es, c, root);
     }
@@ -624,7 +643,12 @@ recursive fn svg_el(es: Es&, n: i64, depth: i64) {
     es.pm = mine;
     es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
     es.flt = Flt { n: n, kx: sqrt(mine[0] * mine[0] + mine[1] * mine[1]), ky: sqrt(mine[2] * mine[2] + mine[3] * mine[3]), tx: mine[4], ty: mine[5], bx: box.x, by: box.y, bw: box.w, bh: box.h, vw: es.svg_w, vh: es.svg_h };
-    if box.w > 0.0 && box.h > 0.0 || (box.w > 0.0 || box.h > 0.0) && (svg_is(es, n, "path") || svg_is(es, n, "line") || svg_is(es, n, "polyline") || svg_is(es, n, "polygon")) { filter_layer(es, st, X_FILTER, w, h); }
+    var flt_user = false;
+    if box.w <= 0.0 && box.h <= 0.0 && (svg_is(es, n, "g") || svg_is(es, n, "svg") || svg_is(es, n, "a")) && s_kw(es, st, X_FILTER) != W_NONE {
+        let fn_ = svg_url(es, n, st, X_FILTER);
+        if fn_ >= 0 && svg_is(es, fn_, "filter") && fx_says(es, fn_, "filterUnits", "userSpaceOnUse") { flt_user = true; }
+    }
+    if flt_user || box.w > 0.0 && box.h > 0.0 || (box.w > 0.0 || box.h > 0.0) && (svg_is(es, n, "path") || svg_is(es, n, "line") || svg_is(es, n, "polyline") || svg_is(es, n, "polygon")) { filter_layer(es, st, X_FILTER, w, h); }
     es.pm = mine;
     svg_clip_layer(es, n, st, box, w, h);
     es.pm = mine;
@@ -736,7 +760,8 @@ fn svg_image(es: Es&, n: i64) {
 fn svg_fit(es: Es&, n: i64, w: f64, h: f64, bw: f64, bh: f64) -> f64, f64, f64, f64 {
     var sx = bw / w; var sy = bh / h;
     var fx = 0.5; var fy = 0.5;
-    let a = attr_get(es, n, atom(es, "preserveAspectRatio"));
+    var a = if es.svg_view_node >= 0 { attr_get(es, es.svg_view_node, atom(es, "preserveAspectRatio")) } else { -1 };
+    if a < 0 { a = attr_get(es, n, atom(es, "preserveAspectRatio")); }
     var slice = false;
     if a >= 0 {
         if has_word(es, a, "none") { return sx, sy, 0.0, 0.0; }
@@ -752,7 +777,12 @@ fn svg_fit(es: Es&, n: i64, w: f64, h: f64, bw: f64, bh: f64) -> f64, f64, f64, 
 // Is there any of it?
 fn svg_view_in(es: Es&, n: i64, w: f64, h: f64) -> bool {
     var v: f64[4] = [0.0; 4];
-    let k = svg_four(es, n, "viewBox", v[..]);
+    var k: i64 = 0;
+    if es.svg_view_node >= 0 {
+        k = svg_four(es, es.svg_view_node, "viewBox", v[..]);
+        if k != 4 || v[2] < 0.0 || v[3] < 0.0 { k = 0; }
+    }
+    if k != 4 { k = svg_four(es, n, "viewBox", v[..]); }
     es.svg_w = w; es.svg_h = h;
     if k != 4 {
         // it is zoomed as a whole
@@ -1190,7 +1220,7 @@ fn svg_place(es: Es&, n: i64) -> i64 {
         let e = up[k];
         let st = es.nodes[e].style;
         svg_transform(es, e, st);
-        if k > 0 && svg_is(es, e, "svg") && !svg_inner(es, e) { return -1; }
+        if svg_is(es, e, "svg") && !svg_inner(es, e) { return -1; }
     }
     return b;
 }
@@ -1201,13 +1231,13 @@ fn svg_start(es: Es&, n: i64, b: i64) -> bool {
 }
 // The bounds on the page of an element in an svg one, and the box it is drawn
 // in, or -1.
-fn svg_bounds(es: Es&, n: i64) -> Rect, i64 {
+fn svg_bounds(es: Es&, n: i64, stroke: bool) -> Rect, i64 {
     let m = es.pm; let w = es.svg_w; let h = es.svg_h;
     var r = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
     let b = svg_place(es, n);
     if b >= 0 {
         let q = es.pm;
-        let o = svg_bbox(es, n, 0);
+        let o = if stroke { svg_bbox_with_stroke(es, n, 0, true) } else { svg_bbox(es, n, 0) };
         var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
         for i in 4 {
             let x = o.x + o.w * ((i % 2) as f64); let y = o.y + o.h * ((i / 2) as f64);

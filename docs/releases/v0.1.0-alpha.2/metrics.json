@@ -1,0 +1,526 @@
+{
+  "version": "v0.1.0-alpha.2",
+  "engine": "b61013784b8b5ea46becdb610b2cfd4e9e19370b",
+  "benchmarks": "43a08b2dcdefae4f1a80a553c785725f84ed2a71",
+  "measured": "2026-12-15",
+  "scope": "Trusted local fixtures on Linux x86-64",
+  "packages": {
+    "linux-x64": {
+      "testedOn": "CachyOS",
+      "libraries": "libsoup 3.8.1, ICU 78, OpenSSL 4",
+      "installedBytes": 13126286,
+      "manifestSha256": "c17b00e555c453cdbd86dbd2b31b90949cddac18b57ddc500f6a109ebad536a3",
+      "nativeFeatures": {
+        "passed": 269,
+        "total": 269
+      },
+      "localApps": {
+        "total": 7,
+        "passed": 7,
+        "stableCaptures": 14
+      },
+      "checks": [
+        "example screenshot",
+        "origin restrictions",
+        "native limits and recovery",
+        "target startup, filters and worker debugger",
+        "service worker lifetime",
+        "Playwright and Puppeteer todo examples"
+      ],
+      "engineSha256": "0faff7d7befefa8fde2f266e920018fabfbcc74ee9b04675a6baa9699a215547",
+      "hostSha256": "ec1a8fbb4b9f7d566c0ac577a60cb8efd64a2d6e2da04dc4e526cb20c5699012"
+    },
+    "ubuntu-24.04-x64": {
+      "testedOn": "Ubuntu 24.04",
+      "libraries": "libsoup 3.4.4, ICU 74, OpenSSL 3",
+      "installedBytes": 13056741,
+      "manifestSha256": "274d99049d5b0500758581d7b845a465c74b6e0dc791482309d854ebb0f5cf26",
+      "nativeFeatures": {
+        "passed": 269,
+        "total": 269
+      },
+      "localApps": {
+        "total": 7,
+        "passed": 7,
+        "stableCaptures": 14
+      },
+      "checks": [
+        "example screenshot",
+        "origin restrictions",
+        "native limits and recovery",
+        "target startup, filters and worker debugger",
+        "service worker lifetime"
+      ],
+      "engineSha256": "eaf2d5d7d974a2fd42e0730462e34bfa898aa1391da6d54701c24129224d2a94",
+      "hostSha256": "8ec9fd511ad52b6a35fa91ba9ea6012e6835ece85a24c1a74df2c089d04932a2"
+    }
+  },
+  "otherChecks": {
+    "nodeFeatures": {
+      "passed": 269,
+      "total": 269
+    },
+    "layoutSuites": {
+      "passed": 28,
+      "total": 28
+    },
+    "retainedFrames": {
+      "matchedFullRedraw": 618,
+      "total": 618
+    },
+    "todoExamples": {
+      "playwright": 3,
+      "puppeteer": 3,
+      "total": 6
+    },
+    "jsEngineTests": {
+      "matchedNode": 389,
+      "total": 389
+    },
+    "cdpInventory": {
+      "handlers": 197,
+      "total": 197,
+      "acknowledged": []
+    }
+  },
+  "intl402": {
+    "platform": "linux-x64",
+    "test262": "feba3add9e5c6956027c5bf699adc8099688bf70",
+    "selection": "Selected positive synchronous script cases",
+    "passed": 1353,
+    "total": 1353,
+    "remaining": {},
+    "source": "scriptw/test262/vendor/test262",
+    "vendorTree": "6a4268a9354a545d41c3b62efebc478ed8c521f4",
+    "ubuntuNative": {
+      "passed": 1349,
+      "total": 1353,
+      "remaining": [
+        "intl402/Intl/getCanonicalLocales/unicode-ext-canonicalize-timezone.js",
+        "intl402/Intl/supportedValuesOf/numberingSystems-with-simple-digit-mappings.js",
+        "intl402/NumberFormat/prototype/format/numbering-systems.js",
+        "intl402/NumberFormat/prototype/format/useGrouping-extended-en-IN.js"
+      ]
+    },
+    "changeFromAlpha1Linux": {
+      "fixedCount": 74,
+      "regressedCount": 0,
+      "stillRemainingCount": 0
+    }
+  },
+  "puppeteer": {
+    "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "puppeteer": "a207faf527ce4305b33a6c0f9706b090c21c115e",
+    "linuxNative": {
+      "total": 422,
+      "actual": {
+        "FAIL": 12,
+        "PASS": 384,
+        "SKIP": 26
+      },
+      "upstreamPass": 348,
+      "bothPass": 345,
+      "additionalPasses": 39,
+      "remainingUpstreamPasses": 3
+    },
+    "ubuntuNative": {
+      "total": 422,
+      "actual": {
+        "FAIL": 12,
+        "PASS": 384,
+        "SKIP": 26
+      },
+      "upstreamPass": 348,
+      "bothPass": 345,
+      "additionalPasses": 39,
+      "remainingUpstreamPasses": 3
+    },
+    "node": {
+      "total": 422,
+      "actual": {
+        "FAIL": 12,
+        "PASS": 384,
+        "SKIP": 26
+      },
+      "upstreamPass": 348,
+      "bothPass": 345,
+      "additionalPasses": 39,
+      "remainingUpstreamPasses": 3
+    },
+    "chromiumReference": {
+      "version": "159.0.8154.6",
+      "mode": "Fresh process per spec file",
+      "actual": {
+        "FAIL": 12,
+        "PASS": 384,
+        "SKIP": 26
+      }
+    }
+  },
+  "playwright": {
+    "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "playwright": "e3950d9c140d007bd52853b45813c6274b24e36f",
+    "workers": 4,
+    "timeoutMs": 30000,
+    "linuxNative": {
+      "total": 2460,
+      "actual": {
+        "failed": 9,
+        "passed": 2433,
+        "skipped": 18
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1884,
+      "additionalPasses": 549,
+      "remainingUpstreamPasses": 0
+    },
+    "node": {
+      "total": 2460,
+      "actual": {
+        "failed": 9,
+        "passed": 2433,
+        "skipped": 18
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1884,
+      "additionalPasses": 549,
+      "remainingUpstreamPasses": 0
+    },
+    "ubuntuNative": {
+      "total": 2460,
+      "actual": {
+        "failed": 9,
+        "passed": 2433,
+        "skipped": 18
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1884,
+      "additionalPasses": 549,
+      "remainingUpstreamPasses": 0
+    },
+    "changeFromAlpha1Linux": {
+      "fixedCount": 114,
+      "regressedCount": 0,
+      "stillRemainingCount": 27,
+      "changedCount": 0
+    }
+  },
+  "performance": {
+    "platform": "linux-x64",
+    "referenceEngine": "b2d7a5f",
+    "machine": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
+    "referenceMode": "cached",
+    "chromium": "Google Chrome for Testing 159.0.8154.6",
+    "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
+    "tasks": 24,
+    "fastest": 11,
+    "lowestPss": 24,
+    "slower": [
+      {
+        "task": "script",
+        "milliseconds": {
+          "goose": 66.87,
+          "chromium": 45.83,
+          "kitesurf": 215.79
+        },
+        "behindFastestMs": 21.04
+      },
+      {
+        "task": "static",
+        "milliseconds": {
+          "goose": 70.06,
+          "chromium": 52.01,
+          "kitesurf": 196.34
+        },
+        "behindFastestMs": 18.05
+      },
+      {
+        "task": "dom",
+        "milliseconds": {
+          "goose": 47.93,
+          "chromium": 7.95,
+          "kitesurf": 199.54
+        },
+        "behindFastestMs": 39.98
+      },
+      {
+        "task": "app",
+        "milliseconds": {
+          "goose": 32.58,
+          "chromium": 8.1,
+          "kitesurf": 167.78
+        },
+        "behindFastestMs": 24.48
+      },
+      {
+        "task": "compute",
+        "milliseconds": {
+          "goose": 39.1,
+          "chromium": 8.03,
+          "kitesurf": 123.4
+        },
+        "behindFastestMs": 31.07
+      },
+      {
+        "task": "collation",
+        "milliseconds": {
+          "goose": 15.57,
+          "chromium": 10.54,
+          "kitesurf": 105.51
+        },
+        "behindFastestMs": 5.03
+      },
+      {
+        "task": "typedArrays",
+        "milliseconds": {
+          "goose": 17.25,
+          "chromium": 5.4,
+          "kitesurf": 95.32
+        },
+        "behindFastestMs": 11.85
+      },
+      {
+        "task": "typedInputs",
+        "milliseconds": {
+          "goose": 7.48,
+          "chromium": 4.73,
+          "kitesurf": 94.19
+        },
+        "behindFastestMs": 2.76
+      },
+      {
+        "task": "wasmValidation",
+        "milliseconds": {
+          "goose": 11.49,
+          "chromium": 3.74,
+          "kitesurf": 3.35
+        },
+        "behindFastestMs": 8.14
+      },
+      {
+        "task": "wasmDecode",
+        "milliseconds": {
+          "goose": 14.54,
+          "chromium": 3.94,
+          "kitesurf": 94.66
+        },
+        "behindFastestMs": 10.6
+      },
+      {
+        "task": "paint",
+        "milliseconds": {
+          "goose": 24.38,
+          "chromium": 33.47,
+          "kitesurf": 9.06
+        },
+        "behindFastestMs": 15.33
+      },
+      {
+        "task": "mixed",
+        "milliseconds": {
+          "goose": 22.25,
+          "chromium": 34.15,
+          "kitesurf": 9.88
+        },
+        "behindFastestMs": 12.37
+      },
+      {
+        "task": "cards",
+        "milliseconds": {
+          "goose": 24.03,
+          "chromium": 33.97,
+          "kitesurf": 14.28
+        },
+        "behindFastestMs": 9.76
+      }
+    ],
+    "liveCapture": {
+      "goose": {
+        "distinct": 163,
+        "fps": 52.28,
+        "p95GapMs": 34.5,
+        "cpuPerDistinctMs": 7.7,
+        "pssMiB": 29.32
+      },
+      "chromium": {
+        "distinct": 179,
+        "fps": 60.06,
+        "p95GapMs": 17.69,
+        "cpuPerDistinctMs": 3.46,
+        "pssMiB": 181.23
+      },
+      "kitesurf": {
+        "distinct": 180,
+        "fps": 62.5,
+        "p95GapMs": 17.98,
+        "cpuPerDistinctMs": 4.32,
+        "pssMiB": 702.95
+      }
+    },
+    "script": {
+      "goose": {
+        "elapsedMs": 66.87,
+        "pssMiB": 24.09
+      },
+      "chromium": {
+        "elapsedMs": 45.83,
+        "pssMiB": 187.02
+      },
+      "kitesurf": {
+        "elapsedMs": 215.79,
+        "pssMiB": 578.67
+      }
+    },
+    "withAllLibrariesBytes": 86191710
+  },
+  "wpt": {
+    "adapter": "Node host with the packaged Linux page engine",
+    "checkout": "ed5a113c628a2fe255aad1861b2b6e6c230b1817",
+    "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "workers": 6,
+    "timeoutMs": 31000,
+    "firstAttempt": {
+      "total": 12862,
+      "actual": {
+        "PASS": 12470,
+        "FAIL": 332,
+        "TIMEOUT": 50,
+        "ERROR": 10
+      },
+      "upstreamPass": 9695,
+      "bothPass": 9672,
+      "additionalPasses": 2798,
+      "remainingUpstreamPasses": 23,
+      "remainingUpstreamByStatus": {
+        "ERROR": 3,
+        "FAIL": 15,
+        "TIMEOUT": 5
+      },
+      "reportedCrash": 0,
+      "lostContext": 3,
+      "retries": 0
+    },
+    "remainingByDirectory": {
+      "WebCryptoAPI": 4,
+      "console": 1,
+      "css/CSS2": 17,
+      "css/css-backgrounds": 2,
+      "css/css-borders": 7,
+      "css/css-break": 13,
+      "css/css-color": 2,
+      "css/css-grid": 13,
+      "css/css-images": 1,
+      "css/css-inline": 2,
+      "css/css-lists": 19,
+      "css/css-masking": 2,
+      "css/css-position": 20,
+      "css/css-syntax": 1,
+      "css/css-text": 3,
+      "css/css-typed-om": 2,
+      "css/css-ui": 2,
+      "css/css-values": 6,
+      "css/css-variables": 1,
+      "css/cssom": 2,
+      "css/cssom-view": 2,
+      "css/filter-effects": 1,
+      "css/printing": 1,
+      "css/selectors": 1,
+      "dom": 2,
+      "dom/events": 9,
+      "dom/nodes": 3,
+      "domparsing": 2,
+      "editing": 84,
+      "fetch": 25,
+      "hr-time": 3,
+      "html/browsers": 8,
+      "html/canvas": 5,
+      "html/dom": 9,
+      "html/rendering": 2,
+      "html/semantics": 39,
+      "html/syntax": 1,
+      "html/webappapis": 4,
+      "input-events": 8,
+      "intersection-observer": 1,
+      "mimesniff": 2,
+      "navigation-timing": 1,
+      "payment-request": 1,
+      "quirks": 3,
+      "sanitizer-api": 1,
+      "selection": 9,
+      "shadow-dom": 1,
+      "streams": 2,
+      "svg": 1,
+      "touch-events": 1,
+      "uievents": 3,
+      "url": 14,
+      "wasm/core": 5,
+      "wasm/serialization": 1,
+      "web-animations": 1,
+      "webaudio": 1,
+      "webauthn": 1,
+      "webcodecs": 2,
+      "webgl": 2,
+      "webmessaging": 5,
+      "webnn": 2,
+      "websockets": 2,
+      "xhr": 1
+    },
+    "nativeLoopback": {
+      "platform": "linux-x64",
+      "prefixes": [
+        "/webidl/",
+        "/wai-aria/",
+        "/css/css-syntax/",
+        "/dom/nodes/"
+      ],
+      "workers": 2,
+      "total": 329,
+      "actual": {
+        "PASS": 325,
+        "TIMEOUT": 3,
+        "ERROR": 1
+      },
+      "baselineForSameFiles": {
+        "ERROR": 1,
+        "PASS": 325,
+        "TIMEOUT": 3
+      },
+      "limitations": {
+        "skippedHttpsCount": 1,
+        "unavailableRouting": [
+          "wpt-hosts.mjs DNS override for *.web-platform.test",
+          "self-signed HTTPS bypass"
+        ],
+        "loadingPolicyPreserved": true
+      }
+    },
+    "adapterNodeVersion": "24.19.0",
+    "urlComparison": {
+      "prefix": "/url/",
+      "workers": 2,
+      "total": 62,
+      "linuxNative": {
+        "FAIL": 3,
+        "PASS": 59
+      },
+      "node26_14_0": {
+        "PASS": 62
+      },
+      "baselineNode24_19_0": {
+        "PASS": 48,
+        "FAIL": 14
+      }
+    },
+    "changeFromAlpha1Linux": {
+      "fixedCount": 1051,
+      "regressedCount": 23,
+      "stillRemainingCount": 363,
+      "changedCount": 6
+    },
+    "followUpOfAlpha1Passes": {
+      "node26UrlPasses": 13,
+      "node24TargetedPasses": 7,
+      "stillFailing": 3
+    }
+  }
+}
