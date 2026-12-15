@@ -436,24 +436,33 @@ class TextMetrics {
     end = enforceUInt(end, "'getSelectionRects' on 'TextMetrics'");
     if (start > d._text.length || end > d._text.length) fail('IndexSizeError', "Failed to execute 'getSelectionRects' on 'TextMetrics': Index out of range.");
     const top = -d.fontBoundingBoxAscent, h = d.fontBoundingBoxAscent + d.fontBoundingBoxDescent;
-    if (start >= end) return [new DOMRectReadOnly(0, top, 0, h)];
-    const vis = visualLayout(d);
-    const picked = [];
+    // A reversed range collapses at its end. At a bidi boundary there
+    // can be two distinct visual caret positions for one logical offset.
+    start = Math.min(start, end);
+    const vis = visualLayout(d), rects = [];
+    let left, right, rtl;
     for (const gi of vis.order) {
       const it = vis.items[gi];
-      if (it.end <= start || it.start >= end) continue;
-      picked.push(it);
+      if (start === end) {
+        if (end < it.start || end > it.end) continue;
+        if (end === it.start || end === it.end) {
+          const rightEdge = it.rtl ? end === it.start : end === it.end;
+          const x = it.x + (rightEdge ? it.w : 0);
+          if (rtl !== it.rtl) rects.push(new DOMRectReadOnly(x, top, 0, h));
+          rtl = it.rtl;
+          continue;
+        }
+        // An offset inside a cluster selects the whole cluster.
+      } else if (it.end <= start || it.start >= end) continue;
+      if (left === undefined || rtl !== it.rtl) {
+        if (left !== undefined) rects.push(new DOMRectReadOnly(left, top, right - left, h));
+        left = it.x;
+        rtl = it.rtl;
+      }
+      right = it.x + it.w;
     }
-    if (!picked.length) return [new DOMRectReadOnly(0, top, 0, h)];
-    const rects = [];
-    let curX = picked[0].x, curEnd = picked[0].x + picked[0].w;
-    for (let i = 1; i < picked.length; i++) {
-      const it = picked[i];
-      if (Math.abs(it.x - curEnd) < 0.01) curEnd = it.x + it.w;
-      else { rects.push(new DOMRectReadOnly(curX, top, curEnd - curX, h)); curX = it.x; curEnd = it.x + it.w; }
-    }
-    rects.push(new DOMRectReadOnly(curX, top, curEnd - curX, h));
-    return rects;
+    if (left !== undefined) rects.push(new DOMRectReadOnly(left, top, right - left, h));
+    return rects.length ? rects : [new DOMRectReadOnly(0, top, 0, h)];
   }
   getActualBoundingBox(start, end) {
     const d = this[CV];
@@ -463,6 +472,12 @@ class TextMetrics {
     end = enforceUInt(end, "'getActualBoundingBox' on 'TextMetrics'");
     if (start >= d._text.length || end > d._text.length) fail('IndexSizeError', "Failed to execute 'getActualBoundingBox' on 'TextMetrics': Index out of range.");
     if (start >= end) return new DOMRectReadOnly(0, 0, 0, 0);
+    // Use the ink bounds from shaping the entire run. Measuring isolated
+    // graphemes loses kerning, contextual forms and ligatures.
+    if (start === 0 && end === d._text.length) return new DOMRectReadOnly(
+      -d.actualBoundingBoxLeft, -d.actualBoundingBoxAscent,
+      d.actualBoundingBoxLeft + d.actualBoundingBoxRight,
+      d.actualBoundingBoxAscent + d.actualBoundingBoxDescent);
     const vis = visualLayout(d);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const gi of vis.order) {
@@ -488,8 +503,8 @@ class TextMetrics {
     const vis = visualLayout(d);
     if (!vis.order.length) return 0;
     const first = vis.items[vis.order[0]], last = vis.items[vis.order[vis.order.length - 1]];
-    if (x <= first.x) return d._rtl ? d._text.length : 0;
-    if (x >= last.x + last.w) return d._rtl ? 0 : d._text.length;
+    if (x <= first.x) return first.rtl ? first.end : first.start;
+    if (x >= last.x + last.w) return last.rtl ? last.start : last.end;
     for (const gi of vis.order) {
       const it = vis.items[gi];
       if (x >= it.x && x <= it.x + it.w) {
