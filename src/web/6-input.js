@@ -680,6 +680,10 @@ const historyOf = el => {
   if (!h) { h = { undo: [], redo: [], group: null }; undoStacks.set(el, h); }
   return h;
 };
+K.clearControlUndo = el => {
+  const h = undoStacks.get(el);
+  if (h) { h.undo.length = 0; h.redo.length = 0; h.group = null; }
+};
 const nodePath = (root, node) => {
   const path = [];
   for (let n = node; n && n !== root; n = $.parent(n)) {
@@ -737,32 +741,32 @@ const recordRichUndo = (host, inputType) => {
   h.redo.length = 0;
   h.group = inputType === 'insertText' ? 'insertText' : null;
 };
-const runHistory = (n, redo) => {
+const runHistory = (n, redo, fromExec = false) => {
   const inputType = redo ? 'historyRedo' : 'historyUndo';
   if (isEditable(n)) {
     if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
-    if (!fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
     const h = historyOf(n);
-    h.group = null;
     const from = redo ? h.redo : h.undo, to = redo ? h.undo : h.redo;
-    if (from.length) {
-      const r = editRange(n);
-      to.push({ value: n.value, start: r.start, end: r.end });
-      const snap = from.pop();
-      $.setValue(n, snap.value);
-      hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
-      caret(n, snap.start, snap.end);
-      revealCaret(n, snap.end);
-    }
+    if (!from.length) return false;
+    if (!fromExec && !fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
+    h.group = null;
+    const r = editRange(n);
+    to.push({ value: n.value, start: r.start, end: r.end });
+    const snap = from.pop();
+    $.setValue(n, snap.value);
+    hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
+    caret(n, snap.start, snap.end);
+    revealCaret(n, snap.end);
     fire(n, new InputEvent('input', { bubbles: true, composed: true, data: null, inputType }));
     return true;
   }
   const host = richHost(n);
   if (!host) return false;
-  if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
   const h = historyOf(host);
-  h.group = null;
   const from = redo ? h.redo : h.undo, to = redo ? h.undo : h.redo;
+  if (fromExec && !from.length) return false;
+  if (!fromExec && !fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
+  h.group = null;
   if (from.length) {
     to.push(snapRich(host));
     restoreRich(host, from.pop());
@@ -800,7 +804,7 @@ const computeDeleteTargetRange = (host, r, back, word) => {
 // Replace [s, e) of a control with text, with beforeinput and input events.
 const editControl = (n, s, e, text, inputType, data, fromExec = false) => {
   if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
-  if (!fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return false;
+  if (!fromExec && !fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return false;
   if (!fromExec && (inputType === 'insertText' || inputType === 'insertLineBreak') && !fire(n, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: data ?? '\n' }))) return false;
   recordControlUndo(n, inputType);
   const v = rawValue(n);
@@ -906,16 +910,16 @@ K.insertText = text => {
     if (plainHost(h) || (!editCommands && r.collapsed && $.kind(r.startContainer) === 3 && !/\s/.test(text))) insertRich(r, text); else editCommand('inserttext', text);
   }, 'insertText', text);
 };
-const deleteText = (n, back, word) => {
+const deleteText = (n, back, word, fromExec = false) => {
   if (isEditable(n)) {
+    if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
     const r = editRange(n), v = rawValue(n);
     let s = r.start, e = r.end;
     if (s === e) {
-      if (back) { if (s === 0) return; s -= s > 1 && /[\udc00-\udfff]/.test(v[s - 1]) ? 2 : 1; if (word) while (s > 0 && !(/\s/.test(v[s - 1]) && !/\s/.test(v[s]))) s--; }
-      else { if (e >= v.length) return; e += /[\ud800-\udbff]/.test(v[e]) && e + 1 < v.length ? 2 : 1; if (word) while (e < v.length && !/\s/.test(v[e])) e++; }
+      if (back) { if (s === 0) return true; s -= s > 1 && /[\udc00-\udfff]/.test(v[s - 1]) ? 2 : 1; if (word) while (s > 0 && !(/\s/.test(v[s - 1]) && !/\s/.test(v[s]))) s--; }
+      else { if (e >= v.length) return true; e += /[\ud800-\udbff]/.test(v[e]) && e + 1 < v.length ? 2 : 1; if (word) while (e < v.length && !/\s/.test(v[e])) e++; }
     }
-    editControl(n, s, e, '', back ? 'deleteContentBackward' : 'deleteContentForward', null);
-    return;
+    return editControl(n, s, e, '', back ? 'deleteContentBackward' : 'deleteContentForward', null, fromExec);
   }
   const h = richHost(n);
   if (!h) return;
@@ -939,36 +943,92 @@ const deleteText = (n, back, word) => {
 const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, rawValue(n).length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); if ((!selRange0() || selRange0().collapsed) && !fire(h || document.body || document, new Event('selectstart', { bubbles: true, cancelable: true, composed: true }))) return; const r = new Range(); r.selectNodeContents(h || document.body || document); selected(theSelection, r); };
 // The editing commands, which are loaded once a page first asks for one.
 let editCommands = null;
-const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node', K.ask('editing', {}).text)(document, () => theSelection, e => $.kind(e) === 1 ? getComputedStyle(e) : {}, Node);
+const fastEditStyle = e => {
+  if (!e || $.kind(e) !== 1) return {};
+  return {
+    get display() { return $.style(e, 'display'); },
+    get whiteSpace() { return $.style(e, 'white-space'); },
+    get fontSize() { return $.style(e, 'font-size'); },
+    get fontWeight() { return $.style(e, 'font-weight'); },
+    get fontStyle() { return $.style(e, 'font-style'); },
+    get color() { return $.style(e, 'color'); },
+    get backgroundColor() { return $.style(e, 'background-color'); },
+    get textAlign() { return $.style(e, 'text-align'); },
+    get verticalAlign() { return $.style(e, 'vertical-align'); },
+    get fontFamily() { return COMPUTED.get(e, 'font-family', ''); },
+    get textDecoration() { return COMPUTED.get(e, 'text-decoration', ''); },
+    get textDecorationLine() { return $.style(e, 'text-decoration-line'); },
+    getPropertyValue(p) { return COMPUTED.get(e, p, ''); },
+  };
+};
+const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node', K.ask('editing', {}).text)(document, () => theSelection, fastEditStyle, Node);
+const CONTROL_EXTRA = new Set(['cut', 'copy', 'paste', 'undo', 'redo', 'selectall']);
 // A question about a command: an unknown one, or one that fails, answers `or`.
-K.editing = (ask, c, or) => { try { return commands()['queryCommand' + ask](c); } catch { return or; } };
+K.editing = (ask, c, or) => {
+  if (ask === 'Supported' && CONTROL_EXTRA.has(c)) return true;
+  const n = $.focus();
+  if (ask === 'Enabled' && n && isEditable(n)) {
+    const writable = $.attr(n, 'readonly') === null && !$.disabled(n);
+    const r = editRange(n);
+    switch (c) {
+      case 'selectall': return true;
+      case 'copy': return r.start !== r.end;
+      case 'cut': return writable && r.start !== r.end;
+      case 'paste': case 'delete': case 'forwarddelete': case 'inserttext': case 'inserthtml': return writable;
+      case 'insertparagraph': case 'insertlinebreak': return writable && $.name(n) === 'textarea';
+      case 'undo': return writable && historyOf(n).undo.length > 0;
+      case 'redo': return writable && historyOf(n).redo.length > 0;
+      case 'stylewithcss': case 'defaultparagraphseparator': return !!richHost(n);
+      default: return false;
+    }
+  }
+  try { return commands()['queryCommand' + ask](c); } catch { return or; }
+};
 const COMMAND_INPUT = { inserttext: 'insertText', insertparagraph: 'insertParagraph', insertlinebreak: 'insertLineBreak', delete: 'deleteContentBackward', forwarddelete: 'deleteContentForward', bold: 'formatBold', italic: 'formatItalic', underline: 'formatUnderline', strikethrough: 'formatStrikeThrough', superscript: 'formatSuperscript', subscript: 'formatSubscript', insertorderedlist: 'insertOrderedList', insertunorderedlist: 'insertUnorderedList', inserthorizontalrule: 'insertHorizontalRule', indent: 'formatIndent', outdent: 'formatOutdent', justifyfull: 'formatJustifyFull', justifycenter: 'formatJustifyCenter', justifyleft: 'formatJustifyLeft', justifyright: 'formatJustifyRight', createlink: 'insertLink', unlink: 'formatRemove', removeformat: 'formatRemove', backcolor: 'formatBackColor', hilitecolor: 'formatBackColor', forecolor: 'formatFontColor', fontname: 'formatFontName', fontsize: 'formatFontSize', formatblock: 'formatBlock', inserthtml: 'insertText', insertimage: '' };
 const editCommand = (c, v) => { try { return commands().execCommand(c, false, v); } catch { return false; } };
 let executing = false;
 K.execCommand = (c, v) => {
   const n = $.focus();
+  if (n && isEditable(n)) {
+    if (c === 'selectall') { selectAll(n); return true; }
+    if (c === 'undo') return runHistory(n, false, true);
+    if (c === 'redo') return runHistory(n, true, true);
+    if (executing) return false;
+    executing = true;
+    try {
+      const writable = $.attr(n, 'readonly') === null && !$.disabled(n);
+      const r = editRange(n);
+      switch (c) {
+        case 'copy': if (r.start === r.end) return false; K.clip = rawValue(n).slice(r.start, r.end); return true;
+        case 'cut': if (!writable || r.start === r.end) return false; K.clip = rawValue(n).slice(r.start, r.end); return editControl(n, r.start, r.end, '', 'deleteByCut', null, true);
+        case 'paste': if (!writable) return false; return editControl(n, r.start, r.end, K.clip || '', 'insertFromPaste', K.clip || '', true);
+        case 'inserttext': return editControl(n, r.start, r.end, v, 'insertText', v, true);
+        case 'inserthtml': { const frag = fragmentFrom(document.body || document.documentElement, v); const txt = $.text(frag); return editControl(n, r.start, r.end, txt, 'insertText', txt, true); }
+        case 'insertparagraph': return $.name(n) === 'textarea' ? editControl(n, r.start, r.end, '\n', 'insertParagraph', null, true) : false;
+        case 'insertlinebreak': return $.name(n) === 'textarea' ? editControl(n, r.start, r.end, '\n', 'insertLineBreak', null, true) : false;
+        case 'delete': case 'forwarddelete': return deleteText(n, c === 'delete', false, true);
+        case 'stylewithcss': case 'defaultparagraphseparator': return richHost(n) ? editCommand(c, v) : false;
+        default: return false;
+      }
+    } finally { executing = false; }
+  }
   switch (c) {
     case 'selectall': selectAll(n); return true;
     case 'copy': case 'cut': {
-      const control = n && isEditable(n);
-      if (c === 'cut' && !control && !(theSelection.anchorNode && richHost(theSelection.anchorNode))) return false;
+      if (c === 'cut' && !(theSelection.anchorNode && richHost(theSelection.anchorNode))) return false;
       defaultKey({ key: c === 'cut' ? 'x' : 'c', modifiers: 2 });
       return true;
     }
     case 'paste': if (K.clip) K.insertText(K.clip); return true;
-    case 'undo': return !!n && runHistory(n, false);
-    case 'redo': return !!n && runHistory(n, true);
+    case 'undo': return !!n && runHistory(n, false, true);
+    case 'redo': return !!n && runHistory(n, true, true);
   }
   if (executing) return false;
   executing = true;
   try {
-    if (n && isEditable(n)) switch (c) {
-      case 'inserttext': { const r = editRange(n); editControl(n, r.start, r.end, v, 'insertText', v, true); return true; }
-      case 'insertparagraph': case 'insertlinebreak': if ($.name(n) === 'textarea') { const r = editRange(n); editControl(n, r.start, r.end, '\n', 'insertLineBreak', null, true); return true; } return false;
-      case 'delete': case 'forwarddelete': deleteText(n, c === 'delete'); return true;
-    }
     const was = theSelection.rangeCount ? theSelection.getRangeAt(0).startContainer : null;
     const host = was && $.kind(was) !== 1 ? richHost($.parent(was)) : was && richHost(was);
+    if (host && c !== 'stylewithcss' && c !== 'defaultparagraphseparator') recordRichUndo(host, COMMAND_INPUT[c] || c);
     if (!editCommand(c, v)) return false;
     if (host && COMMAND_INPUT[c] !== undefined) fire(host, new InputEvent('input', { bubbles: true, composed: true, inputType: COMMAND_INPUT[c], data: c === 'inserttext' ? v : null }));
     return true;
@@ -991,7 +1051,7 @@ const charKey = (p, text) => {
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
       else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
-    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, r => { if (plainHost(h)) insertRich(r, '\n'); else editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
+    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;
@@ -1009,7 +1069,7 @@ const defaultKey = p => {
     editRich(richHost(n), () => { editCommand(cmd, ''); }, it, null, null, true);
     return;
   }
-  if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = n.value.slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else K.clip = theSelection.toString(); return; }
+  if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = n.value.slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else { K.clip = theSelection.toString(); if (lc(k) === 'x' && richHost(n)) editRich(richHost(n), () => { editCommand('delete', ''); }, 'deleteByCut', null); } return; }
   if (mod && lc(k) === 'v') { if (K.clip) K.insertText(K.clip); return; }
   if (k === 'Tab') { const next = nextTabFocus(n, !!(p.modifiers & 8)); if (!next) return; K.focus(next); if (isEditable(next)) caret(next, 0, next.value.length); return; }
   if (n && (k === 'Backspace' || k === 'Delete')) { deleteText(n, k === 'Backspace', !!(p.modifiers & 2)); return; }
@@ -1415,6 +1475,8 @@ const press = (t, f, p, n) => {
   const e = $.kind(t) === 1 ? t : $.parent(t);
   if (!e || $.closest(e, 'button, select, input, textarea')) return;
   if (unselectable(e)) { if (selRange0() && !richHost(e)) selected(theSelection, null); return; }
+  if (!richHost(e) && $.closest(e, 'a[href]')) return;
+  K.lastSelControl = null;
   const host = f && richHost(f);
   if (!host && /^(img|canvas|video|audio|iframe|object|embed|svg)$/.test($.name(e))) { if (selRange0()) selected(theSelection, null); return; }
   const at = textAt(e, p.x, p.y, host), more = (p.modifiers & 8) && !$.closest(e, 'a[href]');

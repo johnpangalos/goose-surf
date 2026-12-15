@@ -299,6 +299,8 @@ const setSelRange = (n, s, e, dir) => {
   e = Math.min(e, len); s = Math.min(s, e);
   if (dir !== 'forward' && dir !== 'backward') dir = 'none';
   hide(n, SELR, { start: s, end: e, dir });
+  if (s < e) K.lastSelControl = n;
+  else if (K.lastSelControl === n) K.lastSelControl = null;
   $.touch();
   if (was.start === s && was.end === e && was.dir === dir) return;
   selectLater(n);
@@ -326,7 +328,7 @@ const TextEditing = {
   get selectionDirection() { return selects(this) ? selRange(this).dir : null; },
   set selectionDirection(v) { mustSelect(this, "set the 'selectionDirection' property"); const r = selRange(this); setSelRange(this, r.start, r.end, str(v)); },
   setSelectionRange(s, e, dir) { need(2, arguments, `'setSelectionRange' on '${this.constructor.name}'`); mustSelect(this, "execute 'setSelectionRange'"); selRange(this); setSelRange(this, toULong(s), toULong(e), dir === undefined ? 'none' : str(dir)); },
-  select() { if (!isEditable(this)) return; if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
+  select() { if (!isEditable(this)) return; if ($.connected(this)) K.focus(this); if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
   setRangeText(text, s, e, mode = 'preserve') {
     need(1, arguments, `'setRangeText' on '${this.constructor.name}'`);
     if (arguments.length === 2) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': 2 arguments required, but only 1 present.`);
@@ -405,6 +407,7 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
     if (m !== 'value') { this.setAttribute('value', v); return; }
     const old = rawValue(this), nv = sanitize(this, v, t);
     hide(this, DIRTY, true); if (this[EDITED]) hide(this, EDITED, false);
+    if (K.clearControlUndo) K.clearControlUndo(this);
     if (nv !== old) setValue(this, nv); else $.setValue(this, nv);
     syncControl(this);
   },
@@ -449,7 +452,7 @@ sizeAttr(G.HTMLInputElement, 'size', 20, true);
 el('HTMLTextAreaElement', 'textarea', 'placeholder readOnly:b required:b autocomplete wrap dirName', {
   get type() { return 'textarea'; },
   get value() { const v = $.value(this); return v !== null ? v : $.text(this).replace(/\r\n?/g, '\n'); },
-  set value(v) { v = v === null ? '' : str(v).replace(/\r\n?/g, '\n'); const old = this.value; hide(this, DIRTY, true); if (this[EDITED]) hide(this, EDITED, false); if (v !== old) setValue(this, v); else $.setValue(this, v); syncControl(this); },
+  set value(v) { v = v === null ? '' : str(v).replace(/\r\n?/g, '\n'); const old = this.value; hide(this, DIRTY, true); if (this[EDITED]) hide(this, EDITED, false); if (K.clearControlUndo) K.clearControlUndo(this); if (v !== old) setValue(this, v); else $.setValue(this, v); syncControl(this); },
   get defaultValue() { let s = ''; for (const c of $.kids(this, false)) if ($.kind(c) === 3 || $.kind(c) === 4) s += $.data(c); return s; },
   set defaultValue(v) { const was = this.value; this.textContent = v; if ($.value(this) === null && this.value !== was && this[SELR]) { const r = this[SELR], l = this.value.length; hide(this, SELR, { start: Math.min(r.start, l), end: Math.min(r.end, l), dir: r.dir }); } },
   get textLength() { return this.value.length; },

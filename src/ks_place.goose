@@ -2814,12 +2814,12 @@ fn caret_in(es: Es&, st: i64, lo: i64, n: i64, x: f64) -> i64 {
             if edge <= x { a = mid; before = edge; }
             else { z = mid; after = edge; }
         }
-        return if x < (before+after)/2.0 { a } else { z };
+        return if x <= (before+after)/2.0 { a } else { z };
     }
     var was = 0.0;
     for i in n {
         let now = line_prefix(es, orient, face, fs, sp, lo, i + 1, n);
-        if x < (was + now) / 2.0 { return i; }
+        if x <= (was + now) / 2.0 { return i; }
         was = now;
     }
     return n;

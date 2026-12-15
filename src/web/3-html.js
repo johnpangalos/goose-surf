@@ -662,16 +662,29 @@ const indexOf = n => { let i = 0, p = $.prev(n); while (p) { i++; p = $.prev(p);
 const cmpPoint = (a, ao, b, bo) => { if (a === b) return ao < bo ? -1 : ao > bo ? 1 : 0; const o = $.order(a, b); if (o === -1 && $.contains(a, b)) { let c = b; while ($.parent(c) !== a) c = $.parent(c); return indexOf(c) < ao ? 1 : -1; } if (o === 1 && $.contains(b, a)) { let c = a; while ($.parent(c) !== b) c = $.parent(c); return indexOf(c) < bo ? -1 : 1; } return o; };
 const rangesRemove = (node, parent) => {
   let i = -1;
+  const pRoot = $.root(parent);
+  const holdsWhole = n => { for (; n; n = $.hostOf($.root(n))) { if ($.contains(node, n)) return true; if ($.kind($.root(n)) !== 11) return false; } return false; };
   for (const r of ranges) {
-    const holds = r.whole ? n => { for (; n; n = $.hostOf($.root(n))) { if ($.contains(node, n)) return true; if ($.kind($.root(n)) !== 11) return false; } return false; } : n => $.contains(node, n);
     if (r.control !== undefined) {
-      if (r.control && holds(r.control)) disconnectValueRange(r);
+      if (r.control && holdsWhole(r.control)) disconnectValueRange(r);
       continue;
     }
-    if (holds(r.sc)) { if (i < 0) i = indexOf(node); r.sc = parent; r.so = i; }
-    else if (r.sc === parent) { if (i < 0) i = indexOf(node); if (r.so > i) r.so--; }
-    if (holds(r.ec)) { if (i < 0) i = indexOf(node); r.ec = parent; r.eo = i; }
-    else if (r.ec === parent) { if (i < 0) i = indexOf(node); if (r.eo > i) r.eo--; }
+    const sc = r.sc;
+    if (sc === parent) { if (i < 0) i = indexOf(node); if (r.so > i) r.so--; }
+    else {
+      const sr = $.root(sc);
+      if ((sr === pRoot || (r.whole && $.kind(sr) === 11)) && (r.whole ? holdsWhole(sc) : $.contains(node, sc))) {
+        if (i < 0) i = indexOf(node); r.sc = parent; r.so = i;
+      }
+    }
+    const ec = r.ec;
+    if (ec === parent) { if (i < 0) i = indexOf(node); if (r.eo > i) r.eo--; }
+    else {
+      const er = $.root(ec);
+      if ((er === pRoot || (r.whole && $.kind(er) === 11)) && (r.whole ? holdsWhole(ec) : $.contains(node, ec))) {
+        if (i < 0) i = indexOf(node); r.ec = parent; r.eo = i;
+      }
+    }
   }
   for (const w of iterators) {
     if (node === w.root || !$.contains(w.root, node)) continue;
@@ -1191,7 +1204,7 @@ const skipCollapsed = (run, p, step) => {
   return p;
 };
 const editBoundary = (e, end) => e.text ? [e.n, end ? e.len : 0] :
-  [$.parent(e.n), indexOf(e.n) + (end ? 1 : 0)];
+  [$.parent(e.n), indexOf(e.n) + (end && !($.kind(e.n) === 1 && $.name(e.n) === 'br') ? 1 : 0)];
 // Cross block edges separately from stepping over a character. A
 // non-editable subtree occupies one position in the editing host.
 const editStep = (run, n, offset, p, forward) => {
@@ -1256,10 +1269,10 @@ class Selection {
   get type() { const r = selRange0(isSelection(this)); return r ? (r.collapsed ? 'Caret' : 'Range') : 'None'; }
   get direction() { const r = selRange0(isSelection(this)), c = this[SEL].c; return r && (c.sc !== c.ec || c.so !== c.eo) ? this[SEL].dir : 'none'; }
   getRangeAt(i) { isSelection(this); need(1, arguments, "'getRangeAt' on 'Selection'"); const r = selRange0(this); if (toULong(i) !== 0 || !r) fail('IndexSizeError', `Failed to execute 'getRangeAt' on 'Selection': ${i} is not a valid index.`); return r; }
-  addRange(r) { isSelection(this); need(1, arguments, "'addRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'."); if (!selRange0(this) && ours(r.startContainer)) selected(this, r); }
-  removeRange(r) { isSelection(this); need(1, arguments, "'removeRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'."); if (selRange0(this) !== r) fail('NotFoundError', 'The given range isn\'t in document.'); selected(this, null); }
-  removeAllRanges() { selected(isSelection(this), null); }
-  empty() { selected(isSelection(this), null); }
+  addRange(r) { isSelection(this); need(1, arguments, "'addRange' on 'Selection'"); if (!r || typeof r !== 'object' || !r[R] || r[R].control !== undefined) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'."); if (!selRange0(this) && ours(r.startContainer)) selected(this, r); }
+  removeRange(r) { isSelection(this); need(1, arguments, "'removeRange' on 'Selection'"); if (!r || typeof r !== 'object' || !r[R] || r[R].control !== undefined) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'."); if (selRange0(this) !== r) fail('NotFoundError', 'The given range isn\'t in document.'); selected(this, null); }
+  removeAllRanges() { K.lastSelControl = null; selected(isSelection(this), null); }
+  empty() { K.lastSelControl = null; selected(isSelection(this), null); }
   getComposedRanges(options = undefined) {
     isSelection(this);
     const roots = [];
@@ -1357,7 +1370,7 @@ class Selection {
     }
     else if (by === 'word') p = runWord(run, p, forward);
     else if (by.startsWith('sentence')) { const m = forward ? /[.!?]\s+/.exec(run.text.slice(p)) : null; p = forward ? (m ? p + m.index + m[0].length : run.text.length) : Math.max(0, ...[...run.text.slice(0, Math.max(0, p - 1)).matchAll(/[.!?]\s+/g)].map(x => x.index + x[0].length)); }
-    else { let best = forward ? run.text.length : 0; for (const b of run.breaks) if (forward ? b > p && b < best : b <= p && b > best) best = b; p = best; }
+    else { let best = forward ? run.text.length : 0; for (const b of run.breaks) if (forward ? b > p && b < best : (b === run.text.length || fo > 0 ? b < p : b <= p) && b > best) best = b; p = best; }
     if (!point) {
       // A boundary command lands on a rendered position, past any
       // indentation between block elements. Preserve preformatted text.
@@ -1393,7 +1406,18 @@ class Selection {
   }
   deleteFromDocument() { const r = selRange0(isSelection(this)); if (r) r.deleteContents(); }
   containsNode(n, part = false) { isSelection(this); need(1, arguments, "'containsNode' on 'Selection'"); rangeNode(n, 'containsNode'); const r = selRange0(this); if (!r || !ours(n)) return false; const q = $.parent(n); if (!q) return n === r.commonAncestorContainer && part; const i = indexOf(n), p = r[R]; const s = cmpPoint(p.sc, p.so, q, i), e = cmpPoint(p.ec, p.eo, q, i + 1); if (part) return cmpPoint(q, i, p.ec, p.eo) < 0 && cmpPoint(q, i + 1, p.sc, p.so) > 0; return s <= 0 && e >= 0; }
-  toString() { const a = $.focus(), r = selRange0(isSelection(this)); if (a && a.value !== undefined && a[SELR] && (!r || r.collapsed)) return (K.rawValue ? K.rawValue(a) : a.value).slice(a[SELR].start, a[SELR].end); if (!r || r.collapsed) return ''; if (K.shadows || $.root(r.startContainer) !== document || K.inFrame) return r.toString(); showSelection(); return $.selectedText(document.documentElement); }
+  toString() {
+    const a = $.focus(), r = selRange0(isSelection(this));
+    if (a && a.value !== undefined && a[SELR] && (!r || r.collapsed)) return (K.rawValue ? K.rawValue(a) : a.value).slice(a[SELR].start, a[SELR].end);
+    if ((!r || r.collapsed) && K.lastSelControl && $.connected(K.lastSelControl) && K.lastSelControl[SELR]) {
+      const lc0 = K.lastSelControl;
+      if (lc0[SELR].start < lc0[SELR].end) return (K.rawValue ? K.rawValue(lc0) : lc0.value).slice(lc0[SELR].start, lc0[SELR].end);
+    }
+    if (!r || r.collapsed) return '';
+    if (K.shadows || $.root(r.startContainer) !== document || K.inFrame) return r.toString();
+    showSelection();
+    return $.selectedText(document.documentElement);
+  }
 }
 tag(Selection, 'Selection');
 const theSelection = Object.create(Selection.prototype);
