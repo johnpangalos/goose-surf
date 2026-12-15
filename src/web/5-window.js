@@ -1700,8 +1700,11 @@ const settleParsed = () => {
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if (name === 'link') K.link(n, true);
-    else if (name === 'img' || (name === 'embed' && !K.isEmbedFrame(n)) || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image') || (name === 'video' && $.attr(n, 'poster'))) K.image(n);
-    else if (name === 'audio' || name === 'video') K.media(n);
+    else if (name === 'img' || (name === 'embed' && !K.isEmbedFrame(n)) || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image')) K.image(n);
+    else if (name === 'audio' || name === 'video') {
+      K.media(n);
+      if (name === 'video' && $.attr(n, 'poster')) K.image(n);
+    }
     else if (name === 'iframe' || name === 'frame' || name === 'object' || (name === 'embed' && K.isEmbedFrame(n))) K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') {

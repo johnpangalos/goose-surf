@@ -720,6 +720,33 @@ const paintFor = (c, style, m = c.s.m) => {
   return u && p.flat.length ? [[...head(p.kind), ...u, ...p.at], p.flat] : null;
 };
 const shadowOf = s => (s.shadow[3] > 0 && (s.blur || s.sx || s.sy) ? [s.sx, s.sy, s.blur / 2, s.shadow[0] / 255, s.shadow[1] / 255, s.shadow[2] / 255, s.shadow[3]] : []);
+// The float surface stores straight RGB. Use the rasterizer's coverage,
+// clips and compositing for it too, including paths, text and clears.
+const floatSurface = c => {
+  const dst = c.canvas;
+  if (!dst.hdr) {
+    dst.space = c.opts.colorSpace;
+    dst.hdr = new G.Float32Array(dst.w * dst.h * 4);
+    if (!c.opts.alpha) for (let i = 3; i < dst.hdr.length; i += 4) dst.hdr[i] = 1;
+  }
+  return dst.hdr;
+};
+const drawCanvas = (c, path, paint, stops, shadow, source, color) => {
+  const dst = c.canvas;
+  if (c.opts.colorType !== 'float16') return $.draw(dst.id, path, paint, stops, c.s.clips, shadow);
+  const surface = floatSurface(c);
+  if (color) paint.push(...convertSpace(color[0], color[1], color[2], 'srgb', dst.space));
+  let pixels = source && source.hdr;
+  if (pixels && source.space !== dst.space) {
+    const converted = new G.Float32Array(pixels.length);
+    for (let i = 0; i < pixels.length; i += 4) {
+      converted.set(convertSpace(pixels[i], pixels[i + 1], pixels[i + 2], source.space, dst.space), i);
+      converted[i + 3] = pixels[i + 3];
+    }
+    pixels = converted;
+  } else if (pixels === surface) pixels = surface.slice();
+  $.draw(dst.id, path, paint, stops, c.s.clips, shadow, surface.buffer, pixels?.buffer);
+};
 const paintPath = (c, list, style, evenodd) => {
   if (c.canvas.id < 0) return;
   const p = paintFor(c, style);
@@ -727,7 +754,7 @@ const paintPath = (c, list, style, evenodd) => {
   if (!Array.isArray(style) && style[PAINT].tainted) c.canvas.clean = false;
   p[0][3] = evenodd ? 1 : 0;
   if (p[0][0] === 4 && p[0][10] === c.canvas.id) p[0][10] = $.copyBitmap(c.canvas.id, {});
-  $.draw(c.canvas.id, list, p[0], p[1], c.s.clips, shadowOf(c.s));
+  drawCanvas(c, list, p[0], p[1], shadowOf(c.s), null, style.hdr);
 };
 const outline = (c, list) => {
   const s = c.s;
@@ -871,7 +898,7 @@ const methods = {
     const c = ctxOf(this);
     [x, y, w, h] = [x, y, w, h].map(Number);
     if (!finite([x, y, w, h]) || c.canvas.id < 0) return;
-    $.draw(c.canvas.id, box(c.s.m, x, y, w, h), c.opts.alpha ? [0, 1, 6, 0, ...UNIT, 0, 0, 0, 1] : [0, 1, 0, 0, ...UNIT, 0, 0, 0, 1], [], c.s.clips, []);
+    drawCanvas(c, box(c.s.m, x, y, w, h), c.opts.alpha ? [0, 1, 6, 0, ...UNIT, 0, 0, 0, 1] : [0, 1, 0, 0, ...UNIT, 0, 0, 0, 1], [], []);
   },
   fillRect(x, y, w, h) {
     need(4, arguments, "'fillRect' on 'CanvasRenderingContext2D'");
@@ -879,20 +906,6 @@ const methods = {
     [x, y, w, h] = [x, y, w, h].map(Number);
     if (finite([x, y, w, h]) && w && h) {
       paintPath(c, box(c.s.m, x, y, w, h), c.s.fill, false);
-      if (c.opts.colorType === 'float16' && Array.isArray(c.s.fill) && c.s.fill.hdr && c.s.op === 'source-over' && !c.s.clips.length && c.canvas.w > 0 && c.canvas.h > 0) {
-        if (!c.canvas.hdr) c.canvas.hdr = new G.Float32Array(c.canvas.w * c.canvas.h * 4);
-        const [r, g, b, a] = c.s.fill.hdr, effA = a * c.s.alpha;
-        const [cr, cg, cb] = convertSpace(r, g, b, 'srgb', c.opts.colorSpace);
-        const x0 = Math.max(0, Math.floor(Math.min(x, x + w))), x1 = Math.min(c.canvas.w, Math.ceil(Math.max(x, x + w)));
-        const y0 = Math.max(0, Math.floor(Math.min(y, y + h))), y1 = Math.min(c.canvas.h, Math.ceil(Math.max(y, y + h)));
-        for (let py = y0; py < y1; py++) {
-          for (let px = x0; px < x1; px++) {
-            const idx = (py * c.canvas.w + px) * 4;
-            if (effA >= 1) { c.canvas.hdr[idx] = cr; c.canvas.hdr[idx + 1] = cg; c.canvas.hdr[idx + 2] = cb; c.canvas.hdr[idx + 3] = 1; }
-            else { const inv = 1 - effA; c.canvas.hdr[idx] = cr * effA + c.canvas.hdr[idx] * inv; c.canvas.hdr[idx + 1] = cg * effA + c.canvas.hdr[idx + 1] * inv; c.canvas.hdr[idx + 2] = cb * effA + c.canvas.hdr[idx + 2] * inv; c.canvas.hdr[idx + 3] = effA + c.canvas.hdr[idx + 3] * inv; }
-          }
-        }
-      }
     }
   },
   strokeRect(x, y, w, h) {
@@ -974,22 +987,7 @@ const methods = {
     if (!u || c.canvas.id < 0) return;
     if (!s.clean) c.canvas.clean = false;
     const id = s.id === c.canvas.id ? $.copyBitmap(s.id, {}) : s.id;
-    $.draw(c.canvas.id, box(c.s.m, dx, dy, dw, dh), [4, c.s.alpha, ops.indexOf(c.s.op), 0, ...times([1 / kx, 0, 0, 1 / ky, x0 - dx / kx, y0 - dy / ky], u), id, 0, 0, c.s.smooth ? 1 : 0, Math.floor(x0), Math.floor(y0), Math.ceil(x1) - Math.floor(x0), Math.ceil(y1) - Math.floor(y0), 1], [], c.s.clips, shadowOf(c.s));
-    if (c.opts.colorType === 'float16' && s.hdr && c.canvas.w > 0 && c.canvas.h > 0) {
-      if (!c.canvas.hdr) c.canvas.hdr = new G.Float32Array(c.canvas.w * c.canvas.h * 4);
-      const sx0 = Math.floor(x0), sy0 = Math.floor(y0), ix0 = Math.max(0, Math.floor(dx)), iy0 = Math.max(0, Math.floor(dy));
-      const ix1 = Math.min(c.canvas.w, Math.ceil(dx + dw)), iy1 = Math.min(c.canvas.h, Math.ceil(dy + dh));
-      const srcSpace = s.space || 'srgb', dstSpace = c.opts.colorSpace;
-      for (let py = iy0; py < iy1; py++) {
-        const srcY = Math.min(s.h - 1, Math.max(0, sy0 + Math.floor((py - dy) / ky)));
-        for (let px = ix0; px < ix1; px++) {
-          const srcX = Math.min(s.w - 1, Math.max(0, sx0 + Math.floor((px - dx) / kx)));
-          const si = (srcY * s.w + srcX) * 4, di = (py * c.canvas.w + px) * 4;
-          const [r, g, b] = convertSpace(s.hdr[si], s.hdr[si + 1], s.hdr[si + 2], srcSpace, dstSpace);
-          c.canvas.hdr[di] = r; c.canvas.hdr[di + 1] = g; c.canvas.hdr[di + 2] = b; c.canvas.hdr[di + 3] = s.hdr[si + 3];
-        }
-      }
-    }
+    drawCanvas(c, box(c.s.m, dx, dy, dw, dh), [4, c.s.alpha, ops.indexOf(c.s.op), 0, ...times([1 / kx, 0, 0, 1 / ky, x0 - dx / kx, y0 - dy / ky], u), id, 0, 0, c.s.smooth ? 1 : 0, Math.floor(x0), Math.floor(y0), Math.ceil(x1) - Math.floor(x0), Math.ceil(y1) - Math.floor(y0), 1], [], shadowOf(c.s), s);
   },
   createImageData(a, b, settings) {
     const w = peerRealm(this); if (w) return w.CanvasRenderingContext2D.prototype.createImageData.apply(this, arguments);
@@ -1050,7 +1048,7 @@ const methods = {
     if (w <= 0 || h <= 0 || c.canvas.id < 0) return;
     putPixels(c.canvas.id, image, dx, dy, x, y, w, h);
     if (c.opts.colorType === 'float16' && c.canvas.w > 0 && c.canvas.h > 0) {
-      if (!c.canvas.hdr) c.canvas.hdr = new G.Float32Array(c.canvas.w * c.canvas.h * 4);
+      floatSurface(c);
       const isF16 = image.pixelFormat === 'rgba-float16', srcSpace = image.colorSpace, dstSpace = c.opts.colorSpace;
       for (let py = 0; py < h; py++) {
         const cy = dy + y + py;

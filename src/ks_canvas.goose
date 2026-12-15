@@ -139,7 +139,7 @@ fn cv_wrap(v: i64, n: i64, again: bool) -> i64 {
 }
 // The paint's colour at the device point (x, y), multiplied by its alpha.
 // q: [kind, alpha, operation, rule, device to paint matrix (6), what the kind needs].
-fn cv_paint(es: const Es&, q: i64, stops: i64, n_stops: i64, dx: f64, dy: f64) -> f64, f64, f64, f64 {
+fn cv_paint(es: const Es&, q: i64, stops: i64, n_stops: i64, dx: f64, dy: f64, source: i64) -> f64, f64, f64, f64 {
     let kind = es.cv_num[q] as! i64;
     let o = q + 10;
     if kind == CV_SOLID { let a = es.cv_num[o + 3]; return es.cv_num[o] * a, es.cv_num[o + 1] * a, es.cv_num[o + 2] * a, a; }
@@ -178,9 +178,18 @@ fn cv_paint(es: const Es&, q: i64, stops: i64, n_stops: i64, dx: f64, dy: f64) -
                 var sx = (fu as! i64) + (c & 1); var sy = (fv as! i64) + (c >> 1);
                 if fill { sx = max(lx, min(hx - 1, sx)); sy = max(ly, min(hy - 1, sy)); if sx < 0 || sy < 0 || sx >= m.w || sy >= m.h { continue; } }
                 else { sx = cv_wrap(sx, m.w, rx); sy = cv_wrap(sy, m.h, ry); if sx < 0 || sy < 0 { continue; } }
-                let at = m.at + (sy * m.w + sx) * 4;
-                let pa = w * (es.ipix[at + 3] as f64) / 255.0;
-                r += pa * (es.ipix[at] as f64) / 255.0; g += pa * (es.ipix[at + 1] as f64) / 255.0; b += pa * (es.ipix[at + 2] as f64) / 255.0; a += pa;
+                if source >= 0 {
+                    let pos = source + (sy * m.w + sx) * 16;
+                    let pa = w * typed_read_num(es, pos + 12, TK_F32);
+                    r += pa * typed_read_num(es, pos, TK_F32);
+                    g += pa * typed_read_num(es, pos + 4, TK_F32);
+                    b += pa * typed_read_num(es, pos + 8, TK_F32);
+                    a += pa;
+                } else {
+                    let at = m.at + (sy * m.w + sx) * 4;
+                    let pa = w * (es.ipix[at + 3] as f64) / 255.0;
+                    r += pa * (es.ipix[at] as f64) / 255.0; g += pa * (es.ipix[at + 1] as f64) / 255.0; b += pa * (es.ipix[at + 2] as f64) / 255.0; a += pa;
+                }
             }
         } }
         let k = 1.0 / ((grid * grid) as f64);
@@ -258,10 +267,16 @@ fn cv_set_sat(r: f64, g: f64, b: f64, s: f64) -> f64, f64, f64 {
 }
 // Puts a colour (multiplied by its alpha) onto the pixel at es.ipix[at],
 // as far as the clip lets it through.
-fn cv_mix(es: Es&, at: i64, op: i64, r: f64, g: f64, b: f64, a: f64, clip: f64) {
+fn cv_mix(es: Es&, at: i64, fp: i64, op: i64, r: f64, g: f64, b: f64, a: f64, clip: f64) {
     if clip <= 0.0 { return; }
-    let da = (es.ipix[at + 3] as f64) / 255.0;
-    let dr = (es.ipix[at] as f64) / 255.0; let dg = (es.ipix[at + 1] as f64) / 255.0; let db = (es.ipix[at + 2] as f64) / 255.0;
+    var da = 0.0; var dr = 0.0; var dg = 0.0; var db = 0.0;
+    if fp >= 0 {
+        dr = typed_read_num(es, fp, TK_F32); dg = typed_read_num(es, fp + 4, TK_F32);
+        db = typed_read_num(es, fp + 8, TK_F32); da = typed_read_num(es, fp + 12, TK_F32);
+    } else {
+        da = (es.ipix[at + 3] as f64) / 255.0;
+        dr = (es.ipix[at] as f64) / 255.0; dg = (es.ipix[at + 1] as f64) / 255.0; db = (es.ipix[at + 2] as f64) / 255.0;
+    }
     var fa = 1.0; var fb = 1.0 - a;
     var nr = 0.0; var ng = 0.0; var nb = 0.0; var na = 0.0;
     if op == 26 {
@@ -300,11 +315,20 @@ fn cv_mix(es: Es&, at: i64, op: i64, r: f64, g: f64, b: f64, a: f64, clip: f64) 
             _ => {},
         }
         na = min(1.0, a * fa + da * fb);
-        nr = min(na, r * fa + dr * da * fb); ng = min(na, g * fa + dg * da * fb); nb = min(na, b * fa + db * da * fb);
+        nr = r * fa + dr * da * fb; ng = g * fa + dg * da * fb; nb = b * fa + db * da * fb;
+        if fp < 0 { nr = min(na, nr); ng = min(na, ng); nb = min(na, nb); }
     }
     if clip < 1.0 {
         let keep = 1.0 - clip;
         nr = nr * clip + dr * da * keep; ng = ng * clip + dg * da * keep; nb = nb * clip + db * da * keep; na = na * clip + da * keep;
+    }
+    if fp >= 0 {
+        let scale = if na > 0.0 { 1.0 / na } else { 0.0 };
+        typed_write_num(es, fp, TK_F32, nr * scale);
+        typed_write_num(es, fp + 4, TK_F32, ng * scale);
+        typed_write_num(es, fp + 8, TK_F32, nb * scale);
+        typed_write_num(es, fp + 12, TK_F32, na);
+        return;
     }
     if na < 0.001 { put_px(es, at, 0, 0, 0, 0); return; }
     put_px(es, at, clamp8(nr / na * 255.0), clamp8(ng / na * 255.0), clamp8(nb / na * 255.0), clamp8(na * 255.0));
@@ -376,7 +400,13 @@ fn bitmap_written(es: Es&, img: i64, first: i64, end: i64) {
     es.imgs[img].dirty_start = if m.dirty_end == 0 { y } else { min(m.dirty_start, y) };
     es.imgs[img].dirty_end = max(m.dirty_end, z);
 }
-fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val, shadow: Val) {
+fn cv_float_surface(es: const Es&, buf: Val, img: i64) -> i64 {
+    if buf.k != VK_OBJ || es.objs[buf.r].cls != OC_BUFFER || img < 0 || img >= es.imgs.len { return -1; }
+    let m = es.imgs[img];
+    if es.objs[buf.r].b != m.w * m.h * 16 { return -1; }
+    return es.objs[buf.r].a;
+}
+fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val, shadow: Val, dst_buf: Val, src_buf: Val) {
     es.cv_num.clear();
     es.cv_cov.clear();
     let m = es.imgs[img];
@@ -385,12 +415,18 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
     let sf, sn = cv_read(es, stop_list);
     let hf, hn = cv_read(es, shadow);
     if qn < 10 || m.w < 1 || m.h < 1 { return; }
+    let hdr = cv_float_surface(es, dst_buf, img);
+    let solid = qn == 17 && es.cv_num[q] == 0.0;
+    var source: i64 = -1;
+    if hdr >= 0 && qn >= 19 && es.cv_num[q] == 4.0 {
+        source = cv_float_surface(es, src_buf, es.cv_num[q + 10] as! i64);
+    }
     let alpha = es.cv_num[q + 1];
     let op = es.cv_num[q + 2] as! i64;
     let evenodd = es.cv_num[q + 3] != 0.0;
     cv_flatten(es, pf, pn, true);
     // Fast path for integer axis-aligned solid fillRect / clearRect without shadow or clip.
-    if hn == 0 && clips.k != VK_OBJ && qn >= 14 && (es.cv_num[q] as! i64) == CV_SOLID &&
+    if hdr < 0 && hn == 0 && clips.k != VK_OBJ && qn >= 14 && (es.cv_num[q] as! i64) == CV_SOLID &&
        (op == 0 || op == 6) && alpha == 1.0 && es.cv_num[q + 13] == 1.0 && es.segs.len == 16 {
         let s = es.segs[0..16];
         let closed = s[2] == s[4] && s[3] == s[5] && s[6] == s[8] && s[7] == s[9] &&
@@ -475,7 +511,7 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
         for y in H_ { for x in W_ {
             let c = es.cv_cov[sh + y * W_ + x];
             if c > 0.0 {
-                let r, g, b, a = cv_paint(es, q, sf, sn, ox + (x as f64) + 0.5, oy + (y as f64) + 0.5);
+                let r, g, b, a = cv_paint(es, q, sf, sn, ox + (x as f64) + 0.5, oy + (y as f64) + 0.5, -1);
                 es.cv_cov[sh + y * W_ + x] = c * a;
             }
         } }
@@ -504,7 +540,9 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
             if a <= 0.0 && !wide { continue; }
             var c = 1.0;
             if clipped { c = es.cv_cov[clip + y * w + x]; }
-            cv_mix(es, m.at + ((y0 + y) * m.w + x0 + x) * 4, op, sr * a, sg * a, sb * a, a, c);
+            let pixel = (y0 + y) * m.w + x0 + x;
+            cv_mix(es, m.at + pixel * 4, -1, op, sr * a, sg * a, sb * a, a, c);
+            if hdr >= 0 { cv_mix(es, 0, hdr + pixel * 16, op, sr * a, sg * a, sb * a, a, c); }
         } }
     }
     for y in h { for x in w {
@@ -513,8 +551,18 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
         var c = 1.0;
         if clipped { c = es.cv_cov[clip + y * w + x]; if c <= 0.0 { continue; } }
         var r = 0.0; var g = 0.0; var b = 0.0; var a = 0.0;
-        if k > 0.0 { let pr, pg, pb, pa = cv_paint(es, q, sf, sn, fx + (x as f64) + 0.5, fy + (y as f64) + 0.5); r = pr; g = pg; b = pb; a = pa; }
-        cv_mix(es, m.at + ((y0 + y) * m.w + x0 + x) * 4, op, r * k, g * k, b * k, a * k, c);
+        if k > 0.0 { let pr, pg, pb, pa = cv_paint(es, q, sf, sn, fx + (x as f64) + 0.5, fy + (y as f64) + 0.5, -1); r = pr; g = pg; b = pb; a = pa; }
+        let pixel = (y0 + y) * m.w + x0 + x;
+        cv_mix(es, m.at + pixel * 4, -1, op, r * k, g * k, b * k, a * k, c);
+        if hdr >= 0 {
+            if solid {
+                r = es.cv_num[q + 14] * a; g = es.cv_num[q + 15] * a; b = es.cv_num[q + 16] * a;
+            } else if source >= 0 && k > 0.0 {
+                let pr, pg, pb, pa = cv_paint(es, q, sf, sn, fx + (x as f64) + 0.5, fy + (y as f64) + 0.5, source);
+                r = pr; g = pg; b = pb; a = pa;
+            }
+            cv_mix(es, 0, hdr + pixel * 16, op, r * k, g * k, b * k, a * k, c);
+        }
     } }
 }
 
@@ -976,7 +1024,7 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         return v_int(n), true;
     }
     if id == 1531 { // draw(bitmap, path, paint, stops, clips, shadow)
-        cv_draw(es, a0.n as! i64, a1, a2, a3, arg(es, ab, argc, 4), arg(es, ab, argc, 5));
+        cv_draw(es, a0.n as! i64, a1, a2, a3, arg(es, ab, argc, 4), arg(es, ab, argc, 5), arg(es, ab, argc, 6), arg(es, ab, argc, 7));
         return v_undef(), true;
     }
     if id == 1532 { // strokePath(path, pen, dashes)

@@ -23,6 +23,7 @@ assert.equal(cache.lookup(url, []), entry);
 
 let submissions = 0, version = 0;
 const beacons = [];
+const mediaRequests = [];
 const site = createServer((req, res) => {
   if (req.url === '/submit') {
     req.resume();
@@ -43,6 +44,13 @@ const site = createServer((req, res) => {
   } else if (req.url === '/compressed') {
     res.writeHead(200, { 'Content-Encoding': 'gzip', 'Transfer-Encoding': 'chunked', Connection: 'close' });
     res.end(gzipSync('chunked response'));
+  } else if (req.url === '/poster.png' || req.url === '/movie.mp4') {
+    mediaRequests.push(req.url);
+    res.writeHead(404);
+    res.end();
+  } else if (req.url === '/video') {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<!doctype html><video src="/movie.mp4" poster="/poster.png"></video>');
   } else if (req.url.startsWith('/beacon')) {
     beacons.push(req.url);
     res.end();
@@ -167,6 +175,35 @@ try {
   });
   assert.deepEqual(images, [expectedPixels, ['rgba-unorm8','display-p3',false,4,0,0,0,0]]);
   console.log('Re-export diamonds, XML replacement boundaries and ImageData clones passed');
+  const rgba = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 1;
+    const c = canvas.getContext('2d', {colorType:'float16'});
+    const format = {pixelFormat:'rgba-float16'};
+    const image = new ImageData(1, 1, format);
+    image.data.set([2, -0.5, 0, 1]);
+    c.putImageData(image, 0, 0);
+    c.fillStyle = 'rgba(255,0,0,0.5)';
+    c.fillRect(1,0,3,1);
+    const first = [...c.getImageData(1,0,1,1,format).data];
+    c.fillStyle = 'rgba(0,0,255,0.5)';
+    c.fillRect(1,0,1,1);
+    c.translate(2,0);
+    c.clearRect(0,0,1,1);
+    c.fillStyle = 'lime';
+    c.beginPath();
+    c.rect(1,0,1,1);
+    c.fill();
+    const pixels = [...c.getImageData(0,0,4,1,format).data];
+    c.resetTransform();
+    c.drawImage(canvas,0,0,1,1,2,0,1,1);
+    return [...first, ...pixels, ...c.getImageData(2,0,1,1,format).data];
+  });
+  const expected = [1,0,0,0.5, 2,-0.5,0,1, 1/3,0,2/3,0.75, 0,0,0,0, 0,1,0,1, 2,-0.5,0,1];
+  assert.equal(rgba.length, expected.length);
+  expected.forEach((v, i) => assert.ok(Math.abs(rgba[i] - v) < 0.001, 'float16 component ' + i + ' in ' + rgba));
+  console.log('Float16 transparency, paths, transformed clears and self-copy passed');
   const styles = await page.evaluate(() => {
     const sheet = document.createElement('style');
     sheet.textContent = 'div { margin-left:7px }';
@@ -223,6 +260,10 @@ try {
   for (let i=0; !beacons.length && i<50; i++) await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(beacons, ['/beacon-once']);
   console.log('Undo and deferred delivery passed');
+  await page.goto(base + '/video');
+  for (let i=0; mediaRequests.length < 2 && i<50; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(mediaRequests.sort(), ['/movie.mp4','/poster.png']);
+  console.log('Parser requested both media and poster');
 } finally {
   await browser?.close();
   host.kill();
