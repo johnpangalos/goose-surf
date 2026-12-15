@@ -4,7 +4,7 @@ const KEY = $.symbol('crypto key');
 class Crypto {
   constructor() { illegal(); }
   getRandomValues(array) {
-    if (this !== theCrypto) throw new TypeError('Illegal invocation');
+    if (this !== theCrypto && !K.cryptoReceivers.has(this)) throw new TypeError('Illegal invocation');
     need(1, arguments, "'getRandomValues' on 'Crypto'");
     if (!G.ArrayBuffer.isView(array)) throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.");
     if (!/^(Int8|Uint8|Uint8Clamped|Int16|Uint16|Int32|Uint32|BigInt64|BigUint64)Array$/.test(array[Symbol.toStringTag])) fail('TypeMismatchError', `Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type '${array[Symbol.toStringTag] || 'DataView'}', which is not an integer array type.`);
@@ -12,9 +12,9 @@ class Crypto {
     $.randomBytes(array.buffer, array.byteOffset, array.byteLength);
     return array;
   }
-  get subtle() { if (this !== theCrypto) throw new TypeError('Illegal invocation'); return theSubtle; }
+  get subtle() { if (this !== theCrypto && !K.cryptoReceivers.has(this)) throw new TypeError('Illegal invocation'); return this === theCrypto ? theSubtle : K.cryptoReceivers.get(this); }
   randomUUID() {
-    if (this !== theCrypto) throw new TypeError('Illegal invocation');
+    if (this !== theCrypto && !K.cryptoReceivers.has(this)) throw new TypeError('Illegal invocation');
     const b = new Uint8Array($.randomBytes(new ArrayBuffer(16), 0, 16));
     b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
     const s = Array.from(b, x => (x + 256).toString(16).slice(1)).join('');
@@ -341,6 +341,9 @@ for (const [name, kinds] of Object.entries(SUBTLE)) {
 tag(SubtleCrypto, 'SubtleCrypto');
 const theSubtle = Object.create(SubtleCrypto.prototype), theCrypto = Object.create(Crypto.prototype);
 K.crypto = theCrypto;
+K.cryptoReceivers = new WeakMap();
+K.shareCrypto = receivers => { K.cryptoReceivers = receivers; receivers.set(theCrypto, theSubtle); };
+K.shareCrypto(K.cryptoReceivers);
 Object.defineProperty(G, 'crypto', Object.getOwnPropertyDescriptor({
   get crypto() { if (this !== undefined && this !== null && this !== G) throw new TypeError('Illegal invocation'); return theCrypto; }
 }, 'crypto'));

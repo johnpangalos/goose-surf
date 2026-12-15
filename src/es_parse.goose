@@ -2286,7 +2286,7 @@ fn module_request_ex(p: Ps&, es: Es&, source_phase: bool) -> i64 {
     let spec = p.tok.sv;
     next(p, es);
     var ty: i64 = if source_phase { atom(es, "%source") } else { -1 };
-    if (is_kw(p, es, "with") || is_kw(p, es, "assert")) && !p.tok.nl {
+    if is_kw(p, es, "with") || (is_kw(p, es, "assert") && !p.tok.nl) {
         next(p, es);
         expect(p, es, P_LBRACE);
         var saw_type = false;

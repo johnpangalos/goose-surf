@@ -7,7 +7,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,8 @@ const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const flags = process.argv.slice(2).filter(a => a.startsWith('--'));
 
 const native = process.env.KS_HOST;
+const files = specs.filter(s => !words.length || words.some(w => s.file.includes(w) || w.startsWith(s.file))).map(s => s.file);
+if (!files.length) throw new Error('No matching Playwright specs');
 const args = native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))];
 const host = spawn(native || process.execPath, [...args, '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
 const lines = createInterface({ input: host.stdout });
@@ -37,12 +39,29 @@ if (!endpoint) {
 }
 const out = mkdtempSync(join(tmpdir(), 'ks-pw-'));
 const report = join(out, 'report.json');
-const files = specs.filter(s => !words.length || words.some(w => s.file.includes(w) || w.startsWith(s.file))).map(s => s.file);
 const titles = words.filter(w => w.includes('::')).map(w => w.split('::')[1].replaceAll(' › ', ' '));
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Screenshots are compared with Chromium's own, and never saved as the truth.
+// The pinned fixture reuses a context and clears local storage after
+// each page. Clear service workers at that same boundary, or the next
+// test can start already controlled and wait forever for controllerchange.
+// Work in a private copy, retaining the pinned specs and assertions.
+const tests = join(out, 'tests');
+mkdirSync(tests);
+for (const name of ['node_modules', 'packages']) symlinkSync(join(playwright, name), join(out, name));
+for (const name of readdirSync(join(playwright, 'tests'))) {
+  const src = join(playwright, 'tests', name), dest = join(tests, name);
+  if (name === 'page' || name === 'kitesurf') cpSync(src, dest, { recursive: true });
+  else symlinkSync(src, dest);
+}
+process.on('exit', () => { host.kill(); rmSync(out, { recursive: true, force: true }); });
+const fixture = join(tests, 'kitesurf', 'kitesurfTest.ts');
+const original = readFileSync(fixture, 'utf8');
+const isolated = original.replace("storageTypes: 'local_storage'", "storageTypes: 'local_storage,service_workers'");
+if (isolated === original) throw new Error('Review storage cleanup in the pinned Kitesurf fixture');
+writeFileSync(fixture, isolated);
 const config = join(out, 'config.ts');
-writeFileSync(config, `import base from ${JSON.stringify(join(playwright, 'tests/kitesurf/playwright.config.ts'))};
+writeFileSync(config, `import base from ${JSON.stringify(join(tests, 'kitesurf/playwright.config.ts'))};
 export default { ...base, snapshotPathTemplate: '{testDir}/{testFilePath}-snapshots/{arg}-chromium{ext}', updateSnapshots: 'none' };
 `);
 const run = spawn(process.execPath, [
@@ -75,6 +94,7 @@ const walk = (suite, path) => {
   }
 };
 for (const s of json(report).suites ?? []) walk(s, []);
+if (!seenIds.length) throw new Error('Playwright did not report any selected tests');
 const coverage = detectCoverage([], seenIds);
 let both = 0, missing = [], extra = 0, neither = 0, skipped = 0;
 for (const [id, r] of Object.entries(results)) {

@@ -578,19 +578,25 @@ const idbWrite = (os, value, key, add, what) => {
   }
   return idbQueue(s.tx, os, () => { idbSave(s.tx, st); return idbPut(st, clone, key, add); });
 };
+// Index entries are sorted by key, then primary key. Both unique
+// directions choose the first primary key in each group.
+const idbReadOrder = (list, dir, ix) => {
+  if (ix && dir.endsWith('unique')) list = list.filter((e,i) => !i || idbCmp(list[i - 1].key, e.key) !== 0);
+  return dir.startsWith('prev') ? [...list].reverse() : list;
+};
 const idbGetAll = (src, q, count, keys, what) => {
   const ix = src instanceof IDBIndex;
   const s = idbOwn(src, ix ? IDBIndex : IDBObjectStore);
   const where = `${what}' on '${ix ? 'IDBIndex' : 'IDBObjectStore'}`;
   idbActive(s.tx, where);
   let dir = 'next';
-  if (q !== null && typeof q === 'object' && !(q instanceof IDBKeyRange) && !Array.isArray(q) && !(q instanceof Date) && !(q instanceof ArrayBuffer) && !ArrayBuffer.isView(q)) { count = q.count; dir = q.direction || 'next'; q = q.query; }
+  if (q !== null && typeof q === 'object' && !(q instanceof IDBKeyRange) && !Array.isArray(q) && !(q instanceof Date) && !(q instanceof ArrayBuffer) && !ArrayBuffer.isView(q)) { count = q.count; dir = q.direction === undefined ? 'next' : str(q.direction); if (!['next','nextunique','prev','prevunique'].includes(dir)) throw new TypeError('Invalid cursor direction'); q = q.query; }
   const r = idbQuery(q, where, false);
   const n = count === undefined || count === 0 ? Infinity : count >>> 0 || Infinity;
   return idbQueue(s.tx, src, () => {
     const out = [];
     const list = ix ? s.ix.entries : s.store.records;
-    const order = /^prev/.test(dir) ? [...list].reverse() : list;
+    const order = idbReadOrder(list, dir, ix);
     for (const e of order) {
       if (out.length >= n) break;
       if (!idbInRange(r, e.key)) continue;
@@ -615,14 +621,10 @@ const idbGetAllRecords = (src, options = {}) => {
   return idbQueue(s.tx, src, () => {
     const out = [];
     const list = ix ? s.ix.entries : s.store.records;
-    const order = /^prev/.test(dir) ? [...list].reverse() : list;
-    const unique = /unique$/.test(dir);
-    let lastKey;
+    const order = idbReadOrder(list, dir, ix);
     for (const e of order) {
       if (out.length >= n) break;
       if (!idbInRange(r, e.key)) continue;
-      if (unique && lastKey !== undefined && idbCmp(e.key, lastKey) === 0) continue;
-      lastKey = e.key;
       if (ix) {
         const rec = s.store.records[idbFind(s.store.records, e.pk)];
         out.push(idbMake(IDBRecord, { key: e.key, primaryKey: e.pk, value: idbValue(rec.value) }));

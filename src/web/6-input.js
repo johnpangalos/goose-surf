@@ -290,6 +290,8 @@ K.focus = (n, o) => {
   const seen = !!n && (o && o.focusVisible !== undefined ? !!o.focusVisible : isEditable(n) || n.isContentEditable || !!K.keyed || (!(o && o.mouse) && (!K.moused || (!!old && $.matches(old, ':focus-visible')))));
   if (old) {
     if (composing?.n === old) endComposition();
+    const history = undoStacks.get(old);
+    if (history) history.group = null;
     commitChange(old);
     $.focus(null);
     if ($.name(old) === 'input' && isEditable(old) && $.connected(old) && old.scrollLeft) K.scroll(old,0,0);
@@ -378,8 +380,9 @@ const nextTabFocus = (current, backward) => {
 
 // ------------------------------------------------------- click activation
 const hasActivation = n => {
-  if ($.ns(n) !== 0) return false;
   const t = $.name(n);
+  if ($.ns(n) === 1) return t === 'a' && ($.attr(n,'href') !== null || $.attr(n,'xlink:href') !== null);
+  if ($.ns(n) !== 0) return false;
   if (t === 'input') return n.type === 'checkbox' || n.type === 'radio' || n.type === 'submit' || n.type === 'image' || n.type === 'reset' || n.type === 'file' || $.attr(n, 'popovertarget') !== null;
   if (t === 'button') return n.type === 'submit' || n.type === 'reset' || $.attr(n, 'popovertarget') !== null || $.attr(n, 'commandfor') !== null;
   if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null;
@@ -461,7 +464,7 @@ K.click = (target, ev, trusted) => {
   switch ($.name(a)) {
     case 'a': case 'area': {
       if (richHost(a)) return true;
-      const href = resolved($.attr(a, 'href'));
+      const href = resolved($.attr(a, 'href') ?? $.attr(a, 'xlink:href'));
       if (href === null) return true;
       const to = $.attr(a, 'target') || '';
       const name = $.attr(a, 'download');
@@ -726,8 +729,9 @@ const restoreRich = (host, snap) => {
 };
 const recordControlUndo = (n, inputType) => {
   const h = historyOf(n);
-  if (inputType === 'insertText' && h.group === 'insertText' && h.undo.length) return;
   const r = editRange(n);
+  if (inputType === 'insertText' && h.group === 'insertText' && h.undo.length &&
+      r.start === r.end && r.start === h.caret) return;
   h.undo.push({ value: n.value, start: r.start, end: r.end });
   if (h.undo.length > 100) h.undo.shift();
   h.redo.length = 0;
@@ -815,6 +819,7 @@ const editControl = (n, s, e, text, inputType, data, fromExec = false) => {
   editValueRanges(n, s, e, text.length);
   hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
   caret(n, s + text.length);
+  historyOf(n).caret = s + text.length;
   revealCaret(n, s + text.length);
   const inLight = $.root(n) === document;
   queueTask(() => { fire(inLight ? n : document, new Event('selectionchange', { bubbles: inLight })); });

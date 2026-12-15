@@ -42,6 +42,7 @@ export class Frame {
   #idleTimer = null;
   #windows = new Map(); // window number -> page the document opened
   #sockets = new Sockets();
+  #deferred = new Map();
   #streams = new Map(); // fetch number -> controller of a response still arriving
   #sightChildren = new Set();
   #sightOn = false;
@@ -220,7 +221,16 @@ export class Frame {
     this.page.abandon(this);
   }
   // The document goes away.
+  #finishDeferred(id, activate) {
+    const request = this.#deferred.get(id);
+    if (!request) return;
+    this.#deferred.delete(id);
+    if (activate) this.page.network.loadForPage(this,
+      { ...request, kind:'fetch', keepalive:true, stream:true },
+      { control() {}, part() {} }).catch(() => {});
+  }
   #leave(reason, except) {
+    for (const id of this.#deferred.keys()) this.#finishDeferred(id, true);
     clearTimeout(this.#idleTimer);
     this.page.context.services?.leave(this);
     this.page.context.shared?.leave(this);
@@ -367,6 +377,8 @@ export class Frame {
       case 'pageExecTool': page.pageExecTool(this, data); break;
       case 'pageToolDone': page.pageToolDone(this, data); break;
       case 'pageCancelTool': page.pageCancelTool(this, data); break;
+      case 'deferFetch': this.#deferred.set(data.id, data); break;
+      case 'finishDeferred': this.#finishDeferred(data.id, data.activate); break;
       case 'fetch': this.#fetch(data); break;
       case 'ask': this.#ask(data); break;
       case 'cancel': this.#streams.get(data.id)?.abort(); break;

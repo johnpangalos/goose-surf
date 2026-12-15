@@ -113,20 +113,26 @@ const parseWebVTT = (text, track) => {
 };
 const loadTrackElement = el => {
   const src = $.attr(el, 'src');
-  if (!src) return;
-  const st = el[TRACK_STATE] || hide(el, TRACK_STATE, { readyState: 0, loadedSrc: null });
+  const st = el[TRACK_STATE] || hide(el, TRACK_STATE, { readyState: 0, loadedSrc: null, generation: 0 });
   if (st.loadedSrc === src && st.readyState >= 1) return;
+  const generation = ++st.generation;
+  if (st.loadedSrc !== null) {
+    const cues = el.track[TRACK].all;
+    for (const cue of cues) cue[TRACK].track = null;
+    cues.length = 0;
+  }
   st.loadedSrc = src;
+  if (!src || el.track.mode === 'disabled') { st.readyState = 0; return; }
   st.readyState = 1;
   const url = resolved(src);
-  if (!url) { st.readyState = 3; setTimeout(() => fireSimple(el, 'error'), 0); return; }
+  if (!url) { st.readyState = 3; setTimeout(() => { if (st.generation === generation) fireSimple(el, 'error'); }, 0); return; }
   G.fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))).then(txt => {
-    if (st.loadedSrc !== src) return;
+    if (st.generation !== generation) return;
     const tr = el.track;
     if (parseWebVTT(txt, tr)) { st.readyState = 2; fireSimple(el, 'load'); }
     else { st.readyState = 3; fireSimple(el, 'error'); }
   }).catch(() => {
-    if (st.loadedSrc !== src) return;
+    if (st.generation !== generation) return;
     st.readyState = 3;
     fireSimple(el, 'error');
   });

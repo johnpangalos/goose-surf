@@ -69,10 +69,12 @@ const errorText = (e, beforeHeaders = false) => {
   return 'net::ERR_FAILED';
 };
 const needsRaw = list => list.some(([, v]) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v));
-const rawRetryable = (e, method = 'GET') => {
+const rawRetryable = (e, method) => {
+  // A response parser error can happen after the server committed a write.
+  if (method !== 'GET' && method !== 'HEAD') return false;
   const code = e?.cause?.code ?? e?.code;
   if (code === 'ERR_ASSERTION' || code === 'UND_ERR_INVALID_ARG' || String(code || '').startsWith('HPE_')) return true;
-  if (code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' && (method === 'GET' || method === 'HEAD')) return true;
+  if (code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH') return true;
   const msg = String(e?.cause?.message || e?.message || '');
   return /Response does not match the HTTP\/1\.1 protocol|Invalid header value char|invalid .* header|Duplicate Content-Length|Expected LF/i.test(msg);
 };
@@ -523,7 +525,7 @@ export class HttpCache {
       expiresLifetime = Number.isFinite(expMs) ? (expMs - refMs) / 1000 : 0;
     }
     const ageRaw = headerLookup(resHeaders, 'age');
-    const age = ageRaw && /^\d+$/.test(ageRaw.trim()) ? Number(ageRaw.trim()) : 0;
+    const age = Math.max((now - refMs) / 1000, ageRaw && /^\d+$/.test(ageRaw.trim()) ? Number(ageRaw.trim()) : 0);
     const etag = headerLookup(resHeaders, 'etag');
     const lastModified = headerLookup(resHeaders, 'last-modified');
     const explicit = maxAge !== null || expiresLifetime !== null || cc.public || cc.private || cc['no-cache'] || etag || lastModified;
@@ -541,7 +543,7 @@ export class HttpCache {
     const contentRange = status === 206 ? parseContentRange(headerLookup(resHeaders, 'content-range')) : null;
     const vary = varyNames.map(name => [name, headerLookup(reqHeaders, name) ?? '']);
     const entry = {
-      url, status, statusText, headers: resHeaders.map(([k, v]) => [k, v]), bytes,
+      url, status, statusText, headers: resHeaders.filter(([k]) => !/^set-cookie2?$/i.test(k)).map(([k, v]) => [k, v]), bytes,
       storedAt: now, age, maxAge, expiresLifetime, heuristicLifetime, swr, noCache,
       mustRevalidate: !!cc['must-revalidate'], etag, lastModified, vary, cred, nvs, contentRange,
     };
@@ -825,7 +827,6 @@ export class PageNetwork {
         const canUseCache = !response && httpCache && /^https?:$/.test(target.protocol) &&
           request.method === 'GET' && !this.cacheDisabled && !this.#intercepts.size && cache !== 'no-store' && cache !== 'reload' && !reqNoStore;
         const callerConditional = request.headers.some(([k]) => /^if-(modified-since|none-match|match|unmodified-since|range)$/i.test(k));
-        let partialBase = null;
         if (canUseCache) {
           const cached = httpCache.lookup(request.url === hop ? bare : request.url, request.headers, cookies);
           const serveCached = entry => {
@@ -834,6 +835,8 @@ export class PageNetwork {
               if (sliced) { emitNet('Network.requestServedFromCache', { requestId: id }); return sliced; }
               return null;
             }
+            // A full read must see one complete representation, including
+            // when the response is streamed before we have all its bytes.
             if (entry.status === 206) return null;
             emitNet('Network.requestServedFromCache', { requestId: id });
             return { status: entry.status, statusText: entry.statusText, headers: entry.headers, bytes: entry.bytes, fromDiskCache: true };
@@ -850,11 +853,6 @@ export class PageNetwork {
           } else if (cached && !callerConditional) {
             if (cache === 'default' && !reqNoCache && httpCache.isFresh(cached, reqCC)) {
               response = serveCached(cached);
-              if (!response && !reqRange && cached.status === 206 && cached.contentRange &&
-                  cached.contentRange.start === 0 && (cached.contentRange.total === null || cached.contentRange.end < cached.contentRange.total - 1)) {
-                partialBase = cached;
-                request.headers.push(['range', `bytes=${cached.contentRange.end + 1}-`]);
-              }
             } else if (cache === 'default' && !reqNoCache && httpCache.canSwr(cached)) {
               response = serveCached(cached);
               if (response) {
@@ -1185,19 +1183,6 @@ export class PageNetwork {
               sendStreamHead();
               if (stream && bytes.length) part({ more: true, chunk: bytes.toString('latin1') });
             }
-          }
-        }
-        if (partialBase && response.status === 206) {
-          const cr = parseContentRange(get('content-range'));
-          if (cr && cr.start === partialBase.contentRange.end + 1 && (cr.total === null || cr.end === cr.total - 1)) {
-            bytes = Buffer.concat([partialBase.bytes, bytes]);
-            response.status = 200;
-            response.statusText = 'OK';
-            response.headers = response.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
-            response.headers.push(['content-length', String(bytes.length)]);
-            last.status = 200;
-            last.statusText = 'OK';
-            last.headers = response.headers.filter(([k]) => !/^set-cookie/i.test(k));
           }
         }
         if (sri.length && !verifyIntegrity(sri, bytes)) {

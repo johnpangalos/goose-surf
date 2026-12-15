@@ -59,9 +59,10 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
       outHeaders.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
     const headBuf = Buffer.from(headStr, 'latin1');
 
-    const connectHost = u.hostname.length > 1 && u.hostname.endsWith('.') ? u.hostname.slice(0, -1) : u.hostname;
+    const connectHost = u.hostname.startsWith('[') ? u.hostname.slice(1, -1)
+      : u.hostname.endsWith('.') ? u.hostname.slice(0, -1) : u.hostname;
     const socket = secure
-      ? tls.connect({ host: connectHost, port, servername: connectHost })
+      ? tls.connect({ host: connectHost, port, servername: net.isIP(connectHost) ? undefined : connectHost })
       : net.connect({ host: connectHost, port });
 
     let settled = false;
@@ -162,7 +163,7 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
 
         const chunks = [];
         let waiter = null;
-        let done = false;
+        let done = false, inputEnded = false;
         let streamErr = null;
         const notify = () => { if (waiter) { const w = waiter; waiter = null; w(); } };
         const pushDecoded = chunk => { if (chunk.length) { chunks.push(chunk); notify(); } };
@@ -188,6 +189,8 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
           else pushDecoded(data);
         };
         const endFeed = () => {
+          if (inputEnded) return;
+          inputEnded = true; // Decoder output may still be pending at socket EOF.
           if (decoder) decoder.end();
           else finishStream(null);
         };
@@ -198,7 +201,7 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
         let chunkRemain = 0;
 
         const processRaw = data => {
-          if (done) return;
+          if (done || inputEnded) return;
           if (chunked) {
             cbuf = Buffer.concat([cbuf, data]);
             while (!done) {
@@ -251,13 +254,13 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
         socket.on('data', processRaw);
         socket.on('error', err => finishStream(err));
         socket.on('end', () => {
-          if (done) return;
+          if (done || inputEnded) return;
           if (chunked || (remain !== null && remain > 0))
             finishStream(Object.assign(new Error('Premature EOF'), { code: 'ECONNRESET' }));
           else endFeed();
         });
         socket.on('close', () => {
-          if (!done) {
+          if (!done && !inputEnded) {
             if (chunked || (remain !== null && remain > 0))
               finishStream(Object.assign(new Error('Connection closed'), { code: 'ECONNRESET' }));
             else endFeed();

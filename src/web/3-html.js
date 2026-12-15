@@ -391,7 +391,7 @@ class Document extends Node {
   set body(v) {
     if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation');
     if (v === null || v === undefined) hierarchy("The new body element is null. It must be either a 'BODY' or 'FRAMESET' element.");
-    if (!$.isNode(v) || $.kind(v) !== 1 || !(v instanceof HTMLElement)) throw new TypeError("Failed to set the 'body' property on 'Document': parameter 1 is not of type 'HTMLElement'.");
+    if (!$.isNode(v) || $.kind(v) !== 1 || $.ns(v) !== 0) throw new TypeError("Failed to set the 'body' property on 'Document': parameter 1 is not of type 'HTMLElement'.");
     if ($.ns(v) !== 0 || !/^(body|frameset)$/.test($.name(v))) hierarchy("The new body element is of type '" + v.tagName + "'. It must be either a 'BODY' or 'FRAMESET' element.");
     const b = this.body;
     if (b === v) return;

@@ -43,6 +43,17 @@
     return (m[1] === '-' ? -1 : 1) * ((+m[2]) * 60 + (+m[3])) * 60000;
   };
 
+  // Resolve named-zone offsets at the instant being formatted, including DST.
+  const offsetAt = (tz, ms) => {
+    const fixed = parseZoneOffsetMs(tz);
+    if (fixed !== null) return fixed;
+    const fmt = new G.Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' });
+    const name = fmt.formatToParts(ms).find(p => p.type === 'timeZoneName').value;
+    if (name === 'GMT') return 0;
+    const m = /^GMT([+-])(\d\d):(\d\d)(?::(\d\d))?$/.exec(name);
+    if (!m) throw new RangeError('Invalid time zone offset');
+    return (m[1] === '-' ? -1 : 1) * ((+m[2] * 60 + +m[3]) * 60 + +(m[4] || 0)) * 1000;
+  };
   const toInt = (v, def = 0) => {
     if (v === undefined) return def;
     const n = Number(v);
@@ -68,12 +79,14 @@
     return era * 146097 + doe - 719468;
   };
   const checkIsoDate = (y, m, d) => {
+    if (![y, m, d].every(Number.isFinite)) throw new RangeError('Missing ISO date fields');
     if (m < 1 || m > 12 || d < 1 || d > isoDaysInMonth(y, m)) throw new RangeError('Invalid ISO date');
     const days = daysFromCivil(y, m, d);
     if (days < MIN_DAY || days > MAX_DAY) throw new RangeError('ISO date out of range');
     return days;
   };
   const checkIsoYearMonth = (y, m, refDay) => {
+    if (![y, m, refDay].every(Number.isFinite)) throw new RangeError('Missing ISO year-month fields');
     if (m < 1 || m > 12 || refDay < 1 || refDay > isoDaysInMonth(y, m)) throw new RangeError('Invalid ISO year-month');
     if (y < -271821 || y > 275760 || (y === -271821 && m < 4) || (y === 275760 && m > 9))
       throw new RangeError('ISO year-month out of range');
@@ -315,9 +328,15 @@
     toZonedDateTime(tzLike) {
       const s = slotOf(this, 'PlainDate');
       const tz = checkZone(typeof tzLike === 'object' && tzLike !== null ? tzLike.timeZone : tzLike);
-      const offMs = parseZoneOffsetMs(tz);
-      if (offMs === null) throw new RangeError('Unsupported non-UTC time zone in PlainDate.toZonedDateTime');
-      const ns = BigInt(daysFromCivil(s.y, s.m, s.d)) * 86400000000000n - BigInt(offMs) * 1000000n;
+      const time = tzLike?.plainTime;
+      const t = slotOf(time === undefined ? new PlainTime() : PlainTime.from(time), 'PlainTime');
+      const wall = daysFromCivil(s.y, s.m, s.d) * DAY_MS + ((t.h * 60 + t.mi) * 60 + t.s) * 1000 + t.ms;
+      // The earlier offset selects the first occurrence of a repeated local
+      // time and moves a nonexistent time forward across the gap.
+      let offset = offsetAt(tz, wall - DAY_MS);
+      const later = offsetAt(tz, wall + DAY_MS);
+      if (later !== offset && offsetAt(tz, wall - offset) !== offset && offsetAt(tz, wall - later) === later) offset = later;
+      const ns = BigInt(wall - offset) * 1000000n + BigInt(t.us * 1000 + t.ns);
       return new ZonedDateTime(ns, tz, s.calendar);
     },
     toString() {
@@ -473,7 +492,11 @@
     get calendarId() { return slotOf(this, 'ZonedDateTime').calendar; },
     toString() {
       const s = slotOf(this, 'ZonedDateTime');
-      return new Instant(s.ns).toString() + `[${s.timeZone}]` + (s.calendar === 'iso8601' ? '' : `[u-ca=${s.calendar}]`);
+      const offset = offsetAt(s.timeZone, floorDivMs(s.ns));
+      const local = new Instant(s.ns + BigInt(offset) * 1000000n).toString().slice(0, -1);
+      const minutes = Math.round(Math.abs(offset) / 60000);
+      const zone = (offset < 0 ? '-' : '+') + pad2(Math.floor(minutes / 60)) + ':' + pad2(minutes % 60);
+      return local + zone + `[${s.timeZone}]` + (s.calendar === 'iso8601' ? '' : `[u-ca=${s.calendar}]`);
     },
     toLocaleString(l, o) {
       const s = slotOf(this, 'ZonedDateTime');

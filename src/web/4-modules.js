@@ -224,8 +224,10 @@ const starNames = (m, seen) => {
       const [om, on] = exportOrigin(d, n);
       out.push([n, d, om, on]);
     }
-    for (const [n, , om, on] of starNames(d, seen)) out.push([n, d, om, on]);
+    const explicit = new Set(d.exports.map(e => e[0]));
+    for (const [n, , om, on] of starNames(d, seen)) if (!explicit.has(n)) out.push([n, d, om, on]);
   }
+  seen.delete(m);
   return out;
 };
 // Runs a linked module after those it imports. Returns a promise when any of

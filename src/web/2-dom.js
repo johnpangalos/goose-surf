@@ -1143,6 +1143,7 @@ const attrChanged = (el, n, old, v, ns) => {
     }
     else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
     else if (t === 'image' && n === 'href' && $.ns(el) === 1) K.image(el, true);
+    else if (t === 'track' && n === 'src' && el[TRACK_STATE]) loadTrackElement(el);
     else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);

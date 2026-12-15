@@ -590,6 +590,7 @@ $.wasmHooks(
     const iter = itFn.call(v), next = iter.next, l = [];
     for (;;) {
       const step = next.call(iter);
+      if (step === null || (typeof step !== 'object' && typeof step !== 'function')) throw new TypeError('Invalid iterator result');
       if (step.done) break;
       l.push(step.value);
     }

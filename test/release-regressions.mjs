@@ -1,0 +1,143 @@
+// Exercise the same page and local HTTP server through either shipping host
+// (KS_HOST) or the development host. See also test/playwright-features.mjs.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { gzipSync } from 'node:zlib';
+import { rawFetch } from '../host/raw-http.mjs';
+import { HttpCache } from '../host/network.mjs';
+
+const deps = process.env.KITESURF_TEST_DEPS ?? process.env.HOME + '/.cache/kitesurf-goose-deps';
+const { chromium } = createRequire(deps + '/')('playwright-core');
+const cache = new HttpCache();
+const url = 'http://localhost/stale';
+cache.store(url, 200, 'OK', [['Date', new Date(Date.now() - 3600000).toUTCString()],
+  ['Cache-Control','max-age=60'],['Set-Cookie','a=1']], [], Buffer.from('ok'));
+const entry = cache.lookup(url, []);
+assert.equal(cache.isFresh(entry), false);
+assert.equal(entry.headers.some(([k]) => k.toLowerCase() === 'set-cookie'), false);
+cache.store(url, 304, 'Not Modified', [['Cache-Control','max-age=60']], [], Buffer.alloc(0));
+assert.equal(cache.lookup(url, []), entry);
+
+let submissions = 0, version = 0;
+const beacons = [];
+const site = createServer((req, res) => {
+  if (req.url === '/submit') {
+    req.resume();
+    req.on('end', () => {
+      submissions++;
+      res.writeHead(200, ['Content-Length','2','Content-Length','2']);
+      res.end('ok');
+    });
+  } else if (req.url === '/data') {
+    const current = version++ ? 'UVWXYZ' : 'abcdef';
+    res.setHeader('Cache-Control', 'max-age=300');
+    res.setHeader('ETag', '"' + current + '"');
+    if (req.headers.range && (!req.headers['if-range'] || req.headers['if-range'] === res.getHeader('ETag'))) {
+      const [,start,end] = /bytes=(\d+)-(\d*)/.exec(req.headers.range);
+      res.writeHead(206, { 'Content-Range': 'bytes ' + start + '-' + (end || 5) + '/6' });
+      res.end(current.slice(+start, +(end || 5) + 1));
+    } else res.end(current);
+  } else if (req.url === '/compressed') {
+    res.writeHead(200, { 'Content-Encoding': 'gzip', 'Transfer-Encoding': 'chunked', Connection: 'close' });
+    res.end(gzipSync('chunked response'));
+  } else if (req.url.startsWith('/beacon')) {
+    beacons.push(req.url);
+    res.end();
+  } else {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<!doctype html><body><input><iframe></iframe></body>');
+  }
+});
+site.listen(0, '127.0.0.1');
+await once(site, 'listening');
+const base = 'http://127.0.0.1:' + site.address().port;
+const native = process.env.KS_HOST;
+const host = spawn(native || process.execPath, [...(native ? [] : ['host/ks-serve.mjs']), '--port', '0'],
+  { stdio: ['ignore','pipe','inherit'] });
+let browser;
+try {
+  const [line] = await once(host.stdout, 'data');
+  const raw = await rawFetch(base + '/compressed');
+  const chunks = [];
+  for await (const chunk of raw.body) chunks.push(chunk);
+  assert.equal(Buffer.concat(chunks).toString(), 'chunked response');
+  browser = await chromium.connectOverCDP(/ws:\S+/.exec(String(line))[0]);
+  const page = await browser.newPage();
+  await page.goto(base);
+  const responses = await page.evaluate(async () => {
+    await fetch('/submit', { method:'POST', body:'once' }).catch(() => {});
+    const read = async headers => {
+      const r = await fetch('/data', { headers });
+      return [r.status, await r.text()];
+    };
+    return [await read({ Range:'bytes=0-2' }), await read(), await read()];
+  });
+  assert.equal(submissions, 1);
+  assert.deepEqual(responses, [[206,'abc'],[200,'UVWXYZ'],[200,'UVWXYZ']]);
+  assert.equal(version, 2);
+  console.log('HTTP cache, range reads and POST delivery passed');
+  const values = await page.evaluate(async () => {
+    const results = [];
+    const read = async f => { try { results.push(await f()); } catch (e) { results.push(e.name + ': ' + e.message); } };
+    await read(() => new Temporal.ZonedDateTime(0n, '+02:00').toString());
+    await read(() => new Temporal.ZonedDateTime(0n, 'America/New_York').toString());
+    await read(() => String(new Temporal.PlainDate(2025,1,1).toZonedDateTime({timeZone:'+00:00',plainTime:'12:34:56.123456789'})));
+    await read(() => { try { new Temporal.PlainDate(2025,2); } catch (e) { return e.name; } });
+    await read(() => new Intl.DateTimeFormat('en-u-ca-islamic-civil').resolvedOptions().calendar);
+    await read(() => { const a = new Uint8Array(4); return Crypto.prototype.getRandomValues.call(frames[0].crypto, a) === a; });
+    await read(() => { let i = 0; try { new Blob({[Symbol.iterator]() { return {next() { return i++ ? {done:true} : 42; }}; }}); } catch (e) { return e.name; } });
+    await read(async () => { const out = []; for await (const x of ReadableStream.from('abc')) out.push(x); return out.join(''); });
+    await read(async () => {
+      const mod = text => URL.createObjectURL(new Blob([text], {type:'text/javascript'}));
+      const a = mod('export const x = 1;');
+      const b = mod('export * from "' + a + '"; export const x = 2;');
+      return (await import(mod('export * from "' + b + '";'))).x;
+    });
+    await read(async () => (await import('data:text/javascript,' + encodeURIComponent('import x from "data:application/json,1"\nwith {type:"json"};export default x;'))).default);
+    await read(() => new Promise((resolve,reject) => {
+      const db = indexedDB.open('order');
+      db.onupgradeneeded = () => {
+        const store = db.result.createObjectStore('rows');
+        store.createIndex('group','group');
+        store.add({group:1}, 10);
+        store.add({group:1}, 20);
+        store.add({group:2}, 30);
+      };
+      db.onsuccess = () => {
+        const index = db.result.transaction('rows').objectStore('rows').index('group');
+        const req = index.getAllRecords({direction:'prevunique'});
+        req.onsuccess = () => resolve(req.result.map(r => r.primaryKey));
+        req.onerror = () => reject(req.error);
+      };
+      db.onerror = () => reject(db.error);
+    }));
+    return results;
+  });
+  assert.deepEqual(values, ['1970-01-01T02:00:00+02:00[+02:00]', '1969-12-31T19:00:00-05:00[America/New_York]',
+    '2025-01-01T12:34:56.123456789+00:00[+00:00]', 'RangeError', 'islamic-civil', true, 'TypeError', 'abc', 2, 1, [30,10]]);
+  console.log('Temporal, cross-frame receivers, iterators, modules and IDB passed');
+  await page.focus('input');
+  await page.keyboard.type('ab');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.type('cd');
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.inputValue('input'), 'ab');
+  await page.evaluate(() => {
+    const c = new AbortController();
+    fetchLater('/beacon-cancel', {signal:c.signal});
+    c.abort();
+    fetchLater('/beacon-once', {method:'POST',body:'once'});
+  });
+  await page.goto(base + '/next');
+  for (let i=0; !beacons.length && i<50; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(beacons, ['/beacon-once']);
+  console.log('Undo and deferred delivery passed');
+} finally {
+  await browser?.close();
+  host.kill();
+  site.close();
+  site.closeAllConnections();
+}

@@ -91,8 +91,8 @@ const run = ({ cls, method, locales, options, args }) => {
     }
     const depCal = c => c === 'islamic' || c === 'islamic-rgsa';
     if (depCal(options?.calendar)) options = { ...options, calendar: 'islamic-tbla' };
-    if (Array.isArray(locales) && locales.some(l => typeof l === 'string' && /-u-(?:.*-)?ca-(?:islamic(?:-rgsa)?)(?=-|$)/i.test(l))) {
-      locales = locales.map(l => typeof l === 'string' ? l.replace(/(-u-(?:.*-)?ca-)(islamic(?:-rgsa)?)(?=-|$)/i, '$1islamic-tbla') : l);
+    if (Array.isArray(locales) && locales.some(l => typeof l === 'string' && /-u-(?:.*-)?ca-(?:islamic(?:-rgsa)?)(?=-[a-z0-9]{1,2}(?:-|$)|$)/i.test(l))) {
+      locales = locales.map(l => typeof l === 'string' ? l.replace(/(-u-(?:.*-)?ca-)(islamic(?:-rgsa)?)(?=-[a-z0-9]{1,2}(?:-|$)|$)/i, '$1islamic-tbla') : l);
     }
   }
   const f = formatter(cls, locales, options);

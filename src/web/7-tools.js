@@ -258,9 +258,8 @@ const formSchema = f => {
     else {
       p.type = t === 'checkbox' ? 'boolean' : t === 'number' || t === 'range' ? 'number' : 'string';
       if (t === 'number') {
-        const rawStep = $.attr(el, 'step');
-        if (rawStep === null || rawStep === '') p.multipleOf = 1;
-        else if (lc(rawStep) !== 'any') { const step = parseFloat(rawStep); if (Number.isFinite(step) && step > 0) p.multipleOf = step; }
+        const step = stepOf(el);
+        if (step !== null && !misaligned(stepBase(el), 0, step)) p.multipleOf = step;
       }
     }
     if (says) p.description = says;
@@ -456,7 +455,7 @@ forHost.invokeTool = ({invocationId,toolName,input}) => {
     const context = document.modelContext;
     if (!context) throw Error('ModelContext unavailable');
     refreshTools(context[TOOLS]);
-    const tool = (await context.getTools()).find(t => t.name === toolName);
+    const tool = (await context.getTools()).find(t => !t[TOOL].remote && t.name === toolName);
     if (!tool) throw Error('No such tool: ' + toolName);
     const output = await context.executeTool(tool,input,{signal:controller.signal,[TOOL]:true});
     finish({status:'Completed',output});

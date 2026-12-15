@@ -227,7 +227,11 @@ const readBlobParts = (parts, what) => {
     throw new TypeError(`${what}: The provided value cannot be converted to a sequence.`);
   const out = [];
   const iter = itFn.call(parts);
-  for (let step = iter.next(); !step.done; step = iter.next()) {
+  const next = iter.next;
+  for (;;) {
+    const step = next.call(iter);
+    if (step === null || (typeof step !== 'object' && typeof step !== 'function')) throw new TypeError('Invalid iterator result');
+    if (step.done) break;
     const p = step.value;
     const b = bytesOf(p);
     if (b !== null) out.push({ raw: b });
@@ -368,8 +372,7 @@ class FileReaderSync {
     if (!(this instanceof FileReaderSync)) throw new TypeError('Illegal invocation');
     need(1, arguments, "'readAsText' on 'FileReaderSync'");
     if (!isWebBlob(blob)) throw new TypeError("Failed to execute 'readAsText' on 'FileReaderSync': parameter 1 is not of type 'Blob'.");
-    const name = encoding !== undefined ? encodingOf(str(encoding)) || 'UTF-8' : (parseMime(blob.type)?.params.get('charset') && encodingOf(parseMime(blob.type).params.get('charset'))) || 'UTF-8';
-    return decodeAll(name === 'UTF-8' && blob[BLOB_BYTES].startsWith('\xef\xbb\xbf') ? blob[BLOB_BYTES].slice(3) : blob[BLOB_BYTES], name);
+    return textOfBytes(blob[BLOB_BYTES], encoding, blob._type);
   }
   readAsDataURL(blob) {
     if (!(this instanceof FileReaderSync)) throw new TypeError('Illegal invocation');
@@ -522,7 +525,6 @@ class CompressionStream {
     }
     const box = { h: $.codecOpen(format, false) };
     const reg = getCodecRegistry();
-    if (reg) reg.register(this, box, box);
     const close = () => {
       if (box.h >= 0) { const h = box.h; box.h = -1; $.codecClose(h); }
       if (reg) reg.unregister(box);
@@ -541,6 +543,7 @@ class CompressionStream {
       if (r.bytes) put(unpack(r.bytes));
       if (r.error) throw new TypeError(r.error);
     }, close));
+    if (reg) reg.register(this[TS], box, box);
   }
 }
 transformMembers(CompressionStream);
@@ -563,7 +566,6 @@ class DecompressionStream {
     }
     const box = { h: $.codecOpen(format, true) };
     const reg = getCodecRegistry();
-    if (reg) reg.register(this, box, box);
     let ended = false;
     const close = () => {
       if (box.h >= 0) { const h = box.h; box.h = -1; $.codecClose(h); }
@@ -590,6 +592,7 @@ class DecompressionStream {
       ended = r.ended;
       if (r.extra) throw new TypeError('Junk found after end of compressed data.');
     }, close));
+    if (reg) reg.register(this[TS], box, box);
   }
 }
 transformMembers(DecompressionStream);
@@ -1030,6 +1033,7 @@ Object.defineProperty(G, 'fetch', { value: function fetch(input, init = undefine
   });
 }, writable: true, configurable: true, enumerable: true });
 const FLR = $.symbol('fetchLater');
+let deferredBytes = 0;
 class FetchLaterResult {
   constructor() { illegal(); }
   get activated() { if (!this || !this[FLR]) throw new TypeError('Illegal invocation'); return this[FLR].activated; }
@@ -1048,17 +1052,32 @@ Object.defineProperty(G, 'fetchLater', { value: function fetchLater(input, init 
   const req = new Request(input, { ...opts, keepalive: true });
   const r = req[BODY], sig = r.signal;
   if (sig[AB].aborted) throw sig[AB].reason;
+  if (!/^https?:/.test(r.url) || (r.body && r.body.bytes === null))
+    throw new TypeError('Expected an HTTP URL and a non-streaming body');
+  // The host can replace the document without running another page task.
+  // Transfer the immutable request now, while the originating realm is live.
+  const id = ++fetchSeq;
+  const { url, method, redirect, credentials, mode, referrer, referrerPolicy: policy, cache, integrity } = r;
+  const headers = r.headers[HL].list.map(e => [e[2] || e[0], e[1]]);
+  const body = r.body?.bytes ?? null;
+  const bytes = url.length + (body?.length || 0) + headers.reduce((n, [k,v]) => n + k.length + v.length, 0);
+  if (deferredBytes + bytes > 65536) fail('QuotaExceededError', 'Deferred fetch queue is full');
+  deferredBytes += bytes;
+  $.post('deferFetch', JSON.stringify({ id, url, method, headers, body, redirect, credentials, mode, referrer, policy, cache, integrity }));
   const state = { activated: false };
   const result = Object.create(FetchLaterResult.prototype);
   hide(result, FLR, state);
-  const send = () => {
-    if (state.activated || sig[AB].aborted) return;
-    state.activated = true;
-    quietly(G.fetch(req));
-  };
   let timer = 0;
-  if (activateAfter !== null) timer = setTimeout(send, activateAfter);
-  sig[ALGOS].add(() => { if (timer) clearTimeout(timer); });
+  const finish = activate => {
+    if (timer) clearTimeout(timer);
+    sig[ALGOS].delete(cancel);
+    deferredBytes -= bytes;
+    state.activated = activate;
+    $.post('finishDeferred', JSON.stringify({ id, activate }));
+  };
+  const cancel = () => finish(false);
+  sig[ALGOS].add(cancel);
+  if (activateAfter !== null) timer = setTimeout(() => finish(true), activateAfter);
   return result;
 }, writable: true, configurable: true, enumerable: true });
 
