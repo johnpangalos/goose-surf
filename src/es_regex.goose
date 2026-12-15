@@ -1,6 +1,7 @@
 // Regular expressions: parser, backtracking matcher over UTF-16 units, and RegExp built-ins.
 import es_vm;
 import es_unicode_props;
+import es_unicode_regexp;
 
 const RE_GLOBAL: i64 = 1;
 const RE_ICASE: i64 = 2;
@@ -26,12 +27,12 @@ const RN_BACKREF: i64 = 12;
 const RN_LOOK: i64 = 13;
 const RN_EMPTY: i64 = 14;
 const RN_NAMED_BACKREF: i64 = 15;
+const RN_WORDS: i64 = 16;
 
 const RK_SEQ: i64 = 1;
 const RK_GROUP_END: i64 = 2;
 const RK_REPEAT: i64 = 3;
 const RK_TRUE: i64 = 4;
-const RK_LB_END: i64 = 5;
 
 const RE_STEP_LIMIT: i64 = 30000000;
 const RE_DEPTH_LIMIT: i64 = 12000;
@@ -42,6 +43,9 @@ const RP_STRIDE: i64 = 6;
 root struct RParse {
     lst: i64[>..] = [],
     vs: i64[>..] = [],   // the ranges of classes being read
+    // String members of Unicode sets, separate from the single-code-point ranges.
+    words: i64[>..] = [], // offsets into data, each prefixed by its code point count
+    data: i64[>..] = [],
     pat: u16[>..] = [],
     pos: i64 = 0,
     ncap: i64 = 1,
@@ -51,6 +55,9 @@ root struct RParse {
     msg: u8[>..] = [],
     names: i64[>..] = [],
     has_names: bool = false,
+    back: bool = false,
+    may_strings: bool = false, // static semantics of the last set operand
+    visible: i64[>..] = [], // named captures that may participate in this alternative
 }
 
 fn rp_err(rp: RParse&, msg: const u8[:]) {
@@ -67,7 +74,7 @@ fn re_node(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) -> i64 {
     es.re_code.push(b as i32);
     es.re_code.push(c as i32);
     // What matches one place keeps the i, m and s flags it was read under.
-    let leaf = kind == RN_CHAR || kind == RN_ANY || kind == RN_CLASS || kind == RN_BOL || kind == RN_EOL || kind == RN_BACKREF || kind == RN_NAMED_BACKREF;
+    let leaf = kind == RN_CHAR || kind == RN_ANY || kind == RN_CLASS || kind == RN_BOL || kind == RN_EOL || kind == RN_WORDB || kind == RN_NWORDB || kind == RN_BACKREF || kind == RN_NAMED_BACKREF;
     if leaf { es.re_code.push(es.re_mods as i32); } else { es.re_code.push(d as i32); }
     es.re_code.push(-1);
     es.re_code.push(-1);
@@ -100,15 +107,21 @@ fn rp_count_groups(rp: RParse&) {
 
 recursive fn rp_disjunction(es: Es&, rp: RParse&) -> i64 {
     let mark = rp.lst.len;
+    let names = rp.visible.len;
+    let first_cap = rp.ncap;
     let first = rp_alternative(es, rp);
     rp.lst.push(first);
     while rp_peek(rp) == 124 {
         rp.pos += 1;
+        rp.visible.resize(names);
         let a = rp_alternative(es, rp);
         rp.lst.push(a);
     }
     let n = rp.lst.len - mark;
     if n == 1 { rp.lst.resize(mark); return first; }
+    // A name can be reused between alternatives, but not after the group.
+    rp.visible.resize(names);
+    for i in first_cap..rp.names.len { if rp.names[i] >= 0 { rp.visible.push(rp.names[i]); } }
     let l = es.re_code.len;
     for i in n { es.re_code.push(rp.lst[mark + i] as i32); }
     rp.lst.resize(mark);
@@ -172,7 +185,10 @@ recursive fn rp_term(es: Es&, rp: RParse&) -> i64 {
                 var neg: i64 = 0;
                 if d == 60 { behind = 1; if rp_at(rp, rp.pos + 2) == 33 { neg = 1; } rp.pos += 3; }
                 else { if d == 33 { neg = 1; } rp.pos += 2; }
+                let back = rp.back;
+                rp.back = behind != 0;
                 let inner = rp_disjunction(es, rp);
+                rp.back = back;
                 if rp_peek(rp) != 41 { rp_err(rp, "Unterminated group"); return -1; }
                 rp.pos += 1;
                 atom = re_node(es, RN_LOOK, behind, neg, inner, 0);
@@ -184,6 +200,8 @@ recursive fn rp_term(es: Es&, rp: RParse&) -> i64 {
                 let idx = rp.ncap;
                 rp.ncap += 1;
                 while rp.names.len <= idx { rp.names.push(-1); }
+                if rp.visible.contains(nm) { rp_err(rp, "Duplicate capture group name"); return -1; }
+                rp.visible.push(nm);
                 rp.names[idx] = nm;
                 let inner = rp_disjunction(es, rp);
                 if rp_peek(rp) != 41 { rp_err(rp, "Unterminated group"); return -1; }
@@ -210,7 +228,10 @@ recursive fn rp_term(es: Es&, rp: RParse&) -> i64 {
                 rp.pos += 1;
                 let mods = es.re_mods;
                 es.re_mods = (mods | on) - ((mods | on) & off);
+                let flags = rp.flags;
+                rp.flags = (flags | on) - ((flags | on) & off);
                 let inner = rp_disjunction(es, rp);
+                rp.flags = flags;
                 es.re_mods = mods;
                 if rp_peek(rp) != 41 { rp_err(rp, "Invalid group"); return -1; }
                 rp.pos += 1;
@@ -235,13 +256,22 @@ recursive fn rp_term(es: Es&, rp: RParse&) -> i64 {
     } else if c == 42 || c == 43 || c == 63 {
         rp_err(rp, "Nothing to repeat");
         return -1;
-    } else if c == 123 && rp_unicode(rp) {
+    } else if (c == 123 || c == 125 || c == 93) && rp_unicode(rp) {
         rp_err(rp, "Lone quantifier brackets");
         return -1;
     } else if c == 41 {
         rp_err(rp, "Unmatched ')'");
         return -1;
     } else {
+        if c == 123 {
+            // Annex B permits a literal brace only when it cannot start a quantifier.
+            let save = rp.pos;
+            rp.pos += 1;
+            let lo = rp_digits(rp);
+            if rp_peek(rp) == ',' { rp.pos += 1; let _hi = rp_digits(rp); }
+            if lo >= 0 && rp_peek(rp) == '}' { rp_err(rp, "Nothing to repeat"); return -1; }
+            rp.pos = save;
+        }
         var cp = c;
         rp.pos += 1;
         if rp_unicode(rp) && cp >= 0xD800 && cp < 0xDC00 && rp_peek(rp) >= 0xDC00 && rp_peek(rp) < 0xE000 {
@@ -289,9 +319,43 @@ recursive fn rp_term(es: Es&, rp: RParse&) -> i64 {
     return r;
 }
 
+fn unicode_member(ranges: i64[>..]&, key: const u8[:], c: i64) -> bool {
+    if ranges.len == 0 { let _ok = add_property_ranges(key, ranges); }
+    var lo: i64 = 0;
+    var hi = ranges.len / 2;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if ranges[mid * 2 + 1] < c { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    return lo * 2 < ranges.len && ranges[lo * 2] <= c;
+}
 fn rp_group_name(es: Es&, rp: RParse&) -> i64 {
     var name: u16[>..] = [];
-    while rp.pos < rp.pat.len && rp.pat[rp.pos] != 62 { name.push(rp.pat[rp.pos]); rp.pos += 1; }
+    var start: i64[>..] = [];
+    var part: i64[>..] = [];
+    while rp.pos < rp.pat.len && rp_peek(rp) != '>' {
+        var c = rp_peek(rp);
+        rp.pos += 1;
+        if c == 92 {
+            if rp_peek(rp) != 'u' { return -1; }
+            // Group identifiers use Unicode escapes even in a legacy pattern.
+            let flags = rp.flags;
+            rp.flags |= RE_UNICODE;
+            c = rp_char_escape(rp, false);
+            rp.flags = flags;
+            if rp.err { return -1; }
+        } else if c >= 0xd800 && c < 0xdc00 && rp_peek(rp) >= 0xdc00 && rp_peek(rp) < 0xe000 {
+            c = ((c - 0xd800) << 10) + rp_peek(rp) - 0xdc00 + 0x10000;
+            rp.pos += 1;
+        }
+        if c < 128 {
+            if c == 92 || (!id_start(c) && (name.len == 0 || !id_part(c))) { return -1; }
+        } else if name.len == 0 {
+            if !unicode_member(start, "ID_Start", c) { return -1; }
+        } else if c != 0x200c && c != 0x200d && !unicode_member(part, "ID_Continue", c) { return -1; }
+        push_cp(name, c);
+    }
     if rp.pos >= rp.pat.len || name.len == 0 { return -1; }
     rp.pos += 1;
     return atom_units(es, name[..]);
@@ -324,6 +388,7 @@ fn rp_char_escape(rp: RParse&, in_class: bool) -> i64 {
         let d = rp_peek(rp);
         if (d >= 65 && d <= 90) || (d >= 97 && d <= 122) { rp.pos += 1; return d % 32; }
         if in_class && ((d >= 48 && d <= 57) || d == 95) && !rp_unicode(rp) { rp.pos += 1; return d % 32; }
+        if rp_unicode(rp) { rp_err(rp, "Invalid control escape"); }
         rp.pos -= 1;
         return 92;
     }
@@ -342,6 +407,7 @@ fn rp_char_escape(rp: RParse&, in_class: bool) -> i64 {
                 let d = digit_val(rp_peek(rp));
                 if d < 0 || d > 15 { rp_err(rp, "Invalid Unicode escape"); return 0; }
                 v = v * 16 + d;
+                if v > 0x10ffff { rp_err(rp, "Invalid Unicode escape"); return 0; }
                 n += 1;
                 rp.pos += 1;
             }
@@ -464,13 +530,68 @@ fn add_property_ranges(name: const u8[:], r: i64[>..]&) -> bool {
 }
 
 // \p{Name} or \P{Name}; pos is after 'p'/'P'. Appends ranges (possibly negated).
+fn emoji_num(data: const u8[:], start: i64) -> i64, i64 {
+    var n: i64 = 0;
+    var shift: i64 = 0;
+    var i = start;
+    loop {
+        let d = prop_digit(data[i]);
+        i += 1;
+        n |= (d & 31) << shift;
+        if d < 32 { return n, i; }
+        shift += 5;
+    }
+}
+// The generated tables store code point ranges followed by prefix-compressed
+// strings. Decode only the properties used by the pattern.
+fn emoji_set(rp: RParse&, r: i64[>..]&, data: const u8[:]) {
+    let count, first = emoji_num(data, 0);
+    var pos = first;
+    for _i in count {
+        let cp, next = emoji_num(data, pos);
+        let delta, end = emoji_num(data, next);
+        r.push(cp); r.push(cp + delta);
+        pos = end;
+    }
+    var prev: i64 = 0;
+    while pos < data.len {
+        let shared, next = emoji_num(data, pos);
+        let added, end = emoji_num(data, next);
+        pos = end;
+        let at = rp.data.len;
+        rp.words.push(at);
+        rp.data.push(shared + added);
+        for i in shared { rp.data.push(rp.data[prev + 1 + i]); }
+        for _i in added {
+            let cp, after = emoji_num(data, pos);
+            rp.data.push(cp);
+            pos = after;
+        }
+        prev = at;
+    }
+}
 fn rp_property(rp: RParse&, neg: bool, r: i64[>..]&) {
     if rp_peek(rp) != 123 { rp_err(rp, "Invalid property name"); return; }
     rp.pos += 1;
     var name: u8[>..] = [];
-    while rp_peek(rp) >= 0 && rp_peek(rp) != 125 { name.push(rp_peek(rp) as! u8); rp.pos += 1; }
+    while rp_peek(rp) >= 0 && rp_peek(rp) != 125 {
+        if rp_peek(rp) > 127 { rp_err(rp, "Invalid property name"); return; }
+        name.push(rp_peek(rp) as! u8);
+        rp.pos += 1;
+    }
     if rp_peek(rp) != 125 { rp_err(rp, "Invalid property name"); return; }
     rp.pos += 1;
+    if !neg && (rp.flags & RE_VSETS) != 0 {
+        let all = name[..] == "RGI_Emoji";
+        let mark = rp.words.len;
+        if all || name[..] == "Basic_Emoji" { emoji_set(rp, r, DATA_Basic_Emoji[..]); }
+        if all || name[..] == "Emoji_Keycap_Sequence" { emoji_set(rp, r, DATA_Emoji_Keycap_Sequence[..]); }
+        if all || name[..] == "RGI_Emoji_Modifier_Sequence" { emoji_set(rp, r, DATA_RGI_Emoji_Modifier_Sequence[..]); }
+        if all || name[..] == "RGI_Emoji_Flag_Sequence" { emoji_set(rp, r, DATA_RGI_Emoji_Flag_Sequence[..]); }
+        if all || name[..] == "RGI_Emoji_Tag_Sequence" { emoji_set(rp, r, DATA_RGI_Emoji_Tag_Sequence[..]); }
+        if all || name[..] == "RGI_Emoji_ZWJ_Sequence" { emoji_set(rp, r, DATA_RGI_Emoji_ZWJ_Sequence[..]); }
+        if rp.words.len != mark { return; }
+    }
     var st: i64 = 0;
     for c, i in name { if c == '=' { st = i; } }
     var tmp: i64[>..] = [];
@@ -488,7 +609,14 @@ fn rp_class_escape(rp: RParse&, c: i64, r: i64[>..]&) -> bool {
     if c == 100 || c == 68 || c == 119 || c == 87 || c == 115 || c == 83 {
         var tmp: i64[>..] = [];
         if c == 100 || c == 68 { add_ranges_d(tmp); }
-        if c == 119 || c == 87 { add_ranges_w(tmp); }
+        if c == 119 || c == 87 {
+            add_ranges_w(tmp);
+            // Long s and Kelvin sign fold to ASCII under Unicode ignoreCase.
+            if rp_unicode(rp) && (rp.flags & RE_ICASE) != 0 {
+                tmp.push(0x17f); tmp.push(0x17f);
+                tmp.push(0x212a); tmp.push(0x212a);
+            }
+        }
         if c == 115 || c == 83 { add_ranges_s(tmp); }
         if c == 68 || c == 87 || c == 83 { negate_ranges(tmp[..], r); } else { for x in tmp { r.push(x); } }
         rp.pos += 1;
@@ -593,35 +721,136 @@ fn vs_escape(rp: RParse&, d: i64) -> bool {
 }
 // One thing in a class: whether it was a single character.
 recursive fn vs_operand(rp: RParse&) -> bool {
+    rp.may_strings = false;
     let c = rp_peek(rp);
     if c == '[' { rp.pos += 1; vs_set(rp); return false; }
     if c == 92 {
         let d = rp_at(rp, rp.pos + 1);
         if d == 'q' && rp_at(rp, rp.pos + 2) == '{' {
             rp.pos += 3;
-            while !rp.err && rp_peek(rp) != '}' {
-                if rp_peek(rp) < 0 { rp_err(rp, "Invalid escape"); return false; }
-                if rp_peek(rp) == '|' { rp.pos += 1; continue; }
-                let x = vs_char(rp);
-                if rp_peek(rp) == '}' || rp_peek(rp) == '|' { rp.vs.push(x); rp.vs.push(x); }
-                else { while rp_peek(rp) >= 0 && rp_peek(rp) != '}' && rp_peek(rp) != '|' { let _y = vs_char(rp); if rp.err { return false; } } }
+            loop {
+                let at = rp.data.len;
+                rp.data.push(0);
+                while rp_peek(rp) != '|' && rp_peek(rp) != '}' {
+                    if rp_peek(rp) < 0 { rp_err(rp, "Invalid escape"); return false; }
+                    let cp = vs_char(rp);
+                    if rp.err { return false; }
+                    rp.data.push(cp);
+                }
+                let n = rp.data.len - at - 1;
+                if n == 1 {
+                    let x = rp.data[at + 1];
+                    rp.vs.push(x); rp.vs.push(x);
+                    rp.data.resize(at);
+                } else {
+                    rp.may_strings = true;
+                    rp.data[at] = n;
+                    rp.words.push(at);
+                }
+                let last = rp_peek(rp) == '}';
+                rp.pos += 1;
+                if last { break; }
             }
-            rp.pos += 1;
             return false;
         }
         rp.pos += 1;
-        if vs_escape(rp, d) { return false; }
+        let before = rp.words.len;
+        if vs_escape(rp, d) { rp.may_strings = rp.words.len != before; return false; }
         rp.pos -= 1;
     }
     let x = vs_char(rp);
     rp.vs.push(x); rp.vs.push(x);
     return true;
 }
+fn vs_same(rp: const RParse&, a: i64, b: i64) -> bool {
+    if rp.data[a] != rp.data[b] { return false; }
+    for i in rp.data[a] {
+        let x = rp.data[a + 1 + i];
+        let y = rp.data[b + 1 + i];
+        if x != y && ((rp.flags & RE_ICASE) == 0 || !re_equiv(x, y, true)) { return false; }
+    }
+    return true;
+}
+fn vs_words(rp: RParse&, start: i64, right: i64, without: bool) {
+    var end = start;
+    for i in start..right {
+        var found = false;
+        for j in right..rp.words.len {
+            if vs_same(rp, rp.words[i], rp.words[j]) { found = true; break; }
+        }
+        if found != without { rp.words[end] = rp.words[i]; end += 1; }
+    }
+    rp.words.resize(end);
+}
+// Keep each string prefix once. Edges in re_code are indexed by (parent,
+// scalar), with a linked list for collisions. Zero denotes the trie root.
+fn vs_key(c: i64, flags: i64) -> i64 {
+    if (flags & RE_ICASE) == 0 { return c; }
+    var key = c;
+    var x = fold_next(c);
+    while x != c { if x < key { key = x; } x = fold_next(x); }
+    return key;
+}
+fn vs_bucket(base: i64, count: i64, parent: i64, cp: i64) -> i64 {
+    return base + (parent * 65537 + cp) % count;
+}
+fn vs_edge(es: const Es&, bucket: i64, parent: i64, cp: i64) -> i64 {
+    var p = es.re_code[bucket] as i64;
+    while p > 0 {
+        if es.re_code[p] == parent && es.re_code[p + 1] == cp { return p; }
+        p = es.re_code[p + 2];
+    }
+    return 0;
+}
+fn vs_node(es: Es&, rp: const RParse&, ranges: const i64[:]) -> i64 {
+    if rp.words.len == 0 {
+        let st = re_list(es, ranges);
+        return re_node(es, RN_CLASS, st, ranges.len / 2, 0, 0);
+    }
+    var choices: i64[>..] = [];
+    var count: i64 = 0;
+    var empty = false;
+    for at in rp.words { count += rp.data[at]; }
+    let base = es.re_code.len;
+    for _i in count { es.re_code.push(0); }
+    for at in rp.words {
+        let n = rp.data[at];
+        if n == 0 { empty = true; continue; }
+        var parent: i64 = 0;
+        for i in n {
+            let index = if rp.back { at + n - i } else { at + 1 + i };
+            let cp = vs_key(rp.data[index], rp.flags);
+            let slot = vs_bucket(base, count, parent, cp);
+            var p = vs_edge(es, slot, parent, cp);
+            if p == 0 {
+                p = es.re_code.len;
+                es.re_code.push(parent as i32);
+                es.re_code.push(cp as i32);
+                es.re_code.push(es.re_code[slot]);
+                es.re_code.push(0);
+                es.re_code[slot] = p as i32;
+            }
+            parent = p;
+        }
+        es.re_code[parent + 3] = 1;
+    }
+    if count > 0 { choices.push(re_node(es, RN_WORDS, base, count, rp.flags, 0)); }
+    if ranges.len > 0 {
+        let st = re_list(es, ranges);
+        choices.push(re_node(es, RN_CLASS, st, ranges.len / 2, 0, 0));
+    }
+    if empty { choices.push(re_node(es, RN_EMPTY, 0, 0, 0, 0)); }
+    if choices.len == 1 { return choices[0]; }
+    let st = re_list(es, choices[..]);
+    return re_node(es, RN_ALT, st, choices.len, 0, 0);
+}
 // A class, after its opening bracket: its ranges go on rp.vs.
 recursive fn vs_set(rp: RParse&) {
     var neg = false;
     if rp_peek(rp) == 94 { neg = true; rp.pos += 1; }
     let mark = rp.vs.len;
+    let words = rp.words.len;
+    var may = false;
     var first = true;
     var op: i64 = 0;   // '&' or '-' once one was seen; 1 for a union
     while !rp.err {
@@ -634,13 +863,18 @@ recursive fn vs_set(rp: RParse&) {
             rp.pos += 2;
             if rp_peek(rp) == '&' { rp_err(rp, "Invalid character in character class"); return; }
             let m2 = rp.vs.len;
+            let right = rp.words.len;
             let _one = vs_operand(rp);
+            // Subtraction inherits the left operand, intersection requires both.
+            if c == '&' { may = may && rp.may_strings; }
+            vs_words(rp, words, right, c == '-');
             vs_combine(rp, mark, m2, c == '-');
             continue;
         }
         if op == '&' || op == '-' { rp_err(rp, "Invalid set operation in character class"); return; }
         if !first { op = 1; }
         let one = vs_operand(rp);
+        may = may || rp.may_strings;
         if one && rp_peek(rp) == '-' && rp_at(rp, rp.pos + 1) != '-' {
             rp.pos += 1;
             let hi = vs_char(rp);
@@ -651,18 +885,21 @@ recursive fn vs_set(rp: RParse&) {
         }
         first = false;
     }
-    if neg { vs_flip(rp, mark); }
+    rp.may_strings = may;
+    if neg {
+        if may { rp_err(rp, "Negated class may contain strings"); return; }
+        vs_flip(rp, mark);
+    }
 }
 
 fn rp_class(es: Es&, rp: RParse&) -> i64 {
     rp.pos += 1;
     if (rp.flags & RE_VSETS) != 0 {
-        rp.vs.clear();
+        rp.vs.clear(); rp.words.clear(); rp.data.clear();
         vs_set(rp);
         // Membership uses binary search, including for simple unions.
         vs_tidy(rp.vs);
-        let at = re_list(es, rp.vs[..]);
-        return re_node(es, RN_CLASS, at, rp.vs.len / 2, 0, 0);
+        return vs_node(es, rp, rp.vs[..]);
     }
     var neg: i64 = 0;
     if rp_peek(rp) == 94 { neg = 1; rp.pos += 1; }
@@ -676,7 +913,10 @@ fn rp_class(es: Es&, rp: RParse&) -> i64 {
         if c == 92 {
             rp.pos += 1;
             let d = rp_peek(rp);
-            if rp_class_escape(rp, d, r) { continue; }
+            if rp_class_escape(rp, d, r) {
+                if rp_unicode(rp) && rp_peek(rp) == '-' && rp_at(rp, rp.pos + 1) != ']' { rp_err(rp, "Invalid class range"); return -1; }
+                continue;
+            }
             if d == 45 { rp.pos += 1; lo = 45; }
             else { lo = rp_char_escape(rp, true); }
         } else {
@@ -697,6 +937,7 @@ fn rp_class(es: Es&, rp: RParse&) -> i64 {
                 let d = rp_peek(rp);
                 var tmp: i64[>..] = [];
                 if rp_class_escape(rp, d, tmp) {
+                    if rp_unicode(rp) { rp_err(rp, "Invalid class range"); return -1; }
                     // [a-\d]: literal '-' in annex B
                     r.push(lo); r.push(lo); r.push(45); r.push(45);
                     for x in tmp { r.push(x); }
@@ -727,8 +968,10 @@ fn rp_atom_escape(es: Es&, rp: RParse&) -> i64 {
     rp.pos += 1;
     let c = rp_peek(rp);
     var r: i64[>..] = [];
+    rp.words.clear(); rp.data.clear();
     if rp_class_escape(rp, c, r) {
         vs_tidy(r);
+        if rp.words.len > 0 { return vs_node(es, rp, r[..]); }
         let st = re_list(es, r[..]);
         return re_node(es, RN_CLASS, st, r.len / 2, 0, 0);
     }
@@ -746,11 +989,9 @@ fn rp_atom_escape(es: Es&, rp: RParse&) -> i64 {
         rp.pos += 1;
         if rp_peek(rp) != 60 { rp_err(rp, "Invalid named reference"); return -1; }
         rp.pos += 1;
-        var name: u16[>..] = [];
-        while rp.pos < rp.pat.len && rp.pat[rp.pos] != 62 { name.push(rp.pat[rp.pos]); rp.pos += 1; }
-        if rp.pos >= rp.pat.len { rp_err(rp, "Invalid named reference"); return -1; }
-        rp.pos += 1;
-        return re_node(es, RN_NAMED_BACKREF, atom_units(es, name[..]), 0, 0, 0);
+        let name = rp_group_name(es, rp);
+        if name < 0 { rp_err(rp, "Invalid named reference"); return -1; }
+        return re_node(es, RN_NAMED_BACKREF, name, 0, 0, 0);
     }
     let cp = rp_char_escape(rp, false);
     return re_node(es, RN_CHAR, cp, 0, 0, 0);
@@ -767,7 +1008,7 @@ fn re_compile(es: Es&, src: i64, flags: i64) -> i64 {
     rp.names.push(-1);
     rp_count_groups(rp);
     let code_mark = es.re_code.len;
-    es.re_mods = flags & (RE_ICASE | RE_MULTI | RE_DOTALL);
+    es.re_mods = flags;
     let root = rp_disjunction(es, rp);
     if !rp.err && rp.pos < rp.pat.len { rp_err(rp, "Unmatched ')'"); }
     if rp.err {
@@ -866,7 +1107,8 @@ recursive fn re_head(es: const Es&, nd: i64, h: RHead&) -> bool {
         h.consumes = true;
         if x < 128 { h.bits[x >> 5] |= 1 << (x & 31); }
         if (es.re_code[nd + 4] & RE_ICASE) != 0 {
-            let c = re_fold(x);
+            let unicode = (es.re_code[nd + 4] & (RE_UNICODE | RE_VSETS)) != 0;
+            let c = if unicode && x == 0x17f { 115 } else if unicode && x == 0x212a { 107 } else { lower_unit(x) };
             if c >= 97 && c <= 122 {
                 h.bits[c >> 5] |= 1 << (c & 31);
                 h.bits[(c - 32) >> 5] |= 1 << (c & 31);
@@ -917,8 +1159,30 @@ fn re_read(es: const Es&, pos: i64) -> i64, i64 {
     }
     return c, 1;
 }
-fn re_fold(c: i64) -> i64 { return lower_unit(c); }
-fn re_is_word(c: i64) -> bool { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
+// Unicode ignoreCase uses simple folds (never a multi-character expansion).
+fn fold_next(c: i64) -> i64 {
+    let t = FOLD_NEXT[..];
+    var lo: i64 = 0;
+    var hi = t.len / 6;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let key = case_number(t, mid * 6);
+        if c < key { hi = mid; }
+        else if c > key { lo = mid + 1; }
+        else { return case_number(t, mid * 6 + 3); }
+    }
+    return c;
+}
+fn re_equiv(a: i64, b: i64, unicode: bool) -> bool {
+    if !unicode || (a < 128 && b < 128) { return lower_unit(a) == lower_unit(b); }
+    var cp = a;
+    loop {
+        if cp == b { return true; }
+        cp = fold_next(cp);
+        if cp == a { return false; }
+    }
+}
+fn re_is_word(c: i64, folded: bool) -> bool { return (folded && (c == 0x17f || c == 0x212a)) || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
 fn re_is_lt(c: i64) -> bool { return c == 10 || c == 13 || c == 0x2028 || c == 0x2029; }
 
 fn re_in_ranges(es: const Es&, st: i64, n: i64, c: i64) -> bool {
@@ -937,9 +1201,18 @@ fn re_class_match(es: const Es&, nd: i64, c: i64) -> bool {
     let n = es.re_code[nd + 2];
     var hit = re_in_ranges(es, st, n, c);
     if !hit && (es.re_code[nd + 4] & RE_ICASE) != 0 {
-        let l = lower_unit(c);
-        let u = upper_unit(c);
-        hit = (l != c && re_in_ranges(es, st, n, l)) || (u != c && re_in_ranges(es, st, n, u));
+        let unicode = (es.re_code[nd + 4] & (RE_UNICODE | RE_VSETS)) != 0;
+        if unicode && (c >= 128 || c == 'k' || c == 'K' || c == 's' || c == 'S') {
+            var cp = fold_next(c);
+            while cp != c {
+                if re_in_ranges(es, st, n, cp) { hit = true; break; }
+                cp = fold_next(cp);
+            }
+        } else {
+            let l = lower_unit(c);
+            let u = upper_unit(c);
+            hit = (l != c && re_in_ranges(es, st, n, l)) || (u != c && re_in_ranges(es, st, n, u));
+        }
     }
     if es.re_code[nd + 3] != 0 { return !hit; }
     return hit;
@@ -957,6 +1230,20 @@ recursive fn re_is_single(es: const Es&, nd: i64) -> bool {
     }
     return false;
 }
+fn re_next_point(es: const Es&, pos: i64) -> i64, i64 {
+    var at = pos;
+    if es.re_back {
+        if at == 0 { return -1, 0; }
+        at -= 1;
+        if at > 0 && (es.re_flags & (RE_UNICODE | RE_VSETS)) != 0 {
+            let lo = re_unit(es, at);
+            let hi = re_unit(es, at - 1);
+            if lo >= 0xdc00 && lo < 0xe000 && hi >= 0xd800 && hi < 0xdc00 { at -= 1; }
+        }
+    }
+    if at >= es.re_s_len { return -1, 0; }
+    return re_read(es, at);
+}
 recursive fn re_single(es: const Es&, nd: i64, pos: i64) -> i64 {
     let kd = es.re_code[nd];
     if kd == RN_GROUP { return re_single(es, es.re_code[nd + 2], pos); }
@@ -968,13 +1255,13 @@ recursive fn re_single(es: const Es&, nd: i64, pos: i64) -> i64 {
         }
         return -1;
     }
-    if pos >= es.re_s_len { return -1; }
-    let c, w = re_read(es, pos);
+    let c, w = re_next_point(es, pos);
+    if w == 0 { return -1; }
     let k = es.re_code[nd];
     if k == RN_CHAR {
         let want = es.re_code[nd + 1];
         if c == want { return w; }
-        if (es.re_code[nd + 4] & RE_ICASE) != 0 && re_fold(c) == re_fold(want) { return w; }
+        if (es.re_code[nd + 4] & RE_ICASE) != 0 && re_equiv(c, want, (es.re_flags & (RE_UNICODE | RE_VSETS)) != 0) { return w; }
         return -1;
     }
     if k == RN_ANY {
@@ -1011,16 +1298,41 @@ recursive fn re_m_node(es: Es&, nd: i64, pos: i64, k: i64) -> bool {
     if kind == RN_CHAR || kind == RN_ANY || kind == RN_CLASS {
         let w = re_single(es, nd, pos);
         if w < 0 { return false; }
-        return re_k(es, k, pos + w);
+        return re_k(es, k, if es.re_back { pos - w } else { pos + w });
+    }
+    if kind == RN_WORDS {
+        let base = es.re_code[nd + 1];
+        let count = es.re_code[nd + 2];
+        let flags = es.re_code[nd + 3];
+        let mark = es.re_ends.len;
+        var parent: i64 = 0;
+        var at = pos;
+        loop {
+            let c, w = re_next_point(es, at);
+            if w == 0 { break; }
+            let cp = vs_key(c, flags);
+            parent = vs_edge(es, vs_bucket(base, count, parent, cp), parent, cp);
+            if parent == 0 { break; }
+            if es.re_back { at -= w; } else { at += w; }
+            if es.re_code[parent + 3] != 0 { es.re_ends.push(at); }
+        }
+        // Try the longest matching prefix first, then shorter alternatives.
+        while es.re_ends.len > mark && es.re_steps <= RE_STEP_LIMIT {
+            let end = es.re_ends[es.re_ends.len - 1];
+            es.re_ends.resize(es.re_ends.len - 1);
+            if re_k(es, k, end) { es.re_ends.resize(mark); return true; }
+        }
+        es.re_ends.resize(mark);
+        return false;
     }
     if kind == RN_SEQ {
         let l = es.re_code[nd + 1];
         let n = es.re_code[nd + 2];
         let mark = es.re_stack.len;
         let nk = re_push_k(es, RK_SEQ, nd, 1, 0, k);
-        let r = re_m(es, es.re_code[l], pos, nk);
+        let first = if es.re_back { l + n - 1 } else { l };
+        let r = re_m(es, es.re_code[first], pos, nk);
         es.re_stack.resize(mark);
-        let _n = n;
         return r;
     }
     if kind == RN_ALT {
@@ -1053,8 +1365,9 @@ recursive fn re_m_node(es: Es&, nd: i64, pos: i64, k: i64) -> bool {
         return false;
     }
     if kind == RN_WORDB || kind == RN_NWORDB {
-        let a = pos > 0 && re_is_word(re_unit(es, pos - 1));
-        let b = pos < es.re_s_len && re_is_word(re_unit(es, pos));
+        let folded = (es.re_flags & (RE_UNICODE | RE_VSETS)) != 0 && (es.re_code[nd + 4] & RE_ICASE) != 0;
+        let a = pos > 0 && re_is_word(re_unit(es, pos - 1), folded);
+        let b = pos < es.re_s_len && re_is_word(re_unit(es, pos), folded);
         let at = a != b;
         if (kind == RN_WORDB) == at { return re_k(es, k, pos); }
         return false;
@@ -1073,15 +1386,16 @@ recursive fn re_m_node(es: Es&, nd: i64, pos: i64, k: i64) -> bool {
         let e = es.re_caps[n * 2 + 1];
         if s < 0 || e < 0 { return re_k(es, k, pos); }
         let len = e - s;
-        if pos + len > es.re_s_len { return false; }
+        let start = if es.re_back { pos - len } else { pos };
+        if start < 0 || start + len > es.re_s_len { return false; }
         for i in len {
             let a = re_unit(es, s + i);
-            let b = re_unit(es, pos + i);
+            let b = re_unit(es, start + i);
             if a != b {
-                if (es.re_code[nd + 4] & RE_ICASE) == 0 || re_fold(a) != re_fold(b) { return false; }
+                if (es.re_code[nd + 4] & RE_ICASE) == 0 || !re_equiv(a, b, (es.re_flags & (RE_UNICODE | RE_VSETS)) != 0) { return false; }
             }
         }
-        return re_k(es, k, pos + len);
+        return re_k(es, k, if es.re_back { start } else { pos + len });
     }
     if kind == RN_LOOK {
         let behind = es.re_code[nd + 1] != 0;
@@ -1091,18 +1405,13 @@ recursive fn re_m_node(es: Es&, nd: i64, pos: i64, k: i64) -> bool {
         let sv = es.re_saved.len;
         let nc = es.re_caps.len;
         for i in nc { es.re_saved.push(es.re_caps[i]); }
-        var hit = false;
-        if !behind {
-            let nk = re_push_k(es, RK_TRUE, 0, 0, 0, -1);
-            hit = re_m(es, child, pos, nk);
-        } else {
-            let nk = re_push_k(es, RK_LB_END, pos, 0, 0, -1);
-            var st = pos;
-            while st >= 0 {
-                if re_m(es, child, st, nk) { hit = true; break; }
-                st -= 1;
-            }
-        }
+        // A lookaround selects its own matching direction, including when
+        // nested in the opposite kind of assertion. Alternatives stay ordered.
+        let old_direction = es.re_back;
+        es.re_back = behind;
+        let nk = re_push_k(es, RK_TRUE, 0, 0, 0, -1);
+        let hit = re_m(es, child, pos, nk);
+        es.re_back = old_direction;
         es.re_stack.resize(mark);
         if neg {
             for i in nc { es.re_caps[i] = es.re_saved[sv + i]; }
@@ -1129,7 +1438,8 @@ recursive fn re_k(es: Es&, k: i64, pos: i64) -> bool {
     if kind == RK_SEQ {
         let l = es.re_code[a + 1];
         let n = es.re_code[a + 2];
-        let child = es.re_code[l + b];
+        let index = if es.re_back { n - 1 - b } else { b };
+        let child = es.re_code[l + index];
         if b == n - 1 { return re_m(es, child, pos, next); }
         let mark = es.re_stack.len;
         let nk = re_push_k(es, RK_SEQ, a, b + 1, 0, next);
@@ -1140,8 +1450,8 @@ recursive fn re_k(es: Es&, k: i64, pos: i64) -> bool {
     if kind == RK_GROUP_END {
         let os = es.re_caps[a * 2];
         let oe = es.re_caps[a * 2 + 1];
-        es.re_caps[a * 2] = b;
-        es.re_caps[a * 2 + 1] = pos;
+        es.re_caps[a * 2] = if es.re_back { pos } else { b };
+        es.re_caps[a * 2 + 1] = if es.re_back { b } else { pos };
         if re_k(es, next, pos) { return true; }
         es.re_caps[a * 2] = os;
         es.re_caps[a * 2 + 1] = oe;
@@ -1153,7 +1463,6 @@ recursive fn re_k(es: Es&, k: i64, pos: i64) -> bool {
         return re_rep(es, a, b, pos, next);
     }
     if kind == RK_TRUE { return true; }
-    if kind == RK_LB_END { return pos == a; }
     return false;
 }
 
@@ -1170,7 +1479,7 @@ recursive fn re_rep(es: Es&, nd: i64, count: i64, pos: i64, k: i64) -> bool {
         while max < 0 || es.re_ends.len - eb - 1 < max {
             let w = re_single(es, child, p);
             if w < 0 { break; }
-            p += w;
+            if es.re_back { p -= w; } else { p += w; }
             es.re_ends.push(p);
         }
         let n = es.re_ends.len - eb - 1;

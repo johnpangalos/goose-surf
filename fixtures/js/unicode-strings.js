@@ -1,0 +1,20 @@
+// A string set matches the longest candidate but can backtrack for the suffix.
+T(() => /[\q{a|abc|ab|}]/v.exec('abc')[0]);
+T(() => /([\q{a|abc|ab|}])bc/v.exec('abc').slice());
+T(() => /[\q{a|abc|ab|}]/v.exec('zzz')[0]);
+T(() => /[[\q{one|two|three}]--[\q{one|three}]]/v.exec('three two')[0]);
+T(() => /[[\q{ab|🙂a}]&&[\q{🙂a|b}]]/v.exec('ab🙂a')[0]);
+T(() => /\p{Emoji_Keycap_Sequence}/v.exec('1,2️⃣')[0]);
+T(() => new RegExp('[^\\q{ab}]', 'v'));
+T(() => new RegExp('(?<\\u{1D453}>a)\\k<𝑓>').exec('aa').groups);
+T(() => ['Σ', 'ΟΣ', 'ΟΣ\u0301Α', '𐐀Σ', 'İ', '\ud800'].map(s => s.toLowerCase()));
+T(() => ['ß', 'ﬃ', '𐐨', '\udfff'].map(s => s.toUpperCase()));
+T(() => 'abc'.slice({ valueOf() { throw new RangeError(); } }, Symbol()));
+T(() => 'abc'.substring(0, Symbol()));
+T(() => 'abc'.repeat(Symbol()));
+T(() => /(?<=([ab]+)([bc]+))$/.exec("abc").slice());
+T(() => /(?<=(🙂)(?=a)a)b/u.exec("🙂ab").slice());
+T(() => /(?<=([\q{ab|🙂ab}]))c/v.exec("🙂abc").slice());
+T(() => /[\u0390]/ui.test('\u1fd3'));
+T(() => new RegExp('[^\\q{ab}--\\q{ab}]', 'v'));
+T(() => '1️⃣🐥🙂‍↔️'.match(/\p{RGI_Emoji}/gv));

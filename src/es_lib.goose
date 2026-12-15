@@ -412,8 +412,8 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     def_fn(es, P_STRING, "match", 429, 1);
     def_fn(es, P_STRING, "matchAll", 430, 1);
     def_fn(es, P_STRING, "search", 431, 1);
-    def_fn(es, P_STRING, "padStart", 432, 2);
-    def_fn(es, P_STRING, "padEnd", 433, 2);
+    def_fn(es, P_STRING, "padStart", 432, 1);
+    def_fn(es, P_STRING, "padEnd", 433, 1);
     def_fn(es, P_STRING, "repeat", 434, 1);
     def_fn(es, P_STRING, "concat", 435, 1);
     def_fn(es, P_STRING, "at", 436, 1);
@@ -562,6 +562,9 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     put_prop(es, P_ERROR, A_NAME, v_str(atom(es, "Error")), PF_HIDDEN);
     put_prop(es, P_ERROR, A_MESSAGE, v_str(A_EMPTY), PF_HIDDEN);
     def_fn(es, P_ERROR, "toString", 760, 0);
+    let get_stack = make_native(es, 762, "get stack", 0);
+    let set_stack = make_native(es, 763, "set stack", 1);
+    put_accessor(es, P_ERROR, A_STACK, get_stack, set_stack, PF_CONF);
     def_fn(es, c_error, "captureStackTrace", 761, 1);
     put_prop(es, c_error, atom(es, "stackTraceLimit"), v_int(10), PF_DEFAULT);
     P_TYPE_ERROR = error_subclass(es, "TypeError", 751, c_error);

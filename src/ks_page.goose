@@ -1212,6 +1212,12 @@ fn own_text(es: Es&, o: i64, key: i64) -> i64 {
     if p < 0 || (es.props[p].flags & PF_ACCESSOR) != 0 || pv_k(es.props[p].v) != VK_STR { return -1; }
     return pv_r(es.props[p].v);
 }
+// CDP previews must not invoke a user-installed getter.
+fn debug_stack(es: Es&, o: i64) -> i64 {
+    if own_prop(es, o, A_STACK) >= 0 { return own_text(es, o, A_STACK); }
+    let trace = es.objs[o].pv;
+    return if pv_k(trace) == VK_STR { pv_r(trace) } else { -1 };
+}
 recursive fn out_description(es: Es&, o: i64) {
     let c = es.objs[o].cls;
     if c == OC_PROXY {
@@ -1225,7 +1231,7 @@ recursive fn out_description(es: Es&, o: i64) {
     }
     if es.objs[o].callable { let s = function_source(es, o); out_q(es, s); return; }
     if c == OC_ERROR {
-        let stack = own_text(es, o, A_STACK);
+        let stack = debug_stack(es, o);
         let name = own_text(es, o, A_NAME);
         if stack >= 0 && name >= 0 && es.strs[name].len > 0 {
             let text = es.strs[stack];
@@ -1481,7 +1487,7 @@ recursive fn out_exception(es: Es&, e: Val, group: i64) {
     out(es, "{\"exceptionId\":"); out_int(es, es.exc_seq);
     out(es, ",\"text\":\"Uncaught\"");
     var st: i64 = -1;
-    if e.k == VK_OBJ && es.objs[e.r].cls == OC_ERROR { st = own_text(es, e.r, A_STACK); }
+    if e.k == VK_OBJ && es.objs[e.r].cls == OC_ERROR { st = debug_stack(es, e.r); }
     let mark = es.units.len;
     var text = Str { start: mark, len: 0 };
     if st >= 0 { text = es.strs[st]; }

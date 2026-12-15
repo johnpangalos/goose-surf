@@ -1,6 +1,7 @@
 // Built-ins part 2: String, Number, Boolean, Symbol, Math, JSON, globals, Error, iterators, console.
 import es_vm;
 import es_normalize;
+import es_unicode_case;
 
 fn unit_at(es: const Es&, s: i64, i: i64) -> i64 { return es.units[es.strs[s].start + i] as i64; }
 
@@ -39,6 +40,73 @@ fn str_rfind(es: const Es&, hay: i64, needle: i64, from: i64) -> i64 {
     return -1;
 }
 
+fn case_number(t: const u8[:], i: i64) -> i64 {
+    return (prop_digit(t[i]) << 12) | (prop_digit(t[i + 1]) << 6) | prop_digit(t[i + 2]);
+}
+fn append_case(out: u16[>..]&, c: i64, ranges: const u8[:], extra: const u8[:]) {
+    var lo: i64 = 0;
+    var hi = ranges.len / 10;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let at = mid * 10;
+        let start = case_number(ranges, at);
+        if c < start { hi = mid; }
+        else if c > case_number(ranges, at + 3) { lo = mid + 1; }
+        else {
+            if ranges[at + 9] == '2' && ((c - start) & 1) != 0 { break; }
+            let dest = case_number(ranges, at + 6);
+            if dest < 0x20000 { push_cp(out, dest + c - start); }
+            else {
+                for j in 3 {
+                    let cp = case_number(extra, dest - 0x20000 + 3 * j);
+                    if cp != 0 { push_cp(out, cp); }
+                }
+            }
+            return;
+        }
+    }
+    push_cp(out, c);
+}
+fn case_point(es: const Es&, s: i64, i: i64) -> i64 {
+    let c = unit_at(es, s, i);
+    if c >= 0xd800 && c < 0xdc00 && i + 1 < es.strs[s].len {
+        let d = unit_at(es, s, i + 1);
+        if d >= 0xdc00 && d < 0xe000 { return ((c - 0xd800) << 10) + d - 0xdc00 + 0x10000; }
+    }
+    return c;
+}
+// Final_Sigma looks past case-ignorable code points on either side.
+fn adjacent_cased(es: const Es&, s: i64, pos: i64, step: i64, ignore: i64[>..]&, cased: i64[>..]&) -> bool {
+    var i = pos + step;
+    while i >= 0 && i < es.strs[s].len {
+        if step < 0 && i > 0 && case_point(es, s, i - 1) > 0xffff { i -= 1; }
+        let c = case_point(es, s, i);
+        if !unicode_member(ignore, "Case_Ignorable", c) { return unicode_member(cased, "Cased", c); }
+        i += step;
+        if step > 0 && c > 0xffff { i += 1; }
+    }
+    return false;
+}
+fn string_case(es: Es&, s: i64, lower: bool) -> i64 {
+    let st = es.units.len;
+    var ignore: i64[>..] = [];
+    var cased: i64[>..] = [];
+    var i: i64 = 0;
+    while i < es.strs[s].len {
+        let c = case_point(es, s, i);
+        if c < 128 {
+            if lower { es.units.push(lower_unit(c) as! u16); }
+            else { es.units.push(upper_unit(c) as! u16); }
+        } else if !lower { append_case(es.units, c, CASE_UPPER[..], EXTRA_UPPER[..]); }
+        else if c == 0x3a3 && adjacent_cased(es, s, i, -1, ignore, cased) && !adjacent_cased(es, s, i, 1, ignore, cased) {
+            es.units.push(0x3c2);
+        } else { append_case(es.units, c, CASE_LOWER[..], EXTRA_LOWER[..]); }
+        i += 1;
+        if c > 0xffff { i += 1; }
+    }
+    return js_tail(es, st);
+}
+
 fn lower_unit(c: i64) -> i64 {
     if c >= 65 && c <= 90 { return c + 32; }
     if c < 128 { return c; }
@@ -61,7 +129,7 @@ fn upper_unit(c: i64) -> i64 {
     if c == 0x3C2 { return 0x3A3; }
     if c >= 0x430 && c <= 0x44F { return c - 32; }
     if c >= 0x450 && c <= 0x45F { return c - 80; }
-    if c >= 0x100 && c <= 0x17F && c != 0x130 && c != 0x131 && c != 0x138 && c != 0x149 {
+    if c >= 0x100 && c <= 0x17F && c != 0x130 && c != 0x131 && c != 0x138 && c != 0x149 && c != 0x17F {
         if (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E) { if (c & 1) == 0 { return c - 1; } return c; }
         if (c & 1) == 1 { return c - 1; }
     }
@@ -387,43 +455,32 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         418 => {
             var start: i64 = 0;
             var end = len;
-            if a0.k != VK_UNDEF { let n, ok2 = to_number(es, a0); start = rel_index(n, len); }
-            if a1.k != VK_UNDEF { let n, ok2 = to_number(es, a1); end = rel_index(n, len); }
+            if a0.k != VK_UNDEF { let n, ok2 = to_number(es, a0); if !ok2 { return v_undef(), false; } start = rel_index(n, len); }
+            if a1.k != VK_UNDEF { let n, ok2 = to_number(es, a1); if !ok2 { return v_undef(), false; } end = rel_index(n, len); }
             if start >= end { return v_str(A_EMPTY), true; }
             return v_str(str_slice(es, s, start, end)), true;
         },
         419 => {
             var start: i64 = 0;
             var end = len;
-            if a0.k != VK_UNDEF { let n, ok2 = to_number(es, a0); start = rel_index_pos(n, len); }
-            if a1.k != VK_UNDEF { let n, ok2 = to_number(es, a1); end = rel_index_pos(n, len); }
+            if a0.k != VK_UNDEF { let n, ok2 = to_number(es, a0); if !ok2 { return v_undef(), false; } start = rel_index_pos(n, len); }
+            if a1.k != VK_UNDEF { let n, ok2 = to_number(es, a1); if !ok2 { return v_undef(), false; } end = rel_index_pos(n, len); }
             if start > end { let t = start; start = end; end = t; }
             return v_str(str_slice(es, s, start, end)), true;
         },
         420 => {
-            let n, ok2 = to_number(es, a0);
+            let n, ok2 = to_number(es, a0); if !ok2 { return v_undef(), false; }
             let start = rel_index(n, len);
             var cnt = len - start;
-            if a1.k != VK_UNDEF { let m, ok3 = to_number(es, a1); let mi = to_integer_f(m); if mi < (cnt as f64) { if mi < 0.0 { cnt = 0; } else { cnt = mi as! i64; } } }
+            if a1.k != VK_UNDEF { let m, ok3 = to_number(es, a1); if !ok3 { return v_undef(), false; } let mi = to_integer_f(m); if mi < (cnt as f64) { if mi < 0.0 { cnt = 0; } else { cnt = mi as! i64; } } }
             return v_str(str_slice(es, s, start, start + cnt)), true;
         },
-        421, 422 => {
-            let st = es.units.len;
-            for i in len {
-                let c = unit_at(es, s, i);
-                if id == 421 { es.units.push(lower_unit(c) as! u16); }
-                else {
-                    if c == 0xDF { es.units.push(83); es.units.push(83); }
-                    else { es.units.push(upper_unit(c) as! u16); }
-                }
-            }
-            return v_str(js_tail(es, st)), true;
-        },
+        421, 422 => { return v_str(string_case(es, s, id == 421)), true; },
         423 => { return v_str(str_trim(es, s, true, true)), true; },
         424 => { return v_str(str_trim(es, s, true, false)), true; },
         425 => { return v_str(str_trim(es, s, false, true)), true; },
         432, 433 => {
-            let n, ok2 = to_number(es, a0);
+            let n, ok2 = to_number(es, a0); if !ok2 { return v_undef(), false; }
             let target = to_integer_f(n);
             if target <= (len as f64) { return v_str(s), true; }
             var fill = atom(es, " ");
@@ -439,7 +496,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             return v_str(js_tail(es, st)), true;
         },
         434 => {
-            let n, ok2 = to_number(es, a0);
+            let n, ok2 = to_number(es, a0); if !ok2 { return v_undef(), false; }
             let c = to_integer_f(n);
             if c < 0.0 || c == 1.0 / 0.0 { throw_range(es, "Invalid count value"); return v_undef(), false; }
             return repeat_text(es, s, c);
@@ -457,7 +514,9 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         437 => {
             let t, ok2 = to_string(es, a0);
             if !ok2 { return v_undef(), false; }
-            return v_int(locale_compare(es, s, t)), true;
+            let left = normalized_string(es, s, false, true);
+            let right = normalized_string(es, t, false, true);
+            return v_int(locale_compare(es, left, right)), true;
         },
         438 => {
             var compatible = false;
@@ -1794,6 +1853,32 @@ fn utf8_complete(b: const u8[:]) -> bool {
 // Errors
 
 recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+    if id == 762 || id == 763 {
+        if this.k != VK_OBJ { throw_type(es, "Error stack requires an object"); return v_undef(), false; }
+        if id == 762 {
+            // The original trace is internal. Do not look through proxies or
+            // inherit a trace from another Error on the prototype chain.
+            if es.objs[this.r].cls != OC_ERROR { return v_undef(), true; }
+            return val_unpack(es.objs[this.r].pv), true;
+        }
+        let value = arg(es, ab, argc, 0);
+        if value.k != VK_STR || this.r == intrinsic_in(es, builtin_world(es), P_ERROR) {
+            throw_type(es, "Invalid Error stack assignment"); return v_undef(), false;
+        }
+        let own, ok = owns(es, this.r, A_STACK);
+        if !ok { return v_undef(), false; }
+        if truthy(es, own) {
+            if !set(es, this, A_STACK, value) { return v_undef(), false; }
+            if es.set_failed { throw_type(es, "Cannot set stack"); return v_undef(), false; }
+        } else {
+            let yes = v_bool(true);
+            let d: Val[6] = [yes, yes, value, yes, v_hole(), v_hole()];
+            let accepted, done = apply_descriptor(es, this.r, A_STACK, d);
+            if !done { return v_undef(), false; }
+            if !accepted { throw_type(es, "Cannot define stack"); return v_undef(), false; }
+        }
+        return v_undef(), true;
+    }
     if id == 758 {
         let v = arg(es, ab, argc, 0);
         return v_bool(v.k == VK_OBJ && es.objs[v.r].cls == OC_ERROR), true;
@@ -1845,7 +1930,7 @@ recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
         if nm.k == VK_STR { for u in str_units(es, nm.r) { es.ubuf.push(u); } }
         if ms.k == VK_STR && es.strs[ms.r].len > 0 { push_ascii(es.ubuf, ": "); for u in str_units(es, ms.r) { es.ubuf.push(u); } }
         push_stack(es, es.ubuf, es.fp - 1);
-        put_prop(es, o, A_STACK, v_str(str_new_units(es, es.ubuf[..])), PF_HIDDEN);
+        es.objs[o].pv = val_pack(v_str(str_new_units(es, es.ubuf[..])));
         return v_obj(o), true;
     }
     if id == 760 {

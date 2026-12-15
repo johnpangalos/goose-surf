@@ -11,7 +11,7 @@ fn make_realm_error(es: Es&, r: i64, proto: i64, msg: const u8[:]) -> Val {
     let o = obj_new(es, intrinsic_in(es, r, proto), OC_ERROR);
     let m = str_new(es, msg);
     put_prop(es, o, A_MESSAGE, v_str(m), PF_HIDDEN);
-    put_prop(es, o, A_STACK, v_str(error_stack_text(es, proto, m)), PF_HIDDEN);
+    es.objs[o].pv = val_pack(v_str(error_stack_text(es, proto, m)));
     return v_obj(o);
 }
 fn make_suppressed_error(es: Es&, err: Val, suppressed: Val) -> Val {
@@ -20,7 +20,7 @@ fn make_suppressed_error(es: Es&, err: Val, suppressed: Val) -> Val {
     put_prop(es, o, A_MESSAGE, v_str(m), PF_HIDDEN);
     put_prop(es, o, atom(es, "error"), err, PF_HIDDEN);
     put_prop(es, o, atom(es, "suppressed"), suppressed, PF_HIDDEN);
-    put_prop(es, o, A_STACK, v_str(error_stack_text(es, P_SUPPRESSED_ERROR, m)), PF_HIDDEN);
+    es.objs[o].pv = val_pack(v_str(error_stack_text(es, P_SUPPRESSED_ERROR, m)));
     return v_obj(o);
 }
 fn error_stack_text(es: Es&, proto: i64, m: i64) -> i64 {

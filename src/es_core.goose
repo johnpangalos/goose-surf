@@ -962,6 +962,7 @@ root struct Es {
     re_s_len: i64 = 0,
     re_end: i64 = -1,
     re_flags: i64 = 0,
+    re_back: bool = false,
     re_mods: i64 = 0,    // the flags in force where a pattern is being read
     re_steps: i64 = 0,
     re_depth: i64 = 0,
