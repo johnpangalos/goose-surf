@@ -398,7 +398,7 @@ class Document extends Node {
   get defaultView() { return K.left || docInfo(this) ? null : G; }
   get hidden() { return !!docInfo(this) || !!K.hidden; }
   get visibilityState() { return this.hidden ? 'hidden' : 'visible'; }
-  get fullscreenEnabled() { return false; }
+  get fullscreenEnabled() { return !docInfo(this) && !!K.fullscreenAllowed; }
   set fullscreenEnabled(_) {}
   get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus() || K.focusedFrame(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
   get scrollingElement() { if (docInfo(this)) return null; return !$.quirks() ? this.documentElement : this.body; }

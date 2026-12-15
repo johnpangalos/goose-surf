@@ -131,6 +131,19 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
         const t = src.slice(i, j);
         if (isDoc && !stack.length) { if (/[^ \t\n]/.test(t)) bad(top ? 'Extra content at the end of the document' : "Start tag expected, '<' not found"); i = j; continue; }
         if (t.includes(']]>')) bad("']]>' in text");
+        if (entities.size && t.includes('&')) {
+          const idx = t.search(/&([^;#\s]+);/);
+          if (idx >= 0) {
+            const m = /^&([^;#\s]+);/.exec(t.slice(idx));
+            const rep = m && entities.get(m[1]);
+            if (rep !== undefined && rep.includes('<')) {
+              if (idx > 0) addText(expand(t.slice(0, idx)));
+              src = src.slice(0, i + idx) + rep + src.slice(i + idx + m[0].length);
+              i += idx;
+              continue;
+            }
+          }
+        }
         const v = expand(t);
         i = j;
         addText(v);

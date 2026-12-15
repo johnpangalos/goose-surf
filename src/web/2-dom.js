@@ -438,7 +438,28 @@ class CDATASection extends Text { constructor() { illegal(); } }
 tag(CDATASection, 'CDATASection');
 class Comment extends CharacterData { constructor(d = '') { const n = $.create(8); $.setData(n, str(d)); return Object.setPrototypeOf(n, new.target.prototype); } }
 tag(Comment, 'Comment');
-class ProcessingInstruction extends CharacterData { constructor() { illegal(); } get target() { return $.name(this); } get sheet() { return null; } }
+class ProcessingInstruction extends CharacterData {
+  constructor() { illegal(); }
+  get target() { return $.name(this); }
+  get sheet() {
+    if ($.name(this) !== 'xml-stylesheet' || !$.connected(this)) return null;
+    const raw = $.data(this);
+    const attrs = Object.create(null);
+    const re = /([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m;
+    while ((m = re.exec(raw))) attrs[m[1]] = (m[2] !== undefined ? m[2] : m[3]).replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (_, e) => e === 'amp' ? '&' : e === 'lt' ? '<' : e === 'gt' ? '>' : e === 'quot' ? '"' : e === 'apos' ? "'" : String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)));
+    if (!attrs.href || (attrs.type && lc(attrs.type) !== 'text/css')) return null;
+    if (!this[PI_SHEET]) {
+      const s = new CSSStyleSheet();
+      const d = s[K.SH];
+      if (d) { d.owner = this; d.href = resolved(attrs.href) || attrs.href; }
+      if (attrs.media) s.media.mediaText = attrs.media;
+      hide(this, PI_SHEET, s);
+    }
+    return this[PI_SHEET];
+  }
+}
+const PI_SHEET = $.symbol('pi sheet');
 tag(ProcessingInstruction, 'ProcessingInstruction');
 class DocumentType extends Node { constructor() { illegal(); } get name() { return $.name(this); } get publicId() { return $.doctype(this)[0]; } get systemId() { return $.doctype(this)[1]; } }
 tag(DocumentType, 'DocumentType');
@@ -618,6 +639,12 @@ class ShadowRoot extends DocumentFragment {
   get innerHTML() { return $.html(this, false, htmlScripting(this)); }
   set innerHTML(v) { setHTML(this, this, v); }
   setHTMLUnsafe(v) { setHTML(this, this, v); declareShadows(this); }
+  setHTML(v, opts = undefined) {
+    need(1, arguments, "'setHTML' on 'ShadowRoot'");
+    const f = fragmentFrom(this.host || own2($.create(1, 'body'), docOf(this)), str(v));
+    sanitizeNode(f, opts?.sanitizer);
+    replaceAll(this, f);
+  }
   getHTML(options) { return htmlWith(this, options); }
   get activeElement() { let a = $.focus(); while (a) { const r = $.root(a); if (r === this) return a; a = $.kind(r) === 11 ? $.hostOf(r) : null; } return null; }
 }
@@ -979,6 +1006,14 @@ class Element extends Node {
   }
   getHTML(options) { return htmlWith(this, options); }
   setHTMLUnsafe(v) { setHTML(this, this, v); const t = $.name(this) === 'template' ? this.content : this; declareShadows(t); }
+  setHTML(v, opts = undefined) {
+    need(1, arguments, "'setHTML' on 'Element'");
+    const cfg = normalizeSanitizer(opts?.sanitizer);
+    const ctx = this;
+    const f = fragmentFrom(ctx, str(v));
+    sanitizeNode(f, cfg);
+    replaceAll($.name(this) === 'template' && $.ns(this) === 0 ? this.content : this, f);
+  }
   get assignedSlot() { return slotFor(this); }
   getBoundingClientRect() { K.motionCheck(); const r = $.rect(this); return new DOMRect(r[0], r[1], r[2], r[3]); }
   getClientRects() { K.motionCheck(); return rectList($.rects(this)); }
@@ -1478,6 +1513,122 @@ class HTMLElement extends Element {
 tag(HTMLElement, 'HTMLElement');
 class DOMStringMap {}
 tag(DOMStringMap, 'DOMStringMap');
+// HTML Sanitizer API (setHTML / Sanitizer)
+const SAN_UNSAFE = new Set(['script', 'iframe', 'object', 'embed', 'frame', 'frameset', 'base', 'applet', 'param', 'use']);
+const SAN_DEFAULT_DROP = new Set(['script', 'style', 'iframe', 'object', 'embed', 'frame', 'frameset', 'base', 'meta', 'link', 'noscript', 'noframes', 'noembed', 'plaintext', 'xmp', 'applet', 'param', 'title']);
+const SAN_DEFAULT_KEEP = new Set(['a', 'abbr', 'address', 'article', 'aside', 'b', 'bdi', 'bdo', 'blockquote', 'body', 'br', 'caption', 'cite', 'code', 'col', 'colgroup', 'data', 'dd', 'del', 'details', 'dfn', 'dialog', 'dir', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'i', 'img', 'ins', 'kbd', 'li', 'main', 'map', 'area', 'mark', 'menu', 'nav', 'ol', 'p', 'picture', 'pre', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'search', 'section', 'small', 'source', 'span', 'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'template', 'tfoot', 'th', 'thead', 'time', 'tr', 'u', 'ul', 'var', 'wbr', 'audio', 'video', 'track', 'meter', 'progress', 'output', 'label', 'fieldset', 'legend', 'optgroup', 'option', 'select', 'datalist', 'button', 'input', 'textarea', 'form']);
+const SAN_URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
+const normElSpec = e => {
+  if (typeof e === 'string' || typeof e !== 'object' || e === null) return { name: str(e), namespace: NS[0] };
+  if (e.attributes !== undefined && e.removeAttributes !== undefined) throw new TypeError('Cannot specify both attributes and removeAttributes on an element');
+  return { name: str(e.name), namespace: e.namespace === undefined ? NS[0] : e.namespace === null ? null : str(e.namespace), attributes: e.attributes, removeAttributes: e.removeAttributes };
+};
+const normAttrSpec = a => typeof a === 'string' || typeof a !== 'object' || a === null ? { name: str(a), namespace: null } : { name: str(a.name), namespace: a.namespace === undefined || a.namespace === null ? null : str(a.namespace) };
+const normalizeSanitizer = s => {
+  if (s === undefined || s === null) return { defaultMode: true, comments: false, dataAttributes: true };
+  if (s instanceof Sanitizer) return s._cfg;
+  if (typeof s !== 'object') throw new TypeError('Invalid sanitizer configuration');
+  if (s.elements !== undefined && s.removeElements !== undefined) throw new TypeError('Cannot specify both elements and removeElements');
+  if (s.attributes !== undefined && s.removeAttributes !== undefined) throw new TypeError('Cannot specify both attributes and removeAttributes');
+  const cfg = {
+    defaultMode: false,
+    elements: s.elements ? s.elements.map(normElSpec) : null,
+    removeElements: s.removeElements ? s.removeElements.map(normElSpec) : null,
+    replaceWithChildrenElements: s.replaceWithChildrenElements ? s.replaceWithChildrenElements.map(normElSpec) : null,
+    attributes: s.attributes ? s.attributes.map(normAttrSpec) : null,
+    removeAttributes: s.removeAttributes ? s.removeAttributes.map(normAttrSpec) : null,
+    comments: s.comments !== undefined ? !!s.comments : false,
+    dataAttributes: s.dataAttributes !== undefined ? !!s.dataAttributes : true,
+  };
+  return cfg;
+};
+const mergeAdjacentText = root => {
+  let c = $.first(root);
+  while (c) {
+    const k = $.kind(c);
+    if (k === 3) {
+      let nx = $.next(c);
+      while (nx && $.kind(nx) === 3) {
+        $.setData(c, $.data(c) + $.data(nx));
+        const after = $.next(nx);
+        $.remove(nx);
+        nx = after;
+      }
+      c = nx;
+    } else {
+      if (k === 1) {
+        mergeAdjacentText(c);
+        if ($.name(c) === 'template' && $.ns(c) === 0) mergeAdjacentText(c.content);
+      }
+      c = $.next(c);
+    }
+  }
+};
+const sanitizeNode = (root, rawCfg) => {
+  const cfg = rawCfg && typeof rawCfg === 'object' && 'defaultMode' in rawCfg ? rawCfg : normalizeSanitizer(rawCfg);
+  const elKey = (name, ns) => `${ns ?? ''}|${name}`;
+  const allowEls = cfg.elements ? new Map(cfg.elements.map(e => [elKey(e.name, e.namespace), e])) : null;
+  const dropEls = cfg.removeElements ? new Set(cfg.removeElements.map(e => elKey(e.name, e.namespace))) : null;
+  const unwrapEls = cfg.replaceWithChildrenElements ? new Set(cfg.replaceWithChildrenElements.map(e => elKey(e.name, e.namespace))) : null;
+  const allowAttrs = cfg.attributes ? new Set(cfg.attributes.map(a => elKey(a.name, a.namespace))) : null;
+  const dropAttrs = cfg.removeAttributes ? new Set(cfg.removeAttributes.map(a => elKey(a.name, a.namespace))) : null;
+  const walk = parent => {
+    let c = $.first(parent);
+    while (c) {
+      const nx = $.next(c);
+      const k = $.kind(c);
+      if (k === 8) {
+        if (!cfg.comments) $.remove(c);
+      } else if (k === 1) {
+        const nm = $.name(c), ns = NS[$.ns(c)] || null, key = elKey(nm, ns);
+        let action = 'keep', elRule = null;
+        if (dropEls && dropEls.has(key)) action = 'drop';
+        else if (unwrapEls && unwrapEls.has(key)) action = 'unwrap';
+        else if (SAN_UNSAFE.has(nm) && (ns === NS[0] || (ns === NS[1] && nm === 'script'))) action = 'drop';
+        else if (allowEls) { elRule = allowEls.get(key); if (!elRule) action = 'drop'; }
+        else if (cfg.defaultMode) {
+          if (ns !== NS[0] || SAN_DEFAULT_DROP.has(nm) || !SAN_DEFAULT_KEEP.has(nm)) action = 'drop';
+        }
+        if (action === 'drop') { $.remove(c); }
+        else if (action === 'unwrap') {
+          walk(c);
+          while ($.first(c)) { const gc = $.first(c); $.remove(gc); $.insert(parent, gc, c); }
+          $.remove(c);
+        } else {
+          // Sanitize attributes
+          const perAllow = elRule?.attributes ? new Set(elRule.attributes.map(a => elKey(normAttrSpec(a).name, normAttrSpec(a).namespace))) : null;
+          const perDrop = elRule?.removeAttributes ? new Set(elRule.removeAttributes.map(a => elKey(normAttrSpec(a).name, normAttrSpec(a).namespace))) : null;
+          for (const a of [...attrsOf(c)]) {
+            const ak = elKey(a.local, a.ns);
+            const isData = !a.ns && a.local.startsWith('data-');
+            const isEvent = !a.ns && a.local.startsWith('on');
+            let keepAttr = true;
+            if (isEvent) keepAttr = false;
+            else if (perDrop && perDrop.has(ak)) keepAttr = false;
+            else if (dropAttrs && dropAttrs.has(ak)) keepAttr = false;
+            else if (perAllow) keepAttr = perAllow.has(ak) || (allowAttrs && allowAttrs.has(ak)) || (cfg.dataAttributes && isData);
+            else if (allowAttrs) keepAttr = allowAttrs.has(ak) || (cfg.dataAttributes && isData);
+            else if (isData && !cfg.dataAttributes) keepAttr = false;
+            else if (cfg.defaultMode && !a.ns && a.local === 'rel') keepAttr = false;
+            if (keepAttr && !a.ns && SAN_URL_ATTRS.has(a.local) && /^\s*javascript:/i.test(a.value)) keepAttr = false;
+            if (!keepAttr) dropAttr(c, a);
+          }
+          walk(c);
+          if (nm === 'template' && $.ns(c) === 0) walk(c.content);
+        }
+      }
+      c = nx;
+    }
+  };
+  walk(root);
+  mergeAdjacentText(root);
+};
+class Sanitizer {
+  constructor(cfg = undefined) { hide(this, '_cfg', normalizeSanitizer(cfg)); }
+  get() { return { ...this._cfg }; }
+}
+tag(Sanitizer, 'Sanitizer');
+expose('Sanitizer', Sanitizer);
 
 // Reflected attributes: property -> attribute, by type.
 const reflect = (C, props) => {

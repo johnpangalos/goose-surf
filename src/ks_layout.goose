@@ -681,7 +681,10 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP { k = BX_GROUP; }
     es.boxes[b].kind = k as u8;
     es.boxes[b].inl = inl;
-    if inl && is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) { es.boxes[b].inl = false; if k == BX_INLINE { es.boxes[b].kind = BX_BLOCK as u8; } }
+    if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) {
+        es.boxes[b].inl = false;
+        if k == BX_INLINE || k == BX_ROW || k == BX_GROUP || k == BX_TABLE { es.boxes[b].kind = BX_BLOCK as u8; }
+    }
     let pos = s_kw(es, st, X_POSITION);
     if pos == W_ABSOLUTE { es.boxes[b].out = 3; }
     else if pos == W_FIXED { es.boxes[b].out = 4; }
@@ -714,7 +717,8 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let disp = s_kw(es, st, X_DISPLAY);
     let _p = pst;
     if disp == W_NONE { return; }
-    if disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP {
+    if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) &&
+        !(is_el(es, c, A_LEGEND) && pb >= 0 && is_el(es, es.boxes[pb].node, A_FIELDSET)) {
         if pb < 0 { return; }
         let b = box_new(es, pb, c, st, BX_COL);
         es.nodes[c].box = b as i32;
@@ -1068,6 +1072,7 @@ fn wrap_runs(es: Es&, b: i64, mode: i64) {
 fn table_part(es: const Es&, b: i64) -> i64 {
     let kind = es.boxes[b].kind;
     if es.boxes[b].out != 0 || es.boxes[b].anon && kind != BX_ROW || kind == BX_TEXT { return 0; }
+    if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) { return 0; }
     if kind == BX_ROW { return 2; }
     if kind == BX_GROUP { return 3; }
     if kind == BX_COL { return 5; }

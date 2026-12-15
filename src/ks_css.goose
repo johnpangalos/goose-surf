@@ -6693,12 +6693,6 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         style_blockify(es, st);
     }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
-    // A legend is blockified in both cascades. Generated children
-    // share its node id but keep their own display type.
-    if es.nodes[n].name == A_LEGEND && es.nodes[n].ns == 0 &&
-        (es.styles[st].parent < 0 || es.styles[es.styles[st].parent].node != n) {
-        style_blockify(es, st);
-    }
     if es.styles[st].parent < 0 {
         style_blockify(es, st);
         if s_kw(es, st, X_DISPLAY) == W_CONTENTS { es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK); }

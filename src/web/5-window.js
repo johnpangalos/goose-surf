@@ -265,29 +265,64 @@ expose('close', function () {
   $.post('close', '{}');
 });
 // Another page's window, as far as a page in another process can see it.
+const CROSS_SAFE = new Set(['window', 'self', 'frames', 'parent', 'top', 'location', 'closed', 'opener', 'close', 'focus', 'blur', 'postMessage', 'length', 'then', Symbol.toStringTag, Symbol.hasInstance]);
 const otherWindow = (id, url, w = {}) => {
   Object.setPrototypeOf(w, Window.prototype);
   const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
   const go = (u, replace = false) => {
     if (id.startsWith('popup:')) checkPopupNavigation(G);
-    tell('navigate', { url: new URL(str(u), K.baseURL()).href, replace });
+    if (K.sandbox) {
+      if (id === 'top' || (id === 'parent' && K.top() === windowFor('parent', ''))) {
+        if (!K.may('top-navigation') && !(K.may('top-navigation-by-user-activation') && K.userActivation?.isActive)) {
+          fail('SecurityError', 'The frame attempting navigation of the top-level window is sandboxed without allow-top-navigation.');
+        }
+      } else if (id === 'parent' || id === 'opener') {
+        fail('SecurityError', 'The frame attempting navigation is sandboxed.');
+      }
+    }
+    tell('navigate', { url: new URL(str(u), K.baseURL()).href, replace, userActivation: !!K.userActivation?.isActive });
   };
-  const loc = {
+  const loc = new Proxy({
     get href() {
       if (inside) fail('SecurityError', 'Cannot read the location of a cross-origin frame');
       return url;
     },
     set href(v) { go(v); }, assign(v) { go(v); }, replace(v) { go(v, true); },
     reload() { tell('reload'); }, toString() { return this.href; },
-  };
+  }, {
+    get(t, k, r) {
+      if (k === 'href' || k === 'assign' || k === 'replace' || k === 'reload' || k === 'toString' || k === 'valueOf' || typeof k === 'symbol') return Reflect.get(t, k, r);
+      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+    },
+    set(t, k, v, r) {
+      if (k === 'href') { go(v); return true; }
+      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+    },
+  });
   Object.defineProperties(w, {
     location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: /^(opener|parent|top)$/.test(id) ? null : G, writable: true, configurable: true },
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
+    length: { get: () => 0, configurable: true },
     postMessage: { value(message, options) { const [target, transfer] = postArgs(arguments); tell('message', { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: K.originHere(), targetOrigin: target }); } },
   });
   const inside = id.startsWith('frame:');
-  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (!inside || n === 'window' || n === 'self' || n === 'frames' ? w : n === 'parent' ? G : K.top()), configurable: true });
-  return w;
+  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (n === 'window' || n === 'self' || n === 'frames' ? w : n === 'top' ? (inside ? K.top() : windowFor('top', '')) : inside ? G : id === 'parent' ? windowFor('top', '') : w), configurable: true });
+  return new Proxy(w, {
+    get(t, k) {
+      if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return Reflect.get(t, k, t);
+      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+    },
+    set(t, k, v) {
+      if (k === 'location') { go(v); return true; }
+      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+    },
+    getOwnPropertyDescriptor(t, k) {
+      if (CROSS_SAFE.has(k)) return Reflect.getOwnPropertyDescriptor(t, k);
+      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+    },
+    defineProperty() { fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`); },
+    deleteProperty() { fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`); },
+  });
 };
 K.gone = new Set(); // windows that have closed
 const windows = new Map();
@@ -1791,6 +1826,7 @@ K.start = (url, html, o) => {
     hide(s, STORE_LOCAL, kind);
     Object.defineProperty(Object.getPrototypeOf(s), STORE_LOCAL, { value: '', writable: true, configurable: true });
   }
+  K.fullscreenAllowed = o.fullscreenAllowed !== undefined ? !!o.fullscreenAllowed : (!embedder ? true : embedder.fullscreenAllowed !== false && (typeof o.allow === 'string' ? !/\bfullscreen\s+'none'/i.test(o.allow) : true));
   if (o.toolsMeta) K.setToolMeta?.(o.toolsMeta);
   else if (embedder && !localPopup) {
     let allowOk = embedder.toolsAllowed !== false;

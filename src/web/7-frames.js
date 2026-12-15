@@ -19,7 +19,7 @@ const FRAMES_GONE = $.symbol('frames gone');
 const frameView = (n, win) => {
   const f = frameOf(n);
   if (!f || K.left) return null;
-  if (!f.place) return win ? windowFor(`frame:${K.frameKey(n)}`, n.src) : null;
+  if (!f.place || f.remote) return win ? windowFor(`frame:${K.frameKey(n)}`, n.src) : null;
   fillFrame(f);
   return win ? f.win : f.inner ? f.inner.document : null;
 };
@@ -36,7 +36,7 @@ const fillFrame = f => {
   f.inner = $.realm(f.place, f.size);
   const srcAttr = $.attr(f.el, 'src');
   const initialPending = srcAttr !== null && srcAttr.trim() !== '' && !/^about:blank(?:#|$)/i.test(srcAttr.trim());
-  f.inner.start('about:blank', '', { tabHistory:K.tabHistory, frame: { name: frameName(f.el) }, sandbox: sandboxed(f.el), allow: $.attr(f.el, 'allow'), initialPending });
+  f.inner.start('about:blank', '', { tabHistory:K.tabHistory, frame: { name: frameName(f.el) }, sandbox: sandboxed(f.el), allow: $.attr(f.el, 'allow'), allowfullscreen: $.attr(f.el, 'allowfullscreen') !== null, initialPending });
   f.inner.boot();
   f.inner.readyState = 'complete';
 };
@@ -127,7 +127,7 @@ K.frameRemote = key => {
   f.remote = true; f.inner = null;
   $.realmGone(f.place);
   $.wipe(f.win);
-  windowFor(`frame:${key}`, f.el.src, f.win);
+  f.win = windowFor(`frame:${key}`, f.el.src, f.win);
 };
 // This document goes away.
 K.leave = () => {
@@ -226,7 +226,7 @@ const loadFrame = (n, url, html, o, quiet) => {
   // the empty document a frame starts with is there at once
   const blank = first && !o?.object && f.place && html === null && url === 'about:blank';
   if (!blank && !f.loading && !quiet) { f.loading = true; K.pending++; }
-  $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), allow: $.attr(n, 'allow'), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height, zoom, hidden }));
+  $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), allow: $.attr(n, 'allow'), allowfullscreen: $.attr(n, 'allowfullscreen') !== null, key, url, html, place: f.place, first, ...o, name: frameName(n), width, height, zoom, hidden }));
   if (blank && !quiet) fireSimple(n, 'load');
 };
 // Frames with loading=lazy, which load once they are near what is shown.
@@ -247,9 +247,28 @@ K.frameDue = n => {
   if (!lazyFrames.has(n) || lc($.attr(n, 'loading') || '') === 'lazy') return;
   frameNow(n);
 };
+const runJSFrame = (n, code, quiet = false) => {
+  const initial = !K.frameKey(n);
+  const blocked = !K.inlineAllowed();
+  if (initial) loadFrame(n, 'about:blank', null, {uncommitted:blocked}, true);
+  if (blocked) return;
+  const f = frameOf(n);
+  if (f && f.place && !f.remote) {
+    fillFrame(f);
+    if (!quiet) { f.loading = true; K.pending++; }
+    f.inner.runURL(code, !quiet);
+  }
+};
 const frameNow = n => {
   const pending = lazyFrames.get(n);
-  if (pending) loadFrame(n, pending.url, pending.html, null, true);
+  if (!pending) return;
+  if (pending.html === null && pending.url.startsWith('javascript:')) {
+    lazyFrames.delete(n);
+    lazyWatch?.unobserve(n);
+    runJSFrame(n, pending.url, false);
+    return;
+  }
+  loadFrame(n, pending.url, pending.html, null, true);
 };
 const frameLater = (n, url, html) => {
   // Resolve the source when it is assigned. A later change of the
@@ -379,24 +398,15 @@ K.frameChanged = n => {
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
   // Use the owning document’s query encoding, just as the src getter does.
   let url = (src && resolved(src, n)) || 'about:blank';
-  const code = html === null && url.startsWith('javascript:') ? url : null;
-  if (code) {
-    const initial = !K.frameKey(n);
-    const blocked = !K.inlineAllowed();
-    if (initial) loadFrame(n, 'about:blank', null, {uncommitted:blocked}, true);
-    if (blocked) return;
-    const f = frameOf(n);
-    if (f && f.place && !f.remote) {
-      fillFrame(f);
-      if (initial) { f.loading = true; K.pending++; }
-      f.inner.runURL(code, initial);
-    }
-    return;
-  }
   if (html !== null) url = 'about:srcdoc';
   if (lc($.attr(n, 'loading') || '') === 'lazy' && K.may('scripts')) {
     if (!K.frameKey(n)) loadFrame(n, 'about:blank', null, null, true);
     frameLater(n, url, html);
+    return;
+  }
+  const code = html === null && url.startsWith('javascript:') ? url : null;
+  if (code) {
+    runJSFrame(n, code, false);
     return;
   }
   loadFrame(n, url, html, null);

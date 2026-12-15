@@ -98,6 +98,7 @@ export class Frame {
         const tokens = words.slice(1);
         const srcMatches = () => {
           if (!this.srcAttr || /^about:/i.test(this.srcAttr)) return /^about:/i.test(this.url);
+          if (this.srcAttr === this.url) return true;
           try { return new URL(this.srcAttr, this.parent.site).origin === this.origin && this.origin !== 'null'; } catch { return false; }
         };
         if (!tokens.length) return srcMatches() || /^about:/i.test(this.url);
@@ -112,6 +113,49 @@ export class Frame {
         return false;
       }
     }
+    return this.originKey === this.parent.originKey;
+  }
+  #evalFullscreenAllowed(policyHeaders = []) {
+    for (const raw of policyHeaders) {
+      for (const item of raw.split(',')) {
+        const m = /^\s*fullscreen\s*=\s*(.*)$/i.exec(item);
+        if (!m) continue;
+        const rhs = m[1].trim();
+        if (rhs === '()') return false;
+        if (rhs === '*') continue;
+        const inner = rhs.replace(/^\(|\)$/g, '').trim();
+        if (!inner) return false;
+        const parts = inner.split(/\s+/);
+        const ok = parts.some(p => p === '*' || p === 'self' || p.replace(/^"|"$/g, '') === this.origin);
+        if (!ok) return false;
+      }
+    }
+    if (this.main) return true;
+    if (!this.parent.fullscreenAllowed) return false;
+    const allow = this.allowAttr;
+    if (allow !== null && allow !== undefined) {
+      for (const dir of String(allow).split(';')) {
+        const words = dir.trim().split(/\s+/).filter(Boolean);
+        if (!words.length || words[0].toLowerCase() !== 'fullscreen') continue;
+        const tokens = words.slice(1);
+        const srcMatches = () => {
+          if (!this.srcAttr || /^about:/i.test(this.srcAttr)) return /^about:/i.test(this.url);
+          if (this.srcAttr === this.url) return true;
+          try { return new URL(this.srcAttr, this.parent.site).origin === this.origin && this.origin !== 'null'; } catch { return false; }
+        };
+        if (!tokens.length) return srcMatches() || /^about:/i.test(this.url);
+        if (tokens.includes('*')) return true;
+        for (const tok of tokens) {
+          const low = tok.toLowerCase();
+          if (low === "'none'") return false;
+          if (low === "'self'" && this.originKey === this.parent.originKey) return true;
+          if (low === "'src'" && srcMatches()) return true;
+          try { if (this.origin !== 'null' && new URL(tok).origin === this.origin) return true; } catch {}
+        }
+        return false;
+      }
+    }
+    if (this.allowFullscreenAttr) return true;
     return this.originKey === this.parent.originKey;
   }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
@@ -439,7 +483,7 @@ export class Frame {
   #toWindow({ to, type, ...data }) {
     const other = this.#windowAt(to);
     if (!other || other.closed) return;
-    if (type === 'navigate' && !this.#mayNavigate(other)) return;
+    if (type === 'navigate' && !this.#mayNavigate(other, !!data.userActivation)) return;
     if (type === 'navigate') this.#soon(() => {
       if (!other.#fragment(data.url, data.replace))
         other.navigate(data.url, { source:this.site, replace:data.replace || !other.base }).catch(() => {});
@@ -449,13 +493,14 @@ export class Frame {
     else if (type === 'message') other.windowEvent(this, { type, ...data });
   }
   // May this document navigate the other's window?
-  #mayNavigate(other) {
+  #mayNavigate(other, userActivation = false) {
     if (!this.sandbox) return true;
     for (let f = other; f; f = f.parent) if (f === this) return true;
     if (other.page !== this.page) return other.page.openerFrame === this && this.allows('popups');
-    return other.main && this.allows('top-navigation');
+    if (other.main && (this.allows('top-navigation') || (userActivation && this.allows('top-navigation-by-user-activation')))) return true;
+    return false;
   }
-  #frame({ key, url, html, place, first, uncommitted, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, allow, mime, method, body, contentType }) {
+  #frame({ key, url, html, place, first, uncommitted, fromInitial, replace, object, name, width, height, zoom, hidden, sandbox, allow, allowfullscreen, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, place });
@@ -466,6 +511,7 @@ export class Frame {
     if (width !== undefined) child.size = { width, height, zoom, hidden };
     if (sandbox !== undefined) { child.ownSandbox = sandbox; child.flags = bothAllow(this.sandbox, sandbox); }
     if (allow !== undefined) child.allowAttr = allow;
+    if (allowfullscreen !== undefined) child.allowFullscreenAttr = !!allowfullscreen;
     child.srcAttr = url;
     if (html !== null && html !== undefined) child.load({ url, html, mime, replace });
     else if (url === 'about:blank') child.load({ url, html: '', uncommitted, keep: first && !object && !!place, replace });
@@ -771,6 +817,7 @@ export class Frame {
     this.sandbox = sandbox;
     this.#start();
     this.toolsAllowed = this.#evalToolsAllowed(permPolicy);
+    this.fullscreenAllowed = this.#evalFullscreenAllowed(permPolicy);
     this.#lifecycle = [];
     this.#initialBlank = keep;
     this.#uncommitted = uncommitted;
@@ -798,7 +845,7 @@ export class Frame {
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
-        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated,
+        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed,
         type: mime, charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&
