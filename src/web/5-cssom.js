@@ -874,7 +874,7 @@ class CSSStyleSheet extends StyleSheet {
   removeRule(i = 0) { this.deleteRule(i); }
   replaceSync(t) { need(1, arguments, "'replaceSync' on 'CSSStyleSheet'"); const d = shBrand(this); if (!d.made) fail('NotAllowedError', "Failed to execute 'replaceSync' on 'CSSStyleSheet': Can't call replaceSync on non-constructed CSSStyleSheets."); mutable(this, 'replaceSync'); this._replace(str(t)); }
   replace(t) { try { need(1, arguments, "'replace' on 'CSSStyleSheet'"); t = str(t); const d = shBrand(this); if (!d.made) fail('NotAllowedError', "Failed to execute 'replace' on 'CSSStyleSheet': Can't call replace on non-constructed CSSStyleSheets."); mutable(this, 'replace'); d.replacing = true; return Promise.resolve().then(() => { d.replacing = false; this._replace(t); return this; }); } catch (e) { return Promise.reject(e); } }
-  _replace(t) { const d = this[SH]; d.rules = null; d.text = t; const l = sheetRules(this); const k = l.filter(r => !(r instanceof CSSImportRule)); if (k.length !== l.length) { d.rules = k; sheetChanged(this); return; } syncAdopted(); readFonts(this, t, d.base); $.touch(); }
+  _replace(t) { const d = this[SH]; d.rules = null; d.text = t; d.revision = (d.revision || 0) + 1; const l = sheetRules(this); const k = l.filter(r => !(r instanceof CSSImportRule)); if (k.length !== l.length) { d.rules = k; sheetChanged(this); return; } syncAdopted(); readFonts(this, t, d.base); $.touch(); }
 }
 hide(CSSStyleSheet.prototype, '_replace', CSSStyleSheet.prototype._replace);
 tag(CSSStyleSheet, 'CSSStyleSheet');
@@ -911,11 +911,393 @@ K.checkSheet = (root, sheet) => {
   if (!data.made || data.createdIn !== (root.ownerDocument || root))
     fail('NotAllowedError', 'Only stylesheets constructed in this document can be adopted');
 };
-// Constructed sheets are mirrored into one hidden <style> holder.
-const syncAdopted = () => { for (const r of K.adopters) $.adopted(r[ADOPTED].filter(s => s && !s.disabled).map(s => { const m = s.media.mediaText; const t = lowered(absoluteURLs(s[SH].text, s[SH].base)); return m ? `@media ${m} {\n${t}\n}` : t; }).join('\n'), r); };
+// Constructed and inspector sheets are mirrored into one hidden <style> holder.
+const inspectorSheets = [];
+const syncAdopted = () => {
+  const roots = new Set(K.adopters);
+  if (inspectorSheets.length) roots.add(document);
+  for (const r of roots) {
+    const list = [...(r[ADOPTED] || []), ...(r === document ? inspectorSheets : [])];
+    $.adopted(list.filter(s => s && !s.disabled).map(s => { const m = s.media.mediaText; const t = lowered(absoluteURLs(s[SH].text, s[SH].base)); return m ? `@media ${m} {\n${t}\n}` : t; }).join('\n'), r);
+  }
+};
 // Inspect the authored text. A CSSOM edit can change the rule tree
 // without changing the source text of a style element.
-let observed = null, serial = 0;
+let observed = null, serial = 0, uaParsedCache = null;
+const lineTable = text => {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\n') starts.push(i + 1);
+    else if (text[i] === '\r') { if (text[i + 1] === '\n') i++; starts.push(i + 1); }
+  }
+  return starts;
+};
+const posToLC = (starts, pos) => {
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= pos) lo = mid; else hi = mid - 1; }
+  return [lo, pos - starts[lo]];
+};
+const lcToPos = (starts, len, line, col) => {
+  if (line < 0) return 0;
+  if (line >= starts.length) return len;
+  return Math.min(len, starts[line] + Math.max(0, col));
+};
+const makeRange = (starts, a, b) => {
+  const [startLine, startColumn] = posToLC(starts, a);
+  const [endLine, endColumn] = posToLC(starts, b);
+  return { startLine, startColumn, endLine, endColumn };
+};
+const skipWsComments = (text, i, end) => {
+  while (i < end) {
+    const c = text[i];
+    if (c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f') { i++; continue; }
+    if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 || e + 2 > end ? end : e + 2; continue; }
+    break;
+  }
+  return i;
+};
+const trimSpan = (text, a, b) => {
+  a = skipWsComments(text, a, b);
+  while (b > a) {
+    const c = text[b - 1];
+    if (c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f') { b--; continue; }
+    if (b >= a + 2 && text[b - 2] === '*' && c === '/') {
+      const s = text.lastIndexOf('/*', b - 2);
+      if (s >= a) { b = s; continue; }
+    }
+    break;
+  }
+  return [a, b];
+};
+// Scan a declaration/nested-rule body with exact character offsets.
+const scanBodyOffsets = (text, start, end, onDecl, onRule) => {
+  let i = start;
+  while (i < end) {
+    i = skipWsComments(text, i, end);
+    if (i >= end) break;
+    if (text[i] === ';') { i++; continue; }
+    const s = i, at = text[i] === '@';
+    let d = 0, colon = -1, sep = -1;
+    for (; i < end; i++) {
+      const x = text[i];
+      if (x === '\\') { i++; continue; }
+      if (x === '"' || x === "'") { for (i++; i < end && text[i] !== x && text[i] !== '\n'; i++) if (text[i] === '\\') i++; continue; }
+      if (x === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? end : e + 1; continue; }
+      if (x === '(' || x === '[') d++;
+      else if (x === ')' || x === ']') { if (d) d--; }
+      else if (x === ':' && !d && !at && colon < 0) colon = i;
+      else if (x === '{' && !d) { sep = i; break; }
+      else if (x === ';' && !d) { sep = i; break; }
+    }
+    if (sep >= 0 && text[sep] === '{') {
+      const close = Math.min(end, DECLS.blockEnd(text, sep));
+      if (onRule) onRule(s, sep, sep + 1, close);
+      i = close + 1;
+    } else {
+      const declEnd = sep >= 0 ? sep + 1 : end;
+      const valEnd = sep >= 0 ? sep : end;
+      if (at) {
+        if (onRule) onRule(s, valEnd, -1, -1);
+      } else if (colon > s && onDecl) {
+        onDecl(s, colon, valEnd, declEnd);
+      }
+      i = declEnd;
+    }
+  }
+};
+const parseDeclListInspect = (text, bodyStart, bodyEnd, starts, declSpans) => {
+  const cssProperties = [], shorthandEntries = [], longhandSeen = new Map();
+  const addDecl = (s, colon, valEnd, declEnd) => {
+    const rawName = DECLS.strip(text.slice(s, colon)).trim();
+    if (!rawName) return;
+    const propName = rawName.startsWith('--') ? rawName : lc(rawName);
+    let rawVal = DECLS.strip(text.slice(colon + 1, valEnd)).trim();
+    let imp = false;
+    const im = /!\s*important\s*$/i.exec(rawVal);
+    if (im) { imp = true; rawVal = rawVal.slice(0, im.index).trim(); }
+    const tmp = new Map();
+    DECLS.declare(tmp, propName, rawVal, imp, true, true);
+    const parsedOk = tmp.size > 0;
+    const rawText = text.slice(s, declEnd);
+    const range = makeRange(starts, s, declEnd);
+    const valStr = imp ? rawVal + ' !important' : rawVal;
+    const propObj = { name: propName, value: valStr, ...(imp ? { important: true } : {}), implicit: false, text: rawText, disabled: false, parsedOk, range };
+    cssProperties.push(propObj);
+    if (parsedOk && CSSP.SHORTS.has(propName)) {
+      shorthandEntries.push({ name: propName, value: rawVal, ...(imp ? { important: true } : {}) });
+      for (const [lh, entry] of tmp) {
+        const lv = entry.v;
+        longhandSeen.set(lh, { name: lh, value: imp ? lv + ' !important' : lv, ...(imp ? { important: true } : {}), implicit: true });
+      }
+    } else if (parsedOk) {
+      longhandSeen.delete(propName);
+    }
+  };
+  if (declSpans) {
+    for (const [s, colon, valEnd, declEnd] of declSpans) addDecl(s, colon, valEnd, declEnd);
+  } else {
+    scanBodyOffsets(text, bodyStart, bodyEnd, addDecl, null);
+  }
+  for (const lh of longhandSeen.values()) cssProperties.push(lh);
+  return { cssProperties, shorthandEntries, range: makeRange(starts, bodyStart, bodyEnd) };
+};
+K.inspectDeclBlock = (text, start, end) => {
+  const starts = lineTable(text);
+  return parseDeclListInspect(text, start, end, starts, null);
+};
+const splitSelectorsWithRanges = (text, headStart, headEnd, starts) => {
+  const [a0, b0] = trimSpan(text, headStart, headEnd);
+  const raw = text.slice(a0, b0);
+  const out = [];
+  let s = a0, d = 0;
+  for (let i = a0; i <= b0; i++) {
+    const x = i < b0 ? text[i] : ',';
+    if (i < b0) {
+      if (x === '\\') { i++; continue; }
+      if (x === '"' || x === "'") { for (i++; i < b0 && text[i] !== x && text[i] !== '\n'; i++) if (text[i] === '\\') i++; continue; }
+      if (x === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? b0 : e + 1; continue; }
+      if (x === '(' || x === '[') { d++; continue; }
+      if (x === ')' || x === ']') { if (d) d--; continue; }
+    }
+    if (x === ',' && !d) {
+      const [sa, sb] = trimSpan(text, s, i);
+      if (sb > sa) out.push({ text: DECLS.strip(text.slice(sa, sb)).trim(), range: makeRange(starts, sa, sb) });
+      s = i + 1;
+    }
+  }
+  return { text: DECLS.strip(raw).trim(), selectors: out };
+};
+const nestExpand = (parentSel, childSel) => {
+  if (!parentSel) return childSel;
+  const p = parentSel.includes(',') ? `:is(${parentSel})` : parentSel;
+  if (childSel.includes('&')) return childSel.replace(/&/g, p);
+  if (/^[>+~]/.test(childSel)) return `${p} ${childSel}`;
+  return `${p} ${childSel}`;
+};
+const parseScopePrelude = prelude => {
+  const s = prelude.trim();
+  let start = '', end = '', i = 0;
+  if (s[0] === '(') {
+    let d = 0, j = 0;
+    for (; j < s.length; j++) { if (s[j] === '(') d++; else if (s[j] === ')') { d--; if (!d) break; } }
+    start = s.slice(1, j).trim();
+    i = j + 1;
+  }
+  const rest = s.slice(i).trim();
+  const m = /^to\s*\(([\s\S]*)\)$/i.exec(rest);
+  if (m) end = m[1].trim();
+  return { start, end };
+};
+const parseSheetInspect = (text, root, ownerNode, isUa, layerOrder, anonCounter) => {
+  const starts = lineTable(text);
+  const rules = [];
+  const registerLayer = name => {
+    if (!layerOrder.has(name)) layerOrder.set(name, layerOrder.size);
+    return layerOrder.get(name);
+  };
+  const visitBlock = (lo, hi, ctx, inStyleRule) => {
+    let decls = [];
+    const flushNestedDecls = () => {
+      if (!decls.length || !ctx.parentSel) { decls = []; return; }
+      const d0 = decls[0][0], d1 = decls[decls.length - 1][3];
+      const styleInfo = parseDeclListInspect(text, d0, d1, starts, decls);
+      const selParts = ctx.parentSelectors.map(s => ({ text: s.text, range: s.range }));
+      rules.push({
+        selectorList: { text: ctx.parentSel, selectors: selParts },
+        expandedSelectors: selParts.map(s => s.text),
+        styleInfo, cssText: text.slice(d0, d1).trim(),
+        media: ctx.media, supports: ctx.supports, containers: ctx.containers,
+        scopes: ctx.scopes, layers: ctx.layers, layerRank: ctx.layerRank,
+        nestingSelectors: ctx.nesting, root, isUa,
+      });
+      decls = [];
+    };
+    const handleRule = (hs, he, bs, be, rctx) => {
+      const [ha, hb] = trimSpan(text, hs, he);
+      if (hb <= ha) return;
+      const head = text.slice(ha, hb);
+      if (head[0] === '@') {
+        const m = /^@(-?[a-zA-Z_][-\w]*)/.exec(head);
+        if (!m) return;
+        const atName = lc(m[1]);
+        const prelude = DECLS.strip(head.slice(m[0].length)).trim();
+        const atRange = makeRange(starts, ha, hb);
+        if (atName === 'layer') {
+          if (bs < 0) {
+            for (const part of prelude.split(',')) {
+              const nm = part.trim();
+              if (nm) registerLayer(rctx.layerPrefix ? rctx.layerPrefix + '.' + nm : nm);
+            }
+            return;
+          }
+          const full = prelude ? (rctx.layerPrefix ? rctx.layerPrefix + '.' + prelude : prelude)
+            : (rctx.layerPrefix ? rctx.layerPrefix + '.' : '') + '__anon_' + (++anonCounter.n);
+          const rank = registerLayer(full);
+          const nextLayers = [...rctx.layers, { text: prelude, range: atRange }];
+          visitBlock(bs, be, { ...rctx, layerPrefix: full, layerRank: rank, layers: nextLayers }, !!rctx.parentSel);
+          return;
+        }
+        if (bs < 0) return;
+        if (atName === 'media') {
+          if (!$.media(prelude)) return;
+          visitBlock(bs, be, { ...rctx, media: [...rctx.media, { text: prelude, source: 'mediaRule', range: atRange }] }, !!rctx.parentSel);
+        } else if (atName === 'supports') {
+          if (!supportsText(prelude, text)) return;
+          visitBlock(bs, be, { ...rctx, supports: [...rctx.supports, { text: prelude, active: true, range: atRange }] }, !!rctx.parentSel);
+        } else if (atName === 'container') {
+          const T = CSSV.tokenize(prelude);
+          let cname = '';
+          if (T[0] && T[0].t === 'i' && T[0].l !== 'not') cname = T[0].v;
+          visitBlock(bs, be, { ...rctx, containers: [...rctx.containers, { text: prelude, name: cname || undefined, range: atRange }] }, !!rctx.parentSel);
+        } else if (atName === 'scope') {
+          const sp = parseScopePrelude(prelude);
+          visitBlock(bs, be, { ...rctx, scopes: [...rctx.scopes, { text: prelude, start: sp.start, end: sp.end, owner: ownerNode, range: atRange }] }, !!rctx.parentSel);
+        } else if (atName === 'starting-style') {
+          visitBlock(bs, be, rctx, !!rctx.parentSel);
+        }
+        return;
+      }
+      if (bs < 0) return;
+      const selectorList = splitSelectorsWithRanges(text, ha, hb, starts);
+      if (!selectorList.selectors.length) return;
+      const expandedSelectors = selectorList.selectors.map(s => nestExpand(rctx.parentSel, s.text));
+      const ownDecls = [];
+      const childItems = [];
+      let sawChild = false;
+      const trail = [];
+      scanBodyOffsets(text, bs, be, (s, colon, ve, de) => {
+        if (!sawChild) ownDecls.push([s, colon, ve, de]);
+        else trail.push([s, colon, ve, de]);
+      }, (c0, c1, c2, c3) => {
+        if (trail.length) childItems.push({ kind: 'decls', spans: trail.splice(0) });
+        sawChild = true;
+        childItems.push({ kind: 'rule', c0, c1, c2, c3 });
+      });
+      if (trail.length) childItems.push({ kind: 'decls', spans: trail.splice(0) });
+      const styleInfo = parseDeclListInspect(text, bs, be, starts, ownDecls);
+      const cssText = ownDecls.length ? text.slice(ownDecls[0][0], ownDecls[ownDecls.length - 1][3]).trim() : '';
+      rules.push({
+        selectorList, expandedSelectors, styleInfo, cssText,
+        media: rctx.media, supports: rctx.supports, containers: rctx.containers,
+        scopes: rctx.scopes, layers: rctx.layers, layerRank: rctx.layerRank,
+        nestingSelectors: rctx.nesting, root, isUa,
+      });
+      if (childItems.length) {
+        const subCtx = {
+          ...rctx,
+          parentSel: expandedSelectors.join(', '),
+          parentSelectors: selectorList.selectors,
+          nesting: [...rctx.nesting, selectorList.text],
+        };
+        for (const ch of childItems) {
+          if (ch.kind === 'decls') {
+            const d0 = ch.spans[0][0], d1 = ch.spans[ch.spans.length - 1][3];
+            const si = parseDeclListInspect(text, d0, d1, starts, ch.spans);
+            rules.push({
+              selectorList, expandedSelectors, styleInfo: si, cssText: text.slice(d0, d1).trim(),
+              media: rctx.media, supports: rctx.supports, containers: rctx.containers,
+              scopes: rctx.scopes, layers: rctx.layers, layerRank: rctx.layerRank,
+              nestingSelectors: rctx.nesting, root, isUa,
+            });
+          } else {
+            handleRule(ch.c0, ch.c1, ch.c2, ch.c3, subCtx);
+          }
+        }
+      }
+    };
+    scanBodyOffsets(text, lo, hi,
+      inStyleRule ? (s, colon, ve, de) => { decls.push([s, colon, ve, de]); } : null,
+      (hs, he, bs, be) => {
+        if (decls.length) flushNestedDecls();
+        handleRule(hs, he, bs, be, ctx);
+      });
+    if (decls.length) flushNestedDecls();
+  };
+  visitBlock(0, text.length, {
+    parentSel: '', parentSelectors: [], nesting: [],
+    media: [], supports: [], containers: [], scopes: [],
+    layers: [], layerPrefix: '', layerRank: 1e9,
+  }, false);
+  return rules;
+};
+const collectAllRoots = () => {
+  const roots = [document];
+  const stack = [document];
+  while (stack.length) {
+    const n = stack.pop();
+    if ($.kind(n) === 1) {
+      const sh = $.shadow(n, false);
+      if (sh) { roots.push(sh); stack.push(sh); }
+    }
+    for (let c = $.first(n); c; c = $.next(c)) stack.push(c);
+  }
+  return roots;
+};
+const collectSheetEntries = () => {
+  const out = new Map();
+  const addWithImports = (s, root, origin = 'regular') => {
+    if (!s || out.has(s)) return;
+    out.set(s, { root, origin });
+    try {
+      for (const r of sheetRules(s)) {
+        if (r instanceof CSSImportRule && r.styleSheet) addWithImports(r.styleSheet, root, origin);
+      }
+    } catch {}
+  };
+  for (const root of collectAllRoots()) {
+    for (const s of styleSheetsOf(root)) addWithImports(s, root, 'regular');
+    for (const s of (root[ADOPTED] || [])) addWithImports(s, root, 'regular');
+  }
+  for (const s of inspectorSheets) addWithImports(s, document, 'inspector');
+  return out;
+};
+const applySheetEditText = (sheet, entry, newText) => {
+  const d = sheet[SH];
+  entry.text = newText;
+  entry.current = newText;
+  d.rules = null;
+  d.src = null;
+  d.revision = (d.revision || 0) + 1;
+  entry.revision = d.revision;
+  if (d.rule) {
+    const o = ownerOf(sheet);
+    if (o) {
+      if (!o[IMPORTS]) hide(o, IMPORTS, new Map());
+      o[IMPORTS].set(d.href, newText);
+      const topSheet = sheetOf(o);
+      if (topSheet) {
+        const parentText = sheetSource(topSheet);
+        const turn = hide(o, IMPORTED, ++importSeq);
+        giveText(o, parentText);
+        if (/@import/i.test(parentText)) {
+          // Rebuild combined native text synchronously using cached imports map.
+          const inlineImports = (src, seen) => src.replace(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^)\s;]+))\s*\)?([^;]*);/gi, (m, u1, u2, u3, media) => {
+            const rawUrl = u1 || u2 || u3;
+            let resolved;
+            try { resolved = new URL(rawUrl, K.baseURL()).href; } catch { return ''; }
+            if (seen.has(resolved)) return '';
+            seen.add(resolved);
+            const impText = o[IMPORTS]?.get(resolved);
+            if (impText == null) return m;
+            const body = inlineImports(impText, seen);
+            const mt = (media || '').trim();
+            return mt ? `@media ${mt} {\n${body}\n}` : body;
+          });
+          if (o[IMPORTED] === turn) giveText(o, inlineImports(parentText, new Set()), parentText);
+        }
+      }
+    }
+  } else if (d.owner) {
+    entry.edited = true;
+    writeSheet(sheet, newText);
+  } else {
+    d.text = newText;
+    syncAdopted();
+    readFonts(sheet, newText, d.base || K.baseURL());
+  }
+  $.touch();
+  $.post('sheet', JSON.stringify({ event: 'Changed', id: entry.id }));
+};
 const inspectSheets = {
   watch(enabled) {
     observed = enabled ? new Map() : null;
@@ -925,86 +1307,267 @@ const inspectSheets = {
     if (observed) for (const entry of observed.values()) if (entry.id === id) return entry.text;
     return null;
   },
+  byId(id) {
+    if (observed) for (const [sheet, entry] of observed) if (entry.id === id) return [sheet, entry];
+    return null;
+  },
   refresh() {
     if (!observed) return;
-    const sheets = new Set([...styleSheetsOf(document), ...(document[ADOPTED] || [])]);
-    const remove = (s,entry) => {
+    const found = collectSheetEntries();
+    const remove = (s, entry) => {
       observed.delete(s);
-      $.post('sheet', JSON.stringify({event:'Removed',id:entry.id}));
+      $.post('sheet', JSON.stringify({ event: 'Removed', id: entry.id }));
     };
-    for (const [s,entry] of observed) if (!sheets.has(s)) remove(s,entry);
-    for (const s of sheets) {
+    for (const [s, entry] of observed) if (!found.has(s)) remove(s, entry);
+    for (const [s, meta] of found) {
       const d = s[SH], n = d.owner, inline = n && $.name(n) === 'style';
-      const text = inline ? $.text(n) : sheetSource(s);
       const old = observed.get(s);
-      if (old && (old.current === text || (!inline && old.revision !== d.revision))) {
-        old.current = text;
-        if (old.revision !== d.revision) {
-          old.revision = d.revision;
-          $.post('sheet', JSON.stringify({event:'Changed',id:old.id}));
+      const domText = inline ? $.text(n) : null;
+      const rawText = inline ? (old?.edited && old.domText === domText ? old.text : domText) : sheetSource(s);
+      if (old) {
+        old.root = meta.root;
+        if (inline && old.domText !== domText) {
+          remove(s, old);
+        } else {
+          if (old.current === rawText && old.revision === d.revision) continue;
+          if (!inline || old.edited) {
+            old.current = rawText;
+            if (d.made || d.rule || old.edited) old.text = rawText;
+            old.revision = d.revision;
+            $.post('sheet', JSON.stringify({ event: 'Changed', id: old.id }));
+            continue;
+          }
+          if (old.revision !== d.revision) {
+            old.revision = d.revision;
+            $.post('sheet', JSON.stringify({ event: 'Changed', id: old.id }));
+            continue;
+          }
+          remove(s, old);
         }
-        continue;
       }
-      if (old) remove(s,old);
       const id = ++serial;
-      observed.set(s,{id,text,current:text,revision:d.revision});
+      const text = rawText;
+      observed.set(s, { id, text, current: text, domText, revision: d.revision, root: meta.root, origin: meta.origin, edited: false });
       const lines = text.split(/\r\n?|\n/);
-      const header = {sourceURL:s.href || (inline && K.url !== 'about:blank' ? K.url : ''),
-        origin:'regular', title:s.title || '', disabled:s.disabled, isInline:!!inline && K.url !== 'about:blank',
-        isMutable:!n, isConstructed:!n, startLine:0, startColumn:0, length:text.length,
-        endLine:lines.length-1, endColumn:lines[lines.length-1].length};
+      const isConstructed = !!d.made;
+      const header = {
+        sourceURL: s.href || (inline && K.url !== 'about:blank' ? K.url : ''),
+        origin: meta.origin, title: s.title || '', disabled: s.disabled,
+        isInline: !!inline && K.url !== 'about:blank',
+        isMutable: true, isConstructed, startLine: 0, startColumn: 0, length: text.length,
+        endLine: lines.length - 1, endColumn: lines[lines.length - 1].length,
+      };
       if (n) header.ownerNode = $.backendId(n);
-      $.post('sheet', JSON.stringify({event:'Added',id,header}));
+      $.post('sheet', JSON.stringify({ event: 'Added', id, header }));
     }
-  }
+  },
+  edit(p) {
+    this.refresh();
+    const { action } = p;
+    if (action === 'forcePseudoState') {
+      const el = $.inspectedNode(p.nodeId);
+      if (!el || $.kind(el) !== 1) return { error: 'Could not find node with given id' };
+      const bits = { active: 1, focus: 2, hover: 4, visited: 8, 'focus-within': 16, 'focus-visible': 32, target: 64 };
+      let mask = 0;
+      for (const st of p.forcedPseudoClasses || []) mask |= (bits[st] || 0);
+      $.forcePseudo(el, mask);
+      return {};
+    }
+    if (action === 'createStyleSheet') {
+      const s = new CSSStyleSheet();
+      inspectorSheets.push(s);
+      syncAdopted();
+      this.refresh();
+      const entry = observed?.get(s);
+      return { id: entry?.id || 0 };
+    }
+    if (action === 'setStyleSheetText') {
+      const pair = this.byId(p.id);
+      if (!pair) return { error: 'No style sheet with given id found' };
+      applySheetEditText(pair[0], pair[1], p.text);
+      return {};
+    }
+    if (action === 'setStyleTexts') {
+      const bySheet = new Map();
+      const results = new Array(p.edits.length);
+      for (let i = 0; i < p.edits.length; i++) {
+        const ed = p.edits[i];
+        const pair = this.byId(ed.id);
+        if (!pair) return { error: 'No style sheet with given id found' };
+        if (!bySheet.has(ed.id)) bySheet.set(ed.id, { pair, items: [] });
+        bySheet.get(ed.id).items.push({ index: i, range: ed.range, text: ed.text, fullId: ed.styleSheetId });
+      }
+      for (const { pair, items } of bySheet.values()) {
+        const [sheet, entry] = pair;
+        let text = entry.text;
+        const starts = lineTable(text);
+        const mapped = items.map(it => ({
+          ...it,
+          a: lcToPos(starts, text.length, it.range.startLine, it.range.startColumn),
+          b: lcToPos(starts, text.length, it.range.endLine, it.range.endColumn),
+        }));
+        mapped.sort((x, y) => y.a - x.a || y.b - x.b);
+        const deltas = [];
+        for (const it of mapped) {
+          text = text.slice(0, it.a) + it.text + text.slice(it.b);
+          deltas.push({ index: it.index, a: it.a, len: it.text.length, oldLen: it.b - it.a, fullId: it.fullId });
+        }
+        applySheetEditText(sheet, entry, text);
+        const newStarts = lineTable(text);
+        // Compute final offsets after earlier edits shifted later ones.
+        const asc = [...deltas].sort((x, y) => x.a - y.a);
+        let shift = 0;
+        for (const d of asc) {
+          const ns = d.a + shift, ne = ns + d.len;
+          shift += d.len - d.oldLen;
+          const parsed = parseDeclListInspect(text, ns, ne, newStarts, null);
+          results[d.index] = { styleSheetId: d.fullId, cssText: text.slice(ns, ne), ...parsed };
+        }
+      }
+      return { styles: results };
+    }
+    if (action === 'setRuleSelector') {
+      const pair = this.byId(p.id);
+      if (!pair) return { error: 'No style sheet with given id found' };
+      const [sheet, entry] = pair;
+      const starts = lineTable(entry.text);
+      const a = lcToPos(starts, entry.text.length, p.range.startLine, p.range.startColumn);
+      const b = lcToPos(starts, entry.text.length, p.range.endLine, p.range.endColumn);
+      const newText = entry.text.slice(0, a) + p.selector + entry.text.slice(b);
+      applySheetEditText(sheet, entry, newText);
+      const newStarts = lineTable(newText);
+      return { selectorList: splitSelectorsWithRanges(newText, a, a + p.selector.length, newStarts) };
+    }
+    if (action === 'addRule') {
+      const pair = this.byId(p.id);
+      if (!pair) return { error: 'No style sheet with given id found' };
+      const [sheet, entry] = pair;
+      const starts = lineTable(entry.text);
+      const a = lcToPos(starts, entry.text.length, p.location.startLine, p.location.startColumn);
+      const b = lcToPos(starts, entry.text.length, p.location.endLine, p.location.endColumn);
+      const newText = entry.text.slice(0, a) + p.ruleText + entry.text.slice(b);
+      applySheetEditText(sheet, entry, newText);
+      const newStarts = lineTable(newText);
+      const brace = p.ruleText.indexOf('{');
+      const close = p.ruleText.lastIndexOf('}');
+      const headEnd = brace >= 0 ? a + brace : a + p.ruleText.length;
+      const bodyStart = brace >= 0 ? a + brace + 1 : headEnd;
+      const bodyEnd = close > brace ? a + close : bodyStart;
+      const selectorList = splitSelectorsWithRanges(newText, a, headEnd, newStarts);
+      const styleInfo = parseDeclListInspect(newText, bodyStart, bodyEnd, newStarts, null);
+      return {
+        rule: {
+          styleSheetId: p.styleSheetId,
+          selectorList,
+          origin: entry.origin || 'regular',
+          style: { styleSheetId: p.styleSheetId, cssText: newText.slice(bodyStart, bodyEnd).trim(), ...styleInfo },
+        },
+      };
+    }
+    return { error: 'Unknown CSS edit action' };
+  },
 };
-// Report authored rules from the same sheet revisions as getStyleSheetText.
-// Split only at top-level commas, preserving indices inside selector lists.
+const INSPECT_PSEUDOS = ['before', 'after', 'marker', 'backdrop', 'first-line', 'first-letter', 'selection', 'placeholder'];
+// Report authored, UA, shadow, imported, constructed, nested, scoped and
+// container-qualified rules in exact native cascade order with source ranges.
 K.matchedStyles = (el, prefix) => {
   inspectSheets.refresh();
-  const rules = [];
-  const visit = (list, styleSheetId) => {
-    for (const rule of list) {
-      if (rule instanceof CSSStyleRule) {
-        const text = rule.selectorText;
-        const selectors = CSSV.splitComma(CSSV.tokenize(text)).map(p =>
-          ({text:text.slice(p[0].s, p[p.length-1].e)}));
-        rules.push({rule,styleSheetId,selectorList:{text,selectors}});
-      } else if (rule instanceof CSSLayerBlockRule ||
-                 ((rule instanceof CSSMediaRule || rule instanceof CSSSupportsRule) && rule.matches)) {
-        visit(rule[RU].rules,styleSheetId);
-      }
-    }
-  };
-  if (observed && el.getRootNode() === document) {
-    for (const [sheet,entry] of observed) {
+  const parsedSheets = [];
+  if (!uaParsedCache) {
+    const uaText = $.uaCss();
+    uaParsedCache = parseSheetInspect(uaText, null, null, true, new Map(), { n: 0 });
+  }
+  parsedSheets.push({ origin: 'user-agent', styleSheetId: undefined, rules: uaParsedCache });
+  if (observed) {
+    const layersByRoot = new Map();
+    const anonCounter = { n: 0 };
+    for (const [sheet, entry] of observed) {
       const media = sheet.media.mediaText;
-      if (!sheet.disabled && (!media || $.media(media))) visit(sheetRules(sheet),prefix+entry.id);
+      if (sheet.disabled || (media && !$.media(media))) continue;
+      const rootKey = entry.root || document;
+      let layerOrder = layersByRoot.get(rootKey);
+      if (!layerOrder) layersByRoot.set(rootKey, layerOrder = new Map());
+      const owner = sheet[SH].owner || null;
+      const parsed = parseSheetInspect(entry.text, rootKey, owner, false, layerOrder, anonCounter);
+      parsedSheets.push({ origin: entry.origin || 'regular', styleSheetId: prefix + entry.id, rules: parsed });
     }
   }
-  const inspect = node => {
-    const matchedCSSRules = [];
-    for (const {rule,styleSheetId,selectorList} of rules) {
-      const matchingSelectors = [];
-      selectorList.selectors.forEach(({text},i) => {
-        if ($.matches(node,text)) matchingSelectors.push(i);
-      });
-      if (!matchingSelectors.length) continue;
-      const decl = rule.style;
-      const cssProperties = Array.from(decl, name => {
-        const value = decl.getPropertyValue(name);
-        return decl.getPropertyPriority(name) === 'important' ? {name,value:value+' !important',important:true} : {name,value};
-      });
-      const style = {styleSheetId,cssText:decl.cssText,cssProperties,shorthandEntries:[]};
-      matchedCSSRules.push({matchingSelectors,rule:{origin:'regular',styleSheetId,selectorList,style}});
+  const matchFor = (node, pe) => {
+    const hits = [];
+    let seq = 0;
+    for (const sh of parsedSheets) {
+      const originRank = sh.origin === 'user-agent' ? 0 : sh.origin === 'inspector' ? 3 : 2;
+      for (const r of sh.rules) {
+        const contStr = r.containers.length ? r.containers.map(c => c.text).join('\n') : '';
+        const scopeArr = r.scopes.length ? r.scopes.flatMap(s => [s.start, s.end, s.owner]) : null;
+        const matchingSelectors = [];
+        let bestSpec = -1, bestProx = 1e9, bestTree = 0;
+        for (let i = 0; i < r.expandedSelectors.length; i++) {
+          const res = $.matchInspect(node, r.expandedSelectors[i], pe, r.root, contStr, scopeArr, r.isUa);
+          if (!res) continue;
+          matchingSelectors.push(i);
+          const [spec, prox, isHost, isSlotted, isPart] = res;
+          const treeRank = isPart ? 2 : isSlotted ? 1 : isHost ? -1 : 0;
+          if (spec > bestSpec || (spec === bestSpec && prox < bestProx)) {
+            bestSpec = spec;
+            bestProx = prox;
+            bestTree = treeRank;
+          }
+        }
+        if (!matchingSelectors.length) continue;
+        const style = {
+          ...(sh.styleSheetId ? { styleSheetId: sh.styleSheetId } : {}),
+          cssText: r.cssText,
+          cssProperties: r.styleInfo.cssProperties,
+          shorthandEntries: r.styleInfo.shorthandEntries,
+          ...(sh.styleSheetId ? { range: r.styleInfo.range } : {}),
+        };
+        const rule = {
+          origin: sh.origin,
+          ...(sh.styleSheetId ? { styleSheetId: sh.styleSheetId } : {}),
+          selectorList: r.selectorList,
+          style,
+          ...(r.media.length ? { media: r.media } : {}),
+          ...(r.supports.length ? { supports: r.supports } : {}),
+          ...(r.containers.length ? { containerQueries: r.containers } : {}),
+          ...(r.scopes.length ? { scopes: r.scopes.map(({ text, range }) => ({ text, range })) } : {}),
+          ...(r.layers.length ? { layers: r.layers } : {}),
+          ...(r.nestingSelectors.length ? { nestingSelectors: r.nestingSelectors } : {}),
+        };
+        hits.push({
+          entry: { matchingSelectors, rule },
+          key: [originRank, bestTree, r.layerRank, bestSpec, -bestProx, seq++],
+        });
+      }
     }
-    const result = {matchedCSSRules};
-    if ($.attr(node,'style') != null) result.inlineStyle = JSON.parse(K.inspectStyle(node,true)).inlineStyle;
+    hits.sort((a, b) => {
+      for (let i = 0; i < 6; i++) if (a.key[i] !== b.key[i]) return a.key[i] - b.key[i];
+      return 0;
+    });
+    return hits.map(h => h.entry);
+  };
+  const inspect = node => {
+    const result = { matchedCSSRules: matchFor(node, '') };
+    if ($.attr(node, 'style') != null) result.inlineStyle = JSON.parse(K.inspectStyle(node, true)).inlineStyle;
     return result;
   };
+  const pseudoElements = [];
+  for (const pe of INSPECT_PSEUDOS) {
+    const matches = matchFor(el, pe);
+    if (matches.length) pseudoElements.push({ pseudoType: pe, matches });
+  }
   const inherited = [];
-  for (let parent = el.parentElement; parent; parent = parent.parentElement) inherited.push(inspect(parent));
-  return JSON.stringify({...inspect(el), inherited});
+  const flatParent = n => {
+    const sl = K.shadows ? slotOf(n) : null;
+    if (sl) return sl;
+    const p = $.parent(n);
+    if (!p) return null;
+    if ($.kind(p) === 1) return p;
+    if ($.kind(p) === 11) return $.hostOf(p) || null;
+    return null;
+  };
+  for (let parent = flatParent(el); parent; parent = flatParent(parent)) inherited.push(inspect(parent));
+  return JSON.stringify({ ...inspect(el), inherited, ...(pseudoElements.length ? { pseudoElements } : {}) });
 };
 return { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, lowered, inspectSheets };
 })();

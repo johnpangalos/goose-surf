@@ -4984,10 +4984,16 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             let p = es.nodes[n].parent;
             if p >= 0 && es.nodes[p].kind == NK_DOCUMENT { css_candidates(es, css_rule_key(pe, 5, PS_ROOT)); }
         }
-        if (mask & (1 << (8 + PS_FOCUS))) != 0 && es.focus == n { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS)); }
-        if (mask & (1 << (8 + PS_FOCUS_VISIBLE))) != 0 && es.focus == n && es.focus_seen { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_VISIBLE)); }
-        if (mask & (1 << (8 + PS_FOCUS_WITHIN))) != 0 && es.focus >= 0 { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_WITHIN)); }
-        if (mask & (1 << (8 + PS_HOVER))) != 0 && es.hover >= 0 { css_candidates(es, css_rule_key(pe, 5, PS_HOVER)); }
+        let has_fp = es.forced_pseudo.count > 0;
+        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS)); }
+        if (mask & (1 << (8 + PS_FOCUS_VISIBLE))) != 0 && ((es.focus == n && es.focus_seen) || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_VISIBLE)); }
+        if (mask & (1 << (8 + PS_FOCUS_WITHIN))) != 0 && (es.focus >= 0 || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_WITHIN)); }
+        if (mask & (1 << (8 + PS_HOVER))) != 0 && (es.hover >= 0 || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_HOVER)); }
+        if has_fp {
+            css_candidates(es, css_rule_key(pe, 5, PS_ACTIVE));
+            css_candidates(es, css_rule_key(pe, 5, PS_VISITED));
+            css_candidates(es, css_rule_key(pe, 5, PS_TARGET));
+        }
         if (mask & ((1 << (8 + PS_DISABLED)) | (1 << (8 + PS_ENABLED)))) != 0 && is_disableable(es, n) {
             if (mask & (1 << (8 + PS_DISABLED))) != 0 { css_candidates(es, css_rule_key(pe, 5, PS_DISABLED)); }
             if (mask & (1 << (8 + PS_ENABLED))) != 0 { css_candidates(es, css_rule_key(pe, 5, PS_ENABLED)); }
@@ -5099,7 +5105,7 @@ fn style_element(es: Es&, n: i64) {
 fn shared_key(es: const Es&, n: i64, parent: i64, inl: i64) -> i64 {
     if es.motion_values.len > 0 && motion_destination(es, parent) >= 0 { return -1; }
     if parent < 0 || es.hints.len > 0 || es.nodes[n].ns != 0 || es.scopes.len > es.ua_scopes ||
-        es.tops.len > 0 || (es.css_over.count > 0 && es.css_over.contains(n)) || es.mlist.len > 64 { return -1; }
+        es.tops.len > 0 || es.forced_pseudo.count > 0 || (es.css_over.count > 0 && es.css_over.contains(n)) || es.mlist.len > 64 { return -1; }
     for r in es.mroots { if r >= 0 && r != es.doc { return -1; } }
     for h in es.mhosts { if h >= 0 { return -1; } }
     var key: i64 = (((es.styles[parent].values as i64) + 1) * 31 + (es.nodes[n].name as i64)) & 0x7FFFFFFF;

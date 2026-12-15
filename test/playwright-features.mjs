@@ -9161,6 +9161,266 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.inspectorDomMutations = async ({ page, context }) => {
+  await page.setContent(`<!doctype html>
+    <div id="root"><p id="p1" data-a="1">hi</p></div>
+    <div id="host"></div>
+    <template id="tpl"><span class="in-tpl">tpl</span></template>
+    <iframe id="ifr" srcdoc="<em id='inside'>frame</em>"></iframe>
+    <style>#p1::before { content: "pre"; }</style>
+    <script>
+      const sr = host.attachShadow({ mode: 'closed' });
+      sr.innerHTML = '<b id="secret-node">hidden</b>';
+    </script>`);
+  const c = await context.newCDPSession(page);
+  const ev = { inserted: [], removed: [], count: [], attrMod: [], attrRem: [], charData: [], shadowPush: [] };
+  c.on('DOM.childNodeInserted', e => ev.inserted.push(e));
+  c.on('DOM.childNodeRemoved', e => ev.removed.push(e));
+  c.on('DOM.childNodeCountUpdated', e => ev.count.push(e));
+  c.on('DOM.attributeModified', e => ev.attrMod.push(e));
+  c.on('DOM.attributeRemoved', e => ev.attrRem.push(e));
+  c.on('DOM.characterDataModified', e => ev.charData.push(e));
+  c.on('DOM.shadowRootPushed', e => ev.shadowPush.push(e));
+  try {
+    await c.send('DOM.enable');
+    await c.send('Runtime.enable');
+    const doc0 = await c.send('DOM.getDocument', { depth: 0, pierce: true });
+    assert.equal(doc0.root.children, undefined);
+    assert.ok(doc0.root.documentURL);
+    const { root } = await c.send('DOM.getDocument', { depth: -1, pierce: true });
+    const find = (n, id) => {
+      if (!n) return null;
+      if (n.attributes) for (let i = 0; i < n.attributes.length; i += 2) if (n.attributes[i] === 'id' && n.attributes[i + 1] === id) return n;
+      for (const k of ['children', 'shadowRoots']) if (n[k]) for (const ch of n[k]) { const r = find(ch, id); if (r) return r; }
+      for (const k of ['templateContent', 'contentDocument']) if (n[k]) { const r = find(n[k], id); if (r) return r; }
+      return null;
+    };
+    const hostNode = find(root, 'host');
+    const p1Node = find(root, 'p1');
+    const tplNode = find(root, 'tpl');
+    const ifrNode = find(root, 'ifr');
+    assert.equal(hostNode.shadowRoots?.[0]?.shadowRootType, 'closed');
+    assert.ok(find(hostNode.shadowRoots[0], 'secret-node'));
+    assert.equal(tplNode.templateContent?.nodeName, '#document-fragment');
+    assert.ok(ifrNode.contentDocument);
+    assert.ok(p1Node.pseudoElements?.some(x => x.pseudoType === 'before'));
+
+    // describeNode with depth: 0 must not expand shadow root children.
+    const desc0 = await c.send('DOM.describeNode', { nodeId: hostNode.nodeId, depth: 0, pierce: false });
+    assert.equal(desc0.node.shadowRoots?.[0]?.children, undefined);
+
+    // Flattened document with pierce includes closed shadow descendants.
+    const flat = await c.send('DOM.getFlattenedDocument', { depth: -1, pierce: true });
+    assert.ok(flat.nodes.some(n => n.attributes?.includes('secret-node')));
+
+    // Search finds elements inside closed shadow roots.
+    const srch = await c.send('DOM.performSearch', { query: '#secret-node' });
+    assert.ok(srch.resultCount >= 1);
+    const res = await c.send('DOM.getSearchResults', { searchId: srch.searchId, fromIndex: 0, toIndex: 1 });
+    assert.equal(res.nodeIds.length, 1);
+    await c.send('DOM.discardSearchResults', { searchId: srch.searchId });
+
+    // Live mutation events for known nodes.
+    await page.evaluate(() => {
+      const r = document.getElementById('root');
+      const p1 = document.getElementById('p1');
+      p1.setAttribute('data-a', '2');
+      p1.removeAttribute('data-a');
+      p1.firstChild.data = 'bye';
+      const s = document.createElement('span');
+      s.id = 'added';
+      r.appendChild(s);
+      s.remove();
+      const h2 = document.createElement('div');
+      r.appendChild(h2);
+      h2.attachShadow({ mode: 'open' });
+    });
+    const until = async fn => {
+      for (let i = 0; i < 60 && !fn(); i++) await new Promise(r => setTimeout(r, 10));
+      assert.ok(fn());
+    };
+    await until(() => ev.attrMod.some(e => e.name === 'data-a' && e.value === '2') &&
+      ev.attrRem.some(e => e.name === 'data-a') &&
+      ev.charData.some(e => e.characterData === 'bye') &&
+      ev.inserted.some(e => e.node?.nodeName === 'SPAN') &&
+      ev.removed.length >= 1 &&
+      ev.shadowPush.some(e => e.root?.shadowRootType === 'open'));
+
+    // Inspected node ($0) clears on navigation.
+    const { root: r2 } = await c.send('DOM.getDocument', { depth: 1 });
+    const { nodeId: p1Id } = await c.send('DOM.querySelector', { nodeId: r2.nodeId, selector: '#p1' });
+    await c.send('DOM.setInspectedNode', { nodeId: p1Id });
+    const beforeNav = await c.send('Runtime.evaluate', { expression: '$0?.id', includeCommandLineAPI: true, returnByValue: true });
+    assert.equal(beforeNav.result.value, 'p1');
+    await page.goto(base + '/');
+    const afterNav = await c.send('Runtime.evaluate', { expression: '$0 === undefined', includeCommandLineAPI: true, returnByValue: true });
+    assert.equal(afterNav.result.value, true);
+  } finally { await c.detach(); }
+};
+
+T.inspectorCssFull = async ({ page, context }) => {
+  const srv = createServer((req, res) => {
+    if (req.url === '/imp.css') {
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end('.box { letter-spacing: 2px; }');
+    } else if (req.url === '/linked.css') {
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end('@import "/imp.css";\n.box { opacity: 0.9; }');
+    } else {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<!doctype html>
+        <link rel="stylesheet" href="/linked.css">
+        <style>
+          @layer base, theme;
+          @layer theme { .box { color: green; } }
+          @layer base { #target.box { color: blue; } }
+          .wrap { container-type: inline-size; width: 300px; }
+          @container (min-width: 200px) { .box { font-size: 20px; } }
+          @scope (.outer) to (.stop) { .box { padding: 4px; } }
+          .parent { & .box { margin: 5px; } }
+          .box::before { content: "x"; color: orange; }
+          .box:hover { z-index: 9; }
+        </style>
+        <div class="outer parent wrap"><div id="target" class="box">text</div></div>
+        <div id="shost"></div>
+        <script>
+          const cs = new CSSStyleSheet();
+          cs.replaceSync('.box { border-width: 2px; }');
+          document.adoptedStyleSheets = [cs];
+          const sr = shost.attachShadow({ mode: 'open' });
+          sr.innerHTML = '<style>:host { display: block; } .in { color: purple; }</style><span class="in">s</span>';
+        </script>`);
+    }
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}/`;
+  const c = await context.newCDPSession(page);
+  const added = [], changed = [];
+  c.on('CSS.styleSheetAdded', ({ header }) => added.push(header));
+  c.on('CSS.styleSheetChanged', e => changed.push(e.styleSheetId));
+  try {
+    await c.send('DOM.enable');
+    await c.send('CSS.enable');
+    await page.goto(url);
+    const { root } = await c.send('DOM.getDocument', { depth: -1, pierce: true });
+    const find = (n, pred) => {
+      if (!n) return null;
+      if (pred(n)) return n;
+      for (const k of ['children', 'shadowRoots']) if (n[k]) for (const ch of n[k]) { const r = find(ch, pred); if (r) return r; }
+      return null;
+    };
+    const target = find(root, n => n.attributes?.includes('target'));
+    const shadowSpan = find(root, n => n.nodeName === 'SPAN' && n.attributes?.includes('in'));
+    const ms = await c.send('CSS.getMatchedStylesForNode', { nodeId: target.nodeId });
+
+    // UA rules present before author rules.
+    assert.ok(ms.matchedCSSRules.some(m => m.rule.origin === 'user-agent'));
+    const firstAuth = ms.matchedCSSRules.findIndex(m => m.rule.origin === 'regular');
+    assert.ok(firstAuth > 0);
+
+    // Cascade order: @layer base (#target.box) comes BEFORE @layer theme (.box) despite higher specificity!
+    const authored = ms.matchedCSSRules.filter(m => m.rule.origin === 'regular');
+    const baseIdx = authored.findIndex(m => m.rule.selectorList.text === '#target.box');
+    const themeIdx = authored.findIndex(m => m.rule.selectorList.text === '.box' && m.rule.style.cssProperties.some(p => p.name === 'color' && p.value === 'green'));
+    assert.ok(baseIdx >= 0 && themeIdx >= 0 && baseIdx < themeIdx, `layer order: base=${baseIdx}, theme=${themeIdx}`);
+
+    // Imported, linked, constructed, container, scope, nested, pseudo-element rules all matched.
+    assert.ok(authored.some(m => m.rule.style.cssProperties.some(p => p.name === 'letter-spacing')));
+    assert.ok(authored.some(m => m.rule.style.cssProperties.some(p => p.name === 'opacity')));
+    assert.ok(authored.some(m => m.rule.style.cssProperties.some(p => p.name === 'border-width')));
+    assert.ok(authored.some(m => m.rule.containerQueries?.length));
+    assert.ok(authored.some(m => m.rule.scopes?.length));
+    assert.ok(authored.some(m => m.rule.style.shorthandEntries?.some(s => s.name === 'padding')));
+    assert.ok(authored.some(m => m.rule.style.shorthandEntries?.some(s => s.name === 'margin')));
+    assert.ok(authored.every(m => m.rule.style.range && m.rule.selectorList.selectors[0].range));
+    assert.ok(ms.pseudoElements?.some(p => p.pseudoType === 'before' && p.matches.length >= 1));
+
+    // Shadow DOM styles matched on shadow descendant.
+    const sms = await c.send('CSS.getMatchedStylesForNode', { nodeId: shadowSpan.nodeId });
+    assert.ok(sms.matchedCSSRules.some(m => m.rule.origin === 'regular' && m.rule.selectorList.text === '.in'));
+
+    // Constructed sheet replaceSync updates getStyleSheetText.
+    const constructedHeader = added.find(h => h.isConstructed);
+    assert.ok(constructedHeader);
+    await page.evaluate(() => document.adoptedStyleSheets[0].replaceSync('.box { border-width: 7px; }'));
+    const updatedConstructed = await c.send('CSS.getStyleSheetText', { styleSheetId: constructedHeader.styleSheetId });
+    assert.match(updatedConstructed.text, /7px/);
+
+    // Live edits: setStyleTexts, addRule, createStyleSheet, forcePseudoState.
+    const opacityRule = authored.find(m => m.rule.style.cssProperties.some(p => p.name === 'opacity')).rule;
+    await c.send('CSS.setStyleTexts', { edits: [{ styleSheetId: opacityRule.styleSheetId, range: opacityRule.style.range, text: ' opacity: 0.25; ' }] });
+    assert.equal(await page.evaluate(() => getComputedStyle(target).opacity), '0.25');
+
+    const { frameTree } = await c.send('Page.getFrameTree');
+    const { styleSheetId: inspId } = await c.send('CSS.createStyleSheet', { frameId: frameTree.frame.id });
+    await c.send('CSS.addRule', { styleSheetId: inspId, ruleText: '#target { tab-size: 12; }', location: { startLine: 0, startColumn: 0, endLine: 0, endColumn: 0 } });
+    assert.equal(await page.evaluate(() => getComputedStyle(target).tabSize), '12');
+
+    await c.send('CSS.forcePseudoState', { nodeId: target.nodeId, forcedPseudoClasses: ['hover'] });
+    assert.equal(await page.evaluate(() => getComputedStyle(target).zIndex), '9');
+    await c.send('CSS.forcePseudoState', { nodeId: target.nodeId, forcedPseudoClasses: [] });
+    assert.equal(await page.evaluate(() => getComputedStyle(target).zIndex), 'auto');
+  } finally {
+    await c.detach();
+    srv.close();
+  }
+};
+
+T.inspectorGeometryAndOverlay = async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 240 });
+  await page.setContent(`<!doctype html>
+    <style>
+      body { margin: 0; background: #ffffff; }
+      #rot {
+        position: absolute; left: 100px; top: 80px; width: 100px; height: 40px;
+        transform: rotate(45deg); background: #eeeeee;
+      }
+      #rot.big { width: 120px; }
+    </style>
+    <div id="rot"></div>`);
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('DOM.enable');
+    await c.send('CSS.enable');
+    await c.send('Overlay.enable');
+    const { root } = await c.send('DOM.getDocument', { depth: -1 });
+    const { nodeId } = await c.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#rot' });
+    const { model } = await c.send('DOM.getBoxModel', { nodeId });
+    const { quads } = await c.send('DOM.getContentQuads', { nodeId });
+    assert.equal(model.width, 100);
+    assert.equal(model.height, 40);
+    // Transformed quad is rotated: corner 0 and corner 1 must NOT share y!
+    const q = model.border;
+    assert.ok(Math.abs(q[1] - q[3]) > 20, `expected rotated border quad, got ${JSON.stringify(q)}`);
+    assert.ok(Math.abs(quads[0][1] - quads[0][3]) > 20, `expected rotated content quad, got ${JSON.stringify(quads[0])}`);
+
+    if (!real) {
+      const capture = async mark => {
+        const { data } = await c.send('Page.captureScreenshot', { format: 'png', includeOverlay: mark });
+        return colors(Buffer.from(data, 'base64'), 320, 240);
+      };
+      const clean = await capture(false);
+      await c.send('Overlay.highlightNode', { nodeId, highlightConfig: { contentColor: { r: 255, g: 0, b: 0, a: 0.5 } } });
+      const withOverlay = await capture(true);
+      const px = (buf, x, y) => buf.readUIntBE(3 * (y * 320 + x), 3);
+      // Center of rotated element (150, 100) MUST be highlighted; top-left of AABB (105, 55) is outside rotated quad and stays white!
+      assert.notEqual(px(withOverlay, 150, 100), px(clean, 150, 100));
+      assert.equal(px(withOverlay, 105, 55), 0xffffff);
+      // Subsequent ordinary screenshot must NOT leak overlay pixels!
+      assert.ok(clean.equals(await capture(false)));
+      await c.send('Overlay.hideHighlight');
+    }
+
+    // Track computed style updates across class change.
+    const updates = [];
+    c.on('CSS.computedStyleUpdated', e => updates.push(e.nodeId));
+    await c.send('CSS.trackComputedStyleUpdatesForNode', { nodeId });
+    await page.evaluate(() => document.getElementById('rot').classList.add('big'));
+    for (let i = 0; i < 40 && !updates.length; i++) await new Promise(r => setTimeout(r, 15));
+    assert.ok(updates.includes(nodeId));
+  } finally { await c.detach(); }
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

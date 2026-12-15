@@ -148,12 +148,36 @@ function rgba(c) {
   const byte = x => Math.max(0,Math.min(255,Math.round(Number(x)||0)));
   return byte(c.r)*16777216 + byte(c.g)*65536 + byte(c.b)*256 + byte((c.a ?? 1)*255);
 }
-export const highlightPaths = model => {
+function rgbaCss(c, fallback) {
+  if (!c) return fallback;
+  const byte = x => Math.max(0,Math.min(255,Math.round(Number(x)||0)));
+  return `rgba(${byte(c.r)}, ${byte(c.g)}, ${byte(c.b)}, ${c.a ?? 1})`;
+}
+export const highlightPaths = (model, config = {}) => {
   return parts.map((name,i) => {
     const [x,y,a,b,c,d,e,f] = model[name];
-    const colors = ['255, 0, 0','0, 255, 0','0, 0, 255','255, 255, 255'];
-    return {name,path:['M',x,y,'L',a,b,'L',c,d,'L',e,f,'Z'],fillColor:'rgba('+colors[i]+', 0)'};
+    const defaults = ['rgba(255, 0, 0, 0)','rgba(0, 255, 0, 0)','rgba(0, 0, 255, 0)','rgba(255, 255, 255, 0)'];
+    return {name,path:['M',x,y,'L',a,b,'L',c,d,'L',e,f,'Z'],fillColor:rgbaCss(config[name+'Color'], defaults[i])};
   });
+};
+export const highlightQuads = (model, config = {}) => {
+  const quads = [];
+  let inside = null;
+  for (const name of parts) {
+    const q = model[name];
+    const color = rgba(config[name+'Color']);
+    if (color && q?.length === 8) {
+      if (inside) quads.push(...q, 1, ...inside, color);
+      else quads.push(...q, 0, 0, 0, 0, 0, 0, 0, 0, 0, color);
+    }
+    inside = q;
+  }
+  return quads;
+};
+export const highlightSingleQuad = (quad, colorObj) => {
+  const color = rgba(colorObj);
+  if (!color || quad?.length !== 8) return [];
+  return [...quad, 0, 0, 0, 0, 0, 0, 0, 0, 0, color];
 };
 export const highlightRects = (model,config) => {
   const rects = [];

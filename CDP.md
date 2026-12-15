@@ -199,31 +199,46 @@ or a software keyboard.
 ## Searching and editing the DOM
 
 `DOM.performSearch` searches text, tag and attribute names, attribute values,
-CSS selectors and XPath across frames. Use `DOM.getSearchResults` with
-a half-open range, then `DOM.discardSearchResults` when done. A search
-snapshots the matching nodes. An element can still be retrieved after it
-stops matching. Search handles belong to one client and expire on navigation.
+CSS selectors and XPath across frames, including open and closed shadow roots
+and `<template>` contents. Use `DOM.getSearchResults` with a half-open range,
+then `DOM.discardSearchResults` when done. A search snapshots the matching
+nodes. An element can still be retrieved after it stops matching. Search
+handles belong to one client and expire on navigation.
+
+While `DOM` is enabled, live DOM mutations (`DOM.childNodeInserted`,
+`DOM.childNodeRemoved`, `DOM.childNodeCountUpdated`, `DOM.attributeModified`,
+`DOM.attributeRemoved`, `DOM.characterDataModified`, `DOM.shadowRootPushed`
+and `DOM.inlineStyleInvalidated`) are delivered per session for nodes already
+pushed to that client. `DOM.getDocument`, `DOM.describeNode` and
+`DOM.getFlattenedDocument` honor `pierce` and `depth`, reporting `open` and
+`closed` `shadowRootType`, `templateContent`, `contentDocument`, `documentURL`,
+`baseURL` and generated `pseudoElements`. `DOM.setInspectedNode` (`$0`–`$4`)
+clears stale entries on navigation and `DOM.disable`.
 
 `DOM.markUndoableState` starts a group of inspector edits. `DOM.undo` and
 `DOM.redo` replay the group, including changes to attributes and character
 data, removals and moves within a document. Undo restores the original
 node and its listeners. A new edit drops the redo history. The history
 does not include changes made by page scripts. The [browser checks](test/playwright-features.mjs)
-exercise search ranges, frames, grouped edits and collection.
+exercise search ranges, frames, live mutations, shadow traversal, grouped edits
+and collection.
 
 ## Highlighting elements
 
-Enable `DOM`, then `Overlay`. `DOM.highlightNode` and
-`Overlay.highlightNode` accept a node handle and a `highlightConfig`
-with content, padding, border and margin colors. The highlight tracks
-the current box. Use `hideHighlight` in either domain to remove it.
-`Overlay.getHighlightObjectForTest` reports the rectangular paths.
+Enable `DOM`, then `Overlay`. `DOM.highlightNode` and `Overlay.highlightNode`
+accept a node handle and a `highlightConfig` with content, padding, border and
+margin colors; `Overlay.highlightQuad`, `Overlay.highlightRect` and
+`Overlay.highlightFrame` highlight arbitrary quads, rectangles and frames.
+`DOM.getBoxModel`, `DOM.getContentQuads` and
+`Overlay.getHighlightObjectForTest` report transformed 8-point viewport quads
+for rotated, scaled and nested-frame boxes. Use `hideHighlight` in either
+domain to remove an active highlight.
 
-Ordinary screenshots and screencasts omit inspector paint. Pass
-`includeOverlay: true` to `Page.captureScreenshot` or
-`Page.startScreencast` on the same session to include it in Goose Surf.
-Highlights follow viewport scrolling, zoom and frame offsets. They
-use axis-aligned box bounds and omit tooltips and rulers.
+Ordinary screenshots and screencasts omit inspector paint, and capturing with
+`includeOverlay: true` invalidates partial-raster framebuffer reuse so overlay
+pixels never leak into subsequent ordinary captures. Highlights follow
+viewport scrolling, zoom, CSS transforms and frame offsets; tooltips and
+rulers are omitted.
 
 ## Node creation traces
 
@@ -252,23 +267,24 @@ checks inherited values, independent sessions and pending requests.
 ## Stylesheet sources
 
 Enable `DOM` and `CSS`, listen for `CSS.styleSheetAdded`, then send
-`CSS.getStyleSheetText` with the header’s `styleSheetId`. Inspection
-tracks document stylesheets while a client is listening. Editing rules
-in an inline sheet can change its CSSOM while the original source stays
-the same. Replacing the style element’s text retires the old ID.
+`CSS.getStyleSheetText` with the header’s `styleSheetId`. Inspection tracks
+inline `<style>`, linked `<link>`, `@import`, constructed (`adoptedStyleSheets`),
+shadow-root and inspector-created stylesheets while a client is listening.
+Editing rules via CSSOM on an inline sheet emits `CSS.styleSheetChanged` while
+preserving the original source text; replacing a constructed sheet with
+`replaceSync` updates its inspected text and emits `CSS.styleSheetChanged`.
+Replacing an inline `<style>` element’s `textContent` retires the old ID.
 
-The [styleSources check](test/playwright-features.mjs) compares edits,
-removals and subscription behavior with Chromium. Source offsets are
-relative to the stylesheet. Shadow roots, imported stylesheets, linked
-source rewriting and constructed sheet updates have incomplete coverage.
-
-`CSS.getMatchedStylesForNode` reports author rules in document order,
-matching selector indices, inline declarations and inherited entries.
-The [matchedStyles check](test/playwright-features.mjs) covers functional
-selectors, active media and supports groups, stylesheet IDs, class changes
-and disabled sheets. Inspection omits user-agent rules, shadow styles,
-pseudo-elements, nested selectors, scoped rules and container queries.
-It does not reproduce DevTools cascade sorting or source ranges.
+`CSS.getMatchedStylesForNode` reports user-agent, author and inspector rules
+in native cascade order (origin, shadow scoping, `@layer`, specificity,
+`@scope` proximity and source order) with `SourceRange` offsets,
+`shorthandEntries`, matching selector indices, `media`, `supports`,
+`containerQueries`, `scopes`, `layers`, `nestingSelectors`, `pseudoElements`,
+`inlineStyle` and flat-tree `inherited` entries. Live edits are supported via
+`CSS.setStyleTexts`, `CSS.setStyleSheetText`, `CSS.setRuleSelector`,
+`CSS.addRule`, `CSS.createStyleSheet` and `CSS.forcePseudoState`. The
+[inspector checks](test/playwright-features.mjs) verify both hosts against
+Chromium.
 
 ## Compiled scripts
 

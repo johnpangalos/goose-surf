@@ -1269,8 +1269,47 @@ recursive fn cdp_get_properties(es: Es&, id: i64, p: Val) {
     reply_close(es);
 }
 
+// Shallow, non-reentrant node serializer for live DOM mutation events.
+fn out_node_shallow(es: Es&, n: i64) {
+    let d = es.nodes[n];
+    out(es, "{\"nodeId\":"); out_int(es, backend_id(es, n));
+    out(es, ",\"backendNodeId\":"); out_int(es, backend_id(es, n));
+    if d.parent >= 0 { out(es, ",\"parentId\":"); out_int(es, backend_id(es, d.parent)); }
+    out(es, ",\"nodeType\":"); out_int(es, d.kind);
+    out(es, ",\"nodeName\":");
+    if d.kind == NK_ELEMENT && d.ns == 0 {
+        var b: u8[>..] = [];
+        str_utf8(es, d.name, b);
+        for i in b.len { if b[i] >= 'a' && b[i] <= 'z' { b[i] = b[i] - 32; } }
+        out_bytes_q(es, b[..]);
+    } else { out_q(es, d.name); }
+    out(es, ",\"localName\":");
+    if d.kind == NK_ELEMENT { out_q(es, d.name); } else { out(es, "\"\""); }
+    out(es, ",\"nodeValue\":"); if d.data >= 0 { out_q(es, d.data); } else { out(es, "\"\""); }
+    var kids: i64 = 0;
+    var c = d.first;
+    while c >= 0 { kids += 1; c = es.nodes[c].next; }
+    out(es, ",\"childNodeCount\":"); out_int(es, kids);
+    if d.kind == NK_ELEMENT {
+        out(es, ",\"attributes\":[");
+        var a = d.attr;
+        var first = true;
+        while a >= 0 {
+            if !first { out(es, ","); }
+            first = false;
+            out_q(es, es.attrs[a].name); out(es, ","); out_q(es, es.attrs[a].val);
+            a = es.attrs[a].next;
+        }
+        out(es, "]");
+    }
+    if nd_host(es, n) >= 0 {
+        out(es, ",\"shadowRootType\":");
+        if nd_shadow_closed(es, n) { out(es, "\"closed\""); } else { out(es, "\"open\""); }
+    }
+    out(es, "}");
+}
 // ---------------------------------------------------------------------- DOM
-recursive fn out_node(es: Es&, n: i64, depth: i64) {
+recursive fn out_node(es: Es&, n: i64, depth: i64, pierce: bool) {
     let d = es.nodes[n];
     var key: i64 = 0;
     if d.kind == NK_ELEMENT && (d.name == A_IFRAME || d.name == A_OBJECT || d.name == A_FRAME) {
@@ -1309,31 +1348,134 @@ recursive fn out_node(es: Es&, n: i64, depth: i64) {
         out(es, "]");
     }
     if key > 0 { out(es, ",\"frameKey\":"); out_int(es, key); }
-    if d.kind == NK_DOCUMENT { out(es, ",\"documentURL\":\"\",\"baseURL\":\"\",\"xmlVersion\":\"\""); }
+    if d.kind == NK_DOCUMENT {
+        var durl: i64 = -1;
+        var burl: i64 = -1;
+        let uv, uok = hook0(es, "docUrls");
+        if uok && uv.k == VK_OBJ && es.objs[uv.r].el_len >= 2 {
+            let v0 = el_get(es, uv.r, 0);
+            let v1 = el_get(es, uv.r, 1);
+            if v0.k == VK_STR { durl = v0.r; }
+            if v1.k == VK_STR { burl = v1.r; }
+        }
+        out(es, ",\"documentURL\":"); if durl >= 0 { out_q(es, durl); } else { out(es, "\"\""); }
+        out(es, ",\"baseURL\":"); if burl >= 0 { out_q(es, burl); } else { out(es, "\"\""); }
+        out(es, ",\"xmlVersion\":\"\"");
+    }
+    if d.kind == NK_DOCTYPE { out(es, ",\"publicId\":\"\",\"systemId\":\"\""); }
+    let next_d = if depth < 0 { -1 } else if depth > 0 { depth - 1 } else { 0 };
     let dsh = nd_shadow(es, n);
-    if dsh >= 0 { out(es, ",\"shadowRoots\":["); out_node(es, dsh, depth - 1); out(es, "]"); }
-    if nd_host(es, n) >= 0 { out(es, ",\"shadowRootType\":\"open\""); }
+    if dsh >= 0 {
+        let sdepth = if pierce && depth != 0 { next_d } else { 0 };
+        out(es, ",\"shadowRoots\":["); out_node(es, dsh, sdepth, pierce); out(es, "]");
+    }
+    if nd_host(es, n) >= 0 {
+        out(es, ",\"shadowRootType\":");
+        if nd_shadow_closed(es, n) { out(es, "\"closed\""); } else { out(es, "\"open\""); }
+    }
+    if d.kind == NK_ELEMENT && d.name == A_TEMPLATE && d.ns == 0 && nd_content(es, n) >= 0 {
+        let tdepth = if pierce && depth != 0 { next_d } else { 0 };
+        out(es, ",\"templateContent\":"); out_node(es, nd_content(es, n), tdepth, pierce);
+    }
+    if d.kind == NK_ELEMENT && d.style >= 0 {
+        let has_b = st_before(es, d.style) >= 0;
+        let has_a = st_after(es, d.style) >= 0;
+        let has_m = st_marker(es, d.style) >= 0;
+        if has_b || has_a || has_m {
+            out(es, ",\"pseudoElements\":[");
+            var pf = true;
+            if has_b {
+                out(es, "{\"nodeId\":0,\"backendNodeId\":0,\"nodeType\":1,\"nodeName\":\"::before\",\"localName\":\"\",\"nodeValue\":\"\",\"pseudoType\":\"before\"}");
+                pf = false;
+            }
+            if has_a {
+                if !pf { out(es, ","); }
+                out(es, "{\"nodeId\":0,\"backendNodeId\":0,\"nodeType\":1,\"nodeName\":\"::after\",\"localName\":\"\",\"nodeValue\":\"\",\"pseudoType\":\"after\"}");
+                pf = false;
+            }
+            if has_m {
+                if !pf { out(es, ","); }
+                out(es, "{\"nodeId\":0,\"backendNodeId\":0,\"nodeType\":1,\"nodeName\":\"::marker\",\"localName\":\"\",\"nodeValue\":\"\",\"pseudoType\":\"marker\"}");
+            }
+            out(es, "]");
+        }
+    }
     if depth != 0 && kids > 0 {
         out(es, ",\"children\":[");
         c = d.first;
         while c >= 0 {
             if c != d.first { out(es, ","); }
-            out_node(es, c, depth - 1);
+            out_node(es, c, next_d, pierce);
             c = es.nodes[c].next;
         }
         out(es, "]");
     }
     out(es, "}");
 }
+fn node_tf(es: Es&, n: i64) -> i64 {
+    if n < 0 { return -1; }
+    let b = es.nodes[n].box;
+    if b >= 0 { return bx_tf(es, b); }
+    if es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
+        let _r, in_ = svg_bounds(es, n);
+        if in_ >= 0 { return bx_tf(es, in_); }
+    }
+    return -1;
+}
+fn out_tf_quad(es: Es&, tf: i64, px: f64, py: f64, w: f64, h: f64) {
+    if tf < 0 {
+        out_quad(es, px - es.doc_sx, py - es.doc_sy, w, h);
+        return;
+    }
+    let ax, ay = tf_out(es, tf, px, py);
+    let bx, by = tf_out(es, tf, px + w, py);
+    let cx, cy = tf_out(es, tf, px + w, py + h);
+    let dx, dy = tf_out(es, tf, px, py + h);
+    out(es, "["); out_num(es, ax - es.doc_sx); out(es, ","); out_num(es, ay - es.doc_sy);
+    out(es, ","); out_num(es, bx - es.doc_sx); out(es, ","); out_num(es, by - es.doc_sy);
+    out(es, ","); out_num(es, cx - es.doc_sx); out(es, ","); out_num(es, cy - es.doc_sy);
+    out(es, ","); out_num(es, dx - es.doc_sx); out(es, ","); out_num(es, dy - es.doc_sy); out(es, "]");
+}
 // A display:contents element exposes no DOM box of its own. For CDP
 // input use the rendered fragments of the children it contributes.
-fn content_rects(es: Es&, root: i64) {
+fn content_quads_collect(es: Es&, root: i64, qout: f64[>..]& ) {
     var n = root;
     while n >= 0 {
         let d = es.nodes[n];
         if d.kind == NK_ELEMENT && d.style >= 0 && s_kw(es, d.style, X_DISPLAY) == W_CONTENTS {
             if d.first >= 0 { n = d.first; continue; }
-        } else { placed_rects(es, n); }
+        } else {
+            let tf = node_tf(es, n);
+            let mark = es.rect_out.len;
+            let was = es.rect_flat;
+            es.rect_flat = true;
+            placed_rects(es, n);
+            es.rect_flat = was;
+            var i = mark;
+            while i + 3 < es.rect_out.len {
+                let px = es.rect_out[i] + es.doc_sx;
+                let py = es.rect_out[i + 1] + es.doc_sy;
+                let w = es.rect_out[i + 2];
+                let h = es.rect_out[i + 3];
+                if tf < 0 {
+                    qout.push(px - es.doc_sx); qout.push(py - es.doc_sy);
+                    qout.push(px + w - es.doc_sx); qout.push(py - es.doc_sy);
+                    qout.push(px + w - es.doc_sx); qout.push(py + h - es.doc_sy);
+                    qout.push(px - es.doc_sx); qout.push(py + h - es.doc_sy);
+                } else {
+                    let ax, ay = tf_out(es, tf, px, py);
+                    let bx, by = tf_out(es, tf, px + w, py);
+                    let cx, cy = tf_out(es, tf, px + w, py + h);
+                    let dx, dy = tf_out(es, tf, px, py + h);
+                    qout.push(ax - es.doc_sx); qout.push(ay - es.doc_sy);
+                    qout.push(bx - es.doc_sx); qout.push(by - es.doc_sy);
+                    qout.push(cx - es.doc_sx); qout.push(cy - es.doc_sy);
+                    qout.push(dx - es.doc_sx); qout.push(dy - es.doc_sy);
+                }
+                i += 4;
+            }
+            es.rect_out.resize(mark);
+        }
         while n != root && es.nodes[n].next < 0 { n = es.nodes[n].parent; }
         if n == root { break; }
         n = es.nodes[n].next;
@@ -1427,9 +1569,10 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
         return true;
     }
     if str_eq_ascii(es, m, "DOM.getDocument") {
+        style_now(es);
         reply_open(es, id);
         out(es, "{\"root\":");
-        out_node(es, es.doc, param_num(es, p, "depth", 2.0) as! i64);
+        out_node(es, es.doc, param_num(es, p, "depth", 2.0) as! i64, param_true(es, p, "pierce"));
         out(es, "}");
         reply_close(es);
         return true;
@@ -1494,9 +1637,10 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
         return true;
     }
     if str_eq_ascii(es, m, "DOM.describeNode") {
+        style_now(es);
         reply_open(es, id);
         out(es, "{\"node\":");
-        out_node(es, n, param_num(es, p, "depth", 0.0) as! i64);
+        out_node(es, n, param_num(es, p, "depth", 0.0) as! i64, param_true(es, p, "pierce"));
         out(es, "}");
         reply_close(es);
         return true;
@@ -1532,18 +1676,22 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     }
     if str_eq_ascii(es, m, "DOM.getContentQuads") {
         layout_update(es);
-        let mark = es.rect_out.len;
-        if n >= 0 { content_rects(es, n); }
-        if es.rect_out.len == mark { reply_error(es, id, "Could not compute content quads."); return true; }
+        var qout: f64[>..] = [];
+        if n >= 0 { content_quads_collect(es, n, qout); }
+        if qout.len == 0 { reply_error(es, id, "Could not compute content quads."); return true; }
         reply_open(es, id);
         out(es, "{\"quads\":[");
-        var i = mark;
-        while i + 3 < es.rect_out.len {
-            if i > mark { out(es, ","); }
-            out_quad(es, es.rect_out[i], es.rect_out[i + 1], es.rect_out[i + 2], es.rect_out[i + 3]);
-            i += 4;
+        var i: i64 = 0;
+        while i + 7 < qout.len {
+            if i > 0 { out(es, ","); }
+            out(es, "[");
+            for k in 8 {
+                if k > 0 { out(es, ","); }
+                out_num(es, qout[i + k]);
+            }
+            out(es, "]");
+            i += 8;
         }
-        es.rect_out.resize(mark);
         out(es, "]}");
         reply_close(es);
         return true;
@@ -1551,15 +1699,21 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     if str_eq_ascii(es, m, "DOM.getBoxModel") {
         layout_update(es);
         if !node_has_box(es, n) { reply_error(es, id, "Could not compute box model."); return true; }
-        let r = node_rect(es, n);
+        let tf = node_tf(es, n);
+        let was_flat = es.rect_flat;
+        es.rect_flat = true;
+        let r = placed_rect(es, n);
+        es.rect_flat = was_flat;
+        let px = r.x + es.doc_sx;
+        let py = r.y + es.doc_sy;
         let e = node_edges(es, n);
         reply_open(es, id);
         out(es, "{\"model\":{\"content\":");
-        out_quad(es, r.x + e.bl + e.pl, r.y + e.bt + e.pt, r.w - e.bl - e.br - e.pl - e.pr, r.h - e.bt - e.bb - e.pt - e.pb);
-        out(es, ",\"padding\":"); out_quad(es, r.x + e.bl, r.y + e.bt, r.w - e.bl - e.br, r.h - e.bt - e.bb);
-        out(es, ",\"border\":"); out_quad(es, r.x, r.y, r.w, r.h);
-        out(es, ",\"margin\":"); out_quad(es, r.x - e.ml, r.y - e.mt, r.w + e.ml + e.mr, r.h + e.mt + e.mb);
-        out(es, ",\"width\":"); out_num(es, r.w); out(es, ",\"height\":"); out_num(es, r.h);
+        out_tf_quad(es, tf, px + e.bl + e.pl, py + e.bt + e.pt, r.w - e.bl - e.br - e.pl - e.pr, r.h - e.bt - e.bb - e.pt - e.pb);
+        out(es, ",\"padding\":"); out_tf_quad(es, tf, px + e.bl, py + e.bt, r.w - e.bl - e.br, r.h - e.bt - e.bb);
+        out(es, ",\"border\":"); out_tf_quad(es, tf, px, py, r.w, r.h);
+        out(es, ",\"margin\":"); out_tf_quad(es, tf, px - e.ml, py - e.mt, r.w + e.ml + e.mr, r.h + e.mt + e.mb);
+        out(es, ",\"width\":"); out_num(es, r0(r.w)); out(es, ",\"height\":"); out_num(es, r0(r.h));
         out(es, "}}");
         reply_close(es);
         return true;

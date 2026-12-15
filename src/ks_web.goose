@@ -441,6 +441,11 @@ fn web_init(es: Es&) {
     web_fn(es, o, "childVersion", 1631);
     web_fn(es, o, "typedCopyWithin", 1632);
     web_fn(es, o, "exoticDefine", 1633);
+    web_fn(es, o, "domInspect", 1634);
+    web_fn(es, o, "takeDomMuts", 1635);
+    web_fn(es, o, "uaCss", 1636);
+    web_fn(es, o, "matchInspect", 1637);
+    web_fn(es, o, "forcePseudo", 1638);
     web_fn(es, o, "interfaceNames", 1596);
     web_fn(es, o, "publishMembers", 1599);
     web_fn(es, o, "publishHandlers", 1600);
@@ -1207,7 +1212,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443, 1605 => { return; }, // synchronous post, traced hooks and queued callbacks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632, 1633 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632, 1633, 1634, 1635, 1636, 1637, 1638 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585, 1603 => { return; }, // asciiLower and hasName only read the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
@@ -1425,6 +1430,211 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1633 {
         if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_PROXY { es.objs[a0.r].c = -2; }
         return a0, true;
+    }
+    if id == 1634 {
+        let on = truthy(es, a0);
+        es.realms[es.realm].dom_inspect = on;
+        var any = false;
+        for i in es.realms.len { if !es.realms[i].gone && es.realms[i].dom_inspect { any = true; break; } }
+        es.any_dom_inspect = any;
+        if !on {
+            var keep: DomMut[>..] = [];
+            for m in es.dom_muts { if m.realm != es.realm as i32 { keep.push(m); } }
+            es.dom_muts.clear();
+            es.dom_muts.append(keep[..]);
+        }
+        return v_undef(), true;
+    }
+    if id == 1635 {
+        if es.dom_muts.len == 0 { return v_str(atom(es, "")), true; }
+        let r = es.realm as i32;
+        var found = false;
+        for m in es.dom_muts { if m.realm == r { found = true; break; } }
+        if !found { return v_str(atom(es, "")), true; }
+        let start = es.out.len;
+        out(es, "[");
+        var first = true;
+        var keep: DomMut[>..] = [];
+        for m in es.dom_muts {
+            if m.realm != r { keep.push(m); continue; }
+            if !first { out(es, ","); }
+            first = false;
+            out(es, "{\"k\":"); out_int(es, m.kind);
+            if m.kind == 1 {
+                out(es, ",\"p\":"); out_int(es, backend_id(es, m.parent));
+                out(es, ",\"prev\":"); out_int(es, if m.prev >= 0 { backend_id(es, m.prev) } else { 0 });
+                var cnt: i64 = 0;
+                var ch = es.nodes[m.parent].first;
+                while ch >= 0 { cnt += 1; ch = es.nodes[ch].next; }
+                out(es, ",\"cnt\":"); out_int(es, cnt);
+                out(es, ",\"node\":"); out_node_shallow(es, m.node);
+            } else if m.kind == 2 {
+                out(es, ",\"p\":"); out_int(es, backend_id(es, m.parent));
+                out(es, ",\"id\":"); out_int(es, backend_id(es, m.node));
+                var cnt: i64 = 0;
+                var ch = es.nodes[m.parent].first;
+                while ch >= 0 { cnt += 1; ch = es.nodes[ch].next; }
+                out(es, ",\"cnt\":"); out_int(es, cnt);
+            } else if m.kind == 3 {
+                out(es, ",\"id\":"); out_int(es, backend_id(es, m.node));
+                out(es, ",\"name\":"); out_q(es, m.name);
+                out(es, ",\"val\":"); out_q(es, m.val);
+            } else if m.kind == 4 {
+                out(es, ",\"id\":"); out_int(es, backend_id(es, m.node));
+                out(es, ",\"name\":"); out_q(es, m.name);
+            } else if m.kind == 5 {
+                out(es, ",\"id\":"); out_int(es, backend_id(es, m.node));
+                out(es, ",\"val\":"); out_q(es, m.val);
+            } else if m.kind == 6 {
+                out(es, ",\"p\":"); out_int(es, backend_id(es, m.parent));
+                out(es, ",\"node\":"); out_node_shallow(es, m.node);
+            }
+            out(es, "}");
+        }
+        out(es, "]");
+        es.dom_muts.clear();
+        es.dom_muts.append(keep[..]);
+        return v_str(take_output_string(es, start)), true;
+    }
+    if id == 1636 {
+        var ub: u8[>..] = [];
+        ua_css(ub);
+        return v_str(str_new(es, ub[..])), true;
+    }
+    if id == 1637 {
+        let n = node_of(es, a0);
+        if n < 0 || es.nodes[n].kind != NK_ELEMENT { return v_null(), true; }
+        let sel_s = web_str(es, arg(es, ab, argc, 1));
+        let pe_v = arg(es, ab, argc, 2);
+        var pe: i64 = -1;
+        if pe_v.k == VK_STR && es.strs[pe_v.r].len > 0 { pe = intern(es, pe_v.r); }
+        let ar_root = node_of(es, arg(es, ab, argc, 3));
+        let cont_v = arg(es, ab, argc, 4);
+        let scope_v = arg(es, ab, argc, 5);
+        let is_ua = argc >= 7 && truthy(es, arg(es, ab, argc, 6));
+        style_now(es);
+        if cont_v.k == VK_STR && es.strs[cont_v.r].len > 0 { layout_update(es); }
+        let saved_any = es.sel_ns_any;
+        if is_ua {
+            es.sel_ns.clear();
+            es.sel_ns_any = 0;
+            es.sel_ns.push(atom(es, "svg")); es.sel_ns.push(1);
+            es.sel_ns.push(atom(es, "math")); es.sel_ns.push(2);
+        }
+        let l = sel_compile(es, sel_s);
+        if is_ua {
+            es.sel_ns.clear();
+            es.sel_ns_any = saved_any;
+        }
+        if l < 0 || es.sel[l] < 1 { return v_null(), true; }
+        let c = es.sel[l + 1];
+        if es.sel[c + 1] != pe { return v_null(), true; }
+        let root = node_root(es, n);
+        let host = nd_shadow(es, n);
+        let part = es.sel[c + 3] == 'p';
+        var slotted = false;
+        if part {
+            var outer = nd_host(es, root);
+            while outer >= 0 && node_root(es, outer) != ar_root { outer = nd_host(es, node_root(es, outer)); }
+            if outer < 0 { return v_null(), true; }
+        } else if ar_root >= 0 {
+            slotted = es.sel[c + 3] == 's';
+            if slotted {
+                let np = es.nodes[n].parent;
+                var at = if np >= 0 && es.nodes[np].kind == NK_ELEMENT && nd_shadow(es, np) >= 0 { slot_of(es, n) } else { -1 };
+                while at >= 0 && node_root(es, at) != ar_root { at = slot_of(es, at); }
+                if at < 0 { return v_null(), true; }
+            } else if ar_root != root && ar_root != host { return v_null(), true; }
+        }
+        // Evaluate nested @scope chain if provided as [startText, endText, ownerNode, ...].
+        var sc_root: i64 = -1;
+        var has_scope = false;
+        var proximity: i64 = 0;
+        if scope_v.k == VK_OBJ && es.objs[scope_v.r].el_len >= 3 {
+            has_scope = true;
+            let saved_sc = es.scopes.len;
+            var up_sc: i64 = -1;
+            var si: i64 = 0;
+            var ok_sc = true;
+            while si + 2 < es.objs[scope_v.r].el_len {
+                let st_v = el_get(es, scope_v.r, si);
+                let en_v = el_get(es, scope_v.r, si + 1);
+                let ow_v = el_get(es, scope_v.r, si + 2);
+                var st_sel: i64 = -1;
+                var en_sel: i64 = -1;
+                if st_v.k == VK_STR && es.strs[st_v.r].len > 0 {
+                    st_sel = sel_compile(es, st_v.r);
+                    if st_sel < 0 { ok_sc = false; break; }
+                }
+                if en_v.k == VK_STR && es.strs[en_v.r].len > 0 {
+                    en_sel = sel_compile(es, en_v.r);
+                    if en_sel < 0 { ok_sc = false; break; }
+                }
+                let ow = node_of(es, ow_v);
+                es.scopes.push(CssScope { start: st_sel as i32, end: en_sel as i32, up: up_sc as i32, owner: ow as i32 });
+                up_sc = es.scopes.len - 1;
+                si += 3;
+            }
+            if ok_sc && up_sc >= 0 { sc_root = css_scope_match(es, n, up_sc, ar_root); }
+            es.scopes.resize(saved_sc);
+            if sc_root < 0 { return v_null(), true; }
+            var cur = n;
+            let sh_host = if ar_root >= 0 { nd_host(es, ar_root) } else { -1 };
+            while cur >= 0 && cur != sc_root {
+                proximity += 1;
+                let p = es.nodes[cur].parent;
+                if p >= 0 && es.nodes[p].kind == NK_ELEMENT { cur = p; }
+                else if p == ar_root && sh_host >= 0 { cur = sh_host; }
+                else { break; }
+            }
+        }
+        let is_host_rule = !slotted && ar_root >= 0 && ar_root == host;
+        if !slotted {
+            if is_host_rule && has_scope {
+                if sc_root != n || !sel_uses_scope(es, c) { return v_null(), true; }
+            } else if is_host_rule || ever_parsed_host {
+                if is_host_rule != sel_hosts(es, c, 0) { return v_null(), true; }
+            }
+        }
+        if part { es.part_target_root = ar_root; es.part_matched_host = -1; }
+        let match_scope = if has_scope { sc_root } else if part { ar_root } else { root };
+        if !sel_complex(es, n, c, 0, match_scope) { return v_null(), true; }
+        if cont_v.k == VK_STR && es.strs[cont_v.r].len > 0 {
+            let cs = es.strs[cont_v.r];
+            var p = cs.start;
+            let hi = cs.start + cs.len;
+            while p < hi {
+                var e = p;
+                while e < hi && es.units[e] as i64 != 10 { e += 1; }
+                var any_c = false;
+                var q = p;
+                loop {
+                    let comma = css_scan(es, q, e, ',', -1, -1);
+                    if cq_one(es, n, q, comma, pe >= 0) { any_c = true; break; }
+                    if comma >= e { break; }
+                    q = comma + 1;
+                }
+                if !any_c { return v_null(), true; }
+                p = e + 1;
+            }
+        }
+        let out_a = array_new(es);
+        el_push(es, out_a, v_int(es.sel[c] as i64));
+        el_push(es, out_a, v_int(proximity));
+        el_push(es, out_a, v_int(if is_host_rule { 1 } else { 0 }));
+        el_push(es, out_a, v_int(if slotted { 1 } else { 0 }));
+        el_push(es, out_a, v_int(if part { 1 } else { 0 }));
+        return v_obj(out_a), true;
+    }
+    if id == 1638 {
+        let n = node_of(es, a0);
+        let mask = arg(es, ab, argc, 1).n as! i64;
+        if n >= 0 {
+            if mask == 0 { es.forced_pseudo.remove(n); }
+            else { es.forced_pseudo.insert(n, mask); }
+            touch_document(es, n);
+        }
+        return v_undef(), true;
     }
     if id == 1593 {
         // Only the prelude can attach a snapshot. The proxy already
@@ -2225,7 +2435,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 let fr = node_new(es, NK_FRAGMENT, atom(es, "#document-fragment"));
                 nd_set_host(es, fr, n);
                 nd_set_shadow(es, n, fr);
+                if argc >= 3 && truthy(es, a2) { nd_set_shadow_closed(es, fr, true); }
                 touch_document(es, n);
+                if es.any_dom_inspect {
+                    let r = dom_mut_realm(es, n);
+                    if r >= 0 { dom_mut_push(es, r, 6, n, fr, -1, -1, -1); }
+                }
             }
             return v_node(es, nd_shadow(es, n)), true;
         },

@@ -77,8 +77,26 @@ fn backend_id(es: Es&, n: i64) -> i64 {
     if id > 0xFFFFFFFF { return 0; }
     es.next_backend += 1;
     nd_set_backend(es, n, id);
-    es.backend_nodes.insert(id, BackendNode { node: n as i32, realm: realm_now(es) as i32 });
+    let nr = node_realm(es, n);
+    let r = if nr >= 0 && nr < es.realms.len { nr } else { realm_now(es) };
+    es.backend_nodes.insert(id, BackendNode { node: n as i32, realm: r as i32 });
     return id;
+}
+fn dom_mut_realm(es: const Es&, n: i64) -> i64 {
+    if !es.any_dom_inspect || n < 0 { return -1; }
+    let doc = node_outer_root(es, n);
+    let r = es.doc_realm.get(doc);
+    if r && es.realms[r].dom_inspect { return r; }
+    return -1;
+}
+fn dom_mut_push(es: Es&, r: i64, kind: i64, parent: i64, node: i64, prev: i64, name: i64, val: i64) {
+    if es.dom_muts.len >= 2048 {
+        if es.dom_muts[es.dom_muts.len - 1].kind != 7 || es.dom_muts[es.dom_muts.len - 1].realm != r as i32 {
+            es.dom_muts.push(DomMut { kind: 7, realm: r as i32, parent: -1, node: -1, prev: -1, name: -1, val: -1 });
+        }
+        return;
+    }
+    es.dom_muts.push(DomMut { kind: kind as i32, realm: r as i32, parent: parent as i32, node: node as i32, prev: prev as i32, name: name as i32, val: val as i32 });
 }
 fn backend_node(es: const Es&, id: i64) -> i64 {
     let entry = es.backend_nodes.get(id);
@@ -224,6 +242,13 @@ fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     // it after invalidation, just before mutating the attribute.
     mark_attr_change(es, n, name, was, now);
     if name == A_CLASS { es.nodes[n].csrc = -1; }
+    if es.any_dom_inspect {
+        let r = dom_mut_realm(es, n);
+        if r >= 0 {
+            if now >= 0 { dom_mut_push(es, r, 3, -1, n, -1, name, now); }
+            else if was >= 0 { dom_mut_push(es, r, 4, -1, n, -1, name, -1); }
+        }
+    }
 }
 fn mark_attr_change(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     if !touch_node(es, n) { return; }
@@ -323,6 +348,10 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
 fn change_text(es: Es&, n: i64, data: i64) {
     let old = es.nodes[n].data;
     es.nodes[n].data = data as i32;
+    if es.any_dom_inspect {
+        let r = dom_mut_realm(es, n);
+        if r >= 0 { dom_mut_push(es, r, 5, -1, n, -1, -1, data); }
+    }
     let p = es.nodes[n].parent;
     if !touch_node(es, n) || p < 0 { return; }
     if es.sx_auto_dir { touch_direction(es, p); }
@@ -363,6 +392,10 @@ fn node_detach(es: Es&, n: i64) {
     if es.hp_observe || (es.hp_slots && nd_shadow(es, d.parent) >= 0) {
         es.hp_changes.push(ParseChange { parent: d.parent, node: n, prev: d.prev, next: d.next, added: false });
     }
+    if es.any_dom_inspect {
+        let r = dom_mut_realm(es, d.parent);
+        if r >= 0 { dom_mut_push(es, r, 2, d.parent, n, -1, -1, -1); }
+    }
     touch_tree(es, d.parent, n, true);
     if d.style >= 0 && es.css_motion && (es.starting_rules.count > 0 || es.css_slot.count > 0) {
         motion_detach(es, n);
@@ -387,6 +420,10 @@ fn node_insert(es: Es&, parent: i64, n: i64, before: i64) {
     if prev >= 0 { es.nodes[prev].next = n as i32; } else { es.nodes[parent].first = n as i32; }
     if before >= 0 { es.nodes[before].prev = n as i32; } else { es.nodes[parent].last = n as i32; }
     es.nodes[parent].child_ver += 1;
+    if es.any_dom_inspect {
+        let r = dom_mut_realm(es, parent);
+        if r >= 0 { dom_mut_push(es, r, 1, parent, n, prev, -1, -1); }
+    }
     touch_tree(es, parent, n, false);
 }
 fn node_append(es: Es&, parent: i64, n: i64) { node_insert(es, parent, n, -1); }

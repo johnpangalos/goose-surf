@@ -801,6 +801,15 @@ fn gc_trace(es: Es&, request: Val) {
     }
     if es.nodes.len > 0 { gc_node(es, es.doc); }
     gc_node(es, es.focus); gc_node(es, es.hover);
+    for m in es.dom_muts {
+        if m.realm >= 0 && m.realm < es.realms.len && !es.realms[m.realm].gone {
+            if m.parent >= 0 { gc_node(es, m.parent); }
+            if m.node >= 0 { gc_node(es, m.node); }
+            if m.prev >= 0 { gc_node(es, m.prev); }
+            if m.name >= 0 { gc_keep_text(es, m.name); }
+            if m.val >= 0 { gc_keep_text(es, m.val); }
+        }
+    }
     for n in es.tops { gc_node(es, n); }
     gc_roots(es);
     if es.fp > 0 {

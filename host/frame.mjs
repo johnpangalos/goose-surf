@@ -325,6 +325,7 @@ export class Frame {
       case 'axNodes': page.accessibilityChanged(this,data); break;
       case 'ariaNotify': page.ariaNotified(this,data); break;
       case 'styleUpdate': page.styleUpdate(this,data); break;
+      case 'domMuts': page.domMuts(this,data); break;
       case 'sheet': page.sheetEvent(this,data); break;
       case 'script': page.parsed(this, data); break;
       case 'runtimeScript': page.runtimeScript(this, data); break;
@@ -876,6 +877,7 @@ export class Frame {
     page.watchTools(this);
     page.watchScripts(this);
     page.watchStyles(this);
+    page.watchDom(this);
     if (this.sight) this.updateSight(this.sight);
     if (this.main) page.infoChanged();
   }

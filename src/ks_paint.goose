@@ -6879,6 +6879,57 @@ fn paint_caret(es: Es&, caret: Val) {
 }
 // Inspector paint is separate from document layout. The host resolves
 // each rectangle in viewport CSS pixels, including any frame offsets.
+fn in_quad(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, px: f64, py: f64) -> bool {
+    let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0) + (x2 - x0) * (y3 - y0) - (y2 - y0) * (x3 - x0);
+    if abs_f(area) < 0.001 { return false; }
+    let c0 = (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0);
+    let c1 = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
+    let c2 = (x3 - x2) * (py - y2) - (y3 - y2) * (px - x2);
+    let c3 = (x0 - x3) * (py - y3) - (y0 - y3) * (px - x3);
+    return (c0 >= 0.0 && c1 >= 0.0 && c2 >= 0.0 && c3 >= 0.0) || (c0 <= 0.0 && c1 <= 0.0 && c2 <= 0.0 && c3 <= 0.0);
+}
+fn paint_overlay_quads(es: Es&, quads: Val) {
+    if quads.k != VK_OBJ || es.clips.len == 0 { return; }
+    set_clip(es, 0);
+    var i: i64 = 0;
+    let n = es.objs[quads.r].el_len;
+    while i + 17 < n {
+        let ox0 = dev_x(es, el_get(es, quads.r, i).n + es.doc_sx);
+        let oy0 = dev_y(es, el_get(es, quads.r, i + 1).n + es.doc_sy);
+        let ox1 = dev_x(es, el_get(es, quads.r, i + 2).n + es.doc_sx);
+        let oy1 = dev_y(es, el_get(es, quads.r, i + 3).n + es.doc_sy);
+        let ox2 = dev_x(es, el_get(es, quads.r, i + 4).n + es.doc_sx);
+        let oy2 = dev_y(es, el_get(es, quads.r, i + 5).n + es.doc_sy);
+        let ox3 = dev_x(es, el_get(es, quads.r, i + 6).n + es.doc_sx);
+        let oy3 = dev_y(es, el_get(es, quads.r, i + 7).n + es.doc_sy);
+        let has_in = el_get(es, quads.r, i + 8).n != 0.0;
+        let ix0 = dev_x(es, el_get(es, quads.r, i + 9).n + es.doc_sx);
+        let iy0 = dev_y(es, el_get(es, quads.r, i + 10).n + es.doc_sy);
+        let ix1 = dev_x(es, el_get(es, quads.r, i + 11).n + es.doc_sx);
+        let iy1 = dev_y(es, el_get(es, quads.r, i + 12).n + es.doc_sy);
+        let ix2 = dev_x(es, el_get(es, quads.r, i + 13).n + es.doc_sx);
+        let iy2 = dev_y(es, el_get(es, quads.r, i + 14).n + es.doc_sy);
+        let ix3 = dev_x(es, el_get(es, quads.r, i + 15).n + es.doc_sx);
+        let iy3 = dev_y(es, el_get(es, quads.r, i + 16).n + es.doc_sy);
+        let color = el_get(es, quads.r, i + 17).n as! i64;
+        i += 18;
+        if (color & 255) == 0 { continue; }
+        let a = ((color & 255) as f64) / 255.0;
+        let x0 = max(es.cx0, floor(min(min(ox0, ox1), min(ox2, ox3))) as! i64);
+        let y0 = max(es.cy0, floor(min(min(oy0, oy1), min(oy2, oy3))) as! i64);
+        let x1 = min(es.cx1, ceil_f(max(max(ox0, ox1), max(ox2, ox3))) as! i64);
+        let y1 = min(es.cy1, ceil_f(max(max(oy0, oy1), max(oy2, oy3))) as! i64);
+        for y in y0..y1 {
+            let py = (y as f64) + 0.5;
+            for x in x0..x1 {
+                let px = (x as f64) + 0.5;
+                if !in_quad(ox0, oy0, ox1, oy1, ox2, oy2, ox3, oy3, px, py) { continue; }
+                if has_in && in_quad(ix0, iy0, ix1, iy1, ix2, iy2, ix3, iy3, px, py) { continue; }
+                blend(es, x, y, color, a);
+            }
+        }
+    }
+}
 fn paint_overlay(es: Es&, rects: Val) {
     if rects.k != VK_OBJ || es.clips.len == 0 { return; }
     set_clip(es, 0);
@@ -6944,17 +6995,19 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     if pw < 1.0 || ph < 1.0 || pw * ph > 200000000.0 { reply_error(es, id, "Unable to capture screenshot"); return; }
     es.fa.clear();
     let overlay = param(es, p, "highlightRects");
-    es.frame_direct = overlay.k != VK_OBJ && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
+    let overlay_q = param(es, p, "highlightQuads");
+    let has_overlay = overlay.k == VK_OBJ || overlay_q.k == VK_OBJ;
+    es.frame_direct = !has_overlay && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
     es.frame_allow = es.frame_direct && es.hi_spans.len == 0 && !param_true(es, p, "skipPartial");
     es.under = 255;
     if transparent && !jpeg {
         // what differs between a black and a white canvas is transparent
         es.under = 0;
-        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay);
+        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q);
         es.itmp.clear();
         es.itmp.append(es.fb[..]);
         es.under = 255;
-        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay);
+        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q);
         let pixels = es.pw * es.ph;
         es.fa.resize(pixels, 0);
         let fb = es.fb[0..pixels * 3];
@@ -6981,7 +7034,8 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
             }
         }
         es.itmp.clear();
-    } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); }
+    } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
+    if has_overlay { es.frame_ready = false; es.raster_ver = -1; }
     var top: i64 = 0;
     var height = es.ph;
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); }

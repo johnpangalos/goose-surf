@@ -33,7 +33,7 @@ const PS_OPTIONAL: i64 = 13; const PS_READ_ONLY: i64 = 14; const PS_READ_WRITE: 
 const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64 = 19; const PS_OPEN: i64 = 20;
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
 const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30; const PS_FOCUS_VISIBLE: i64 = 31;
-const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33;
+const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33; const PS_VISITED: i64 = 34;
 
 var ever_parsed_host: bool = false;
 
@@ -308,7 +308,8 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
     if str_eq_ascii(es, n, "valid") { return PS_VALID; }
     if str_eq_ascii(es, n, "user-invalid") { return PS_USER_INVALID; }
     if str_eq_ascii(es, n, "invalid") { return PS_INVALID; }
-    if str_eq_ascii(es, n, "visited") || str_eq_ascii(es, n, "fullscreen")
+    if str_eq_ascii(es, n, "visited") { return PS_VISITED; }
+    if str_eq_ascii(es, n, "fullscreen")
         || str_eq_ascii(es, n, "autofill") || str_eq_ascii(es, n, "playing") || str_eq_ascii(es, n, "paused") { return PS_NEVER; }
     if str_eq_ascii(es, n, "tool-form-active") || str_eq_ascii(es, n, "tool-submit-active") { return PS_TOOL; }
     if str_eq_ascii(es, n, "target") { return PS_TARGET; }
@@ -1369,10 +1370,12 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         },
         PS_DISABLED => { return node_disabled(es, n); },
         PS_ENABLED => { return is_disableable(es, n) && !node_disabled(es, n); },
-        PS_FOCUS => { return es.focus == n; },
-        PS_FOCUS_VISIBLE => { return es.focus == n && es.focus_seen; },
-        PS_FOCUS_WITHIN => { return es.focus >= 0 && node_contains(es, n, es.focus); },
-        PS_HOVER => { return es.hover >= 0 && node_contains(es, n, es.hover); },
+        PS_ACTIVE => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0; },
+        PS_FOCUS => { return es.focus == n || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
+        PS_FOCUS_VISIBLE => { return (es.focus == n && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
+        PS_FOCUS_WITHIN => { return (es.focus >= 0 && node_contains(es, n, es.focus)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
+        PS_HOVER => { return (es.hover >= 0 && node_contains(es, n, es.hover)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
+        PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
         PS_REQUIRED => { return attr_has(es, n, A_REQUIRED) && (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA); },
         PS_OPTIONAL => { return !attr_has(es, n, A_REQUIRED) && (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA); },
@@ -1384,6 +1387,7 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_ALWAYS => { return true; },
         PS_TOOL => { return (es.nodes[n].state & 128) != 0; },
         PS_TARGET => {
+            if es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 64) != 0 { return true; }
             let t = dict_or(es.targets, node_realm(es, n), -1);
             if t < 0 { return t == -2 - n; }
             let v = attr_get(es, n, A_ID);

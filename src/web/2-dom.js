@@ -1169,7 +1169,7 @@ const makeShadow = (host, mode, options) => {
   domWatch[4] = true; K.shadows = true;
   if (options.clonable) treeState.cloneShadows = true;
   hide(host, SMODE, mode);
-  const s = $.shadow(host, true);
+  const s = $.shadow(host, true, mode === 'closed');
   hide(s, SROOT, options);
   if (options.slotAssignment === 'manual') $.setSlotMode(s, true);
   if (options.registry !== undefined) setRegistry(s, options.registry);

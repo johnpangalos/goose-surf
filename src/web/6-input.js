@@ -1698,7 +1698,8 @@ K.touch = p => {
           const clamp = (offset, anchor, size) => Math.max(0, Math.min(size - size / scale, offset + Math.round(anchor * shift)));
           const left = clamp(visual.x, mx, width), top = clamp(visual.y, my, height);
           const resized = scale !== visual.scale, moved = left !== visual.x || top !== visual.y;
-          visual.scale = scale; visual.x = left; visual.y = top;
+          visual.scale = scale;
+  K.zoomScale = scale; visual.x = left; visual.y = top;
           if (resized) fireSimple(G.visualViewport, 'resize');
           if (moved) { g.vvScrolled = true; fireSimple(G.visualViewport, 'scroll'); }
         }
@@ -1765,6 +1766,7 @@ K.viewportZoom = ({x=0, y=0, factor, absolute, touch}) => {
   const left = clamp(visual.x,x,width), top = clamp(visual.y,y,height);
   const resized = scale !== visual.scale, moved = left !== visual.x || top !== visual.y;
   visual.scale = scale;
+  K.zoomScale = scale;
   visual.x = left;
   visual.y = top;
   if (resized) fireSimple(G.visualViewport,'resize');

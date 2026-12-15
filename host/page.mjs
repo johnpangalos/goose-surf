@@ -1,7 +1,7 @@
 // A page target: its frames, and the CDP methods of its sessions.
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { DomInspector, highlightPaths, highlightRects } from './dom-inspector.mjs';
+import { DomInspector, highlightPaths, highlightQuads, highlightSingleQuad } from './dom-inspector.mjs';
 import { StyleUpdates } from './style-updates.mjs';
 import { SceneRecorder } from './scene.mjs';
 import { Frame } from './frame.mjs';
@@ -74,6 +74,9 @@ export class Page {
   #formatting = new Map(); // frame -> active formatter calls
   #compiled = new Map(); // Runtime session -> one-shot scripts
   #domInspectors = new Map();
+  #domClients = new Set();
+  #domNodes = new Map(); // sessionId -> Map<frame, Set<localId>>
+  #domExpanded = new Map(); // sessionId -> Map<frame, Set<localId>>
   #axClients = new Set();
   #highlights = new Map();
   #styleUpdates = new Map();
@@ -375,9 +378,157 @@ export class Page {
   }
   #stopDom(sessionId) {
     this.#highlights.delete(sessionId);
+    this.#inspected.delete(sessionId);
+    this.#domNodes.delete(sessionId);
+    this.#domExpanded.delete(sessionId);
     this.#domInspectors.get(sessionId)?.forget();
     this.#domInspectors.delete(sessionId);
+    if (this.#domClients.delete(sessionId) && !this.#domClients.size && !this.#closed) {
+      for (const f of this.main.tree()) if (f.base) f.hook('watchDom', false).catch(() => {});
+    }
     return this.#stopTracing(sessionId);
+  }
+  watchDom(frame) {
+    if (this.#domClients.size && frame.base) return frame.hook('watchDom', true).catch(() => {});
+  }
+  #recordDom(sessionId, frame, items) {
+    if (!this.#domClients.has(sessionId) || !frame) return;
+    let byFrame = this.#domNodes.get(sessionId);
+    if (!byFrame) this.#domNodes.set(sessionId, byFrame = new Map());
+    let expByFrame = this.#domExpanded.get(sessionId);
+    if (!expByFrame) this.#domExpanded.set(sessionId, expByFrame = new Map());
+    const walk = (f, list) => {
+      let known = byFrame.get(f);
+      if (!known) byFrame.set(f, known = new Set());
+      let expanded = expByFrame.get(f);
+      if (!expanded) expByFrame.set(f, expanded = new Set());
+      const stack = list.slice();
+      while (stack.length) {
+        const cur = stack.pop();
+        if (!cur) continue;
+        if (typeof cur === 'number') { if (cur > 0) known.add(cur % NODE_STEP); continue; }
+        const id = cur.nodeId;
+        if (id > 0) known.add(id % NODE_STEP);
+        if (Array.isArray(cur.children)) {
+          if (id > 0) expanded.add(id % NODE_STEP);
+          for (const ch of cur.children) stack.push(ch);
+        }
+        if (Array.isArray(cur.shadowRoots)) for (const sr of cur.shadowRoots) stack.push(sr);
+        if (cur.templateContent) stack.push(cur.templateContent);
+        if (cur.contentDocument && cur.frameId) {
+          const cf = [...this.#frames.values()].find(x => x.id === cur.frameId);
+          if (cf) walk(cf, [cur.contentDocument]);
+        }
+      }
+    };
+    walk(frame, items);
+  }
+  async #attachContentDocs(frame, node, depth, pierce) {
+    if (!node || typeof node !== 'object') return node;
+    const key = node.frameKey;
+    if (key !== undefined) delete node.frameKey;
+    if (key) {
+      const child = frame.children.get(key);
+      if (child) {
+        node.frameId = child.id;
+        if (pierce && depth !== 0 && child.engine && child.base) {
+          const nextD = depth < 0 ? -1 : depth - 1;
+          try {
+            const { root } = await this.#call(child, 'DOM.getDocument', { depth: nextD, pierce: true });
+            node.contentDocument = await this.#attachContentDocs(child, root, nextD, true);
+          } catch {}
+        }
+      }
+    }
+    const nextD = depth < 0 ? -1 : depth > 0 ? depth - 1 : 0;
+    if (Array.isArray(node.children)) {
+      for (const ch of node.children) await this.#attachContentDocs(frame, ch, nextD, pierce);
+    }
+    if (Array.isArray(node.shadowRoots)) {
+      const sd = pierce && depth !== 0 ? nextD : 0;
+      for (const sr of node.shadowRoots) await this.#attachContentDocs(frame, sr, sd, pierce);
+    }
+    if (node.templateContent) {
+      const td = pierce && depth !== 0 ? nextD : 0;
+      await this.#attachContentDocs(frame, node.templateContent, td, pierce);
+    }
+    return node;
+  }
+  domMuts(frame, muts) {
+    if (!this.#domClients.size || !Array.isArray(muts) || !muts.length) return;
+    const at = frame.number * NODE_STEP;
+    for (const sessionId of this.#domClients) {
+      const known = this.#domNodes.get(sessionId)?.get(frame);
+      if (!known || !known.size) continue;
+      const expanded = this.#domExpanded.get(sessionId)?.get(frame);
+      let overflow = false;
+      for (const m of muts) {
+        if (m.k === 7) { overflow = true; break; }
+        if (m.k === 1) {
+          if (!known.has(m.p)) continue;
+          if (expanded?.has(m.p)) {
+            const node = JSON.parse(JSON.stringify(m.node));
+            if (at) this.#shiftNodes(node, at);
+            known.add(m.node.nodeId);
+            this.browser.send({ sessionId, method: 'DOM.childNodeInserted', params: {
+              parentNodeId: m.p + at, previousNodeId: m.prev ? m.prev + at : 0, node
+            }});
+            if (node.nodeType === 1) this.#updates(sessionId).expose(frame, [node]).catch(() => {});
+          } else {
+            this.browser.send({ sessionId, method: 'DOM.childNodeCountUpdated', params: {
+              nodeId: m.p + at, childNodeCount: m.cnt
+            }});
+          }
+        } else if (m.k === 2) {
+          if (!known.has(m.p)) continue;
+          known.delete(m.id);
+          expanded?.delete(m.id);
+          if (expanded?.has(m.p)) {
+            this.browser.send({ sessionId, method: 'DOM.childNodeRemoved', params: {
+              parentNodeId: m.p + at, nodeId: m.id + at
+            }});
+          } else {
+            this.browser.send({ sessionId, method: 'DOM.childNodeCountUpdated', params: {
+              nodeId: m.p + at, childNodeCount: m.cnt
+            }});
+          }
+        } else if (m.k === 3) {
+          if (!known.has(m.id)) continue;
+          this.browser.send({ sessionId, method: 'DOM.attributeModified', params: {
+            nodeId: m.id + at, name: m.name, value: m.val
+          }});
+          if (m.name === 'style') {
+            this.browser.send({ sessionId, method: 'DOM.inlineStyleInvalidated', params: { nodeIds: [m.id + at] } });
+          }
+        } else if (m.k === 4) {
+          if (!known.has(m.id)) continue;
+          this.browser.send({ sessionId, method: 'DOM.attributeRemoved', params: {
+            nodeId: m.id + at, name: m.name
+          }});
+          if (m.name === 'style') {
+            this.browser.send({ sessionId, method: 'DOM.inlineStyleInvalidated', params: { nodeIds: [m.id + at] } });
+          }
+        } else if (m.k === 5) {
+          if (!known.has(m.id)) continue;
+          this.browser.send({ sessionId, method: 'DOM.characterDataModified', params: {
+            nodeId: m.id + at, characterData: m.val
+          }});
+        } else if (m.k === 6) {
+          if (!known.has(m.p)) continue;
+          const root = JSON.parse(JSON.stringify(m.node));
+          if (at) this.#shiftNodes(root, at);
+          known.add(m.node.nodeId);
+          this.browser.send({ sessionId, method: 'DOM.shadowRootPushed', params: {
+            hostId: m.p + at, root
+          }});
+        }
+      }
+      if (overflow) {
+        known.clear();
+        expanded?.clear();
+        this.browser.send({ sessionId, method: 'DOM.documentUpdated', params: {} });
+      }
+    }
   }
   #updates(sessionId) {
     if (!this.#styleUpdates.has(sessionId)) {
@@ -572,7 +723,19 @@ export class Page {
     this.emit('Debugger','Debugger.scriptParsed',params);
   }
   announceContexts(frame) {
-    if (frame.main) { this.#domInspectors.clear(); this.#highlights.clear(); }
+    if (frame.main) {
+      this.#domInspectors.clear(); this.#highlights.clear();
+      this.#domNodes.clear(); this.#domExpanded.clear();
+      this.#inspected.clear();
+    } else {
+      for (const m of this.#domNodes.values()) m.delete(frame);
+      for (const m of this.#domExpanded.values()) m.delete(frame);
+      for (const [sid, list] of this.#inspected) {
+        const kept = list.filter(item => item.frame !== frame);
+        if (kept.length) this.#inspected.set(sid, kept);
+        else this.#inspected.delete(sid);
+      }
+    }
     if (frame.main) for (const state of this.#styleUpdates.values()) state.forget(frame);
     if (frame.main) { this.#diagnostics = []; this.#diagnosticUnits = 0; }
     if (frame.main) {
@@ -584,6 +747,13 @@ export class Page {
   }
   dropContexts(frame) {
     for (const [id,h] of this.#highlights) if (h.frame === frame) this.#highlights.delete(id);
+    for (const m of this.#domNodes.values()) m.delete(frame);
+    for (const m of this.#domExpanded.values()) m.delete(frame);
+    for (const [sid, list] of this.#inspected) {
+      const kept = list.filter(item => item.frame !== frame);
+      if (kept.length) this.#inspected.set(sid, kept);
+      else this.#inspected.delete(sid);
+    }
     for (const agent of this.#domInspectors.values()) agent.forget(frame);
     for (const state of this.#styleUpdates.values()) state.forget(frame);
     this.#forgetDiagnostics(e => e.params.executionContextId === frame.base);
@@ -655,8 +825,8 @@ export class Page {
   #shiftNodes(value, at) {
     if (!value || typeof value !== 'object') return;
     for (const k of Object.keys(value)) {
-      if (k === 'nodeId' || k === 'backendNodeId' || k === 'parentId') value[k] += at;
-      else if (k === 'nodeIds') value[k] = value[k].map(n => n + at);
+      if ((k === 'nodeId' || k === 'backendNodeId' || k === 'parentId') && value[k] > 0) value[k] += at;
+      else if (k === 'nodeIds') value[k] = value[k].map(n => n > 0 ? n + at : n);
       else this.#shiftNodes(value[k], at);
     }
   }
@@ -864,12 +1034,17 @@ export class Page {
 
   async #overlay(sessionId) {
     const h = this.#highlights.get(sessionId);
-    if (!h || h.frame.base !== h.base) return;
+    if (!h) return;
+    if (h.quad) {
+      const quads = highlightSingleQuad(h.quad, h.color);
+      return quads.length ? quads : undefined;
+    }
+    if (h.frame.base !== h.base) return;
     try {
       const result = await this.#call(h.frame,'DOM.getBoxModel',{nodeId:h.nodeId});
       const {model} = await this.#offset(h.frame,result);
-      const rects = highlightRects(model,h.config);
-      if (rects.length) return rects;
+      const quads = highlightQuads(model,h.config);
+      if (quads.length) return quads;
     } catch { /* an element without a box has no highlight */ }
   }
 
@@ -881,7 +1056,7 @@ export class Page {
       options = {...options, clip:{x:v.pageX,y:v.pageY,width:v.clientWidth,height:v.clientHeight,scale:v.scale}};
     }
     const marks = options.includeOverlay ? await this.#overlay(sessionId) : undefined;
-    const params = {...options, highlightRects:marks, reportRaster:true,
+    const params = {...options, highlightQuads:marks, reportRaster:true,
       skipPartial:!this.browser.renderer.partialRaster, castViewport, checkImages:!!castViewport};
     let result = await this.main.call('Page.captureScreenshot', params);
     if (result.pendingImages) {
@@ -1166,6 +1341,10 @@ export class Page {
             this.browser.send({sessionId,method:'WebMCP.toolsAdded',params:{tools:[...tools.values()]}});
         } else await Promise.all([...this.main.tree()].map(f => this.watchTools(f,true)));
       }
+      if (domain === 'DOM' && fresh) {
+        this.#domClients.add(sessionId);
+        if (this.#domClients.size === 1) await Promise.all([...this.main.tree()].map(f => this.watchDom(f)));
+      }
       if (domain === 'CSS' && fresh) {
         this.#styleClients.add(sessionId);
         for (const {header} of this.#sheets.values()) this.browser.send({sessionId,method:'CSS.styleSheetAdded',params:{header}});
@@ -1328,6 +1507,63 @@ export class Page {
         if (text == null) throw new Error('No style sheet with given id found');
         return {text};
       }
+      case 'CSS.setStyleSheetText': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const entry = this.#sheets.get(p.styleSheetId);
+        if (!entry) throw new Error('No style sheet with given id found');
+        const res = await entry.frame.hook('inspectCss', { action: 'setStyleSheetText', id: entry.id, text: String(p.text ?? '') });
+        if (res?.error) throw new Error(res.error);
+        return {};
+      }
+      case 'CSS.setStyleTexts': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        if (!Array.isArray(p.edits)) throw new Error('Invalid edits');
+        const byFrame = new Map();
+        const out = new Array(p.edits.length);
+        for (let i = 0; i < p.edits.length; i++) {
+          const ed = p.edits[i];
+          const entry = this.#sheets.get(ed.styleSheetId);
+          if (!entry) throw new Error('No style sheet with given id found');
+          if (!byFrame.has(entry.frame)) byFrame.set(entry.frame, []);
+          byFrame.get(entry.frame).push({ idx: i, id: entry.id, styleSheetId: ed.styleSheetId, range: ed.range, text: String(ed.text ?? '') });
+        }
+        for (const [frame, edits] of byFrame) {
+          const res = await frame.hook('inspectCss', { action: 'setStyleTexts', edits });
+          if (res?.error) throw new Error(res.error);
+          edits.forEach((ed, j) => { out[ed.idx] = res.styles[j]; });
+        }
+        return { styles: out };
+      }
+      case 'CSS.setRuleSelector': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const entry = this.#sheets.get(p.styleSheetId);
+        if (!entry) throw new Error('No style sheet with given id found');
+        const res = await entry.frame.hook('inspectCss', { action: 'setRuleSelector', id: entry.id, range: p.range, selector: String(p.text ?? '') });
+        if (res?.error) throw new Error(res.error);
+        return { selectorList: res.selectorList };
+      }
+      case 'CSS.addRule': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const entry = this.#sheets.get(p.styleSheetId);
+        if (!entry) throw new Error('No style sheet with given id found');
+        const res = await entry.frame.hook('inspectCss', { action: 'addRule', id: entry.id, styleSheetId: p.styleSheetId, location: p.location, ruleText: String(p.ruleText ?? '') });
+        if (res?.error) throw new Error(res.error);
+        return { rule: res.rule };
+      }
+      case 'CSS.createStyleSheet': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const frame = p.frameId ? this.#frameById(p.frameId) : this.main;
+        const res = await frame.hook('inspectCss', { action: 'createStyleSheet' });
+        if (res?.error || !res?.id) throw new Error(res?.error || 'Could not create style sheet');
+        return { styleSheetId: 'style-sheet-' + frame.base + '-' + res.id };
+      }
+      case 'CSS.forcePseudoState': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const frame = this.#frameOf(p);
+        const res = await frame.hook('inspectCss', { action: 'forcePseudoState', nodeId: p.nodeId % NODE_STEP, forcedPseudoClasses: p.forcedPseudoClasses ?? [] });
+        if (res?.error) throw new Error(res.error);
+        return {};
+      }
       case 'Debugger.resume':
         if (!this.#paused?.owners.has(sessionId)) throw new Error('Can only perform operation while paused.');
         this.#resumeDebugger();
@@ -1417,7 +1653,7 @@ export class Page {
         const frame = this.#frameOf({nodeId}), base = frame.base;
         const result = await this.#call(frame, 'DOM.requestNode', {nodeId});
         const list = this.#inspected.get(sessionId) ?? [];
-        list.unshift({base,id:result.nodeId % NODE_STEP});
+        list.unshift({frame,base,id:result.nodeId % NODE_STEP});
         if (list.length > 5) list.pop();
         this.#inspected.set(sessionId,list);
         return {};
@@ -1537,16 +1773,46 @@ export class Page {
         this.#highlights.set(sessionId,{frame,base:frame.base,nodeId:node.nodeId,config:p.highlightConfig ?? {}});
         return {};
       }
+      case 'Overlay.highlightQuad': {
+        if (!domains.has('Overlay')) throw Error('Overlay must be enabled before a tool can be shown');
+        if (!Array.isArray(p.quad) || p.quad.length !== 8) throw Error('Expected an 8-point quad');
+        this.#highlights.set(sessionId,{quad:p.quad,color:p.color ?? {r:111,g:168,b:220,a:0.66}});
+        return {};
+      }
+      case 'Overlay.highlightRect': {
+        if (!domains.has('Overlay')) throw Error('Overlay must be enabled before a tool can be shown');
+        const {x=0,y=0,width=0,height=0} = p;
+        this.#highlights.set(sessionId,{quad:[x,y,x+width,y,x+width,y+height,x,y+height],color:p.color ?? {r:111,g:168,b:220,a:0.66}});
+        return {};
+      }
+      case 'Overlay.highlightFrame': {
+        if (!domains.has('Overlay')) throw Error('Overlay must be enabled before a tool can be shown');
+        const frame = this.#frameById(p.frameId);
+        if (frame.main) {
+          const {cssLayoutViewport:v} = await this.#metrics();
+          this.#highlights.set(sessionId,{quad:[0,0,v.clientWidth,0,v.clientWidth,v.clientHeight,0,v.clientHeight],color:p.contentColor ?? {r:111,g:168,b:220,a:0.66}});
+        } else {
+          const {nodeId} = await this.#call(frame.parent, 'DOM.getFrameOwner', { key: frame.key });
+          this.#highlights.set(sessionId,{frame:frame.parent,base:frame.parent.base,nodeId,config:{contentColor:p.contentColor ?? {r:111,g:168,b:220,a:0.66}}});
+        }
+        return {};
+      }
       case 'DOM.hideHighlight': case 'Overlay.hideHighlight':
         this.#highlights.delete(sessionId);
         return {};
       case 'Overlay.getHighlightObjectForTest': {
         const frame = this.#frameOf(p);
         const {model} = await this.#offset(frame,await this.#call(frame,'DOM.getBoxModel',p));
-        return {highlight:{paths:highlightPaths(model)}};
+        const active = this.#highlights.get(sessionId);
+        const cfg = active && active.nodeId === p.nodeId ? active.config : {};
+        return {highlight:{paths:highlightPaths(model, cfg)}};
       }
       case 'DOM.performSearch': return this.#dom(sessionId).search(this.main.tree(),p.query);
-      case 'DOM.getSearchResults': return this.#dom(sessionId).results(p,this.#updates(sessionId));
+      case 'DOM.getSearchResults': {
+        const res = await this.#dom(sessionId).results(p,this.#updates(sessionId));
+        for (const id of res.nodeIds) this.#recordDom(sessionId, this.#frameOf({nodeId:id}), [id]);
+        return res;
+      }
       case 'DOM.discardSearchResults': return this.#dom(sessionId).discard(p.searchId);
       case 'DOM.markUndoableState': return this.#dom(sessionId).mark();
       case 'DOM.undo': case 'DOM.redo': return this.#dom(sessionId).replay(name);
@@ -1559,11 +1825,21 @@ export class Page {
         return tracked ? {creation} : {};
       }
       case 'DOM.setNodeStackTracesEnabled': return this.#traceNodes(sessionId, !!p.enable);
-      case 'DOM.getDocument':
+      case 'DOM.getDocument': {
+        const frame = this.#frameOf(p);
+        const depth = p.depth ?? 2, pierce = !!p.pierce;
+        const result = await this.#call(frame, method, p);
+        await this.#attachContentDocs(frame, result.root, depth, pierce);
+        this.#recordDom(sessionId, frame, [result.root]);
+        await this.#updates(sessionId).expose(frame, [result.root]);
+        return result;
+      }
       case 'DOM.querySelector': case 'DOM.querySelectorAll': case 'DOM.requestNode': {
         const frame = this.#frameOf(p);
         const result = await this.#call(frame, method, p);
-        await this.#updates(sessionId).expose(frame,result.nodeIds ?? [result.root ?? result.nodeId]);
+        const nodes = result.nodeIds ?? [result.nodeId];
+        this.#recordDom(sessionId, frame, nodes);
+        await this.#updates(sessionId).expose(frame, nodes);
         return result;
       }
       case 'DOM.getNodeForLocation': {
@@ -1575,6 +1851,8 @@ export class Page {
         if (!Number.isInteger(depth) || depth === 0 || depth < -1) throw new Error('Invalid depth');
         const frame = this.#frameOf(p);
         const {node} = await this.#call(frame, 'DOM.describeNode', {...p, depth});
+        await this.#attachContentDocs(frame, node, depth, !!p.pierce);
+        this.#recordDom(sessionId, frame, [node]);
         await this.#updates(sessionId).expose(frame,[node]);
         this.browser.send({sessionId, method:'DOM.setChildNodes', params:{parentId:node.nodeId, nodes:node.children ?? []}});
         return {};
@@ -1604,40 +1882,67 @@ export class Page {
         return result;
       }
       case 'DOM.getFlattenedDocument': {
-        const {root} = await this.#call(this.main, 'DOM.getDocument', p);
+        const depth = p.depth ?? -1, pierce = !!p.pierce;
+        const {root} = await this.#call(this.main, 'DOM.getDocument', { depth, pierce });
+        await this.#attachContentDocs(this.main, root, depth, pierce);
+        this.#recordDom(sessionId, this.main, [root]);
         await this.#updates(sessionId).expose(this.main,[root]);
         // CDP lists descendants before their parent, in tree order.
         const nodes = [], stack = [root];
         while (stack.length) {
           const node = stack.pop();
-          if (node.children?.length) {
-            const children = node.children;
-            delete node.children;
+          const subs = [];
+          if (node.children?.length) { subs.push(...node.children); delete node.children; }
+          if (pierce && node.shadowRoots?.length) { subs.push(...node.shadowRoots); }
+          if (pierce && node.templateContent) { subs.push(node.templateContent); }
+          if (pierce && node.contentDocument) { subs.push(node.contentDocument); }
+          if (subs.length && !node.__flattened) {
+            node.__flattened = true;
             stack.push(node);
-            for (let i=children.length-1; i>=0; i--) stack.push(children[i]);
-          } else nodes.push(node);
+            for (let i=subs.length-1; i>=0; i--) stack.push(subs[i]);
+          } else {
+            delete node.__flattened;
+            nodes.push(node);
+          }
         }
         return {nodes};
       }
       case 'DOM.pushNodeByPathToFrontend': {
         const path = p.path.split(',');
         if (path.length % 2) throw new Error('No node found for given path');
-        let {root:node} = await this.#call(this.main, 'DOM.getDocument', {depth:1});
+        let curFrame = this.main;
+        let {root:node} = await this.#call(curFrame, 'DOM.getDocument', {depth:1, pierce:true});
+        await this.#attachContentDocs(curFrame, node, 1, true);
         for (let i=0; i<path.length; i+=2) {
-          if (i) ({node} = await this.#call(this.main, 'DOM.describeNode', {nodeId:node.nodeId, depth:1}));
-          const children = (node.children ?? []).filter(n => n.nodeType !== 3 || n.nodeValue.trim());
-          node = children[Number(path[i])];
-          if (!node || node.nodeName !== path[i+1]) throw new Error('No node found for given path');
+          if (i) {
+            ({node} = await this.#call(curFrame, 'DOM.describeNode', {nodeId:node.nodeId, depth:1, pierce:true}));
+            await this.#attachContentDocs(curFrame, node, 1, true);
+          }
+          const idx = path[i], want = path[i+1];
+          if (idx === 'a' && (want === '#document-fragment' || want === 'shadowRoot')) {
+            node = node.shadowRoots?.[0];
+          } else if (idx === 'd' && want === '#document' && node.contentDocument) {
+            curFrame = [...this.#frames.values()].find(x => x.id === node.frameId) ?? curFrame;
+            node = node.contentDocument;
+          } else {
+            const children = (node.children ?? []).filter(n => n.nodeType !== 3 || n.nodeValue.trim());
+            node = children[Number(idx)];
+            if (!node || node.nodeName !== want) throw new Error('No node found for given path');
+          }
+          if (!node) throw new Error('No node found for given path');
         }
-        await this.#updates(sessionId).expose(this.main,[node.nodeId]);
+        this.#recordDom(sessionId, curFrame, [node.nodeId]);
+        await this.#updates(sessionId).expose(curFrame,[node.nodeId]);
         return {nodeId:node.nodeId};
       }
       case 'DOM.pushNodesByBackendIdsToFrontend': {
         const nodeIds = [];
         for (const backendNodeId of p.backendNodeIds) {
           try {
-            const {nodeId} = await this.#call(this.#frameOf({backendNodeId}), 'DOM.requestNode', {backendNodeId});
-            await this.#updates(sessionId).expose(this.#frameOf({nodeId}),[nodeId]);
+            const f = this.#frameOf({backendNodeId});
+            const {nodeId} = await this.#call(f, 'DOM.requestNode', {backendNodeId});
+            this.#recordDom(sessionId, f, [nodeId]);
+            await this.#updates(sessionId).expose(f,[nodeId]);
             nodeIds.push(nodeId);
           } catch (error) {
             if (!/find node|No node/.test(error.message)) throw error;
@@ -1660,10 +1965,8 @@ export class Page {
       }
       case 'DOM.describeNode': {
         const frame = this.#frameOf(p), r = await this.#call(frame, method, p);
-        const { frameKey, ...node } = r.node;
-        const child = frame.children.get(frameKey);
-        if (child) node.frameId = child.id;
-        else if (node.nodeType === 9 || node.nodeName === 'HTML') node.frameId = frame.id;
+        const node = await this.#attachContentDocs(frame, r.node, p.depth ?? 0, !!p.pierce);
+        if (!node.frameId && (node.nodeType === 9 || node.nodeName === 'HTML')) node.frameId = frame.id;
         return { node };
       }
       case 'DOM.getFrameOwner': {

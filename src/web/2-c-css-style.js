@@ -1135,12 +1135,17 @@ return { style, get, customs, contextOf, compute, computeFor, shadow, motionProp
 K.inspectStyle = (el, inline) => {
   if (typeof inline === 'string') return K.matchedStyles(el, inline);
   if (inline) {
+    const raw = $.attr(el, 'style') || '';
+    if (K.inspectDeclBlock) {
+      const parsed = K.inspectDeclBlock(raw, 0, raw.length);
+      return JSON.stringify({inlineStyle:{cssText:raw, ...parsed}});
+    }
     const data = blockData(...inlineBlock(el));
     const cssProperties = data.names().map(name => {
       const value = data.get(name);
       return data.priority(name) === 'important' ? {name, value:value+' !important', important:true} : {name, value};
     });
-    return JSON.stringify({inlineStyle:{cssText:$.attr(el, 'style') || '', cssProperties, shorthandEntries:[]}});
+    return JSON.stringify({inlineStyle:{cssText:raw, cssProperties, shorthandEntries:[]}});
   }
   K.motionCheck();
   const names = [...COMPUTED.longhands(), ...COMPUTED.customs(el)];

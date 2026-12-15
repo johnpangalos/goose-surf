@@ -338,6 +338,7 @@ fn motion_part(key: i64) -> i64 {
     return -key & 3;
 }
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
+struct DomMut { kind: i32, realm: i32, parent: i32, node: i32, prev: i32, name: i32, val: i32 }
 struct BackendNode { node: i32, realm: i32 }
 struct DNodeExt {
     creation_trace: i32 = -1,
@@ -350,6 +351,7 @@ struct DNodeExt {
     slot_start: i32 = 0, // for a manual <slot> element: start in es.slot_pool
     slot_len: i32 = 0,   // for a manual <slot> element: count in es.slot_pool
     slot_manual: bool = false, // for a shadow root fragment: slotAssignment === "manual"
+    shadow_closed: bool = false, // for a shadow root fragment: mode === "closed"
     value: i32 = -1,     // live control value (string id), -1 when pristine
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
@@ -430,6 +432,7 @@ struct Realm {
     embedded: bool = false,
     frame_owner: i64 = -1, frame_ver: i64 = -1,
     trace_nodes: i32 = 0,
+    dom_inspect: bool = false,
     async_depth: i32 = 0, debug_mask: i32 = 0,
     task_limit: f64 = -1.0,
     layout_limit: f64 = -1.0,
@@ -930,6 +933,9 @@ root struct Es {
     free_node_ext: i32 = -1,
     backend_nodes: dictionary<i64, BackendNode> = dictionary<i64, BackendNode> {},
     next_backend: i64 = 1,
+    any_dom_inspect: bool = false,
+    dom_muts: DomMut[>..] = [],
+    forced_pseudo: dictionary<i64, i64> = dictionary<i64, i64> {},
     free_node: i64 = -1, free_attr: i64 = -1, gc_node_next: i64 = 0,
     attrs: DAttr[>..] = [],
     doc: i64 = -1,
@@ -3760,6 +3766,7 @@ fn nd_slot_node(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 
 fn nd_slot_start(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_start; }
 fn nd_slot_len(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_len; }
 fn nd_slot_manual(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].slot_manual; }
+fn nd_shadow_closed(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].shadow_closed; }
 fn nd_value(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].value; }
 fn nd_sx(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sx; }
 fn nd_sy(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sy; }
@@ -3770,6 +3777,7 @@ fn nd_set_host(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { retu
 fn nd_set_slot_node(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].slot_node = v as i32; }
 fn nd_set_slot_span(es: Es&, n: i64, s0: i64, sn: i64) { let x = nd_ext_at(es, n); es.node_ext[x].slot_start = s0 as i32; es.node_ext[x].slot_len = sn as i32; }
 fn nd_set_slot_manual(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].slot_manual = v; }
+fn nd_set_shadow_closed(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].shadow_closed = v; }
 fn nd_set_value(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].value = v as i32; }
 fn nd_set_sx(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sx = v; }
 fn nd_set_sy(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sy = v; }

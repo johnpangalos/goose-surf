@@ -518,11 +518,15 @@ function styleChanges() {
   }
 }
 // Nothing more to run for now: tell the host of frames that changed size.
-let settledVersion = -1, inspectingStyles = false, inspectedVersion = -1;
+let settledVersion = -1, inspectingStyles = false, inspectedVersion = -1, inspectedView = '', watchingDom = false;
 K.settled = () => {
   // Every document gets this hook after every reply. Measuring an idle
   // frame would evict the other document's style and layout.
   const version = $.renderVersion();
+  if (watchingDom) {
+    const muts = $.takeDomMuts();
+    if (muts) $.post('domMuts', muts);
+  }
   if (K.updateAX) K.updateAX(version);
   if (K.svgObject && K.loaded && K.contentType === 'image/svg+xml' && version !== settledVersion) K.sendIntrinsic();
   if (hiddenObjects.size && version !== settledVersion) {
@@ -531,8 +535,11 @@ K.settled = () => {
       K.objectChanged(n);
     }
   }
-  if (inspectingStyles && version !== inspectedVersion) {
+  const vNow = inspectingStyles && styleObservers.size ? vp() : null;
+  const viewKey = vNow ? `${vNow[0]},${vNow[1]},${vNow[2]},${vNow[3]},${K.zoomScale || 1}` : '';
+  if (inspectingStyles && (version !== inspectedVersion || (styleObservers.size && viewKey !== inspectedView))) {
     inspectedVersion = version;
+    inspectedView = viewKey;
     inspectSheets.refresh();
     if (styleObservers.size) styleChanges();
   }
@@ -590,6 +597,9 @@ const forHost = {
   },
   fontFamilies() { return registeredFonts(); },
   inspectDom,
+  docUrls() { return [K.url || 'about:blank', K.baseURL ? K.baseURL() : (K.url || 'about:blank')]; },
+  watchDom(enabled) { watchingDom = !!enabled; $.domInspect(watchingDom); },
+  inspectCss(p) { return inspectSheets.edit(p); },
   customPreviews,
   observeStyles,
   watchStyles(enabled) {
@@ -640,6 +650,7 @@ const forHost = {
   frameReveal({ key }) { const n = K.frameElement(key); if (n) K.reveal(n, { ifNeeded: true, block: 'center', inline: 'center' }); },
   frameScroll({ key, dx, dy }) { const n = K.frameElement(key); if (n) scrollFrom(n, dx, dy); },
 };
+K.docUrls = () => [K.url || 'about:blank', K.baseURL ? K.baseURL() : (K.url || 'about:blank')];
 K.captureImages = forHost.images;
 K.hostCall = ({ name, argument }) => JSON.stringify(forHost[name](argument) ?? null);
 // A standalone SVG document provides its own intrinsic dimensions.
