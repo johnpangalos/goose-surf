@@ -1000,6 +1000,12 @@ const get = (el, name, pe, plain) => {
   }
   if (sh) {
     if (sh.longs.length > 100) return '';
+    // A grid-template shorthand preserves explicit track definitions.
+    // An axis with only implicit tracks uses the resolved track sizes.
+    if (p === 'grid-template') return sh.text(l => {
+      const value = get(el, l, pe, true);
+      return value === 'none' && l !== 'grid-template-areas' ? get(el, l, pe) : value;
+    }, true);
     if (p === 'outline' || /^border-(top|right|bottom|left|(block|inline)-(start|end))$/.test(p)) return ['width', 'style', 'color'].map(x => get(el, `${p}-${x}`, pe)).join(' ');
     if (p === 'border' || p === 'border-block' || p === 'border-inline') { const l = (p === 'border' ? ['top', 'right', 'bottom', 'left'] : ['start', 'end']).map(x => get(el, p === 'border' ? `border-${x}` : `${p}-${x}`, pe)); return l.every(x => x === l[0]) ? l[0] : ''; }
     const v = {};
