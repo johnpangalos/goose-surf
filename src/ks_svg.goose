@@ -720,14 +720,21 @@ fn svg_return(es: Es&, n: i64) {
     }
 }
 fn svg_image(es: Es&, n: i64) {
-    var a = attr_get(es, n, atom(es, "href"));
-    if a < 0 { a = attr_get(es, n, atom(es, "xlink:href")); }
-    if a < 0 { return; }
-    let s = es.strs[a];
-    let i = css_img(es, s.start, s.start + s.len);
-    let c = es.cssi[i];
-    if c.how != 2 || c.img < 0 { return; }
-    let m = es.imgs[c.img];
+    var img = -1;
+    if (es.nodes[n].state & NS_DOM_IMAGE) != 0 {
+        let shown = es.node_img.get(n);
+        if shown { img = shown; }
+    } else {
+        // Drawings outside the DOM still resolve resources via the CSS cache.
+        var a = attr_get(es, n, atom(es, "href"));
+        if a < 0 { a = attr_get(es, n, atom(es, "xlink:href")); }
+        if a < 0 { return; }
+        let s = es.strs[a];
+        let i = css_img(es, s.start, s.start + s.len);
+        if es.cssi[i].how == 2 { img = es.cssi[i].img; }
+    }
+    if img < 0 { return; }
+    let m = es.imgs[img];
     let x = svg_len(es, n, "x", es.svg_w, 0.0); let y = svg_len(es, n, "y", es.svg_h, 0.0);
     var w = svg_len(es, n, "width", es.svg_w, 0.0); var h = svg_len(es, n, "height", es.svg_h, 0.0);
     if w <= 0.0 { w = m.w as f64; if h > 0.0 { w = h * (m.w as f64) / (m.h as f64); } }

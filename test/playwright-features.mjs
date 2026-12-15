@@ -959,6 +959,35 @@ T.zoomedMatrices = async ({page}) => {
     ['matrix(1, 0, 0, 1, 0, 0)', 0, 0]
   ]);
 };
+T.svgImageLifecycle = async ({page}) => {
+  await page.setViewportSize({width:32,height:32});
+  const requests = [];
+  await page.route(base+'/svg-images/**', route => {
+    const file = route.request().url().split('/').pop();
+    requests.push(file);
+    if (file === 'index') return route.fulfill({ contentType:'text/html', body:`<!doctype html>
+      <style>body{margin:0}</style><script>window.events=[]</script>
+      <svg width="32" height="32"><image width="32" height="32" xlink:href="missing.png"
+        onerror="events.push('error')" onload="events.push('load')"/></svg>` });
+    if (file === 'red.png') return route.fulfill({contentType:'image/png',
+      body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64')});
+    return route.fulfill({status:404,body:'missing'});
+  });
+  await page.goto(base+'/svg-images/index');
+  assert.deepEqual(await page.evaluate(() => {
+    const image = document.querySelector('image');
+    let error;
+    try { document.createElement('canvas').getContext('2d').createPattern(image,'repeat'); }
+    catch (e) { error = e.name; }
+    return [events,error];
+  }), [['error'],'InvalidStateError']);
+  await page.evaluate(() => document.querySelector('image').setAttributeNS(
+    'http://www.w3.org/1999/xlink','xlink:href','red.png'));
+  await page.waitForFunction(() => events.includes('load'), null, {timeout:3000});
+  const rgb = colors(await page.screenshot(),32,32);
+  assert.equal(rgb.readUIntBE(3*(16*32+16),3),0xff0000);
+  assert.deepEqual(requests,['index','missing.png','red.png']);
+};
 T.svgTransforms = async ({page}) => {
   await page.setContent(`<!doctype html><style>body{margin:0}svg{display:block}</style>
     <svg width="200" height="100" transform="rotate(45,10,20)">

@@ -6379,7 +6379,7 @@ fn svg_hints(es: Es&, n: i64) {
     for i in es.svg_names.len {
         svg_hint(es, n, es.svg_names[i]);
     }
-    if str_eq_ascii(es, es.nodes[n].name, "image") {
+    if (es.nodes[n].state & NS_DOM_IMAGE) == 0 && str_eq_ascii(es, es.nodes[n].name, "image") {
         var a = attr_get(es, n, atom(es, "href"));
         if a < 0 { a = attr_get(es, n, atom(es, "xlink:href")); }
         if a >= 0 { let s = es.strs[a]; css_img(es, s.start, s.start + s.len); }

@@ -1376,6 +1376,7 @@ const runImageUpdate = (n, force) => {
   }
   let url;
   try { url = new URL(s, K.baseURL()).href; } catch {
+    if ($.ns(n) === 1) $.showImage(n, -1);
     hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s, currentSrc: '', mode, density });
     setTimeout(() => fireSimple(n, 'error'), 0);
     return;
@@ -1407,6 +1408,7 @@ const runImageUpdate = (n, force) => {
       if (image) $.showImage(n, image[0]); else if (svg) $.showImage(n, svg, frag);
       if (!info.w && !image && !svg) info.ok = false;
     }
+    if (!info.ok && $.ns(n) === 1) $.showImage(n, -1);
   };
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
@@ -1429,6 +1431,11 @@ const runImageUpdate = (n, force) => {
   loadImage(url, r => { K.settle(); show(r); told(); }, mode);
 };
 K.image = (n, force = false) => {
+  // SVG images have a DOM load lifecycle. Don't also fetch them as CSS URLs.
+  if ($.ns(n) === 1) {
+    const state = $.state(n);
+    if (!(state & 16384)) $.setState(n, state | 16384); // NS_DOM_IMAGE
+  }
   if (!force) { runImageUpdate(n, false); return; }
   const s = imageSource(n);
   const co = $.attr(n, 'crossorigin');
