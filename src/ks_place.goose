@@ -1382,11 +1382,18 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let fixed = es.boxes[c].out == 4 && cb < 0;
     var kcb = cb;
     var columns = InlineColumns {};
+    var split: i64 = -1;
     if fixed { x0 += es.doc_sx; y0 += es.doc_sy; kcb = -1; kc = 0; }
     else if cb >= 0 {
         let p = es.boxes[cb];
+        // cut_move already translated static positions. Explicit insets on
+        // both axes instead resolve in the continuous containing block.
+        let root = if p.kind == BX_INLINE { ifc_root(es, cb) } else { cb };
+        if root >= 0 && lb_sl_n(es, es.boxes[root]) > 1 &&
+           (!s_auto(es, st, X_LEFT) || !s_auto(es, st, X_RIGHT)) &&
+           (!s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM)) { split = root; }
         if p.kind == BX_INLINE {
-            let r, span = inline_cb_rect(es, cb, es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0);
+            let r, span = inline_cb_rect(es, cb, root, es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0, split >= 0);
             columns = span;
             x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
         } else {
@@ -1395,6 +1402,11 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             y0 = p.ay + lb_bt(es, p) + (g.t as f64);
             cw = max(0.0, p.w - lb_bl(es, p) - lb_br(es, p) - ((g.l + g.r) as f64));
             ch = max(0.0, p.h - lb_bt(es, p) - lb_bb(es, p) - ((g.t + g.b) as f64));
+            if split >= 0 {
+                let first = es.slices[lb_sl(es, p)];
+                cw = max(0.0, cw - p.w + (if p.vertical_stack { first.all } else { first.w }));
+                ch = max(0.0, ch - p.h + (if p.vertical_stack { first.h } else { first.all }));
+            }
             if clips_content(es, cb) && p.node >= 0 { x0 -= nd_sx(es, p.node); y0 -= nd_sy(es, p.node); }
         }
     }
@@ -1662,7 +1674,23 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     es.stx = -1;
     es.sty = -1;
     if kcb >= 0 { es.stx = bx_stx(es, kcb); es.sty = bx_sty(es, kcb); }
-    if columns.count > 1 && (if columns.vertical { !la || !ra } else { !ta || !ba }) {
+    if split >= 0 {
+        let q = es.boxes[split];
+        let back = q.vertical_stack && writing_axis(s_kw(es, q.st, X_WRITING_MODE)) < 0;
+        // Project the block-start edge into the matching physical slice.
+        let edge = if !q.vertical_stack { ny - q.ay } else if back { nx + w - q.ax } else { nx - q.ax };
+        let stop = lb_sl(es, q) + lb_sl_n(es, q);
+        for i in lb_sl(es, q)..stop {
+            let piece = es.slices[i];
+            let size = if q.vertical_stack { piece.w } else { piece.h };
+            let inside = if back { edge > piece.off } else { edge < piece.off + size };
+            if inside || i + 1 == stop {
+                let dx, dy = slice_shift(piece, q.vertical_stack);
+                nx += dx; ny += dy;
+                break;
+            }
+        }
+    } else if columns.count > 1 && (if columns.vertical { !la || !ra } else { !ta || !ba }) {
         let px, py = slice_positioned(es, c, columns, nx, ny);
         nx = px; ny = py;
     }
@@ -1710,11 +1738,15 @@ fn slice_positioned(es: Es&, c: i64, run: InlineColumns, x: f64, y: f64) -> f64,
     es.boxes[c].vertical_stack = v;
     return left, top;
 }
+// Translate from continuous block coordinates to a painted column.
+fn slice_shift(piece: Slice, vertical: bool) -> f64, f64 {
+    if vertical { return piece.x - piece.off, piece.y; }
+    return piece.x, piece.y - piece.off;
+}
 // CSS Position 3 §2.1: containing block formed by a fragmented inline is the
 // rectangle from the first box's start edge to the last box's end edge.
-fn inline_cb_rect(es: Es&, b: i64, fragment: bool) -> Rect, InlineColumns {
+fn inline_cb_rect(es: Es&, b: i64, root: i64, fragment: bool, split: bool) -> Rect, InlineColumns {
     var span = InlineColumns {};
-    let root = ifc_root(es, b);
     var r = Rect { x: es.boxes[b].ax, y: es.boxes[b].ay, w: 0.0, h: 0.0 };
     if root < 0 { return r, span; }
     var first_i: i64 = -1;
@@ -1733,16 +1765,28 @@ fn inline_cb_rect(es: Es&, b: i64, fragment: bool) -> Rect, InlineColumns {
     var last_start: i64 = q.f0;
     var advance = 0.0;
     var across = 0.0;
-    if fragment && lb_cr_n(es, q) == 1 && lb_ln_n(es, q) > 0 {
-        let run = es.col_runs[lb_cr(es, q)];
+    var dx = 0.0;
+    var dy = 0.0;
+    if (split || (fragment && lb_cr_n(es, q) == 1)) && lb_ln_n(es, q) > 0 {
         var a: i64 = 0; var z: i64 = 0;
         for i in lb_ln(es, q)..lb_ln(es, q) + lb_ln_n(es, q) {
             let line = es.col_lines[i];
             if first_i >= line.f0 && first_i < line.f1 { first_end = line.f1; a = line.column; }
             if last_i >= line.f0 && last_i < line.f1 { last_start = line.f0; z = line.column; }
         }
-        if z > a && run.h > 0.0 {
-            let axis = if q.vertical_stack { writing_axis(s_kw(es, q.st, X_WRITING_MODE)) } else { 0 };
+        let axis = if q.vertical_stack { writing_axis(s_kw(es, q.st, X_WRITING_MODE)) } else { 0 };
+        if split {
+            // Undo each line's physical translation before forming the
+            // containing rectangle. The two slices can have unequal depths.
+            if a >= 0 && z >= a && z < lb_sl_n(es, q) {
+                let x, y = slice_shift(es.slices[lb_sl(es, q) + a], q.vertical_stack);
+                let ex, ey = slice_shift(es.slices[lb_sl(es, q) + z], q.vertical_stack);
+                dx = x; dy = y;
+                advance = if !q.vertical_stack { y - ey } else if axis < 0 { ex - x } else { x - ex };
+                across = if q.vertical_stack { ey - y } else { ex - x };
+            }
+        } else if z > a && es.col_runs[lb_cr(es, q)].h > 0.0 {
+            let run = es.col_runs[lb_cr(es, q)];
             span.count = z - a + 1;
             span.depth = run.h;
             span.pitch = if axis == 2 { -run.pitch } else { run.pitch };
@@ -1788,7 +1832,7 @@ fn inline_cb_rect(es: Es&, b: i64, fragment: bool) -> Rect, InlineColumns {
         let flip = is_rtl(es, root) != (axis == 2);
         let y0 = (if flip { f1_t } else { f0_t }) + bt;
         let y1 = (if flip { f0_b } else { f1_b }) - bb;
-        return Rect { x: x0, y: y0, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) }, span;
+        return Rect { x: x0 - dx, y: y0 - dy, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) }, span;
     }
     let y0 = bx.ay + f0.y + bt;
     let y1 = bx.ay + f1.y + f1.h - bb + advance;
@@ -1826,7 +1870,7 @@ fn inline_cb_rect(es: Es&, b: i64, fragment: bool) -> Rect, InlineColumns {
         x0 = f0_l + bl;
         x1 = f1_r - br;
     }
-    return Rect { x: x0, y: y0, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) }, span;
+    return Rect { x: x0 - dx, y: y0 - dy, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) }, span;
 }
 // Document-space bounds of an inline box's fragments.
 fn inline_bounds(es: Es&, b: i64) -> Rect {

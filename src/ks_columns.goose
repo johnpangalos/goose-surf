@@ -172,10 +172,13 @@ fn cut_column(es: const Es&, y: f64) -> i64 {
 recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     let x = es.boxes[b];
     if x.ifc {
+        // A sliced block can start partway through the column set. Its
+        // line indices refer to its own slices, starting at zero.
+        let first = if lb_sl_n(es, x) > 0 { cut_column(es, oy) } else { 0 };
         for i in lb_ln(es, x)..lb_ln(es, x) + lb_ln_n(es, x) {
             let l = es.col_lines[i];
             let k = cut_column(es, oy + l.y0);
-            es.col_lines[i].column = k;
+            es.col_lines[i].column = k - first;
             let dx = ox + (k as f64) * es.cut_pitch - nx;
             let dy = oy - es.cuts[es.cut_m + k] + es.cut_top - ny;
             for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }
