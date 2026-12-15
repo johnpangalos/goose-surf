@@ -931,7 +931,7 @@ const loadURL = (o, cb) => {
     r = blobResponse(o.url, o.method || 'GET', ranges.length ? ranges.join(', ') : undefined, o.blob) || { error: 'blob not found' };
   }
   else return hostFetch(o, cb);
-  if (r.body !== undefined && (o.kind === 'script' || o.kind === 'module' || o.kind === 'stylesheet')) r.body = unbom(r.body);
+  if (r.body !== undefined && (o.kind === 'script' || o.kind === 'stylesheet' || (o.kind === 'module' && mimeOf({ list: lowerHeaders(r.headers || []) })?.essence !== 'application/wasm'))) r.body = unbom(r.body);
   const id = ++fetchSeq;
   inflight.set(id, cb);
   queueTask(() => { if (inflight.delete(id)) cb(r); });

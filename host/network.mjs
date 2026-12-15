@@ -891,7 +891,7 @@ export class PageNetwork {
       out.mime = r.mime;
       [out.width, out.height] = imageSize(r.bytes, r.mime);
     }
-    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' || o.kind === 'prefetch' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
+    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' || o.kind === 'prefetch' || (o.kind === 'module' && r.mime === 'application/wasm') ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
     return out;
   }
   text(frame, r, kind) { return textOf(r.bytes, { type: r.type, kind, fallback: frame.charset }); }

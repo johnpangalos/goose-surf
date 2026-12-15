@@ -24,7 +24,7 @@ const wasmError = name => {
   hide(WebAssembly, name, E);
   return E;
 };
-const CompileError = wasmError('CompileError'), LinkError = wasmError('LinkError'), RuntimeError = wasmError('RuntimeError');
+const CompileError = wasmError('CompileError'), LinkError = wasmError('LinkError'), RuntimeError = wasmError('RuntimeError'), SuspendError = wasmError('SuspendError');
 const wasmClass = (C, name) => {
   members(C.prototype);
   Object.defineProperty(C.prototype, Symbol.toStringTag, { value: 'WebAssembly.' + name, configurable: true });
@@ -51,26 +51,146 @@ const bufferSource = (v, what) => {
   if (v !== null && typeof v === 'object' && isBuffer(v)) return [v, 0, $.bufferLength(v)];
   throw new TypeError(`${what}: Argument 0 must be a buffer source`);
 };
+const parseCompileOptions = (options, what) => {
+  if (options === undefined) return { jsString: false, constNs: null };
+  if (options === null || (typeof options !== 'object' && typeof options !== 'function')) throw new TypeError(`${what}: compileOptions must be an object`);
+  let jsString = false, constNs = null;
+  if (options.builtins !== undefined) {
+    const b = options.builtins;
+    if (b === null || typeof b !== 'object' || typeof b[Symbol.iterator] !== 'function') throw new TypeError(`${what}: builtins must be iterable`);
+    for (const item of b) {
+      if (typeof item !== 'string') throw new TypeError(`${what}: builtin name must be a string`);
+      if (item === 'js-string') jsString = true;
+    }
+  }
+  if (options.importedStringConstants !== undefined) {
+    if (typeof options.importedStringConstants !== 'string') throw new TypeError(`${what}: importedStringConstants must be a string`);
+    constNs = options.importedStringConstants;
+  }
+  return { jsString, constNs };
+};
+const strTrap = v => { if (typeof v !== 'string') throw new RuntimeError('expected a JavaScript string'); };
+const JS_STRING_IMPLS = {
+  test: v => (typeof v === 'string' ? 1 : 0),
+  cast: v => { strTrap(v); return v; },
+  fromCharCodeArray: (arr, start, count) => {
+    start >>>= 0; count >>>= 0;
+    const len = arr === null ? -1 : $.wasmInfo(9, arr, 0);
+    if (len < 0 || start + count > len) throw new RuntimeError('array out of bounds');
+    let out = '';
+    for (let i = 0; i < count; i++) out += String.fromCharCode($.wasmInfo(9, arr, 1, start + i));
+    return out;
+  },
+  intoCharCodeArray: (s, arr, start) => {
+    start >>>= 0; strTrap(s);
+    const len = arr === null ? -1 : $.wasmInfo(9, arr, 0);
+    if (len < 0 || start + s.length > len) throw new RuntimeError('array out of bounds');
+    for (let i = 0; i < s.length; i++) $.wasmInfo(9, arr, 2, start + i, s.charCodeAt(i));
+    return s.length;
+  },
+  fromCharCode: c => String.fromCharCode(c >>> 0),
+  fromCodePoint: cp => { cp >>>= 0; if (cp > 0x10FFFF) throw new RuntimeError('invalid code point'); return String.fromCodePoint(cp); },
+  charCodeAt: (s, i) => { i >>>= 0; strTrap(s); if (i >= s.length) throw new RuntimeError('string index out of bounds'); return s.charCodeAt(i); },
+  codePointAt: (s, i) => { i >>>= 0; strTrap(s); if (i >= s.length) throw new RuntimeError('string index out of bounds'); return s.codePointAt(i); },
+  length: s => { strTrap(s); return s.length; },
+  concat: (a, b) => { strTrap(a); strTrap(b); return a + b; },
+  substring: (s, start, end) => {
+    start >>>= 0; end >>>= 0; strTrap(s);
+    if (start >= s.length || end <= start) return '';
+    return s.substring(start, end);
+  },
+  equals: (a, b) => { if (a !== null) strTrap(a); if (b !== null) strTrap(b); return a === b ? 1 : 0; },
+  compare: (a, b) => { strTrap(a); strTrap(b); return a < b ? -1 : a === b ? 0 : 1; },
+};
+// Check whether WType matches a wasm:js-string builtin signature.
+// Type codes: 1=i32, 20=(ref extern), 21=externref, -1=(ref null (array (mut i16))).
+const JS_STRING_SIGS = {
+  test: [[21], [1]],
+  cast: [[21], [20]],
+  fromCharCodeArray: [[-1, 1, 1], [20]],
+  intoCharCodeArray: [[21, -1, 1], [1]],
+  fromCharCode: [[1], [20]],
+  fromCodePoint: [[1], [20]],
+  charCodeAt: [[21, 1], [1]],
+  codePointAt: [[21, 1], [1]],
+  length: [[21], [1]],
+  concat: [[21, 21], [20]],
+  substring: [[21, 1, 1], [20]],
+  equals: [[21, 21], [1]],
+  compare: [[21, 21], [1]],
+};
+const sigMatches = (tyId, expected) => {
+  const info = $.wasmInfo(7, tyId, 0);
+  const np = info[0], nr = info.length - 1 - np;
+  if (np !== expected[0].length || nr !== expected[1].length) return false;
+  for (let i = 0; i < np; i++) {
+    const e = expected[0][i], a = info[1 + i];
+    if (e === -1) { if (!$.wasmInfo(7, a, 1)) return false; }
+    else if (a !== e) return false;
+  }
+  for (let i = 0; i < nr; i++) if (info[1 + np + i] !== expected[1][i]) return false;
+  return true;
+};
+const resolveBuiltins = (id, opts, what) => {
+  const builtins = opts.jsString ? new Map() : null;
+  const constants = opts.constNs !== null ? new Map() : null;
+  if (!builtins && !constants) return { builtins: null, constants: null };
+  const l = $.wasmNames(id, 0);
+  for (let i = 0; i < l.length; i += 4) {
+    const mod = l[i], name = l[i + 1], kind = l[i + 2], x = l[i + 3], idx = i / 4;
+    if (constants && mod === opts.constNs) {
+      if (kind !== 3 || $.wasmInfo(5, x, 2)) throw new CompileError(`${what}: imported string constant must be an immutable global`);
+      const t = $.wasmInfo(5, x, 1);
+      if (t !== 20 && t !== 21) throw new CompileError(`${what}: imported string constant global must have externref type`);
+      constants.set(idx, name);
+    } else if (builtins && mod === 'wasm:js-string') {
+      if (kind !== 0 || !hasOwn(JS_STRING_SIGS, name) || !sigMatches($.wasmInfo(5, x, 0), JS_STRING_SIGS[name])) {
+        throw new CompileError(`${what}: invalid wasm:js-string builtin import "${name}"`);
+      }
+      builtins.set(idx, name);
+    }
+  }
+  return { builtins, constants };
+};
 const wasmModule = (l, what) => {
   const m = l[2] === 0 ? 'BufferSource argument is empty' : $.wasmModule(...l);
   if (typeof m === 'string') throw new CompileError(`${what}: ${m}`);
   return m;
 };
-const makeModule = id => { const o = Object.create(Module.prototype); hide(o, WASM, { kind: 'Module', id }); return o; };
+const makeModule = (id, meta = null) => {
+  const o = Object.create(Module.prototype);
+  hide(o, WASM, { kind: 'Module', id, builtins: meta?.builtins || null, constants: meta?.constants || null });
+  return o;
+};
+const compileModuleMeta = (l, what, options) => {
+  const opts = parseCompileOptions(options, what);
+  const id = wasmModule(l, what);
+  const meta = resolveBuiltins(id, opts, what);
+  return { id, ...meta };
+};
 // A module elsewhere is made again from its bytes.
 CLONES.WasmModule = [v => pack($.wasmBytes($.wasmInfo(6, v[WASM].id, 0), $.wasmInfo(6, v[WASM].id, 1), G.ArrayBuffer.prototype)), s => { const a = unpack(s); return makeModule($.wasmModule(a.buffer, 0, a.length)); }];
 const KIND_NAMES = ['function', 'table', 'memory', 'global', 'tag'];
 const AbstractModuleSource = class AbstractModuleSource { constructor() { throw new TypeError('Illegal constructor'); } };
 Object.defineProperty(AbstractModuleSource.prototype, Symbol.toStringTag, { get: { toStringTag() { return wasmIs(this, 'Module') ? 'WebAssembly.Module' : undefined; } }.toStringTag, configurable: true });
 const Module = class Module extends AbstractModuleSource {
-  constructor(bytes) {
+  constructor(bytes, compileOptions) {
     const l = bufferSource(bytes, 'WebAssembly.Module()');
+    const meta = compileModuleMeta(l, 'WebAssembly.Module()', compileOptions);
     const o = Object.create(new.target.prototype);
-    hide(o, WASM, { kind: 'Module', id: wasmModule(l, 'WebAssembly.Module()') });
+    hide(o, WASM, { kind: 'Module', ...meta });
     return o;
   }
   static exports(module) { const l = $.wasmNames(wasmOf(module, 'Module').id, 1), out = []; for (let i = 0; i < l.length; i += 3) out.push({ name: l[i], kind: KIND_NAMES[l[i + 1]] }); return out; }
-  static imports(module) { const l = $.wasmNames(wasmOf(module, 'Module').id, 0), out = []; for (let i = 0; i < l.length; i += 4) out.push({ module: l[i], name: l[i + 1], kind: KIND_NAMES[l[i + 2]] }); return out; }
+  static imports(module) {
+    const m = wasmOf(module, 'Module'), l = $.wasmNames(m.id, 0), out = [];
+    for (let i = 0; i < l.length; i += 4) {
+      const idx = i / 4;
+      if (m.builtins?.has(idx) || m.constants?.has(idx)) continue;
+      out.push({ module: l[i], name: l[i + 1], kind: KIND_NAMES[l[i + 2]] });
+    }
+    return out;
+  }
   static customSections(module, sectionName) {
     const id = wasmOf(module, 'Module').id;
     if (arguments.length < 2 || sectionName === undefined) throw new TypeError('WebAssembly.Module.customSections(): Argument 1 is required');
@@ -85,18 +205,38 @@ hide(WebAssembly, 'Module', Module);
 Object.defineProperty(Module.prototype, Symbol.toStringTag, { value: 'WebAssembly.Module', configurable: true });
 Object.defineProperty(Module, 'prototype', { writable: false });
 
-const wasmImports = (module, given) => {
+const wasmImports = (meta, given) => {
+  const module = typeof meta === 'number' ? meta : meta.id;
+  const builtins = typeof meta === 'number' ? null : meta.builtins;
+  const constants = typeof meta === 'number' ? null : meta.constants;
   const l = $.wasmNames(module, 0), out = [];
   if (given !== undefined && (given === null || (typeof given !== 'object' && typeof given !== 'function'))) throw new TypeError('WebAssembly.Instance(): Argument 1 must be an object');
-  if (l.length && given === undefined) throw new TypeError('WebAssembly.Instance(): Imports argument must be present and must be an object');
+  let needsUser = false;
+  for (let i = 0; i < l.length; i += 4) { const idx = i / 4; if (!builtins?.has(idx) && !constants?.has(idx)) { needsUser = true; break; } }
+  if (needsUser && given === undefined) throw new TypeError('WebAssembly.Instance(): Imports argument must be present and must be an object');
   for (let i = 0; i < l.length; i += 4) {
-    const what = () => `WebAssembly.Instance(): Import #${i / 4} "${l[i]}" "${l[i + 1]}"`;
+    const idx = i / 4, x = l[i + 3];
+    const what = () => `WebAssembly.Instance(): Import #${idx} "${l[i]}" "${l[i + 1]}"`;
+    if (constants?.has(idx)) {
+      const id = $.wasmGlobal(20, false, constants.get(idx));
+      out.push([id, what]);
+      continue;
+    }
+    if (builtins?.has(idx)) {
+      const fn = JS_STRING_IMPLS[builtins.get(idx)];
+      out.push([$.wasmFunc(fn, $.wasmInfo(5, x, 0)), what, fn]);
+      continue;
+    }
     const o = given[l[i]];
-    if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError(`WebAssembly.Instance(): Import #${i / 4} "${l[i]}": module is not an object or function`);
-    const v = o[l[i + 1]], x = l[i + 3];
+    if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError(`WebAssembly.Instance(): Import #${idx} "${l[i]}": module is not an object or function`);
+    const v = o[l[i + 1]];
     const no = why => { throw new LinkError(`${what()}: ${why}`); };
     switch (l[i + 2]) {
       case 0: {
+        if (wasmIs(v, 'Suspending')) {
+          out.push([$.wasmFunc(v[WASM].fn, $.wasmInfo(5, x, 0), true), what, v]);
+          break;
+        }
         if (typeof v !== 'function') no('function import requires a callable');
         const f = $.wasmFuncOf(v);
         out.push([f >= 0 ? f : $.wasmFunc(v, $.wasmInfo(5, x, 0)), what, v]);
@@ -141,9 +281,9 @@ const wasmLinkInstance = (module, l, o) => {
   hide(o, WASM, { kind: 'Instance', id: inst, imports, exports: wasmExports(module, inst) });
   return o;
 };
-const wasmInstance = (module, given, o) => wasmLinkInstance(module, wasmImports(module, given), o);
+const wasmInstance = (meta, given, o) => wasmLinkInstance(typeof meta === 'number' ? meta : meta.id, wasmImports(meta, given), o);
 const Instance = class Instance {
-  constructor(module, importObject) { return wasmInstance(wasmOf(module, 'Module').id, importObject, Object.create(new.target.prototype)); }
+  constructor(module, importObject) { return wasmInstance(wasmOf(module, 'Module'), importObject, Object.create(new.target.prototype)); }
   get exports() { wasmThis(this, 'Instance', 'exports'); return this[WASM].exports; }
 };
 Object.defineProperty(Instance, 'length', { value: 1, configurable: true });
@@ -355,10 +495,93 @@ wasmClass(Exception, 'Exception');
 const JSTag = wasmMark(Object.create(Tag.prototype), 'Tag', 0);
 Object.defineProperty(WebAssembly, 'JSTag', { get: { JSTag() { return JSTag; } }.JSTag, enumerable: true, configurable: true });
 
+const wasmFuncTypeOf = fid => {
+  const info = $.wasmInfo(7, $.wasmInfo(8, fid), 0), np = info[0];
+  const parameters = [], results = [];
+  for (let i = 0; i < np; i++) parameters.push(VALUE_TYPE_NAMES[info[1 + i]] || 'externref');
+  for (let i = np; i < info.length - 1; i++) results.push(VALUE_TYPE_NAMES[info[1 + i]] || 'externref');
+  return { parameters, results };
+};
+const WasmFunction = function Function(type, func) {
+  if (new.target === undefined) throw new TypeError("WebAssembly.Function must be invoked with 'new'");
+  if (arguments.length < 2) throw new TypeError('WebAssembly.Function(): Argument 1 is required');
+  const d = descriptor(type, 'WebAssembly.Function()');
+  const p = d.parameters, r = d.results;
+  if (p === null || typeof p !== 'object' || typeof p[Symbol.iterator] !== 'function') throw new TypeError("WebAssembly.Function(): Property 'parameters' is required");
+  if (r === null || typeof r !== 'object' || typeof r[Symbol.iterator] !== 'function') throw new TypeError("WebAssembly.Function(): Property 'results' is required");
+  const pArr = [...p], rArr = [...r];
+  for (const t of pArr) if (typeof t !== 'string') throw new TypeError('WebAssembly.Function(): Parameter types must be strings');
+  for (const t of rArr) if (typeof t !== 'string') throw new TypeError('WebAssembly.Function(): Result types must be strings');
+  const pCodes = pArr.map(t => valueType(t, 'WebAssembly.Function()'));
+  const rCodes = rArr.map(t => valueType(t, 'WebAssembly.Function()'));
+  if (typeof func !== 'function') throw new TypeError('WebAssembly.Function(): Argument 1 must be a function');
+  const fid = $.wasmFunc(func, pCodes, rCodes);
+  const fn = $.wasmFuncObject(fid);
+  Object.setPrototypeOf(fn, new.target.prototype);
+  return fn;
+};
+Object.setPrototypeOf(WasmFunction, G.Function);
+WasmFunction.prototype = Object.create(G.Function.prototype);
+hide(WasmFunction.prototype, 'constructor', WasmFunction);
+hide(WasmFunction.prototype, 'type', {
+  type() {
+    const fid = $.wasmFuncOf(this);
+    if (fid < 0) throw new TypeError('WebAssembly.Function.prototype.type: Receiver is not a WebAssembly function');
+    return wasmFuncTypeOf(fid);
+  },
+}.type);
+Object.defineProperty(WasmFunction.prototype, Symbol.toStringTag, { value: 'WebAssembly.Function', configurable: true });
+Object.defineProperty(WasmFunction, 'prototype', { writable: false });
+hide(WebAssembly, 'Function', WasmFunction);
+
+const Suspending = class Suspending {
+  constructor(fn) {
+    if (typeof fn !== 'function') throw new TypeError('WebAssembly.Suspending(): Argument 0 must be a function');
+    hide(this, WASM, { kind: 'Suspending', fn });
+  }
+};
+wasmClass(Suspending, 'Suspending');
+const driveJSPI = r => {
+  if (r[0] === 0) return Promise.resolve(r[1]);
+  if (r[0] === 1) return Promise.reject(r[1]);
+  return Promise.resolve(r[1]).then(
+    v => driveJSPI($.wasmCall(r[2], v, 2)),
+    e => driveJSPI($.wasmCall(r[2], e, 3)),
+  );
+};
+const promising = {
+  promising(fn) {
+    if (typeof fn !== 'function') throw new TypeError('WebAssembly.promising(): Argument 0 must be a function');
+    const fid = $.wasmFuncOf(fn);
+    if (fid < 0) throw new TypeError('WebAssembly.promising(): Argument 0 must be a WebAssembly exported function');
+    const info = $.wasmInfo(7, $.wasmInfo(8, fid), 0);
+    const w = { promising(...args) {
+      try { return driveJSPI($.wasmCall(fid, args, 1)); } catch (e) { return Promise.reject(e); }
+    } }.promising;
+    Object.defineProperty(w, 'length', { value: info[0], configurable: true });
+    return w;
+  },
+}.promising;
+hide(WebAssembly, 'promising', promising);
+
+const WASM_NS_INST = new WeakMap();
+const namespaceInstance = {
+  namespaceInstance(ns) {
+    if ((typeof ns !== 'object' && typeof ns !== 'function') || ns === null || !WASM_NS_INST.has(ns)) {
+      throw new TypeError('WebAssembly.namespaceInstance(): Argument 0 must be a WebAssembly module namespace');
+    }
+    return WASM_NS_INST.get(ns);
+  },
+}.namespaceInstance;
+hide(WebAssembly, 'namespaceInstance', namespaceInstance);
+K.wasmNSInst = WASM_NS_INST;
+K.wasmGlobalIsV128 = g => wasmIs(g, 'Global') && $.wasmInfo(3, g[WASM].id, 1) === 5;
+K.wasmMetaOf = m => wasmOf(m, 'Module');
+
 // What the engine makes with our help.
 $.wasmHooks(
-  message => new RuntimeError(message),
-  (id, index, n) => { const f = { f(...l) { return $.wasmCall(id, l); } }.f; Object.defineProperty(f, 'name', { value: String(index), configurable: true }); Object.defineProperty(f, 'length', { value: n, configurable: true }); return f; },
+  (message, kind) => (kind === 1 ? new SuspendError(message) : new RuntimeError(message)),
+  (id, index, n) => { const f = { f(...l) { return $.wasmCall(id, l); } }.f; Object.setPrototypeOf(f, WasmFunction.prototype); Object.defineProperty(f, 'name', { value: String(index), configurable: true }); Object.defineProperty(f, 'length', { value: n, configurable: true }); return f; },
   id => { const o = Object.create(Exception.prototype); hide(o, WASM, { kind: 'Exception', id, stack: undefined }); return o; },
   (v, n) => {
     if (v === null || (typeof v !== 'object' && typeof v !== 'function')) throw new TypeError('multi-return value must be iterable');
@@ -385,23 +608,44 @@ const wasmBody = (source, what) => Promise.resolve(source).then(r => {
   return r.arrayBuffer();
 });
 const NAMESPACE = {
-  validate(bytes) { const l = bufferSource(bytes, 'WebAssembly.validate()'); return l[2] > 0 && $.wasmModule(...l, true); },
-  compile(bytes) {
-    try { const l = wasmCopy(bytes, 'WebAssembly.compile()'); return later(() => makeModule(wasmModule(l, 'WebAssembly.compile()'))); } catch (e) { return Promise.reject(e); }
+  validate(bytes, compileOptions) {
+    const l = bufferSource(bytes, 'WebAssembly.validate()');
+    if (l[2] === 0) return false;
+    if (compileOptions === undefined) return $.wasmModule(...l, true);
+    const opts = parseCompileOptions(compileOptions, 'WebAssembly.validate()');
+    const id = $.wasmModule(...l);
+    if (typeof id === 'string') return false;
+    try { resolveBuiltins(id, opts, 'WebAssembly.validate()'); return true; } catch { return false; }
   },
-  instantiate(bytes, importObject) {
+  compile(bytes, compileOptions) {
+    try {
+      const l = wasmCopy(bytes, 'WebAssembly.compile()');
+      const opts = parseCompileOptions(compileOptions, 'WebAssembly.compile()');
+      return later(() => { const id = wasmModule(l, 'WebAssembly.compile()'); return makeModule(id, resolveBuiltins(id, opts, 'WebAssembly.compile()')); });
+    } catch (e) { return Promise.reject(e); }
+  },
+  instantiate(bytes, importObject, compileOptions) {
     const what = 'WebAssembly.instantiate()';
     try {
       if (importObject !== undefined && (importObject === null || (typeof importObject !== 'object' && typeof importObject !== 'function'))) throw new TypeError(`${what}: Argument 1 must be an object`);
-      if (wasmIs(bytes, 'Module')) { const id = bytes[WASM].id, l = wasmImports(id, importObject); return Promise.resolve().then(() => wasmLinkInstance(id, l, Object.create(Instance.prototype))); }
+      if (wasmIs(bytes, 'Module')) { const meta = bytes[WASM], l = wasmImports(meta, importObject); return Promise.resolve().then(() => wasmLinkInstance(meta.id, l, Object.create(Instance.prototype))); }
       const l = wasmCopy(bytes, what);
-      return later(() => wasmModule(l, what)).then(id => ({ module: makeModule(id), instance: wasmInstance(id, importObject, Object.create(Instance.prototype)) }));
+      const opts = parseCompileOptions(compileOptions, what);
+      return later(() => { const id = wasmModule(l, what); return { id, ...resolveBuiltins(id, opts, what) }; }).then(meta => ({ module: makeModule(meta.id, meta), instance: wasmInstance(meta, importObject, Object.create(Instance.prototype)) }));
     } catch (e) { return Promise.reject(e); }
   },
-  compileStreaming(source) { return wasmBody(source, 'WebAssembly.compileStreaming()').then(b => makeModule(wasmModule([b, 0, $.bufferLength(b)], 'WebAssembly.compileStreaming()'))); },
-  instantiateStreaming(source, importObject) {
+  compileStreaming(source, compileOptions) {
+    try {
+      const opts = parseCompileOptions(compileOptions, 'WebAssembly.compileStreaming()');
+      return wasmBody(source, 'WebAssembly.compileStreaming()').then(b => { const id = wasmModule([b, 0, $.bufferLength(b)], 'WebAssembly.compileStreaming()'); return makeModule(id, resolveBuiltins(id, opts, 'WebAssembly.compileStreaming()')); });
+    } catch (e) { return Promise.reject(e); }
+  },
+  instantiateStreaming(source, importObject, compileOptions) {
     const what = 'WebAssembly.instantiateStreaming()';
-    return wasmBody(source, what).then(b => { const id = wasmModule([b, 0, $.bufferLength(b)], what); return { module: makeModule(id), instance: wasmInstance(id, importObject, Object.create(Instance.prototype)) }; });
+    try {
+      const opts = parseCompileOptions(compileOptions, what);
+      return wasmBody(source, what).then(b => { const id = wasmModule([b, 0, $.bufferLength(b)], what); const meta = { id, ...resolveBuiltins(id, opts, what) }; return { module: makeModule(id, meta), instance: wasmInstance(meta, importObject, Object.create(Instance.prototype)) }; });
+    } catch (e) { return Promise.reject(e); }
   },
 };
 for (const k of Object.keys(NAMESPACE)) { Object.defineProperty(NAMESPACE[k], 'length', { value: 1, configurable: true }); WebAssembly[k] = NAMESPACE[k]; }

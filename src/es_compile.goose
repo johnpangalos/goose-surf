@@ -3357,12 +3357,14 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     es.tmpls[t].func_slot = c.binds[b_fn].slot as i16;
     let b_meta = declare(c, s, atom(es, "%meta"), BK_CONST);
     let b_import = declare(c, s, atom(es, "%import"), BK_CONST);
+    let b_import_source = declare(c, s, atom(es, "%import_source"), BK_CONST);
     module_arg(c, 0, c.binds[b_meta].slot);
     module_arg(c, 1, c.binds[b_import].slot);
+    module_arg(c, 2, c.binds[b_import_source].slot);
     let ndeps = p.reqs.len / 2;
     let first = c.scopes[s].nslots;
     c.scopes[s].nslots += ndeps;
-    for i in ndeps { module_arg(c, 2 + i, first + i); }
+    for i in ndeps { module_arg(c, 3 + i, first + i); }
     for m in p.imps {
         let id = c.binds.len;
         c.binds.push(Binding { name: m.local, slot: first + m.dep, kind: BK_IMPORT, scope: s, imported: m.name });

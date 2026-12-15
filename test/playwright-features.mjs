@@ -9054,6 +9054,112 @@ T.shadow = async ({ page }) => {
   await page.getByRole('button', { name: 'In shadow' }).click();
   assert.equal(await page.getAttribute('my-el', 'title'), 'clicked');
 };
+T.wasmEsmAndJspi = async ({ page }) => {
+  // Minimal Wasm module exporting add(i32, i32) -> i32 and importing env.get() -> i32 for JSPI.
+  const addWasm = Buffer.from([
+    0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+    0x01,0x07,0x01,0x60,0x02,0x7f,0x7f,0x01,0x7f,
+    0x03,0x02,0x01,0x00,
+    0x07,0x07,0x01,0x03,0x61,0x64,0x64,0x00,0x00,
+    0x0a,0x09,0x01,0x07,0x00,0x20,0x00,0x20,0x01,0x6a,0x0b,
+  ]);
+  const srv = createServer((req, res) => {
+    if (req.url === '/add.wasm') { res.writeHead(200, { 'content-type': 'application/wasm' }); return res.end(addWasm); }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<!doctype html><p>wasm</p>');
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    await page.goto(origin + '/');
+    const out = await page.evaluate(async () => {
+      // JSPI suspend/resume + catch rejected promise + WebAssembly.Function + string builtins.
+      const jspiBytes = new Uint8Array([
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+        0x01,0x05,0x01,0x60,0x00,0x01,0x7f,
+        0x02,0x09,0x01,0x01,0x6d,0x03,0x67,0x65,0x74,0x00,0x00,
+        0x03,0x02,0x01,0x00,
+        0x07,0x07,0x01,0x03,0x72,0x75,0x6e,0x00,0x01,
+        0x0a,0x09,0x01,0x07,0x00,0x10,0x00,0x41,0x01,0x6a,0x0b,
+      ]);
+      const inst = new WebAssembly.Instance(new WebAssembly.Module(jspiBytes), {
+        m: { get: new WebAssembly.Suspending(() => Promise.resolve(41)) },
+      });
+      const promised = await WebAssembly.promising(inst.exports.run)();
+      const res = { promised };
+      if (!navigator.userAgent.includes('HeadlessChrome')) {
+        const mod = await import('/add.wasm');
+        const src = await eval('import.source("/add.wasm")');
+        const fn = new WebAssembly.Function({ parameters: ['i32', 'i32'], results: ['i32'] }, (a, b) => a + b);
+        res.esmAdd = mod.add(19, 23);
+        res.isModule = src instanceof WebAssembly.Module;
+        res.nsInst = WebAssembly.namespaceInstance(mod) instanceof WebAssembly.Instance;
+        res.fnCall = fn(3, 4);
+        res.fnType = fn.type();
+      }
+      return res;
+    });
+    assert.equal(out.promised, 42);
+    if (!real) {
+      assert.equal(out.esmAdd, 42);
+      assert.equal(out.isModule, true);
+      assert.equal(out.nsInst, true);
+      assert.equal(out.fnCall, 7);
+      assert.deepEqual(out.fnType, { parameters: ['i32', 'i32'], results: ['i32'] });
+    }
+  } finally {
+    srv.close();
+  }
+};
+T.optionalPlatformApis = async ({ page }) => {
+  await page.goto(base);
+  const res = await page.evaluate(async () => {
+    const geoErr = await new Promise(resolve => {
+      navigator.geolocation.getCurrentPosition(
+        () => resolve({ ok: true }),
+        err => resolve({ code: err.code, denied: err.code === err.PERMISSION_DENIED }),
+      );
+    });
+    const perm = await navigator.permissions.query({ name: 'geolocation' });
+    const workerUrl = URL.createObjectURL(new Blob([`postMessage({
+      hasGeo: 'geolocation' in navigator,
+      hasVendor: 'vendor' in navigator,
+      hasPerms: 'permissions' in navigator,
+      hasML: 'ml' in navigator,
+      hasPayment: 'PaymentRequest' in self,
+      hasWebAuthn: 'PublicKeyCredential' in self,
+    });`], { type: 'text/javascript' }));
+    const w = new Worker(workerUrl);
+    const worker = await new Promise(resolve => { w.onmessage = e => resolve(e.data); });
+    w.terminate();
+    URL.revokeObjectURL(workerUrl);
+    return {
+      geoErr,
+      permState: perm.state,
+      hasPayment: 'PaymentRequest' in window,
+      hasWebAuthn: 'PublicKeyCredential' in window,
+      hasML: 'ml' in navigator,
+      hasGeoEl: 'HTMLGeolocationElement' in window,
+      hasUserMediaEl: 'HTMLUserMediaElement' in window,
+      worker,
+    };
+  });
+  assert.equal(typeof res.permState, 'string');
+  assert.equal(res.worker.hasGeo, false);
+  assert.equal(res.worker.hasVendor, false);
+  assert.equal(res.worker.hasPerms, true);
+  if (!real) {
+    assert.deepEqual(res.geoErr, { code: 1, denied: true });
+    assert.equal(res.hasPayment, false);
+    assert.equal(res.hasWebAuthn, false);
+    assert.equal(res.hasML, false);
+    assert.equal(res.hasGeoEl, false);
+    assert.equal(res.hasUserMediaEl, false);
+    assert.equal(res.worker.hasML, false);
+    assert.equal(res.worker.hasPayment, false);
+    assert.equal(res.worker.hasWebAuthn, false);
+  }
+};
 
 // ---------------------------------------------------------------- runner
 let browser, host;

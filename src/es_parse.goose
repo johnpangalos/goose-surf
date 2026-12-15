@@ -1908,10 +1908,16 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
                 next(p, es);
                 var hidden: const u8[:] = "%import";
                 if eat(p, es, P_DOT) {
-                    if !p.module { ps_error(p, "Cannot use 'import.meta' outside a module"); }
-                    if !is_kw(p, es, "meta") { ps_error(p, "Unexpected token"); }
-                    next(p, es);
-                    hidden = "%meta";
+                    if is_kw(p, es, "source") {
+                        next(p, es);
+                        if !is_p(p, P_LPAREN) { ps_error(p, "Unexpected token"); }
+                        hidden = "%import_source";
+                    } else {
+                        if !p.module { ps_error(p, "Cannot use 'import.meta' outside a module"); }
+                        if !is_kw(p, es, "meta") { ps_error(p, "Unexpected token"); }
+                        next(p, es);
+                        hidden = "%meta";
+                    }
                 } else if !is_p(p, P_LPAREN) { ps_error(p, "Unexpected token"); }
                 let id = node(p, N_IDENT, pos);
                 let h = atom(es, hidden);
@@ -2275,11 +2281,11 @@ recursive fn parse_for(p: Ps&, es: Es&, pos: i64) -> i64 {
 // Modules
 
 // The specifier string and perhaps `with {type: '...'}`. Returns its index in reqs / 2.
-fn module_request(p: Ps&, es: Es&) -> i64 {
-    if p.tok.t != T_STR { ps_error(p, "Unexpected token"); return 0; }
+fn module_request_ex(p: Ps&, es: Es&, source_phase: bool) -> i64 {
+    if p.tok.t != T_STR { ps_error(p, "Expected module specifier"); return 0; }
     let spec = p.tok.sv;
     next(p, es);
-    var ty: i64 = -1;
+    var ty: i64 = if source_phase { atom(es, "%source") } else { -1 };
     if (is_kw(p, es, "with") || is_kw(p, es, "assert")) && !p.tok.nl {
         next(p, es);
         expect(p, es, P_LBRACE);
@@ -2295,7 +2301,7 @@ fn module_request(p: Ps&, es: Es&) -> i64 {
             if !str_eq_ascii(es, k, "type") { ps_error(p, "Unsupported import attribute"); break; }
             if saw_type { ps_error(p, "Duplicate import attribute"); break; }
             saw_type = true;
-            ty = v;
+            if !source_phase { ty = v; }
             if !eat(p, es, P_COMMA) { break; }
         }
         expect(p, es, P_RBRACE);
@@ -2309,6 +2315,7 @@ fn module_request(p: Ps&, es: Es&) -> i64 {
     p.reqs.push(ty);
     return i / 2;
 }
+fn module_request(p: Ps&, es: Es&) -> i64 { return module_request_ex(p, es, false); }
 // An identifier or string naming an export.
 fn module_export_name(p: Ps&, es: Es&) -> i64 {
     if p.tok.t != T_IDENT && p.tok.t != T_STR { ps_error(p, "Unexpected token"); }
@@ -2320,9 +2327,22 @@ fn module_local_name(p: Ps&, es: Es&) -> i64 { let b = binding_ident(p, es); ret
 // The rest of a declaration after `import`.
 fn parse_import(p: Ps&, es: Es&) {
     let mark = p.imps.len;
+    var source_phase = false;
     if p.tok.t != T_STR {
         var more = true;
-        if p.tok.t == T_IDENT {
+        if p.tok.t == T_IDENT && is_kw(p, es, "source") {
+            let st = save(p);
+            next(p, es);
+            if p.tok.t == T_IDENT && !is_kw(p, es, "from") && !p.tok.nl {
+                let local = module_local_name(p, es);
+                if is_kw(p, es, "from") {
+                    source_phase = true;
+                    more = false;
+                    p.imps.push(ImportRec { dep: -1, name: -1, local: local });
+                } else { restore(p, st); }
+            } else { restore(p, st); }
+        }
+        if !source_phase && p.tok.t == T_IDENT {
             let local = module_local_name(p, es);
             p.imps.push(ImportRec { dep: -1, name: A_DEFAULT_NAME(es), local: local });
             more = eat(p, es, P_COMMA);
@@ -2346,7 +2366,7 @@ fn parse_import(p: Ps&, es: Es&) {
         }
         expect_kw(p, es, "from");
     }
-    let dep = module_request(p, es);
+    let dep = module_request_ex(p, es, source_phase);
     for i in mark..p.imps.len { p.imps[i].dep = dep; }
     semicolon(p, es);
 }

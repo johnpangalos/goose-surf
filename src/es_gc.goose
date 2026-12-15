@@ -535,6 +535,7 @@ fn gc_roots(es: Es&) {
     // value pool. Keep the pool and wrappers stable for the page lifetime
     // while allowing unrelated JavaScript garbage to be collected.
     for v in es.w_hosts { gc_val(es, v); }
+    gc_val(es, es.w_susp_val);
     for i in es.w_fns.len {
         let f = es.w_fns[i];
         if f.escaped || (f.inst >= 0 && es.w_insts[f.inst].owner < 0) {

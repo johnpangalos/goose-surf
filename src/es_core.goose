@@ -1415,6 +1415,13 @@ root struct Es {
     w_fr: WFrame[>..] = [],
     w_fp: i64 = 0,
     w_thrown: i64 = -1,
+    w_can_suspend: bool = false,
+    w_suspended: bool = false,
+    w_susp_val: Val = Val {},
+    w_susp_id: i64 = -1,
+    w_susps: WSusp[>..] = [],
+    w_susp_st: u64[>..] = [],
+    w_susp_fr: WFrame[>..] = [],
 }
 // WebAssembly, see es_wasm. Types of values are numbers: 1 i32, 2 i64, 3 f32,
 // 4 f64, 5 v128, 6 and 7 the packed i8 and i16, and 16 + 2 * heap type + (1
@@ -1461,7 +1468,8 @@ struct CodecStream {
     win_origin: i64 = 1,
     tail_len: i64 = 0,
 }
-struct WFn { escaped: bool = false, ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
+struct WFn { escaped: bool = false, suspending: bool = false, ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
+struct WSusp { active: bool = false, fid: i64 = -1, outer_fid: i64 = -1, tail: bool = false, from_reg: bool = false, call_sp_rel: i64 = 0, st0: i64 = 0, st_len: i64 = 0, fr0: i64 = 0, fr_len: i64 = 0 }
 struct WTab { t: i64 = 0, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false }
 struct WSharedView { memory: i64, buffer: i64 }
 struct WMem { instance: i64 = -1, owner: i64 = -1, pinned: bool = false, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false, shared: bool = false, buf: i64 = -1 }
