@@ -417,7 +417,10 @@ getter('external', () => external_);
 getter('originAgentCluster', () => true);
 getter('credentialless', () => false);
 expose('offscreenBuffering', true);
-expose('moveBy', function moveBy() {}); expose('moveTo', G.moveTo || function moveTo() {}); expose('resizeBy', function resizeBy() {}); expose('resizeTo', G.resizeTo || function resizeTo() {});
+exposeEnum('moveBy', function moveBy(x, y) { checkGlobal(this); need(2, arguments, "'moveBy' on 'Window'"); });
+exposeEnum('moveTo', function moveTo(x, y) { checkGlobal(this); need(2, arguments, "'moveTo' on 'Window'"); });
+exposeEnum('resizeBy', function resizeBy(x, y) { checkGlobal(this); need(2, arguments, "'resizeBy' on 'Window'"); });
+exposeEnum('resizeTo', function resizeTo(x, y) { checkGlobal(this); need(2, arguments, "'resizeTo' on 'Window'"); });
 expose('captureEvents', function captureEvents() {}); expose('releaseEvents', function releaseEvents() {});
 
 // -- the screen
@@ -430,7 +433,7 @@ class ScreenOrientation extends EventTarget {
 }
 tag(ScreenOrientation, 'ScreenOrientation');
 onHandlers(ScreenOrientation.prototype, ['change']);
-class Screen extends EventTarget {
+class Screen {
   constructor() { illegal(); }
   get width() { navOwn(this, Screen); return vp()[0]; }
   get height() { navOwn(this, Screen); return vp()[1]; }
@@ -444,14 +447,65 @@ class Screen extends EventTarget {
   get orientation() { return navOwn(this, Screen).orientation; }
 }
 tag(Screen, 'Screen');
-onHandlers(Screen.prototype, ['change']);
-const screen_ = navMade(Screen, { orientation: navMade(ScreenOrientation, {}, Object.setPrototypeOf(new EventTarget(), ScreenOrientation.prototype)) }, Object.setPrototypeOf(new EventTarget(), Screen.prototype));
+const screen_ = navMade(Screen, { orientation: navMade(ScreenOrientation, {}, Object.setPrototypeOf(new EventTarget(), ScreenOrientation.prototype)) }, Object.create(Screen.prototype));
 delete G.screen;
 getter('screen', () => screen_);
-class VisualViewport extends EventTarget { constructor() { illegal(); } }
+class VisualViewport extends EventTarget {
+  constructor() { illegal(); }
+  get offsetLeft() { if (this !== visualViewportObj) illegal(); return visual.x; }
+  get offsetTop() { if (this !== visualViewportObj) illegal(); return visual.y; }
+  get pageLeft() { if (this !== visualViewportObj) illegal(); return vp()[2] + visual.x; }
+  get pageTop() { if (this !== visualViewportObj) illegal(); return vp()[3] + visual.y; }
+  get width() { if (this !== visualViewportObj) illegal(); return $.viewport(true)[0] / visual.scale; }
+  get height() { if (this !== visualViewportObj) illegal(); return $.viewport(true)[1] / visual.scale; }
+  get scale() { if (this !== visualViewportObj) illegal(); return visual.scale; }
+}
 tag(VisualViewport, 'VisualViewport');
 onHandlers(VisualViewport.prototype, ['resize', 'scroll', 'scrollend']);
-Object.setPrototypeOf(G.visualViewport, VisualViewport.prototype);
+Object.setPrototypeOf(visualViewportObj, VisualViewport.prototype);
+{
+  const geomBox = (node, box) => {
+    if (node instanceof Document) return new DOMRect(0, 0, vp()[0], vp()[1]);
+    if (node instanceof Element) return node.getBoundingClientRect();
+    if (node instanceof Text) { const r = document.createRange(); r.selectNodeContents(node); return r.getBoundingClientRect(); }
+    if (node instanceof CSSPseudoElement) return node.element.getBoundingClientRect();
+    return new DOMRect();
+  };
+  const checkGeom = o => { if (!(o instanceof Text) && !(o instanceof Element) && !(o instanceof CSSPseudoElement) && !(o instanceof Document)) illegal(); };
+  const geomMethods = {
+    getBoxQuads(options = {}) {
+      checkGeom(this);
+      const r = geomBox(this, options?.box);
+      if (this instanceof Element) {
+        const rs = this.getClientRects();
+        if (rs.length) return [...rs].map(x => DOMQuad.fromRect(x));
+      }
+      return [DOMQuad.fromRect(r)];
+    },
+    convertQuadFromNode(quad, from, options = {}) {
+      checkGeom(this); need(2, arguments, "'convertQuadFromNode'"); checkGeom(from);
+      const q = DOMQuad.fromQuad(quad), fr = geomBox(from), tr = geomBox(this), dx = fr.left - tr.left, dy = fr.top - tr.top;
+      return new DOMQuad(
+        { x: q.p1.x + dx, y: q.p1.y + dy, z: q.p1.z, w: q.p1.w },
+        { x: q.p2.x + dx, y: q.p2.y + dy, z: q.p2.z, w: q.p2.w },
+        { x: q.p3.x + dx, y: q.p3.y + dy, z: q.p3.z, w: q.p3.w },
+        { x: q.p4.x + dx, y: q.p4.y + dy, z: q.p4.z, w: q.p4.w }
+      );
+    },
+    convertRectFromNode(rect, from, options = {}) {
+      checkGeom(this); need(2, arguments, "'convertRectFromNode'"); checkGeom(from);
+      return this.convertQuadFromNode(DOMQuad.fromRect(rect), from, options);
+    },
+    convertPointFromNode(point, from, options = {}) {
+      checkGeom(this); need(2, arguments, "'convertPointFromNode'"); checkGeom(from);
+      const p = DOMPoint.fromPoint(point), fr = geomBox(from), tr = geomBox(this);
+      return new DOMPoint(p.x + fr.left - tr.left, p.y + fr.top - tr.top, p.z, p.w);
+    },
+  };
+  for (const C of [Text, Element, CSSPseudoElement, Document])
+    for (const [k, fn] of Object.entries(geomMethods))
+      _defProp(C.prototype, k, { value: fn, writable: true, configurable: true, enumerable: true });
+}
 
 // -- caches a page keeps of responses, in memory for as long as it lives
 const cacheStores = new Map();

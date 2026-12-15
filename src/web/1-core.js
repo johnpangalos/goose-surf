@@ -268,10 +268,12 @@ const offsetBox = t => {
 };
 const MouseEvent = subEvent('MouseEvent', UIEvent, { screenX: 0, screenY: 0, clientX: 0, clientY: 0, button: 0, buttons: 0, relatedTarget: null, movementX: 0, movementY: 0, ...MODS }, {
   ...modState,
-  get x() { return this.clientX; }, get y() { return this.clientY; },
-  get pageX() { return this.clientX + (G.scrollX || 0); }, get pageY() { return this.clientY + (G.scrollY || 0); },
-  get offsetX() { if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target, b = t && t.getBoundingClientRect ? offsetBox(t) : null; return b ? this.clientX - b.getBoundingClientRect().left - (b.clientLeft || 0) : this.clientX; },
-  get offsetY() { if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target, b = t && t.getBoundingClientRect ? offsetBox(t) : null; return b ? this.clientY - b.getBoundingClientRect().top - (b.clientTop || 0) : this.clientY; },
+  get x() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); return this.clientX; },
+  get y() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); return this.clientY; },
+  get pageX() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); return this.clientX + (G.scrollX || 0); },
+  get pageY() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); return this.clientY + (G.scrollY || 0); },
+  get offsetX() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target, b = t && t.getBoundingClientRect ? offsetBox(t) : null; return b ? this.clientX - b.getBoundingClientRect().left - (b.clientLeft || 0) : this.clientX; },
+  get offsetY() { if (!this?.[DATA] || !(this instanceof MouseEvent)) illegal(); if (this[DATA]?.pointerId === -1 && !this.clientX && !this.clientY) return 0; const t = this.target, b = t && t.getBoundingClientRect ? offsetBox(t) : null; return b ? this.clientY - b.getBoundingClientRect().top - (b.clientTop || 0) : this.clientY; },
   get layerX() { return layerCoord(this,0); }, get layerY() { return layerCoord(this,1); },
   get which() { return this.button + 1; },
   get fromElement() { const t = /out|leave/.test(this.type) ? this.target : this.relatedTarget; return t; }, get toElement() { return /out|leave/.test(this.type) ? this.relatedTarget : this.target; },

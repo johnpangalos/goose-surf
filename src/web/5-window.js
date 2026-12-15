@@ -25,12 +25,19 @@ onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 const domWatch = [observers, ranges, iterators, customs, false];
 let document = $.document();
 K.document = document;
-const roGetter = (n, get) => _defProp(G, n, { get() { checkGlobal(this); return get(this); }, configurable: true, enumerable: true });
-const getter = (n, get, set) => _defProp(G, n, {
-  get() { checkGlobal(this); return get(this); },
-  set: set ? function (v) { checkGlobal(this); set(v, this); } : function (v) { checkGlobal(this); _defProp(this == null ? G : this, n, { value: v, writable: true, enumerable: true, configurable: true }); },
-  configurable: true, enumerable: true,
-});
+const roGetter = (n, get) => {
+  const fn = function () { checkGlobal(this); return get(this); };
+  _defProp(fn, 'name', { value: 'get ' + n, configurable: true });
+  return _defProp(G, n, { get: fn, configurable: true, enumerable: true });
+};
+const getter = (n, get, set) => {
+  const gfn = function () { checkGlobal(this); return get(this); };
+  _defProp(gfn, 'name', { value: 'get ' + n, configurable: true });
+  const sfn = set ? function (v) { checkGlobal(this); set(v, this); } : function (v) { checkGlobal(this); _defProp(this == null ? G : this, n, { value: v, writable: true, enumerable: true, configurable: true }); };
+  _defProp(sfn, 'name', { value: 'set ' + n, configurable: true });
+  return _defProp(G, n, { get: gfn, set: sfn, configurable: true, enumerable: true });
+};
+const exposeEnum = (name, value) => _defProp(G, name, { value, writable: true, configurable: true, enumerable: true });
 const selfOf = () => G;
 roGetter('window', selfOf);
 roGetter('document', () => document);
@@ -116,16 +123,8 @@ getter('screen', () => screenObj);
 // Page scale clips a smaller window out of the layout viewport. Keep it
 // separate from devicePixelRatio and CSS pixels used by layout.
 const visual = { x:0, y:0, scale:1 };
-expose('visualViewport', new EventTarget());
-Object.defineProperties(G.visualViewport, {
-  width: { get: () => $.viewport(true)[0] / visual.scale },
-  height: { get: () => $.viewport(true)[1] / visual.scale },
-  offsetLeft: { get: () => visual.x },
-  offsetTop: { get: () => visual.y },
-  pageLeft: { get: () => vp()[2] + visual.x },
-  pageTop: { get: () => vp()[3] + visual.y },
-  scale: { get: () => visual.scale }
-});
+const visualViewportObj = new EventTarget();
+getter('visualViewport', () => visualViewportObj);
 // The console: what counts and times is kept here.
 {
   // Wrap the native methods once per window. Mutating the shared console
@@ -389,7 +388,7 @@ expose('open', (u, t, f) => {
   return noopener ? null : windowFor(id, url);
 });
 expose('moveTo', () => {}); expose('resizeTo', () => {});
-for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) expose(name, { [name](...a) { return K.scrolls(a, by); } }[name]);
+for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) exposeEnum(name, { [name](...a) { if (this != null && this !== G) return Promise.reject(new TypeError('Illegal invocation')); K.scrolls(a, by); return Promise.resolve(); } }[name]);
 const MQL_LAST = $.symbol('mql last');
 const mediaLists = new Set();
 K.checkMedia = () => {
@@ -416,8 +415,8 @@ class MediaQueryList extends EventTarget {
     super.addEventListener(type, cb, opts);
     if (str(type) === 'change' && listOf(this, 'change').length) mediaLists.add(this);
   }
-  addListener(f) { mqlBrand(this); if (typeof f === 'function') this.addEventListener('change', f); }
-  removeListener(f) { mqlBrand(this); if (typeof f === 'function') this.removeEventListener('change', f); }
+  addListener(f) { mqlBrand(this); need(1, arguments, "'addListener' on 'MediaQueryList'"); if (typeof f === 'function') this.addEventListener('change', f); }
+  removeListener(f) { mqlBrand(this); need(1, arguments, "'removeListener' on 'MediaQueryList'"); if (typeof f === 'function') this.removeEventListener('change', f); }
 }
 const makeMQL = q => {
   const o = Object.create(MediaQueryList.prototype);
@@ -436,7 +435,7 @@ onHandlers(MediaQueryList.prototype, ['change']);
   });
 }
 tag(MediaQueryList, 'MediaQueryList');
-expose('matchMedia', q => makeMQL(str(q)));
+exposeEnum('matchMedia', function matchMedia(q) { checkGlobal(this); need(1, arguments, "'matchMedia' on 'Window'"); return makeMQL(str(q)); });
 const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { need(1, arguments, "'supports' on 'CSS'"); if (arguments.length < 2) return supportsText(str(p)); p = str(p); v = str(v); if (!p.startsWith('--')) p = lc(p); if (p === 'size' || p === 'page-orientation') return /^\s*(auto|upright|initial|inherit|unset|revert|revert-layer)\s*$/i.test(v); return CSSP.parse(p, v) !== null && !/!\s*important\s*$/i.test(v); } };
 Object.assign(CSS, CSSFACTORIES);
 const SYNTAXES = /^(?:<(?:length|number|percentage|length-percentage|color|image|url|integer|angle|time|resolution|transform-function|transform-list|custom-ident|string)>[+#]?|(?!(?:initial|inherit|unset|revert|revert-layer|default)$)-?(?:[a-z_]|\\.)(?:[-\w]|\\.)*[+#]?|--[-\w]+[+#]?)$/i;

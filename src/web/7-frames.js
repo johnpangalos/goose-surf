@@ -542,7 +542,8 @@ K.settled = () => {
       const sig = JSON.stringify(s);
       if (sig !== f.sightSig) {
         f.sightSig = sig;
-        $.post('frameSight', JSON.stringify({ key, ...s }));
+        if (f.inner) f.inner.lookAtSight?.();
+        else $.post('frameSight', JSON.stringify({ key, ...s }));
       }
     }
   }
@@ -567,7 +568,8 @@ K.syncFrameSights = () => {
     const sig = JSON.stringify(s);
     if (sig !== f.sightSig) {
       f.sightSig = sig;
-      $.post('frameSight', JSON.stringify({ key, ...s }));
+      if (f.inner) f.inner.lookAtSight?.();
+      else $.post('frameSight', JSON.stringify({ key, ...s }));
     }
   }
 };

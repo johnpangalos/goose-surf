@@ -182,6 +182,8 @@ el('HTMLImageElement', 'img', 'alt src:u srcset:v sizes useMap:s:usemap crossOri
   get complete() { const i = this[imageInfo]; return !i || i.done; }, get naturalWidth() { const i = this[imageInfo]; return i && i.ok ? i.w : 0; }, get naturalHeight() { const i = this[imageInfo]; return i && i.ok ? i.h : 0; },
   get width() { return imgBoxDim(this, true); }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
   get height() { return imgBoxDim(this, false); }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
+  get x() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); return Math.round(this.getBoundingClientRect().left); },
+  get y() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); return Math.round(this.getBoundingClientRect().top); },
   get currentSrc() { const i = this[imageInfo]; return (i && i.currentSrc) || ''; },
   decode() {
     const bad = () => new DOMException('The source image cannot be decoded.', 'EncodingError');
@@ -267,6 +269,7 @@ class Document extends Node {
   get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
   caretPositionFromPoint(x, y, options = {}) {
+    if (!$.isNode(this) || $.kind(this) !== 9) illegal();
     need(2, arguments, "'caretPositionFromPoint' on 'Document'");
     x = Math.fround(+x); y = Math.fround(+y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError('Expected finite coordinates');
@@ -423,6 +426,7 @@ class Document extends Node {
   set fullscreenEnabled(_) {}
   get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus() || K.focusedFrame(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
   get scrollingElement() {
+    if (!$.isNode(this) || $.kind(this) !== 9) illegal();
     if (docInfo(this)) return null;
     if (!$.quirks()) return this.documentElement;
     const b = this.body, d = this.documentElement;

@@ -609,8 +609,10 @@ const adopt = (root, list) => {
 };
 K.adopters = new Set(); // documents and shadow roots with adopted sheets
 const DocumentOrShadow = {
-  elementFromPoint(x, y) { const e = K.hitTest(x, y); return e ? retarget(e, this) : null; },
+  elementFromPoint(x, y) { if (!$.isNode(this) || ($.kind(this) !== 9 && !isRoot(this))) illegal(); need(2, arguments, "'elementFromPoint' on 'Document'"); const e = K.hitTest(x, y); return e ? retarget(e, this) : null; },
   elementsFromPoint(x, y) {
+    if (!$.isNode(this) || ($.kind(this) !== 9 && !isRoot(this))) illegal();
+    need(2, arguments, "'elementsFromPoint' on 'Document'");
     const out = [];
     let cur = K.hitTest(x, y);
     const first = cur;
@@ -1040,10 +1042,10 @@ class Element extends Node {
   set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z); }
   get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
   set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z); }
-  scrollTo(...a) { K.scrolls(a, false, this); }
-  scroll(...a) { K.scrolls(a, false, this); }
-  scrollBy(...a) { K.scrolls(a, true, this); }
-  scrollIntoView(opts) { K.reveal(this, opts); }
+  scrollTo(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.scrolls(a, false, this); return Promise.resolve(); }
+  scroll(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.scrolls(a, false, this); return Promise.resolve(); }
+  scrollBy(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.scrolls(a, true, this); return Promise.resolve(); }
+  scrollIntoView(opts = undefined) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.reveal(this, opts); return Promise.resolve(); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
   checkVisibility(o = undefined) {
     if (!$.connected(this)) return false;
@@ -1504,8 +1506,17 @@ class HTMLElement extends Element {
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
   get draggable() { return K.draggable(this); }
   set draggable(v) { this.setAttribute('draggable', !!v); }
-  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true, true)); }
-  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, false, true)); }
+  get offsetWidth() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.metrics(this, true, true)); }
+  get offsetHeight() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.metrics(this, false, true)); }
+  get scrollParent() {
+    if (!$.isNode(this) || $.kind(this) !== 1) illegal();
+    if (!$.connected(this) || !$.rects(this).length) return null;
+    for (let p = $.parent(this); p && $.kind(p) === 1; p = $.parent(p)) {
+      const ox = $.style(p, 'overflow-x'), oy = $.style(p, 'overflow-y');
+      if (ox !== 'visible' && ox !== 'clip' || oy !== 'visible' && oy !== 'clip') return p;
+    }
+    return document.scrollingElement;
+  }
   get offsetParent() {
     if (!$.rects(this).length || $.name(this) === 'body') return null;
     const isFixedCB = e => {

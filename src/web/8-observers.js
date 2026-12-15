@@ -205,9 +205,14 @@ const NOWHERE = { rect: [0, 0, 0, 0], part: [0, 0, 0, 0], root: [0, 0, 0, 0], on
 const matFromArr = a => new DOMMatrix(a);
 const matToArr = m => [m.m11, m.m12, m.m13, m.m14, m.m21, m.m22, m.m23, m.m24, m.m31, m.m32, m.m33, m.m34, m.m41, m.m42, m.m43, m.m44];
 const parseOrigin = (el, w, h) => {
-  const s = $.style(el, 'transform-origin') || '50% 50%';
+  const s = (G.getComputedStyle ? G.getComputedStyle(el).transformOrigin : $.style(el, 'transform-origin')) || '50% 50%';
   const p = s.split(/\s+/);
-  const val = (t, sz) => !t ? sz / 2 : t.endsWith('%') ? (parseFloat(t) * sz) / 100 : parseFloat(t) || 0;
+  const val = (t, sz) => {
+    if (!t || t === 'center') return sz / 2;
+    if (t === 'left' || t === 'top') return 0;
+    if (t === 'right' || t === 'bottom') return sz;
+    return t.endsWith('%') ? (parseFloat(t) * sz) / 100 : parseFloat(t) || 0;
+  };
   return [val(p[0], w), val(p[1], h), parseFloat(p[2]) || 0];
 };
 const parseTransformMatrix = s => {
@@ -481,6 +486,8 @@ const occluderRectsFor = (target, boxOnly = false) => {
 };
 
 let parentSight = null;
+const PARENT_SIGHT = Symbol.for('kitesurf.parentSight');
+hide(G, PARENT_SIGHT, () => parentSight);
 K.setFrameSight = data => {
   parentSight = data;
   if (sightWatchers.size || (K.hasFrames && K.hasFrames())) K.frameSoon();
@@ -512,15 +519,16 @@ K.frameSightFor = el => {
   const localM = iframeContentMatrix(el);
   let m = localM;
   let v = on ? [vl, vt, vr, vb] : null;
+  let hardV = null;
   let topBounds = page;
   let v2Effect = !effectsClean(el);
   let occluders = occluderRectsFor(el, true);
-  let outScrolls = scrollClips;
+  let outScrolls = [...scrollClips, page];
   if (parentSight) {
     topBounds = parentSight.topBounds;
     v2Effect = v2Effect || !!parentSight.v2Effect;
     if (!parentSight.m) {
-      m = null; v = null;
+      m = null; v = null; hardV = false; outScrolls = [];
     } else {
       m = matMulArr(parentSight.m, localM);
       if (!parentSight.v || !v) {
@@ -538,17 +546,17 @@ K.frameSightFor = el => {
       for (const o of occluders) { const pr = projectQuad(parentSight.m, o); if (pr) mappedOcc.push(pr.box); }
       occluders = mappedOcc.concat(parentSight.occluders || []);
       const mappedScrolls = [];
+      for (const sc of [...scrollClips, page]) { const pr = projectQuad(parentSight.m, sc); if (pr) mappedScrolls.push(pr.box); }
       if (parentSight.sameOrigin) {
-        for (const sc of [...scrollClips, page]) { const pr = projectQuad(parentSight.m, sc); if (pr) mappedScrolls.push(pr.box); }
         mappedScrolls.push(...(parentSight.scrollClips || []));
+        hardV = parentSight.hardV ?? null;
+      } else {
+        hardV = parentSight.v || false;
       }
       outScrolls = mappedScrolls;
     }
-  } else {
-    // Top-level document viewport is also a scroll container for same-origin children
-    outScrolls = [...scrollClips, page];
   }
-  return { m, v, topBounds, v2Effect, occluders, scrollClips: outScrolls };
+  return { m, v, hardV, topBounds, v2Effect, occluders, scrollClips: outScrolls };
 };
 
 const sightOf = (w, target) => {
@@ -588,38 +596,46 @@ const sightOf = (w, target) => {
     const view = viewAbout(doc), of = doc.compatMode === 'BackCompat' && doc.body || doc.documentElement, page = [0, 0, of.clientWidth, of.clientHeight];
     const frame = root || !view ? null : view.frameElement;
     if (!frame) {
-      if (!root && parentSight) {
-        // Remote (cross-origin or separate-process) iframe: project through parentSight.m!
-        const useMargin = parentSight.sameOrigin;
+      const ps = view === G ? parentSight : view?.[PARENT_SIGHT]?.();
+      if (!root && ps) {
+        // Remote (cross-origin or separate-process) iframe: project through ps.m!
+        const useMargin = ps.sameOrigin;
         clip(useMargin ? widened(page, w.scrollMargin) : page);
-        if (parentSight.topSameOrigin) bounds = widened(parentSight.topBounds, w.rootMargin);
-        if (!on || !parentSight.m || (!parentSight.v && !(useMargin && parentSight.scrollClips?.length))) {
+        if (ps.topSameOrigin) bounds = widened(ps.topBounds, w.rootMargin);
+        if (!on || !ps.m || (!ps.v && !(useMargin && ps.scrollClips?.length))) {
           on = false;
         } else {
-          const proj = projectQuad(parentSight.m, [l, t, r, b]);
+          const proj = projectQuad(ps.m, [l, t, r, b]);
           if (!proj) {
             on = false;
           } else {
-            let clipV = parentSight.v;
-            if (useMargin && parentSight.scrollClips?.length) {
-              let sl = -1e9, st = -1e9, sr = 1e9, sb = 1e9;
-              for (const sc of parentSight.scrollClips) {
-                const ws = widened(sc, w.scrollMargin);
-                sl = Math.max(sl, ws[0]); st = Math.max(st, ws[1]); sr = Math.min(sr, ws[2]); sb = Math.min(sb, ws[3]);
+            let clipV = ps.v;
+            if (useMargin && ps.scrollClips?.length) {
+              if (ps.hardV === false) {
+                clipV = null;
+              } else {
+                let sl = -1e9, st = -1e9, sr = 1e9, sb = 1e9;
+                if (ps.hardV) {
+                  [sl, st, sr, sb] = ps.hardV;
+                }
+                for (const sc of ps.scrollClips) {
+                  const ws = widened(sc, w.scrollMargin);
+                  sl = Math.max(sl, ws[0]); st = Math.max(st, ws[1]); sr = Math.min(sr, ws[2]); sb = Math.min(sb, ws[3]);
+                }
+                if (ps.topSameOrigin) {
+                  const tb = widened(widened(ps.topBounds, w.scrollMargin), w.rootMargin);
+                  sl = Math.max(sl, tb[0]); st = Math.max(st, tb[1]); sr = Math.min(sr, tb[2]); sb = Math.min(sb, tb[3]);
+                }
+                clipV = [sl, st, sr, sb];
               }
-              if (parentSight.topSameOrigin) {
-                const tb = widened(widened(parentSight.topBounds, w.scrollMargin), w.rootMargin);
-                sl = Math.max(sl, tb[0]); st = Math.max(st, tb[1]); sr = Math.min(sr, tb[2]); sb = Math.min(sb, tb[3]);
-              }
-              clipV = [sl, st, sr, sb];
-            } else if (parentSight.topSameOrigin && clipV) {
-              const tb = widened(parentSight.topBounds, w.rootMargin);
+            } else if (ps.topSameOrigin && clipV) {
+              const tb = widened(ps.topBounds, w.rootMargin);
               clipV = [Math.max(clipV[0], tb[0]), Math.max(clipV[1], tb[1]), Math.min(clipV[2], tb[2]), Math.min(clipV[3], tb[3])];
             }
             if (!clipV || clipV[2] < clipV[0] || clipV[3] < clipV[1]) {
               on = false;
-            } else if (isPureTranslation(parentSight.m)) {
-              const tx = parentSight.m[12], ty = parentSight.m[13];
+            } else if (isPureTranslation(ps.m)) {
+              const tx = ps.m[12], ty = ps.m[13];
               l = Math.max(l, clipV[0] - tx); t = Math.max(t, clipV[1] - ty);
               r = Math.min(r, clipV[2] - tx); b = Math.min(b, clipV[3] - ty);
               if (r < l || b < t) on = false;
@@ -628,7 +644,7 @@ const sightOf = (w, target) => {
               if (!clippedPoly.length) {
                 on = false;
               } else {
-                const back = invProject2D(parentSight.m, clippedPoly);
+                const back = invProject2D(ps.m, clippedPoly);
                 if (back) { l = Math.max(l, back[0]); t = Math.max(t, back[1]); r = Math.min(r, back[2]); b = Math.min(b, back[3]); if (r < l || b < t) on = false; }
                 else on = false;
               }
@@ -738,6 +754,7 @@ const lookAtSight = () => {
     for (const o of sightWatchers) { const w = o[WATCH], q = w.queue; if (!q.length) continue; w.queue = []; try { w.call.call(o, q, o); } catch (e) { (K.realms && $.callbackHook(w.call) || report)(e); } $.checkpoint(); }
   }, 0);
 };
+K.lookAtSight = () => { if (sightWatchers.size) lookAtSight(); K.syncFrameSights?.(); };
 let sightTimer = false;
 K.frame = () => {
   if (!G.document) return;

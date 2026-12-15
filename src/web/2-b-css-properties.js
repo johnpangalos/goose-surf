@@ -114,6 +114,7 @@ feature-tag = <tag-string> [ <integer [0,∞]> | on | off ]?
 corner = round | scoop | bevel | notch | square | squircle | superellipse( [ <number> | infinity | -infinity ] )
 time0 = <time [0,∞]>
 range-edge = normal | <lp> | <range-name> <lp>?
+trigger-range-edge = auto | <range-edge>
 range-name = cover | contain | entry | exit | entry-crossing | exit-crossing | scroll
 timeline = auto | none | <dashed-ident> | scroll( [ root | nearest | self ] || [ block | inline | x | y ] ) | scroll() | view( [ block | inline | x | y ] || [ [ auto | <lp> ]{1,2} ] ) | view()
 area = [ left | center | right | span-left | span-right | x-start | x-end | span-x-start | span-x-end | self-x-start | self-x-end | span-self-x-start | span-self-x-end | span-all ] || [ top | center | bottom | span-top | span-bottom | y-start | y-end | span-y-start | span-y-end | self-y-start | self-y-end | span-self-y-start | span-self-y-end | span-all ] | [ block-start | center | block-end | span-block-start | span-block-end | span-all ] || [ inline-start | center | inline-end | span-inline-start | span-inline-end | span-all ] | [ self-block-start | center | self-block-end | span-self-block-start | span-self-block-end | span-all ] || [ self-inline-start | center | self-inline-end | span-self-inline-start | span-self-inline-end | span-all ] | [ start | center | end | span-start | span-end | span-all ]{1,2} | [ self-start | center | self-end | span-self-start | span-self-end | span-all ]{1,2}
@@ -143,6 +144,8 @@ animation-name ~ [ none | <name-string> | <custom-ident> ]# ~ none
 animation-play-state ~ [ running | paused ]# ~ running
 animation-range-start ~ <range-edge># ~ normal
 animation-range-end ~ <range-edge># ~ normal
+timeline-trigger-active-range-start ~ <trigger-range-edge># ~ auto
+timeline-trigger-active-range-end ~ <trigger-range-edge># ~ auto
 animation-timeline ~ <timeline># ~ auto
 animation-timing-function ~ <easing># ~ ease
 app-region ~ none | drag | no-drag ~ none
@@ -663,6 +666,28 @@ SYNTAX['attr()'] = 'attr( <ident> <any> )';
 SYNTAX['clip-rect'] = 'rect( [ <length> | auto ] , [ <length> | auto ] , [ <length> | auto ] , [ <length> | auto ] ) | rect( [ <length> | auto ]{4} )';
 SYNTAX['try-tactic'] = (T, i, k) => { const s = []; while (T[i] && T[i].t === 'i' && /^flip-(block|inline|start|x|y)$/.test(T[i].l) && !s.includes(T[i].l)) s.push(T[i++].l); return s.length ? k(i, s) : null; };
 SYNTAX.palette = '<dashed-ident> | palette-mix( <interpolation> , [ [ normal | light | dark | <palette> ] && <percentage [0,100]>? ]#{2} )';
+SERIAL.palette = ps => {
+  const s = texts(ps);
+  if (!CSSV.computed() || s.length !== 1 || !s[0].startsWith('palette-mix(')) return s;
+  const inner = s[0].slice(12, -1);
+  const parts = splitList(inner);
+  if (parts.length !== 3) return s;
+  const parseStop = str => {
+    const p = splitTop(str.trim());
+    let pct = null, pal = [];
+    for (const x of p) {
+      if (x.endsWith('%')) pct = parseFloat(x);
+      else pal.push(x);
+    }
+    return [pal.join(' '), pct];
+  };
+  let [a, p1] = parseStop(parts[1]), [b, p2] = parseStop(parts[2]);
+  if (p1 === null && p2 === null) return [`palette-mix(${parts[0].trim()}, ${a}, ${b})`];
+  if (p1 !== null && p2 === null) p2 = Math.round((100 - p1) * 1e6) / 1e6;
+  else if (p1 === null && p2 !== null) p1 = Math.round((100 - p2) * 1e6) / 1e6;
+  if (p1 === 50 && p2 === 50) return [`palette-mix(${parts[0].trim()}, ${a}, ${b})`];
+  return [`palette-mix(${parts[0].trim()}, ${a} ${CSSV.numText(p1)}%, ${b} ${CSSV.numText(p2)}%)`];
+};
 SYNTAX['dynamic-range'] = 'standard | no-limit | constrained | dynamic-range-limit-mix( [ <dynamic-range> && <percentage [0,100]> ]#{1,} )';
 SYNTAX['transform-origin-value'] = '[ [ left | center | right ] && [ top | center | bottom ] ] <length>? | [ left | center | right | <lp> ] [ top | center | bottom | <lp> ] <length>? | left | center | right | top | bottom | <lp>';
 SYNTAX['display-value'] = '[ block | inline | run-in ] || [ flow | flow-root | table | flex | grid | ruby | math | grid-lanes ] | [ block | inline | run-in ]? && [ flow | flow-root ]? && list-item | table-row-group | table-header-group | table-footer-group | table-row | table-cell | table-column-group | table-column | table-caption | ruby-base | ruby-text | ruby-base-container | ruby-text-container | contents | none | inline-block | inline-table | inline-flex | inline-grid | inline-grid-lanes | -webkit-box | -webkit-inline-box | -webkit-flex | -webkit-inline-flex';
@@ -976,9 +1001,11 @@ SERIAL["'position-visibility"] = ps => texts(ps).map(x => x === 'anchors-visible
 SERIAL['scroll()'] = ps => texts(ps).filter(x => x !== 'nearest' && x !== 'block');
 SERIAL['view()'] = ps => { const s = texts(ps).filter(x => x !== 'block'); const v = s.filter(x => x !== 'x' && x !== 'y' && x !== 'inline'); if (v.length === 2 && v[0] === v[1]) s.pop(); if (v.length && v.every(x => x === 'auto')) return s.filter(x => x !== 'auto'); return s; };
 SERIAL["'view-timeline-inset"] = ps => { const out = []; let cur = []; const end = () => { out.push(...(cur.length === 2 && cur[0] === cur[1] ? [cur[0]] : cur)); cur = []; }; for (const s of texts(ps)) if (s === ',') { end(); out.push(','); } else cur.push(s); end(); return out; };
-const edgeText = end => ps => { const out = []; let cur = []; const done = () => { if (cur.length === 2 && cur[1] === (end ? '100%' : '0%')) cur.pop(); out.push(...cur); cur = []; }; for (const s of texts(ps)) if (s === ',') { done(); out.push(','); } else cur.push(s); done(); return out; };
+const edgeText = end => ps => { const out = []; let cur = []; const done = () => { if (cur.length === 2 && (cur[1] === (end ? '100%' : '0%') || cur[1] === (end ? 'calc(100%)' : 'calc(0%)'))) cur.pop(); out.push(...cur); cur = []; }; for (const s of texts(ps)) if (s === ',') { done(); out.push(','); } else cur.push(s); done(); return out; };
 SERIAL["'animation-range-start"] = edgeText(false);
 SERIAL["'animation-range-end"] = edgeText(true);
+SERIAL["'timeline-trigger-active-range-start"] = edgeText(false);
+SERIAL["'timeline-trigger-active-range-end"] = edgeText(true);
 SERIAL["'mask-clip"] = ps => texts(ps);
 
 // ------------------------------------------------------------- aliases
@@ -1415,6 +1442,16 @@ short('animation-range', ['animation-range-start', 'animation-range-end'], T => 
   }
   return null;
 }), g => { const v = columns(g, ['animation-range-start', 'animation-range-end']); return v ? v[0].map((a, i) => { const b = v[1][i], m = /^(cover|contain|entry|exit|entry-crossing|exit-crossing|scroll)\b/.exec(a); return b === (m ? m[1] : 'normal') ? a : `${a} ${b}`; }).join(', ') : ''; });
+short('timeline-trigger-active-range', ['timeline-trigger-active-range-start', 'timeline-trigger-active-range-end'], T => layers(T, p => {
+  for (let i = p.length; i >= 1; i--) {
+    const a = value('timeline-trigger-active-range-start', p.slice(0, i));
+    if (a === null) continue;
+    if (i === p.length) { const m = /^(entry-crossing|exit-crossing|cover|contain|entry|exit|scroll)\b/.exec(a); return { 'timeline-trigger-active-range-start': a, 'timeline-trigger-active-range-end': m ? m[1] : 'auto' }; }
+    const b = value('timeline-trigger-active-range-end', p.slice(i));
+    if (b !== null) return { 'timeline-trigger-active-range-start': a, 'timeline-trigger-active-range-end': b };
+  }
+  return null;
+}), g => { const v = columns(g, ['timeline-trigger-active-range-start', 'timeline-trigger-active-range-end']); return v ? v[0].map((a, i) => { const b = v[1][i], m = /^(entry-crossing|exit-crossing|cover|contain|entry|exit|scroll)\b/.exec(a); return b === (m ? m[1] : 'auto') ? a : `${a} ${b}`; }).join(', ') : ''; });
 short('scroll-timeline', ['scroll-timeline-name', 'scroll-timeline-axis'], T => layers(T, p => { const n = value('scroll-timeline-name', p.slice(0, 1)); if (n === null || p.length > 2) return null; const a = p.length > 1 ? value('scroll-timeline-axis', p.slice(1)) : 'block'; return a === null ? null : { 'scroll-timeline-name': n, 'scroll-timeline-axis': a }; }), g => { const v = columns(g, ['scroll-timeline-name', 'scroll-timeline-axis']); return v ? v[0].map((n, i) => (v[1][i] === 'block' ? n : `${n} ${v[1][i]}`)).join(', ') : ''; });
 short('view-timeline', ['view-timeline-name', 'view-timeline-axis', 'view-timeline-inset'], T => layers(T, p => { const n = value('view-timeline-name', p.slice(0, 1)); if (n === null) return null; const r = p.length > 1 ? CSSV.matchAll(CSSV.compile("<'view-timeline-axis'> || <'view-timeline-inset'>"), p.slice(1)) : []; if (!r) return null; const o = { 'view-timeline-name': n, 'view-timeline-axis': 'block', 'view-timeline-inset': 'auto' }; for (const x of r) o[x.p] = x.s; return o; }), g => { const v = columns(g, ['view-timeline-name', 'view-timeline-axis', 'view-timeline-inset']); return v ? v[0].map((n, i) => [n, v[1][i] === 'block' ? '' : v[1][i], v[2][i] === 'auto' ? '' : v[2][i]].filter(Boolean).join(' ')).join(', ') : ''; });
 
@@ -1790,14 +1827,38 @@ const parse = (p, text) => {
   if (r === undefined) { if (cache.size > 4000) cache.clear(); r = parseNow(p, text); cache.set(key, r); }
   return r;
 };
+const stripOuter = s => {
+  let a = 0, b = s.length;
+  const ws = c => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+  while (a < b) {
+    if (ws(s.charCodeAt(a))) { a++; continue; }
+    if (s.charCodeAt(a) === 47 && s.charCodeAt(a + 1) === 42) { const e = s.indexOf('*/', a + 2); a = e < 0 ? b : e + 2; continue; }
+    break;
+  }
+  while (b > a) {
+    if (ws(s.charCodeAt(b - 1))) { b--; continue; }
+    if (b - a >= 4 && s.charCodeAt(b - 2) === 42 && s.charCodeAt(b - 1) === 47) {
+      const k = s.lastIndexOf('/*', b - 4);
+      if (k >= a && s.indexOf('*/', k + 2) === b - 2) { b = k; continue; }
+    }
+    break;
+  }
+  return s.slice(a, b);
+};
 const parseNow = (p, text) => {
-  if (p.startsWith('--')) { if (p.length < 3) return null; const T = tokenize(text); return bad(T) || !wellFormed(T) ? null : { [p]: customText(text) }; }
+  if (p.startsWith('--')) {
+    if (p.length < 3) return null;
+    const T = tokenize(text);
+    if (bad(T) || !wellFormed(T)) return null;
+    const s = stripOuter(text);
+    return { [p]: s === '' ? ' ' : customText(s) };
+  }
   const T = tokenize(text), sh = SHORTS.get(p);
   if (!T.length || bad(T)) return null;
   if (!sh && !PROPS.has(p)) return null;
   const longs = sh ? sh.longs : [p];
   if (T.length === 1 && T[0].t === 'i' && WIDE.has(T[0].l)) return Object.fromEntries(longs.map(l => [l, T[0].l]));
-  if (some(T, substitutes)) return wellFormed(T) ? { raw: customText(text) } : null;
+  if (some(T, substitutes)) return wellFormed(T) ? { raw: stripOuter(text) } : null;
   if (some(T, t => t.t === 'f' && t.l === 'anchor') && !ANCHORED.test(longs[0])) return null;
   if (!sh) { const v = value(p, T); return v === null ? null : { [p]: v }; }
   return sh.parse(T, text);

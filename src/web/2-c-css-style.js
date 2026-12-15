@@ -47,10 +47,28 @@ const split = (text, each, nested) => {
       let name = strip(text.slice(s, colon)), v = text.slice(colon + 1, i), imp = false;
       const m = /!\s*(?:\/\*[^]*?\*\/\s*)?important\s*(?:\/\*[^]*?\*\/\s*)?$/i.exec(v);
       if (m) { v = v.slice(0, m.index); imp = true; }
-      if (/^-?-?[a-zA-Z_\\\x80-￿][-\w\\\x80-￿]*$/.test(name) || /^--/.test(name)) { if (name.includes('\\')) { const t = CSSV.tokenize(name); if (t.length === 1 && t[0].t === 'i') name = t[0].v; } if (nested || true) each(name.startsWith('--') ? name : lc(name), v.trim(), imp); }
+      if (/^-?-?[a-zA-Z_\\\x80-￿][-\w\\\x80-￿]*$/.test(name) || /^--/.test(name)) { if (name.includes('\\')) { const t = CSSV.tokenize(name); if (t.length === 1 && t[0].t === 'i') name = t[0].v; } { const custom = name.startsWith('--'), trimmed = stripOuterDecl(v); each(custom ? name : lc(name), custom ? (trimmed === '' ? ' ' : trimmed) : trimmed, imp); } }
     } else if (nested && text[s] === '@') nested(text.slice(s, i), null);
     i++;
   }
+};
+const stripOuterDecl = s => {
+  let a = 0, b = s.length;
+  const ws = c => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+  while (a < b) {
+    if (ws(s.charCodeAt(a))) { a++; continue; }
+    if (s.charCodeAt(a) === 47 && s.charCodeAt(a + 1) === 42) { const e = s.indexOf('*/', a + 2); a = e < 0 ? b : e + 2; continue; }
+    break;
+  }
+  while (b > a) {
+    if (ws(s.charCodeAt(b - 1))) { b--; continue; }
+    if (b - a >= 4 && s.charCodeAt(b - 2) === 42 && s.charCodeAt(b - 1) === 47) {
+      const k = s.lastIndexOf('/*', b - 4);
+      if (k >= a && s.indexOf('*/', k + 2) === b - 2) { b = k; continue; }
+    }
+    break;
+  }
+  return s.slice(a, b);
 };
 const strip = s => (s.includes('/*') ? s.replace(/\/\*[^]*?(?:\*\/|$)/g, ' ') : s).trim();
 const blockEnd = (text, i) => {
@@ -156,9 +174,10 @@ const declare = (map, name, text, imp, append, source) => {
   invalidateLines(map);
   const put = (l, e) => { e.seq = ++fromSeq; if (append) { const o = entry(map,l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
   if (r.raw !== undefined) {
+    const exact = CSSP.customText(r.raw);
     const sh = SHORTS.get(p);
-    if (!sh) { put(p, { v: r.raw, imp, from: null }); return true; }
-    const from = { p, text: r.raw, seq: ++fromSeq };
+    if (!sh) { const e = { v: r.raw, imp, from: null }; if (exact !== r.raw) e.exact = exact; put(p, e); return true; }
+    const from = { p, text: r.raw, exact: exact !== r.raw ? exact : undefined, seq: ++fromSeq };
     for (const l of sh.longs) put(l, { v: '', imp, from });
     return true;
   }
@@ -259,7 +278,7 @@ const oneLine = (map, cascade, hint) => {
     if (e && !e.from) return `${declaredName(hint)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`;
   }
   for (const [l, e] of map) {
-    if (e.from) return '';
+    if (e.from) return cascade ? '' : `${declaredName(l)}: ${e.v}${e.imp ? ' !important' : ''};`;
     if (oneLong.has(l)) return lines(map, cascade).join(' ');
     return `${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`;
   }
@@ -272,7 +291,7 @@ const lines = (map, cascade) => {
   if (map._size === size && map[cacheKey]) return map[cacheKey];
   if (size === 1) {
     for (const [l, e] of map) {
-      if (e.from) { map._size = 1; return map[cacheKey] = []; }
+      if (e.from) { map._size = 1; return map[cacheKey] = cascade ? [] : [`${declaredName(l)}: ${e.v}${e.imp ? ' !important' : ''};`]; }
       if (!oneLong.has(l)) { map._size = 1; return map[cacheKey] = [`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`]; }
     }
   }
@@ -301,7 +320,7 @@ const lines = (map, cascade) => {
         if (e.from) {
           if (!seenFrom.has(e.from)) {
             seenFrom.add(e.from);
-            items.push([e.from.seq || 0, `${e.from.p}: ${e.from.text}${e.imp ? ' !important' : ''};`]);
+            items.push([e.from.seq || 0, `${e.from.p}: ${e.from.exact || e.from.text}${e.imp ? ' !important' : ''};`]);
           }
           continue;
         }
@@ -367,7 +386,7 @@ const lines = (map, cascade) => {
         break;
       }
     }
-    if (hit || e.from) continue;
+    if (hit || (cascade && e.from)) continue;
     out.push(`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`);
   }
   map._size = size;

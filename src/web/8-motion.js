@@ -1097,10 +1097,40 @@ const mix = (prop, a, b, p) => {
   return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
 };
 const mixed = (prop, a, b, p) => {
-  if (a === b) return a;
+  if (a === b) {
+    if (a === 'Infinitypx') return '3.35544e+07px';
+    if (a === '-Infinitypx') return '-3.35544e+07px';
+    return a;
+  }
   if (prop === 'font-style') { const deg = t => (t === 'normal' ? 0 : t === 'oblique' ? 14 : /^oblique (-?[\d.]+)deg$/.test(t) ? parseFloat(t.slice(8)) : null), x = deg(a), y = deg(b); return x === null || y === null ? null : `oblique ${round(x + (y - x) * p, 6)}deg`; }
+  if (prop === 'font-palette') {
+    if (p <= 0) return a;
+    if (p >= 1) return b;
+    const p1 = round((1 - p) * 100, 6), p2 = round(p * 100, 6);
+    return p1 === 50 && p2 === 50 ? `palette-mix(in oklab, ${a}, ${b})` : `palette-mix(in oklab, ${a} ${p1}%, ${b} ${p2}%)`;
+  }
+  if (prop === 'font-variation-settings') {
+    const parseFvs = s => {
+      if (s === 'normal') return null;
+      const m = new Map();
+      for (const item of CSSP.splitList(s)) {
+        const x = /^"([^"]{4})"\s+(-?(?:\d+\.?\d*|\.\d+))$/.exec(item.trim());
+        if (!x) return null;
+        m.set(x[1], +x[2]);
+      }
+      return m;
+    };
+    const ma = parseFvs(a), mb = parseFvs(b);
+    if (!ma || !mb || ma.size !== mb.size) return null;
+    const out = [];
+    for (const k of [...ma.keys()].sort()) {
+      if (!mb.has(k)) return null;
+      out.push(`"${k}" ${round(ma.get(k) + (mb.get(k) - ma.get(k)) * p, 6)}`);
+    }
+    return out.join(', ');
+  }
   if (prop.startsWith('--')) { const s = $.registered(prop); if (s === null || s === '*') return null; }
-  if (/^counter-|^math-depth$|^font-(?:feature|variant)|^font-palette$|^quotes$|^content$|^overflow-clip-margin$|^mask-border-source$|^border-image-source$|^background-image$|^mask-image$/.test(prop)) return null;
+  if (/^counter-|^math-depth$|^font-(?:feature|variant)|^quotes$|^content$|^overflow-clip-margin$|^mask-border-source$|^border-image-source$|^background-image$|^mask-image$/.test(prop)) return null;
   if (prop === 'aspect-ratio') {
     const parseR = s => {
       const auto = s.startsWith('auto ');
@@ -1185,6 +1215,16 @@ const mixed = (prop, a, b, p) => {
     else if (b === 'none') b = stillness(a);
   }
   if (/-gradient\(/i.test(a) || /-gradient\(/i.test(b)) return null;
+  if (a.includes('Infinity') || b.includes('Infinity')) {
+    const ir = /^(-?Infinity|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
+    const ma = ir.exec(a), mb = ir.exec(b);
+    if (ma && mb && ma[2] === mb[2]) {
+      const va = +ma[1], vb = +mb[1];
+      let v = p === 0 ? va : p === 1 ? vb : va * (1 - p) + vb * p;
+      if (!Number.isFinite(v)) v = v !== v ? 0 : (v > 0 ? 33554400 : -33554400);
+      return (v === 33554400 ? '3.35544e+07' : v === -33554400 ? '-3.35544e+07' : round(v, 6)) + ma[2];
+    }
+  }
   const shape = t => t.replace(NUMBER, '#');
   const sa = shape(a);
   if (sa !== shape(b)) {
@@ -1248,6 +1288,50 @@ const setEffectTiming = (s, t) => {
 };
 class AnimationEffect {
   constructor() { if (new.target === AnimationEffect) illegal(); }
+  get parent() { if (!this[MOTION]) illegal(); return this[MOTION].parent || null; }
+  get previousSibling() {
+    const s = this[MOTION]; if (!s) illegal();
+    const list = s.parent?.[MOTION]?.children;
+    if (!list) return null;
+    const i = list.indexOf(this);
+    return i > 0 ? list[i - 1] : null;
+  }
+  get nextSibling() {
+    const s = this[MOTION]; if (!s) illegal();
+    const list = s.parent?.[MOTION]?.children;
+    if (!list) return null;
+    const i = list.indexOf(this);
+    return i >= 0 && i + 1 < list.length ? list[i + 1] : null;
+  }
+  before(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    if (!s.parent) return;
+    const list = s.parent[MOTION].children, i = list.indexOf(this);
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = s.parent; }
+    list.splice(i, 0, ...effects);
+  }
+  after(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    if (!s.parent) return;
+    const list = s.parent[MOTION].children, i = list.indexOf(this);
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = s.parent; }
+    list.splice(i + 1, 0, ...effects);
+  }
+  replace(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    if (!s.parent) return;
+    const list = s.parent[MOTION].children, i = list.indexOf(this);
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = s.parent; }
+    s.parent = null;
+    list.splice(i, 1, ...effects);
+  }
+  remove() {
+    const s = this[MOTION]; if (!s) illegal();
+    if (!s.parent) return;
+    const list = s.parent[MOTION].children, i = list.indexOf(this);
+    if (i >= 0) list.splice(i, 1);
+    s.parent = null;
+  }
   getTiming() {
     if (this[MOTION].cssEase !== undefined) K.motionCheck();
     return { ...this[MOTION].timing };
@@ -1432,7 +1516,7 @@ class KeyframeEffect extends AnimationEffect {
     super();
     if (!(target instanceof KeyframeEffect)) need(2, arguments, "'KeyframeEffect'");
     if (target instanceof KeyframeEffect) { const s = target[MOTION]; opts = { ...s.timing, composite:s.composite, pseudoElement:s.pseudo }; frames = target.getKeyframes().map(f => ({ ...f, computedOffset: undefined })); target = s.target; }
-    const state = { target: target || null, frames: readFrames(frames), timing: timingOf(opts), composite: opts && opts.composite !== undefined ? keyComposite(opts.composite, false) : 'replace', pseudo: animationPseudo(opts && typeof opts === 'object' ? opts.pseudoElement : null), owner: null, tracks: null };
+    const state = { target: target || null, frames: readFrames(frames), timing: timingOf(opts), composite: opts && opts.composite !== undefined ? keyComposite(opts.composite, false) : 'replace', iterationComposite: opts && opts.iterationComposite !== undefined ? (['replace', 'accumulate'].includes(str(opts.iterationComposite)) ? str(opts.iterationComposite) : (() => { throw new TypeError('Invalid iterationComposite'); })()) : 'replace', pseudo: animationPseudo(opts && typeof opts === 'object' ? opts.pseudoElement : null), owner: null, tracks: null };
     hide(this, MOTION, state);
     setEffectTiming(state, state.timing);
   }
@@ -1472,6 +1556,14 @@ class KeyframeEffect extends AnimationEffect {
       if (s.owner) animChanged(s.owner, s.owner[MOTION]);
     }
   }
+  get iterationComposite() { const s = this[MOTION]; if (!s) illegal(); return s.iterationComposite || 'replace'; }
+  set iterationComposite(value) {
+    const s = this[MOTION];
+    if (!s) illegal();
+    value = str(value);
+    if (value !== 'replace' && value !== 'accumulate') return;
+    s.iterationComposite = value;
+  }
   getKeyframes() {
     if (this[MOTION].cssEase !== undefined) K.motionCheck();
     const state = this[MOTION];
@@ -1481,6 +1573,54 @@ class KeyframeEffect extends AnimationEffect {
   setKeyframes(f) { need(1, arguments, "'setKeyframes' on 'KeyframeEffect'"); this[MOTION].frames = readFrames(f); this[MOTION].cssBody = null; this[MOTION].tracks = null; if (this[MOTION].owner) animChanged(this[MOTION].owner, this[MOTION].owner[MOTION]); }
 }
 tag(KeyframeEffect, 'KeyframeEffect');
+class AnimationNodeList {
+  constructor() { illegal(); }
+  get length() { const l = this[MOTION]; if (!l) illegal(); return l.length; }
+  item(i) { const l = this[MOTION]; if (!l) illegal(); need(1, arguments, "'item' on 'AnimationNodeList'"); return l[toULong(i)] ?? null; }
+}
+tag(AnimationNodeList, 'AnimationNodeList');
+const makeAnimNodeList = arr => {
+  const o = Object.create(AnimationNodeList.prototype);
+  hide(o, MOTION, arr);
+  return new Proxy(o, {
+    get(t, k, r) { const i = indexKey(k); return i >= 0 ? arr[i] : Reflect.get(t, k, t); },
+    has(t, k) { const i = indexKey(k); return i >= 0 ? i < arr.length : k in t; },
+    ownKeys(t) { return [...arr.keys()].map(String).concat(Reflect.ownKeys(t).filter(k => k !== MOTION)); },
+    getOwnPropertyDescriptor(t, k) { const i = indexKey(k); if (i >= 0) return i < arr.length ? { value: arr[i], enumerable: true, configurable: true, writable: false } : undefined; return Reflect.getOwnPropertyDescriptor(t, k); },
+  });
+};
+class GroupEffect {
+  constructor(children, timing = undefined) {
+    need(1, arguments, "'GroupEffect'");
+    const list = children == null ? [] : [...children];
+    for (const c of list) if (!(c instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect');
+    const state = { children: list, timing: timingOf(timing), owner: null, parent: null };
+    hide(this, MOTION, state);
+    setEffectTiming(state, state.timing);
+    for (const c of list) { c.remove(); c[MOTION].parent = this; }
+    state.nodeList = makeAnimNodeList(list);
+  }
+  get children() { const s = this[MOTION]; if (!s) illegal(); return s.nodeList; }
+  get firstChild() { const s = this[MOTION]; if (!s) illegal(); return s.children[0] || null; }
+  get lastChild() { const s = this[MOTION]; if (!s) illegal(); return s.children[s.children.length - 1] || null; }
+  clone() { const s = this[MOTION]; if (!s) illegal(); return new GroupEffect(s.children.map(c => c.clone ? c.clone() : new KeyframeEffect(c)), { ...s.timing }); }
+  prepend(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = this; }
+    s.children.unshift(...effects);
+  }
+  append(...effects) {
+    const s = this[MOTION]; if (!s) illegal();
+    for (const e of effects) { if (!(e instanceof AnimationEffect)) throw new TypeError('Expected an AnimationEffect'); e.remove(); e[MOTION].parent = this; }
+    s.children.push(...effects);
+  }
+}
+tag(GroupEffect, 'GroupEffect');
+class SequenceEffect extends GroupEffect {
+  constructor(children, timing = undefined) { need(1, arguments, "'SequenceEffect'"); super(children, timing); }
+  clone() { const s = this[MOTION]; if (!s) illegal(); return new SequenceEffect(s.children.map(c => c.clone ? c.clone() : new KeyframeEffect(c)), { ...s.timing }); }
+}
+tag(SequenceEffect, 'SequenceEffect');
 // property -> [{at, value, ease}], every one with a start and an end.
 const treeFunction = /\bsibling-(?:index|count)\(/i;
 const registeredFrame = (target, name, text) => {
@@ -1657,7 +1797,7 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
   }
   return extra;
 };
-const frameLonghands = (s, text) => {
+const frameLonghands = (s, text, rawProps) => {
   const l = s.pseudo ? $.longhands(s.target, text, pseudoPart(s.pseudo)) : $.longhands(s.target, text);
   const seen = new Map();
   for (let i=0; i<l.length; i+=2) {
@@ -1667,6 +1807,22 @@ const frameLonghands = (s, text) => {
     if (!p.startsWith('--')) v = computedPaint(s.target, s.pseudo || '', p, v);
     else if (/^(?:revert|revert-layer|unset)$/i.test(v)) v = $.style(s.target,p,s.pseudo || '');
     seen.set(p,v);
+  }
+  if (rawProps) {
+    for (const k in rawProps) {
+      const p = keyName(k), raw = rawProps[k];
+      if (!raw || typeof raw !== 'string') continue;
+      if ((p === 'font-style' || p === 'font-weight' || p === 'font-palette' || p === 'font-variation-settings') &&
+          /(?:calc|sign|palette-mix)\(/i.test(raw)) {
+        const cv = COMPUTED.computeFor(s.target, s.pseudo || '', p, raw);
+        if (cv) seen.set(p, cv);
+      }
+      if (/\binfinity\b/i.test(raw) && seen.has(p)) {
+        const cur = seen.get(p);
+        const m = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)px$/i.exec(cur);
+        if (m && Math.abs(+m[1]) >= 33554000) seen.set(p, (+m[1] > 0 ? 'Infinity' : '-Infinity') + 'px');
+      }
+    }
   }
   // The cascade keeps some shorthands as tokens as well as expanding
   // their native longhands. Reapplying that token after interpolation
@@ -1761,7 +1917,7 @@ const tracksOf = s => {
     if (!text) continue;
     if (treeFunction.test(text)) tree = true;
     if (!local && relativeFrame.test(text)) local = true;
-    const seen = frameLonghands(s, text);
+    const seen = frameLonghands(s, text, f.props);
     for (const [k, v] of seen) {
       // Normalize equivalent shape commands once, before comparing
       // their control points and interpolating the coordinates.
@@ -1916,6 +2072,12 @@ class AnimationTimeline {
   constructor() { if (new.target === AnimationTimeline) illegal(); }
   get currentTime() { return motionNow() - this[MOTION].origin; }
   get duration() { if (!this[MOTION]) illegal(); return null; }
+  play(effect = null) {
+    if (!this[MOTION]) illegal();
+    const a = new Animation(effect, this);
+    a.play();
+    return a;
+  }
 }
 tag(AnimationTimeline, 'AnimationTimeline');
 class DocumentTimeline extends AnimationTimeline {
@@ -2041,6 +2203,8 @@ class Animation extends EventTarget {
   }
   get id() { return this[MOTION].id; }
   set id(value) { this[MOTION].id = str(value); }
+  get trigger() { if (!this[MOTION]) illegal(); return this[MOTION].trigger || null; }
+  set trigger(value) { if (!this[MOTION]) illegal(); this[MOTION].trigger = value ?? null; }
   get effect() { return this[MOTION].effect; }
   set effect(e) {
     const st = this[MOTION];
