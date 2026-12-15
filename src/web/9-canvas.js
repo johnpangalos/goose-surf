@@ -292,7 +292,7 @@ class ImageData {
       if (width * height * 4 * bpe > 0x7fffffff) fail('IndexSizeError', "Failed to construct 'ImageData': Requested dimensions exceed maximum size.");
       data = settings.pixelFormat === 'rgba-float16' ? new G.Float16Array(width * height * 4) : new G.Uint8ClampedArray(width * height * 4);
     }
-    hide(this, PIXELS, { width, height, space: settings.colorSpace, format: settings.pixelFormat });
+    hide(this, PIXELS, { width, height, data, space: settings.colorSpace, format: settings.pixelFormat });
     Object.defineProperty(this, 'data', { value: data, enumerable: true, configurable: true });
   }
   get width() { return this[PIXELS].width; }
@@ -301,7 +301,19 @@ class ImageData {
   get pixelFormat() { return this[PIXELS].format; }
 }
 tag(ImageData, 'ImageData');
-CLONES.ImageData = [v => [v.width, v.height, $.latin1(v.data.buffer, v.data.byteOffset, v.data.byteLength)], ([w, h, d]) => { const i = new ImageData(w, h); $.unlatin1(d, i.data.buffer); return i; }];
+CLONES.ImageData = [
+  v => {
+    const { width, height, data, space, format } = v[PIXELS];
+    if (!data.byteLength) notCloned('Detached ImageData');
+    return [width, height, $.latin1(data.buffer, data.byteOffset, data.byteLength), space, format];
+  },
+  ([w, h, bytes, colorSpace, pixelFormat]) => {
+    const image = new ImageData(w, h, { colorSpace, pixelFormat });
+    if (bytes.length !== image.data.byteLength) notCloned('ImageData size mismatch');
+    $.unlatin1(bytes, image.data.buffer);
+    return image;
+  }
+];
 class ImageBitmap {
   constructor() { illegal(); }
   get width() { return this[CV].w; }

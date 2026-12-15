@@ -119,6 +119,35 @@ try {
   assert.deepEqual(values, ['1970-01-01T02:00:00+02:00[+02:00]', '1969-12-31T19:00:00-05:00[America/New_York]',
     '2025-01-01T12:34:56.123456789+00:00[+00:00]', 'RangeError', 'islamic-civil', true, 'TypeError', 'abc', 2, 1, [30,10]]);
   console.log('Temporal, cross-frame receivers, iterators, modules and IDB passed');
+  const extra = await page.evaluate(async () => {
+    const mod = text => URL.createObjectURL(new Blob([text], {type:'text/javascript'}));
+    const a = mod('export const x = 1;');
+    const b = mod('export * from "' + a + '";');
+    const c = mod('export {x} from "' + b + '";');
+    const diamond = mod('export * from "' + a + '"; export * from "' + c + '";');
+    const reader = await import(mod('import {x} from "' + diamond + '"; export default x;'));
+    const other = mod('export const x = 2;');
+    const conflict = await import(mod('export * from "' + a + '"; export * from "' + other + '";'));
+    const xml = src => new DOMParser().parseFromString(src, 'application/xml').documentElement;
+    const root = xml('<!DOCTYPE root [<!ENTITY item "<b>one</b>"><!ENTITY pair "&item;&item;">]><root>&amp;&pair;&item;!</root>');
+    const invalid = xml('<!DOCTYPE root [<!ENTITY item "<b>">]><root>&item;</b></root>');
+    const image = new ImageData(2, 1, {pixelFormat:'rgba-float16',colorSpace:'display-p3'});
+    image.data.set([0, 0.5, 1, 1, -0.5, 2, 0.25, 1]);
+    const channel = new MessageChannel();
+    const roundtrip = new Promise((resolve, reject) => {
+      channel.port1.onmessage = e => resolve(e.data);
+      channel.port1.onmessageerror = reject;
+    });
+    channel.port2.postMessage(image);
+    const copy = structuredClone(image);
+    image.data[1] = 0;
+    const describe = x => [x.pixelFormat, x.colorSpace, x.data instanceof Float16Array, x.data.byteLength, ...x.data];
+    return [reader.default, 'x' in conflict, root.textContent, root.children.length,
+      invalid.localName, describe(copy), describe(await roundtrip), structuredClone(new ImageData(1,1)).data.byteLength];
+  });
+  const expectedPixels = ['rgba-float16','display-p3',true,16,0,0.5,1,1,-0.5,2,0.25,1];
+  assert.deepEqual(extra, [1,false,'&oneoneone!',3,'parsererror',expectedPixels,expectedPixels,4]);
+  console.log('Re-export diamonds, XML replacement boundaries and ImageData clones passed');
   const styles = await page.evaluate(() => {
     const sheet = document.createElement('style');
     sheet.textContent = 'div { margin-left:7px }';

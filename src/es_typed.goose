@@ -731,9 +731,14 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         return v_undef(), true;
     }
     if id == 1471 { // latin1(buffer, at, n): the bytes as a string
-        let st = es.objs[a0.r].a + (a1.n as! i64);
+        let offset = a1.n as! i64;
+        let size = a2.n as! i64;
+        if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_BUFFER || offset < 0 || size < 0 || size > es.objs[a0.r].b - offset {
+            return v_undef(), throw_range(es, "Invalid source byte range");
+        }
+        let st = es.objs[a0.r].a + offset;
         let u0 = es.units.len;
-        for i in (a2.n as! i64) { es.units.push(es.bytes[st + i] as u16); }
+        for i in size { es.units.push(es.bytes[st + i] as u16); }
         return v_str(str_from_tail(es, u0)), true;
     }
     if id == 1500 { // bufferInfo(buffer, 0 detached | 1 shared | 2 the most it may hold, or -1 | 3 kept)
@@ -774,6 +779,9 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         return v_obj(o), true;
     }
     if id == 1472 { // unlatin1(string, buffer): the string's units into the buffer
+        if a0.k != VK_STR || a1.k != VK_OBJ || es.objs[a1.r].cls != OC_BUFFER || es.strs[a0.r].len > es.objs[a1.r].b {
+            return v_undef(), throw_range(es, "Invalid destination byte range");
+        }
         let s = es.strs[a0.r];
         let to = es.objs[a1.r].a;
         for i in s.len { es.bytes[to + i] = (es.units[s.start + i] & 255) as! u8; }

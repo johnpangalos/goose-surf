@@ -202,17 +202,26 @@ const loadGraph = async m => {
     Object.preventExtensions(x.ns);
   }
 };
-// Resolve a direct export name to its originating [module, localName] (for diamond star-export disambiguation).
-const exportOrigin = (m, name, seen = new Set()) => {
-  if (seen.has(m)) return [m, name];
-  seen.add(m);
+// A named re-export may itself refer to a star export. Track both the
+// module and requested name, since an alias can revisit the same module.
+const exportOrigin = (m, name, seen = new Map()) => {
+  let names = seen.get(m);
+  if (!names) seen.set(m, names = new Set());
+  if (names.has(name)) return null;
+  names.add(name);
   for (const [n, dep, imported] of m.exports) {
-    if (n === name) {
-      if (dep < 0 || imported === null) return [m, name];
-      return exportOrigin(m.deps[dep], imported, seen);
-    }
+    if (n !== name) continue;
+    if (dep < 0) return [m, name];
+    if (imported === null) return [m.deps[dep], null];
+    return exportOrigin(m.deps[dep], imported, seen);
   }
-  return [m, name];
+  if (name !== 'default') for (const [n, dep] of m.exports) {
+    if (n !== null) continue;
+    const origin = exportOrigin(m.deps[dep], name, seen);
+    // The exporting module checks ambiguity separately when it links.
+    if (origin) return origin;
+  }
+  return null;
 };
 // [name, directDep, origMod, origName] of everything `export *` brings in.
 const starNames = (m, seen) => {
@@ -221,7 +230,7 @@ const starNames = (m, seen) => {
   for (const [name, dep] of m.exports) if (name === null && !seen.has(m.deps[dep])) {
     const d = m.deps[dep];
     for (const [n] of d.exports) if (n !== null && n !== 'default') {
-      const [om, on] = exportOrigin(d, n);
+      const [om, on] = exportOrigin(d, n) || [d, n];
       out.push([n, d, om, on]);
     }
     const explicit = new Set(d.exports.map(e => e[0]));

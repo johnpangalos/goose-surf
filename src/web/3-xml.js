@@ -10,6 +10,17 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
   const isDoc = $.kind(root) === 9;
   const stack = [];
   const entities = new Map();
+  // Each replacement is a separate XML input. Keep its parent cursor even
+  // when a script pauses the reader, and share the limit with attributes.
+  const inputs = [];
+  let remaining = Math.max(8 * 1024 * 1024, src.length * 16);
+  const replacement = (ref, depth) => {
+    if (inputs.length + depth >= 9 || inputs.some(x => x.ref === ref)) bad('entities refer to one another');
+    const text = entities.get(ref);
+    remaining -= text.length + 1;
+    if (remaining < 0) bad('entity expansion limit exceeded');
+    return text;
+  };
   let i = 0, xhtml = false, top = false, ended = false;
   let at = root, scope = new Map([['xml', NS[5]], ['xmlns', XMLNS]]);
   if (context) {
@@ -27,7 +38,7 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
   const reference = (ref, deep) => {
     if (ref[0] === '#') { const n = ref[1] === 'x' ? (/^#x[\da-f]+$/i.test(ref) ? parseInt(ref.slice(2), 16) : NaN) : /^#\d+$/.test(ref) ? parseInt(ref.slice(1), 10) : NaN; if (!(n === 9 || n === 10 || n === 13 || (n >= 32 && n <= 0xd7ff) || (n >= 0xe000 && n <= 0xfffd) || (n >= 0x10000 && n <= 0x10ffff))) bad('not a character'); return String.fromCodePoint(n); }
     if (Object.hasOwn(XML_ENTITIES, ref)) return XML_ENTITIES[ref];
-    if (entities.has(ref)) { if (deep > 8) bad('entities refer to one another'); return expand(entities.get(ref), (deep || 0) + 1); }
+    if (entities.has(ref)) return expand(replacement(ref, deep || 0), (deep || 0) + 1);
     const t = xhtml ? entityText(ref) : null;
     return t === null ? bad(`Entity '${ref}' not defined`) : t;
   };
@@ -124,7 +135,14 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
   };
   return () => {
     if (i === 0 && /^<\?xml[ \t\n]/.test(src) && isDoc) { const t = until('?>', 'the declaration'); if (!/^<\?xml\s+version\s*=/.test(t)) bad('the XML declaration is malformed'); }
-    while (i < src.length) {
+    while (i < src.length || inputs.length) {
+      if (i === src.length) {
+        const parent = inputs.pop();
+        if (at !== parent.at) bad('unbalanced markup in entity');
+        src = parent.src;
+        i = parent.resume;
+        continue;
+      }
       if (src[i] !== '<') {
         let j = src.indexOf('<', i);
         if (j < 0) j = src.length;
@@ -132,16 +150,16 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
         if (isDoc && !stack.length) { if (/[^ \t\n]/.test(t)) bad(top ? 'Extra content at the end of the document' : "Start tag expected, '<' not found"); i = j; continue; }
         if (t.includes(']]>')) bad("']]>' in text");
         if (entities.size && t.includes('&')) {
-          const idx = t.search(/&([^;#\s]+);/);
-          if (idx >= 0) {
-            const m = /^&([^;#\s]+);/.exec(t.slice(idx));
-            const rep = m && entities.get(m[1]);
-            if (rep !== undefined && rep.includes('<')) {
-              if (idx > 0) addText(expand(t.slice(0, idx)));
-              src = src.slice(0, i + idx) + rep + src.slice(i + idx + m[0].length);
-              i += idx;
-              continue;
-            }
+          const refs = /&([^;&#\s]+);/g;
+          let m;
+          while ((m = refs.exec(t)) && (Object.hasOwn(XML_ENTITIES, m[1]) || !entities.has(m[1]))) {}
+          if (m) {
+            if (m.index) addText(expand(t.slice(0, m.index)));
+            const ref = m[1], text = replacement(ref, 0);
+            inputs.push({ ref, src, resume: i + m.index + m[0].length, at });
+            src = text;
+            i = 0;
+            continue;
           }
         }
         const v = expand(t);
