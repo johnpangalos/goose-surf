@@ -48,10 +48,43 @@ fn win_ansi(c: i64) -> i64 {
     if c == 0x2022 { return 0x95; } if c == 0x2013 { return 0x96; } if c == 0x2014 { return 0x97; } if c == 0x2026 { return 0x85; } if c == 0x20AC { return 0x80; }
     return 63;
 }
+// Downloaded faces have no entry in the PDF base font dictionary. Reuse
+// the screen shaper and draw their contours in page coordinates.
+fn pdf_outlines(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, face: i64, lo: i64, n: i64, x: f64, y: f64) {
+    let fs = s_fs(es, st);
+    let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+    var pen = x;
+    var prev: i64 = -1;
+    var pf: i64 = -1;
+    var i = lo;
+    let mark = es.segs.len;
+    while i < lo + n {
+        let shown, glyph, used, cp = next_glyph(es, face, i, lo + n, spacing == 0.0);
+        i += used;
+        if pf == shown && prev >= 0 { pen += pair_px(es, shown, prev, glyph, fs); }
+        pf = shown; prev = glyph;
+        if !is_unseen(cp) {
+            let k = fs * g.k / es.faces[shown].upem;
+            glyph_outline(es, shown, glyph, k, 0.0, if es.faces[shown].slant { k * 0.25 } else { 0.0 }, k,
+                g.x + pen * g.k, g.y - (y - g.top) * g.k, 0);
+            var j = mark;
+            while j < es.segs.len {
+                if j == mark || es.segs[j] != es.segs[j - 2] || es.segs[j + 1] != es.segs[j - 1] {
+                    pdf_num(es, o, es.segs[j]); pdf_num(es, o, es.segs[j + 1]); o.append("m\n");
+                }
+                pdf_num(es, o, es.segs[j + 2]); pdf_num(es, o, es.segs[j + 3]); o.append("l\n");
+                j += 4;
+            }
+            if j > mark { o.append("f\n"); es.segs.resize(mark, 0.0); }
+        }
+        pen += adv_px(es, shown, glyph, cp, fs) + spacing;
+    }
+}
 fn pdf_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, lo: i64, n: i64, x: f64, y: f64, c: i64, alpha: f64) {
     if n == 0 || y < g.top || y >= g.bottom || (c & 255) == 0 { return; }
     let face = style_face(es, st);
     pdf_color(es, o, c, alpha);
+    if face >= BUILTIN_FACES { pdf_outlines(es, o, g, st, face, lo, n, x, y); return; }
     o.append("BT /F");
     push_int(o, face + 1);
     o.push(' ');
@@ -104,7 +137,18 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
         return;
     }
     if q.anon || is_hidden(es, q.st) { return; }
-    pdf_decor(es, o, g, d.box, q.ax, q.ay, q.w, q.h, bg);
+    if lb_sl_n(es, q) > 0 && !q.vertical_stack {
+        for j in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+            let slice = es.slices[j];
+            let y = q.ay + slice.y;
+            var clip = g;
+            clip.top = max(g.top, y);
+            clip.bottom = min(g.bottom, y + slice.h);
+            if clip.top >= clip.bottom { continue; }
+            clip.y -= (clip.top - g.top) * g.k;
+            pdf_decor(es, o, clip, d.box, q.ax + slice.x, y - slice.off, slice.w, slice.all, bg);
+        }
+    } else { pdf_decor(es, o, g, d.box, q.ax, q.ay, q.w, q.h, bg); }
     if q.kind == BX_REPL && q.node >= 0 {
         let x = q.ax + lb_bl(es, q) + lb_pl(es, q);
         var s: i64 = -1;
@@ -125,6 +169,87 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
         if lb_mkind(es, q) > 0 { off = fs * 0.45; }
         pdf_string(es, o, g, q.st, s, q.ax - w - off, q.ay + base, s_color_own(es, q.st), lb_alpha(es, q));
     }
+}
+// Map the page clip back to source coordinates. Repeated groups are
+// translated independently, so their cells, text and borders move together.
+fn pdf_fragment(es: Es&, o: u8[>..]&, page: const PdfPage&, d: DItem, bg: bool) {
+    if d.k >= 3 { return; }
+    let b = if d.k == 2 { es.frags[d.f].box as i64 } else { d.box as i64 };
+    if b < 0 || b >= es.page_boxes.len || es.page_boxes[b].band < 0 { pdf_item(es, o, page, d, bg); return; }
+    let info = es.page_boxes[b];
+    let band = es.page_bands[info.band];
+    let box = es.boxes[band.box];
+    if box.ay >= page.bottom || box.ay + box.h <= page.top { return; }
+    if b == band.box {
+        if band.clone && d.k != 2 && !is_hidden(es, box.st) {
+            let top = max(box.ay, page.top);
+            pdf_decor(es, o, page, b, box.ax, top, box.w, min(box.ay + box.h, page.bottom) - top, bg);
+        } else { pdf_item(es, o, page, d, bg); }
+        return;
+    }
+    let first = box.ay >= page.top;
+    let last = box.ay + box.h <= page.bottom;
+    var g = page;
+    if info.group == band.head && !first {
+        let inset = if band.clone { lb_bt(es, box) + lb_pt(es, box) } else { 0.0 };
+        g.top = es.boxes[band.head].ay;
+        g.bottom = g.top + es.boxes[band.head].h;
+        g.y -= inset * g.k;
+    } else if info.group == band.foot && !last {
+        let inset = if band.clone { lb_bb(es, box) + lb_pb(es, box) } else { 0.0 };
+        g.top = es.boxes[band.foot].ay;
+        g.bottom = g.top + es.boxes[band.foot].h;
+        g.y -= (page.bottom - page.top - inset - es.boxes[band.foot].h) * g.k;
+    } else {
+        let h = page.bottom - page.top;
+        let shift = ceil((page.top - box.ay) / h) * (band.before + band.after);
+        g.top -= shift;
+        g.bottom -= shift;
+        if !first { g.top += band.before; g.y -= band.before * g.k; }
+        if !last { g.bottom -= band.after; }
+    }
+    pdf_item(es, o, g, d, bg);
+}
+// A transformed box can have a different transform origin on every
+// sheet. Descendants outside its last fragment still use that page's
+// coordinate system, with a zero-height containing fragment.
+fn pdf_origins(es: Es&, g: const PdfPage&) {
+    for form in es.form3 {
+        if form.tf < 0 { continue; }
+        let b = form.box;
+        let x = es.boxes[b];
+        let t = es.tforms[form.tf];
+        if t.g != 0.0 || t.h != 0.0 || t.w != 1.0 || (t.c == 0.0 && t.d == 1.0) { continue; }
+        let start = if x.ay < g.bottom { max(x.ay, g.top) } else { g.top };
+        let h = if x.ay >= g.bottom { 0.0 } else { max(0.0, min(x.ay + x.h, g.bottom) - start) };
+        let _x, full = transform_origin(es, b);
+        let _u, part = transform_origin(es, b, h);
+        let delta = start + part - x.ay - full;
+        es.tforms[form.tf].e = form.m[12] - t.c * delta;
+        es.tforms[form.tf].f = form.m[13] + (1.0 - t.d) * delta;
+    }
+}
+// Conjugate the CSS matrix by the CSS-to-PDF change of coordinates.
+fn pdf_transformed(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
+    if d.k >= 3 { return; }
+    let b = if d.k == 2 { es.frags[d.f].box as i64 } else { d.box as i64 };
+    let i = bx_tf(es, b);
+    if i < 0 { pdf_fragment(es, o, g, d, bg); return; }
+    let e, f = tf_out(es, i, 0.0, 0.0);
+    let xx, xy = tf_out(es, i, 1.0, 0.0);
+    let yx, yy = tf_out(es, i, 0.0, 1.0);
+    let a = xx - e; let c = yx - e;
+    let v = xy - f; let w = yy - f;
+    let y = g.y + g.k * g.top;
+    let mark = o.len;
+    o.append("q ");
+    pdf_num(es, o, a); pdf_num(es, o, -v); pdf_num(es, o, -c); pdf_num(es, o, w);
+    pdf_num(es, o, (1.0 - a) * g.x + c * y + g.k * e);
+    pdf_num(es, o, (1.0 - w) * y + v * g.x - g.k * f);
+    o.append("cm\n");
+    let start = o.len;
+    pdf_fragment(es, o, g, d, bg);
+    if o.len > start { o.append("Q\n"); } else { o.resize(mark); }
 }
 fn pdf_obj(o: u8[>..]&, at: i64[>..]&) { at.push(o.len); push_int(o, at.len); o.append(" 0 obj\n"); }
 fn pdf_font(o: u8[>..]&, i: i64) {
@@ -151,10 +276,11 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
     let vw = es.vw; let vh = es.vh; let sx = es.doc_sx; let sy = es.doc_sy; let pr = es.print;
     es.vw = w; es.vh = h; es.doc_sx = 0.0; es.doc_sy = 0.0; es.print = true;
     dom_touch(es);
+    es.page_min_h = 0.0;
     es.paginating = true;
     display_list(es);
     es.paginating = false;
-    let pages = max(1, min(500, ceil_f((es.doc_h - 0.5) / h) as! i64));
+    let pages = max(1, min(500, ceil_f((max(es.page_min_h, es.doc_h) - 0.5) / h) as! i64));
     var o: u8[>..] = [];
     var at: i64[>..] = [];
     o.append("%PDF-1.4\n");
@@ -181,8 +307,16 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
         var c: u8[>..] = [];
         let top = (i as f64) * h;
         let g = PdfPage { x: ml, y: ph - mt, k: k, top: top, bottom: top + h };
-        var j: i64 = 0;
-        while j < es.dl.len { pdf_item(es, c, g, es.dl[j], bg); j += 1; }
+        if es.tforms.len > 0 {
+            pdf_origins(es, g);
+            pdf_num(es, c, ml); pdf_num(es, c, mb);
+            pdf_num(es, c, w * k); pdf_num(es, c, h * k);
+            c.append("re W n\n");
+        }
+        for item in es.dl {
+            if es.tforms.len > 0 { pdf_transformed(es, c, g, item, bg); }
+            else { pdf_fragment(es, c, g, item, bg); }
+        }
         pdf_obj(o, at);
         o.append("<</Length ");
         push_int(o, c.len);
@@ -190,6 +324,8 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
         o.append(c[..]);
         o.append("\nendstream\nendobj\n");
     }
+    es.page_boxes.clear();
+    es.page_bands.clear();
     let xref = o.len;
     o.append("xref\n0 ");
     push_int(o, at.len + 1);

@@ -10,6 +10,7 @@ import ks_place;
 import ks_bidi;
 import ks_container;
 import ks_columns;
+import ks_pages;
 import ks_table;
 import ks_ruby;
 import ks_letters;
@@ -497,7 +498,7 @@ fn reposition_scroll(es: Es&, doc: bool) -> bool {
 fn layout_place(es: Es&) {
     es.placement_pending = false;
     let r = es.root_box;
-    let b = es.boxes[r];
+    var b = es.boxes[r];
     let axis = if b.vertical_stack { document_axis(es, r) } else { 0 };
     let view = es.icb;
     // The body’s propagated direction determines both the viewport's
@@ -505,8 +506,14 @@ fn layout_place(es: Es&) {
     let rtl = doc_runs_left(es, r);
     es.doc_back = if axis != 0 { axis < 0 } else { rtl };
     es.doc_up = axis != 0 && (rtl != (axis == 2));
-    let mt = if axis == 0 { collapsed_top(es, r, view.w) }
+    var mt = if axis == 0 { collapsed_top(es, r, view.w) }
         else if es.doc_up { view.y + view.h - b.h - lb_mb(es, b) } else { view.y + lb_mt(es, b) };
+    if es.paginating && axis == 0 && view.h > 0.0 {
+        mt = min(mt, view.h);
+        es.page_min_h = 0.0;
+        let _growth = page_flow(es, r, mt, view.h);
+        b = es.boxes[r];
+    }
     let left = if es.doc_back { view.x + view.w - b.w - lb_mr(es, b) } else { view.x + lb_ml(es, b) };
     es.clips.push(Clip {
         x0: if view.x > 0.0 { es.doc_sx + view.x } else { -1.0e9 },
@@ -3180,6 +3187,23 @@ fn first_line_style(es: const Es&, b: i64) -> i64 {
     }
     return -1;
 }
+// Trim half-leading only at the outside edges of a block. Anonymous
+// runs on either side of block children share their parent's style.
+fn text_trim(es: Es&, b: i64, st: i64) -> bool, bool {
+    if !es.styles[st].broken { return false, false; }
+    let how = style_kept_value(es, st, atom(es, "text-box-trim"));
+    if how.k != CV_STR { return false, false; }
+    let both = str_eq_ascii(es, how.s, "trim-both");
+    var start = both || str_eq_ascii(es, how.s, "trim-start");
+    var end = both || str_eq_ascii(es, how.s, "trim-end");
+    let box = es.boxes[b];
+    if box.anon && box.parent >= 0 {
+        let parent = es.boxes[box.parent];
+        start = start && parent.first == b;
+        end = end && parent.last == b;
+    }
+    return start, end;
+}
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
 fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let end0 = es.items.len;
@@ -3197,6 +3221,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let end = es.items.len;
     let st = es.boxes[b].st;
     let bfl = layout_flags(es, st);
+    let trim_start, trim_end = text_trim(es, b, st);
     let x0 = inline_origin(es, b);
     let y0 = bx_bt(es, b) + bx_pt(es, b);
     let rm = row_metrics_idx(es, st);
@@ -3459,6 +3484,10 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             let base_bot = if bot_b > -1.0e8 { bot_b + da } else { a + fs * (1.0 - es.faces[face].em) };
             ruled = max(under, base_bot) - a - d;
+        }
+        if !blank {
+            if trim_start && p == mark { a -= strut_a - asc; }
+            if trim_end && e == end { d -= strut_d - desc; }
         }
         lined = !blank;
         // -- position
@@ -3934,7 +3963,8 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     let rev = dir == W_ROW_REVERSE || dir == W_COLUMN_REVERSE;
     let wraps = s_kw(es, st, X_FLEX_WRAP) != W_NOWRAP;
     let cgap = s_len(es, st, X_COLUMN_GAP, cw);
-    let rgap = s_len(es, st, X_ROW_GAP, max(ch, 0.0));
+    var rgap = s_len(es, st, X_ROW_GAP, max(ch, 0.0));
+    if es.paginating { rgap = floor(rgap * 64.0) / 64.0; }
     var mgap = cgap;
     var xgap = rgap;
     if !row { mgap = rgap; xgap = cgap; }
@@ -4382,6 +4412,10 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
             if way.flip { cp = cpos + end_dn - size + b1; } else { cp = cpos + lc - end_dn - b1; }
         }
         if way.flip { cp = way.cross - cp - size; }
+        if es.paginating && row && !way.wrap_rev {
+            while es.page_boxes.len <= c { es.page_boxes.push(PageBox {}); }
+            es.page_boxes[c] = PageBox { start: py + cpos, end: py + cpos + lc };
+        }
         if row { es.boxes[c].x = px + mp; es.boxes[c].y = py + cp; }
         else { es.boxes[c].x = px + cp; es.boxes[c].y = py + mp; }
         if l == 0 && bx_b0(es, b) < 0.0 {

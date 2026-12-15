@@ -7231,6 +7231,19 @@ T.printLayers = async ({ page }) => {
 T.pdf = async ({ page }) => {
   await page.goto(base + '/app');
   assert.equal((await page.pdf()).subarray(0, 5).toString(), '%PDF-');
+  // An item that fits on one sheet must move as a unit. The resulting
+  // extra space must disappear on taller paper and on return to screen.
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 } section { display: flex } article { break-inside: avoid; height: 100px }
+  </style><div style="height:150px"></div><section><article>Keep together</article></section>
+  <footer style="height:130px"></footer>`);
+  const top = () => page.locator('footer').evaluate(el => el.getBoundingClientRect().top);
+  assert.equal(await top(), 250);
+  for (const [height, count] of [[200, 3], [400, 1], [200, 3]]) {
+    const pdf = await page.pdf({ width: '400px', height: height + 'px' });
+    assert.equal(Number(pdf.toString('latin1').match(/\/Count\s+(\d+)/)?.[1]), count);
+    assert.equal(await top(), 250);
+  }
 };
 T.contexts = async ({ browser }) => {
   const a = await browser.newContext({ userAgent: 'My UA', viewport: { width: 300, height: 200 } });

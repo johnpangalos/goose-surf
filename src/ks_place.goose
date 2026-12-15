@@ -284,8 +284,9 @@ fn transform_list(es: Es&, st: i64, width: f64, height: f64) {
     es.vt.resize(mark);
 }
 // Where b's transform-origin is, from its top left corner.
-fn transform_origin(es: Es&, b: i64) -> f64, f64 {
-    let x = es.boxes[b];
+fn transform_origin(es: Es&, b: i64, fragment_h: f64 = -1.0) -> f64, f64 {
+    var x = es.boxes[b];
+    if fragment_h >= 0.0 { x.h = fragment_h; }
     let v = sv(es, x.st, X_TRANSFORM_ORIGIN);
     var ox = x.w / 2.0;
     var oy = x.h / 2.0;
@@ -310,6 +311,8 @@ fn transform_origin(es: Es&, b: i64) -> f64, f64 {
 }
 // A transform that only moves the box is part of its position.
 fn only_moves(es: Es&, b: i64) -> bool {
+    // Printing must choose the page from the untransformed position.
+    if es.paginating { return false; }
     if es.tm[0] != 1.0 || es.tm[1] != 0.0 || es.tm[2] != 0.0 || es.tm[3] != 1.0 { return false; }
     let m = es.tm3;
     if m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0 { return false; }
@@ -498,14 +501,9 @@ fn rects_out(es: Es&, b: i64, mark: i64) {
 // untransformed coordinates and a matrix of their own.
 recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
     var turned = false;
-    // The root and out-of-flow boxes contribute their layout extent to
-    // pagination. Their transforms still apply to paint and screen overflow.
-    let before_transform = es.paginating && (es.boxes[b].parent < 0 || es.boxes[b].out >= 3);
-    var shift = 0.0;
     if transformed(es, b) {
         transform_matrix(es, b);
         turned = !only_moves(es, b);
-        if before_transform && !turned { shift = es.tm[5]; }
     }
     bx_set_m3(es, b, -1);
     let was = es.cur_tf;
@@ -522,7 +520,7 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb:
         bx_set_m3(es, b, es.form3.len);
         es.form3.push(Form3 { up: up, base: base, clip: bclip, box: b, m: mat_one() });
     }
-    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, d - shift; }
+    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, d; }
     let i = es.tforms.len;
     es.tforms.push(TForm { parent: base, clip: bclip });
     es.form3[bx_m3(es, b)].tf = i;
@@ -531,7 +529,7 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb:
     let open = es.clips.len - 1;
     let r, d = place_in(es, b, ox, oy, open, open, cb, alpha);
     es.cur_tf = was;
-    if up >= 0 || before_transform { return r, d; }
+    if up >= 0 || es.paginating { return r, d; }
     let x = es.boxes[b];
     es.tforms[i].parent = -1;
     let o = tf_bounds(es, i, x.ax, x.ay, r - x.ax, d - x.ay);

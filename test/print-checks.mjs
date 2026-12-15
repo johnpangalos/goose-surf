@@ -1,4 +1,4 @@
-// Diagnostic for the self-contained CSS break tests with a 5in by 3in page.
+// Print the CSS fragmentation and text trimming references in the rendering selection.
 // Compare each browser to its own rendering of the supplied reference.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readdir, readFile } from 'node:fs/promises';
@@ -12,8 +12,8 @@ const { chromium } = createRequire(deps + '/')('playwright-core');
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 const cases = (await readFile(new URL('../docs/rendering-checks.tsv', import.meta.url), 'utf8'))
   .split('\n').map(line => line.split('\t')[0])
-  .filter(path => /^\/css\/css-break\/(table|flexbox)\/.*-print\.html$/.test(path));
-if (!cases.length) throw Error('No print fixtures selected');
+  .filter(path => /^\/css\/(css-break|css-inline)\/.*-print\.html$/.test(path));
+if (cases.length !== 15) throw Error('Check the print selection, expected 15 fixtures');
 const out = await mkdtemp('out/print-checks-');
 console.log('PDFs and 96 dpi page images in', out);
 
@@ -21,14 +21,26 @@ async function print(browser, file, name) {
   const page = await browser.newPage();
   const prefix = join(out, name);
   try {
-    const html = await readFile(file, 'utf8');
-    if (!/@page\s*\{\s*size:\s*5in 3in;\s*margin:\s*0\.5in;\s*\}/.test(html))
-      throw Error('Check page size and margins in ' + file);
+    let html = await readFile(file, 'utf8');
+    // Set dimensions directly so a missing @page implementation cannot
+    // silently switch the test to a different paper size.
+    let width = '8.5in', height = '11in', margin = '0.5in';
+    if (/@page\s*\{\s*size:\s*5in 3in;\s*margin:\s*0\.5in;\s*\}/.test(html)) {
+      width = '5in';
+      height = '3in';
+    } else if (/@page\s*\{\s*size:\s*400px;\s*margin:\s*0;\s*\}/.test(html)) {
+      width = height = '400px';
+      margin = '0';
+    } else if (html.includes('@page')) throw Error('Check page size and margins in ' + file);
+    if (html.includes('/fonts/ahem.css')) {
+      const font = await readFile(join(root, 'fonts/Ahem.ttf'), 'base64');
+      html = html.replace(/<link [^>]*href="\/fonts\/ahem.css"[^>]*>/,
+        '<style>@font-face{font-family:Ahem;src:url(data:font/ttf;base64,' + font + ')}</style>');
+    }
     await page.setContent(html);
-    // Supply the dimensions directly so a missing @page implementation
-    // cannot silently switch the test to Letter paper.
-    await page.pdf({ path: prefix + '.pdf', width: '5in', height: '3in', printBackground: true,
-      margin: { left: '0.5in', right: '0.5in', top: '0.5in', bottom: '0.5in' } });
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await page.pdf({ path: prefix + '.pdf', width, height, printBackground: true,
+      margin: { left: margin, right: margin, top: margin, bottom: margin } });
   } finally { await page.close(); }
   execFileSync('pdftoppm', ['-r', '96', prefix + '.pdf', prefix]);
   const images = (await readdir(out)).filter(f => f.startsWith(name + '-') && f.endsWith('.ppm'))
@@ -55,6 +67,7 @@ async function check(browser, engine) {
       if (!changes.length) exact++;
       console.log(name, test.length + '/' + ref.length, changes.length ? 'different pages ' + changes.join(',') : 'exact');
     }
+    if (engine === 'goose' && exact !== cases.length) process.exitCode = 1;
     console.log(engine, counts + '/' + cases.length, 'page counts match,', exact + '/' + cases.length, 'exact');
   } finally { await browser.close(); }
 }

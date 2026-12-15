@@ -167,6 +167,15 @@ fn cut_column(es: const Es&, y: f64) -> i64 {
     for i in 1..es.cut_n { if es.cuts[es.cut_m + i] <= y + 0.01 { k = i; } }
     return k;
 }
+// In paged media the column progression wraps at the page edge.
+fn column_x(es: const Es&, k: i64) -> f64 {
+    let i = if es.cut_per_page > 0 { k % es.cut_per_page } else { k };
+    return (i as f64) * es.cut_pitch;
+}
+fn column_y(es: const Es&, k: i64) -> f64 {
+    if es.cut_per_page <= 0 { return es.cut_top; }
+    return es.cut_top + ((k / es.cut_per_page) as f64) * es.cut_h;
+}
 // The contents of b, at (ox, oy) in one column, go to where they are in many;
 // b itself is at (nx, ny) now.
 recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
@@ -179,8 +188,8 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
             let l = es.col_lines[i];
             let k = cut_column(es, oy + l.y0);
             es.col_lines[i].column = k - first;
-            let dx = ox + (k as f64) * es.cut_pitch - nx;
-            let dy = oy - es.cuts[es.cut_m + k] + es.cut_top - ny;
+            let dx = ox + column_x(es, k) - nx;
+            let dy = oy - es.cuts[es.cut_m + k] + column_y(es, k) - ny;
             for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }
             for j in l.a0..l.a1 { let a = es.col_atoms[j]; es.boxes[a].x += dx; es.boxes[a].y += dy; }
         }
@@ -200,37 +209,44 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         let xsux = lb_sux(es, x);
         let xsuy = lb_suy(es, x);
         let k = cut_column(es, oy + xsuy);
-        bx_set_sux(es, c, ox + xsux + (k as f64) * es.cut_pitch - nx);
-        bx_set_suy(es, c, oy + xsuy - es.cuts[es.cut_m + k] + es.cut_top - ny);
+        bx_set_sux(es, c, ox + xsux + column_x(es, k) - nx);
+        bx_set_suy(es, c, oy + xsuy - es.cuts[es.cut_m + k] + column_y(es, k) - ny);
         return;
     }
     let fx = ox + x.x;
     let fy = oy + x.y;
     let k = cut_column(es, fy);
-    var mx = fx + (k as f64) * es.cut_pitch;
-    var my = fy - es.cuts[es.cut_m + k] + es.cut_top;
+    var mx = fx + column_x(es, k);
+    var my = fy - es.cuts[es.cut_m + k] + column_y(es, k);
     let cut = may_cut(es, c);
     var z = k;
     if (cut || x.kind == BX_BLOCK) && x.h > 0.0 { z = max(k, cut_column(es, fy + x.h - 0.03)); }
     if z > k {
-        let x0 = min(mx, mx + ((z - k) as f64) * es.cut_pitch);
-        let y0 = min(my, es.cut_top);
+        var x0 = mx;
+        var x1 = mx;
+        var y0 = my;
+        for j in k + 1..z + 1 {
+            let a = fx + column_x(es, j);
+            x0 = min(x0, a);
+            x1 = max(x1, a);
+            y0 = min(y0, column_y(es, j));
+        }
         bx_set_sl(es, c, es.slices.len);
         bx_set_sl_n(es, c, z - k + 1);
         var deep = 0.0;
         for j in k..z + 1 {
-            var ya = es.cut_top;
+            var ya = column_y(es, j);
             var from = es.cuts[es.cut_m + j];
             if j == k { ya = my; from = fy; }
-            var tall = es.cut_top + es.cut_h - ya;
+            var tall = column_y(es, j) + es.cut_h - ya;
             if j == z { tall = fy + x.h - from; }
             tall = max(tall, 0.0);
-            es.slices.push(Slice { x: mx + ((j - k) as f64) * es.cut_pitch - x0, y: ya - y0, w: x.w, h: tall, off: from - fy, all: x.h });
+            es.slices.push(Slice { x: fx + column_x(es, j) - x0, y: ya - y0, w: x.w, h: tall, off: from - fy, all: x.h });
             deep = max(deep, ya + tall - y0);
         }
         mx = x0;
         my = y0;
-        es.boxes[c].w = x.w + ((z - k) as f64) * abs_f(es.cut_pitch);
+        es.boxes[c].w = x.w + x1 - x0;
         es.boxes[c].h = deep;
     }
     es.boxes[c].x = mx - nx;
@@ -294,6 +310,14 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 }
                 if room >= 0.0 && h > room { h = room; es.cuts.resize(cm, 0.0); let _s = cut_at(es, um, s0, s1, h); }
             }
+            es.cut_per_page = 0;
+            if es.paginating && ch < 0.0 && h > es.vh && es.vh > 0.0 {
+                // Even an avoid-break box must split if taller than a page.
+                h = es.vh;
+                es.cuts.resize(cm, 0.0);
+                let _s = cut_at(es, um, s0, s1, h);
+                es.cut_per_page = n;
+            }
             es.cut_m = cm;
             es.cut_n = es.cuts.len - cm;
             es.cut_pitch = pitch;
@@ -306,8 +330,17 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 var k = from;
                 while k >= 0 && k != c { let up = es.boxes[k].next; cut_move(es, k, edge, 0.0, 0.0, 0.0); k = up; }
             }
+            if es.cut_per_page > 0 {
+                let last = (es.cut_n - 1) / n;
+                var depth = 0.0;
+                for j in last * n..es.cut_n {
+                    let until = if j + 1 == es.cut_n { s1 } else { es.cuts[cm + j + 1] };
+                    depth = max(depth, min(h, until - es.cuts[cm + j]));
+                }
+                y += (last as f64) * h + depth;
+                es.cut_per_page = 0;
+            } else { y += h; }
             es.cuts.resize(cm, 0.0);
-            y += h;
         }
         es.cut_units.resize(um);
         if c < 0 { break; }
