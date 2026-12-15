@@ -336,7 +336,8 @@ class Touch {
   constructor(init) {
     const id = init?.identifier, target = init?.target;
     if (id === undefined || target == null) throw new TypeError('Touch requires identifier and target');
-    const data = {identifier:toLong(id), target:eventTarget(target,'target')};
+    const tgt = eventTarget(target,'target');
+    const data = {identifier:toLong(id), target:tgt, origin:tgt};
     for (const key of contactFields) {
       const value = Number(init[key] ?? 0);
       if (!Number.isFinite(value)) throw new TypeError('Invalid touch coordinate');
@@ -449,7 +450,7 @@ K.rejected = (promise, reason) => {
 };
 
 // An inline on* attribute compiles on first use.
-const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'scrollend', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
+const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
 const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
   const src = $.attr(node, 'on' + lc(type));
@@ -585,13 +586,18 @@ const pathParent = (t, e, origin) => {
 // Dispatch with capture, target and bubble phases. Returns !defaultPrevented.
 const PRESSES = new Set(['mousedown', 'mouseup', 'click', 'dblclick']);
 const inShadowRoot = n => $.isNode(n) && isShadow($.root(n));
-const dispatchStep = (ev, e, path, i, phase, capture) => {
+const retargetTouches = (touches, at) => {
+  if (!touches) return;
+  for (const t of touches) t[TOUCH].target = retarget(t[TOUCH].origin, at);
+};
+const dispatchStep = (ev, e, path, i, phase, capture, touches) => {
   let j = i;
   while (!path[j].target) j--;
   e.target = path[j].target;
   e.related = path[i].related;
-  if (e.stop) return;
   const s = path[i];
+  retargetTouches(touches, s.at);
+  if (e.stop) return;
   e.current = s.at;
   e.phase = phase;
   if (!runListeners(ev, s.at, capture, e.type, s.shadow) && e.trusted && LEGACY[e.type]) { const type = e.type; e.type = LEGACY[type]; runListeners(ev, s.at, capture, e.type, s.shadow); e.type = type; }
@@ -603,6 +609,15 @@ const dispatch = (target, ev, shown) => {
   let related = retarget(origin, target);
   const path = [];
   let clear = false;
+  let touches = null;
+  if (ev instanceof TouchEvent && ev[DATA]) {
+    const seen = new Set();
+    for (const k of ['touches', 'targetTouches', 'changedTouches']) {
+      const list = ev[DATA][k]?.[TOUCHES];
+      if (list) for (const item of list) seen.add(item);
+    }
+    if (seen.size) touches = [...seen];
+  }
   if (target !== related || target === origin) {
     let t = target, from = target, tgt = shown || target;
     path[path.length] = { at: t, target: tgt, related, shadow: isRootShadow(t), closed: isClosed(t), slotClosed: false };
@@ -626,12 +641,12 @@ const dispatch = (target, ev, shown) => {
     while (last > 0 && !path[last].target) last--;
     if (last < 0) { e.dispatching = false; e.path = []; e.target = target; return !e.prevented; }
     clear = K.shadows && (inShadowRoot(path[last].target) || inShadowRoot(path[last].related));
-    for (let i = path.length - 1; i >= 0; i--) dispatchStep(ev, e, path, i, path[i].target ? 2 : 1, true);
+    for (let i = path.length - 1; i >= 0; i--) dispatchStep(ev, e, path, i, path[i].target ? 2 : 1, true, touches);
     const formBubble = (e.type === 'submit' || e.type === 'reset') && $.isNode(target) && $.kind(target) === 1 && $.ns(target) === 0 && $.name(target) === 'form';
     for (let i = 0; i < path.length; i++) {
       if (formBubble && i > 0 && $.isNode(path[i].at) && $.kind(path[i].at) === 1 && $.ns(path[i].at) === 0 && $.name(path[i].at) === 'form') break;
-      if (path[i].target) dispatchStep(ev, e, path, i, 2, false);
-      else if (e.bubbles) dispatchStep(ev, e, path, i, 3, false);
+      if (path[i].target) dispatchStep(ev, e, path, i, 2, false, touches);
+      else if (e.bubbles) dispatchStep(ev, e, path, i, 3, false, touches);
     }
     let j = path.length - 1;
     while (j > 0 && !path[j].target) j--;
@@ -643,6 +658,7 @@ const dispatch = (target, ev, shown) => {
   e.current = null;
   e.path = [];
   e.dispatching = e.stop = e.now = false;
+  if (touches) retargetTouches(touches, clear || !path.length ? null : path[path.length - 1].at);
   if (clear) { e.target = null; e.related = null; }
   return !e.prevented;
 };

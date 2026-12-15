@@ -874,16 +874,14 @@ fn track_spread(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, gap: f64, span: i
                     var open: i64 = 0;
                     for k in at..at + sp {
                         let t = es.gt[k];
-                        let lim = if t.fit >= 0.0 && t.limit >= GT_INF { t.fit } else { t.limit };
-                        if !t.on && t.base + t.inc < lim - 0.0001 { open += 1; }
+                        if !t.on && t.mink == GK_PX && t.fit < 0.0 && track_beyond(t, step) && t.base + t.inc < t.limit - 0.0001 { open += 1; }
                     }
                     if open == 0 || space <= 0.0001 { break; }
                     let each = space / (open as f64);
                     for k in at..at + sp {
                         let t = es.gt[k];
-                        let lim = if t.fit >= 0.0 && t.limit >= GT_INF { t.fit } else { t.limit };
-                        if t.on || t.base + t.inc >= lim - 0.0001 { continue; }
-                        let d = min(each, lim - t.base - t.inc);
+                        if t.on || t.mink != GK_PX || t.fit >= 0.0 || !track_beyond(t, step) || t.base + t.inc >= t.limit - 0.0001 { continue; }
+                        let d = min(each, t.limit - t.base - t.inc);
                         es.gt[k].inc += d;
                         space -= d;
                     }
@@ -1534,8 +1532,8 @@ fn grid_abs(es: Es&, b: i64, s: GridS, cw: f64) {
         if es.boxes[c].out >= 3 {
             let child = es.boxes[c].parent == b;
             if child {
-                bx_set_sux(es, c, lb_bl(es, x));
-                bx_set_suy(es, c, lb_bt(es, x));
+                bx_set_sux(es, c, lb_bl(es, x) + lb_pl(es, x));
+                bx_set_suy(es, c, lb_bt(es, x) + lb_pt(es, x));
             }
             if !es.boxes[c].anon {
                 let st = es.boxes[c].st;

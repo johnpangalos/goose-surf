@@ -182,7 +182,7 @@ const matrixSix = init => { const { m } = matrixFromInit(init === null || init =
 
 // ------------------------------------------------------ paints and pixels
 const parseCanvasColor = (v, own = [0, 0, 0, 1], allowObj = false) => {
-  if (allowObj && v !== null && typeof v === 'object' && !(v instanceof CanvasGradient) && !(v instanceof CanvasPattern)) {
+  if (allowObj && v !== null && typeof v === 'object' && !(v instanceof CanvasGradient) && !(v instanceof CanvasPattern) && !(G.CSSStyleValue && v instanceof G.CSSStyleValue)) {
     if ('r' in v && 'g' in v && 'b' in v) {
       const r = +v.r, g = +v.g, b = +v.b, a = v.a === undefined ? 1 : +v.a;
       if (!finite([r, g, b, a])) return null;
@@ -269,14 +269,10 @@ class ImageData {
   constructor(a, b, c, d) {
     need(2, arguments, "construct 'ImageData'");
     let data, width, height, settings;
-    if (a !== null && typeof a === 'object') {
-      if (ArrayBuffer.isView(a) && typeof G.SharedArrayBuffer === 'function' && a.buffer instanceof G.SharedArrayBuffer) throw new TypeError("Failed to construct 'ImageData': SharedArrayBuffer is not supported.");
-      const isU8 = a instanceof G.Uint8ClampedArray;
-      const isF16 = G.Float16Array && a instanceof G.Float16Array;
-      if (!isU8 && !isF16) {
-        if (ArrayBuffer.isView(a)) fail('IndexSizeError', "Failed to construct 'ImageData': parameter 1 is not of type 'ImageDataArray'.");
-        throw new TypeError("Failed to construct 'ImageData': parameter 1 is not of type 'ImageDataArray'.");
-      }
+    const isU8 = a !== null && typeof a === 'object' && a instanceof G.Uint8ClampedArray;
+    const isF16 = a !== null && typeof a === 'object' && !!(G.Float16Array && a instanceof G.Float16Array);
+    if (isU8 || isF16) {
+      if (typeof G.SharedArrayBuffer === 'function' && a.buffer instanceof G.SharedArrayBuffer) throw new TypeError("Failed to construct 'ImageData': SharedArrayBuffer is not supported.");
       data = a; width = toULong(b);
       const hasH = c !== undefined && (typeof c !== 'object' || c === null);
       settings = parseImageDataSettings(hasH ? d : c);
@@ -289,7 +285,6 @@ class ImageData {
       height = data.length / 4 / width;
       if (hasH && toULong(c) !== height) fail('IndexSizeError', "Failed to construct 'ImageData': The input data length is not equal to (4 * width * height).");
     } else {
-      if (a === null) throw new TypeError("Failed to construct 'ImageData': parameter 1 cannot be null.");
       width = toULong(a); height = toULong(b);
       settings = parseImageDataSettings(c);
       if (!width || !height) fail('IndexSizeError', `Failed to construct 'ImageData': The source ${width ? 'height' : 'width'} is zero or not a number.`);
@@ -630,9 +625,13 @@ const sourceOf = (image, what) => {
   }
   if (image instanceof ImageBitmap) { if (image[CV].id < 0) fail('InvalidStateError', `${what}: The image source is detached.`); return image[CV]; }
   if ($.isNode(image) && $.kind(image) === 1 && $.ns(image) === 1 && $.name(image) === 'image') {
-    const href = $.attr(image, 'href') ?? $.attr(image, 'xlink:href');
-    if (href) fail('InvalidStateError', `${what}: The SVGImageElement provided is in the 'broken' state.`);
-    return null;
+    const i = image[imageInfo];
+    if (!i || !i.done) return null;
+    if (!i.ok) fail('InvalidStateError', `${what}: The SVGImageElement provided is in the 'broken' state.`);
+    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
+    let clean = i.cors || /^data:/.test(i.url);
+    try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
+    return { id: i.image, pixels: i.pixels, w: i.w, h: i.h, clean };
   }
   if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) return null;
   throw new TypeError(`${what}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`);

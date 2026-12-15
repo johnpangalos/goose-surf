@@ -7,20 +7,11 @@ fn cnt_find(es: const Es&, name: i64, from: i64) -> i64 {
     while i >= from { if es.cnts[i].name == name { return i; } i -= 1; }
     return -1;
 }
-fn cnt_is_list_el(es: const Es&, n: i64) -> bool {
-    if n < 0 || es.nodes[n].kind != NK_ELEMENT || es.nodes[n].ns != 0 { return false; }
-    let nm = es.nodes[n].name;
-    return nm == A_OL || nm == A_UL || str_eq_ascii(es, nm, "menu");
-}
 // A counter starting among the children of the element being entered into.
-fn cnt_new(es: Es&, name: i64, n: i64, rev: bool, local: bool = false) {
-    if local {
-        es.cnts.push(Counter { name: name, n: n, rev: rev, local: true });
-        return;
-    }
+fn cnt_new(es: Es&, name: i64, n: i64, rev: bool) {
     let i = cnt_find(es, name, es.cnt_mark);
-    if i >= 0 && !es.cnts[i].local { es.cnts[i] = Counter { name: name, n: n, rev: rev, local: false }; return; }
-    es.cnts.push(Counter { name: name, n: n, rev: rev, local: false });
+    if i >= 0 { es.cnts[i] = Counter { name: name, n: n, rev: rev }; return; }
+    es.cnts.push(Counter { name: name, n: n, rev: rev });
 }
 fn cnt_list_item(es: Es&) -> i64 { if es.cnt_item < 0 { es.cnt_item = atom(es, "list-item"); } return es.cnt_item; }
 // What a counter property says of a counter: is it there, and the number.
@@ -63,9 +54,8 @@ fn cnt_is_item(es: const Es&, st: i64) -> bool { return s_kw(es, st, X_DISPLAY) 
 fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool, can_item: bool = true) {
     let item = can_item && cnt_is_item(es, st);
     let li = cnt_list_item(es);
-    let is_list = !pseudo && cnt_is_list_el(es, n);
     var v = sv(es, st, X_COUNTER_RESET);
-    if v.k == CV_KW && v.s != W_NONE { cnt_new(es, v.s, 0, false, is_list && v.s == li); }
+    if v.k == CV_KW && v.s != W_NONE { cnt_new(es, v.s, 0, false); }
     if v.k == CV_STR {
         let s = es.strs[v.s];
         let m = es.vt.len;
@@ -76,10 +66,9 @@ fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool, can_item: bool = true) {
             if t.t == VT_FUNC && css_is_math(es, t.s) { continue; }
             let name = cnt_name(es, t);
             let rev = t.t == VT_FUNC;
-            let local = is_list && name == li;
             var k = cnt_int(es, i + 1, 0);
-            if rev && !(i + 1 < es.vt.len && es.vt[i + 1].t == VT_NUM) { if !pseudo { k = cnt_total(es, n, name, local); } }
-            cnt_new(es, name, k, rev, local);
+            if rev && !(i + 1 < es.vt.len && es.vt[i + 1].t == VT_NUM) { if !pseudo { k = cnt_total(es, n, name); } }
+            cnt_new(es, name, k, rev);
         }
         es.vt.resize(m);
     }
@@ -133,18 +122,16 @@ fn cnt_put(es: Es&, name: i64, k: i64) {
     es.cnts.push(Counter { name: name, n: k, rev: false });
 }
 // Where a counter counting down to 0 starts, when element n makes it.
-fn cnt_total(es: Es&, n: i64, name: i64, local: bool = false) -> i64 {
+fn cnt_total(es: Es&, n: i64, name: i64) -> i64 {
     es.cnt_sum = 0;
     es.cnt_last = 0;
     es.cnt_done = false;
     cnt_tally(es, es.nodes[n].style, name, true, cnt_is_item(es, es.nodes[n].style));
     cnt_scan_in(es, n, name);
-    if !local {
-        var c = es.nodes[n].next;
-        while c >= 0 && !es.cnt_done {
-            if cnt_scan(es, c, name) { break; }
-            c = es.nodes[c].next;
-        }
+    var c = es.nodes[n].next;
+    while c >= 0 && !es.cnt_done {
+        if cnt_scan(es, c, name) { break; }
+        c = es.nodes[c].next;
     }
     return es.cnt_sum + es.cnt_last;
 }
@@ -170,10 +157,7 @@ recursive fn cnt_scan(es: Es&, n: i64, name: i64) -> bool {
     let d = s_kw(es, st, X_DISPLAY);
     if d == W_NONE { return false; }
     if d == W_CONTENTS { cnt_scan_in(es, n, name); return false; }
-    if cnt_tally(es, st, name, false, cnt_is_item(es, st)) {
-        if name == cnt_list_item(es) && cnt_is_list_el(es, n) { return false; }
-        return true;
-    }
+    if cnt_tally(es, st, name, false, cnt_is_item(es, st)) { return true; }
     cnt_scan_in(es, n, name);
     return false;
 }

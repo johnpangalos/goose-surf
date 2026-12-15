@@ -247,7 +247,7 @@ K.frameDue = n => {
   if (!lazyFrames.has(n) || lc($.attr(n, 'loading') || '') === 'lazy') return;
   frameNow(n);
 };
-const runJSFrame = (n, code, quiet = false) => {
+const runJSFrame = (n, code, forceLoad = false) => {
   const initial = !K.frameKey(n);
   const blocked = !K.inlineAllowed();
   if (initial) loadFrame(n, 'about:blank', null, {uncommitted:blocked}, true);
@@ -255,8 +255,9 @@ const runJSFrame = (n, code, quiet = false) => {
   const f = frameOf(n);
   if (f && f.place && !f.remote) {
     fillFrame(f);
-    if (!quiet) { f.loading = true; K.pending++; }
-    f.inner.runURL(code, !quiet);
+    const fireLoad = initial || forceLoad;
+    if (fireLoad) { f.loading = true; K.pending++; }
+    f.inner.runURL(code, fireLoad);
   }
 };
 const frameNow = n => {
@@ -265,7 +266,7 @@ const frameNow = n => {
   if (pending.html === null && pending.url.startsWith('javascript:')) {
     lazyFrames.delete(n);
     lazyWatch?.unobserve(n);
-    runJSFrame(n, pending.url, false);
+    runJSFrame(n, pending.url, true);
     return;
   }
   loadFrame(n, pending.url, pending.html, null, true);
@@ -543,23 +544,25 @@ K.settled = () => {
     inspectSheets.refresh();
     if (styleObservers.size) styleChanges();
   }
-  if (K.frameSightFor && frames.size) {
-    for (const [key, f] of frames) {
-      const s = K.frameSightFor(f.el);
-      const sig = JSON.stringify(s);
-      if (sig !== f.sightSig) {
-        f.sightSig = sig;
-        if (f.inner) f.inner.lookAtSight?.();
-        else $.post('frameSight', JSON.stringify({ key, ...s }));
-      }
-    }
-  }
   if (!live.size && !painted.size && !fireSoon.length) {
     if (version === settledVersion || (K.sheets && !frames.size)) return;
   }
   settledVersion = version;
   K.motion(true);
   if (K.loaded) K.cssImages();
+  if (K.frameSightFor && sightWanted.size) {
+    for (const key of sightWanted) {
+      const f = frames.get(key);
+      if (!f) { sightWanted.delete(key); continue; }
+      const s = K.frameSightFor(f.el);
+      const sig = JSON.stringify(s);
+      if (sig !== f.sightSig) {
+        f.sightSig = sig;
+        if (f.inner) { f.inner.setFrameSight?.(s); f.inner.lookAtSight?.(); }
+        else $.post('frameSight', JSON.stringify({ key, ...s }));
+      }
+    }
+  }
   for (const [key, f] of frames) {
     const size = frameSize(f.el, f.size), [width, height, zoom, hidden] = size;
     if (!f.size || width !== f.size[0] || height !== f.size[1] || zoom !== f.size[2] || hidden !== f.size[3]) {
@@ -568,19 +571,23 @@ K.settled = () => {
     }
   }
 };
+const sightWanted = new Set();
 K.syncFrameSights = () => {
-  if (!K.frameSightFor || !frames.size) return;
-  for (const [key, f] of frames) {
+  if (!K.frameSightFor || !sightWanted.size) return;
+  for (const key of sightWanted) {
+    const f = frames.get(key);
+    if (!f) { sightWanted.delete(key); continue; }
     const s = K.frameSightFor(f.el);
     const sig = JSON.stringify(s);
     if (sig !== f.sightSig) {
       f.sightSig = sig;
-      if (f.inner) f.inner.lookAtSight?.();
+      if (f.inner) { f.inner.setFrameSight?.(s); f.inner.lookAtSight?.(); }
       else $.post('frameSight', JSON.stringify({ key, ...s }));
     }
   }
 };
 K.hasFrames = () => frames.size > 0;
+K.hasSightFrames = () => sightWanted.size > 0;
 const forHost = {
   pageSwap: data => K.swap(data),
   moveHistory: ({delta,...options}) => K.traverse(delta,options),
@@ -623,6 +630,20 @@ const forHost = {
     return n && $.framePoints(n, points, inverse);
   },
   frameSight(data) { K.setFrameSight?.(data); },
+  watchFrameSight({ key, on }) {
+    const had = sightWanted.size > 0;
+    if (on) sightWanted.add(key); else sightWanted.delete(key);
+    if ((sightWanted.size > 0) !== had) K.syncSightDemand?.();
+    if (on && K.frameSightFor) {
+      const f = frames.get(key);
+      if (f) {
+        const s = K.frameSightFor(f.el);
+        f.sightSig = JSON.stringify(s);
+        if (f.inner) { f.inner.setFrameSight?.(s); f.inner.lookAtSight?.(); }
+        else $.post('frameSight', JSON.stringify({ key, ...s }));
+      }
+    }
+  },
   frameHover({key,leave,p}) { K.frameHover(leave ? null : K.frameElement(key), p); },
   frameBlur() {
     const old = focusOwner.current;

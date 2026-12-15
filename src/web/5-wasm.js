@@ -174,7 +174,7 @@ const KIND_NAMES = ['function', 'table', 'memory', 'global', 'tag'];
 const AbstractModuleSource = class AbstractModuleSource { constructor() { throw new TypeError('Illegal constructor'); } };
 Object.defineProperty(AbstractModuleSource.prototype, Symbol.toStringTag, { get: { toStringTag() { return wasmIs(this, 'Module') ? 'WebAssembly.Module' : undefined; } }.toStringTag, configurable: true });
 const Module = class Module extends AbstractModuleSource {
-  constructor(bytes, compileOptions) {
+  constructor(bytes, compileOptions = undefined) {
     const l = bufferSource(bytes, 'WebAssembly.Module()');
     const meta = compileModuleMeta(l, 'WebAssembly.Module()', compileOptions);
     const o = Object.create(new.target.prototype);

@@ -74,12 +74,14 @@ shadow-lengths = <length>{2} [ <length [0,∞]> <length>? ]?
 text-shadow-one = <color>? && [ <length>{2} <length [0,∞]>? ]
 ratio = <number [0,∞]> [ / <number [0,∞]> ]?
 basic-shape = <inset()> | <xywh()> | <rect()> | <circle()> | <ellipse()> | <polygon()> | <path()> | <shape()>
+shape-basic-shape = <inset()> | <xywh()> | <rect()> | <circle()> | <ellipse1()> | <polygon()> | <path()> | <shape()>
 inset() = inset( <lp>{1,4} [ round <radius> ]? )
 xywh() = xywh( <lp>{2} <lp0>{2} [ round <radius> ]? )
 rect() = rect( [ <lp> | auto ]{4} [ round <radius> ]? )
 radius = <lp0>{1,4} [ / <lp0>{1,4} ]?
 circle() = circle( [ <radial-extent> | <lp0> ]? [ at <position> ]? )
 ellipse() = ellipse( [ [ <radial-extent> | <lp0> ]{1,2} ]? [ at <position> ]? )
+ellipse1() = ellipse( [ [ <radial-extent> | <lp0> ]{2} ]? [ at <position> ]? )
 polygon() = polygon( [ [ [ nonzero | evenodd ] [ round <length [0,∞]> ]? | round <length [0,∞]> ] , ]? [ <lp> <lp> ]# )
 path() = path( [ [ nonzero | evenodd ] , ]? <path-string> )
 shape() = shape( [ nonzero | evenodd ]? from <shape-point> , <shape-command># )
@@ -235,7 +237,7 @@ break-inside ~ auto | avoid | avoid-page | avoid-column | avoid-region ~ auto
 buffered-rendering ~ auto | dynamic | static ~ auto
 caption-side ~ top | bottom ~ top ~ i
 caret-animation ~ auto | manual ~ auto ~ i
-caret-color ~ [ auto | <color> ]{1,2} ~ auto ~ i
+caret-color ~ auto | <color> [ auto | <color> ]? ~ auto ~ i
 caret-shape ~ auto | bar | block | underscore ~ auto ~ i
 clear ~ none | left | right | both | inline-start | inline-end ~ none
 clip ~ auto | <clip-rect> ~ auto
@@ -278,7 +280,7 @@ corner-end-end-shape ~ <corner> ~ round
 counter-increment ~ none | [ <custom-ident^none> <integer>? ]+ ~ none
 counter-reset ~ none | [ [ <custom-ident^none> | reversed( <custom-ident^none> ) ] <integer>? ]+ ~ none
 counter-set ~ none | [ <custom-ident^none> <integer>? ]+ ~ none
-cursor ~ [ [ <url> | <cursor-set> | <cursor-ld> | <gradient> ] [ <number>{2} ]? , ]* [ auto | default | none | context-menu | help | pointer | progress | wait | cell | crosshair | text | vertical-text | alias | copy | move | no-drop | not-allowed | e-resize | n-resize | ne-resize | nw-resize | s-resize | se-resize | sw-resize | w-resize | ew-resize | ns-resize | nesw-resize | nwse-resize | col-resize | row-resize | all-scroll | zoom-in | zoom-out | grab | grabbing | -webkit-grab | -webkit-grabbing | -webkit-zoom-in | -webkit-zoom-out ] ~ auto ~ i
+cursor ~ [ [ <url> | <cursor-set> | <cursor-ld> ] [ <number>{2} ]? , ]* [ auto | default | none | context-menu | help | pointer | progress | wait | cell | crosshair | text | vertical-text | alias | copy | move | no-drop | not-allowed | e-resize | n-resize | ne-resize | nw-resize | s-resize | se-resize | sw-resize | w-resize | ew-resize | ns-resize | nesw-resize | nwse-resize | col-resize | row-resize | all-scroll | zoom-in | zoom-out | grab | grabbing | -webkit-grab | -webkit-grabbing | -webkit-zoom-in | -webkit-zoom-out ] ~ auto ~ i
 cx ~ <lp> ~ 0px
 cy ~ <lp> ~ 0px
 d ~ none | path( <path-string> ) ~ none
@@ -423,7 +425,7 @@ offset-rotate ~ [ auto | reverse ] || <angle> ~ auto
 opacity ~ <alpha> ~ 1
 order ~ <integer> ~ 0
 orphans ~ <integer [1,∞]> ~ 2 ~ i
-outline-color ~ auto | invert | <color> ~ auto
+outline-color ~ auto | <color> ~ auto
 outline-offset ~ inset | <length> ~ 0px
 outline-style ~ auto | none | dotted | dashed | solid | double | groove | ridge | inset | outset ~ none
 outline-width ~ <line-width> ~ medium
@@ -507,7 +509,7 @@ scrollbar-gutter ~ auto | stable && both-edges? ~ auto
 scrollbar-width ~ auto | thin | none ~ auto
 shape-image-threshold ~ <alpha> ~ 0
 shape-margin ~ <lp0> ~ 0px
-shape-outside ~ none | <basic-shape> || <shape-box> | <image> ~ none
+shape-outside ~ none | <shape-basic-shape> || <shape-box> | <image> ~ none
 shape-rendering ~ auto | optimizespeed | crispedges | geometricprecision ~ auto ~ i
 speak ~ none | normal | spell-out | digits | literal-punctuation | no-punctuation ~ normal ~ i
 stop-color ~ <color> ~ black
@@ -688,7 +690,7 @@ SYNTAX.target = 'target-counter( [ <string> | <url> ] , <custom-ident> [ , <coun
 SYNTAX['sub-list'] = '[ <sub-names> | <name-repeat> ]+';
 SERIAL['sub-list'] = ps => (texts(ps).filter(s => s.startsWith('repeat(auto-fill')).length > 1 ? null : ps);
 SYNTAX['cursor-set'] = 'image-set( [ [ <url> | <string-url> ] [ <resolution> || type( <string> ) ]? ]# ) | -webkit-image-set( [ [ <url> | <string-url> ] [ <resolution> || type( <string> ) ]? ]# )';
-SYNTAX['cursor-ld'] = 'light-dark( [ <url> | <cursor-set> | <gradient> ] , [ <url> | <cursor-set> | <gradient> ] )';
+SYNTAX['cursor-ld'] = 'light-dark( [ <url> | <cursor-set> ] , [ <url> | <cursor-set> ] )';
 SYNTAX['attr()'] = 'attr( <ident> <any> )';
 SYNTAX['clip-rect'] = 'rect( [ <length> | auto ] , [ <length> | auto ] , [ <length> | auto ] , [ <length> | auto ] ) | rect( [ <length> | auto ]{4} )';
 SYNTAX['hanging-punc'] = (T, i, k) => {
@@ -1430,7 +1432,7 @@ short('background', [...BG, 'background-color'], T => {
   return out.join(', ');
 });
 const MK = ['image', 'position', 'size', 'repeat', 'origin', 'clip', 'composite', 'mode'].map(k => 'mask-' + k);
-const MB = ['source', 'slice', 'width', 'outset', 'repeat'].map(k => 'mask-border-' + k);
+const MB = ['source', 'slice', 'width', 'outset', 'repeat', 'mode'].map(k => 'mask-border-' + k);
 short('mask', [...MK, ...MB], T => {
   const r = layers(T, p => {
     const m = layerMatch('<=image> || <=mpos> || <=repeat> || <=geo> || <=noclip> || <=geo> || <=comp> || <=mode>', p);
@@ -1605,7 +1607,7 @@ anyShort('outline', 'outline-color outline-style outline-width');
 Object.assign(SHORTS.get('outline'), { parse: T => { const o = {}; if (T.length < 1 || T.length > 3) return null; for (const t of T) { let hit = false; for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) { const s = value(k, [t]); if (s !== null && !(k === 'outline-color' && s === 'auto')) { o[k] = s; hit = true; break; } } if (!hit && t.t === 'i' && t.l === 'auto' && !('outline-color' in o)) { o['outline-color'] = 'auto'; hit = true; } if (!hit) return null; } for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) o[k] = initial(k); return o; }, text: g => { const v = ['outline-width', 'outline-style', 'outline-color'].filter(l => g(l) !== initial(l)).map(g); return v.length ? v.join(' ') : g('outline-style'); } });
 short('line-clamp', ['max-lines', 'block-ellipsis', 'continue'], T => {
   if (T.length === 1 && T[0].t === 'i' && T[0].l === 'none') return { 'max-lines': 'auto', 'block-ellipsis': 'no-ellipsis', continue: 'normal' };
-  const m = CSSV.matchAll(CSSV.compile('<integer [1,∞]> || auto || [ no-ellipsis | ellipsis | <string> ] || -webkit-legacy'), T);
+  const m = CSSV.matchAll(CSSV.compile('[ <integer [1,∞]> || auto || [ no-ellipsis | ellipsis | <string> ] ] -webkit-legacy?'), T);
   if (!m) return null;
   const s = texts(m);
   const legacy = s.includes('-webkit-legacy');
@@ -1748,7 +1750,7 @@ Object.assign(SHORTS.get('list-style'), { parse: T => {
   if (none) { if (none === 2 || free.length === 1) for (const k of free) o[k] = 'none'; else { o['list-style-type'] = 'none'; o['list-style-image'] = 'none'; } }
   for (const k of SHORTS.get('list-style').longs) if (!(k in o)) o[k] = initial(k);
   return o;
-}, text: (g, computed) => { const p = g('list-style-position'), i = g('list-style-image'), t = g('list-style-type'); if (computed) return `${p} ${i} ${t}`; const v = []; if (p !== 'outside' || t === 'inside' || t === 'outside') v.push(p); if (i !== 'none') v.push(i); if (t !== 'disc') v.push(t); return v.length ? v.join(' ') : 'outside'; } });
+}, text: (g, computed) => { const p = g('list-style-position'), i = g('list-style-image'), t = g('list-style-type'); const v = []; if (p !== 'outside' || t === 'inside' || t === 'outside') v.push(p); if (i !== 'none') v.push(i); if (t !== 'disc') v.push(t); return v.length ? v.join(' ') : (computed ? 'outside none disc' : 'outside'); } });
 anyShort('text-decoration', 'text-decoration-line text-decoration-thickness text-decoration-style text-decoration-color');
 anyShort('text-emphasis', 'text-emphasis-style text-emphasis-color');
 anyShort('-webkit-text-stroke', '-webkit-text-stroke-width -webkit-text-stroke-color');
@@ -1783,6 +1785,7 @@ short('text-spacing', ['text-spacing-trim', 'text-autospace'], T => {
     if (T[0].l === 'none') return { 'text-spacing-trim': 'space-all', 'text-autospace': 'no-autospace' };
     if (T[0].l === 'auto') return { 'text-spacing-trim': 'auto', 'text-autospace': 'auto' };
   }
+  if (T.some(t => t.t === 'i' && (t.l === 'auto' || t.l === 'none'))) return null;
   const r = CSSV.matchAll(CSSV.compile("<'text-spacing-trim'> || <'text-autospace'>"), T);
   if (!r) return null;
   const o = { 'text-spacing-trim': 'normal', 'text-autospace': 'normal' };

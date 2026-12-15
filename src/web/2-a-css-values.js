@@ -10,6 +10,8 @@ const low = s => $.asciiLower(typeof s === 'string' ? s : str(s));
 // u url · n number (n, int) · p percentage · d dimension (n, u) · h hash
 // c any other character (v) · @ at-keyword · ( [ { block (a) · ! an error
 const RE_NUM = /[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?/iy;
+const RE_ID_ASCII = /(?:--|-?[a-z_])[-\w]*/iy;
+const RE_HASH_ASCII = /[-\w]+/iy;
 const RE_ID = /(?:--|-?(?:[a-z_\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f]))(?:[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f])*/iyu;
 const RE_HASH = /(?:[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f])+/iyu;
 const RE_ID_CH = /[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]/yu;
@@ -17,6 +19,14 @@ const at = (re, text, p) => { re.lastIndex = p; const m = re.exec(text); return 
 const escChar = h => { const n = parseInt(h, 16); return n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? '�' : String.fromCodePoint(n); };
 // An identifier may hold escapes: its extent, and what it says.
 const ident = (text, p, re) => {
+  const fast = re === RE_ID ? RE_ID_ASCII : re === RE_HASH ? RE_HASH_ASCII : null;
+  if (fast) {
+    const fm = at(fast, text, p);
+    if (fm) {
+      const end = p + fm.length;
+      if (end === text.length || (text.charCodeAt(end) < 128 && text.charCodeAt(end) !== 92)) return [fm, end];
+    }
+  }
   let m = at(re, text, p);
   if (!m.includes('\\')) return [m, p + m.length];
   let o = '', q = p;
@@ -33,7 +43,7 @@ const ident = (text, p, re) => {
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
 const tokenize = (text, comments) => {
   if (/[\0\ud800-\udfff]/.test(text)) text = text.replace(/\0/g, '\ufffd').toWellFormed();
-  let p = 0;
+  let p = 0, count = 0;
   const n = text.length;
   const read = close => {
     const out = [];
@@ -48,6 +58,7 @@ const tokenize = (text, comments) => {
         continue;
       }
       if (c === close) { p++; out.tail = w; return out; }
+      if (++count > 32768) { p = n; return [{ t: '!' }]; }
       const s = p, t = one(c);
       t.w = w; t.s = s; t.e = p;
       w = false;
@@ -880,7 +891,7 @@ const colorMix = T => {
 };
 const carry = { srgb: 'rgb', 'srgb-linear': 'rgb', 'display-p3': 'rgb', 'display-p3-linear': 'rgb', 'a98-rgb': 'rgb', 'prophoto-rgb': 'rgb', rec2020: 'rgb', 'xyz-d50': 'rgb', 'xyz-d65': 'rgb' };
 const ROLE = { lab: ['L', 'a', 'b'], oklab: ['L', 'a', 'b'], lch: ['L', 'C', 'H'], oklch: ['L', 'C', 'H'], hsl: ['H', 'C', 'L'], hwb: ['H', 'w', 'k'] };
-const roles = sp => ROLE[sp] || (carry[sp] ? ['r', 'g', 'b'] : []);
+const roles = sp => ROLE[sp] || (carry[sp] ? ['R', 'G', 'B'] : []);
 const missing = (col, sp) => {
   const src = col.raw || col, r = roles(src.sp), none = new Set(src.c.map((v, i) => (v === null ? r[i] : '')).filter(Boolean));
   if (none.has('a') && none.has('b')) { none.add('C'); none.add('H'); }
@@ -1016,11 +1027,12 @@ const repMatch = (m, lo, hi, comma) => (T, i, k) => {
       pos.push(cur);
       n++;
     }
+    const flat = [];
+    for (let x = 0; x < n; x++) for (let y = 0; y < chunks[x].length; y++) flat.push(chunks[x][y]);
     for (let c = n; c >= lo; c--) {
-      const flat = [];
-      for (let x = 0; x < c; x++) for (let y = 0; y < chunks[x].length; y++) flat.push(chunks[x][y]);
       const r = k(pos[c], flat);
       if (r) return r;
+      if (c > lo) flat.length -= chunks[c - 1].length;
     }
     return null;
   }
@@ -1069,7 +1081,7 @@ class Parser {
     for (;;) {
       const x = this.k[this.i];
       let lo = 1, hi = 1, comma = false;
-      if (x === '?') lo = 0; else if (x === '*') { lo = 0; hi = 1e9; } else if (x === '+') hi = 1e9; else if (x === '#') { hi = 1e9; comma = true; }
+      if (x === '?') lo = 0; else if (x === '*') { lo = 0; hi = 4096; } else if (x === '+') hi = 4096; else if (x === '#') { hi = 4096; comma = true; }
       else if (x && x[0] === '{' && x.length > 1) { [lo, hi] = this.range(x); }
       else if (x === '!') { this.i++; const y = m; m = (T, i, k) => y(T, i, (j, p) => (j === i ? null : k(j, p))); continue; }
       else return m;
@@ -1078,7 +1090,7 @@ class Parser {
       m = lo === 0 && hi === 1 ? optional(m) : repMatch(m, lo, hi, comma);
     }
   }
-  range(x) { const p = x.slice(1, -1).split(','); return [+p[0], p.length === 1 ? +p[0] : p[1].trim() ? +p[1] : 1e9]; }
+  range(x) { const p = x.slice(1, -1).split(','); return [+p[0], p.length === 1 ? +p[0] : p[1].trim() ? +p[1] : 4096]; }
   term() {
     const x = this.k[this.i++];
     if (x === '[') { const m = this.alt(); this.i++; return m; }

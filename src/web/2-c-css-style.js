@@ -914,7 +914,7 @@ const finish = (el, p, v, pe, keyframe = false) => {
       for (const x of CSSP.splitList(v)) by.set(x.trim().split(' ')[0], x.trim());
       return [...by.keys()].sort().map(k => by.get(k)).join(', ');
     }
-    case 'font-style': return v === 'oblique 14deg' ? 'oblique' : v === 'oblique 0deg' ? 'normal' : v;
+    case 'font-style': return v === 'oblique 0deg' ? 'normal' : v;
     case 'font-size-adjust': {
       const m = /^(?:(\S+) )?from-font$/.exec(v);
       if (!m) return v;
@@ -963,31 +963,25 @@ const get = (el, name, pe, plain) => {
   const sh = SHORTS.get(p);
   if (p === 'background-position') return position(el, pe);
   if (p === 'background-position-x' || p === 'background-position-y') { const own = $.cascaded(el, p + ' background-position', false, pe); if (!own || own[0] !== p) { const i = p.endsWith('x') ? 0 : 1; return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', '); } return kept(el, p, pe); }
+  const rawInl = (inl, k) => { const e = inl && inl.get(k); return e && !e.from && e.v && !WIDEWORD.has(lc(e.v)) && !/\bvar\(/i.test(e.v) ? e.v : ''; };
   if (p === 'white-space') {
-    const trim = get(el, 'white-space-trim', pe);
-    if (trim !== 'none' || $.cascaded(el, 'white-space-collapse text-wrap-mode text-wrap white-space-trim', true, pe)) return sh.text(l => get(el, l, pe), true);
-    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
-    if (inl && (inl.has('white-space-collapse') || inl.has('text-wrap-mode') || inl.has('white-space-trim'))) {
-      const a = inl.get('white-space-collapse')?.v, b = inl.get('text-wrap-mode')?.v, c = inl.get('white-space-trim')?.v;
-      if ((a && !WIDEWORD.has(lc(a))) || (b && !WIDEWORD.has(lc(b))) || (c && !WIDEWORD.has(lc(c)))) return sh.text(l => get(el, l, pe), true);
-    }
+    if (get(el, 'white-space-trim', pe) !== 'none' || get(el, 'white-space-collapse', pe) === 'preserve-spaces') return sh.text(l => get(el, l, pe), true);
     if (native(p)) return $.style(el, p, pe);
   }
   if (p === 'text-wrap-mode') {
-    if ($.cascaded(el, 'text-wrap-mode text-wrap', true, pe)) return kept(el, p, pe);
-    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
-    if (inl && inl.has('text-wrap-mode') && !WIDEWORD.has(lc(inl.get('text-wrap-mode').v))) return inl.get('text-wrap-mode').v;
-    const ws = $.style(el, 'white-space', pe); return ws === 'nowrap' || ws === 'pre' ? 'nowrap' : 'wrap';
+    const ws = $.style(el, 'white-space', pe);
+    return ws === 'nowrap' || ws === 'pre' ? 'nowrap' : 'wrap';
   }
   if (p === 'white-space-collapse') {
-    if ($.cascaded(el, p + ' text-wrap', true, pe)) return kept(el, p, pe);
-    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
-    if (inl && inl.has(p) && !WIDEWORD.has(lc(inl.get(p).v))) return inl.get(p).v;
-    const r = CSSP.parse('white-space', $.style(el, 'white-space', pe)); return r ? r[p] : initial(el, p, pe);
+    const r = CSSP.parse('white-space', $.style(el, 'white-space', pe));
+    const base = r ? r[p] : initial(el, p, pe);
+    if (base === 'collapse' && kept(el, p, pe) === 'preserve-spaces') return 'preserve-spaces';
+    return base;
   }
   if (p === 'white-space-trim') {
     const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
-    if (inl && inl.has(p) && !WIDEWORD.has(lc(inl.get(p).v))) return inl.get(p).v;
+    const iv = rawInl(inl, p);
+    if (iv) return iv;
     return kept(el, p, pe);
   }
   if (sh) {
@@ -1016,7 +1010,6 @@ const get = (el, name, pe, plain) => {
     const cas = $.cascaded(el, p, false, pe);
     if (cas) {
       const raw = cas[1].trim();
-      if (raw === 'invert') return 'invert';
       if (raw === 'auto') return $.style(el, 'outline-style', pe) === 'auto' ? 'auto' : $.style(el, 'color', pe);
     }
   }
@@ -1026,11 +1019,6 @@ const get = (el, name, pe, plain) => {
       const r = CSSP.parse('grid-lanes', hit[1]);
       if (r && r[p] !== undefined) return computeFor(el, pe, p, r[p]) || r[p];
     }
-  }
-  if (p === 'font-style' && !plain) {
-    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
-    const rawFs = inl && inl.has('font-style') ? inl.get('font-style').v : '';
-    if (rawFs && /^oblique\s+/i.test(rawFs)) return computeFor(el, pe, p, rawFs) || rawFs;
   }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
@@ -1089,7 +1077,7 @@ const get = (el, name, pe, plain) => {
   if (!plain && p === 'animation-duration' && raw.includes('auto') && get(el, 'animation-timeline', pe) === 'auto') return raw.replace(/\bauto\b/g, '0s');
   if (plain && p === 'transform' && raw !== 'none') return compute(contextOf(el, pe), p, raw) || raw;
   if (raw.startsWith('calc-size(')) return compute(contextOf(el, pe), p, raw) || raw;
-  if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && $.style(el, '-webkit-line-clamp', pe) !== 'none' && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
+  if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe)) && ($.style(el, '-webkit-line-clamp', pe) !== 'none' || /^(collapse|discard|-webkit-legacy)$/.test(get(el, 'continue', pe)))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || ((p === 'grid-template-columns' || p === 'grid-template-rows') && /\(|\d(?!px)[a-z]/.test(raw)) || (p.endsWith('color') && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = computeFor(el, pe, p, raw);

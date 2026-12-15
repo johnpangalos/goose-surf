@@ -416,13 +416,10 @@ fn layout_pass(es: Es&, size_only: bool) {
     // the initial containing block, including for fixed descendants.
     let gap, both = stable_gutter(es, es.boxes[r].st);
     let start = if both { gap } else { 0.0 };
-    let rst_sb = es.boxes[r].st;
-    let sw = if gap == 0.0 && s_kw(es, rst_sb, X_OVERFLOW_Y) == W_SCROLL { 15.0 } else { 0.0 };
-    let sh = if s_kw(es, rst_sb, X_OVERFLOW_X) == W_SCROLL { 15.0 } else { 0.0 };
     if axis == 0 {
-        es.icb = Rect { x: start, y: 0.0, w: max(0.0, es.vw - start - gap - sw), h: max(0.0, es.vh - sh) };
+        es.icb = Rect { x: start, y: 0.0, w: max(0.0, es.vw - start - gap), h: es.vh };
     } else {
-        es.icb = Rect { x: 0.0, y: start, w: max(0.0, es.vw - sw), h: max(0.0, es.vh - start - gap - sh) };
+        es.icb = Rect { x: 0.0, y: start, w: es.vw, h: max(0.0, es.vh - start - gap) };
     }
     if axis != 0 { lay_vertical_root(es, r, axis < 0); return; }
     box_edges(es, r, es.icb.w);
@@ -738,23 +735,12 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     if disp == W_NONE { return; }
     for t in es.tops { if t == c { es.tops_shown.insert(c, pst); return; } }
     let mark = es.cnt_mark;
-    let before_cnt = es.cnts.len;
     if disp != W_CONTENTS && (layout_flags(es, d.style) & LF_NO_COUNTERS) == 0 { cnt_enter(es, c, d.style, false, true); }
     // what counts inside of no box of its own counts beside it
     let held = disp != W_CONTENTS;
     if held { es.cnt_mark = es.cnts.len; }
     build_box(es, c, pb, pst);
-    if held {
-        es.cnts.resize(es.cnt_mark);
-        var w = before_cnt;
-        for i in before_cnt..es.cnts.len {
-            if !es.cnts[i].local {
-                if w != i { es.cnts[w] = es.cnts[i]; }
-                w += 1;
-            }
-        }
-        es.cnts.resize(w);
-    }
+    if held { es.cnts.resize(es.cnt_mark); }
     es.cnt_mark = mark;
 }
 recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
@@ -2356,7 +2342,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.ih = ih;
     if legend >= 0 { box_relink(es, b, legend, legend_at); }
     if lines > 0 && es.clamp_over && es.clamp_box >= 0 { content = clamp_lines(es, b); }
-    if content == 0.0 && !anon && kind == BX_BLOCK && es.boxes[b].node >= 0 && sel_writable(es, es.boxes[b].node) { content = line_height(es, st); }
+    if content == 0.0 && !anon && kind == BX_BLOCK && es.boxes[b].node >= 0 && sel_editing_host(es, es.boxes[b].node) { content = line_height(es, st); }
     let sz_less = if !anon && (fl & LF_NON_BFC_STYLE) == 0 { sizeless(es, b) } else { 0 };
     if sz_less & 2 != 0 { content = 0.0; }
     // a marker beside nothing still has its line
@@ -3826,13 +3812,15 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     }
     var extent = 0.0;
     for l in lines { extent = max(extent, flex_resolve(es, mark, end, l, avail, mgap)); }
-    if avail < 0.0 { avail = extent; if !row { avail = max(extent, min_content_height(es, b)); if avail > extent + 0.01 { for l in lines { extent = max(extent, flex_resolve(es, mark, end, l, avail, mgap)); } } } }
+    var clamped_main = false;
+    if avail < 0.0 { avail = extent; if !row { avail = max(extent, min_content_height(es, b)); if avail > extent + 0.01 { clamped_main = true; for l in lines { extent = max(extent, flex_resolve(es, mark, end, l, avail, mgap)); } } } }
+    let def_main = ch >= 0.0 || clamped_main;
     // cross sizes
     for k in mark..end {
         let f = es.fx[k];
         if row { lay(es, f.box, f.main, -1.0, ch); es.fx[k].cross = es.boxes[f.box].h; }
         else {
-            let kn: u8 = if ch >= 0.0 { 1 } else if height_prop(es, f.box, X_HEIGHT, ch) < 0.0 && (es.boxes[f.box].anon || height_prop(es, f.box, X_FLEX_BASIS, ch) < 0.0) { 2 } else { 0 };
+            let kn: u8 = if def_main { 1 } else if height_prop(es, f.box, X_HEIGHT, ch) < 0.0 && (es.boxes[f.box].anon || height_prop(es, f.box, X_FLEX_BASIS, ch) < 0.0) { 2 } else { 0 };
             es.boxes[f.box].known = kn;
             lay(es, f.box, f.cross, f.main, ch);
         }
@@ -3866,7 +3854,7 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     var cross = total_cross;
     if definite >= 0.0 { cross = definite; }
     let rtl = is_rtl(es, b);
-    let way = FlexWay { row: row, back: rev != (row && rtl), rev: rev, flip: wrap_rev != (!row && rtl), wrap_rev: wrap_rev, cross: cross, cw: cw };
+    let way = FlexWay { row: row, back: rev != (row && rtl), rev: rev, flip: wrap_rev != (!row && rtl), wrap_rev: wrap_rev, cross: cross, cw: cw, def_main: def_main };
     var ln: i64 = 0;
     while ln < lines {
         let l = ln;
@@ -3989,7 +3977,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
 // How a flex container lays its items out: along rows; from the end of the
 // main axis; in the reverse direction; with its cross axis, `cross` long,
 // turned around, by wrap-reverse or otherwise.
-struct FlexWay { row: bool, back: bool, rev: bool, flip: bool, wrap_rev: bool, cross: f64, cw: f64 }
+struct FlexWay { row: bool, back: bool, rev: bool, flip: bool, wrap_rev: bool, cross: f64, cw: f64, def_main: bool = false }
 // Is a keyword kept from overflowing?
 fn s_safe(es: const Es&, st: i64, p: i64) -> bool { let v = sv(es, st, p); return v.k == CV_KW && v.a == 1.0; }
 fn item_safe(es: const Es&, b: i64, c: i64) -> bool {
@@ -4182,7 +4170,7 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
             es.boxes[c].known = 1;
         }
         if !row {
-            let kn: u8 = if ch >= 0.0 { 1 } else if height_prop(es, c, X_HEIGHT, ch) < 0.0 && (x.anon || height_prop(es, c, X_FLEX_BASIS, ch) < 0.0) { 2 } else { 0 };
+            let kn: u8 = if way.def_main { 1 } else if height_prop(es, c, X_HEIGHT, ch) < 0.0 && (x.anon || height_prop(es, c, X_FLEX_BASIS, ch) < 0.0) { 2 } else { 0 };
             es.boxes[c].known = kn;
         }
         if !row && al == W_STRETCH && !ca0 && !ca1 && (x.anon || s_kw(es, x.st, X_WIDTH) == W_AUTO) && x.kind != BX_REPL {
@@ -4217,7 +4205,7 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         else { es.boxes[c].x = px + cp; es.boxes[c].y = py + mp; }
         if l == 0 && bx_b0(es, b) < 0.0 {
             var line = bx_b0(es, c);
-            if line < 0.0 { line = es.boxes[c].h + lb_mb(es, es.boxes[c]); }
+            if line < 0.0 { line = es.boxes[c].h; }
             let bl = es.boxes[c].y + line;
             if first_b0 < 0.0 { first_b0 = bl; }
             if base_b0 < 0.0 && row && al == W_BASELINE && !ca0 && !ca1 { base_b0 = bl; }

@@ -155,7 +155,7 @@ class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Lin
 tag(Navigator, 'Navigator');
 const navigatorObj = Object.create(Navigator.prototype);
 roGetter('navigator', () => navigatorObj);
-roGetter('clientInformation', () => navigatorObj);
+getter('clientInformation', () => navigatorObj);
 Object.defineProperty(G, 'getSelection', { value: { getSelection() { if (this !== undefined && this !== null && this !== G && !(this instanceof Window)) throw new TypeError('Illegal invocation'); return theSelection; } }.getSelection, writable: true, configurable: true, enumerable: true });
 expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -265,7 +265,9 @@ expose('close', function () {
 });
 // Another page's window, as far as a page in another process can see it.
 const CROSS_SAFE = new Set(['window', 'self', 'frames', 'parent', 'top', 'location', 'closed', 'opener', 'close', 'focus', 'blur', 'postMessage', 'length', 'then', Symbol.toStringTag, Symbol.hasInstance]);
-const otherWindow = (id, url, w = {}) => {
+const otherWindow = (id, url, w) => {
+  const existing = !!w;
+  if (!w) w = {};
   Object.setPrototypeOf(w, Window.prototype);
   const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
   const go = (u, replace = false) => {
@@ -306,21 +308,34 @@ const otherWindow = (id, url, w = {}) => {
   });
   const inside = id.startsWith('frame:');
   for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (n === 'window' || n === 'self' || n === 'frames' ? w : n === 'top' ? (inside ? K.top() : windowFor('top', '')) : inside ? G : id === 'parent' ? windowFor('top', '') : w), configurable: true });
+  const deny = () => fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+  if (existing) {
+    Object.defineProperty(w, Symbol.toStringTag, { value: 'Window', configurable: true });
+    Object.setPrototypeOf(w, new Proxy(Object.create(null), {
+      get(t, k) {
+        if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return undefined;
+        deny();
+      },
+      set: deny,
+      has(t, k) { return CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k)); },
+    }));
+    return w;
+  }
   return new Proxy(w, {
     get(t, k) {
       if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return Reflect.get(t, k, t);
-      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+      deny();
     },
     set(t, k, v) {
       if (k === 'location') { go(v); return true; }
-      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+      deny();
     },
     getOwnPropertyDescriptor(t, k) {
       if (CROSS_SAFE.has(k)) return Reflect.getOwnPropertyDescriptor(t, k);
-      fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
+      deny();
     },
-    defineProperty() { fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`); },
-    deleteProperty() { fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`); },
+    defineProperty: deny,
+    deleteProperty: deny,
   });
 };
 K.gone = new Set(); // windows that have closed
@@ -365,9 +380,11 @@ expose('open', (u, t, f) => {
   // document is synchronously accessible. The host checks the final URL.
   let slot = 0, win;
   const initialURL = /^about:blank(?:#|$)/.test(url) || url.startsWith('javascript:');
-  if (!noopener && !embedder && (!K.sandbox || (K.may('popups-to-escape-sandbox') && /^about:blank(?:#|$)/.test(url))) &&
-      ((/^https?:/.test(K.url) && (initialURL || new URL(url).origin === K.originHere())) ||
-       (/^about:blank(?:#|$)/.test(K.url) && /^about:blank(?:#|$)/.test(url)))) {
+  const cspSandboxed = policies.some(d => d.has('sandbox'));
+  const escapeSandbox = K.may('popups-to-escape-sandbox') && !cspSandboxed;
+  if (!noopener && !embedder && (!K.sandbox || escapeSandbox) &&
+      ((/^https?:/.test(K.url) && (initialURL || escapeSandbox || new URL(url).origin === K.originHere())) ||
+       (/^about:(?:blank|srcdoc)(?:#|$)/.test(K.url) && (initialURL || escapeSandbox)))) {
     [slot,win] = $.place();
     windows.set(id,win);
     popupPlaces.set(slot,id);
@@ -388,7 +405,7 @@ expose('open', (u, t, f) => {
   return noopener ? null : windowFor(id, url);
 });
 expose('moveTo', () => {}); expose('resizeTo', () => {});
-for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) exposeEnum(name, { [name](...a) { if (this != null && this !== G) return Promise.reject(new TypeError('Illegal invocation')); K.scrolls(a, by); return Promise.resolve(); } }[name]);
+for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) exposeEnum(name, { [name](...a) { if (this != null && this !== G) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, by); } }[name]);
 const MQL_LAST = $.symbol('mql last');
 const mediaLists = new Set();
 K.checkMedia = () => {
@@ -1021,7 +1038,7 @@ K.link = (n, parsed) => {
     if (parsed) K.sheets++;
     const inline = /^data:text\/css(?:;charset=[^;,]*)?(;base64)?,(.*)$/is.exec(url);
     const got = r => {
-      const ok = !r.error && r.status < 400;
+      const ok = !r.error && r.status >= 200 && r.status < 300;
       const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
       const isTainted = () => {
         if (inline) return false;
@@ -1228,6 +1245,7 @@ const pickCandidate = (candidates, img, sizesAttr, fallbackSrc) => {
 const SUPPORTED_IMG_MIME = /^image\/(png|jpeg|jpg|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|apng)(?:\s*;|$)/i;
 const imageSource = n => {
   const tag = $.name(n);
+  if ($.ns(n) === 1 && tag === 'image') return $.attr(n, 'href') ?? $.attr(n, 'xlink:href') ?? '';
   if (tag === 'video') return $.attr(n, 'poster') || '';
   if (tag === 'embed' || tag === 'input') return $.attr(n, 'src') || '';
   const p = $.parent(n);
@@ -1342,7 +1360,7 @@ const runImageUpdate = (n, force) => {
   const mode = co === null ? 'no-cors' : 'cors';
   const prev = n[imageInfo];
   if (!s) {
-    if (prev) { hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: '', currentSrc: '', mode }); $.showImage(n, -1); }
+    if (prev) { hide(n, imageInfo, null); $.showImage(n, -1); }
     const rawSrc = $.attr(n, 'src');
     if (rawSrc === '' && force) setTimeout(() => { if (!imageSource(n)) fireSimple(n, 'error'); }, 0);
     return;
@@ -1401,6 +1419,21 @@ const runImageUpdate = (n, force) => {
 };
 K.image = (n, force = false) => {
   if (!force) { runImageUpdate(n, false); return; }
+  const s = imageSource(n);
+  const co = $.attr(n, 'crossorigin');
+  const mode = co === null ? 'no-cors' : 'cors';
+  if (!s) {
+    if (n[imageInfo]) { hide(n, imageInfo, null); $.showImage(n, -1); }
+  } else {
+    let url = '';
+    try { url = new URL(s, K.baseURL()).href; } catch {}
+    const p = $.parent(n);
+    const simple = $.attr(n, 'srcset') === null && !(p && $.kind(p) === 1 && $.name(p) === 'picture');
+    const here = simple && url ? imageLoads.get(mode + '\0' + url)?.result : null;
+    if (here && here.status < 400) { runImageUpdate(n, true); return; }
+    const prev = n[imageInfo];
+    hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url: '', src: '', currentSrc: prev?.currentSrc || '', mode });
+  }
   if (imgPending.has(n)) return;
   imgPending.add(n);
   Promise.resolve().then(() => { imgPending.delete(n); runImageUpdate(n, true); });
@@ -1644,7 +1677,7 @@ const settleParsed = () => {
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if (name === 'link') K.link(n, true);
-    else if (name === 'img' || name === 'embed' || (name === 'input' && lc($.attr(n, 'type') || '') === 'image') || (name === 'video' && $.attr(n, 'poster'))) K.image(n);
+    else if (name === 'img' || name === 'embed' || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image') || (name === 'video' && $.attr(n, 'poster'))) K.image(n);
     else if (name === 'audio' || name === 'video') K.media(n);
     else if (name === 'iframe' || name === 'frame' || name === 'object') K.frameChanged(n);
     else if (name === 'style') K.style(n, true);

@@ -170,6 +170,7 @@ const removeNode = (node, quiet, batch, moving = false) => {
   const nextPic = $.kind(parent) === 1 && $.name(parent) === 'picture' && $.kind(node) === 1 && $.name(node) === 'source' ? $.next(node) : null;
   const act = wasConnected ? $.focus() : null;
   if (act && $.contains(node, act)) $.focus(null);
+  K.wheelNodeRemoved?.(node);
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
@@ -200,7 +201,7 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,object,meta,[autofocus],form[toolname]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,iframe,frame,object,meta,[autofocus],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
@@ -219,7 +220,7 @@ const inserted = (list,batch,moving) => {
 const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
-    else if (n === 'img' || n === 'embed' || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
+    else if (n === 'img' || n === 'embed' || ($.ns(el) === 1 && n === 'image') || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
     else if (n === 'audio' || n === 'video') { K.media(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
     else if (n === 'style') K.style(el);
     else if (n === 'form' && $.attr(el, 'toolname') !== null) K.formToolTouched?.();
@@ -1042,9 +1043,9 @@ class Element extends Node {
   set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z); }
   get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
   set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z); }
-  scrollTo(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.scrolls(a, false, this); return Promise.resolve(); }
-  scroll(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.scrolls(a, false, this); return Promise.resolve(); }
-  scrollBy(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.scrolls(a, true, this); return Promise.resolve(); }
+  scrollTo(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
+  scroll(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
+  scrollBy(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, true, this); }
   scrollIntoView(opts = undefined) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.reveal(this, opts); return Promise.resolve(); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
   checkVisibility(o = undefined) {
@@ -1132,6 +1133,7 @@ const attrChanged = (el, n, old, v, ns) => {
       if (relevant) K.image(el, true);
     }
     else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
+    else if ($.ns(el) === 1 && t === 'image' && n === 'href') K.image(el, true);
     else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
@@ -1158,6 +1160,8 @@ const attrChanged = (el, n, old, v, ns) => {
       const arr = v === null ? win[LIST] && win[LIST].get(type) : listOf(win, type);
       if (arr) { const i = arr.findIndex(l => l.handler); if (v === null) { if (i >= 0) { arr[i].gone = true; arr.splice(i, 1); } } else if (i < 0) arr.push({ handler: true, capture: false }); }
     }
+  } else if ($.ns(el) === 1 && t === 'image' && n === 'href') {
+    K.image(el, true);
   }
   const def = el[UP];
   if (def && def.observed.includes(n)) ceCallback(el, 'attributeChangedCallback', n, old, v, ns === undefined ? null : ns);

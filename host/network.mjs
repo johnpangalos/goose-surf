@@ -279,7 +279,7 @@ export class HttpCache {
     return false;
   }
   store(url, status, statusText, resHeaders, reqHeaders, bytes) {
-    if (!bytes || bytes.length > CACHE_MAX_ITEM) return;
+    if (status === 304 || !bytes || bytes.length > CACHE_MAX_ITEM) return;
     const cc = parseCC(headerLookup(resHeaders, 'cache-control') || '');
     if (cc['no-store']) { this.#dropUrl(url); return; }
     const varyRaw = headerLookup(resHeaders, 'vary') || '';
@@ -488,6 +488,7 @@ export class PageNetwork {
         for (const [k, v] of Object.entries(this.extraHeaders)) h.set(k, v);
         if (!rawFetch && h.has('range') && !h.has('accept-encoding')) h.set('accept-encoding', 'identity');
         if (this.cacheDisabled && cache === 'default') cache = 'reload';
+        if (cache === 'default' && ['if-modified-since', 'if-none-match', 'if-unmodified-since', 'if-match', 'if-range'].some(k => h.has(k))) cache = 'no-store';
         if (cache === 'no-cache' && !h.has('cache-control')) h.set('cache-control', 'max-age=0');
         if (cache === 'no-store' || cache === 'reload') { if (!h.has('pragma')) h.set('pragma', 'no-cache'); if (!h.has('cache-control')) h.set('cache-control', 'no-cache'); }
         if (from && /^https?:/.test(from)) {
@@ -746,7 +747,7 @@ export class PageNetwork {
         if ((kind === 'script' || kind === 'worker' || kind === 'stylesheet') && response.status < 400 && !(response.status >= 300 && get('location')) && nosniff && !(kind === 'stylesheet' ? mime === 'text/css' : javascriptMime(mime))) return barred('its MIME type isn\'t one for that, and sniffing is off.');
         // A cross-origin response is readable only with the server's leave.
         if (script && tainted && mode !== 'no-cors') {
-          const allow = get('access-control-allow-origin').trim(), include = credentials === 'include';
+          const allow = get('access-control-allow-origin').replace(/^[\t ]+|[\t ]+$/g, ''), include = credentials === 'include';
           const why = allow !== sent && !(allow === '*' && !include) ? `No matching 'Access-Control-Allow-Origin' header is present on the requested resource.` : include && get('access-control-allow-credentials') !== 'true' ? `The value of the 'Access-Control-Allow-Credentials' header in the response is '${get('access-control-allow-credentials')}' which must be 'true' when the request's credentials mode is 'include'.` : '';
           if (why) { forget(); return barred(why); }
         }
@@ -802,7 +803,7 @@ export class PageNetwork {
           }
           if (isOrbNeverSniffed(mime)) return barred('ORB blocked opaque response MIME type.');
           if (nosniff && (!mime || isOrbBlocklisted(mime))) return barred('ORB blocked opaque response with nosniff.');
-          if (!mime || isOrbBlocklisted(mime)) orbSniff = true;
+          if (isOrbBlocklisted(mime)) orbSniff = true;
         }
         const bufferBeforeStream = sri.length > 0 || orbSniff;
         if (!bufferBeforeStream) emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });

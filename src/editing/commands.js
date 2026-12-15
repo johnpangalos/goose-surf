@@ -586,14 +586,23 @@ function myQueryCommandEnabled(command, range) {
         // editable or an editing host, its end node is either editable or an
         // editing host, and there is some editing host that is an inclusive
         // ancestor of both its start node and its end node."
-        return ["copy", "defaultparagraphseparator", "selectall", "stylewithcss",
-        "usecss"].indexOf(command) != -1
-            || (
-                getActiveRange() !== null
-                && (isEditable(getActiveRange().startContainer) || isEditingHost(getActiveRange().startContainer))
-                && (isEditable(getActiveRange().endContainer) || isEditingHost(getActiveRange().endContainer))
-                && (getInclusiveAncestors(getActiveRange().commonAncestorContainer).some(isEditingHost))
-            );
+        if (["copy", "defaultparagraphseparator", "selectall", "stylewithcss",
+        "usecss"].indexOf(command) != -1) {
+            return true;
+        }
+        var range = getActiveRange();
+        if (range === null
+        || (!isEditable(range.startContainer) && !isEditingHost(range.startContainer))
+        || (!isEditable(range.endContainer) && !isEditingHost(range.endContainer))
+        || !getInclusiveAncestors(range.commonAncestorContainer).some(isEditingHost)) {
+            return false;
+        }
+        if (isPlainTextOnlyEditingHost(range.commonAncestorContainer)
+        && ["delete", "forwarddelete", "inserthtml", "insertlinebreak",
+            "insertparagraph", "inserttext"].indexOf(command) == -1) {
+            return false;
+        }
+        return true;
     }})(command));
 }
 
@@ -789,6 +798,23 @@ function getEditingHostOf(node) {
     } else {
         return null;
     }
+}
+
+function isPlainTextOnlyEditingHost(node) {
+    var host = getEditingHostOf(node);
+    if (!host || (host.ownerDocument && host.ownerDocument.designMode == "on")) {
+        return false;
+    }
+    var outer = host;
+    for (var cur = host.parentNode; cur && isHtmlElement(cur); cur = cur.parentNode) {
+        if (cur.contentEditable == "false") {
+            break;
+        }
+        if (cur.contentEditable == "true" || cur.contentEditable == "plaintext-only") {
+            outer = cur;
+        }
+    }
+    return outer.contentEditable == "plaintext-only";
 }
 
 // "Two nodes are in the same editing host if the editing host of the first is

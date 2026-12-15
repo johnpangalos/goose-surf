@@ -43,6 +43,8 @@ export class Frame {
   #windows = new Map(); // window number -> page the document opened
   #sockets = new Sockets();
   #streams = new Map(); // fetch number -> controller of a response still arriving
+  #sightChildren = new Set();
+  #sightOn = false;
   #closed = false;
 
   // `place`: where documents of the parent's origin go in its engine
@@ -231,12 +233,16 @@ export class Frame {
     this.#streams.clear();
     this.#imageResponse = null;
     this.#sockets.drop();
+    this.#sightOn = false;
+    this.#sightChildren.clear();
+    this.parent?.setChildSight(this.key, false);
     for (const w of this.workers.values()) w.close();
     this.workers.clear();
     for (const c of [...this.children.values()]) this.#remove(c, reason);
   }
   #remove(child, reason) {
     this.children.delete(child.key);
+    this.setChildSight(child.key, false);
     child.close(reason);
     if (reason === 'page closed') return;
     this.page.dropContexts(child);
@@ -394,6 +400,11 @@ export class Frame {
         break;
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
       case 'frameSight': this.children.get(data.key)?.updateSight(data); break;
+      case 'watchSight': {
+        this.#sightOn = !!data.on;
+        this.parent?.setChildSight(this.key, this.#sightOn || this.#sightChildren.size > 0);
+        break;
+      }
       case 'focus': page.focusFrame(this); break;
       case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
       case 'blobURL': page.context.blobURL(this.engine,this.origin,data); break;
@@ -539,6 +550,12 @@ export class Frame {
   resize({ width, height, zoom, hidden }) {
     this.size = { width, height, zoom, hidden };
     if (this.engine && this.base) this.call('Emulation.setDeviceMetricsOverride', this.#metrics()).catch(() => {});
+  }
+  setChildSight(key, on) {
+    const had = this.#sightChildren.has(key);
+    if (on) this.#sightChildren.add(key); else this.#sightChildren.delete(key);
+    if (had !== on && this.engine && this.base) this.hook('watchFrameSight', { key, on }).catch(() => {});
+    this.parent?.setChildSight(this.key, this.#sightOn || this.#sightChildren.size > 0);
   }
   updateSight(data) {
     const sameOrigin = !this.main && !this.opaque && !this.parent?.opaque && this.origin !== 'null' && this.origin === this.parent?.origin;
@@ -803,6 +820,7 @@ export class Frame {
   // Replaces the document.
   commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false }) {
     const { page } = this;
+    this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
     if (this.watchSwap && this.engine && !keep) {
       this.watchSwap = false;
@@ -884,7 +902,6 @@ export class Frame {
     page.watchScripts(this);
     page.watchStyles(this);
     page.watchDom(this);
-    if (this.sight) this.updateSight(this.sight);
     if (this.main) page.infoChanged();
   }
   #sameDocument(url, how, delta, position) {

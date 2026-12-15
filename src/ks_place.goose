@@ -1164,7 +1164,7 @@ fn anchor_match_fn(es: const Es&, pos: i64, hi: i64) -> i64 {
     return 0;
 }
 // Recursively resolve anchor() and anchor-size() inside es.units[lo..hi], appending to out.
-recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, out: u16[>..]&) -> bool {
+recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, out: u16[>..]&, flip_frac: bool = false) -> bool {
     var i = lo;
     while i < hi {
         let prev_ok = i == lo || !is_css_ident(es.units[i - 1] as i64);
@@ -1188,13 +1188,22 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
         let tend = es.vt.len;
         var aname: i64 = -1;
         var kw: i64 = -1;
-        var pct = -1.0;
+        var pct = 0.0;
+        var has_pct = false;
         var bad = false;
         for ti in mark..tend {
             let tok = es.vt[ti];
             if tok.t == VT_IDENT && str_starts_ascii(es, tok.s, "--") { if aname >= 0 { bad = true; } aname = tok.s; }
-            else if tok.t == VT_IDENT { if kw >= 0 || pct >= 0.0 { bad = true; } kw = tok.s; }
-            else if tok.t == VT_DIM && tok.s == U_PCT && kind == 1 { if kw >= 0 || pct >= 0.0 { bad = true; } pct = tok.a / 100.0; }
+            else if tok.t == VT_IDENT { if kw >= 0 || has_pct { bad = true; } kw = tok.s; }
+            else if tok.t == VT_DIM && tok.s == U_PCT && kind == 1 { if kw >= 0 || has_pct { bad = true; } pct = tok.a / 100.0; has_pct = true; }
+            else if tok.t == VT_FUNC && css_is_math(es, tok.s) && kind == 1 {
+                if kw >= 0 || has_pct { bad = true; }
+                else {
+                    es.cx_st = st; es.cx_lh = st; es.cx_zoom = st_zoom(es, st); es.cx_node = es.styles[st].node;
+                    let v = css_calc_tok(es, tok, s_fs(es, st), 100.0);
+                    if v - v != 0.0 { bad = true; } else { pct = v / 100.0; has_pct = true; }
+                }
+            }
             else { bad = true; }
         }
         es.vt.resize(mark);
@@ -1214,24 +1223,27 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
                 if kind == 1 {
                     let horiz = prop == X_LEFT || prop == X_RIGHT;
                     var frac = pct;
-                    if frac < 0.0 && kw >= 0 {
+                    var has_frac = has_pct;
+                    var is_rel_kw = false;
+                    if !has_frac && kw >= 0 {
                         if horiz {
-                            if str_eq_ascii(es, kw, "left") { frac = 0.0; }
-                            else if str_eq_ascii(es, kw, "right") { frac = 1.0; }
-                            else if str_eq_ascii(es, kw, "center") { frac = 0.5; }
-                            else if str_eq_ascii(es, kw, "start") || str_eq_ascii(es, kw, "self-start") { frac = if rtl { 1.0 } else { 0.0 }; }
-                            else if str_eq_ascii(es, kw, "end") || str_eq_ascii(es, kw, "self-end") { frac = if rtl { 0.0 } else { 1.0 }; }
-                            else if str_eq_ascii(es, kw, "inside") { frac = if prop == X_LEFT { 0.0 } else { 1.0 }; }
-                            else if str_eq_ascii(es, kw, "outside") { frac = if prop == X_LEFT { 1.0 } else { 0.0 }; }
+                            if str_eq_ascii(es, kw, "left") { frac = 0.0; has_frac = true; }
+                            else if str_eq_ascii(es, kw, "right") { frac = 1.0; has_frac = true; }
+                            else if str_eq_ascii(es, kw, "center") { frac = 0.5; has_frac = true; }
+                            else if str_eq_ascii(es, kw, "start") || str_eq_ascii(es, kw, "self-start") { frac = if rtl { 1.0 } else { 0.0 }; has_frac = true; }
+                            else if str_eq_ascii(es, kw, "end") || str_eq_ascii(es, kw, "self-end") { frac = if rtl { 0.0 } else { 1.0 }; has_frac = true; }
+                            else if str_eq_ascii(es, kw, "inside") { frac = if prop == X_LEFT { 0.0 } else { 1.0 }; has_frac = true; is_rel_kw = true; }
+                            else if str_eq_ascii(es, kw, "outside") { frac = if prop == X_LEFT { 1.0 } else { 0.0 }; has_frac = true; is_rel_kw = true; }
                         } else {
-                            if str_eq_ascii(es, kw, "top") || str_eq_ascii(es, kw, "start") || str_eq_ascii(es, kw, "self-start") { frac = 0.0; }
-                            else if str_eq_ascii(es, kw, "bottom") || str_eq_ascii(es, kw, "end") || str_eq_ascii(es, kw, "self-end") { frac = 1.0; }
-                            else if str_eq_ascii(es, kw, "center") { frac = 0.5; }
-                            else if str_eq_ascii(es, kw, "inside") { frac = if prop == X_TOP { 0.0 } else { 1.0 }; }
-                            else if str_eq_ascii(es, kw, "outside") { frac = if prop == X_TOP { 1.0 } else { 0.0 }; }
+                            if str_eq_ascii(es, kw, "top") || str_eq_ascii(es, kw, "start") || str_eq_ascii(es, kw, "self-start") { frac = 0.0; has_frac = true; }
+                            else if str_eq_ascii(es, kw, "bottom") || str_eq_ascii(es, kw, "end") || str_eq_ascii(es, kw, "self-end") { frac = 1.0; has_frac = true; }
+                            else if str_eq_ascii(es, kw, "center") { frac = 0.5; has_frac = true; }
+                            else if str_eq_ascii(es, kw, "inside") { frac = if prop == X_TOP { 0.0 } else { 1.0 }; has_frac = true; is_rel_kw = true; }
+                            else if str_eq_ascii(es, kw, "outside") { frac = if prop == X_TOP { 1.0 } else { 0.0 }; has_frac = true; is_rel_kw = true; }
                         }
                     }
-                    if frac >= 0.0 {
+                    if has_frac {
+                        if flip_frac && !is_rel_kw { frac = 1.0 - frac; }
                         if horiz {
                             let edge = ax.ax + ax.w * frac;
                             px = if prop == X_LEFT { edge - x0 } else { x0 + cw - edge };
@@ -1261,22 +1273,22 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
             anchor_append_px(es, out, px);
         } else {
             if comma < 0 { return false; }
-            if !anchor_subst(es, c, cb, st, prop, comma + 1, close, x0, y0, cw, ch, rtl, out) { return false; }
+            if !anchor_subst(es, c, cb, st, prop, comma + 1, close, x0, y0, cw, ch, rtl, out, flip_frac) { return false; }
         }
         i = close + 1;
     }
     return true;
 }
-fn anchor_subst_str(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool) -> i64, bool {
+fn anchor_subst_str(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, flip_frac: bool = false) -> i64, bool {
     var out: u16[>..] = [];
-    if !anchor_subst(es, c, cb, st, prop, lo, hi, x0, y0, cw, ch, rtl, out) { return -1, false; }
+    if !anchor_subst(es, c, cb, st, prop, lo, hi, x0, y0, cw, ch, rtl, out, flip_frac) { return -1, false; }
     let u0 = es.units.len;
     for k in out.len { es.units.push(out[k]); }
     return str_from_tail(es, u0), true;
 }
-fn anchor_eval_len(es: Es&, c: i64, cb: i64, st: i64, prop: i64, v: CVal, base: f64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool) -> f64, bool, i64 {
+fn anchor_eval_len(es: Es&, c: i64, cb: i64, st: i64, prop: i64, v: CVal, base: f64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, flip_frac: bool = false) -> f64, bool, i64 {
     let s = es.strs[v.s];
-    let sub, ok = anchor_subst_str(es, c, cb, st, prop, s.start, s.start + s.len, x0, y0, cw, ch, rtl);
+    let sub, ok = anchor_subst_str(es, c, cb, st, prop, s.start, s.start + s.len, x0, y0, cw, ch, rtl, flip_frac);
     if !ok || sub < 0 { return 0.0, true, -1; }
     let ss = es.strs[sub];
     let mark = es.vt.len;
@@ -1399,13 +1411,11 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     if held { ox += es.doc_sx; oy += es.doc_sy; }
     if top_layer { ox = x0; oy = y0; }
     let own = es.boxes[c];
-    var acol = false;
-    var arow = false;
+    var acol = !fixed && cb >= 0 && es.boxes[cb].kind == BX_GRID && es.boxes[c].parent == cb;
+    var arow = acol;
     if !fixed && cb >= 0 && lb_garea(es, own) >= 0 && es.gabs[lb_garea(es, own)].box == cb {
         // in its area of a grid
         let a = es.gabs[lb_garea(es, own)];
-        acol = a.col && es.boxes[c].parent == cb;
-        arow = a.row && es.boxes[c].parent == cb;
         x0 += a.l;
         y0 += a.t;
         cw = max(0.0, cw - a.l - a.r);
@@ -1512,17 +1522,19 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             var cand_flips: i64[>..] = [];
             var cur_name: i64 = -1;
             var cur_flip: i64 = 0;
+            var flip_shift: i64 = 0;
             for i in tmark..tend + 1 {
                 let is_sep = i == tend || (es.vt[i].t == VT_CHAR && es.vt[i].s == ',');
                 if is_sep {
                     if cur_name >= 0 { cand_names.push(cur_name); cand_flips.push(cur_flip); }
-                    cur_name = -1; cur_flip = 0;
+                    cur_name = -1; cur_flip = 0; flip_shift = 0;
                     continue;
                 }
                 let tok = es.vt[i];
                 if tok.t == VT_IDENT && str_starts_ascii(es, tok.s, "--") { cur_name = tok.s; }
-                else if tok.t == VT_IDENT && str_eq_ascii(es, tok.s, "flip-block") { cur_flip |= 1; }
-                else if tok.t == VT_IDENT && str_eq_ascii(es, tok.s, "flip-inline") { cur_flip |= 2; }
+                else if tok.t == VT_IDENT && str_eq_ascii(es, tok.s, "flip-block") && flip_shift < 60 { cur_flip |= 1 << flip_shift; flip_shift += 2; }
+                else if tok.t == VT_IDENT && str_eq_ascii(es, tok.s, "flip-inline") && flip_shift < 60 { cur_flip |= 2 << flip_shift; flip_shift += 2; }
+                else if tok.t == VT_IDENT && str_eq_ascii(es, tok.s, "flip-start") && flip_shift < 60 { cur_flip |= 3 << flip_shift; flip_shift += 2; }
             }
             es.vt.resize(tmark);
             for ci in cand_names.len {
@@ -1539,13 +1551,24 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
                 for j in dmark..es.decls.len {
                     let dl = es.decls[j];
                     var dp = decl_prop(es, st, dl);
-                    if (cflip & 1) != 0 { if dp == X_TOP { dp = X_BOTTOM; } else if dp == X_BOTTOM { dp = X_TOP; } }
-                    if (cflip & 2) != 0 { if dp == X_LEFT { dp = X_RIGHT; } else if dp == X_RIGHT { dp = X_LEFT; } }
+                    var flip_frac = false;
+                    var cf = cflip;
+                    while cf > 0 {
+                        let ft = cf & 3;
+                        cf = cf >> 2;
+                        if ft == 1 { if dp == X_TOP { dp = X_BOTTOM; flip_frac = !flip_frac; } else if dp == X_BOTTOM { dp = X_TOP; flip_frac = !flip_frac; } }
+                        else if ft == 2 { if dp == X_LEFT { dp = X_RIGHT; flip_frac = !flip_frac; } else if dp == X_RIGHT { dp = X_LEFT; flip_frac = !flip_frac; } }
+                        else if ft == 3 {
+                            if dp == X_LEFT { dp = X_TOP; } else if dp == X_TOP { dp = X_LEFT; }
+                            else if dp == X_RIGHT { dp = X_BOTTOM; } else if dp == X_BOTTOM { dp = X_RIGHT; }
+                            else if dp == X_WIDTH { dp = X_HEIGHT; } else if dp == X_HEIGHT { dp = X_WIDTH; }
+                        }
+                    }
                     let base2 = if dp == X_LEFT || dp == X_RIGHT || dp == X_WIDTH { cw } else { ch };
-                    if dp == X_LEFT { if dl.v.k == CV_KW && dl.v.s == W_AUTO { l2 = 0.0; la2 = true; } else if dl.v.k == CV_ANCHOR { let vv, va, _s = anchor_eval_len(es, c, kcb, st, dp, dl.v, base2, x0, y0, cw, ch, rtl); l2 = vv; la2 = va; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, cw); l2 = vv; la2 = va; } }
-                    else if dp == X_RIGHT { if dl.v.k == CV_KW && dl.v.s == W_AUTO { r2 = 0.0; ra2 = true; } else if dl.v.k == CV_ANCHOR { let vv, va, _s = anchor_eval_len(es, c, kcb, st, dp, dl.v, base2, x0, y0, cw, ch, rtl); r2 = vv; ra2 = va; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, cw); r2 = vv; ra2 = va; } }
-                    else if dp == X_TOP { if dl.v.k == CV_KW && dl.v.s == W_AUTO { t2 = 0.0; ta2 = true; } else if dl.v.k == CV_ANCHOR { let vv, va, _s = anchor_eval_len(es, c, kcb, st, dp, dl.v, base2, x0, y0, cw, ch, rtl); t2 = vv; ta2 = va; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); t2 = vv; ta2 = va; } }
-                    else if dp == X_BOTTOM { if dl.v.k == CV_KW && dl.v.s == W_AUTO { d2 = 0.0; ba2 = true; } else if dl.v.k == CV_ANCHOR { let vv, va, _s = anchor_eval_len(es, c, kcb, st, dp, dl.v, base2, x0, y0, cw, ch, rtl); d2 = vv; ba2 = va; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); d2 = vv; ba2 = va; } }
+                    if dp == X_LEFT { if dl.v.k == CV_KW && dl.v.s == W_AUTO { l2 = 0.0; la2 = true; } else if dl.v.k == CV_ANCHOR { let vv, va, _s = anchor_eval_len(es, c, kcb, st, dp, dl.v, base2, x0, y0, cw, ch, rtl, flip_frac); l2 = vv; la2 = va; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, cw); l2 = vv; la2 = va; } }
+                    else if dp == X_RIGHT { if dl.v.k == CV_KW && dl.v.s == W_AUTO { r2 = 0.0; ra2 = true; } else if dl.v.k == CV_ANCHOR { let vv, va, _s = anchor_eval_len(es, c, kcb, st, dp, dl.v, base2, x0, y0, cw, ch, rtl, flip_frac); r2 = vv; ra2 = va; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, cw); r2 = vv; ra2 = va; } }
+                    else if dp == X_TOP { if dl.v.k == CV_KW && dl.v.s == W_AUTO { t2 = 0.0; ta2 = true; } else if dl.v.k == CV_ANCHOR { let vv, va, _s = anchor_eval_len(es, c, kcb, st, dp, dl.v, base2, x0, y0, cw, ch, rtl, flip_frac); t2 = vv; ta2 = va; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); t2 = vv; ta2 = va; } }
+                    else if dp == X_BOTTOM { if dl.v.k == CV_KW && dl.v.s == W_AUTO { d2 = 0.0; ba2 = true; } else if dl.v.k == CV_ANCHOR { let vv, va, _s = anchor_eval_len(es, c, kcb, st, dp, dl.v, base2, x0, y0, cw, ch, rtl, flip_frac); d2 = vv; ba2 = va; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); d2 = vv; ba2 = va; } }
                     else if dp == X_WIDTH { let vv, va = anchor_resolve_cval(es, st, dl.v, cw); if !va { w2 = vv; resized = true; } }
                     else if dp == X_HEIGHT { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); if !va { h2 = vv; resized = true; } }
                 }

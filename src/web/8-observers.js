@@ -17,7 +17,7 @@ K.settled = () => {
   try { settledFrames(); } finally { resetTimeline(); }
   if (scrollDirty) flushHistoryScroll();
   if (K.syncGL) K.syncGL();
-  if ((!K.lastMouse && !K.anchoring && !sizeWatchers.size && !sightWatchers.size && !(K.hasFrames && K.hasFrames())) || !G.document) return;
+  if ((!K.lastMouse && !K.anchoring && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames())) || !G.document) return;
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.
   const version = $.renderVersion(true);
@@ -148,10 +148,11 @@ class IntersectionObserver {
     if (this[WATCH].on.has(target)) return;
     this[WATCH].on.set(target, { step: -1, seen: false, at: -Infinity });
     sightWatchers.add(this);
+    syncSightDemand();
     K.frameSoon();
   }
-  unobserve(target) { need(1, arguments, "'unobserve' on 'IntersectionObserver'"); elementArg(target, "'unobserve' on 'IntersectionObserver'"); this[WATCH].on.delete(target); if (!this[WATCH].on.size) sightWatchers.delete(this); }
-  disconnect() { this[WATCH].on.clear(); sightWatchers.delete(this); }
+  unobserve(target) { need(1, arguments, "'unobserve' on 'IntersectionObserver'"); elementArg(target, "'unobserve' on 'IntersectionObserver'"); this[WATCH].on.delete(target); if (!this[WATCH].on.size) { sightWatchers.delete(this); syncSightDemand(); } }
+  disconnect() { this[WATCH].on.clear(); sightWatchers.delete(this); syncSightDemand(); }
   takeRecords() { const w = this[WATCH], q = w.queue; w.queue = []; return q; }
 }
 tag(IntersectionObserver, 'IntersectionObserver');
@@ -485,12 +486,19 @@ const occluderRectsFor = (target, boxOnly = false) => {
   return hits;
 };
 
-let parentSight = null;
+let parentSight = null, sightDemand = false;
+const syncSightDemand = () => {
+  const want = sightWatchers.size > 0 || !!(K.hasSightFrames && K.hasSightFrames());
+  if (want === sightDemand) return;
+  sightDemand = want;
+  if (K.isSubframe) $.post('watchSight', JSON.stringify({ on: want }));
+};
+K.syncSightDemand = syncSightDemand;
 const PARENT_SIGHT = $.symbol('parentSight');
 hide(G, PARENT_SIGHT, () => parentSight);
 K.setFrameSight = data => {
   parentSight = data;
-  if (sightWatchers.size || (K.hasFrames && K.hasFrames())) K.frameSoon();
+  if (sightWatchers.size || (K.hasSightFrames && K.hasSightFrames())) K.frameSoon();
 };
 K.frameSightFor = el => {
   const doc = el.ownerDocument, of = doc.compatMode === 'BackCompat' && doc.body || doc.documentElement;

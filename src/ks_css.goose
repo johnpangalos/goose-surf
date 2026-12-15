@@ -3038,6 +3038,7 @@ fn css_media_num(es: Es&, m: i64, n: i64, fk: i64) -> f64, bool {
     if fk == FK_RES {
         if n == 1 && t.t == VT_DIM && css_res_unit(t.s) && t.a >= 0.0 { return css_media_len(es, t), true; }
         if n == 1 && t.t == VT_FUNC && css_is_math(es, t.s) {
+            for i in t.lo..t.hi { if es.units[i] as i64 == '%' { return 0.0, false; } }
             let v = css_value(es, t, 'l');
             if v.k == CV_CALC {
                 es.cx_node = -1; es.cx_st = -1; es.cx_lh = -1; es.cx_zoom = 1.0;
@@ -3342,15 +3343,6 @@ fn unit_ch_of(es: Es&, st: i64, fs: f64) -> f64 {
     return char_adv(es, face, '0') * fs;
 }
 fn unit_ch(es: Es&, fs: f64) -> f64 { return unit_ch_of(es, es.cx_st, fs); }
-fn css_vp(es: const Es&) -> f64, f64 {
-    var w = es.vw;
-    var h = es.vh;
-    if es.root_st >= 0 && es.root_st < es.styles.len {
-        if s_kw(es, es.root_st, X_OVERFLOW_Y) == W_SCROLL { w = max(0.0, w - 15.0); }
-        if s_kw(es, es.root_st, X_OVERFLOW_X) == W_SCROLL { h = max(0.0, h - 15.0); }
-    }
-    return w, h;
-}
 fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
     var v = v0;
     if es.cx_zoom != 1.0 && !(u == U_EM || u == U_CH || u == U_EX || u == U_LH || u == U_CAP || u == U_IC || (u >= U_CQW && u <= U_CQMAX)) {
@@ -3361,16 +3353,15 @@ fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
         U_PX => { return v; },
         U_EM => { return v * fs; },
         U_REM => { return v * es.root_fs; },
-        U_VW => { let vw, _vh = css_vp(es); return v * vw / 100.0; },
-        U_VH => { let _vw, vh = css_vp(es); return v * vh / 100.0; },
+        U_VW => { return v * es.vw / 100.0; },
+        U_VH => { return v * es.vh / 100.0; },
         U_VI, U_VB => {
-            let vw, vh = css_vp(es);
             let vertical = es.cx_st >= 0 && s_kw(es, es.cx_st, X_WRITING_MODE) != W_HORIZONTAL_TB;
-            if (u == U_VI) == vertical { return v * vh / 100.0; }
-            return v * vw / 100.0;
+            if (u == U_VI) == vertical { return v * es.vh / 100.0; }
+            return v * es.vw / 100.0;
         },
-        U_VMIN => { let vw, vh = css_vp(es); return v * min(vw, vh) / 100.0; },
-        U_VMAX => { let vw, vh = css_vp(es); return v * max(vw, vh) / 100.0; },
+        U_VMIN => { return v * min(es.vw, es.vh) / 100.0; },
+        U_VMAX => { return v * max(es.vw, es.vh) / 100.0; },
         U_CH => { return v * unit_ch_of(es, es.cx_st, fs); },
         U_EX => { return v * unit_tall(es, es.cx_st, fs, false); },
         U_PT => { return v * 4.0 / 3.0; },
@@ -7589,6 +7580,21 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     let oy = s_kw(es, st, X_OVERFLOW_Y);
     if ox == W_VISIBLE && oy != W_VISIBLE && oy != W_CLIP { es.cvals[at + X_OVERFLOW_X] = cv_kw(W_AUTO); }
     if oy == W_VISIBLE && ox != W_VISIBLE && ox != W_CLIP { es.cvals[at + X_OVERFLOW_Y] = cv_kw(W_AUTO); }
+    // Resolve text-align: match-parent against the parent's direction and alignment.
+    let ta = s_kw(es, st, X_TEXT_ALIGN);
+    if ta >= 0 && (str_eq_ascii(es, ta, "match-parent") || str_eq_ascii(es, ta, "-webkit-match-parent")) {
+        let pst = es.styles[st].parent;
+        if pst < 0 {
+            es.cvals[at + X_TEXT_ALIGN] = cv_kw(W_START);
+        } else {
+            let pa = s_kw(es, pst, X_TEXT_ALIGN);
+            let prtl = s_kw(es, pst, X_DIRECTION) == W_RTL;
+            let resolved = if pa == W_START { if prtl { W_RIGHT } else { W_LEFT } }
+                else if pa == W_END { if prtl { W_LEFT } else { W_RIGHT } }
+                else { pa };
+            es.cvals[at + X_TEXT_ALIGN] = cv_kw(resolved);
+        }
+    }
     let _n = n;
 }
 fn box_vertical(es: const Es&, st: i64) -> bool { let o = s_kw(es, st, X_BOX_ORIENT); return o >= 0 && (str_eq_ascii(es, o, "vertical") || str_eq_ascii(es, o, "block-axis")); }

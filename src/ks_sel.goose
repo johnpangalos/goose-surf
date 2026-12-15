@@ -1421,6 +1421,13 @@ fn sel_writable(es: Es&, n: i64) -> bool {
     }
     return false;
 }
+fn sel_editing_host(es: Es&, n: i64) -> bool {
+    if n < 0 || es.nodes[n].kind != NK_ELEMENT { return false; }
+    let v = attr_get(es, n, atom(es, "contenteditable"));
+    if v < 0 || str_eq_ascii(es, v, "false") { return false; }
+    let p = es.nodes[n].parent;
+    return p < 0 || es.nodes[p].kind != NK_ELEMENT || !sel_writable(es, p);
+}
 // The form's first submit button, or what starts out chosen.
 fn sel_default(es: Es&, n: i64) -> bool {
     if is_el(es, n, A_OPTION) { return attr_has(es, n, A_SELECTED); }
@@ -1512,7 +1519,7 @@ fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
                 if he >= 0 && str_is_fold(es, he, "content-language") {
                     let ct = attr_get(es, m, a_ct);
                     if ct >= 0 {
-                        let parsed = parse_lang_tag(es, ct, true);
+                        let parsed = parse_lang_tag(es, ct, false);
                         if parsed >= 0 { v = parsed; break; }
                     }
                 }
@@ -1623,7 +1630,7 @@ recursive fn auto_rtl(es: Es&, n: i64) -> bool {
     es.sx_auto_dir = true;
     if is_el(es, n, A_TEXTAREA) || is_el(es, n, A_INPUT_TAG) {
         if is_el(es, n, A_INPUT_TAG) && ((!is_text_control(es, n) && !input_type_is(es, n, "hidden") && !input_type_is(es, n, "submit") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "button")) ||
-            input_type_is(es, n, "number") || input_type_is(es, n, "password") || input_type_is(es, n, "date") || input_type_is(es, n, "month") || input_type_is(es, n, "week") || input_type_is(es, n, "time") || input_type_is(es, n, "datetime-local")) { return false; }
+            input_type_is(es, n, "number") || input_type_is(es, n, "date") || input_type_is(es, n, "month") || input_type_is(es, n, "week") || input_type_is(es, n, "time") || input_type_is(es, n, "datetime-local")) { return false; }
         let v = es.strs[control_value(es, n)];
         return units_dir(es, v.start, v.start + v.len) == 1;
     }

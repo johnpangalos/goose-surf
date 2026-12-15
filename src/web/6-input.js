@@ -1589,13 +1589,14 @@ K.mouse = (p, hosted = false) => {
   }
   K.mx = p.x; K.my = p.y;
 };
+K.wheelNodeRemoved = node => { if (wheelTxn && $.contains(node, wheelTxn.target)) clearWheelTxn(); };
 // CDP can send just one changed contact or a complete set. Keep the hit
 // target from touchstart even if the contact moves over another element.
 const touchEvent = (g, type, t, changed) => {
   const all = Array.from(g.points.values(),q => q.contact);
   return fire(t,new TouchEvent(type,{
     bubbles:true,cancelable:type !== 'touchcancel',composed:true,
-    touches:all,targetTouches:all.filter(c => c.target === t),
+    touches:all,targetTouches:Array.from(g.points.values()).filter(q => q.t === t).map(q => q.contact),
     changedTouches:changed
   }));
 };

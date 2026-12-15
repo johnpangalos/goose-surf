@@ -93,13 +93,16 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
         const m = /\r?\n\r?\n/.exec(s);
         let headText, rest;
         if (m) {
+          if (m[0] !== '\r\n\r\n' && m[0] !== '\n\n') return fail(new Error('Malformed HTTP header terminator'));
           const end = m.index + m[0].length;
           headText = s.slice(0, end);
           rest = buf.subarray(end);
         } else if (eof && s.length && /^HTTP\/\d\.\d\s+\d{3}/i.test(s)) {
+          if (s.includes('\0') || /\r(?!\n)/.test(s)) return fail(new Error('Invalid control byte in HTTP headers'));
           headText = s.endsWith('\n') ? s + '\n' : s + '\r\n\r\n';
           rest = Buffer.alloc(0);
         } else return;
+        if (headText.includes('\0') || /\r(?!\n)/.test(headText)) return fail(new Error('Invalid control byte in HTTP headers'));
         buf = rest;
         const lines = headText.replace(/\r?\n\r?\n$/, '').split(/\r?\n/);
         const statusLine = /^HTTP\/\d\.\d\s+(\d{3})(?:\s+(.*))?$/i.exec(lines[0]);

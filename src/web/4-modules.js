@@ -186,7 +186,15 @@ const loadGraph = async m => {
     for (const [name, dep, imported] of x.exports) if (name !== null) x.names.set(name, dep < 0 ? getters[g++] : imported === null ? () => x.deps[dep].ns : () => x.deps[dep].ns[imported]);
   }
   for (const x of fresh) {
-    for (const [name, dep] of starNames(x, new Set())) if (!x.names.has(name)) x.names.set(name, () => dep.ns[name]);
+    const star = new Map();
+    const AMBIGUOUS = {};
+    for (const [name, dep, origMod, origName] of starNames(x, new Set())) {
+      if (x.names.has(name)) continue;
+      const prev = star.get(name);
+      if (!prev) star.set(name, { dep, origMod, origName });
+      else if (prev !== AMBIGUOUS && (prev.origMod !== origMod || prev.origName !== origName)) star.set(name, AMBIGUOUS);
+    }
+    for (const [name, entry] of star) if (entry !== AMBIGUOUS) x.names.set(name, () => entry.dep.ns[name]);
     for (const [name, get] of [...x.names].sort((a, b) => (a[0] < b[0] ? -1 : 1))) Object.defineProperty(x.ns, name, { get, enumerable: true });
   }
   for (const x of fresh) {
@@ -194,14 +202,29 @@ const loadGraph = async m => {
     Object.preventExtensions(x.ns);
   }
 };
-// [name, module] of everything `export *` brings in.
+// Resolve a direct export name to its originating [module, localName] (for diamond star-export disambiguation).
+const exportOrigin = (m, name, seen = new Set()) => {
+  if (seen.has(m)) return [m, name];
+  seen.add(m);
+  for (const [n, dep, imported] of m.exports) {
+    if (n === name) {
+      if (dep < 0 || imported === null) return [m, name];
+      return exportOrigin(m.deps[dep], imported, seen);
+    }
+  }
+  return [m, name];
+};
+// [name, directDep, origMod, origName] of everything `export *` brings in.
 const starNames = (m, seen) => {
   const out = [];
   seen.add(m);
   for (const [name, dep] of m.exports) if (name === null && !seen.has(m.deps[dep])) {
     const d = m.deps[dep];
-    for (const [n] of d.exports) if (n !== null && n !== 'default') out.push([n, d]);
-    out.push(...starNames(d, seen));
+    for (const [n] of d.exports) if (n !== null && n !== 'default') {
+      const [om, on] = exportOrigin(d, n);
+      out.push([n, d, om, on]);
+    }
+    for (const [n, , om, on] of starNames(d, seen)) out.push([n, d, om, on]);
   }
   return out;
 };

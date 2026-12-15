@@ -182,8 +182,8 @@ el('HTMLImageElement', 'img', 'alt src:u srcset:v sizes useMap:s:usemap crossOri
   get complete() { const i = this[imageInfo]; return !i || i.done; }, get naturalWidth() { const i = this[imageInfo]; return i && i.ok ? i.w : 0; }, get naturalHeight() { const i = this[imageInfo]; return i && i.ok ? i.h : 0; },
   get width() { return imgBoxDim(this, true); }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
   get height() { return imgBoxDim(this, false); }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
-  get x() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); return Math.round(this.getBoundingClientRect().left); },
-  get y() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); return Math.round(this.getBoundingClientRect().top); },
+  get x() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.offset(this, null)[0] / $.zoom(this)); },
+  get y() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.offset(this, null)[1] / $.zoom(this)); },
   get currentSrc() { const i = this[imageInfo]; return (i && i.currentSrc) || ''; },
   decode() {
     const bad = () => new DOMException('The source image cannot be decoded.', 'EncodingError');
@@ -953,10 +953,9 @@ const selected = (s, r, back, ends) => {
   st.r = r;
   st.inlinePosition = null;
   st.back = !!back;
-  st.cross = !!(ends && $.root(ends[0]) !== $.root(ends[2]));
-  st.dir = r && !r.collapsed ? (back ? 'backward' : 'forward') : 'none';
   if (ends) [c.sc, c.so, c.ec, c.eo] = ends;
   else if (r) { const p = r[R]; c.sc = p.sc; c.so = p.so; c.ec = p.ec; c.eo = p.eo; } else { c.sc = c.ec = null; }
+  st.dir = r && (c.sc !== c.ec || c.so !== c.eo) ? (back ? 'backward' : 'forward') : 'none';
   // Track the composed selection endpoints with the same weak records
   // as live ranges, even when the mutation comes from another window.
   if (!was && r) ranges.push(c);
@@ -1255,8 +1254,8 @@ class Selection {
   get isCollapsed() { const r = selRange0(isSelection(this)); return !r || r.collapsed; }
   get rangeCount() { return selRange0(isSelection(this)) ? 1 : 0; }
   get type() { const r = selRange0(isSelection(this)); return r ? (r.collapsed ? 'Caret' : 'Range') : 'None'; }
-  get direction() { const r = selRange0(isSelection(this)); return r && !r.collapsed ? this[SEL].dir : 'none'; }
-  getRangeAt(i) { isSelection(this); need(1, arguments, "'getRangeAt' on 'Selection'"); const r = selRange0(this); if (toULong(i) !== 0 || !r || this[SEL].cross) fail('IndexSizeError', `Failed to execute 'getRangeAt' on 'Selection': ${i} is not a valid index.`); return r; }
+  get direction() { const r = selRange0(isSelection(this)), c = this[SEL].c; return r && (c.sc !== c.ec || c.so !== c.eo) ? this[SEL].dir : 'none'; }
+  getRangeAt(i) { isSelection(this); need(1, arguments, "'getRangeAt' on 'Selection'"); const r = selRange0(this); if (toULong(i) !== 0 || !r) fail('IndexSizeError', `Failed to execute 'getRangeAt' on 'Selection': ${i} is not a valid index.`); return r; }
   addRange(r) { isSelection(this); need(1, arguments, "'addRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'."); if (!selRange0(this) && ours(r.startContainer)) selected(this, r); }
   removeRange(r) { isSelection(this); need(1, arguments, "'removeRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'."); if (selRange0(this) !== r) fail('NotFoundError', 'The given range isn\'t in document.'); selected(this, null); }
   removeAllRanges() { selected(isSelection(this), null); }
