@@ -25,30 +25,33 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `d09afd8` passed **2,750 of 2,808** selected web
-platform tests. It kept all 2,744 passes from `163d648` and gained six
-from text trimming on printed pages, anonymous table cells, Grid shorthand
-and Canvas text metrics. The net gain since `ffafadf` is 29 files.
+The source build at `499faee` passed **2,754 of 2,808** selected web
+platform tests. It kept all 2,750 passes from `d09afd8` and gained four
+from Grid fragmentation, font-relative clips, SVG filters and SVG interfaces.
+The net gain since `ffafadf` is 33 files.
 
-The [case list](docs/rendering-checks.tsv) tracks 131 files across four
+The [case list](docs/rendering-checks.tsv) tracks 131 files across five
 Goose builds and gives the GitHub issue for each outstanding file. The
-other 2,677 files passed on all four builds. Since `8256e85` (2,679 passes),
-72 files started passing, including eight table tests where the runner
+other 2,677 files passed on all five builds. Since `8256e85` (2,679 passes),
+76 files started passing, including eight table tests where the runner
 now checks a second permitted reference at the same pixel thresholds.
 One file stopped passing. Goose and Chromium 159 resume the outer counter
 at 3 in `counter-list-item-2.html`, while the reference expects 2.2.
 
-**58 files remain** across 19 trackers. There were 54 failures, three
+**54 files remain** across 18 trackers. There were 50 failures, three
 errors and one timeout. The largest groups are print
 ([#44](https://github.com/mewhhaha/goose-surf/issues/44), 14), Grid
 ([#36](https://github.com/mewhhaha/goose-surf/issues/36) and
-[#37](https://github.com/mewhhaha/goose-surf/issues/37), 12) and tables
+[#37](https://github.com/mewhhaha/goose-surf/issues/37), 11) and tables
 ([#39](https://github.com/mewhhaha/goose-surf/issues/39), 6).
 
-Chromium 159 passed four of those 58 files in the same runner. They cover
-an SVG backdrop filter, a polygon clip, inherited tab size and mixed Grid
-baselines. The other 54 stay in the totals. A shared failure can have
-different causes in each browser.
+Chromium 159 passed one of those 54 files in the same runner. In
+`tab-size-inheritance-001.html`, both engines put the square 50 px
+from the left edge of the text block. Puppeteer's Chromium used Liberation
+Mono and placed it one pixel higher. Playwright's Chromium and Goose used
+Noto Sans Mono and matched on baseline, line height and tab advance at
+11 font sizes. All 54 files remain in the totals. A shared failure can
+have different causes in each browser.
 
 - The three errors occur in the pinned tests. A missing comma joins two
   ranges in `non-ascii-codepoints.html`. The Typed OM helper rejects
@@ -62,9 +65,18 @@ different causes in each browser.
   difference was a vertical right-to-left item with block-end padding.
   The reference expected a 54 px width and Goose measured 57 px.
 
-The native build passed 271 Playwright feature checks and all 28 rendering
+The native build passed 272 Playwright feature checks and all 28 rendering
 suites against Chromium. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
+
+The SVG interface check went from 1,423 to **1,685 of 1,685** assertions.
+The `svgInterfaces` feature check also verifies live language lists,
+rectangular enclosure, selection across characters and timed opacity
+changes on a paused SVG clock in both Goose and Chromium 159. The timing
+code handles script-started presentation attributes. Automatic scheduling
+of declarative SVG animations, path motion and repeat playback remain
+open. Enclosure checks use bounding boxes. A shadow animation copies the
+source timing and effect when created and does not mirror later changes.
 
 Canvas now computes glyph advances once for caret placement and selection.
 All 64 assertions in the two tentative TextMetrics tests passed. A focused
@@ -121,7 +133,7 @@ These measurements are separate from the 2,808-file score above.
 | Browser | Matching page counts | All pages pixel-identical to reference |
 |---|---:|---:|
 | Goose Surf `163d648` | 11/15 | 0/15 |
-| Goose Surf `d09afd8` | 15/15 | 15/15 |
+| Goose Surf `499faee` | 15/15 | 15/15 |
 | Chromium 159 | 15/15 | 10/15 |
 
 Goose now chooses breaks during layout and repeats table headers and
@@ -592,13 +604,14 @@ KS_HOST=out/ks-serve node tools/bench-browser.mjs goose motion
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium motion
 ```
 
-The WPT runner uses the Node adapter and the same page engine. The two
-remaining files are `/web-animations/idlharness.window.html` (52 failures)
-and `/css/css-transforms/parsing/transform-valid.html` (10). The former
-includes APIs such as grouped effects. The latter expects lowercase
-function names where both browsers serialize names such as `scaleX`.
-The comparison used the failing test names in those two files. The
-benchmark measures callback intervals with synchronous geometry reads.
+The Node adapter uses the same page engine as the native host. At
+`499faee`, the command above selected 124 files. **123 passed**, including
+all 116 expected upstream passes and `transform-valid.html`. The remaining
+file, `/web-animations/idlharness.window.html`, passed 217 of 218 assertions.
+The harness checks `AnimationTimeline.currentTime` against `CSSNumberish`
+without loading the Typed OM IDL that defines this union. Chromium 159
+threw the same exception on that assertion. The motion benchmark measures
+callback intervals with synchronous geometry reads.
 The [screencast check](test/playwright-features.mjs) verifies moving
 pixels in a scaled PNG on both hosts and Chromium. It also checks that
 the Goose host ignores stale acknowledgements and stops sending frames.
@@ -607,9 +620,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `d09afd8` the scripted 500-row page took **13.09 ms** and
-**23.60 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
+At `499faee` the scripted 500-row page took **20.89 ms** and
+**23.50 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -684,13 +697,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `d09afd8` was measured on 2026-12-15.
+Goose Surf `499faee` was measured on 2026-12-15.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 7.8 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 4.8 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.40 ms | 4.15 ms | 28.36 MiB |
+| Goose Surf | 179 | 60.06 | 19.16 ms | 4.75 ms | 28.58 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -726,16 +739,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `d09afd8` includes the engine, native host,
+for each browser. Goose Surf `499faee` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.77 | 280.23 | 272.49 |
-| With libraries linked to the executables | 30.92 | 298.49 | 275.45 |
-| With service libraries too | 82.45 | 298.49 | 275.45 |
+| Browser runtime | 12.78 | 280.23 | 272.49 |
+| With libraries linked to the executables | 30.93 | 298.49 | 275.45 |
+| With service libraries too | 82.46 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
