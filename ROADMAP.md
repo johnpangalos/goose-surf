@@ -23,6 +23,46 @@ check the native browser and a same-origin frame with
 KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-features.mjs trialActions
 ```
 
+## Rendering and JavaScript after alpha 2
+
+The source build at `ffafadf` passed **2,721 of 2,808** selected web
+platform tests, up from 2,679 at `8256e85`. This selection covers the
+rendering cases under investigation and related directories. The
+[case list](docs/rendering-checks.tsv) records the 130 cases we started
+with and the one additional file that changed. The other 2,677 files
+passed on both builds.
+
+- Engine changes accounted for 35 new passes. They cover interrupted inline
+  boxes, list markers and counters, column positioning, white space, SVG
+  image loading and canvas text bounds.
+- Eight table tests match a second reference image allowed by the test.
+  The runner now checks every allowed match with the same pixel thresholds.
+- One nested list now resumes the outer counter at 3, as Chromium 159 does.
+  The reference for `counter-list-item-2.html` expects 2.2, so the file
+  counts as a regression.
+- Of the 87 outstanding files, 83 failed, three reported errors and one
+  timed out. The largest groups are Grid (13), fragmentation (13) and
+  CSS positioning (8). Canvas caret and selection measurements still differ
+  for some emoji and mixed-direction text.
+
+The native build passed 270 Playwright feature checks. The
+[paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
+show where the faster interpreter helped and how much memory it used.
+
+To repeat the rendering selection with the Node host and the pinned
+[web platform test setup](#web-platform-baseline), run the following
+from the repository root.
+
+```sh
+ONCE=1 WORKERS=5 TIMEOUT=31000 RESULTS="$PWD/out/rendering-checks.json" \
+  node test/wpt-suite.mjs --list \
+  /html/canvas/element/text/ /html/canvas/element/fill-and-stroke-styles/ \
+  /svg/ /css/CSS2/normal-flow/ /css/CSS2/tables/ /css/css-lists/ \
+  /css/css-position/ /css/css-grid/ /css/css-text/ /css/css-ui/ \
+  /css/css-break/ /css/css-borders/ /css/css-backgrounds/ \
+  $(tail -n +2 docs/rendering-checks.tsv | cut -f1)
+```
+
 ## Acceptance record
 
 | Area | Verified result | Evidence |
@@ -464,9 +504,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `a994899` the scripted 500-row page took **28.15 ms** and
-**23.90 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on the JavaScript computation. See the [complete table](docs/benchmarks.md#chart-data)
+At `3b59975` the scripted 500-row page took **23.99 ms** and
+**23.30 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -541,14 +581,14 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-We tested Goose Surf `a994899`, Chromium 159 and Kitesurf on one shared
+We tested Goose Surf `3b59975`, Chromium 159 and Kitesurf on one shared
 Linux machine on 2026-12-15, rotating browser order between trials.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 59.92 | 20.77 ms | 6.27 ms | 28.37 MiB |
-| Chromium 159 | 179 | 60.06 | 20.00 ms | 4.69 ms | 181.25 MiB |
-| Kitesurf | 180 | 62.54 | 19.36 ms | 5.93 ms | 687.32 MiB |
+| Goose Surf | 179 | 60.07 | 18.21 ms | 3.96 ms | 28.28 MiB |
+| Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
+| Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
 <!-- /benchmarks:live -->
 
@@ -582,16 +622,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `a994899` includes the engine, native host,
+for each browser. Goose Surf `3b59975` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.52 | 280.23 | 272.49 |
-| With libraries linked to the executables | 30.67 | 298.49 | 275.45 |
-| With service libraries too | 82.20 | 298.49 | 275.45 |
+| Browser runtime | 12.58 | 280.23 | 272.49 |
+| With libraries linked to the executables | 30.73 | 298.49 | 275.45 |
+| With service libraries too | 82.26 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
