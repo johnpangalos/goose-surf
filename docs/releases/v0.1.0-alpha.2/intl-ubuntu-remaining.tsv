@@ -1,0 +1,5 @@
+test262	result
+intl402/Intl/getCanonicalLocales/unicode-ext-canonicalize-timezone.js	FAIL
+intl402/Intl/supportedValuesOf/numberingSystems-with-simple-digit-mappings.js	FAIL
+intl402/NumberFormat/prototype/format/numbering-systems.js	FAIL
+intl402/NumberFormat/prototype/format/useGrouping-extended-en-IN.js	FAIL

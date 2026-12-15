@@ -1,0 +1,21 @@
+path	first	comparison	followUp
+/dom/events/shadow-relatedTarget.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/fetch/orb/tentative/unknown-mime-type.sub.any.html	FAIL	Node 24.19.0 targeted run	FAIL
+/fetch/orb/tentative/unknown-mime-type.sub.any.worker.html	FAIL	Node 24.19.0 targeted run	FAIL
+/html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html	FAIL	Node 24.19.0 targeted run	PASS
+/selection/caret/editing-host-has-only-invisible-br.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/uievents/textInput/backspace.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/uievents/textInput/basic.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/url/a-element-origin-xhtml.xhtml	FAIL	Node 26.14.0 URL comparison	PASS
+/url/a-element-origin.html	FAIL	Node 26.14.0 URL comparison	PASS
+/url/a-element-xhtml.xhtml	FAIL	Node 26.14.0 URL comparison	PASS
+/url/a-element.html	FAIL	Node 26.14.0 URL comparison	PASS
+/url/toascii.window.html	FAIL	Node 26.14.0 URL comparison	PASS
+/url/url-constructor.any.html	FAIL	Node 26.14.0 URL comparison	PASS
+/url/url-constructor.any.worker.html?exclude=(file|javascript|mailto)	FAIL	Node 26.14.0 URL comparison	PASS
+/url/url-constructor.any.worker.html?include=file	FAIL	Node 26.14.0 URL comparison	PASS
+/url/url-origin.any.html	FAIL	Node 26.14.0 URL comparison	PASS
+/url/url-origin.any.worker.html	FAIL	Node 26.14.0 URL comparison	PASS
+/url/url-setters-a-area.window.html	FAIL	Node 26.14.0 URL comparison	PASS
+/url/url-setters.any.html	FAIL	Node 26.14.0 URL comparison	PASS
+/url/url-setters.any.worker.html?exclude=(file|javascript|mailto)	FAIL	Node 26.14.0 URL comparison	PASS

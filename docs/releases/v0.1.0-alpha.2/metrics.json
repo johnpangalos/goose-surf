@@ -1,21 +1,24 @@
 {
   "version": "v0.1.0-alpha.2",
-  "engine": "d7d6cfe36e181053a893d157b4a732f20dd82d9c",
-  "benchmarks": "ded8e76751ea60aa930cb6597b620fe45ed4bafb",
+  "engine": "c95f271d43d821e55cc06276db082c476c8a9035",
+  "benchmarks": "2197cca9e7828a15bad3bf475109dbf16dc97b30",
   "measured": "2026-12-15",
   "scope": "Trusted local fixtures on Linux x86-64",
   "packages": {
     "linux-x64": {
       "testedOn": "CachyOS",
       "libraries": "libsoup 3.8.1, ICU 78, OpenSSL 4",
-      "installedBytes": 13118094,
-      "manifestSha256": "71e3094bf06f7a3ae4c48b449cca12b8f01a6148a01a489a94641e005fff5eb5",
+      "installedBytes": 13122190,
+      "manifestSha256": "3e03c4a11e09e4210faf4f8596bfb37007710514e775ee92fb3af4a2c5c37a61",
       "nativeFeatures": {
         "passed": 269,
         "total": 269
       },
-      "localApps": null,
-      "localAppsNote": "Private external app fixtures are outside this repository and were not run in this build verification.",
+      "localApps": {
+        "total": 7,
+        "passed": 7,
+        "stableCaptures": 14
+      },
       "checks": [
         "example screenshot",
         "origin restrictions",
@@ -23,26 +26,33 @@
         "target startup, filters and worker debugger",
         "service worker lifetime",
         "Playwright and Puppeteer todo examples"
-      ]
+      ],
+      "engineSha256": "79b816a83db759904d4e898a209a3888d7bf89ac5bce30e112bbb38cbe7a933e",
+      "hostSha256": "ec1a8fbb4b9f7d566c0ac577a60cb8efd64a2d6e2da04dc4e526cb20c5699012"
     },
     "ubuntu-24.04-x64": {
       "testedOn": "Ubuntu 24.04",
       "libraries": "libsoup 3.4.4, ICU 74, OpenSSL 3",
       "installedBytes": 13052645,
-      "manifestSha256": "5a2230866dc8a8778839d092daafc4ee9df6c145432b9efcc8af291db0484db9",
+      "manifestSha256": "4404800e141e47049690ff501621d61d005bf6cf2850a024d1160028a5b1613f",
       "nativeFeatures": {
         "passed": 269,
         "total": 269
       },
-      "localApps": null,
-      "localAppsNote": "Private external app fixtures are outside this repository and were not run in this build verification.",
+      "localApps": {
+        "total": 7,
+        "passed": 7,
+        "stableCaptures": 14
+      },
       "checks": [
         "example screenshot",
         "origin restrictions",
         "native limits and recovery",
         "target startup, filters and worker debugger",
         "service worker lifetime"
-      ]
+      ],
+      "engineSha256": "f93741e16829e7406a0db48532e9e8f3ffdb32cee05261da6576b105348c5170",
+      "hostSha256": "8ec9fd511ad52b6a35fa91ba9ea6012e6835ece85a24c1a74df2c089d04932a2"
     }
   },
   "otherChecks": {
@@ -79,7 +89,24 @@
     "selection": "Selected positive synchronous script cases",
     "passed": 1353,
     "total": 1353,
-    "remaining": {}
+    "remaining": {},
+    "source": "scriptw/test262/vendor/test262",
+    "vendorTree": "6a4268a9354a545d41c3b62efebc478ed8c521f4",
+    "ubuntuNative": {
+      "passed": 1349,
+      "total": 1353,
+      "remaining": [
+        "intl402/Intl/getCanonicalLocales/unicode-ext-canonicalize-timezone.js",
+        "intl402/Intl/supportedValuesOf/numberingSystems-with-simple-digit-mappings.js",
+        "intl402/NumberFormat/prototype/format/numbering-systems.js",
+        "intl402/NumberFormat/prototype/format/useGrouping-extended-en-IN.js"
+      ]
+    },
+    "changeFromAlpha1Linux": {
+      "fixedCount": 74,
+      "regressedCount": 0,
+      "stillRemainingCount": 0
+    }
   },
   "puppeteer": {
     "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
@@ -119,6 +146,15 @@
       "bothPass": 345,
       "additionalPasses": 39,
       "remainingUpstreamPasses": 3
+    },
+    "chromiumReference": {
+      "version": "159.0.8154.6",
+      "mode": "Fresh process per spec file",
+      "actual": {
+        "FAIL": 12,
+        "PASS": 384,
+        "SKIP": 26
+      }
     }
   },
   "playwright": {
@@ -129,41 +165,44 @@
     "linuxNative": {
       "total": 2460,
       "actual": {
-        "failed": 10,
-        "passed": 2431,
-        "skipped": 18,
-        "timedOut": 1
+        "failed": 9,
+        "passed": 2433,
+        "skipped": 18
       },
       "upstreamPass": 1884,
       "bothPass": 1884,
-      "additionalPasses": 547,
+      "additionalPasses": 549,
       "remainingUpstreamPasses": 0
     },
     "node": {
       "total": 2460,
       "actual": {
-        "failed": 10,
-        "passed": 2431,
-        "skipped": 18,
-        "timedOut": 1
+        "failed": 9,
+        "passed": 2433,
+        "skipped": 18
       },
       "upstreamPass": 1884,
       "bothPass": 1884,
-      "additionalPasses": 547,
+      "additionalPasses": 549,
       "remainingUpstreamPasses": 0
     },
     "ubuntuNative": {
       "total": 2460,
       "actual": {
-        "failed": 10,
-        "passed": 2431,
-        "skipped": 18,
-        "timedOut": 1
+        "failed": 9,
+        "passed": 2433,
+        "skipped": 18
       },
       "upstreamPass": 1884,
       "bothPass": 1884,
-      "additionalPasses": 547,
+      "additionalPasses": 549,
       "remainingUpstreamPasses": 0
+    },
+    "changeFromAlpha1Linux": {
+      "fixedCount": 114,
+      "regressedCount": 0,
+      "stillRemainingCount": 27,
+      "changedCount": 0
     }
   },
   "performance": {
@@ -174,44 +213,62 @@
     "chromium": "Google Chrome for Testing 159.0.8154.6",
     "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
     "tasks": 24,
-    "fastest": 21,
+    "fastest": 19,
     "lowestPss": 24,
     "slower": [
       {
         "task": "dom",
         "milliseconds": {
-          "goose": 8.13,
+          "goose": 12.42,
           "chromium": 7.95,
           "kitesurf": 199.54
         },
-        "behindFastestMs": 0.18
+        "behindFastestMs": 4.47
+      },
+      {
+        "task": "app",
+        "milliseconds": {
+          "goose": 8.97,
+          "chromium": 8.1,
+          "kitesurf": 167.78
+        },
+        "behindFastestMs": 0.87
+      },
+      {
+        "task": "compute",
+        "milliseconds": {
+          "goose": 10.71,
+          "chromium": 8.03,
+          "kitesurf": 123.4
+        },
+        "behindFastestMs": 2.68
       },
       {
         "task": "wasmValidation",
         "milliseconds": {
-          "goose": 3.38,
+          "goose": 3.98,
           "chromium": 3.74,
           "kitesurf": 3.35
         },
-        "behindFastestMs": 0.03
+        "behindFastestMs": 0.63
       },
       {
         "task": "wasmDecode",
         "milliseconds": {
-          "goose": 4.11,
+          "goose": 4.62,
           "chromium": 3.94,
           "kitesurf": 94.66
         },
-        "behindFastestMs": 0.17
+        "behindFastestMs": 0.68
       }
     ],
     "liveCapture": {
       "goose": {
         "distinct": 179,
-        "fps": 60.05,
-        "p95GapMs": 18.1,
-        "cpuPerDistinctMs": 3.88,
-        "pssMiB": 29.62
+        "fps": 60.08,
+        "p95GapMs": 18.81,
+        "cpuPerDistinctMs": 4.7,
+        "pssMiB": 28.52
       },
       "chromium": {
         "distinct": 179,
@@ -230,8 +287,8 @@
     },
     "script": {
       "goose": {
-        "elapsedMs": 13.63,
-        "pssMiB": 24.93
+        "elapsedMs": 23.28,
+        "pssMiB": 22.77
       },
       "chromium": {
         "elapsedMs": 45.83,
@@ -241,34 +298,38 @@
         "elapsedMs": 215.79,
         "pssMiB": 578.67
       }
-    }
+    },
+    "withAllLibrariesBytes": 86187614
   },
   "wpt": {
     "adapter": "Node host with the packaged Linux page engine",
     "checkout": "ed5a113c628a2fe255aad1861b2b6e6c230b1817",
     "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
-    "workers": 5,
+    "workers": 6,
     "timeoutMs": 31000,
     "firstAttempt": {
       "total": 12862,
       "actual": {
-        "ERROR": 10,
-        "FAIL": 305,
-        "PASS": 12500,
-        "TIMEOUT": 47
+        "PASS": 12473,
+        "FAIL": 330,
+        "TIMEOUT": 49,
+        "ERROR": 10
       },
       "upstreamPass": 9695,
-      "bothPass": 9688,
-      "additionalPasses": 2812,
-      "remainingUpstreamPasses": 7,
+      "bothPass": 9674,
+      "additionalPasses": 2799,
+      "remainingUpstreamPasses": 21,
       "remainingUpstreamByStatus": {
         "ERROR": 3,
-        "FAIL": 2,
-        "TIMEOUT": 2
+        "FAIL": 14,
+        "TIMEOUT": 4
       },
-      "reportedCrash": null
+      "reportedCrash": 0,
+      "lostContext": 3,
+      "retries": 0
     },
     "remainingByDirectory": {
+      "WebCryptoAPI": 4,
       "console": 1,
       "css/CSS2": 17,
       "css/css-backgrounds": 2,
@@ -296,7 +357,7 @@
       "dom/nodes": 3,
       "domparsing": 2,
       "editing": 84,
-      "fetch": 20,
+      "fetch": 25,
       "hr-time": 3,
       "html/browsers": 8,
       "html/canvas": 5,
@@ -304,7 +365,7 @@
       "html/rendering": 2,
       "html/semantics": 38,
       "html/syntax": 1,
-      "html/webappapis": 3,
+      "html/webappapis": 4,
       "input-events": 8,
       "intersection-observer": 1,
       "mimesniff": 2,
@@ -312,11 +373,13 @@
       "payment-request": 1,
       "quirks": 3,
       "sanitizer-api": 1,
-      "selection": 9,
+      "selection": 10,
       "shadow-dom": 1,
+      "streams": 2,
       "svg": 1,
       "touch-events": 1,
       "uievents": 5,
+      "url": 14,
       "wasm/core": 2,
       "wasm/serialization": 1,
       "web-animations": 1,
@@ -327,6 +390,63 @@
       "webmessaging": 4,
       "webnn": 2,
       "websockets": 2
+    },
+    "nativeLoopback": {
+      "platform": "linux-x64",
+      "prefixes": [
+        "/webidl/",
+        "/wai-aria/",
+        "/css/css-syntax/",
+        "/dom/nodes/"
+      ],
+      "workers": 2,
+      "total": 329,
+      "actual": {
+        "PASS": 325,
+        "TIMEOUT": 3,
+        "ERROR": 1
+      },
+      "baselineForSameFiles": {
+        "ERROR": 1,
+        "PASS": 325,
+        "TIMEOUT": 3
+      },
+      "limitations": {
+        "skippedHttpsCount": 1,
+        "unavailableRouting": [
+          "wpt-hosts.mjs DNS override for *.web-platform.test",
+          "self-signed HTTPS bypass"
+        ],
+        "loadingPolicyPreserved": true
+      }
+    },
+    "adapterNodeVersion": "24.19.0",
+    "urlComparison": {
+      "prefix": "/url/",
+      "workers": 2,
+      "total": 62,
+      "linuxNative": {
+        "FAIL": 3,
+        "PASS": 59
+      },
+      "node26_14_0": {
+        "PASS": 62
+      },
+      "baselineNode24_19_0": {
+        "PASS": 48,
+        "FAIL": 14
+      }
+    },
+    "changeFromAlpha1Linux": {
+      "fixedCount": 1051,
+      "regressedCount": 20,
+      "stillRemainingCount": 364,
+      "changedCount": 5
+    },
+    "followUpOfAlpha1Passes": {
+      "node26UrlPasses": 13,
+      "node24TargetedPasses": 5,
+      "stillFailing": 2
     }
   }
 }

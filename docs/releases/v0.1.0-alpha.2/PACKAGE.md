@@ -59,4 +59,4 @@ sudo apt install libsoup-3.0-0 libjson-c5 libbrotli1 libfontconfig1 libicu74 lib
 Font fallback uses Fontconfig. Locale formatting uses ICU, additional
 Web Crypto operations use libcrypto, and WebGL 2 needs EGL, GLES and Mesa.
 If the libraries differ on your distribution,
-[build from source](../../../README.md#build-from-source).
+[build from source](https://github.com/mewhhaha/goose-surf/tree/v0.1.0-alpha.2#build-from-source).

@@ -1,0 +1,423 @@
+test	linux-x64	ubuntu-24.04-x64	node	chromium159	kitesurfExpected
+[click.test] Page.click should click a partially obscured button	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click a rotated button	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click half-offscreen elements	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click links which cause navigation	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click offscreen buttons	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click on a span with an inline element inside	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click on checkbox input and toggle	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click on checkbox label and toggle	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click svg	PASS	PASS	PASS	PASS	FAIL
+[click.test] Page.click should click the button	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click the button after navigation	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click the button if window.Node is removed	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click the button inside an iframe	SKIP	SKIP	SKIP	SKIP	SKIP
+[click.test] Page.click should click the button with deviceScaleFactor set	PASS	PASS	PASS	PASS	FAIL
+[click.test] Page.click should click the button with fixed position inside an iframe	SKIP	SKIP	SKIP	SKIP	SKIP
+[click.test] Page.click should click when one of inline box children is outside of viewport	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should click with disabled javascript	SKIP	SKIP	SKIP	SKIP	SKIP
+[click.test] Page.click should click wrapped links	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should double click the button	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should double multiple times	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should fail to click a missing button	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should fire aux event on middle click	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should fire back click	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should fire contextmenu event on right click	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should fire forward click	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should not hang with touch-enabled viewports	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should not throw UnhandledPromiseRejection when page closes	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should scroll and click the button	PASS	PASS	PASS	PASS	PASS
+[click.test] Page.click should scroll and click with disabled javascript	SKIP	SKIP	SKIP	SKIP	SKIP
+[click.test] Page.click should select the text by triple clicking	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs Custom queries should eval correctly	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Custom queries should eval when both queryOne and queryAll are registered	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Custom queries should register and unregister	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Custom queries should throw with invalid query names	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Custom queries should wait correctly with waitForSelector	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Custom queries should wait correctly with waitForSelector on an element	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Custom queries should work for multiple elements	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Custom queries should work when both queryOne and queryAll are registered	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Custom queries should work with function shorthands	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Element.waitForSelector should wait correctly with waitForSelector and xpath on an element	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs Element.waitForSelector should wait correctly with waitForSelector on an element	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.boundingBox should force a layout	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.boundingBox should handle nested frames	SKIP	SKIP	SKIP	SKIP	SKIP
+[elementhandle.test] ElementHandle specs ElementHandle.boundingBox should return null for invisible elements	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.boundingBox should work	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.boundingBox should work with SVG nodes	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.boxModel should correctly compute box model with offsets	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.boxModel should return null for invisible elements	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.boxModel should work	SKIP	SKIP	SKIP	SKIP	SKIP
+[elementhandle.test] ElementHandle specs ElementHandle.click should not work for TextNodes	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.click should return Point data	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.click should throw for <br> elements	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.click should throw for detached nodes	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.click should throw for hidden nodes	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.click should throw for recursively hidden nodes	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.click should work	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.click should work for Shadow DOM v1	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.clickablePoint should not work if the click box is not visible	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.clickablePoint should not work if the click box is not visible due to the iframe	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.clickablePoint should work	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.clickablePoint should work for iframes	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.contentFrame should work	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.dispose should dispose cached isolated handler	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.hover should work	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.isIntersectingViewport should work	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.isIntersectingViewport should work with svg elements	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.isIntersectingViewport should work with threshold	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.isIntersectingViewport should work with threshold of 1	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.isVisible and ElementHandle.isHidden should not throw for a detached text node with no parent element	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.isVisible and ElementHandle.isHidden should use the shadow host for a text node placed directly in a shadow root	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.isVisible and ElementHandle.isHidden should work	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.move should work	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.toElement should work	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle.touchEnd should work	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.touchMove should work	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.touchMove should work with a pre-existing Touch	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.touchStart should work	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle.touchStart should work with the returned Touch	PASS	PASS	PASS	PASS	FAIL
+[elementhandle.test] ElementHandle specs ElementHandle[Symbol.asyncDispose] should work	PASS	PASS	PASS	PASS	PASS
+[elementhandle.test] ElementHandle specs ElementHandle[Symbol.dispose] should work	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Frame.evaluate should execute after cross-site navigation	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Frame.evaluate should have correct execution contexts	SKIP	SKIP	SKIP	SKIP	SKIP
+[evaluation.test] Evaluation specs Frame.evaluate should have different execution contexts	SKIP	SKIP	SKIP	SKIP	SKIP
+[evaluation.test] Evaluation specs Page.evaluate should accept "null" as one of multiple parameters	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should accept a string	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should accept a string with comments	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should accept a string with semi colons	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should accept element handle as an argument	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should await promise	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should evaluate in the page context	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should modify global environment	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should not throw an error when evaluation does a navigation	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should properly serialize null fields	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should reject promise with exception	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should replace symbols with undefined	FAIL	FAIL	FAIL	FAIL	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should return -0	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should return -Infinity	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should return BigInt	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should return Infinity	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should return NaN	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should return RegEx	FAIL	FAIL	FAIL	FAIL	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should return complex objects	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should return promise as empty object	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should return properly serialize objects with unknown type fields	FAIL	FAIL	FAIL	FAIL	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should return undefined for non-serializable objects	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should simulate a user gesture	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should support thrown numbers as error messages	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should support thrown platform objects as error messages	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should support thrown strings as error messages	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should throw error with detailed information on exception inside promise	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should throw if elementHandles are from other frames	SKIP	SKIP	SKIP	SKIP	SKIP
+[evaluation.test] Evaluation specs Page.evaluate should throw if underlying element was disposed	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should throw when evaluation triggers reload	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should transfer -0	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should transfer -Infinity	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should transfer 100Mb of data from page to node.js	SKIP	SKIP	SKIP	SKIP	SKIP
+[evaluation.test] Evaluation specs Page.evaluate should transfer BigInt	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should transfer Infinity	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should transfer NaN	PASS	PASS	PASS	PASS	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should transfer RegEx	FAIL	FAIL	FAIL	FAIL	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should transfer arrays	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should transfer arrays as arrays, not objects	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should work	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should work for circular object	FAIL	FAIL	FAIL	FAIL	FAIL
+[evaluation.test] Evaluation specs Page.evaluate should work from-inside an exposed function	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should work right after framenavigated	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should work with function shorthands	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should work with function shorthands and nested arrow functions	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluate should work with unicode chars	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluateOnNewDocument should evaluate before anything else on the page	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.evaluateOnNewDocument should work with CSP	PASS	PASS	PASS	PASS	PASS
+[evaluation.test] Evaluation specs Page.removeScriptToEvaluateOnNewDocument should remove new document script	SKIP	SKIP	SKIP	SKIP	SKIP
+[injected.test] PuppeteerUtil tests createFunction tests should work	PASS	PASS	PASS	PASS	PASS
+[injected.test] PuppeteerUtil tests should not restart a stopped interval poller after its first predicate await	PASS	PASS	PASS	PASS	PASS
+[injected.test] PuppeteerUtil tests should not restart a stopped mutation poller after its first predicate await	PASS	PASS	PASS	PASS	PASS
+[injected.test] PuppeteerUtil tests should not restart a stopped raf poller after its first predicate await	PASS	PASS	PASS	PASS	PASS
+[injected.test] PuppeteerUtil tests should not start a stopped interval poller	PASS	PASS	PASS	PASS	PASS
+[injected.test] PuppeteerUtil tests should not start a stopped mutation poller	PASS	PASS	PASS	PASS	PASS
+[injected.test] PuppeteerUtil tests should not start a stopped raf poller	PASS	PASS	PASS	PASS	PASS
+[injected.test] PuppeteerUtil tests should work	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.asElement should return ElementHandle for TextNodes	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.asElement should return null for non-elements	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.asElement should work	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.getProperties should return even non-own properties	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.getProperties should work	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.getProperty should work	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.jsonValue should not throw for circular objects	FAIL	FAIL	FAIL	FAIL	PASS
+[jshandle.test] JSHandle JSHandle.jsonValue should work	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.jsonValue should work with dates	FAIL	FAIL	FAIL	FAIL	FAIL
+[jshandle.test] JSHandle JSHandle.jsonValue works with jsonValues that are not objects	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.jsonValue works with jsonValues that are primitives	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.move should work	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.toString should work for complicated objects	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.toString should work for primitives	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle.toString should work with different subtypes	PASS	PASS	PASS	PASS	FAIL
+[jshandle.test] JSHandle JSHandle.toString should work with window subtypes	FAIL	FAIL	FAIL	FAIL	FAIL
+[jshandle.test] JSHandle JSHandle[Symbol.asyncDispose] should work	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle JSHandle[Symbol.dispose] should work	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle Page.evaluateHandle should accept object handle as an argument	PASS	PASS	PASS	PASS	FAIL
+[jshandle.test] JSHandle Page.evaluateHandle should accept object handle to primitive types	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle Page.evaluateHandle should accept object handle to unserializable value	PASS	PASS	PASS	PASS	FAIL
+[jshandle.test] JSHandle Page.evaluateHandle should return the RemoteObject	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle Page.evaluateHandle should use the same JS wrappers	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle Page.evaluateHandle should warn about recursive objects	PASS	PASS	PASS	PASS	PASS
+[jshandle.test] JSHandle Page.evaluateHandle should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator FunctionLocator should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator FunctionLocator should work with actions	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click can be aborted	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should retry clicks on errors	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should time out	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should work for multiple selectors	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should work if multiple conditions are satisfied later	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should work if the element becomes enabled later	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should work if the element becomes visible later	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should work if the element is out of viewport	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.click should work with a OOPIF	SKIP	SKIP	SKIP	SKIP	SKIP
+[locator.test] Locator Locator.click should work with element handles	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should fill readonly color inputs	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should fill readonly range inputs	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should override pre-filled inputs	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should preserve date inputs on rejected values with typing threshold 100	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should preserve number inputs on rejected values with typing threshold 0	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should preserve number inputs on rejected values with typing threshold 100	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should preserve the selection if no option matches the value	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should preserve time inputs on rejected values with typing threshold 100	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should reject <input readonly value="fixed" /> with typing threshold 0	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should reject <input readonly value="fixed" /> with typing threshold 100	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should reject <input type="date" readonly value="2020-01-01" /> with typing threshold 100	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should reject <input type="number" readonly value="7" /> with typing threshold 0	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should reject <input type="number" readonly value="7" /> with typing threshold 100	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should reject <textarea readonly>fixed</textarea> with typing threshold 0	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should reject <textarea readonly>fixed</textarea> with typing threshold 100	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for checkboxes	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for contenteditable	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for custom ARIA checkboxes	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for custom ARIA mixed checkboxes	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for custom ARIA radio buttons	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for custom ARIA switches	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for inputs	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for large text	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for large text in contenteditable	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for non-text inputs	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for pre-filled inputs	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for radio buttons	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for selects	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work for textarea	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work if the input becomes enabled later	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work if the input becomes writable later	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.fill should work with a custom typing threshold	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.hover should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.prototype.clone should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.prototype.clone should work internally with delegated locators	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.prototype.filter should resolve as soon as the predicate matches	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.prototype.map should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.prototype.map should work with expect	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.prototype.map should work with throws	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.prototype.wait should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.prototype.waitHandle should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.race can be aborted	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.race races multiple locators	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.race should not time out when one of the locators matches	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.race should time out when all locators do not match	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator Locator.scroll should work	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator should work with a frame	PASS	PASS	PASS	PASS	PASS
+[locator.test] Locator should work without preconditions	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Frame.goto should navigate subframes	PASS	PASS	PASS	PASS	FAIL
+[navigation.test] navigation Frame.goto should reject when frame detaches	SKIP	SKIP	SKIP	SKIP	SKIP
+[navigation.test] navigation Frame.goto should return matching responses	PASS	PASS	PASS	PASS	FAIL
+[navigation.test] navigation Frame.waitForNavigation should fail when frame detaches	SKIP	SKIP	SKIP	SKIP	SKIP
+[navigation.test] navigation Frame.waitForNavigation should work	SKIP	SKIP	SKIP	SKIP	SKIP
+[navigation.test] navigation Page.goBack should error if no history is found	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goBack should work	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goBack should work with HistoryAPI	PASS	PASS	PASS	PASS	FAIL
+[navigation.test] navigation Page.goto should disable timeout when its set to 0	PASS	PASS	PASS	PASS	FAIL
+[navigation.test] navigation Page.goto should fail when exceeding default maximum navigation timeout	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should fail when exceeding default maximum timeout	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should fail when exceeding maximum navigation timeout	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should fail when main resources failed to load	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should fail when navigating and show the url at the error message	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should fail when navigating to bad SSL	PASS	PASS	PASS	PASS	FAIL
+[navigation.test] navigation Page.goto should fail when navigating to bad SSL after redirects	PASS	PASS	PASS	PASS	FAIL
+[navigation.test] navigation Page.goto should fail when navigating to bad url	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should fail when server returns 204	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should navigate successfully after encountering network error	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should navigate to URL with hash and fire requests without hash	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should navigate to about:blank	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should navigate to dataURL and fire dataURL requests	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should navigate to empty page with domcontentloaded	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should navigate to empty page with networkidle0	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should navigate to empty page with networkidle2	SKIP	SKIP	SKIP	SKIP	SKIP
+[navigation.test] navigation Page.goto should navigate to page with iframe and networkidle0	SKIP	SKIP	SKIP	SKIP	SKIP
+[navigation.test] navigation Page.goto should not leak listeners during bad navigation	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should not leak listeners during navigation	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should not leak listeners during navigation of 11 pages	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should not throw an error for a 404 response with an empty body	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should not throw an error for a 500 response with an empty body	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should prioritize default navigation timeout over default timeout	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should return last response in redirect chain	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should return response when page changes its URL after load	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should return response when page replaces its state during load	SKIP	SKIP	SKIP	SKIP	SKIP
+[navigation.test] navigation Page.goto should send referer	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should send referer policy	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should settle when the page navigates again while loading	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should wait for network idle to succeed navigation	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work when a page redirects on DOMContentLoaded	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work when navigating to 404	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work when navigating to a URL with a client redirect	FAIL	FAIL	FAIL	FAIL	PASS
+[navigation.test] navigation Page.goto should work when navigating to data url	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work when navigating to valid url	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work when page calls history API in beforeunload	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work when reload causes history API in beforeunload	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work with anchor navigation	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work with redirects	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work with self requesting page	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.goto should work with subframes return 204	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.reload should work	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.waitForNavigation should be cancellable	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.waitForNavigation should work	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.waitForNavigation should work when subframe issues window.stop()	SKIP	SKIP	SKIP	SKIP	SKIP
+[navigation.test] navigation Page.waitForNavigation should work with DOM history.back()/history.forward()	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.waitForNavigation should work with both domcontentloaded and load	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.waitForNavigation should work with clicking on anchor links	SKIP	SKIP	SKIP	SKIP	SKIP
+[navigation.test] navigation Page.waitForNavigation should work with history.pushState()	PASS	PASS	PASS	PASS	PASS
+[navigation.test] navigation Page.waitForNavigation should work with history.replaceState()	PASS	PASS	PASS	PASS	PASS
+[navigation.test] with network events disabled "before all" hook for "should work"	FAIL	FAIL	FAIL	FAIL	FAIL
+[queryhandler.test] Query handler tests P selectors should handle escapes	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should match querySelector* ordering	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should not have duplicate elements from selector lists	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work ARIA selectors	SKIP	SKIP	SKIP	SKIP	SKIP
+[queryhandler.test] Query handler tests P selectors should work ARIA selectors with name and role	PASS	PASS	PASS	PASS	FAIL
+[queryhandler.test] Query handler tests P selectors should work ARIA selectors with role	PASS	PASS	PASS	PASS	FAIL
+[queryhandler.test] Query handler tests P selectors should work XPath selectors	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work for ARIA selectors in multiple isolated worlds	SKIP	SKIP	SKIP	SKIP	SKIP
+[queryhandler.test] Query handler tests P selectors should work with :hover	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work with CSS selectors	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work with custom selectors	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work with custom selectors with args	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work with deep combinators	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work with puppeteer pseudo classes	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work with selector lists	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests P selectors should work with text selectors	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Pierce selectors should find all child elements	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Pierce selectors should find all elements in shadow	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Pierce selectors should find first child element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Pierce selectors should find first element in shadow	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in ElementHandles should query existing element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in ElementHandles should return null for non-existing element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should clear caches	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should not query radio	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should pierce shadow DOM	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should query deeply nested text	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should query existing element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should query inputs	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should query text spanning multiple elements	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should return empty array for non-existing element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should return first element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests Text selectors in Page should return multiple elements	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests XPath selectors in ElementHandles should query existing element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests XPath selectors in ElementHandles should return null for non-existing element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests XPath selectors in Page should query existing element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests XPath selectors in Page should return empty array for non-existing element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests XPath selectors in Page should return first element	PASS	PASS	PASS	PASS	PASS
+[queryhandler.test] Query handler tests XPath selectors in Page should return multiple elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$ should query existing element	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$ should return null for non-existing element	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$$ should query existing elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$$ should return empty array for non-existing elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$$ xpath should query existing element	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$$ xpath should return null for non-existing element	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$$eval should not throw in case of missing selector	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$$eval should retrieve content from subtree	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$$eval should work	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$eval should retrieve content from subtree	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$eval should throw in case of missing selector	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector ElementHandle.$eval should work	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$ should query existing element	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$ should return null for non-existing element	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$ should query existing elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$ should query existing elements without isolation	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$ should return empty array if nothing is found	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$ xpath should query existing element	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$ xpath should return empty array for non-existing element	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$ xpath should return multiple elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$eval should accept ElementHandles as arguments	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$eval should accept extra arguments	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$eval should handle many elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$$eval should work	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$eval should accept ElementHandles as arguments	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$eval should accept arguments	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$eval should throw error if no element is found	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector Page.$eval should work	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector QueryAll $$ should query existing elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector QueryAll $$ should return empty array for non-existing elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector QueryAll $$eval should accept ElementHandles as arguments	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector QueryAll $$eval should accept extra arguments	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector QueryAll $$eval should handle many elements	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector QueryAll $$eval should work	PASS	PASS	PASS	PASS	PASS
+[queryselector.test] querySelector QueryAll should have registered handler	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction can start multiple tasks without node warnings	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should accept ElementHandle arguments	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should accept a string	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should be cancellable	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should disable timeout when its set to 0	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should not poll after timing out during 10 poller creation	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should not poll after timing out during mutation poller creation	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should not poll after timing out during raf poller creation	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should poll on interval	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should poll on mutation	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should poll on mutation async	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should poll on raf	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should poll on raf async	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should respect default timeout	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should respect timeout	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should return the success value as a JSHandle	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should return the window as a success value	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should survive cross-process navigation	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should survive navigations	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should throw negative polling interval	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should work when resolved right before execution context disposal	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForFunction should work with strict CSP policy	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector Page.waitForSelector is shortcut for main frame	SKIP	SKIP	SKIP	SKIP	SKIP
+[waittask.test] waittask specs Frame.waitForSelector should be cancellable	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should have an error message specifically for awaiting an element to be hidden	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should have correct stack trace for timeout	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should immediately resolve promise if node exists	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should resolve promise when node is added	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should respect timeout	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should respond to node attribute mutation	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should return null if waiting to hide non-existing element	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should return the element handle	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should run in specified frame	SKIP	SKIP	SKIP	SKIP	SKIP
+[waittask.test] waittask specs Frame.waitForSelector should survive cross-process navigation	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should throw when frame is detached	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be hidden (bounding box)	SKIP	SKIP	SKIP	SKIP	SKIP
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be hidden (display)	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be hidden (removal)	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be hidden (visibility)	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be visible (bounding box)	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be visible (display)	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be visible (visibility)	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be visible (without DOM mutations)	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should wait for element to be visible recursively	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should work for selector with a pseudo class	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should work when a shadow root is attached to an existing node	FAIL	FAIL	FAIL	FAIL	PASS
+[waittask.test] waittask specs Frame.waitForSelector should work when node is added in a nested shadow root	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should work when node is added in a shadow root	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should work when node is added in a shadow root that predates the wait	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should work when node is added through innerHTML	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector should work with removed MutationObserver	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath hidden should return an empty element handle if the element is found	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath hidden should return null if the element is not found	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath hidden should wait for display: none	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath should allow you to select a text node	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath should allow you to select an element with single slash	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath should respect timeout	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath should return the element handle	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath should run in specified frame	SKIP	SKIP	SKIP	SKIP	SKIP
+[waittask.test] waittask specs Frame.waitForSelector xpath should support some fancy xpath	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs Frame.waitForSelector xpath should throw when frame is detached	PASS	PASS	PASS	PASS	PASS
+[waittask.test] waittask specs protocol timeout should error if underlying protocol command times out with raf polling	FAIL	FAIL	FAIL	FAIL	FAIL

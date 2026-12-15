@@ -84,6 +84,11 @@ def main():
             shutil.copy(ROOT / path, stage / path)
         for path in ("metrics.json", "wpt-remaining.tsv", "playwright-remaining.tsv", "intl-remaining.tsv"):
             shutil.copyfile(release / path, stage / path)
+        # Older releases predate the side-by-side client and host comparisons.
+        for path in ("puppeteer-results.tsv", "wpt-native.tsv", "url-results.tsv",
+                     "wpt-regressions.tsv", "intl-ubuntu-remaining.tsv"):
+            if (release / path).is_file():
+                shutil.copyfile(release / path, stage / path)
         shutil.copyfile(release / "README.md", stage / "SCORECARD.md")
         # The guide lives beside the scorecard in the source tree, but
         # becomes the entry point at the root of the extracted archive.
