@@ -210,7 +210,7 @@ const BK_PSEUDO: i64 = 6;
 const BK_CATCH: i64 = 7;
 const BK_IMPORT: i64 = 8; // the slot holds a module namespace
 
-struct Binding { name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1 }
+struct Binding { name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1, next_bind: i64 = -1 }
 struct Scope {
     parent: i64,
     is_fn: bool,
@@ -229,6 +229,9 @@ struct Scope {
     disp_err: i64 = -1,
     pc_start: i32 = 0,
     pc_end: i32 = -1,
+    first_bind: i64 = -1,
+    last_bind: i64 = -1,
+    next_fscope: i64 = -1,
 }
 struct Target {
     label: i64,       // atom or -1
@@ -249,6 +252,8 @@ struct FnCtx {
     flags: i64,
     class_fields: bool = false,
     inner: i64 = 0,       // functions compiled before this one
+    first_scope: i64 = -1,
+    last_scope: i64 = -1,
 }
 
 root struct Cs {
@@ -388,9 +393,24 @@ fn const_num(c: Cs&, es: Es&, n: f64) -> i64 {
 
 fn push_scope(c: Cs&, is_fn: bool, materialized: bool) -> i64 {
     let id = c.scopes.len;
-    let p0 = if c.fctx.len > 0 { here(c) as i32 } else { 0 };
-    c.scopes.push(Scope { parent: c.cur_scope, is_fn: is_fn, materialized: materialized, first: c.binds.len, nbind: 0, nslots: 0, fctx: c.fctx.len - 1, pc_start: p0, pc_end: -1 });
+    let fi = c.fctx.len - 1;
+    let p0 = if fi >= 0 { here(c) as i32 } else { 0 };
+    c.scopes.push(Scope { parent: c.cur_scope, is_fn: is_fn, materialized: materialized, first: c.binds.len, nbind: 0, nslots: 0, fctx: fi, pc_start: p0, pc_end: -1 });
+    if fi >= 0 {
+        let prev = c.fctx[fi].last_scope;
+        if prev >= 0 { c.scopes[prev].next_fscope = id; } else { c.fctx[fi].first_scope = id; }
+        c.fctx[fi].last_scope = id;
+    }
     c.cur_scope = id;
+    return id;
+}
+fn add_bind(c: Cs&, s: i64, b: Binding) -> i64 {
+    let id = c.binds.len;
+    c.binds.push(b);
+    let prev = c.scopes[s].last_bind;
+    if prev >= 0 { c.binds[prev].next_bind = id; } else { c.scopes[s].first_bind = id; }
+    c.scopes[s].last_bind = id;
+    c.scopes[s].nbind += 1;
     return id;
 }
 fn pop_scope(c: Cs&) {
@@ -402,15 +422,18 @@ fn record_debug_scopes(c: const Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
     let s0 = es.debug_scopes.len;
     let my_fctx = c.scopes[fn_scope].fctx;
     var local_map = dictionary<i64, i64> {};
-    for si in fn_scope..c.scopes.len {
+    var si = if my_fctx >= 0 { c.fctx[my_fctx].first_scope } else { -1 };
+    while si >= 0 {
         let sc = c.scopes[si];
-        if sc.fctx != my_fctx { continue; }
-        if si != fn_scope && sc.is_fn { continue; }
+        let next_si = sc.next_fscope;
+        if si < fn_scope || (si != fn_scope && sc.is_fn) { si = next_si; continue; }
         let b0 = es.debug_binds.len;
         var has_catch = false;
-        for bi in c.binds.len {
+        var bi = sc.first_bind;
+        while bi >= 0 {
             let b = c.binds[bi];
-            if b.scope != si || (b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO) { continue; }
+            bi = b.next_bind;
+            if b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO { continue; }
             if b.kind == BK_CATCH { has_catch = true; }
             es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
         }
@@ -421,6 +444,7 @@ fn record_debug_scopes(c: const Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
         local_map.insert(si, idx);
         let pe = if sc.pc_end < 0 { here(c) as i32 } else { sc.pc_end };
         es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: par as i32, kind: kind as i32, pc_start: sc.pc_start, pc_end: pe, b0: b0 as i32, bn: bn as i32, hops: 0, materialized: sc.materialized });
+        si = next_si;
     }
     // Capture enclosing function/block scopes as closure scopes above fn_scope.
     // hops counts materialized envs above the function's captured outer env.
@@ -428,9 +452,11 @@ fn record_debug_scopes(c: const Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
     var hops: i64 = 0;
     while up >= 0 && !c.scopes[up].script {
         let b0 = es.debug_binds.len;
-        for bi in c.binds.len {
+        var bi = c.scopes[up].first_bind;
+        while bi >= 0 {
             let b = c.binds[bi];
-            if b.scope != up || (b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO) { continue; }
+            bi = b.next_bind;
+            if b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO { continue; }
             es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
         }
         let bn = es.debug_binds.len - b0;
@@ -460,10 +486,8 @@ fn declare(c: Cs&, s: i64, name: i64, kind: i64) -> i64 {
     let host = if c.scopes[s].slot_host >= 0 { c.scopes[s].slot_host } else { s };
     let slot = c.scopes[host].nslots;
     c.scopes[host].nslots += 1;
-    let id = c.binds.len;
-    c.binds.push(Binding { name: name, slot: slot, kind: kind, scope: s });
+    let id = add_bind(c, s, Binding { name: name, slot: slot, kind: kind, scope: s });
     c.bind_map.insert(pkey(s, name), id);
-    c.scopes[s].nbind += 1;
     return id;
 }
 // Nearest materialized enclosing scope that owns no closures and can host
@@ -3326,10 +3350,8 @@ fn compile_eval_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, site_id: i64) -> 
         for k in site.start..(site.start + site.count) {
             let eb = es.eval_binds[k];
             let target_s = base_s + (site.max_hops - eb.hops);
-            let bid = c.binds.len;
-            c.binds.push(Binding { name: eb.name, slot: eb.slot, kind: eb.kind, scope: target_s, imported: eb.imported });
+            let bid = add_bind(c, target_s, Binding { name: eb.name, slot: eb.slot, kind: eb.kind, scope: target_s, imported: eb.imported });
             c.bind_map.insert(pkey(target_s, eb.name), bid);
-            c.scopes[target_s].nbind += 1;
         }
     }
     let frame_s = push_scope(c, strict, true);
@@ -3427,10 +3449,8 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     c.scopes[s].nslots += ndeps;
     for i in ndeps { module_arg(c, 3 + i, first + i); }
     for m in p.imps {
-        let id = c.binds.len;
-        c.binds.push(Binding { name: m.local, slot: first + m.dep, kind: BK_IMPORT, scope: s, imported: m.name });
+        let id = add_bind(c, s, Binding { name: m.local, slot: first + m.dep, kind: BK_IMPORT, scope: s, imported: m.name });
         c.bind_map.insert(pkey(s, m.local), id);
-        c.scopes[s].nbind += 1;
     }
     for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], s); }
     collect_lexical(c, p, fr.body, fr.nbody, s, true);
