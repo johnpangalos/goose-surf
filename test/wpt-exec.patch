@@ -1,25 +1,35 @@
 --- a/wpt-exec.mjs
 +++ b/wpt-exec.mjs
-@@ -172,3 +172,7 @@
+@@ -172,2 +172,6 @@
  (() => {
 +  // Only the test window registers results. Child fixtures can use
 +  // names like "test" for elements on their own window.
 +  if (window !== top) return;
 +  const initialPath = location.pathname;
    globalThis.__ks_wpt_result = null;
-   globalThis.__ks_wpt_error = null;
-@@ -289,3 +293,4 @@
-     try {
+@@ -290,2 +294,3 @@
        globalThis.__ks_wpt_result = {
 +        initialPath,
          harness: {
-@@ -505,6 +510,27 @@
+@@ -473,3 +478,4 @@
+
+-// This executor follows only the first reference link; nested reftest chains are not traversed.
++// A match can have multiple acceptable renderings. Compare all alternatives
++// against the same captured test page. Nested chains are not traversed.
+ async function detectReftest(page) {
+@@ -498,2 +504,5 @@
+       href,
++      alternatives: Array.from(links).slice(1)
++        .filter(el => el.getAttribute('rel') === 'match')
++        .map(el => new URL(el.getAttribute('href'), document.baseURI).href),
+       fuzzy: fuzzyEl ? fuzzyEl.getAttribute('content') : null,
+@@ -505,2 +514,5 @@
  async function waitForReftestReady(page, deadline) {
 +  // Match WPT's test-wait.js. Some tests start their mutation only once
 +  // the harness reports the initial render. Signal once per navigation.
 +  let first = true;
    while (Date.now() < deadline) {
-     let waiting = false;
+@@ -508,3 +520,21 @@
      try {
 -      waiting = await page.evaluate(`document.documentElement.classList.contains("reftest-wait")`);
 +      waiting = await page.evaluate(async (first) => {
@@ -42,17 +52,77 @@
 +      }, first);
 +      first = false;
      } catch {
-@@ -726,3 +752,3 @@
+@@ -643,5 +673,2 @@
+   const isMismatch = testInfo.rel === "mismatch";
+-  // Print and screen references differ, so media belongs in the reference-cache key.
+-  const cacheKey = `${testInfo.media ?? ""}\n${testInfo.href}`;
+-
+   if (testInfo.waiting) await waitForReftestReady(page, deadline);
+@@ -657,5 +684,5 @@
+
+-  const renderRef = async () => {
++  const renderRef = async (href) => {
+     try {
+-      await page.goto(testInfo.href, { timeout: timeoutMs });
++      await page.goto(href, { timeout: timeoutMs });
+     } catch (e) {
+@@ -679,21 +706,22 @@
+   };
+-  let refPng;
+-  let refCached;
+-  try {
+-    ({ png: refPng, cached: refCached } = await getCachedRefScreenshot(
+-      refShotCache,
+-      cacheKey,
+-      renderRef,
+-    ));
+-    if (refCached) {
+-      refShotHits++;
+-      lap("refCacheWaitMs");
+-    }
+-  } catch (err) {
+-    if (err && typeof err === "object" && err.actual) return err;
+-    throw err;
++  const alternatives = isMismatch ? [] : testInfo.alternatives.map(
++    href => referenceUrlForVariant(href, testInfo.testPath));
++  let refPng, refCached, cmp, href;
++  for (href of [testInfo.href, ...alternatives]) {
++    const cacheKey = `${testInfo.media ?? ""}\n${href}`;
++    try {
++      ({ png: refPng, cached: refCached } = await getCachedRefScreenshot(
++        refShotCache, cacheKey, () => renderRef(href)));
++      if (refCached) {
++        refShotHits++;
++        lap("refCacheWaitMs");
++      }
++    } catch (err) {
++      if (err && typeof err === "object" && err.actual) return err;
++      throw err;
++    }
++    cmp = comparePngs(testPng, refPng, fuzzy, isMismatch);
++    lap("refCompareMs");
++    if (cmp.match) break;
+   }
+-
+-  const cmp = comparePngs(testPng, refPng, fuzzy, isMismatch);
+-  lap("refCompareMs");
+   if (!cmp.match && argv.saveDiff && cmp.diffData) {
+@@ -717,3 +745,3 @@
+       rel: testInfo.rel,
+-      href: testInfo.href,
++      href,
+       fuzzy,
+@@ -726,3 +754,3 @@
 
 -async function runCrashTest(page, testPath, deadline) {
 +async function runCrashTest(page, testPath, deadline, departed) {
    const probe = `(() => {
-@@ -730,3 +756,3 @@
+@@ -730,3 +758,3 @@
      return { waiting: !!de && de.classList.contains("test-wait"),
 -             path: location.pathname };
 +             path: location.pathname, url: location.href, ready: document.readyState };
    })()`;
-@@ -738,2 +764,8 @@
+@@ -738,2 +766,8 @@
      } catch (e) {
 +      // The old context can disappear between goto and the first probe.
 +      // Only a successful probe in a live document can finish the test.
@@ -61,18 +131,18 @@
 +        continue;
 +      }
        return {
-@@ -741,2 +773,10 @@
-         reason: `page unreachable: ${e.message}`,
-+        subtests: [],
-+        source: "crashtest",
-+      };
-+    }
+@@ -745,2 +779,10 @@
+     }
 +    if (departed() && last?.url === "about:blank" && last.ready === "complete" && !last.waiting) {
 +      return {
 +        actual: "PASS",
 +        reason: "crashtest: test document finished before navigation, replacement responsive",
-         subtests: [],
-@@ -822,2 +862,7 @@
++        subtests: [],
++        source: "crashtest",
++      };
++    }
+     if (last && last.path === testUrlPath && !last.waiting) {
+@@ -822,2 +864,7 @@
    page.on("pageerror", onPageError);
 +  const marker = isCrashTest ? crypto.randomUUID() : null;
 +  let departed = false;
@@ -80,7 +150,7 @@
 +    if (msg.type() === "debug" && msg.text() === marker) departed = true;
 +  };
    let outcome;
-@@ -837,3 +882,19 @@
+@@ -837,3 +884,19 @@
        } catch {}
 -      await page.goto(url, { timeout: timeoutMs }).catch(() => {});
 +      // A crashtest may finish by navigating away. Record readiness in the
@@ -101,19 +171,20 @@
 +      await page.goto(url, { timeout: timeoutMs }).catch(() => { navigated = false; });
 +      if (hook) await page.removeScriptToEvaluateOnNewDocument(hook.identifier);
        lap("gotoMs");
-@@ -849,3 +910,3 @@
+@@ -849,3 +912,3 @@
        if (isCrashTest) {
 -        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs);
 +        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs, () => navigated && departed);
          lap("crashPollMs");
-@@ -883,3 +944,4 @@
+@@ -882,4 +945,5 @@
+           lap("pathCheckMs");
 -          // Reused pages may retain an old #log; reject readable pathname mismatches only.
 -          if (livePath && livePath !== testUrlPath) {
 +          // A harness may call pushState before completion. Only a hook
 +          // installed on this test's original path can attest to that.
 +          if (livePath && livePath !== testUrlPath && scraped.value.initialPath !== testUrlPath) {
            } else {
-@@ -902,2 +964,3 @@
+@@ -902,2 +966,3 @@
    } finally {
 +    if (isCrashTest) page.off("console", onConsole);
      page.off("pageerror", onPageError);
