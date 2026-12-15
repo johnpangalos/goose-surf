@@ -53,6 +53,8 @@ el('HTMLFontElement', 'font'); el('HTMLMarqueeElement', 'marquee', '', { start()
 el('HTMLFrameElement', 'frame', '', { get contentDocument() { return K.frameDocument(this); }, get contentWindow() { return K.frameWindow(this); } });
 for (const [n, s] of Object.entries({
   HTMLElement: 'dir e:dir; inputMode e:mode; enterKeyHint e:key',
+  SVGImageElement: 'crossOrigin e:cors; referrerPolicy e:policy',
+  SVGScriptElement: 'crossOrigin e:cors; referrerPolicy e:policy',
   HTMLScriptElement: 'crossOrigin e:cors; event; htmlFor s for; referrerPolicy e:policy; fetchPriority e:priority',
   HTMLMenuElement: 'compact b', HTMLUListElement: 'compact b; type', HTMLOListElement: 'compact b; start l:1', HTMLLIElement: 'value l; type', HTMLDListElement: 'compact b', HTMLDirectoryElement: 'compact b',
   HTMLPreElement: 'width l', HTMLHRElement: 'align; color; noShade b; size; width', HTMLBRElement: 'clear',

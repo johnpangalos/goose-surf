@@ -741,12 +741,12 @@ const ON = ['abort', 'animationend', 'animationiteration', 'animationstart', 'an
 const handlerTypes = { webkitanimationend: 'webkitAnimationEnd', webkitanimationiteration: 'webkitAnimationIteration', webkitanimationstart: 'webkitAnimationStart', webkittransitionend: 'webkitTransitionEnd' };
 // Some of body's handlers are really the window's.
 const handlerTarget = (t, n) => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
-const onHandlers = (proto, names) => {
+const onHandlers = (proto, names, types = handlerTypes) => {
   const isGlobalProto = proto === G || (K.WorkerGlobalScope && proto === K.WorkerGlobalScope.prototype);
   const isNodeProto = !isGlobalProto && !!G.Node && G.Node.prototype.isPrototypeOf(proto);
   const owns = isGlobalProto ? null : Object.prototype.isPrototypeOf;
   for (const n of names) {
-    const type = handlerTypes[n] || n;
+    const type = types[n] || n;
     const lenient = n === 'mouseenter' || n === 'mouseleave';
     $.publishHandlers(proto, {
       get ['on' + n]() {

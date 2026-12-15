@@ -1014,6 +1014,51 @@ T.svgImageLifecycle = async ({page}) => {
   assert.equal(rgb.readUIntBE(3*(16*32+16),3),0xff0000);
   assert.deepEqual(requests,['index','missing.png','red.png']);
 };
+T.svgInterfaces = async ({page}) => {
+  await page.setContent(`<!doctype html><svg width="200" height="120">
+  <rect id="square" x="4" y="4" width="12" height="12"/><g systemLanguage="en, de">
+    <animate attributeName="opacity" begin="indefinite" dur="1500ms" from="0" to="1"/>
+  </g><text y="60">ABCDE</text>
+</svg>`);
+  const result = await page.evaluate(async () => {
+    const svg = document.querySelector('svg'), g = svg.querySelector('g');
+    const list = g.systemLanguage, initial = [...list];
+    list.appendItem('fr');
+    const attr = g.getAttribute('systemLanguage');
+    g.setAttribute('systemLanguage','sv,en');
+    const reread = list[0];
+    list.clear();
+    const rect = svg.createSVGRect();
+    rect.x = 0; rect.y = 0; rect.width = 40; rect.height = 40;
+    const matches = Array.from(svg.getEnclosureList(rect, null), e => e.id);
+    const text = svg.querySelector('text');
+    text.selectSubString(1, 3);
+    const selected = getSelection().toString();
+    svg.deselectAll();
+    const result = [initial, attr, reread, list === g.systemLanguage, g.hasAttribute('systemLanguage'), matches, selected, getSelection().rangeCount];
+    svg.pauseAnimations();
+    svg.setCurrentTime(3);
+    const anim = svg.querySelector('animate');
+    result.push(svg.animationsPaused(), anim.getCurrentTime(), anim.getSimpleDuration());
+    const events = [];
+    const began = new Promise(resolve => { anim.onbegin = e => { events.push(e.type); resolve(); }; });
+    const ended = new Promise(resolve => anim.addEventListener('endEvent', e => { events.push(e.type); resolve(); }));
+    anim.beginElementAt(1);
+    svg.setCurrentTime(4);
+    await began;
+    svg.setCurrentTime(4.75);
+    result.push(events.length, getComputedStyle(g).opacity);
+    anim.endElementAt(0.25);
+    svg.setCurrentTime(5.1);
+    await ended;
+    return [...result, events, getComputedStyle(g).opacity];
+  });
+  assert.deepEqual(result, [
+    ['en','de'], 'en,de,fr', 'sv', true, false, ['square'], 'BCD', 0,
+    true, 3, 1.5, 1, '0.5', ['beginEvent', 'endEvent'], '1'
+  ]);
+};
+
 T.svgTransforms = async ({page}) => {
   await page.setContent(`<!doctype html><style>body{margin:0}svg{display:block}</style>
     <svg width="200" height="100" transform="rotate(45,10,20)">

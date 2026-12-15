@@ -2480,6 +2480,30 @@ class Animation extends EventTarget {
   }
 }
 tag(Animation, 'Animation');
+// A shadow gets its own effect so retargeting it cannot take ownership
+// of the original effect or change the source's target.
+const SHADOW_SOURCE = $.symbol('source animation');
+class ShadowAnimation extends Animation {
+  constructor(source, target) {
+    if (!(source instanceof Animation) || !(target instanceof Element || target instanceof CSSPseudoElement)) throw new TypeError('Expected an animation and an element or pseudo-element');
+    const effect = source.effect && new KeyframeEffect(source.effect);
+    if (effect) {
+      const pseudo = target instanceof CSSPseudoElement;
+      effect.target = pseudo ? target.element : target;
+      effect.pseudoElement = pseudo ? target.type : null;
+    }
+    super(effect, source.timeline);
+    hide(this, SHADOW_SOURCE, source);
+    this.playbackRate = source.playbackRate;
+    if (source.startTime !== null) this.startTime = source.startTime;
+    else if (source.currentTime !== null) this.currentTime = source.currentTime;
+  }
+  get sourceAnimation() {
+    if (!this[SHADOW_SOURCE]) throw new TypeError('Illegal invocation');
+    return this[SHADOW_SOURCE];
+  }
+}
+tag(ShadowAnimation, 'ShadowAnimation');
 onHandlers(Animation.prototype, ['finish', 'cancel', 'remove']);
 class CSSAnimation extends Animation { get animationName() { return this[MOTION].name; } }
 tag(CSSAnimation, 'CSSAnimation');

@@ -861,7 +861,7 @@ hide(DOMTokenList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(DOMTokenList, 'DOMTokenList');
 const tokenList = (el, attr, known) => { const l = liveList(DOMTokenList.prototype, () => tokensOf($.attr(el, attr))); Reflect.defineProperty(l, TL, { value: { el, attr, known }, configurable: true }); return l; };
 // A property that is an attribute's token list.
-const tokens = (C, prop, attr, known) => Object.defineProperty(C.prototype, prop, { get() { return cached(this, prop, () => tokenList(this, attr, known)); }, set(v) { Reflect.set(this[prop], 'value', v); }, configurable: true, enumerable: true });
+const tokens = (C, prop, attr, known) => Object.defineProperty(C.prototype, prop, { get() { if (!$.isNode(this) || $.kind(this) !== 1) throw new TypeError('Illegal invocation'); return cached(this, prop, () => tokenList(this, attr, known)); }, set(v) { Reflect.set(this[prop], 'value', v); }, configurable: true, enumerable: true });
 
 // --------------------------------------------------------------- Element
 const CACHE = $.symbol('cache');
