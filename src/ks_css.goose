@@ -122,7 +122,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("textarea{white-space:pre-wrap;font-family:monospace;padding:2px;border:1px solid #767676;resize:both}\n");
     b.append("select{box-sizing:border-box;border:1px solid #767676;background-color:buttonface;border-radius:0;white-space:pre}option,optgroup{white-space:nowrap}option{font-weight:normal;padding:0 2px 1px;min-height:1.2em}\n");
     b.append("select:disabled{border-color:rgba(118,118,118,.3)}option:disabled,optgroup:disabled{color:graytext}optgroup{font-weight:bolder}optgroup option{padding-left:20px}select hr{margin:.5em 0 0;border:0}\n");
-    b.append("select:is([size],[multiple]) :is(option,optgroup){width:max-content;min-width:100%;box-sizing:border-box}select:is([size],[multiple]) option{min-height:calc(1.2em + 1px)}select:is([size],[multiple]) option:checked{background-color:#cecece;color:#101010}select:is([size],[multiple]):focus option:checked{background-color:#1967d2;color:#fff}select:disabled:is([size],[multiple]) option:checked{color:graytext}\n");
+    b.append("select:is([size],[multiple]) option{min-height:calc(1.2em + 1px)}select:is([size],[multiple]) option:checked{background-color:#cecece;color:#101010}select:is([size],[multiple]):focus option:checked{background-color:#1967d2;color:#fff}select:disabled:is([size],[multiple]) option:checked{color:graytext}\n");
     b.append("button,input[type=submit i],input[type=button i],input[type=reset i]{padding:1px 6px;border:2px outset buttonborder;background-color:buttonface;color:buttontext;text-align:center;box-sizing:border-box;cursor:default}\n");
     b.append("input[type=checkbox i],input[type=radio i]{margin:3px 3px 3px 4px;padding:0;border:0;box-sizing:border-box;background-color:transparent;cursor:default}\n");
     b.append("input[type=radio i]{margin:3px 3px 0 5px}\n");
@@ -6630,12 +6630,7 @@ fn style_hinted(es: Es&, st: i64, pass: i64) {
         if h.prop == -4 { if pass == 4 { style_keep(es, st, h.name, h.v.s); } }
         else if h.prop == -3 {
             if pass == 0 { continue; }
-            let pid = dict_or(es.css_ids, h.name, -1);
-            if pid >= 0 { if style_pass(pid) != pass { continue; } }
-            else if pass != 4 {
-                let code = dict_or(es.css_short, h.name, 0);
-                if code != SH_FONT && code != SH_ALL { continue; }
-            }
+            if !substitution_pass(es, h.name, pass) { continue; }
             es.sub_node = es.styles[st].node;
             es.fn_scope = node_root(es, es.styles[st].node);
             let text = css_subst_decl(es, CssDecl { prop: -3, name: h.name as i32, v: h.v, imp: false }, es.styles[st].vars);
@@ -6726,6 +6721,15 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
     style_set(es, st, p, cv_kw(W_UNSET));
 }
 fn css_reverts(w: i64) -> bool { return w == W_REVERT || w == W_REVERT_LAYER || w == W_REVERT_RULE; }
+// A declaration containing var() is expanded only after the cascade.
+// Schedule its substitution on every pass that can consume a longhand.
+fn substitution_pass(es: const Es&, name: i64, pass: i64) -> bool {
+    let pid = dict_or(es.css_ids, name, -1);
+    if pid >= 0 { return style_pass(pid) == pass; }
+    let code = dict_or(es.css_short, name, 0);
+    if code == SH_OVERFLOW { return style_pass(X_OVERFLOW_X) == pass; }
+    return pass == 4 || code == SH_FONT || code == SH_ALL;
+}
 fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE || p == X_TEXT_ORIENTATION || p == X_ZOOM || p == X_OVERFLOW_X || p == X_OVERFLOW_Y { return 1; } if p == X_FONT_SIZE { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
 fn style_is_mono(es: const Es&, st: i64) -> bool { let v = sv(es, st, X_FONT_FAMILY); if v.k == CV_STR { return str_eq_ascii(es, v.s, "monospace"); } let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
 // The size relative font sizes count from: the parent's, except that plain
@@ -6860,13 +6864,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             continue;
         }
         if d.prop == -3 {
-            let pid = dict_or(es.css_ids, d.name, -1);
-            if pid >= 0 {
-                if style_pass(pid) != pass { continue; }
-            } else if pass != 4 {
-                let code = dict_or(es.css_short, d.name, 0);
-                if code != SH_FONT && code != SH_ALL { continue; }
-            }
+            if !substitution_pass(es, d.name, pass) { continue; }
             // substitute var() and parse now
             es.sub_node = if es.cur_host >= 0 { es.cur_host as i64 } else { es.styles[st].node as i64 };
             es.fn_scope = if es.cur_root >= 0 { es.cur_root as i64 } else { node_root(es, es.styles[st].node) };

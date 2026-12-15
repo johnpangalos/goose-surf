@@ -412,6 +412,29 @@ T.styleChanges = async ({ page }) => {
   }), [[true,31],[false,0],[true,31],[false,0]]);
 };
 
+T.overflowAndListbox = async ({page}) => {
+  await page.setContent(`<!doctype html>
+    <style>div { overflow:var(--axes, hidden) }</style>
+    <div></div><svg><rect style="overflow:var(--axes, hidden)"/></svg>
+    <select multiple style="width:90px"><optgroup label="A">
+      <option>1</option><option>much much longer text here</option>
+    </optgroup></select>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const styles = ['div','rect'].map(tag => getComputedStyle(document.querySelector(tag)));
+    const axes = () => styles.map(s => [s.overflowX, s.overflowY]);
+    const initial = axes();
+    document.body.style.setProperty('--axes', 'scroll auto');
+    return [initial, axes()];
+  }), [[['hidden','hidden'],['hidden','hidden']],[['scroll','auto'],['scroll','auto']]]);
+  // The text can overflow without widening the group or its other rows.
+  assert.deepEqual(await page.evaluate(() => {
+    const select = document.querySelector('select');
+    const rows = [...select.querySelectorAll('optgroup,option')];
+    return [rows.every(e => e.clientWidth === select.clientWidth),
+      rows[1].scrollWidth === rows[1].clientWidth, rows[2].scrollWidth > rows[2].clientWidth];
+  }), [true, true, true]);
+};
+
 // Seek to distinct positions. The current declaration and values held by
 // script must survive collection, while previous frame strings can go.
 T.motionLifetime = async ({page,context}) => {
