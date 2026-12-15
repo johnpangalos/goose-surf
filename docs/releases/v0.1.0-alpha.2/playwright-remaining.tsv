@@ -1,0 +1,34 @@
+test	linux-x64	ubuntu-24.04-x64	kitesurfExpected
+interception.spec.ts::should intercept blob url requests	skipped	skipped	SKIP
+page-click-scroll.spec.ts::should scroll into view display:contents with position	skipped	skipped	SKIP
+page-click.spec.ts::should click the button with fixed position inside an iframe	skipped	skipped	SKIP
+page-drag.spec.ts::Drag and drop › iframe › should drag into an iframe	skipped	skipped	SKIP
+page-drag.spec.ts::Drag and drop › iframe › should drag out of an iframe	skipped	skipped	SKIP
+page-event-network.spec.ts::should resolve responses after a navigation	skipped	skipped	SKIP
+page-event-request.spec.ts::should finish 204 request	skipped	skipped	SKIP
+page-event-request.spec.ts::should report requests and responses handled by service worker	passed	timedOut	FAIL
+page-event-request.spec.ts::should report requests and responses handled by service worker with routing	timedOut	passed	FAIL
+page-filechooser.spec.ts::should upload multiple large files	failed	failed	SKIP
+page-fill.spec.ts::should throw on unsupported inputs	timedOut	timedOut	SKIP
+page-focus.spec.ts::should traverse only form elements	skipped	skipped	SKIP
+page-focus.spec.ts::tab should cycle between document elements and browser	skipped	skipped	SKIP
+page-focus.spec.ts::tab should cycle between single input and browser	skipped	skipped	SKIP
+page-goto.spec.ts::should fail when replaced by another navigation	failed	failed	FAIL
+page-goto.spec.ts::should work with file URL	failed	failed	FAIL
+page-goto.spec.ts::should work with file URL with subframes	failed	failed	FAIL
+page-history.spec.ts::page.goBack should work for file urls	failed	failed	FAIL
+page-keyboard.spec.ts::should expose keyIdentifier in webkit	skipped	skipped	SKIP
+page-keyboard.spec.ts::should move to the start of the document	skipped	skipped	SKIP
+page-keyboard.spec.ts::should support MacOS shortcuts	skipped	skipped	SKIP
+page-network-request.spec.ts::should handle mixed-content blocked requests	failed	failed	SKIP
+page-network-response.spec.ts::should provide a Response with a file URL	failed	failed	FAIL
+page-network-sizes.spec.ts::should have correct responseBodySize for 404 with content	skipped	skipped	SKIP
+page-network-sizes.spec.ts::should have the correct responseBodySize for chunked request	failed	failed	FAIL
+page-network-sizes.spec.ts::should return sizes without hanging	skipped	skipped	SKIP
+page-request-intercept.spec.ts::should intercept multipart/form-data request body	skipped	skipped	SKIP
+page-route.spec.ts::should not fulfill with redirect status	skipped	skipped	SKIP
+page-route.spec.ts::should work with custom referer headers	failed	failed	FAIL
+page-set-input-files.spec.ts::should upload large file	failed	failed	FAIL
+page-set-input-files.spec.ts::should upload large file with relative path	failed	failed	FAIL
+page-wait-for-function.spec.ts::should poll on interval	failed	passed	PASS
+workers.spec.ts::should report worker script as network request after redirect	skipped	skipped	SKIP

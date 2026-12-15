@@ -1,0 +1,336 @@
+{
+  "version": "v0.1.0-alpha.2",
+  "engine": "efa6cfa28e88a03440513d4f87bca34ee0a22377",
+  "benchmarks": "774f75f222187b7f11abc8ffd5bc0ccdfa768bce",
+  "measured": "2026-12-15",
+  "scope": "Trusted local fixtures on Linux x86-64",
+  "packages": {
+    "linux-x64": {
+      "testedOn": "CachyOS",
+      "libraries": "libsoup 3.8.1, ICU 78, OpenSSL 4",
+      "installedBytes": 12925959,
+      "manifestSha256": "ce0c25fd133493f133f45bca22f06417da6c0135abe74e3fad3a5d5d30ff8173",
+      "nativeFeatures": {
+        "passed": 269,
+        "total": 269
+      },
+      "localApps": null,
+      "localAppsNote": "Private external app fixtures are outside this repository and were not run in this build verification.",
+      "checks": [
+        "example screenshot",
+        "origin restrictions",
+        "native limits and recovery",
+        "target startup, filters and worker debugger",
+        "service worker lifetime",
+        "Playwright and Puppeteer todo examples"
+      ]
+    },
+    "ubuntu-24.04-x64": {
+      "testedOn": "Ubuntu 24.04",
+      "libraries": "libsoup 3.4.4, ICU 74, OpenSSL 3",
+      "installedBytes": 12848222,
+      "manifestSha256": "e77981ef0293a41f4a5149ce31bd7cf7deec7bcf1ee6a53e79faa6b9d31a26d4",
+      "nativeFeatures": {
+        "passed": 269,
+        "total": 269
+      },
+      "localApps": null,
+      "localAppsNote": "Private external app fixtures are outside this repository and were not run in this build verification.",
+      "checks": [
+        "example screenshot",
+        "origin restrictions",
+        "native limits and recovery",
+        "target startup, filters and worker debugger",
+        "service worker lifetime"
+      ]
+    }
+  },
+  "otherChecks": {
+    "nodeFeatures": {
+      "passed": 269,
+      "total": 269
+    },
+    "layoutSuites": {
+      "passed": 28,
+      "total": 28
+    },
+    "retainedFrames": {
+      "matchedFullRedraw": 618,
+      "total": 618
+    },
+    "todoExamples": {
+      "playwright": 3,
+      "puppeteer": 3,
+      "total": 6
+    },
+    "jsEngineTests": {
+      "matchedNode": 389,
+      "total": 389
+    },
+    "cdpInventory": {
+      "handlers": 197,
+      "total": 197,
+      "acknowledged": []
+    }
+  },
+  "intl402": {
+    "platform": "linux-x64",
+    "test262": "feba3add9e5c6956027c5bf699adc8099688bf70",
+    "selection": "Selected positive synchronous script cases",
+    "passed": 1353,
+    "total": 1353,
+    "remaining": {}
+  },
+  "puppeteer": {
+    "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "puppeteer": "a207faf527ce4305b33a6c0f9706b090c21c115e",
+    "linuxNative": {
+      "total": 422,
+      "actual": {
+        "FAIL": 12,
+        "PASS": 384,
+        "SKIP": 26
+      },
+      "upstreamPass": 348,
+      "bothPass": 345,
+      "additionalPasses": 39,
+      "remainingUpstreamPasses": 3
+    },
+    "ubuntuNative": {
+      "total": 422,
+      "actual": {
+        "FAIL": 12,
+        "PASS": 384,
+        "SKIP": 26
+      },
+      "upstreamPass": 348,
+      "bothPass": 345,
+      "additionalPasses": 39,
+      "remainingUpstreamPasses": 3
+    },
+    "node": {
+      "total": 422,
+      "actual": {
+        "FAIL": 12,
+        "PASS": 384,
+        "SKIP": 26
+      },
+      "upstreamPass": 348,
+      "bothPass": 345,
+      "additionalPasses": 39,
+      "remainingUpstreamPasses": 3
+    }
+  },
+  "playwright": {
+    "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "playwright": "e3950d9c140d007bd52853b45813c6274b24e36f",
+    "workers": 4,
+    "timeoutMs": 30000,
+    "linuxNative": {
+      "total": 2460,
+      "actual": {
+        "failed": 12,
+        "passed": 2428,
+        "skipped": 18,
+        "timedOut": 2
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1883,
+      "additionalPasses": 545,
+      "remainingUpstreamPasses": 1
+    },
+    "node": {
+      "total": 2460,
+      "actual": {
+        "failed": 11,
+        "passed": 2429,
+        "skipped": 18,
+        "timedOut": 2
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1884,
+      "additionalPasses": 545,
+      "remainingUpstreamPasses": 0
+    },
+    "ubuntuNative": {
+      "total": 2460,
+      "actual": {
+        "failed": 11,
+        "passed": 2429,
+        "skipped": 18,
+        "timedOut": 2
+      },
+      "upstreamPass": 1884,
+      "bothPass": 1884,
+      "additionalPasses": 545,
+      "remainingUpstreamPasses": 0
+    }
+  },
+  "performance": {
+    "platform": "linux-x64",
+    "referenceEngine": "b2d7a5f",
+    "machine": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
+    "referenceMode": "cached",
+    "chromium": "Google Chrome for Testing 159.0.8154.6",
+    "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
+    "tasks": 24,
+    "fastest": 22,
+    "lowestPss": 24,
+    "slower": [
+      {
+        "task": "typedInputs",
+        "milliseconds": {
+          "goose": 4.88,
+          "chromium": 4.73,
+          "kitesurf": 94.19
+        },
+        "behindFastestMs": 0.15
+      },
+      {
+        "task": "wasmDecode",
+        "milliseconds": {
+          "goose": 7.58,
+          "chromium": 3.94,
+          "kitesurf": 94.66
+        },
+        "behindFastestMs": 3.64
+      }
+    ],
+    "liveCapture": {
+      "goose": {
+        "distinct": 179,
+        "fps": 60.05,
+        "p95GapMs": 18.02,
+        "cpuPerDistinctMs": 3.72,
+        "pssMiB": 28.83
+      },
+      "chromium": {
+        "distinct": 179,
+        "fps": 60.06,
+        "p95GapMs": 17.69,
+        "cpuPerDistinctMs": 3.46,
+        "pssMiB": 181.23
+      },
+      "kitesurf": {
+        "distinct": 180,
+        "fps": 62.5,
+        "p95GapMs": 17.98,
+        "cpuPerDistinctMs": 4.32,
+        "pssMiB": 702.95
+      }
+    },
+    "script": {
+      "goose": {
+        "elapsedMs": 13.36,
+        "pssMiB": 22.84
+      },
+      "chromium": {
+        "elapsedMs": 45.83,
+        "pssMiB": 187.02
+      },
+      "kitesurf": {
+        "elapsedMs": 215.79,
+        "pssMiB": 578.67
+      }
+    }
+  },
+  "wpt": {
+    "adapter": "Node host with the packaged Linux page engine",
+    "checkout": "ed5a113c628a2fe255aad1861b2b6e6c230b1817",
+    "selection": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
+    "workers": 5,
+    "timeoutMs": 31000,
+    "firstAttempt": {
+      "total": 12862,
+      "actual": {
+        "ERROR": 16,
+        "FAIL": 534,
+        "PASS": 12255,
+        "TIMEOUT": 57
+      },
+      "upstreamPass": 9695,
+      "bothPass": 9609,
+      "additionalPasses": 2646,
+      "remainingUpstreamPasses": 86,
+      "remainingUpstreamByStatus": {
+        "ERROR": 5,
+        "FAIL": 76,
+        "TIMEOUT": 5
+      },
+      "reportedCrash": null
+    },
+    "remainingByDirectory": {
+      "console": 1,
+      "cors": 1,
+      "css/CSS2": 17,
+      "css/css-anchor-position": 1,
+      "css/css-backgrounds": 2,
+      "css/css-borders": 7,
+      "css/css-break": 18,
+      "css/css-color": 3,
+      "css/css-grid": 91,
+      "css/css-images": 1,
+      "css/css-inline": 2,
+      "css/css-lists": 19,
+      "css/css-masking": 2,
+      "css/css-mixins": 8,
+      "css/css-overflow": 2,
+      "css/css-position": 25,
+      "css/css-ruby": 1,
+      "css/css-shapes": 1,
+      "css/css-syntax": 1,
+      "css/css-text": 3,
+      "css/css-transitions": 1,
+      "css/css-typed-om": 3,
+      "css/css-ui": 6,
+      "css/css-values": 22,
+      "css/css-variables": 2,
+      "css/cssom": 1,
+      "css/cssom-view": 5,
+      "css/filter-effects": 2,
+      "css/printing": 1,
+      "css/selectors": 1,
+      "dom": 2,
+      "dom/events": 12,
+      "dom/nodes": 4,
+      "domparsing": 2,
+      "editing": 108,
+      "encoding": 2,
+      "fetch": 50,
+      "hr-time": 3,
+      "html/browsers": 11,
+      "html/canvas": 11,
+      "html/dom": 11,
+      "html/rendering": 2,
+      "html/semantics": 53,
+      "html/syntax": 1,
+      "html/webappapis": 7,
+      "input-events": 8,
+      "intersection-observer": 9,
+      "mimesniff": 2,
+      "navigation-timing": 1,
+      "payment-request": 1,
+      "quirks": 5,
+      "sanitizer-api": 1,
+      "selection": 14,
+      "shadow-dom": 2,
+      "svg": 1,
+      "svg/coordinate-systems": 1,
+      "touch-events": 1,
+      "uievents": 4,
+      "url": 1,
+      "wasm/core": 2,
+      "wasm/jsapi": 6,
+      "wasm/serialization": 1,
+      "web-animations": 1,
+      "webaudio": 1,
+      "webauthn": 1,
+      "webcodecs": 2,
+      "webgl": 2,
+      "webmessaging": 4,
+      "webnn": 2,
+      "websockets": 2,
+      "xhr": 3
+    }
+  }
+}
