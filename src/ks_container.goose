@@ -462,6 +462,13 @@ recursive fn css_supports(es: Es&, lo: i64, hi: i64) -> bool {
         if f >= 0 {
             if str_eq_ascii(es, f, "selector") { ok = css_selects(es, a, e); }
             else if str_eq_ascii(es, f, "font-tech") || str_eq_ascii(es, f, "font-format") { ok = true; }
+            else if str_eq_ascii(es, f, "named-feature") {
+                var nsp = SelP { pos: a, end: e };
+                sp_ws(es, nsp);
+                let feat = sp_ident(es, nsp, true);
+                sp_ws(es, nsp);
+                ok = feat >= 0 && nsp.pos == e && str_eq_ascii(es, feat, "single-axis-scroll-container");
+            }
         }
         else { ok = css_supports_part(es, a, e); }
         if neg { ok = !ok; }

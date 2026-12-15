@@ -661,7 +661,8 @@ struct GAbs {
     l: f64 = 0.0, r: f64 = 0.0, t: f64 = 0.0, d: f64 = 0.0,
     col: bool = false, row: bool = false, box: i64 = -1,
     // Insets before transforms, resolved against the actual containing block.
-    left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0
+    left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0,
+    tried: bool = false
 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
@@ -1062,7 +1063,7 @@ root struct Es {
     // what holds fixed boxes, if not the viewport, and its clip
     fcb: i64 = -1,
     fclip: i64 = 0,
-    saw_sticky: bool = false,
+    saw_sticky: bool = false, anchor_redo: bool = false, anchor_pass: i64 = 0,
     doc_sy: f64 = 0.0,
     anchors: ScrollAnchor[>..] = [],
     doc_w: f64 = 0.0, doc_back: bool = false, doc_up: bool = false,

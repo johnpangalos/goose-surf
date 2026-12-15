@@ -509,6 +509,8 @@ fn layout_place(es: Es&) {
     es.fclip = 0;
     es.unstuck = 1;
     es.saw_sticky = false;
+    es.anchor_redo = false;
+    es.anchor_pass = 0;
     es.ext_l = view.x; es.ext_t = view.y; es.ext_tf = -1;
     let mr, mb = place(es, r, left, mt, 0, 0, -1, 1.0);
     es.unstuck = 0;
@@ -520,7 +522,13 @@ fn layout_place(es: Es&) {
     let y0, y1 = scroll_span(es.doc_h - view.h, es.doc_up);
     es.doc_sx = max(x0, min(es.doc_sx, x1));
     es.doc_sy = max(y0, min(es.doc_sy, y1));
-    if es.saw_sticky { let _r, _d = place(es, r, left, mt, 0, 0, -1, 1.0); }
+    if es.saw_sticky || es.anchor_redo {
+        es.anchor_redo = false;
+        es.anchor_pass = 1;
+        let _r, _d = place(es, r, left, mt, 0, 0, -1, 1.0);
+        if es.anchor_redo { es.anchor_redo = false; es.anchor_pass = 2; let _r2, _d2 = place(es, r, left, mt, 0, 0, -1, 1.0); }
+    }
+    es.anchor_pass = 0;
 }
 
 // ---------------------------------------------------------------- box tree
@@ -1605,6 +1613,15 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         let hit = es.img_size.get(n);
         if hit { let size: ImageSize = hit; return size.w, size.h; }
     }
+    if content_is_image(es, es.boxes[b].st) {
+        let cv = sv(es, es.boxes[b].st, X_CONTENT);
+        let s = es.strs[cv.s];
+        let mark = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        let pic = if es.vt.len > mark { pic_of(es, es.vt[mark]) } else { Pic { k: 0 } };
+        es.vt.resize(mark);
+        if (pic.k == 1 || pic.k == 2) && pic.w > 0.0 && pic.h > 0.0 { return pic.w, pic.h; }
+    }
     return 300.0, 150.0;
 }
 fn svg_ratio_of(es: Es&, n: i64) -> f64 {
@@ -1755,11 +1772,18 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let shape = image_size(es, b).flags;
     if r > 0.0 && cbw >= 0.0 && ((shape == 0) || (es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1)) { return max(0.0, cbw - bx_ml(es, b) - bx_mr(es, b)); }
     let nw, nh = natural_size(es, b);
-    if r > 0.0 && nh > 0.0 && h < 0.0 {
-        // limits on its height tell on its width
+    if r > 0.0 && h < 0.0 {
+        // CSS Sizing 4: transfer block min/max constraints through the preferred aspect ratio.
         let ve = vedge(es, b);
-        let lim = clamp_h(es, b, nh + ve, es.ih);
-        if abs_f(lim - nh - ve) > 0.001 { return max(0.0, lim - ve) * r + hedge(es, b); }
+        let pref_w = if nw > 0.0 { nw } else if nh > 0.0 { nh * r } else { 0.0 };
+        let mxh = height_prop(es, b, X_MAX_HEIGHT, es.ih);
+        let mnh = height_prop(es, b, X_MIN_HEIGHT, es.ih);
+        if mxh >= 0.0 || mnh >= 0.0 {
+            var cw = pref_w;
+            if mxh >= 0.0 { cw = min(cw, max(0.0, mxh - ve) * r); }
+            if mnh >= 0.0 { cw = max(cw, max(0.0, mnh - ve) * r); }
+            return cw + hedge(es, b);
+        }
     }
     if shape > 0 && r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r {
         let fit, _h = svg_auto_size(nw, r);
@@ -2043,7 +2067,8 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     if (fl & LF_NON_BFC_STYLE) != 0 && !es.styles[st].cols { return false; }
     if vertical_context(es, b) { return true; }
     let o = s_kw(es, st, X_OVERFLOW_Y);
-    if o != W_VISIBLE && o != W_CLIP || s_kw(es, st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
+    let body_prop = node >= 0 && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 && s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) == W_VISIBLE;
+    if (!body_prop && o != W_VISIBLE && o != W_CLIP) || s_kw(es, st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
     let d = s_kw(es, st, X_DISPLAY);
     if in_columns(es, b) { return true; }
     if d == W_FLOW_ROOT || d == W_WEBKIT_BOX || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, st) != 0 { return true; }

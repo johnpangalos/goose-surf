@@ -2171,6 +2171,16 @@ fn paint_item(es: Es&, d: DItem) {
         if shown { draw_image(es, d.box, shown); }
         else if drawing { draw_drawing(es, d.box, drawing); }
         else if es.nodes[q.node].ns == 1 { svg_box_draw(es, d.box); }
+        else if content_is_image(es, q.st) {
+            let cv = sv(es, q.st, X_CONTENT);
+            let s = es.strs[cv.s];
+            let mark = es.vt.len;
+            css_tokens(es, s.start, s.start + s.len);
+            let pic = if es.vt.len > mark { pic_of(es, es.vt[mark]) } else { Pic { k: 0 } };
+            es.vt.resize(mark);
+            if pic.k == 1 { draw_image(es, d.box, pic.img); }
+            else if pic.k == 2 { draw_drawing(es, d.box, pic.node); }
+        }
         else { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {
             var at = dict_or(es.hi_at, q.node, -1);

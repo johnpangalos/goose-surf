@@ -1138,7 +1138,8 @@ fn is_rtl(es: const Es&, b: i64) -> bool { return s_kw(es, es.boxes[b].st, X_DIR
 // Does a box in a grid keep its own size rather than fill its area?
 fn grid_keeps(es: Es&, b: i64) -> bool {
     if es.boxes[b].anon { return false; }
-    return es.boxes[b].kind == BX_REPL || aspect_of(es, b) > 0.0;
+    let x = es.boxes[b];
+    return (x.kind == BX_REPL && (x.ctl == CT_IMG || x.ctl == CT_OTHER)) || aspect_of(es, b) > 0.0;
 }
 // Where a box goes in `room` to spare along an axis: 0 at its start, 1 at its
 // end. `back` when that axis goes the other way for the container, and
@@ -1533,8 +1534,8 @@ fn grid_abs(es: Es&, b: i64, s: GridS, cw: f64) {
         if es.boxes[c].out >= 3 {
             let child = es.boxes[c].parent == b;
             if child {
-                bx_set_sux(es, c, lb_bl(es, x) + lb_pl(es, x));
-                bx_set_suy(es, c, lb_bt(es, x) + lb_pt(es, x));
+                bx_set_sux(es, c, lb_bl(es, x));
+                bx_set_suy(es, c, lb_bt(es, x));
             }
             if !es.boxes[c].anon {
                 let st = es.boxes[c].st;

@@ -253,6 +253,7 @@ const supportsText = (text, rule) => {
     if (t.l === 'selector') return t.a.length ? SELECT.text(src(t.a).replace(/:(is|where)\(/gi, ":not(")) !== null && !t.a.some(x => x.t === 'c' && x.v === ',' ) : false;
     if (t.l === 'font-tech') return t.a.length === 1 && /^(features-opentype|color-colrv0|variations|color-svg|features-aat)$/.test(t.a[0].l);
     if (t.l === 'font-format') return t.a.length === 1 && /^(opentype|truetype|woff)$/.test(t.a[0].l);
+    if (t.l === 'named-feature') return t.a.length === 1 && t.a[0].t === 'i' && t.a[0].l === 'single-axis-scroll-container';
     if (t.l === 'at-rule') return t.a.length >= 1 && t.a[0].t === '@' && /^(media|supports|import|font-face|keyframes|layer|namespace|page|container|property)$/.test(t.a[0].l);
     return false;
   };

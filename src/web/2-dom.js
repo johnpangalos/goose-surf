@@ -1519,6 +1519,7 @@ class HTMLElement extends Element {
   }
   get offsetParent() {
     if (!$.rects(this).length || $.name(this) === 'body') return null;
+    const selfPos = $.style(this, 'position');
     const isFixedCB = e => {
       const tf = $.style(e, 'transform'); if (tf && tf !== 'none') return true;
       const fl = $.style(e, 'filter'); if (fl && fl !== 'none') return true;
@@ -1553,7 +1554,7 @@ class HTMLElement extends Element {
         foundFixedCB = false;
         continue;
       }
-      if (encloses(p, this) && ($.name(p) === 'body' || $.zoom(p) !== z || pos !== 'static' || isFixedCB(p) || ['td', 'th', 'table'].includes($.name(p)))) return p;
+      if (encloses(p, this) && ($.name(p) === 'body' || $.zoom(p) !== z || pos !== 'static' || isFixedCB(p) || (selfPos === 'static' && ['td', 'th', 'table'].includes($.name(p))))) return p;
     }
     return null;
   }

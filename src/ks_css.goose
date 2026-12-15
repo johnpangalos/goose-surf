@@ -124,7 +124,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("select:disabled{border-color:rgba(118,118,118,.3)}option:disabled,optgroup:disabled{color:graytext}optgroup{font-weight:bolder}optgroup option{padding-left:20px}select hr{margin:.5em 0 0;border:0}\n");
     b.append("select:is([size],[multiple]) :is(option,optgroup){width:max-content;min-width:100%;box-sizing:border-box}select:is([size],[multiple]) option{min-height:calc(1.2em + 1px)}select:is([size],[multiple]) option:checked{background-color:#cecece;color:#101010}select:is([size],[multiple]):focus option:checked{background-color:#1967d2;color:#fff}select:disabled:is([size],[multiple]) option:checked{color:graytext}\n");
     b.append("button,input[type=submit i],input[type=button i],input[type=reset i]{padding:1px 6px;border:2px outset buttonborder;background-color:buttonface;color:buttontext;text-align:center;box-sizing:border-box;cursor:default}\n");
-    b.append("input[type=checkbox i],input[type=radio i]{margin:3px 3px 3px 4px;width:13px;height:13px;padding:0;border:0;box-sizing:border-box;background-color:transparent;cursor:default}\n");
+    b.append("input[type=checkbox i],input[type=radio i]{margin:3px 3px 3px 4px;padding:0;border:0;box-sizing:border-box;background-color:transparent;cursor:default}\n");
     b.append("input[type=radio i]{margin:3px 3px 0 5px}\n");
     b.append("input[type=file i],input[type=image i]{border:0;padding:0;background-color:transparent}\n");
     b.append("input[type=color i]{width:50px;height:27px;box-sizing:border-box;border:1px solid buttonborder;background-color:buttonface;padding:1px 2px}\n");
@@ -621,7 +621,7 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         return CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
     }
     let sizing = t.t == VT_FUNC && ty == 'l' && str_eq_ascii(es, t.s, "calc-size");
-    let anchoring = t.t == VT_FUNC && ty == 'l' && str_eq_ascii(es, t.s, "anchor");
+    let anchoring = css_value_anchor_check(es, t, ty);
     if t.t == VT_FUNC && (sizing || anchoring || css_is_math(es, t.s)) && ty != 'k' {
         var basis: i64 = 0;
         if sizing {
@@ -684,7 +684,30 @@ fn css_takes(es: const Es&, prop: i64, v: CVal) -> bool {
     let s = v.s;
     return s == W_INHERIT || s == W_INITIAL || s == W_UNSET || css_reverts(s) || dict_or(es.css_words, (prop << 32) | s, 0) == 1;
 }
-// Does a property's name tell sides apart by how text flows?
+fn css_has_anchor_tok(es: const Es&, lo: i64, hi: i64) -> bool {
+    var i = lo;
+    while i + 6 < hi {
+        if ascii_lower(es.units[i] as i64) == 'a' && ascii_lower(es.units[i + 1] as i64) == 'n' &&
+           ascii_lower(es.units[i + 2] as i64) == 'c' && ascii_lower(es.units[i + 3] as i64) == 'h' &&
+           ascii_lower(es.units[i + 4] as i64) == 'o' && ascii_lower(es.units[i + 5] as i64) == 'r' {
+            let prev_ok = i == lo || !is_css_ident(es.units[i - 1] as i64);
+            if prev_ok {
+                if es.units[i + 6] as i64 == '(' { return true; }
+                if i + 11 < hi && es.units[i + 6] as i64 == '-' &&
+                   ascii_lower(es.units[i + 7] as i64) == 's' && ascii_lower(es.units[i + 8] as i64) == 'i' &&
+                   ascii_lower(es.units[i + 9] as i64) == 'z' && ascii_lower(es.units[i + 10] as i64) == 'e' &&
+                   es.units[i + 11] as i64 == '(' { return true; }
+            }
+        }
+        i += 1;
+    }
+    return false;
+}
+fn css_value_anchor_check(es: const Es&, t: VTok, ty: i64) -> bool {
+    if t.t != VT_FUNC || ty != 'l' { return false; }
+    if str_eq_ascii(es, t.s, "anchor") || str_eq_ascii(es, t.s, "anchor-size") { return true; }
+    return css_is_math(es, t.s) && css_has_anchor_tok(es, t.lo, t.hi);
+}
 fn css_flows(es: const Es&, name: i64) -> bool {
     let z = es.strs[name];
     if z.len < 10 { return false; }
@@ -912,7 +935,7 @@ fn css_length_list(es: Es&, mark: i64, n: i64) -> bool {
         if t.t == VT_NUM && t.a != 0.0 && es.doc_quirks && !es.css_flow {
             es.vt[i].t = VT_DIM;
             es.vt[i].s = U_PX;
-        } else if t.t == VT_FUNC && css_is_math(es,t.s) && cq_dimension(es,t) == CQ_NUMBER { return false; }
+        } else if t.t == VT_FUNC && css_is_math(es,t.s) && !css_has_anchor_tok(es, t.lo, t.hi) && cq_dimension(es,t) == CQ_NUMBER { return false; }
     }
     return true;
 }
@@ -1274,6 +1297,46 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         if (id == X_BOX_SHADOW || id == X_TEXT_SHADOW || id == X_FILL || id == X_STROKE) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { es.col_any = true; }
         if (id == X_ANIMATION_NAME || id == X_CONTAINER_NAME) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp); return; }
         if (id == X_BACKGROUND_IMAGE || id == X_MASK_IMAGE || id == X_LIST_STYLE_IMAGE || id == X_BORDER_IMAGE_SOURCE) && !css_images_ok(es, m, n) { return; }
+        if id == X_GRID_TEMPLATE_COLUMNS || id == X_GRID_TEMPLATE_ROWS {
+            var ok = true;
+            var tracks: i64 = 0;
+            var sub = false;
+            var j = m;
+            while j < m + n {
+                let tj = es.vt[j];
+                if tj.t == VT_CHAR && tj.s == '[' {
+                    j += 1;
+                    while j < m + n && !(es.vt[j].t == VT_CHAR && es.vt[j].s == ']') { j += 1; }
+                    if j >= m + n { ok = false; break; }
+                    j += 1;
+                    continue;
+                }
+                if tj.t == VT_IDENT {
+                    if tj.s == W_NONE { if n != 1 { ok = false; } break; }
+                    if str_eq_ascii(es, tj.s, "subgrid") || str_eq_ascii(es, tj.s, "masonry") {
+                        if j != m { ok = false; break; }
+                        sub = true; j += 1; continue;
+                    }
+                    if sub || !(tj.s == W_AUTO || tj.s == W_MIN_CONTENT || tj.s == W_MAX_CONTENT) { ok = false; break; }
+                    tracks += 1; j += 1; continue;
+                }
+                if tj.t == VT_DIM {
+                    if sub || tj.a < 0.0 { ok = false; break; }
+                    tracks += 1; j += 1; continue;
+                }
+                if tj.t == VT_NUM {
+                    if sub || tj.a != 0.0 { ok = false; break; }
+                    tracks += 1; j += 1; continue;
+                }
+                if tj.t == VT_FUNC {
+                    if sub && !str_eq_ascii(es, tj.s, "repeat") { ok = false; break; }
+                    if !str_eq_ascii(es, tj.s, "repeat") && !str_eq_ascii(es, tj.s, "minmax") && !str_eq_ascii(es, tj.s, "fit-content") && !css_is_math(es, tj.s) { ok = false; break; }
+                    tracks += 1; j += 1; continue;
+                }
+                ok = false; break;
+            }
+            if !ok || (!sub && tracks == 0 && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE)) { return; }
+        }
         if n == 1 && t.t == VT_IDENT {
             // the names of lines keep their case
             if id == X_FONT_FAMILY && !css_generic(es, t.s) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp); return; }
@@ -7235,7 +7298,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     }
     es.cvals[at] = v;
     if v.k == CV_LEN { es.cvals[at].a = v.a * st_zoom(es, st); }
-    if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE) { css_want(es, v.s); }
+    if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE || p == X_CONTENT) { css_want(es, v.s); }
     if v.k == CV_STR && (p == X_FILTER || p == X_BACKDROP_FILTER) { filter_want(es, v.s); }
 }
 // Compute net length/percentage dimension power of a calc token tree.
