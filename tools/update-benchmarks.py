@@ -265,14 +265,14 @@ def render(samples, sizes):
     page = series("script")
     pss = series("script", "pss")
     startup = series("startup")
-    resize = series("resize", "updates")
-    paint, canvas, cards = (series(task) for task in ("paint", "canvas", "sparse"))
+    paint, canvas = series("paint"), series("canvas")
+    live_fps = series("stream")
     installed, linked, full = map(runtime, ("installedBytes", "withLinkedLibrariesBytes", "withAllLibrariesBytes"))
     leads = sum(series(task)[0] < min(series(task)[1:]) for task in TASKS)
     low_ram = sum(series(task, "pss")[0] < min(series(task, "pss")[1:]) for task in TASKS)
     count = len(TASKS)
     ram_count = f"all {count}" if low_ram == count else f"{low_ram} of {count}"
-    verdict = (f"Goose Surf was fastest on **{leads} of {count} tasks** and used the least\n"
+    verdict = (f"Goose Surf was fastest on **{leads} of {count} local tasks** and used the least\n"
                f"memory on **{ram_count}**.")
     # Distinguish the record filter from the separate row replacement test.
     # Only name outright winners, and keep the summary short.
@@ -302,8 +302,9 @@ def render(samples, sizes):
             f"Chromium and Kitesurf use saved results from {refs['measured']} (`{refs['revision']}`).")
     if samples["system"] != refs["system"]:
         note += " The reference machine differs from the current one."
-    if samples.get("sameRun", True):
-        note = f"All three browsers were measured together on {samples['measured']} with Goose Surf `{revision}`."
+    if samples["sameRun"]:
+        note = (f"We tested Goose Surf `{revision}`, {chrome} and Kitesurf on one shared\n"
+                f"Linux machine on {samples['measured']}, rotating browser order between trials.")
     else:
         load = median(data[t]["loadAverage1mBefore"] for t in TASKS)
         reference = median(data[t]["referenceLoadAverage1mBefore"] for t in TASKS)
@@ -327,64 +328,50 @@ def render(samples, sizes):
                       "All three ran on the same busy machine, with 12 trials each.")
 
     readme = f"""
-### From JavaScript to a PNG in {page[0]:.2f} ms
+{verdict}
+The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **{installed[0]:.2f} MiB** on disk,
+compared with {installed[1]:.2f} MiB for Chromium’s headless shell and {installed[2]:.2f} MiB for
+Kitesurf with `workerd`. Including linked libraries brings Goose Surf to {full[0]:.2f} MiB.
 
-We built 500 rows in JavaScript, changed the first row’s height 20 times,
-read layout after each change and captured a 1280 × 800 PNG. Goose Surf
-took **{difference(page[0], page[1], "time")} Chromium** on this task.
+{note}
+Each chart shows the median of {RUNS} trials in an open browser. Lower is better.
+
+### Render a 500-row page and capture a PNG in {page[0]:.2f} ms
+
+JavaScript built the rows, changed the first row’s height 20 times and read
+the layout after each change. The timer stopped when Playwright received
+the 1280 × 800 PNG.
 
 {figure("page-time", "Page load, updates and PNG capture in milliseconds", page, "ms")}{comparison}
 
-For short-lived jobs, [starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser)
-and completing the same task took **{startup[0]:.2f} ms** in Goose Surf and
-{startup[1]:.2f} ms in Chromium. The Kitesurf endpoint was already running.
+[Starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser) and running the same task
+took **{startup[0]:.2f} ms** in Goose Surf and {startup[1]:.2f} ms in Chromium.
+We excluded Kitesurf because its endpoint was already running.
 
-### {pss[0]:.2f} MiB across the browser’s processes
+### {pss[0]:.2f} MiB of memory after the screenshot
 
-On the same page, Goose Surf used **{difference(pss[0], pss[1], "memory")} Chromium**.
-We measured proportional set size (PSS) after the screenshot, counting
+Goose Surf used **{difference(pss[0], pss[1], "memory")} Chromium** on this page.
+We measured proportional set size (PSS) across browser processes, counting
 each process’s share of shared memory.
 
 {figure("page-memory", "Browser process tree memory in MiB", pss, "MiB")}
 
-The [installed runtime](ROADMAP.md#distribution-size) takes **{installed[0]:.2f} MiB**
-on disk. Chromium’s headless shell takes {installed[1]:.2f} MiB and Kitesurf with
-`workerd` takes {installed[2]:.2f} MiB. Counting linked libraries as well gives
-{full[0]:.2f}, {full[1]:.2f} and {full[2]:.2f} MiB respectively.
+### Update a canvas chart and capture the page in {canvas[0]:.2f} ms
 
-### Resize 500 rows 20 times in {resize[0]:.2f} ms
-
-We alternated the list width between 744 and 720 pixels and checked the
-last row’s width and the list’s height after each change. Chromium took
-{resize[1]:.2f} ms and Kitesurf took {resize[2]:.2f} ms for those updates. Including page load
-and a screenshot, Goose Surf finished in **{series("resize")[0]:.2f} ms**.
-
-### Update a chart and capture the page in {canvas[0]:.2f} ms
-
-We moved one bar on a 1000 × 640 canvas and took a full 1280 × 800
-screenshot. Goose Surf reuses parts of the PNG where nothing changed.
-Redrawing the whole chart leaves less to reuse.
+We moved one bar on a 1000 × 640 canvas and captured the full 1280 × 800 viewport.
+Goose Surf reuses parts of the PNG where pixels haven’t changed.
 
 {figure("canvas", "Draw a bar on a canvas and capture the page in milliseconds", canvas, "ms")}
 
-### Seek and capture an animation in {paint[0]:.2f} ms
+### Capture an animation at a chosen time in {paint[0]:.2f} ms
 
-We paused 48 moving boxes and set their playheads before each screenshot.
-The timer runs from the seek through Playwright receiving the PNG.
-[Live playback](ROADMAP.md#live-capture-during-animation) also depends on
-frame scheduling and how quickly the client acknowledges each image.
+We paused 48 moving boxes. Each measurement starts when we set the animation
+time and ends when Playwright receives the PNG.
 
 {figure("animation", "Animation seek and PNG capture in milliseconds", paint, "ms")}
 
-With two of 48 labeled cards moving, Goose Surf took
-**{cards[0]:.2f} ms per PNG**, Chromium {cards[1]:.2f} ms and Kitesurf {cards[2]:.2f} ms.
-
-{verdict}
-
-The charts show medians of {RUNS} trials on Linux. Lower is better.
-Chart timings exclude browser startup and page creation.
-
-{note}
+In a separate [live capture test](ROADMAP.md#live-capture-during-animation), Goose Surf
+delivered **{live_fps[0]:.2f} distinct images per second**, Chromium {live_fps[1]:.2f} and Kitesurf {live_fps[2]:.2f}.
 """
     files[Path("README.md")] = replace_block(Path("README.md").read_text(), "highlights", readme)
 
@@ -397,11 +384,9 @@ so the count depends on the mix of tests.
 
 {note}
 """
-    summary += f"\nGoose Surf ran on {samples['system']}. "
-    if samples["system"] == refs["system"]:
-        summary += "The reference runs used the same hardware configuration."
-    else:
-        summary += f"The references ran on {refs['system']}."
+    summary += f"\nGoose Surf ran on {samples['system']}."
+    if samples["system"] != refs["system"]:
+        summary += f" The references ran on {refs['system']}."
 
     def load_range(key):
         readings = [data[task][key] for task in TASKS + EXTRA]
@@ -410,7 +395,7 @@ so the count depends on the mix of tests.
     summary += ("\n\nThe one-minute system load average before each task ranged from "
                 + load_range("loadAverage1mBefore"))
     if samples["sameRun"]:
-        summary += ". Browser order rotated between trials."
+        summary += ". Machine load can affect timing."
     else:
         summary += (" for Goose Surf and from " + load_range("referenceLoadAverage1mBefore")
                     + " for the cached references. Different loads can affect elapsed time. "
@@ -429,7 +414,18 @@ so the count depends on the mix of tests.
                 cells.append(f"{elapsed} / {ram:.1f}")
             table.append("| " + " | ".join(cells) + " |")
         text = replace_block(text, section, "\n".join(table))
-    files[doc] = text
+    extra_table = [f"| Median | Goose Surf | {chrome} | Kitesurf |", "| --- | ---: | ---: | ---: |"]
+    for label, values in [
+        ("Launch to first PNG (ms)", startup),
+        ("Time between animation callbacks (ms)", series("motion")),
+        ("Distinct images per second", live_fps),
+        ("95th percentile gap between images (ms)", series("stream", "p95GapMs")),
+    ]:
+        cells = [f"{v:.2f}" for v in values]
+        if len(cells) < len(BROWSERS):
+            cells.append("—")
+        extra_table.append("| " + " | ".join([label, *cells]) + " |")
+    files[doc] = replace_block(text, "extra", "\n".join(extra_table))
 
     road = Path("ROADMAP.md")
     text = replace_block(road.read_text(), "measured", f"""

@@ -1,5 +1,5 @@
 {
-  "revision": "b610137",
+  "revision": "a994899",
   "measured": "2026-12-15",
   "system": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
   "chromium": "Google Chrome for Testing 159.0.8154.6",
@@ -133,8 +133,8 @@
     }
   },
   "references": {
-    "revision": "b2d7a5f",
-    "measured": "2026-12-14",
+    "revision": "a994899",
+    "measured": "2026-12-15",
     "system": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
     "benchmarkSha256": "d2034921e36d77da28667ffb19f3951e161cd4d08006aacbb695dbcb5dd68830"
   }

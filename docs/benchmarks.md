@@ -1,22 +1,120 @@
-# Reproduce the benchmarks
+# Goose Surf benchmarks
 
-Run from the repository root after the [quick start](../README.md#get-started).
-Use the same viewport, host, workload and browser versions when comparing
-results. See [the measurements](../ROADMAP.md#measured-performance).
+[Page and script work](#page-and-script-work) · [Animation and capture](#animation-and-capture) · [Live capture](../ROADMAP.md#live-capture-during-animation) · [Installed size](../ROADMAP.md#distribution-size) · [Refresh the charts](#refresh-the-readme-charts)
+
+## Chart data
+
+<!-- benchmarks:summary -->
+
+Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on the JavaScript computation.
+The selection includes several related capture scenes,
+so the count depends on the mix of tests.
+
+We tested Goose Surf `a994899`, Chromium 159 and Kitesurf on one shared
+Linux machine on 2026-12-15, rotating browser order between trials.
+
+Goose Surf ran on Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs.
+
+The one-minute system load average before each task ranged from 20.2 to 42.0. Machine load can affect timing.
+
+<!-- /benchmarks:summary -->
+
+The [raw samples](local-workloads.json) include one-minute machine load
+before each workload, timing components and browser memory. The next two
+tables show **milliseconds / MiB of proportional set size (PSS)** across
+the browser’s processes. The fastest median time is bold. Each browser
+completed one warmup and 12 measured runs. Each run used a fresh page
+in an open browser.
+
+### Page and script work
+
+<!-- benchmarks:pages -->
+
+| Task | Goose Surf | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: |
+| Build 500 rows in JavaScript, update, capture (`script`) | **28.15** / 23.9 | 93.89 / 190.2 | 427.86 / 581.7 |
+| Parse 500 HTML rows, update, capture (`static`) | **42.07** / 23.6 | 104.37 / 191.2 | 389.58 / 531.8 |
+| Resize the list 20 times, including load and PNG (`resize`) | **54.20** / 23.4 | 180.95 / 212.9 | 472.09 / 495.7 |
+| Replace 500 DOM rows five times (`dom`) | **22.17** / 24.1 | 33.96 / 177.1 | 443.63 / 483.3 |
+| Filter and sort records, update DOM rows (`app`) | **9.98** / 20.5 | 13.47 / 174.2 | 269.35 / 469.3 |
+| Prime sieve and record scoring (`compute`) | 13.73 / 20.2 | **12.73** / 171.4 | 178.80 / 467.9 |
+| Sort 400 labels with German phonebook collation (`collation`) | **11.51** / 25.2 | 16.73 / 165.6 | 178.99 / 470.0 |
+| Write scattered indices in a ten-million-item array (`array`) | **4.03** / 19.5 | 16.27 / 201.6 | 183.10 / 508.2 |
+| Update and query keyed collections (`collections`) | **4.78** / 20.3 | 57.58 / 174.8 | 109.86 / 471.3 |
+| Map, filter and reduce 65,536 samples (`typedArrays`) | **6.25** / 20.6 | 10.46 / 175.7 | 166.80 / 470.8 |
+| Build five 16-bit views from a numeric array (`typedInputs`) | **4.93** / 21.3 | 9.45 / 174.3 | 169.59 / 470.7 |
+| Validate 96 inputs, compile and call (`wasmValidation`) | **5.37** / 23.2 | 13.59 / 176.7 | 9.68 / 472.1 |
+| Set up and decode 262,144 signed deltas (`wasmDecode`) | **6.75** / 24.5 | 7.15 / 167.8 | 166.94 / 472.6 |
+
+<!-- /benchmarks:pages -->
+
+The first three rows include a PNG. Other rows time the individual tasks
+with their own result checks. The validation workload uses repeated
+functions and changing metadata. The separate decoding workload times
+setup and execution. It verifies the output hash after the timer stops.
+
+### Animation and capture
+
+<!-- benchmarks:capture -->
+
+| Task | Goose Surf | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: |
+| 48 animated boxes (`paint`) | **8.31** / 31.7 | 66.37 / 185.0 | 18.44 / 486.9 |
+| 48 animated boxes with different sizes and radii (`mixed`) | **14.09** / 33.4 | 84.60 / 188.7 | 25.08 / 481.9 |
+| Two moving cards with nested layers (`layers`) | **12.94** / 37.0 | 125.09 / 199.3 | 53.41 / 503.1 |
+| Blended cards, drop shadows and backdrop filters (`effects`) | **17.64** / 38.2 | 157.93 / 204.7 | 168.72 / 505.1 |
+| 48 moving cards with labels (`cards`) | **18.71** / 38.5 | 94.89 / 188.8 | 31.70 / 486.5 |
+| Two neighboring labeled cards (`sparse`) | **4.82** / 34.1 | 63.42 / 192.2 | 24.88 / 483.2 |
+| Two labeled cards in opposite corners (`separated`) | **3.57** / 34.0 | 50.60 / 187.4 | 19.08 / 494.2 |
+| Animated cards with masks (`masks`) | **4.48** / 38.6 | 55.50 / 198.7 | 25.67 / 538.5 |
+| Moving cards with changing children (`children`) | **7.67** / 37.5 | 109.00 / 199.1 | 39.14 / 528.7 |
+| Moving cards with a backdrop filter (`backdrop`) | **8.35** / 37.6 | 99.39 / 204.4 | 47.55 / 519.3 |
+| Move one bar on a canvas (`canvas`) | **2.95** / 26.0 | 43.41 / 187.7 | 21.25 / 708.4 |
+
+<!-- /benchmarks:capture -->
+
+Each trial measures 12 PNGs after two warmup frames. The table uses the
+median of the 12 trial medians. Each frame includes the update or seek
+and screenshot transfer. [Live capture](#live-animation-capture) and
+[process startup](#starting-a-fresh-browser) have separate timings.
+
+### Startup and live animation
+
+These tests run separately from the 24 tasks. [Startup](#starting-a-fresh-browser)
+includes opening the browser and capturing the first PNG. The Kitesurf test
+endpoint was already running, so it has no startup result.
+
+<!-- benchmarks:extra -->
+
+| Median | Goose Surf | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: |
+| Launch to first PNG (ms) | 122.55 | 455.66 | — |
+| Time between animation callbacks (ms) | 16.70 | 16.70 | 19.00 |
+| Distinct images per second | 59.92 | 60.06 | 62.54 |
+| 95th percentile gap between images (ms) | 20.77 | 20.00 | 19.36 |
+
+<!-- /benchmarks:extra -->
+
+Startup and callback intervals use 12 trials each. The callback test reads
+layout while 48 boxes animate. The [live test](#live-animation-capture) counts
+distinct images the client receives over 180 callbacks, with five trials
+per browser. A higher image rate and shorter gaps mean smoother delivery.
 
 ## Refresh the README charts
 
-To update Goose Surf while keeping the saved reference results, run
+Start in the repository root after the [source build](../README.md#build-from-source).
+To measure Goose Surf and reuse the saved reference results, run
 
 ```sh
 python3 tools/update-benchmarks.py
 ```
 
-This builds and packs Goose Surf, runs the 24 tasks below plus startup,
+This builds and packs Goose Surf, runs the 24 tasks above plus startup,
 animation timing and live capture, then updates the README, SVGs, tables and
 raw data. It reuses the saved Chromium and Kitesurf trials, so the usual
-refresh needs neither reference browser. The report names both builds and
-measurement dates. Differences in machine load between runs can affect timing.
+refresh needs neither reference browser. The report lists when each set of trials ran.
+Differences in machine load between runs can affect timing.
 
 To replace both reference sets, use an unpacked Chromium headless shell
 and a local Kitesurf Podman image. The script starts and stops its own
@@ -208,8 +306,8 @@ also set `BASE_HOST`, `BASE_ENGINE` and `BASE_ASSETS` to that build’s
 `ks-serve`, `ks-engine` and `assets` paths. The benchmark rotates which
 browser goes first. Use a frame count between 32 and 1,023. CPU time
 covers browser work through stopping the stream. Divide each run’s
-`cpuMs` by `distinct` before taking the median. [Reference results](live-capture.json)
-include both quantities.
+`cpuMs` by `distinct` before taking the median. See the [current results](../ROADMAP.md#live-capture-during-animation)
+for delivery, CPU time and memory, or compare the [earlier run](live-capture.json).
 
 ## Searching a changing list
 
@@ -337,85 +435,8 @@ run collects after every six removals and records the page's estimated
 live heap separately. Compare the same endpoints because caches fill
 and empty during the run.
 
-## Chart data
+## Run the 24 tasks directly
 
-<!-- benchmarks:summary -->
-
-Goose Surf was fastest on **11 of 24 tasks** and used the least
-memory on **all 24**.
-The selection includes several related capture scenes,
-so the count depends on the mix of tests.
-
-Goose Surf `b610137` was measured on 2026-12-15.
-Chromium and Kitesurf use saved results from 2026-12-14 (`b2d7a5f`).
-The median one-minute system load before each task was 44.7 for Goose Surf and 10.1 for the saved trials. Differences in load can affect timing.
-
-Goose Surf ran on Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs. The reference runs used the same hardware configuration.
-
-The one-minute system load average before each task ranged from 39.4 to 47.1 for Goose Surf and from 8.8 to 29.9 for the cached references. Different loads can affect elapsed time. Use `--bust-cache` to compare all three in one run.
-
-<!-- /benchmarks:summary -->
-
-The [raw samples](local-workloads.json) include one-minute machine load
-before each workload, timing components and browser memory. Each cell below
-shows **milliseconds / MiB of PSS** across the browser’s processes. The
-fastest median time is bold. Each browser completed one warmup followed
-by 12 measured runs. The browser stays open between
-runs. Each run uses a fresh page.
-
-### Page and script work
-
-<!-- benchmarks:pages -->
-
-| Task | Goose Surf | Chromium 159 | Kitesurf |
-| --- | ---: | ---: | ---: |
-| Build 500 rows in JavaScript, update, capture (`script`) | 66.87 / 24.1 | **45.83** / 187.0 | 215.79 / 578.7 |
-| Parse 500 HTML rows, update, capture (`static`) | 70.06 / 24.4 | **52.01** / 188.1 | 196.34 / 570.1 |
-| Resize the list 20 times, including load and PNG (`resize`) | **64.17** / 24.6 | 90.40 / 213.9 | 238.35 / 563.6 |
-| Replace 500 DOM rows five times (`dom`) | 47.93 / 24.0 | **7.95** / 171.8 | 199.54 / 515.4 |
-| Filter and sort records, update DOM rows (`app`) | 32.58 / 21.4 | **8.10** / 168.0 | 167.78 / 481.1 |
-| Prime sieve and record scoring (`compute`) | 39.10 / 21.1 | **8.03** / 172.3 | 123.40 / 480.8 |
-| Sort 400 labels with German phonebook collation (`collation`) | 15.57 / 25.8 | **10.54** / 165.6 | 105.51 / 475.1 |
-| Write scattered indices in a ten-million-item array (`array`) | **8.83** / 20.6 | 9.12 / 201.2 | 105.22 / 513.3 |
-| Update and query keyed collections (`collections`) | **15.00** / 21.2 | 29.11 / 170.9 | 66.99 / 476.3 |
-| Map, filter and reduce 65,536 samples (`typedArrays`) | 17.25 / 21.1 | **5.40** / 167.9 | 95.32 / 475.9 |
-| Build five 16-bit views from a numeric array (`typedInputs`) | 7.48 / 21.7 | **4.73** / 167.0 | 94.19 / 475.9 |
-| Validate 96 inputs, compile and call (`wasmValidation`) | 11.49 / 23.8 | 3.74 / 172.4 | **3.35** / 477.5 |
-| Set up and decode 262,144 signed deltas (`wasmDecode`) | 14.54 / 25.0 | **3.94** / 166.8 | 94.66 / 480.1 |
-
-<!-- /benchmarks:pages -->
-
-The first three rows include a PNG. Other rows time the individual tasks
-with their own result checks. The validation workload uses repeated
-functions and changing metadata. The separate decoding workload times
-setup and execution. It verifies the output hash after the timer stops.
-
-### Animation and capture
-
-<!-- benchmarks:capture -->
-
-| Task | Goose Surf | Chromium 159 | Kitesurf |
-| --- | ---: | ---: | ---: |
-| 48 animated boxes (`paint`) | 24.38 / 32.2 | 33.47 / 185.0 | **9.06** / 501.7 |
-| 48 animated boxes with different sizes and radii (`mixed`) | 22.25 / 34.6 | 34.15 / 187.3 | **9.88** / 510.6 |
-| Two moving cards with nested layers (`layers`) | **15.45** / 38.0 | 50.53 / 195.5 | 20.80 / 561.2 |
-| Blended cards, drop shadows and backdrop filters (`effects`) | **23.56** / 38.9 | 81.09 / 203.8 | 85.53 / 525.2 |
-| 48 moving cards with labels (`cards`) | 24.03 / 39.0 | 33.97 / 182.7 | **14.28** / 508.5 |
-| Two neighboring labeled cards (`sparse`) | **11.55** / 34.8 | 44.67 / 185.8 | 14.44 / 508.8 |
-| Two labeled cards in opposite corners (`separated`) | **9.84** / 34.6 | 33.62 / 187.0 | 14.74 / 517.3 |
-| Animated cards with masks (`masks`) | **10.40** / 39.1 | 50.03 / 195.8 | 20.23 / 544.0 |
-| Moving cards with changing children (`children`) | **13.71** / 37.7 | 69.80 / 196.5 | 29.77 / 537.6 |
-| Moving cards with a backdrop filter (`backdrop`) | **14.53** / 37.9 | 79.91 / 200.7 | 40.13 / 544.2 |
-| Move one bar on a canvas (`canvas`) | **7.78** / 26.6 | 33.31 / 185.9 | 16.18 / 720.9 |
-
-<!-- /benchmarks:capture -->
-
-Each trial measures 12 PNGs after two warmup frames. The table uses the
-median of the 12 trial medians. Each frame includes the update or seek
-and screenshot transfer. [Live capture](#live-animation-capture) and
-[process startup](#starting-a-fresh-browser) have separate timings.
-
-To [update the charts](#refresh-the-readme-charts), use the command above.
 To run the individual tasks directly, set the three browser paths and the
 Kitesurf endpoint as in [the local benchmark](#benchmark-a-local-page),
 then run the following from the project root.
