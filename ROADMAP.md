@@ -25,26 +25,30 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `163d648` passed **2,744 of 2,808** selected web
-platform tests. It gained 23 passes since `ffafadf` and kept all 2,721
-previous passes. Seventeen gains came from CSS values, scrollbars, CSSOM
-and frame observation. Three came from positioning across split inline
-boxes and three from popover transitions.
+The source build at `d09afd8` passed **2,750 of 2,808** selected web
+platform tests. It kept all 2,744 passes from `163d648` and gained six
+from text trimming on printed pages, anonymous table cells, Grid shorthand
+and Canvas text metrics. The net gain since `ffafadf` is 29 files.
 
-The [case list](docs/rendering-checks.tsv) tracks 131 files across three
-builds and gives the GitHub issue for each outstanding file. The other
-2,677 files passed on all three builds. Since `8256e85` (2,679 passes),
-66 files started passing, including eight table tests where the runner
+The [case list](docs/rendering-checks.tsv) tracks 131 files across four
+Goose builds and gives the GitHub issue for each outstanding file. The
+other 2,677 files passed on all four builds. Since `8256e85` (2,679 passes),
+72 files started passing, including eight table tests where the runner
 now checks a second permitted reference at the same pixel thresholds.
 One file stopped passing. Goose and Chromium 159 resume the outer counter
 at 3 in `counter-list-item-2.html`, while the reference expects 2.2.
 
-**64 files remain** across 20 trackers. There were 60 failures, three
+**58 files remain** across 19 trackers. There were 54 failures, three
 errors and one timeout. The largest groups are print
-([#44](https://github.com/mewhhaha/goose-surf/issues/44), 16), Grid
+([#44](https://github.com/mewhhaha/goose-surf/issues/44), 14), Grid
 ([#36](https://github.com/mewhhaha/goose-surf/issues/36) and
-[#37](https://github.com/mewhhaha/goose-surf/issues/37), 13) and tables
-([#39](https://github.com/mewhhaha/goose-surf/issues/39), 7).
+[#37](https://github.com/mewhhaha/goose-surf/issues/37), 12) and tables
+([#39](https://github.com/mewhhaha/goose-surf/issues/39), 6).
+
+Chromium 159 passed four of those 58 files in the same runner. They cover
+an SVG backdrop filter, a polygon clip, inherited tab size and mixed Grid
+baselines. The other 54 stay in the totals. A shared failure can have
+different causes in each browser.
 
 - The three errors occur in the pinned tests. A missing comma joins two
   ranges in `non-ascii-codepoints.html`. The Typed OM helper rejects
@@ -58,9 +62,29 @@ errors and one timeout. The largest groups are print
   difference was a vertical right-to-left item with block-end padding.
   The reference expected a 54 px width and Goose measured 57 px.
 
-The native build passed 271 Playwright feature checks. The
-[paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
+The native build passed 271 Playwright feature checks and all 28 rendering
+suites against Chromium. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
+
+Canvas now computes glyph advances once for caret placement and selection.
+All 64 assertions in the two tentative TextMetrics tests passed. A focused
+1,280-character check took a median **3.1 ms** at `d09afd8`, down from
+**521.2 ms** at `f34e22e`. Both returned index 524 and a rounded width of
+11,913 px. This measures two calls on a previously measured string. To
+repeat it, run this in the page and take the median of the three 128 rows.
+
+```js
+const ctx = document.createElement('canvas').getContext('2d')
+ctx.font = '18px sans-serif'
+const samples = [16, 64, 128, 64, 128, 64, 128].map(n => {
+  const m = ctx.measureText('Goose 123 '.repeat(n))
+  const start = performance.now()
+  const index = m.getIndexFromOffset(m.width * 0.41)
+  const width = m.getSelectionRects(0, n * 10)[0].width
+  return [n, index, Math.round(width), performance.now() - start]
+})
+console.table(samples)
+```
 
 To repeat the rendering selection with the Node host and the pinned
 [web platform test setup](#web-platform-baseline), run the following
@@ -76,24 +100,36 @@ ONCE=1 WORKERS=5 TIMEOUT=31000 RESULTS="$PWD/out/rendering-checks.json" \
   $(tail -n +2 docs/rendering-checks.tsv | cut -f1)
 ```
 
+To compare the 131 tracked cases in the same runner, unset `KS_HOST` and
+specify a separate output file. This selection concentrates on previous
+Goose failures and cannot estimate overall browser compatibility.
+
+```sh
+ONCE=1 WORKERS=5 TIMEOUT=31000 CHROMIUM=/path/to/chrome-headless-shell \
+  RESULTS="$PWD/out/rendering-chromium.json" node test/wpt-suite.mjs --chromium --list \
+  $(tail -n +2 docs/rendering-checks.tsv | cut -f1)
+```
+
 ### Printed pages
 
 The screenshot runner switches to print media and captures one viewport.
-The [print diagnostic](test/print-checks.mjs) also prints nine self-contained
-fixtures and their references to PDF. Each uses 5 × 3 inch paper with
-half-inch margins, specified directly in the print command. It compares
-all pages at 96 dpi and leaves the PDFs and page images in `out/`. These
-measurements are separate from the 2,808-file score above.
+The [print diagnostic](test/print-checks.mjs) prints 15 self-contained
+fixtures and their references to PDF. It compares all pages at 96 dpi
+within each browser and leaves the PDFs and page images in `out/`.
+These measurements are separate from the 2,808-file score above.
 
-| Browser | Matching page counts | Exact flex references | Exact table references |
-|---|---:|---:|---:|
-| Goose Surf `163d648` | 7/9 | 0/5 | 0/4 |
-| Chromium 159 | 9/9 | 5/5 | 0/4 |
+| Browser | Matching page counts | All pages pixel-identical to reference |
+|---|---:|---:|
+| Goose Surf `163d648` | 11/15 | 0/15 |
+| Goose Surf `d09afd8` | 15/15 | 15/15 |
+| Chromium 159 | 15/15 | 10/15 |
 
-Goose printed two pages for table cases 003c and 003d. Both references
-had three. The PDF writer slices a continuous layout into pages. Repeating
-table headers and footers and choosing breaks between flex rows require
-page boundaries during layout.
+Goose now chooses breaks during layout and repeats table headers and
+footers. In Chromium, the four table references and one transform
+reference had pixel differences. The print commands specify 5 × 3 inch
+or Letter paper with half-inch margins, or 400 px square paper with
+zero margins. These checks leave automatic CSS page sizing, general
+nested fragmentation and selection of outlined font glyphs unverified.
 
 With the native build, the pinned WPT checkout, Playwright and Poppler's
 `pdftoppm` installed, run the following. Omit `CHROMIUM` to check Goose alone.

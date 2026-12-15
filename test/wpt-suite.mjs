@@ -1,11 +1,12 @@
 // Runs the web-platform-tests upstream Kitesurf curates, with upstream's own
 // runner, and compares the result with what upstream records for itself.
-//   node test/wpt-suite.mjs [--list] [--passing] [--groups] [path prefix or substring...]
+//   node test/wpt-suite.mjs [--list] [--passing] [--groups] [--chromium] [path prefix or substring...]
 // WPT_SRC is a web-platform-tests checkout at upstream's revision, KITESURF_SRC
 // an upstream Kitesurf checkout that can import puppeteer-core and pngjs.
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,9 @@ const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const here = name => fileURLToPath(new URL(name, import.meta.url));
 const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const flag = name => process.argv.includes(name);
+const reference = flag('--chromium');
+if (reference && (nativeHost || !process.env.CHROMIUM || !process.env.RESULTS))
+  throw new Error('For --chromium set CHROMIUM and a separate RESULTS file and unset KS_HOST');
 const sample = +(process.env.SAMPLE ?? 1), lanes = +(process.env.WORKERS ?? 10);
 const expectations = json(join(upstream, 'tests/wpt-expectations.json'));
 const theirs = t => expectations[t]?.expected ?? 'PASS';
@@ -39,6 +43,13 @@ for (const name of ['wpt-shared.mjs', 'wpt-ref-cache.mjs'])
   symlinkSync(join(upstream, 'scripts', name), join(out, name));
 symlinkSync(join(upstream, 'node_modules'), join(out, 'node_modules'));
 execFileSync('git', ['apply', '--no-index', here('wpt-exec.patch'), here('wpt-testdriver.patch')], { cwd: out });
+if (reference) {
+  // Keep the upstream liveness probe, using Chromium's discovery endpoint.
+  const source = readFileSync(runner, 'utf8');
+  const probe = '"/health"),';
+  if (source.split(probe).length !== 2) throw new Error('Unexpected WPT health probe');
+  writeFileSync(runner, source.replace(probe, '"/json/version"),'));
+}
 // Every result is measured, so what upstream fails must not shorten a test.
 writeFileSync(join(out, 'expectations.json'), '{}');
 
@@ -59,9 +70,20 @@ async function batch(base, list) {
   const report = join(out, protocol+'-report.json');
   const selection = join(out, protocol+'-tests.json');
   writeFileSync(selection, JSON.stringify(list));
-  const hosts = [], endpoints = [];
+  const hosts = [], browsers = [], endpoints = [];
   try {
     for (let i = 0; i < Math.min(lanes, list.length); i++) {
+      if (reference) {
+        const puppeteer = createRequire(runner)('puppeteer-core');
+        const browser = await puppeteer.launch({
+          executablePath: process.env.CHROMIUM, headless: 'shell',
+          acceptInsecureCerts: protocol === 'https',
+          args: ['--host-resolver-rules=MAP *.web-platform.test 127.0.0.1, MAP web-platform.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
+        });
+        browsers.push(browser);
+        endpoints.push('--ws', browser.wsEndpoint());
+        continue;
+      }
       const cmd = nativeHost || process.execPath;
       const hostArgs = nativeHost ? ['--port', '0'] : ['--import', here('./wpt-hosts.mjs'), here('../host/ks-serve.mjs'), '--port', '0'];
       const host = spawn(cmd, hostArgs, {
@@ -76,7 +98,7 @@ async function batch(base, list) {
       endpoints.push('--ws', /ws:\S+/.exec(String(line))[0]);
     }
     const run = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), runner,
-      ...endpoints, '--base', base, '-j', String(hosts.length), '--tests-file', selection,
+      ...endpoints, '--base', base, '-j', String(hosts.length + browsers.length), '--tests-file', selection,
       '--expectations', join(out, 'expectations.json'), '--json-out', report, '--timeout', process.env.TIMEOUT ?? '12000',
       ...(process.env.ONCE ? ['--no-rerun-crashes'] : []),
       ...(process.env.SAVE_DIFF ? ['--save-diff', process.env.SAVE_DIFF] : [])], {
@@ -96,6 +118,7 @@ async function batch(base, list) {
     rows.push(...results);
   } finally {
     for (const host of hosts) host.kill();
+    await Promise.all(browsers.map(browser => browser.close()));
   }
 }
 
@@ -138,7 +161,7 @@ if (process.env.TSV) {
 if (process.env.SUMMARY) {
   writeFileSync(process.env.SUMMARY, JSON.stringify({
     suite: 'wpt',
-    build: buildIds({ hostPath: nativeHost }),
+    build: reference ? { chromium: execFileSync(process.env.CHROMIUM, ['--version'], {encoding:'utf8'}).trim() } : buildIds({ hostPath: nativeHost }),
     manifest: manifestCheck,
     workers: lanes,
     timeoutMs: Number(process.env.TIMEOUT ?? 12000),
