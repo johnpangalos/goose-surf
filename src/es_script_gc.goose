@@ -176,6 +176,7 @@ fn gc_pack_scripts(es: Es&) {
     for i in es.srcs.len { es.srcs[i].l0 = -1; es.srcs[i].ln = 0; }
     es.thrown_pos = -1;
     es.leaves.clear();
+    es.cond_plans.clear();
     for i in es.tmpls.len {
         if es.tmpl_tier[i] >= HOT_CALLS { es.tmpl_tier[i] = (HOT_CALLS - 1) as i16; }
     }
@@ -192,6 +193,7 @@ fn truncate_scripts(es: Es&, n: i64, cut: ScriptMark) {
     es.wide_base.resize((cut.code + 255) / 256);
     es.consts.resize(cut.constants);
     es.reductions.resize(cut.reductions);
+    es.cond_plans.clear();
     es.mark_pc.resize(cut.marks);
     es.mark_pos.resize(cut.marks);
     es.src.resize(cut.src);

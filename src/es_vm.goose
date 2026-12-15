@@ -3857,12 +3857,14 @@ fn exec_scan_op(es: Es&, env: i64, pc: i64, code_base: i64, keep: bool) -> i64 {
     let w0 = es.code[pc] as i64;
     let top = code_base + (if w0 < CODE_WIDE { w0 } else { code_wide(es, pc, w0) });
     let w1 = es.code[pc + 1] as i64;
-    let operand = code_base + (if w1 < CODE_WIDE { w1 } else { code_wide(es, pc + 1, w1) });
+    let raw1 = if w1 < CODE_WIDE { w1 } else { code_wide(es, pc + 1, w1) };
     let w2 = es.code[pc + 2] as i64;
     let body = code_base + (if w2 < CODE_WIDE { w2 } else { code_wide(es, pc + 2, w2) });
     let w3 = es.code[pc + 3] as i64;
     let exit = code_base + (if w3 < CODE_WIDE { w3 } else { code_wide(es, pc + 3, w3) });
-    return scan_loop(es, env, top, operand, body, exit, keep);
+    if raw1 == SCAN_TRUTHY { return scan_truthy_loop(es, env, top, body, exit); }
+    if raw1 == SCAN_FILL { return fill_strided_loop(es, env, top, body, exit); }
+    return scan_loop(es, env, top, code_base + raw1, body, exit, keep);
 }
 // These errors are reported after the constructor body has returned.
 fn constructor_caller(es: const Es&, fi: i64) -> i64 {
@@ -4076,6 +4078,19 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             if pv_truthy(es, pu) { pc += 2; } else { pc = code_base + tw; }
                             continue;
                         }
+                    } else if op2 == OP_JT {
+                        let tw = es.code[pc + 1] as i64;
+                        if tw < CODE_WIDE {
+                            if pv_truthy(es, pu) { pc = code_base + tw; } else { pc += 2; }
+                            continue;
+                        }
+                    } else if op2 == OP_SET_LOCAL_POP {
+                        let sw2 = es.code[pc + 1] as i64;
+                        if sw2 < CODE_WIDE {
+                            es.env_vals[env_start + sw2] = pu;
+                            pc += 2;
+                            continue;
+                        }
                     } else if op2 == OP_JF_KEEP {
                         let tw = es.code[pc + 1] as i64;
                         if tw < CODE_WIDE {
@@ -4178,10 +4193,24 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             if idx < el_len {
                                 let eu = if el_len <= es.objs[o].el_cap { es.els[(es.objs[o].el_start as i64) + idx] } else { val_pack(el_get(es, o, idx)) };
                                 if eu != PV_HOLE {
-                                    if es.code[pc] == OP_JF {
+                                    let op2 = es.code[pc];
+                                    if op2 == OP_JF {
                                         let tw = es.code[pc + 1] as i64;
                                         if tw < CODE_WIDE {
                                             if pv_truthy(es, eu) { pc += 2; } else { pc = code_base + tw; }
+                                            continue;
+                                        }
+                                    } else if op2 == OP_JT {
+                                        let tw = es.code[pc + 1] as i64;
+                                        if tw < CODE_WIDE {
+                                            if pv_truthy(es, eu) { pc = code_base + tw; } else { pc += 2; }
+                                            continue;
+                                        }
+                                    } else if op2 == OP_SET_LOCAL_POP {
+                                        let sw2 = es.code[pc + 1] as i64;
+                                        if sw2 < CODE_WIDE {
+                                            es.env_vals[env_start + sw2] = eu;
+                                            pc += 2;
                                             continue;
                                         }
                                     }

@@ -82,6 +82,7 @@ fn es_init(es: Es&) {
     es.field_ic.clear();
     es.proto_ic.clear();
     es.global_ic.clear();
+    es.cond_plans.clear();
     es.dom_map_size_ver = -1;
     es.dom_doc_ver = -1;
     es.dom_doc_prop = -1;

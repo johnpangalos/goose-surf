@@ -78,6 +78,11 @@ fn series_value(es: Es&, s: Series, i: i64) -> Val {
 fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
     let plan = es.reductions[id];
     let top = base + plan.top;
+    if es.debug_bps.count > 0 || es.debug_step != 0 || es.gc_retired >= 524288 { return top; }
+    if plan.term_op < 0 {
+        if keep { return top; }
+        return run_cond_reduce(es, id, base, env);
+    }
     if plan.warmup > 0 { es.reductions[id].warmup -= 1; return top; }
     let top_op = es.code[top];
     var index: i64 = 0;
@@ -211,7 +216,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
             let first_u = es.els[left.start + i];
             if first_u >= PV_TAG && ((first_u >> 32) & 0xFFFF) == VK_OBJ {
                 let o0: i64 = pv_r(first_u);
-                if es.objs[o0].cls == OC_PLAIN {
+                if es.objs[o0].cls == OC_PLAIN && es.objs[o0].seed_idx < 0 {
                     let f0: i64 = es.objs[o0].first;
                     let p0_1 = cached_field(es, left.site, o0, left.field);
                     let p0_2 = if plan.right >= 0 { cached_field(es, right.site, o0, right.field) } else { p0_1 };
@@ -225,7 +230,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
                             for item in els {
                                 if item < PV_TAG || ((item >> 32) & 0xFFFF) != VK_OBJ { break; }
                                 let o: i64 = pv_r(item);
-                                if es.objs[o].cls != OC_PLAIN { break; }
+                                if es.objs[o].cls != OC_PLAIN || es.objs[o].seed_idx >= 0 { break; }
                                 let first: i64 = es.objs[o].first;
                                 let last: i64 = es.objs[o].last;
                                 if first < 0 || last - first + 1 != es.objs[o].count { break; }
@@ -244,7 +249,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
                             for item in els {
                                 if item < PV_TAG || ((item >> 32) & 0xFFFF) != VK_OBJ { break; }
                                 let o: i64 = pv_r(item);
-                                if es.objs[o].cls != OC_PLAIN { break; }
+                                if es.objs[o].cls != OC_PLAIN || es.objs[o].seed_idx >= 0 { break; }
                                 let first: i64 = es.objs[o].first;
                                 let last: i64 = es.objs[o].last;
                                 if first < 0 || last - first + 1 != es.objs[o].count { break; }
@@ -259,7 +264,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
                             for item in els {
                                 if item < PV_TAG || ((item >> 32) & 0xFFFF) != VK_OBJ { break; }
                                 let o: i64 = pv_r(item);
-                                if es.objs[o].cls != OC_PLAIN { break; }
+                                if es.objs[o].cls != OC_PLAIN || es.objs[o].seed_idx >= 0 { break; }
                                 let first: i64 = es.objs[o].first;
                                 let last: i64 = es.objs[o].last;
                                 if first < 0 || last - first + 1 != es.objs[o].count { break; }
@@ -315,6 +320,566 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
     if keep { es.stack[es.frames[es.fp - 1].base] = v_num(sum); }
     es.env_vals[index] = val_pack_num(i as f64);
     if (i as f64) < n { return top; }
+    return base + code_operand(es, base + plan.exit);
+}
+
+// Compute exclusive integer upper bound for a fused loop header at `top`.
+// Returns (end_excl, status): status 0 = ok, 1 = already done (exit), -1 = bail to top.
+fn loop_header_bound(es: Es&, env_start: i64, top: i64, start_i: i64) -> i64, i64 {
+    let op = es.code[top];
+    if op == OP_LT_LEN_JF {
+        let u = es.env_vals[env_start + code_operand(es, top + 2)];
+        if u < PV_TAG || ((u >> 32) & 0xFFFF) != VK_OBJ { return 0, -1; }
+        let o: i64 = pv_r(u);
+        var n: i64 = -1;
+        if es.objs[o].cls == OC_ARRAY { n = es.objs[o].el_len; }
+        else if es.objs[o].cls == OC_HOST { n = typed_plain_length(es, o, top); }
+        if n < 0 { return 0, -1; }
+        if start_i >= n { return n, 1; }
+        return n, 0;
+    }
+    if op == OP_LT_IMM_JF {
+        let n = code_operand(es, top + 2);
+        if start_i >= n { return n, 1; }
+        return n, 0;
+    }
+    if op == OP_LT_LOCAL_JF || op == OP_LE_LOCAL_JF {
+        let u = es.env_vals[env_start + code_operand(es, top + 2)];
+        if u >= PV_TAG { return 0, -1; }
+        let lim = f64_from(u);
+        if lim != lim { return 0, -1; }
+        if op == OP_LT_LOCAL_JF {
+            if (start_i as f64) >= lim { return 0, 1; }
+            if lim > 4294967295.0 { return 0, -1; }
+            let n = f64_to_pos_uint52(lim);
+            return (if n >= 0 { n } else { ceil(lim) as! i64 }), 0;
+        }
+        if (start_i as f64) > lim { return 0, 1; }
+        if lim >= 4294967295.0 { return 0, -1; }
+        let n = f64_to_pos_uint52(lim);
+        return (if n >= 0 { n + 1 } else { (floor(lim) as! i64) + 1 }), 0;
+    }
+    return 0, -1;
+}
+
+// Skip dense falsy entries for `if (!a[i]) continue;` or `if (a[i]) { ... }`.
+// Commits `i` and jumps directly to `body` on the first truthy non-hole entry,
+// to `exit` when reaching the bound, or to `top` on any hole or guard miss.
+fn scan_truthy_loop(es: Es&, env: i64, top: i64, body: i64, exit: i64) -> i64 {
+    if es.debug_bps.count > 0 || es.debug_step != 0 || es.gc_retired >= 524288 { return top; }
+    let env_start = es.envs[env].start;
+    let at = env_start + code_operand(es, top + 1);
+    let iu = es.env_vals[at];
+    if iu >= PV_TAG { return top; }
+    let start_i = f64_to_index(f64_from(iu));
+    if start_i < 0 { return top; }
+    let end_excl, st = loop_header_bound(es, env_start, top, start_i);
+    if st < 0 { return top; }
+    if st > 0 { return exit; }
+    let arr_u = es.env_vals[env_start + code_operand(es, top + 5)];
+    if arr_u < PV_TAG || ((arr_u >> 32) & 0xFFFF) != VK_OBJ { return top; }
+    let o: i64 = pv_r(arr_u);
+    let cls = es.objs[o].cls;
+    if cls == OC_ARRAY {
+        let len: i64 = es.objs[o].el_len;
+        if len > es.objs[o].el_cap || start_i >= len { return top; }
+        let lim = min(end_excl, min(len, start_i + 16384));
+        let el_base: i64 = es.objs[o].el_start;
+        var i = start_i;
+        let slice = es.els[el_base + start_i..el_base + lim];
+        for item in slice {
+            if item < PV_TAG {
+                let v = f64_from(item);
+                if !(v == 0.0 || v != v) {
+                    if i != start_i { es.env_vals[at] = val_pack_num(i as f64); }
+                    return body;
+                }
+            } else if item == PV_HOLE {
+                if i != start_i { es.env_vals[at] = val_pack_num(i as f64); }
+                return top;
+            } else if leaf_truthy_u(es, item) {
+                if i != start_i { es.env_vals[at] = val_pack_num(i as f64); }
+                return body;
+            }
+            i += 1;
+        }
+        es.env_vals[at] = val_pack_num(i as f64);
+        if i >= end_excl { return exit; }
+        return top;
+    }
+    if cls == OC_HOST && es.objs[o].a != TK_I64 && es.objs[o].a != TK_U64 {
+        let vbase, vlen, vkind, vsize = typed_span(es, o);
+        if start_i >= vlen { return top; }
+        let lim = min(end_excl, min(vlen, start_i + 16384));
+        var i = start_i;
+        while i < lim {
+            let v = typed_read_num(es, vbase + i * vsize, vkind);
+            if !(v == 0.0 || v != v) {
+                if i != start_i { es.env_vals[at] = val_pack_num(i as f64); }
+                return body;
+            }
+            i += 1;
+        }
+        es.env_vals[at] = val_pack_num(i as f64);
+        if i >= end_excl { return exit; }
+        return top;
+    }
+    return top;
+}
+
+// Execute a strided dense array / typed array element store loop:
+// `for (...; j < / <= lim; j += step / j++) arr[j] = val;`
+fn fill_strided_loop(es: Es&, env: i64, top: i64, upd_pc: i64, exit: i64) -> i64 {
+    if es.debug_bps.count > 0 || es.debug_step != 0 || es.gc_retired >= 524288 { return top; }
+    let env_start = es.envs[env].start;
+    let at = env_start + code_operand(es, top + 1);
+    let iu = es.env_vals[at];
+    if iu >= PV_TAG { return top; }
+    let start_i = f64_to_index(f64_from(iu));
+    if start_i < 0 { return top; }
+    let end_excl, st = loop_header_bound(es, env_start, top, start_i);
+    if st < 0 { return top; }
+    if st > 0 { return exit; }
+    var step_i: i64 = 1;
+    let uop = es.code[upd_pc];
+    if uop == OP_ADD_LOCAL_LOCAL {
+        let su = es.env_vals[env_start + code_operand(es, upd_pc + 2)];
+        if su >= PV_TAG { return top; }
+        step_i = f64_to_index(f64_from(su));
+        if step_i <= 0 { return top; }
+    } else if uop != OP_STEP {
+        return top;
+    }
+    let vop = es.code[top + 4];
+    var vu: u64 = PV_UNDEF;
+    var store_pc: i64 = top + 5;
+    if vop == OP_CONST {
+        vu = es.consts[code_operand(es, top + 5)];
+        store_pc = top + 6;
+    } else if vop == OP_STR {
+        vu = pv_tag(VK_STR, code_operand(es, top + 5) as i32);
+        store_pc = top + 6;
+    } else if vop == OP_GET_LOCAL {
+        vu = es.env_vals[env_start + code_operand(es, top + 5)];
+        if vu == PV_TDZ || vu == PV_HOLE || pv_k(vu) == VK_SEED { return top; }
+        store_pc = top + 6;
+    } else if vop == OP_UNDEF { vu = PV_UNDEF; }
+    else if vop == OP_NULL { vu = PV_NULL; }
+    else if vop == OP_TRUE { vu = PV_TRUE; }
+    else if vop == OP_FALSE { vu = PV_FALSE; }
+    else { return top; }
+    let arr_u = es.env_vals[env_start + code_operand(es, store_pc + 1)];
+    if arr_u < PV_TAG || ((arr_u >> 32) & 0xFFFF) != VK_OBJ { return top; }
+    let o: i64 = pv_r(arr_u);
+    let cls = es.objs[o].cls;
+    if cls == OC_ARRAY {
+        let el_len: i64 = es.objs[o].el_len;
+        if el_len > es.objs[o].el_cap || es.objs[o].count != 0 || es.objs[o].seed_idx >= 0 || pv_k(es.objs[o].pv) == VK_BOOL {
+            return top;
+        }
+        let hi = min(end_excl, el_len);
+        if start_i >= hi { return top; }
+        let el_base: i64 = es.objs[o].el_start;
+        let max_hi = if step_i <= 65536 { min(hi, start_i + step_i * 65536) } else { hi };
+        var idx = start_i;
+        while idx < max_hi {
+            let eslot = el_base + idx;
+            if es.els[eslot] == PV_HOLE { break; }
+            es.els[eslot] = vu;
+            idx += step_i;
+        }
+        if idx == start_i { return top; }
+        es.env_vals[at] = val_pack_num(idx as f64);
+        if idx >= end_excl { return exit; }
+        return top;
+    }
+    if cls == OC_HOST && vu < PV_TAG && es.objs[o].a != TK_I64 && es.objs[o].a != TK_U64 {
+        let vbase, vlen, vkind, vsize = typed_span(es, o);
+        let hi = min(end_excl, vlen);
+        if start_i >= hi { return top; }
+        let vn = f64_from(vu);
+        var idx = start_i;
+        var iters: i64 = 0;
+        while idx < hi && iters < 65536 {
+            typed_write_num(es, vbase + idx * vsize, vkind, vn);
+            idx += step_i;
+            iters += 1;
+        }
+        es.env_vals[at] = val_pack_num(idx as f64);
+        if idx >= end_excl { return exit; }
+        return top;
+    }
+    return top;
+}
+
+// Parse one property predicate on `elem_slot` ending in OP_JF or OP_JT.
+// Returns (pred, jump_target_abs, is_jt, next_pc); next_pc < 0 on mismatch.
+fn parse_cond_pred(es: const Es&, base: i64, p: i64, end: i64, elem_slot: i64, idx_slot: i64) -> CondPred, i64, bool, i64 {
+    if p + 5 > end || es.code[p] != OP_GET_LOCAL_PROP || code_operand(es, p + 1) != elem_slot {
+        return CondPred {}, -1, false, -1;
+    }
+    let key = code_operand(es, p + 2) as i32;
+    let op1 = es.code[p + 3];
+    if op1 == OP_JF || op1 == OP_JT {
+        let tgt = base + code_operand(es, p + 4);
+        return CondPred { kind: 1, key: key }, tgt, (op1 == OP_JT), p + 5;
+    }
+    var rhs_u: u64 = 0;
+    var rhs_local = false;
+    var q = p + 3;
+    if op1 == OP_STR && q + 2 < end {
+        rhs_u = pv_tag(VK_STR, code_operand(es, q + 1) as i32);
+        q += 2;
+    } else if op1 == OP_CONST && q + 2 < end {
+        rhs_u = es.consts[code_operand(es, q + 1)];
+        q += 2;
+    } else if op1 == OP_GET_LOCAL && q + 2 < end {
+        let ls = code_operand(es, q + 1);
+        if ls == elem_slot || ls == idx_slot { return CondPred {}, -1, false, -1; }
+        rhs_u = ls as u64;
+        rhs_local = true;
+        q += 2;
+    } else if op1 == OP_TRUE { rhs_u = PV_TRUE; q += 1; }
+    else if op1 == OP_FALSE { rhs_u = PV_FALSE; q += 1; }
+    else if op1 == OP_NULL { rhs_u = PV_NULL; q += 1; }
+    else if op1 == OP_UNDEF { rhs_u = PV_UNDEF; q += 1; }
+    else { return CondPred {}, -1, false, -1; }
+    if q + 3 > end { return CondPred {}, -1, false, -1; }
+    let cmp = es.code[q];
+    let jmp = es.code[q + 1];
+    if jmp != OP_JF && jmp != OP_JT { return CondPred {}, -1, false, -1; }
+    let tgt = base + code_operand(es, q + 2);
+    if cmp == OP_SEQ || cmp == OP_SNE {
+        let kind: i8 = if cmp == OP_SEQ { 3 } else { 4 };
+        return CondPred { kind: kind, key: key, val_u: rhs_u, val_is_local: rhs_local }, tgt, (jmp == OP_JT), q + 3;
+    }
+    if cmp >= OP_LT && cmp <= OP_GE {
+        return CondPred { kind: 5, cmp_op: cmp as! i8, key: key, val_u: rhs_u, val_is_local: rhs_local }, tgt, (jmp == OP_JT), q + 3;
+    }
+    return CondPred {}, -1, false, -1;
+}
+fn invert_cond_pred(pred: CondPred) -> CondPred, bool {
+    var r = pred;
+    if r.kind == 1 { r.kind = 2; return r, true; }
+    if r.kind == 2 { r.kind = 1; return r, true; }
+    if r.kind == 3 { r.kind = 4; return r, true; }
+    if r.kind == 4 { r.kind = 3; return r, true; }
+    return r, false;
+}
+// Parse one numeric term in a conditional reduction body.
+// Returns (key_enc, const_val, next_pc); next_pc < 0 on mismatch.
+fn parse_cond_term(es: const Es&, p: i64, end: i64, elem_slot: i64, idx_slot: i64, acc_slot: i64) -> i32, f64, i64 {
+    if p >= end { return -1, 0.0, -1; }
+    let op = es.code[p];
+    if op == OP_GET_LOCAL_PROP && p + 3 <= end && code_operand(es, p + 1) == elem_slot {
+        return code_operand(es, p + 2) as i32, 0.0, p + 3;
+    }
+    if op == OP_CONST && p + 2 <= end {
+        let u = es.consts[code_operand(es, p + 1)];
+        if u >= PV_TAG { return -1, 0.0, -1; }
+        return -1, f64_from(u), p + 2;
+    }
+    if op == OP_GET_LOCAL && p + 2 <= end {
+        let ls = code_operand(es, p + 1);
+        if ls == idx_slot { return -2, 0.0, p + 2; }
+        if ls != acc_slot && ls != elem_slot { return (-4 - ls) as i32, 0.0, p + 2; }
+    }
+    return -1, 0.0, -1;
+}
+// Parse one accumulation statement (`acc += ...`, `acc -= ...`, `acc++`, `acc--`).
+// Returns (acc_slot, expr, next_pc); next_pc < 0 on mismatch.
+fn parse_cond_acc_stmt(es: const Es&, p: i64, end: i64, elem_slot: i64, idx_slot: i64, arr_slot: i64, lim_arg: i64) -> i64, CondExpr, i64 {
+    if p + 2 > end { return -1, CondExpr {}, -1; }
+    let op = es.code[p];
+    if op == OP_INC_LOCAL || op == OP_DEC_LOCAL {
+        let acc = code_operand(es, p + 1);
+        if acc == elem_slot || acc == idx_slot || acc == arr_slot || acc == lim_arg {
+            return -1, CondExpr {}, -1;
+        }
+        let aop: i8 = if op == OP_INC_LOCAL { OP_ADD as! i8 } else { OP_SUB as! i8 };
+        return acc, CondExpr { op: aop, term_op: 0, k1: -1, c1: 1.0 }, p + 2;
+    }
+    if op != OP_GET_LOCAL { return -1, CondExpr {}, -1; }
+    let acc = code_operand(es, p + 1);
+    if acc == elem_slot || acc == idx_slot || acc == arr_slot || acc == lim_arg {
+        return -1, CondExpr {}, -1;
+    }
+    let k1, c1, q1 = parse_cond_term(es, p + 2, end, elem_slot, idx_slot, acc);
+    if q1 < 0 || q1 >= end { return -1, CondExpr {}, -1; }
+    var q = q1;
+    var k2: i32 = -1;
+    var c2: f64 = 0.0;
+    var term_op: i8 = 0;
+    let op_after = es.code[q];
+    if op_after < OP_ADD || op_after > OP_DIV {
+        let kk2, cc2, q2 = parse_cond_term(es, q, end, elem_slot, idx_slot, acc);
+        if q2 < 0 || q2 >= end { return -1, CondExpr {}, -1; }
+        let top2 = es.code[q2];
+        if top2 < OP_ADD || top2 > OP_DIV { return -1, CondExpr {}, -1; }
+        k2 = kk2; c2 = cc2; term_op = top2 as! i8;
+        q = q2 + 1;
+    }
+    if q + 3 > end { return -1, CondExpr {}, -1; }
+    let acc_op = es.code[q];
+    if acc_op < OP_ADD || acc_op > OP_DIV { return -1, CondExpr {}, -1; }
+    if es.code[q + 1] != OP_SET_LOCAL_POP || code_operand(es, q + 2) != acc { return -1, CondExpr {}, -1; }
+    return acc, CondExpr { op: acc_op as! i8, term_op: term_op, k1: k1, k2: k2, c1: c1, c2: c2 }, q + 3;
+}
+fn parse_cond_plan(es: const Es&, plan: Reduction, base: i64) -> CondPlan {
+    var bad = CondPlan { state: -1 };
+    let top = base + plan.top;
+    let body_end = base + plan.right;
+    let op0 = es.code[top];
+    let idx_slot = code_operand(es, top + 1);
+    let lim_arg = if op0 == OP_LT_IMM_JF { -1 } else { code_operand(es, top + 2) };
+    let arr_slot = plan.acc_op;
+    let elem_slot = plan.acc;
+    let p_start = top + 9;
+    if p_start >= body_end { return bad; }
+    // Case 0: unconditional `const r = arr[i]; acc op= expr;`
+    let uacc, uexpr, unext = parse_cond_acc_stmt(es, p_start, body_end, elem_slot, idx_slot, arr_slot, lim_arg);
+    if unext == body_end {
+        return CondPlan {
+            state: 1, combine: 0,
+            arr_slot: arr_slot as i32, idx_slot: idx_slot as i32,
+            acc_slot: uacc as i32, elem_slot: elem_slot as i32,
+            then_e: uexpr,
+        };
+    }
+    // Conditional: `if (p1 [&& p2 | || p2]) then_stmt [else else_stmt]`
+    let pr1, tgt1, jt1, q1 = parse_cond_pred(es, base, p_start, body_end, elem_slot, idx_slot);
+    if q1 < 0 { return bad; }
+    var combine: i8 = 1;
+    var p1 = pr1;
+    var p2 = CondPred {};
+    var then_start = q1;
+    var false_tgt = tgt1;
+    // Try parsing a second predicate immediately following p1.
+    let pr2, tgt2, jt2, q2 = parse_cond_pred(es, base, q1, body_end, elem_slot, idx_slot);
+    if q2 >= 0 {
+        if !jt1 && !jt2 && tgt1 == tgt2 {
+            combine = 2; // p1 && p2
+            then_start = q2;
+            false_tgt = tgt2;
+            p2 = pr2;
+        } else if jt1 && !jt2 && tgt1 == q2 {
+            combine = 3; // p1 || p2
+            then_start = q2;
+            false_tgt = tgt2;
+            p2 = pr2;
+        } else if jt1 && jt2 && tgt1 == tgt2 {
+            // !(p1 || p2) where both jump on truthy to false_tgt
+            let ip1, ok1 = invert_cond_pred(pr1);
+            let ip2, ok2 = invert_cond_pred(pr2);
+            if !ok1 || !ok2 { return bad; }
+            combine = 2;
+            p1 = ip1; p2 = ip2;
+            then_start = q2;
+            false_tgt = tgt2;
+        } else if !jt1 && jt2 && tgt1 == tgt2 {
+            let ip2, ok2 = invert_cond_pred(pr2);
+            if !ok2 { return bad; }
+            combine = 2;
+            p2 = ip2;
+            then_start = q2;
+            false_tgt = tgt2;
+        } else if jt1 && jt2 && tgt1 == q2 {
+            let ip2, ok2 = invert_cond_pred(pr2);
+            if !ok2 { return bad; }
+            combine = 3;
+            p2 = ip2;
+            then_start = q2;
+            false_tgt = tgt2;
+        } else {
+            return bad;
+        }
+    } else if jt1 {
+        let ip1, ok1 = invert_cond_pred(pr1);
+        if !ok1 { return bad; }
+        p1 = ip1;
+    }
+    if false_tgt <= then_start || false_tgt > body_end { return bad; }
+    let tacc, texpr, tnext = parse_cond_acc_stmt(es, then_start, false_tgt, elem_slot, idx_slot, arr_slot, lim_arg);
+    if tnext < 0 { return bad; }
+    var else_e = CondExpr {};
+    if false_tgt == body_end {
+        if tnext != body_end { return bad; }
+    } else {
+        if tnext + 2 != false_tgt || es.code[tnext] != OP_JMP || base + code_operand(es, tnext + 1) != body_end {
+            return bad;
+        }
+        let eacc, eexpr, enext = parse_cond_acc_stmt(es, false_tgt, body_end, elem_slot, idx_slot, arr_slot, lim_arg);
+        if enext != body_end || eacc != tacc { return bad; }
+        else_e = eexpr;
+    }
+    // Reject if a predicate's local rhs aliases acc_slot.
+    if p1.val_is_local && (p1.val_u as i64) == tacc { return bad; }
+    if combine >= 2 && p2.val_is_local && (p2.val_u as i64) == tacc { return bad; }
+    return CondPlan {
+        state: 1, combine: combine,
+        arr_slot: arr_slot as i32, idx_slot: idx_slot as i32,
+        acc_slot: tacc as i32, elem_slot: elem_slot as i32,
+        p1: p1, p2: p2, then_e: texpr, else_e: else_e,
+    };
+}
+fn record_field_value(es: Es&, o: i64, first: i64, last: i64, key: i64, off: i64&) -> u64, bool {
+    if off >= 0 {
+        let p = first + off;
+        if p <= last && es.props[p].key == key && (es.props[p].flags & (PF_ACCESSOR | PF_DELETED)) == 0 {
+            return es.props[p].v, true;
+        }
+        return 0, false;
+    }
+    let p = own_prop(es, o, key);
+    if p >= first && p <= last && (es.props[p].flags & (PF_ACCESSOR | PF_DELETED)) == 0 {
+        off = p - first;
+        return es.props[p].v, true;
+    }
+    return 0, false;
+}
+fn eval_cond_pred(es: Es&, o: i64, first: i64, last: i64, pred: CondPred, val_u: u64, off: i64&) -> bool, bool {
+    let u, ok = record_field_value(es, o, first, last, pred.key as i64, off);
+    if !ok { return false, false; }
+    let kind: i64 = pred.kind;
+    if kind == 1 { return leaf_truthy_u(es, u), true; }
+    if kind == 2 { return !leaf_truthy_u(es, u), true; }
+    if kind == 3 || kind == 4 {
+        let eq = leaf_seq_u(es, u, val_u);
+        return (if kind == 3 { eq } else { !eq }), true;
+    }
+    if u >= PV_TAG || val_u >= PV_TAG { return false, false; }
+    return number_compare(pred.cmp_op as i64, f64_from(u), f64_from(val_u)), true;
+}
+fn eval_cond_val(es: Es&, o: i64, first: i64, last: i64, k: i64, cval: f64, i: i64, off: i64&) -> f64, bool {
+    if k >= 0 {
+        let u, ok = record_field_value(es, o, first, last, k, off);
+        if !ok || u >= PV_TAG { return 0.0, false; }
+        return f64_from(u), true;
+    }
+    if k == -2 { return i as f64, true; }
+    return cval, true;
+}
+fn hoist_cond_scalar(es: const Es&, env_start: i64, k: i64, cval: f64) -> f64, bool {
+    if k <= -4 {
+        let u = es.env_vals[env_start + (-4 - k)];
+        if u >= PV_TAG { return 0.0, false; }
+        return f64_from(u), true;
+    }
+    return cval, true;
+}
+fn run_cond_reduce(es: Es&, id: i64, base: i64, env: i64) -> i64 {
+    let plan = es.reductions[id];
+    let top = base + plan.top;
+    if plan.warmup > 0 { es.reductions[id].warmup -= 1; return top; }
+    if es.cond_plans.len <= id { es.cond_plans.resize(es.reductions.len, CondPlan {}); }
+    if es.cond_plans[id].state == 0 { es.cond_plans[id] = parse_cond_plan(es, plan, base); }
+    let cp = es.cond_plans[id];
+    if cp.state != 1 { return top; }
+    let env_start = es.envs[env].start;
+    let idx_slot = env_start + (cp.idx_slot as i64);
+    let acc_slot = env_start + (cp.acc_slot as i64);
+    let idx_u = es.env_vals[idx_slot];
+    let acc_u = es.env_vals[acc_slot];
+    if idx_u >= PV_TAG || acc_u >= PV_TAG { return top; }
+    let start_i = f64_to_pos_uint52(f64_from(idx_u));
+    if start_i < 0 { return top; }
+    let end_excl, st = loop_header_bound(es, env_start, top, start_i);
+    if st < 0 { return top; }
+    if st > 0 { return base + code_operand(es, base + plan.exit); }
+    let arr_u = es.env_vals[env_start + (cp.arr_slot as i64)];
+    if arr_u < PV_TAG || ((arr_u >> 32) & 0xFFFF) != VK_OBJ { return top; }
+    let ao: i64 = pv_r(arr_u);
+    if es.objs[ao].cls != OC_ARRAY || el_compact(es, ao) { return top; }
+    let el_len: i64 = es.objs[ao].el_len;
+    let lim = min(end_excl, min(el_len, start_i + 16384));
+    if lim <= start_i { return top; }
+    // Hoist loop-invariant locals once before entering the tight record loop.
+    var p1_val = cp.p1.val_u;
+    if cp.combine >= 1 && cp.p1.val_is_local {
+        p1_val = es.env_vals[env_start + (cp.p1.val_u as i64)];
+        if p1_val == PV_TDZ || p1_val == PV_HOLE || pv_k(p1_val) == VK_SEED { return top; }
+    }
+    var p2_val = cp.p2.val_u;
+    if cp.combine >= 2 && cp.p2.val_is_local {
+        p2_val = es.env_vals[env_start + (cp.p2.val_u as i64)];
+        if p2_val == PV_TDZ || p2_val == PV_HOLE || pv_k(p2_val) == VK_SEED { return top; }
+    }
+    let tc1, okt1 = hoist_cond_scalar(es, env_start, cp.then_e.k1 as i64, cp.then_e.c1);
+    let tc2, okt2 = hoist_cond_scalar(es, env_start, cp.then_e.k2 as i64, cp.then_e.c2);
+    let ec1, oke1 = hoist_cond_scalar(es, env_start, cp.else_e.k1 as i64, cp.else_e.c1);
+    let ec2, oke2 = hoist_cond_scalar(es, env_start, cp.else_e.k2 as i64, cp.else_e.c2);
+    if !okt1 || !okt2 || !oke1 || !oke2 { return top; }
+    let el_base: i64 = es.objs[ao].el_start;
+    var off_p1: i64 = -1;
+    var off_p2: i64 = -1;
+    var off_t1: i64 = -1;
+    var off_t2: i64 = -1;
+    var off_e1: i64 = -1;
+    var off_e2: i64 = -1;
+    var sum = f64_from(acc_u);
+    var i = start_i;
+    let combine: i64 = cp.combine;
+    let t_op: i64 = cp.then_e.op;
+    let t_top: i64 = cp.then_e.term_op;
+    let t_k1: i64 = cp.then_e.k1;
+    let t_k2: i64 = cp.then_e.k2;
+    let e_op: i64 = cp.else_e.op;
+    let e_top: i64 = cp.else_e.term_op;
+    let e_k1: i64 = cp.else_e.k1;
+    let e_k2: i64 = cp.else_e.k2;
+    let els = es.els[el_base + start_i..el_base + lim];
+    for item in els {
+        if item < PV_TAG || ((item >> 32) & 0xFFFF) != VK_OBJ { break; }
+        let o: i64 = pv_r(item);
+        if es.objs[o].cls != OC_PLAIN || es.objs[o].seed_idx >= 0 { break; }
+        let first: i64 = es.objs[o].first;
+        let last: i64 = es.objs[o].last;
+        if first < 0 || last - first + 1 != es.objs[o].count { break; }
+        var take = true;
+        if combine >= 1 {
+            let r1, ok1 = eval_cond_pred(es, o, first, last, cp.p1, p1_val, off_p1);
+            if !ok1 { break; }
+            take = r1;
+            if combine == 2 && take {
+                let r2, ok2 = eval_cond_pred(es, o, first, last, cp.p2, p2_val, off_p2);
+                if !ok2 { break; }
+                take = r2;
+            } else if combine == 3 && !take {
+                let r2, ok2 = eval_cond_pred(es, o, first, last, cp.p2, p2_val, off_p2);
+                if !ok2 { break; }
+                take = r2;
+            }
+        }
+        if take {
+            if t_op != 0 {
+                let v1, ok1 = eval_cond_val(es, o, first, last, t_k1, tc1, i, off_t1);
+                if !ok1 { break; }
+                var term = v1;
+                if t_top != 0 {
+                    let v2, ok2 = eval_cond_val(es, o, first, last, t_k2, tc2, i, off_t2);
+                    if !ok2 { break; }
+                    term = leaf_math(t_top, term, v2);
+                }
+                sum = leaf_math(t_op, sum, term);
+            }
+        } else if e_op != 0 {
+            let v1, ok1 = eval_cond_val(es, o, first, last, e_k1, ec1, i, off_e1);
+            if !ok1 { break; }
+            var term = v1;
+            if e_top != 0 {
+                let v2, ok2 = eval_cond_val(es, o, first, last, e_k2, ec2, i, off_e2);
+                if !ok2 { break; }
+                term = leaf_math(e_top, term, v2);
+            }
+            sum = leaf_math(e_op, sum, term);
+        }
+        i += 1;
+    }
+    if i == start_i { es.reductions[id].warmup = 8; return top; }
+    es.env_vals[acc_slot] = val_pack_num(sum);
+    es.env_vals[idx_slot] = val_pack_num(i as f64);
+    if cp.elem_slot >= 0 { es.env_vals[env_start + (cp.elem_slot as i64)] = es.els[el_base + i - 1]; }
+    if i < end_excl { return top; }
     return base + code_operand(es, base + plan.exit);
 }
 

@@ -69,7 +69,9 @@ const OP_JT: i64 = 60;           // pops
 const OP_JF_KEEP: i64 = 61;      // if falsy keep & jump else pop
 const OP_JT_KEEP: i64 = 62;      // if truthy keep & jump else pop
 const OP_REDUCE: i64 = 63;       // plan index, replaces the back edge
-const OP_SCAN: i64 = 64;         // loop test, comparison operand
+const OP_SCAN: i64 = 64;         // loop test, comparison operand or scan kind, body, exit
+const SCAN_TRUTHY: i64 = -1;
+const SCAN_FILL: i64 = -2;
 const OP_GET_ITER: i64 = 65;     // iterable -> iter next
 const OP_ITER_STEP: i64 = 66;    // target: iter next -> iter next value | jump when done
 const OP_FOR_IN: i64 = 67;       // obj -> enum
@@ -1972,6 +1974,24 @@ recursive fn compile_cond_jf(c: Cs&, p: const Ps&, es: Es&, id: i64) -> i64 {
     compile_expr(c, p, es, id);
     return emit_jump(c, OP_JF);
 }
+// With an unused expression result, branch directly on each operand.
+// A short circuit either joins the outer branch or skips the right side.
+recursive fn compile_condition(c: Cs&, p: const Ps&, es: Es&, id: i64, list: i64, on_true: bool) -> i64 {
+    let n = p.nodes[unparen(p, id)];
+    if n.k == N_UNARY && n.a == P_BANG {
+        return compile_condition(c, p, es, n.b, list, !on_true);
+    }
+    if n.k == N_LOGICAL && (n.a == P_ANDAND || n.a == P_OROR) {
+        let join = (n.a == P_OROR) == on_true;
+        let left = compile_condition(c, p, es, n.b, if join { list } else { -1 }, n.a == P_OROR);
+        let right = compile_condition(c, p, es, n.c, if join { left } else { list }, on_true);
+        if !join { plist_patch(c, left, here(c)); }
+        return right;
+    }
+    if !on_true { return plist_add(c, list, compile_cond_jf(c, p, es, id)); }
+    compile_expr(c, p, es, id);
+    return plist_add(c, list, emit_jump(c, OP_JT));
+}
 recursive fn compile_expr_discard(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     let ex = unparen(p, id);
     let en = p.nodes[ex];
@@ -2086,15 +2106,15 @@ recursive fn compile_stmt(c: Cs&, p: const Ps&, es: Es&, id: i64) {
             }
         },
         N_IF => {
-            let jf = compile_cond_jf(c, p, es, n.a);
+            let jfs = compile_condition(c, p, es, n.a, -1, false);
             compile_stmt(c, p, es, n.b);
             if n.c >= 0 {
                 let je = emit_jump(c, OP_JMP);
-                patch(c, jf);
+                plist_patch(c, jfs, here(c));
                 compile_stmt(c, p, es, n.c);
                 patch(c, je);
             } else {
-                patch(c, jf);
+                plist_patch(c, jfs, here(c));
             }
         },
         N_BLOCK => {
@@ -2286,15 +2306,17 @@ fn reduction_term(code: const i64[:], i: i64, acc: i64, h0: i64, s0: i64) -> i64
 fn could_be_scan(p: const Ps&, n: AN) -> bool {
     if n.b < 0 || n.c < 0 || n.d < 0 { return false; }
     let cond = p.nodes[n.b];
-    if cond.k != N_BINARY || cond.a != P_LT || p.nodes[cond.c].k != N_DOT { return false; }
+    if cond.k != N_BINARY || (cond.a != P_LT && cond.a != P_LE) { return false; }
     let upd = p.nodes[n.c];
     if upd.k != N_UPDATE || upd.a != P_INC { return false; }
     var st: i64 = n.d;
-    if p.nodes[st].k == N_BLOCK && p.nodes[st].b == 1 { st = p.lists[p.nodes[st].a]; }
+    if p.nodes[st].k == N_BLOCK && p.nodes[st].b >= 1 { st = p.lists[p.nodes[st].a]; }
     let sn = p.nodes[st];
     if sn.k != N_IF || sn.c >= 0 { return false; }
-    let test = p.nodes[sn.a];
-    return test.k == N_BINARY && test.a == P_SEQ;
+    let test = p.nodes[unparen(p, sn.a)];
+    if test.k == N_BINARY && test.a == P_SEQ { return cond.a == P_LT && p.nodes[cond.c].k == N_DOT; }
+    if test.k == N_INDEX { return true; }
+    return test.k == N_UNARY && test.a == P_BANG && p.nodes[unparen(p, test.b)].k == N_INDEX;
 }
 // A failed strict comparison must go directly to the single increment.
 // The matching branch stays ordinary bytecode: it can run arbitrary JS,
@@ -2393,6 +2415,74 @@ fn scan_operand(c: const Cs&, top: i64, jf: i64, hops: i64, slot: i64) -> i64, i
     }
     if test + 3 > code.len || code[test] != OP_SEQ || code[test + 1] != OP_JF || code[test + 2] != here(c) { return -1, -1; }
     return top + needle, top + test + 3;
+}
+// Recognize a truthy-skip scan: `if (a[i]) { ... }` or `if (!a[i]) continue; ...`
+// Return the first instruction after the guard, or -1 on mismatch.
+fn truthy_scan_body(c: const Cs&, top: i64, jf: i64, hops: i64, slot: i64) -> i64 {
+    if hops != 0 || c.result_depth == c.fctx.len || jf != fn_start(c) + top + 3 { return -1; }
+    let code = c.code[fn_start(c) + top..];
+    if code.len < 9 { return -1; }
+    let op0 = code[0];
+    if op0 != OP_LT_LEN_JF && op0 != OP_LT_LOCAL_JF && op0 != OP_LE_LOCAL_JF && op0 != OP_LT_IMM_JF { return -1; }
+    if code[1] != slot { return -1; }
+    if op0 != OP_LT_IMM_JF && code[2] == slot { return -1; }
+    if code[4] != OP_GET_LOCAL_ELEM || code[6] != slot || code[5] == slot { return -1; }
+    if code[7] == OP_JF && code[8] == here(c) { return top + 9; }
+    if code.len >= 11 && code[7] == OP_JT && code[8] == top + 11 && code[9] == OP_JMP && code[10] == here(c) { return top + 11; }
+    return -1;
+}
+// Recognize a dense strided element-store loop:
+// `for (...; j < / <= lim; j += step / j++) arr[j] = val;`
+// Returns the function-relative offset of the update instruction, or -1 on mismatch.
+fn strided_fill_upd(c: const Cs&, top: i64, jf: i64, upd_off: i64) -> i64 {
+    if c.result_depth == c.fctx.len || jf != fn_start(c) + top + 3 { return -1; }
+    let code = c.code[fn_start(c) + top..];
+    if code.len < 11 { return -1; }
+    let op0 = code[0];
+    if op0 != OP_LT_LEN_JF && op0 != OP_LT_LOCAL_JF && op0 != OP_LE_LOCAL_JF && op0 != OP_LT_IMM_JF { return -1; }
+    let j_slot = code[1];
+    if op0 != OP_LT_IMM_JF && code[2] == j_slot { return -1; }
+    var val_end: i64 = -1;
+    let vop = code[4];
+    if vop == OP_CONST || vop == OP_STR || (vop == OP_GET_LOCAL && code[5] != j_slot) { val_end = 6; }
+    else if vop == OP_UNDEF || vop == OP_NULL || vop == OP_TRUE || vop == OP_FALSE { val_end = 5; }
+    else { return -1; }
+    if val_end + 3 > code.len { return -1; }
+    if code[val_end] != OP_SET_LOCAL_ELEM_POP || code[val_end + 1] == j_slot || code[val_end + 2] != j_slot { return -1; }
+    let upd = val_end + 3;
+    if top + upd != upd_off { return -1; }
+    if upd + 3 == code.len && code[upd] == OP_ADD_LOCAL_LOCAL && code[upd + 1] == j_slot && code[upd + 2] != j_slot {
+        return upd_off;
+    }
+    if upd + 4 < code.len && code[upd] == OP_STEP && code[upd + 1] == 0 && code[upd + 2] == j_slot && code[upd + 3] == code.len - upd - 4 {
+        return upd_off;
+    }
+    return -1;
+}
+// Recognize a local-bound (optionally conditional) plain-record reduction loop.
+// Full body lowering happens lazily in es_tier.goose on first warmup.
+fn lower_cond_reduction(c: const Cs&, es: Es&, top: i64, jf: i64, hops: i64, slot: i64) -> i64 {
+    if hops != 0 || c.result_depth == c.fctx.len || jf != fn_start(c) + top + 3 { return -1; }
+    let code = c.code[fn_start(c) + top..];
+    if code.len < 11 || code.len > 80 { return -1; }
+    let op0 = code[0];
+    if op0 != OP_LT_LEN_JF && op0 != OP_LT_LOCAL_JF && op0 != OP_LE_LOCAL_JF && op0 != OP_LT_IMM_JF { return -1; }
+    if code[1] != slot { return -1; }
+    if op0 != OP_LT_IMM_JF && code[2] == slot { return -1; }
+    if code[4] != OP_GET_LOCAL_ELEM || code[6] != slot || code[5] == slot { return -1; }
+    if code[7] != OP_SET_LOCAL_POP { return -1; }
+    let elem = code[8];
+    if elem == slot || elem == code[5] { return -1; }
+    if op0 != OP_LT_IMM_JF && elem == code[2] { return -1; }
+    let last_op = code[code.len - 2];
+    if last_op != OP_SET_LOCAL_POP && last_op != OP_INC_LOCAL && last_op != OP_DEC_LOCAL { return -1; }
+    let op9 = code[9];
+    if op9 != OP_GET_LOCAL_PROP && op9 != OP_GET_LOCAL && op9 != OP_INC_LOCAL && op9 != OP_DEC_LOCAL { return -1; }
+    let plan = es.reductions.len;
+    es.reductions.push(Reduction { top: top, limit: top, acc: elem,
+        left: top + 4, right: top + code.len, exit: top + 3,
+        term_op: -1, acc_op: code[5], warmup: 2 });
+    return plan;
 }
 fn lower_reduction(c: const Cs&, es: Es&, top: i64, jf: i64, hops: i64, slot: i64) -> i64 {
     let code = c.code[fn_start(c) + top..];
@@ -2530,6 +2620,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     var needle: i64 = -1;
     var scan_body: i64 = -1;
     var down = false;
+    let upd_start = here(c);
     let copy = c.code.len;
     if n.c >= 0 {
         let update = p.nodes[n.c];
@@ -2541,10 +2632,17 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
                     down = update.a == P_DEC;
                     if !down && jf >= 0 {
                         plan = lower_reduction(c, es, top, jf, hops, slot);
+                        if plan < 0 && c.targets[t].brk < 0 && c.targets[t].cont < 0 {
+                            plan = lower_cond_reduction(c, es, top, jf, hops, slot);
+                        }
                         if plan < 0 {
                             let nd, bd = scan_operand(c, top, jf, hops, slot);
                             needle = nd;
                             scan_body = bd;
+                            if scan_body < 0 {
+                                let tb = truthy_scan_body(c, top, jf, hops, slot);
+                                if tb >= 0 { needle = SCAN_TRUTHY; scan_body = tb; }
+                            }
                         }
                     }
                     step = c.code.len;
@@ -2565,16 +2663,28 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
         }
     }
     if n.c < 0 && pushed && !is_using && fns != c.nfns { emit(c, OP_COPY_ENV); }
+    var fill_upd: i64 = -1;
+    if plan < 0 && scan_body < 0 && jf >= 0 && c.withs == 0 && fns == c.nfns && c.targets[t].brk < 0 && c.targets[t].cont < 0 {
+        fill_upd = strided_fill_upd(c, top, jf, upd_start);
+    }
     var scan_exit_at: i64 = -1;
     if plan >= 0 {
         if enter_scan >= 0 { c.code[enter_scan - 1] = OP_NOP; c.code[enter_scan] = OP_NOP; }
         emit1(c, if c.result_depth == c.fctx.len { OP_REDUCE_RESULT } else { OP_REDUCE }, plan);
-    } else if needle >= 0 {
+    } else if scan_body >= 0 {
         if enter_scan >= 0 { patch(c, enter_scan); }
         c.code.push(if c.result_depth == c.fctx.len { OP_SCAN_RESULT } else { OP_SCAN });
         c.code.push(top);
         c.code.push(needle);
         c.code.push(scan_body);
+        c.code.push(-1);
+        scan_exit_at = c.code.len - 1;
+    } else if fill_upd >= 0 {
+        if enter_scan >= 0 { c.code[enter_scan - 1] = OP_NOP; c.code[enter_scan] = OP_NOP; }
+        c.code.push(OP_SCAN);
+        c.code.push(top);
+        c.code.push(SCAN_FILL);
+        c.code.push(fill_upd);
         c.code.push(-1);
         scan_exit_at = c.code.len - 1;
     } else {

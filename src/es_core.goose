@@ -205,6 +205,36 @@ struct Reduction {
     term_op: i64, acc_op: i64, warmup: i64 = 8,
 }
 
+// Runtime-only lazily lowered plans for generalized conditional/record reductions.
+// Rebuilt on demand and cleared on GC / script compaction (not serialized in snapshots).
+struct CondPred {
+    kind: i8 = 0,          // 0=none, 1=truthy(prop), 2=falsy(prop), 3=seq, 4=sne, 5=num_cmp
+    cmp_op: i8 = 0,        // OP_LT..OP_GE when kind==5
+    key: i32 = -1,         // own property atom
+    val_u: u64 = 0,        // constant comparison value (or local slot when val_is_local)
+    val_is_local: bool = false,
+}
+struct CondExpr {
+    op: i8 = 0,            // 0=none, OP_ADD..OP_DIV
+    term_op: i8 = 0,       // 0=single term, OP_ADD..OP_DIV
+    k1: i32 = -1,          // >=0: prop atom, -1: const c1, -2: loop index i, <= -4: local (-4 - k)
+    k2: i32 = -1,
+    c1: f64 = 0.0,
+    c2: f64 = 0.0,
+}
+struct CondPlan {
+    state: i8 = 0,         // 0=unparsed, 1=valid, -1=rejected
+    combine: i8 = 0,       // 0=unconditional, 1=p1, 2=p1 && p2, 3=p1 || p2
+    arr_slot: i32 = -1,
+    idx_slot: i32 = -1,
+    acc_slot: i32 = -1,
+    elem_slot: i32 = -1,
+    p1: CondPred = CondPred {},
+    p2: CondPred = CondPred {},
+    then_e: CondExpr = CondExpr {},
+    else_e: CondExpr = CondExpr {},
+}
+
 struct Operand { arg: i32 = -1, constant: i32 = -1, key: i32 = -1, site: i32 = 0 }
 struct Leaf {
     a: Operand = Operand {}, b: Operand = Operand {}, c: Operand = Operand {}, d: Operand = Operand {},
@@ -813,6 +843,7 @@ root struct Es {
     wide_base: i32[>..] = [],
     wide_code: i32[>..] = [],
     reductions: Reduction[>..] = [],
+    cond_plans: CondPlan[>..] = [],
     leaves: Leaf[>..] = [],
     consts: u64[>..] = [],
     sources: Source[>..] = [],
