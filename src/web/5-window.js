@@ -469,7 +469,7 @@ CSS.registerProperty = function registerProperty(o) {
     if (!syntax || !syntax.split('|').every(p => SYNTAXES.test(p.trim()) && !/^<transform-list>[+#]/.test(p.trim()))) fail('SyntaxError', F + 'The syntax provided is not a valid custom property syntax.');
     if (init === null) fail('SyntaxError', F + 'An initial value must be provided if the syntax is not \'*\'');
     const T = CSSV.tokenize(init);
-    if (/\b(?:var|env|attr)\(/i.test(init) || CSSV.matchAll(CSSV.compile(syntax), T) === null) fail('SyntaxError', F + 'The initial value provided does not parse for the given syntax.');
+    if (/(?:^|[^-\w])(?:var|env|attr|random|random-item)\(/i.test(init) || CSSV.matchAll(CSSV.compile(syntax), T) === null) fail('SyntaxError', F + 'The initial value provided does not parse for the given syntax.');
     if (/\d(?:em|rem|ex|rex|ch|rch|lh|rlh|cap|rcap|ic|ric)\b/i.test(init)) fail('SyntaxError', F + 'The initial value provided is not computationally independent.');
   }
   registeredHere.add(name);

@@ -68,10 +68,12 @@ fn svg_image_value(es: Es&, a: i64, fs: f64, font: bool) -> f64 {
         let t = es.vt[mark];
         let u = t.s;
         let v = t.a;
-        if t.t == VT_NUM { result = max(0.0, v); }
+        if t.t == VT_NUM { if v >= 0.0 { result = v; } }
         else if t.t == VT_DIM {
-            let scale = max(0.0, v);
+            if v < 0.0 { es.vt.resize(mark); return -1.0; }
+            let scale = v;
             if u == U_PCT && font { result = scale * fs / 100.0; }
+            else if u == U_PCT && v == 0.0 { result = 0.0; }
             else if u == U_EM || u == U_REM || u == U_IC || u == U_RIC { result = scale * fs; }
             else if u == U_CH || u == U_RCH || u == U_EX || u == U_REX || u == U_CAP || u == U_RCAP || u == U_LH || u == U_RLH {
                 // Initial serif face, independent of the embedding page.

@@ -177,7 +177,7 @@ return {
 // --------------------------------------------------- media and supports
 const mediaQuery = T => {
   const IS = (t, w) => t && t.t === 'i' && t.l === w;
-  const value = V => { let o = ''; V.forEach((t, i) => { const s = t.t === 'i' ? t.l : t.t === 'f' ? CSSV.numeric(t, 'length') || CSSV.numeric(t, 'number') || CSSV.tokText(t) : CSSV.tokText(t); o += s === '/' ? ' / ' : i && o && !o.endsWith(' ') ? ' ' + s : s; }); return o; };
+  const value = V => { let o = ''; V.forEach((t, i) => { const s = t.t === 'i' ? t.l : t.t === 'f' ? (t.l === 'random' ? CSSV.tokText(t) : CSSV.numeric(t, 'length') || CSSV.numeric(t, 'number') || CSSV.tokText(t)) : CSSV.tokText(t); o += s === '/' ? ' / ' : i && o && !o.endsWith(' ') ? ' ' + s : s; }); return o; };
   const feature = A => {
     const colon = A.findIndex(t => t.t === 'c' && t.v === ':');
     if (colon === 1 && A[0].t === 'i' && A.length > 2) return `(${A[0].l}: ${value(A.slice(2))})`;
@@ -617,7 +617,7 @@ const DESCRIPTORS = {
   'view-transition': { navigation: 'auto | none', types: 'none | <custom-ident>+' },
 };
 // Descriptors have no element whose siblings could supply the value.
-const needsTree = tokens => CSSV.some(tokens, t => t.t === 'f' && (t.l === 'sibling-index' || t.l === 'sibling-count'));
+const needsTree = tokens => CSSV.some(tokens, t => t.t === 'f' && (t.l === 'sibling-index' || t.l === 'sibling-count' || t.l === 'random' || t.l === 'random-item'));
 const NON_ABS_COLOR = /^(?:currentcolor|canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext|activeborder|activecaption|appworkspace|background|buttonhighlight|buttonshadow|captiontext|inactiveborder|inactivecaption|inactivecaptiontext|infobackground|infotext|menu|menutext|scrollbar|threeddarkshadow|threedface|threedhighlight|threedlightshadow|threedshadow|window|windowframe|windowtext)$/;
 const hasNonAbsColor = tokens => CSSV.some(tokens, t => (t.t === 'i' && NON_ABS_COLOR.test(t.l)) || (t.t === 'f' && t.l === 'light-dark'));
 const descriptor = (kind, k, v) => {

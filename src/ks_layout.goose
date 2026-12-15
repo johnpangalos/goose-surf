@@ -2321,6 +2321,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         else if es.boxes[parent].kind == BX_BLOCK {
             ch = cbh;
             if quirk_body(es, b) { ch = max(0.0, ch - bx_mt(es, b) - bx_mb(es, b) - ve); }
+            else if node >= 0 && !anon && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY { ch = es.icb.h; }
         }
     }
     // floats of a new formatting context start afresh

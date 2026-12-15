@@ -1977,12 +1977,12 @@ const NOT_ALL = 1; // `all` is never in a longhand's list of shorthands to look 
 for (const d of PROPS.values()) if (d.in) d.in = d.in.filter(n => n !== 'all').sort((a, b) => SHORTS.get(b).longs.length - SHORTS.get(a).longs.length || (a[0] === '-') - (b[0] === '-') || (a < b ? -1 : 1));
 
 // ------------------------------------------------------------- reading
-const SUBSTITUTES = new Set(['var', 'env', 'attr', 'if', 'inherit', 'ident']);
+const SUBSTITUTES = new Set(['var', 'env', 'attr', 'if', 'inherit', 'ident', 'random-item']);
 const substitutes = t => t.t === 'f' && (SUBSTITUTES.has(t.l) || (t.v.startsWith('--') && t.v.length > 2));
 // var(--x) and friends are well formed.
 const wellFormed = T => T.every(t => {
   if (t.t === '!') return false;
-  if (t.t === 'f' && (t.l === 'var' || t.l === 'env' || t.l === 'attr' || t.l === 'inherit' || t.l === 'ident')) {
+  if (t.t === 'f' && (t.l === 'var' || t.l === 'env' || t.l === 'attr' || t.l === 'inherit' || t.l === 'ident' || t.l === 'random-item')) {
     const parts = CSSV.splitComma(t.a);
     const p = parts[0];
     if (!p.length || (p[0].t === '{' && !p[0].a.length) || (p.length > 1 && p.some(x => x.t === '{'))) return false;
@@ -1990,6 +1990,13 @@ const wellFormed = T => T.every(t => {
     if (t.l === 'attr' && p[0].t !== 'i' && p[0].v !== '|' && !(p[0].t === 'f' && substitutes(p[0]))) return false;
     if (t.l === 'inherit' && (p.length !== 1 || p[0].t !== 'i' || !p[0].v.startsWith('--') || p[0].v.length < 3)) return false;
     if (t.l === 'ident' && (parts.length > 1 || t.a.some(x => x.t === '{'))) return false;
+    if (t.l === 'random-item') {
+      if (parts.length < 2) return false;
+      for (let i = 1; i < parts.length; i++) {
+        const seg = parts[i];
+        if (seg.some(x => x.t === '{') && seg.length > 1) return false;
+      }
+    }
   }
   return !t.a || wellFormed(t.a);
 });
@@ -2069,7 +2076,7 @@ const parseLonghand = (p, text) => {
   return r;
 };
 const ANCHORED = /^(top|left|right|bottom|inset-.*)$/;
-const longhandNow = (p, text) => { const T = tokenize(text); return T.length ? value(p, T) : null; };
+const longhandNow = (p, text) => { const T = tokenize(text); return T.length ? CSSV.withRandProp(p, T, () => value(p, T)) : null; };
 // What setting property p (any kind) to the text gives: {longhand: text} — or
 // {raw: text} for a value that has to wait for its var()s — or null.
 const parse = (p, text) => {
@@ -2117,8 +2124,8 @@ const parseNow = (p, text) => {
   if (T.length === 1 && T[0].t === 'i' && WIDE.has(T[0].l)) return Object.fromEntries(longs.map(l => [l, T[0].l]));
   if (some(T, substitutes)) return wellFormed(T) ? { raw: stripOuter(text) } : null;
   if (some(T, t => t.t === 'f' && t.l === 'anchor') && !ANCHORED.test(longs[0])) return null;
-  if (!sh) { const v = value(p, T); return v === null ? null : { [p]: v }; }
-  return sh.parse(T, text);
+  if (!sh) { const v = CSSV.withRandProp(p, T, () => value(p, T)); return v === null ? null : { [p]: v }; }
+  return CSSV.withRandProp(p, T, () => sh.parse(T, text));
 };
 const customText = text => { const s = text.trim(); let d = [], q = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\\') { i++; continue; } if (q) { if (c === q) q = ''; continue; } if (c === '"' || c === "'") q = c; else if (c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); if (e < 0) return s + '*/'; i = e + 1; } else if (c === '(') d.push(')'); else if (c === '[') d.push(']'); else if (c === '{') d.push('}'); else if (c === ')' || c === ']' || c === '}') d.pop(); } return s + q + d.reverse().join(''); };
 const bad = T => T.some(t => t.t === '!' || (t.t === 'c' && (t.v === ';' || t.v === '!'))) || some(T, t => t.t === '!');

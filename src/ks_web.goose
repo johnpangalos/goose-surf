@@ -526,6 +526,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "encodeText", 1595);
     web_fn(es, o, "encodeInto", 1597);
     web_fn(es, o, "encodedBuffer", 1598);
+    web_fn(es, o, "randomBase", 1640);
     native_bytes_install(es, o);
     page_natives(es, o);
     install_web(es, es.global);
@@ -1658,6 +1659,17 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         el_push(es, out_a, v_int(if slotted { 1 } else { 0 }));
         el_push(es, out_a, v_int(if part { 1 } else { 0 }));
         return v_obj(out_a), true;
+    }
+    if id == 1640 {
+        let n = node_of(es, a0);
+        let pe_v = arg(es, ab, argc, 1);
+        let pe = if pe_v.k == VK_STR && es.strs[pe_v.r].len > 0 { intern(es, pe_v.r) } else { 0 };
+        let elem_scoped = truthy(es, arg(es, ab, argc, 2));
+        let dv = arg(es, ab, argc, 3);
+        let dashed = if dv.k == VK_STR && es.strs[dv.r].len > 0 { dv.r } else { -1 };
+        let uv = arg(es, ab, argc, 4);
+        let ua = if uv.k == VK_STR && es.strs[uv.r].len > 0 { uv.r } else { -1 };
+        return v_num(css_random_base(es, n, pe, elem_scoped, dashed, ua)), true;
     }
     if id == 1638 {
         let n = node_of(es, a0);

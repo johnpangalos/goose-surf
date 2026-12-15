@@ -540,7 +540,7 @@ fn css_color(es: Es&, t: VTok) -> i64 {
     let p = 2.0 * l - q;
     return css_rgba(css_hue(p, q, h + 1.0 / 3.0) * 255.0, css_hue(p, q, h) * 255.0, css_hue(p, q, h - 1.0 / 3.0) * 255.0, al);
 }
-const CSS_MATH = "calc -webkit-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress";
+const CSS_MATH = "calc -webkit-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress random";
 fn css_is_math(es: const Es&, name: i64) -> bool { return css_math_at(es, name) >= 0; }
 // Which math function a name is: its place in the list.
 fn css_math_at(es: const Es&, name: i64) -> i64 {
@@ -846,6 +846,7 @@ fn var_next(es: const Es&, lo: i64, hi: i64) -> i64 {
             if i - p == 4 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'a' && ascii_lower(es.units[p + 1] as i64) == 't' && ascii_lower(es.units[p + 2] as i64) == 't' && ascii_lower(es.units[p + 3] as i64) == 'r' { return p; }
             if i - p == 5 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'i' && ascii_lower(es.units[p + 1] as i64) == 'd' && ascii_lower(es.units[p + 2] as i64) == 'e' && ascii_lower(es.units[p + 3] as i64) == 'n' && ascii_lower(es.units[p + 4] as i64) == 't' { return p; }
             if i - p == 7 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'i' && ascii_lower(es.units[p + 1] as i64) == 'n' && ascii_lower(es.units[p + 2] as i64) == 'h' && ascii_lower(es.units[p + 3] as i64) == 'e' && ascii_lower(es.units[p + 4] as i64) == 'r' && ascii_lower(es.units[p + 5] as i64) == 'i' && ascii_lower(es.units[p + 6] as i64) == 't' { return p; }
+            if i - p == 11 && i < hi && es.units[i] as i64 == '(' && css_is(es.units[p..i], "random-item") { return p; }
             if i == p { i += 1; }
             continue;
         }
@@ -890,6 +891,11 @@ fn css_value_sound(es: const Es&, lo: i64, hi: i64) -> bool {
                     want[depth] = 1000;
                     let k = css_skip(es, i + 1, hi);
                     if k >= hi || es.units[k] as i64 == ')' || es.units[k] as i64 == ',' { return false; }
+                }
+                let ri_fn = i - lo >= 11 && css_is(es.units[(i - 11)..i], "random-item") && (i - lo == 11 || !is_css_ident(es.units[i - 12] as i64));
+                if ri_fn {
+                    want[depth] = 1000;
+                    if !css_random_item_sound(es, i + 1, hi) { return false; }
                 }
                 let e = i - lo >= 3 && ascii_lower(es.units[i - 3] as i64) == 'e' && ascii_lower(es.units[i - 2] as i64) == 'n' && ascii_lower(es.units[i - 1] as i64) == 'v' && (i - lo == 3 || !is_css_ident(es.units[i - 4] as i64));
                 if e {
@@ -1005,6 +1011,15 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         es.decls.push(CssDecl { prop: -3, name: name as i32, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) as i32 }, imp: imp, base: es.cur_sheet_base as i32 });
         return;
     }
+    if css_span_has_random(es, lo, hi) {
+        let raw_s = css_text(es, lo, hi);
+        var ridx: i64 = 0;
+        let canon, ok = css_random_canon(es, raw_s, css_random_canon_prop(es, name), ridx);
+        if !ok { return; }
+        let cs = es.strs[canon];
+        lo = cs.start;
+        hi = cs.start + cs.len;
+    }
     let mark = es.vt.len;
     css_tokens(es, lo, hi);
     let n = es.vt.len - mark;
@@ -1061,7 +1076,19 @@ fn css_subst_decl(es: Es&, d: CssDecl, vars: i64) -> i64 {
     es.sub_units = 0;
     es.sub_image = false;
     es.sub_taint = false;
+    let saved_rp = es.rand_prop;
+    let saved_ri = es.rand_idx;
+    let saved_re = es.rand_early_idx;
+    let saved_rit = es.rand_item_idx;
+    es.rand_prop = css_random_canon_prop(es, d.name);
+    es.rand_idx = 0;
+    es.rand_early_idx = 0;
+    es.rand_item_idx = 0;
     let t = css_subst(es, d.v.s, vars, true);
+    es.rand_prop = saved_rp;
+    es.rand_idx = saved_ri;
+    es.rand_early_idx = saved_re;
+    es.rand_item_idx = saved_rit;
     if t < 0 { return -1; }
     // A computed registered length cannot feed back into its own basis.
     let self_font = (es.sub_units & DEP_FONT) != 0 || ((es.sub_units & DEP_RFONT) != 0 && es.reg_st >= 0 && es.styles[es.reg_st].parent < 0);
@@ -2659,6 +2686,7 @@ fn css_property(es: Es&, name: i64, lo: i64, hi: i64, media: i64, layer: i64) {
         p = e + 1;
     }
     if syntax < 0 || inherits < 0 || initial < 0 && !str_eq_ascii(es, syntax, "*") { return; }
+    if initial >= 0 && css_has_random_any(es, initial) { return; }
     es.css_regs.push(CssReg { name: name, syntax: syntax, inherits: inherits == 1, initial: initial, media: media, layer: layer });
 }
 recursive fn css_block_or_rules(es: Es&, lo: i64, hi: i64, media: i64, layer: i64, parent: i64) {
@@ -3059,6 +3087,7 @@ fn css_media_num(es: Es&, m: i64, n: i64, fk: i64) -> f64, bool {
     if fk == FK_RES {
         if n == 1 && t.t == VT_DIM && css_res_unit(t.s) && t.a >= 0.0 { return css_media_len(es, t), true; }
         if n == 1 && t.t == VT_FUNC && css_is_math(es, t.s) {
+            if str_eq_ascii(es, t.s, "random") || css_span_has_random(es, t.lo, t.hi) { return 0.0, false; }
             for i in t.lo..t.hi { if es.units[i] as i64 == '%' { return 0.0, false; } }
             let v = css_value(es, t, 'l');
             if v.k == CV_CALC {
@@ -3077,6 +3106,7 @@ fn css_media_num(es: Es&, m: i64, n: i64, fk: i64) -> f64, bool {
     // FK_LEN
     if n == 1 && ((t.t == VT_NUM && t.a == 0.0) || (t.t == VT_DIM && css_len_unit(t.s))) { let x = css_media_len(es, t); return x, true; }
     if n == 1 && t.t == VT_FUNC {
+        if str_eq_ascii(es, t.s, "random") || css_span_has_random(es, t.lo, t.hi) { return 0.0, false; }
         for i in t.lo..t.hi { if es.units[i] as i64 == '%' { return 0.0, false; } }
         if es.mq_node < 0 && (str_eq_ascii(es, t.s, "sibling-index") || str_eq_ascii(es, t.s, "sibling-count") || units_have(es, t.lo, t.hi, "sibling-index(") || units_have(es, t.lo, t.hi, "sibling-count(")) { return 0.0, false; }
         let v = css_value(es, t, 'l');
@@ -3419,6 +3449,10 @@ fn css_finite(x: f64) -> f64 {
     // to the precision of a float
     return ((max(-33554400.0, min(33554400.0, x))) as f32) as f64;
 }
+fn css_finite_num(x: f64) -> f64 {
+    if x != x { return 0.0; }
+    return max(-3.4028234663852886e38, min(3.4028234663852886e38, x));
+}
 fn css_calc_raw(es: Es&, s: i64, fs: f64, base: f64) -> f64 {
     let st = es.strs[s];
     let mark = es.vt.len;
@@ -3457,6 +3491,7 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     if t.t != VT_FUNC { return 0.0; }
     let f = css_math_at(es, t.s);
     if f == 22 || f == 23 { es.node_dependent = true; return css_sibling(es, f == 22); }
+    if f == 25 { return css_random_eval_tok(es, t, fs, base); }
     let turn = es.calc_turn;
     es.calc_turn = false;
     let mark = es.vt.len;
@@ -3932,8 +3967,15 @@ fn css_registered(es: Es&) {
     for i in es.regs.len {
         let r = es.regs[i];
         if r.initial < 0 { continue; }
+        if css_has_random_any(es, r.initial) {
+            if !str_eq_ascii(es, r.syntax, "*") { es.reg_at.remove(r.name); }
+            continue;
+        }
         let v = reg_value(es, -1, r.initial, r.syntax);
-        if v < 0 { continue; }
+        if v < 0 {
+            if !str_eq_ascii(es, r.syntax, "*") { es.reg_at.remove(r.name); }
+            continue;
+        }
         es.cvars.push(CssVar { name: r.name as i32, val: v as i32, next: -1, lev: 0, how: 3 });
         es.regs[i].slot = es.cvars.len - 1;
     }
@@ -4101,7 +4143,9 @@ fn reg_value_single(es: Es&, st: i64, text: i64, kind: i64) -> i64 {
             if tj.t != VT_FUNC || !css_transform_fn_name(es, tj.s) { ok = false; break; }
         }
         es.vt.resize(mark);
-        return if ok { text } else { -1 };
+        if !ok { return -1; }
+        if css_has_random(es, text) { return css_random_fix_expr(es, st, text); }
+        return text;
     }
     if n != 1 { es.vt.resize(mark); return -1; }
     let t = es.vt[mark];
@@ -4109,7 +4153,19 @@ fn reg_value_single(es: Es&, st: i64, text: i64, kind: i64) -> i64 {
     if kind == 7 {
         let v = css_value(es, t, 'c');
         if v.k == CV_NONE { return -1; }
-        if v.k != CV_COLOR { return text; }
+        if v.k != CV_COLOR {
+            if css_has_random(es, text) {
+                let prev_node = es.cx_node; let prev_st = es.cx_st; let prev_lh = es.cx_lh;
+                if st >= 0 { es.cx_node = es.styles[st].node; es.cx_st = st; es.cx_lh = st; }
+                let cur = if st >= 0 { s_color_own(es, st) } else { 0x000000FF };
+                let rgba = col_text(es, text, cur, st);
+                es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
+                let u0 = es.units.len;
+                css_units_color(es, rgba);
+                return str_from_tail(es, u0);
+            }
+            return text;
+        }
         let u0 = es.units.len;
         css_units_color(es, cv_rgba(v));
         return str_from_tail(es, u0);
@@ -4120,8 +4176,14 @@ fn reg_value_single(es: Es&, st: i64, text: i64, kind: i64) -> i64 {
         return text;
     }
     if kind == 12 { return if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "url") || str_eq_ascii(es, t.s, "src")) { text } else { -1 }; }
-    if kind == 13 { return if t.t == VT_FUNC && css_image_fn_name(es, t.s) { text } else { -1 }; }
-    if kind == 14 { return if t.t == VT_FUNC && css_transform_fn_name(es, t.s) { text } else { -1 }; }
+    if kind == 13 {
+        if !(t.t == VT_FUNC && css_image_fn_name(es, t.s)) { return -1; }
+        return if css_has_random(es, text) { css_random_fix_expr(es, st, text) } else { text };
+    }
+    if kind == 14 {
+        if !(t.t == VT_FUNC && css_transform_fn_name(es, t.s)) { return -1; }
+        return if css_has_random(es, text) { css_random_fix_expr(es, st, text) } else { text };
+    }
     var x = t.a;
     var pct = t.t == VT_DIM && t.s == U_PCT;
     let math = t.t == VT_FUNC && css_is_math(es, t.s);
@@ -4138,13 +4200,29 @@ fn reg_value_single(es: Es&, st: i64, text: i64, kind: i64) -> i64 {
     }
     if pct && kind != 2 && kind != 3 { return -1; }
     if kind == 1 || kind == 2 { es.sub_units |= css_length_deps(es, s.start, s.start + s.len); }
-    if pct { return text; }
+    if pct {
+        if kind == 3 && math {
+            var fs = 16.0;
+            es.cx_st = st; es.cx_lh = st; es.cx_zoom = 1.0;
+            if st >= 0 { es.cx_node = es.styles[st].node; fs = s_fs(es, st) / st_zoom(es, st); }
+            let pv = css_finite_num(css_calc_raw(es, text, fs, 100.0));
+            let u0 = es.units.len;
+            units_num(es, pv);
+            es.units.push('%' as u16);
+            return str_from_tail(es, u0);
+        }
+        if kind == 2 && css_has_random(es, text) { return css_random_fix_expr(es, st, text); }
+        return text;
+    }
     var fs = 16.0;
     es.cx_st = st;
     es.cx_lh = st;
     es.cx_zoom = 1.0;
     if st >= 0 { es.cx_node = es.styles[st].node; fs = s_fs(es, st) / st_zoom(es, st); }
-    if math { x = css_calc(es, text, fs, 0.0); }
+    if math {
+        let raw_x = css_calc_raw(es, text, fs, 0.0);
+        x = if kind == 1 || kind == 2 { css_finite(raw_x) } else { css_finite_num(raw_x) };
+    }
     let u0 = es.units.len;
     if kind == 1 || kind == 2 {
         if t.t == VT_NUM && t.a != 0.0 || t.t == VT_IDENT || t.t == VT_DIM && (t.s < 0 || css_angle(t.s) || t.s == U_S || t.s == U_MS || t.s == U_FR || t.s == U_DPI || t.s == U_DPCM || t.s == U_DPPX) || t.t != VT_NUM && t.t != VT_DIM && !math { return -1; }
@@ -5550,20 +5628,24 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     let se_mark = es.style_ext.len;
     let ps = style_new(es, n, st);
     es.hints.clear();
+    let saved_pe = es.rand_pe;
+    es.rand_pe = pe;
     style_building = true;
     style_apply(es, ps, 0);
     style_building = false;
     let c = sv(es, ps, X_CONTENT);
-    if str_eq_ascii(es, pe, "first-letter") || str_eq_ascii(es, pe, "first-line") { style_fix(es, ps, n); return ps; }
+    if str_eq_ascii(es, pe, "first-letter") || str_eq_ascii(es, pe, "first-line") { style_fix(es, ps, n); es.rand_pe = saved_pe; return ps; }
     if !marker && c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) && !all {
         es.cvals.resize(es.styles[ps].values);
         es.styles.resize(ps);
         es.style_ext.resize(se_mark);
         style_row_gen += 1;
         font_cache_gen += 1;
+        es.rand_pe = saved_pe;
         return -1;
     }
     style_fix(es, ps, n);
+    es.rand_pe = saved_pe;
     // A computed style requested for an absent pseudo-element must never
     // cause an animation to start merely because script inspected it.
     if !all && es.css_motion {
@@ -5911,6 +5993,14 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
         es.styles[st].vars = (es.cvars.len - 1) as i32;
     }
     let head = es.styles[st].vars;
+    let prev_sub = es.sub_node;
+    let prev_rst = es.reg_st;
+    let prev_cvup = es.cvup;
+    let prev_rpe = es.rand_pe;
+    es.sub_node = n;
+    es.reg_st = st;
+    es.cvup = from.vars;
+    es.rand_pe = if part == 1 { W_BEFORE } else if part == 2 { W_AFTER } else if part == 3 { atom(es, "marker") } else { 0 };
     for i in saved_vars..es.cvars.len { css_var_resolve(es, i, head); }
     for i in m..es.decls.len {
         let d = es.decls[i];
@@ -5930,7 +6020,12 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
     }
     for i in m..es.decls.len {
         if es.decls[i].prop == -2 || es.decls[i].prop == -4 {
-            es.css_moves.push(CssMove { node: n, prop: -1 - es.decls[i].name, was: es.decls[i].v.s, now: -1 });
+            var mv: i64 = es.decls[i].v.s;
+            if es.decls[i].prop == -2 && dict_or(es.reg_at, es.decls[i].name, -1) >= 0 {
+                let slot = css_var_at(es, head, es.decls[i].name);
+                if slot >= 0 && es.cvars[slot].val >= 0 { mv = es.cvars[slot].val; }
+            }
+            es.css_moves.push(CssMove { node: n, prop: -1 - es.decls[i].name, was: mv, now: -1 });
             k += 1;
         }
         if es.decls[i].prop < 0 { continue; }
@@ -5939,6 +6034,10 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
         es.css_moves.push(CssMove { node: n, prop: p, was: v, now: -1 });
         k += 1;
     }
+    es.sub_node = prev_sub;
+    es.reg_st = prev_rst;
+    es.cvup = prev_cvup;
+    es.rand_pe = prev_rpe;
     es.decls.resize(m);
     es.cvars.resize(saved_vars);
     es.cvals.resize(es.styles[st].values);
@@ -6950,6 +7049,12 @@ fn css_attr_as(es: Es&, val: i64, kind: i64, lo: i64, hi: i64) -> i64 {
         let from = css_skip(es, lo, close);
         if from + 1 == css_tail(es, from, close) && es.units[from] as i64 == '*' { return val; }
         let pick = syntax_take(es, from, close, x.start, x.start + x.len);
+        if pick >= 0 && css_has_random(es, pick) {
+            let base_p = if es.rand_prop >= 0 { es.rand_prop } else { atom(es, "all") };
+            let ep = css_prefix_ascii(es, "early-", base_p);
+            let canon, ok = css_random_canon(es, pick, ep, es.rand_early_idx);
+            return if ok { canon } else { -1 };
+        }
         return pick;
     }
     let mark = es.vt.len;
@@ -7337,7 +7442,7 @@ recursive fn css_fn_resolve_local(es: Es&, fidx: i64, lidx: i64, vars: i64, know
         else if w == W_UNSET || css_reverts(w) { val = -1; }
         else if w == W_INHERIT { val = css_fn_lookup_parent_var(es, es.fn_frames[fidx].parent_frame, es.fn_locals[lidx].name, vars, known); }
         else if es.fn_locals[lidx].syntax >= 0 {
-            val = css_type_value(es, es.reg_st, val, es.fn_locals[lidx].syntax);
+            val = css_fn_type_eval(es, fidx, es.fn_locals[lidx].name, val, es.fn_locals[lidx].syntax);
         }
     }
     es.fn_locals[lidx].taint = my_taint || es.sub_taint;
@@ -7510,7 +7615,9 @@ recursive fn css_dashed_fn(es: Es&, fn_name: i64, open: i64, close: i64, vars: i
     }
     let frame_idx = es.fn_frames.len;
     let loc0 = es.fn_locals.len;
-    es.fn_frames.push(CssFnFrame { func_idx: fn_idx, def_root: def_root, loc0: loc0, locn: 0, parent_frame: es.fn_frame, cyclic: false });
+    es.rand_fn_seq += 1;
+    let hyp_node = 0 - es.rand_fn_seq;
+    es.fn_frames.push(CssFnFrame { func_idx: fn_idx, def_root: def_root, loc0: loc0, locn: 0, parent_frame: es.fn_frame, cyclic: false, hyp_node: hyp_node });
     es.dep_stack.push(CssDep { kind: DEP_FUNC, id: frame_idx });
     let saved_frame = es.fn_frame;
     let saved_scope = es.fn_scope;
@@ -7540,7 +7647,7 @@ recursive fn css_dashed_fn(es: Es&, fn_name: i64, open: i64, close: i64, vars: i
             let aw = intern(es, str_trim(es, arg_vals[i], true, true));
             if aw == W_INITIAL || aw == W_UNSET || css_reverts(aw) { pval = -1; }
             else if aw == W_INHERIT { pval = css_fn_lookup_parent_var(es, saved_frame, pm.name, vars, known); }
-            else { pval = css_type_value(es, es.reg_st, arg_vals[i], pm.syntax); }
+            else { pval = css_fn_type_eval(es, frame_idx, pm.name, arg_vals[i], pm.syntax); }
             ptaint = es.sub_taint;
             pimg = es.sub_image;
             punits = es.sub_units;
@@ -7559,7 +7666,7 @@ recursive fn css_dashed_fn(es: Es&, fn_name: i64, open: i64, close: i64, vars: i
                 let dw = intern(es, str_trim(es, dv, true, true));
                 if dw == W_INITIAL || dw == W_UNSET || css_reverts(dw) { dv = -1; }
                 else if dw == W_INHERIT { dv = css_fn_lookup_parent_var(es, saved_frame, pm.name, vars, known); }
-                else { dv = css_type_value(es, es.reg_st, dv, pm.syntax); }
+                else { dv = css_fn_type_eval(es, frame_idx, pm.name, dv, pm.syntax); }
             }
             pval = dv;
             ptaint = es.sub_taint;
@@ -7599,7 +7706,7 @@ recursive fn css_dashed_fn(es: Es&, fn_name: i64, open: i64, close: i64, vars: i
         if rv >= 0 && fn_def.ret_syntax >= 0 && !str_eq_ascii(es, fn_def.ret_syntax, "*") {
             let rw = intern(es, str_trim(es, rv, true, true));
             if rw == W_INITIAL || rw == W_INHERIT || rw == W_UNSET || css_reverts(rw) { rv = -1; }
-            else { rv = css_type_value(es, es.reg_st, rv, fn_def.ret_syntax); }
+            else { rv = css_fn_type_eval(es, frame_idx, atom(es, "result"), rv, fn_def.ret_syntax); }
         }
         out = rv;
         call_taint = es.sub_taint;
@@ -7632,7 +7739,8 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
         let is_env = !is_dashed && !is_if && es.units[at + 3] as i64 == '(' && ascii_lower(es.units[at] as i64) == 'e';
         let is_attr = !is_dashed && !is_if && !is_var && !is_env && es.units[at + 4] as i64 == '(';
         let is_ident = !is_dashed && !is_if && !is_var && !is_env && !is_attr && at + 5 < hi && es.units[at + 5] as i64 == '(';
-        let is_inherit = !is_dashed && !is_if && !is_var && !is_env && !is_attr && !is_ident;
+        let is_random_item = !is_dashed && !is_if && !is_var && !is_env && !is_attr && !is_ident && at + 11 < hi && es.units[at + 11] as i64 == '(' && css_is(es.units[at..(at + 11)], "random-item");
+        let is_inherit = !is_dashed && !is_if && !is_var && !is_env && !is_attr && !is_ident && !is_random_item;
         var open = at + 4;
         var dashed_name: i64 = -1;
         if is_dashed {
@@ -7643,6 +7751,7 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
         else if is_if { open = at + 3; }
         else if is_attr { open = at + 5; }
         else if is_ident { open = at + 6; }
+        else if is_random_item { open = at + 12; }
         else if is_inherit { open = at + 8; }
         let close = css_scan(es, open, hi, ')', -1, -1);
         var sp = SelP { pos: open, end: close };
@@ -7650,7 +7759,14 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
         var name: i64 = -1;
         var val: i64 = -1;
         let inside = in_url(es, st.start, at);
-        if is_dashed {
+        if is_random_item {
+            if es.sub_deep > 48 { return -1; }
+            es.sub_deep += 1;
+            val = css_random_item_eval(es, open, close, vars, known);
+            es.sub_deep -= 1;
+            sp.pos = close;
+        }
+        else if is_dashed {
             if es.sub_deep > 48 { return -1; }
             es.sub_deep += 1;
             let previous = es.sub_taint;
@@ -7896,7 +8012,21 @@ recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
     var val: i64 = v.val;
     if val >= 0 {
         let s = es.strs[val];
-        if var_next(es, s.start, s.start + s.len) >= 0 { val = css_subst(es, val, vars, false); }
+        if var_next(es, s.start, s.start + s.len) >= 0 {
+            let saved_rp = es.rand_prop;
+            let saved_ri = es.rand_idx;
+            let saved_re = es.rand_early_idx;
+            let saved_rit = es.rand_item_idx;
+            es.rand_prop = v.name;
+            es.rand_idx = 0;
+            es.rand_early_idx = 0;
+            es.rand_item_idx = 0;
+            val = css_subst(es, val, vars, false);
+            es.rand_prop = saved_rp;
+            es.rand_idx = saved_ri;
+            es.rand_early_idx = saved_re;
+            es.rand_item_idx = saved_rit;
+        }
     }
     if val < 0 && v.val >= 0 && es.cvars[i].how == 2 {
         css_var_scan_cycle(es, v.val, vars);
@@ -7941,7 +8071,15 @@ recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
             let syntax = es.regs[reg].syntax;
             let was_u = es.sub_units;
             es.sub_units = 0;
-            val = reg_value(es, es.reg_st, w, syntax);
+            var cw: i64 = w;
+            var ok_r = true;
+            if css_has_random(es, cw) {
+                var ridx: i64 = 0;
+                let cn, cok = css_random_canon(es, cw, v.name, ridx);
+                cw = cn;
+                ok_r = cok;
+            }
+            val = if ok_r { reg_value(es, es.reg_st, cw, syntax) } else { -1 };
             es.cvars[i].unit_deps |= es.sub_units;
             es.sub_units = was_u;
         }
@@ -8078,7 +8216,11 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         if ty == 'n' || (ty == 'h' && !css_calc_has_len(es, v.s)) { var x = css_calc(es, v.s, fs, if p == X_LINE_HEIGHT { fs } else { 1.0 }); if p == X_FLEX_GROW || p == X_FLEX_SHRINK { x = max(0.0, x); } es.cvals[at] = CVal { k: CV_NUM, a: x }; return; }
         // px + percent when linear; otherwise keep the expression
         if p == X_FONT_SIZE || p == X_LINE_HEIGHT { let x = css_calc(es, v.s, fs, fs); es.cvals[at] = cv_px(max(0.0, x)); return; }
-        if css_calc_bends(es, v.s) { es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: v.s }; return; }
+        if css_calc_bends(es, v.s) {
+            let sv_s = if css_has_random(es, v.s) { css_random_fix_expr(es, st, v.s) } else { v.s };
+            es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: sv_s as i32 };
+            return;
+        }
         let b = css_calc_raw(es, v.s, fs, 100.0);
         if b - b != 0.0 { es.cvals[at] = cv_px(css_finite(b)); return; }
         let a = css_calc_raw(es, v.s, fs, 0.0);
@@ -8086,7 +8228,8 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         if a == b && b == c { es.cvals[at] = CVal { k: CV_LEN, a: a, s: css_calc_percent(es, v.s) as i32 }; return; }
         let slope = (b - a) / 100.0;
         if abs_f(a + slope * 1000.0 - c) < 0.001 { es.cvals[at] = CVal { k: CV_LEN, a: a, b: slope * 100.0, s: 1 }; return; }
-        es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: v.s };
+        let sv_s2 = if css_has_random(es, v.s) { css_random_fix_expr(es, st, v.s) } else { v.s };
+        es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: sv_s2 as i32 };
         return;
     }
     es.cvals[at] = v;
@@ -8108,6 +8251,10 @@ recursive fn css_calc_dim_tok(es: Es&, t: VTok) -> i64 {
     let end = es.vt.len;
     var i = mark;
     if f == 5 && i < end && es.vt[i].t == VT_IDENT && !chan_has(es, es.vt[i].s) { i += 2; }
+    if f == 25 && i < end && css_random_is_opt_tok(es, es.vt[i]) {
+        while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') { i += 1; }
+        if i < end { i += 1; }
+    }
     var d: i64 = 0;
     if i < end {
         let dd, _k = css_calc_dim_sum(es, i, end);
@@ -8179,7 +8326,16 @@ fn css_calc_bends(es: Es&, s: i64) -> bool {
         let c = es.units[x.start + i] as i64;
         if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' { w += 1; continue; }
         // a function other than calc()
-        if c == '(' && w > 0 && !(w == 4 && (es.units[x.start + i - 1] as i64 | 32) == 'c') { found = true; }
+        if c == '(' && w > 0 && !(w == 4 && (es.units[x.start + i - 1] as i64 | 32) == 'c') {
+            if w == 6 && css_is(es.units[(x.start + i - 6)..(x.start + i)], "random") {
+                let close = css_scan(es, x.start + i + 1, x.start + x.len, ')', -1, -1);
+                for k in (x.start + i + 1)..close {
+                    if es.units[k] as i64 == '%' { found = true; break; }
+                }
+            } else {
+                found = true;
+            }
+        }
         w = 0;
     }
     return found && b - b == 0.0;
@@ -8553,4 +8709,777 @@ fn css_longhand_text(es: Es&, st: i64, p: i64, value: CVal) -> i64 {
     if (indent & INDENT_HANGING) != 0 { units_ascii(es, " hanging"); }
     if (indent & INDENT_EACH_LINE) != 0 { units_ascii(es, " each-line"); }
     return str_from_tail(es, u0);
+}
+
+// ------------------------------------------------ CSS random() & random-item()
+const MAX_RANDOM_BASE: f64 = 0.999999;
+
+fn css_span_has_random(es: const Es&, lo: i64, hi: i64) -> bool {
+    return units_have(es, lo, hi, "random(");
+}
+fn css_has_random(es: const Es&, s: i64) -> bool {
+    if s < 0 { return false; }
+    let x = es.strs[s];
+    return units_have(es, x.start, x.start + x.len, "random(");
+}
+fn css_has_random_any(es: const Es&, s: i64) -> bool {
+    if s < 0 { return false; }
+    let x = es.strs[s];
+    return units_have(es, x.start, x.start + x.len, "random(") || units_have(es, x.start, x.start + x.len, "random-item(");
+}
+fn css_prefix_ascii(es: Es&, pfx: const u8[:], s: i64) -> i64 {
+    let u0 = es.units.len;
+    units_ascii(es, pfx);
+    units_add(es, s);
+    return intern(es, str_from_tail(es, u0));
+}
+fn css_units_ident(es: Es&, s: i64) {
+    let x = es.strs[s];
+    for i in x.len {
+        let c = es.units[x.start + i] as i64;
+        if c == 0 { es.units.push(0xFFFD); continue; }
+        if (c >= 1 && c <= 31) || c == 127 || (i == 0 && c >= '0' && c <= '9') || (i == 1 && c >= '0' && c <= '9' && es.units[x.start] as i64 == '-') {
+            es.units.push('\\' as u16);
+            var h: u8[8] = [0; 8];
+            var hn: i64 = 0;
+            var v = c;
+            if v == 0 { h[0] = '0' as u8; hn = 1; }
+            while v > 0 && hn < 8 {
+                let d = v & 15;
+                h[hn] = (if d < 10 { '0' + d } else { 'a' + d - 10 }) as u8;
+                hn += 1;
+                v = v >> 4;
+            }
+            for k in hn { es.units.push(h[hn - 1 - k] as u16); }
+            es.units.push(' ' as u16);
+            continue;
+        }
+        if i == 0 && c == '-' && x.len == 1 { es.units.push('\\' as u16); es.units.push('-' as u16); continue; }
+        if c >= 128 || c == '-' || c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+            es.units.push(c as u16);
+        } else {
+            es.units.push('\\' as u16);
+            es.units.push(c as u16);
+        }
+    }
+}
+fn units_rand_fixed(es: Es&, b0: f64) {
+    if b0 != b0 { units_ascii(es, "0"); return; }
+    var b = b0;
+    if b < 0.0 { b = 0.0; }
+    if b > MAX_RANDOM_BASE { b = MAX_RANDOM_BASE; }
+    if b == 0.0 { units_ascii(es, "0"); return; }
+    if b < 0.0001 {
+        let micro = floor(b * 1000000.0 + 0.5) as! i64;
+        if micro <= 0 { units_ascii(es, "0"); return; }
+        units_ascii(es, "0.");
+        var digs: u16[6] = [48; 6];
+        var v = micro;
+        for i in 6 { digs[5 - i] = (48 + (v % 10)) as u16; v = v / 10; }
+        var last: i64 = 5;
+        while last > 0 && digs[last] == 48 { last -= 1; }
+        for i in (last + 1) { es.units.push(digs[i]); }
+        return;
+    }
+    units_num(es, b);
+}
+fn css_random_canon_prop(es: Es&, name: i64) -> i64 {
+    if name < 0 { return atom(es, "all"); }
+    let x = es.strs[name];
+    if x.len >= 2 && es.units[x.start] as i64 == '-' && es.units[x.start + 1] as i64 == '-' { return name; }
+    let lo = intern(es, str_lower_ascii(es, name));
+    if str_eq_ascii(es, lo, "word-wrap") { return atom(es, "overflow-wrap"); }
+    if str_eq_ascii(es, lo, "grid-row-gap") { return atom(es, "row-gap"); }
+    if str_eq_ascii(es, lo, "grid-column-gap") { return atom(es, "column-gap"); }
+    if str_eq_ascii(es, lo, "grid-gap") { return atom(es, "gap"); }
+    if str_eq_ascii(es, lo, "font-stretch") { return atom(es, "font-width"); }
+    if str_eq_ascii(es, lo, "-webkit-logical-height") { return atom(es, "block-size"); }
+    if str_eq_ascii(es, lo, "-webkit-logical-width") { return atom(es, "inline-size"); }
+    if str_eq_ascii(es, lo, "-webkit-min-logical-height") { return atom(es, "min-block-size"); }
+    if str_eq_ascii(es, lo, "-webkit-min-logical-width") { return atom(es, "min-inline-size"); }
+    if str_eq_ascii(es, lo, "-webkit-max-logical-height") { return atom(es, "max-block-size"); }
+    if str_eq_ascii(es, lo, "-webkit-max-logical-width") { return atom(es, "max-inline-size"); }
+    if str_eq_ascii(es, lo, "-webkit-margin-before") { return atom(es, "margin-block-start"); }
+    if str_eq_ascii(es, lo, "-webkit-margin-after") { return atom(es, "margin-block-end"); }
+    if str_eq_ascii(es, lo, "-webkit-margin-start") { return atom(es, "margin-inline-start"); }
+    if str_eq_ascii(es, lo, "-webkit-margin-end") { return atom(es, "margin-inline-end"); }
+    if str_eq_ascii(es, lo, "-webkit-padding-before") { return atom(es, "padding-block-start"); }
+    if str_eq_ascii(es, lo, "-webkit-padding-after") { return atom(es, "padding-block-end"); }
+    if str_eq_ascii(es, lo, "-webkit-padding-start") { return atom(es, "padding-inline-start"); }
+    if str_eq_ascii(es, lo, "-webkit-padding-end") { return atom(es, "padding-inline-end"); }
+    if str_eq_ascii(es, lo, "-webkit-text-combine") { return atom(es, "text-combine-upright"); }
+    if str_eq_ascii(es, lo, "-webkit-column-break-after") { return atom(es, "break-after"); }
+    if str_eq_ascii(es, lo, "-webkit-column-break-before") { return atom(es, "break-before"); }
+    if str_eq_ascii(es, lo, "-webkit-column-break-inside") { return atom(es, "break-inside"); }
+    if str_starts_ascii(es, lo, "-webkit-") {
+        let sx = es.strs[lo];
+        if sx.len > 8 {
+            let un = intern(es, css_text(es, sx.start + 8, sx.start + sx.len));
+            if dict_or(es.css_ids, un, -1) >= 0 || dict_or(es.css_short, un, 0) > 0 || str_starts_ascii(es, un, "animation") || str_starts_ascii(es, un, "transition") || str_starts_ascii(es, un, "mask") || str_starts_ascii(es, un, "column") || str_starts_ascii(es, un, "flex") || str_starts_ascii(es, un, "align") || str_starts_ascii(es, un, "justify") || str_starts_ascii(es, un, "border") || str_starts_ascii(es, un, "background") || str_starts_ascii(es, un, "transform") || str_starts_ascii(es, un, "perspective") || str_starts_ascii(es, un, "shape") || str_starts_ascii(es, un, "text-emphasis") || str_starts_ascii(es, un, "backface") || str_starts_ascii(es, un, "box-") || str_starts_ascii(es, un, "clip-") || str_starts_ascii(es, un, "filter") || str_starts_ascii(es, un, "font-feature") || str_starts_ascii(es, un, "hyphenate") || str_starts_ascii(es, un, "line-break") || str_starts_ascii(es, un, "opacity") || str_starts_ascii(es, un, "order") || str_starts_ascii(es, un, "print-") || str_starts_ascii(es, un, "ruby-") || str_starts_ascii(es, un, "user-") || str_starts_ascii(es, un, "writing-") || str_starts_ascii(es, un, "appearance") {
+                return un;
+            }
+        }
+    }
+    if str_starts_ascii(es, lo, "-epub-") {
+        let sx = es.strs[lo];
+        if sx.len > 6 { return intern(es, css_text(es, sx.start + 6, sx.start + sx.len)); }
+    }
+    return lo;
+}
+fn css_tok_raw_ident(es: Es&, t: VTok) -> i64 {
+    var sp = SelP { pos: t.lo, end: t.hi };
+    return sp_ident(es, sp, false);
+}
+fn css_is_dashed_tok(es: Es&, t: VTok) -> bool {
+    if t.t != VT_IDENT { return false; }
+    let s = css_tok_raw_ident(es, t);
+    if s < 0 { return false; }
+    let x = es.strs[s];
+    return x.len >= 2 && es.units[x.start] as i64 == '-' && es.units[x.start + 1] as i64 == '-';
+}
+fn css_is_ua_tok(es: Es&, t: VTok) -> bool {
+    if t.t != VT_IDENT { return false; }
+    let s = css_tok_raw_ident(es, t);
+    if s < 0 { return false; }
+    let x = es.strs[s];
+    return x.len > 3 && es.units[x.start] as i64 == 'u' && es.units[x.start + 1] as i64 == 'a' && es.units[x.start + 2] as i64 == '-';
+}
+fn css_random_is_opt_tok(es: Es&, t: VTok) -> bool {
+    if t.t != VT_IDENT { return false; }
+    if str_eq_ascii(es, t.s, "auto") || str_eq_ascii(es, t.s, "fixed") || str_eq_ascii(es, t.s, "element-scoped") || str_eq_ascii(es, t.s, "property-scoped") || str_eq_ascii(es, t.s, "property-index-scoped") { return true; }
+    return css_is_dashed_tok(es, t) || css_is_ua_tok(es, t);
+}
+recursive fn css_random_opts_valid(es: Es&, lo: i64, hi: i64) -> bool {
+    let n = hi - lo;
+    if n <= 0 { return false; }
+    let t0 = es.vt[lo];
+    if t0.t != VT_IDENT { return false; }
+    if str_eq_ascii(es, t0.s, "auto") { return n == 1; }
+    if str_eq_ascii(es, t0.s, "fixed") {
+        if n != 2 { return false; }
+        let t1 = es.vt[lo + 1];
+        if t1.t == VT_NUM { return t1.a >= 0.0 && t1.a <= 1.0; }
+        if t1.t == VT_FUNC && css_is_math(es, t1.s) { return cq_dimension(es, t1) == CQ_NUMBER; }
+        return false;
+    }
+    if n > 3 { return false; }
+    var has_dash = false;
+    var has_elem = false;
+    var has_prop = false;
+    for i in lo..hi {
+        let t = es.vt[i];
+        if t.t != VT_IDENT { return false; }
+        if str_eq_ascii(es, t.s, "element-scoped") {
+            if has_elem { return false; }
+            has_elem = true;
+        } else if str_eq_ascii(es, t.s, "property-scoped") || str_eq_ascii(es, t.s, "property-index-scoped") || css_is_ua_tok(es, t) {
+            if has_prop { return false; }
+            has_prop = true;
+        } else if css_is_dashed_tok(es, t) {
+            if has_dash { return false; }
+            has_dash = true;
+        } else {
+            return false;
+        }
+    }
+    return has_dash || has_elem || has_prop;
+}
+fn css_random_base(es: Es&, node0: i64, pe0: i64, elem_scoped: bool, dashed: i64, ua: i64) -> f64 {
+    if elem_scoped { es.node_dependent = true; }
+    let node = if es.rand_hyp_node < 0 { es.rand_hyp_node } else { node0 };
+    let pe = if es.rand_hyp_node < 0 { 0 } else { pe0 };
+    let doc = if node >= 0 && node < es.nodes.len { node_outer_root(es, node) } else { es.doc };
+    let elem = if elem_scoped { node } else { -1 };
+    let pe_k = if elem_scoped { pe } else { 0 };
+    let u0 = es.units.len;
+    num_to_units(es.units, doc as f64, es.buf);
+    es.units.push(0);
+    num_to_units(es.units, elem as f64, es.buf);
+    es.units.push(0);
+    num_to_units(es.units, pe_k as f64, es.buf);
+    es.units.push(0);
+    if dashed >= 0 { units_add(es, dashed); }
+    es.units.push(0);
+    if ua >= 0 { units_add(es, ua); }
+    let key = intern(es, str_from_tail(es, u0));
+    let hit = es.rand_cache.get(key);
+    if hit { return hit; }
+    var b = xorshift(es);
+    if b < 0.0 { b = 0.0; }
+    if b > MAX_RANDOM_BASE { b = MAX_RANDOM_BASE; }
+    es.rand_cache.insert(key, b);
+    return b;
+}
+fn css_random_eval_num(b0: f64, mn: f64, mx: f64, step: f64, has_step: bool) -> f64 {
+    let nan = 0.0 / 0.0;
+    if b0 != b0 || mn != mn || mx != mx || (has_step && step != step) { return nan; }
+    var b = b0;
+    if b < 0.0 { b = 0.0; }
+    if b > MAX_RANDOM_BASE { b = MAX_RANDOM_BASE; }
+    if mx <= mn { return mn; }
+    let span = mx - mn;
+    if !num_is_finite(span) { return nan; }
+    if !has_step || step <= 0.0 { return mn + b * span; }
+    let n = floor(span / step);
+    if n <= 0.0 { return mn; }
+    if !num_is_finite(n) { return mn + b * span; }
+    var k = floor(b * (n + 1.0));
+    if k > n { k = n; }
+    if k < 0.0 { k = 0.0; }
+    return mn + k * step;
+}
+recursive fn css_random_eval_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
+    let turn = es.calc_turn;
+    es.calc_turn = false;
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var s0: i64[5] = [0; 5];
+    var s1: i64[5] = [0; 5];
+    var segs: i64 = 0;
+    var cur = mark;
+    for i in mark..end {
+        if es.vt[i].t == VT_CHAR && es.vt[i].s == ',' {
+            if segs < 5 { s0[segs] = cur; s1[segs] = i; }
+            segs += 1;
+            cur = i + 1;
+        }
+    }
+    if segs < 5 { s0[segs] = cur; s1[segs] = end; }
+    segs += 1;
+    var arg0: i64 = 0;
+    var is_fixed = false;
+    var b = 0.0;
+    var elem_scoped = false;
+    var dashed: i64 = -1;
+    var ua: i64 = -1;
+    if segs >= 3 && s0[0] < s1[0] && css_random_is_opt_tok(es, es.vt[s0[0]]) {
+        arg0 = 1;
+        let t0 = es.vt[s0[0]];
+        if str_eq_ascii(es, t0.s, "fixed") {
+            is_fixed = true;
+            if s0[0] + 1 < s1[0] {
+                let ft = es.vt[s0[0] + 1];
+                let saved_turn = es.calc_turn;
+                b = css_calc_tok(es, ft, fs, 1.0);
+                es.calc_turn = saved_turn;
+            }
+        } else if str_eq_ascii(es, t0.s, "auto") {
+            elem_scoped = true;
+        } else {
+            for k in s0[0]..s1[0] {
+                let tk = es.vt[k];
+                if str_eq_ascii(es, tk.s, "element-scoped") { elem_scoped = true; }
+                else if css_is_ua_tok(es, tk) { ua = css_tok_raw_ident(es, tk); }
+                else if css_is_dashed_tok(es, tk) { dashed = css_tok_raw_ident(es, tk); }
+            }
+        }
+    } else {
+        elem_scoped = true;
+    }
+    if !is_fixed {
+        let nd = if es.rand_hyp_node < 0 { es.rand_hyp_node } else if es.cx_node >= 0 { es.cx_node } else { es.sub_node };
+        b = css_random_base(es, nd, es.rand_pe, elem_scoped, dashed, ua);
+    }
+    let nargs = segs - arg0;
+    var mn = 0.0;
+    var mx = 0.0;
+    var step = 0.0;
+    let has_step = nargs >= 3;
+    if nargs >= 2 {
+        let v0, _k0 = css_calc_sum(es, s0[arg0], s1[arg0], fs, base);
+        let v1, _k1 = css_calc_sum(es, s0[arg0 + 1], s1[arg0 + 1], fs, base);
+        mn = v0;
+        mx = v1;
+        if has_step {
+            let v2, _k2 = css_calc_sum(es, s0[arg0 + 2], s1[arg0 + 2], fs, base);
+            step = v2;
+        }
+    }
+    es.vt.resize(mark);
+    let angle = es.calc_turn;
+    es.calc_turn = turn || angle;
+    return css_random_eval_num(b, mn, mx, step, has_step);
+}
+fn css_find_random(es: const Es&, lo: i64, hi: i64) -> i64 {
+    var i = lo;
+    while i < hi {
+        let c = es.units[i] as i64;
+        if c == '"' || c == '\'' {
+            i += 1;
+            while i < hi && es.units[i] as i64 != c {
+                if es.units[i] as i64 == '\\' { i += 1; }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '/' && i + 1 < hi && es.units[i + 1] as i64 == '*' {
+            i += 2;
+            while i + 1 < hi && !(es.units[i] as i64 == '*' && es.units[i + 1] as i64 == '/') { i += 1; }
+            i += 2;
+            continue;
+        }
+        if (c == 'r' || c == 'R') && i + 7 <= hi && es.units[i + 6] as i64 == '(' && css_is(es.units[i..(i + 6)], "random") {
+            let prev = if i > lo { es.units[i - 1] as i64 } else { 0 };
+            if i == lo || !is_css_ident(prev) { return i; }
+        }
+        i += 1;
+    }
+    return -1;
+}
+fn css_random_canon(es: Es&, s0: i64, prop: i64, idx: i64&) -> i64, bool {
+    var cur = s0;
+    var pos: i64 = 0;
+    for iter in 256 {
+        let st = es.strs[cur];
+        let hi = st.start + st.len;
+        let at = css_find_random(es, st.start + pos, hi);
+        if at < 0 { return cur, true; }
+        let open = at + 7;
+        let close = css_scan(es, open, hi, ')', -1, -1);
+        if close >= hi { return -1, false; }
+        var c0: i64[5] = [0; 5];
+        var c1: i64[5] = [0; 5];
+        var segs: i64 = 0;
+        var p = open;
+        var depth: i64 = 0;
+        var i = open;
+        while i < close {
+            let ch = es.units[i] as i64;
+            if ch == '"' || ch == '\'' {
+                i += 1;
+                while i < close && es.units[i] as i64 != ch {
+                    if es.units[i] as i64 == '\\' { i += 1; }
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            if ch == '(' || ch == '[' || ch == '{' { depth += 1; }
+            else if (ch == ')' || ch == ']' || ch == '}') && depth > 0 { depth -= 1; }
+            else if ch == ',' && depth == 0 {
+                if segs < 5 { c0[segs] = p; c1[segs] = i; }
+                segs += 1;
+                p = i + 1;
+            }
+            i += 1;
+        }
+        if segs < 5 { c0[segs] = p; c1[segs] = close; }
+        segs += 1;
+        if segs < 2 || segs > 4 { return -1, false; }
+        for j in segs {
+            if css_skip(es, c0[j], c1[j]) >= c1[j] { return -1, false; }
+        }
+        let mark = es.vt.len;
+        css_tokens(es, c0[0], c1[0]);
+        let end = es.vt.len;
+        let has_opt = end > mark && css_random_is_opt_tok(es, es.vt[mark]);
+        if has_opt {
+            if segs < 3 || segs > 4 || !css_random_opts_valid(es, mark, end) {
+                es.vt.resize(mark);
+                return -1, false;
+            }
+        } else {
+            if segs < 2 || segs > 3 {
+                es.vt.resize(mark);
+                return -1, false;
+            }
+        }
+        idx += 1;
+        let my_idx = idx;
+        if has_opt && str_eq_ascii(es, es.vt[mark].s, "fixed") {
+            es.vt.resize(mark);
+            pos = open - st.start;
+            continue;
+        }
+        var elem_scoped = false;
+        var dashed: i64 = -1;
+        var ua_mode: i64 = 0; // 0 none, 1 prop, 2 prop-idx, 3 explicit ua
+        var ua_explicit: i64 = -1;
+        if !has_opt || str_eq_ascii(es, es.vt[mark].s, "auto") {
+            elem_scoped = true;
+            ua_mode = 2;
+        } else {
+            for k in mark..end {
+                let tk = es.vt[k];
+                if str_eq_ascii(es, tk.s, "element-scoped") { elem_scoped = true; }
+                else if str_eq_ascii(es, tk.s, "property-scoped") { ua_mode = 1; }
+                else if str_eq_ascii(es, tk.s, "property-index-scoped") { ua_mode = 2; }
+                else if css_is_ua_tok(es, tk) { ua_mode = 3; ua_explicit = css_tok_raw_ident(es, tk); }
+                else if css_is_dashed_tok(es, tk) { dashed = css_tok_raw_ident(es, tk); }
+            }
+        }
+        es.vt.resize(mark);
+        let u0 = es.units.len;
+        for k in st.start..open { es.units.push(es.units[k]); }
+        var wrote = false;
+        if dashed >= 0 {
+            css_units_ident(es, dashed);
+            wrote = true;
+        }
+        if elem_scoped {
+            if wrote { es.units.push(' ' as u16); }
+            units_ascii(es, "element-scoped");
+            wrote = true;
+        }
+        if ua_mode == 1 {
+            if wrote { es.units.push(' ' as u16); }
+            units_ascii(es, "ua-");
+            css_units_ident(es, prop);
+            wrote = true;
+        } else if ua_mode == 2 {
+            if wrote { es.units.push(' ' as u16); }
+            units_ascii(es, "ua-");
+            css_units_ident(es, prop);
+            es.units.push('-' as u16);
+            num_to_units(es.units, my_idx as f64, es.buf);
+            wrote = true;
+        } else if ua_mode == 3 && ua_explicit >= 0 {
+            if wrote { es.units.push(' ' as u16); }
+            css_units_ident(es, ua_explicit);
+            wrote = true;
+        }
+        let next_pos = es.units.len - u0;
+        if !has_opt {
+            units_ascii(es, ", ");
+            for k in open..hi { es.units.push(es.units[k]); }
+        } else {
+            for k in c1[0]..hi { es.units.push(es.units[k]); }
+        }
+        cur = str_from_tail(es, u0);
+        pos = next_pos;
+    }
+    return cur, true;
+}
+fn css_random_fix_expr(es: Es&, st: i64, s0: i64) -> i64 {
+    let prev_node = es.cx_node;
+    let prev_st = es.cx_st;
+    let prev_lh = es.cx_lh;
+    let prev_zoom = es.cx_zoom;
+    var fs = 16.0;
+    es.cx_st = st;
+    es.cx_lh = st;
+    es.cx_zoom = 1.0;
+    if st >= 0 {
+        es.cx_node = es.styles[st].node;
+        fs = s_fs(es, st) / st_zoom(es, st);
+    }
+    var cur = s0;
+    var pos: i64 = 0;
+    for iter in 256 {
+        let sx = es.strs[cur];
+        let hi = sx.start + sx.len;
+        let at = css_find_random(es, sx.start + pos, hi);
+        if at < 0 { break; }
+        let open = at + 7;
+        let close = css_scan(es, open, hi, ')', -1, -1);
+        if close >= hi { break; }
+        var has_pct = false;
+        for k in open..close { if es.units[k] as i64 == '%' { has_pct = true; break; } }
+        let rtok = VTok { t: VT_FUNC, s: atom(es, "random"), lo: open, hi: close };
+        if !has_pct {
+            let dim = cq_dimension(es, rtok);
+            let val = css_random_eval_tok(es, rtok, fs, 0.0);
+            if dim == CQ_NUMBER || dim == CQ_LENGTH || dim == CQ_ANGLE || dim == CQ_TIME {
+                let u0 = es.units.len;
+                for k in sx.start..at { es.units.push(es.units[k]); }
+                units_num(es, if dim == CQ_LENGTH { css_finite(val) } else { css_finite_num(val) });
+                if dim == CQ_LENGTH { units_ascii(es, "px"); }
+                else if dim == CQ_ANGLE { units_ascii(es, "deg"); }
+                else if dim == CQ_TIME { units_ascii(es, "s"); }
+                let next_pos = es.units.len - u0;
+                for k in (close + 1)..hi { es.units.push(es.units[k]); }
+                cur = str_from_tail(es, u0);
+                pos = next_pos;
+                continue;
+            }
+        }
+        // Has unresolvable %: find segment 0 and rewrite option to `fixed <b_clamped>`.
+        var comma = open;
+        var depth: i64 = 0;
+        while comma < close {
+            let ch = es.units[comma] as i64;
+            if ch == '(' || ch == '[' || ch == '{' { depth += 1; }
+            else if (ch == ')' || ch == ']' || ch == '}') && depth > 0 { depth -= 1; }
+            else if ch == ',' && depth == 0 { break; }
+            comma += 1;
+        }
+        let mark = es.vt.len;
+        css_tokens(es, open, comma);
+        let end = es.vt.len;
+        var is_opt = end > mark && css_random_is_opt_tok(es, es.vt[mark]);
+        var b = 0.0;
+        if is_opt && str_eq_ascii(es, es.vt[mark].s, "fixed") {
+            if mark + 1 < end { b = css_calc_tok(es, es.vt[mark + 1], fs, 1.0); }
+        } else {
+            var elem_scoped = !is_opt;
+            var dashed: i64 = -1;
+            var ua: i64 = -1;
+            if is_opt {
+                if str_eq_ascii(es, es.vt[mark].s, "auto") { elem_scoped = true; }
+                else {
+                    for k in mark..end {
+                        let tk = es.vt[k];
+                        if str_eq_ascii(es, tk.s, "element-scoped") { elem_scoped = true; }
+                        else if css_is_ua_tok(es, tk) { ua = css_tok_raw_ident(es, tk); }
+                        else if css_is_dashed_tok(es, tk) { dashed = css_tok_raw_ident(es, tk); }
+                    }
+                }
+            }
+            let nd = if es.rand_hyp_node < 0 { es.rand_hyp_node } else if es.cx_node >= 0 { es.cx_node } else { es.sub_node };
+            b = css_random_base(es, nd, es.rand_pe, elem_scoped, dashed, ua);
+        }
+        es.vt.resize(mark);
+        let u0 = es.units.len;
+        for k in sx.start..open { es.units.push(es.units[k]); }
+        units_ascii(es, "fixed ");
+        units_rand_fixed(es, b);
+        let next_pos = es.units.len - u0;
+        if !is_opt {
+            units_ascii(es, ", ");
+            for k in open..hi { es.units.push(es.units[k]); }
+        } else {
+            for k in comma..hi { es.units.push(es.units[k]); }
+        }
+        cur = str_from_tail(es, u0);
+        pos = next_pos;
+    }
+    es.cx_node = prev_node;
+    es.cx_st = prev_st;
+    es.cx_lh = prev_lh;
+    es.cx_zoom = prev_zoom;
+    return cur;
+}
+fn css_fn_type_eval(es: Es&, fidx: i64, label: i64, val: i64, syntax: i64) -> i64 {
+    if val < 0 { return -1; }
+    if syntax < 0 || str_eq_ascii(es, syntax, "*") { return val; }
+    let fn_name = es.css_funcs[es.fn_frames[fidx].func_idx].name;
+    let u0 = es.units.len;
+    units_add(es, fn_name);
+    es.units.push(':' as u16);
+    units_add(es, label);
+    let synth_prop = intern(es, str_from_tail(es, u0));
+    let saved_hyp = es.rand_hyp_node;
+    let saved_rp = es.rand_prop;
+    let saved_ri = es.rand_idx;
+    es.rand_hyp_node = es.fn_frames[fidx].hyp_node;
+    es.rand_prop = synth_prop;
+    es.rand_idx = 0;
+    var cw = val;
+    var ok = true;
+    if css_has_random(es, cw) {
+        var ridx: i64 = 0;
+        let cn, cok = css_random_canon(es, cw, synth_prop, ridx);
+        cw = cn;
+        ok = cok;
+    }
+    let out = if ok { css_type_value(es, es.reg_st, cw, syntax) } else { -1 };
+    es.rand_hyp_node = saved_hyp;
+    es.rand_prop = saved_rp;
+    es.rand_idx = saved_ri;
+    return out;
+}
+fn css_random_item_sound(es: const Es&, open: i64, hi: i64) -> bool {
+    let close = css_scan(es, open, hi, ')', -1, -1);
+    if close >= hi { return false; }
+    var segs: i64 = 0;
+    var p = open;
+    var depth: i64 = 0;
+    var i = open;
+    var seg0_lo = open;
+    var seg0_hi = close;
+    while i < close {
+        let ch = es.units[i] as i64;
+        if ch == '"' || ch == '\'' {
+            i += 1;
+            while i < close && es.units[i] as i64 != ch {
+                if es.units[i] as i64 == '\\' { i += 1; }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '(' || ch == '[' || ch == '{' { depth += 1; }
+        else if (ch == ')' || ch == ']' || ch == '}') && depth > 0 { depth -= 1; }
+        else if depth == 0 && (ch == '!' || ch == ';') { return false; }
+        else if depth == 0 && ch == ',' {
+            if segs == 0 { seg0_lo = p; seg0_hi = i; }
+            else {
+                let s = css_skip(es, p, i);
+                let e = css_tail(es, s, i);
+                if s < e && es.units[s] as i64 == '{' {
+                    let b = css_scan(es, s + 1, e, '}', -1, -1);
+                    if css_skip(es, b + 1, e) < e { return false; }
+                } else if s < e {
+                    var q = s;
+                    var bd: i64 = 0;
+                    while q < e {
+                        let c2 = es.units[q] as i64;
+                        if c2 == '(' || c2 == '[' { bd += 1; }
+                        else if (c2 == ')' || c2 == ']') && bd > 0 { bd -= 1; }
+                        else if c2 == '{' && bd == 0 { return false; }
+                        q += 1;
+                    }
+                }
+            }
+            segs += 1;
+            p = i + 1;
+        }
+        i += 1;
+    }
+    if segs < 1 { return false; }
+    // Check last item segment for brace-only rule.
+    let ls = css_skip(es, p, close);
+    let le = css_tail(es, ls, close);
+    if ls < le && es.units[ls] as i64 == '{' {
+        let b = css_scan(es, ls + 1, le, '}', -1, -1);
+        if css_skip(es, b + 1, le) < le { return false; }
+    } else if ls < le {
+        var q = ls;
+        var bd: i64 = 0;
+        while q < le {
+            let c2 = es.units[q] as i64;
+            if c2 == '(' || c2 == '[' { bd += 1; }
+            else if (c2 == ')' || c2 == ']') && bd > 0 { bd -= 1; }
+            else if c2 == '{' && bd == 0 { return false; }
+            q += 1;
+        }
+    }
+    let k0 = css_skip(es, seg0_lo, seg0_hi);
+    let k1 = css_tail(es, k0, seg0_hi);
+    if k0 >= k1 { return false; }
+    return true;
+}
+recursive fn css_random_item_eval(es: Es&, open: i64, close: i64, vars: i64, known: bool) -> i64 {
+    if close <= open { return -1; }
+    var s0: i64[64] = [0; 64];
+    var s1: i64[64] = [0; 64];
+    var segs: i64 = 0;
+    var p = open;
+    var depth: i64 = 0;
+    var i = open;
+    while i < close {
+        let ch = es.units[i] as i64;
+        if ch == '"' || ch == '\'' {
+            i += 1;
+            while i < close && es.units[i] as i64 != ch {
+                if es.units[i] as i64 == '\\' { i += 1; }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '(' || ch == '[' || ch == '{' { depth += 1; }
+        else if (ch == ')' || ch == ']' || ch == '}') && depth > 0 { depth -= 1; }
+        else if depth == 0 && ch == ',' {
+            if segs < 64 { s0[segs] = p; s1[segs] = i; }
+            segs += 1;
+            p = i + 1;
+        }
+        i += 1;
+    }
+    if segs < 64 { s0[segs] = p; s1[segs] = close; }
+    segs += 1;
+    if segs < 2 || segs > 64 { return -1; }
+    var key_s = css_text(es, s0[0], s1[0]);
+    let ks = es.strs[key_s];
+    if var_next(es, ks.start, ks.start + ks.len) >= 0 {
+        key_s = css_subst(es, key_s, vars, known);
+        if key_s < 0 { return -1; }
+    }
+    let kstr = es.strs[key_s];
+    let mark = es.vt.len;
+    css_tokens(es, kstr.start, kstr.start + kstr.len);
+    let end = es.vt.len;
+    let kn = end - mark;
+    if kn <= 0 || es.vt[mark].t != VT_IDENT { es.vt.resize(mark); return -1; }
+    var is_fixed = false;
+    var b = 0.0;
+    var elem_scoped = false;
+    var dashed: i64 = -1;
+    var ua: i64 = -1;
+    let t0 = es.vt[mark];
+    if str_eq_ascii(es, t0.s, "auto") {
+        if kn != 1 { es.vt.resize(mark); return -1; }
+        elem_scoped = true;
+        es.rand_item_idx += 1;
+        let u0 = es.units.len;
+        units_ascii(es, "ua-item-");
+        let bp = if es.rand_prop >= 0 { es.rand_prop } else { atom(es, "all") };
+        css_units_ident(es, bp);
+        es.units.push('-' as u16);
+        num_to_units(es.units, es.rand_item_idx as f64, es.buf);
+        ua = intern(es, str_from_tail(es, u0));
+    } else if str_eq_ascii(es, t0.s, "fixed") {
+        if kn != 2 { es.vt.resize(mark); return -1; }
+        is_fixed = true;
+        let t1 = es.vt[mark + 1];
+        if t1.t == VT_NUM {
+            if t1.a < 0.0 || t1.a > 1.0 { es.vt.resize(mark); return -1; }
+            b = t1.a;
+        } else if t1.t == VT_FUNC && css_is_math(es, t1.s) && cq_dimension(es, t1) == CQ_NUMBER {
+            var fs = 16.0;
+            let prev_node = es.cx_node; let prev_st = es.cx_st; let prev_lh = es.cx_lh; let prev_zoom = es.cx_zoom;
+            es.cx_st = es.reg_st; es.cx_lh = es.reg_st; es.cx_zoom = 1.0;
+            if es.reg_st >= 0 { es.cx_node = es.styles[es.reg_st].node; fs = s_fs(es, es.reg_st) / st_zoom(es, es.reg_st); }
+            else { es.cx_node = es.sub_node; }
+            b = css_calc_tok(es, t1, fs, 1.0);
+            es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh; es.cx_zoom = prev_zoom;
+            if b != b { es.vt.resize(mark); return -1; }
+        } else {
+            es.vt.resize(mark);
+            return -1;
+        }
+    } else {
+        if kn > 2 { es.vt.resize(mark); return -1; }
+        var has_dash = false;
+        var has_elem = false;
+        for k in mark..end {
+            let tk = es.vt[k];
+            if tk.t != VT_IDENT { es.vt.resize(mark); return -1; }
+            if str_eq_ascii(es, tk.s, "element-scoped") {
+                if has_elem { es.vt.resize(mark); return -1; }
+                has_elem = true;
+                elem_scoped = true;
+            } else if css_is_dashed_tok(es, tk) {
+                if has_dash { es.vt.resize(mark); return -1; }
+                has_dash = true;
+                dashed = css_tok_raw_ident(es, tk);
+            } else {
+                es.vt.resize(mark);
+                return -1;
+            }
+        }
+        if !has_dash && !has_elem { es.vt.resize(mark); return -1; }
+    }
+    es.vt.resize(mark);
+    if !is_fixed {
+        let nd = if es.rand_hyp_node < 0 { es.rand_hyp_node } else { es.sub_node };
+        b = css_random_base(es, nd, es.rand_pe, elem_scoped, dashed, ua);
+    }
+    if b < 0.0 { b = 0.0; }
+    if b > MAX_RANDOM_BASE { b = MAX_RANDOM_BASE; }
+    let count = segs - 1;
+    var pick = floor(b * (count as f64)) as! i64;
+    if pick >= count { pick = count - 1; }
+    if pick < 0 { pick = 0; }
+    var ilo = css_skip(es, s0[1 + pick], s1[1 + pick]);
+    var ihi = css_tail(es, ilo, s1[1 + pick]);
+    if ilo < ihi && es.units[ilo] as i64 == '{' {
+        let bend = css_scan(es, ilo + 1, ihi, '}', -1, -1);
+        if css_skip(es, bend + 1, ihi) >= ihi {
+            ilo = css_skip(es, ilo + 1, bend);
+            ihi = css_tail(es, ilo, bend);
+        } else {
+            return -1;
+        }
+    }
+    if ilo >= ihi { return -1; }
+    let chosen = css_text(es, ilo, ihi);
+    let cs = es.strs[chosen];
+    if var_next(es, cs.start, cs.start + cs.len) >= 0 {
+        return css_subst(es, chosen, vars, known);
+    }
+    return chosen;
 }

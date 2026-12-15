@@ -211,7 +211,93 @@ const canon = (v, u) => {
 };
 
 // --------------------------------------------------------------- math
-const MATH = new Set('calc -webkit-calc -moz-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress'.split(' '));
+const MATH = new Set('calc -webkit-calc -moz-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress random'.split(' '));
+const MAX_RANDOM_BASE = 0.999999;
+let randProp = '';
+const stampRandom = T => {
+  let idx = 0;
+  const walk = list => {
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
+      if (t.t === 'f' && t.l === 'random') t._ri = ++idx;
+      if (t.a) walk(t.a);
+    }
+  };
+  walk(T);
+  return idx;
+};
+const withRandProp = (prop, T, f) => {
+  const old = randProp;
+  randProp = prop || '';
+  if (T) stampRandom(T);
+  try { return f(); } finally { randProp = old; }
+};
+const evalRandom = (b0, mn, mx, step, hasStep) => {
+  if (b0 !== b0 || mn !== mn || mx !== mx || (hasStep && step !== step)) return NaN;
+  const b = Math.min(MAX_RANDOM_BASE, Math.max(0, b0));
+  if (mx <= mn) return mn;
+  const span = mx - mn;
+  if (!Number.isFinite(span)) return NaN;
+  if (!hasStep || step <= 0) return mn + b * span;
+  const n = Math.floor(span / step);
+  if (n <= 0) return mn;
+  if (!Number.isFinite(n)) return mn + b * span;
+  const k = Math.min(n, Math.max(0, Math.floor(b * (n + 1))));
+  return mn + k * step;
+};
+const randFixedText = b0 => {
+  if (!Number.isFinite(b0)) return '0';
+  const b = Math.min(MAX_RANDOM_BASE, Math.max(0, b0));
+  if (b === 0) return '0';
+  if (b < 0.0001) {
+    const micro = Math.round(b * 1000000);
+    if (micro <= 0) return '0';
+    return '0.' + String(micro).padStart(6, '0').replace(/0+$/, '');
+  }
+  return numText(b);
+};
+const isRandomOptTok = t => t && t.t === 'i' && (
+  t.l === 'auto' || t.l === 'fixed' || t.l === 'element-scoped' ||
+  t.l === 'property-scoped' || t.l === 'property-index-scoped' ||
+  t.v.startsWith('--') || (t.v.startsWith('ua-') && t.v.length > 3)
+);
+const parseRandomOpt = (seg, ri) => {
+  if (!seg.length || seg[0].t !== 'i') return null;
+  const first = seg[0];
+  if (first.l === 'auto') {
+    if (seg.length !== 1) return null;
+    return { kind: 'scope', dashed: '', elem: true, ua: randProp ? `ua-${randProp}-${ri || 1}` : '' };
+  }
+  if (first.l === 'fixed') {
+    if (seg.length !== 2) return null;
+    const t1 = seg[1];
+    if (t1.t === 'n') {
+      if (t1.n < 0 || t1.n > 1) return null;
+      return { kind: 'fixed', val: N(t1.n), fn: false };
+    }
+    if (t1.t === 'f' && MATH.has(t1.l)) {
+      const fv = mathFn(t1);
+      if (!fv) return null;
+      const ft = typeOf(fv);
+      if (!ft || !sameType(ft, {})) return null;
+      return { kind: 'fixed', val: fv, fn: true };
+    }
+    return null;
+  }
+  if (seg.length > 3) return null;
+  let dashed = '', elem = false, ua = '', hasProp = false;
+  for (const tk of seg) {
+    if (tk.t !== 'i') return null;
+    if (tk.l === 'element-scoped') { if (elem) return null; elem = true; }
+    else if (tk.l === 'property-scoped') { if (hasProp) return null; hasProp = true; ua = randProp ? `ua-${randProp}` : ''; }
+    else if (tk.l === 'property-index-scoped') { if (hasProp) return null; hasProp = true; ua = randProp ? `ua-${randProp}-${ri || 1}` : ''; }
+    else if (tk.v.startsWith('ua-') && tk.v.length > 3) { if (hasProp) return null; hasProp = true; ua = tk.v; }
+    else if (tk.v.startsWith('--')) { if (dashed) return null; dashed = tk.v; }
+    else return null;
+  }
+  if (!dashed && !elem && !hasProp) return null;
+  return { kind: 'scope', dashed, elem, ua };
+};
 let channels = null; // what r, g, b … mean inside a relative colour
 let sizeScope = false; // only within the second argument of calc-size()
 const N = (v, u = '') => ({ k: 'n', v, u });
@@ -269,6 +355,24 @@ const mathFn = t => {
   if (name === '-webkit-calc' || name === '-moz-calc') name = 'calc';
   if (name === 'anchor' || name === 'anchor-size') { const s = anchors(t); return s ? { k: 'x', s, type: 'length' } : null; }
   if (name === 'sibling-index' || name === 'sibling-count') { if (t.a.length) return null; if (C && C.sibling) ctxUsed = true; const v = C && C.sibling ? C.sibling(name) : undefined; return v === undefined ? { k: 'x', s: name + '()', type: '' } : N(v); }
+  if (name === 'random') {
+    const parts = splitComma(t.a);
+    if (parts.length < 2 || parts.length > 4 || parts.some(p => !p.length)) return null;
+    let opt, argParts;
+    if (isRandomOptTok(parts[0][0])) {
+      if (parts.length < 3 || parts.length > 4) return null;
+      opt = parseRandomOpt(parts[0], t._ri);
+      if (!opt) return null;
+      argParts = parts.slice(1);
+    } else {
+      if (parts.length < 2 || parts.length > 3) return null;
+      opt = { kind: 'scope', dashed: '', elem: true, ua: randProp ? `ua-${randProp}-${t._ri || 1}` : '' };
+      argParts = parts;
+    }
+    const a = argParts.map(mathArg);
+    if (a.some(x => !x)) return null;
+    return { k: 'f', name: 'random', opt, a };
+  }
   const ar = ARITY[name];
   if (!ar) return null;
   const parts = splitComma(t.a);
@@ -294,6 +398,12 @@ const typeOf = x => {
     case '/': { const t = typeOf(x.a[0]); return t && powers({}, t, -1); }
     case '+': return allSame(x.a);
     case '*': { let o = {}; for (const c of x.a) { const t = typeOf(c); if (!t) return null; o = powers(o, t, 1); } return o; }
+  }
+  if (x.name === 'random') {
+    if (x.opt && x.opt.kind === 'fixed') {
+      const ft = typeOf(x.opt.val);
+      if (!ft || !sameType(ft, {})) return null;
+    }
   }
   const args = x.a.filter(c => c.type !== null), was = pctBase;
   if (x.name === 'progress' && !pctBase) pctBase = 'percent';
@@ -347,6 +457,32 @@ const simplify = x => {
       if (j >= 0 && out.filter(isN).length === 1) { out[j] = N(out[j].v * k, out[j].u); return { k: '*', a: out }; }
       return { k: '*', a: [N(k), ...out] };
     }
+  }
+  if (x.name === 'random') {
+    const a = x.a.map(simplify);
+    let opt = x.opt;
+    if (opt.kind === 'fixed') opt = { kind: 'fixed', val: simplify(opt.val), fn: opt.fn, computed: opt.computed };
+    const sameN = a.every(c => isN(c) && c.u === a[0].u);
+    if (!C) {
+      if (opt.kind === 'fixed' && isN(opt.val) && opt.val.u === '' && sameN && a[0].u !== '%') {
+        return N(evalRandom(opt.val.v, a[0].v, a[1].v, a.length > 2 ? a[2].v : 0, a.length > 2), a[0].u);
+      }
+      return { k: 'f', name: 'random', opt, a };
+    }
+    let b;
+    if (opt.kind === 'fixed') {
+      if (!isN(opt.val)) return { k: 'f', name: 'random', opt, a };
+      b = opt.val.v;
+    } else {
+      ctxUsed = true;
+      const pe = C.pe ? String(C.pe).replace(/^:+/, '') : '';
+      b = $.randomBase(C.el || null, pe, !!opt.elem, opt.dashed || '', opt.ua || '');
+    }
+    if (sameN && (a[0].u !== '%' || pctBase === 'percent' || C.resolvePct)) {
+      return N(evalRandom(b, a[0].v, a[1].v, a.length > 2 ? a[2].v : 0, a.length > 2), a[0].u);
+    }
+    const bc = b !== b ? NaN : Math.min(MAX_RANDOM_BASE, Math.max(0, b));
+    return { k: 'f', name: 'random', opt: { kind: 'fixed', val: N(bc), fn: false, computed: true }, a };
   }
   const savedPct = pctBase;
   if (x.name === 'progress' && !pctBase) pctBase = 'percent';
@@ -414,6 +550,21 @@ const mathTextOf = x => {
     case '/': return '1 / ' + wrap(x.a[0]);
     case '+': { let o = ''; sorted(x.a).forEach((c, i) => { if (!i) o += c.k === '-' ? '(-1 * ' + wrap(c.a[0]) + ')' : bare(c); else if (c.k === '-') o += ' - ' + wrap(c.a[0]); else if (isN(c) && (c.v < 0 || Object.is(c.v, -0))) o += ' - ' + numUnit(N(-c.v, c.u)); else o += ' + ' + bare(c); }); return o; }
     case '*': { let o = ''; sorted(x.a).forEach((c, i) => { if (c.k === '/') o += (i ? ' / ' : '1 / ') + wrap(c.a[0]); else o += (i ? ' * ' : '') + wrap(c); }); return o; }
+  }
+  if (x.name === 'random') {
+    let optStr = '';
+    if (x.opt.kind === 'fixed') {
+      if (x.opt.computed) optStr = 'fixed ' + randFixedText(x.opt.val.v);
+      else if (x.opt.fn && (isN(x.opt.val) || x.opt.val.k !== 'f')) optStr = 'fixed calc(' + mathTextOf(x.opt.val) + ')';
+      else optStr = 'fixed ' + mathTextOf(x.opt.val);
+    } else {
+      const parts = [];
+      if (x.opt.dashed) parts.push(idText(x.opt.dashed));
+      if (x.opt.elem) parts.push('element-scoped');
+      if (x.opt.ua) parts.push(idText(x.opt.ua));
+      optStr = parts.join(' ');
+    }
+    return `random(${optStr ? optStr + ', ' : ''}${x.a.map(mathTextOf).join(', ')})`;
   }
   return `${x.name}(${x.how === 'no-clamp' ? 'no-clamp ' : ''}${[...(x.how && x.how !== 'nearest' && x.how !== 'no-clamp' ? [x.how] : []), ...x.a.map(mathTextOf)].join(', ')})`;
 };
@@ -595,7 +746,7 @@ const RGBS = { srgb: [M_SRGB, 'srgb'], 'srgb-linear': [M_SRGB, 'lin'], 'display-
 const K50 = [0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585], EPS = 216 / 24389, KAP = 24389 / 27;
 const OK1 = [0.819022437996703, 0.3619062600528904, -0.1288737815209879, 0.0329836539323885, 0.9292868615863434, 0.0361446663506424, 0.0481771893596242, 0.2642395317527308, 0.6335478284694309];
 const OK2 = [0.210454268309314, 0.7936177747023054, -0.0040720430116193, 1.9779985324311684, -2.4285922420485799, 0.450593709617411, 0.0259040424655478, 0.7827717124575296, -0.8086757549230774];
-const polar = ([l, a, b], e) => { const c = Math.hypot(a, b); return [l, c, c < e ? 0 : ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360]; };
+const polar = ([l, a, b], e) => { const c = Math.hypot(a, b); return [l, c, c <= e ? 0 : ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360]; };
 const cart = ([l, c, h]) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
 // To and from XYZ with a D65 white.
 const toXYZ = (space, c) => {
@@ -801,7 +952,7 @@ const colorFn = (name, T) => {
           const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100);
           return { sp: 'srgb', c: r, a, raw: { sp: name, c: [((c[0] % 360) + 360) % 360, c[1], c[2]], a } };
         }
-        if (c.includes(null) || a === null) return { sp: name, c: [c[0] === null ? null : ((c[0] % 360) + 360) % 360, c[1] === null ? null : Math.max(0, c[1]), c[2]], a };
+        if (c.includes(null) || a === null) return { sp: name, c: [c[0] === null ? null : ((c[0] % 360) + 360) % 360, c[1] === null ? null : name === 'hsl' ? Math.max(0, c[1]) : c[1], c[2]], a };
         const z = [Number.isFinite(c[0]) ? c[0] : 0, name === 'hsl' ? Math.max(0, c[1] || 0) : c[1] || 0, c[2] || 0];
         const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100);
         return { sp: 'srgb', c: r.map(v => clampTo(v, 0, 1)), a: a === null ? 0 : a, old: true, raw: { sp: name, c: [((c[0] % 360) + 360) % 360, c[1], c[2]], a } };
@@ -894,17 +1045,41 @@ const ROLE = { lab: ['L', 'a', 'b'], oklab: ['L', 'a', 'b'], lch: ['L', 'C', 'H'
 const roles = sp => ROLE[sp] || (carry[sp] ? ['R', 'G', 'B'] : []);
 const missing = (col, sp) => {
   const src = col.raw || col, r = roles(src.sp), none = new Set(src.c.map((v, i) => (v === null ? r[i] : '')).filter(Boolean));
+  if (src.c.every(v => v === null)) return [null, null, null];
   if (none.has('a') && none.has('b')) { none.add('C'); none.add('H'); }
   if (none.has('C') && none.has('H')) { none.add('a'); none.add('b'); }
   if (none.has('w') && none.has('k')) { none.add('C'); none.add('L'); }
   if (none.has('C') && none.has('L')) { none.add('w'); none.add('k'); }
-  const c = src.sp === sp ? src.c.slice() : convert({ sp: src.sp, c: src.c }, sp).slice(), q = roles(sp);
-  c.forEach((v, i) => { if (none.has(q[i])) c[i] = null; });
+  let sc = src.c.slice();
+  if (src.sp !== sp) {
+    if (src.sp === 'lch' && sc[1] !== null && sc[1] <= 0.0015) { sc[1] = 0; none.add('H'); }
+    else if (src.sp === 'oklch' && sc[1] !== null && sc[1] <= 0.000004) { sc[1] = 0; none.add('H'); }
+    else if (src.sp === 'hsl') {
+      if ((sc[1] !== null && sc[1] <= 0.001) || (sc[2] !== null && (sc[2] <= 0.001 || sc[2] >= 99.999))) {
+        sc[1] = 0;
+        if (sc[2] !== null && sc[2] <= 0.001) sc[2] = 0;
+        if (sc[2] !== null && sc[2] >= 99.999) sc[2] = 100;
+        none.add('H');
+      }
+    } else if (src.sp === 'hwb' && (sc[1] !== null || sc[2] !== null)) {
+      const w = sc[1] || 0, k = sc[2] || 0;
+      if (w + k >= 99.999) {
+        const g = (w / (w + k)) * 100;
+        sc = [0, g, 100 - g];
+        none.add('H');
+      }
+    }
+  }
+  const c = src.sp === sp ? sc : convert({ sp: src.sp, c: sc }, sp).slice(), q = roles(sp);
   if (POLAR.has(sp) && src.sp !== sp) {
     const h = q.indexOf('H');
-    const grey = sp === 'hsl' ? c[1] < 0.001 : sp === 'hwb' ? c[1] + c[2] >= 99.999 : c[1] < (sp === 'lch' ? 0.0015 : 0.000004);
-    if (grey) c[h] = null;
+    const grey = sp === 'hsl' ? c[1] <= 0.001 : sp === 'hwb' ? c[1] + c[2] >= 99.999 : c[1] <= (sp === 'lch' ? 0.0015 : 0.000004);
+    if (grey) {
+      c[h] = null;
+      if (sp === 'lch' || sp === 'oklch' || sp === 'hsl') c[1] = 0;
+    }
   }
+  c.forEach((v, i) => { if (none.has(q[i])) c[i] = null; });
   return c;
 };
 const blend = (m, A, B, p) => {
@@ -1116,7 +1291,7 @@ const PROPS = new Map();
 
 return {
   tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, parseUrlFn, formatUrlFn, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
-  sizeMath,
+  sizeMath, withRandProp, stampRandom,
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },
   computed: () => C,

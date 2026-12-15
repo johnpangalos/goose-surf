@@ -223,6 +223,11 @@ fn cq_resolution(es: const Es&, t: VTok) -> f64 {
 }
 recursive fn cq_dimension(es: Es&, t: VTok) -> i64 {
     if t.t == VT_NUM { return CQ_NUMBER; }
+    if t.t == VT_IDENT {
+        if chan_has(es, t.s) || str_eq_ascii(es, t.s, "e") || str_eq_ascii(es, t.s, "pi") || str_eq_ascii(es, t.s, "infinity") || str_eq_ascii(es, t.s, "-infinity") || str_eq_ascii(es, t.s, "nan") { return CQ_NUMBER; }
+        if str_eq_ascii(es, t.s, "size") { return CQ_LENGTH; }
+        return -1;
+    }
     if t.t == VT_DIM {
         if t.s == U_PCT { return CQ_PERCENT; }
         if css_angle(t.s) { return CQ_ANGLE; }
@@ -232,8 +237,50 @@ recursive fn cq_dimension(es: Es&, t: VTok) -> i64 {
         return -1;
     }
     if t.t != VT_FUNC { return -1; }
+    if str_eq_ascii(es, t.s, "anchor") || str_eq_ascii(es, t.s, "anchor-size") { return CQ_LENGTH; }
     let f = css_math_at(es, t.s);
     if f < 0 { return -1; }
+    if f == 25 {
+        let m = es.vt.len;
+        css_tokens(es, t.lo, t.hi);
+        let end = es.vt.len;
+        var s0: i64[5] = [0; 5];
+        var s1: i64[5] = [0; 5];
+        var segs: i64 = 0;
+        var st_i = m;
+        for i in m..end {
+            if es.vt[i].t == VT_CHAR && es.vt[i].s == ',' {
+                if segs < 5 { s0[segs] = st_i; s1[segs] = i; }
+                segs += 1;
+                st_i = i + 1;
+            }
+        }
+        if segs < 5 { s0[segs] = st_i; s1[segs] = end; }
+        segs += 1;
+        var arg0: i64 = 0;
+        if segs >= 2 && segs <= 4 && s0[0] < s1[0] && css_random_is_opt_tok(es, es.vt[s0[0]]) {
+            if !css_random_opts_valid(es, s0[0], s1[0]) { es.vt.resize(m); return -1; }
+            arg0 = 1;
+        }
+        let nargs = segs - arg0;
+        if nargs < 2 || nargs > 3 { es.vt.resize(m); return -1; }
+        var dim: i64 = -1;
+        for j in arg0..segs {
+            if s0[j] >= s1[j] { dim = -1; break; }
+            var sd: i64 = -1;
+            for k in s0[j]..s1[j] {
+                let q = es.vt[k];
+                if q.t == VT_CHAR { continue; }
+                let d = cq_dimension(es, q);
+                if d < 0 || d > 0 && sd > 0 && d != sd { sd = -1; break; }
+                sd = max(sd, d);
+            }
+            if sd < 0 || sd > 0 && dim > 0 && sd != dim { dim = -1; break; }
+            dim = max(dim, sd);
+        }
+        es.vt.resize(m);
+        return dim;
+    }
     if f >= 11 && f <= 14 { return CQ_ANGLE; }
     if f >= 8 && f <= 10 || f == 15 || f == 16 || f == 18 || f == 19 || f >= 21 { return CQ_NUMBER; }
     let m = es.vt.len;
@@ -259,9 +306,17 @@ recursive fn cq_operand(es: Es&, ctx: CssCond, lo: i64, hi: i64) -> f64, i64 {
         value = cq_value(es, ctx, name);
     } else {
         let text = css_text(es, lo, hi);
+        if !ctx.inline_if && css_has_random_any(es, text) { return 0.0, -1; }
         value = css_subst(es, text, ctx.vars, ctx.known);
     }
     if value < 0 { return 0.0, -1; }
+    if !ctx.inline_if && css_has_random_any(es, value) { return 0.0, -1; }
+    if ctx.inline_if && css_has_random(es, value) {
+        let p = if es.rand_prop >= 0 { es.rand_prop } else { atom(es, "all") };
+        let canon, ok = css_random_canon(es, value, p, es.rand_idx);
+        if !ok { return 0.0, -1; }
+        value = canon;
+    }
     let range = es.strs[value];
     let m = es.vt.len;
     css_tokens(es, range.start, range.start + range.len);
@@ -339,8 +394,16 @@ recursive fn cq_style(es: Es&, lo: i64, hi: i64, ctx: CssCond) -> i64 {
         if sp.pos >= hi { return css_yes(have >= 0); }
         if sp_unit(es, sp, 0) != ':' { return 2; }
         let text = css_text(es, sp.pos + 1, hi);
-        let full = css_subst(es, text, ctx.vars, ctx.known);
+        if !ctx.inline_if && css_has_random_any(es, text) { return 2; }
+        var full = css_subst(es, text, ctx.vars, ctx.known);
         if full < 0 { return 0; }
+        if !ctx.inline_if && css_has_random_any(es, full) { return 2; }
+        if ctx.inline_if && css_has_random(es, full) {
+            let p = if es.rand_prop >= 0 { es.rand_prop } else { atom(es, "all") };
+            let canon, ok = css_random_canon(es, full, p, es.rand_idx);
+            if !ok { return 0; }
+            full = canon;
+        }
         var a = intern(es, str_trim(es, full, true, true));
         if css_reverts(a) { return 0; }
         if a == W_INITIAL { a = loc.init_val; }
@@ -360,8 +423,16 @@ recursive fn cq_style(es: Es&, lo: i64, hi: i64, ctx: CssCond) -> i64 {
     if sp.pos >= hi { return css_yes(have >= 0 && (initial < 0 || !str_eq(es, have, initial))); }
     if sp_unit(es, sp, 0) != ':' { return 2; }
     let text = css_text(es, sp.pos + 1, hi);
-    let full = css_subst(es, text, ctx.vars, ctx.known);
+    if !ctx.inline_if && css_has_random_any(es, text) { return 2; }
+    var full = css_subst(es, text, ctx.vars, ctx.known);
     if full < 0 { return 0; }
+    if !ctx.inline_if && css_has_random_any(es, full) { return 2; }
+    if ctx.inline_if && css_has_random(es, full) {
+        let p = if es.rand_prop >= 0 { es.rand_prop } else { atom(es, "all") };
+        let canon, ok = css_random_canon(es, full, p, es.rand_idx);
+        if !ok { return 0; }
+        full = canon;
+    }
     var a = intern(es, str_trim(es, full, true, true));
     if css_reverts(a) { return 0; }
     if a == W_INITIAL || a == W_UNSET && reg >= 0 && !es.regs[reg].inherits { a = initial; }

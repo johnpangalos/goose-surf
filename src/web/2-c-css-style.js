@@ -223,7 +223,7 @@ const shortText = (map, sh, hasAll = map.has('all')) => {
   if (functions) {
     for (let i = 0; i < len; i++) {
       const l = longs[i];
-      if (/(^|[^-\w])(var|env|attr|if)\(|--[^\s(]+\(/i.test((hasAll ? entry(map, l) : map.get(l)).v)) return '';
+      if (/(^|[^-\w])(var|env|attr|if|random-item)\(|--[^\s(]+\(/i.test((hasAll ? entry(map, l) : map.get(l)).v)) return '';
     }
   }
   return sh.text(hasAll ? l => entry(map, l).v : l => map.get(l).v);
@@ -631,7 +631,7 @@ const native = p => { let v = known.get(p); if (v === undefined) { v = $.support
 // What layout keeps as it was written, computed here.
 const TEXTUAL = new Set('font-style d container-type container-name font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant color-scheme mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode background-origin background-attachment background-blend-mode corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape backdrop-filter border-image-source border-image-slice border-image-width border-image-outset border-image-repeat border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius stroke-dasharray counter-reset counter-increment counter-set quotes list-style-type'.split(' '));
 for (const p of [...PROPS.keys(), ...SHORTS.keys(), ...Object.keys(CSSP.ALIAS)]) $.knowProps(p);
-const COLOURED = /color$/, MATHY = /^(?:min|max|clamp|round|mod|rem|abs|sign|hypot)\(|^calc\(.*\(/;
+const COLOURED = /color$/, MATHY = /^(?:min|max|clamp|round|mod|rem|abs|sign|hypot|random)\(|^calc\(.*\(/;
 const px = (el, p, pe) => parseFloat($.style(el, p, pe)) || 0;
 const contextOf = (el, pe) => {
   let view = null, fs;
@@ -663,6 +663,7 @@ const contextOf = (el, pe) => {
     return Math.max(w, h) / 100;
   };
   return {
+    el, pe,
     stdUrl: true,
     unit,
     color: () => { const t = CSSV.tokenize($.style(el, 'color', pe)); return (t.length && CSSV.readColor(t[0])) || { sp: 'srgb', c: [0, 0, 0], a: 1, old: true }; },
@@ -1077,6 +1078,12 @@ const get = (el, name, pe, plain) => {
       const v = computeFor(el, pe, p, colSrc);
       if (v !== null) return finish(el, p, v, pe);
     }
+  }
+  if (plain && p === 'color') {
+    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]().get('color') : null;
+    if (inl && lc(inl.v.trim()) === 'currentcolor') return 'currentcolor';
+    const cas = $.cascaded(el, 'color', false, pe);
+    if (cas && lc(cas[1].trim()) === 'currentcolor') return 'currentcolor';
   }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !p.endsWith('-color') && p !== 'border-spacing' && $.computed(el, p, pe)) || (plain && p !== 'color' && p.endsWith('color') && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));

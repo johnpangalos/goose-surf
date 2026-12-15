@@ -507,23 +507,26 @@ fn s_night(es: const Es&, st: i64) -> bool {
 // A colour kept as its text, for an element of style st whose current colour
 // is cur: 0xRRGGBBAA.
 fn col_text(es: Es&, s: i64, cur: i64, st: i64) -> i64 {
+    let q = es.strs[s];
+    let has_rand = units_have(es, q.start, q.start + q.len, "random(");
     let night = s_night(es, st);
     var key = (s << 33) | (cur << 1);
     if night { key = key | 1; }
-    let hit = es.col_memo.get(key);
-    if hit { return hit; }
+    if !has_rand {
+        let hit = es.col_memo.get(key);
+        if hit { return hit; }
+    }
     let prev_node = es.cx_node; let prev_st = es.cx_st; let prev_lh = es.cx_lh;
     es.cx_node = es.styles[st].node; es.cx_st = st; es.cx_lh = st;
     es.col_cur = cur;
     es.col_night = night;
-    let q = es.strs[s];
     let m = es.vt.len;
     css_tokens(es, q.start, q.start + q.len);
     var r: i64 = 0;
     if es.vt.len > m { let t = es.vt[m]; let c = col_token(es, t); if c.ok { r = col_bytes(c); } }
     es.vt.resize(m);
     es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
-    es.col_memo.insert(key, r);
+    if !has_rand { es.col_memo.insert(key, r); }
     return r;
 }
 // A colour among other things in a value: 0xRRGGBBAA, or -1.

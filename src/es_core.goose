@@ -498,7 +498,7 @@ struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64
 struct CssFuncParam { name: i64, syntax: i64, def: i64 }
 struct CssFunc { name: i64, p0: i64, pn: i64, ret_syntax: i64, body: i64, media: i64 = -1, layer: i64 = -1 }
 struct CssFnLocal { name: i64, raw: i64, val: i64, syntax: i64, init_val: i64, state: u8 = 0, is_param: bool = false, has_local: bool = false, taint: bool = false, image_taint: bool = false, unit_deps: u8 = 0 }
-struct CssFnFrame { func_idx: i64, def_root: i64, loc0: i64, locn: i64, parent_frame: i64 = -1, cyclic: bool = false }
+struct CssFnFrame { func_idx: i64, def_root: i64, loc0: i64, locn: i64, parent_frame: i64 = -1, cyclic: bool = false, hyp_node: i64 = 0 }
 struct CssDep { kind: u8, id: i64 }
 struct CssFontRule { offset: i64, layer: i64, media: i64 }
 struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0 }
@@ -1187,6 +1187,8 @@ root struct Es {
     css_regs: CssReg[>..] = [], reg_use: i64[>..] = [], reg_js: CssReg[>..] = [], regs: CssReg[>..] = [], reg_at: dictionary<i64, i64> = dictionary<i64, i64> {}, reg_st: i64 = -1,
     css_funcs: CssFunc[>..] = [], css_fparams: CssFuncParam[>..] = [], func_use: i64[>..] = [], func_roots: i64[>..] = [], funcs: dictionary<i64, i64> = dictionary<i64, i64> {},
     fn_frames: CssFnFrame[>..] = [], fn_locals: CssFnLocal[>..] = [], fn_frame: i64 = -1, fn_scope: i64 = -1, re_resolving_font_vars: bool = false,
+    rand_cache: dictionary<i64, f64> = dictionary<i64, f64> {},
+    rand_fn_seq: i64 = 0, rand_hyp_node: i64 = 0, rand_prop: i64 = -1, rand_idx: i64 = 0, rand_early_idx: i64 = 0, rand_item_idx: i64 = 0, rand_pe: i64 = 0,
     dep_stack: CssDep[>..] = [],
     attr_chain: i64[>..] = [], attr_cycle: i64 = -1,
     sub_units: u8 = 0, sub_image: bool = false,

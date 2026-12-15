@@ -1031,7 +1031,7 @@ const shadowPlan = (k, from, to) => {
     return result;
   };
 };
-const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|column-width|column-height|flex-basis|interest-delay-|font-size|font-size-adjust|line-height|border-spacing)$/;
+const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-[a-z-]+|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|column-width|column-height|flex-basis|interest-delay-(?:start|end)|font-size|font-size-adjust|line-height|border-spacing)$/;
 const box4Expand = parts => {
   const [a, b = a, c = a, d = b] = parts;
   return [a, b, c, d];
@@ -1092,6 +1092,10 @@ const mix = (prop, a, b, p) => {
   const t = mixed(prop, a, b, p);
   // An overshooting easing can move a non-negative length or number below zero.
   // Clamp sampled plain components (not calc() terms) before declaration parsing.
+  if (prop === 'font-weight' && t !== null) {
+    const n = parseFloat(t);
+    if (Number.isFinite(n)) return String(Math.min(1000, Math.max(1, n)));
+  }
   if (t && NONNEG_PROP.test(prop) && t.includes('-') && !t.includes('calc(')) return above0(t);
   if (t === null || prop !== 'clip-path' && prop !== 'shape-outside') return t;
   return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
@@ -1688,7 +1692,7 @@ const registeredFrame = (target, name, text) => {
   const syntax = $.registered(name);
   if (!syntax || !/^<(?:time|resolution|angle|number|integer|percentage|length|length-percentage|color)>[+#]?$/.test(syntax)) return text;
   const tokens = CSSV.tokenize(text), context = COMPUTED.contextOf(target, '');
-  const parts = CSSV.computing(context, () => CSSV.matchAll(CSSV.compile(syntax), tokens));
+  const parts = CSSV.computing(context, () => CSSV.withRandProp(name, tokens, () => CSSV.matchAll(CSSV.compile(syntax), tokens)));
   return parts ? CSSV.join(parts) : text;
 };
 // Apply the composite operation to each endpoint before interpolation.
@@ -1877,7 +1881,7 @@ const frameLonghands = (s, text, rawProps) => {
       const p = keyName(k), raw = rawProps[k];
       if (!raw || typeof raw !== 'string') continue;
       if ((p === 'font-style' || p === 'font-weight' || p === 'font-palette' || p === 'font-variation-settings') &&
-          /(?:calc|sign|palette-mix)\(/i.test(raw)) {
+          /(?:calc|sign|palette-mix|random)\(/i.test(raw)) {
         const cv = COMPUTED.computeFor(s.target, s.pseudo || '', p, raw);
         if (cv) seen.set(p, cv);
       }
