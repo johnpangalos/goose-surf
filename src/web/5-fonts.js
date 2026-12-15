@@ -8,8 +8,10 @@ const FONT_DESCRIPTORS = { style: ['style', 'normal'], weight: ['weight', 'norma
 // What the font shorthand says, or null: style, weight, size (an array of a
 // number and its unit), line height and families.
 const FONT_SIZES = { 'xx-small': 9, 'x-small': 10, small: 13, medium: 16, large: 18, 'x-large': 24, 'xx-large': 32, 'xxx-large': 48 };
+const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'math', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']);
+const isGenericFamily = n => { const l = lc(n); return GENERIC_FAMILIES.has(l) || /^generic\(\s*[a-z_][\w-]*\s*\)$/.test(l); };
 const parseFont = text => {
-  const f = { style: 'normal', caps: 'normal', weight: 400, stretch: 'normal', size: null, line: 'normal', families: [] };
+  const f = { style: 'normal', caps: 'normal', weight: 400, stretch: 'normal', size: null, line: 'normal', families: [], quoted: [] };
   let t = text.trim(), m;
   for (;;) {
     m = /^(normal|italic|oblique(?:\s+[-+]?[\d.]+deg)?|small-caps|bold|bolder|lighter|(?:ultra-|extra-|semi-)?(?:condensed|expanded)|\d+(?:\.\d+)?(?=\s))\s+/i.exec(t);
@@ -23,8 +25,9 @@ const parseFont = text => {
   f.size = m[1] ? (FONT_SIZES[lc(m[1])] ? [FONT_SIZES[lc(m[1])], 'px'] : [lc(m[1]) === 'larger' ? 1.2 : 1 / 1.2, 'em']) : [+m[2], lc(m[3])];
   if (m[4]) f.line = m[4];
   for (const name of commas(m[5])) {
-    if (/^"[^"]*"$|^'[^']*'$/.test(name)) f.families.push(name.slice(1, -1));
-    else if (/^-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*(\s+-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*)*$/i.test(name) && !/^(inherit|initial|unset|default|revert)$/i.test(name)) f.families.push(name.replace(/\s+/g, ' '));
+    if (/^"[^"]*"$|^'[^']*'$/.test(name)) { f.families.push(name.slice(1, -1)); f.quoted.push(true); }
+    else if (/^generic\(\s*[a-z_][\w-]*\s*\)$/i.test(name)) { f.families.push(name.replace(/\s+/g, '')); f.quoted.push(false); }
+    else if (/^-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*(\s+-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*)*$/i.test(name) && !/^(inherit|initial|unset|default|revert)$/i.test(name)) { f.families.push(name.replace(/\s+/g, ' ')); f.quoted.push(false); }
     else return null;
   }
   return f;
@@ -277,7 +280,9 @@ const fontsFor = (set, font, text) => {
   if (!text) return [];
   const names = s.families.map(lc), bold = s.weight, slant = s.style !== 'normal';
   const out = [];
-  for (const n of names) {
+  for (let i = 0; i < names.length; i++) {
+    const n = names[i];
+    if (!(s.quoted && s.quoted[i]) && isGenericFamily(n)) continue;
     const l = [...set[FACE].list].filter(f => lc(f.family) === n), off = f => { const [a, b] = fontWeights(f.weight); return (slant !== /^(italic|oblique)/.test(f.style) ? 1000 : 0) + (bold < a ? a - bold : bold > b ? bold - b : 0); };
     const least = Math.min(...l.map(off));
     out.push(...l.filter(f => off(f) === least && coversText(f, text)));

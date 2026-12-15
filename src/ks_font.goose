@@ -323,6 +323,20 @@ fn style_face_plain(es: Es&, st: i64) -> i64 {
     }
     return f;
 }
+fn is_generic_family(w: const u8[:]) -> bool {
+    if w.len == 5 && has_sub(w, "serif") { return true; }
+    if w.len == 10 && has_sub(w, "sans-serif") { return true; }
+    if w.len == 9 && has_sub(w, "monospace") { return true; }
+    if w.len == 7 && (has_sub(w, "cursive") || has_sub(w, "fantasy")) { return true; }
+    if w.len == 9 && has_sub(w, "system-ui") { return true; }
+    if w.len == 4 && has_sub(w, "math") { return true; }
+    if w.len == 8 && has_sub(w, "ui-serif") { return true; }
+    if w.len == 13 && has_sub(w, "ui-sans-serif") { return true; }
+    if w.len == 12 && has_sub(w, "ui-monospace") { return true; }
+    if w.len == 10 && has_sub(w, "ui-rounded") { return true; }
+    if w.len > 9 && has_sub(w[0..8], "generic(") && w[w.len - 1] == ')' { return true; }
+    return false;
+}
 fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64 {
     var text: u8[>..] = [];
     str_utf8(es, list, text);
@@ -331,19 +345,31 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
     let from = es.links.len;
     var i: i64 = 0;
     while i < text.len && r < 0 {
-        while i < text.len && (text[i] == ' ' || text[i] == '"' || text[i] == '\'' || text[i] == ',') { i += 1; }
+        while i < text.len && (text[i] == ' ' || text[i] == ',') { i += 1; }
+        if i >= text.len { break; }
+        var quoted = false;
+        var qch: u8 = 0;
+        if text[i] == '"' || text[i] == '\'' { quoted = true; qch = text[i]; i += 1; }
         var e = i;
-        while e < text.len && text[e] != ',' && text[e] != '"' && text[e] != '\'' { e += 1; }
-        if e > i {
-            var z = e;
-            while z > i && text[z - 1] == ' ' { z -= 1; }
-            if es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
-            r = family_word(text[i..e]);
-            if r == 2 && es.hosted && z-i == 9 && has_sub(text[i..z],"monospace") {
-                let mono = system_mono(es,kind);
-                if mono >= 0 {
-                    if es.links.len == from { return mono; }
-                    return face_chain(es,from,mono);
+        if quoted {
+            while e < text.len && text[e] != qch { e += 1; }
+        } else {
+            while e < text.len && text[e] != ',' { e += 1; }
+        }
+        var z = e;
+        if !quoted { while z > i && text[z - 1] == ' ' { z -= 1; } }
+        if z > i {
+            let generic = !quoted && is_generic_family(text[i..z]);
+            if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
+            if !quoted {
+                r = family_word(text[i..z]);
+                if generic && r < 0 { r = 1; }
+                if r == 2 && es.hosted && z - i == 9 && has_sub(text[i..z], "monospace") {
+                    let mono = system_mono(es, kind);
+                    if mono >= 0 {
+                        if es.links.len == from { return mono; }
+                        return face_chain(es, from, mono);
+                    }
                 }
             }
         }
@@ -440,7 +466,7 @@ fn has_sub(b: const u8[:], s: const u8[:]) -> bool {
 fn family_word(w: const u8[:]) -> i64 {
     if w.len > 8 && has_sub(w[0..8], "-webkit-") { return -1; }
     if has_sub(w, "mono") || has_sub(w, "courier") || has_sub(w, "consol") || has_sub(w, "menlo") { return 2; }
-    if has_sub(w, "sans") || has_sub(w, "arial") || has_sub(w, "helvetica") || has_sub(w, "system-ui") || has_sub(w, "verdana") || has_sub(w, "tahoma") || has_sub(w, "segoe") || has_sub(w, "roboto") || has_sub(w, "inter") || has_sub(w, "apple-system") { return 0; }
+    if has_sub(w, "sans") || has_sub(w, "arial") || has_sub(w, "helvetica") || has_sub(w, "system-ui") || has_sub(w, "ui-rounded") || has_sub(w, "verdana") || has_sub(w, "tahoma") || has_sub(w, "segoe") || has_sub(w, "roboto") || has_sub(w, "inter") || has_sub(w, "apple-system") { return 0; }
     if has_sub(w, "serif") || has_sub(w, "times") || has_sub(w, "georgia") { return 1; }
     return -1;
 }

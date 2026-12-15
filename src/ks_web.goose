@@ -1002,6 +1002,8 @@ fn attr_name_valid(es: const Es&, id: i64) -> bool {
 fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
     if parent < 0 || es.realms.len != 1 || text.k != VK_STR ||
         es.nodes[parent].kind != NK_ELEMENT { return false; }
+    let tag = es.nodes[parent].name;
+    if es.nodes[parent].ns == 0 && (tag == A_STYLE || tag == A_SCRIPT || tag == A_TEXTAREA) { return false; }
     let f = es.nodes[parent].first;
     let l = es.nodes[parent].last;
     let tlen = es.strs[text.r].len;

@@ -219,8 +219,8 @@ const inserted = (list,batch,moving) => {
 const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
-    else if (n === 'img') K.image(el);
-    else if (n === 'audio' || n === 'video') K.media(el);
+    else if (n === 'img' || n === 'embed' || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
+    else if (n === 'audio' || n === 'video') { K.media(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
     else if (n === 'style') K.style(el);
     else if (n === 'form' && $.attr(el, 'toolname') !== null) K.formToolTouched?.();
 };

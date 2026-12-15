@@ -627,7 +627,8 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 if func { sp.pos += 1; }
                 if comb == 's' && !dbl && !is_pseudo_el(es, nm) { sp.err = true; return -1; }
                 if pe >= 0 && !dbl && !sel_after_pe(es, pe, nm) { if func { sp_skip_paren(es, sp); } sp.err = true; return -1; }
-                if pe >= 0 && dbl && (str_eq_ascii(es, nm, "column") || str_eq_ascii(es, pe, "column") && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
+                let pe_col = pe >= 0 && (str_eq_ascii(es, pe, "column") || str_eq_ascii(es, pe, "before::column") || str_eq_ascii(es, pe, "after::column"));
+                if pe >= 0 && dbl && (str_eq_ascii(es, nm, "column") && pe != W_BEFORE && pe != W_AFTER || pe_col && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
                 let part = dbl && func && str_eq_ascii(es, nm, "part");
                 if part || dbl && func && str_eq_ascii(es, nm, "slotted") {
                     // Match the exposed element first, then its slot or host.

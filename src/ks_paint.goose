@@ -1755,6 +1755,7 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
             was = q.st;
             draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p);
         }
+        if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
         first = false;
         p = q.parent;
@@ -1772,6 +1773,7 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
             while b >= 0 {
                 if b == owner { return i; }
                 let q = es.boxes[b];
+                if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
                 if q.out != 0 || q.kind != BX_INLINE && q.kind != BX_TEXT && q.inl { break; }
                 b = q.parent;
             }

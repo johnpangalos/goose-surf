@@ -3163,6 +3163,7 @@ K.motion = fresh => {
       const f0 = found[0], f1 = found[1], f2 = found[2], f3 = found[3];
       if (f0.length) resolveBoxes(f0, 1);
       if (f1.length) resolveBoxes(f1, 4);
+      if (f2.length) resolveBoxes(f2, 2);
       if (f3.length) resolveBoxes(f3, 1);
       const treeVer = $.version(true);
       const treeChanged = treeVer !== lastTreeVer || G.document !== lastMotionDoc;
@@ -3223,8 +3224,8 @@ K.motion = fresh => {
         }
       }
       for (let i = 0; i < f2.length; i += 2) {
-        const n = f2[i], props = motionList($.style(n, 'transition-property'));
-        COMPUTED.turned(n, f2[i + 1], props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none'), f1);
+        const box = f2[i], props = motionList($.style(boxNode(box), 'transition-property', boxPseudo(box) || ''));
+        COMPUTED.turned(box, f2[i + 1], props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none'), f1);
       }
       const changed = f1.length ? {} : null;
       if (changed) transitionGeneration++;

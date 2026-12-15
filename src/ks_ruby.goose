@@ -3,7 +3,12 @@ import ks_columns;
 
 // Is a box what ruby is in?
 fn ruby_in(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind == BX_INLINE && es.boxes[b].st >= 0 && s_kw(es, es.boxes[b].st, X_DISPLAY) == W_RUBY; }
-fn ruby_text(es: const Es&, c: i64) -> bool { return !es.boxes[c].anon && es.boxes[c].kind != BX_TEXT && es.boxes[c].out == 0 && s_kw(es, es.boxes[c].st, X_DISPLAY) == W_RUBY_TEXT; }
+fn ruby_rtc(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && es.boxes[b].st >= 0 && str_eq_ascii(es, s_kw(es, es.boxes[b].st, X_DISPLAY), "ruby-text-container"); }
+fn ruby_text(es: const Es&, c: i64) -> bool {
+    if es.boxes[c].anon || es.boxes[c].kind == BX_TEXT || es.boxes[c].out != 0 { return false; }
+    let d = s_kw(es, es.boxes[c].st, X_DISPLAY);
+    return d == W_RUBY_TEXT || str_eq_ascii(es, d, "ruby-text-container");
+}
 // Every text over a base, with the base, is a box of its own in the line.
 fn ruby_fixup(es: Es&, b: i64) {
     var any = false;
@@ -15,7 +20,7 @@ fn ruby_fixup(es: Es&, b: i64) {
     es.boxes[b].first = -1;
     es.boxes[b].last = -1;
     while c >= 0 {
-        // a base runs up to its text
+        // a base runs up to its text (or ruby text containers)
         var t = c;
         while t >= 0 && !ruby_text(es, t) { t = es.boxes[t].next; }
         if t < 0 {
@@ -31,11 +36,25 @@ fn ruby_fixup(es: Es&, b: i64) {
         es.boxes[base].ifc = true;
         es.boxes[base].ruby = 2;
         while c != t { let n = es.boxes[c].next; es.boxes[c].next = -1; box_append(es, base, c); c = n; }
-        c = es.boxes[t].next;
-        es.boxes[t].next = -1;
-        es.boxes[t].inl = false;
-        es.boxes[t].ruby = 3;
-        box_append(es, col, t);
+        // Group consecutive <rtc> annotation levels onto the same base; single <rt> pairs 1:1.
+        if ruby_rtc(es, t) {
+            while c >= 0 && (ruby_rtc(es, c) || blank_text(es, c)) {
+                let n = es.boxes[c].next;
+                es.boxes[c].next = -1;
+                if ruby_rtc(es, c) {
+                    es.boxes[c].inl = false;
+                    es.boxes[c].ruby = 3;
+                    box_append(es, col, c);
+                }
+                c = n;
+            }
+        } else {
+            c = es.boxes[t].next;
+            es.boxes[t].next = -1;
+            es.boxes[t].inl = false;
+            es.boxes[t].ruby = 3;
+            box_append(es, col, t);
+        }
     }
 }
 fn ruby_centres(es: Es&, b: i64) -> bool {
@@ -45,16 +64,52 @@ fn ruby_centres(es: Es&, b: i64) -> bool {
 }
 // A single empty inline-block uses box edges rather than glyph metrics.
 fn ruby_empty_atom(es: const Es&, b: i64) -> i64 {
-    let c = es.boxes[b].first;
-    if c < 0 || es.boxes[b].last != c { return -1; }
-    let st = es.boxes[c].st;
-    if es.boxes[c].first >= 0 || es.boxes[c].anon || es.boxes[c].out != 0 || !es.boxes[c].inl || st < 0 { return -1; }
-    return if s_kw(es, st, X_DISPLAY) == W_INLINE_BLOCK { c } else { -1 };
+    var hit: i64 = -1;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        if blank_text(es, c) { c = es.boxes[c].next; continue; }
+        if hit >= 0 { return -1; }
+        hit = c;
+        c = es.boxes[c].next;
+    }
+    if hit < 0 { return -1; }
+    let st = es.boxes[hit].st;
+    if es.boxes[hit].first >= 0 || es.boxes[hit].anon || es.boxes[hit].out != 0 || !es.boxes[hit].inl || st < 0 { return -1; }
+    return if s_kw(es, st, X_DISPLAY) == W_INLINE_BLOCK { hit } else { -1 };
+}
+fn ruby_has_word(es: const Es&, s: i64, w: const u8[:]) -> bool {
+    if s < 0 { return false; }
+    let x = es.strs[s];
+    var i = x.start;
+    let end = x.start + x.len;
+    while i < end {
+        while i < end && is_css_space(es.units[i] as i64) { i += 1; }
+        let lo = i;
+        while i < end && !is_css_space(es.units[i] as i64) { i += 1; }
+        if i - lo == w.len {
+            var ok = true;
+            for k in w.len { if ascii_lower(es.units[lo + k] as i64) != w[k] as i64 { ok = false; break; } }
+            if ok { return true; }
+        }
+    }
+    return false;
+}
+fn ruby_side(es: Es&, b: i64, t: i64, idx: i64, prev_under: bool) -> bool {
+    // ruby-position applies to ruby annotation containers (<rtc>), or <ruby> for bare <rt>.
+    let host_st = if ruby_rtc(es, t) { es.boxes[t].st } else { es.boxes[b].st };
+    let p = kept_of(es, host_st, "ruby-position", "-webkit-ruby-position", "", true);
+    let has_over = ruby_has_word(es, p, "over") || ruby_has_word(es, p, "before");
+    let has_under = ruby_has_word(es, p, "under") || ruby_has_word(es, p, "after");
+    let alt = p < 0 || ruby_has_word(es, p, "alternate") || (!has_over && !has_under);
+    if alt {
+        if idx > 0 { return !prev_under; }
+        return has_under;
+    }
+    return has_under;
 }
 // Lays out a base and its text, w wide.
 recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     let base = es.boxes[b].first;
-    let t = es.boxes[b].last;
     let lo, hi = intrinsic(es, base);
     let bw = min(w, hi);
     lay(es, base, bw, -1.0, -1.0);
@@ -64,33 +119,49 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     else if is_rtl(es, b) { at = w - bw; }
     es.boxes[base].x = at;
     es.boxes[base].y = 0.0;
-    box_edges(es, t, w);
-    lay(es, t, max(0.0, w - bx_ml(es, t) - bx_mr(es, t)), -1.0, -1.0);
     let st = es.boxes[b].st;
     let face = style_face(es, st);
     let fs = s_fs(es, st);
     let asc = face_asc(es, face, fs);
     let up = fs * es.faces[face].em;
     let down = fs - up;
-    let tst = es.boxes[t].st;
-    let tface = style_face(es, tst);
-    let tf = s_fs(es, tst);
-    let tup = tf * es.faces[tface].em;
-    var t0 = bx_b0(es, t);
-    var t1 = bx_b1(es, t);
-    if t0 < 0.0 { t0 = face_asc(es, tface, tf); t1 = t0; }
     // the em of one ends where that of the other starts
     var first = bx_b0(es, base);
     var last = bx_b1(es, base);
     if first < 0.0 { first = asc; last = asc; }
-    es.boxes[t].x = bx_ml(es, t);
-    es.boxes[t].y = if ruby_under(es, b) { floor(last + down - t0 + tup + 0.45) } else { floor(first - ceil(up) - t1 - face_desc(es, tface, tf) + 0.5) };
     let ba = ruby_empty_atom(es, base);
-    let ta = ruby_empty_atom(es, t);
-    if ba >= 0 && ta >= 0 {
-        let q = es.boxes[ba];
-        let r = es.boxes[ta];
-        es.boxes[t].y = if ruby_under(es, b) { q.y + q.h + lb_mb(es, q) - r.y } else { q.y - (r.y + r.h + lb_mb(es, r)) };
+    var over_top = first - ceil(up);
+    var under_bot = last + down;
+    var prev_under = false;
+    var idx: i64 = 0;
+    var t = es.boxes[base].next;
+    while t >= 0 {
+        box_edges(es, t, w);
+        lay(es, t, max(0.0, w - bx_ml(es, t) - bx_mr(es, t)), -1.0, -1.0);
+        let under = ruby_side(es, b, t, idx, prev_under);
+        prev_under = under;
+        let tst = es.boxes[t].st;
+        let tface = style_face(es, tst);
+        let tf = s_fs(es, tst);
+        let tup = tf * es.faces[tface].em;
+        var t0 = bx_b0(es, t);
+        var t1 = bx_b1(es, t);
+        if t0 < 0.0 { t0 = face_asc(es, tface, tf); t1 = t0; }
+        es.boxes[t].x = bx_ml(es, t);
+        let ta = ruby_empty_atom(es, t);
+        if ba >= 0 && ta >= 0 && idx == 0 {
+            let q = es.boxes[ba];
+            let r = es.boxes[ta];
+            es.boxes[t].y = if under { q.y + q.h + lb_mb(es, q) - r.y } else { q.y - (r.y + r.h + lb_mb(es, r)) };
+        } else if under {
+            es.boxes[t].y = floor(under_bot - t0 + tup + 0.45);
+            under_bot = es.boxes[t].y + max(es.boxes[t].h, t1 + face_desc(es, tface, tf));
+        } else {
+            es.boxes[t].y = floor(over_top - t1 - face_desc(es, tface, tf) + 0.5);
+            over_top = es.boxes[t].y;
+        }
+        idx += 1;
+        t = es.boxes[t].next;
     }
     bx_set_b0(es, b, first);
     bx_set_b1(es, b, last);
@@ -98,8 +169,7 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     return es.boxes[base].h;
 }
 fn ruby_under(es: Es&, b: i64) -> bool {
-    let p = kept_of(es, es.boxes[b].st, "ruby-position", "-webkit-ruby-position", "", true);
-    return p >= 0 && (str_eq_ascii(es, p, "under") || str_eq_ascii(es, p, "after"));
+    return ruby_side(es, b, es.boxes[b].last, 0, false);
 }
 // A text wider than its base hangs over what is beside it, half a letter at most.
 recursive fn ruby_hangs(es: Es&, mark: i64) {

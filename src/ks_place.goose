@@ -543,7 +543,7 @@ fn flow_cb(es: const Es&, b: i64) -> i64 {
     var c = b;
     while c >= 0 && es.boxes[c].parent >= 0 {
         let k = es.boxes[c].kind;
-        if es.boxes[c].anon && k != BX_TABLE || k == BX_INLINE || k == BX_ROW || k == BX_GROUP { c = es.boxes[c].parent; } else { break; }
+        if es.boxes[c].anon && k != BX_TABLE || k == BX_INLINE || k == BX_ROW || k == BX_GROUP || (k == BX_BLOCK && !es.boxes[c].anon && es.boxes[c].st >= 0 && s_kw(es, es.boxes[c].st, X_DISPLAY) == W_INLINE) { c = es.boxes[c].parent; } else { break; }
     }
     return c;
 }
@@ -707,14 +707,29 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
             if pos == W_RELATIVE {
                 var bw = es.vw;
                 var bh = -1.0;
-                let c = flow_cb(es, parent);
+                var c = flow_cb(es, parent);
+                var rtl_cb = false;
                 if c >= 0 {
                     bw = max(0.0, es.boxes[c].w - hedge(es, c));
+                    rtl_cb = s_kw(es, es.boxes[c].st, X_DIRECTION) == W_RTL;
                     if definite_height(es, c) { bh = max(0.0, es.boxes[c].h - vedge(es, c)); }
+                }
+                // Table parts resolve percentage relative top/bottom against their
+                // parent table/group/row's specified height, not its stretched used height.
+                if parent >= 0 && !es.boxes[parent].anon && (kind == BX_GROUP || kind == BX_ROW || is_cell(es, b)) {
+                    let pk = es.boxes[parent].kind;
+                    if pk == BX_TABLE || pk == BX_GROUP || pk == BX_ROW {
+                        let pst = es.boxes[parent].st;
+                        if !s_auto(es, pst, X_HEIGHT) && !s_pct(es, pst, X_HEIGHT) {
+                            var sh = s_len(es, pst, X_HEIGHT, 0.0);
+                            if pk == BX_TABLE && border_sized(es, parent) { sh = max(0.0, sh - vedge(es, parent)); }
+                            bh = sh;
+                        } else { bh = -1.0; }
+                    }
                 }
                 let t0 = !s_auto(es, st, X_TOP) && !(bh < 0.0 && s_pct(es, st, X_TOP));
                 let t1 = !s_auto(es, st, X_BOTTOM) && !(bh < 0.0 && s_pct(es, st, X_BOTTOM));
-                if !s_auto(es, st, X_LEFT) { ax += s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { ax -= s_len(es, st, X_RIGHT, bw); }
+                if !s_auto(es, st, X_LEFT) && (!rtl_cb || s_auto(es, st, X_RIGHT)) { ax += s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { ax -= s_len(es, st, X_RIGHT, bw); }
                 if t0 { ay += s_len(es, st, X_TOP, bh); } else if t1 { ay -= s_len(es, st, X_BOTTOM, bh); }
             }
             else if pos == W_STICKY && parent >= 0 {
@@ -760,7 +775,18 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var kac = aclip;
     if own && (fl & SF_POS) != 0 { kcb = b; kac = clip; }
     var kclip = clip;
-    let clips = clips_content(es, b);
+    var clips = clips_content(es, b);
+    if es.boxes[b].hid && (kind == BX_ROW || kind == BX_GROUP || parent >= 0 && es.boxes[parent].kind == BX_ROW) {
+        kclip = clip_with(es, clip, ax, ay, ax, ay);
+        es.boxes[b].iclip = kclip as i32;
+    } else if !clips && parent >= 0 && es.boxes[parent].kind == BX_ROW {
+        var tbl = es.boxes[parent].parent;
+        while tbl >= 0 && es.boxes[tbl].kind != BX_TABLE { tbl = es.boxes[tbl].parent; }
+        if tbl >= 0 && bx_tbl(es, tbl) >= 0 {
+            let ti = es.tinfo[bx_tbl(es, tbl)];
+            for ci in ti.nc { if col_collapsed(es, ti, ci) { clips = true; break; } }
+        }
+    }
     let gutters = if clips { box_gutters(es, es.boxes[b]) } else { Gutters {} };
     if clips {
         kclip = clip_with(es, clip, ax + bx_bl(es, b) + (gutters.l as f64), ay + bx_bt(es, b) + (gutters.t as f64),
@@ -3061,7 +3087,7 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
         if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
         if (str_eq_ascii(es, pe, "::marker") || str_eq_ascii(es, pe, ":marker") || str_eq_ascii(es, pe, "marker")) && st_marker(es, st) >= 0 { return st_marker(es, st); }
-        if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") || has_ascii_end(es, pe, "placeholder") || has_ascii_end(es, pe, "file-selector-button") || has_ascii_end(es, pe, "details-content") {
+        if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") || has_ascii_end(es, pe, "placeholder") || has_ascii_end(es, pe, "file-selector-button") || has_ascii_end(es, pe, "details-content") || has_ascii_end(es, pe, "column") {
             let s = es.strs[pe];
             var at = s.start;
             while es.units[at] as i64 == ':' { at += 1; }
@@ -3101,7 +3127,14 @@ recursive fn native_cascaded(es: Es&, a0: Val, a1: Val, up: bool, a3: Val, mode:
     var v: i64 = -1;
     var owner: i64 = -1;
     if mode == 2 {
-        let told = es.nodes[n].style_told;
+        var told: i64 = es.nodes[n].style_told;
+        if pe >= 0 {
+            var part: i64 = 0;
+            if pe == W_BEFORE || str_eq_ascii(es, pe, "::before") || str_eq_ascii(es, pe, ":before") { part = 1; }
+            else if pe == W_AFTER || str_eq_ascii(es, pe, "::after") || str_eq_ascii(es, pe, ":after") { part = 2; }
+            else if str_eq_ascii(es, pe, "::marker") || str_eq_ascii(es, pe, ":marker") || str_eq_ascii(es, pe, "marker") { part = 3; }
+            if part > 0 { told = dict_or(es.told_pseudo, motion_key(n, part), -1); }
+        }
         if told < 0 || told >= es.told_styles.len { return v_undef(), true; }
         let v2, o2 = style_kept(es, es.told_vars[..], es.told_styles[..], told, names[0..count], up, true);
         v = v2;
@@ -3155,9 +3188,11 @@ fn kept_names(es: Es&, v0: i64, told: bool) {
 
 // The properties kept as text that say something else of n than when motion was
 // last asked, or -1.
-fn kept_moved(es: Es&, n: i64) -> i64 {
-    let st = es.nodes[n].style;
-    let told = es.nodes[n].style_told;
+fn kept_moved(es: Es&, key: i64) -> i64 {
+    let n = motion_node(key);
+    let part = motion_part(key);
+    let st = motion_style(es, n, part);
+    let told = if part == 0 { es.nodes[n].style_told } else { dict_or(es.told_pseudo, key, -1) };
     if st < 0 || told < 0 || told >= es.told_styles.len { return -1; }
     var a = es.told_styles[told].plain_vars;
     if a == -2 { a = es.told_styles[told].vars; }
@@ -3376,9 +3411,10 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let easing = array_new(es);
         for i in es.css_easing.len {
             let k = es.css_easing[i];
+            if motion_owner(es, motion_node(k)) != es.doc { continue; }
             let names = kept_moved(es, k);
             if names < 0 { continue; }
-            let w = v_node(es, k);
+            let w = motion_target(es, k);
             el_push(es, easing, w);
             el_push(es, easing, v_obj(names));
         }
@@ -3614,7 +3650,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 if x.back & 2 != 0 { sh = max(ch, x.ay + x.h - lb_bb(es, x) - reverse_edge(es, b, false)); }
             }
         }
-        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(lb_bt(es, x) - lb_leg(es, x) + (g.t as f64))); el_push(es, o, v_num(lb_bl(es, x) + (g.l as f64) + (if field { lb_pl(es,x) } else { 0.0 })));
+        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(if whole { 0.0 } else { lb_bt(es, x) - lb_leg(es, x) + (g.t as f64) })); el_push(es, o, v_num(if whole { 0.0 } else { lb_bl(es, x) + (g.l as f64) + (if field { lb_pl(es,x) } else { 0.0 }) }));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(nd_sy(es, n))); el_push(es, o, v_num(nd_sx(es, n)));
         el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));
         el_push(es, o, v_num(if (x.back & 1) != 0 { cw - sw } else { 0.0 })); el_push(es, o, v_num(if (x.back & 2) != 0 { ch - sh } else { 0.0 }));

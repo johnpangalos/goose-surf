@@ -506,7 +506,7 @@ struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
 struct CssLayerUse { layer: i64, media: i64 }
 struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false, try_rule: bool = false }
 // A counter: its name and value, whether it counts down.
-struct Counter { name: i64, n: i64, rev: bool }
+struct Counter { name: i64, n: i64, rev: bool, local: bool = false }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
@@ -1122,7 +1122,7 @@ root struct Es {
     cur_imp: bool = false,
     cur_at: i64 = 0, cur_key: i64 = 0, cur_root: i32 = -1, cur_host: i32 = -1,   // the place in mlist of the rule being applied, its key, tree root and ::part host
     ilist: i64[>..] = [], ikeys: i64[>..] = [],     // places in mlist, in order for !important
-    ua_sheet: i64 = -1,
+    ua_sheet: i64 = -1, ua_quirks: i64 = -1,
     ua_selectors: i64 = 0, ua_layers: i64 = 0, ua_conts: i64 = 0, ua_scopes: i64 = 0,
     sheet_limit: i64 = 256, selector_limit: i64 = 65536,
     sheet_units: i64 = 0, sheet_unit_limit: i64 = 524288,
@@ -1145,7 +1145,7 @@ root struct Es {
     cvars: CssVar[>..] = [],
     root_vars: i64 = -1,
     root_var_at: dictionary<i64, i64> = dictionary<i64, i64> {},
-    told_vars: CssVar[>..] = [], told_styles: Style[>..] = [], css_told: bool = true, kept_seen: i64[>..] = [], css_easing: i64[>..] = [],  // the styles when motion() was last asked; elements with transitions
+    told_vars: CssVar[>..] = [], told_styles: Style[>..] = [], told_pseudo: dictionary<i64, i64> = dictionary<i64, i64> {}, css_told: bool = true, kept_seen: i64[>..] = [], css_easing: i64[>..] = [],  // the styles when motion() was last asked; elements with transitions
     // styles of pseudo-elements only script asks for, by 65536 * style + name
     style_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
     // registered custom properties: those read, the places of those in effect,

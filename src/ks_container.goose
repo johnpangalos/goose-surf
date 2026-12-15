@@ -124,7 +124,8 @@ fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
     var need_inline = false;
     var need_block = false;
     var need_both = false;
-    let style = units_have(es, sp.pos, hi, "style(");
+    let style = units_have(es, sp.pos, hi, "style(") || units_have(es, sp.pos, hi, "anchored(");
+    let wants_anchored = units_have(es, sp.pos, hi, "anchored(");
     if !style || units_have(es, sp.pos, hi, " and ") {
         if units_have(es, sp.pos, hi, "width") { need_w = true; }
         if units_have(es, sp.pos, hi, "height") { need_h = true; }
@@ -132,6 +133,7 @@ fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
         if units_have(es, sp.pos, hi, "block-size") { need_block = true; }
         if units_have(es, sp.pos, hi, "aspect-ratio") || units_have(es, sp.pos, hi, "orientation") { need_both = true; }
     }
+    let w_anchored = if wants_anchored { atom(es, "anchored") } else { -1 };
     var p = n;
     if !own { p = flat_up(es, n); }
     loop {
@@ -145,7 +147,8 @@ fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
             if need_inline || (!vert && need_w) || (vert && need_h) { need |= 1; }
             if need_block || (!vert && need_h) || (vert && need_w) { need |= 2; }
         }
-        if (name < 0 || s_word(es, st, X_CONTAINER_NAME, name)) && cq_type(es, st) & need == need { break; }
+        let anc_ok = !wants_anchored || s_word(es, st, X_CONTAINER_TYPE, w_anchored);
+        if (name < 0 || s_word(es, st, X_CONTAINER_NAME, name)) && cq_type(es, st) & need == need && anc_ok { break; }
         p = flat_up(es, p);
     }
     if sp.pos >= hi { return true; }
@@ -341,6 +344,85 @@ recursive fn cq_style(es: Es&, lo: i64, hi: i64, ctx: CssCond) -> i64 {
     if a < 0 || have < 0 { return css_yes(a == have); }
     let b = str_trim(es, have, true, true);
     return css_yes(str_eq(es, a, b));
+}
+fn cq_try_tactic(es: const Es&, w: i64) -> i64 {
+    if str_eq_ascii(es, w, "flip-block") { return 1; }
+    if str_eq_ascii(es, w, "flip-inline") { return 2; }
+    if str_eq_ascii(es, w, "flip-start") { return 4; }
+    if str_eq_ascii(es, w, "flip-x") { return 8; }
+    if str_eq_ascii(es, w, "flip-y") { return 16; }
+    return 0;
+}
+fn cq_pos_area_kw(es: const Es&, w: i64) -> bool {
+    let all: const u8[:] = " any center span-all left right top bottom x-start x-end y-start y-end self-x-start self-x-end self-y-start self-y-end block-start block-end inline-start inline-end self-block-start self-block-end self-inline-start self-inline-end start end self-start self-end span-left span-right span-top span-bottom span-x-start span-x-end span-y-start span-y-end span-self-x-start span-self-x-end span-self-y-start span-self-y-end span-block-start span-block-end span-inline-start span-inline-end span-self-block-start span-self-block-end span-self-inline-start span-self-inline-end span-start span-end span-self-start span-self-end ";
+    var i: i64 = 1;
+    while i < all.len {
+        var e = i;
+        while e < all.len && all[e] != ' ' { e += 1; }
+        if str_eq_ascii(es, w, all[i..e]) { return true; }
+        i = e + 1;
+    }
+    return false;
+}
+recursive fn cq_anchored(es: Es&, lo: i64, hi: i64, st: i64) -> i64 {
+    if !s_word(es, st, X_CONTAINER_TYPE, atom(es, "anchored")) { return 2; }
+    return cq_anchored_part(es, lo, hi, CssCond { anchored: true, st: st });
+}
+recursive fn cq_anchored_part(es: Es&, lo: i64, hi: i64, ctx: CssCond) -> i64 {
+    var sp = SelP { pos: lo, end: hi };
+    sp_ws(es, sp);
+    let start = sp.pos;
+    if sp_unit(es, sp, 0) == '(' {
+        let r = css_condition(es, sp, ctx);
+        if r < 0 { return 2; }
+        return r;
+    }
+    let w = sp_ident(es, sp, true);
+    let after = sp_unit(es, sp, 0);
+    sp_ws(es, sp);
+    if after == '(' || w >= 0 && str_eq_ascii(es, w, "not") && sp_unit(es, sp, 0) == '(' {
+        sp.pos = start;
+        let r = css_condition(es, sp, ctx);
+        if r < 0 { return 2; }
+        return r;
+    }
+    if w < 0 || !str_eq_ascii(es, w, "fallback") { return 2; }
+    if sp.pos >= hi { return 0; }
+    if sp_unit(es, sp, 0) != ':' { return 2; }
+    let mark = es.vt.len;
+    css_tokens(es, sp.pos + 1, hi);
+    let n = es.vt.len - mark;
+    var r: i64 = 2;
+    if n == 1 && es.vt[mark].t == VT_IDENT && es.vt[mark].s == W_NONE {
+        r = 1;
+    } else if n >= 1 {
+        var all_ident = true;
+        for i in mark..(mark + n) { if es.vt[i].t != VT_IDENT { all_ident = false; break; } }
+        if all_ident {
+            // Check <dashed-ident> || <try-tactic>
+            var dashed = false;
+            var tmask: i64 = 0;
+            var ok_try = true;
+            for i in mark..(mark + n) {
+                let id = es.vt[i].s;
+                let t = cq_try_tactic(es, id);
+                if t != 0 {
+                    if (tmask & t) != 0 { ok_try = false; break; }
+                    tmask = tmask | t;
+                } else if !dashed && str_starts_ascii(es, id, "--") {
+                    dashed = true;
+                } else { ok_try = false; break; }
+            }
+            if ok_try && (dashed || tmask != 0) { r = 0; }
+            else if n <= 2 {
+                var ok_area = true;
+                for i in mark..(mark + n) { if !cq_pos_area_kw(es, es.vt[i].s) { ok_area = false; break; } }
+                if ok_area { r = 0; }
+            }
+        }
+    }
+    es.vt.resize(mark);
+    return r;
 }
 
 // ---------------------------------------------------------------- @supports

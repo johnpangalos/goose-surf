@@ -43,7 +43,8 @@ const SH_PAIRS: i64 = 45; // border-block-width .. border-inline-color
 const SH_SCROLL_MARGIN: i64 = 58;
 const SH_SCROLL_BLOCK: i64 = 59;
 const SH_SCROLL_INLINE: i64 = 60;
-const CSS_SHORTS = "scroll-margin 58 scroll-margin-block 59 scroll-margin-inline 60 margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 corner-top-shape 52 corner-right-shape 53 corner-bottom-shape 54 corner-left-shape 55 corner-block-start-shape 52 corner-inline-end-shape 53 corner-block-end-shape 54 corner-inline-start-shape 55 text-wrap 56 text-wrap-mode 56 white-space-collapse 57 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 container 51 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
+const SH_COLUMNS: i64 = 61;
+const CSS_SHORTS = "scroll-margin 58 scroll-margin-block 59 scroll-margin-inline 60 columns 61 -webkit-columns 61 margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 corner-top-shape 52 corner-right-shape 53 corner-bottom-shape 54 corner-left-shape 55 corner-block-start-shape 52 corner-inline-end-shape 53 corner-block-end-shape 54 corner-inline-start-shape 55 text-wrap 56 text-wrap-mode 56 white-space-collapse 57 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 container 51 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
 const SH_WRAP: i64 = 56; const SH_COLLAPSE: i64 = 57;
 const SH_CORNERS: i64 = 52; // corner-top-shape and so on around
 // Aliases: name and the longhand it stands for.
@@ -59,28 +60,30 @@ fn ns_index(es: Es&, uri: i64) -> i64 {
 }
 fn ua_css(b: u8[>..]&) {
     b.append("@namespace url(http://www.w3.org/1999/xhtml);\nstyle,script,title,desc,metadata{display:none}*|*:root{color:canvastext}\n");
-    b.append("html,address,blockquote,body,center,dialog,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
+    b.append("html,address,blockquote,body,center,dialog,dir,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
     b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display:none}@media (scripting:enabled){noscript{display:none}}\n");
     b.append("[hidden]{display:none}\n");
     b.append("frame{display:block!important;position:static!important;overflow:clip}frameset{display:block!important;position:static!important;width:auto!important;height:100vh!important}\n");
     b.append("[dir]:dir(ltr),bdi:dir(ltr),input[type=tel i]:dir(ltr){direction:ltr}[dir]:dir(rtl),bdi:dir(rtl){direction:rtl}\n");
-    b.append("address,blockquote,center,dialog,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");
+    b.append("address,blockquote,center,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,summary,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");
     b.append("bdo,bdo[dir]{unicode-bidi:isolate-override}\n");
-    b.append("input[dir=auto i]:is([type=search i],[type=tel i],[type=url i],[type=email i],[type=text i],:not([type])),textarea[dir=auto i],pre[dir=auto i]{unicode-bidi:plaintext}\n");
+    b.append("input[dir=auto i]:is([type=search i],[type=tel i],[type=url i],[type=email i]),textarea[dir=auto i],pre[dir=auto i]{unicode-bidi:plaintext}\n");
     b.append("legend{display:block;padding:0 2px}legend[align=center i]{margin-inline:auto}legend[align=right i]{margin-inline-start:auto}\n");
     b.append("details>summary:first-of-type{display:list-item;counter-increment:list-item 0;list-style:disclosure-closed inside}details[open]>summary:first-of-type{list-style-type:disclosure-open}\n");
     b.append("input[type=hidden i]{display:none}\n");
     b.append("body{margin:8px}\n");
-    b.append("p,dl,blockquote,figure,ul,ol,menu,pre{margin-block:1em}\n");
-    b.append("ul ul,ul ol,ol ul,ol ol{margin-block:0}\n");
+    b.append("p,dl,blockquote,figure,ul,ol,menu,dir,pre{margin-block:1em}\n");
+    b.append(":is(dir,dl,menu,ol,ul) :is(dir,dl,menu,ol,ul){margin-block:0}\n");
     b.append("blockquote,figure{margin-inline:40px}\n");
     b.append("dd{margin-inline-start:40px}\n");
     b.append("ul,ol,menu,dir{padding-inline-start:40px}\n");
     b.append("ol{list-style-type:decimal}\n");
-    b.append("ol,ul,menu,dir{counter-reset:list-item}\n");
+    b.append("dir,menu,ul{list-style-type:disc}\n");
+    b.append("ol,ul,menu{counter-reset:list-item}\n");
     b.append("q::before{content:open-quote}\nq::after{content:close-quote}\n");
-    b.append("ul ul,ol ul{list-style-type:circle}\nol ol ul,ol ul ul,ul ol ul,ul ul ul{list-style-type:square}\n");
-    b.append("li{display:list-item}\n");
+    b.append(":is(dir,menu,ol,ul) :is(dir,menu,ul){list-style-type:circle}\n:is(dir,menu,ol,ul) :is(dir,menu,ol,ul) :is(dir,menu,ul){list-style-type:square}\n");
+    b.append("li{display:list-item;text-align:match-parent}\n");
+    b.append("nobr{white-space:nowrap}\n");
     b.append("summary{display:block}\n");
     b.append("h1{font-size:2em;margin-block:.67em;font-weight:bold}\n");
     b.append("h2{font-size:1.5em;margin-block:.83em;font-weight:bold}\n");
@@ -123,7 +126,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("button,input[type=submit i],input[type=button i],input[type=reset i]{padding:1px 6px;border:2px outset buttonborder;background-color:buttonface;color:buttontext;text-align:center;box-sizing:border-box;cursor:default}\n");
     b.append("input[type=checkbox i],input[type=radio i]{margin:3px 3px 3px 4px;width:13px;height:13px;padding:0;border:0;box-sizing:border-box;background-color:transparent;cursor:default}\n");
     b.append("input[type=radio i]{margin:3px 3px 0 5px}\n");
-    b.append("input[type=file i]{border:0;padding:0;background-color:transparent}\n");
+    b.append("input[type=file i],input[type=image i]{border:0;padding:0;background-color:transparent}\n");
     b.append("input[type=color i]{width:50px;height:27px;box-sizing:border-box;border:1px solid buttonborder;background-color:buttonface;padding:1px 2px}\n");
     b.append("input[type=range i]{width:129px;height:16px;border:0;padding:0;margin:2px;background-color:transparent}\n");
     b.append("input:is([type=button i],[type=submit i],[type=reset i],[type=color i]){overflow-clip-margin:0px!important}input[type=image i]{overflow-clip-margin:content-box!important}\n");
@@ -147,7 +150,8 @@ fn ua_css(b: u8[>..]&) {
     b.append("option,optgroup{display:block}\n");
     b.append("slot{display:contents}\n");
     b.append("marquee{display:inline-block;width:-webkit-fill-available;overflow:hidden;white-space:nowrap;text-align:initial;text-indent:initial}\n");
-    b.append("ruby{display:ruby}rt{display:ruby-text;font-size:50%;line-height:normal;text-align:start;text-emphasis:none}ruby,rt{text-indent:0}\n");
+    b.append("ruby{display:ruby}rb{display:ruby-base}rtc{display:ruby-text-container}rt{display:ruby-text;font-size:50%;line-height:normal;text-align:start;text-emphasis:none}ruby,rt{text-indent:0}\n");
+    b.append("br[clear=left i]{clear:left}br[clear=right i]{clear:right}br[clear=all i],br[clear=both i]{clear:both}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
 }
 
@@ -259,6 +263,13 @@ fn css_init(es: Es&) {
     ua_css(ub);
     let ua = str_new(es, ub[..]);
     es.ua_sheet = css_sheet(es, ua, 0);
+    var qb: u8[>..] = [];
+    qb.append("@namespace url(http://www.w3.org/1999/xhtml);\n");
+    qb.append("li{list-style-position:inside}\n");
+    qb.append("li :is(dir,menu,ol,ul){list-style-position:outside}\n");
+    qb.append(":is(dir,menu,ol,ul) :is(dir,menu,ol,ul,li){list-style-position:unset}\n");
+    let qstr = str_new(es, qb[..]);
+    es.ua_quirks = css_sheet(es, qstr, 0);
     es.ua_selectors = es.sel.len;
     es.ua_layers = es.layers.len;
     es.ua_conts = es.conts.len;
@@ -1464,6 +1475,13 @@ fn css_line(es: Es&, pw: i64, ps: i64, pc: i64, m: i64, n: i64, imp: bool) {
 fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
     if code == SH_WRAP { css_push(es, X_WRAP, v, imp); return; }
     if code == SH_COLLAPSE { css_push(es, X_COLLAPSE, v, imp); return; }
+    if code == SH_COLUMNS {
+        css_push(es, X_COLUMN_COUNT, v, imp);
+        es.decls.push(CssDecl { prop: -4, name: atom(es, "column-width") as i32, v: CVal { k: CV_STR, s: v.s }, imp: imp });
+        es.decls.push(CssDecl { prop: -4, name: atom(es, "column-height") as i32, v: CVal { k: CV_STR, s: v.s }, imp: imp });
+        es.decls.push(CssDecl { prop: -4, name: atom(es, "column-wrap") as i32, v: CVal { k: CV_STR, s: v.s }, imp: imp });
+        return;
+    }
     var p0: i64 = -1; var n: i64 = 0;
     if code == SH_SCROLL_MARGIN { for side in SCROLL_SIDES { css_push(es, side, v, imp); } return; }
     if code == SH_SCROLL_BLOCK { css_push(es, X_SCROLL_MARGIN_TOP, v, imp); css_push(es, X_SCROLL_MARGIN_BOTTOM, v, imp); return; }
@@ -1792,6 +1810,56 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
             if k == 1 && code == SH_WRAP { css_push(es, X_WRAP, cv_kw(es.vt[i].s), imp); }
             if k == 2 && code == SH_COLLAPSE && n == 1 { css_push(es, X_COLLAPSE, cv_kw(es.vt[i].s), imp); }
         }
+        return;
+    }
+    if code == SH_COLUMNS {
+        var slash: i64 = -1;
+        for i in m..(m + n) {
+            if es.vt[i].t == VT_CHAR && es.vt[i].s == '/' {
+                if slash >= 0 { return; }
+                slash = i;
+            }
+        }
+        let end_left = if slash >= 0 { slash } else { m + n };
+        let ln = end_left - m;
+        if ln < 1 || ln > 2 { return; }
+        var cnt = cv_kw(W_AUTO);
+        var w_str = W_AUTO;
+        var h_str = W_AUTO;
+        var has_cnt = false;
+        var has_w = false;
+        var autos: i64 = 0;
+        for i in m..end_left {
+            let t = es.vt[i];
+            if t.t == VT_IDENT && t.s == W_AUTO { autos += 1; continue; }
+            if t.t == VT_NUM && t.a >= 1.0 && t.a == floor(t.a) && !has_cnt {
+                cnt = CVal { k: CV_NUM, a: t.a }; has_cnt = true; continue;
+            }
+            if t.t == VT_FUNC && css_is_math(es, t.s) {
+                let d = cq_dimension(es, t);
+                if d == CQ_NUMBER && !has_cnt { cnt = css_value(es, t, 'n'); has_cnt = true; continue; }
+                if d == CQ_LENGTH && !has_w { w_str = css_tok_str(es, t); has_w = true; continue; }
+                return;
+            }
+            if ((t.t == VT_DIM && css_len_unit(t.s) && t.a >= 0.0) || (t.t == VT_NUM && t.a == 0.0)) && !has_w {
+                w_str = css_tok_str(es, t); has_w = true; continue;
+            }
+            return;
+        }
+        if (if has_cnt { 1 } else { 0 }) + (if has_w { 1 } else { 0 }) + autos != ln { return; }
+        if slash >= 0 {
+            let rn = (m + n) - (slash + 1);
+            if rn != 1 { return; }
+            let ht = es.vt[slash + 1];
+            if ht.t == VT_IDENT && ht.s == W_AUTO { h_str = W_AUTO; }
+            else if ht.t == VT_FUNC && css_is_math(es, ht.s) && cq_dimension(es, ht) == CQ_LENGTH { h_str = css_tok_str(es, ht); }
+            else if (ht.t == VT_DIM && css_len_unit(ht.s) && ht.a >= 0.0) || (ht.t == VT_NUM && ht.a == 0.0) { h_str = css_tok_str(es, ht); }
+            else { return; }
+        }
+        css_push(es, X_COLUMN_COUNT, cnt, imp);
+        es.decls.push(CssDecl { prop: -4, name: atom(es, "column-width") as i32, v: CVal { k: CV_STR, s: w_str as i32 }, imp: imp });
+        es.decls.push(CssDecl { prop: -4, name: atom(es, "column-height") as i32, v: CVal { k: CV_STR, s: h_str as i32 }, imp: imp });
+        es.decls.push(CssDecl { prop: -4, name: atom(es, "column-wrap") as i32, v: CVal { k: CV_STR, s: W_AUTO as i32 }, imp: imp });
         return;
     }
     if code == SH_TRANSITION { css_motion_parts(es, false, m, n, imp); return; }
@@ -2134,7 +2202,7 @@ fn css_flow(es: const Es&, i0: i64, j: i64) -> i64 {
 fn str_starts_rgb(es: const Es&, s: i64) -> bool {
     return str_eq_ascii(es, s, "rgb") || str_eq_ascii(es, s, "rgba") || str_eq_ascii(es, s, "hsl") || str_eq_ascii(es, s, "hsla") || str_eq_ascii(es, s, "oklch") || str_eq_ascii(es, s, "oklab");
 }
-fn css_generic(es: const Es&, w: i64) -> bool { return str_eq_ascii(es, w, "serif") || str_eq_ascii(es, w, "sans-serif") || str_eq_ascii(es, w, "monospace") || str_eq_ascii(es, w, "cursive") || str_eq_ascii(es, w, "fantasy") || str_eq_ascii(es, w, "system-ui"); }
+fn css_generic(es: const Es&, w: i64) -> bool { return str_eq_ascii(es, w, "serif") || str_eq_ascii(es, w, "sans-serif") || str_eq_ascii(es, w, "monospace") || str_eq_ascii(es, w, "cursive") || str_eq_ascii(es, w, "fantasy") || str_eq_ascii(es, w, "system-ui") || str_eq_ascii(es, w, "math") || str_eq_ascii(es, w, "ui-serif") || str_eq_ascii(es, w, "ui-sans-serif") || str_eq_ascii(es, w, "ui-monospace") || str_eq_ascii(es, w, "ui-rounded"); }
 fn css_font_size(es: const Es&, w: i64) -> bool { return w == W_XX_SMALL || w == W_X_SMALL || w == W_SMALL || w == W_MEDIUM || w == W_LARGE || w == W_X_LARGE || w == W_XX_LARGE || w == W_SMALLER || w == W_LARGER || str_eq_ascii(es, w, "xxx-large"); }
 // The font style that slants by an angle.
 fn css_oblique(es: Es&, t: VTok) -> CVal {
@@ -2250,7 +2318,7 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     let layer_start = es.layers.len;
     let scope_start = es.scopes.len;
     let st = es.strs[text];
-    if es.ua_sheet >= 0 { es.sheet_units += st.len; }
+    if es.ua_quirks >= 0 { es.sheet_units += st.len; }
     let first = es.rules.len;
     let uses = es.layer_uses.len;
     let named = es.named_rules.len;
@@ -2764,7 +2832,7 @@ fn css_media_query(es: Es&, lo: i64, hi: i64) -> bool {
 // and inline if() conditions. A style query can run while its variables
 // are still being resolved, including across nested if() expressions.
 struct CssCond {
-    inline_if: bool = false, style: bool = false, known: bool = true,
+    inline_if: bool = false, style: bool = false, anchored: bool = false, known: bool = true,
     st: i64 = -1, vars: i64 = -1
 }
 recursive fn css_media_cond(es: Es&, sp: SelP&) -> i64 {
@@ -2795,7 +2863,7 @@ recursive fn css_condition(es: Es&, sp: SelP&, ctx: CssCond) -> i64 {
         if x < 0 { return -1; }
         // Read the entire condition so that later dependencies still
         // participate in cycle detection even after an unknown term.
-        if ctx.style && (r == 2 || x == 2) {
+        if (ctx.style || ctx.anchored) && (r == 2 || x == 2) {
             if !str_eq_ascii(es, j, "and") && !str_eq_ascii(es, j, "or") { return -1; }
             r = 2;
         }
@@ -2815,7 +2883,7 @@ recursive fn css_cond_part(es: Es&, sp: SelP&, ctx: CssCond) -> i64 {
     var inner = SelP { pos: sp.pos + 1, end: close };
     sp.pos = min(close + 1, sp.end);
     if func {
-        if ctx.style { return 2; }
+        if ctx.style || ctx.anchored { return 2; }
         if ctx.inline_if {
             if str_eq_ascii(es, fname, "style") { return cq_style(es, inner.pos, close, ctx); }
             if str_eq_ascii(es, fname, "supports") { return css_yes(css_supports_part(es, inner.pos, close)); }
@@ -2832,9 +2900,14 @@ recursive fn css_cond_part(es: Es&, sp: SelP&, ctx: CssCond) -> i64 {
             let st = es.nodes[es.mq_node].style;
             return cq_style(es, inner.pos, close, CssCond { st: st, vars: es.styles[st].vars });
         }
+        else if es.mq_node >= 0 && str_eq_ascii(es, fname, "anchored") {
+            let st = es.nodes[es.mq_node].style;
+            return cq_anchored(es, inner.pos, close, st);
+        }
         return 2;
     }
     if ctx.style { return cq_style(es, inner.pos, close, ctx); }
+    if ctx.anchored { return cq_anchored_part(es, inner.pos, close, ctx); }
     if ctx.inline_if { return css_condition(es, inner, ctx); }
     sp_ws(es, inner);
     let start = inner.pos;
@@ -3546,8 +3619,9 @@ fn style_parent(es: const Es&, n: i64) -> i64 {
 // document, including its shadow roots and adopted sheets. Other realms
 // take this same full path the next time their document is shown.
 fn discard_author_sheets(es: Es&) {
-    let ua = es.sheets[es.ua_sheet];
-    es.sheets.resize(es.ua_sheet + 1);
+    let keep = if es.ua_quirks >= 0 { es.ua_quirks } else { es.ua_sheet };
+    let ua = es.sheets[keep];
+    es.sheets.resize(keep + 1);
     es.sheet_by_str.clear();
     es.sheet_units = 0;
     es.rules.resize(ua.first + ua.n);
@@ -3640,6 +3714,7 @@ fn style_update(es: Es&) {
         es.sheet_units > es.sheet_unit_limit || es.sel.len > es.selector_limit);
     if recycle { discard_author_sheets(es); }
     css_activate(es, es.ua_sheet, 0, -1);
+    if es.doc_quirks && es.ua_quirks >= 0 { css_activate(es, es.ua_quirks, 0, -1); }
     css_collect(es, es.doc);
     if es.adopted >= 0 { let sh = css_sheet(es, es.adopted, es.doc); css_activate(es, sh, 1, es.doc); }
     if recycle {
@@ -3675,12 +3750,23 @@ fn style_update(es: Es&) {
             es.told_vars.append(es.cvars[..]);
             es.told_styles.clear();
             es.told_styles.append(es.styles[..]);
-            for i in es.nodes.len { es.nodes[i].style_told = es.nodes[i].style; }
+            es.told_pseudo.clear();
+            for i in es.nodes.len {
+                let st = es.nodes[i].style;
+                es.nodes[i].style_told = st;
+                if st >= 0 && es.styles[st].extra >= 0 {
+                    for part in 1..4 {
+                        let ps = motion_style(es, i, part);
+                        if ps >= 0 { es.told_pseudo.insert(motion_key(i, part), ps); }
+                    }
+                }
+            }
         }
     } else {
         es.css_told = true;
         es.told_vars.clear();
         es.told_styles.clear();
+        es.told_pseudo.clear();
     }
     es.shared_at.clear();
     es.shared_styles.clear();
@@ -3993,7 +4079,17 @@ fn style_partial(es: Es&) {
             es.told_vars.append(es.cvars[..]);
             es.told_styles.clear();
             es.told_styles.append(es.styles[..]);
-            for i in es.nodes.len { es.nodes[i].style_told = es.nodes[i].style; }
+            es.told_pseudo.clear();
+            for i in es.nodes.len {
+                let st = es.nodes[i].style;
+                es.nodes[i].style_told = st;
+                if st >= 0 && es.styles[st].extra >= 0 {
+                    for part in 1..4 {
+                        let ps = motion_style(es, i, part);
+                        if ps >= 0 { es.told_pseudo.insert(motion_key(i, part), ps); }
+                    }
+                }
+            }
         }
         remember_values(es);
     } else {
@@ -4019,7 +4115,7 @@ fn style_partial(es: Es&) {
     for i in es.css_moving.len { let x = es.css_moving[i]; if i >= m0 || es.nodes[motion_node(x)].sdirty != 2 { es.css_moving[w] = x; w += 1; } }
     es.css_moving.resize(w);
     w = 0;
-    for i in es.css_easing.len { let x = es.css_easing[i]; if i >= e0 || es.nodes[x].sdirty != 2 { es.css_easing[w] = x; w += 1; } }
+    for i in es.css_easing.len { let x = es.css_easing[i]; if i >= e0 || es.nodes[motion_node(x)].sdirty != 2 { es.css_easing[w] = x; w += 1; } }
     es.css_easing.resize(w);
     for n in es.sd_nodes { es.nodes[n].sdirty = 0; }
     es.sd_nodes.resize(0);
@@ -4121,6 +4217,15 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
     let parent_st = if parent_sig > 0 { es.nodes[n].style } else { -1 };
     let rgen = rule_idx_gen as! i32;
     let sgen = es.sh_cache_gen as! i32;
+    var qbody: i64 = -1;
+    if es.doc_quirks && n == doc_element(es) {
+        var b = es.nodes[n].first;
+        while b >= 0 {
+            if es.nodes[b].kind == NK_ELEMENT && es.nodes[b].ns == 0 && es.nodes[b].name == A_BODY { qbody = b; break; }
+            b = es.nodes[b].next;
+        }
+        if qbody >= 0 { style_element(es, qbody); }
+    }
     var c: i64 = es.nodes[n].first;
     while c >= 0 {
         if es.nodes[c].kind == NK_ELEMENT {
@@ -4128,7 +4233,8 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             var c_cls_known = false;
             var c_cls_atom: i64 = -1;
             let csh = nd_shadow(es, c);
-            if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 {
+            if c == qbody {}
+            else if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 {
                 let nm = es.nodes[c].name;
                 let pe_ok = (pe_before_mask == 0 || (pe_before_tag >= 0 && nm != pe_before_tag)) &&
                     (pe_after_mask == 0 || (pe_after_tag >= 0 && nm != pe_after_tag));
@@ -5296,7 +5402,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     // Otherwise an interrupted sample becomes the next before-change style.
     if on || over >= 0 && slot >= 0 && es.css_held[slot] && !hidden && motion_displayed(es, es.styles[st].parent) {
         if key != n { es.pseudo_motion = true; }
-        else if on { es.css_easing.push(n); }
+        if on { es.css_easing.push(key); }
         if slot < 0 {
             slot = es.css_held.len;
             es.css_held.push(false);
@@ -5327,9 +5433,9 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
                 if a.k == b.k && a.a == b.a && a.b == b.b && (a.s == b.s || (a.k == CV_STR || a.k == CV_SIZE || a.k == CV_ANCHOR) && str_eq(es, a.s, b.s)) { continue; }
                 // the old value's text, read through this style
                 es.cvals[es.styles[st].values + p] = a;
-                let was = css_value_text(es, st, p);
+                let was = css_motion_text(es, st, p);
                 es.cvals[es.styles[st].values + p] = b;
-                let now = css_value_text(es, st, p);
+                let now = css_motion_text(es, st, p);
                 es.css_moves.push(CssMove { node: key, prop: p, was: was, now: now });
             }
         }
@@ -5486,14 +5592,7 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
         }
         if es.decls[i].prop < 0 { continue; }
         let p = decl_prop(es, st, es.decls[i]);
-        // Preserve the multiplier in an animated line-height. A committed
-        // value must continue to follow later changes to the font size.
-        var v: i64 = -1;
-        if p == X_LINE_HEIGHT && sv(es, st, p).k == CV_NUM {
-            let start = es.units.len;
-            units_num(es, sv(es, st, p).a);
-            v = str_from_tail(es, start);
-        } else { v = css_value_text(es, st, p); }
+        let v = css_motion_text(es, st, p);
         es.css_moves.push(CssMove { node: n, prop: p, was: v, now: -1 });
         k += 1;
     }
@@ -5537,6 +5636,22 @@ fn style_hints(es: Es&, n: i64) {
     let nm = es.nodes[n].name;
     let ns = es.nodes[n].ns;
     if ns == 0 {
+        if es.doc_quirks && nm == A_TABLE {
+            var body: i64 = -1;
+            let root = doc_element(es);
+            if root >= 0 && es.nodes[root].ns == 0 && es.nodes[root].name == A_HTML {
+                var c = es.nodes[root].first;
+                while c >= 0 {
+                    if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && es.nodes[c].name == A_BODY { body = c; break; }
+                    c = es.nodes[c].next;
+                }
+            }
+            if body >= 0 && es.nodes[body].style >= 0 {
+                style_hint(es, X_COLOR, sv(es, es.nodes[body].style, X_COLOR));
+            } else {
+                style_hint(es, X_COLOR, es.css_init[X_COLOR]);
+            }
+        }
         if es.nodes[n].attr >= 0 {
             if nm == A_LI { let k, ok = attr_whole(es, n, A_VALUE_ATTR); if ok { style_hint(es, X_COUNTER_SET, counter_hint(es, "list-item ", k)); } }
             if nm == A_OL {
@@ -5550,7 +5665,7 @@ fn style_hints(es: Es&, n: i64) {
                 let a = attr_get(es, n, A_TYPE);
                 if a >= 0 {
                     let s = es.strs[a];
-                    if s.len == 1 {
+                    if (nm == A_OL || nm == A_LI) && s.len == 1 {
                         let c = es.units[s.start] as i64;
                         if c == '1' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "decimal"))); }
                         if c == 'a' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "lower-alpha"))); }
@@ -5558,8 +5673,19 @@ fn style_hints(es: Es&, n: i64) {
                         if c == 'i' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "lower-roman"))); }
                         if c == 'I' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "upper-roman"))); }
                     }
-                    let w = intern(es, a);
-                    if w == W_DISC || w == W_CIRCLE || w == W_SQUARE || w == W_NONE { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(w)); }
+                    if (nm == A_UL || nm == A_LI) && (s.len == 4 || s.len == 6) {
+                        var low: u8[6] = [0; 6];
+                        var ascii = true;
+                        for k in s.len {
+                            let u = es.units[s.start + k] as i64;
+                            if u >= 128 { ascii = false; break; }
+                            low[k] = ascii_lower(u) as u8;
+                        }
+                        if ascii {
+                            let w = atom(es, low[0..s.len]);
+                            if w == W_DISC || w == W_CIRCLE || w == W_SQUARE || w == W_NONE { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(w)); }
+                        }
+                    }
                 }
             }
         }
@@ -7486,6 +7612,14 @@ fn css_units_color(es: Es&, c: i64) {
     units_ascii(es, ")");
 }
 // Text of a computed value.
+fn css_motion_text(es: Es&, st: i64, p: i64) -> i64 {
+    if p == X_LINE_HEIGHT && sv(es, st, p).k == CV_NUM {
+        let start = es.units.len;
+        units_num(es, sv(es, st, p).a);
+        return str_from_tail(es, start);
+    }
+    return css_value_text(es, st, p);
+}
 fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
     return css_longhand_text(es, st, p, sv(es, st, p));
 }

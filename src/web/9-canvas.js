@@ -427,7 +427,7 @@ const fontText = s => {
 };
 const textSetup = (c, text) => {
   const s = c.s, gap = t => { const m = /^(-?[\d.]+)([a-z]+)$/.exec(t); return m ? inPixels([+m[1], m[2]], s.px) : 0; };
-  const font = [s.px, s.font.weight, s.font.style === 'normal' ? 0 : 1, gap(s.letter), gap(s.word)], families = s.font.families.join(',');
+  const font = [s.px, s.font.weight, s.font.style === 'normal' ? 0 : 1, gap(s.letter), gap(s.word)], families = s.font.families.map((n, i) => (s.font.quoted && s.font.quoted[i] ? `"${n}"` : n)).join(',');
   text = str(text).replace(/[\t\n\v\f\r]/g, ' ').replace(/\0/g, '');
   const l = $.textPath(text, families, font, null);
   const rtl = s.direction === 'rtl' || (s.direction === 'inherit' && c.owner instanceof HTMLElement && $.connected(c.owner) && $.style(c.owner, 'direction') === 'rtl');

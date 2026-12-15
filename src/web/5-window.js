@@ -1227,6 +1227,9 @@ const pickCandidate = (candidates, img, sizesAttr, fallbackSrc) => {
 };
 const SUPPORTED_IMG_MIME = /^image\/(png|jpeg|jpg|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|apng)(?:\s*;|$)/i;
 const imageSource = n => {
+  const tag = $.name(n);
+  if (tag === 'video') return $.attr(n, 'poster') || '';
+  if (tag === 'embed' || tag === 'input') return $.attr(n, 'src') || '';
   const p = $.parent(n);
   if (p && $.kind(p) === 1 && $.name(p) === 'picture') {
     for (const s of $.kids(p, true)) {
@@ -1378,6 +1381,21 @@ const runImageUpdate = (n, force) => {
   };
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
+  if (url.startsWith('data:')) {
+    const m = /^data:([^,]*?)(;base64)?,([^]*)$/i.exec(url);
+    if (m) {
+      let body = null;
+      try { body = m[2] ? G.atob(decodeURIComponent(m[3]).replace(/\s+/g, '')) : decodeURIComponent(m[3]); } catch {}
+      if (body !== null) {
+        const image = $.decodeImage(body, -1);
+        const r = { status: 200, mime: m[1] || '', width: image ? image[1] : 0, height: image ? image[2] : 0, image, body: image ? '' : body };
+        if (!K.cacheDisabled) imageLoads.set(mode + '\0' + url, { result: r, waiting: null });
+        show(r);
+        setTimeout(told, 0);
+        return;
+      }
+    }
+  }
   K.pending++;
   loadImage(url, r => { K.settle(); show(r); told(); }, mode);
 };
@@ -1626,7 +1644,7 @@ const settleParsed = () => {
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if (name === 'link') K.link(n, true);
-    else if (name === 'img') K.image(n);
+    else if (name === 'img' || name === 'embed' || (name === 'input' && lc($.attr(n, 'type') || '') === 'image') || (name === 'video' && $.attr(n, 'poster'))) K.image(n);
     else if (name === 'audio' || name === 'video') K.media(n);
     else if (name === 'iframe' || name === 'frame' || name === 'object') K.frameChanged(n);
     else if (name === 'style') K.style(n, true);

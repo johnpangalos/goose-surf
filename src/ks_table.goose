@@ -289,6 +289,57 @@ recursive fn table_columns(es: Es&, b: i64, id: i64, sp: f64) {
         total += es.tc[k].pct;
     }
 }
+fn col_collapsed(es: const Es&, t: const TInfo&, c: i64) -> bool {
+    for k in 2 {
+        let x = es.tcols[t.cols + c * 2 + k];
+        if x >= 0 && s_kw(es, es.boxes[x].st, X_VISIBILITY) == W_COLLAPSE { return true; }
+    }
+    return false;
+}
+fn table_fixed_least(es: Es&, b: i64) -> f64 {
+    let id = table_info(es, b);
+    let t = es.tinfo[id];
+    let sp = table_spacing(es, b);
+    let m = es.tc.len;
+    for i in t.nc {
+        var c = TCol {};
+        for k in 2 {
+            let x = es.tcols[t.cols + i * 2 + 1 - k];
+            if x < 0 { continue; }
+            if !s_pct(es, es.boxes[x].st, X_WIDTH) {
+                let w = width_prop(es, x, X_WIDTH, -1.0);
+                if w >= 0.0 { c.lo = w; c.fixed = true; }
+            }
+        }
+        es.tc.push(c);
+    }
+    for i in t.cells..t.cells + t.cells_n {
+        let g = es.tcells[i];
+        if g.r != 0 || es.boxes[g.box].anon { continue; }
+        cell_edges(es, b, t, g, 0.0);
+        let gst = es.boxes[g.box].st;
+        if s_pct(es, gst, X_WIDTH) { continue; }
+        let w = width_prop(es, g.box, X_WIDTH, -1.0);
+        if w < 0.0 { continue; }
+        let one = max(0.0, w - sp * ((g.cs - 1) as f64)) / (g.cs as f64);
+        for k in m + g.c..m + g.c + g.cs {
+            if !es.tc[k].fixed { es.tc[k].lo = one; es.tc[k].fixed = true; }
+        }
+    }
+    var sum = 0.0;
+    var vis: i64 = 0;
+    for i in t.nc {
+        if col_collapsed(es, t, i) { continue; }
+        sum += es.tc[m + i].lo;
+        vis += 1;
+    }
+    es.tc.resize(m);
+    let e = hedge(es, b);
+    var lo = if vis > 0 { sum + sp * ((vis + 1) as f64) } else { 0.0 };
+    var c = es.boxes[b].first;
+    while c >= 0 { if is_caption(es, c) { box_edges(es, c, 0.0); let a, _z = intrinsic(es, c); lo = max(lo, a + bx_ml(es, c) + bx_mr(es, c) - e); } c = es.boxes[c].next; }
+    return lo + e;
+}
 // The least and the most a table is wide inside of its own borders.
 recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
     let id = table_info(es, b);
@@ -304,14 +355,17 @@ recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
         var rest = 0.0;
         var pct = 0.0;
         var endless = false;
-        for i in m..es.tc.len {
-            let c = es.tc[i];
+        var vis: i64 = 0;
+        for i in t.nc {
+            if col_collapsed(es, t, i) { continue; }
+            let c = es.tc[m + i];
+            vis += 1;
             lo += c.lo;
             hi += c.hi;
             if c.pct > 0.0 { part = max(part, c.hi * 100.0 / c.pct); pct += c.pct; } else { rest += c.hi; }
         }
         if pct > 0.0 { hi = max(hi, part); if rest > 0.0 { if pct < 99.99 { hi = max(hi, rest * 100.0 / (100.0 - pct)); } else { endless = true; } } }
-        let gaps = sp * ((t.nc + 1) as f64);
+        let gaps = if vis > 0 { sp * ((vis + 1) as f64) } else { 0.0 };
         lo += gaps;
         hi += gaps;
         es.tinfo[id].endless = endless;
@@ -323,6 +377,10 @@ recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
 }
 // How little a table's border box may be.
 recursive fn table_least(es: Es&, b: i64) -> f64 {
+    let st = es.boxes[b].st;
+    if !es.boxes[b].anon && s_kw(es, st, X_TABLE_LAYOUT) == W_FIXED && !s_auto(es, st, X_WIDTH) {
+        return table_fixed_least(es, b);
+    }
     let lo, _hi = table_intrinsic(es, b);
     return lo + hedge(es, b);
 }
@@ -382,7 +440,9 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     // a height it is made to have has room for them too
     if ch >= 0.0 && bx_lh(es, b) >= 0.0 { ch = max(0.0, ch - cap_t); }
     if !es.boxes[b].anon { let least = height_prop(es, b, X_MIN_HEIGHT, -1.0); if least > 0.0 { ch = max(ch, least - vedge(es, b)); } }
-    let inner = max(0.0, cw - sp * ((t.nc + 1) as f64));
+    var vis_cols: i64 = 0;
+    for i in t.nc { if !col_collapsed(es, t, i) { vis_cols += 1; } }
+    let inner = max(0.0, cw - sp * (if vis_cols > 0 { (vis_cols + 1) as f64 } else { 0.0 }));
     if s_kw(es, st, X_TABLE_LAYOUT) == W_FIXED && !es.boxes[b].anon && !s_auto(es, st, X_WIDTH) {
         for i in t.nc {
             var c = TCol {};
@@ -408,10 +468,19 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         share_widths(es, m, es.tc.len, inner);
     } else {
         table_columns(es, b, id, sp);
-        share_widths(es, m, es.tc.len, inner);
+        if vis_cols < t.nc {
+            var full_w = inner;
+            for i in t.nc { if col_collapsed(es, t, i) { full_w += es.tc[m + i].hi; } }
+            share_widths(es, m, es.tc.len, full_w);
+        } else {
+            share_widths(es, m, es.tc.len, inner);
+        }
     }
     var x = sp;
-    for i in m..m + t.nc { es.tc[i].pos = x; x += es.tc[i].w + sp; }
+    for i in t.nc {
+        es.tc[m + i].pos = x;
+        if !col_collapsed(es, t, i) { x += es.tc[m + i].w + sp; }
+    }
     // row heights, on es.gt; mink: 1 one that is given, 2 a row that is not there
     let rt = es.gt.len;
     for r in t.nr {
@@ -419,11 +488,13 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         var given: i64 = 0;
         let row = es.trows[t.rows + r];
         var pct = 0.0;
-        if !es.boxes[row].anon {
-            let st2 = es.boxes[row].st;
-            if s_kw(es, st2, X_VISIBILITY) == W_COLLAPSE { given = 2; }
-            else if s_pct(es, st2, X_HEIGHT) { pct = sv(es, st2, X_HEIGHT).b; }
-            else if !s_auto(es, st2, X_HEIGHT) { h = s_len(es, st2, X_HEIGHT, 0.0); given = 1; }
+        let rst = es.boxes[row].st;
+        let rpar = es.boxes[row].parent;
+        if s_kw(es, rst, X_VISIBILITY) == W_COLLAPSE || (rpar != b && rpar >= 0 && s_kw(es, es.boxes[rpar].st, X_VISIBILITY) == W_COLLAPSE) {
+            given = 2;
+        } else if !es.boxes[row].anon {
+            if s_pct(es, rst, X_HEIGHT) { pct = sv(es, rst, X_HEIGHT).b; }
+            else if !s_auto(es, rst, X_HEIGHT) { h = s_len(es, rst, X_HEIGHT, 0.0); given = 1; }
         }
         es.gt.push(GTrack { mink: given, minv: 0.0, maxk: 0, maxv: 0.0, base: h, limit: pct });
     }
@@ -437,7 +508,9 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         bx_set_lw(es, g.box, -1.0);
         let q = es.boxes[g.box];
         let k = rt + g.r;
-        if g.rs == 1 && es.gt[k].mink != 2 {
+        var any_vis_col = false;
+        for col in g.c..g.c + g.cs { if !col_collapsed(es, t, col) { any_vis_col = true; } }
+        if g.rs == 1 && es.gt[k].mink != 2 && any_vis_col {
             var h = q.h;
             if !q.anon {
                 if s_pct(es, q.st, X_HEIGHT) { es.gt[k].limit = max(es.gt[k].limit, sv(es, q.st, X_HEIGHT).b); }
@@ -479,6 +552,18 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     total = max(y, ch);
     // place groups, rows and cells
     let rw = max(0.0, cw - 2.0 * sp);
+    // Initialize empty row groups at their border-spacing origin before row placement.
+    var gc = es.boxes[b].first;
+    while gc >= 0 {
+        if es.boxes[gc].kind == BX_GROUP {
+            es.boxes[gc].x = px + sp;
+            es.boxes[gc].y = py + vs;
+            es.boxes[gc].w = 0.0;
+            es.boxes[gc].h = 0.0;
+            es.boxes[gc].hid = s_kw(es, es.boxes[gc].st, X_VISIBILITY) == W_COLLAPSE;
+        }
+        gc = es.boxes[gc].next;
+    }
     var gy = 0.0;
     var grp: i64 = -1;
     for r in t.nr {
@@ -487,19 +572,21 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         let ry = es.gt[rt + r].pos;
         es.boxes[row].w = rw;
         es.boxes[row].h = es.gt[rt + r].base;
+        es.boxes[row].hid = es.gt[rt + r].mink == 2;
         if par == b { es.boxes[row].x = px + sp; es.boxes[row].y = py + ry; }
         else {
             if par != grp { grp = par; gy = ry; es.boxes[par].x = px + sp; es.boxes[par].y = py + ry; es.boxes[par].w = rw; es.boxes[par].h = 0.0; }
             es.boxes[row].x = 0.0;
             es.boxes[row].y = ry - gy;
-            if es.gt[rt + r].mink != 2 { es.boxes[par].h = ry - gy + es.gt[rt + r].base; }
+            if es.gt[rt + r].mink != 2 { es.boxes[par].h = ry - gy + es.gt[rt + r].base; es.boxes[par].hid = false; }
         }
     }
     let known = ch0 >= 0.0;
     for i in t.cells..t.cells + t.cells_n {
         let g = es.tcells[i];
         var h = -vs;
-        for k in rt + g.r..rt + g.r + g.rs { if es.gt[k].mink != 2 { h += es.gt[k].base + vs; } }
+        var vis_rows: i64 = 0;
+        for k in rt + g.r..rt + g.r + g.rs { if es.gt[k].mink != 2 { h += es.gt[k].base + vs; vis_rows += 1; } }
         h = max(h, 0.0);
         let k = rt + g.r;
         let q0 = es.boxes[g.box];
@@ -525,12 +612,38 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
             bx_set_b0(es, g.box, lb_b0(es, q) + shift);
             if bx_b0(es, b) < 0.0 && g.r == 0 { bx_set_b0(es, b, py + es.gt[rt].pos + bx_b0(es, g.box)); bx_set_b1(es, b, bx_b0(es, b)); }
         }
+        // Collapse columns intersecting this cell.
+        var vis_w = 0.0;
+        var vis_c: i64 = 0;
+        var lead_hid = 0.0;
+        var seen_vis = false;
+        var any_hid = false;
+        for col in g.c..g.c + g.cs {
+            if col_collapsed(es, t, col) {
+                any_hid = true;
+                if !seen_vis { lead_hid += es.tc[m + col].w; }
+            } else {
+                seen_vis = true;
+                if vis_c > 0 { vis_w += sp; }
+                vis_w += es.tc[m + col].w;
+                vis_c += 1;
+            }
+        }
+        if any_hid {
+            es.boxes[g.box].w = vis_w;
+            if lead_hid > 0.0 && vis_c > 0 {
+                // Shift laid-out fragments and child boxes past the collapsed leading columns.
+                for fi in es.boxes[g.box].f0..es.boxes[g.box].f0 + es.boxes[g.box].fn_ { es.frags[fi].x -= lead_hid; }
+                var chb = es.boxes[g.box].first;
+                while chb >= 0 { es.boxes[chb].x -= lead_hid; chb = es.boxes[chb].next; }
+            }
+        }
         es.boxes[g.box].h = h;
         es.boxes[g.box].x = es.tc[m + g.c].pos - sp;
         if rtl { es.boxes[g.box].x = rw - (es.tc[m + g.c].pos - sp) - es.boxes[g.box].w; }
         es.boxes[g.box].y = 0.0;
-        es.boxes[g.box].hid = false;
-        if vs + sp > 0.0 || !table_collapsed(es, b) {
+        es.boxes[g.box].hid = vis_rows == 0 || (any_hid && vis_c == 0);
+        if !es.boxes[g.box].hid && (vs + sp > 0.0 || !table_collapsed(es, b)) {
             let s, _w = kept_of(es, q.st, "empty-cells", "empty-cells", "empty-cells", true);
             if s >= 0 && str_eq_ascii(es, s, "hide") && lb_cont(es, q) <= 0.0 && q.fn_ == 0 { es.boxes[g.box].hid = true; }
         }
@@ -545,7 +658,15 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
             while e < t.nc && x >= 0 && es.tcols[t.cols + e * 2 + 1 - k] == x { e += 1; }
             if x >= 0 {
                 let a = es.tc[m + c].pos;
-                let w = es.tc[m + e - 1].pos + es.tc[m + e - 1].w - a;
+                var w = 0.0;
+                var vc: i64 = 0;
+                for col in c..e {
+                    if !col_collapsed(es, t, col) {
+                        if vc > 0 { w += sp; }
+                        w += es.tc[m + col].w;
+                        vc += 1;
+                    }
+                }
                 var left = px + a;
                 if rtl { left = px + cw - a - w; }
                 let up = es.boxes[x].parent;
@@ -559,7 +680,12 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         t.lines = es.tlines.len;
         for c in t.nc + 1 {
             var at = 0.0;
-            if c < t.nc { at = es.tc[m + c].pos; } else if t.nc > 0 { at = es.tc[m + c - 1].pos + es.tc[m + c - 1].w; }
+            if c < t.nc { at = es.tc[m + c].pos; }
+            else if t.nc > 0 {
+                var lc = t.nc - 1;
+                while lc >= 0 && col_collapsed(es, t, lc) { lc -= 1; }
+                if lc >= 0 { at = es.tc[m + lc].pos + es.tc[m + lc].w; }
+            }
             es.tlines.push(if rtl { px + cw - at } else { px + at });
         }
         for r in t.nr + 1 { es.tlines.push(py + (if r < t.nr { es.gt[rt + r].pos } else { y })); }
@@ -603,6 +729,7 @@ fn draw_shared(es: Es&, b: i64) {
                         if c < t.nc { w = max(w, es.tedge[t.eh + line * t.nc + c].w); }
                     }
                     meets[k] = if e.w > w || turn == 0 && e.w == w { w / 2.0 } else { 0.0 - w / 2.0 };
+                    if turn == 0 && k == 0 && c > 0 && es.tedge[t.eh + r * t.nc + c - 1].w >= e.w { meets[k] = 0.0 - w / 2.0; }
                 }
                 var x0 = q.ax + es.tlines[t.lines + c];
                 var y0 = q.ay + es.tlines[ky + r];

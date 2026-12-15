@@ -1112,6 +1112,43 @@ fn draw_backgrounds(es: Es&, b: i64, s: const Shape&, r: Rect) {
     let color = s_color(es, st, X_BACKGROUND_COLOR);
     let images = sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR;
     if (color & 255) == 0 && !images { return; }
+    let bk = es.boxes[b].kind;
+    if bk == BX_ROW || bk == BX_GROUP || bk == BX_COL {
+        var tbl = es.boxes[b].parent;
+        while tbl >= 0 && es.boxes[tbl].kind != BX_TABLE { tbl = es.boxes[tbl].parent; }
+        if tbl >= 0 && !table_collapsed(es, tbl) && (table_spacing(es, tbl) > 0.0 || table_rowspacing(es, tbl) > 0.0) && bx_tbl(es, tbl) >= 0 {
+            let t = es.tinfo[bx_tbl(es, tbl)];
+            let ox0 = es.cx0; let oy0 = es.cy0; let ox1 = es.cx1; let oy1 = es.cy1;
+            let last = list_len(es, st, X_BACKGROUND_IMAGE) - 1;
+            let how = named_box(es, st, X_BACKGROUND_CLIP, last);
+            let c = shape_part(es, b, s, how);
+            for i in t.cells..t.cells + t.cells_n {
+                let g = es.tcells[i];
+                let cell = g.box;
+                if es.boxes[cell].hid { continue; }
+                var hit = false;
+                if bk == BX_ROW { hit = es.boxes[cell].parent == b; }
+                else if bk == BX_GROUP { let rp = es.boxes[cell].parent; hit = rp >= 0 && es.boxes[rp].parent == b; }
+                else {
+                    for col in g.c..g.c + g.cs {
+                        if es.tcols[t.cols + col * 2] == b || es.tcols[t.cols + col * 2 + 1] == b { hit = true; break; }
+                    }
+                }
+                if !hit { continue; }
+                let q = es.boxes[cell];
+                let cx0 = max(ox0, r0(dev_x(es, q.ax)) as! i64);
+                let cy0 = max(oy0, r0(dev_y(es, q.ay)) as! i64);
+                let cx1 = min(ox1, r0(dev_x(es, q.ax + q.w)) as! i64);
+                let cy1 = min(oy1, r0(dev_y(es, q.ay + q.h)) as! i64);
+                if cx1 <= cx0 || cy1 <= cy0 { continue; }
+                es.cx0 = cx0; es.cy0 = cy0; es.cx1 = cx1; es.cy1 = cy1;
+                fill_shape(es, c, color, 1.0);
+                if images { draw_layers(es, b, b, s, r, false); }
+            }
+            es.cx0 = ox0; es.cy0 = oy0; es.cx1 = ox1; es.cy1 = oy1;
+            return;
+        }
+    }
     let last = list_len(es, st, X_BACKGROUND_IMAGE) - 1;
     let how = named_box(es, st, X_BACKGROUND_CLIP, last);
     if how == 4 { draw_text_background(es, b, s, r, color); return; }

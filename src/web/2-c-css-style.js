@@ -744,7 +744,9 @@ const keyframed = (el, name, text, pe = '') => {
 };
 const underlying = (el, p, pe = '') => p.startsWith('--') || native(p) ? $.style(el, p, pe) : withCast(1, () => get(el, p, pe));
 const longsOf = name => { const p = CSSP.resolveName(name), s = SHORTS.get(p); return s ? s.longs : [p]; };
-const turned = (el, moved, list, out) => {
+const turned = (box, moved, list, out) => {
+  const el = Array.isArray(box) ? box[0] : box;
+  const pe = Array.isArray(box) ? (['', '::before', '::after', '::marker'][box[1]] || '') : '';
   const seen = new Set(), wanted = list && new Set(list.flatMap(longsOf));
   for (const name of moved) {
     if (name.startsWith('--')) {
@@ -753,20 +755,20 @@ const turned = (el, moved, list, out) => {
       if (!syn || syn === '*') continue;
       seen.add(name);
       const read = m => {
-        const hit = $.cascaded(el, name, true, '', m);
+        const hit = $.cascaded(el, name, true, pe, m);
         return hit ? hit[1] : '';
       };
       const was = read(2), now = read(1);
-      if (was !== now && was && now) out.push(el, name, was, now);
+      if (was !== now && was && now) out.push(box, name, was, now);
       continue;
     }
     for (const l of name === 'all' ? list || [] : longsOf(name)) {
       if (!PROPS.has(l) || native(l)) continue;
-      const p = physical(l, el, '');
+      const p = physical(l, el, pe);
       if (seen.has(p) || native(p) || wanted && !wanted.has(p) && !wanted.has(l)) continue;
       seen.add(p);
-      const was = withCast(2, () => get(el, p, '')), now = withCast(1, () => get(el, p, ''));
-      if (was !== now) out.push(el, p, was, now);
+      const was = withCast(2, () => get(el, p, pe)), now = withCast(1, () => get(el, p, pe));
+      if (was !== now) out.push(box, p, was, now);
     }
   }
 };
@@ -1016,13 +1018,6 @@ const get = (el, name, pe, plain) => {
       const raw = cas[1].trim();
       if (raw === 'invert') return 'invert';
       if (raw === 'auto') return $.style(el, 'outline-style', pe) === 'auto' ? 'auto' : $.style(el, 'color', pe);
-    }
-  }
-  if (p === 'column-count' && $.style(el, 'column-count', pe) === 'auto') {
-    const hit = $.cascaded(el, 'column-count columns -webkit-columns -webkit-column-count', false, pe);
-    if (hit && (hit[0] === 'columns' || hit[0] === '-webkit-columns')) {
-      const r = CSSP.parse('columns', hit[1]);
-      if (r && r['column-count']) return computeFor(el, pe, 'column-count', r['column-count']) || r['column-count'];
     }
   }
   if (p === 'grid-template-rows' || p === 'grid-template-columns' || p === 'grid-template-areas') {
