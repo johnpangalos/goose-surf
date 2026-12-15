@@ -1,0 +1,70 @@
+// Diagnostic for the self-contained CSS break tests with a 5in by 3in page.
+// Compare each browser to its own rendering of the supplied reference.
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+
+const deps = resolve(process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps'));
+const { chromium } = createRequire(deps + '/')('playwright-core');
+const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
+const cases = (await readFile(new URL('../docs/rendering-checks.tsv', import.meta.url), 'utf8'))
+  .split('\n').map(line => line.split('\t')[0])
+  .filter(path => /^\/css\/css-break\/(table|flexbox)\/.*-print\.html$/.test(path));
+if (!cases.length) throw Error('No print fixtures selected');
+const out = await mkdtemp('out/print-checks-');
+console.log('PDFs and 96 dpi page images in', out);
+
+async function print(browser, file, name) {
+  const page = await browser.newPage();
+  const prefix = join(out, name);
+  try {
+    const html = await readFile(file, 'utf8');
+    if (!/@page\s*\{\s*size:\s*5in 3in;\s*margin:\s*0\.5in;\s*\}/.test(html))
+      throw Error('Check page size and margins in ' + file);
+    await page.setContent(html);
+    // Supply the dimensions directly so a missing @page implementation
+    // cannot silently switch the test to Letter paper.
+    await page.pdf({ path: prefix + '.pdf', width: '5in', height: '3in', printBackground: true,
+      margin: { left: '0.5in', right: '0.5in', top: '0.5in', bottom: '0.5in' } });
+  } finally { await page.close(); }
+  execFileSync('pdftoppm', ['-r', '96', prefix + '.pdf', prefix]);
+  const images = (await readdir(out)).filter(f => f.startsWith(name + '-') && f.endsWith('.ppm'))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  if (!images.length) throw Error('No pages rendered for ' + file);
+  return Promise.all(images.map(f => readFile(join(out, f))));
+}
+
+async function check(browser, engine) {
+  let counts = 0, exact = 0;
+  try {
+    for (const path of cases) {
+      const file = join(root, path);
+      const html = await readFile(file, 'utf8');
+      const links = [...html.matchAll(/<link rel="match" href="([^"]+)"/g)];
+      if (links.length !== 1) throw Error('Expected one reference for ' + file);
+      const name = engine + '-' + basename(file, '.html');
+      const test = await print(browser, file, name + '-test');
+      const ref = await print(browser, join(dirname(file), links[0][1]), name + '-ref');
+      const changes = [];
+      for (let i = 0; i < Math.max(test.length, ref.length); i++)
+        if (!test[i] || !ref[i] || !test[i].equals(ref[i])) changes.push(i + 1);
+      if (test.length === ref.length) counts++;
+      if (!changes.length) exact++;
+      console.log(name, test.length + '/' + ref.length, changes.length ? 'different pages ' + changes.join(',') : 'exact');
+    }
+    console.log(engine, counts + '/' + cases.length, 'page counts match,', exact + '/' + cases.length, 'exact');
+  } finally { await browser.close(); }
+}
+
+const host = spawn(process.env.KS_HOST || 'out/ks-serve', ['--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+try {
+  const lines = createInterface({ input: host.stdout });
+  const first = await lines[Symbol.asyncIterator]().next();
+  const endpoint = first.value?.match(/ws:\/\/\S+/)?.[0];
+  if (!endpoint) throw Error('No browser endpoint from host');
+  await check(await chromium.connectOverCDP(endpoint), 'goose');
+} finally { host.kill(); }
+if (process.env.CHROMIUM) await check(await chromium.launch({ executablePath: process.env.CHROMIUM }), 'chromium');
