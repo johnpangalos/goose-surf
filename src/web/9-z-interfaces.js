@@ -68,7 +68,7 @@
 })();
 
 // Stamp realm window onto prototypes whose factory methods return realm-scoped objects.
-for (const cls of [G.Node, G.DOMImplementation, G.Range, G.CanvasRenderingContext2D]) {
+for (const cls of [G.Node, G.DOMImplementation, G.Range, G.CanvasRenderingContext2D, G.Response, G.Request, G.Blob]) {
   if (cls) hide(cls.prototype, REALM_WIN, G);
 }
 

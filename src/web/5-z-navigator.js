@@ -534,10 +534,17 @@ class Cache {
     const r = req instanceof Request ? req : new Request(cacheKey(req));
     if (r.method !== 'GET') return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Request method '" + r.method + "' is unsupported"));
     if (!/^https?:/.test(r.url)) return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Request scheme '" + r.url.split(':')[0] + "' is unsupported"));
-    return res.arrayBuffer().then(body => { const k = cacheKey(r); m.delete(k); m.set(k, { req: r, res: new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }) }); });
+    const storedReq = new Request(r.url, {
+      method: r.method, headers: r.headers,
+      mode: r.mode === 'navigate' ? 'same-origin' : r.mode,
+      credentials: r.credentials, cache: r.cache, redirect: r.redirect,
+      referrer: r.referrer, referrerPolicy: r.referrerPolicy,
+      integrity: r.integrity, keepalive: r.keepalive, signal: null,
+    });
+    return res.arrayBuffer().then(body => { const k = cacheKey(r); m.delete(k); m.set(k, { req: storedReq, res: new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }) }); });
   }
   delete(req, options) { const m = navOwn(this, Cache).map; const k = cacheKey(req); const had = m.delete(k); return Promise.resolve(had); }
-  keys(req) { const m = navOwn(this, Cache).map; return Promise.resolve([...m.entries()].filter(([k]) => req === undefined || k === cacheKey(req)).map(([, e]) => e.req)); }
+  keys(req) { const m = navOwn(this, Cache).map; return Promise.resolve([...m.entries()].filter(([k]) => req === undefined || k === cacheKey(req)).map(([, e]) => e.req.clone())); }
 }
 tag(Cache, 'Cache');
 class CacheStorage {

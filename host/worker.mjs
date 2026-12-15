@@ -125,7 +125,7 @@ export class Worker {
     else if (m.post === 'fetch') this.#fetch(m.data);
     else if (m.post === 'ask') this.#ask(m.data);
     else if (/^socket/.test(m.post ?? '')) this.#sockets.post(this.#frame, m.post, m.data, (id, r) => { if (!this.#closed) this.#engine.fetched(id, r); });
-    else if (m.post === 'cancel') this.#streams.get(m.data.id)?.abort();
+    else if (m.post === 'cancel') this.#streams.get(m.data.id)?.control.abort();
     else if (m.post === 'worker') this.workers.set(m.data.id, new Worker(this.#frame, { ...m.data, parent: this }));
     else if (m.post === 'workerMessage') this.workers.get(m.data.id)?.message(m.data.data);
     else if (m.post === 'workerGone') { this.workers.get(m.data.id)?.close(); this.workers.delete(m.data.id); }
@@ -153,7 +153,7 @@ export class Worker {
   }
   async #fetch(data) {
     const tell = r => { if (!this.#closed) this.#engine.fetched(data.id, r); };
-    tell(await this.#frame.page.network.loadForPage(this.#frame, { ...data, sourceSite: this.url }, { control: c => this.#streams.set(data.id, c), part: tell }));
+    tell(await this.#frame.page.network.loadForPage(this.#frame, { ...data, sourceSite: this.url }, { control: c => this.#streams.set(data.id, { control: c, keepalive: !!data.keepalive }), part: tell }));
     this.#streams.delete(data.id);
   }
   close() {
@@ -171,7 +171,7 @@ export class Worker {
     this.context.ports.release(this.#engine);
     this.context.indexedDB.release(this.#engine);
     this.context.releaseURLs(this.#engine);
-    for (const c of this.#streams.values()) c.abort();
+    for (const entry of this.#streams.values()) if (!entry.keepalive) entry.control.abort();
     this.#sockets.drop();
     for (const id of [...this.sessions.keys()]) this.#frame.page.browser.detach(id);
     if (!this.#service && !this.#shared) this.#frame.page.browser.unregisterWorker(this);

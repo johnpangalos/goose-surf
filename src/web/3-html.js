@@ -348,12 +348,18 @@ class Document extends Node {
   createTreeWalker(root, show = 0xffffffff, filter = null) { const w = peerRealm(this); if (w) return w.Document.prototype.createTreeWalker.apply(this, arguments); need(1, arguments, "'createTreeWalker' on 'Document'"); isNode(root, 'createTreeWalker'); return makeWalker(root, show, filter); }
   get location() { return docInfo(this) ? null : G.location; }
   set location(v) { if (!docInfo(this)) G.location.href = v; }
-  get domain() { return docInfo(this) ? '' : G.location.hostname; }
+  get domain() { const info = docInfo(this); return info ? (info.domain ?? '') : G.location.hostname; }
   set domain(v) {}
   get referrer() { return docInfo(this) ? '' : K.referrer || ''; }
   get cookie() { return docInfo(this) ? '' : K.cookieGet(); }
   set cookie(v) { if (!docInfo(this)) K.cookieSet(str(v)); }
-  get lastModified() { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}/${p(d.getDate())}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; }
+  get lastModified() {
+    const raw = docInfo(this)?.lastModified ?? K.lastModified;
+    const parsed = raw ? Date.parse(raw) : NaN;
+    const d = Number.isFinite(parsed) ? new Date(parsed) : new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}/${p(d.getDate())}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
   get readyState() { return docInfo(this) ? 'complete' : K.readyState; }
   get title() {
     const h = this.documentElement;
@@ -413,7 +419,7 @@ class Document extends Node {
         }
         return out;
       };
-      self = liveList(HTMLCollection.prototype, () => $.query(this, '*', true), { get, all });
+      self = liveList(HTMLAllCollection.prototype, () => $.query(this, '*', true), { get, all });
       return self;
     });
   }

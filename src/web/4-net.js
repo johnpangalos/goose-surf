@@ -262,8 +262,8 @@ class Blob {
   }
   get size() { return blobOf(this)[BLOB_BYTES].length; }
   get type() { return blobOf(this)._type; }
-  arrayBuffer() { return isWebBlob(this) ? resolvedWith(unpack(this[BLOB_BYTES]).buffer) : rejectedWith(new TypeError('Illegal invocation')); }
-  bytes() { return isWebBlob(this) ? resolvedWith(unpack(this[BLOB_BYTES])) : rejectedWith(new TypeError('Illegal invocation')); }
+  arrayBuffer() { return isWebBlob(this) ? resolvedWith(unpackIn(this[BLOB_BYTES], peerRealm(this)).buffer) : rejectedWith(new TypeError('Illegal invocation')); }
+  bytes() { return isWebBlob(this) ? resolvedWith(unpackIn(this[BLOB_BYTES], peerRealm(this))) : rejectedWith(new TypeError('Illegal invocation')); }
   slice(start = 0, end = undefined, contentType = '') {
     blobOf(this);
     const n = this[BLOB_BYTES].length;
@@ -696,9 +696,11 @@ const bodyStream = b => {
   }
   return b.stream;
 };
+const unpackIn = (s, w) => { const a = new (w ? w.Uint8Array : Uint8Array)(s.length); $.unlatin1(s, a.buffer); return a; };
 // All the bytes of a stream.
-const readAll = stream => {
+const readAll = (stream, outRef) => {
   const reader = acquireReader(stream), d = pledge(), parts = [];
+  if (outRef) outRef.reader = reader;
   const next = () => readDefault(reader, {
     chunk: c => { if (!(c instanceof Uint8Array)) { const e = new TypeError('Received non-Uint8Array chunk'); d.reject(e); cancelReadable(stream, e); return; } parts.push(pack(c)); next(); },
     close: () => d.resolve(parts.join('')),
@@ -708,6 +710,7 @@ const readAll = stream => {
   return d.promise;
 };
 const consume = (b, f) => {
+  if (b && 'abortError' in b && !(b.stream && readableLocked(b.stream))) return rejectedWith(b.abortError);
   if (bodyBusy(b)) return rejectedWith(new TypeError('body stream already read'));
   if (!b) { try { return resolvedWith(f('')); } catch (e) { return rejectedWith(e); } }
   if (b.stream) return then(readAll(b.stream), f);
@@ -723,22 +726,35 @@ const cloneBody = b => {
   return { bytes: null, stream: two, used: false };
 };
 const bodyMembers = {
-  arrayBuffer: d => unpack(d).buffer,
-  blob: (d, h) => { const m = mimeOf(h); return makeBlob(d, m ? mimeText(m) : ''); },
-  bytes: d => unpack(d),
-  formData: (d, h) => {
+  arrayBuffer: (d, h, w) => unpackIn(d, w).buffer,
+  blob: (d, h, w) => { const m = mimeOf(h), b = makeBlob(d, m ? mimeText(m) : ''); if (w && w.Blob) Object.setPrototypeOf(b, w.Blob.prototype); return b; },
+  bytes: (d, h, w) => unpackIn(d, w),
+  formData: (d, h, w) => {
     const m = mimeOf(h), f = new FormData();
     if (m && m.essence === 'multipart/form-data') f._l = parseMultipart(d, m.params.get('boundary'));
     else if (m && m.essence === 'application/x-www-form-urlencoded') f._l = parseQSBytes(d);
     else throw new TypeError('Could not parse content as FormData.');
+    if (w && w.FormData) Object.setPrototypeOf(f, w.FormData.prototype);
     return f;
   },
-  json: d => JSON.parse(unbom(d)),
+  json: (d, h, w) => (w ? w.JSON : JSON).parse(unbom(d)),
   text: d => unbom(d),
 };
 const bodied = C => {
   getters(C.prototype, { body() { return bodyStream(this[BODY].body); }, bodyUsed() { return bodyUsed(this[BODY].body); } });
-  for (const k of Object.keys(bodyMembers)) Object.defineProperty(C.prototype, k, { value: { [k]() { if (!this || !this[BODY]) return rejectedWith(new TypeError('Illegal invocation')); const h = this[BODY].headers[HL]; return consume(this[BODY].body, d => bodyMembers[k](d, h)); } }[k], writable: true, configurable: true, enumerable: true });
+  for (const k of Object.keys(bodyMembers)) Object.defineProperty(C.prototype, k, { value: { [k]() { if (!this || !this[BODY]) return rejectedWith(new TypeError('Illegal invocation')); const h = this[BODY].headers[HL], w = peerRealm(this); return consume(this[BODY].body, d => bodyMembers[k](d, h, w)); } }[k], writable: true, configurable: true, enumerable: true });
+  Object.defineProperty(C.prototype, 'textStream', {
+    value: function textStream() {
+      if (!this || !this[BODY]) throw new TypeError('Illegal invocation');
+      const b = this[BODY].body;
+      if (bodyBusy(b)) throw new TypeError('body stream already read');
+      if (!b) return byteStream('').pipeThrough(new TextDecoderStream());
+      const s = bodyStream(b);
+      b.used = true;
+      return s.pipeThrough(new TextDecoderStream());
+    },
+    writable: true, configurable: true, enumerable: true,
+  });
 };
 const oneOf = (v, list, what) => { v = usvOrThrow(v); if (!list.includes(v)) throw new TypeError(`The provided value '${v}' is not a valid enum value of type ${what}.`); return v; };
 const REFERRER_POLICIES = ['', 'no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'];
@@ -823,7 +839,12 @@ class Request {
 const requestGetters = {};
 for (const k of ['method', 'url', 'headers', 'destination', 'referrerPolicy', 'mode', 'credentials', 'cache', 'redirect', 'integrity', 'keepalive', 'signal']) requestGetters[k] = { get [k]() { return this[BODY][k]; } };
 for (const k of Object.keys(requestGetters)) Object.defineProperty(Request.prototype, k, { ...Object.getOwnPropertyDescriptor(requestGetters[k], k), enumerable: true });
-getters(Request.prototype, { referrer() { return this[BODY].referrer; }, duplex: () => 'half', isReloadNavigation: () => false, isHistoryNavigation: () => false });
+getters(Request.prototype, {
+  referrer() { return this[BODY].referrer; },
+  duplex() { if (!this || !this[BODY]) throw new TypeError('Illegal invocation'); return 'half'; },
+  isReloadNavigation() { if (!this || !this[BODY]) throw new TypeError('Illegal invocation'); return false; },
+  isHistoryNavigation() { if (!this || !this[BODY]) throw new TypeError('Illegal invocation'); return false; },
+});
 bodied(Request);
 tag(Request, 'Request');
 const NULL_BODY = [101, 103, 204, 205, 304];
@@ -947,12 +968,14 @@ const exposedHeaders = (list, credentials) => {
   return list.filter(([k]) => all || names.has(lc(k)));
 };
 const lowerHeaders = l => l.filter(([k]) => !/^set-cookie2?$/i.test(k)).map(([k, v]) => [lc(k), v]);
-expose('fetch', function fetch(input, init = undefined) {
+Object.defineProperty(G, 'fetch', { value: function fetch(input, init = undefined) {
+  if (this !== undefined && this !== G) return rejectedWith(new TypeError("Illegal invocation"));
   if (arguments.length === 0) return rejectedWith(new TypeError("Failed to execute 'fetch' on 'Window': 1 argument required, but only 0 present."));
   return new Promise((res, rej) => {
     const req = new Request(input, init === undefined ? {} : init), r = req[BODY], sig = r.signal;
     if (sig[AB].aborted) { if (r.body && r.body.stream) quietly(cancelReadable(r.body.stream, sig[AB].reason)); rej(sig[AB].reason); return; }
-    let id = 0, ctl = null, over = false;
+    let id = 0, ctl = null, resBody = null, isOpaque = false, over = false;
+    const reqReadRef = { reader: null };
     const stop = () => { over = true; sig[ALGOS].delete(abort); };
     const abort = () => {
       if (over) return;
@@ -960,39 +983,84 @@ expose('fetch', function fetch(input, init = undefined) {
       const e = sig[AB].reason;
       cancelLoad(id);
       rej(e);
-      if (r.body && r.body.stream && !bodyBusy(r.body)) quietly(cancelReadable(r.body.stream, e));
-      if (ctl) errorBytes(ctl, e);
+      if (reqReadRef.reader) {
+        const rr = reqReadRef.reader;
+        reqReadRef.reader = null;
+        if (rr[ST]?.owner) quietly(cancelReadable(rr[ST].owner, e));
+      } else if (r.body && r.body.stream && !bodyBusy(r.body)) quietly(cancelReadable(r.body.stream, e));
+      if (ctl) {
+        if (resBody && ctl[ST].stream[ST].state === 'readable') resBody.abortError = e;
+        errorBytes(ctl, e);
+      }
     };
     sig[ALGOS].add(abort);
     const bad = () => { stop(); rej(new TypeError('Failed to fetch')); };
+    const bodySourceNull = !!(r.body && r.body.stream && r.body.bytes === null);
     const start = body => {
       if (over) return;
       const u = parseURL(r.url), same = originOf(u) === pageOrigin() || u.scheme === 'data' || u.scheme === 'blob';
       if (u.scheme !== 'http' && u.scheme !== 'https' && u.scheme !== 'data' && u.scheme !== 'blob') { queueTask(bad); return; }
       if (r.mode === 'same-origin' && !same) { queueTask(bad); return; }
       const list = r.headers[HL].list.map(e => [e[2] || e[0], e[1]]);
-      id = loadURL({ kind: 'fetch', stream: true, url: r.url, blob: r.blob, method: r.method, headers: list, body, redirect: r.redirect, credentials: r.credentials, mode: r.mode, referrer: r.referrer, policy: r.referrerPolicy, cache: r.cache, integrity: r.integrity }, x => {
+      id = loadURL({ kind: 'fetch', stream: true, url: r.url, blob: r.blob, method: r.method, headers: list, body, redirect: r.redirect, credentials: r.credentials, mode: r.mode, referrer: r.referrer, policy: r.referrerPolicy, cache: r.cache, integrity: r.integrity, keepalive: r.keepalive, bodySourceNull }, x => {
         if (over) return;
-        if (x.error) { if (ctl) { stop(); errorBytes(ctl, new TypeError('network error')); } else bad(); return; }
-        if (x.chunk !== undefined) { enqueueBytes(ctl, unpack(x.chunk)); return; }
-        if (x.end) { stop(); closeBytes(ctl); if (ctl[ST].into.length) respondWith(ctl, 0); return; }
+        if (x.error) { if (isOpaque) { stop(); return; } if (ctl) { stop(); errorBytes(ctl, new TypeError('network error')); } else bad(); return; }
+        if (x.chunk !== undefined) { if (!isOpaque) enqueueBytes(ctl, unpack(x.chunk)); return; }
+        if (x.end) { stop(); if (!isOpaque && ctl) { closeBytes(ctl); if (ctl[ST].into.length) respondWith(ctl, 0); } return; }
         const o = { status: x.status, statusText: x.statusText, url: x.url.split('#')[0], redirected: !!x.redirected, type: x.cors ? 'cors' : 'basic', headers: lowerHeaders(x.cors ? exposedHeaders(x.headers, r.credentials) : x.headers) };
-        if (x.opaque) { stop(); res(newResponse({ type: 'opaque', status: 0 }, 'immutable')); return; }
+        if (x.opaque) { isOpaque = true; if (x.more === undefined) stop(); res(newResponse({ type: 'opaque', status: 0 }, 'immutable')); return; }
         if (r.redirect === 'manual' && [301, 302, 303, 307, 308].includes(x.status)) { stop(); cancelLoad(id); res(newResponse({ type: 'opaqueredirect', status: 0, url: r.url.split('#')[0] }, 'immutable')); return; }
         if (NULL_BODY.includes(x.status) || r.method === 'HEAD' || r.method === 'CONNECT') { if (x.more === undefined) stop(); else { ctl = makeByteReadable(() => {}, () => resolvedWith(undefined), () => resolvedWith(undefined))[ST].ctl; } }
         else if (x.more === undefined) { stop(); o.body = { bytes: x.body, stream: null, used: false }; }
         else {
           const stream = makeByteReadable(() => {}, () => resolvedWith(undefined), () => { if (!over) { stop(); cancelLoad(id); } return resolvedWith(undefined); });
           ctl = stream[ST].ctl;
-          o.body = { bytes: null, stream, used: false };
+          resBody = { bytes: null, stream, used: false };
+          o.body = resBody;
         }
         res(newResponse(o, 'immutable'));
       });
     };
-    if (r.body && r.body.stream) then(readAll(r.body.stream), start, e => { if (!over) { stop(); rej(e instanceof TypeError ? e : new TypeError('Failed to fetch')); } });
+    const u0 = parseURL(r.url);
+    if (r.body && r.body.stream) {
+      if (u0 && u0.scheme === 'data' && r.method !== 'GET' && r.method !== 'HEAD') { queueTask(bad); return; }
+      then(readAll(r.body.stream, reqReadRef), b => { reqReadRef.reader = null; start(b); }, e => { reqReadRef.reader = null; if (!over) { stop(); rej(e instanceof TypeError ? e : new TypeError('Failed to fetch')); } });
+    }
     else start(r.body ? r.body.bytes : null);
   });
-});
+}, writable: true, configurable: true, enumerable: true });
+const FLR = $.symbol('fetchLater');
+class FetchLaterResult {
+  constructor() { illegal(); }
+  get activated() { if (!this || !this[FLR]) throw new TypeError('Illegal invocation'); return this[FLR].activated; }
+}
+tag(FetchLaterResult, 'FetchLaterResult');
+Object.defineProperty(G, 'fetchLater', { value: function fetchLater(input, init = undefined) {
+  if (this !== undefined && this !== G) throw new TypeError('Illegal invocation');
+  need(1, arguments, "'fetchLater' on 'Window'");
+  if (init !== undefined && init !== null && typeof init !== 'object') throw new TypeError("Failed to execute 'fetchLater' on 'Window': The provided value is not of type 'DeferredRequestInit'.");
+  const opts = init || {};
+  let activateAfter = null;
+  if (opts.activateAfter !== undefined) {
+    activateAfter = Number(opts.activateAfter);
+    if (!Number.isFinite(activateAfter) || activateAfter < 0) throw new RangeError("Failed to execute 'fetchLater' on 'Window': activateAfter cannot be negative.");
+  }
+  const req = new Request(input, { ...opts, keepalive: true });
+  const r = req[BODY], sig = r.signal;
+  if (sig[AB].aborted) throw sig[AB].reason;
+  const state = { activated: false };
+  const result = Object.create(FetchLaterResult.prototype);
+  hide(result, FLR, state);
+  const send = () => {
+    if (state.activated || sig[AB].aborted) return;
+    state.activated = true;
+    quietly(G.fetch(req));
+  };
+  let timer = 0;
+  if (activateAfter !== null) timer = setTimeout(send, activateAfter);
+  sig[ALGOS].add(() => { if (timer) clearTimeout(timer); });
+  return result;
+}, writable: true, configurable: true, enumerable: true });
 
 // ---------------------------------------------------------------- XHR
 class XMLHttpRequestEventTarget extends EventTarget { constructor() { if (new.target === XMLHttpRequestEventTarget) illegal(); super(); } }
@@ -1040,6 +1108,8 @@ const xhrDocument = s => {
   const d = xml ? xmlDocument(t, m.essence, s.url) : htmlDocument(t, s.url);
   if (xml && d.documentElement && $.name(d.documentElement) === 'parsererror') return null;
   d[DOC].charset = name || 'UTF-8';
+  d[DOC].domain = G.location ? G.location.hostname : '';
+  d[DOC].lastModified = headerGet({ list: s.headers }, 'last-modified') || null;
   return s.doc = d;
 };
 class XMLHttpRequest extends XMLHttpRequestEventTarget {
@@ -1185,8 +1255,9 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
     if (s.state === 3 || s.state === 4) fail('InvalidStateError', "Failed to execute 'overrideMimeType' on 'XMLHttpRequest': MimeType cannot be overridden when the state is LOADING or DONE.");
     s.override = parseMime(str(mime)) || { essence: 'application/octet-stream', params: new Map() };
   }
-  get responseType() { return this[XR].type; }
+  get responseType() { if (!this || !this[XR]) throw new TypeError('Illegal invocation'); return this[XR].type; }
   set responseType(v) {
+    if (!this || !this[XR]) throw new TypeError('Illegal invocation');
     const s = this[XR];
     v = str(v);
     if (!['', 'arraybuffer', 'blob', 'document', 'json', 'text'].includes(v)) return;

@@ -304,7 +304,12 @@ const otherWindow = (id, url, w) => {
     location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: /^(opener|parent|top)$/.test(id) ? null : G, writable: true, configurable: true },
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
     length: { get: () => 0, configurable: true },
-    postMessage: { value(message, options) { const [target, transfer] = postArgs(arguments); tell('message', { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: K.originHere(), targetOrigin: target }); } },
+    postMessage: { value(message, options) {
+      const [target, transfer] = postArgs(arguments);
+      const payload = { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: K.originHere(), targetOrigin: target };
+      if (K.leaving) tell('message', payload);
+      else queueTask(() => tell('message', payload), 'postMessage');
+    } },
   });
   const inside = id.startsWith('frame:');
   for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (n === 'window' || n === 'self' || n === 'frames' ? w : n === 'top' ? (inside ? K.top() : windowFor('top', '')) : inside ? G : id === 'parent' ? windowFor('top', '') : w), configurable: true });
@@ -358,7 +363,10 @@ K.windowEvent = m => {
   }
   if (m.type === 'closed') { if (m.from) { K.gone.add(m.from); windows.delete(m.from); } }
   else if (m.type === 'fragment' && m.url.split('#')[0] === K.url.split('#')[0]) hashTo(m.url,m.replace,null,false,true);
-  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) deliver(G, unwire(m.data), { origin: m.origin, source: m.from ? windowNamed(m.from) : null });
+  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) {
+    const ev = { origin: m.origin, source: m.from ? windowNamed(m.from) : null };
+    queueTask(() => deliver(G, unwire(m.data), ev), 'postMessage');
+  }
 };
 let windowSeq = 0;
 const named = new Map();
@@ -1450,7 +1458,19 @@ K.media = n => {
   const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors';
   Promise.resolve().then(() => {
     if (mediaSrc.get(n) !== url) return;
-    loadURL({ kind: 'media', url, method: 'GET', headers: [], body: null, mode }, () => fireSimple(n, 'error'));
+    let progressed = false, done = false;
+    const id = loadURL({ kind: 'media', url, method: 'GET', headers: [['Range', 'bytes=0-']], body: null, mode, stream: true }, r => {
+      if (done) return;
+      if (r.error || (r.status >= 400 && r.chunk === undefined)) { done = true; fireSimple(n, 'error'); return; }
+      if (r.chunk !== undefined && !progressed) {
+        progressed = true;
+        fireSimple(n, 'progress');
+        done = true;
+        cancelLoad(id);
+        return;
+      }
+      if (r.end && !progressed) { done = true; fireSimple(n, 'error'); }
+    });
   });
 };
 

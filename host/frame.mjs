@@ -240,6 +240,18 @@ export class Frame {
     this.workers.clear();
     for (const c of [...this.children.values()]) this.#remove(c, reason);
   }
+  async unloadTree(nested = false) {
+    if (this.#closed) return;
+    const tasks = [];
+    for (const c of [...this.children.values()]) tasks.push(c.unloadTree(true));
+    if (this.engine && (!nested || !(this.engine instanceof Seat))) {
+      tasks.push(Promise.race([
+        this.hook('leave', false).catch(() => {}),
+        new Promise(r => setTimeout(r, 200)),
+      ]));
+    }
+    if (tasks.length) await Promise.all(tasks);
+  }
   #remove(child, reason) {
     this.children.delete(child.key);
     this.setChildSight(child.key, false);
@@ -387,12 +399,20 @@ export class Frame {
       }
       case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(this, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
-      case 'close': if (page.opener && this.main) page.browser.closePage(page); break;
+      case 'close': if (page.opener && this.main) this.unloadTree().finally(() => page.browser.closePage(page)); break;
       case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
       case 'storage': if (this.opaque) break; page.browser.changeStorage(page.context, data.kind === 'sessionStorage' ? page : null, this.origin, data, this); break;
       case 'download': this.#download({ url: data.url, name: data.name }); break;
       case 'frame': this.#frame(data); break;
-      case 'frameGone': { const c = this.children.get(data.key); if (c) this.#remove(c, 'remove'); break; }
+      case 'frameGone': {
+        const c = this.children.get(data.key);
+        if (c) {
+          this.children.delete(data.key);
+          if (c.engine && !(c.engine instanceof Seat)) c.unloadTree().finally(() => this.#remove(c, 'remove'));
+          else this.#remove(c, 'remove');
+        }
+        break;
+      }
       case 'frameSandbox': { const c = this.children.get(data.key); if (c) { c.ownSandbox = data.sandbox; c.flags = bothAllow(this.sandbox, data.sandbox); } break; }
       case 'frameAllow': { const c = this.children.get(data.key); if (c) c.allowAttr = data.allow; break; }
       case 'frameIntrinsic':
@@ -508,7 +528,7 @@ export class Frame {
         other.navigate(data.url, { source:this.site, replace:data.replace || !other.base }).catch(() => {});
     });
     else if (type === 'reload') this.#soon(() => other.reload());
-    else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => this.page.browser.closePage(other.page)); }
+    else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => other.unloadTree().finally(() => this.page.browser.closePage(other.page))); }
     else if (type === 'message') other.windowEvent(this, { type, ...data });
   }
   // May this document navigate the other's window?

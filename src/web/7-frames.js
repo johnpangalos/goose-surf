@@ -670,6 +670,7 @@ const forHost = {
   },
   frameReveal({ key }) { const n = K.frameElement(key); if (n) K.reveal(n, { ifNeeded: true, block: 'center', inline: 'center' }); },
   frameScroll({ key, dx, dy }) { const n = K.frameElement(key); if (n) scrollFrom(n, dx, dy); },
+  leave(destroy) { K.leave(destroy); },
 };
 K.docUrls = () => [K.url || 'about:blank', K.baseURL ? K.baseURL() : (K.url || 'about:blank')];
 K.captureImages = forHost.images;
@@ -799,6 +800,8 @@ K.enterWorker = o => {
     'NavigationDestination', 'NavigationCurrentEntryChangeEvent', 'PageSwapEvent', 'PageRevealEvent',
   ]) delete G[k];
   if (G.Performance) { delete G.Performance.prototype.timing; delete G.Performance.prototype.navigation; }
+  if (G.XMLHttpRequest) delete G.XMLHttpRequest.prototype.responseXML;
+  delete G.FetchLaterResult; delete G.fetchLater;
   delete G.DOMRectList; delete G.WebKitCSSMatrix; if (G.DOMMatrix) delete G.DOMMatrix.prototype.setMatrixValue;
   for (const k of Object.getOwnPropertyNames(G)) {
     if (k === 'CSSStyleValue') continue;
@@ -826,6 +829,9 @@ K.enterWorker = o => {
     get performance() { checkGlobal(this); return K.performance; },
     set performance(v) { checkGlobal(this); Object.defineProperty(this, 'performance', { value: v, writable: true, enumerable: true, configurable: true }); },
   }, 'performance'));
+  const fetchFn = G.fetch;
+  delete G.fetch;
+  Object.defineProperty(WorkerGlobalScope.prototype, 'fetch', { value: fetchFn, writable: true, configurable: true, enumerable: true });
   onHandlers(WorkerGlobalScope.prototype, ['error', 'unhandledrejection', 'rejectionhandled', 'online', 'offline']);
   onHandlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror']);
   Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);

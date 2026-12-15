@@ -261,7 +261,14 @@ class Node extends EventTarget {
   constructor() { illegal(); }
   get nodeType() { return $.kind(this); }
   get nodeName() { const k = $.kind(this); return k === 1 ? this.tagName : k === 2 ? this.name : k === 4 ? '#cdata-section' : $.name(this); }
-  get baseURI() { const d = docOf(this); return d === G.document ? K.baseURL() : d.URL === 'about:blank' ? K.baseURL() : d.URL; }
+  get baseURI() {
+    const d = docOf(this);
+    if (d === G.document) return K.baseURL();
+    const own = d.URL === 'about:blank' ? K.baseURL() : d.URL;
+    const b = $.query(d, '*|base[href]', true).find(e => $.ns(e) === 0);
+    if (b) try { return new URL($.attr(b, 'href'), own).href; } catch {}
+    return own;
+  }
   get isConnected() { return $.connected(this); }
   get ownerDocument() { return $.kind(this) === 9 ? null : docOf(this); }
   getRootNode(opts) { let r = $.root(this); if (opts && opts.composed) while ($.kind(r) === 11 && $.hostOf(r)) r = $.root($.hostOf(r)); return r; }

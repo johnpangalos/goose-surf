@@ -940,7 +940,7 @@ const liveList = (proto, compute, names, owner) => {
     if (v !== seen) {
       items = compute();
       seen = v;
-      if (proto === NodeList.prototype || proto === HTMLCollection.prototype)
+      if (proto === NodeList.prototype || proto === HTMLCollection.prototype || proto === HTMLAllCollection.prototype)
         $.listSnapshot(t[SELF_LIST], items, t, liveHandler, v, owner || null);
     }
     return items;
@@ -960,11 +960,24 @@ class HTMLCollection {
   item(i) { need(1, arguments, "'item' on 'HTMLCollection'"); return itemsOf(this)[toULong(i)] || null; }
   namedItem(n) { need(1, arguments, "'namedItem' on 'HTMLCollection'"); return this[NAMES] ? this[NAMES].get(str(n)) : null; }
 }
+class HTMLAllCollection {
+  constructor() { illegal(); }
+  get length() { return itemsOf(this).length; }
+  item(n = undefined) {
+    if (n === undefined) return null;
+    n = str(n);
+    const i = indexKey(n);
+    if (i >= 0) return itemsOf(this)[i] || null;
+    return this[NAMES] ? this[NAMES].get(n) : null;
+  }
+  namedItem(n) { need(1, arguments, "'namedItem' on 'HTMLAllCollection'"); return this[NAMES] ? this[NAMES].get(str(n)) : null; }
+}
 const ARRAY = own({}, Array.prototype);
 for (const m of ['entries', 'keys', 'values', 'forEach']) Object.defineProperty(NodeList.prototype, m, { value: ARRAY[m] || Array.prototype[m], writable: true, configurable: true, enumerable: true });
-for (const C of [NodeList, HTMLCollection]) hide(C.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
+for (const C of [NodeList, HTMLCollection, HTMLAllCollection]) hide(C.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(NodeList, 'NodeList');
 tag(HTMLCollection, 'HTMLCollection');
+tag(HTMLAllCollection, 'HTMLAllCollection');
 // A list that stays as it is.
 const nodeList = a => $.list(a, NodeList.prototype);
 const liveNodes = (compute, owner) => liveList(NodeList.prototype, compute, null, owner);

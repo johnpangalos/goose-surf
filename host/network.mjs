@@ -243,8 +243,181 @@ const headerLookup = (list, name) => {
   return vals.length ? vals.join(', ') : null;
 };
 
+const parseNvs = raw => {
+  if (!raw || typeof raw !== 'string') return null;
+  let keyOrder = false, params = false, except = null;
+  let seenAny = false;
+  let i = 0;
+  const n = raw.length;
+  const skipWs = () => { while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i++; };
+  const readStr = () => {
+    if (raw[i] !== '"') return null;
+    i++;
+    let s = '';
+    while (i < n && raw[i] !== '"') {
+      if (raw[i] === '\\' && i + 1 < n) { i++; s += raw[i++]; }
+      else s += raw[i++];
+    }
+    if (i >= n) return null;
+    i++;
+    return s;
+  };
+  const readList = () => {
+    if (raw[i] !== '(') return null;
+    i++;
+    const items = [];
+    for (;;) {
+      skipWs();
+      if (i >= n) return null;
+      if (raw[i] === ')') { i++; return items; }
+      const s = readStr();
+      if (s === null) return null;
+      items.push(s);
+      if (i < n && raw[i] !== ')' && raw[i] !== ' ' && raw[i] !== '\t') return null;
+    }
+  };
+  while (i < n) {
+    skipWs();
+    if (i >= n) break;
+    const start = i;
+    while (i < n && /[a-z0-9_\-.*]/.test(raw[i])) i++;
+    const key = raw.slice(start, i);
+    if (!key) return null;
+    let val = true;
+    if (i < n && raw[i] === '=') {
+      i++;
+      if (raw[i] === '?') {
+        if (raw[i + 1] === '1') { val = true; i += 2; }
+        else if (raw[i + 1] === '0') { val = false; i += 2; }
+        else return null;
+      } else if (raw[i] === '(') {
+        val = readList();
+        if (val === null) return null;
+      } else return null;
+    }
+    // Skip any RFC 8941 parameters on member (e.g. ;foo=bar) or reject? Wait: ignore unknown keys.
+    skipWs();
+    if (i < n) {
+      if (raw[i] !== ',') return null;
+      i++;
+    }
+    if (key === 'key-order') {
+      if (typeof val !== 'boolean') return null;
+      keyOrder = val; seenAny = true;
+    } else if (key === 'params') {
+      if (typeof val !== 'boolean' && !Array.isArray(val)) return null;
+      params = val; seenAny = true;
+    } else if (key === 'except') {
+      if (!Array.isArray(val)) return null;
+      except = val; seenAny = true;
+    }
+  }
+  if (!seenAny) return null;
+  if (except !== null && params !== true) return null;
+  return { keyOrder, params, except };
+};
+const nvsBase = url => { const i = url.indexOf('?'); return i < 0 ? url : url.slice(0, i); };
+const nvsPairs = (url, nvs) => {
+  const i = url.indexOf('?');
+  if (i < 0) return [];
+  const raw = url.slice(i + 1);
+  if (!raw) return [];
+  const pairs = raw.split('&').map(part => {
+    const eq = part.indexOf('=');
+    const k = eq < 0 ? part : part.slice(0, eq);
+    const v = eq < 0 ? '' : part.slice(eq + 1);
+    const dk = (() => { try { return decodeURIComponent(k.replace(/\+/g, ' ')); } catch { return k; } })();
+    const dv = (() => { try { return decodeURIComponent(v.replace(/\+/g, ' ')); } catch { return v; } })();
+    return [dk, dv];
+  });
+  let kept;
+  if (nvs.params === true) {
+    const exc = new Set(nvs.except || []);
+    kept = pairs.filter(([k]) => exc.has(k));
+  } else if (Array.isArray(nvs.params)) {
+    const ign = new Set(nvs.params);
+    kept = pairs.filter(([k]) => !ign.has(k));
+  } else {
+    kept = pairs;
+  }
+  if (nvs.keyOrder) kept.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return kept;
+};
+const nvsMatches = (a, b, nvs) => {
+  if (nvsBase(a) !== nvsBase(b)) return false;
+  const pa = nvsPairs(a, nvs), pb = nvsPairs(b, nvs);
+  if (pa.length !== pb.length) return false;
+  for (let i = 0; i < pa.length; i++) if (pa[i][0] !== pb[i][0] || pa[i][1] !== pb[i][1]) return false;
+  return true;
+};
+const parseByteRange = raw => {
+  if (!raw) return null;
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(raw.trim());
+  if (!m || (!m[1] && !m[2])) return null;
+  if (!m[1]) return { suffix: Number(m[2]) };
+  const start = Number(m[1]), end = m[2] ? Number(m[2]) : null;
+  if (end !== null && end < start) return null;
+  return { start, end };
+};
+const parseContentRange = raw => {
+  if (!raw) return null;
+  const m = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(raw.trim());
+  if (!m) return null;
+  return { start: Number(m[1]), end: Number(m[2]), total: m[3] === '*' ? null : Number(m[3]) };
+};
+const sliceForRange = (entry, range) => {
+  if (entry.status === 200) {
+    const total = entry.bytes.length;
+    let s, e;
+    if (range.suffix !== undefined) {
+      if (range.suffix <= 0 || total === 0) return null;
+      s = Math.max(0, total - range.suffix);
+      e = total - 1;
+    } else {
+      s = range.start;
+      e = range.end === null ? total - 1 : Math.min(range.end, total - 1);
+      if (s >= total || s > e) return null;
+    }
+    const bytes = entry.bytes.subarray(s, e + 1);
+    const headers = entry.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+    headers.push(['content-range', `bytes ${s}-${e}/${total}`], ['content-length', String(bytes.length)]);
+    return { status: 206, statusText: 'Partial Content', headers, bytes, fromDiskCache: true };
+  }
+  if (entry.status === 206 && entry.contentRange) {
+    const { start: S, end: E, total: T } = entry.contentRange;
+    if (range.suffix !== undefined) {
+      if (T === null || E !== T - 1 || range.suffix <= 0 || range.suffix > entry.bytes.length) return null;
+      const bytes = entry.bytes.subarray(entry.bytes.length - range.suffix);
+      const s = T - range.suffix, e = T - 1;
+      const headers = entry.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+      headers.push(['content-range', `bytes ${s}-${e}/${T}`], ['content-length', String(bytes.length)]);
+      return { status: 206, statusText: 'Partial Content', headers, bytes, fromDiskCache: true };
+    }
+    const s = range.start, e = range.end;
+    if (s < S) return null;
+    if (e === null) {
+      if (T === null || E !== T - 1) return null;
+      const off = s - S;
+      if (off >= entry.bytes.length) return null;
+      const bytes = entry.bytes.subarray(off);
+      const headers = entry.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+      headers.push(['content-range', `bytes ${s}-${E}/${T}`], ['content-length', String(bytes.length)]);
+      return { status: 206, statusText: 'Partial Content', headers, bytes, fromDiskCache: true };
+    }
+    if (e > E) return null;
+    const off = s - S;
+    if (off >= entry.bytes.length) return null;
+    const bytes = entry.bytes.subarray(off, Math.min(e - S + 1, entry.bytes.length));
+    const headers = entry.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+    headers.push(['content-range', `bytes ${s}-${e}/${T ?? '*'}`], ['content-length', String(bytes.length)]);
+    return { status: 206, statusText: 'Partial Content', headers, bytes, fromDiskCache: true };
+  }
+  return null;
+};
+
 export class HttpCache {
-  #entries = new Map(); // url -> entry[] (variants by Vary)
+  #entries = new Map(); // url -> entry[] (variants by Vary/cred)
+  #byBase = new Map(); // base url -> Set<url> for No-Vary-Search entries
   #bytes = 0;
   #count = 0;
 
@@ -253,32 +426,82 @@ export class HttpCache {
     if (!list) return;
     for (const e of list) { this.#bytes -= e.bytes.length; this.#count--; }
     this.#entries.delete(key);
+    const b = nvsBase(key);
+    const set = this.#byBase.get(b);
+    if (set) { set.delete(key); if (!set.size) this.#byBase.delete(b); }
   }
-  clear() { this.#entries.clear(); this.#bytes = 0; this.#count = 0; }
+  clear() { this.#entries.clear(); this.#byBase.clear(); this.#bytes = 0; this.#count = 0; }
   clearOrigin(origin) {
     for (const [k] of [...this.#entries]) {
       try { if (new URL(k).origin === origin) this.#dropUrl(k); } catch {}
     }
   }
   invalidate(url) { this.#dropUrl(url); }
-  lookup(url, reqHeaders) {
-    const list = this.#entries.get(url);
-    if (!list) return null;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const entry = list[i];
-      if (entry.vary.every(([name, expected]) => (headerLookup(reqHeaders, name) ?? '') === expected))
-        return entry;
+  lookup(url, reqHeaders, cred = true) {
+    const matchList = list => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const entry = list[i];
+        if (entry.cred !== cred) continue;
+        if (entry.vary.every(([name, expected]) => (headerLookup(reqHeaders, name) ?? '') === expected))
+          return entry;
+      }
+      return null;
+    };
+    const exact = this.#entries.get(url);
+    if (exact) {
+      const hit = matchList(exact);
+      if (hit) return hit;
+    }
+    const candidates = this.#byBase.get(nvsBase(url));
+    if (candidates) {
+      for (const u of candidates) {
+        if (u === url) continue;
+        const list = this.#entries.get(u);
+        if (!list) continue;
+        for (let i = list.length - 1; i >= 0; i--) {
+          const entry = list[i];
+          if (entry.cred !== cred || !entry.nvs) continue;
+          if (!nvsMatches(entry.url, url, entry.nvs)) continue;
+          if (entry.vary.every(([name, expected]) => (headerLookup(reqHeaders, name) ?? '') === expected))
+            return entry;
+        }
+      }
     }
     return null;
   }
-  isFresh(entry, now = Date.now()) {
-    if (entry.noCache) return false;
-    const elapsed = Math.max(0, (now - entry.storedAt) / 1000) + entry.age;
-    if (entry.maxAge !== null) return elapsed < entry.maxAge;
-    if (entry.expiresLifetime !== null) return elapsed < entry.expiresLifetime;
-    return false;
+  elapsed(entry, now = Date.now()) {
+    return Math.max(0, (now - entry.storedAt) / 1000) + entry.age;
   }
-  store(url, status, statusText, resHeaders, reqHeaders, bytes) {
+  lifetime(entry) {
+    if (entry.maxAge !== null) return entry.maxAge;
+    if (entry.expiresLifetime !== null) return entry.expiresLifetime;
+    if (entry.heuristicLifetime !== null) return entry.heuristicLifetime;
+    return null;
+  }
+  isFresh(entry, reqCC = null, now = Date.now()) {
+    if (entry.noCache) return false;
+    const life = this.lifetime(entry);
+    if (life === null) return false;
+    const elapsed = this.elapsed(entry, now);
+    if (reqCC) {
+      const ma = typeof reqCC['max-age'] === 'string' && /^\d+$/.test(reqCC['max-age']) ? Number(reqCC['max-age']) : null;
+      const mf = typeof reqCC['min-fresh'] === 'string' && /^\d+$/.test(reqCC['min-fresh']) ? Number(reqCC['min-fresh']) : null;
+      const msRaw = reqCC['max-stale'];
+      const ms = msRaw === true ? true : (typeof msRaw === 'string' && /^\d+$/.test(msRaw) ? Number(msRaw) : null);
+      if (ma !== null && elapsed >= ma) return false;
+      if (mf !== null && elapsed + mf >= life) return false;
+      if (elapsed < life) return true;
+      return ms !== null && !entry.mustRevalidate && (ms === true || elapsed - life < ms);
+    }
+    return elapsed < life;
+  }
+  canSwr(entry, now = Date.now()) {
+    if (entry.noCache || entry.swr === null) return false;
+    const life = this.lifetime(entry);
+    if (life === null) return false;
+    return this.elapsed(entry, now) < life + entry.swr;
+  }
+  store(url, status, statusText, resHeaders, reqHeaders, bytes, cred = true, method = 'GET') {
     if (status === 304 || !bytes || bytes.length > CACHE_MAX_ITEM) return;
     const cc = parseCC(headerLookup(resHeaders, 'cache-control') || '');
     if (cc['no-store']) { this.#dropUrl(url); return; }
@@ -293,28 +516,39 @@ export class HttpCache {
     const dateRaw = headerLookup(resHeaders, 'date');
     const dateMs = dateRaw ? Date.parse(dateRaw) : NaN;
     const now = Date.now();
+    const refMs = Number.isFinite(dateMs) ? dateMs : now;
     let expiresLifetime = null;
     if (expiresRaw !== null) {
       const expMs = Date.parse(expiresRaw);
-      expiresLifetime = Number.isFinite(expMs) ? (expMs - (Number.isFinite(dateMs) ? dateMs : now)) / 1000 : 0;
+      expiresLifetime = Number.isFinite(expMs) ? (expMs - refMs) / 1000 : 0;
     }
     const ageRaw = headerLookup(resHeaders, 'age');
     const age = ageRaw && /^\d+$/.test(ageRaw.trim()) ? Number(ageRaw.trim()) : 0;
     const etag = headerLookup(resHeaders, 'etag');
     const lastModified = headerLookup(resHeaders, 'last-modified');
     const explicit = maxAge !== null || expiresLifetime !== null || cc.public || cc.private || cc['no-cache'] || etag || lastModified;
+    if (method !== 'GET' && maxAge === null && expiresLifetime === null) return;
     if (!CACHEABLE_STATUS.has(status) && !explicit) return;
     const noCache = !!cc['no-cache'] || (!headerLookup(resHeaders, 'cache-control') && /no-cache/i.test(headerLookup(resHeaders, 'pragma') || ''));
+    let heuristicLifetime = null;
+    if (maxAge === null && expiresLifetime === null && !noCache && lastModified && (CACHEABLE_STATUS.has(status) || cc.public)) {
+      const lmMs = Date.parse(lastModified);
+      if (Number.isFinite(lmMs) && lmMs < refMs) heuristicLifetime = ((refMs - lmMs) / 1000) * 0.1;
+    }
+    const swrRaw = cc['stale-while-revalidate'];
+    const swr = typeof swrRaw === 'string' && /^\d+$/.test(swrRaw) ? Number(swrRaw) : null;
+    const nvs = parseNvs(headerLookup(resHeaders, 'no-vary-search'));
+    const contentRange = status === 206 ? parseContentRange(headerLookup(resHeaders, 'content-range')) : null;
     const vary = varyNames.map(name => [name, headerLookup(reqHeaders, name) ?? '']);
     const entry = {
       url, status, statusText, headers: resHeaders.map(([k, v]) => [k, v]), bytes,
-      storedAt: now, age, maxAge, expiresLifetime, noCache,
-      mustRevalidate: !!cc['must-revalidate'], etag, lastModified, vary,
+      storedAt: now, age, maxAge, expiresLifetime, heuristicLifetime, swr, noCache,
+      mustRevalidate: !!cc['must-revalidate'], etag, lastModified, vary, cred, nvs, contentRange,
     };
     const list = this.#entries.get(url) ?? [];
-    // Replace only an existing variant with the same Vary signature.
-    const sig = JSON.stringify(vary);
-    const prevIdx = list.findIndex(e => JSON.stringify(e.vary) === sig);
+    // Replace only an existing variant with the same Vary + cred signature.
+    const sig = JSON.stringify([cred, vary]);
+    const prevIdx = list.findIndex(e => JSON.stringify([e.cred, e.vary]) === sig);
     if (prevIdx >= 0) {
       this.#bytes -= list[prevIdx].bytes.length;
       this.#count--;
@@ -323,6 +557,12 @@ export class HttpCache {
     list.push(entry);
     this.#entries.delete(url);
     this.#entries.set(url, list);
+    if (nvs) {
+      const b = nvsBase(url);
+      let set = this.#byBase.get(b);
+      if (!set) { set = new Set(); this.#byBase.set(b, set); }
+      set.add(url);
+    }
     this.#bytes += bytes.length;
     this.#count++;
     while (this.#count > CACHE_MAX_ENTRIES || this.#bytes > CACHE_MAX_BYTES) {
@@ -420,22 +660,22 @@ export class PageNetwork {
     if (current?.frame === frame) current.control.abort();
   }
   cancel(frame, except) {
-    for (const [id,r] of this.#inflight) if (r.frame === frame && id !== except) r.control.abort();
+    for (const [id,r] of this.#inflight) if (r.frame === frame && id !== except && !r.keepalive) r.control.abort();
   }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite }) {
+  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite, keepalive = false, bodySourceNull = false }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
     const critical = ['document','stylesheet','image','script','module','font'].includes(kind);
-    this.#inflight.set(id, { control, frame, critical, quiet: kind === 'eventsource' });
+    this.#inflight.set(id, { control, frame, critical, quiet: kind === 'eventsource', keepalive: !!keepalive });
     const type = TYPES[kind] ?? 'Other';
     const started = performance.now() / 1000;
     const quietSW = !!(frame.serviceWorker || bypassWorkers);
     const emitNet = (method, params) => { if (!quietSW) page.emit('Network', method, params); };
-    const fail = text => {
+    const fail = (text, blockedReason) => {
       if (!quietSW && text !== 'net::ERR_ABORTED') page.resourceError(url,id,text);
-      emitNet('Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED' });
+      emitNet('Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED', ...(blockedReason ? { blockedReason } : {}) });
       return { error: text };
     };
     // Both adapters track cancellation here, including when a native
@@ -448,7 +688,11 @@ export class PageNetwork {
       return fail('net::ERR_FAILED');
     };
     let tainted = false; // some hop left the page's origin
-    let sent = origin; // the Origin header's value
+    let navTainted = false; // some navigation hop left its originating origin
+    const reqOrigin = kind === 'document'
+      ? (frame.navigationSource && /^https?:/.test(frame.navigationSource) ? new URL(frame.navigationSource).origin : origin)
+      : (frame.opaque ? 'null' : origin);
+    let sent = reqOrigin; // the Origin header's value
     let pass = null; // the preflight that let this request through
     const forget = () => { for (const k of pass ? [...allowed.keys()] : []) if (k.startsWith(pass)) allowed.delete(k); };
     if (script && isBadPort(url)) return fail('net::ERR_UNSAFE_PORT');
@@ -469,6 +713,9 @@ export class PageNetwork {
         const from = kind === 'document' ? frame.navigationSource : (sourceSite || frame.site);
         const crossOrigin = kind !== 'document' && /^https?:$/.test(target.protocol) && target.origin !== origin;
         if (crossOrigin) tainted = true;
+        if (/^https?:$/.test(target.protocol) && reqOrigin && reqOrigin !== 'null' && target.origin !== reqOrigin) navTainted = true;
+        if (script && origin.startsWith('https:') && target.protocol === 'http:' && !isTrustworthy(target) && n > 0)
+          return fail('net::ERR_BLOCKED_BY_MIXED_CONTENT', 'mixed-content');
         if (fetchSite !== 'none' && /^https?:$/.test(target.protocol)) {
           if (!origin || origin === 'null') fetchSite = 'cross-site';
           else if (target.origin !== origin) fetchSite = fetchSite !== 'cross-site' && sameSiteOrigin(origin, target) ? 'same-site' : 'cross-site';
@@ -492,12 +739,24 @@ export class PageNetwork {
         if (cache === 'no-cache' && !h.has('cache-control')) h.set('cache-control', 'max-age=0');
         if (cache === 'no-store' || cache === 'reload') { if (!h.has('pragma')) h.set('pragma', 'no-cache'); if (!h.has('cache-control')) h.set('cache-control', 'no-cache'); }
         if (from && /^https?:/.test(from)) {
-          const r = referrer === '' ? null : refererFor(policy || frame.referrerPolicy, referrer && referrer !== 'about:client' ? referrer : from, target);
+          const rp = policy || frame.referrerPolicy;
+          const r = referrer === '' ? null : refererFor(rp, referrer && referrer !== 'about:client' ? referrer : from, target);
           if (r) h.set('referer', r);
           if (script) referrer = r ?? '';
-          if (method !== 'GET' && method !== 'HEAD') h.set('origin', kind !== 'document' && frame.opaque ? 'null' : new URL(from).origin);
+          if (method !== 'GET' && method !== 'HEAD') {
+            let origVal = sent;
+            const nonCors = kind === 'document' || mode !== 'cors';
+            if (nonCors) {
+              const downgrade = /^https:/.test(from) && target.protocol !== 'https:';
+              if (rp === 'no-referrer' || (rp === 'same-origin' && target.origin !== reqOrigin) ||
+                  ((rp === 'no-referrer-when-downgrade' || rp === 'strict-origin' || rp === 'strict-origin-when-cross-origin') && downgrade)) {
+                origVal = 'null';
+              }
+            }
+            h.set('origin', origVal);
+          }
         }
-        if (script && tainted && (mode !== 'no-cors' || (method !== 'GET' && method !== 'HEAD'))) h.set('origin', sent);
+        if (script && tainted && mode !== 'no-cors' && !h.has('origin')) h.set('origin', sent);
         if (referer) h.set('referer', referer);
         if (/^https?:$/.test(target.protocol) && isTrustworthy(target)) {
           h.set('sec-fetch-dest', kind === 'document' ? (frame.main ? 'document' : 'iframe') : kind === 'stylesheet' ? 'style' : script ? 'empty' : kind);
@@ -558,32 +817,56 @@ export class PageNetwork {
         const reqNoStore = !!reqCC['no-store'];
         const reqNoCache = !!reqCC['no-cache'] || reqCC['max-age'] === '0';
         const reqOnlyIfCached = !!reqCC['only-if-cached'];
+        const reqRangeRaw = headerLookup(request.headers, 'range');
+        const reqRange = parseByteRange(reqRangeRaw);
         const canUseCache = !response && httpCache && /^https?:$/.test(target.protocol) &&
           request.method === 'GET' && !this.cacheDisabled && !this.#intercepts.size && cache !== 'no-store' && cache !== 'reload' && !reqNoStore;
         const callerConditional = request.headers.some(([k]) => /^if-(modified-since|none-match|match|unmodified-since|range)$/i.test(k));
+        let partialBase = null;
         if (canUseCache) {
-          const cached = httpCache.lookup(request.url === hop ? bare : request.url, request.headers);
-          if (cache === 'only-if-cached' || reqOnlyIfCached) {
-            if (!cached) return fail('net::ERR_CACHE_MISS');
-            emitNet('Network.requestServedFromCache', { requestId: id });
-            response = { status: cached.status, statusText: cached.statusText, headers: cached.headers, bytes: cached.bytes, fromDiskCache: true };
-          } else if (cache === 'force-cache') {
-            if (cached) {
-              emitNet('Network.requestServedFromCache', { requestId: id });
-              response = { status: cached.status, statusText: cached.statusText, headers: cached.headers, bytes: cached.bytes, fromDiskCache: true };
+          const cached = httpCache.lookup(request.url === hop ? bare : request.url, request.headers, cookies);
+          const serveCached = entry => {
+            if (reqRange) {
+              const sliced = sliceForRange(entry, reqRange);
+              if (sliced) { emitNet('Network.requestServedFromCache', { requestId: id }); return sliced; }
+              return null;
             }
+            if (entry.status === 206) return null;
+            emitNet('Network.requestServedFromCache', { requestId: id });
+            return { status: entry.status, statusText: entry.statusText, headers: entry.headers, bytes: entry.bytes, fromDiskCache: true };
+          };
+          if (cache === 'only-if-cached' || reqOnlyIfCached) {
+            const served = cached ? serveCached(cached) : null;
+            if (!served) {
+              if (reqOnlyIfCached && cache !== 'only-if-cached') {
+                response = { status: 504, statusText: 'Gateway Timeout', headers: [], bytes: Buffer.alloc(0) };
+              } else return fail('net::ERR_CACHE_MISS');
+            } else response = served;
+          } else if (cache === 'force-cache') {
+            if (cached) response = serveCached(cached);
           } else if (cached && !callerConditional) {
-            if (cache === 'default' && !reqNoCache && httpCache.isFresh(cached)) {
-              emitNet('Network.requestServedFromCache', { requestId: id });
-              response = { status: cached.status, statusText: cached.statusText, headers: cached.headers, bytes: cached.bytes, fromDiskCache: true };
-            } else if (cached.etag || cached.lastModified) {
+            if (cache === 'default' && !reqNoCache && httpCache.isFresh(cached, reqCC)) {
+              response = serveCached(cached);
+              if (!response && !reqRange && cached.status === 206 && cached.contentRange &&
+                  cached.contentRange.start === 0 && (cached.contentRange.total === null || cached.contentRange.end < cached.contentRange.total - 1)) {
+                partialBase = cached;
+                request.headers.push(['range', `bytes=${cached.contentRange.end + 1}-`]);
+              }
+            } else if (cache === 'default' && !reqNoCache && httpCache.canSwr(cached)) {
+              response = serveCached(cached);
+              if (response) {
+                this.load(frame, { kind, url: bare, method: 'GET', headers, credentials, mode, cache: 'reload', bypassWorkers: true, sourceSite }).catch(() => {});
+              }
+            } else if (!reqRange && cached.status !== 206 && (cached.etag || cached.lastModified)) {
               revalidated = cached;
               if (cached.etag) request.headers.push(['if-none-match', cached.etag]);
               if (cached.lastModified) request.headers.push(['if-modified-since', cached.lastModified]);
             }
           }
         } else if (!response && (cache === 'only-if-cached' || reqOnlyIfCached)) {
-          return fail('net::ERR_CACHE_MISS');
+          if (reqOnlyIfCached && cache !== 'only-if-cached') {
+            response = { status: 504, statusText: 'Gateway Timeout', headers: [], bytes: Buffer.alloc(0) };
+          } else return fail('net::ERR_CACHE_MISS');
         }
         if (!response) {
           if (request.url !== hop && page.browser.blockRequest?.(request.url,type))
@@ -608,7 +891,9 @@ export class PageNetwork {
               };
               let ok;
               try {
-                ok = await fetch(preflightUrl, { method: 'OPTIONS', redirect: 'manual', signal: control.signal, headers: preflightHeaders });
+                ok = rawFetch && preflightTarget.hostname.endsWith('.')
+                  ? await rawFetch(preflightUrl, { method: 'OPTIONS', headers: Object.entries(preflightHeaders), signal: control.signal })
+                  : await fetch(preflightUrl, { method: 'OPTIONS', redirect: 'manual', signal: control.signal, headers: preflightHeaders });
                 await ok.body?.cancel();
               } catch (e) { return failed(e, true); }
               const say = k => ok.headers.get('access-control-' + k) ?? '';
@@ -638,7 +923,7 @@ export class PageNetwork {
             const doFetch = async () => {
               // Undici injects Pragma/Cache-Control: no-cache when conditional headers are present;
               // use rawFetch on Node for internal cache revalidation so wire headers stay exact.
-              if (rawFetch && (revalidated || needsRaw(outbound))) return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
+              if (rawFetch && (revalidated || target.hostname.endsWith('.') || needsRaw(outbound))) return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
               try {
                 return await fetching.run(wire, () => fetch(destination, {
                   method: request.method, headers: outbound, redirect: 'manual', signal: control.signal, body: reqBody,
@@ -739,7 +1024,7 @@ export class PageNetwork {
         };
         // Checks of a response from another origin, for the redirects too.
         const barred = async why => {
-          await response.stream?.body?.cancel();
+          if (response.stream?.body && !response.stream.body.locked) await response.stream.body.cancel().catch(() => {});
           emitNet('Network.responseReceived', { requestId: id, loaderId: frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
           return refuse(hop, why);
         };
@@ -751,11 +1036,16 @@ export class PageNetwork {
           const why = allow !== sent && !(allow === '*' && !include) ? `No matching 'Access-Control-Allow-Origin' header is present on the requested resource.` : include && get('access-control-allow-credentials') !== 'true' ? `The value of the 'Access-Control-Allow-Credentials' header in the response is '${get('access-control-allow-credentials')}' which must be 'true' when the request's credentials mode is 'include'.` : '';
           if (why) { forget(); return barred(why); }
         }
+        if (bodySourceNull && response.status === 401) {
+          await response.stream?.body?.cancel();
+          return fail('net::ERR_FAILED');
+        }
         const locations = response.headers.filter(([x]) => x.toLowerCase() === 'location');
         if ([301, 302, 303, 307, 308].includes(response.status) && locations.length && redirect !== 'manual') {
           await response.stream?.body?.cancel();
+          if (bodySourceNull && response.status !== 303) return fail('net::ERR_FAILED');
           if (httpCache && /^https?:$/.test(target.protocol) && request.method === 'GET' && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
-            httpCache.store(request.url === hop ? bare : request.url, response.status, response.statusText, response.headers, request.headers, Buffer.from('', 'latin1'));
+            httpCache.store(request.url === hop ? bare : request.url, response.status, response.statusText, response.headers, request.headers, Buffer.from('', 'latin1'), cookies);
           }
           if (redirect === 'error' || locations.length > 1) return fail('net::ERR_FAILED');
           const location = locations[0][1];
@@ -775,7 +1065,7 @@ export class PageNetwork {
             if (nextPolicy) policy = nextPolicy;
           }
           if (next.origin !== target.origin) crossed = true;
-          if (tainted && next.origin !== target.origin) sent = 'null';
+          if ((tainted || navTainted) && next.origin !== target.origin) sent = 'null';
           if (next.origin !== target.origin) headers = headers.filter(([k]) => !/^(authorization|proxy-authorization|cookie|host)$/i.test(k));
           if (kind === 'document' && frame.repeatsAncestor(next.href))
             return { ...fail('net::ERR_ABORTED'), repeated:true };
@@ -805,8 +1095,15 @@ export class PageNetwork {
           if (nosniff && (!mime || isOrbBlocklisted(mime))) return barred('ORB blocked opaque response with nosniff.');
           if (isOrbBlocklisted(mime)) orbSniff = true;
         }
-        const bufferBeforeStream = sri.length > 0 || orbSniff;
-        if (!bufferBeforeStream) emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
+        const bufferBeforeStream = sri.length > 0;
+        let orbPending = orbSniff;
+        let orbSent = false;
+        const emitReceived = () => {
+          if (orbSent) return;
+          orbSent = true;
+          emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
+        };
+        if (!bufferBeforeStream && !orbPending) emitReceived();
         if (!quietSW && response.status >= 400) page.resourceError(hop,id,
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
@@ -819,13 +1116,37 @@ export class PageNetwork {
         }
         const partial = progress && kind === 'document' && mime === 'text/html' && displayable(last);
         const streams = kind === 'eventsource' || stream;
-        if (streams && !bufferBeforeStream) part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
-        if (stream && !bufferBeforeStream && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
+        const sendStreamHead = () => part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
+        if (streams && !bufferBeforeStream && !orbPending) sendStreamHead();
+        if (stream && !bufferBeforeStream && !orbPending && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
         if (!bytes) {
           const parts = [];
           let size = 0;
+          const orbChunks = [];
+          let orbSize = 0;
+          let orbBlocked = false;
           try {
             if (response.stream.body) for await (const chunk of response.stream.body) {
+              if (orbPending) {
+                orbChunks.push(Buffer.from(chunk));
+                orbSize += chunk.length;
+                if (orbSize >= 1024) {
+                  const sniffBuf = Buffer.concat(orbChunks);
+                  if (!orbAllowsSniffedBody(sniffBuf, get('content-type'))) { orbBlocked = true; break; }
+                  orbPending = false;
+                  if (!bufferBeforeStream) {
+                    emitReceived();
+                    if (streams) {
+                      sendStreamHead();
+                      if (stream && sniffBuf.length) part({ more: true, chunk: sniffBuf.toString('latin1') });
+                    }
+                  }
+                  parts.push(sniffBuf);
+                  size += sniffBuf.length;
+                  orbChunks.length = 0;
+                }
+                continue;
+              }
               if (streams && !bufferBeforeStream) {
                 emitNet('Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: 0 });
                 part({ more: true, chunk: Buffer.from(chunk).toString('latin1') });
@@ -837,23 +1158,65 @@ export class PageNetwork {
               parts.push(chunk);
             }
           } catch (e) { return failed(e); }
+          if (orbBlocked) return barred('ORB blocked opaque response body.');
+          if (orbPending) {
+            const sniffBuf = Buffer.concat(orbChunks);
+            if (!orbAllowsSniffedBody(sniffBuf, get('content-type'))) return barred('ORB blocked opaque response body.');
+            orbPending = false;
+            if (!bufferBeforeStream) {
+              emitReceived();
+              if (streams) {
+                sendStreamHead();
+                if (stream && sniffBuf.length) part({ more: true, chunk: sniffBuf.toString('latin1') });
+              }
+            }
+            if (sniffBuf.length) parts.push(sniffBuf);
+          }
           bytes = Buffer.concat(parts);
+        } else if (orbPending) {
+          if (!orbAllowsSniffedBody(bytes, get('content-type'))) return barred('ORB blocked opaque response body.');
+          orbPending = false;
+          if (!bufferBeforeStream) {
+            emitReceived();
+            if (streams) {
+              sendStreamHead();
+              if (stream && bytes.length) part({ more: true, chunk: bytes.toString('latin1') });
+            }
+          }
         }
-        if (orbSniff && !orbAllowsSniffedBody(bytes, get('content-type'))) return barred('ORB blocked opaque response body.');
+        if (partialBase && response.status === 206) {
+          const cr = parseContentRange(get('content-range'));
+          if (cr && cr.start === partialBase.contentRange.end + 1 && (cr.total === null || cr.end === cr.total - 1)) {
+            bytes = Buffer.concat([partialBase.bytes, bytes]);
+            response.status = 200;
+            response.statusText = 'OK';
+            response.headers = response.headers.filter(([k]) => !/^(content-range|content-length)$/i.test(k));
+            response.headers.push(['content-length', String(bytes.length)]);
+            last.status = 200;
+            last.statusText = 'OK';
+            last.headers = response.headers.filter(([k]) => !/^set-cookie/i.test(k));
+          }
+        }
         if (sri.length && !verifyIntegrity(sri, bytes)) {
-          emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
+          emitReceived();
           return fail('net::ERR_FAILED');
         }
         if (bufferBeforeStream) {
-          emitNet('Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
+          emitReceived();
           if (streams) {
-            part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
+            sendStreamHead();
             if (stream && bytes.length) part({ more: true, chunk: bytes.toString('latin1') });
           }
         }
         if (!quietSW) this.#remember(id, bytes, mime);
-        if (httpCache && /^https?:$/.test(target.protocol) && request.method === 'GET' && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
-          httpCache.store(request.url === hop ? bare : request.url, response.status, response.statusText, response.headers, request.headers, bytes);
+        const destUrl = request.url === hop ? bare : request.url;
+        const canStorePost = (request.method === 'POST' || request.method === 'PATCH') && response.status < 400 && (() => {
+          const cl = headerLookup(response.headers, 'content-location');
+          if (!cl) return false;
+          try { return new URL(cl, destUrl).href === destUrl; } catch { return false; }
+        })();
+        if (httpCache && /^https?:$/.test(target.protocol) && (request.method === 'GET' || canStorePost) && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
+          httpCache.store(destUrl, response.status, response.statusText, response.headers, request.headers, bytes, cookies, request.method);
         }
         // Streams already reported each decoded chunk. Report encoded
         // bytes once, at EOF, when the complete wire count is available.
