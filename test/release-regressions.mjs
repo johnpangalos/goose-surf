@@ -119,6 +119,46 @@ try {
   assert.deepEqual(values, ['1970-01-01T02:00:00+02:00[+02:00]', '1969-12-31T19:00:00-05:00[America/New_York]',
     '2025-01-01T12:34:56.123456789+00:00[+00:00]', 'RangeError', 'islamic-civil', true, 'TypeError', 'abc', 2, 1, [30,10]]);
   console.log('Temporal, cross-frame receivers, iterators, modules and IDB passed');
+  const styles = await page.evaluate(() => {
+    const sheet = document.createElement('style');
+    sheet.textContent = 'div { margin-left:7px }';
+    document.head.append(sheet);
+    const el = document.createElement('div');
+    document.body.append(el);
+    el.style.cssText = 'margin: var(--gap); --gap:20px';
+    el.style.removeProperty('margin-left');
+    const margins = () => [getComputedStyle(el).marginLeft, getComputedStyle(el).marginTop];
+    const first = margins();
+    el.style.setProperty('--gap','10px 20px 30px 40px');
+    return [first,margins(),el.getAttribute('style').includes('revert-layer')];
+  });
+  assert.deepEqual(styles, [['7px','20px'],['7px','10px'],false]);
+  const tracks = await page.evaluate(async () => {
+    const el = document.createElement('track');
+    const video = document.createElement('video');
+    document.body.append(video);
+    video.append(el);
+    const load = text => new Promise((resolve, reject) => {
+      el.onload = resolve;
+      el.onerror = () => reject(new Error('Failed to load text track'));
+      el.src = 'data:text/vtt,' + encodeURIComponent('WEBVTT\n\n00:00.000 --> 00:01.000\n' + text + '\n');
+      el.track.mode = 'hidden';
+    });
+    await load('first');
+    const old = el.track.cues[0];
+    el.track.mode = 'disabled';
+    await load('second');
+    return [old.track === null, el.track.cues.length, el.track.cues[0].text];
+  });
+  assert.deepEqual(tracks, [true,1,'second']);
+  const decoded = await page.evaluate(() => new Promise((resolve,reject) => {
+    const code = 'postMessage(new FileReaderSync().readAsText(new Blob([new Uint8Array([255,254,65,0])])));';
+    const worker = new Worker(URL.createObjectURL(new Blob([code], {type:'text/javascript'})));
+    worker.onmessage = e => { worker.terminate(); resolve(e.data); };
+    worker.onerror = e => reject(new Error(e.message));
+  }));
+  assert.equal(decoded,'A');
+  console.log('CSS shorthand removal, timed text replacement and worker decoding passed');
   await page.focus('input');
   await page.keyboard.type('ab');
   await page.keyboard.press('ArrowLeft');

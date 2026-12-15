@@ -278,7 +278,7 @@ const oneLine = (map, cascade, hint) => {
     if (e && !e.from) return `${declaredName(hint)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`;
   }
   for (const [l, e] of map) {
-    if (e.from) return cascade ? '' : `${declaredName(l)}: ${e.v}${e.imp ? ' !important' : ''};`;
+    if (e.from) return cascade ? lines(map, true).join(' ') : `${declaredName(l)}: ${e.v}${e.imp ? ' !important' : ''};`;
     if (oneLong.has(l)) return lines(map, cascade).join(' ');
     return `${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`;
   }
@@ -291,8 +291,8 @@ const lines = (map, cascade) => {
   if (map._size === size && map[cacheKey]) return map[cacheKey];
   if (size === 1) {
     for (const [l, e] of map) {
-      if (e.from) { map._size = 1; return map[cacheKey] = cascade ? [] : [`${declaredName(l)}: ${e.v}${e.imp ? ' !important' : ''};`]; }
-      if (!oneLong.has(l)) { map._size = 1; return map[cacheKey] = [`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`]; }
+      if (e.from && !cascade) { map._size = 1; return map[cacheKey] = [`${declaredName(l)}: ${e.v}${e.imp ? ' !important' : ''};`]; }
+      if (!e.from && !oneLong.has(l)) { map._size = 1; return map[cacheKey] = [`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`]; }
     }
   }
   const all = map.get('all');
@@ -320,7 +320,15 @@ const lines = (map, cascade) => {
         if (e.from) {
           if (!seenFrom.has(e.from)) {
             seenFrom.add(e.from);
-            items.push([e.from.seq || 0, `${e.from.p}: ${e.from.exact || e.from.text}${e.imp ? ' !important' : ''};`]);
+            // Resolve var() as a shorthand, but let lower rules supply
+            // any longhand removed from the declaration block. Keep
+            // these internal resets out of the public CSSOM text.
+            const priority = e.imp ? ' !important' : '';
+            let text = `${e.from.p}: ${e.from.exact || e.from.text}${priority};`;
+            for (const prop of SHORTS.get(e.from.p).longs) {
+              if (!map.has(prop)) text += ` ${prop}: revert-layer${priority};`;
+            }
+            items.push([e.from.seq || 0, text]);
           }
           continue;
         }
