@@ -305,7 +305,17 @@ K.focus = (n, o) => {
   if (isRadio(n)) radioFocusHistory.set(n, ++radioFocusSerial);
   if (K.frameKey(n)) K.focusFrame(n);
   else if (!switchWindow && (K.inFrame || K.frameCount())) $.post('focus', '{}');
-  if (isEditable(n)) hide(n, FOCUSV, n.value);
+  if (isEditable(n)) {
+    hide(n, FOCUSV, n.value);
+    if (selecting) {
+      selecting = null;
+      const p = $.parent(n);
+      if (p && $.root(p) === document) {
+        const idx = $.kids(p, false).indexOf(n);
+        if (idx >= 0) selectFrom(theSelection, p, idx, p, idx);
+      }
+    }
+  }
   else if (!o?.mouse && richHost(n)) {
     const cur = selRange0();
     if (!cur || !$.contains(n, cur.startContainer)) placeCaretStart(n);
@@ -802,6 +812,8 @@ const editControl = (n, s, e, text, inputType, data, fromExec = false) => {
   hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
   caret(n, s + text.length);
   revealCaret(n, s + text.length);
+  const inLight = $.root(n) === document;
+  queueTask(() => { fire(inLight ? n : document, new Event('selectionchange', { bubbles: inLight })); });
   fire(n, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
   return true;
 };
@@ -1038,7 +1050,7 @@ const defaultKey = p => {
     else if (k === 'End') { const e = !mod && $.name(n) === 'textarea' ? v.indexOf('\n', head) : -1; to = e < 0 ? v.length : e; }
     else if (k === 'ArrowUp' || k === 'ArrowDown') { const ls = v.lastIndexOf('\n', head - 1) + 1; if (k === 'ArrowUp') { if (ls === 0) to = 0; else { const ps = v.lastIndexOf('\n', ls - 2) + 1; to = Math.min(ps + head - ls, ls - 1); } } else { const le = v.indexOf('\n', head); if (le < 0) to = v.length; else { const ne = v.indexOf('\n', le + 1); to = Math.min(le + 1 + head - ls, ne < 0 ? v.length : ne); } } }
     else if (!(p.modifiers & 8) && r.start !== r.end) to = fwd ? r.end : r.start;
-    else if (p.modifiers & 2) { to = head; if (fwd) { while (to < v.length && /\s/.test(v[to])) to++; while (to < v.length && !/\s/.test(v[to])) to++; } else { while (to > 0 && /\s/.test(v[to - 1])) to--; while (to > 0 && !/\s/.test(v[to - 1])) to--; } }
+    else if (p.modifiers & 2) { to = K.wordStep ? K.wordStep(v, head, fwd) : head; }
     else to = Math.max(0, Math.min(v.length, head + (fwd ? 1 : -1)));
     if (p.modifiers & 8) hide(n, SELR, { start: Math.min(anchor, to), end: Math.max(anchor, to), dir: to < anchor ? 'backward' : 'forward' }); else caret(n, to);
     $.touch();
@@ -1413,14 +1425,12 @@ const press = (t, f, p, n) => {
   }
   if (!fire(at[0], new Event('selectstart', { bubbles: true, cancelable: true, composed: true }))) return;
   if (more && selRange0()) theSelection.extend(at[0], at[1]);
-  else if (n === 2) { const [a, z] = wordAt(at[0], at[1]); selectFrom(theSelection, at[0], a, at[0], z); }
+  else if (n === 2) { const [a, z] = wordAt(at[0], at[1]); selectFrom(theSelection, at[0], a, at[0], z); theSelection[SEL].dir = 'none'; }
   else if (n >= 3) {
     let b = $.parent(at[0]);
     while ($.parent(b) && $.kind($.parent(b)) === 1 && /^(inline|contents)$/.test($.style(b, 'display'))) b = $.parent(b);
-    const r = new Range();
-    r.selectNodeContents(b);
-    const l = rangeTexts(r);
-    if (l.length) selectFrom(theSelection, l[0][0], 0, l[l.length - 1][0], l[l.length - 1][2]);
+    selectFrom(theSelection, b, 0, b, $.kids(b, false).length);
+    theSelection[SEL].dir = 'none';
   } else selectFrom(theSelection, at[0], at[1], at[0], at[1]);
   selecting = { host };
 };

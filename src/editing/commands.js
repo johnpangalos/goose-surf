@@ -741,6 +741,7 @@ function isEditingHost(node) {
     return node
         && isHtmlElement(node)
         && (node.contentEditable == "true"
+        || node.contentEditable == "plaintext-only"
         || (node.parentNode
         && node.parentNode.nodeType == Node.DOCUMENT_NODE
         && node.parentNode.designMode == "on"));
@@ -6603,7 +6604,7 @@ commands["delete"] = {
 //@{
 // "A formattable block name is "address", "dd", "div", "dt", "h1", "h2", "h3",
 // "h4", "h5", "h6", "p", or "pre"."
-var formattableBlockNames = ["address", "dd", "div", "dt", "h1", "h2", "h3",
+var formattableBlockNames = ["address", "blockquote", "dd", "div", "dt", "h1", "h2", "h3",
     "h4", "h5", "h6", "p", "pre"];
 
 commands.formatblock = {
@@ -7460,6 +7461,33 @@ commands.insertlinebreak = {
             getSelection().collapse(newNode, newOffset);
             getActiveRange().setStart(newNode, newOffset);
             getActiveRange().setEnd(newNode, newOffset);
+        }
+
+        // In plaintext-only hosts with preformatted white-space, prefer a
+        // literal linefeed over <br> while preserving a trailing padding <br>
+        // when the newline ends an empty last line.
+        var hostEl = getEditingHostOf(getActiveRange().startContainer);
+        var styleEl = getActiveRange().startContainer.nodeType == Node.ELEMENT_NODE
+            ? getActiveRange().startContainer
+            : getActiveRange().startContainer.parentNode;
+        var wsStyle = styleEl ? getComputedStyle(styleEl).whiteSpace : "";
+        if (hostEl && hostEl.contentEditable == "plaintext-only"
+        && (wsStyle == "pre" || wsStyle == "pre-wrap" || wsStyle == "pre-line" || wsStyle == "break-spaces")) {
+            var r0 = getActiveRange();
+            var c0 = r0.startContainer, o0 = r0.startOffset;
+            if (c0.nodeType == Node.TEXT_NODE) {
+                c0.insertData(o0, "\n");
+                getSelection().collapse(c0, o0 + 1);
+                getActiveRange().setStart(c0, o0 + 1);
+                getActiveRange().setEnd(c0, o0 + 1);
+            } else {
+                var nl = document.createTextNode("\n");
+                r0.insertNode(nl);
+                getSelection().collapse(nl, 1);
+                getActiveRange().setStart(nl, 1);
+                getActiveRange().setEnd(nl, 1);
+            }
+            return true;
         }
 
         // "Let br be the result of calling createElement("br") on the context

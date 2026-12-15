@@ -58,7 +58,19 @@ const compound = (T, i, o) => {
       if (!c || c.w || (c.t !== 'i' && c.t !== 'f')) return null;
       const p = el || (c.t === 'i' && OLD.has(c.l)) ? pseudoElement(c, o) : pseudoClass(c, o, pe);
       if (p === null) return null;
-      if (el || (c.t === 'i' && OLD.has(c.l))) { if (o.noPseudo) return null; if (pe && (pe === '::column' ? p !== '::scroll-marker' : pe.startsWith('::view-transition') || !/^::(marker|before|after|first-letter|first-line|placeholder|column)$/.test(p))) return null; pe = p; }
+      if (el || (c.t === 'i' && OLD.has(c.l))) {
+        if (o.noPseudo) return null;
+        if (pe) {
+          const okPair = pe.startsWith('::part(') ? (!p.startsWith('::part(') && !p.startsWith('::slotted('))
+            : pe.startsWith('::slotted(') ? /^::(before|after|marker|placeholder|file-selector-button|first-line|first-letter|selection|target-text|spelling-error|grammar-error|search-text|highlight\()/.test(p)
+            : (pe === '::before' || pe === '::after') ? (p === '::marker' || p === '::column')
+            : (pe === '::column' || pe === '::before::column' || pe === '::after::column') ? p === '::scroll-marker'
+            : pe === '::details-content' ? (p === '::before' || p === '::after')
+            : false;
+          if (!okPair) return null;
+        }
+        pe = p;
+      }
       s += p; n++; i = at;
       continue;
     }
@@ -109,7 +121,7 @@ const AFTER_PE = (pe, l) => {
   if (n === 'part') return !/^(first|last|only|nth|empty$|root$|host|has$|slotted|scope$)/.test(l);
   if (n.startsWith('view-transition')) return l === 'only-child' && pe.includes('(');
   if (n === 'selection') return l === 'window-inactive';
-  if (n === 'search-text') return l === 'current';
+  if (n === 'search-text') return l === 'current' || l === 'not';
   if (/^scroll-(marker|button)/.test(n)) return /^(hover|active|focus|focus-visible|focus-within|enabled|disabled|target-current|target-before|target-after)$/.test(l);
   if (n === 'picker' && l === 'popover-open') return false;
   return /^(-webkit-.*|file-selector-button|placeholder|details-content|picker|picker-icon|checkmark|cue)$/.test(n) && /^(hover|active|focus|focus-visible|focus-within|enabled|disabled|state|window-inactive|horizontal|vertical|is|where|not|past|future|popover-open|open)$/.test(l);
@@ -126,7 +138,7 @@ const pseudoClass = (c, o, pe) => {
     case 'host': case 'host-context': { const r = compound(c.a, 0, { ...inner, simple: true }); a = r && r[1] === c.a.length ? r[0] : null; break; }
     case 'lang': { const p = splitComma(c.a); if (p.every(x => x.length === 1 && (x[0].t === 'i' || x[0].t === 's'))) a = p.map(x => (x[0].t === 'i' ? idText(x[0].v) : strText(x[0].v))).join(', '); break; }
     case 'dir': a = c.a.length === 1 && c.a[0].t === 'i' ? c.a[0].l : null; break;
-    case 'state': case 'current': a = c.l === 'state' ? (c.a.length === 1 ? words(c.a, 1) : null) : list(c.a, inner); break;
+    case 'state': case 'current': a = c.l === 'state' ? (c.a.length === 1 ? words(c.a, 1) : null) : pe === '::search-text' ? null : list(c.a, inner); break;
     case 'active-view-transition-type': { const p = splitComma(c.a); if (p.every(x => x.length === 1 && x[0].t === 'i')) a = p.map(x => idText(x[0].v)).join(', '); break; }
     case 'heading': { const p = splitComma(c.a); if (p.every(x => x.length === 1 && x[0].t === 'n' && x[0].int)) a = p.map(x => x[0].n).join(', '); break; }
     default: if (NTH.has(c.l)) a = nth(c.a);

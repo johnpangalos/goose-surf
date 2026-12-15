@@ -312,7 +312,7 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
         || str_eq_ascii(es, n, "autofill") || str_eq_ascii(es, n, "playing") || str_eq_ascii(es, n, "paused") { return PS_NEVER; }
     if str_eq_ascii(es, n, "tool-form-active") || str_eq_ascii(es, n, "tool-submit-active") { return PS_TOOL; }
     if str_eq_ascii(es, n, "target") { return PS_TARGET; }
-    if str_eq_ascii(es, n, "target-within") || str_eq_ascii(es, n, "picture-in-picture") { return PS_NEVER; }
+    if str_eq_ascii(es, n, "target-within") || str_eq_ascii(es, n, "picture-in-picture") || str_eq_ascii(es, n, "current") { return PS_NEVER; }
     return -1;
 }
 fn is_pseudo_el(es: const Es&, n: i64) -> bool {
@@ -323,10 +323,12 @@ fn is_pseudo_el(es: const Es&, n: i64) -> bool {
 fn sel_after_pe(es: const Es&, pe: i64, c: i64) -> bool {
     if str_eq_ascii(es, pe, "picker") && str_eq_ascii(es, c, "popover-open") { return false; }
     if str_eq_ascii(es, pe, "part") || pe_starts(es, pe, "-webkit-") || pe_starts(es, pe, "scroll-") || pe_starts(es, pe, "picker") { return true; }
-    if str_eq_ascii(es, pe, "file-selector-button") || str_eq_ascii(es, pe, "placeholder") || str_eq_ascii(es, pe, "details-content") || str_eq_ascii(es, pe, "checkmark") || str_eq_ascii(es, pe, "cue") { return true; }
+    if str_eq_ascii(es, pe, "file-selector-button") || str_eq_ascii(es, pe, "placeholder") || str_eq_ascii(es, pe, "details-content") || str_eq_ascii(es, pe, "checkmark") || str_eq_ascii(es, pe, "cue") {
+        return str_eq_ascii(es, c, "hover") || str_eq_ascii(es, c, "active") || str_eq_ascii(es, c, "focus") || str_eq_ascii(es, c, "focus-visible") || str_eq_ascii(es, c, "focus-within") || str_eq_ascii(es, c, "enabled") || str_eq_ascii(es, c, "disabled") || str_eq_ascii(es, c, "state") || str_eq_ascii(es, c, "window-inactive") || str_eq_ascii(es, c, "horizontal") || str_eq_ascii(es, c, "vertical") || str_eq_ascii(es, c, "is") || str_eq_ascii(es, c, "where") || str_eq_ascii(es, c, "not") || str_eq_ascii(es, c, "past") || str_eq_ascii(es, c, "future") || str_eq_ascii(es, c, "popover-open") || str_eq_ascii(es, c, "open");
+    }
     if pe_starts(es, pe, "view-transition-") { return str_eq_ascii(es, c, "only-child"); }
     if str_eq_ascii(es, pe, "selection") { return str_eq_ascii(es, c, "window-inactive"); }
-    return str_eq_ascii(es, pe, "search-text") && str_eq_ascii(es, c, "current");
+    return str_eq_ascii(es, pe, "search-text") && (str_eq_ascii(es, c, "current") || str_eq_ascii(es, c, "not"));
 }
 fn pe_starts(es: const Es&, s: i64, t: const u8[:]) -> bool {
     let x = es.strs[s];
@@ -626,7 +628,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 let func = sp_unit(es, sp, 0) == '(';
                 if func { sp.pos += 1; }
                 if comb == 's' && !dbl && !is_pseudo_el(es, nm) { sp.err = true; return -1; }
-                if pe >= 0 && !dbl && !sel_after_pe(es, pe, nm) { if func { sp_skip_paren(es, sp); } sp.err = true; return -1; }
+                if pe >= 0 && !dbl && (!sel_after_pe(es, pe, nm) || (func && str_eq_ascii(es, nm, "current"))) { if func { sp_skip_paren(es, sp); } sp.err = true; return -1; }
                 let pe_col = pe >= 0 && (str_eq_ascii(es, pe, "column") || str_eq_ascii(es, pe, "before::column") || str_eq_ascii(es, pe, "after::column"));
                 if pe >= 0 && dbl && (str_eq_ascii(es, nm, "column") && pe != W_BEFORE && pe != W_AFTER || pe_col && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
                 let part = dbl && func && str_eq_ascii(es, nm, "part");
@@ -679,6 +681,10 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }
                     if pe >= 0 {
+                        let ok_pair = ((pe == W_BEFORE || pe == W_AFTER) && (str_eq_ascii(es, nm, "marker") || str_eq_ascii(es, nm, "column"))) ||
+                            ((str_eq_ascii(es, pe, "column") || str_eq_ascii(es, pe, "before::column") || str_eq_ascii(es, pe, "after::column")) && str_eq_ascii(es, nm, "scroll-marker")) ||
+                            (str_eq_ascii(es, pe, "details-content") && (nm == W_BEFORE || nm == W_AFTER));
+                        if !ok_pair { sp.err = true; return -1; }
                         let u0 = es.units.len;
                         units_add(es, pe);
                         units_ascii(es, "::");

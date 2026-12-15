@@ -5332,7 +5332,7 @@ fn highlight_style(es: Es&, st: i64, pe: i64) -> HighlightStyle {
     let key = (st << 32) + pe;
     let had = dict_or(es.hi_cached, key, -1);
     if had >= 0 { return es.hi_styles[had]; }
-    let any = if str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") { pe } else { atom(es, "highlight") };
+    let any = if str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") || str_eq_ascii(es, pe, "search-text") || str_eq_ascii(es, pe, "spelling-error") || str_eq_ascii(es, pe, "grammar-error") { pe } else { atom(es, "highlight") };
     if es.rule_stale { css_index(es); }
     if dict_or(es.rule_pes, any, 0) == 0 && dict_or(es.rule_pes, pe, 0) == 0 { return HighlightStyle {}; }
     let mark = es.hi_walk.len;

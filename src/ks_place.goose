@@ -3033,6 +3033,13 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
     let d = es.nodes[n];
     if is_text(d.kind) {
         if st < 0 || s_kw(es, st, X_VISIBILITY) != W_VISIBLE { return; }
+        if es.inner_sel && s_kw(es, st, X_USER_SELECT) == W_NONE {
+            let s = es.strs[d.data];
+            var has_vis = false;
+            for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { has_vis = true; break; } }
+            if has_vis && t.space { inner_flush(es, t); es.units.push(32); t.space = false; }
+            return;
+        }
         let keep = !ws_collapses(es, st);
         let lines = s_kw(es, st, X_WHITE_SPACE) == W_PRE_LINE;
         let tt = s_kw(es, st, X_TEXT_TRANSFORM);
@@ -3071,7 +3078,7 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         if d.style < 0 { return; }
         kst = d.style;
         let disp = s_kw(es, kst, X_DISPLAY);
-        if disp == W_NONE { return; }
+        if disp == W_NONE || s_kw(es, kst, X_CONTENT_VISIBILITY) == W_HIDDEN { return; }
         if d.ns == 0 {
             if d.name == A_BR && es.inner_sel { t.nl += 1; t.space = false; return; }
             if d.name == A_BR { inner_flush(es, t); es.units.push(10); t.space = false; t.any = true; return; }
@@ -3435,8 +3442,12 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     let st = es.nodes[n].style;
     if st < 0 { return -1; }
     if pe >= 0 && es.strs[pe].len > 0 {
-        if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") {
-            var name = if str_eq_ascii(es, pe, "target-text") { atom(es, "target-text") } else { atom(es, "selection") };
+        if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") || str_eq_ascii(es, pe, "search-text") || str_eq_ascii(es, pe, "spelling-error") || str_eq_ascii(es, pe, "grammar-error") {
+            var name = if str_eq_ascii(es, pe, "target-text") { atom(es, "target-text") }
+                else if str_eq_ascii(es, pe, "search-text") { atom(es, "search-text") }
+                else if str_eq_ascii(es, pe, "spelling-error") { atom(es, "spelling-error") }
+                else if str_eq_ascii(es, pe, "grammar-error") { atom(es, "grammar-error") }
+                else { atom(es, "selection") };
             if pe_starts(es, pe, "highlight(") {
                 let t = es.strs[pe];
                 var sp = SelP { pos: t.start + 10, end: t.start + t.len };

@@ -953,7 +953,8 @@ const selected = (s, r, back, ends) => {
   st.r = r;
   st.inlinePosition = null;
   st.back = !!back;
-  st.dir = r ? (back ? 'backward' : 'forward') : 'none';
+  st.cross = !!(ends && $.root(ends[0]) !== $.root(ends[2]));
+  st.dir = r && !r.collapsed ? (back ? 'backward' : 'forward') : 'none';
   if (ends) [c.sc, c.so, c.ec, c.eo] = ends;
   else if (r) { const p = r[R]; c.sc = p.sc; c.so = p.so; c.ec = p.ec; c.eo = p.eo; } else { c.sc = c.ec = null; }
   // Track the composed selection endpoints with the same weak records
@@ -1128,13 +1129,32 @@ const expandRange = (range, unit) => {
   const first = runPoint(run, a, false), last = runPoint(run, b, true);
   if (first && last) setBoundary(range, first[0], first[1], last[0], last[1]);
 };
-const runWord = (run, p, forward) => {
-  const s = run.text, ws = i => /\s/.test(s[i]);
-  if (forward) { while (p < s.length && ws(p)) p++; while (p < s.length && !ws(p)) p++; return p; }
-  while (p > 0 && ws(p - 1)) p--;
-  while (p > 0 && !ws(p - 1)) p--;
+const charScriptClass = ch => {
+  if (!ch || /\s/.test(ch)) return 0;
+  const cp = ch.codePointAt(0);
+  if ((cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x3130 && cp <= 0x318f) || (cp >= 0xac00 && cp <= 0xd7af)) return 2;
+  if ((cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x4e00 && cp <= 0x9fff)) return 3;
+  if (/[A-Za-z0-9_]/.test(ch)) return 1;
+  return 4;
+};
+const wordStep = (s, p, forward) => {
+  if (forward) {
+    while (p < s.length && charScriptClass(s[p]) === 0) p++;
+    if (p < s.length) {
+      const cls = charScriptClass(s[p]);
+      while (p < s.length && charScriptClass(s[p]) === cls) p++;
+    }
+    return p;
+  }
+  while (p > 0 && charScriptClass(s[p - 1]) === 0) p--;
+  if (p > 0) {
+    const cls = charScriptClass(s[p - 1]);
+    while (p > 0 && charScriptClass(s[p - 1]) === cls) p--;
+  }
   return p;
 };
+K.wordStep = wordStep;
+const runWord = (run, p, forward) => wordStep(run.text, p, forward);
 const directionAt = n => { for (; n; n = $.parent(n)) if ($.kind(n) === 1) return $.style(n, 'direction'); return 'ltr'; };
 // Where a caret is: its left, top and height.
 const caretPlace = (n, o) => {
@@ -1235,8 +1255,8 @@ class Selection {
   get isCollapsed() { const r = selRange0(isSelection(this)); return !r || r.collapsed; }
   get rangeCount() { return selRange0(isSelection(this)) ? 1 : 0; }
   get type() { const r = selRange0(isSelection(this)); return r ? (r.collapsed ? 'Caret' : 'Range') : 'None'; }
-  get direction() { return selRange0(isSelection(this)) ? this[SEL].dir : 'none'; }
-  getRangeAt(i) { isSelection(this); need(1, arguments, "'getRangeAt' on 'Selection'"); const r = selRange0(this); if (toULong(i) !== 0 || !r) fail('IndexSizeError', `Failed to execute 'getRangeAt' on 'Selection': ${i} is not a valid index.`); return r; }
+  get direction() { const r = selRange0(isSelection(this)); return r && !r.collapsed ? this[SEL].dir : 'none'; }
+  getRangeAt(i) { isSelection(this); need(1, arguments, "'getRangeAt' on 'Selection'"); const r = selRange0(this); if (toULong(i) !== 0 || !r || this[SEL].cross) fail('IndexSizeError', `Failed to execute 'getRangeAt' on 'Selection': ${i} is not a valid index.`); return r; }
   addRange(r) { isSelection(this); need(1, arguments, "'addRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'."); if (!selRange0(this) && ours(r.startContainer)) selected(this, r); }
   removeRange(r) { isSelection(this); need(1, arguments, "'removeRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'."); if (selRange0(this) !== r) fail('NotFoundError', 'The given range isn\'t in document.'); selected(this, null); }
   removeAllRanges() { selected(isSelection(this), null); }
