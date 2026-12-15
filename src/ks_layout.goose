@@ -705,8 +705,8 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_FLEX { k = BX_FLEX; }
     else if d == W_INLINE_FLEX { k = BX_FLEX; inl = true; }
     else if d == W_WEBKIT_BOX || d == W_INLINE_WEBKIT_BOX { if line_clamp(es, st) == 0 { k = BX_FLEX; } inl = d == W_INLINE_WEBKIT_BOX; }
-    else if d == W_GRID { k = BX_GRID; }
-    else if d == W_INLINE_GRID { k = BX_GRID; inl = true; }
+    else if d == W_GRID || d == W_GRID_LANES { k = BX_GRID; }
+    else if d == W_INLINE_GRID || d == W_INLINE_GRID_LANES { k = BX_GRID; inl = true; }
     else if d == W_TABLE { k = BX_TABLE; }
     else if d == W_INLINE_TABLE { k = BX_TABLE; inl = true; }
     else if d == W_TABLE_ROW { k = BX_ROW; }
@@ -1003,7 +1003,7 @@ recursive fn holds_block(es: const Es&, b: i64) -> bool {
 // Settle what kind of content a finished box has, wrapping stray children.
 fn box_fixup(es: Es&, b: i64) {
     let k = es.boxes[b].kind;
-    if k == BX_BLOCK && !es.any_letter {
+    if k == BX_BLOCK && !es.any_letter && dict_or(es.rule_pes, atom(es, "first-line"), 0) == 0 {
         var any_tbl = false;
         var blk = false;
         var c = es.boxes[b].first;
@@ -1046,6 +1046,11 @@ fn box_fixup(es: Es&, b: i64) {
     if k == BX_BLOCK {
         wrap_parts(es, b);
         if es.any_letter { first_letter(es, b); }
+        let fl_pe = atom(es, "first-line");
+        if dict_or(es.rule_pes, fl_pe, 0) != 0 && !es.boxes[b].anon && es.boxes[b].node >= 0 && es.boxes[b].st >= 0 {
+            let fst = style_pseudo(es, es.boxes[b].st, es.boxes[b].node, fl_pe, false);
+            if fst >= 0 { es.b_ext[bx_ext_at(es, b)].fl_st = fst as i32; }
+        }
         box_fixup_block(es, b);
         return;
     }
@@ -1901,6 +1906,11 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         }
         let mx = width_prop(es, b, X_MAX_WIDTH, -1.0);
         if mx >= 0.0 { lo = min(lo, mx); hi = min(hi, mx); }
+        else if !free && vmax.k == CV_KW && (vmax.s == W_MIN_CONTENT || vmax.s == W_MAX_CONTENT) {
+            let a, z = intrinsic_free(es, b);
+            let lim = if vmax.s == W_MIN_CONTENT { a } else { z };
+            lo = min(lo, lim); hi = min(hi, lim);
+        }
         else if !free && vmax.k == CV_SIZE && vmax.b >= 0.0 {
             let a, z = intrinsic_free(es, b);
             let l1, h1 = sized_contributions(es, b, vmax, a, z);
@@ -1908,6 +1918,11 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         }
         let mn = width_prop(es, b, X_MIN_WIDTH, -1.0);
         if mn >= 0.0 { lo = max(lo, mn); hi = max(hi, mn); }
+        else if !free && vmin.k == CV_KW && (vmin.s == W_MIN_CONTENT || vmin.s == W_MAX_CONTENT) {
+            let a, z = intrinsic_free(es, b);
+            let lim = if vmin.s == W_MIN_CONTENT { a } else { z };
+            lo = max(lo, lim); hi = max(hi, lim);
+        }
         else if !free && vmin.k == CV_SIZE && vmin.b >= 0.0 {
             let a, z = intrinsic_free(es, b);
             let l1, h1 = sized_contributions(es, b, vmin, a, z);
@@ -2147,7 +2162,7 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     let li = es.boxes[b].lay;
     if li >= 0 {
         let bl = es.b_lay[li];
-        if (bfc || es.flow_reuse) && bl.lw == bw && bl.lh == bh && bl.lc == cbh { if es.boxes[b].pct { es.pct_miss += 1; } return; }
+        if (bfc || es.flow_reuse) && bl.lw == bw && bl.lh == bh && bl.lc == cbh && b != es.pad_shim_box { if es.boxes[b].pct { es.pct_miss += 1; } return; }
         // A one-line block with a fixed origin only changes its right edge.
         if es.flow_reuse && bl.line_fit >= 0.0 && bw >= bl.line_fit && bl.lh == bh && bl.lc == cbh {
             es.boxes[b].w = bw;
@@ -2257,6 +2272,10 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     var legend_at: i64 = -1;
     if legend >= 0 { lay_legend(es, b, legend, bw); legend_at = box_unlink(es, b, legend); }
     else if leg > 0.0 { bx_set_bt(es, b, bx_bt(es, b) - (leg)); bx_set_leg(es, b, 0.0); bx_set_leg_off(es, b, 0.0); }
+    if b == es.pad_shim_box && (es.pad_shim_top != 0.0 || es.pad_shim_bot != 0.0) {
+        bx_set_pt(es, b, bx_pt(es, b) + es.pad_shim_top);
+        bx_set_pb(es, b, bx_pb(es, b) + es.pad_shim_bot);
+    }
     let ve = vedge(es, b);
     var cw = max(0.0, bw - hedge(es, b));
     if kind == BX_REPL {
@@ -2394,7 +2413,10 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     // The table fixes the physical column width. For an orthogonal
     // cell this is the logical height, so a tall line may overflow it.
     else if !anon && kind == BX_BLOCK && b != es.axis_box && b != es.horizontal_root && is_cell(es, b) { h = max(h, content + ve); }
-    else if by_ratio && content + ve > h + 0.001 && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO && s_kw(es, st, X_OVERFLOW_Y) == W_VISIBLE { h = clamp_h(es, b, content + ve, cbh); }
+    else if by_ratio && content + ve > h + 0.001 && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO && s_kw(es, st, X_OVERFLOW_Y) == W_VISIBLE {
+        h = clamp_h(es, b, content + ve, cbh);
+        if kind == BX_GRID && h > ch + ve + 0.001 { let _g2 = lay_grid(es, b, cw, max(0.0, h - ve)); }
+    }
     es.boxes[b].h = h;
     // a button centres its content
     if !anon && node >= 0 && es.nodes[node].name == A_BUTTON && es.nodes[node].ns == 0 && kind == BX_BLOCK {
@@ -2403,7 +2425,17 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     else if !anon && kind == BX_BLOCK && (fl & LF_NO_ALIGN_CONTENT) == 0 && s_kw(es, st, X_DISPLAY) != W_TABLE_CELL {
         // align-content in a block
-        let ac = s_kw(es, st, X_ALIGN_CONTENT);
+        var ac = s_kw(es, st, X_ALIGN_CONTENT);
+        if es.axis_box >= 0 {
+            let wm = sv(es, st, X_WRITING_MODE);
+            if wm.a >= 1.0 {
+                let axis = writing_axis(es.axis_styles[(wm.a as! i64) - 1].mode.s);
+                if axis != 0 && (axis > 0) != es.axis_lr {
+                    if ac == W_BASELINE { ac = W_LAST_BASELINE; }
+                    else if ac == W_LAST_BASELINE { ac = W_BASELINE; }
+                }
+            }
+        }
         if ac == W_NORMAL || ac == W_STRETCH || ac == W_START || ac == W_FLEX_START || ac == W_BASELINE || ac == W_SPACE_BETWEEN { return; }
         let room = h - ve - content;
         // Block content overflows toward the end unless the author
@@ -3051,6 +3083,17 @@ fn fixed_run(es: Es&, b: i64, first: i64, end: i64) -> bool {
     }
     return true;
 }
+fn first_line_style(es: const Es&, b: i64) -> i64 {
+    var cur = b;
+    while cur >= 0 {
+        let x = es.boxes[cur];
+        if x.kind == BX_BLOCK && x.ext >= 0 && es.b_ext[x.ext].fl_st >= 0 { return es.b_ext[x.ext].fl_st as i64; }
+        let p = x.parent;
+        if p < 0 || es.boxes[p].kind != BX_BLOCK || es.boxes[p].inl || es.boxes[p].first != cur { break; }
+        cur = p;
+    }
+    return -1;
+}
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
 fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let end0 = es.items.len;
@@ -3101,6 +3144,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     }
     var lined = false;   // has there been a line, and how far down does what's in it reach, from where the next starts
     var ruled = 0.0;
+    let fl_st = first_line_style(es, b);
+    var fl_done = fl_st < 0;
     let st_vals = if st >= 0 { es.styles[st].values } else { -1 };
     while p < end {
         if es.clamp == 0 { es.clamp_over = true; }
@@ -3413,7 +3458,12 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in om..es.opens.len { let o = es.opens[j]; inline_frag(es, o.box, x0 + o.x, x0 + cx, y0 + base + o.shift, o.cont, true); }
         }
         if !blank {
-            let baseline = if es.axis_lr { y0 + y + d } else { y0 + base };
+            if !fl_done {
+                for fi in lf..es.frags.len { if es.frags[fi].k == 1 { es.frags[fi].st = fl_st as i32; } }
+                fl_done = true;
+            }
+            let central = es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;
+            let baseline = if central { y0 + y + (a + d) / 2.0 } else if es.axis_lr { y0 + y + d } else { y0 + base };
             if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, baseline); }
             bx_set_b1(es, b, baseline);
         }
@@ -3691,7 +3741,11 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64 {
         if b1 < 0.0 {
             if !es.axis_sideways && text_orientation(es, st) >= 0 { up = full / 2.0 + (asc - desc) / 2.0; }
         }
-        else if es.axis_lr && (!scrolls || kind == BX_REPL) { up = full - up; }
+        else {
+            let central = !es.axis_sideways && text_orientation(es, st) >= 0;
+            if es.axis_lr && (!scrolls || kind == BX_REPL) { up = full - up; }
+            if central && (!scrolls || kind == BX_REPL) { up += (asc - desc) / 2.0; }
+        }
     }
     if (fl & LF_VA_BASELINE) == 0 {
         let v = sv(es, st, X_VERTICAL_ALIGN);

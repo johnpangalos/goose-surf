@@ -495,8 +495,13 @@ struct CssScope { start: i32, end: i32, up: i32, owner: i32 }
 // A custom property registered by @property or by script (syntax and initial
 // value are strings; -1 for none), and where in es.cvars its initial value is.
 struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
+struct CssFuncParam { name: i64, syntax: i64, def: i64 }
+struct CssFunc { name: i64, p0: i64, pn: i64, ret_syntax: i64, body: i64, media: i64 = -1, layer: i64 = -1 }
+struct CssFnLocal { name: i64, raw: i64, val: i64, syntax: i64, init_val: i64, state: u8 = 0, is_param: bool = false, has_local: bool = false, taint: bool = false, image_taint: bool = false, unit_deps: u8 = 0 }
+struct CssFnFrame { func_idx: i64, def_root: i64, loc0: i64, locn: i64, parent_frame: i64 = -1, cyclic: bool = false }
+struct CssDep { kind: u8, id: i64 }
 struct CssFontRule { offset: i64, layer: i64, media: i64 }
-struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0 }
+struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0 }
 struct ActRule { rule: i32, origin: i32, root: i32 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
@@ -591,7 +596,8 @@ struct BoxExt {
     cont: f64 = 0.0,          // how tall what is in it is
     sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
     ostx: i32 = -1, osty: i32 = -1,   // what scrolls it along each axis
-    stx: i32 = -1, sty: i32 = -1,     // what scrolls its contents along each axis
+    stx: i32 = -1, sty: i32 = -1,     // what scrolls it along each axis
+    fl_st: i32 = -1,                  // ::first-line style, or -1
 }
 struct LBox {
     node: i32 = -1, st: i32 = -1,
@@ -622,7 +628,7 @@ struct LBox {
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct HighlightSpan { pe: i64, lo: i64, hi: i64, next: i64 }
 struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false }
-struct Frag { k: u8, box: i32, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
+struct Frag { k: u8, box: i32, st: i32 = -1, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
 struct ColLine { y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
 struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
@@ -650,10 +656,10 @@ struct GTrack {
     mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0,
     fit: f64 = -1.0, gb: f64 = 0.0, afit: bool = false, gone: bool = false, grow: bool = false, on: bool = false, plan: f64 = 0.0, inc: f64 = 0.0,
 }
-struct GItem { projected_line: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
+struct GItem { projected_line: f64 = -1.0, known_h: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, cbase_row: bool = false, cbase_col: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
 // A grid with its parent's tracks: how many columns and rows of it (0: its own), where they
 // start, the parent's names of them (es.gn from n0 up to n1), and the sizes, in es.sub_at, or -1.
-struct SubGrid { projected: i64 = -1, cross: bool = false, back_c: bool = false, back_r: bool = false, cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1 }
+struct SubGrid { projected: i64 = -1, cross: bool = false, back_c: bool = false, back_r: bool = false, cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1, cgap: f64 = 0.0, rgap: f64 = 0.0 }
 struct GName { col: bool, line: i64, name: i64, area: bool = false }
 struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 // A laid out grid's tracks: their sizes in es.gsz from `at` (rows from `rat`).
@@ -1179,7 +1185,9 @@ root struct Es {
     // registered custom properties: those read, the places of those in effect,
     // those script registers, and what counts
     css_regs: CssReg[>..] = [], reg_use: i64[>..] = [], reg_js: CssReg[>..] = [], regs: CssReg[>..] = [], reg_at: dictionary<i64, i64> = dictionary<i64, i64> {}, reg_st: i64 = -1,
-    cvstack: i64[>..] = [],
+    css_funcs: CssFunc[>..] = [], css_fparams: CssFuncParam[>..] = [], func_use: i64[>..] = [], func_roots: i64[>..] = [], funcs: dictionary<i64, i64> = dictionary<i64, i64> {},
+    fn_frames: CssFnFrame[>..] = [], fn_locals: CssFnLocal[>..] = [], fn_frame: i64 = -1, fn_scope: i64 = -1, re_resolving_font_vars: bool = false,
+    dep_stack: CssDep[>..] = [],
     attr_chain: i64[>..] = [], attr_cycle: i64 = -1,
     sub_units: u8 = 0, sub_image: bool = false,
     cvup: i64 = -1,
@@ -1258,7 +1266,7 @@ root struct Es {
     gi: GItem[>..] = [],
     gn: GName[>..] = [], gn_at: i64 = -1, gn_col: bool = false,
     gar: GArea[>..] = [],
-    gstack: i64[>..] = [], ih: f64 = -1.0, gap_px: u8[>..] = [], free_box: i64 = -1, grid_of: i64 = -1, grid_in: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
+    gstack: i64[>..] = [], ih: f64 = -1.0, gap_px: u8[>..] = [], free_box: i64 = -1, grid_of: i64 = -1, grid_in: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, pad_shim_box: i64 = -1, pad_shim_top: f64 = 0.0, pad_shim_bot: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
     gocc: i64[>..] = [],
     clips: Clip[>..] = [],
     dl: DItem[>..] = [],

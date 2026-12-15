@@ -112,7 +112,7 @@ fn units_have(es: const Es&, lo: i64, hi: i64, w: const u8[:]) -> bool {
     }
     return false;
 }
-fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
+recursive fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
     var sp = SelP { pos: lo, end: hi };
     sp_ws(es, sp);
     let save = sp.pos;
@@ -160,10 +160,11 @@ fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
         sp = SelP { pos: es.strs[full].start, end: es.strs[full].start + es.strs[full].len };
     }
     let saved = es.sub_node;
+    let saved_mq = es.mq_node;
     es.sub_node = p;
     es.mq_node = p;
     let r = css_media_cond(es, sp);
-    es.mq_node = -1;
+    es.mq_node = saved_mq;
     es.sub_node = saved;
     return r == 1;
 }
@@ -187,6 +188,15 @@ fn cq_has(es: const Es&, name: const u16[:]) -> f64, bool {
 // A style range compares dimensions, not the serialized values. Bare
 // custom property names are operands but don't become variables in calc().
 recursive fn cq_value(es: Es&, ctx: CssCond, name: i64) -> i64 {
+    let fidx, lidx = css_fn_find_local(es, es.fn_frame, name);
+    if lidx >= 0 {
+        if es.fn_locals[lidx].state < 3 { css_fn_resolve_local(es, fidx, lidx, ctx.vars, ctx.known); }
+        if es.fn_locals[lidx].state != 3 { return -1; }
+        es.sub_units |= es.fn_locals[lidx].unit_deps;
+        if es.fn_locals[lidx].taint { es.sub_taint = true; }
+        if es.fn_locals[lidx].image_taint { es.sub_image = true; }
+        return es.fn_locals[lidx].val;
+    }
     let slot = css_var_at(es, ctx.vars, name);
     if slot < 0 { return -1; }
     if !ctx.known && es.cvars[slot].how < 3 { css_var_resolve(es, slot, ctx.vars); }
@@ -322,7 +332,28 @@ recursive fn cq_style(es: Es&, lo: i64, hi: i64, ctx: CssCond) -> i64 {
     if w < 0 { return 2; }
     let nm = es.strs[w];
     if nm.len < 3 || es.units[nm.start] as i64 != '-' || es.units[nm.start + 1] as i64 != '-' { return 2; }
+    let fidx, lidx = css_fn_find_local(es, es.fn_frame, w);
     let have = cq_value(es, ctx, w);
+    if lidx >= 0 {
+        let loc = es.fn_locals[lidx];
+        if sp.pos >= hi { return css_yes(have >= 0); }
+        if sp_unit(es, sp, 0) != ':' { return 2; }
+        let text = css_text(es, sp.pos + 1, hi);
+        let full = css_subst(es, text, ctx.vars, ctx.known);
+        if full < 0 { return 0; }
+        var a = intern(es, str_trim(es, full, true, true));
+        if css_reverts(a) { return 0; }
+        if a == W_INITIAL { a = loc.init_val; }
+        else if a == W_UNSET { a = -1; }
+        else if a == W_INHERIT { a = css_fn_lookup_parent_var(es, es.fn_frames[fidx].parent_frame, w, ctx.vars, ctx.known); }
+        else if loc.syntax >= 0 {
+            a = css_type_value(es, ctx.st, a, loc.syntax);
+            if a < 0 { return 0; }
+        }
+        if a < 0 || have < 0 { return css_yes(a == have); }
+        let b = str_trim(es, have, true, true);
+        return css_yes(str_eq(es, a, b));
+    }
     let reg = dict_or(es.reg_at, w, -1);
     var initial: i64 = -1;
     if reg >= 0 && es.regs[reg].slot >= 0 { initial = es.cvars[es.regs[reg].slot].val; }

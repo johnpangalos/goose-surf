@@ -266,7 +266,7 @@ const supportsText = (text, rule) => {
     if (t.l === 'font-tech') return t.a.length === 1 && /^(features-opentype|color-colrv0|variations|color-svg|features-aat)$/.test(t.a[0].l);
     if (t.l === 'font-format') return t.a.length === 1 && /^(opentype|truetype|woff)$/.test(t.a[0].l);
     if (t.l === 'named-feature') return t.a.length === 1 && t.a[0].t === 'i' && t.a[0].l === 'single-axis-scroll-container';
-    if (t.l === 'at-rule') return t.a.length >= 1 && t.a[0].t === '@' && /^(media|supports|import|font-face|keyframes|layer|namespace|page|container|property)$/.test(t.a[0].l);
+    if (t.l === 'at-rule') return t.a.length >= 1 && t.a[0].t === '@' && /^(media|supports|import|font-face|keyframes|layer|namespace|page|container|property|function)$/.test(t.a[0].l);
     return false;
   };
   const cond = T => {
@@ -435,6 +435,22 @@ class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU]
 tag(CSSViewTransitionRule, 'CSSViewTransitionRule');
 class CSSFontFaceDescriptors extends CSSStyleDeclaration {}
 tag(CSSFontFaceDescriptors, 'CSSFontFaceDescriptors');
+class CSSFunctionDescriptors extends CSSStyleDeclaration {
+  get result() { return this.getPropertyValue('result'); }
+  set result(v) { this.setProperty('result', str(v)); }
+}
+tag(CSSFunctionDescriptors, 'CSSFunctionDescriptors');
+class CSSFunctionDeclarations extends CSSRule {
+  get style() { return this[RU].style(); }
+  set style(v) { this[RU].style().cssText = v; }
+}
+tag(CSSFunctionDeclarations, 'CSSFunctionDeclarations');
+class CSSFunctionRule extends CSSGroupingRule {
+  get name() { return this[RU].name; }
+  get returnType() { return this[RU].returnType; }
+  getParameters() { return this[RU].params.map(p => (p.defaultValue !== undefined ? { name: p.name, type: p.type, defaultValue: p.defaultValue } : { name: p.name, type: p.type })); }
+}
+tag(CSSFunctionRule, 'CSSFunctionRule');
 
 const newRule = (C, data) => { const r = Object.create(C.prototype); hide(r, RU, data); return r; };
 // The declarations of a rule: read when wanted.
@@ -474,6 +490,66 @@ const oneRule = (text, parent, sheet) => {
   return null;
 };
 const inStyle = p => { for (; p; p = p[RU].parent) if (p instanceof CSSStyleRule || p instanceof CSSScopeRule) return true; return false; };
+const inFunction = p => { for (; p; p = p[RU].parent) if (p instanceof CSSFunctionRule) return true; return false; };
+const fnDescClean = map => {
+  const out = new Map();
+  for (const [k, v] of map) if (!v.imp && (k === 'result' || k.startsWith('--'))) out.set(k, v);
+  return out;
+};
+const fnDescRead = text => {
+  const out = new Map();
+  DECLS.split(text, (n, v, imp) => {
+    if (imp) return;
+    const key = n.startsWith('--') ? n : lc(n);
+    if (key !== 'result' && !key.startsWith('--')) return;
+    const val = CSSP.customText(v);
+    if (val === null) return;
+    out.delete(key);
+    out.set(key, { v: val, imp: false, from: null });
+  });
+  return out;
+};
+const fnDeclsRule = (map, parent) => {
+  const r = newRule(CSSFunctionDeclarations, { parent, sheet: null, decls: map, text() { return [...this.decls].map(([k, v]) => `${k.startsWith('--') ? CSSV.idText(k) : k}: ${v.v};`).join(' '); } });
+  const d = r[RU];
+  let s = null;
+  const name = k => { const n = k.startsWith('--') ? k : kebab(k); return n === 'result' || n.startsWith('--') ? n : null; };
+  d.style = () => s || (s = makeStyle({
+    rule: r, name, names: () => [...d.decls.keys()],
+    get: p => d.decls.get(p)?.v || '',
+    priority: () => '',
+    text: () => [...d.decls].map(([k, v]) => `${k.startsWith('--') ? CSSV.idText(k) : k}: ${v.v};`).join(' '),
+    set(p, v, imp) {
+      if (imp) return;
+      if (v === '') { if (!d.decls.delete(p)) return; }
+      else { const x = CSSP.customText(v); if (x === null) return; d.decls.delete(p); d.decls.set(p, { v: x, imp: false, from: null }); }
+      ruleChanged(r);
+    },
+    setText(t) { d.decls = fnDescRead(t); ruleChanged(r); },
+  }, CSSFunctionDescriptors));
+  return r;
+};
+const funcBody = (r, text) => {
+  const rules = [];
+  let map = new Map();
+  const flush = () => { if (map.size) { rules.push(fnDeclsRule(map, r)); map = new Map(); } };
+  DECLS.split(text, (n, v, imp) => {
+    if (imp) return;
+    const key = n.startsWith('--') ? n : lc(n);
+    if (key !== 'result' && !key.startsWith('--')) return;
+    const val = CSSP.customText(v);
+    if (val === null) return;
+    map.delete(key);
+    map.set(key, { v: val, imp: false, from: null });
+  }, (head, body) => {
+    const x = makeRule(head.trim(), body, r, null, rules);
+    if (!x) return;
+    flush();
+    rules.push(x);
+  });
+  flush();
+  r[RU].rules = rules;
+};
 const nestedDecls = (map, parent) => { const r = newRule(CSSNestedDeclarations, { parent, sheet: null, text() { return DECLS.lines(this.decls).join(' '); } }); declared(r, map); return r; };
 // What a style rule (or a grouping rule inside one) holds: its own
 // declarations, then rules.
@@ -535,7 +611,7 @@ const FACE = { 'font-family': '<family-string> | <family-idents>', src: '<any>',
 const SYMBOL = '[ <string> | <image> | <custom-ident> ]';
 const DESCRIPTORS = {
   'font-face': FACE,
-  'counter-style': { system: 'cyclic | numeric | alphabetic | symbolic | additive | fixed <integer>? | extends <custom-ident>', symbols: SYMBOL + '+', 'additive-symbols': `[ <integer [0,∞]> && ${SYMBOL} ]#`, negative: SYMBOL + '{1,2}', prefix: SYMBOL, suffix: SYMBOL, range: 'auto | [ [ <integer> | infinite ]{2} ]#', pad: `<integer [0,∞]> && ${SYMBOL}`, 'speak-as': 'auto | bullets | numbers | words | spell-out | <custom-ident>', fallback: '<custom-ident>' },
+  'counter-style': { system: 'cyclic | numeric | alphabetic | symbolic | additive | fixed <integer>? | extends <custom-ident>', symbols: SYMBOL + '+', 'additive-symbols': `[ <integer [0,∞]> && ${SYMBOL} ]#`, negative: '[ <string> | <custom-ident> ]{1,2}', prefix: SYMBOL, suffix: SYMBOL, range: 'auto | [ [ <integer> | infinite ]{2} ]#', pad: `<integer [0,∞]> && ${SYMBOL}`, 'speak-as': 'auto | bullets | numbers | words | spell-out | <custom-ident>', fallback: '<custom-ident>' },
   property: { syntax: '<string>', inherits: 'true | false', 'initial-value': '<any>' },
   'font-palette-values': { 'font-family': '[ <family-string> | <family-idents> ]#', 'base-palette': 'light | dark | <integer [0,∞]>', 'override-colors': '[ <integer [0,∞]> <color> ]#' },
   'view-transition': { navigation: 'auto | none', types: 'none | <custom-ident>+' },
@@ -596,10 +672,126 @@ const descStyle = (r, kind, map) => {
 };
 const MARGINS = /^(top|bottom)-(left-corner|left|center|right|right-corner)$|^(left|right)-(top|middle|bottom)$/;
 const layerName = T => { let o = ''; if (!T.length) return null; for (let i = 0; i < T.length; i++) { const t = T[i]; if (i % 2 ? t.t !== 'c' || t.v !== '.' || t.w : t.t !== 'i' || (i && t.w) || CSSV.WIDE.has(t.l)) return null; o += i % 2 ? '.' : CSSV.idText(t.v); } return T.length % 2 ? o : null; };
+const SYNTAX_TYPES = new Set(['angle', 'color', 'custom-ident', 'image', 'integer', 'length', 'length-percentage', 'number', 'percentage', 'resolution', 'string', 'time', 'url', 'transform-function', 'transform-list']);
+const syntaxGrammar = comp => {
+  const m = /^<([^>]+)>([+#])?$/.exec(comp);
+  if (!m) {
+    const m2 = /^(.+?)([+#])?$/.exec(comp);
+    return m2[2] ? `${m2[1]}${m2[2]}` : m2[1];
+  }
+  const base = m[1] === 'transform-function' ? '<transform-fn>' : m[1] === 'transform-list' ? '<transform-fn>+' : `<${m[1]}>`;
+  return m[2] ? `${base}${m[2]}` : base;
+};
+const parseSyntaxComponent = (T, i) => {
+  const t = T[i];
+  if (!t) return null;
+  let core = null, next = i, isTransformList = false;
+  if (t.t === 'c' && t.v === '<') {
+    const a = T[i + 1], b = T[i + 2];
+    if (!a || a.t !== 'i' || a.w || !b || b.t !== 'c' || b.v !== '>' || b.w || !SYNTAX_TYPES.has(a.l)) return null;
+    core = `<${a.l}>`;
+    isTransformList = a.l === 'transform-list';
+    next = i + 3;
+  } else if (t.t === 'i') {
+    if (CSSV.WIDE.has(t.l) || t.l === 'default') return null;
+    core = CSSV.idText(t.v);
+    next = i + 1;
+  } else return null;
+  const mult = T[next];
+  if (mult && mult.t === 'c' && (mult.v === '+' || mult.v === '#') && !mult.w) {
+    if (isTransformList) return null;
+    return [core + mult.v, next + 1];
+  }
+  return [core, next];
+};
+const parseCssType = (T, i) => {
+  const t = T[i];
+  if (!t) return null;
+  if (t.t === 'f' && t.l === 'type') {
+    const a = t.a;
+    if (!a.length || a.open) return null;
+    if (a.length === 1 && a[0].t === 'c' && a[0].v === '*') return ['*', i + 1, false];
+    const parts = [];
+    let j = 0;
+    while (j < a.length) {
+      const c = parseSyntaxComponent(a, j);
+      if (!c) return null;
+      parts.push(c[0]);
+      j = c[1];
+      if (j < a.length) {
+        if (a[j].t !== 'c' || a[j].v !== '|') return null;
+        j++;
+        if (j >= a.length) return null;
+      }
+    }
+    return [parts.join(' | '), i + 1, parts.length > 1];
+  }
+  const c = parseSyntaxComponent(T, i);
+  return c ? [c[0], c[1], false] : null;
+};
+const hasBadToken = T => T.open || T.some(t => t.t === '!' || (t.a && hasBadToken(t.a)));
+const validateTypedDefault = (typeStr, valTokens) => {
+  if (typeStr === '*') return true;
+  if (valTokens.length === 1 && valTokens[0].t === 'i' && CSSV.WIDE.has(valTokens[0].l)) return true;
+  if (CSSP.substitutes(valTokens)) return true;
+  const parts = typeStr.split(' | ');
+  for (const p of parts) {
+    if (p.startsWith('<')) {
+      const m = CSSV.matchAll(CSSV.compile(syntaxGrammar(p)), valTokens);
+      if (m) return true;
+    } else {
+      const mult = p.endsWith('+') || p.endsWith('#') ? p.slice(-1) : '';
+      const rawId = mult ? p.slice(0, -1) : p;
+      const idTok = CSSV.tokenize(rawId);
+      const want = idTok.length === 1 && idTok[0].t === 'i' ? idTok[0].v : rawId;
+      if (!mult) { if (valTokens.length === 1 && valTokens[0].t === 'i' && valTokens[0].v === want) return true; }
+      else if (mult === '+') { if (valTokens.length >= 1 && valTokens.every(x => x.t === 'i' && x.v === want)) return true; }
+      else { const chunks = CSSV.splitComma(valTokens); if (chunks.length >= 1 && chunks.every(c => c.length === 1 && c[0].t === 'i' && c[0].v === want)) return true; }
+    }
+  }
+  return false;
+};
+const parseFunctionPrelude = (T, prelude) => {
+  if (!T.length || T[0].t !== 'f' || !T[0].v.startsWith('--') || T[0].v.length <= 2 || T[0].a.open) return null;
+  const fnName = T[0].v;
+  const params = [];
+  if (T[0].a.length) {
+    if (hasBadToken(T[0].a)) return null;
+    const chunks = CSSV.splitComma(T[0].a);
+    for (const ch of chunks) {
+      if (!ch.length || ch[0].t !== 'i' || !ch[0].v.startsWith('--') || ch[0].v.length <= 2) return null;
+      const pname = ch[0].v;
+      let j = 1, ptype = '*', wrapped = false, defaultValue;
+      if (j < ch.length && !(ch[j].t === 'c' && ch[j].v === ':')) {
+        const parsed = parseCssType(ch, j);
+        if (!parsed) return null;
+        [ptype, j, wrapped] = parsed;
+      }
+      if (j < ch.length) {
+        if (ch[j].t !== 'c' || ch[j].v !== ':') return null;
+        const defToks = ch.slice(j + 1);
+        if (!defToks.length || defToks.some(x => x.t === 'c' && (x.v === ';' || x.v === '!'))) return null;
+        if (!validateTypedDefault(ptype, defToks)) return null;
+        defaultValue = CSSP.customText(prelude.slice(defToks[0].s, defToks[defToks.length - 1].e));
+        if (defaultValue === null) return null;
+      }
+      params.push({ name: pname, type: ptype, wrapped, defaultValue });
+    }
+  }
+  let returnType = '*', retWrapped = false;
+  if (T.length > 1) {
+    if (T[1].t !== 'i' || T[1].l !== 'returns') return null;
+    const parsed = parseCssType(T, 2);
+    if (!parsed || parsed[1] !== T.length) return null;
+    [returnType, , retWrapped] = parsed;
+  }
+  return { name: fnName, params, returnType, retWrapped };
+};
+const formatCssType = (type, wrapped) => (wrapped ? `type(${type})` : type);
 const makeRule = (head, body, parent, sheet, before) => {
   const base = { parent: parent || null, sheet };
   if (head[0] !== '@') {
-    if (body === null || parent instanceof CSSPageRule) return null;
+    if (body === null || parent instanceof CSSPageRule || (parent && inFunction(parent))) return null;
     const styled = parent && inStyle(parent), sel = SELECT.text(head, { nested: !!styled, ns: namespaces(sheet || parent) });
     if (sel === null) return null;
     const r = newRule(CSSStyleRule, { ...base, type: 1, sel, text() { return this.sel + styleText2(this); } });
@@ -608,8 +800,8 @@ const makeRule = (head, body, parent, sheet, before) => {
   }
   const m = /^@(-?[a-zA-Z_][-\w]*)/.exec(head);
   if (!m) return null;
-  const name = lc(m[1]).replace(/^-webkit-(keyframes)$/, '$1'), prelude = DECLS.strip(head.slice(m[0].length)), T = CSSV.tokenize(prelude), styled = parent && inStyle(parent);
-  const fill = r => { if (styled) nestedBody(r, body, false); else r[RU].rules = rulesFrom(body, r, null); return r; };
+  const name = lc(m[1]).replace(/^-webkit-(keyframes)$/, '$1'), prelude = DECLS.strip(head.slice(m[0].length)), T = CSSV.tokenize(prelude), styled = parent && inStyle(parent), inFn = parent && inFunction(parent);
+  const fill = r => { if (inFn) funcBody(r, body); else if (styled) nestedBody(r, body, false); else r[RU].rules = rulesFrom(body, r, null); return r; };
   const raw = () => CSSV.rawText(T);
   if (parent && parent instanceof CSSPageRule && !MARGINS.test(name)) return null;
   switch (name) {
@@ -734,6 +926,22 @@ const makeRule = (head, body, parent, sheet, before) => {
       return r;
     }
     case 'view-transition': { if (body === null || T.length) return null; return newRule(CSSViewTransitionRule, { ...base, decls: descriptors('view-transition', body), text() { return descText('@view-transition', this.decls); } }); }
+    case 'function': {
+      if (body === null || inFn) return null;
+      const spec = parseFunctionPrelude(T, prelude);
+      if (!spec) return null;
+      const r = newRule(CSSFunctionRule, {
+        ...base, name: spec.name, params: spec.params, returnType: spec.returnType, retWrapped: spec.retWrapped,
+        text() {
+          const ps = this.params.map(p => CSSV.idText(p.name) + (p.type === '*' ? '' : ' ' + formatCssType(p.type, p.wrapped)) + (p.defaultValue === undefined ? '' : ': ' + p.defaultValue)).join(', ');
+          const ret = this.returnType === '*' ? '' : ` returns ${formatCssType(this.returnType, this.retWrapped)}`;
+          const inner = this.rules.map(x => x.cssText).filter(Boolean);
+          return inner.length ? `@function ${CSSV.idText(this.name)}(${ps})${ret} { ${inner.join(' ')} }` : `@function ${CSSV.idText(this.name)}(${ps})${ret} { }`;
+        },
+      });
+      funcBody(r, body);
+      return r;
+    }
   }
   if (parent && parent instanceof CSSPageRule && MARGINS.test(name) && body !== null) { const r = newRule(CSSMarginRule, { ...base, type: 9, name, text() { return `@${name}${styleText2(this)}`; } }); declared(r, DECLS.read(body)); return r; }
   return null;

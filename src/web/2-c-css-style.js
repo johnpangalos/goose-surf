@@ -223,7 +223,7 @@ const shortText = (map, sh, hasAll = map.has('all')) => {
   if (functions) {
     for (let i = 0; i < len; i++) {
       const l = longs[i];
-      if (/(^|[^-\w])(var|env|attr|if)\(/i.test((hasAll ? entry(map, l) : map.get(l)).v)) return '';
+      if (/(^|[^-\w])(var|env|attr|if)\(|--[^\s(]+\(/i.test((hasAll ? entry(map, l) : map.get(l)).v)) return '';
     }
   }
   return sh.text(hasAll ? l => entry(map, l).v : l => map.get(l).v);
@@ -1018,6 +1018,13 @@ const get = (el, name, pe, plain) => {
     if (hit && hit[0] === 'grid-lanes') {
       const r = CSSP.parse('grid-lanes', hit[1]);
       if (r && r[p] !== undefined) return computeFor(el, pe, p, r[p]) || r[p];
+    }
+    if (p !== 'grid-template-areas') {
+      const disp = get(el, 'display', pe);
+      if (disp !== 'grid-lanes' && disp !== 'inline-grid-lanes' && disp !== 'inline grid-lanes') {
+        const raw = $.style(el, p, pe);
+        if (/\brepeat\(\s*auto-(?:fill|fit)\s*,[^)]*\b(?:auto|min-content|max-content|fit-content)\b/i.test(raw)) return 'none';
+      }
     }
   }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
