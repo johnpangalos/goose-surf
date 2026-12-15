@@ -237,8 +237,11 @@ recursive fn table_columns(es: Es&, b: i64, id: i64, sp: f64) {
             let st = es.boxes[g.box].st;
             let e = hedge(es, g.box);
             let a, z = intrinsic_content(es, g.box);
-            var lo = ceil(a * 64.0 - 0.001) / 64.0 + e;
-            var hi = ceil(z * 64.0 - 0.001) / 64.0 + e;
+            // Keep the measured advances until the columns are positioned.
+            // Rounding up each cell independently shifts later glyphs relative
+            // to the same text laid out as one continuous run.
+            var lo = a + e;
+            var hi = z + e;
             var fixed = false;
             var pct = 0.0;
             if !anon {
