@@ -235,14 +235,59 @@ fn axis_start(pos: f64, length: f64, span: f64, back: bool) -> f64 {
     if back { return span - pos - length; }
     return pos;
 }
-fn axis_box(es: Es&, b: i64, span: f64, along: f64, back: bool, up: bool, cross: bool) {
+// A block can stack its lines in the opposite direction to the parent
+// while sharing the same inline axis. Its outer position stays in the
+// parent's coordinates, but its line boxes and children use its own.
+fn reverse_block_flow(es: const Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.anon || x.kind != BX_BLOCK { return false; }
+    let wm = sv(es, x.st, X_WRITING_MODE);
+    if wm.a < 1.0 { return false; }
+    let mode = es.axis_styles[(wm.a as! i64) - 1].mode.s;
+    return mode == W_VERTICAL_LR && !es.axis_lr || mode == W_VERTICAL_RL && es.axis_lr;
+}
+fn flip_block_edges(es: Es&, b: i64) {
+    let k = es.boxes[b].edges;
+    if k >= 0 {
+        let e = es.b_edges[k];
+        es.b_edges[k].mt = e.mb; es.b_edges[k].mb = e.mt;
+        es.b_edges[k].pt = e.pb; es.b_edges[k].pb = e.pt;
+        es.b_edges[k].bt = e.bb; es.b_edges[k].bb = e.bt;
+    }
+    if es.pad_shim_box == b {
+        let top = es.pad_shim_top;
+        es.pad_shim_top = es.pad_shim_bot;
+        es.pad_shim_bot = top;
+    }
+}
+recursive fn lay_reverse_block(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
+    let parent_back = !es.axis_lr;
+    let sideways = es.axis_sideways;
+    let mark = es.axis_styles.len;
+    axis_open_subtree(es, b, parent_back, !parent_back && sideways, true);
+    let physical = es.axis_styles.len;
+    axis_open_subtree(es, b, !parent_back, false, false);
+    es.axis_lr = parent_back;
+    es.axis_sideways = false;
+    flip_block_edges(es, b);
+    lay_new(es, b, bw, bh, cbh, true);
+    flip_block_edges(es, b);
+    es.axis_lr = !parent_back;
+    es.axis_sideways = sideways;
+    axis_leave(es, !parent_back, physical);
+    axis_leave(es, parent_back, mark);
+    let h = es.boxes[b].h;
+    if bx_b0(es, b) >= 0.0 { bx_set_b0(es, b, h - bx_b0(es, b)); }
+    if bx_b1(es, b) >= 0.0 { bx_set_b1(es, b, h - bx_b1(es, b)); }
+}
+fn axis_box(es: Es&, b: i64, span: f64, along: f64, back: bool, up: bool, cross: bool, inner_back: bool) {
     let x = es.boxes[b];
     if !cross {
         // Fragments on this line are relative to the line container. Inline
         // descendants have zero size and inherit its origin during placement.
         for i in x.f0..x.f0 + x.fn_ {
             let f = es.frags[i];
-            let left = axis_start(f.y, f.h, x.h, back);
+            let left = axis_start(f.y, f.h, x.h, inner_back);
             es.frags[i].x = left; es.frags[i].y = axis_start(f.x, f.w, x.w, up);
             es.frags[i].w = f.h; es.frags[i].h = f.w;
             es.frags[i].base = if up { left + f.base - f.y } else { left + f.h - (f.base - f.y) };
@@ -331,16 +376,18 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bo
     // Orthogonal descendants are already in physical coordinates.
     let cross = !p.anon && (p.kind == BX_BLOCK || p.kind == BX_GRID || p.kind == BX_TABLE || p.kind == BX_FLEX)
         && s_kw(es, p.st, X_WRITING_MODE) == W_HORIZONTAL_TB;
+    let wm = if !p.anon && p.kind == BX_BLOCK { s_kw(es, p.st, X_WRITING_MODE) } else { -1 };
+    let inner_back = if wm == W_VERTICAL_RL { true } else if wm == W_VERTICAL_LR { false } else { back };
     var c = if cross { -1 } else { p.first };
     while c >= 0 {
         let v = es.boxes[c];
         let inner = if p.kind == BX_INLINE { span } else { p.h };
         let line = if p.kind == BX_INLINE { along } else { p.w };
-        if v.out < 3 { axis_close_subtree(es, c, inner, line, back, up); }
+        if v.out < 3 { axis_close_subtree(es, c, inner, line, inner_back, up); }
         else {
             let vsux = lb_sux(es, v);
             let vsuy = lb_suy(es, v);
-            bx_set_sux(es, c, axis_start(vsuy, 0.0, inner, back));
+            bx_set_sux(es, c, axis_start(vsuy, 0.0, inner, inner_back));
             bx_set_suy(es, c, axis_start(vsux, 0.0, line, up));
             if lb_garea(es, v) >= 0 {
                 // Stored grid offsets are relative to the padding box.
@@ -357,7 +404,7 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bo
         }
         c = v.next;
     }
-    axis_box(es, b, span, along, back, up, cross);
+    axis_box(es, b, span, along, back, up, cross, inner_back);
     bx_set_lw(es, b, -1.0);
     bx_set_imin(es, b, -1.0);
     bx_set_imax(es, b, -1.0);

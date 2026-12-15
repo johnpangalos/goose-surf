@@ -52,6 +52,11 @@ const cases = [
         'body{writing-mode:'+mode+'}'), 2/64,
     ])),
   ...['vertical-lr','vertical-rl'].flatMap(mode=>[
+    ['vertical item stacks lines against the '+mode+' grid direction',
+      build('width:100px;writing-mode:'+mode+';grid:100px / 50px',
+        '<i><i></i><br><i></i></i>',
+        '#grid>i{writing-mode:'+(mode==='vertical-lr'?'vertical-rl':'vertical-lr')+
+        ';padding-block:5px 3px;font:0/1 monospace}i>i{display:inline-block;width:12px;height:20px;vertical-align:top}')],
     ['vertical grid runs '+mode,build('writing-mode:'+mode+';width:100px;height:150px;grid:30px 40px/40px 50px;gap:4px')],
     ['vertical document columns run '+mode,build('display:block;width:60px;height:160px;column-count:2;column-fill:auto;column-gap:0',
       '<i></i><i></i><i></i><i></i>','body{writing-mode:'+mode+'}i{width:30px;height:80px}')],

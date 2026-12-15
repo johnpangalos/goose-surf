@@ -2191,6 +2191,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     if node >= 0 && (is_el(es, node, A_FIELDSET) || is_legend(es, b)) { return true; }
     let pk = es.boxes[parent].kind;
     if pk == BX_FLEX || pk == BX_GRID || pk == BX_ROW { return true; }
+    if es.axis_box >= 0 && reverse_block_flow(es, b) { return true; }
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
     if (fl & LF_NON_BFC_STYLE) != 0 && !es.styles[st].cols { return false; }
@@ -2271,6 +2272,7 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     if bfc { es.clamp = -1; }
     let vc = !es.boxes[b].anon && (layout_flags(es, es.boxes[b].st) & LF_NON_BFC_STYLE) == 0 && vertical_context(es, b);
     if vc { let _w = vertical_size(es, b, bw, bh, cbh); }
+    else if es.axis_box >= 0 && reverse_block_flow(es, b) { lay_reverse_block(es, b, bw, bh, cbh); }
     else { lay_new(es, b, bw, bh, cbh, bfc); }
     if bfc { es.clamp = cl; }
     es.boxes[b].pct = es.pct_miss != misses;
