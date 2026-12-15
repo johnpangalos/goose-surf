@@ -1742,6 +1742,9 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     const value = k === 'scale' ? (op === 'add' ? +x[1] * +y[1] : +x[1] + +y[1] - 1) : +x[1] + +y[1];
     return round(value, 6) + x[2];
   }
+  if (k.startsWith('--') && op === 'add' && x && /\battr\(/i.test(extra)) {
+    return `calc(${base.trim()} + ${extra.trim()})`;
+  }
   if (k === 'clip') {
     const ma = /^rect\((.*)\)$/.exec(base), mb = /^rect\((.*)\)$/.exec(extra);
     if (ma && mb) {
@@ -1927,7 +1930,7 @@ const tracksOf = s => {
         ? CSSP.parseLonghand(k, v) || v : v;
       if (shapeProperty(k) && COMPUTED.native(k)) value = shapeEndpoint(s.target, k, value);
       if (k === 'transform' && value.includes('%')) local = true;
-      if (k.startsWith('--') && treeFunction.test(value)) value = registeredFrame(s.target, k, value);
+      if (k.startsWith('--') && (treeFunction.test(value) || (/\(/.test(value) && !/\battr\(/i.test(value)))) value = registeredFrame(s.target, k, value);
       if (k === 'transform' && /\([^()]*\(/.test(value)) value = COMPUTED.computeFor(s.target, s.pseudo || '', k, value) || value;
       const composite = f.composite === 'auto' ? s.composite : f.composite;
       if (composite !== 'replace' && (shapeProperty(k) || k === 'shape-margin')) {
@@ -2759,7 +2762,11 @@ const startTransition = (box, prop, was, now, cachedProps, changed) => {
     from = shapeEndpoint(n, prop, from);
     now = shapeEndpoint(n, prop, now);
   }
-  if (!prop.startsWith('--')) {
+  if (prop.startsWith('--')) {
+    from = registeredFrame(n, prop, from);
+    now = registeredFrame(n, prop, now);
+    if (from === now) return;
+  } else {
     from = computedPaint(n, pseudo || '', prop, from);
     now = computedPaint(n, pseudo || '', prop, now);
     if (from === now) return;
@@ -3155,7 +3162,7 @@ K.motion = fresh => {
       }
       for (let i = 0; i < f2.length; i += 2) {
         const n = f2[i], props = motionList($.style(n, 'transition-property'));
-        COMPUTED.turned(n, f2[i + 1], props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none' && !p.startsWith('--')), f1);
+        COMPUTED.turned(n, f2[i + 1], props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none'), f1);
       }
       const changed = f1.length ? {} : null;
       if (changed) transitionGeneration++;

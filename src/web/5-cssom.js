@@ -232,7 +232,19 @@ const ODD_PSEUDO = /::-webkit-(?!(?:scrollbar|slider|file-upload-button|inner-sp
 const supportsText = (text, rule) => {
   const IS = (t, w) => t && t.t === 'i' && t.l === w;
   const src = T => text.slice(T[0].s, T[T.length - 1].e);
-  const decl = T => T.length >= 2 && T[0].t === 'i' && T[1].t === 'c' && T[1].v === ':' ? T.length === 2 ? /^--./.test(T[0].v) : CSSP.parse(T[0].v.startsWith('--') ? T[0].v : T[0].l, src(T.slice(2)).replace(/!\s*important\s*$/i, '')) !== null : null;
+  const decl = T => {
+    if (T.length < 2 || T[0].t !== 'i' || T[1].t !== 'c' || T[1].v !== ':') return null;
+    if (T.length === 2) return /^--./.test(T[0].v);
+    const val = src(T.slice(2)).replace(/!\s*important\s*$/i, '');
+    if (typeof rule === 'string') {
+      const am = /\battr\(\s*([-\w]+)\|/gi;
+      let m2;
+      while ((m2 = am.exec(val))) {
+        if (!new RegExp(`@namespace\\s+${m2[1]}\\s`, 'i').test(rule)) return false;
+      }
+    }
+    return CSSP.parse(T[0].v.startsWith('--') ? T[0].v : T[0].l, val) !== null;
+  };
   const one = t => {
     if (!t) return null;
     if (t.t === '(') { if (!t.a.length) return null; const d = decl(t.a); return d === null ? (t.a[0].t === '(' || t.a[0].t === 'f' || IS(t.a[0], 'not') ? cond(t.a) : false) : d; }
@@ -674,7 +686,7 @@ const makeRule = (head, body, parent, sheet, before) => {
 // A container query's canonical text, or null.
 const containerQuery = T => {
   const IS = (t, w) => t && t.t === 'i' && t.l === w;
-  const one = t => { if (!t) return null; if (t.t === 'f') return CSSV.tokText(t); if (t.t !== '(' || !t.a.length) return null; if (t.a[0].t === '(' || t.a[0].t === 'f' || IS(t.a[0], 'not')) { const c = cond(t.a); return c === null ? `(${CSSV.rawText(t.a)})` : `(${c})`; } const c = mediaQuery([t]); return c === null ? `(${CSSV.rawText(t.a)})` : c; };
+  const one = t => { if (!t) return null; if (t.t === 'f') { const low = t.l; return /^(?:style|scroll-state|font-tech|font-format)$/.test(low) ? `${low}(${CSSV.rawText(t.a)})` : CSSV.tokText(t); } if (t.t !== '(' || !t.a.length) return null; if (t.a[0].t === '(' || t.a[0].t === 'f' || IS(t.a[0], 'not')) { const c = cond(t.a); return c === null ? `(${CSSV.rawText(t.a)})` : `(${c})`; } const c = mediaQuery([t]); return c === null ? `(${CSSV.rawText(t.a)})` : c; };
   const cond = A => { if (IS(A[0], 'not')) { const x = A.length === 2 ? one(A[1]) : null; return x === null ? null : `not ${x}`; } const out = [one(A[0])]; let op = ''; for (let i = 1; i < A.length; i += 2) { if ((!IS(A[i], 'and') && !IS(A[i], 'or')) || (op && op !== A[i].l)) return null; op = A[i].l; out.push(op, one(A[i + 1])); } return out.includes(null) ? null : out.join(' '); };
   return cond(T);
 };
@@ -693,7 +705,13 @@ const lowered = text => {
     let i = m.index + 9, d = 0;
     for (; i < text.length; i++) { const c = text[i]; if (c === '"' || c === "'") { const e = text.indexOf(c, i + 1); if (e < 0) break; i = e; } else if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--; else if (c === ';' && d <= 0) break; else if (c === '{' && d <= 0) break; }
     if (text[i] !== '{') continue;
-    out += text.slice(at, m.index) + (supportsText(DECLS.strip(text.slice(m.index + 9, i)), top) ? '@media all{' : '@media not all{');
+    const condTxt = DECLS.strip(text.slice(m.index + 9, i));
+    if (document.compatMode === 'BackCompat' && !/\b(?:selector|font-tech|font-format|at-rule)\(/i.test(condTxt)) {
+      out += text.slice(at, i + 1);
+      at = re.lastIndex = i + 1;
+      continue;
+    }
+    out += text.slice(at, m.index) + (supportsText(condTxt, top) ? '@media all{' : '@media not all{');
     at = re.lastIndex = i + 1;
   }
   return out + text.slice(at);

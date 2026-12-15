@@ -638,7 +638,12 @@ recursive fn svg_el(es: Es&, n: i64, depth: i64) {
     es.pm = mine;
     es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
     es.flt = Flt { n: n, kx: sqrt(mine[0] * mine[0] + mine[1] * mine[1]), ky: sqrt(mine[2] * mine[2] + mine[3] * mine[3]), tx: mine[4], ty: mine[5], bx: box.x, by: box.y, bw: box.w, bh: box.h, vw: es.svg_w, vh: es.svg_h };
-    if box.w > 0.0 && box.h > 0.0 || (box.w > 0.0 || box.h > 0.0) && (svg_is(es, n, "path") || svg_is(es, n, "line") || svg_is(es, n, "polyline") || svg_is(es, n, "polygon")) { filter_layer(es, st, X_FILTER, w, h); }
+    var flt_user = false;
+    if box.w <= 0.0 && box.h <= 0.0 && s_kw(es, st, X_FILTER) != W_NONE {
+        let fn_ = svg_url(es, n, st, X_FILTER);
+        if fn_ >= 0 && svg_is(es, fn_, "filter") && fx_says(es, fn_, "filterUnits", "userSpaceOnUse") { flt_user = true; }
+    }
+    if flt_user || box.w > 0.0 && box.h > 0.0 || (box.w > 0.0 || box.h > 0.0) && (svg_is(es, n, "path") || svg_is(es, n, "line") || svg_is(es, n, "polyline") || svg_is(es, n, "polygon")) { filter_layer(es, st, X_FILTER, w, h); }
     es.pm = mine;
     svg_clip_layer(es, n, st, box, w, h);
     es.pm = mine;

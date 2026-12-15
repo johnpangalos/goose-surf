@@ -404,7 +404,8 @@ class CSSStyleDeclaration {
   setProperty(p, v, imp) {
     need(2, arguments, "'setProperty' on 'CSSStyleDeclaration'");
     p = str(p);
-    if (!p.startsWith('--')) p = lc(p);
+    if (p.startsWith('--')) { if (!/^--[^\s]+$/.test(p)) return; }
+    else p = lc(p);
     imp = imp === undefined || imp === null ? '' : lc(imp);
     if (imp !== '' && imp !== 'important') return;
     this[SD].set(p, v === null ? '' : str(v), imp !== '');
@@ -641,11 +642,24 @@ const contextOf = (el, pe) => {
       case 'rem': return px(document.documentElement, 'font-size', '');
       case 'ex': case 'ch': case 'cap': case 'ic': case 'lh': case 'rlh': case 'rex': case 'rch': case 'rcap': case 'ric': case 'cqw': case 'cqh': case 'cqi': case 'cqb': case 'cqmin': case 'cqmax': return $.unitPx(el, u, pe);
     }
-    if (!view) view = $.viewport();
+    if (!view) {
+      const [vw0, vh0] = $.viewport();
+      const root = document.documentElement;
+      const rw = root && $.style(root, 'overflow-y', '') === 'scroll' ? Math.max(0, vw0 - 15) : vw0;
+      const rh = root && $.style(root, 'overflow-x', '') === 'scroll' ? Math.max(0, vh0 - 15) : vh0;
+      view = [rw, rh];
+    }
     const m = /^(?:[sld]?v|cq)(w|h|i|b|min|max)$/.exec(u);
     if (!m) return undefined;
     const [w, h] = view;
-    switch (m[1]) { case 'w': case 'i': return w / 100; case 'h': case 'b': return h / 100; case 'min': return Math.min(w, h) / 100; }
+    const vert = $.style(el, 'writing-mode', pe) !== 'horizontal-tb';
+    switch (m[1]) {
+      case 'w': return w / 100;
+      case 'h': return h / 100;
+      case 'i': return (vert ? h : w) / 100;
+      case 'b': return (vert ? w : h) / 100;
+      case 'min': return Math.min(w, h) / 100;
+    }
     return Math.max(w, h) / 100;
   };
   return {
@@ -733,6 +747,19 @@ const longsOf = name => { const p = CSSP.resolveName(name), s = SHORTS.get(p); r
 const turned = (el, moved, list, out) => {
   const seen = new Set(), wanted = list && new Set(list.flatMap(longsOf));
   for (const name of moved) {
+    if (name.startsWith('--')) {
+      if (seen.has(name) || (wanted && !wanted.has(name))) continue;
+      const syn = $.registered(name);
+      if (!syn || syn === '*') continue;
+      seen.add(name);
+      const read = m => {
+        const hit = $.cascaded(el, name, true, '', m);
+        return hit ? hit[1] : '';
+      };
+      const was = read(2), now = read(1);
+      if (was !== now && was && now) out.push(el, name, was, now);
+      continue;
+    }
     for (const l of name === 'all' ? list || [] : longsOf(name)) {
       if (!PROPS.has(l) || native(l)) continue;
       const p = physical(l, el, '');

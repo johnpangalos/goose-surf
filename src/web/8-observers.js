@@ -486,7 +486,7 @@ const occluderRectsFor = (target, boxOnly = false) => {
 };
 
 let parentSight = null;
-const PARENT_SIGHT = Symbol.for('kitesurf.parentSight');
+const PARENT_SIGHT = $.symbol('parentSight');
 hide(G, PARENT_SIGHT, () => parentSight);
 K.setFrameSight = data => {
   parentSight = data;

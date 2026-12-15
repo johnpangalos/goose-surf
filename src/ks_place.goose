@@ -38,7 +38,7 @@ fn style_row_flags(es: const Es&, st: i64) -> i64 {
     if s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content") || s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "layout") || s_says(es, st, X_WILL_CHANGE, "transform") || s_says(es, st, X_WILL_CHANGE, "perspective") { fl = fl | SF_FIX_BLK; }
     let blend = s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL;
     if blend { fl = fl | SF_BLEND; }
-    if s_num(es, st, X_OPACITY, 1.0) < 1.0 || blend || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE { fl = fl | SF_EFFECTS; }
+    if s_num(es, st, X_OPACITY, 1.0) < 1.0 || blend || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE || s_says(es, st, X_WILL_CHANGE, "clip-path") || s_says(es, st, X_WILL_CHANGE, "mix-blend-mode") || s_says(es, st, X_WILL_CHANGE, "opacity") || s_says(es, st, X_WILL_CHANGE, "filter") || s_says(es, st, X_WILL_CHANGE, "backdrop-filter") || s_says(es, st, X_WILL_CHANGE, "mask") || s_says(es, st, X_WILL_CHANGE, "isolation") { fl = fl | SF_EFFECTS; }
     if sv(es, st, X_Z_INDEX).k == CV_NUM { fl = fl | SF_ZINDEX; }
     if s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE || s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE { fl = fl | SF_OVF; }
     if row >= style_row_cache.len { style_row_cache.resize(row + 1, StyleRowCache {}); }
@@ -1896,7 +1896,23 @@ fn scroll_node(es: Es&) -> i64 {
     let h = doc_element(es);
     if !es.quirks || h < 0 { return h; }
     var c = es.nodes[h].first;
-    while c >= 0 { if es.nodes[c].name == A_BODY { return c; } c = es.nodes[c].next; }
+    while c >= 0 {
+        if es.nodes[c].name == A_BODY {
+            let hs = es.nodes[h].style;
+            let bs = es.nodes[c].style;
+            if hs >= 0 && bs >= 0 {
+                let hox = s_kw(es, hs, X_OVERFLOW_X);
+                let hoy = s_kw(es, hs, X_OVERFLOW_Y);
+                let box_ = s_kw(es, bs, X_OVERFLOW_X);
+                let boy = s_kw(es, bs, X_OVERFLOW_Y);
+                let h_scroll = (hox != W_VISIBLE && hox != W_CLIP) || (hoy != W_VISIBLE && hoy != W_CLIP);
+                let b_scroll = (box_ != W_VISIBLE && box_ != W_CLIP) || (boy != W_VISIBLE && boy != W_CLIP);
+                if h_scroll && b_scroll { return -1; }
+            }
+            return c;
+        }
+        c = es.nodes[c].next;
+    }
     return -1;
 }
 // The scroll position of a reader within a laid-out document. Keep DOM
@@ -3044,8 +3060,8 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
         }
         if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
-        if has_ascii_end(es, pe, "marker") && st_marker(es, st) >= 0 { return st_marker(es, st); }
-        if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") {
+        if (str_eq_ascii(es, pe, "::marker") || str_eq_ascii(es, pe, ":marker") || str_eq_ascii(es, pe, "marker")) && st_marker(es, st) >= 0 { return st_marker(es, st); }
+        if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") || has_ascii_end(es, pe, "placeholder") || has_ascii_end(es, pe, "file-selector-button") || has_ascii_end(es, pe, "details-content") {
             let s = es.strs[pe];
             var at = s.start;
             while es.units[at] as i64 == ':' { at += 1; }
@@ -3130,7 +3146,7 @@ fn kept_names(es: Es&, v0: i64, told: bool) {
         v = c.next;
         if c.name < 0 { continue; }
         let s = es.strs[c.name];
-        if s.len > 1 && es.units[s.start] as i64 == '-' && es.units[s.start + 1] as i64 == '-' { continue; }
+        if s.len > 1 && es.units[s.start] as i64 == '-' && es.units[s.start + 1] as i64 == '-' && dict_or(es.reg_at, c.name, -1) < 0 { continue; }
         var had = false;
         for x in es.kept_seen { if x == c.name { had = true; } }
         if !had { es.kept_seen.push(c.name); }

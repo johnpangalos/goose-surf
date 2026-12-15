@@ -119,12 +119,18 @@ fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
     var name = sp_ident(es, sp, false);
     if name >= 0 && (sp_unit(es, sp, 0) == '(' || str_eq_ascii(es, name, "not")) { name = -1; sp.pos = save; }
     sp_ws(es, sp);
-    var need: i64 = 0;
+    var need_w = false;
+    var need_h = false;
+    var need_inline = false;
+    var need_block = false;
+    var need_both = false;
     let style = units_have(es, sp.pos, hi, "style(");
     if !style || units_have(es, sp.pos, hi, " and ") {
-        if units_have(es, sp.pos, hi, "width") || units_have(es, sp.pos, hi, "inline-size") { need |= 1; }
-        if units_have(es, sp.pos, hi, "height") || units_have(es, sp.pos, hi, "block-size") { need |= 2; }
-        if units_have(es, sp.pos, hi, "aspect-ratio") || units_have(es, sp.pos, hi, "orientation") { need = 3; }
+        if units_have(es, sp.pos, hi, "width") { need_w = true; }
+        if units_have(es, sp.pos, hi, "height") { need_h = true; }
+        if units_have(es, sp.pos, hi, "inline-size") { need_inline = true; }
+        if units_have(es, sp.pos, hi, "block-size") { need_block = true; }
+        if units_have(es, sp.pos, hi, "aspect-ratio") || units_have(es, sp.pos, hi, "orientation") { need_both = true; }
     }
     var p = n;
     if !own { p = flat_up(es, n); }
@@ -132,6 +138,13 @@ fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
         if p < 0 { return false; }
         let st = es.nodes[p].style;
         if st < 0 { return false; }
+        let vert = s_kw(es, st, X_WRITING_MODE) != W_HORIZONTAL_TB;
+        var need: i64 = 0;
+        if need_both { need = 3; }
+        else {
+            if need_inline || (!vert && need_w) || (vert && need_h) { need |= 1; }
+            if need_block || (!vert && need_h) || (vert && need_w) { need |= 2; }
+        }
         if (name < 0 || s_word(es, st, X_CONTAINER_NAME, name)) && cq_type(es, st) & need == need { break; }
         p = flat_up(es, p);
     }
@@ -155,12 +168,16 @@ fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
 fn cq_has(es: const Es&, name: const u16[:]) -> f64, bool {
     let at = dict_or(es.cq_at, es.mq_node, -1);
     if at < 0 { return 0.0, false; }
-    let t = cq_type(es, es.nodes[es.mq_node].style);
+    let st = es.nodes[es.mq_node].style;
+    let t = cq_type(es, st);
+    let vert = s_kw(es, st, X_WRITING_MODE) != W_HORIZONTAL_TB;
     let w = es.cq_list[at + 1];
     let h = es.cq_list[at + 2];
-    if css_is(name, "width") || css_is(name, "inline-size") { return w, true; }
+    if css_is(name, "inline-size") { return if vert { h } else { w }, true; }
+    if css_is(name, "width") { if vert && t != 3 { return 0.0, false; } return w, true; }
+    if css_is(name, "height") { if !vert && t != 3 { return 0.0, false; } return h, true; }
     if t != 3 { return 0.0, false; }
-    if css_is(name, "height") || css_is(name, "block-size") { return h, true; }
+    if css_is(name, "block-size") { return if vert { w } else { h }, true; }
     if css_is(name, "aspect-ratio") { return w / h, true; }
     return 0.0, false;
 }
@@ -397,6 +414,22 @@ recursive fn css_supports_part(es: Es&, a: i64, e: i64) -> bool {
     let nm = es.strs[w];
     if nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return true; }
     let a2 = intern(es, w);
+    // Validate any namespace prefix inside attr(prefix|name) in @supports.
+    var scan = sp.pos + 1;
+    while scan + 5 < e {
+        if ascii_lower(es.units[scan] as i64) == 'a' && ascii_lower(es.units[scan + 1] as i64) == 't' && ascii_lower(es.units[scan + 2] as i64) == 't' && ascii_lower(es.units[scan + 3] as i64) == 'r' && es.units[scan + 4] as i64 == '(' && (scan == sp.pos + 1 || !is_css_ident(es.units[scan - 1] as i64)) {
+            let close = css_scan(es, scan + 5, e, ')', -1, -1);
+            var asp = SelP { pos: scan + 5, end: close };
+            sp_ws(es, asp);
+            let pre = sp_ident(es, asp, false);
+            if pre >= 0 && sp_unit(es, asp, 0) == '|' && sp_unit(es, asp, 1) != '=' {
+                if sp_prefix(es, pre) < 0 { return false; }
+            }
+            scan = close + 1;
+            continue;
+        }
+        scan += 1;
+    }
     let mark = es.decls.len;
     css_decl(es, a2, sp.pos + 1, e, false);
     let n = es.decls.len - mark;

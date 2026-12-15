@@ -415,10 +415,13 @@ fn layout_pass(es: Es&, size_only: bool) {
     // the initial containing block, including for fixed descendants.
     let gap, both = stable_gutter(es, es.boxes[r].st);
     let start = if both { gap } else { 0.0 };
+    let rst_sb = es.boxes[r].st;
+    let sw = if gap == 0.0 && s_kw(es, rst_sb, X_OVERFLOW_Y) == W_SCROLL { 15.0 } else { 0.0 };
+    let sh = if s_kw(es, rst_sb, X_OVERFLOW_X) == W_SCROLL { 15.0 } else { 0.0 };
     if axis == 0 {
-        es.icb = Rect { x: start, y: 0.0, w: max(0.0, es.vw - start - gap), h: es.vh };
+        es.icb = Rect { x: start, y: 0.0, w: max(0.0, es.vw - start - gap - sw), h: max(0.0, es.vh - sh) };
     } else {
-        es.icb = Rect { x: 0.0, y: start, w: es.vw, h: max(0.0, es.vh - start - gap) };
+        es.icb = Rect { x: 0.0, y: start, w: max(0.0, es.vw - sw), h: max(0.0, es.vh - start - gap - sh) };
     }
     if axis != 0 { lay_vertical_root(es, r, axis < 0); return; }
     box_edges(es, r, es.icb.w);
@@ -1339,7 +1342,13 @@ fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         }
         return -1.0;
     }
-    if s_pct(es, st, p) && cbh < 0.0 { es.pct_miss += 1; return -1.0; }
+    if s_pct(es, st, p) {
+        var pb = es.boxes[b].parent;
+        while pb >= 0 && es.boxes[pb].anon { pb = es.boxes[pb].parent; }
+        let vp = sv(es, st, p);
+        let pure_pct = vp.k == CV_LEN && vp.a == 0.0;
+        if cbh < 0.0 || (es.boxes[b].out == 0 && !pure_pct && pb >= 0 && es.boxes[pb].quirk_h) { es.pct_miss += 1; return -1.0; }
+    }
     var h = s_len(es, st, p, cbh);
     let e = vedge(es, b);
     if border_sized(es, b) { return max(h, e); }
@@ -1990,7 +1999,7 @@ fn top_collapses(es: const Es&, b: i64) -> bool {
 }
 fn quirk_body(es: const Es&, b: i64) -> bool {
     let n = es.boxes[b].node;
-    return n >= 0 && !es.boxes[b].anon && es.nodes[n].name == A_BODY && es.boxes[b].parent == es.root_box;
+    return n >= 0 && !es.boxes[b].anon && es.nodes[n].ns == 0 && es.nodes[n].name == A_BODY && es.boxes[b].parent == es.root_box;
 }
 // A default margin of the kind quirks mode drops at the top of body.
 fn quirk_margin(es: Es&, b: i64, m: f64) -> bool {
@@ -2185,7 +2194,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else if es.quirks && kind == BX_BLOCK && out_ == 0 && !inl {
         // percentage heights look past auto-height blocks, up to the viewport
         es.boxes[b].quirk_h = true;
-        if parent < 0 { ch = max(0.0, es.vh - bx_mt(es, b) - bx_mb(es, b) - ve); }
+        if parent < 0 { ch = max(0.0, es.icb.h - bx_mt(es, b) - bx_mb(es, b) - ve); }
         else if es.boxes[parent].kind == BX_BLOCK {
             ch = cbh;
             if quirk_body(es, b) { ch = max(0.0, ch - bx_mt(es, b) - bx_mb(es, b) - ve); }
@@ -2262,13 +2271,14 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     if h < 0.0 {
         h = clamp_h(es, b, content + ve, cbh);
-        if es.quirks && node >= 0 && !anon && out_ == 0 {
-            // html and body fill the viewport
+        if es.quirks && node >= 0 && !anon && out_ == 0 && kind == BX_BLOCK && !inl {
+            // html fills the viewport and body fills html in quirks mode.
             let top = doc_element(es);
-            if node == top { h = max(h, es.vh - bx_mt(es, b) - bx_mb(es, b)); }
-            else if es.nodes[node].name == A_BODY && es.nodes[node].parent == top {
-                let mt = collapsed_top(es, b, es.vw);
-                h = max(h, es.vh - mt - bx_mbo(es, b));
+            let fill = if cbh >= 0.0 { cbh } else { es.icb.h };
+            if node == top { h = max(h, fill - bx_mt(es, b) - bx_mb(es, b)); }
+            else if es.nodes[node].name == A_BODY && es.nodes[node].parent == top && es.nodes[node].ns == 0 {
+                let mt = collapsed_top(es, b, bw + bx_ml(es, b) + bx_mr(es, b));
+                h = max(h, fill - mt - bx_mbo(es, b));
             }
         }
     }
@@ -3108,7 +3118,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 let it = es.items[j];
                 if quirky && !blank {
                     var own = it.k == IT_WORD || it.k == IT_BR && lone || it.k == IT_ATOM && es.boxes[it.box].ctl == CT_MARK;
-                    if it.k == IT_ATOM { lone = false; }
+                    if it.k == IT_WORD || it.k == IT_ATOM { lone = false; }
                     if own || it.k == IT_SPACE && it.w > 0.0 {
                         var ba = strut_a;
                         var bd = strut_d;

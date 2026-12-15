@@ -194,6 +194,7 @@ const perUnit = u => { if (!C) return undefined; ctxUsed = true; return C.unit(u
 const canon = (v, u) => {
   const d = UNITS[u];
   if (!d) return [v, u];
+  if (!C && d[0] === 'resolution' && u !== 'dppx' && u !== 'x') return [v, u];
   const k = d[1] !== 0 ? d[1] : perUnit(u);
   return k !== undefined ? [v * k, CANON[d[0]]] : [v, u];
 };
@@ -370,7 +371,7 @@ const solve = ({ name, a, how }) => {
     case 'log': if (v.length > 1) { if (v[1] <= 0 || v[1] === 1 || v[0] !== v[0] || v[1] !== v[1]) return N(NaN); if (v[0] === 1) return N(0); return N(Math.log(v[0]) / Math.log(v[1])); } return N(Math.log(v[0]));
     case 'exp': return N(Math.exp(v[0]));
     case 'abs': return N(Math.abs(v[0]), u);
-    case 'sign': return N(Math.sign(v[0]));
+    case 'sign': if (!C && RELATIVE.has(u)) return null; return N(Math.sign(v[0]));
     case 'progress': { const [p, s, e] = v; return N(how ? (s === e ? (p === s ? 0 : p < s ? -Infinity : Infinity) : (p - s) / (e - s)) : s === e ? 0 : Math.min(1, Math.max(0, (p - s) / (e - s)))); }
   }
   return null;
@@ -503,6 +504,21 @@ const formatUrlFn = (u, resolved) => {
   if (u.referrerPolicy !== null) mods.push(`referrer-policy(${u.referrerPolicy})`);
   return `url(${strText(resolved)}${mods.length ? ' ' + mods.join(' ') : ''})`;
 };
+const evalIdentFn = t => {
+  if (!t || t.t !== 'f' || t.l !== 'ident' || !t.a.length) return null;
+  if (!C) return `ident(${rawText(t.a)})`;
+  let out = '';
+  for (const a of t.a) {
+    if (a.t === 's' || a.t === 'i') out += a.v;
+    else if (a.t === 'n' && a.i) out += numText(a.n);
+    else if (a.t === 'f' && MATH.has(a.l)) {
+      const x = calculation(a, 'integer');
+      if (!x || !isN(x) || x.u !== '' || !Number.isFinite(x.v)) return null;
+      out += numText(Math.round(x.v));
+    } else return null;
+  }
+  return out ? idText(out) : null;
+};
 const LEAF = {
   string: t => (t.t === 's' ? strText(t.v) : null),
   url: t => {
@@ -512,12 +528,25 @@ const LEAF = {
       const resolved = C && C.url ? C.url(u.url) : u.url;
       return formatUrlFn(u, resolved);
     }
-    if (t.t === 'f' && t.l === 'src' && t.a.length === 1 && t.a[0].t === 's') return `src(${strText(t.a[0].v)})`;
+    if (t.t === 'f' && t.l === 'src' && t.a.length === 1 && t.a[0].t === 's') {
+      if (C && C.url) { urlUsed = true; return `url(${strText(C.url(t.a[0].v))})`; }
+      return `src(${strText(t.a[0].v)})`;
+    }
     return null;
   },
-  ident: t => (t.t === 'i' ? idText(t.v) : null),
-  'custom-ident': t => (t.t === 'i' && !WIDE.has(t.l) && t.l !== 'default' ? idText(t.v) : null),
-  'dashed-ident': t => (t.t === 'i' && t.v.startsWith('--') ? idText(t.v) : null),
+  ident: t => (t.t === 'i' ? idText(t.v) : evalIdentFn(t)),
+  'custom-ident': t => {
+    if (t.t === 'i') return !WIDE.has(t.l) && t.l !== 'default' ? idText(t.v) : null;
+    const s = evalIdentFn(t);
+    if (!s) return null;
+    if (C && (WIDE.has(s.toLowerCase()) || s.toLowerCase() === 'default')) return null;
+    return s;
+  },
+  'dashed-ident': t => {
+    if (t.t === 'i') return t.v.startsWith('--') ? idText(t.v) : null;
+    const s = evalIdentFn(t);
+    return s && (!C || s.startsWith('--')) ? s : null;
+  },
   zero: t => (t.t === 'n' && t.n === 0 ? '0' : null),
   color: t => colorText(t),
   alpha: t => { if (t.t === 'p') return numText(t.n / 100); const r = numeric(t, 'number', undefined, undefined, 'percent') || numeric(t, 'percentage'); return r && r.endsWith('%') && !r.includes('(') ? numText(parseFloat(r) / 100) : r; },

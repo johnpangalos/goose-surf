@@ -230,7 +230,7 @@ fn mark_attr_change(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     let k = es.nodes[n].name;
     let p = es.nodes[n].parent;
     if es.sx_has > 0 && (es.has_attr.contains(name) || (name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) { es.sd_full = true; return; }
-    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && nd_shadow(es, p) >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; return; }
+    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || nd_shadow(es, n) >= 0 || (p >= 0 && nd_shadow(es, p) >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; return; }
     style_mark(es, n);
     if es.sx_auto_dir && name == atom(es, "dir") { touch_direction(es, p); }
     if (name == A_CLASS || name == A_STYLE) && es.layout_ver == es.dom_ver - 1 {
@@ -460,6 +460,14 @@ fn attr_get(es: const Es&, n: i64, name: i64) -> i64 {
     let a = attr_find(es, n, name);
     if a < 0 { return -1; }
     return es.attrs[a].val;
+}
+fn attr_get_ns0(es: const Es&, n: i64, name: i64) -> i64 {
+    var a = es.nodes[n].attr;
+    while a >= 0 {
+        if es.attrs[a].ns == 0 && es.attrs[a].name == name { return es.attrs[a].val; }
+        a = es.attrs[a].next;
+    }
+    return -1;
 }
 fn attr_has(es: const Es&, n: i64, name: i64) -> bool { return attr_find(es, n, name) >= 0; }
 // Does a style attribute say anything about transitions or animations?

@@ -677,7 +677,13 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }
-                    pe = target;
+                    if pe >= 0 {
+                        let u0 = es.units.len;
+                        units_add(es, pe);
+                        units_ascii(es, "::");
+                        units_add(es, target);
+                        pe = intern(es, str_from_tail(es, u0));
+                    } else { pe = target; }
                     // ::highlight(*) has zero specificity.
                     if target != nm || !str_eq_ascii(es, nm, "highlight") { spec += 1; }
                 }
@@ -1709,26 +1715,109 @@ fn sel_hosts(es: const Es&, c: i64, i: i64) -> bool {
     for k in es.sel[c + 5 + i * 3] { if es.sel[simples + k * 5] == SK_HOST { return true; } }
     return false;
 }
+// Does element n expose part name `want` to tree `target_root` (directly or via exportparts)?
+// Returns the shadow host in `target_root`, or -1.
+fn part_exposed_host(es: Es&, n: i64, target_root: i64, want: i64) -> i64 {
+    let part_attr = attr_get(es, n, atom(es, "part"));
+    if part_attr < 0 { return -1; }
+    var host = nd_host(es, node_root(es, n));
+    if host < 0 { return -1; }
+    if node_root(es, host) == target_root {
+        if has_word(es, part_attr, want, false) { return host; }
+        return -1;
+    }
+    var cur: i64[>..] = [];
+    let ps = es.strs[part_attr];
+    var i = ps.start;
+    let pe = ps.start + ps.len;
+    while i < pe {
+        while i < pe && is_css_space(es.units[i] as i64) { i += 1; }
+        let a = i;
+        while i < pe && !is_css_space(es.units[i] as i64) { i += 1; }
+        if i > a { cur.push(atom_units(es, es.units[a..i])); }
+    }
+    if cur.len == 0 { return -1; }
+    let exp_atom = atom(es, "exportparts");
+    var next_names: i64[>..] = [];
+    var depth: i64 = 0;
+    while host >= 0 && node_root(es, host) != target_root && depth < 16 {
+        let ex = attr_get(es, host, exp_atom);
+        if ex < 0 { return -1; }
+        next_names.clear();
+        let xs = es.strs[ex];
+        var p = xs.start;
+        let xe = xs.start + xs.len;
+        while p < xe {
+            var q = p;
+            while q < xe && es.units[q] as i64 != ',' { q += 1; }
+            var sp = SelP { pos: p, end: q };
+            sp_ws(es, sp);
+            let from_start = sp.pos;
+            while sp.pos < sp.end && !is_css_space(es.units[sp.pos] as i64) && es.units[sp.pos] as i64 != ':' { sp.pos += 1; }
+            if sp.pos > from_start {
+                let from_a = atom_units(es, es.units[from_start..sp.pos]);
+                var to_a = from_a;
+                sp_ws(es, sp);
+                if sp.pos < sp.end && es.units[sp.pos] as i64 == ':' {
+                    sp.pos += 1;
+                    sp_ws(es, sp);
+                    let to_start = sp.pos;
+                    while sp.pos < sp.end && !is_css_space(es.units[sp.pos] as i64) && es.units[sp.pos] as i64 != ':' { sp.pos += 1; }
+                    if sp.pos > to_start { to_a = atom_units(es, es.units[to_start..sp.pos]); }
+                    else { to_a = -1; }
+                }
+                if to_a >= 0 {
+                    sp_ws(es, sp);
+                    if sp.pos == sp.end {
+                        for nm in cur { if nm == from_a { next_names.push(to_a); break; } }
+                    }
+                }
+            }
+            p = q + 1;
+        }
+        if next_names.len == 0 { return -1; }
+        cur.clear();
+        for nm in next_names { cur.push(nm); }
+        host = nd_host(es, node_root(es, host));
+        depth += 1;
+    }
+    if host < 0 || node_root(es, host) != target_root { return -1; }
+    for nm in cur { if nm == want { return host; } }
+    return -1;
+}
 // Does element n match complex selector c from compound i leftwards?
 recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     let at = c + 3 + i * 3;
     let comb = es.sel[at];
     let simples = es.sel[at + 1];
     let nsim = es.sel[at + 2];
-    for k in nsim {
-        let sat = simples + k * 5;
-        let sk = es.sel[sat];
-        if sk == SK_TAG {
-            let a = es.sel[sat + 1];
-            if es.nodes[n].ns == 0 { if es.nodes[n].name != a { return false; } }
-            else if es.nodes[n].name != es.sel[sat + 2] { return false; }
-        } else if sk == SK_CLASS && !es.doc_quirks {
-            let a = es.sel[sat + 1];
-            let c0, cn = node_classes(es, n);
-            var ok = false;
-            for j in cn { if es.cls_pool[c0 + j] == a { ok = true; break; } }
-            if !ok { return false; }
-        } else if !sel_simple(es, n, sat, scope) { return false; }
+    var part_host: i64 = -1;
+    if comb == 'p' {
+        let part_atom = atom(es, "part");
+        for k in nsim {
+            let sat = simples + k * 5;
+            if es.sel[sat] == SK_ATTR && es.sel[sat + 1] == part_atom && es.sel[sat + 2] == '~' {
+                let h = part_exposed_host(es, n, es.part_target_root, es.sel[sat + 3]);
+                if h < 0 { return false; }
+                part_host = h;
+            } else if !sel_simple(es, n, sat, scope) { return false; }
+        }
+    } else {
+        for k in nsim {
+            let sat = simples + k * 5;
+            let sk = es.sel[sat];
+            if sk == SK_TAG {
+                let a = es.sel[sat + 1];
+                if es.nodes[n].ns == 0 { if es.nodes[n].name != a { return false; } }
+                else if es.nodes[n].name != es.sel[sat + 2] { return false; }
+            } else if sk == SK_CLASS && !es.doc_quirks {
+                let a = es.sel[sat + 1];
+                let c0, cn = node_classes(es, n);
+                var ok = false;
+                for j in cn { if es.cls_pool[c0 + j] == a { ok = true; break; } }
+                if !ok { return false; }
+            } else if !sel_simple(es, n, sat, scope) { return false; }
+        }
     }
     if i + 1 >= es.sel[c + 2] {
         if comb == 0 { return true; }
@@ -1739,7 +1828,8 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
         return sel_relates(es, n, scope, comb);
     }
     if comb == 'p' {
-        let host = nd_host(es, node_root(es, n));
+        let host = if part_host >= 0 { part_host } else { nd_host(es, node_root(es, n)) };
+        es.part_matched_host = host as i32;
         return host >= 0 && sel_complex(es, host, c, i + 1, scope);
     }
     if comb == 's' {
@@ -1762,7 +1852,11 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     }
     if comb == '>' {
         let p = es.nodes[n].parent;
-        return p >= 0 && es.nodes[p].kind == NK_ELEMENT && sel_complex(es, p, c, i + 1, scope);
+        if p >= 0 && es.nodes[p].kind == NK_ELEMENT { return sel_complex(es, p, c, i + 1, scope); }
+        if p >= 0 && es.nodes[p].kind == NK_FRAGMENT && scope >= 0 && nd_host(es, p) == scope {
+            return sel_complex(es, scope, c, i + 1, scope);
+        }
+        return false;
     }
     if comb == '+' {
         let p = prev_el(es, es.nodes[n].prev);
@@ -1780,6 +1874,9 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     while p >= 0 && es.nodes[p].kind == NK_ELEMENT {
         if sel_complex(es, p, c, i + 1, scope) { return true; }
         p = es.nodes[p].parent;
+    }
+    if p >= 0 && es.nodes[p].kind == NK_FRAGMENT && scope >= 0 && nd_host(es, p) == scope {
+        return sel_complex(es, scope, c, i + 1, scope);
     }
     return false;
 }

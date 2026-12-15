@@ -484,9 +484,11 @@ struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
 struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false, base: i32 = -1 }
-struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1, need: i64 = 0 }
+struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1, scope: i32 = -1, need: i64 = 0 }
 // The condition of an @container rule, and the one it is in.
 struct CssCont { text: i64, up: i64 }
+// An @scope rule: optional start/end selector lists, enclosing scope and sheet owner node.
+struct CssScope { start: i32, end: i32, up: i32, owner: i32 }
 // A custom property registered by @property or by script (syntax and initial
 // value are strings; -1 for none), and where in es.cvars its initial value is.
 struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
@@ -1103,6 +1105,9 @@ root struct Es {
     // container queries: the one being read, the sizes of containers (node,
     // width, height) at the last layout, and the one being asked
     conts: CssCont[>..] = [], css_cont: i64 = -1, cq_used: bool = false, cq_self: bool = false, cq_again: bool = false, cq_list: f64[>..] = [], cq_at: dictionary<i64, i64> = dictionary<i64, i64> {},
+    scopes: CssScope[>..] = [], css_scope: i64 = -1, cur_sheet_owner: i64 = -1,
+    part_target_root: i64 = -1, part_matched_host: i32 = -1, quirks_color_prop: bool = false,
+    font_vars: i64[>..] = [],
     over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
     css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
     rule_cand: i64[>..] = [],
@@ -1115,16 +1120,17 @@ root struct Es {
     sel_anchor: i64 = -1, sel_ns_any: i64 = -1, sel_ns_open: bool = false,
     imp_props: i64[>..] = [],      // properties an !important declaration sets on it
     cur_imp: bool = false,
-    cur_at: i64 = 0, cur_key: i64 = 0, cur_root: i32 = -1,   // the place in mlist of the rule being applied, its key and tree root
+    cur_at: i64 = 0, cur_key: i64 = 0, cur_root: i32 = -1, cur_host: i32 = -1,   // the place in mlist of the rule being applied, its key, tree root and ::part host
     ilist: i64[>..] = [], ikeys: i64[>..] = [],     // places in mlist, in order for !important
     ua_sheet: i64 = -1,
-    ua_selectors: i64 = 0, ua_layers: i64 = 0, ua_conts: i64 = 0,
+    ua_selectors: i64 = 0, ua_layers: i64 = 0, ua_conts: i64 = 0, ua_scopes: i64 = 0,
     sheet_limit: i64 = 256, selector_limit: i64 = 65536,
     sheet_units: i64 = 0, sheet_unit_limit: i64 = 524288,
     act: ActRule[>..] = [],
     mlist: i64[>..] = [],       // matched rules of the element being styled
     mkeys: i64[>..] = [],
     mroots: i32[>..] = [],
+    mhosts: i32[>..] = [],
     styles: Style[>..] = [],
     style_ext: StyleExtra[>..] = [],
     motion_values: MotionValue[>..] = [],

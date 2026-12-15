@@ -2590,10 +2590,11 @@ fn backdrop(es: Es&, b: i64) {
     }
     // SVG filter regions use coordinates relative to the copied layer.
     let saved = es.flt;
-    es.flt.tx -= x0 as f64;
-    es.flt.ty -= y0 as f64;
+    es.flt = Flt { n: q.node, kx: es.p_s, ky: es.p_s, tx: dev_x(es, q.ax), ty: dev_y(es, q.ay), bx: area.x - q.ax, by: area.y - q.ay, bw: area.w, bh: area.h, vw: es.vw, vh: es.vh };
     filter_layer(es, q.st, X_BACKDROP_FILTER, w, h);
     es.flt = saved;
+    let cbase = es.cv_cov.len;
+    if clip_cover(es, b, ClipTarget { w: w, h: h }) { cover_layer(es, cbase, w * h); }
     let fx = x0 as f64; let fy = y0 as f64;
     let fade = s_num(es, q.st, X_OPACITY, 1.0);
     var flut: u8[256] = [0; 256];
