@@ -11,6 +11,11 @@ const build = (grid, children = '<i></i><i></i><i></i><i></i>', more = '') =>
   '<!doctype html><style>body{margin:0}#grid{display:grid;width:220px;'+grid+
   '}i{display:block;background:#5185af}'+more+'</style><div id=grid>'+children+'</div>';
 const cases = [
+  ['track boundaries in a multi-column grid', `<!doctype html>
+    <style>body{margin:0;columns:3;column-gap:10px;column-fill:auto;height:80px}
+      #grid{display:grid;grid:repeat(3,60px)/repeat(2,1fr);border:2px solid}
+      i:nth-child(odd){align-self:end;height:20px}</style>
+    <div id=grid><i></i><i></i><i></i><i></i><i></i><i></i></div>`],
   ['columns, rows and both gaps', build('grid-template-columns:60px 1fr;grid-template-rows:24px 36px;gap:4px 10px')],
   ['fractional tracks with a fixed minimum', build('grid-template-columns:minmax(30px,1fr) 2fr;grid-auto-rows:22px;gap:10px')],
   ['percentage tracks in a definite box', build('height:100px;grid-template-columns:25% 1fr;grid-template-rows:30% 1fr;gap:10px')],

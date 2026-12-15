@@ -78,7 +78,8 @@ fn may_cut(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
     if x.out != 0 { return false; }
     let tbl_part = x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW || x.kind == BX_BLOCK && is_cell(es, c);
-    if !tbl_part && (x.kind != BX_BLOCK || is_bfc(es, c)) { return false; }
+    let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && es.ginfo[bx_grid(es, c)].row_pos >= 0;
+    if !tbl_part && !grid && (x.kind != BX_BLOCK || is_bfc(es, c)) { return false; }
     if x.anon || !es.styles[x.st].broken { return true; }
     let s, _w = kept_of(es, x.st, "break-inside", "-webkit-column-break-inside", "page-break-inside", false);
     return s < 0 || !(str_eq_ascii(es, s, "avoid") || str_eq_ascii(es, s, "avoid-column"));
@@ -112,6 +113,20 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64) {
 }
 recursive fn cut_inside(es: Es&, b: i64, top: f64) {
     let x = es.boxes[b];
+    if x.kind == BX_GRID && bx_grid(es, b) >= 0 {
+        // Items in one track must move together, regardless of their
+        // individual baselines, margins and alignment within the row.
+        let g = es.ginfo[bx_grid(es, b)];
+        if g.row_pos >= 0 {
+            for i in g.nr {
+                let at = g.row_pos + i * 2;
+                let y = top + es.gsz[at];
+                cut_unit(es, y, y + es.gsz[at + 1], false);
+                if es.gsz[g.rat + i] == 0.0 { es.cut_units[es.cut_units.len - 1].collapsed = true; }
+            }
+            return;
+        }
+    }
     if x.ifc && lb_ln_n(es, x) > 0 {
         // two lines at least on either side, if there are four
         let n = lb_ln_n(es, x);
@@ -133,7 +148,7 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
     let eps = 0.01;
     var short = 1.0e18;
     var s = s0;
-    es.cuts.push(s0);
+    es.cuts.push(ColCut { at: s0, start: s0 });
     for turn in 2000 {
         var brk = s + h;
         var forced = false;
@@ -152,20 +167,33 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
             }
         }
         var next = 1.0e18;
+        var content = 1.0e18;
         for i in um..es.cut_units.len {
             let u = es.cut_units[i];
-            if u.y0 >= brk - eps { next = min(next, u.y0); } else if u.y1 > brk + eps { next = min(next, brk); }
+            if u.y0 < brk - eps && u.y1 <= brk + eps { continue; }
+            let pos = if u.y0 >= brk - eps { u.y0 } else { brk };
+            next = min(next, pos);
+            if !u.collapsed { content = min(content, pos); }
         }
         if next > 1.0e17 || next <= s + eps { break; }
-        es.cuts.push(next);
-        s = next;
+        // A collapsed track belongs to the new column, but takes no
+        // space. Discard the leading margin of the next block as usual.
+        s = if !forced && content < 1.0e17 { content } else { next };
+        es.cuts.push(ColCut { at: next, start: s });
     }
     return short;
 }
 fn cut_column(es: const Es&, y: f64) -> i64 {
     var k: i64 = 0;
-    for i in 1..es.cut_n { if es.cuts[es.cut_m + i] <= y + 0.01 { k = i; } }
+    for i in 1..es.cut_n { if es.cuts[es.cut_m + i].at <= y + 0.01 { k = i; } }
     return k;
+}
+// Content in a collapsed track stays at the break. Subsequent
+// content starts after the discarded margin, including inline fragments.
+fn cut_origin(es: const Es&, k: i64, y: f64) -> f64 {
+    let point = es.cuts[es.cut_m + k];
+    if y < point.start && point.at < point.start { return point.at; }
+    return point.start;
 }
 // In paged media the column progression wraps at the page edge.
 fn column_x(es: const Es&, k: i64) -> f64 {
@@ -189,7 +217,7 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
             let k = cut_column(es, oy + l.y0);
             es.col_lines[i].column = k - first;
             let dx = ox + column_x(es, k) - nx;
-            let dy = oy - es.cuts[es.cut_m + k] + column_y(es, k) - ny;
+            let dy = oy - cut_origin(es, k, oy + l.y0) + column_y(es, k) - ny;
             for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }
             for j in l.a0..l.a1 { let a = es.col_atoms[j]; es.boxes[a].x += dx; es.boxes[a].y += dy; }
         }
@@ -210,17 +238,24 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         let xsuy = lb_suy(es, x);
         let k = cut_column(es, oy + xsuy);
         bx_set_sux(es, c, ox + xsux + column_x(es, k) - nx);
-        bx_set_suy(es, c, oy + xsuy - es.cuts[es.cut_m + k] + column_y(es, k) - ny);
+        bx_set_suy(es, c, oy + xsuy - cut_origin(es, k, oy + xsuy) + column_y(es, k) - ny);
         return;
     }
     let fx = ox + x.x;
     let fy = oy + x.y;
     let k = cut_column(es, fy);
     var mx = fx + column_x(es, k);
-    var my = fy - es.cuts[es.cut_m + k] + column_y(es, k);
+    var my = fy - cut_origin(es, k, fy) + column_y(es, k);
     let cut = may_cut(es, c);
     var z = k;
     if (cut || x.kind == BX_BLOCK) && x.h > 0.0 { z = max(k, cut_column(es, fy + x.h - 0.03)); }
+    // A final collapsed track may still carry content into the next
+    // column. Include its zero-height fragment in the grid's rectangles.
+    if cut && x.kind == BX_GRID {
+        let g = es.ginfo[bx_grid(es, c)];
+        let last = g.row_pos + 2 * (g.nr - 1);
+        if es.gsz[last + 1] > 0.0 && abs_f(es.gsz[last] - x.h) < 0.01 { z = max(z, cut_column(es, fy + x.h)); }
+    }
     if z > k {
         var x0 = mx;
         var x1 = mx;
@@ -236,12 +271,13 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         var deep = 0.0;
         for j in k..z + 1 {
             var ya = column_y(es, j);
-            var from = es.cuts[es.cut_m + j];
+            var from = min(fy + x.h, es.cuts[es.cut_m + j].start);
             if j == k { ya = my; from = fy; }
             var tall = column_y(es, j) + es.cut_h - ya;
             if j == z { tall = fy + x.h - from; }
             tall = max(tall, 0.0);
-            es.slices.push(Slice { x: fx + column_x(es, j) - x0, y: ya - y0, w: x.w, h: tall, off: from - fy, all: x.h });
+            let extent = if x.kind == BX_GRID && j < z { max(x.h, from - fy + tall + lb_bb(es, x)) } else { x.h };
+            es.slices.push(Slice { x: fx + column_x(es, j) - x0, y: ya - y0, w: x.w, h: tall, off: from - fy, all: extent });
             deep = max(deep, ya + tall - y0);
         }
         mx = x0;
@@ -302,19 +338,19 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 h = (s1 - s0) / (n as f64);
                 for i in um..es.cut_units.len { let u = es.cut_units[i]; if !u.soft { h = max(h, u.y1 - u.y0); } }
                 for turn in 400 {
-                    es.cuts.resize(cm, 0.0);
+                    es.cuts.resize(cm);
                     let short = cut_at(es, um, s0, s1, h);
                     if es.cuts.len - cm <= n || short > 1.0e17 { break; }
                     if room >= 0.0 && h + short > room { break; }
                     h += short;
                 }
-                if room >= 0.0 && h > room { h = room; es.cuts.resize(cm, 0.0); let _s = cut_at(es, um, s0, s1, h); }
+                if room >= 0.0 && h > room { h = room; es.cuts.resize(cm); let _s = cut_at(es, um, s0, s1, h); }
             }
             es.cut_per_page = 0;
             if es.paginating && ch < 0.0 && h > es.vh && es.vh > 0.0 {
                 // Even an avoid-break box must split if taller than a page.
                 h = es.vh;
-                es.cuts.resize(cm, 0.0);
+                es.cuts.resize(cm);
                 let _s = cut_at(es, um, s0, s1, h);
                 es.cut_per_page = n;
             }
@@ -334,13 +370,13 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 let last = (es.cut_n - 1) / n;
                 var depth = 0.0;
                 for j in last * n..es.cut_n {
-                    let until = if j + 1 == es.cut_n { s1 } else { es.cuts[cm + j + 1] };
-                    depth = max(depth, min(h, until - es.cuts[cm + j]));
+                    let until = if j + 1 == es.cut_n { s1 } else { es.cuts[cm + j + 1].at };
+                    depth = max(depth, min(h, until - es.cuts[cm + j].start));
                 }
                 y += (last as f64) * h + depth;
                 es.cut_per_page = 0;
             } else { y += h; }
-            es.cuts.resize(cm, 0.0);
+            es.cuts.resize(cm);
         }
         es.cut_units.resize(um);
         if c < 0 { break; }

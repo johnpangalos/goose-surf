@@ -1669,9 +1669,31 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     grid_abs(es, b, s, cw);
     let g0 = es.gsz.len;
     for i in t0..rt + s.nr { es.gsz.push(es.gt[i].base); }
+    // Keep the actual offsets (including alignment and gutters) only
+    // while a multi-column ancestor can fragment this grid.
+    var row_pos: i64 = -1;
+    if es.col_deep > 0 && s.nr > 1 && !vertical_context(es, b) {
+        row_pos = es.gsz.len;
+        for i in rt..rt + s.nr {
+            es.gsz.push(py + es.gt[i].pos);
+            es.gsz.push(es.gt[i].base);
+        }
+        // A short track can have overflowing lines. Keep their first
+        // unbreakable group with the row even when the track is zero.
+        for i in gm..ge {
+            let item = es.gi[i];
+            let box = es.boxes[item.box];
+            if !box.ifc || lb_ln_n(es, box) == 0 || s_kw(es, box.st, X_OVERFLOW_Y) != W_VISIBLE { continue; }
+            let at = row_pos + 2 * item.r;
+            let lines = lb_ln_n(es, box);
+            let keep = if lines <= 3 { lines } else { 2 };
+            let end = box.y + es.col_lines[lb_ln(es, box) + keep - 1].y1;
+            es.gsz[at + 1] = max(es.gsz[at + 1], end - es.gsz[at]);
+        }
+    }
     var shown = s.nc;
     if s.ec == 0 && ge == gm { shown = 0; }
-    es.ginfo.push(GInfo { at: g0, rat: g0 + s.nc, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
+    es.ginfo.push(GInfo { at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
     bx_set_grid(es, b, es.ginfo.len - 1);
     grid_close(es, s);
     return total;

@@ -673,7 +673,9 @@ struct Cut { on: bool = false, x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 
 struct Flt { n: i64 = -1, kx: f64 = 1.0, ky: f64 = 1.0, tx: f64 = 0.0, ty: f64 = 0.0, bx: f64 = 0.0, by: f64 = 0.0, bw: f64 = 0.0, bh: f64 = 0.0, vw: f64 = 0.0, vh: f64 = 0.0, hot: bool = false }
 // A picture in a filter: in es.fx from at, in linear colours or not, and where it shows.
 struct FxR { name: i64, at: i64, lin: bool, hot: bool = false, x0: i64, y0: i64, x1: i64, y1: i64 }
-struct ColUnit { y0: f64, y1: f64, forced: bool, soft: bool }
+struct ColUnit { y0: f64, y1: f64, forced: bool, soft: bool, collapsed: bool = false }
+// The break point and the start of content after discarding leading margins.
+struct ColCut { at: f64, start: f64 }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
 struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
@@ -697,7 +699,7 @@ struct SubGrid { projected: i64 = -1, cross: bool = false, back_c: bool = false,
 struct GName { col: bool, line: i64, name: i64, area: bool = false }
 struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 // A laid out grid's tracks: their sizes in es.gsz from `at` (rows from `rat`).
-struct GInfo { at: i64, rat: i64, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
+struct GInfo { at: i64, rat: i64, row_pos: i64 = -1, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
 struct GAbs {
@@ -1292,7 +1294,7 @@ root struct Es {
     subs: SubGrid[>..] = [], sub_at: f64[>..] = [], gn_sub: i64 = -1,
     tinfo: TInfo[>..] = [], tcells: GItem[>..] = [], trows: i64[>..] = [], tcols: i64[>..] = [], tedge: TEdge[>..] = [], tlines: f64[>..] = [], tc: TCol[>..] = [],
     col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],
-    cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: f64[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
+    cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
     ltext: u16[>..] = [],
     items: LItem[>..] = [],
