@@ -201,12 +201,12 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,iframe,frame,object,meta,[autofocus],form[toolname]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,iframe,frame,object,embed,meta,[autofocus],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
       // Scripts run and frames load once the rest is in place.
-      if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object') (last ||= []).push(el);
+      if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el))) (last ||= []).push(el);
       else nowIn(el, n);
       if (batch) {
         if (el[UP]) ceQueue(batch, el, moving && el[UP].connectedMoveCallback ? 'connectedMoveCallback' : 'connectedCallback');
@@ -220,7 +220,7 @@ const inserted = (list,batch,moving) => {
 const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
-    else if (n === 'img' || n === 'embed' || ($.ns(el) === 1 && n === 'image') || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
+    else if (n === 'img' || (n === 'embed' && !K.isEmbedFrame(el)) || ($.ns(el) === 1 && n === 'image') || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
     else if (n === 'audio' || n === 'video') { K.media(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
     else if (n === 'style') K.style(el);
     else if (n === 'form' && $.attr(el, 'toolname') !== null) K.formToolTouched?.();
@@ -1144,6 +1144,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
+    else if (t === 'embed' && (n === 'src' || n === 'type')) { if (K.isEmbedFrame(el)) K.frameChanged(el); else K.image(el, true); }
     else if (t === 'iframe' && n === 'loading') K.frameDue(el);
     else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
     else if (t === 'iframe' && n === 'allow') K.allowChanged(el);

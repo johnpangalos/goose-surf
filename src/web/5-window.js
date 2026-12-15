@@ -301,7 +301,7 @@ const otherWindow = (id, url, w) => {
     },
   });
   Object.defineProperties(w, {
-    location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: /^(opener|parent|top)$/.test(id) ? null : G, writable: true, configurable: true },
+    location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: id === 'top' && K.topHasOpener ? windowFor('top-opener', '') : /^(opener|parent|top|top-opener)$/.test(id) ? null : G, writable: true, configurable: true },
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
     length: { get: () => 0, configurable: true },
     postMessage: { value(message, options) {
@@ -312,21 +312,8 @@ const otherWindow = (id, url, w) => {
     } },
   });
   const inside = id.startsWith('frame:');
-  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (n === 'window' || n === 'self' || n === 'frames' ? w : n === 'top' ? (inside ? K.top() : windowFor('top', '')) : inside ? G : id === 'parent' ? windowFor('top', '') : w), configurable: true });
   const deny = () => fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
-  if (existing) {
-    Object.defineProperty(w, Symbol.toStringTag, { value: 'Window', configurable: true });
-    Object.setPrototypeOf(w, new Proxy(Object.create(null), {
-      get(t, k) {
-        if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return undefined;
-        deny();
-      },
-      set: deny,
-      has(t, k) { return CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k)); },
-    }));
-    return w;
-  }
-  return new Proxy(w, {
+  const proxy = existing ? w : new Proxy(w, {
     get(t, k) {
       if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return Reflect.get(t, k, t);
       deny();
@@ -342,6 +329,19 @@ const otherWindow = (id, url, w) => {
     defineProperty: deny,
     deleteProperty: deny,
   });
+  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (n === 'window' || n === 'self' || n === 'frames' ? proxy : n === 'top' ? (inside ? K.top() : windowFor('top', '')) : inside ? G : id === 'parent' ? windowFor('top', '') : proxy), configurable: true });
+  if (existing) {
+    Object.defineProperty(w, Symbol.toStringTag, { value: 'Window', configurable: true });
+    Object.setPrototypeOf(w, new Proxy(Object.create(null), {
+      get(t, k) {
+        if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return undefined;
+        deny();
+      },
+      set: deny,
+      has(t, k) { return CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k)); },
+    }));
+  }
+  return proxy;
 };
 K.gone = new Set(); // windows that have closed
 const windows = new Map();
@@ -1247,15 +1247,15 @@ const pickCandidate = (candidates, img, sizesAttr, fallbackSrc) => {
   if (!list.length) return null;
   const dpr = G.devicePixelRatio || 1;
   list.sort((a, b) => a.d - b.d);
-  for (const c of list) if (c.d >= dpr) return c.url;
-  return list[list.length - 1].url;
+  for (const c of list) if (c.d >= dpr) return c;
+  return list[list.length - 1];
 };
 const SUPPORTED_IMG_MIME = /^image\/(png|jpeg|jpg|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|apng)(?:\s*;|$)/i;
-const imageSource = n => {
+const imageSourceInfo = n => {
   const tag = $.name(n);
-  if ($.ns(n) === 1 && tag === 'image') return $.attr(n, 'href') ?? $.attr(n, 'xlink:href') ?? '';
-  if (tag === 'video') return $.attr(n, 'poster') || '';
-  if (tag === 'embed' || tag === 'input') return $.attr(n, 'src') || '';
+  if ($.ns(n) === 1 && tag === 'image') return { url: $.attr(n, 'href') ?? $.attr(n, 'xlink:href') ?? '', d: 1 };
+  if (tag === 'video') return { url: $.attr(n, 'poster') || '', d: 1 };
+  if (tag === 'embed' || tag === 'input') return { url: $.attr(n, 'src') || '', d: 1 };
   const p = $.parent(n);
   if (p && $.kind(p) === 1 && $.name(p) === 'picture') {
     for (const s of $.kids(p, true)) {
@@ -1280,8 +1280,9 @@ const imageSource = n => {
     const picked = pickCandidate(cands, n, $.attr(n, 'sizes'), srcAttr || null);
     if (picked) return picked;
   }
-  return srcAttr || '';
+  return { url: srcAttr || '', d: 1 };
 };
+const imageSource = n => imageSourceInfo(n).url;
 // Coalesce in-flight requests. Bound only completed entries, without
 // evicting pending callbacks or dropping pixels still in use by the page.
 const imageLoads = new Map();
@@ -1363,7 +1364,7 @@ K.cssImages = now => {
 };
 const imgPending = new WeakSet();
 const runImageUpdate = (n, force) => {
-  const s = imageSource(n);
+  const { url: s, d: density } = imageSourceInfo(n);
   const co = $.attr(n, 'crossorigin');
   const mode = co === null ? 'no-cors' : 'cors';
   const prev = n[imageInfo];
@@ -1375,12 +1376,12 @@ const runImageUpdate = (n, force) => {
   }
   let url;
   try { url = new URL(s, K.baseURL()).href; } catch {
-    hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s, currentSrc: '', mode });
+    hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s, currentSrc: '', mode, density });
     setTimeout(() => fireSimple(n, 'error'), 0);
     return;
   }
-  if (!force && prev && prev.url === url && prev.mode === mode) return;
-  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s, currentSrc: url, mode });
+  if (!force && prev && prev.url === url && prev.mode === mode && prev.density === density) return;
+  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s, currentSrc: url, mode, density });
   const here = imageLoads.get(mode + '\0' + url)?.result;
   let frag = '';
   try { frag = decodeURIComponent(new URL(url).hash.slice(1)); } catch {}
@@ -1394,9 +1395,11 @@ const runImageUpdate = (n, force) => {
       const svg = image ? null : drawingOf(r);
       if (svg) {
         const style = svg.style;
-        [info.w, info.h] = $.natural(n, svg, style.width, style.height, style.fontSize, frag);
+        [info.w, info.h] = $.natural(n, svg, style.width, style.height, style.fontSize, frag, density);
       } else {
-        [info.w, info.h] = image ? image.slice(1) : [r.width || 0, r.height || 0];
+        const raw = image ? image.slice(1) : [r.width || 0, r.height || 0];
+        info.w = density !== 1 ? Math.floor(raw[0] / density) : raw[0];
+        info.h = density !== 1 ? Math.floor(raw[1] / density) : raw[1];
         $.natural(n, info.w, info.h);
       }
       info.pixels = image;
@@ -1697,9 +1700,9 @@ const settleParsed = () => {
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if (name === 'link') K.link(n, true);
-    else if (name === 'img' || name === 'embed' || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image') || (name === 'video' && $.attr(n, 'poster'))) K.image(n);
+    else if (name === 'img' || (name === 'embed' && !K.isEmbedFrame(n)) || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image') || (name === 'video' && $.attr(n, 'poster'))) K.image(n);
     else if (name === 'audio' || name === 'video') K.media(n);
-    else if (name === 'iframe' || name === 'frame' || name === 'object') K.frameChanged(n);
+    else if (name === 'iframe' || name === 'frame' || name === 'object' || (name === 'embed' && K.isEmbedFrame(n))) K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') {
       if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content')));

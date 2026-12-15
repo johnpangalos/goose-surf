@@ -1558,6 +1558,12 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         let hit = es.img_size.get(n);
         if hit { let size: ImageSize = hit; return size.w, size.h; }
         let alt = attr_get(es, n, atom(es, "alt"));
+        if es.nodes[n].name == A_INPUT_TAG {
+            let face = style_face(es, x.st);
+            let lh = face_asc(es, face, fs) + face_desc(es, face, fs) + face_gap(es, face, fs);
+            let label = if alt >= 0 && es.strs[alt].len > 0 { alt } else { atom(es, "Submit") };
+            return text_advance(es, x.st, label), lh;
+        }
         if alt >= 0 && attr_has(es, n, A_SRC) && es.strs[alt].len > 0 { return 16.0, 16.0; }
         return 0.0, 0.0;
     }

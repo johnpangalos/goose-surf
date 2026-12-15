@@ -2186,7 +2186,8 @@ fn node_rects(es: Es&, n: i64) {
     layout_update(es);
     placed_rects(es, n);
 }
-fn placed_rects(es: Es&, n: i64) {
+fn placed_rects(es: Es&, n: i64) { placed_rects_opt(es, n, false); }
+fn placed_rects_opt(es: Es&, n: i64, stroke: bool) {
     if n < 0 { return; }
     if es.realms[es.shown].layout_off {
         if n >= es.rough_rects.len { return; }
@@ -2199,7 +2200,7 @@ fn placed_rects(es: Es&, n: i64) {
     let b = es.nodes[n].box;
     if b < 0 {
         if es.nodes[n].kind != NK_ELEMENT || es.nodes[n].ns != 1 { return; }
-        let r, in_ = svg_bounds(es, n);
+        let r, in_ = svg_bounds(es, n, stroke);
         if in_ < 0 { return; }
         let mark = es.rect_out.len;
         es.rect_out.push(r.x - es.doc_sx); es.rect_out.push(r.y - es.doc_sy); es.rect_out.push(r.w); es.rect_out.push(r.h);
@@ -2245,11 +2246,16 @@ fn placed_rects(es: Es&, n: i64) {
 }
 fn node_rect(es: Es&, n: i64) -> Rect {
     layout_update(es);
-    return placed_rect(es, n);
+    return placed_rect_opt(es, n, false);
 }
-fn placed_rect(es: Es&, n: i64) -> Rect {
+fn node_rect_opt(es: Es&, n: i64, stroke: bool) -> Rect {
+    layout_update(es);
+    return placed_rect_opt(es, n, stroke);
+}
+fn placed_rect(es: Es&, n: i64) -> Rect { return placed_rect_opt(es, n, false); }
+fn placed_rect_opt(es: Es&, n: i64, stroke: bool) -> Rect {
     let mark = es.rect_out.len;
-    placed_rects(es, n);
+    placed_rects_opt(es, n, stroke);
     var r = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
     var i = mark;
     while i + 3 < es.rect_out.len {
@@ -3097,16 +3103,97 @@ fn area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, i64 {
 }
 
 // ---------------------------------------------------------------- innerText
-struct InnerT { nl: i64 = 0, space: bool = false, any: bool = false }
+struct InnerT { nl: i64 = 0, space: bool = false, any: bool = false, u0: i64 = 0, in_select: i64 = 0, has_row: bool = false, a_lang: i64 = -1, a_xml: i64 = -1 }
 fn inner_block(t: InnerT&, n: i64) { t.nl = max(t.nl, n); t.space = false; }
 fn inner_flush(es: Es&, t: InnerT&) {
-    if t.any { for i in t.nl { es.units.push(10); } }
+    if es.units.len > t.u0 { for i in t.nl { es.units.push(10); } }
     t.nl = 0;
+}
+fn inner_ignored(es: const Es&, n: i64) -> bool {
+    let d = es.nodes[n];
+    if d.kind != NK_ELEMENT || d.ns != 0 { return false; }
+    return d.name == A_TEXTAREA || d.name == A_INPUT_TAG || d.name == A_IFRAME || d.name == A_VIDEO || d.name == A_CANVAS || d.name == A_IMG || d.name == A_OBJECT || str_eq_ascii(es, d.name, "audio") || (es.hp_scripting && str_eq_ascii(es, d.name, "noscript"));
+}
+fn inner_is_turkic(es: const Es&, n: i64, a_lang: i64, a_xml: i64) -> bool {
+    var cur = n;
+    while cur >= 0 {
+        if es.nodes[cur].kind == NK_ELEMENT {
+            var a = attr_get(es, cur, a_lang);
+            if a < 0 { a = attr_get(es, cur, a_xml); }
+            if a >= 0 {
+                let s = es.strs[a];
+                if s.len >= 2 {
+                    var c0 = es.units[s.start] as i64;
+                    var c1 = es.units[s.start + 1] as i64;
+                    if c0 >= 65 && c0 <= 90 { c0 += 32; }
+                    if c1 >= 65 && c1 <= 90 { c1 += 32; }
+                    if ((c0 == 116 && c1 == 114) || (c0 == 97 && c1 == 122)) && (s.len == 2 || es.units[s.start + 2] as i64 == 45) { return true; }
+                }
+                return false;
+            }
+        }
+        cur = es.nodes[cur].parent;
+    }
+    return false;
+}
+fn inner_char_tt(es: const Es&, n: i64, st: i64, tt: i64, idx: i64) -> i64 {
+    let b = es.nodes[n].box;
+    if b >= 0 {
+        if bx_part(es, b) >= 0 {
+            var pb: i64 = b;
+            while pb >= 0 {
+                let t0 = bx_t0(es, pb);
+                let t1 = bx_t1(es, pb);
+                if idx >= t0 && (t1 < 0 || idx < t1) {
+                    let pst = es.boxes[pb].st;
+                    if pst >= 0 && pst != st {
+                        let ptt = s_kw(es, pst, X_TEXT_TRANSFORM);
+                        if ptt != W_NONE { return ptt; }
+                    }
+                    break;
+                }
+                pb = bx_part(es, pb);
+            }
+        }
+        let root = ifc_root(es, b);
+        if root >= 0 && first_line_style(es, root) >= 0 {
+            let r = es.boxes[root];
+            for fi in r.f0..r.f0 + r.fn_ {
+                let f = es.frags[fi];
+                if f.k == 1 && f.st >= 0 && es.boxes[f.box].node == n && idx >= f.d0 && idx < f.d0 + f.dn {
+                    let ftt = s_kw(es, f.st, X_TEXT_TRANSFORM);
+                    if ftt != W_NONE { return ftt; }
+                }
+            }
+        }
+    }
+    return tt;
+}
+fn inner_svg_text_ok(es: const Es&, n: i64) -> bool {
+    var p = es.nodes[n].parent;
+    var saw_text = false;
+    while p >= 0 && es.nodes[p].kind == NK_ELEMENT && es.nodes[p].ns == 1 {
+        if str_eq_ascii(es, es.nodes[p].name, "defs") { return false; }
+        if str_eq_ascii(es, es.nodes[p].name, "text") { saw_text = true; }
+        p = es.nodes[p].parent;
+    }
+    return saw_text;
+}
+fn inner_table_parent(es: const Es&, n: i64) -> bool {
+    let p = es.nodes[n].parent;
+    if p < 0 || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].style < 0 { return false; }
+    let pd = s_kw(es, es.nodes[p].style, X_DISPLAY);
+    return pd == W_TABLE || pd == W_INLINE_TABLE || pd == W_TABLE_ROW_GROUP || pd == W_TABLE_HEADER_GROUP || pd == W_TABLE_FOOTER_GROUP || pd == W_TABLE_ROW;
 }
 recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
     let d = es.nodes[n];
     if is_text(d.kind) {
         if st < 0 || s_kw(es, st, X_VISIBILITY) != W_VISIBLE { return; }
+        if !es.inner_sel {
+            if t.in_select > 0 { return; }
+            let par = d.parent;
+            if par >= 0 && es.nodes[par].kind == NK_ELEMENT && es.nodes[par].ns == 1 && !inner_svg_text_ok(es, n) { return; }
+        }
         if es.inner_sel && s_kw(es, st, X_USER_SELECT) == W_NONE {
             let s = es.strs[d.data];
             var has_vis = false;
@@ -3114,10 +3201,16 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
             if has_vis && t.space { inner_flush(es, t); es.units.push(32); t.space = false; }
             return;
         }
+        let s = es.strs[d.data];
+        if !es.inner_sel && inner_table_parent(es, n) {
+            var all_ws = true;
+            for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { all_ws = false; break; } }
+            if all_ws { return; }
+        }
         let keep = !ws_collapses(es, st);
         let lines = s_kw(es, st, X_WHITE_SPACE) == W_PRE_LINE;
         let tt = s_kw(es, st, X_TEXT_TRANSFORM);
-        let s = es.strs[d.data];
+        let turkic = !es.inner_sel && inner_is_turkic(es, n, t.a_lang, t.a_xml);
         var start = true;
         var from: i64 = 0;
         var till = s.len;
@@ -3132,15 +3225,30 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
             if !keep && is_css_space(c) {
                 start = true;
                 if lines && c == 10 { t.space = false; inner_flush(es, t); es.units.push(10); t.any = true; }
-                else if t.any && t.nl == 0 && es.units[es.units.len - 1] as i64 != 10 { t.space = true; }
+                else if t.any && t.nl == 0 && (es.units.len == t.u0 || es.units[es.units.len - 1] as i64 != 10) { t.space = true; }
                 continue;
             }
             inner_flush(es, t);
             if t.space { es.units.push(32); t.space = false; }
-            var o = c;
-            if tt == W_UPPERCASE { o = upper_unit(c); } else if tt == W_LOWERCASE { o = lower_unit(c); } else if tt == W_CAPITALIZE && start { o = upper_unit(c); }
+            let ctt = if es.inner_sel { tt } else { inner_char_tt(es, n, st, tt, i) };
+            if ctt == W_UPPERCASE {
+                if c == 0x00DF { es.units.push(83); es.units.push(83); }
+                else if c == 0x0069 && turkic { es.units.push(0x0130); }
+                else if c == 0x0131 { es.units.push(73); }
+                else { es.units.push(upper_unit(c) as u16); }
+            } else if ctt == W_LOWERCASE {
+                if c == 0x0049 && turkic { es.units.push(0x0131); }
+                else if c == 0x0130 { es.units.push(105); }
+                else { es.units.push(lower_unit(c) as u16); }
+            } else if ctt == W_CAPITALIZE && start {
+                if c == 0x00DF { es.units.push(83); es.units.push(115); }
+                else if c == 0x0069 && turkic { es.units.push(0x0130); }
+                else if c == 0x0131 { es.units.push(73); }
+                else { es.units.push(upper_unit(c) as u16); }
+            } else {
+                es.units.push(c as u16);
+            }
             start = is_css_space(c);
-            es.units.push(o as u16);
             t.any = true;
         }
         return;
@@ -3148,38 +3256,122 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
     if d.kind != NK_ELEMENT && d.kind != NK_FRAGMENT { return; }
     var kst = st;
     var brk: i64 = 0;
+    var disp: i64 = W_INLINE;
     if d.kind == NK_ELEMENT {
         if d.style < 0 { return; }
         kst = d.style;
-        let disp = s_kw(es, kst, X_DISPLAY);
+        disp = s_kw(es, kst, X_DISPLAY);
         if disp == W_NONE || s_kw(es, kst, X_CONTENT_VISIBILITY) == W_HIDDEN { return; }
+        if d.ns == 1 && !es.inner_sel {
+            if str_eq_ascii(es, d.name, "defs") || str_eq_ascii(es, d.name, "style") || str_eq_ascii(es, d.name, "script") || str_eq_ascii(es, d.name, "title") || str_eq_ascii(es, d.name, "desc") || str_eq_ascii(es, d.name, "metadata") { return; }
+        }
         if d.ns == 0 {
             if d.name == A_BR && es.inner_sel { t.nl += 1; t.space = false; return; }
             if d.name == A_BR { inner_flush(es, t); es.units.push(10); t.space = false; t.any = true; return; }
-            if d.name == A_TEXTAREA || d.name == A_INPUT_TAG || d.name == A_IFRAME || (d.name == A_OBJECT && (d.state & 24576) != 0) || d.name == A_VIDEO || d.name == A_CANVAS { return; }
-            if d.name == A_P { brk = 2; }
+            if inner_ignored(es, n) {
+                let inline_like = disp == W_INLINE || disp == W_INLINE_BLOCK || disp == W_INLINE_FLEX || disp == W_INLINE_GRID || disp == W_INLINE_TABLE || disp == W_CONTENTS || disp == W_TABLE_CELL || disp == W_RUBY || disp == W_RUBY_TEXT;
+                if !inline_like { inner_block(t, 1); }
+                else if !es.inner_sel && s_kw(es, kst, X_VISIBILITY) == W_VISIBLE && !str_eq_ascii(es, d.name, "noscript") {
+                    inner_flush(es, t);
+                    if t.space { es.units.push(32); t.space = false; }
+                    t.any = true;
+                }
+                return;
+            }
+            if !es.inner_sel && d.name == A_OPTGROUP && t.in_select == 2 { return; }
+            if d.name == A_P && (es.inner_sel || s_kw(es, kst, X_VISIBILITY) == W_VISIBLE) { brk = 2; }
         }
-        if brk == 0 && disp != W_INLINE && disp != W_INLINE_BLOCK && disp != W_CONTENTS && disp != W_TABLE_CELL && disp != W_INLINE_FLEX && disp != W_INLINE_GRID && disp != W_INLINE_TABLE && disp != W_TABLE_ROW && disp != W_TABLE_ROW_GROUP { brk = 1; }
+        if !es.inner_sel && (disp == W_INLINE_BLOCK || disp == W_INLINE_FLEX || disp == W_INLINE_GRID || disp == W_INLINE_TABLE) && !(d.ns == 0 && d.name == A_SELECT) {
+            if brk > 0 { inner_block(t, brk); }
+            else if s_kw(es, kst, X_VISIBILITY) == W_VISIBLE {
+                inner_flush(es, t);
+                if t.space { es.units.push(32); t.space = false; }
+                t.any = true;
+            }
+            let mark = es.units.len;
+            var sub = InnerT { u0: mark, in_select: t.in_select, a_lang: t.a_lang, a_xml: t.a_xml };
+            var c: i64 = d.first;
+            while c >= 0 {
+                inner_walk(es, c, kst, sub);
+                c = es.nodes[c].next;
+            }
+            if es.units.len > mark && mark > t.u0 && t.nl > 0 {
+                let add = t.nl;
+                let end = es.units.len;
+                es.units.resize(end + add, 10);
+                var j = end - 1;
+                while j >= mark { es.units[j + add] = es.units[j]; j -= 1; }
+                for k in add { es.units[mark + k] = 10; }
+                t.nl = 0;
+            }
+            if sub.any { t.any = true; }
+            if brk > 0 { inner_block(t, brk); }
+            return;
+        }
+        let is_ruby = disp == W_RUBY || disp == W_RUBY_TEXT || str_eq_ascii(es, disp, "ruby-base") || str_eq_ascii(es, disp, "ruby-base-container") || str_eq_ascii(es, disp, "ruby-text-container");
+        if brk == 0 && !is_ruby && disp != W_INLINE && disp != W_INLINE_BLOCK && disp != W_CONTENTS && disp != W_TABLE_CELL && disp != W_INLINE_FLEX && disp != W_INLINE_GRID && disp != W_INLINE_TABLE && disp != W_TABLE_ROW && disp != W_TABLE_ROW_GROUP && disp != W_TABLE_HEADER_GROUP && disp != W_TABLE_FOOTER_GROUP { brk = 1; }
         if disp == W_TABLE_CELL && has_prev_cell(es, n) { inner_flush(es, t); es.units.push(9); t.space = false; }
-        if disp == W_TABLE_ROW { brk = 1; }
+        if disp == W_TABLE_ROW {
+            if es.inner_sel { brk = 1; }
+            else if s_kw(es, kst, X_VISIBILITY) == W_VISIBLE {
+                if t.has_row && t.any { inner_flush(es, t); es.units.push(10); t.space = false; }
+                t.has_row = true;
+            }
+        }
     }
     if brk > 0 { inner_block(t, brk); }
-    var c: i64 = d.first;
-    let dsh = nd_shadow(es, n);
-    if dsh >= 0 { c = es.nodes[dsh].first; }
-    while c >= 0 {
-        inner_walk(es, c, kst, t);
-        c = es.nodes[c].next;
+    let old_sel = t.in_select;
+    let old_row = t.has_row;
+    if d.kind == NK_ELEMENT && d.ns == 0 && !es.inner_sel {
+        if d.name == A_SELECT { t.in_select = 1; }
+        else if d.name == A_OPTGROUP && t.in_select == 1 { t.in_select = 2; }
+        else if d.name == A_OPTION { t.in_select = 0; }
     }
+    if d.kind == NK_ELEMENT && disp == W_TABLE { t.has_row = false; }
+    if !es.inner_sel && d.kind == NK_ELEMENT && d.ns == 0 && d.name == A_DETAILS && !attr_has(es, n, A_OPEN) {
+        var c: i64 = d.first;
+        while c >= 0 {
+            if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && es.nodes[c].name == A_SUMMARY {
+                inner_walk(es, c, kst, t);
+                break;
+            }
+            c = es.nodes[c].next;
+        }
+    } else {
+        var c: i64 = d.first;
+        if es.inner_sel {
+            let dsh = nd_shadow(es, n);
+            if dsh >= 0 { c = es.nodes[dsh].first; }
+        }
+        while c >= 0 {
+            inner_walk(es, c, kst, t);
+            c = es.nodes[c].next;
+        }
+    }
+    t.in_select = old_sel;
+    if d.kind == NK_ELEMENT && disp == W_TABLE { t.has_row = old_row; }
     if brk > 0 { inner_block(t, brk); }
 }
-fn has_prev_cell(es: const Es&, n: i64) -> bool { let p = prev_el(es, es.nodes[n].prev); return p >= 0 && (es.nodes[p].name == A_TD || es.nodes[p].name == A_TH); }
+fn has_prev_cell(es: const Es&, n: i64) -> bool {
+    var p = prev_el(es, es.nodes[n].prev);
+    while p >= 0 && es.nodes[p].style >= 0 && s_kw(es, es.nodes[p].style, X_DISPLAY) == W_NONE {
+        p = prev_el(es, es.nodes[p].prev);
+    }
+    return p >= 0 && es.nodes[p].style >= 0 && s_kw(es, es.nodes[p].style, X_DISPLAY) == W_TABLE_CELL;
+}
 fn inner_text(es: Es&, n: i64) -> i64 {
-    style_now(es);
+    layout_update(es);
     let st = es.nodes[n].style;
     if st < 0 || s_kw(es, st, X_DISPLAY) == W_NONE { return text_content(es, n); }
+    let a_lang = atom(es, "lang");
+    let a_xml = atom(es, "xml:lang");
     let u0 = es.units.len;
-    var t = InnerT {};
+    if inner_ignored(es, n) { return str_from_tail(es, u0); }
+    var t = InnerT { u0: u0, a_lang: a_lang, a_xml: a_xml };
+    if es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 0 {
+        if es.nodes[n].name == A_SELECT { t.in_select = 1; }
+        else if es.nodes[n].name == A_OPTGROUP && es.nodes[n].parent >= 0 && is_el(es, es.nodes[n].parent, A_SELECT) { t.in_select = 2; }
+    }
     var c = es.nodes[n].first;
     while c >= 0 {
         inner_walk(es, c, st, t);
@@ -3953,7 +4145,8 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_obj(result), true;
     }
     if id == 1450 {
-        let r = node_rect(es, n);
+        let stroke = truthy(es, a1);
+        let r = node_rect_opt(es, n, stroke);
         let b = es.nodes[n].box;
         // A transformed quad need not align to the layout grid. Keep
         // the same fractional edges as getClientRects() after projection.

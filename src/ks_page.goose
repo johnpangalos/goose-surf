@@ -321,9 +321,10 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 let height = web_str(es, arg(es, ab, argc, 3));
                 let font = web_str(es, arg(es, ab, argc, 4));
                 let frag = if argc >= 6 { web_str(es, arg(es, ab, argc, 5)) } else { -1 };
+                let density = if argc >= 7 && arg(es, ab, argc, 6).k == VK_NUM { arg(es, ab, argc, 6).n } else { 1.0 };
                 let prev_view = es.svg_view_node;
                 es.svg_view_node = if frag >= 0 { svg_view_el(es, root, frag) } else { -1 };
-                size = svg_intrinsic_image(es, root, width, height, font);
+                size = svg_intrinsic_image(es, root, width, height, font, density);
                 es.svg_view_node = prev_view;
                 if n < 0 {
                     let dims = array_new(es);
@@ -2054,7 +2055,7 @@ fn node_tf(es: Es&, n: i64) -> i64 {
     let b = es.nodes[n].box;
     if b >= 0 { return bx_tf(es, b); }
     if es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
-        let _r, in_ = svg_bounds(es, n);
+        let _r, in_ = svg_bounds(es, n, false);
         if in_ >= 0 { return bx_tf(es, in_); }
     }
     return -1;

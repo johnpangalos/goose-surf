@@ -56,7 +56,12 @@ el('HTMLObjectElement', 'object', 'data:u type', {
     return d && d.contentType === 'image/svg+xml' ? d : null;
   },
 });
-el('HTMLEmbedElement', 'embed', 'src:u type');
+el('HTMLEmbedElement', 'embed', 'src:u type', {
+  getSVGDocument() {
+    const d = K.frameDocument(this);
+    return d && d.contentType === 'image/svg+xml' ? d : null;
+  },
+});
 el('HTMLMenuElement', 'menu');
 el('HTMLCanvasElement', 'canvas');
 const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', { play() { return K.playMedia(this); }, pause() { K.pauseMedia(this); }, load() { K.pauseMedia(this); }, canPlayType() { return ''; }, get paused() { return !this[MEDIA_WAIT]; }, get currentTime() { return 0; }, get duration() { return NaN; }, get readyState() { return 0; } });

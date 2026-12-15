@@ -270,15 +270,12 @@ const polyArea = poly => {
   return Math.abs(a) / 2;
 };
 // Check if a 4x4 matrix maps the z=0 plane to a degenerate 2D line/point (e.g. rotateX(90deg)).
-const isDegeneratePlane = (m, [l, t, r, b]) => {
-  const c0 = mulVec4(m, l, t, 0, 1), c1 = mulVec4(m, r, t, 0, 1), c2 = mulVec4(m, r, b, 0, 1), c3 = mulVec4(m, l, b, 0, 1);
-  const clipped = clipPolyNear([c0, c1, c2, c3]);
-  if (clipped.length < 3) return true;
-  const p2 = clipped.map(v => [v[0] / v[3], v[1] / v[3]]);
-  return polyArea(p2) < 1e-4;
+const isDegeneratePlane = m => {
+  const a = m[0], b = m[4], c = m[12], d = m[1], e = m[5], f = m[13], g = m[3], h = m[7], i = m[15];
+  return Math.abs(a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)) < 1e-6;
 };
 const projectQuad = (m, [l, t, r, b]) => {
-  if (isDegeneratePlane(m, [0, 0, 100, 100])) return null;
+  if (isDegeneratePlane(m)) return null;
   const c0 = mulVec4(m, l, t, 0, 1), c1 = mulVec4(m, r, t, 0, 1), c2 = mulVec4(m, r, b, 0, 1), c3 = mulVec4(m, l, b, 0, 1);
   const clipped = clipPolyNear([c0, c1, c2, c3]);
   if (!clipped.length) return null;
@@ -511,7 +508,7 @@ K.frameSightFor = el => {
   for (let p = holderOf(el); p; p = holderOf(p)) {
     const holder = mode === 'fixed' ? holdsFixed(p) : mode === 'absolute' ? holdsAbsolute(p) : true;
     const disp = $.style(p, 'display');
-    const flow = $.style(p, 'overflow-x'), boxed = !/^(?:inline|contents|none|table|inline-table)$/.test(disp) && p !== doc.documentElement && !(p === doc.body && $.style(doc.documentElement, 'overflow-x') === 'visible');
+    const flow = $.style(p, 'overflow-x'), boxed = (($.ns(p) === 1 && $.name(p) === 'svg') || !/^(?:inline|contents|none|table|inline-table)$/.test(disp)) && p !== doc.documentElement && !(p === doc.body && $.style(doc.documentElement, 'overflow-x') === 'visible');
     const clips = boxed && (flow !== 'visible' || /paint|strict|content/.test($.style(p, 'contain'))), scrolls = clips && /auto|scroll|hidden/.test(flow);
     const edges = edgesOf(p);
     const cut = clipPathBox(p, edges);
@@ -572,7 +569,7 @@ const sightOf = (w, target) => {
   let doc = target.ownerDocument;
   const isSvg = $.ns(target) === 1;
   if (!$.connected(target) || target === root || (rootDoc && doc !== rootDoc) || (rootIsElement && !$.connected(root)) || (!isSvg && !$.rects(target).length)) return NOWHERE;
-  const rect = edgesOf(target);
+  const rect = isSvg ? (() => { K.motionCheck(); const sr = $.rect(target, true); return [sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3]]; })() : edgesOf(target);
   if (isSvg && !$.rects(target).length && rect[2] === rect[0] && rect[3] === rect[1] && $.name(target) !== 'g') return NOWHERE;
   let [l, t, r, b] = rect, on = true, dx = 0, dy = 0, n = target, bounds = null;
   const clip = e => { l = Math.max(l, e[0]); t = Math.max(t, e[1]); r = Math.min(r, e[2]); b = Math.min(b, e[3]); if (r < l || b < t) on = false; };
@@ -583,7 +580,7 @@ const sightOf = (w, target) => {
     for (let p = holderOf(n); p && !bounds; p = holderOf(p)) {
       const holder = mode === 'fixed' ? holdsFixed(p) : mode === 'absolute' ? holdsAbsolute(p) : true;
       const disp = $.style(p, 'display');
-      const flow = $.style(p, 'overflow-x'), boxed = !/^(?:inline|contents|none|table|inline-table)$/.test(disp) && p !== doc.documentElement && !(p === doc.body && $.style(doc.documentElement, 'overflow-x') === 'visible');
+      const flow = $.style(p, 'overflow-x'), boxed = (($.ns(p) === 1 && $.name(p) === 'svg') || !/^(?:inline|contents|none|table|inline-table)$/.test(disp)) && p !== doc.documentElement && !(p === doc.body && $.style(doc.documentElement, 'overflow-x') === 'visible');
       const clips = boxed && (flow !== 'visible' || /paint|strict|content/.test($.style(p, 'contain'))), scrolls = clips && /auto|scroll|hidden/.test(flow);
       const edges = edgesOf(p);
       if (p === root) {
@@ -672,10 +669,48 @@ const sightOf = (w, target) => {
     clip(widened(page, w.scrollMargin));
     const fm = iframeContentMatrix(frame);
     if (!isPureTranslation(fm)) {
-      const proj = projectQuad(fm, [l, t, r, b]);
-      if (!proj) { on = false; break; }
-      [l, t, r, b] = proj.box;
-      dx = 0; dy = 0; // Transformed same-origin iframe: project back below if needed
+      const pView = viewAbout(frame.ownerDocument);
+      const ps = { ...K.frameSightFor(frame), sameOrigin: true, topSameOrigin: pView === pView?.top };
+      if (ps.topSameOrigin) bounds = widened(ps.topBounds, w.rootMargin);
+      if (!on || !ps.m || (!ps.v && !ps.scrollClips?.length)) {
+        on = false;
+      } else {
+        const proj = projectQuad(ps.m, [l, t, r, b]);
+        if (!proj) {
+          on = false;
+        } else {
+          let clipV = ps.v;
+          if (ps.scrollClips?.length) {
+            if (ps.hardV === false) clipV = null;
+            else {
+              let sl = -1e9, st = -1e9, sr = 1e9, sb = 1e9;
+              if (ps.hardV) [sl, st, sr, sb] = ps.hardV;
+              for (const sc of ps.scrollClips) {
+                const ws = widened(sc, w.scrollMargin);
+                sl = Math.max(sl, ws[0]); st = Math.max(st, ws[1]); sr = Math.min(sr, ws[2]); sb = Math.min(sb, ws[3]);
+              }
+              if (ps.topSameOrigin) {
+                const tb = widened(widened(ps.topBounds, w.scrollMargin), w.rootMargin);
+                sl = Math.max(sl, tb[0]); st = Math.max(st, tb[1]); sr = Math.min(sr, tb[2]); sb = Math.min(sb, tb[3]);
+              }
+              clipV = [sl, st, sr, sb];
+            }
+          }
+          if (!clipV || clipV[2] < clipV[0] || clipV[3] < clipV[1]) {
+            on = false;
+          } else {
+            const clippedPoly = clipPolyRect(proj.poly, clipV);
+            if (!clippedPoly.length) {
+              on = false;
+            } else {
+              const back = invProject2D(ps.m, clippedPoly);
+              if (back) { l = Math.max(l, back[0]); t = Math.max(t, back[1]); r = Math.min(r, back[2]); b = Math.min(b, back[3]); if (r < l || b < t) on = false; }
+              else on = false;
+            }
+          }
+        }
+      }
+      break;
     } else {
       const x = fm[12], y = fm[13];
       l += x; r += x; t += y; b += y; dx += x; dy += y;

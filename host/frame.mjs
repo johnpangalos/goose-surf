@@ -486,21 +486,23 @@ export class Frame {
 
   // ----------------------------------------------------------- windows
   #windowAt(to) {
-    const [kind, n] = to.split(':');
+    const [kind, n, sub] = to.split(':');
     switch (kind) {
       case 'parent': return this.parent;
       case 'top': return this.page.main;
       case 'frame': return this.children.get(Number(n));
       case 'popup': return this.#windows.get(Number(n))?.main;
+      case 'popup-frame': return this.#windows.get(Number(n))?.frameByNumber(Number(sub));
       case 'opener': return this.page.openerFrame;
+      case 'top-opener': return this.page.openerFrame;
     }
   }
   #nameOf(other) {
     if (other === this.parent) return 'parent';
     if (other.parent === this) return `frame:${other.key}`;
     if (other === this.page.main) return 'top';
-    if (other.page.id === this.page.opener && other.number === this.page.openerNumber) return 'opener';
-    for (const [n, p] of this.#windows) if (p === other.page) return `popup:${n}`;
+    if (other.page.id === this.page.opener && other.number === this.page.openerNumber) return this.main ? 'opener' : 'top-opener';
+    for (const [n, p] of this.#windows) if (p === other.page) return other.main ? `popup:${n}` : `popup-frame:${n}:${other.number}`;
     return null;
   }
   // Another window did something this document can notice.
@@ -913,7 +915,7 @@ export class Frame {
         hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
-        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, object:this.object, localLoad:!keep && !this.object && this.engine instanceof Seat, sight: this.sight || null }, base: /^about:/.test(url) ? this.parent.site : null }),
+        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, parentIsTop:this.parent === page.main, topHasOpener:!!page.openerFrame, object:this.object, localLoad:!keep && !this.object && this.engine instanceof Seat, sight: this.sight || null }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });

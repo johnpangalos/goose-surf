@@ -330,6 +330,7 @@ export class Page {
   cookiesChanged(from) { for (const f of this.main.tree()) if (f !== from && !f.opaque && /^https?:/.test(f.site)) f.engine?.fetched(-1, { cookies: this.context.cookies.forScript(f.site) }); }
   // ------------------------------------------------------------ frames
   adopt(frame) { this.#frames.set(this.#nextFrame, frame); return this.#nextFrame++; }
+  frameByNumber(n) { return this.#frames.get(n); }
   abandon(frame) {
     this.clearTools(frame);
     this.#frames.delete(frame.number);

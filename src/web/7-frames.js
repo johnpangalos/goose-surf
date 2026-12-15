@@ -130,7 +130,7 @@ K.frameRemote = key => {
   f.win = windowFor(`frame:${key}`, f.el.src, f.win);
 };
 // This document goes away.
-K.leave = () => {
+K.leave = (destroy = false) => {
   if (K.left || K.leaving) return;
   K.leaving = true;
   K.cancelTraversals?.();
@@ -139,11 +139,13 @@ K.leave = () => {
   // The host discards child frames with their parent. Their elements
   // can still be connected to the old document, so framesGone won't run.
   for (const f of frames.values()) {
-    if (f.inner) f.inner.leave();
+    if (f.inner) f.inner.leave(destroy);
     if (f.place) $.realmGone(f.place, true);
   }
-  if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
-  if (hasWinListener('unload')) fire(G, new Event('unload'));
+  if (!destroy) {
+    if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
+    if (hasWinListener('unload')) fire(G, new Event('unload'));
+  }
   // Only the nodes still in the outgoing tree lose their listeners.
   clearDocumentListeners(document);
   // Release the outgoing document's observers without removing a parent
@@ -364,6 +366,24 @@ const queueObject = (n, callback) => {
     } finally { K.settle(); }
   }, 0);
 };
+K.isEmbedFrame = n => {
+  const src = $.attr(n, 'src');
+  if (!src) return false;
+  const type = lc(($.attr(n, 'type') || '').split(';')[0].trim());
+  if (type) return /^(?:text\/|image\/svg\+xml$|application\/(?:xml|xhtml\+xml)$)/.test(type);
+  let u;
+  try { u = new URL(resolved(src, n)); } catch { return false; }
+  return /\.(?:html?|xhtml|svg|xml)$/i.test(u.pathname);
+};
+const embedResource = n => {
+  if (underObject(n) || $.closest(n, 'audio,video')) return;
+  const src = $.attr(n, 'src');
+  if (!src) { const f = frameOf(n); if (f) discardFrame(f); return; }
+  let u;
+  try { u = new URL(resolved(src, n)); } catch { return; }
+  if (!/^(?:https?|about|blob|data):$/.test(u.protocol) || !allowed(n, 'object', u.href)) return;
+  loadFrame(n, u.href, null, { object: true });
+};
 const objectResource = n => {
   K.hasObjects = true;
   pendingObjects.delete(n);
@@ -371,13 +391,13 @@ const objectResource = n => {
   if (underObject(n) || $.closest(n, 'audio,video')) return;
   const src = $.attr(n, 'data');
   if (!src) { objectFallback(n, false); return; }
-  if (!$.rects(n).length) { hiddenObjects.add(n); return; }
-  hideFallback(n);
   let u;
   try { u = new URL(resolved(src, n)); } catch {}
   const type = lc(($.attr(n, 'type') || '').split(';')[0].trim());
   const hint = type || (u?.protocol === 'data:' ? lc(u.pathname.split(/[,;]/,1)[0]) : '');
   const image = hint ? /^image\/(png|apng|jpeg|gif|webp|bmp|x-icon|avif)$/.test(hint) : /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(u?.pathname);
+  if (image && !$.rects(n).length) { hiddenObjects.add(n); return; }
+  hideFallback(n);
   if (!u || !/^(?:https?|about|blob|data):$/.test(u.protocol) || (u.protocol === 'about:' && u.pathname !== 'blank') ||
       (!image && hint && !/^(?:text\/|image\/svg\+xml$|application\/(?:xml|xhtml\+xml|json|javascript)$)/.test(hint)) ||
       !allowed(n, 'object', u.href)) {
@@ -395,6 +415,7 @@ const objectResource = n => {
 K.frameChanged = n => {
   if (K.left || K.leaving || !$.connected(n) || $.root(n) !== document && $.kind($.root(n)) !== 11) return;
   if ($.name(n) === 'object') { objectResource(n); return; }
+  if ($.name(n) === 'embed') { embedResource(n); return; }
   if (K.hasObjects && underObject(n)) return;
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
   // Use the owning document’s query encoding, just as the src getter does.
@@ -419,7 +440,7 @@ const discardFrame = f => {
   if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
   frames.delete(key);
   syncFrameIndices();
-  if (f.inner) f.inner.leave();
+  if (f.inner) f.inner.leave(true);
   if (f.place) $.realmGone(f.place, true);
   $.post('frameGone', JSON.stringify({ key }));
   if (f.loading) K.settle();
@@ -689,15 +710,17 @@ K.sendIntrinsic = () => {
 };
 K.frameIntrinsic = (key, size) => {
   const n = K.frameElement(key);
-  if (n && $.name(n) === 'object') {
+  if (n && ($.name(n) === 'object' || $.name(n) === 'embed')) {
     $.natural(n, size[0], size[1], size[2], size[3]);
-    objectState(n, OBJECT_IMAGE);
+    if ($.name(n) === 'object') objectState(n, OBJECT_IMAGE);
   }
 };
 // This document is in a frame.
 K.enterFrame = f => {
   K.inFrame = true;
   K.svgObject = f.object;
+  K.frameParentIsTop = !!f.parentIsTop;
+  K.topHasOpener = !!f.topHasOpener;
   if (embedder) {
     // Bind the live focus state after restoring the reusable realm.
     // Capturing the parent's object during setup would tie the image
@@ -715,7 +738,7 @@ K.enterFrame = f => {
   // Removing an ancestor detaches every descendant, even while the old
   // document still contains the frame element.
   const detached = () => K.left && (embedder.left || !embedder.elementAt(K.framePlace));
-  getter('parent', () => (!embedder ? windowFor('parent', '') : detached() ? null : embedder.window()));
+  getter('parent', () => (!embedder ? (f.parentIsTop ? windowFor('top', '') : windowFor('parent', '')) : detached() ? null : embedder.window()));
   getter('top', () => (!embedder ? windowFor('top', '') : detached() ? null : embedder.top()));
 };
 

@@ -131,9 +131,12 @@ fn svg_layout_ratio(w: f64, h: f64, r: f64) -> f64 {
     }
     return r;
 }
-fn svg_intrinsic_image(es: Es&, n: i64, width: i64, height: i64, font: i64) -> ImageSize {
-    let iw, ih, ratio = svg_image_dimensions(es, n, width, height, font);
+fn svg_intrinsic_image(es: Es&, n: i64, width: i64, height: i64, font: i64, density: f64) -> ImageSize {
+    let iw0, ih0, ratio = svg_image_dimensions(es, n, width, height, font);
     let r = if ratio > 0.0 && ratio < 1e100 { ratio } else { 0.0 };
+    let d = if density > 0.0 { density } else { 1.0 };
+    let iw = if iw0 >= 0.0 && d != 1.0 { iw0 / d } else { iw0 };
+    let ih = if ih0 >= 0.0 && d != 1.0 { ih0 / d } else { ih0 };
     var w = iw;
     var h = ih;
     if r > 0.0 && w < 0.0 && h >= 0.0 { w = h * r; }
@@ -1217,7 +1220,7 @@ fn svg_place(es: Es&, n: i64) -> i64 {
         let e = up[k];
         let st = es.nodes[e].style;
         svg_transform(es, e, st);
-        if k > 0 && svg_is(es, e, "svg") && !svg_inner(es, e) { return -1; }
+        if svg_is(es, e, "svg") && !svg_inner(es, e) { return -1; }
     }
     return b;
 }
@@ -1228,13 +1231,13 @@ fn svg_start(es: Es&, n: i64, b: i64) -> bool {
 }
 // The bounds on the page of an element in an svg one, and the box it is drawn
 // in, or -1.
-fn svg_bounds(es: Es&, n: i64) -> Rect, i64 {
+fn svg_bounds(es: Es&, n: i64, stroke: bool) -> Rect, i64 {
     let m = es.pm; let w = es.svg_w; let h = es.svg_h;
     var r = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
     let b = svg_place(es, n);
     if b >= 0 {
         let q = es.pm;
-        let o = svg_bbox(es, n, 0);
+        let o = if stroke { svg_bbox_with_stroke(es, n, 0, true) } else { svg_bbox(es, n, 0) };
         var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
         for i in 4 {
             let x = o.x + o.w * ((i % 2) as f64); let y = o.y + o.h * ((i / 2) as f64);
