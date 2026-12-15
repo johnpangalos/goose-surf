@@ -206,14 +206,15 @@ const mediaQuery = T => {
 const mediaQueries = text => { if (!text.trim()) return []; const T = CSSV.tokenize(text); return CSSV.splitComma(T).map(q => (q.some(t => t.t === '!') ? null : mediaQuery(q)) || 'not all'); };
 K.mediaText = text => mediaQueries(text).join(', ');
 const ML = $.symbol('media list');
+const mlBrand = o => { if (!o || !o[ML]) throw new TypeError("Illegal invocation"); return o[ML]; };
 class MediaList {
   constructor() { illegal(); }
-  get length() { return this[ML].get().length; }
-  get mediaText() { return this[ML].get().join(', '); }
-  set mediaText(v) { this[ML].set(mediaQueries(v === null ? '' : str(v))); }
-  item(i) { need(1, arguments, "'item' on 'MediaList'"); const v = this[ML].get()[toULong(i)]; return v === undefined ? null : v; }
-  appendMedium(m) { need(1, arguments, "'appendMedium' on 'MediaList'"); const q = mediaQueries(str(m)); if (q.length !== 1) return; const l = this[ML].get(); if (!l.includes(q[0])) this[ML].set([...l, q[0]]); }
-  deleteMedium(m) { need(1, arguments, "'deleteMedium' on 'MediaList'"); const q = mediaQueries(str(m))[0], l = this[ML].get(); if (!l.includes(q)) fail('NotFoundError', `Failed to execute 'deleteMedium' on 'MediaList': Failed to delete '${m}'.`); this[ML].set(l.filter(x => x !== q)); }
+  get length() { return mlBrand(this).get().length; }
+  get mediaText() { return mlBrand(this).get().join(', '); }
+  set mediaText(v) { mlBrand(this).set(mediaQueries(v === null ? '' : str(v))); }
+  item(i) { need(1, arguments, "'item' on 'MediaList'"); const v = mlBrand(this).get()[toULong(i)]; return v === undefined ? null : v; }
+  appendMedium(m) { need(1, arguments, "'appendMedium' on 'MediaList'"); const ml = mlBrand(this), q = mediaQueries(str(m)); if (q.length !== 1) return; const l = ml.get(); if (!l.includes(q[0])) ml.set([...l, q[0]]); }
+  deleteMedium(m) { need(1, arguments, "'deleteMedium' on 'MediaList'"); const ml = mlBrand(this), q = mediaQueries(str(m))[0], l = ml.get(); if (!l.includes(q)) fail('NotFoundError', `Failed to execute 'deleteMedium' on 'MediaList': Failed to delete '${m}'.`); ml.set(l.filter(x => x !== q)); }
   toString() { return this.mediaText; }
 }
 hide(MediaList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
@@ -686,17 +687,19 @@ const lowered = text => {
 const giveText = (n, text, written = text, base = undefined) => { const l = lowered(text); $.setValue(n, l, base); hide(n, WRITTEN, [l, written]); };
 const SH = $.symbol('sheet'); // {owner, text, src, rules, list, disabled, media}
 K.SH = SH;
+const shBrand = o => { if (!o || !o[SH]) throw new TypeError("Illegal invocation"); return o[SH]; };
+const originClean = (s, m) => { const d = shBrand(s); if (d.tainted) fail('SecurityError', `Failed to read '${m}' from 'CSSStyleSheet': Cannot access rules`); return d; };
 class StyleSheet {
   constructor() { illegal(); }
-  get type() { return 'text/css'; }
-  get href() { const d = this[SH], n = d.owner; return n && $.name(n) === 'link' ? n[SHEETURL] || n.href : d.href || null; }
-  get ownerNode() { return this[SH].owner; }
-  get parentStyleSheet() { const rule = this[SH].rule; return rule ? sheetOfRule(rule) : null; }
-  get title() { const n = this[SH].owner; return (n && n.getAttribute('title')) || null; }
-  get media() { const d = this[SH]; return d.media || (d.media = mediaList((d.owner && $.attr(d.owner, 'media')) || d.mediaText || '', () => { if (d.owner) d.owner.setAttribute('media', d.media.mediaText); else syncAdopted(); })); }
+  get type() { shBrand(this); return 'text/css'; }
+  get href() { const d = shBrand(this), n = d.owner; return n && $.name(n) === 'link' ? n[SHEETURL] || n.href : d.href || null; }
+  get ownerNode() { return shBrand(this).owner; }
+  get parentStyleSheet() { const rule = shBrand(this).rule; return rule ? sheetOfRule(rule) : null; }
+  get title() { const n = shBrand(this).owner; return (n && n.getAttribute('title')) || null; }
+  get media() { const d = shBrand(this); return d.media || (d.media = mediaList((d.owner && $.attr(d.owner, 'media')) || d.mediaText || '', () => { if (d.owner) d.owner.setAttribute('media', d.media.mediaText); else syncAdopted(); })); }
   set media(v) { Reflect.set(this.media, 'mediaText', v); }
-  get disabled() { return this[SH].disabled; }
-  set disabled(v) { const d = this[SH]; v = !!v; if (v === d.disabled) return; if (v) sheetRules(this); d.disabled = v; writeSheet(this, v ? '' : d.src); }
+  get disabled() { return shBrand(this).disabled; }
+  set disabled(v) { const d = shBrand(this); v = !!v; if (v === d.disabled) return; if (v) sheetRules(this); d.disabled = v; writeSheet(this, v ? '' : d.src); }
 }
 tag(StyleSheet, 'StyleSheet');
 const ownerOf = s => { while (s && s[SH].rule) s = sheetOfRule(s[SH].rule); return s && s[SH].owner; };
@@ -718,7 +721,7 @@ const writeSheet = (s, text) => {
 const sheetChanged = s => { const d = s[SH]; if (d.locked) return; d.revision = (d.revision || 0) + 1; d.src = d.rules.map(r => r.cssText).join('\n'); if (!d.disabled) writeSheet(s, d.src); };
 const mutable = (s, m) => { if (s[SH].replacing) fail('NotAllowedError', `Failed to execute '${m}' on 'CSSStyleSheet': Can't modify a stylesheet while it's being replaced.`); };
 class CSSStyleSheet extends StyleSheet {
-  constructor(o) {
+  constructor(o = undefined) {
     const s = Object.create(new.target.prototype);
     o = o === undefined || o === null ? {} : o;
     const m = o.media;
@@ -728,11 +731,12 @@ class CSSStyleSheet extends StyleSheet {
     if (base !== undefined) { try { s[SH].base = new URL(str(base), s[SH].base).href; } catch { fail('NotAllowedError', "Failed to construct 'CSSStyleSheet': Constructed style sheets must have a valid base URL"); } }
     return s;
   }
-  get ownerRule() { return this[SH].rule || null; }
-  get cssRules() { const d = this[SH]; return d.list || (d.list = cssRulesOf(() => sheetRules(this))); }
+  get ownerRule() { return shBrand(this).rule || null; }
+  get cssRules() { const d = originClean(this, 'cssRules'); return d.list || (d.list = cssRulesOf(() => sheetRules(this))); }
   get rules() { return this.cssRules; }
   insertRule(t, i = 0) {
     need(1, arguments, "'insertRule' on 'CSSStyleSheet'");
+    originClean(this, 'insertRule');
     mutable(this, 'insertRule');
     const l = sheetRules(this);
     i = toULong(i);
@@ -749,11 +753,11 @@ class CSSStyleSheet extends StyleSheet {
     sheetChanged(this);
     return i;
   }
-  deleteRule(i) { need(1, arguments, "'deleteRule' on 'CSSStyleSheet'"); mutable(this, 'deleteRule'); deleting(sheetRules(this), toULong(i)); sheetChanged(this); }
-  addRule(sel = 'undefined', style = 'undefined', i) { const n = sheetRules(this).length; this.insertRule(`${sel} { ${style} }`, i === undefined ? n : i); return -1; }
+  deleteRule(i) { need(1, arguments, "'deleteRule' on 'CSSStyleSheet'"); originClean(this, 'deleteRule'); mutable(this, 'deleteRule'); deleting(sheetRules(this), toULong(i)); sheetChanged(this); }
+  addRule(sel = 'undefined', style = 'undefined', i) { originClean(this, 'addRule'); const n = sheetRules(this).length; this.insertRule(`${sel} { ${style} }`, i === undefined ? n : i); return -1; }
   removeRule(i = 0) { this.deleteRule(i); }
-  replaceSync(t) { need(1, arguments, "'replaceSync' on 'CSSStyleSheet'"); const d = this[SH]; if (!d.made) fail('NotAllowedError', "Failed to execute 'replaceSync' on 'CSSStyleSheet': Can't call replaceSync on non-constructed CSSStyleSheets."); mutable(this, 'replaceSync'); this._replace(str(t)); }
-  replace(t) { try { need(1, arguments, "'replace' on 'CSSStyleSheet'"); t = str(t); const d = this[SH]; if (!d.made) fail('NotAllowedError', "Failed to execute 'replace' on 'CSSStyleSheet': Can't call replace on non-constructed CSSStyleSheets."); mutable(this, 'replace'); d.replacing = true; return Promise.resolve().then(() => { d.replacing = false; this._replace(t); return this; }); } catch (e) { return Promise.reject(e); } }
+  replaceSync(t) { need(1, arguments, "'replaceSync' on 'CSSStyleSheet'"); const d = shBrand(this); if (!d.made) fail('NotAllowedError', "Failed to execute 'replaceSync' on 'CSSStyleSheet': Can't call replaceSync on non-constructed CSSStyleSheets."); mutable(this, 'replaceSync'); this._replace(str(t)); }
+  replace(t) { try { need(1, arguments, "'replace' on 'CSSStyleSheet'"); t = str(t); const d = shBrand(this); if (!d.made) fail('NotAllowedError', "Failed to execute 'replace' on 'CSSStyleSheet': Can't call replace on non-constructed CSSStyleSheets."); mutable(this, 'replace'); d.replacing = true; return Promise.resolve().then(() => { d.replacing = false; this._replace(t); return this; }); } catch (e) { return Promise.reject(e); } }
   _replace(t) { const d = this[SH]; d.rules = null; d.text = t; const l = sheetRules(this); const k = l.filter(r => !(r instanceof CSSImportRule)); if (k.length !== l.length) { d.rules = k; sheetChanged(this); return; } syncAdopted(); readFonts(this, t, d.base); $.touch(); }
 }
 hide(CSSStyleSheet.prototype, '_replace', CSSStyleSheet.prototype._replace);
@@ -763,7 +767,7 @@ const sheetOf = n => {
   if ($.name(n) === 'link' && (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet') || $.value(n) === null || $.attr(n, 'disabled') !== null)) return null;
   if ($.name(n) === 'style') { const t = lc(($.attr(n, 'type') || '').trim()); if (t !== '' && t !== 'text/css') return null; }
   let s = n[SHEETED];
-  if (!s) { s = Object.create(CSSStyleSheet.prototype); hide(s, SH, { owner: n, text: '', src: null, rules: null, disabled: false, made: false, media: null }); hide(n, SHEETED, s); }
+  if (!s) { s = Object.create(CSSStyleSheet.prototype); hide(s, SH, { owner: n, text: '', src: null, rules: null, disabled: false, made: false, media: null, tainted: !!n[K.SHEET_TAINTED] }); hide(n, SHEETED, s); }
   return s;
 };
 const SHEETED = $.symbol('its sheet');

@@ -454,7 +454,7 @@ const COLORS = p => /color$/.test(p) || p === 'fill' || p === 'stroke';
 const compound = /^(?:border-image-(?:width|slice|outset|repeat)|column-rule-(?:width|style))$/;
 const gridLine = /^grid-(?:row|column)-(?:start|end)$/;
 const reifyOne = (p, text, computed) => {
-  if ((compound.test(p) || p === 'paint-order' && text !== 'normal' || p === 'position-visibility' && text !== 'always') && !CSSV.WIDE.has(text)) return opaque(p, text);
+  if ((compound.test(p) || p === 'paint-order' && text !== 'normal' || p === 'position-visibility' && text.includes(' ')) && !CSSV.WIDE.has(text)) return opaque(p, text);
   if (p === 'background-size') text = text.replace(/ auto$/, '');
   if (!computed && /timing-function$/.test(p)) text = text === 'steps(1, start)' ? 'step-start' : text === 'steps(1)' ? 'step-end' : text;
   const T = tokenize(text);

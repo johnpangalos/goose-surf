@@ -405,21 +405,27 @@ K.checkMedia = () => {
   K.checkChildMedia?.();
 };
 K.scheduleMediaCheck = () => { if (!K.left) scheduleFrame(); };
+const MQL_MEDIA = $.symbol('mql media');
+const mqlBrand = o => { if (!o || !(MQL_MEDIA in o)) throw new TypeError("Illegal invocation"); return o; };
 class MediaQueryList extends EventTarget {
-  constructor(q) {
-    super();
-    const text = K.mediaText ? K.mediaText(q) : q;
-    hide(this, 'media', text);
-    hide(this, MQL_LAST, $.media(text));
-  }
-  get matches() { return $.media(this.media); }
+  constructor() { illegal(); }
+  get media() { return mqlBrand(this)[MQL_MEDIA]; }
+  get matches() { return $.media(mqlBrand(this)[MQL_MEDIA]); }
   addEventListener(type, cb, opts) {
+    mqlBrand(this);
     super.addEventListener(type, cb, opts);
     if (str(type) === 'change' && listOf(this, 'change').length) mediaLists.add(this);
   }
-  addListener(f) { if (typeof f === 'function') this.addEventListener('change', f); }
-  removeListener(f) { if (typeof f === 'function') this.removeEventListener('change', f); }
+  addListener(f) { mqlBrand(this); if (typeof f === 'function') this.addEventListener('change', f); }
+  removeListener(f) { mqlBrand(this); if (typeof f === 'function') this.removeEventListener('change', f); }
 }
+const makeMQL = q => {
+  const o = Object.create(MediaQueryList.prototype);
+  const text = K.mediaText ? K.mediaText(q) : q;
+  hide(o, MQL_MEDIA, text);
+  hide(o, MQL_LAST, $.media(text));
+  return o;
+};
 onHandlers(MediaQueryList.prototype, ['change']);
 {
   const desc = Object.getOwnPropertyDescriptor(MediaQueryList.prototype, 'onchange');
@@ -430,7 +436,7 @@ onHandlers(MediaQueryList.prototype, ['change']);
   });
 }
 tag(MediaQueryList, 'MediaQueryList');
-expose('matchMedia', q => new MediaQueryList(str(q)));
+expose('matchMedia', q => makeMQL(str(q)));
 const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { need(1, arguments, "'supports' on 'CSS'"); if (arguments.length < 2) return supportsText(str(p)); p = str(p); v = str(v); if (!p.startsWith('--')) p = lc(p); if (p === 'size' || p === 'page-orientation') return /^\s*(auto|upright|initial|inherit|unset|revert|revert-layer)\s*$/i.test(v); return CSSP.parse(p, v) !== null && !/!\s*important\s*$/i.test(v); } };
 Object.assign(CSS, CSSFACTORIES);
 const SYNTAXES = /^(?:<(?:length|number|percentage|length-percentage|color|image|url|integer|angle|time|resolution|transform-function|transform-list|custom-ident|string)>[+#]?|(?!(?:initial|inherit|unset|revert|revert-layer|default)$)-?(?:[a-z_]|\\.)(?:[-\w]|\\.)*[+#]?|--[-\w]+[+#]?)$/i;
@@ -1018,7 +1024,19 @@ K.link = (n, parsed) => {
     const got = r => {
       const ok = !r.error && r.status < 400;
       const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
-      if (r.error) { end(); return; }
+      const isTainted = () => {
+        if (inline) return false;
+        if (!ok) return true;
+        if ($.attr(n, 'crossorigin') !== null) return false;
+        const pageOrigin = location.origin;
+        try {
+          if (new URL(url).origin !== pageOrigin) return true;
+          if (r.url && new URL(r.url).origin !== pageOrigin) return true;
+        } catch { return true; }
+        return false;
+      };
+      hide(n, K.SHEET_TAINTED, isTainted());
+      if (r.error) { hide(n, SHEETURL, url); if (n[LINKED] === h) giveText(n, ''); end(); return; }
       hide(n, SHEETURL, url);
       if (n[LINKED] !== h) { end(); return; }
       if (!ok) { giveText(n, ''); end(); return; }
@@ -1075,6 +1093,7 @@ K.link = (n, parsed) => {
 };
 K.ENABLED = $.symbol('enabled');
 const LINKED = $.symbol('linked'), SHEETURL = $.symbol('url of its sheet');
+K.SHEET_TAINTED = $.symbol('sheet tainted');
 // The candidate to load: from <picture> sources, srcset, or src.
 const pickSet = set => {
   const scale = G.devicePixelRatio || 1, width = G.innerWidth;

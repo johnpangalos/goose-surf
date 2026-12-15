@@ -563,8 +563,18 @@ const filterList = t => {
     if (ang) v = str(+ang[1] * { deg: 1, rad: 180 / Math.PI, turn: 360, grad: 0.9 }[ang[2]]) + 'deg';
     if (f === 'hue-rotate' && v === '0') v = '0deg';
     if (f === 'drop-shadow') {
-      const c = /rgba?\([^)]*\)/.exec(v), n = v.replace(/rgba?\([^)]*\)/, '').match(NUMBER) || [];
-      v = `${c ? c[0] : 'rgb(0, 0, 0)'} ${n[0] || 0}px ${n[1] || 0}px ${n[2] || 0}px`;
+      const parts = CSSP.splitTop(v), n = [], cols = [];
+      for (const tok of parts) {
+        if (/^[-+.\d]/.test(tok)) n.push(parseFloat(tok));
+        else cols.push(tok);
+      }
+      let colStr = 'rgb(0, 0, 0)';
+      if (cols.length) {
+        const ts = CSSV.tokenize(cols.join(' '));
+        const parsed = ts.length === 1 ? CSSV.computing({ color: () => ({ sp: 'srgb', c: [0, 0, 0], a: 1, old: true }), unit: () => undefined }, () => CSSV.colorText(ts[0])) : null;
+        colStr = parsed || cols.join(' ');
+      }
+      v = `${colStr} ${n[0] || 0}px ${n[1] || 0}px ${n[2] || 0}px`;
     }
     out.push([f, v]);
   }
@@ -580,8 +590,10 @@ const mixFilter = (a, b, p, accumulate = false) => {
     const u = x[i] ? x[i][1] : FILTER_REST[f], v = y[i] ? y[i][1] : FILTER_REST[f];
     let t;
     if (f === 'drop-shadow') {
-      const cu = /rgba?\([^)]*\)/.exec(u)[0], cv = /rgba?\([^)]*\)/.exec(v)[0], nu = u.replace(cu, '').match(NUMBER), nv = v.replace(cv, '').match(NUMBER);
-      t = mixColor(rgba(cu), rgba(cv), p) + ' ' + nu.map((q, j) => round(Math.max(j === 2 ? 0 : -Infinity, +q + (nv[j] - q) * p), 6) + 'px').join(' ');
+      const mcu = /rgba?\([^)]*\)/.exec(u), mcv = /rgba?\([^)]*\)/.exec(v);
+      if (!mcu || !mcv) return null;
+      const cu = mcu[0], cv = mcv[0], nu = u.replace(cu, '').match(NUMBER), nv = v.replace(cv, '').match(NUMBER);
+      t = mixColor(rgba(cu), rgba(cv), p, true) + ' ' + nu.map((q, j) => round(Math.max(j === 2 ? 0 : -Infinity, +q + (nv[j] - q) * p), 6) + 'px').join(' ');
     } else {
       let q = accumulate ? parseFloat(u) + parseFloat(v) - parseFloat(FILTER_REST[f])
         : parseFloat(u) + (parseFloat(v) - parseFloat(u)) * p;
@@ -946,10 +958,10 @@ const geometryPlan = (prop, a, b) => {
 const shadowProperty = p => p === 'text-shadow' || p === 'box-shadow';
 const computedPaint = (el, pe, prop, text) => {
   if (shadowProperty(prop)) return COMPUTED.shadow(el, pe, prop, text);
-  if (originProperty(prop) || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
+  if (originProperty(prop) || prop === 'mask-position' || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
   if (text && (prop === 'color' || prop.endsWith('-color') || prop === 'fill' || prop === 'stroke') &&
-      /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text))
+      (prop === 'accent-color' || /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text)))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
   return text;
 };
@@ -1019,6 +1031,57 @@ const shadowPlan = (k, from, to) => {
     return result;
   };
 };
+const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|flex-basis|interest-delay-|font-size|line-height|border-spacing)$/;
+const box4Expand = parts => {
+  const [a, b = a, c = a, d = b] = parts;
+  return [a, b, c, d];
+};
+const mixUnitToken = (a, b, p, nonneg = false) => {
+  if (a === b) return a;
+  const rx = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
+  const ma = rx.exec(a), mb = rx.exec(b);
+  if (ma && mb) {
+    if (ma[2] === mb[2]) {
+      let v = +ma[1] + (+mb[1] - +ma[1]) * p;
+      if (nonneg && v < 0) v = 0;
+      return round(v, 6) + ma[2];
+    }
+    if ((ma[2] === 'px' || ma[2] === '%') && (mb[2] === 'px' || mb[2] === '%')) {
+      const la = lengthParts(a), lb = lengthParts(b);
+      if (la && lb) {
+        const px = round(la[0] + (lb[0] - la[0]) * p, 4), pc = round(la[1] + (lb[1] - la[1]) * p, 4);
+        if (px === 0 && pc !== 0) return `${pc}%`;
+        return `calc(${pc}% ${px < 0 ? '- ' + (-px) : '+ ' + px}px)`;
+      }
+    }
+    return null;
+  }
+  const la = lengthParts(a), lb = lengthParts(b);
+  if (la && lb) {
+    const px = round(la[0] + (lb[0] - la[0]) * p, 4), pc = round(la[1] + (lb[1] - la[1]) * p, 4);
+    if (px === 0 && pc !== 0) return `${pc}%`;
+    return `calc(${pc}% ${px < 0 ? '- ' + (-px) : '+ ' + px}px)`;
+  }
+  return null;
+};
+const gcdInt = (a, b) => (b ? gcdInt(b, a % b) : a);
+const mixRepeatableList = (prop, a, b, p, nonneg = false) => {
+  const la = CSSP.splitList(a), lb = CSSP.splitList(b);
+  const n = (la.length * lb.length) / gcdInt(la.length, lb.length);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const ta = CSSP.splitTop(la[i % la.length]), tb = CSSP.splitTop(lb[i % lb.length]);
+    if (ta.length !== tb.length) return null;
+    const item = [];
+    for (let j = 0; j < ta.length; j++) {
+      const m = mixUnitToken(ta[j], tb[j], p, nonneg);
+      if (m === null) return null;
+      item.push(m);
+    }
+    out.push(item.join(' '));
+  }
+  return out.join(', ');
+};
 const mix = (prop, a, b, p) => {
   if (shadowProperty(prop)) {
     const plan = shadowPlan(prop,a,b);
@@ -1027,9 +1090,9 @@ const mix = (prop, a, b, p) => {
   const shape = geometryPlan(prop, a, b);
   if (shape !== undefined) return shape && shape(p);
   const t = mixed(prop, a, b, p);
-  // An overshooting easing can move a gap outside its allowed range.
-  // Clamp the sampled length before it can be rejected as a declaration.
-  if ((prop === 'row-gap' || prop === 'column-gap' || prop === 'flex-basis' || prop === 'interest-delay-start' || prop === 'interest-delay-end') && t && t[0] === '-') return above0(t);
+  // An overshooting easing can move a non-negative length or number below zero.
+  // Clamp sampled plain components (not calc() terms) before declaration parsing.
+  if (t && NONNEG_PROP.test(prop) && t.includes('-') && !t.includes('calc(')) return above0(t);
   if (t === null || prop !== 'clip-path' && prop !== 'shape-outside') return t;
   return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
 };
@@ -1037,7 +1100,72 @@ const mixed = (prop, a, b, p) => {
   if (a === b) return a;
   if (prop === 'font-style') { const deg = t => (t === 'normal' ? 0 : t === 'oblique' ? 14 : /^oblique (-?[\d.]+)deg$/.test(t) ? parseFloat(t.slice(8)) : null), x = deg(a), y = deg(b); return x === null || y === null ? null : `oblique ${round(x + (y - x) * p, 6)}deg`; }
   if (prop.startsWith('--')) { const s = $.registered(prop); if (s === null || s === '*') return null; }
-  if (/^counter-|^math-depth$|^font-(?:feature|variant)|^font-palette$|^quotes$|^content$/.test(prop)) return null;
+  if (/^counter-|^math-depth$|^font-(?:feature|variant)|^font-palette$|^quotes$|^content$|^overflow-clip-margin$|^mask-border-source$|^border-image-source$|^background-image$|^mask-image$/.test(prop)) return null;
+  if (prop === 'aspect-ratio') {
+    const parseR = s => {
+      const auto = s.startsWith('auto ');
+      const rest = auto ? s.slice(5).trim() : s.trim();
+      if (rest === 'auto') return null;
+      const m = /^([\d.eE+-]+)(?:\s*\/\s*([\d.eE+-]+))?$/.exec(rest);
+      if (!m) return null;
+      const num = +m[1], den = m[2] !== undefined ? +m[2] : 1;
+      return num > 0 && den > 0 ? { auto, r: num / den } : null;
+    };
+    const ra = parseR(a), rb = parseR(b);
+    if (!ra || !rb || ra.auto !== rb.auto) return null;
+    const r = Math.exp(Math.log(ra.r) * (1 - p) + Math.log(rb.r) * p);
+    return (ra.auto ? 'auto ' : '') + round(r, 6) + ' / 1';
+  }
+  if (prop === 'clip') {
+    const ma = /^rect\((.*)\)$/.exec(a), mb = /^rect\((.*)\)$/.exec(b);
+    if (!ma || !mb) return null;
+    const pa = ma[1].split(/[,\s]+/).filter(Boolean), pb = mb[1].split(/[,\s]+/).filter(Boolean);
+    if (pa.length !== 4 || pb.length !== 4) return null;
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      if (pa[i] === 'auto' || pb[i] === 'auto') {
+        if (pa[i] !== pb[i]) return null;
+        out.push('auto');
+      } else {
+        const m = mixUnitToken(pa[i], pb[i], p, false);
+        if (m === null) return null;
+        out.push(m);
+      }
+    }
+    return `rect(${out.join(', ')})`;
+  }
+  if (prop === 'background-size' || prop === 'mask-size' || prop === 'mask-position' || prop === 'background-position') {
+    return mixRepeatableList(prop, a, b, p, prop.endsWith('-size'));
+  }
+  if (/^(?:mask|border)-border-(?:width|outset|slice)$|^border-image-(?:width|outset|slice)$/.test(prop)) {
+    const pa0 = CSSP.splitTop(a), pb0 = CSSP.splitTop(b);
+    const fillA = pa0[pa0.length - 1] === 'fill', fillB = pb0[pb0.length - 1] === 'fill';
+    if (fillA !== fillB) return null;
+    const pa = box4Expand(fillA ? pa0.slice(0, -1) : pa0), pb = box4Expand(fillB ? pb0.slice(0, -1) : pb0);
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      const m = mixUnitToken(pa[i], pb[i], p, true);
+      if (m === null) return null;
+      out.push(m);
+    }
+    return out.join(' ') + (fillA ? ' fill' : '');
+  }
+  if (prop.startsWith('contain-intrinsic-')) {
+    const pa = CSSP.splitTop(a), pb = CSSP.splitTop(b);
+    if (pa.length !== pb.length) return null;
+    const out = [];
+    for (let i = 0; i < pa.length; i++) {
+      if (pa[i] === 'auto' || pb[i] === 'auto' || pa[i] === 'none' || pb[i] === 'none') {
+        if (pa[i] !== pb[i]) return null;
+        out.push(pa[i]);
+      } else {
+        const m = mixUnitToken(pa[i], pb[i], p, true);
+        if (m === null) return null;
+        out.push(m);
+      }
+    }
+    return out.join(' ');
+  }
   if (prop === 'perspective' && a.endsWith('px') && b.endsWith('px')) return Math.max(0, round(lerp(parseFloat(a), parseFloat(b), p), 6)) + 'px';
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
   const ca = rgba(a), cb = rgba(b);
@@ -1056,6 +1184,7 @@ const mixed = (prop, a, b, p) => {
     if (a === 'none') a = stillness(b);
     else if (b === 'none') b = stillness(a);
   }
+  if (/-gradient\(/i.test(a) || /-gradient\(/i.test(b)) return null;
   const shape = t => t.replace(NUMBER, '#');
   const sa = shape(a);
   if (sa !== shape(b)) {
@@ -1454,15 +1583,75 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     }
     return base + ' ' + extra;
   }
+  if (k === 'aspect-ratio') {
+    const parseR = s => {
+      const auto = s.startsWith('auto ');
+      const rest = auto ? s.slice(5).trim() : s.trim();
+      const m = /^([\d.eE+-]+)(?:\s*\/\s*([\d.eE+-]+))?$/.exec(rest);
+      if (!m) return null;
+      const num = +m[1], den = m[2] !== undefined ? +m[2] : 1;
+      return num > 0 && den > 0 ? { auto, r: num / den } : null;
+    };
+    const ra = parseR(base), rb = parseR(extra);
+    if (ra && rb && ra.auto === rb.auto) return (ra.auto ? 'auto ' : '') + round(ra.r * rb.r, 6) + ' / 1';
+    return extra;
+  }
   const numbers = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
   const x = numbers.exec(base), y = numbers.exec(extra);
   if (x && y && x[2] === y[2]) {
     const value = k === 'scale' ? (op === 'add' ? +x[1] * +y[1] : +x[1] + +y[1] - 1) : +x[1] + +y[1];
     return round(value, 6) + x[2];
   }
-  // Combine lengths and percentages in their own units. The unit
-  // conversion can depend on layout and belongs after composition.
+  if (k === 'clip') {
+    const ma = /^rect\((.*)\)$/.exec(base), mb = /^rect\((.*)\)$/.exec(extra);
+    if (ma && mb) {
+      const pa = ma[1].split(/[,\s]+/).filter(Boolean), pb = mb[1].split(/[,\s]+/).filter(Boolean);
+      if (pa.length === 4 && pb.length === 4) {
+        const out = [];
+        let ok = true;
+        for (let i = 0; i < 4; i++) {
+          if (pa[i] === 'auto' || pb[i] === 'auto') { if (pa[i] !== pb[i]) { ok = false; break; } out.push('auto'); }
+          else {
+            const xa = numbers.exec(pa[i]), xb = numbers.exec(pb[i]);
+            if (xa && xb && xa[2] === xb[2]) out.push(round(+xa[1] + +xb[1], 6) + xa[2]);
+            else { ok = false; break; }
+          }
+        }
+        if (ok) return `rect(${out.join(', ')})`;
+      }
+    }
+    return extra;
+  }
+  if (/^(?:mask|border)-border-(?:width|outset|slice)$|^border-image-(?:width|outset|slice)$/.test(k)) {
+    const pa0 = CSSP.splitTop(base), pb0 = CSSP.splitTop(extra);
+    const fillA = pa0[pa0.length - 1] === 'fill', fillB = pb0[pb0.length - 1] === 'fill';
+    if (fillA === fillB) {
+      const pa = box4Expand(fillA ? pa0.slice(0, -1) : pa0), pb = box4Expand(fillB ? pb0.slice(0, -1) : pb0);
+      const out = [];
+      let ok = true;
+      for (let i = 0; i < 4; i++) {
+        const xa = numbers.exec(pa[i]), xb = numbers.exec(pb[i]);
+        if (xa && xb && xa[2] === xb[2]) out.push(round(Math.max(0, +xa[1] + +xb[1]), 6) + xa[2]);
+        else { ok = false; break; }
+      }
+      if (ok) return out.join(' ') + (fillA ? ' fill' : '');
+    }
+    return extra;
+  }
   if (!k.startsWith('--')) {
+    const pa = CSSP.splitTop(base), pb = CSSP.splitTop(extra);
+    if (pa.length > 1 && pa.length === pb.length) {
+      const out = [];
+      let ok = true;
+      for (let i = 0; i < pa.length; i++) {
+        const xa = numbers.exec(pa[i]), xb = numbers.exec(pb[i]);
+        if (xa && xb && xa[2] === xb[2]) out.push(round(+xa[1] + +xb[1], 6) + xa[2]);
+        else { const plan = coordinatePlan(pa[i], pb[i], false, true); if (plan) out.push(plan(1)); else { ok = false; break; } }
+      }
+      if (ok) return out.join(' ');
+    }
+    // Combine lengths and percentages in their own units. The unit
+    // conversion can depend on layout and belongs after composition.
     const plan = coordinatePlan(base, extra, false, true);
     if (plan) return plan(1);
   }
@@ -2377,14 +2566,18 @@ const controlledProperties = (n, changed) => {
   changed.effects.set(n, props);
   return props;
 };
+const matchesTransitionProp = (p, prop) => {
+  if (p === 'all' || p === prop || prop.startsWith(p + '-')) return true;
+  const sh = CSSP.SHORTS.get(p);
+  return !!(sh && sh.longs.includes(prop));
+};
 const startTransition = (box, prop, was, now, cachedProps, changed) => {
   const n = boxNode(box), pseudo = boxPseudo(box);
   if (nonTransitionable(prop)) return;
   const props = cachedProps || transitionProps(box);
   let i = -1;
   for (let k = 0; k < props.length; k++) {
-    const p = props[k];
-    if (p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && (prop === 'top' || prop === 'right' || prop === 'bottom' || prop === 'left'))) i = k;
+    if (matchesTransitionProp(props[k], prop)) i = k;
   }
   let by = transitions.get(box);
   const running = by && by.get(prop);
@@ -2786,7 +2979,7 @@ K.motion = fresh => {
             const by = transitions.get(n);
             if (!by || (treeChanged && !$.connected(boxNode(n)))) continue;
             const props = transitionProps(n);
-            for (const [prop, a] of [...by]) if (!props.some(p => p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && (prop === 'top' || prop === 'right' || prop === 'bottom' || prop === 'left')))) { by.delete(prop); endTransition(a); }
+            for (const [prop, a] of [...by]) if (!props.some(p => matchesTransitionProp(p, prop))) { by.delete(prop); endTransition(a); }
           }
         }
         for (const [box, by] of transitions) {

@@ -49,7 +49,7 @@ image-set-image = <url> | <gradient> | <cross-fade()>
 cross-fade() = cross-fade( [ [ <image> | <color> ] && <percentage [0,100]>? ]# ) | -webkit-cross-fade( <image> , <image> , <np> )
 element() = element( <hash> )
 paint() = paint( <ident> [ , <any> ]? )
-position = [ left | center | right ] || [ top | center | bottom ] | [ x-start | x-end | left | right | center | <lp> ] [ y-start | y-end | top | center | bottom | <lp> ]? | [ [ left | right | x-start | x-end ] <lp> ] && [ [ top | bottom | y-start | y-end ] <lp> ]
+position = [ left | center | right | x-start | x-end ] || [ top | center | bottom | y-start | y-end ] | [ x-start | x-end | left | right | center | <lp> ] [ y-start | y-end | top | center | bottom | <lp> ]? | [ [ left | right | x-start | x-end ] <lp> ] && [ [ top | bottom | y-start | y-end ] <lp> ]
 bg-position = [ left | center | right ] || [ top | center | bottom ] | [ left | center | right | <lp> ] [ top | center | bottom | <lp> ]? | [ center | [ left | right ] <lp>? ] && [ center | [ top | bottom ] <lp>? ]
 bg-size = [ <lp0> | auto ]{1,2} | cover | contain
 repeat-style = repeat-x | repeat-y | [ repeat | space | round | no-repeat ]{1,2}
@@ -58,6 +58,7 @@ visual-box = border-box | padding-box | content-box
 coord-box = border-box | padding-box | content-box | fill-box | stroke-box | view-box
 mask-box = border-box | padding-box | content-box | fill-box | stroke-box | view-box
 geometry-box = border-box | padding-box | content-box | margin-box | fill-box | stroke-box | view-box
+border-shape-box = border-box | padding-box | content-box | margin-box | fill-box | stroke-box | view-box | half-border-box
 shape-box = border-box | padding-box | content-box | margin-box
 shadow = <color>? && <shadow-lengths> && inset?
 shadow-lengths = <length>{2} [ <length [0,∞]> <length>? ]?
@@ -69,7 +70,7 @@ xywh() = xywh( <lp>{2} <lp0>{2} [ round <radius> ]? )
 rect() = rect( [ <lp> | auto ]{4} [ round <radius> ]? )
 radius = <lp0>{1,4} [ / <lp0>{1,4} ]?
 circle() = circle( [ <radial-extent> | <lp0> ]? [ at <position> ]? )
-ellipse() = ellipse( [ [ <radial-extent> | <lp0> ]{2} ]? [ at <position> ]? )
+ellipse() = ellipse( [ [ <radial-extent> | <lp0> ]{1,2} ]? [ at <position> ]? )
 polygon() = polygon( [ [ [ nonzero | evenodd ] [ round <length [0,∞]> ]? | round <length [0,∞]> ] , ]? [ <lp> <lp> ]# )
 path() = path( [ [ nonzero | evenodd ] , ]? <path-string> )
 shape() = shape( [ nonzero | evenodd ]? from <shape-point> , <shape-command># )
@@ -82,7 +83,7 @@ shape-control = <position> | <lp>{2} [ from [ start | end | origin ] ]?
 filter-list = [ <filter-fn> | <url> ]+
 filter-fn = blur( <length [0,∞]>? ) | brightness( <np-filter>? ) | contrast( <np-filter>? ) | grayscale( <np-filter>? ) | invert( <np-filter>? ) | opacity( <np-filter>? ) | saturate( <np-filter>? ) | sepia( <np-filter>? ) | hue-rotate( [ <angle0> ]? ) | drop-shadow( <color>? && [ <length>{2} <length [0,∞]>? ] )
 np-filter = <number [0,∞]> | <percentage [0,∞]>
-transform-fn = matrix( <number>#{6} ) | matrix3d( <number>#{16} ) | translate( <lp> [ , <lp> ]? ) | translateX( <lp> ) | translateY( <lp> ) | translateZ( <length> ) | translate3d( <lp> , <lp> , <length> ) | scale( <np> [ , <np> ]? ) | scaleX( <np> ) | scaleY( <np> ) | scaleZ( <np> ) | scale3d( <np> , <np> , <np> ) | rotate( <angle0> ) | rotateX( <angle0> ) | rotateY( <angle0> ) | rotateZ( <angle0> ) | rotate3d( <number> , <number> , <number> , <angle0> ) | skew( <angle0> [ , <angle0> ]? ) | skewX( <angle0> ) | skewY( <angle0> ) | perspective( [ <length [0,∞]> | none ] )
+transform-fn = matrix( <number>#{6} ) | matrix3d( <number>#{16} ) | translate( <lp> [ , <lp> ]? ) | translateX( <lp> ) | translateY( <lp> ) | translateZ( <length> ) | translate3d( <lp> , <lp> , <length> ) | scale( <np> [ , <np> ]? ) | scalex( <np> ) | scaley( <np> ) | scalez( <np> ) | scale3d( <np> , <np> , <np> ) | rotate( <angle0> ) | rotateX( <angle0> ) | rotateY( <angle0> ) | rotateZ( <angle0> ) | rotate3d( <number> , <number> , <number> , <angle0> ) | skew( <angle0> [ , <angle0> ]? ) | skewx( <angle0> ) | skewy( <angle0> ) | perspective( [ <length [0,∞]> | none ] )
 easing = linear | ease | ease-in | ease-out | ease-in-out | step-start | step-end | cubic-bezier( <number [0,1]> , <number> , <number [0,1]> , <number> ) | steps( <integer [1,∞]> [ , [ jump-start | jump-end | jump-none | jump-both | start | end ] ]? ) | linear( [ <number> && <percentage>{0,2} ]# )
 line-names = ⟦ <custom-ident^span,auto>* ⟧
 track-breadth = <lp0> | <flex [0,∞]> | min-content | max-content | auto
@@ -151,7 +152,7 @@ backdrop-filter ~ none | <filter-list> ~ none
 backface-visibility ~ visible | hidden ~ visible
 background-attachment ~ <attachment># ~ scroll
 background-blend-mode ~ [ normal | multiply | screen | overlay | darken | lighten | color-dodge | color-burn | hard-light | soft-light | difference | exclusion | hue | saturation | color | luminosity ]# ~ normal
-background-clip ~ [ <visual-box> | text | border-area ]# ~ border-box
+background-clip ~ [ <visual-box> | text | border-area | [ border-area && text ] ]# ~ border-box
 background-color ~ <color> ~ transparent
 background-image ~ [ none | <image> ]# ~ none
 background-origin ~ <visual-box># ~ padding-box
@@ -193,17 +194,24 @@ border-start-start-radius ~ <lp0>{1,2} ~ 0px
 border-start-end-radius ~ <lp0>{1,2} ~ 0px
 border-end-start-radius ~ <lp0>{1,2} ~ 0px
 border-end-end-radius ~ <lp0>{1,2} ~ 0px
+block-ellipsis ~ no-ellipsis | ellipsis | <string> ~ no-ellipsis ~ i
+border-clip ~ normal | [ <lp0> | <flex [0,∞]> ]+ ~ normal
 border-collapse ~ separate | collapse ~ separate ~ i
 border-image-outset ~ [ <number [0,∞]> | <length [0,∞]> ]{1,4} ~ 0
 border-image-repeat ~ [ stretch | repeat | round | space ]{1,2} ~ stretch
 border-image-slice ~ [ <number [0,∞]> | <percentage [0,∞]> ]{1,4} && fill? ~ 100%
 border-image-source ~ none | <image> ~ none
 border-image-width ~ [ <number [0,∞]> | <lp0> | auto ]{1,4} ~ 1
-border-shape ~ none | [ <basic-shape> <geometry-box>? ]{1,2} ~ none
+border-shape ~ none | [ <basic-shape> <border-shape-box>? ]{1,2} ~ none
 border-spacing ~ <length [0,∞]>{1,2} ~ 0px ~ i
 bottom ~ auto | <inset-value> ~ auto
 box-decoration-break ~ slice | clone ~ slice
 box-shadow ~ none | <shadow># ~ none
+box-shadow-blur ~ <length [0,∞]># ~ 0px
+box-shadow-color ~ <color># ~ currentcolor
+box-shadow-offset ~ [ none | <length>{1,2} ]# ~ none
+box-shadow-position ~ [ outset | inset ]# ~ outset
+box-shadow-spread ~ <length># ~ 0px
 box-sizing ~ content-box | border-box ~ content-box
 break-after ~ auto | avoid | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region ~ auto
 break-before ~ auto | avoid | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region ~ auto
@@ -211,7 +219,7 @@ break-inside ~ auto | avoid | avoid-page | avoid-column | avoid-region ~ auto
 buffered-rendering ~ auto | dynamic | static ~ auto
 caption-side ~ top | bottom ~ top ~ i
 caret-animation ~ auto | manual ~ auto ~ i
-caret-color ~ auto | <color> ~ auto ~ i
+caret-color ~ [ auto | <color> ]{1,2} ~ auto ~ i
 caret-shape ~ auto | bar | block | underscore ~ auto ~ i
 clear ~ none | left | right | both | inline-start | inline-end ~ none
 clip ~ auto | <clip-rect> ~ auto
@@ -228,6 +236,7 @@ column-gap ~ normal | <lp0> ~ normal
 column-height ~ auto | <length [0,∞]> ~ auto
 column-rule-color ~ <color> ~ currentcolor
 column-rule-style ~ <line-style> ~ none
+continue ~ normal | discard | collapse | -webkit-legacy ~ normal
 column-rule-width ~ <line-width># ~ medium
 column-span ~ none | all ~ none
 column-width ~ auto | <length [0,∞]> ~ auto
@@ -253,7 +262,7 @@ corner-end-end-shape ~ <corner> ~ round
 counter-increment ~ none | [ <custom-ident^none> <integer>? ]+ ~ none
 counter-reset ~ none | [ [ <custom-ident^none> | reversed( <custom-ident^none> ) ] <integer>? ]+ ~ none
 counter-set ~ none | [ <custom-ident^none> <integer>? ]+ ~ none
-cursor ~ [ [ <url> | <cursor-set> ] [ <number>{2} ]? , ]* [ auto | default | none | context-menu | help | pointer | progress | wait | cell | crosshair | text | vertical-text | alias | copy | move | no-drop | not-allowed | e-resize | n-resize | ne-resize | nw-resize | s-resize | se-resize | sw-resize | w-resize | ew-resize | ns-resize | nesw-resize | nwse-resize | col-resize | row-resize | all-scroll | zoom-in | zoom-out | grab | grabbing | -webkit-grab | -webkit-grabbing | -webkit-zoom-in | -webkit-zoom-out ] ~ auto ~ i
+cursor ~ [ [ <url> | <cursor-set> | <cursor-ld> | <gradient> ] [ <number>{2} ]? , ]* [ auto | default | none | context-menu | help | pointer | progress | wait | cell | crosshair | text | vertical-text | alias | copy | move | no-drop | not-allowed | e-resize | n-resize | ne-resize | nw-resize | s-resize | se-resize | sw-resize | w-resize | ew-resize | ns-resize | nesw-resize | nwse-resize | col-resize | row-resize | all-scroll | zoom-in | zoom-out | grab | grabbing | -webkit-grab | -webkit-grabbing | -webkit-zoom-in | -webkit-zoom-out ] ~ auto ~ i
 cx ~ <lp> ~ 0px
 cy ~ <lp> ~ 0px
 d ~ none | path( <path-string> ) ~ none
@@ -316,6 +325,7 @@ hyphenate-limit-chars ~ [ auto | <integer [1,∞]> ]{1,3} ~ auto ~ i
 hyphens ~ none | manual | auto ~ manual ~ i
 image-orientation ~ from-image | none ~ from-image ~ i
 image-rendering ~ auto | smooth | high-quality | pixelated | crisp-edges | -webkit-optimize-contrast ~ auto ~ i
+image-resolution ~ [ from-image || <resolution> ] && snap? ~ 1dppx ~ i
 initial-letter ~ normal | <number [1,∞]> [ <integer [1,∞]> | drop | raise ]? ~ normal
 inline-size ~ auto | <lp0> | <size-word> ~ auto
 inset-block-end ~ auto | <inset-value> ~ auto
@@ -346,6 +356,7 @@ margin-block-start ~ auto | <lp> | <anchor-size()> ~ 0px
 margin-block-end ~ auto | <lp> | <anchor-size()> ~ 0px
 margin-inline-start ~ auto | <lp> | <anchor-size()> ~ 0px
 margin-inline-end ~ auto | <lp> | <anchor-size()> ~ 0px
+margin-trim ~ none | block | [ block-start || block-end ] ~ none
 marker-end ~ none | <url> ~ none ~ i
 marker-mid ~ none | <url> ~ none ~ i
 marker-start ~ none | <url> ~ none ~ i
@@ -370,13 +381,18 @@ math-style ~ normal | compact ~ normal ~ i
 max-block-size ~ none | <lp0> | <size-word> ~ none
 max-height ~ none | <lp0> | <size-word> ~ none
 max-inline-size ~ none | <lp0> | <size-word> ~ none
+max-lines ~ auto | [ <integer [1,∞]> || auto ] ~ auto
+nav-down ~ auto | <hash> [ current | root | <string> ]? ~ auto
+nav-left ~ auto | <hash> [ current | root | <string> ]? ~ auto
+nav-right ~ auto | <hash> [ current | root | <string> ]? ~ auto
+nav-up ~ auto | <hash> [ current | root | <string> ]? ~ auto
 max-width ~ none | <lp0> | <size-word> ~ none
 min-block-size ~ auto | <lp0> | <size-word> ~ auto
 min-height ~ auto | <lp0> | <size-word> ~ auto
 min-inline-size ~ auto | <lp0> | <size-word> ~ auto
 min-width ~ auto | <lp0> | <size-word> ~ auto
 mix-blend-mode ~ normal | multiply | screen | overlay | darken | lighten | color-dodge | color-burn | hard-light | soft-light | difference | exclusion | hue | saturation | color | luminosity | plus-lighter ~ normal
-object-fit ~ fill | contain | cover | none | scale-down ~ fill
+object-fit ~ fill | none | [ contain | cover ] || scale-down ~ fill
 object-position ~ <position> ~ 50% 50%
 object-view-box ~ none | <inset()> | <xywh()> | <rect()> ~ none
 offset-anchor ~ auto | <position> ~ auto
@@ -387,13 +403,13 @@ offset-rotate ~ [ auto | reverse ] || <angle> ~ auto
 opacity ~ <alpha> ~ 1
 order ~ <integer> ~ 0
 orphans ~ <integer [1,∞]> ~ 2 ~ i
-outline-color ~ auto | <color> ~ auto
-outline-offset ~ <length> ~ 0px
+outline-color ~ auto | invert | <color> ~ auto
+outline-offset ~ inset | <length> ~ 0px
 outline-style ~ auto | none | dotted | dashed | solid | double | groove | ridge | inset | outset ~ none
 outline-width ~ <line-width> ~ medium
 overflow-anchor ~ auto | none ~ auto
 overflow-block ~ visible | hidden | clip | scroll | auto ~ visible
-overflow-clip-margin ~ <visual-box> || <length [0,∞]> ~ 0px
+overflow-clip-margin ~ <visual-box> || <length> ~ 0px
 overflow-inline ~ visible | hidden | clip | scroll | auto ~ visible
 overflow-wrap ~ normal | break-word | anywhere ~ normal ~ i
 overflow-x ~ visible | hidden | clip | scroll | auto | overlay | -webkit-paged-x ~ visible
@@ -447,7 +463,7 @@ scroll-margin-block-start ~ <length> ~ 0px
 scroll-margin-block-end ~ <length> ~ 0px
 scroll-margin-inline-start ~ <length> ~ 0px
 scroll-margin-inline-end ~ <length> ~ 0px
-scroll-marker-group ~ none | before | after ~ none
+scroll-marker-group ~ none | [ before | after ] [ tabs | links ]? ~ none
 scroll-padding-top ~ auto | <lp0> ~ auto
 scroll-padding-right ~ auto | <lp0> ~ auto
 scroll-padding-bottom ~ auto | <lp0> ~ auto
@@ -642,6 +658,7 @@ SYNTAX.target = 'target-counter( [ <string> | <url> ] , <custom-ident> [ , <coun
 SYNTAX['sub-list'] = '[ <sub-names> | <name-repeat> ]+';
 SERIAL['sub-list'] = ps => (texts(ps).filter(s => s.startsWith('repeat(auto-fill')).length > 1 ? null : ps);
 SYNTAX['cursor-set'] = 'image-set( [ [ <url> | <string-url> ] [ <resolution> || type( <string> ) ]? ]# ) | -webkit-image-set( [ [ <url> | <string-url> ] [ <resolution> || type( <string> ) ]? ]# )';
+SYNTAX['cursor-ld'] = 'light-dark( [ <url> | <cursor-set> | <gradient> ] , [ <url> | <cursor-set> | <gradient> ] )';
 SYNTAX['attr()'] = 'attr( <ident> <any> )';
 SYNTAX['clip-rect'] = 'rect( [ <length> | auto ] , [ <length> | auto ] , [ <length> | auto ] , [ <length> | auto ] ) | rect( [ <length> | auto ]{4} )';
 SYNTAX['try-tactic'] = (T, i, k) => { const s = []; while (T[i] && T[i].t === 'i' && /^flip-(block|inline|start|x|y)$/.test(T[i].l) && !s.includes(T[i].l)) s.push(T[i++].l); return s.length ? k(i, s) : null; };
@@ -656,14 +673,14 @@ SERIAL['display-value'] = ps => {
   if (!inner || inner === 'flow') return [outer || 'block'];
   const out = outer || (inner === 'ruby' ? 'inline' : inner === 'math' ? 'inline' : 'block');
   if (out === 'block') return [inner === 'ruby' || inner === 'math' ? 'block ' + inner : inner];
-  if (out === 'inline') return [inner === 'flow-root' ? 'inline-block' : inner === 'ruby' || inner === 'math' ? inner : 'inline-' + inner];
+  if (out === 'inline') return [inner === 'flow-root' ? 'inline-block' : inner === 'ruby' || inner === 'math' ? inner : inner === 'grid-lanes' ? 'inline grid-lanes' : 'inline-' + inner];
   return [out + ' ' + inner];
 };
 const twice = ps => { const s = texts(ps); return s.length === 2 && s[0] === s[1] ? [s[0]] : s; };
 const four = s => { let [a, b = a, c = a, d = b] = s; return d === b ? (c === a ? (b === a ? [a] : [a, b]) : [a, b, c]) : [a, b, c, d]; };
 const box4 = ps => four(texts(ps));
 const KX = new Set(['left', 'right', 'x-start', 'x-end']), KY = new Set(['top', 'bottom', 'y-start', 'y-end']);
-const PX = { left: '0%', center: '50%', right: '100%', top: '0%', bottom: '100%' };
+const PX = { left: '0%', center: '50%', right: '100%', top: '0%', bottom: '100%', 'x-start': '0%', 'x-end': '100%', 'y-start': '0%', 'y-end': '100%' };
 // left and friends, computed: the distance from the start edge.
 // Percentage positions with a zero length resolve to percentages, even
 // for right and bottom offsets and when subtraction produced negative zero.
@@ -685,8 +702,18 @@ const positioned = ps => {
     else if (xs === 0) s = [s[0], s[1], s[2], ''];
   }
   if (!CSSV.computed()) return s;
-  if (s.length === 2) return s.map(v => PX[v] || positionValue(v));
-  const edge = (k, v) => (k === 'center' ? '50%' : KX.has(k) || KY.has(k) ? (k === 'right' || k === 'bottom' ? fromEnd(v || '0px') : positionValue(v || '0%')) : k);
+  const ctx = CSSV.computed() || {};
+  const hasLogical = s.some(v => v === 'x-start' || v === 'x-end' || v === 'y-start' || v === 'y-end');
+  if (hasLogical) CSSV.useCtx();
+  const wm = ctx.wm || 'horizontal-tb', rtl = ctx.dir === 'rtl';
+  const flipX = wm === 'vertical-rl' || wm === 'sideways-rl' || ((wm === 'horizontal-tb') && rtl);
+  const flipY = (wm === 'vertical-rl' || wm === 'vertical-lr' || wm === 'sideways-rl') ? rtl : wm === 'sideways-lr' ? !rtl : false;
+  const resolveSide = k => k === 'x-start' ? (flipX ? 'right' : 'left') : k === 'x-end' ? (flipX ? 'left' : 'right') : k === 'y-start' ? (flipY ? 'bottom' : 'top') : k === 'y-end' ? (flipY ? 'top' : 'bottom') : k;
+  if (s.length === 2) return s.map(v => { const r = resolveSide(v); return PX[r] || positionValue(r); });
+  const edge = (k, v) => {
+    const r = resolveSide(k);
+    return r === 'center' ? '50%' : KX.has(r) || KY.has(r) ? (r === 'right' || r === 'bottom' ? fromEnd(v || '0px') : positionValue(v || '0%')) : r;
+  };
   return [edge(s[0], s[1]), edge(s[2], s[3])];
 };
 SERIAL.position = positioned;
@@ -703,7 +730,7 @@ SERIAL['inset()'] = ps => roundZero(texts(ps), four);
 SERIAL['xywh()'] = ps => roundZero(texts(ps), x => x);
 SERIAL['rect()'] = ps => roundZero(texts(ps), x => x);
 SERIAL['circle()'] = ps => { const s = texts(ps); if (s[0] === 'closest-side') s.shift(); return s; };
-SERIAL['ellipse()'] = ps => { const s = texts(ps); if (s[0] === 'closest-side' && s[1] === 'closest-side') s.splice(0, 2); return s; };
+SERIAL['ellipse()'] = ps => { const s = texts(ps); if (s[0] === 'closest-side' && s[1] === 'closest-side') s.splice(0, 2); else if (s[0] === 'closest-side' && (s.length === 1 || s[1] === 'at')) s.splice(0, 1); return s; };
 SERIAL['polygon()'] = ps => {
   const s = texts(ps);
   if (s[0] === 'nonzero') s.shift();
@@ -721,7 +748,124 @@ SERIAL['shape()'] = ps => { const s = texts(ps); return s[0] === 'nonzero' ? s.s
 SERIAL["'clip-path"] = SERIAL["'shape-outside"] = ps => { const s = texts(ps); return s.length === 2 && s[1] === (s.box || 'border-box') ? [s[0]] : s; };
 SERIAL["'shape-outside"] = ps => { const s = texts(ps); return s.length === 2 && s[1] === 'margin-box' ? [s[0]] : s; };
 SERIAL["'offset-path"] = SERIAL["'clip-path"];
-SERIAL["'background-position-x"] = SERIAL["'background-position-y"] = ps => texts(ps);
+const bgPosAxis = (isX) => ps => {
+  const s = texts(ps);
+  if (!CSSV.computed()) return s;
+  const ctx = CSSV.computed() || {};
+  const hasLogical = s.some(v => v === 'x-start' || v === 'x-end' || v === 'y-start' || v === 'y-end');
+  if (hasLogical) CSSV.useCtx();
+  const wm = ctx.wm || 'horizontal-tb', rtl = ctx.dir === 'rtl';
+  const flipX = wm === 'vertical-rl' || wm === 'sideways-rl' || (wm === 'horizontal-tb' && rtl);
+  const flipY = (wm === 'vertical-rl' || wm === 'vertical-lr' || wm === 'sideways-rl') ? rtl : wm === 'sideways-lr' ? !rtl : false;
+  const resolve = w => w === 'x-start' ? (flipX ? 'right' : 'left') : w === 'x-end' ? (flipX ? 'left' : 'right') : w === 'y-start' ? (flipY ? 'bottom' : 'top') : w === 'y-end' ? (flipY ? 'top' : 'bottom') : w;
+  const out = [];
+  let cur = [];
+  const flush = () => {
+    if (!cur.length) return;
+    if (cur.length === 1) {
+      const w = resolve(cur[0]);
+      out.push(w === 'center' ? '50%' : (w === 'left' || w === 'top') ? '0%' : (w === 'right' || w === 'bottom') ? '100%' : positionValue(w));
+    } else {
+      const k = resolve(cur[0]), v = cur[1];
+      if (k === 'left' || k === 'top') out.push(positionValue(v));
+      else if (k === 'right' || k === 'bottom') out.push(fromEnd(v));
+      else out.push(k, positionValue(v));
+    }
+    cur = [];
+  };
+  for (const x of s) if (x === ',') { flush(); out.push(','); } else cur.push(x);
+  flush();
+  return out;
+};
+SERIAL["'background-position-x"] = bgPosAxis(true);
+SERIAL["'background-position-y"] = bgPosAxis(false);
+SERIAL["'background-clip"] = ps => {
+  const s = texts(ps), out = [];
+  let cur = [];
+  const flush = () => {
+    if (cur.length === 2 && cur.includes('border-area') && cur.includes('text')) out.push('border-area', 'text');
+    else out.push(...cur);
+    cur = [];
+  };
+  for (const x of s) if (x === ',') { flush(); out.push(','); } else cur.push(x);
+  flush();
+  return out;
+};
+SERIAL["'border-shape"] = ps => {
+  const s = texts(ps);
+  if (s.length <= 1) return s;
+  const isBox = w => /^(border|padding|content|margin|fill|stroke|view|half-border)-box$/.test(w);
+  const shapes = [];
+  for (let i = 0; i < s.length; i++) {
+    const sh = s[i];
+    const box = i + 1 < s.length && isBox(s[i + 1]) ? s[++i] : '';
+    shapes.push([sh, box]);
+  }
+  if (shapes.length === 2) {
+    const b0 = shapes[0][1] || 'border-box', b1 = shapes[1][1] || 'padding-box';
+    if (shapes[0][0] === shapes[1][0] && b0 === b1) shapes.splice(1, 1);
+  }
+  const out = [];
+  shapes.forEach(([sh, box], idx) => {
+    out.push(sh);
+    const def = shapes.length === 1 ? 'half-border-box' : idx === 0 ? 'border-box' : 'padding-box';
+    if (box && box !== def) out.push(box);
+  });
+  return out;
+};
+SERIAL["'box-shadow-offset"] = ps => {
+  const s = texts(ps), out = [];
+  let cur = [];
+  const flush = () => {
+    if (cur.length === 2 && cur[0] === cur[1] && CSSV.computed()) out.push(cur[0]);
+    else out.push(...cur);
+    cur = [];
+  };
+  for (const x of s) if (x === ',') { flush(); out.push(','); } else cur.push(x);
+  flush();
+  return out;
+};
+SERIAL["'margin-trim"] = ps => {
+  const s = texts(ps);
+  if (s.length === 2 && s.includes('block-start') && s.includes('block-end')) return ['block'];
+  return s;
+};
+SERIAL["'max-lines"] = ps => {
+  const s = texts(ps);
+  if (s.length === 2 && s[0] === 'auto') return [s[1], 'auto'];
+  return s;
+};
+SERIAL["'object-fit"] = ps => {
+  const s = texts(ps);
+  if (s.length === 2 && s.includes('contain') && s.includes('scale-down')) return ['scale-down'];
+  if (s.length === 2 && s[0] === 'scale-down') return [s[1], 'scale-down'];
+  return s;
+};
+SERIAL["'scroll-marker-group"] = ps => {
+  const s = texts(ps);
+  if (CSSV.computed() && s.length === 1 && (s[0] === 'before' || s[0] === 'after')) return [s[0], 'links'];
+  return s;
+};
+const clampFilter = (fn, clamp1, defVal) => ps => {
+  const s = texts(ps);
+  if (!s.length) return CSSV.computed() ? [defVal] : [];
+  let v = s[0];
+  if (CSSV.computed() && v.endsWith('%') && !v.includes('(')) {
+    let n = parseFloat(v) / 100;
+    if (clamp1) n = Math.min(1, Math.max(0, n));
+    return [CSSV.numText(n)];
+  }
+  if (clamp1 && !v.includes('(')) {
+    if (v.endsWith('%')) { const n = Math.min(100, Math.max(0, parseFloat(v))); return [CSSV.numText(n) + '%']; }
+    const n = Math.min(1, Math.max(0, parseFloat(v)));
+    return [CSSV.numText(n)];
+  }
+  return s;
+};
+SERIAL['blur()'] = ps => { const s = texts(ps); return !s.length ? (CSSV.computed() ? ['0px'] : []) : s; };
+SERIAL['hue-rotate()'] = ps => { const s = texts(ps); return !s.length ? (CSSV.computed() ? ['0deg'] : []) : s; };
+for (const f of ['brightness', 'contrast', 'saturate']) SERIAL[f + '()'] = clampFilter(f, false, '1');
+for (const f of ['grayscale', 'invert', 'opacity', 'sepia']) SERIAL[f + '()'] = clampFilter(f, true, '1');
 SERIAL['steps()'] = ps => { const s = texts(ps); if (s[2] === 'jump-none' && !(+s[0] >= 2) && (num(s[0]) || /NaN/.test(s[0]))) return null; return s[2] === 'end' || s[2] === 'jump-end' ? [s[0]] : s; };
 SERIAL['cubic-bezier()'] = ps => texts(ps);
 SERIAL.easing = ps => { const s = texts(ps)[0]; if (s === 'step-start') return ['steps(1, start)']; if (s === 'step-end') return ['steps(1)']; return ps; };
@@ -751,7 +895,7 @@ SERIAL.ratio = ps => { const s = texts(ps); return s.length === 1 ? [s[0], '/', 
 SERIAL["'rotate"] = ps => { const s = texts(ps); if (s.length === 1) return s; const a = s.pop(), r = s; if (r.length === 3) { const [x, y, z] = r; if (!r.some(v => v.includes('('))) { const back = a[0] === '-' ? a.slice(1) : a.includes('(') || +a.replace(/[a-z]+$/, '') === 0 ? a : '-' + a; if (+x === 0 && +y === 0 && +z) return [+z < 0 ? back : a]; if (+y === 0 && +z === 0 && +x) return ['x', +x < 0 ? back : a]; if (+x === 0 && +z === 0 && +y) return ['y', +y < 0 ? back : a]; } return [...r, a]; } return r[0] === 'z' ? [a] : [r[0], a]; };
 const scaleRatios = ps => texts(ps).map(v =>
   v.endsWith('%') && !v.includes('(') ? CSSV.numText(parseFloat(v) / 100) : v);
-for (const name of ['scale', 'scaleX', 'scaleY', 'scaleZ', 'scale3d']) SERIAL[name + '()'] = scaleRatios;
+for (const name of ['scale', 'scalex', 'scaley', 'scalez', 'scale3d']) SERIAL[name + '()'] = scaleRatios;
 SERIAL["'scale"] = ps => { let s = scaleRatios(ps); if (s.length === 3 && s[2] === '1') s = s.slice(0, 2); return s.length === 2 && s[0] === s[1] ? [s[0]] : s; };
 SERIAL["'translate"] = ps => { let s = texts(ps); const z = v => v === '0px'; if (s.length === 3 && z(s[2])) s = s.slice(0, 2); if (s.length === 2 && z(s[1])) s = s.slice(0, 1); return s; };
 SERIAL['transform-origin-value'] = ps => { let s = texts(ps); if (s.length === 1) s = KY.has(s[0]) ? ['center', s[0]] : [s[0], 'center']; if (CSSV.computed() && s.length === 3 && s[2] === '0px') s = s.slice(0, 2); return CSSV.computed() ? s.map(v => PX[v] || positionValue(v)) : s; };
@@ -814,7 +958,7 @@ SERIAL["'font-style"] = ps => { const s = texts(ps); if (s[0] !== 'oblique' || s
 SERIAL["'color-scheme"] = ps => texts(ps);
 SERIAL["'text-decoration-line"] = ps => texts(ps);
 SERIAL["'hyphenate-limit-chars"] = ps => { let s = texts(ps); if (s.length === 3 && s[2] === s[1]) s = s.slice(0, 2); if (s.length === 2 && s[1] === 'auto') s = s.slice(0, 1); return s; };
-SERIAL["'overflow-clip-margin"] = ps => { const s = texts(ps); if (s.length === 2) { if (s[0] === 'padding-box') return [s[1]]; if (s[1] === '0px') return [s[0]]; } return s; };
+SERIAL["'overflow-clip-margin"] = ps => { const s = texts(ps); if (s.length === 1 && s[0] === 'padding-box') return ['0px']; if (s.length === 2) { if (s[0] === 'padding-box') return [s[1]]; if (s[1] === '0px') return [s[0]]; } return s; };
 SERIAL["'position-visibility"] = ps => texts(ps).map(x => x === 'anchors-visible' ? 'anchor-visible' : x);
 SERIAL['scroll()'] = ps => texts(ps).filter(x => x !== 'nearest' && x !== 'block');
 SERIAL['view()'] = ps => { const s = texts(ps).filter(x => x !== 'block'); const v = s.filter(x => x !== 'x' && x !== 'y' && x !== 'inline'); if (v.length === 2 && v[0] === v[1]) s.pop(); if (v.length && v.every(x => x === 'auto')) return s.filter(x => x !== 'auto'); return s; };
@@ -1031,6 +1175,28 @@ short('border-radius', CORNERS.map(c => `border-${c}-radius`), T => {
   CORNERS.forEach((c, i) => { const x = v[0][i], y = (v[1] || v[0])[i]; r[`border-${c}-radius`] = x === y ? x : `${x} ${y}`; });
   return r;
 }, g => { const raw = CORNERS.map(c => splitTop(g(`border-${c}-radius`))); const a = four(raw.map(x => x[0])).join(' '), b = four(raw.map(x => x[1] || x[0])).join(' '); return a === b ? a : `${a} / ${b}`; });
+for (const [side, pair] of [
+  ['top', ['top-left', 'top-right']], ['right', ['top-right', 'bottom-right']],
+  ['bottom', ['bottom-left', 'bottom-right']], ['left', ['top-left', 'bottom-left']],
+  ['block-start', ['start-start', 'start-end']], ['block-end', ['end-start', 'end-end']],
+  ['inline-start', ['start-start', 'end-start']], ['inline-end', ['start-end', 'end-end']],
+]) {
+  const longs = pair.map(c => `border-${c}-radius`);
+  short(`border-${side}-radius`, longs, T => {
+    const p = chars(T, '/');
+    if (p.length > 2) return null;
+    const v = p.map(q => { if (q.length < 1 || q.length > 2) return null; const s = q.map(t => value('border-top-left-radius', [t])); if (s.includes(null)) return null; const [a, b = a] = s; return [a, b]; });
+    if (v.includes(null)) return null;
+    const r = {};
+    longs.forEach((l, i) => { const x = v[0][i], y = (v[1] || v[0])[i]; r[l] = x === y ? x : `${x} ${y}`; });
+    return r;
+  }, g => {
+    const raw = longs.map(l => splitTop(g(l)));
+    const pair2 = xs => (xs[0] === xs[1] ? xs[0] : `${xs[0]} ${xs[1]}`);
+    const a = pair2(raw.map(x => x[0])), b = pair2(raw.map(x => x[1] || x[0]));
+    return a === b ? a : `${a} / ${b}`;
+  });
+}
 // A value's parts, split on spaces outside brackets.
 const splitTop = s => {
   if (!s.includes(' ')) return s ? [s] : [];
@@ -1101,9 +1267,10 @@ Object.assign(SHORTS.get('background-position'), {
 });
 const BG = ['image', 'position-x', 'position-y', 'size', 'repeat', 'attachment', 'origin', 'clip'].map(k => 'background-' + k);
 const layerMatch = (src, p) => CSSV.matchAll(CSSV.compile(src), p);
-SYNTAX['=image'] = '[ none | <image> ]'; SYNTAX['=pos'] = '<bg-position> [ / <=size> ]?'; SYNTAX['=size'] = '<bg-size>'; SYNTAX['=repeat'] = '<repeat-style>'; SYNTAX['=attach'] = '<attachment>'; SYNTAX['=box'] = '<visual-box>'; SYNTAX['=clip'] = 'text | border-area'; SYNTAX['=color'] = '<color>'; SYNTAX['=mpos'] = '<position> [ / <=size> ]?'; SYNTAX['=geo'] = '<mask-box>'; SYNTAX['=noclip'] = 'no-clip'; SYNTAX['=comp'] = 'add | subtract | intersect | exclude'; SYNTAX['=mode'] = 'alpha | luminance | match-source';
+SYNTAX['=image'] = '[ none | <image> ]'; SYNTAX['=pos'] = '<bg-position> [ / <=size> ]?'; SYNTAX['=size'] = '<bg-size>'; SYNTAX['=repeat'] = '<repeat-style>'; SYNTAX['=attach'] = '<attachment>'; SYNTAX['=box'] = '<visual-box>'; SYNTAX['=clip'] = '[ border-area && text ] | border-area | text'; SYNTAX['=color'] = '<color>'; SYNTAX['=mpos'] = '<position> [ / <=size> ]?'; SYNTAX['=geo'] = '<mask-box>'; SYNTAX['=noclip'] = 'no-clip'; SYNTAX['=comp'] = 'add | subtract | intersect | exclude'; SYNTAX['=mode'] = 'alpha | luminance | match-source';
 const marked = (k, ps) => [{ m: k, s: join(ps) }];
-for (const k of ['image', 'size', 'repeat', 'attach', 'box', 'clip', 'color', 'geo', 'noclip', 'comp', 'mode']) SERIAL['=' + k] = ps => marked(k, ps);
+for (const k of ['image', 'size', 'repeat', 'attach', 'box', 'color', 'geo', 'noclip', 'comp', 'mode']) SERIAL['=' + k] = ps => marked(k, ps);
+SERIAL['=clip'] = ps => { const s = texts(ps); return [{ m: 'clip', s: s.length === 2 ? 'border-area text' : s[0] }]; };
 SERIAL['=mpos'] = SERIAL['=pos'] = ps => { const i = ps.findIndex(p => p === '/'); return [{ m: 'pos', s: join(i < 0 ? ps : ps.slice(0, i)) }, ...(i < 0 ? [] : ps.slice(i + 1))]; };
 const posParts = text => SHORTS.get('background-position').parse(tokenize(text));
 short('background', [...BG, 'background-color'], T => {
@@ -1116,7 +1283,8 @@ short('background', [...BG, 'background-color'], T => {
     if (o.color) color = o.color;
     if (o.clip && boxes.length > 1) return null;
     const pos = o.pos ? posParts(o.pos) : { 'background-position-x': '0%', 'background-position-y': '0%' };
-    return { 'background-image': o.image || 'none', ...pos, 'background-size': o.size || 'auto', 'background-repeat': o.repeat || 'repeat', 'background-attachment': o.attach || 'scroll', 'background-origin': boxes[0] || 'padding-box', 'background-clip': o.clip || boxes[1] || boxes[0] || 'border-box' };
+    const origin = boxes[0] || (o.clip && o.clip.includes('border-area') ? 'border-box' : 'padding-box');
+    return { 'background-image': o.image || 'none', ...pos, 'background-size': o.size || 'auto', 'background-repeat': o.repeat || 'repeat', 'background-attachment': o.attach || 'scroll', 'background-origin': origin, 'background-clip': o.clip || boxes[1] || boxes[0] || 'border-box' };
   });
   if (r) r['background-color'] = color;
   return r;
@@ -1133,10 +1301,18 @@ short('background', [...BG, 'background-color'], T => {
       continue;
     }
     if (im !== 'none') o.push(im);
-    if (x !== '0%' || y !== '0%' || size !== 'auto') o.push(`${x} ${y}` + (size !== 'auto' ? ` / ${size}` : ''));
+    if (x !== '0%' || y !== '0%' || size !== 'auto') {
+      const isKw = s => /^(?:left|right|top|bottom|center|x-start|x-end|y-start|y-end)$/.test(s);
+      const bx = x.includes(' ') && !y.includes(' ') && !isKw(y) ? `${x} top ${y}` : !x.includes(' ') && y.includes(' ') && !isKw(x) ? `left ${x} ${y}` : `${x} ${y}`;
+      o.push(bx + (size !== 'auto' ? ` / ${size}` : ''));
+    }
     if (rep !== 'repeat') o.push(rep);
     if (att !== 'scroll') o.push(att);
-    if (org !== 'padding-box' || clip !== 'border-box') { if (org === clip) o.push(org); else o.push(org, clip); }
+    if (org !== 'padding-box' || clip !== 'border-box') {
+      if (org === clip) o.push(org);
+      else if (org === 'border-box' && (clip === 'border-area' || clip === 'border-area text')) o.push(clip);
+      else o.push(org, clip);
+    }
     if (i === n - 1 && col !== 'transparent') o.push(col);
     out.push(o.join(' ') || 'none');
   }
@@ -1305,7 +1481,34 @@ pairShort('place-content', 'align-content', 'justify-content', x => (/baseline/.
 pairShort('place-items', 'align-items', 'justify-items', x => x);
 pairShort('place-self', 'align-self', 'justify-self', x => x);
 anyShort('outline', 'outline-color outline-style outline-width');
-Object.assign(SHORTS.get('outline'), { parse: T => { const o = {}; if (T.length < 1 || T.length > 3) return null; for (const t of T) { let hit = false; for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) { const s = value(k, [t]); if (s !== null && !(k === 'outline-color' && s === 'auto')) { o[k] = s; hit = true; break; } } if (!hit && t.t === 'i' && t.l === 'auto' && !('outline-color' in o)) { o['outline-color'] = 'auto'; hit = true; } if (!hit) return null; } for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) o[k] = initial(k); return o; }, text: g => { const v = ['outline-color', 'outline-style', 'outline-width'].filter(l => g(l) !== initial(l)).map(g); return v.length ? v.join(' ') : g('outline-style'); } });
+Object.assign(SHORTS.get('outline'), { parse: T => { const o = {}; if (T.length < 1 || T.length > 3) return null; for (const t of T) { let hit = false; for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) { const s = value(k, [t]); if (s !== null && !(k === 'outline-color' && s === 'auto')) { o[k] = s; hit = true; break; } } if (!hit && t.t === 'i' && t.l === 'auto' && !('outline-color' in o)) { o['outline-color'] = 'auto'; hit = true; } if (!hit) return null; } for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) o[k] = initial(k); return o; }, text: g => { const v = ['outline-width', 'outline-style', 'outline-color'].filter(l => g(l) !== initial(l)).map(g); return v.length ? v.join(' ') : g('outline-style'); } });
+short('line-clamp', ['max-lines', 'block-ellipsis', 'continue'], T => {
+  if (T.length === 1 && T[0].t === 'i' && T[0].l === 'none') return { 'max-lines': 'auto', 'block-ellipsis': 'no-ellipsis', continue: 'normal' };
+  const m = CSSV.matchAll(CSSV.compile('<integer [1,∞]> || auto || [ no-ellipsis | ellipsis | <string> ] || -webkit-legacy'), T);
+  if (!m) return null;
+  const s = texts(m);
+  const legacy = s.includes('-webkit-legacy');
+  const intV = s.find(x => /^\d+$/.test(x));
+  const hasAuto = s.includes('auto');
+  const ell = s.find(x => x === 'no-ellipsis' || x === 'ellipsis' || x.startsWith('"'));
+  const maxLines = intV && hasAuto ? `${intV} auto` : intV || 'auto';
+  return { 'max-lines': maxLines, 'block-ellipsis': ell || 'ellipsis', continue: legacy ? '-webkit-legacy' : 'collapse' };
+}, g => {
+  const ml = g('max-lines'), be = g('block-ellipsis'), cont = g('continue');
+  if (cont === 'normal' && ml === 'auto' && be === 'no-ellipsis') return 'none';
+  if (cont !== 'collapse' && cont !== '-webkit-legacy') return '';
+  const out = [];
+  if (ml === 'auto') {
+    if (be === 'no-ellipsis' && cont === '-webkit-legacy') out.push('no-ellipsis');
+    else if (be !== 'no-ellipsis') { out.push('auto'); if (be !== 'ellipsis') out.push(be); }
+    else out.push('auto', 'no-ellipsis');
+  } else {
+    out.push(ml);
+    if (be !== 'ellipsis') out.push(be);
+  }
+  if (cont === '-webkit-legacy') out.push('-webkit-legacy');
+  return out.join(' ');
+});
 short('marker', 'marker-start marker-mid marker-end', T => {
   const marker = value('marker-start', T);
   return marker === null ? null : { 'marker-start':marker, 'marker-mid':marker, 'marker-end':marker };

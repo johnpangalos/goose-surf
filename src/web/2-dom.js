@@ -1032,12 +1032,33 @@ class Element extends Node {
   scrollBy(...a) { K.scrolls(a, true, this); }
   scrollIntoView(opts) { K.reveal(this, opts); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
-  checkVisibility(o) { if (!$.connected(this)) return false; if (!$.rects(this).length) return false; return !(o && (o.checkVisibilityCSS || o.visibilityProperty)) || $.style(this, 'visibility') === 'visible'; }
+  checkVisibility(o = undefined) {
+    if (!$.connected(this)) return false;
+    if (!$.rects(this).length) return false;
+    const checkOp = !!(o && (o.checkOpacity || o.opacityProperty));
+    const checkVis = !!(o && (o.checkVisibilityCSS || o.visibilityProperty));
+    const checkCVA = !!(o && o.contentVisibilityAuto);
+    if (checkVis && $.style(this, 'visibility') !== 'visible') return false;
+    if (checkOp && parseFloat($.style(this, 'opacity')) === 0) return false;
+    for (let cur = this, first = true; cur; cur = flatUp(cur), first = false) {
+      if ($.kind(cur) !== 1) continue;
+      if (!first) {
+        const cv = $.style(cur, 'content-visibility');
+        if (cv === 'hidden') return false;
+        if (checkCVA && cv === 'auto') {
+          const r = $.rect(cur);
+          if (r[1] + r[3] < 0 || r[1] > innerHeight || r[0] + r[2] < 0 || r[0] > innerWidth) return false;
+        }
+        if (checkOp && parseFloat($.style(cur, 'opacity')) === 0) return false;
+      }
+    }
+    return true;
+  }
   setPointerCapture(id) { need(1,arguments,'setPointerCapture'); K.capturePointer(this,toLong(id),'set'); }
   releasePointerCapture(id) { need(1,arguments,'releasePointerCapture'); K.capturePointer(this,toLong(id),'release'); }
   hasPointerCapture(id) { need(1,arguments,'hasPointerCapture'); return K.capturePointer(this,toLong(id),'has'); }
   requestFullscreen() { return Promise.reject(new TypeError('fullscreen is not supported')); }
-  get currentCSSZoom() { return $.zoom(this); }
+  get currentCSSZoom() { return !$.connected(this) || !$.rects(this).length ? 1 : $.zoom(this); }
   computedStyleMap() { return cached(this, 'computed', () => computedMap(this)); }
 }
 tokens(Element, 'classList', 'class');

@@ -305,7 +305,7 @@ const isN = x => x.k === 'n';
 const simplify = x => {
   switch (x.k) {
     case 'n': { const [v, u] = canon(x.v, x.u); return N(v, u); }
-    case 'w': { const v = channels && channels.get(x.v); return typeof v === 'number' ? N(v) : x; }
+    case 'w': { const v = channels && channels.get(x.v); return typeof v === 'number' ? N(v) : v === null ? N(0) : x; }
     case 'x': return x;
     case '-': { const c = simplify(x.a[0]); return isN(c) ? N(-c.v, c.u) : c.k === '-' ? c.a[0] : c.k === '+' && c.a.every(isN) ? { k: '+', a: c.a.map(n => N(-n.v, n.u)) } : { k: '-', a: [c] }; }
     case '/': { const c = simplify(x.a[0]); return isN(c) && c.u === '' ? N(1 / c.v) : c.k === '/' ? c.a[0] : { k: '/', a: [c] }; }
@@ -616,6 +616,26 @@ const readColor = t => {
     return C ? (C.dark && C.dark() ? b : a) : { text: `light-dark(${colText(a)}, ${colText(b)})` };
   }
   if (name === 'color-mix') return colorMix(t.a);
+  if (name === 'color-layers') {
+    const parts = splitComma(t.a);
+    if (!parts.length) return null;
+    const BLENDS = new Set(['normal','multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity']);
+    let blendMode = '';
+    if (parts[0].length === 1 && parts[0][0].t === 'i' && BLENDS.has(parts[0][0].l)) {
+      if (parts.length < 2) return null;
+      blendMode = parts.shift()[0].l;
+    }
+    const cols = [];
+    for (const p of parts) {
+      if (p.length !== 1) return null;
+      const c = readColor(p[0]);
+      if (!c) return null;
+      cols.push(c);
+    }
+    if (!cols.length) return null;
+    const pre = blendMode && blendMode !== 'normal' ? blendMode + ', ' : '';
+    return { text: `color-layers(${pre}${cols.map(colText).join(', ')})` };
+  }
   if (name === 'alpha') {
     const [f, o, s, a] = t.a;
     if (t.a.length !== 4 || f.t !== 'i' || f.l !== 'from' || s.t !== 'c' || s.v !== '/') return null;
@@ -680,9 +700,9 @@ const colorFn = (name, T) => {
     if (origin) {
       channels = new Map([...names, 'alpha'].map(n => [n, 'known']));
       if (!origin.text && C) {
-        const c = convert(origin, sp).map((v, j) => (v === null ? 0 : name === 'rgb' ? v * 255 : v));
+        const c = missing(origin, sp).map(v => (v === null ? null : name === 'rgb' ? v * 255 : v));
         names.forEach((n, j) => channels.set(n, c[j]));
-        channels.set('alpha', origin.a === null ? 0 : origin.a);
+        channels.set('alpha', origin.a);
       }
     }
     const pct = PCT[name] || [1, 1, 1];
@@ -692,17 +712,25 @@ const colorFn = (name, T) => {
     if (c.includes(undefined) || (alpha && a === undefined)) return null;
     if (origin && !(C && !origin.text)) return { text: relativeText(name, sp, origin, A, c, names, alpha, a) };
     if (name === 'hsl' && typeof c[1] === 'number') c[1] = Math.max(0, c[1]);
+    if ((name === 'lab' || name === 'lch') && typeof c[0] === 'number') c[0] = clampTo(c[0], 0, 100);
+    if ((name === 'oklab' || name === 'oklch') && typeof c[0] === 'number') c[0] = clampTo(c[0], 0, 1);
+    if ((name === 'lch' || name === 'oklch') && typeof c[1] === 'number') c[1] = Math.max(0, c[1]);
     if (name === 'rgb' && c.some(v => typeof v === 'string')) c.forEach((v, j) => { if (typeof v === 'number') c[j] = clampTo(v, 0, 255); });
     if (c.some(v => typeof v === 'string') || typeof a === 'string') return { text: `${name}(${name === 'color' ? sp + ' ' : ''}${c.map(v => (v === null ? 'none' : typeof v === 'string' ? v : numText(v))).join(' ')}${a === 1 ? '' : ' / ' + (a === null ? 'none' : typeof a === 'string' ? a : numText(a))})` };
     const fix = (v, lo, hi) => (v === null ? null : clampTo(v, lo, hi));
     switch (name) {
       case 'rgb': if (origin) return { sp: 'srgb', c: c.map(v => (v === null ? null : v / 255)), a }; if (c.includes(null) || a === null) return { sp: 'srgb', c: c.map(v => (v === null ? null : fix(v, 0, 255) / 255)), a }; return { sp: 'srgb', c: c.map(v => fix(v === null ? 0 : v, 0, 255) / 255), a: a === null ? 0 : a, old: true };
       case 'hsl': case 'hwb': {
-        if (origin) { const z = c.map(v => v || 0); const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100); return { sp: 'srgb', c: r, a }; }
+        if (origin) {
+          if (c.includes(null) || a === null) return { sp: name, c: [c[0] === null ? null : ((c[0] % 360) + 360) % 360, c[1], c[2]], a };
+          const z = c.map(v => v || 0);
+          const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100);
+          return { sp: 'srgb', c: r, a, raw: { sp: name, c: [((c[0] % 360) + 360) % 360, c[1], c[2]], a } };
+        }
         if (c.includes(null) || a === null) return { sp: name, c: [c[0] === null ? null : ((c[0] % 360) + 360) % 360, c[1] === null ? null : Math.max(0, c[1]), c[2]], a };
         const z = [Number.isFinite(c[0]) ? c[0] : 0, name === 'hsl' ? Math.max(0, c[1] || 0) : c[1] || 0, c[2] || 0];
         const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100);
-        return { sp: 'srgb', c: r.map(v => clampTo(v, 0, 1)), a: a === null ? 0 : a, old: true, raw: { sp: name, c, a } };
+        return { sp: 'srgb', c: r.map(v => clampTo(v, 0, 1)), a: a === null ? 0 : a, old: true, raw: { sp: name, c: [((c[0] % 360) + 360) % 360, c[1], c[2]], a } };
       }
       case 'lab': case 'oklab': return { sp: name, c: [fix(c[0], 0, name === 'lab' ? 100 : 1), c[1], c[2]], a };
       case 'lch': case 'oklch': return { sp: name, c: [fix(c[0], 0, name === 'lch' ? 100 : 1), fix(c[1], 0), c[2] === null ? null : Number.isFinite(c[2]) ? ((c[2] % 360) + 360) % 360 : 0], a };
@@ -735,36 +763,55 @@ const colorMix = T => {
   for (const p of parts) {
     if (p.length < 1 || p.length > 2) return null;
     let k = p.findIndex(t => t.t === 'p' || (t.t === 'f' && MATH.has(t.l)));
-    let w, wt;
+    let w, wt, isCalc = false;
     if (p.length === 2) {
       if (k < 0) return null;
       wt = numeric(p[k], 'percentage', 0, 100);
       if (!wt) return null;
-      const x = p[k].t === 'f' ? calculation(p[k], 'percentage') : N(p[k].n, '%');
-      w = isN(x) ? clampTo(x.v, 0, 100) : undefined;
+      if (p[k].t === 'f') {
+        isCalc = true;
+        const x = calculation(p[k], 'percentage');
+        w = isN(x) ? clampTo(x.v, 0, 100) : undefined;
+        if (!C && isN(x)) wt = 'calc(' + numText(w) + '%)';
+      } else {
+        w = clampTo(p[k].n, 0, 100);
+      }
     }
     const c = readColor(p[p.length === 2 ? 1 - k : 0]);
     if (!c) return null;
-    cols.push({ c, w, wt });
+    cols.push({ c, w, wt, isCalc });
   }
   const known = cols.every(x => x.wt === undefined || x.w !== undefined);
+  const anyCalc = cols.some(x => x.isCalc);
   if (!C || cols.some(x => x.c.text) || !known) {
     let wts = cols.map(x => x.wt);
-    if (known && cols.length === 2) {
-      let [p, q] = cols.map(x => x.w);
-      if (p === undefined && q !== undefined) p = 100 - q; else if (q === undefined && p !== undefined) q = 100 - p;
-      if (p + q === 0) return cols[0].w === undefined || cols[1].w === undefined || p + q === 0 ? (p === 0 && q === 0 ? null : null) : null;
-      wts = p === undefined || (p === 50 && q === 50) ? [undefined, undefined] : p + q === 100 && q !== 0 ? [numText(p) + '%', undefined] : [numText(p) + '%', numText(q) + '%'];
+    if (!anyCalc && known && cols.some(x => x.w !== undefined)) {
+      const given = cols.reduce((s, x) => s + (x.w || 0), 0), open = cols.filter(x => x.w === undefined).length;
+      const ws = cols.map(x => (x.w === undefined ? Math.max(0, 100 - given) / open : x.w));
+      if ((ws.length === 1 && ws[0] === 100) || (ws.length === 2 && ws[0] === 50 && ws[1] === 50)) wts = ws.map(() => undefined);
+      else wts = ws.map(v => numText(v) + '%');
     }
     const meth = m.sp === 'oklab' ? '' : methodText(m) + ', ';
-    return { text: `color-mix(${said && m.sp === 'oklab' ? 'in oklab, ' : meth}${cols.map((x, i) => colText(x.c) + (wts[i] ? ' ' + wts[i] : '')).join(', ')})` };
+    return { text: `color-mix(${meth}${cols.map((x, i) => colText(x.c) + (wts[i] ? ' ' + wts[i] : '')).join(', ')})` };
   }
   const given = cols.reduce((s, x) => s + (x.w || 0), 0), open = cols.filter(x => x.w === undefined).length;
   const ws = cols.map(x => (x.w === undefined ? Math.max(0, 100 - given) / open : x.w)), sum = ws.reduce((s, x) => s + x, 0);
-  if (sum === 0) return null;
   const extra = sum < 100 ? sum / 100 : 1;
-  let acc = cols[0].c, at = ws[0] / sum;
-  for (let i = 1; i < cols.length; i++) { const w = ws[i] / sum, tot = at + w; acc = blend(m, acc, cols[i].c, tot === 0 ? 0 : at / tot); at = tot; }
+  let acc = cols[0].c;
+  if (cols.length === 1) {
+    const c = missing(acc, m.sp);
+    if ((m.sp === 'hsl' || m.sp === 'hwb') && !c.includes(null) && acc.a !== null) {
+      const z = c.map(v => v || 0);
+      acc = { sp: 'srgb', c: m.sp === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100), a: acc.a, raw: { sp: m.sp, c, a: acc.a } };
+    } else {
+      acc = { sp: m.sp, c, a: acc.a };
+    }
+  } else if (sum === 0) {
+    for (let i = 1; i < cols.length; i++) acc = blend(m, acc, cols[i].c, 0.5);
+  } else {
+    let at = ws[0] / sum;
+    for (let i = 1; i < cols.length; i++) { const w = ws[i] / sum, tot = at + w; acc = blend(m, acc, cols[i].c, tot === 0 ? 0.5 : at / tot); at = tot; }
+  }
   if (acc.a !== null) acc.a *= extra;
   return acc;
 };
@@ -773,6 +820,10 @@ const ROLE = { lab: ['L', 'a', 'b'], oklab: ['L', 'a', 'b'], lch: ['L', 'C', 'H'
 const roles = sp => ROLE[sp] || (carry[sp] ? ['r', 'g', 'b'] : []);
 const missing = (col, sp) => {
   const src = col.raw || col, r = roles(src.sp), none = new Set(src.c.map((v, i) => (v === null ? r[i] : '')).filter(Boolean));
+  if (none.has('a') && none.has('b')) { none.add('C'); none.add('H'); }
+  if (none.has('C') && none.has('H')) { none.add('a'); none.add('b'); }
+  if (none.has('w') && none.has('k')) { none.add('C'); none.add('L'); }
+  if (none.has('C') && none.has('L')) { none.add('w'); none.add('k'); }
   const c = src.sp === sp ? src.c.slice() : convert({ sp: src.sp, c: src.c }, sp).slice(), q = roles(sp);
   c.forEach((v, i) => { if (none.has(q[i])) c[i] = null; });
   if (POLAR.has(sp) && src.sp !== sp) {
@@ -798,15 +849,28 @@ const blend = (m, A, B, p) => {
     if (v === null) return null;
     if (i === hue) return (((v * p + y[i] * q) % 360) + 360) % 360;
     if (al === null) return v * p + y[i] * q;
-    return al === 0 ? v * p + y[i] * q : (v * a * p + y[i] * b * q) / al;
+    return al === 0 ? 0 : (v * a * p + y[i] * b * q) / al;
   });
-  if (m.sp === 'hsl' || m.sp === 'hwb') { const z = c.map(v => v || 0); return { sp: 'srgb', c: m.sp === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100), a: al }; }
+  if (m.sp === 'hsl' || m.sp === 'hwb') {
+    if (c.includes(null) || al === null) return { sp: m.sp, c, a: al };
+    const z = c.map(v => v || 0);
+    return { sp: 'srgb', c: m.sp === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100), a: al, raw: { sp: m.sp, c, a: al } };
+  }
   return { sp: m.sp, c, a: al };
 };
 const colText = c => {
   if (c.text) return c.text;
   if (c.old) return rgbText(c.c[0] * 255, c.c[1] * 255, c.c[2] * 255, c.a === null ? 0 : c.a);
-  const n = v => (v === null ? 'none' : v === Infinity ? 'calc(infinity)' : numText(v !== v ? 0 : +v.toPrecision(6))), p = v => (v === null ? 'none' : numText(v) + '%'), al = c.a === null ? ' / none' : c.a >= 1 ? '' : ' / ' + numText(c.a);
+  const fmt = v => {
+    if (v === null) return 'none';
+    if (v === Infinity) return 'calc(infinity)';
+    if (v === -Infinity) return 'calc(-infinity)';
+    if (v !== v) return '0';
+    if (Math.abs(v) < 1e-12) return '0';
+    const s = numText(+v.toPrecision(6));
+    return s.includes('e') ? (v.toFixed(6).replace(/\.?0+$/, '') || '0') : s;
+  };
+  const n = fmt, p = v => (v === null ? 'none' : fmt(v) + '%'), al = c.a === null ? ' / none' : c.a >= 1 ? '' : ' / ' + fmt(c.a);
   if (RGBS[c.sp] || c.sp.startsWith('xyz')) return `color(${c.sp} ${c.c.map(n).join(' ')}${al})`;
   if (c.sp === 'hsl' || c.sp === 'hwb') return `${c.sp}(${n(c.c[0])} ${p(c.c[1])} ${p(c.c[2])}${al})`;
   return `${c.sp}(${c.c.map(n).join(' ')}${al})`;
@@ -954,6 +1018,7 @@ return {
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },
   computed: () => C,
+  useCtx: () => { ctxUsed = true; },
   runTracked(f) {
     const prevCtx = ctxUsed, prevUrl = urlUsed;
     ctxUsed = false; urlUsed = false;

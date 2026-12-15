@@ -401,7 +401,15 @@ class Document extends Node {
   get fullscreenEnabled() { return !docInfo(this) && !!K.fullscreenAllowed; }
   set fullscreenEnabled(_) {}
   get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus() || K.focusedFrame(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
-  get scrollingElement() { if (docInfo(this)) return null; return !$.quirks() ? this.documentElement : this.body; }
+  get scrollingElement() {
+    if (docInfo(this)) return null;
+    if (!$.quirks()) return this.documentElement;
+    const b = this.body, d = this.documentElement;
+    if (!b) return null;
+    const scrolls = el => { const x = $.style(el, 'overflow-x'), y = $.style(el, 'overflow-y'); return x !== 'visible' && x !== 'clip' && y !== 'visible' && y !== 'clip'; };
+    if (d && scrolls(d) && scrolls(b)) return null;
+    return b;
+  }
   get fonts() { return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this) && K.hasWindowFocus(); }
   getElementById(id) { need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }

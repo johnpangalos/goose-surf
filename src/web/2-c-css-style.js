@@ -172,7 +172,7 @@ const declare = (map, name, text, imp, append, source) => {
     if (l === p && e.v !== text) {
       // CSS closes open functions at EOF. Finish them before the
       // declaration separator is added, retaining full numeric precision.
-      if (p === 'perspective-origin' || p === 'transform' || /(?:^|[^\d.])(?:-0(?:\.0*)?[a-z%])/i.test(text)) e.exact = CSSP.customText(text);
+      if (p === 'perspective-origin' || p === 'transform' || (p.endsWith('color') && /\bfrom\s|color-mix\(/i.test(text)) || /(?:^|[^\d.])(?:-0(?:\.0*)?[a-z%])/i.test(text)) e.exact = CSSP.customText(text);
       else {
         const c0 = text.charCodeAt(0);
         if (((c0 >= 48 && c0 <= 57) || c0 === 45 || c0 === 43 || c0 === 46) && dimensional.test(text)) e.exact = text;
@@ -324,6 +324,15 @@ const lines = (map, cascade) => {
     }
   }
   const hasAll = !!all;
+  const order = size > 2 ? new Map() : null;
+  if (order) { let idx = 0; for (const k of map.keys()) order.set(k, idx++); }
+  const logGroup = p => {
+    const m = /^(margin|padding|scroll-margin|scroll-padding|border|inset|overflow|overscroll-behavior|contain-intrinsic|corner)-(?:top|right|bottom|left|block|inline|start|end|x|y|width|height)/.exec(p);
+    if (m) return m[1];
+    if (/^(top|right|bottom|left)$/.test(p)) return 'inset';
+    if (/^(?:(min-|max-)?(?:width|height|(?:inline|block)-size))$/.test(p)) return (p.startsWith('min-') ? 'min-' : p.startsWith('max-') ? 'max-' : '') + 'size';
+    return '';
+  };
   for (const [l, e] of map) {
     if ((done && done.has(l)) || (all && resettable.has(l))) continue;
     const d = PROPS.get(l);
@@ -335,10 +344,18 @@ const lines = (map, cascade) => {
         if (len > size) continue;
         const s = sh.name;
         if (failed && failed.has(s)) continue;
-        let ok = true;
+        let ok = true, lo = 1e9, hi = -1;
         for (let li = 0; li < len; li++) {
           const x = longs[li], o = map.get(x);
           if (!o || o.imp !== e.imp || (done && done.has(x))) { ok = false; break; }
+          if (order) { const pos = order.get(x); if (pos < lo) lo = pos; if (pos > hi) hi = pos; }
+        }
+        if (ok && order && hi - lo >= len) {
+          const grp = logGroup(longs[0]);
+          if (grp) {
+            const set = new Set(longs);
+            for (const [k, pos] of order) if (pos > lo && pos < hi && !set.has(k) && logGroup(k) === grp) { ok = false; break; }
+          }
         }
         if (!ok) { if (size > 2) (failed || (failed = new Set())).add(s); continue; }
         const v = shortText(map, sh, hasAll);
@@ -509,29 +526,45 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
     if (size === 0) { src = ''; map = m; putPlain(''); return; }
     if (size === 1) {
       const t = DECLS.oneLine(m, true, hint);
-      src = t; map = m;
+      const specT = DECLS.oneLine(m, false, hint);
+      src = specT; map = m;
       if (t.includes('url(')) {
         for (const [name, e] of m) {
           if (!e.exact && !e.from && !DECLS.oneLong.has(name)) {
             if (e.v.includes('url(') && !(e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) {
               if (e.absolute === undefined) e.absolute = resolveInlineURLs(e.v);
               if (e.absolute !== e.v) {
-                putResolved(t, `${name.startsWith('--') ? CSSV.idText(name) : name}: ${e.absolute}${e.imp ? ' !important' : ''};`);
+                putResolved(specT, `${name.startsWith('--') ? CSSV.idText(name) : name}: ${e.absolute}${e.imp ? ' !important' : ''};`);
                 return;
               }
             }
-            putPlain(t);
+            if (t !== specT) putResolved(specT, t); else putPlain(t);
             return;
           }
         }
         const resolved = resolve(m, t);
-        if (resolved) { putResolved(t, DECLS.lines(resolved, true).join(' ')); return; }
+        if (resolved) { putResolved(specT, DECLS.lines(resolved, true).join(' ')); return; }
       }
-      putPlain(t);
+      if (t !== specT) putResolved(specT, t); else putPlain(t);
       return;
     }
     const arr = DECLS.lines(m, true), t = arr.join(' ');
-    src = t; map = m;
+    const specArr = DECLS.lines(m, false), specT = specArr.join(' ');
+    src = specT; map = m;
+    const expandForEngine = /(?:border-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)-radius|line-clamp):|background:[^;]*border-area/.test(t);
+    if ((expandForEngine || t !== specT) && !t.includes('url(')) {
+      if (expandForEngine) {
+        const longArr = [];
+        for (const [name, e] of m) {
+          if (e.from) continue;
+          longArr.push(`${name.startsWith('--') ? CSSV.idText(name) : name}: ${e.exact || e.v}${e.imp ? ' !important' : ''};`);
+        }
+        putResolved(specT, longArr.join(' '));
+      } else {
+        putResolved(specT, t);
+      }
+      return;
+    }
     if (!t.includes('url(')) { putPlain(t); return; }
     let changed = null, allDirect = !m.has('all');
     for (const [name, e] of m) {
@@ -604,6 +637,8 @@ const contextOf = (el, pe) => {
     dark: () => /^dark$/.test(get(el, 'color-scheme', pe)) || (/dark/.test(get(el, 'color-scheme', pe)) && $.media('(prefers-color-scheme: dark)')),
     url: u => { try { return !u || u.startsWith('#') ? u : new URL(u, CSSP.baseURL()).href; } catch { return u; } },
     sibling: n => { const p = $.parent(el); if (!p) return 1; const l = $.kids(p).filter(x => $.kind(x) === 1); return n === 'sibling-count' ? l.length : l.indexOf(el) + 1; },
+    get wm() { return $.style(el, 'writing-mode', pe); },
+    get dir() { return $.style(el, 'direction', pe); },
   };
 };
 const FLOW = { 'horizontal-tb': ['top', 'bottom', 'left', 'right'], 'vertical-rl': ['right', 'left', 'top', 'bottom'], 'sideways-rl': ['right', 'left', 'top', 'bottom'], 'vertical-lr': ['left', 'right', 'top', 'bottom'], 'sideways-lr': ['left', 'right', 'bottom', 'top'] };
@@ -807,8 +842,17 @@ const finish = (el, p, v, pe, keyframe = false) => {
       const [a, b] = w.map(x => x.replace(/(?:block|inline)-/, ''));
       return a === b ? a : `${a} ${b}`;
     }
+    case 'clip': return v && v.startsWith('rect(') && v.endsWith(')') ? 'rect(' + v.slice(5, -1).split(/[,\s]+/).filter(Boolean).join(', ') + ')' : v;
     case 'clip-path': case 'shape-outside': case 'offset-path': case 'border-shape': return insetsOf(v);
     case 'background-image': case 'list-style-image': case 'border-image-source': case 'mask-image': case 'content': return v.includes('image-set(') ? imageSets(v) : v;
+    case 'filter': case 'backdrop-filter': return v === 'none' || !v ? v : CSSP.splitTop(v).map(part => {
+      if (!part.startsWith('drop-shadow(') || !part.endsWith(')')) return part;
+      const inner = part.slice(12, -1).trim();
+      const l = CSSP.splitTop(inner), n = l.filter(x => /^[-+.\d]|^calc\(/.test(x)), c = l.find(x => !n.includes(x));
+      while (n.length < 3) n.push('0px');
+      const col = c === undefined || c === 'currentcolor' ? $.style(el, 'color', pe) : c;
+      return `drop-shadow(${col} ${n.join(' ')})`;
+    }).join(' ');
     case 'box-shadow': case 'text-shadow': return v === 'none' || !v ? v : CSSP.splitList(v).map(t => {
       const l = CSSP.splitTop(t.trim()), inset = l.includes('inset'), n = l.filter(x => /^[-+.\d]/.test(x)), c = l.find(x => x !== 'inset' && !n.includes(x));
       while (n.length < (p === 'box-shadow' ? 4 : 3)) n.push('0px');
@@ -886,14 +930,64 @@ const get = (el, name, pe, plain) => {
   if (!PROPS.has(p)) return '';
   if (pe && /first-l/.test(pe) && !OF_FIRST.test(p)) return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
   if (p in WHOLE && !plain) { const v = (p.endsWith('-width') || p.endsWith('-height')) && $.style(el, p, pe) !== 'fit-content' ? '' : kept(el, p, pe); if (WHOLE[p].test(v)) return v; }
-  if (p === 'caret-color' && !plain) { const v = kept(el, p, pe); return v === 'auto' ? $.style(el, 'color', pe) : finish(el, p, v, pe); }
+  if (p === 'caret-color' && !plain) {
+    const v = kept(el, p, pe);
+    if (castOf) return v;
+    const cur = $.style(el, 'color', pe);
+    const rawParts = CSSP.splitTop(v);
+    const parts = rawParts.map(x => x === 'auto' ? cur : finish(el, p, x, pe));
+    if (parts.length === 2 && rawParts[1] === 'auto') parts.pop();
+    return parts.join(' ');
+  }
+  if (p === 'outline-color' && !plain) {
+    const cas = $.cascaded(el, p, false, pe);
+    if (cas) {
+      const raw = cas[1].trim();
+      if (raw === 'invert') return 'invert';
+      if (raw === 'auto') return $.style(el, 'outline-style', pe) === 'auto' ? 'auto' : $.style(el, 'color', pe);
+    }
+  }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }
   if (CLAMPED_NATIVE.has(p) && native(p)) { const v = $.style(el, p, pe); return v[0] === '-' ? '0' + (/[a-z%]+$/.exec(v) || [''])[0] : p.endsWith('opacity') && +v > 1 ? '1' : v; }
   if (p === 'outline-width' && !plain) { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
   if (p === 'display' && pe === 'first-letter') return $.style(el, 'float', pe) === 'none' ? 'inline' : 'block';
-  if (p === 'outline-offset') { const n = parseFloat($.style(el, p, pe)); return (n ? Math.sign(n) * Math.max(1, Math.floor(Math.abs(n))) : 0) + 'px'; }
+  if (p === 'display' && !plain && !pe) {
+    const blockified = /^(absolute|fixed)$/.test($.style(el, 'position', pe)) || $.style(el, 'float', pe) !== 'none';
+    const inl = $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'display') : '';
+    const d = inl && (inl.includes(' ') || inl === 'run-in' || inl === 'grid-lanes' || inl === 'inline-grid-lanes' || inl === 'ruby-base') ? inl : kept(el, p, pe);
+    if (d === 'ruby-base' && blockified) return 'block';
+    if (d && (d.includes(' ') || d === 'run-in' || d === 'grid-lanes' || d === 'inline-grid-lanes')) {
+      if (blockified) {
+        if (d === 'inline-grid-lanes' || d === 'inline grid-lanes') return 'grid-lanes';
+        if (d === 'inline flow-root') return 'flow-root';
+        if (d === 'inline list-item') return 'list-item';
+        if (d === 'inline flow-root list-item') return 'flow-root list-item';
+        if (d.startsWith('inline ')) return d.slice(7);
+      }
+      return d;
+    }
+  }
+  if (p === 'object-fit' && !plain && !pe) {
+    const inl = $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'object-fit') : '';
+    if (inl && inl.includes(' ')) return inl;
+  }
+  if (p === 'outline-offset') {
+    const inl = !pe && $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'outline-offset') : '';
+    if (inl === 'inset') return 'inset';
+    const kv = kept(el, p, pe);
+    if (kv === 'inset') return 'inset';
+    const n = parseFloat($.style(el, p, pe)); return (n ? Math.sign(n) * Math.max(1, Math.floor(Math.abs(n))) : 0) + 'px';
+  }
+  if ((p === 'color' || p.endsWith('-color')) && !plain && !pe && $.attr(el, 'style')) {
+    const e = inlineBlock(el)[0]().get(p);
+    const colSrc = e && (e.exact || e.v);
+    if (colSrc && /\bfrom\s|color-mix\(/i.test(colSrc)) {
+      const v = computeFor(el, pe, p, colSrc);
+      if (v !== null) return finish(el, p, v, pe);
+    }
+  }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !p.endsWith('-color') && p !== 'border-spacing' && $.computed(el, p, pe)) || (plain && p !== 'color' && p.endsWith('color') && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
   // On a time-based timeline an automatic duration resolves to zero.
