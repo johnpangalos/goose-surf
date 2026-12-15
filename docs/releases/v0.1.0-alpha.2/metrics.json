@@ -1,15 +1,15 @@
 {
   "version": "v0.1.0-alpha.2",
-  "engine": "c95f271d43d821e55cc06276db082c476c8a9035",
-  "benchmarks": "2197cca9e7828a15bad3bf475109dbf16dc97b30",
+  "engine": "b61013784b8b5ea46becdb610b2cfd4e9e19370b",
+  "benchmarks": "43a08b2dcdefae4f1a80a553c785725f84ed2a71",
   "measured": "2026-12-15",
   "scope": "Trusted local fixtures on Linux x86-64",
   "packages": {
     "linux-x64": {
       "testedOn": "CachyOS",
       "libraries": "libsoup 3.8.1, ICU 78, OpenSSL 4",
-      "installedBytes": 13122190,
-      "manifestSha256": "3e03c4a11e09e4210faf4f8596bfb37007710514e775ee92fb3af4a2c5c37a61",
+      "installedBytes": 13126286,
+      "manifestSha256": "c17b00e555c453cdbd86dbd2b31b90949cddac18b57ddc500f6a109ebad536a3",
       "nativeFeatures": {
         "passed": 269,
         "total": 269
@@ -27,14 +27,14 @@
         "service worker lifetime",
         "Playwright and Puppeteer todo examples"
       ],
-      "engineSha256": "79b816a83db759904d4e898a209a3888d7bf89ac5bce30e112bbb38cbe7a933e",
+      "engineSha256": "0faff7d7befefa8fde2f266e920018fabfbcc74ee9b04675a6baa9699a215547",
       "hostSha256": "ec1a8fbb4b9f7d566c0ac577a60cb8efd64a2d6e2da04dc4e526cb20c5699012"
     },
     "ubuntu-24.04-x64": {
       "testedOn": "Ubuntu 24.04",
       "libraries": "libsoup 3.4.4, ICU 74, OpenSSL 3",
-      "installedBytes": 13052645,
-      "manifestSha256": "4404800e141e47049690ff501621d61d005bf6cf2850a024d1160028a5b1613f",
+      "installedBytes": 13056741,
+      "manifestSha256": "274d99049d5b0500758581d7b845a465c74b6e0dc791482309d854ebb0f5cf26",
       "nativeFeatures": {
         "passed": 269,
         "total": 269
@@ -51,7 +51,7 @@
         "target startup, filters and worker debugger",
         "service worker lifetime"
       ],
-      "engineSha256": "f93741e16829e7406a0db48532e9e8f3ffdb32cee05261da6576b105348c5170",
+      "engineSha256": "eaf2d5d7d974a2fd42e0730462e34bfa898aa1391da6d54701c24129224d2a94",
       "hostSha256": "8ec9fd511ad52b6a35fa91ba9ea6012e6835ece85a24c1a74df2c089d04932a2"
     }
   },
@@ -213,62 +213,134 @@
     "chromium": "Google Chrome for Testing 159.0.8154.6",
     "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
     "tasks": 24,
-    "fastest": 19,
+    "fastest": 11,
     "lowestPss": 24,
     "slower": [
       {
+        "task": "script",
+        "milliseconds": {
+          "goose": 66.87,
+          "chromium": 45.83,
+          "kitesurf": 215.79
+        },
+        "behindFastestMs": 21.04
+      },
+      {
+        "task": "static",
+        "milliseconds": {
+          "goose": 70.06,
+          "chromium": 52.01,
+          "kitesurf": 196.34
+        },
+        "behindFastestMs": 18.05
+      },
+      {
         "task": "dom",
         "milliseconds": {
-          "goose": 12.42,
+          "goose": 47.93,
           "chromium": 7.95,
           "kitesurf": 199.54
         },
-        "behindFastestMs": 4.47
+        "behindFastestMs": 39.98
       },
       {
         "task": "app",
         "milliseconds": {
-          "goose": 8.97,
+          "goose": 32.58,
           "chromium": 8.1,
           "kitesurf": 167.78
         },
-        "behindFastestMs": 0.87
+        "behindFastestMs": 24.48
       },
       {
         "task": "compute",
         "milliseconds": {
-          "goose": 10.71,
+          "goose": 39.1,
           "chromium": 8.03,
           "kitesurf": 123.4
         },
-        "behindFastestMs": 2.68
+        "behindFastestMs": 31.07
+      },
+      {
+        "task": "collation",
+        "milliseconds": {
+          "goose": 15.57,
+          "chromium": 10.54,
+          "kitesurf": 105.51
+        },
+        "behindFastestMs": 5.03
+      },
+      {
+        "task": "typedArrays",
+        "milliseconds": {
+          "goose": 17.25,
+          "chromium": 5.4,
+          "kitesurf": 95.32
+        },
+        "behindFastestMs": 11.85
+      },
+      {
+        "task": "typedInputs",
+        "milliseconds": {
+          "goose": 7.48,
+          "chromium": 4.73,
+          "kitesurf": 94.19
+        },
+        "behindFastestMs": 2.76
       },
       {
         "task": "wasmValidation",
         "milliseconds": {
-          "goose": 3.98,
+          "goose": 11.49,
           "chromium": 3.74,
           "kitesurf": 3.35
         },
-        "behindFastestMs": 0.63
+        "behindFastestMs": 8.14
       },
       {
         "task": "wasmDecode",
         "milliseconds": {
-          "goose": 4.62,
+          "goose": 14.54,
           "chromium": 3.94,
           "kitesurf": 94.66
         },
-        "behindFastestMs": 0.68
+        "behindFastestMs": 10.6
+      },
+      {
+        "task": "paint",
+        "milliseconds": {
+          "goose": 24.38,
+          "chromium": 33.47,
+          "kitesurf": 9.06
+        },
+        "behindFastestMs": 15.33
+      },
+      {
+        "task": "mixed",
+        "milliseconds": {
+          "goose": 22.25,
+          "chromium": 34.15,
+          "kitesurf": 9.88
+        },
+        "behindFastestMs": 12.37
+      },
+      {
+        "task": "cards",
+        "milliseconds": {
+          "goose": 24.03,
+          "chromium": 33.97,
+          "kitesurf": 14.28
+        },
+        "behindFastestMs": 9.76
       }
     ],
     "liveCapture": {
       "goose": {
-        "distinct": 179,
-        "fps": 60.08,
-        "p95GapMs": 18.81,
-        "cpuPerDistinctMs": 4.7,
-        "pssMiB": 28.52
+        "distinct": 163,
+        "fps": 52.28,
+        "p95GapMs": 34.5,
+        "cpuPerDistinctMs": 7.7,
+        "pssMiB": 29.32
       },
       "chromium": {
         "distinct": 179,
@@ -287,8 +359,8 @@
     },
     "script": {
       "goose": {
-        "elapsedMs": 23.28,
-        "pssMiB": 22.77
+        "elapsedMs": 66.87,
+        "pssMiB": 24.09
       },
       "chromium": {
         "elapsedMs": 45.83,
@@ -299,7 +371,7 @@
         "pssMiB": 578.67
       }
     },
-    "withAllLibrariesBytes": 86187614
+    "withAllLibrariesBytes": 86191710
   },
   "wpt": {
     "adapter": "Node host with the packaged Linux page engine",
@@ -310,19 +382,19 @@
     "firstAttempt": {
       "total": 12862,
       "actual": {
-        "PASS": 12473,
-        "FAIL": 330,
-        "TIMEOUT": 49,
+        "PASS": 12470,
+        "FAIL": 332,
+        "TIMEOUT": 50,
         "ERROR": 10
       },
       "upstreamPass": 9695,
-      "bothPass": 9674,
-      "additionalPasses": 2799,
-      "remainingUpstreamPasses": 21,
+      "bothPass": 9672,
+      "additionalPasses": 2798,
+      "remainingUpstreamPasses": 23,
       "remainingUpstreamByStatus": {
         "ERROR": 3,
-        "FAIL": 14,
-        "TIMEOUT": 4
+        "FAIL": 15,
+        "TIMEOUT": 5
       },
       "reportedCrash": 0,
       "lostContext": 3,
@@ -352,8 +424,9 @@
       "css/cssom-view": 2,
       "css/filter-effects": 1,
       "css/printing": 1,
+      "css/selectors": 1,
       "dom": 2,
-      "dom/events": 10,
+      "dom/events": 9,
       "dom/nodes": 3,
       "domparsing": 2,
       "editing": 84,
@@ -363,7 +436,7 @@
       "html/canvas": 5,
       "html/dom": 9,
       "html/rendering": 2,
-      "html/semantics": 38,
+      "html/semantics": 39,
       "html/syntax": 1,
       "html/webappapis": 4,
       "input-events": 8,
@@ -373,23 +446,24 @@
       "payment-request": 1,
       "quirks": 3,
       "sanitizer-api": 1,
-      "selection": 10,
+      "selection": 9,
       "shadow-dom": 1,
       "streams": 2,
       "svg": 1,
       "touch-events": 1,
-      "uievents": 5,
+      "uievents": 3,
       "url": 14,
-      "wasm/core": 2,
+      "wasm/core": 5,
       "wasm/serialization": 1,
       "web-animations": 1,
       "webaudio": 1,
       "webauthn": 1,
       "webcodecs": 2,
       "webgl": 2,
-      "webmessaging": 4,
+      "webmessaging": 5,
       "webnn": 2,
-      "websockets": 2
+      "websockets": 2,
+      "xhr": 1
     },
     "nativeLoopback": {
       "platform": "linux-x64",
@@ -439,14 +513,14 @@
     },
     "changeFromAlpha1Linux": {
       "fixedCount": 1051,
-      "regressedCount": 20,
-      "stillRemainingCount": 364,
-      "changedCount": 5
+      "regressedCount": 23,
+      "stillRemainingCount": 363,
+      "changedCount": 6
     },
     "followUpOfAlpha1Passes": {
       "node26UrlPasses": 13,
-      "node24TargetedPasses": 5,
-      "stillFailing": 2
+      "node24TargetedPasses": 7,
+      "stillFailing": 3
     }
   }
 }

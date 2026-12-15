@@ -123,6 +123,7 @@ path	first	kitesurfExpected
 /css/cssom/serialize-values.html	FAIL	FAIL
 /css/filter-effects/backdrop-filter-reference-filter.html	FAIL	FAIL
 /css/printing/table-overflow-quirks-frameset-crash-print.html	FAIL	FAIL
+/css/selectors/focus-visible-018-2.html	TIMEOUT	PASS
 /dom/events/EventListener-incumbent-global-1.sub.html	TIMEOUT	TIMEOUT
 /dom/events/relatedTarget.window.html	FAIL	FAIL
 /dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	FAIL	TIMEOUT
@@ -132,7 +133,6 @@ path	first	kitesurfExpected
 /dom/events/scrolling/scrollend-event-fires-to-iframe-window.html	TIMEOUT	TIMEOUT
 /dom/events/scrolling/wheel-event-transactions-basic.html	FAIL	FAIL
 /dom/events/scrolling/wheel-event-transactions-target-display-change.html	FAIL	FAIL
-/dom/events/shadow-relatedTarget.html	TIMEOUT	PASS
 /dom/idlharness.any.html	TIMEOUT	TIMEOUT
 /dom/idlharness.window.html	FAIL	FAIL
 /dom/nodes/Node-parentNode-iframe.html	TIMEOUT	TIMEOUT
@@ -280,6 +280,7 @@ path	first	kitesurfExpected
 /html/semantics/embedded-content/media-elements/mime-types/canPlayType.html	FAIL	FAIL
 /html/semantics/embedded-content/the-iframe-element/cross-origin-to-whom-part-2.window.html	FAIL	FAIL
 /html/semantics/embedded-content/the-iframe-element/cross-origin-to-whom.window.html	FAIL	FAIL
+/html/semantics/embedded-content/the-iframe-element/iframe_navigate_javascript_url.htm	FAIL	FAIL
 /html/semantics/embedded-content/the-iframe-element/iframe_sandbox_allow_top_navigation_by_user_activation_with_user_gesture.html	TIMEOUT	FAIL
 /html/semantics/embedded-content/the-iframe-element/iframe_sandbox_iframe_pdf_viewer.html	FAIL	FAIL
 /html/semantics/embedded-content/the-iframe-element/move-node-local-root-events-still-fire.html	FAIL	TIMEOUT
@@ -336,7 +337,6 @@ path	first	kitesurfExpected
 /quirks/body-fills-html-quirk-ref2.html	TIMEOUT	TIMEOUT
 /quirks/reference/green-100px-square-no-red.html	TIMEOUT	TIMEOUT
 /sanitizer-api/sethtml-tree-construction.html	FAIL	FAIL
-/selection/caret/editing-host-has-only-invisible-br.html	TIMEOUT	PASS
 /selection/contenteditable/initial-selection-on-focus.tentative.html	ERROR	TIMEOUT
 /selection/dir-manual.html	TIMEOUT	TIMEOUT
 /selection/fire-selectionchange-event-on-pressing-backspace.html	FAIL	FAIL
@@ -353,9 +353,7 @@ path	first	kitesurfExpected
 /touch-events/idlharness.window.html	FAIL	FAIL
 /uievents/mouse/mouse_boundary_events_modifier_no_mouse_movement.html	FAIL	FAIL
 /uievents/mouse/synthetic-mouse-enter-leave-over-out-button-state-after-target-removed.tentative.html	FAIL	FAIL
-/uievents/order-of-events/focus-events/focus-automated-blink-webkit.html	TIMEOUT	FAIL
-/uievents/textInput/backspace.html	TIMEOUT	PASS
-/uievents/textInput/basic.html	TIMEOUT	PASS
+/uievents/textInput/enter-input.html	TIMEOUT	PASS
 /url/IdnaTestV2.any.html	FAIL	FAIL
 /url/a-element-origin-xhtml.xhtml	FAIL	PASS
 /url/a-element-origin.html	FAIL	PASS
@@ -370,8 +368,11 @@ path	first	kitesurfExpected
 /url/url-setters-a-area.window.html	FAIL	PASS
 /url/url-setters.any.html	FAIL	PASS
 /url/url-setters.any.worker.html?exclude=(file|javascript|mailto)	FAIL	PASS
+/wasm/core/f64.wast.js.html	TIMEOUT	PASS
 /wasm/core/memory64/memory_grow64.wast.js.html	FAIL	FAIL
 /wasm/core/memory64/table_grow64.wast.js.html	FAIL	FAIL
+/wasm/core/simd/simd_f32x4_pmin_pmax.wast.js.html	TIMEOUT	PASS
+/wasm/core/simd/simd_f64x2_pmin_pmax.wast.js.html	TIMEOUT	PASS
 /wasm/serialization/module/nested-worker-success.any.html	TIMEOUT	TIMEOUT
 /web-animations/idlharness.window.html	FAIL	FAIL
 /webaudio/idlharness.https.window.html	FAIL	FAIL
@@ -380,6 +381,7 @@ path	first	kitesurfExpected
 /webcodecs/idlharness.https.any.worker.html	FAIL	FAIL
 /webgl/idlharness.any.html	FAIL	FAIL
 /webgl/idlharness.any.worker.html	FAIL	FAIL
+/webmessaging/broadcastchannel/cross-partition.https.tentative.html	TIMEOUT	TIMEOUT
 /webmessaging/multi-globals/broadcastchannel-current.sub.html	FAIL	FAIL
 /webmessaging/multi-globals/broadcastchannel-incumbent.sub.html	FAIL	FAIL
 /webmessaging/without-ports/019-1.html	TIMEOUT	TIMEOUT
@@ -388,3 +390,4 @@ path	first	kitesurfExpected
 /webnn/idlharness.https.any.worker.html	FAIL	FAIL
 /websockets/Create-blocked-port.any.html	FAIL	FAIL
 /websockets/Create-blocked-port.any.worker.html	FAIL	FAIL
+/xhr/cookies.http.html	FAIL	PASS

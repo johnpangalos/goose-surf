@@ -1,11 +1,10 @@
 path	first	comparison	followUp
-/dom/events/shadow-relatedTarget.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/css/selectors/focus-visible-018-2.html	TIMEOUT	Node 24.19.0 targeted run	PASS
 /fetch/orb/tentative/unknown-mime-type.sub.any.html	FAIL	Node 24.19.0 targeted run	FAIL
 /fetch/orb/tentative/unknown-mime-type.sub.any.worker.html	FAIL	Node 24.19.0 targeted run	FAIL
-/html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html	FAIL	Node 24.19.0 targeted run	PASS
-/selection/caret/editing-host-has-only-invisible-br.html	TIMEOUT	Node 24.19.0 targeted run	PASS
-/uievents/textInput/backspace.html	TIMEOUT	Node 24.19.0 targeted run	PASS
-/uievents/textInput/basic.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/html/semantics/embedded-content/the-iframe-element/iframe_navigate_javascript_url.htm	FAIL	Node 24.19.0 targeted run	PASS
+/html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html	FAIL	Node 24.19.0 targeted run	FAIL
+/uievents/textInput/enter-input.html	TIMEOUT	Node 24.19.0 targeted run	PASS
 /url/a-element-origin-xhtml.xhtml	FAIL	Node 26.14.0 URL comparison	PASS
 /url/a-element-origin.html	FAIL	Node 26.14.0 URL comparison	PASS
 /url/a-element-xhtml.xhtml	FAIL	Node 26.14.0 URL comparison	PASS
@@ -19,3 +18,7 @@ path	first	comparison	followUp
 /url/url-setters-a-area.window.html	FAIL	Node 26.14.0 URL comparison	PASS
 /url/url-setters.any.html	FAIL	Node 26.14.0 URL comparison	PASS
 /url/url-setters.any.worker.html?exclude=(file|javascript|mailto)	FAIL	Node 26.14.0 URL comparison	PASS
+/wasm/core/f64.wast.js.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/wasm/core/simd/simd_f32x4_pmin_pmax.wast.js.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/wasm/core/simd/simd_f64x2_pmin_pmax.wast.js.html	TIMEOUT	Node 24.19.0 targeted run	PASS
+/xhr/cookies.http.html	FAIL	Node 24.19.0 targeted run	PASS
