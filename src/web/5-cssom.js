@@ -58,7 +58,7 @@ const compound = (T, i, o) => {
       if (!c || c.w || (c.t !== 'i' && c.t !== 'f')) return null;
       const p = el || (c.t === 'i' && OLD.has(c.l)) ? pseudoElement(c, o) : pseudoClass(c, o, pe);
       if (p === null) return null;
-      if (el || (c.t === 'i' && OLD.has(c.l))) { if (o.noPseudo) return null; if (pe && (pe === '::column' ? p !== '::scroll-marker' : pe.startsWith('::view-transition') || !/^::(marker|before|after|first-letter|first-line|placeholder)$/.test(p))) return null; pe = p; }
+      if (el || (c.t === 'i' && OLD.has(c.l))) { if (o.noPseudo) return null; if (pe && (pe === '::column' ? p !== '::scroll-marker' : pe.startsWith('::view-transition') || !/^::(marker|before|after|first-letter|first-line|placeholder|column)$/.test(p))) return null; pe = p; }
       s += p; n++; i = at;
       continue;
     }
@@ -465,15 +465,20 @@ const nestedDecls = (map, parent) => { const r = newRule(CSSNestedDeclarations, 
 // What a style rule (or a grouping rule inside one) holds: its own
 // declarations, then rules.
 const nestedBody = (r, text, own) => {
-  const rules = [];
+  const rules = [], isPage = r instanceof CSSPageRule;
   let map = new Map(), first = own;
   const done = () => { if (first) { declared(r, map); } else if (map.size) rules.push(nestedDecls(map, r)); first = false; map = new Map(); };
   DECLS.split(text, (n, v, imp) => {
-    if (r instanceof CSSPageRule) {
+    if (isPage) {
       if (needsTree(CSSV.tokenize(v))) return;
       if (n === 'size') {
         const t = pageSize(v);
         if (t) { map.delete(n); map.set(n, { v:t, imp, from:null }); }
+        return;
+      }
+      if (n === 'page-orientation') {
+        const t = lc(v.trim());
+        if (t === 'upright' || t === 'rotate-left' || t === 'rotate-right') { map.delete(n); map.set(n, { v:t, imp, from:null }); }
         return;
       }
     }
@@ -481,7 +486,7 @@ const nestedBody = (r, text, own) => {
   }, (head, body) => {
     const x = makeRule(head.trim(), body, r, null, rules);
     if (!x) return;
-    if (first || map.size) done();
+    if (!isPage && (first || map.size)) done();
     rules.push(x);
   });
   if (first || map.size) done();
@@ -524,11 +529,14 @@ const DESCRIPTORS = {
 };
 // Descriptors have no element whose siblings could supply the value.
 const needsTree = tokens => CSSV.some(tokens, t => t.t === 'f' && (t.l === 'sibling-index' || t.l === 'sibling-count'));
+const NON_ABS_COLOR = /^(?:currentcolor|canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext|activeborder|activecaption|appworkspace|background|buttonhighlight|buttonshadow|captiontext|inactiveborder|inactivecaption|inactivecaptiontext|infobackground|infotext|menu|menutext|scrollbar|threeddarkshadow|threedface|threedhighlight|threedlightshadow|threedshadow|window|windowframe|windowtext)$/;
+const hasNonAbsColor = tokens => CSSV.some(tokens, t => (t.t === 'i' && NON_ABS_COLOR.test(t.l)) || (t.t === 'f' && t.l === 'light-dark'));
 const descriptor = (kind, k, v) => {
   const syn = DESCRIPTORS[kind][k];
   if (!syn) return null;
   const T = CSSV.tokenize(v);
   if (needsTree(T)) return null;
+  if (kind === 'font-palette-values' && k === 'override-colors' && hasNonAbsColor(T)) return null;
   if (kind === 'font-face' && k === 'src' && !CSSV.splitComma(T).some(fontEntry)) return null;
   if (/<any>/.test(syn)) return v.trim() === '' && k !== 'initial-value' ? null : CSSP.customText(v);
   if (!T.length) return null;
@@ -538,7 +546,7 @@ const descriptor = (kind, k, v) => {
 // What the grammar of a counter style's descriptor doesn't say: names that can't be, ranges the wrong way, and weights that don't go down.
 const counterText = (k, T) => {
   const named = t => t.t !== 'i' || !(CSSV.WIDE.has(t.l) || t.l === 'none' || t.l === 'default');
-  if (k === 'fallback') return named(T[0]);
+  if (k === 'fallback' || k === 'speak-as') return named(T[0]);
   if (k === 'system') return T[0].l !== 'extends' || named(T[1]);
   if (k === 'range') return T[0].l === 'auto' || CSSV.splitComma(T).every(([a, b]) => a.t !== 'n' || b.t !== 'n' || a.n <= b.n);
   if (k === 'additive-symbols') { let last = Infinity; return CSSV.splitComma(T).every(x => { const n = x.find(t => t.t === 'n').n, ok = n < last; last = n; return ok; }); }
@@ -562,6 +570,7 @@ const fontEntry = T => {
 const fontSource = s => CSSV.splitComma(CSSV.tokenize(s)).map(T => T.map(t => {
   if (t.t === 'u' || (t.t === 'f' && t.l === 'url')) { const u = CSSV.parseUrlFn(t); return u ? CSSV.formatUrlFn(u, u.url) : CSSV.tokText(t); }
   if (t.t === 'f' && t.l === 'format' && t.a.length === 1 && t.a[0].t === 's') return `format(${CSSV.strText(t.a[0].v)})`;
+  if (t.t === 'f' && t.l === 'tech') return `tech(${CSSV.splitComma(t.a).map(x => x[0].l).join(', ')})`;
   return CSSV.tokText(t);
 }).join(' ')).join(', ');
 const descText = (head, map) => { const l = [...map].map(([k, v]) => `${k}: ${v};`); return l.length ? `${head} { ${l.join(' ')} }` : `${head} { }`; };
@@ -674,19 +683,81 @@ const makeRule = (head, body, parent, sheet, before) => {
     case 'counter-style': { if (body === null || T.length !== 1 || T[0].t !== 'i' || !counterName(T[0])) return null; return newRule(CSSCounterStyleRule, { ...base, type: 11, name: T[0].v, decls: descriptors('counter-style', body), text() { return descText(`@counter-style ${CSSV.idText(this.name)}`, this.decls); } }); }
     case 'font-palette-values': { if (body === null || T.length !== 1 || T[0].t !== 'i' || !/^--/.test(T[0].v)) return null; return newRule(CSSFontPaletteValuesRule, { ...base, name: T[0].v, decls: descriptors('font-palette-values', body), text() { return descText(`@font-palette-values ${CSSV.idText(this.name)}`, this.decls); } }); }
     case 'font-feature-values': { if (body === null || !T.length) return null; const maps = {};
+      const FFV_LIMIT = { stylistic: 1, swash: 1, ornaments: 1, annotation: 1, 'character-variant': 2, styleset: Infinity };
       for (const k in FEATURES) { maps[k] = Object.create(CSSFontFeatureValuesMap.prototype); hide(maps[k], FV, new Map()); }
-      statements(body, (h, b) => { const k = lc(h.trim()).slice(1); if (b !== null && FEATURES[k]) DECLS.split(b, (n, v) => { const l = v.trim().split(/\s+/); if (l.every(x => /^\d+$/.test(x))) maps[k][FV].set(n, l.map(Number)); }); });
+      statements(body, (h, b) => {
+        const ht = CSSV.tokenize(h.trim());
+        if (b === null || ht.length !== 1 || ht[0].t !== '@' || !(ht[0].l in FFV_LIMIT)) return;
+        const k = ht[0].l, maxN = FFV_LIMIT[k];
+        let pos = 0;
+        const rawDecls = [];
+        let dep = 0, q = '';
+        for (let i = 0; i <= b.length; i++) {
+          const ch = b[i];
+          if (q) { if (ch === '\\') i++; else if (ch === q) q = ''; continue; }
+          if (ch === '\\') { i++; continue; }
+          if (ch === '"' || ch === "'") { q = ch; continue; }
+          if (ch === '(' || ch === '[' || ch === '{') dep++;
+          else if (ch === ')' || ch === ']' || ch === '}') dep = Math.max(0, dep - 1);
+          else if ((ch === ';' || i === b.length) && dep === 0) { rawDecls.push(b.slice(pos, i)); pos = i + 1; }
+        }
+        for (const chunk of rawDecls) {
+          const toks = CSSV.tokenize(chunk);
+          if (toks.length < 3 || toks[0].t !== 'i' || toks[1].t !== 'c' || toks[1].v !== ':') continue;
+          const vals = toks.slice(2);
+          if (!vals.length || vals.length > maxN || needsTree(vals)) continue;
+          if (!vals.every(x => x.t === 'n' && x.int && x.n >= 0)) continue;
+          maps[k][FV].set(toks[0].v, vals.map(x => x.n));
+        }
+      });
       return newRule(CSSFontFeatureValuesRule, { ...base, type: 14, family: raw(), maps, text() { let o = ''; for (const k in FEATURES) { const m = maps[k][FV]; if (m.size) o += `  @${k} {\n${[...m].map(([n, v]) => `    ${CSSV.idText(n)}: ${v.join(' ')};\n`).join('')}  }\n`; } return `@font-feature-values ${this.family} {\n${o}}`; } }); }
-    case 'position-try': { if (body === null || T.length !== 1 || T[0].t !== 'i' || !/^--/.test(T[0].v)) return null; const r = newRule(CSSPositionTryRule, { ...base, name: T[0].v, text() { return `@position-try ${CSSV.idText(this.name)}${styleText2(this)}`; } }); declared(r, DECLS.read(body)); return r; }
+    case 'position-try': {
+      if (body === null || T.length !== 1 || T[0].t !== 'i' || !/^--/.test(T[0].v)) return null;
+      const TRY_ALLOWED = /^(?:top|right|bottom|left|inset(?:-(?:block|inline)(?:-(?:start|end))?)?|position-area|position-anchor|margin(?:-(?:top|right|bottom|left|(?:block|inline)(?:-(?:start|end))?))?|(?:min-|max-)?(?:width|height|block-size|inline-size)|justify-self|align-self|place-self)$/;
+      const r = newRule(CSSPositionTryRule, { ...base, name: T[0].v, text() { return `@position-try ${CSSV.idText(this.name)}${styleText2(this)}`; } });
+      const map = new Map();
+      DECLS.split(body, (n, v, imp) => { if (!imp && TRY_ALLOWED.test(n)) DECLS.declare(map, n, v, false, true); });
+      declared(r, map);
+      return r;
+    }
     case 'view-transition': { if (body === null || T.length) return null; return newRule(CSSViewTransitionRule, { ...base, decls: descriptors('view-transition', body), text() { return descText('@view-transition', this.decls); } }); }
   }
   if (parent && parent instanceof CSSPageRule && MARGINS.test(name) && body !== null) { const r = newRule(CSSMarginRule, { ...base, type: 9, name, text() { return `@${name}${styleText2(this)}`; } }); declared(r, DECLS.read(body)); return r; }
   return null;
 };
 // A container query's canonical text, or null.
+const anchoredCond = A => {
+  const IS = (t, w) => t && t.t === 'i' && t.l === w;
+  const feat = F => {
+    if (!F.length || F[0].t !== 'i' || F[0].l !== 'fallback') return false;
+    if (F.length === 1) return true;
+    if (F[1].t !== 'c' || F[1].v !== ':' || F.length < 3) return false;
+    const val = F.slice(2);
+    return val.length === 1 && val[0].t === 'i' && val[0].l === 'none' || CSSV.matchAll(CSSV.compile('<dashed-ident> || <try-tactic> | <area>'), val) !== null;
+  };
+  const one = t => {
+    if (!t || t.t !== '(' || !t.a.length) return false;
+    if (t.a[0].t === '(' || IS(t.a[0], 'not')) return expr(t.a);
+    return feat(t.a);
+  };
+  const expr = B => {
+    if (!B.length) return false;
+    if (IS(B[0], 'not')) return B.length === 2 && one(B[1]);
+    if (B[0].t === 'i' && B[0].l === 'fallback') return feat(B);
+    if (!one(B[0])) return false;
+    let op = '';
+    for (let i = 1; i < B.length; i += 2) {
+      if ((!IS(B[i], 'and') && !IS(B[i], 'or')) || (op && op !== B[i].l)) return false;
+      op = B[i].l;
+      if (!one(B[i + 1])) return false;
+    }
+    return true;
+  };
+  return expr(A);
+};
 const containerQuery = T => {
   const IS = (t, w) => t && t.t === 'i' && t.l === w;
-  const one = t => { if (!t) return null; if (t.t === 'f') { const low = t.l; return /^(?:style|scroll-state|font-tech|font-format)$/.test(low) ? `${low}(${CSSV.rawText(t.a)})` : CSSV.tokText(t); } if (t.t !== '(' || !t.a.length) return null; if (t.a[0].t === '(' || t.a[0].t === 'f' || IS(t.a[0], 'not')) { const c = cond(t.a); return c === null ? `(${CSSV.rawText(t.a)})` : `(${c})`; } const c = mediaQuery([t]); return c === null ? `(${CSSV.rawText(t.a)})` : c; };
+  const one = t => { if (!t) return null; if (t.t === 'f') { const low = t.l; if (low === 'anchored') return anchoredCond(t.a) ? `anchored(${CSSV.rawText(t.a)})` : CSSV.tokText(t); return /^(?:style|scroll-state|font-tech|font-format)$/.test(low) ? `${low}(${CSSV.rawText(t.a)})` : CSSV.tokText(t); } if (t.t !== '(' || !t.a.length) return null; if (t.a[0].t === '(' || t.a[0].t === 'f' || IS(t.a[0], 'not')) { const c = cond(t.a); return c === null ? `(${CSSV.rawText(t.a)})` : `(${c})`; } const c = mediaQuery([t]); return c === null ? `(${CSSV.rawText(t.a)})` : c; };
   const cond = A => { if (IS(A[0], 'not')) { const x = A.length === 2 ? one(A[1]) : null; return x === null ? null : `not ${x}`; } const out = [one(A[0])]; let op = ''; for (let i = 1; i < A.length; i += 2) { if ((!IS(A[i], 'and') && !IS(A[i], 'or')) || (op && op !== A[i].l)) return null; op = A[i].l; out.push(op, one(A[i + 1])); } return out.includes(null) ? null : out.join(' '); };
   return cond(T);
 };

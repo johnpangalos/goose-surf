@@ -30,10 +30,50 @@ const parseFont = text => {
   return f;
 };
 const fontWeights = w => { const n = w.trim().split(/\s+/).map(x => (x === 'normal' ? 400 : x === 'bold' ? 700 : parseFloat(x))); return Number.isFinite(n[0]) ? [n[0], Number.isFinite(n[1]) ? n[1] : n[0]] : [400, 400]; };
+const FONT_SET_OK = $.symbol('font set ok');
+class FontFaceFeatures { constructor() { illegal(); } }
+tag(FontFaceFeatures, 'FontFaceFeatures');
+class FontFaceVariationAxis {
+  constructor() { illegal(); }
+  get name() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].name; }
+  get axisTag() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].axisTag; }
+  get minimumValue() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].minimumValue; }
+  get maximumValue() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].maximumValue; }
+  get defaultValue() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].defaultValue; }
+}
+tag(FontFaceVariationAxis, 'FontFaceVariationAxis');
+class FontFaceVariations {
+  constructor() { illegal(); }
+  get size() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].size; }
+  has(v) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].has(v); }
+  forEach(cb, s = undefined) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); this[FACE].forEach((v, k) => cb.call(s, v, k, this)); }
+  keys() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].values(); }
+  values() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].values(); }
+  entries() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].entries(); }
+}
+Object.defineProperty(FontFaceVariations.prototype, Symbol.iterator, { value: FontFaceVariations.prototype.values, writable: true, enumerable: false, configurable: true });
+tag(FontFaceVariations, 'FontFaceVariations');
+class FontFacePalette {
+  constructor() { illegal(); }
+  get length() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].colors.length; }
+  get usableWithLightBackground() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].light; }
+  get usableWithDarkBackground() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].dark; }
+}
+for (const m of ['values', 'keys', 'entries', 'forEach', Symbol.iterator]) Object.defineProperty(FontFacePalette.prototype, m, { value: Array.prototype[m], writable: true, enumerable: typeof m === 'string', configurable: true });
+tag(FontFacePalette, 'FontFacePalette');
+class FontFacePalettes {
+  constructor() { illegal(); }
+  get length() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].length; }
+}
+for (const m of ['values', 'keys', 'entries', 'forEach', Symbol.iterator]) Object.defineProperty(FontFacePalettes.prototype, m, { value: Array.prototype[m], writable: true, enumerable: typeof m === 'string', configurable: true });
+tag(FontFacePalettes, 'FontFacePalettes');
 class FontFace {
   constructor(family, source, descriptors = {}) {
     need(2, arguments, "construct 'FontFace'");
-    const f = hide(this, FACE, { family: unquote(str(family)), status: 'unloaded', data: null, sources: [], id: null, sets: new Set(), rule: false });
+    const feats = Object.create(FontFaceFeatures.prototype);
+    const vars = Object.create(FontFaceVariations.prototype); hide(vars, FACE, new Set());
+    const pals = Object.create(FontFacePalettes.prototype); hide(pals, FACE, []);
+    const f = hide(this, FACE, { family: unquote(str(family)), status: 'unloaded', data: null, sources: [], id: null, sets: new Set(), rule: false, features: feats, variations: vars, palettes: pals });
     for (const k in FONT_DESCRIPTORS) f[k] = descriptors && descriptors[k] !== undefined ? str(descriptors[k]) : FONT_DESCRIPTORS[k][1];
     f.loaded = new Promise((yes, no) => { f.yes = yes; f.no = no; });
     f.loaded.catch(() => {});
@@ -41,10 +81,17 @@ class FontFace {
     else f.sources = fontSources(str(source), K.baseURL());
     if (typeof source === 'string' && !f.sources.length) fontFailed(this, makeError('SyntaxError', 'The source provided could not be parsed as a value list.'));
   }
-  get family() { return this[FACE].family; } set family(v) { this[FACE].family = unquote(str(v)); }
-  get status() { return this[FACE].status; }
-  get loaded() { return this[FACE].loaded; }
+  get family() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].family; }
+  set family(v) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); this[FACE].family = unquote(str(v)); }
+  get width() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].stretch; }
+  set width(v) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); this[FACE].stretch = str(v); }
+  get status() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].status; }
+  get loaded() { if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation')); return this[FACE].loaded; }
+  get features() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].features; }
+  get variations() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].variations; }
+  get palettes() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].palettes; }
   load() {
+    if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation'));
     const f = this[FACE];
     if (f.status !== 'unloaded') return f.loaded;
     f.status = 'loading';
@@ -169,12 +216,13 @@ const takeFont = (face, more) => {
 };
 const fontFailed = (face, e) => { const f = face[FACE]; f.status = 'error'; if (f.id !== null) { $.dropFont(f.id); waitingFonts.delete(f.id); f.id = null; } f.no(e); for (const s of f.sets) fontsChanged(s); };
 class FontFaceSet extends EventTarget {
-  constructor() { super(); hide(this, FACE, { list: new Set(), ready: null, wake: null, busy: false, done: [] }); readySet(this[FACE], this, true); }
-  get size() { return this[FACE].list.size; }
-  get status() { return this[FACE].busy ? 'loading' : 'loaded'; }
-  get ready() { if (!this[FACE].busy) K.fontsNow(true); return this[FACE].ready; }
-  has(f) { return this[FACE].list.has(f); }
+  constructor() { if (arguments[0] !== FONT_SET_OK) illegal(); super(); hide(this, FACE, { list: new Set(), ready: null, wake: null, busy: false, done: [] }); readySet(this[FACE], this, true); }
+  get size() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.size; }
+  get status() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].busy ? 'loading' : 'loaded'; }
+  get ready() { if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation')); if (!this[FACE].busy) K.fontsNow(true); return this[FACE].ready; }
+  has(f) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.has(f); }
   add(face) {
+    if (!this || !this[FACE]) throw new TypeError('Illegal invocation');
     if (!(face instanceof FontFace)) throw new TypeError("Failed to execute 'add' on 'FontFaceSet': parameter 1 is not of type 'FontFace'.");
     const f = face[FACE];
     if (f.rule && !this[FACE].list.has(face)) fail('InvalidModificationError', 'Cannot add a CSS-connected FontFace.');
@@ -185,20 +233,27 @@ class FontFaceSet extends EventTarget {
     return this;
   }
   delete(face) {
+    if (!this || !this[FACE]) throw new TypeError('Illegal invocation');
+    need(1, arguments, "execute 'delete' on 'FontFaceSet'");
     if (!this[FACE].list.has(face) || face[FACE].rule) return false;
     removeFont(this, face);
     return true;
   }
-  clear() { for (const f of [...this[FACE].list]) if (!f[FACE].rule) removeFont(this, f); }
-  forEach(cb, self) { for (const f of this[FACE].list) cb.call(self, f, f, this); }
-  keys() { return this[FACE].list.values(); } values() { return this[FACE].list.values(); } entries() { return this[FACE].list.entries(); }
-  [Symbol.iterator]() { return this[FACE].list.values(); }
-  check(font, text = ' ') { const l = fontsFor(this, str(font), str(text)); return l.every(f => f.status === 'loaded'); }
-  load(font, text = ' ') { let l; try { l = fontsFor(this, str(font), str(text)); } catch (e) { return Promise.reject(e); } return Promise.all(l.map(f => f.load())); }
+  clear() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); for (const f of [...this[FACE].list]) if (!f[FACE].rule) removeFont(this, f); }
+  forEach(cb, self = undefined) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); for (const f of this[FACE].list) cb.call(self, f, f, this); }
+  keys() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.values(); }
+  values() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.values(); }
+  entries() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.entries(); }
+  check(font, text = ' ') { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); need(1, arguments, "execute 'check' on 'FontFaceSet'"); const l = fontsFor(this, str(font), str(text)); return l.every(f => f.status === 'loaded'); }
+  load(font, text = ' ') { if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation')); let l; try { need(1, arguments, "execute 'load' on 'FontFaceSet'"); l = fontsFor(this, str(font), str(text)); } catch (e) { return Promise.reject(e); } return Promise.all(l.map(f => f.load())); }
 }
+Object.defineProperty(FontFaceSet.prototype, Symbol.iterator, { value: FontFaceSet.prototype.values, writable: true, enumerable: false, configurable: true });
 onHandlers(FontFaceSet.prototype, ['loading', 'loadingdone', 'loadingerror']);
 tag(FontFaceSet, 'FontFaceSet');
-class FontFaceSetLoadEvent extends Event { constructor(t, o = {}) { super(t, o); hide(this, FACE, Object.freeze([...(o && o.fontfaces || [])])); } get fontfaces() { return this[FACE]; } }
+class FontFaceSetLoadEvent extends Event {
+  constructor(t, o = {}) { super(t, o); hide(this, FACE, Object.freeze([...(o && o.fontfaces || [])])); }
+  get fontfaces() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE]; }
+}
 tag(FontFaceSetLoadEvent, 'FontFaceSetLoadEvent');
 const readySet = (s, set, now) => { s.ready = new Promise(r => { s.wake = r; }); if (now) s.wake(set); };
 const removeFont = (set, face) => { const f = face[FACE]; set[FACE].list.delete(face); f.sets.delete(set); if (f.id !== null && !f.sets.size) { $.dropFont(f.id); if (waitingFonts.delete(f.id) || f.status !== 'loaded') f.id = null; $.touch(); } fontsChanged(set); };
@@ -246,7 +301,7 @@ const fontsChanged = set => {
 const pageFonts = () => {
   // a stylesheet that's gone takes its fonts with it
   for (const n of ruledOwners) if ($.isNode(n) && !$.connected(n)) { ruledOwners.delete(n); const l = n[RULED]; hide(n, RULED, null); for (const f of l || []) removeFont(K.fonts, f); }
-  return K.fonts || (K.fonts = new FontFaceSet());
+  return K.fonts || (K.fonts = new FontFaceSet(FONT_SET_OK));
 };
 const ruledOwners = new Set();
 // The @font-face rules of a stylesheet, whose owner had others before.

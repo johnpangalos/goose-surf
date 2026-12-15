@@ -1444,7 +1444,7 @@ const allowed = (n, kind, url) => {
 };
 K.style = (n, parsed) => {
   if (policies.length && !allowed(n, 'style')) { $.setValue(n, ''); return; }
-  if (n[IMPORTED]) { $.setValue(n, null); hide(n, IMPORTED, 0); }
+  if (n[IMPORTED] || $.value(n) !== null) { $.setValue(n, null); hide(n, IMPORTED, 0); }
   const type = $.attr(n, 'type');
   if (type && lc(type) !== 'text/css') return;
   const text = $.text(n);

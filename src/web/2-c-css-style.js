@@ -961,9 +961,33 @@ const get = (el, name, pe, plain) => {
   const sh = SHORTS.get(p);
   if (p === 'background-position') return position(el, pe);
   if (p === 'background-position-x' || p === 'background-position-y') { const own = $.cascaded(el, p + ' background-position', false, pe); if (!own || own[0] !== p) { const i = p.endsWith('x') ? 0 : 1; return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', '); } return kept(el, p, pe); }
-  if (p === 'white-space' && native(p)) return $.style(el, p, pe);
-  if (p === 'text-wrap-mode') { const ws = $.style(el, 'white-space', pe); return ws === 'nowrap' || ws === 'pre' ? 'nowrap' : 'wrap'; }
-  if (p === 'white-space-collapse') { if (!$.cascaded(el, p + ' text-wrap', true, pe)) { const r = CSSP.parse('white-space', $.style(el, 'white-space', pe)); return r ? r[p] : initial(el, p, pe); } return kept(el, p, pe); }
+  if (p === 'white-space') {
+    const trim = get(el, 'white-space-trim', pe);
+    if (trim !== 'none' || $.cascaded(el, 'white-space-collapse text-wrap-mode text-wrap white-space-trim', true, pe)) return sh.text(l => get(el, l, pe), true);
+    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
+    if (inl && (inl.has('white-space-collapse') || inl.has('text-wrap-mode') || inl.has('white-space-trim'))) {
+      const a = inl.get('white-space-collapse')?.v, b = inl.get('text-wrap-mode')?.v, c = inl.get('white-space-trim')?.v;
+      if ((a && !WIDEWORD.has(lc(a))) || (b && !WIDEWORD.has(lc(b))) || (c && !WIDEWORD.has(lc(c)))) return sh.text(l => get(el, l, pe), true);
+    }
+    if (native(p)) return $.style(el, p, pe);
+  }
+  if (p === 'text-wrap-mode') {
+    if ($.cascaded(el, 'text-wrap-mode text-wrap', true, pe)) return kept(el, p, pe);
+    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
+    if (inl && inl.has('text-wrap-mode') && !WIDEWORD.has(lc(inl.get('text-wrap-mode').v))) return inl.get('text-wrap-mode').v;
+    const ws = $.style(el, 'white-space', pe); return ws === 'nowrap' || ws === 'pre' ? 'nowrap' : 'wrap';
+  }
+  if (p === 'white-space-collapse') {
+    if ($.cascaded(el, p + ' text-wrap', true, pe)) return kept(el, p, pe);
+    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
+    if (inl && inl.has(p) && !WIDEWORD.has(lc(inl.get(p).v))) return inl.get(p).v;
+    const r = CSSP.parse('white-space', $.style(el, 'white-space', pe)); return r ? r[p] : initial(el, p, pe);
+  }
+  if (p === 'white-space-trim') {
+    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
+    if (inl && inl.has(p) && !WIDEWORD.has(lc(inl.get(p).v))) return inl.get(p).v;
+    return kept(el, p, pe);
+  }
   if (sh) {
     if (sh.longs.length > 100) return '';
     if (p === 'outline' || /^border-(top|right|bottom|left|(block|inline)-(start|end))$/.test(p)) return ['width', 'style', 'color'].map(x => get(el, `${p}-${x}`, pe)).join(' ');
@@ -975,6 +999,7 @@ const get = (el, name, pe, plain) => {
   }
   if (!PROPS.has(p)) return '';
   if (pe && /first-l/.test(pe) && !OF_FIRST.test(p)) return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
+  if (pe === 'marker' && !OF_MARKER.test(p)) return p === 'display' ? 'inline' : PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
   if (p in WHOLE && !plain) { const v = (p.endsWith('-width') || p.endsWith('-height')) && $.style(el, p, pe) !== 'fit-content' ? '' : kept(el, p, pe); if (WHOLE[p].test(v)) return v; }
   if (p === 'caret-color' && !plain) {
     const v = kept(el, p, pe);
@@ -993,11 +1018,31 @@ const get = (el, name, pe, plain) => {
       if (raw === 'auto') return $.style(el, 'outline-style', pe) === 'auto' ? 'auto' : $.style(el, 'color', pe);
     }
   }
+  if (p === 'column-count' && $.style(el, 'column-count', pe) === 'auto') {
+    const hit = $.cascaded(el, 'column-count columns -webkit-columns -webkit-column-count', false, pe);
+    if (hit && (hit[0] === 'columns' || hit[0] === '-webkit-columns')) {
+      const r = CSSP.parse('columns', hit[1]);
+      if (r && r['column-count']) return computeFor(el, pe, 'column-count', r['column-count']) || r['column-count'];
+    }
+  }
+  if (p === 'grid-template-rows' || p === 'grid-template-columns' || p === 'grid-template-areas') {
+    const hit = $.cascaded(el, `grid-lanes ${p}`, false, pe);
+    if (hit && hit[0] === 'grid-lanes') {
+      const r = CSSP.parse('grid-lanes', hit[1]);
+      if (r && r[p] !== undefined) return computeFor(el, pe, p, r[p]) || r[p];
+    }
+  }
+  if (p === 'font-style' && !plain) {
+    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
+    const rawFs = inl && inl.has('font-style') ? inl.get('font-style').v : '';
+    if (rawFs && /^oblique\s+/i.test(rawFs)) return computeFor(el, pe, p, rawFs) || rawFs;
+  }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }
   if (CLAMPED_NATIVE.has(p) && native(p)) { const v = $.style(el, p, pe); return v[0] === '-' ? '0' + (/[a-z%]+$/.exec(v) || [''])[0] : p.endsWith('opacity') && +v > 1 ? '1' : v; }
   if (p === 'outline-width' && !plain) { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
+  if (p === 'display' && pe === 'first-line') return 'inline';
   if (p === 'display' && pe === 'first-letter') return $.style(el, 'float', pe) === 'none' ? 'inline' : 'block';
   if (p === 'display' && !plain && !pe) {
     const blockified = /^(absolute|fixed)$/.test($.style(el, 'position', pe)) || $.style(el, 'float', pe) !== 'none';
@@ -1055,6 +1100,7 @@ const motionProp = (el, p, rawVal) => {
 };
 // What ::first-letter and ::first-line take.
 const OF_FIRST = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;
+const OF_MARKER = /^(--|font|line-height$|white-space|text-wrap|color$|text-combine-upright$|unicode-bidi$|direction$|content$|quotes$|animation|transition|hyphens$|letter-spacing$|line-break$|overflow-wrap$|tab-size$|text-transform$|word-break$|word-spacing$|text-decoration-skip-ink$|text-emphasis|text-shadow$|cursor$)/;
 const position = (el, pe) => {
   const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe);
   return CSSP.splitList(raw).map(t => {

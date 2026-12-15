@@ -943,7 +943,7 @@ const addShape = (k, base, extra) => {
 };
 // Text between a and b at p, or null when the two do not mix.
 // A radius is never below zero.
-const above0 = t => t.replace(/-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%|s\b)/g, '0');
+const above0 = t => t.replace(/(^|[\s,(])-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%|s\b|fr\b|\s|,|\)|$)/g, '$10');
 // Return undefined for other interpolation types, null for a discrete pair.
 const geometryPlan = (prop, a, b) => {
   if (shapeProperty(prop)) {
@@ -1031,7 +1031,7 @@ const shadowPlan = (k, from, to) => {
     return result;
   };
 };
-const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|flex-basis|interest-delay-|font-size|line-height|border-spacing)$/;
+const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|column-width|column-height|flex-basis|interest-delay-|font-size|font-size-adjust|line-height|border-spacing)$/;
 const box4Expand = parts => {
   const [a, b = a, c = a, d = b] = parts;
   return [a, b, c, d];
@@ -1130,7 +1130,67 @@ const mixed = (prop, a, b, p) => {
     return out.join(', ');
   }
   if (prop.startsWith('--')) { const s = $.registered(prop); if (s === null || s === '*') return null; }
+  if (prop === 'list-style-image') return p < 0.5 ? a : b;
   if (/^counter-|^math-depth$|^font-(?:feature|variant)|^quotes$|^content$|^overflow-clip-margin$|^mask-border-source$|^border-image-source$|^background-image$|^mask-image$/.test(prop)) return null;
+  if (prop === 'grid-template-columns' || prop === 'grid-template-rows') {
+    const splitTracks = s => {
+      const toks = CSSP.splitTop(s);
+      const tracks = [];
+      let lead = '';
+      for (const t of toks) {
+        if (t.startsWith('[')) { lead = lead ? lead + ' ' + t : t; continue; }
+        tracks.push([lead, t]);
+        lead = '';
+      }
+      return { tracks, tail: lead };
+    };
+    const mixTrackVal = (x, y) => {
+      if (x === y) return [x, false];
+      const fx = /^(-?[\d.eE+-]+)fr$/.exec(x), fy = /^(-?[\d.eE+-]+)fr$/.exec(y);
+      if (fx && fy) return [Math.max(0, round(lerp(+fx[1], +fy[1], p), 6)) + 'fr', true];
+      const mmx = /^minmax\((.+)\)$/.exec(x), mmy = /^minmax\((.+)\)$/.exec(y);
+      if (mmx && mmy) {
+        const ax = CSSP.splitList(mmx[1]), ay = CSSP.splitList(mmy[1]);
+        if (ax.length !== 2 || ay.length !== 2) return null;
+        const r0 = mixTrackVal(ax[0].trim(), ay[0].trim()), r1 = mixTrackVal(ax[1].trim(), ay[1].trim());
+        if (!r0 && !r1) return null;
+        const v0 = r0 ? r0[0] : (p < 0.5 ? ax[0].trim() : ay[0].trim());
+        const v1 = r1 ? r1[0] : (p < 0.5 ? ax[1].trim() : ay[1].trim());
+        return [`minmax(${v0}, ${v1})`, (r0 && r0[1]) || (r1 && r1[1])];
+      }
+      const fcx = /^fit-content\((.+)\)$/.exec(x), fcy = /^fit-content\((.+)\)$/.exec(y);
+      if (fcx && fcy) {
+        const r0 = mixTrackVal(fcx[1].trim(), fcy[1].trim());
+        return r0 ? [`fit-content(${r0[0]})`, r0[1]] : null;
+      }
+      const rpx = /^repeat\(([^,]+),\s*(.+)\)$/.exec(x), rpy = /^repeat\(([^,]+),\s*(.+)\)$/.exec(y);
+      if (rpx || rpy) {
+        if (!rpx || !rpy || rpx[1].trim() !== rpy[1].trim() || !/^\d+$/.test(rpx[1].trim())) return false;
+        const inner = mixTrackList(rpx[2].trim(), rpy[2].trim());
+        return inner !== null ? [`repeat(${rpx[1].trim()}, ${inner})`, true] : false;
+      }
+      const u = mixUnitToken(x, y, p, true);
+      return u !== null ? [u, true] : null;
+    };
+    const mixTrackList = (sa, sb) => {
+      if (sa === 'none' || sb === 'none' || sa.startsWith('subgrid') || sb.startsWith('subgrid')) return null;
+      const pa = splitTracks(sa), pb = splitTracks(sb);
+      if (pa.tracks.length !== pb.tracks.length || !pa.tracks.length) return null;
+      const out = [];
+      for (let i = 0; i < pa.tracks.length; i++) {
+        const ln = p < 0.5 ? pa.tracks[i][0] : pb.tracks[i][0];
+        const r = mixTrackVal(pa.tracks[i][1], pb.tracks[i][1]);
+        if (r === false) return null;
+        const mv = r ? r[0] : (p < 0.5 ? pa.tracks[i][1] : pb.tracks[i][1]);
+        if (ln) out.push(ln);
+        out.push(mv);
+      }
+      const tail = p < 0.5 ? pa.tail : pb.tail;
+      if (tail) out.push(tail);
+      return out.join(' ');
+    };
+    return mixTrackList(a, b);
+  }
   if (prop === 'aspect-ratio') {
     const parseR = s => {
       const auto = s.startsWith('auto ');
@@ -1234,6 +1294,7 @@ const mixed = (prop, a, b, p) => {
   }
   if (!sa.includes('#')) return null;
   if (prop === 'z-index' || prop === 'order') return str(Math.round(round(lerp(+a, +b, p), 10)));
+  if (prop === 'column-count') return str(Math.max(1, Math.round(round(lerp(+a, +b, p), 10))));
   const nums = b.match(NUMBER).map(Number);
   let i = 0;
   const colours = [...a.matchAll(/rgba?\([^)]*\)/g)].map(m => [m.index, m.index + m[0].length]);
@@ -1830,7 +1891,7 @@ const frameLonghands = (s, text, rawProps) => {
   // The cascade keeps some shorthands as tokens as well as expanding
   // their native longhands. Reapplying that token after interpolation
   // would overwrite the sampled longhands with a discrete jump.
-  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || CSSP.SHORTS.has(k))) {
+  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || (CSSP.SHORTS.has(k) && k !== 'white-space'))) {
     seen.delete(k);
     for (const [p, t] of COMPUTED.keyframed(s.target, k, v, s.pseudo || '')) seen.set(p, t);
   }
@@ -2498,6 +2559,7 @@ const readKeyframes = body => {
       if (k === 'animation-timing-function') ease = v;
       else if (k === 'animation-composition' && /^(replace|add|accumulate)$/.test(v)) composite = v;
       else if (k && v) {
+        if (!k.startsWith('--') && /^(?:animation(?:-|$)|transition(?:-|$)|contain$|direction$|text-combine-upright$|text-orientation$|unicode-bidi$|will-change$|writing-mode$)/.test(lc(k))) continue;
         if (k === 'd' && !CSSP.parseLonghand(k, v)) continue;
         props[k] = v;
       }

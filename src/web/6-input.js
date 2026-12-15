@@ -1611,7 +1611,7 @@ const finishPan = g => {
   for (const n of g.scrolled) {
     const root = n === document, metrics = root ? null : $.metrics(n);
     K.scroll(n,root ? G.scrollX : metrics[7],root ? G.scrollY : metrics[6]);
-    if (!scrollPending.has(n)) setTimeout(() => fireSimple(n,'scrollend',root),0);
+    if (!scrollPending.has(n)) setTimeout(() => fireSimple(n,'scrollend',root), g.vvScrolled ? 1 : 0);
   }
 };
 K.touch = p => {

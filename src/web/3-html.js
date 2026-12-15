@@ -70,7 +70,7 @@ const rowOf = (list, i, what) => { i = toLong(i); if (i < -1 || i >= list.length
 const tableRows = t => { const out = [], mid = [], end = []; for (const c of $.kids(t, true)) { if ($.ns(c) !== 0) continue; const n = $.name(c); if (n === 'thead') out.push(...kidsNamed(c, 'tr')); else if (n === 'tbody') mid.push(...kidsNamed(c, 'tr')); else if (n === 'tr') mid.push(c); else if (n === 'tfoot') end.push(...kidsNamed(c, 'tr')); } return [...out, ...mid, ...end]; };
 const tablePart = (t, n) => kidsNamed(t, n)[0] || null;
 const setTablePart = (t, n, v) => {
-  if (v !== null && (!$.isNode(v) || $.ns(v) !== 0 || $.name(v) !== n)) { if (v === undefined || !$.isNode(v) || $.kind(v) !== 1 || !/^(thead|tbody|tfoot|caption)$/.test($.name(v))) throw new TypeError(`Failed to set the '${n}' property: the value is not of the right type.`); hierarchy(`Not a ${n} element.`); }
+  if (v !== null && (!$.isNode(v) || $.ns(v) !== 0 || $.name(v) !== n)) { if (v === undefined || !$.isNode(v) || $.kind(v) !== 1 || $.ns(v) !== 0 || !/^(thead|tbody|tfoot|caption)$/.test($.name(v))) throw new TypeError(`Failed to set the '${n}' property: the value is not of the right type.`); hierarchy(`Not a ${n} element.`); }
   const was = tablePart(t, n);
   if (was) removeNode(was);
   if (!v) return;
@@ -435,7 +435,7 @@ class Document extends Node {
     if (d && scrolls(d) && scrolls(b)) return null;
     return b;
   }
-  get fonts() { return docInfo(this) ? null : pageFonts(); }
+  get fonts() { if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation'); return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this) && K.hasWindowFocus(); }
   getElementById(id) { need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
   write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
