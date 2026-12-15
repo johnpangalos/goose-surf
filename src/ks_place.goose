@@ -774,6 +774,13 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var kcb = cb;
     var kac = aclip;
     if own && (fl & SF_POS) != 0 { kcb = b; kac = clip; }
+    if anon && kind == BX_BLOCK && es.boxes[b].node >= 0 {
+        // The middle block of an interrupted positioned inline belongs to
+        // the same containing block as its leading and trailing fragments.
+        let first = es.nodes[es.boxes[b].node].box;
+        if first >= 0 && es.boxes[first].kind == BX_INLINE && bx_part(es, first) >= 0 &&
+           s_kw(es, es.boxes[first].st, X_POSITION) == W_RELATIVE { kcb = first; kac = clip; }
+    }
     var kclip = clip;
     var clips = clips_content(es, b);
     if es.boxes[b].hid && (kind == BX_ROW || kind == BX_GROUP || parent >= 0 && es.boxes[parent].kind == BX_ROW) {
@@ -1393,9 +1400,15 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
            (!s_auto(es, st, X_LEFT) || !s_auto(es, st, X_RIGHT)) &&
            (!s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM)) { split = root; }
         if p.kind == BX_INLINE {
-            let r, span = inline_cb_rect(es, cb, root, es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0, split >= 0);
-            columns = span;
-            x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
+            let first = if p.node >= 0 { es.nodes[p.node].box } else { -1 };
+            if first >= 0 && bx_part(es, first) >= 0 {
+                let r = interrupted_cb(es, first);
+                x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
+            } else {
+                let r, span = inline_cb_rect(es, cb, root, es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0, split >= 0);
+                columns = span;
+                x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
+            }
         } else {
             let g = box_gutters(es, p);
             x0 = p.ax + lb_bl(es, p) + (g.l as f64);
@@ -1742,6 +1755,29 @@ fn slice_positioned(es: Es&, c: i64, run: InlineColumns, x: f64, y: f64) -> f64,
 fn slice_shift(piece: Slice, vertical: bool) -> f64, f64 {
     if vertical { return piece.x - piece.off, piece.y; }
     return piece.x, piece.y - piece.off;
+}
+// A block interrupts the inline formatting context, but the outer fragments
+// still supply the containing edges. The trailing run can be unplaced when
+// placing a descendant of the first run, so use the wrappers' layout offsets.
+fn interrupted_cb(es: Es&, first: i64) -> Rect {
+    var last = first;
+    while bx_part(es, last) >= 0 { last = bx_part(es, last); }
+    let a = ifc_root(es, first);
+    let b = ifc_root(es, last);
+    let start, _a = inline_cb_rect(es, first, a, false, false);
+    let end, _b = inline_cb_rect(es, last, b, false, false);
+    if a < 0 || b < 0 { return start; }
+    let ex = end.x - es.boxes[last].ax + es.boxes[first].ax + es.boxes[b].x - es.boxes[a].x;
+    let ey = end.y - es.boxes[last].ay + es.boxes[first].ay + es.boxes[b].y - es.boxes[a].y;
+    let vertical = es.boxes[a].vertical_stack;
+    let axis = if vertical { writing_axis(s_kw(es, es.boxes[a].st, X_WRITING_MODE)) } else { 0 };
+    let x_back = if vertical { axis < 0 } else { is_rtl(es, first) };
+    let y_back = vertical && (is_rtl(es, first) != (axis == 2));
+    let x = if x_back { ex } else { start.x };
+    let y = if y_back { ey } else { start.y };
+    let right = if x_back { start.x + start.w } else { ex + end.w };
+    let bottom = if y_back { start.y + start.h } else { ey + end.h };
+    return Rect { x: x, y: y, w: max(0.0, right - x), h: max(0.0, bottom - y) };
 }
 // CSS Position 3 §2.1: containing block formed by a fragmented inline is the
 // rectangle from the first box's start edge to the last box's end edge.
@@ -2357,7 +2393,18 @@ fn placed_rects_opt(es: Es&, n: i64, stroke: bool) {
         while part >= 0 {
             inline_part_rects(es, part);
             if x.kind != BX_INLINE { break; }
+            let parent = es.boxes[part].parent;
             part = bx_part(es, part);
+            if part >= 0 && parent >= 0 {
+                let mid = es.boxes[parent].next;
+                if mid >= 0 && es.boxes[mid].anon && es.boxes[mid].node == n {
+                    let r = es.boxes[mid];
+                    let mark = es.rect_out.len;
+                    es.rect_out.push(r.ax - es.doc_sx); es.rect_out.push(r.ay - es.doc_sy);
+                    es.rect_out.push(r.w); es.rect_out.push(r.h);
+                    rects_out(es, mid, mark);
+                }
+            }
         }
         return;
     }

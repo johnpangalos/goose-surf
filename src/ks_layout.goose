@@ -1041,7 +1041,10 @@ fn split_inline(es: Es&, b: i64) -> bool {
     let q = es.boxes[b];
     let parent = q.parent;
     if q.anon || q.node < 0 || es.boxes[parent].last != b || q.ruby != 0 ||
-        s_kw(es, q.st, X_POSITION) != W_STATIC || s_kw(es, q.st, X_TRANSFORM) != W_NONE { return false; }
+        s_kw(es, q.st, X_TRANSFORM) != W_NONE { return false; }
+    let position = s_kw(es, q.st, X_POSITION);
+    if position != W_STATIC && (position != W_RELATIVE || !s_auto(es, q.st, X_LEFT) || !s_auto(es, q.st, X_RIGHT) ||
+        !s_auto(es, q.st, X_TOP) || !s_auto(es, q.st, X_BOTTOM)) { return false; }
     var c = q.first;
     var run = b;
     es.boxes[b].first = -1;
