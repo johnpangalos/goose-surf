@@ -212,12 +212,40 @@ The [frame checks](test/playwright-features.mjs) also cover constructors
 borrowed from another document and a method retained after removing its
 iframe.
 
-In a local diagnostic run against Test262 at `feba3add9`, the optimized
-interpreter went from 1,454 passes at `ee15250` to 1,666 at `f978952`
-across the same 1,727 files. All earlier passes held. This sample covered
-regular expressions, string methods and errors, with one run per positive
-synchronous script. It excluded generated Unicode property sweeps, modules,
-negative tests and files needing host hooks. It is not a full Test262 score.
+### Regular expressions, strings and errors
+
+At `bf8a36d`, the standalone interpreter passed **2,384 of 2,384** selected
+Test262 scripts, up from 2,249 at `86fe910`. The [135 changed results](docs/javascript-checks.tsv)
+include the Node 24.19.0 result for each previous miss. These are the
+current checks for [issue #76](https://github.com/mewhhaha/goose-surf/issues/76).
+
+| Built-in | Before | After |
+|---|---:|---:|
+| RegExp | 1,146 | 1,225 |
+| String.prototype | 1,048 | 1,071 |
+| Error | 55 | 88 |
+
+The regular expression engine walks a prefix tree for Unicode string sets
+and matches lookbehind from right to left. The string methods use Unicode
+17 case mappings. All 33 error stack tests also failed in Node 24.19.0.
+These tests expect an inherited `Error.prototype.stack` accessor. Assigning
+a string creates an own property and deleting it reveals the original trace.
+
+Use the same [vendored test tree](https://github.com/mewhhaha/scriptw/tree/feba3add9e5c6956027c5bf699adc8099688bf70/test262/vendor/test262)
+after a full build. The runner writes one result per selected path and runs
+Node only on Goose failures.
+
+```sh
+python3 tools/javascript-checks.py ../scriptw/test262/vendor/test262
+python3 test-js-engine.py
+```
+
+The diagnostic runs each positive synchronous script once. It excludes
+property-escape sweeps, negative tests, modules, raw scripts and tests
+requiring host hooks. The separate differential fixtures compare 410
+results with Node. The historical 1,727-file sample reached 1,666 passes
+at `f978952`. Its exact file list is unavailable, so the two totals cover
+different selections.
 
 ## First upstream browser acceptance test
 
@@ -504,8 +532,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `3b59975` the scripted 500-row page took **23.99 ms** and
-**23.30 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
+At `bf8a36d` the scripted 500-row page took **20.75 ms** and
+**23.86 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -581,12 +609,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-We tested Goose Surf `3b59975`, Chromium 159 and Kitesurf on one shared
-Linux machine on 2026-12-15, rotating browser order between trials.
+Goose Surf `bf8a36d` was measured on 2026-12-15.
+Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
+The median one-minute system load before each task was 6.7 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.21 ms | 3.96 ms | 28.28 MiB |
+| Goose Surf | 179 | 60.07 | 18.27 ms | 4.20 ms | 28.95 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -622,16 +651,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `3b59975` includes the engine, native host,
+for each browser. Goose Surf `bf8a36d` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.58 | 280.23 | 272.49 |
-| With libraries linked to the executables | 30.73 | 298.49 | 275.45 |
-| With service libraries too | 82.26 | 298.49 | 275.45 |
+| Browser runtime | 12.74 | 280.23 | 272.49 |
+| With libraries linked to the executables | 30.89 | 298.49 | 275.45 |
+| With service libraries too | 82.43 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
