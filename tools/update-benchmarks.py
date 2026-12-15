@@ -190,6 +190,8 @@ def measure(samples, sizes, args):
                 group["loadAverage1mBefore"] = round(load, 2)
                 if refs:
                     group["referenceLoadAverage1mBefore"] = round(load, 2)
+    # A separate, rotating script comparison belongs only to its original run.
+    samples.pop("scriptComparison", None)
     samples["sameRun"] = args.refresh_references
     samples["method"] = (
         f"tools/bench-browser.mjs with CPU_TIME=1 and one discarded warmup. {RUNS} trials per workload, "
@@ -302,6 +304,27 @@ def render(samples, sizes):
         note += " The reference machine differs from the current one."
     if samples.get("sameRun", True):
         note = f"All three browsers were measured together on {samples['measured']} with Goose Surf `{revision}`."
+    else:
+        load = median(data[t]["loadAverage1mBefore"] for t in TASKS)
+        reference = median(data[t]["referenceLoadAverage1mBefore"] for t in TASKS)
+        note += (f"\nThe median one-minute system load before each task was {load:.1f} for Goose Surf "
+                 f"and {reference:.1f} for the saved trials. Differences in load can affect timing.")
+
+    comparison = ""
+    if extra := samples.get("scriptComparison"):
+        require(extra["revision"].startswith(revision) and extra["workload"] == "script"
+                and extra["chromium"] == samples["chromium"]
+                and extra["kitesurfImage"] == samples["kitesurfImage"].removeprefix("sha256:"),
+                "The additional script comparison belongs to another build.")
+        times = []
+        for kind in BROWSERS:
+            row = extra["browsers"][kind]
+            verify_record("script", kind, row)
+            times.append(row["median"]["total"])
+        comparison = (f"\n\nThe chart uses saved reference trials. In a separate [rotating comparison]"
+                      f"(docs/local-workloads.json) of the same task, Goose Surf took **{times[0]:.2f} ms**, "
+                      f"Chromium {times[1]:.2f} ms and Kitesurf {times[2]:.2f} ms. "
+                      "All three ran on the same busy machine, with 12 trials each.")
 
     readme = f"""
 ### From JavaScript to a PNG in {page[0]:.2f} ms
@@ -310,7 +333,7 @@ We built 500 rows in JavaScript, changed the first row’s height 20 times,
 read layout after each change and captured a 1280 × 800 PNG. Goose Surf
 took **{difference(page[0], page[1], "time")} Chromium** on this task.
 
-{figure("page-time", "Page load, updates and PNG capture in milliseconds", page, "ms")}
+{figure("page-time", "Page load, updates and PNG capture in milliseconds", page, "ms")}{comparison}
 
 For short-lived jobs, [starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser)
 and completing the same task took **{startup[0]:.2f} ms** in Goose Surf and
