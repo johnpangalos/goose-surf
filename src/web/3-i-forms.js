@@ -328,7 +328,7 @@ const TextEditing = {
   get selectionDirection() { return selects(this) ? selRange(this).dir : null; },
   set selectionDirection(v) { mustSelect(this, "set the 'selectionDirection' property"); const r = selRange(this); setSelRange(this, r.start, r.end, str(v)); },
   setSelectionRange(s, e, dir) { need(2, arguments, `'setSelectionRange' on '${this.constructor.name}'`); mustSelect(this, "execute 'setSelectionRange'"); selRange(this); setSelRange(this, toULong(s), toULong(e), dir === undefined ? 'none' : str(dir)); },
-  select() { if (!isEditable(this)) return; if ($.connected(this)) K.focus(this); if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
+  select() { if (!isEditable(this)) return; if ($.connected(this)) K.focus(this, { preventScroll: true }); if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
   setRangeText(text, s, e, mode = 'preserve') {
     need(1, arguments, `'setRangeText' on '${this.constructor.name}'`);
     if (arguments.length === 2) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': 2 arguments required, but only 1 present.`);

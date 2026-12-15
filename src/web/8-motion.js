@@ -976,6 +976,8 @@ const oklabPlan = (from, to) => {
   const a = colorStop(from), b = colorStop(to);
   if (!a || !b) return null;
   return at => {
+    if (at === 0) return from;
+    if (at === 1) return to;
     const color = CSSV.blend({sp:'oklab'}, a, b, 1-at);
     if (color.a !== null) color.a = Math.max(0, Math.min(1, color.a));
     if (color.c[0] !== null) color.c[0] = Math.max(0, Math.min(1, color.c[0]));

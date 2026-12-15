@@ -3482,7 +3482,28 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         }
         if !blank {
             if !fl_done {
-                for fi in lf..es.frags.len { if es.frags[fi].k == 1 { es.frags[fi].st = fl_st as i32; } }
+                let fl_face = style_face(es, fl_st);
+                let fl_fs = s_fs(es, fl_st);
+                let fl_ls = s_len(es, fl_st, X_LETTER_SPACING, 0.0);
+                let remeasure = !bidi && !has_atom && (fl_face != face || fl_fs != fs);
+                let fl_a = if remeasure { face_asc(es, fl_face, fl_fs) } else { asc };
+                let fl_d = if remeasure { face_desc(es, fl_face, fl_fs) } else { desc };
+                var has_fx = false;
+                var fx = x0;
+                for fi in lf..es.frags.len {
+                    if es.frags[fi].k == 1 {
+                        es.frags[fi].st = fl_st as i32;
+                        if remeasure {
+                            if !has_fx { fx = es.frags[fi].x; has_fx = true; }
+                            let nw = text_width(es, fl_face, fl_fs, fl_ls, es.frags[fi].s as i64, es.frags[fi].n as i64);
+                            es.frags[fi].x = fx;
+                            es.frags[fi].w = nw;
+                            es.frags[fi].y = es.frags[fi].base - fl_a;
+                            es.frags[fi].h = fl_a + fl_d;
+                            fx += nw;
+                        }
+                    }
+                }
                 fl_done = true;
             }
             let central = es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;

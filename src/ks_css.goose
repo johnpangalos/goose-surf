@@ -6022,8 +6022,25 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
         if es.decls[i].prop == -2 || es.decls[i].prop == -4 {
             var mv: i64 = es.decls[i].v.s;
             if es.decls[i].prop == -2 && dict_or(es.reg_at, es.decls[i].name, -1) >= 0 {
-                let slot = css_var_at(es, head, es.decls[i].name);
-                if slot >= 0 && es.cvars[slot].val >= 0 { mv = es.cvars[slot].val; }
+                let ts = es.strs[mv];
+                var skip_res = str_is_fold(es, mv, "revert") || str_is_fold(es, mv, "revert-layer") ||
+                    str_is_fold(es, mv, "unset") || str_is_fold(es, mv, "initial") || str_is_fold(es, mv, "inherit");
+                if !skip_res && ts.len >= 8 {
+                    let sib: const u8[:] = "sibling-";
+                    for j in ts.len - 7 {
+                        var ok = true;
+                        for k2 in 8 {
+                            var ch = es.units[ts.start + j + k2] as i64;
+                            if ch >= 'A' && ch <= 'Z' { ch += 32; }
+                            if ch != (sib[k2] as i64) { ok = false; break; }
+                        }
+                        if ok { skip_res = true; break; }
+                    }
+                }
+                if !skip_res {
+                    let slot = css_var_at(es, head, es.decls[i].name);
+                    if slot >= 0 && es.cvars[slot].val >= 0 { mv = es.cvars[slot].val; }
+                }
             }
             es.css_moves.push(CssMove { node: n, prop: -1 - es.decls[i].name, was: mv, now: -1 });
             k += 1;

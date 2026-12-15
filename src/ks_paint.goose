@@ -2117,7 +2117,7 @@ fn paint_item(es: Es&, d: DItem) {
         let hi = if es.hi_spans.len > 0 { dict_or(es.hi_at, q.node, -1) } else { -1 };
         if (hi >= 0 || sz > sa) && draw_highlights(es, d.f, hi, x, y, sa, sz) { return; }
         if sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
-        let text_st = if f.st >= 0 && q.st == es.boxes[d.box].st { f.st as i64 } else { q.st };
+        let text_st = if f.st >= 0 && style_face(es, q.st) == style_face(es, es.boxes[d.box].st) && s_fs(es, q.st) == s_fs(es, es.boxes[d.box].st) { f.st as i64 } else { q.st };
         let text_col = if f.st >= 0 && s_color_own(es, q.st) == s_color_own(es, es.boxes[d.box].st) { s_color_own(es, f.st as i64) } else { s_color_own(es, text_st) };
         if q.vertical_stack {
             draw_text_shadows(es, f, q.ax + f.base, y);
