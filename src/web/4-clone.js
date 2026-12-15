@@ -222,11 +222,21 @@ const wire = ({ root, list, ports, activation }) => {
   if (activation) payload.push(activation);
   return JSON.stringify(payload);
 };
+// Encode just the binary field. Preserve all metadata in both directions.
+const wirePlatform = (e, convert) => {
+  const [, type, fields] = e;
+  const index = type === 'Blob' || type === 'File' ? 0
+    : type === 'ImageBitmap' || type === 'ImageData' ? 2 : -1;
+  if (index < 0) return e;
+  const copy = fields.slice();
+  copy[index] = convert(fields[index]);
+  return ['X', type, copy];
+};
 const wireEntry = e => {
   switch (e[0]) {
     case 'Y': return ['Y', btoa(pack(e[1])), $.bufferInfo(e[1], 2)];
     case 'H': return fail('DataCloneError', 'A SharedArrayBuffer could not be cloned.');
-    case 'X': return /^(Blob|File)$/.test(e[1]) ? ['X', e[1], [btoa(e[2][0]), ...e[2].slice(1)]] : e[1] === 'ImageBitmap' || e[1] === 'ImageData' ? ['X', e[1], [e[2][0], e[2][1], btoa(e[2][2])]] : e;
+    case 'X': return wirePlatform(e, btoa);
     case 'B': return ['B', e[1], e[2], btoa(e[3])];
     case 'P': return ['P', ship(e[1])];
     case 'Z': return ['Z', ...e.slice(1).map(x => (typeof x === 'object' ? ship(x) : x))];
@@ -239,7 +249,7 @@ const unwire = text => {
   return { root, ports, activation, list: list.map(e => {
     switch (e[0]) {
       case 'Y': { const s = atob(e[1]), b = $.buffer(s.length, ArrayBuffer.prototype); $.unlatin1(s, b); if (e[2] >= 0) $.bufferMark(b, e[2], 0); return ['Y', b]; }
-      case 'X': return /^(Blob|File)$/.test(e[1]) ? ['X', e[1], [atob(e[2][0]), ...e[2].slice(1)]] : e[1] === 'ImageBitmap' || e[1] === 'ImageData' ? ['X', e[1], [e[2][0], e[2][1], atob(e[2][2])]] : e;
+      case 'X': return wirePlatform(e, atob);
       case 'B': return ['B', e[1], e[2], atob(e[3])];
       case 'P': return ['P', land(e[1])];
       case 'Z': return ['Z', ...e.slice(1).map(x => (typeof x === 'object' ? land(x) : x))];

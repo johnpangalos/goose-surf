@@ -147,6 +147,25 @@ try {
   });
   const expectedPixels = ['rgba-float16','display-p3',true,16,0,0.5,1,1,-0.5,2,0.25,1];
   assert.deepEqual(extra, [1,false,'&oneoneone!',3,'parsererror',expectedPixels,expectedPixels,4]);
+  // Unlike a local MessageChannel, dedicated workers use the wire format.
+  const images = await page.evaluate(async () => {
+    const url = URL.createObjectURL(new Blob([
+      "onmessage = e => postMessage(e.data); onmessageerror = () => postMessage(null);"
+    ], {type:'text/javascript'}));
+    const worker = new Worker(url);
+    try {
+      const pixels = new ImageData(2, 1, {pixelFormat:'rgba-float16',colorSpace:'display-p3'});
+      pixels.data.set([0, 0.5, 1, 1, -0.5, 2, 0.25, 1]);
+      const received = await new Promise((resolve, reject) => {
+        worker.onmessage = e => resolve(e.data);
+        worker.onmessageerror = () => reject(new Error('Cannot deserialize worker image'));
+        worker.onerror = e => reject(new Error(e.message));
+        worker.postMessage([pixels, new ImageData(1, 1, {colorSpace:'display-p3'})]);
+      });
+      return received?.map(x => [x.pixelFormat, x.colorSpace, x.data instanceof Float16Array, x.data.byteLength, ...x.data]);
+    } finally { worker.terminate(); URL.revokeObjectURL(url); }
+  });
+  assert.deepEqual(images, [expectedPixels, ['rgba-unorm8','display-p3',false,4,0,0,0,0]]);
   console.log('Re-export diamonds, XML replacement boundaries and ImageData clones passed');
   const styles = await page.evaluate(() => {
     const sheet = document.createElement('style');
