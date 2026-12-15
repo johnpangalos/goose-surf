@@ -1012,18 +1012,20 @@ fn list_marker(es: Es&, n: i64, b: i64, st: i64, which: i64 = 0) {
 }
 
 fn ws_collapses(es: const Es&, st: i64) -> bool { let w = s_kw(es, st, X_WHITE_SPACE); return w == W_NORMAL || w == W_NOWRAP || w == W_PRE_LINE || w == W_BREAKS_NOWRAP; }
-fn blank_text(es: const Es&, b: i64) -> bool {
-    if es.boxes[b].kind != BX_TEXT || !ws_collapses(es, es.boxes[b].st) { return false; }
+fn white_text(es: const Es&, b: i64) -> bool {
+    if es.boxes[b].kind != BX_TEXT { return false; }
     let s = box_span(es, b);
     for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { return false; } }
     return true;
+}
+fn blank_text(es: const Es&, b: i64) -> bool {
+    return es.boxes[b].kind == BX_TEXT && ws_collapses(es, es.boxes[b].st) && white_text(es, b);
 }
 // Is this text, and the text after it, nothing but white space?
 fn white_run(es: const Es&, b0: i64) -> bool {
     var b = b0;
     while b >= 0 && es.boxes[b].kind == BX_TEXT {
-        let s = box_span(es, b);
-        for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { return false; } }
+        if !white_text(es, b) { return false; }
         b = es.boxes[b].next;
     }
     return true;
@@ -1223,9 +1225,9 @@ fn table_fits(es: const Es&, c: i64, k: i64) -> bool {
     return p >= 2;
 }
 // What's first from c on that isn't white space.
-fn past_blank(es: const Es&, c0: i64) -> i64 {
+fn past_blank(es: const Es&, c0: i32) -> i32 {
     var c = c0;
-    while c >= 0 && blank_text(es, c) { c = es.boxes[c].next; }
+    while c >= 0 && white_text(es, c) { c = es.boxes[c].next; }
     return c;
 }
 // Give a table or a group rows, or a row cells: runs of children that aren't
@@ -1237,9 +1239,12 @@ recursive fn wrap_table(es: Es&, b: i64, k: i64) {
     var run: i64 = -1;
     while c >= 0 {
         let nx = es.boxes[c].next;
-        if blank_text(es, c) {
+        // Only discard whitespace bounded by proper table children or
+        // the container edges. Inline content takes its surrounding
+        // whitespace into the anonymous cell, where white-space applies.
+        if run < 0 && white_text(es, c) {
             let q = past_blank(es, nx);
-            if run < 0 || q < 0 || table_fits(es, q, k) { es.boxes[c].next = -1; c = nx; continue; }
+            if q < 0 || table_fits(es, q, k) { c = q; continue; }
         }
         es.boxes[c].next = -1;
         if table_fits(es, c, k) {
@@ -1279,9 +1284,9 @@ recursive fn wrap_parts(es: Es&, b: i64) {
     var run: i64 = -1;
     while c >= 0 {
         let nx = es.boxes[c].next;
-        if run >= 0 && blank_text(es, c) {
+        if run >= 0 && white_text(es, c) {
             let q = past_blank(es, nx);
-            if q >= 0 && table_part(es, q) > 0 { c = nx; continue; }
+            if q >= 0 && table_part(es, q) > 0 { c = q; continue; }
         }
         es.boxes[c].next = -1;
         if table_part(es, c) == 0 {
@@ -2114,8 +2119,13 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 if it.wrap && stuck & 2 == 0 { lo = max(lo, seg); seg = soft; }
                 line += it.w; continue; }
             if it.k == IT_WORD { tail = 0.0; at_start = false; }
-            seg += it.w;
-            line += it.w;
+            if it.tab > 0.0 {
+                seg += tab_advance(seg, it.tab);
+                line += tab_advance(line, it.tab);
+            } else {
+                seg += it.w;
+                line += it.w;
+            }
             if it.brk && it.wrap { lo = max(lo, seg); seg = soft; }
         }
         lo = max(lo, seg - tail);
@@ -2828,6 +2838,12 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
     }
 }
 fn inl_wraps(es: const Es&, b: i64) -> bool { let w = s_kw(es, es.boxes[b].st, X_WHITE_SPACE); return w != W_NOWRAP && w != W_PRE && w != W_BREAKS_NOWRAP && w != W_SPACES_NOWRAP; }
+// Intrinsic sizing and line layout must advance to the same stop.
+fn tab_advance(x: f64, step: f64) -> f64 {
+    var w = step - (x - floor(x / step) * step);
+    if w < step / 16.0 { w += step; }
+    return w;
+}
 // How far apart tab stops are.
 fn tab_width(es: Es&, st: i64, space: f64) -> f64 {
     let v = sv(es, st, X_TAB_SIZE);
@@ -3331,9 +3347,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 while bp > p && es.items[bp - 1].k == IT_OPEN { bp -= 1; }
             }
             if it.tab > 0.0 {
-                // on to the next stop, half a space away at least
-                var w = it.tab - (x - floor(x / it.tab) * it.tab);
-                if w < it.tab / 16.0 { w += it.tab; }
+                let w = tab_advance(x, it.tab);
                 es.items[i].w = w;
                 it.w = w;
             }
