@@ -1246,21 +1246,30 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         }
     }
     if id == X_WHITE_SPACE {
-        let auto0 = cv_kw(W_AUTO);
-        var plain = n == 1 && (css_wide(es, t) || css_space_word(es, t) == 0);
-        if n > 2 || n == 2 && css_space_word(es, t) + css_space_word(es, es.vt[m + 1]) != 3 { return; }
-        if n == 1 && (t.s == W_NOWRAP || t.s == W_BREAK_SPACES) { plain = true; }
-        if plain && !css_takes(es, id, cv_kw(t.s)) { return; }
         var base = W_NORMAL;
-        if plain { base = t.s; }
-        css_push(es, id, cv_kw(base), imp);
-        css_push(es, X_WRAP, auto0, imp);
-        css_push(es, X_COLLAPSE, auto0, imp);
-        if plain { return; }
-        for i in m..(m + n) {
-            if css_space_word(es, es.vt[i]) == 1 { css_push(es, X_WRAP, cv_kw(es.vt[i].s), imp); }
-            else { css_push(es, X_COLLAPSE, cv_kw(es.vt[i].s), imp); }
+        var mode = W_AUTO;
+        var collapse = W_AUTO;
+        if n == 1 && (css_wide(es, t) || css_space_word(es, t) == 0 && css_takes(es, id, cv_kw(t.s))) {
+            if t.t != VT_IDENT { return; }
+            base = t.s;
+        } else {
+            // Validate all three components before resetting any longhand.
+            // Trimming stays in the retained declaration for CSSOM.
+            var trims: i64 = 0;
+            for i in m..m + n {
+                let v = es.vt[i];
+                let kind = css_space_word(es, v);
+                if kind == 1 && mode == W_AUTO { mode = v.s; continue; }
+                if kind == 2 && collapse == W_AUTO { collapse = v.s; continue; }
+                if v.t != VT_IDENT { return; }
+                let bit: i64 = if str_eq_ascii(es, v.s, "discard-before") { 1 } else if str_eq_ascii(es, v.s, "discard-after") { 2 } else if str_eq_ascii(es, v.s, "discard-inner") { 4 } else { 0 };
+                if bit == 0 || (trims & bit) != 0 { return; }
+                trims = trims | bit;
+            }
         }
+        css_push(es, id, cv_kw(base), imp);
+        css_push(es, X_WRAP, cv_kw(mode), imp);
+        css_push(es, X_COLLAPSE, cv_kw(collapse), imp);
         return;
     }
     if n == 1 && css_wide(es, t) { css_push(es, id, cv_kw(t.s), imp); return; }
@@ -1442,6 +1451,9 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     }
     css_push(es, id, css_value(es, es.vt[k], ty), imp);
 }
+fn list_display(d: i64) -> bool {
+    return d == W_LIST_ITEM || d == W_INLINE_LIST || d == W_INLINE_ROOT_LIST || d == W_ROOT_LIST;
+}
 // A display of several words: one for the outside, the inside, and list-item.
 fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
     var out: i64 = -1;
@@ -1455,8 +1467,11 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
         else if (t.s == W_FLEX || t.s == W_GRID || t.s == W_GRID_LANES || t.s == W_TABLE || t.s == W_FLOW_ROOT || str_eq_ascii(es, t.s, "flow") || str_eq_ascii(es, t.s, "math")) && ins < 0 { ins = t.s; }
         else { return -1; }
     }
-    let flow = ins < 0 || ins == W_FLOW_ROOT || ins != W_FLEX && ins != W_GRID && ins != W_GRID_LANES && ins != W_TABLE;
-    if item { if flow && out != W_INLINE { return W_LIST_ITEM; } return -1; }
+    if item {
+        if ins >= 0 && ins != W_FLOW_ROOT && !str_eq_ascii(es, ins, "flow") { return -1; }
+        if out == W_INLINE { return if ins == W_FLOW_ROOT { W_INLINE_ROOT_LIST } else { W_INLINE_LIST }; }
+        return if ins == W_FLOW_ROOT { W_ROOT_LIST } else { W_LIST_ITEM };
+    }
     if out == W_INLINE {
         if ins == W_FLEX { return W_INLINE_FLEX; }
         if ins == W_GRID { return W_INLINE_GRID; }
@@ -1577,8 +1592,8 @@ fn css_line(es: Es&, pw: i64, ps: i64, pc: i64, m: i64, n: i64, imp: bool) {
     css_push(es, pc, c, imp);
 }
 fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
-    if code == SH_WRAP { css_push(es, X_WRAP, v, imp); return; }
-    if code == SH_COLLAPSE { css_push(es, X_COLLAPSE, v, imp); return; }
+    if code == SH_WRAP { css_push(es, X_WRAP, if v.s == W_INITIAL { cv_kw(atom(es, "wrap")) } else { v }, imp); return; }
+    if code == SH_COLLAPSE { css_push(es, X_COLLAPSE, if v.s == W_INITIAL { cv_kw(atom(es, "collapse")) } else { v }, imp); return; }
     if code == SH_COLUMNS {
         css_push(es, X_COLUMN_COUNT, v, imp);
         es.decls.push(CssDecl { prop: -4, name: atom(es, "column-width") as i32, v: CVal { k: CV_STR, s: v.s }, imp: imp });
@@ -5590,7 +5605,7 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         var a: i64 = -1;
         if pe_after_mask != 0 && (pe_after_tag < 0 || nm == pe_after_tag) { a = style_pseudo(es, st, n, W_AFTER, false); }
         st_set_after(es, st, a);
-        if (es.any_marker || es.pseudo_motion && es.css_over.contains(motion_key(n, 3))) && s_kw(es, st, X_DISPLAY) == W_LIST_ITEM {
+        if (es.any_marker || es.pseudo_motion && es.css_over.contains(motion_key(n, 3))) && list_display(s_kw(es, st, X_DISPLAY)) {
             let m = style_pseudo(es, st, n, atom(es, "marker"), false);
             st_set_marker(es, st, m);
         }
@@ -8382,10 +8397,10 @@ fn style_spaces(es: Es&, st: i64) {
     let fold = s_kw(es, st, X_COLLAPSE);
     if wrap == W_AUTO && fold == W_AUTO { return; }
     let ws = s_kw(es, st, X_WHITE_SPACE);
-    var lines = ws != W_NOWRAP && ws != W_PRE;
+    var lines = ws != W_NOWRAP && ws != W_PRE && ws != W_BREAKS_NOWRAP && ws != W_SPACES_NOWRAP;
     if wrap != W_AUTO { lines = wrap != W_NOWRAP; }
     var kind: i64 = 0;    // 1 preserve, 2 line breaks, 3 break-spaces
-    if ws == W_PRE || ws == W_PRE_WRAP { kind = 1; } else if ws == W_PRE_LINE { kind = 2; } else if ws == W_BREAK_SPACES { kind = 3; }
+    if ws == W_PRE || ws == W_PRE_WRAP { kind = 1; } else if ws == W_PRE_LINE || ws == W_BREAKS_NOWRAP { kind = 2; } else if ws == W_BREAK_SPACES || ws == W_SPACES_NOWRAP { kind = 3; }
     if fold != W_AUTO {
         kind = 0;
         if fold == W_BREAK_SPACES { kind = 3; }
@@ -8394,9 +8409,9 @@ fn style_spaces(es: Es&, st: i64) {
     }
     var to = W_NORMAL;
     if kind == 0 { if !lines { to = W_NOWRAP; } }
-    else if kind == 2 { to = W_PRE_LINE; }
+    else if kind == 2 { to = if lines { W_PRE_LINE } else { W_BREAKS_NOWRAP }; }
+    else if kind == 3 { to = if lines { W_BREAK_SPACES } else { W_SPACES_NOWRAP }; }
     else if !lines { to = W_PRE; }
-    else if kind == 3 { to = W_BREAK_SPACES; }
     else { to = W_PRE_WRAP; }
     es.cvals[es.styles[st].values + X_WHITE_SPACE] = cv_kw(to);
     es.cvals[es.styles[st].values + X_WRAP] = cv_kw(W_AUTO);
@@ -8450,7 +8465,7 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     if pos == W_ABSOLUTE || pos == W_FIXED {
         es.cvals[at + X_FLOAT] = cv_kw(W_NONE);
         let was = s_kw(es, st, X_DISPLAY);
-        es.styles[st].was_inline = was == W_INLINE || was == W_RUBY || was == W_INLINE_BLOCK || was == W_INLINE_FLEX || was == W_INLINE_GRID || was == W_INLINE_TABLE || was == W_INLINE_WEBKIT_BOX;
+        es.styles[st].was_inline = was == W_INLINE || was == W_INLINE_LIST || was == W_INLINE_ROOT_LIST || was == W_RUBY || was == W_INLINE_BLOCK || was == W_INLINE_FLEX || was == W_INLINE_GRID || was == W_INLINE_TABLE || was == W_INLINE_WEBKIT_BOX;
         style_blockify(es, st);
     }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
@@ -8521,6 +8536,8 @@ fn style_blockify(es: Es&, st: i64) {
     let d = s_kw(es, st, X_DISPLAY);
     var to = d;
     if d == W_INLINE || d == W_RUBY || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION || d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP || d == W_TABLE_COLUMN || d == W_TABLE_COLUMN_GROUP { to = W_BLOCK; }
+    else if d == W_INLINE_LIST { to = W_LIST_ITEM; }
+    else if d == W_INLINE_ROOT_LIST { to = W_ROOT_LIST; }
     else if d == W_INLINE_FLEX { to = W_FLEX; }
     else if d == W_INLINE_GRID { to = W_GRID; }
     else if d == W_INLINE_GRID_LANES { to = W_GRID_LANES; }

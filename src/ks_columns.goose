@@ -175,6 +175,7 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         for i in lb_ln(es, x)..lb_ln(es, x) + lb_ln_n(es, x) {
             let l = es.col_lines[i];
             let k = cut_column(es, oy + l.y0);
+            es.col_lines[i].column = k;
             let dx = ox + (k as f64) * es.cut_pitch - nx;
             let dy = oy - es.cuts[es.cut_m + k] + es.cut_top - ny;
             for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }

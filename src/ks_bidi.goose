@@ -63,6 +63,7 @@ fn units_dir(es: const Es&, lo: i64, hi: i64) -> i64 {
 // ---------------------------------------------------------------- paragraphs
 fn bidi_style(es: const Es&, b: i64) -> i64 {
     let st = es.boxes[b].st;
+    if es.boxes[b].anon && lb_mst(es, es.boxes[b]) >= 0 { return W_ISOLATE; }
     if st < 0 || es.boxes[b].anon { return W_NORMAL; }
     return s_kw(es, st, X_UNICODE_BIDI);
 }

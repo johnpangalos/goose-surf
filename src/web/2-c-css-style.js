@@ -979,7 +979,7 @@ const get = (el, name, pe, plain) => {
   }
   if (p === 'text-wrap-mode') {
     const ws = $.style(el, 'white-space', pe);
-    return ws === 'nowrap' || ws === 'pre' ? 'nowrap' : 'wrap';
+    return ws === 'nowrap' || ws === 'pre' || ws.endsWith(' nowrap') ? 'nowrap' : 'wrap';
   }
   if (p === 'white-space-collapse') {
     const r = CSSP.parse('white-space', $.style(el, 'white-space', pe));

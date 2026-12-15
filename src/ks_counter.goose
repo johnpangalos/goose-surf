@@ -49,13 +49,18 @@ fn cnt_int(es: Es&, i: i64, other: i64) -> i64 {
     if t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) { return floor(css_calc_tok(es, t, 16.0, 0.0) + 0.5) as! i64; }
     return other;
 }
-fn cnt_is_item(es: const Es&, st: i64) -> bool { return s_kw(es, st, X_DISPLAY) == W_LIST_ITEM; }
+fn cnt_is_item(es: const Es&, st: i64) -> bool { return list_display(s_kw(es, st, X_DISPLAY)); }
 // An element, or what comes before or after one, is come to.
 fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool, can_item: bool = true) {
     let item = can_item && cnt_is_item(es, st);
     let li = cnt_list_item(es);
+    let mark = es.cnt_mark;
     var v = sv(es, st, X_COUNTER_RESET);
-    if v.k == CV_KW && v.s != W_NONE { cnt_new(es, v.s, 0, false); }
+    if v.k == CV_KW && v.s != W_NONE {
+        if v.s == li && !pseudo && cnt_nested_list(es, n) { es.cnt_mark = es.cnts.len; }
+        cnt_new(es, v.s, 0, false);
+        es.cnt_mark = mark;
+    }
     if v.k == CV_STR {
         let s = es.strs[v.s];
         let m = es.vt.len;
@@ -68,7 +73,9 @@ fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool, can_item: bool = true) {
             let rev = t.t == VT_FUNC;
             var k = cnt_int(es, i + 1, 0);
             if rev && !(i + 1 < es.vt.len && es.vt[i + 1].t == VT_NUM) { if !pseudo { k = cnt_total(es, n, name); } }
+            if name == li && !pseudo && cnt_nested_list(es, n) { es.cnt_mark = es.cnts.len; }
             cnt_new(es, name, k, rev);
+            es.cnt_mark = mark;
         }
         es.vt.resize(m);
     }
@@ -121,6 +128,14 @@ fn cnt_put(es: Es&, name: i64, k: i64) {
     if i >= 0 { es.cnts[i].n = k; return; }
     es.cnts.push(Counter { name: name, n: k, rev: false });
 }
+// A list nested directly in another list owns its items, even without
+// a wrapping li. Its reset does not take over the following outer items.
+fn cnt_nested_list(es: const Es&, n: i64) -> bool {
+    let p = es.nodes[n].parent;
+    return p >= 0 && es.nodes[n].ns == 0 && es.nodes[p].ns == 0 &&
+        (es.nodes[n].name == A_OL || es.nodes[n].name == A_UL) &&
+        (es.nodes[p].name == A_OL || es.nodes[p].name == A_UL);
+}
 // Where a counter counting down to 0 starts, when element n makes it.
 fn cnt_total(es: Es&, n: i64, name: i64) -> i64 {
     es.cnt_sum = 0;
@@ -128,6 +143,7 @@ fn cnt_total(es: Es&, n: i64, name: i64) -> i64 {
     es.cnt_done = false;
     cnt_tally(es, es.nodes[n].style, name, true, cnt_is_item(es, es.nodes[n].style));
     cnt_scan_in(es, n, name);
+    if name == cnt_list_item(es) && cnt_nested_list(es, n) { return es.cnt_sum + es.cnt_last; }
     var c = es.nodes[n].next;
     while c >= 0 && !es.cnt_done {
         if cnt_scan(es, c, name) { break; }
@@ -171,7 +187,7 @@ recursive fn cnt_scan_in(es: Es&, n: i64, name: i64) {
     if sh >= 0 { root = sh; }
     var c: i64 = es.nodes[root].first;
     while c >= 0 && !es.cnt_done {
-        if cnt_scan(es, c, name) { return; }
+        if cnt_scan(es, c, name) && !(name == cnt_list_item(es) && cnt_nested_list(es, c)) { return; }
         c = es.nodes[c].next;
     }
     let aft = st_after(es, st);

@@ -117,7 +117,7 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
     if d == W_TABLE_CELL { f = f | LF_IS_CELL | LF_IS_TABLE_PART; }
     else if d == W_TABLE_CAPTION { f = f | LF_IS_TABLE_PART; }
     if d != W_WEBKIT_BOX && d != W_INLINE_WEBKIT_BOX { f = f | LF_NO_LINE_CLAMP; }
-    if d != W_LIST_ITEM {
+    if !list_display(d) {
         let cr = es.cvals[v0 + X_COUNTER_RESET];
         let ci = es.cvals[v0 + X_COUNTER_INCREMENT];
         let cs = es.cvals[v0 + X_COUNTER_SET];
@@ -158,7 +158,7 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
     let cnv = es.cvals[v0 + X_CONTAIN];
     if horiz && (oy == W_VISIBLE || oy == W_CLIP) && ac == W_NORMAL &&
         es.cvals[v0 + X_COLUMN_COUNT].k != CV_NUM &&
-        d != W_FLOW_ROOT && d != W_WEBKIT_BOX && d != W_TABLE_CELL && d != W_TABLE_CAPTION &&
+        d != W_FLOW_ROOT && d != W_ROOT_LIST && d != W_INLINE_ROOT_LIST && d != W_WEBKIT_BOX && d != W_TABLE_CELL && d != W_TABLE_CAPTION &&
         (ctv.k != CV_KW || ctv.s == W_NORMAL) &&
         cnv.k != CV_STR && !(cnv.k == CV_KW && cnv.s != W_NONE) {
         f = f | LF_NON_BFC_STYLE;
@@ -676,7 +676,7 @@ fn build_pseudo(es: Es&, n: i64, pb: i64, st: i64, which: i64 = 0) {
     let text = css_content(es, st, n);
     let b = box_new(es, pb, n, st, BX_INLINE);
     box_kind(es, b, st, d);
-    if d == W_LIST_ITEM { list_marker(es, n, b, st, which); }
+    if list_display(d) { list_marker(es, n, b, st, which); }
     if text >= 0 { text_box(es, b, -1, st, text); }
     box_fixup(es, b);
     es.cnts.resize(es.cnt_mark);
@@ -696,12 +696,12 @@ fn float_side(es: const Es&, b: i64, prop: i64) -> i64 {
 fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     var k = BX_BLOCK;
     var inl = false;
-    if d == W_INLINE { k = BX_INLINE; inl = true; }
+    if d == W_INLINE || d == W_INLINE_LIST { k = BX_INLINE; inl = true; }
     else if d == W_RUBY { k = BX_INLINE; inl = true; lay_has_ruby = true; }
     else if d == W_RUBY_TEXT { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) && !ruby_rtc(es, es.boxes[b].parent) { k = BX_INLINE; } }
     else if str_eq_ascii(es, d, "ruby-text-container") { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) { k = BX_INLINE; } }
     else if str_eq_ascii(es, d, "ruby-base") { k = BX_INLINE; inl = true; lay_has_ruby = true; }
-    else if d == W_INLINE_BLOCK { inl = true; }
+    else if d == W_INLINE_BLOCK || d == W_INLINE_ROOT_LIST { inl = true; }
     else if d == W_FLEX { k = BX_FLEX; }
     else if d == W_INLINE_FLEX { k = BX_FLEX; inl = true; }
     else if d == W_WEBKIT_BOX || d == W_INLINE_WEBKIT_BOX { if line_clamp(es, st) == 0 { k = BX_FLEX; } inl = d == W_INLINE_WEBKIT_BOX; }
@@ -735,12 +735,24 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     if disp == W_NONE { return; }
     for t in es.tops { if t == c { es.tops_shown.insert(c, pst); return; } }
     let mark = es.cnt_mark;
-    if disp != W_CONTENTS && (layout_flags(es, d.style) & LF_NO_COUNTERS) == 0 { cnt_enter(es, c, d.style, false, true); }
-    // what counts inside of no box of its own counts beside it
     let held = disp != W_CONTENTS;
+    let scope = es.cnts.len;
+    if held && (layout_flags(es, d.style) & LF_NO_COUNTERS) == 0 { cnt_enter(es, c, d.style, false, true); }
+    // Contents without a box share the sibling scope.
     if held { es.cnt_mark = es.cnts.len; }
     build_box(es, c, pb, pst);
-    if held { es.cnts.resize(es.cnt_mark); }
+    if held {
+        es.cnts.resize(es.cnt_mark);
+        // Only the list-item reset is local to the nested list. Named
+        // CSS counters can still affect following siblings.
+        if es.cnt_mark > scope && cnt_nested_list(es, c) {
+            let item = cnt_find(es, cnt_list_item(es), scope);
+            if item >= 0 {
+                for i in item + 1..es.cnt_mark { es.cnts[i-1] = es.cnts[i]; }
+                es.cnts.resize(es.cnt_mark - 1);
+            }
+        }
+    }
     es.cnt_mark = mark;
 }
 recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
@@ -775,7 +787,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let b = box_new(es, pb, c, st, BX_BLOCK);
     es.nodes[c].box = b as i32;
     box_kind(es, b, st, disp);
-    if disp == W_LIST_ITEM { list_marker(es, c, b, st, 0); }
+    if list_display(disp) { list_marker(es, c, b, st, 0); }
     if content_is_image(es, st) {
         if es.boxes[b].kind == BX_INLINE { es.boxes[b].inl = true; }
         es.boxes[b].kind = BX_REPL as u8;
@@ -958,9 +970,16 @@ fn list_marker(es: Es&, n: i64, b: i64, st: i64, which: i64 = 0) {
     }
     if s < 0 && sv(es, st, X_LIST_STYLE_IMAGE).k == CV_STR { s = A_EMPTY; }
     if s < 0 { return; }
-    if s_kw(es, st, X_LIST_STYLE_POSITION) == W_INSIDE {
+    // A non-atomic inline has no block edge for an outside marker.
+    if es.boxes[b].kind == BX_INLINE || s_kw(es, st, X_LIST_STYLE_POSITION) == W_INSIDE {
         if es.mark_kind > 0 && sv(es, st, X_LIST_STYLE_IMAGE).k != CV_STR { mark_box(es, b, ms, es.mark_kind); return; }
-        let t = box_new(es, b, -1, ms, BX_TEXT);
+        // The marker is an isolated inline. Keep the suffix in the same
+        // run so whitespace and bidi processing cannot absorb item text.
+        let m = box_new(es, b, -1, ms, BX_INLINE);
+        es.boxes[m].inl = true;
+        es.boxes[m].anon = true;
+        bx_set_mst(es, m, ms);
+        let t = box_new(es, m, -1, ms, BX_TEXT);
         es.boxes[t].txt = s as i32;
         es.boxes[t].inl = true;
         es.boxes[t].anon = true;
@@ -971,7 +990,7 @@ fn list_marker(es: Es&, n: i64, b: i64, st: i64, which: i64 = 0) {
     bx_set_mst(es, b, ms);
 }
 
-fn ws_collapses(es: const Es&, st: i64) -> bool { let w = s_kw(es, st, X_WHITE_SPACE); return w == W_NORMAL || w == W_NOWRAP || w == W_PRE_LINE; }
+fn ws_collapses(es: const Es&, st: i64) -> bool { let w = s_kw(es, st, X_WHITE_SPACE); return w == W_NORMAL || w == W_NOWRAP || w == W_PRE_LINE || w == W_BREAKS_NOWRAP; }
 fn blank_text(es: const Es&, b: i64) -> bool {
     if es.boxes[b].kind != BX_TEXT || !ws_collapses(es, es.boxes[b].st) { return false; }
     let s = box_span(es, b);
@@ -999,6 +1018,44 @@ recursive fn holds_block(es: const Es&, b: i64) -> bool {
         c = es.boxes[c].next;
     }
     return false;
+}
+// A block interrupts an inline's line box. Splice it into the parent
+// between two continuations, retaining the original node on both. During
+// tree construction each parent is still open, so a nested split bubbles
+// out naturally as its enclosing inline is finished.
+fn split_inline(es: Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    let parent = q.parent;
+    if q.anon || q.node < 0 || es.boxes[parent].last != b || q.ruby != 0 ||
+        s_kw(es, q.st, X_POSITION) != W_STATIC || s_kw(es, q.st, X_TRANSFORM) != W_NONE { return false; }
+    var c = q.first;
+    var run = b;
+    es.boxes[b].first = -1;
+    es.boxes[b].last = -1;
+    while c >= 0 {
+        let next = es.boxes[c].next;
+        if es.boxes[c].out == 0 && !es.boxes[c].inl {
+            // The anonymous block spans the interrupted line. Its margins
+            // still hit the enclosing inline (for example a link).
+            let middle = box_new(es, parent, q.node, q.st, BX_BLOCK);
+            es.boxes[middle].anon = true;
+            box_append(es, middle, c);
+            let tail = box_new(es, parent, q.node, q.st, BX_INLINE);
+            es.boxes[tail].inl = true;
+            bx_set_part(es, run, tail);
+            run = tail;
+        } else { box_append(es, run, c); }
+        c = next;
+    }
+    return true;
+}
+fn split_edges(es: const Es&, b: i64) -> bool, bool {
+    let q = es.boxes[b];
+    if q.anon || q.node < 0 { return false, false; }
+    let before = es.nodes[q.node].box != b && es.nodes[q.node].box >= 0 && bx_part(es, es.nodes[q.node].box) >= 0;
+    let after = bx_part(es, b) >= 0;
+    if (before || after) && is_rtl(es, b) { return after, before; }
+    return before, after;
 }
 // Settle what kind of content a finished box has, wrapping stray children.
 fn box_fixup(es: Es&, b: i64) {
@@ -1035,7 +1092,8 @@ fn box_fixup(es: Es&, b: i64) {
             has_blk = holds_block(es, b);
         }
         if has_blk && es.boxes[b].parent >= 0 {
-            // a block inside an inline makes the inline a block
+            if split_inline(es, b) { return; }
+            // Keep a containing block for positioned descendants.
             es.boxes[b].kind = BX_BLOCK as u8;
             es.boxes[b].inl = false;
             box_fixup_block(es, b);
@@ -2720,6 +2778,9 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
                 continue;
             }
             box_edges(es, c, max(cw, 0.0));
+            let open_l, open_r = split_edges(es, c);
+            if open_l { bx_set_ml(es,c,0.0); bx_set_bl(es,c,0.0); bx_set_pl(es,c,0.0); }
+            if open_r { bx_set_mr(es,c,0.0); bx_set_br(es,c,0.0); bx_set_pr(es,c,0.0); }
             var lead = bx_ml(es, c) + bx_bl(es, c) + bx_pl(es, c);
             var trail = bx_mr(es, c) + bx_br(es, c) + bx_pr(es, c);
             if is_rtl(es, c) { let t = lead; lead = trail; trail = t; il_has_bidi = true; }
@@ -2742,7 +2803,7 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
         c = es.boxes[c].next;
     }
 }
-fn inl_wraps(es: const Es&, b: i64) -> bool { let w = s_kw(es, es.boxes[b].st, X_WHITE_SPACE); return w != W_NOWRAP && w != W_PRE; }
+fn inl_wraps(es: const Es&, b: i64) -> bool { let w = s_kw(es, es.boxes[b].st, X_WHITE_SPACE); return w != W_NOWRAP && w != W_PRE && w != W_BREAKS_NOWRAP && w != W_SPACES_NOWRAP; }
 // How far apart tab stops are.
 fn tab_width(es: Es&, st: i64, space: f64) -> f64 {
     let v = sv(es, st, X_TAB_SIZE);
@@ -2766,15 +2827,19 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     var any_break = false;
     if (fl & LF_PLAIN_TEXT) == 0 {
         ws = s_kw(es, st, X_WHITE_SPACE);
-        collapse = ws == W_NORMAL || ws == W_NOWRAP || ws == W_PRE_LINE;
-        keep_nl = ws == W_PRE || ws == W_PRE_WRAP || ws == W_PRE_LINE || ws == W_BREAK_SPACES;
-        wrap = ws != W_NOWRAP && ws != W_PRE;
+        collapse = ws == W_NORMAL || ws == W_NOWRAP || ws == W_PRE_LINE || ws == W_BREAKS_NOWRAP;
+        keep_nl = ws == W_PRE || ws == W_PRE_WRAP || ws == W_PRE_LINE || ws == W_BREAK_SPACES || ws == W_BREAKS_NOWRAP || ws == W_SPACES_NOWRAP;
+        wrap = ws != W_NOWRAP && ws != W_PRE && ws != W_BREAKS_NOWRAP && ws != W_SPACES_NOWRAP;
         sp = s_len(es, st, X_LETTER_SPACING, 0.0);
         wsp = s_len(es, st, X_WORD_SPACING, 0.0);
         tt = s_kw(es, st, X_TEXT_TRANSFORM);
         wb = s_kw(es, st, X_WORD_BREAK);
         let ow = s_kw(es, st, X_OVERFLOW_WRAP);
         any_break = wrap && (wb == W_BREAK_ALL || wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
+    }
+    if es.boxes[b].anon && es.boxes[b].parent >= 0 && es.boxes[es.boxes[b].parent].anon && lb_mst(es, es.boxes[es.boxes[b].parent]) >= 0 {
+        ws = W_PRE; collapse = false; keep_nl = true; wrap = false;
+        any_break = false; tt = W_NONE;
     }
     let face = if rm >= 0 { style_row_cache[rm].mface } else { style_face(es, st) };
     let fs = if rm >= 0 { style_row_cache[rm].fs } else { s_fs(es, st) };
@@ -2784,7 +2849,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     let upright = orient > 0;
     let space = (if upright { upright_space(es, face, fs) } else if rm >= 0 { style_row_cache[rm].sp } else { char_adv(es, face, 32) * font_size(fs) }) + sp + wsp;
     var i = bx_t0(es, b);
-    if !upright && (fl & LF_PLAIN_TEXT) != 0 && ascii_prepare(es, face) {
+    if !upright && wrap && (fl & LF_PLAIN_TEXT) != 0 && ascii_prepare(es, face) {
         let size = font_size(fs);
         let base = face * 128;
         let lk0 = ascii_faces[face].lk0;
@@ -3280,7 +3345,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var d = strut_d;
         if blank { a = 0.0; d = 0.0; }
         // in quirks mode a box only counts for the text it has itself
-        let quirky = (es.quirks || es.doc_limited) && s_kw(es, st, X_DISPLAY) != W_LIST_ITEM;
+        let quirky = (es.quirks || es.doc_limited) && !list_display(s_kw(es, st, X_DISPLAY));
         if quirky { a = 0.0; d = 0.0; }
         var sp_a = 0.0;      // what the spaces so far have it be
         var sp_d = 0.0;
@@ -3825,7 +3890,8 @@ fn inline_frag(es: Es&, b: i64, xa0: f64, xb0: f64, base: f64, lo: bool, ro: boo
     }
     let pt = bx_pt(es, b);
     let bt = bx_bt(es, b);
-    es.frags.push(Frag { k: 2, box: b as i32, x: xa, y: base - a - pt - bt, w: max(0.0, xb - xa), h: a + d + pt + bx_pb(es, b) + bt + bx_bb(es, b), base: base, lo: lo, ro: ro });
+    let open_l, open_r = split_edges(es, b);
+    es.frags.push(Frag { k: 2, box: b as i32, x: xa, y: base - a - pt - bt, w: max(0.0, xb - xa), h: a + d + pt + bx_pb(es, b) + bt + bx_bb(es, b), base: base, lo: lo || open_l, ro: ro || open_r });
 }
 
 // -------------------------------------------------------------------- flex

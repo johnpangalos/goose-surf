@@ -1681,10 +1681,16 @@ fn draw_marker(es: Es&, b: i64) {
         draw_mark(es, st, lb_mkind(es, q), x, y, rtl);
         return;
     }
-    let w = text_advance(es, st, lb_marker(es, q));
-    var x = q.ax - w;
-    if rtl { x = q.ax + q.w; }
-    draw_string(es, st, lb_marker(es, q), x, y, color, 1.0);
+    // Resolve the outside marker as its own bidi paragraph. Measure the
+    // same joined and reordered glyphs that will be painted.
+    let marker = lb_marker(es, q);
+    let lo = control_text(es, st, marker, false);
+    let n = es.strs[marker].len;
+    let _r = bidi_text(es, lo, n, s_kw(es, st, X_DIRECTION) == W_RTL, s_kw(es, st, X_UNICODE_BIDI) == W_PLAINTEXT);
+    let w = text_width(es, face, fs, s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
+    let x = if rtl { q.ax + q.w } else { q.ax - w };
+    draw_text(es, st, lo, n, x, y, color, 1.0, 0.0);
+    es.ltext.resize(lo);
 }
 // A disc, a circle, a square or a triangle before (after, from right to left)
 // x, at the baseline y.

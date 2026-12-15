@@ -1381,11 +1381,13 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     if top_layer { cb = -1; kc = 0; }
     let fixed = es.boxes[c].out == 4 && cb < 0;
     var kcb = cb;
+    var columns = InlineColumns {};
     if fixed { x0 += es.doc_sx; y0 += es.doc_sy; kcb = -1; kc = 0; }
     else if cb >= 0 {
         let p = es.boxes[cb];
         if p.kind == BX_INLINE {
-            let r = inline_cb_rect(es, cb);
+            let r, span = inline_cb_rect(es, cb, es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0);
+            columns = span;
             x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
         } else {
             let g = box_gutters(es, p);
@@ -1660,18 +1662,61 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     es.stx = -1;
     es.sty = -1;
     if kcb >= 0 { es.stx = bx_stx(es, kcb); es.sty = bx_sty(es, kcb); }
+    if columns.count > 1 && (if columns.vertical { !la || !ra } else { !ta || !ba }) {
+        let px, py = slice_positioned(es, c, columns, nx, ny);
+        nx = px; ny = py;
+    }
     let mr, mb = place(es, c, nx, ny, kc, kc, kcb, alpha);
     es.stx = stx;
     es.sty = sty;
     if fixed { return 0.0, 0.0; }
     return mr, mb;
 }
+// Fragments are already in their painted columns. Resolve insets in a
+// continuous block axis first, then split the decoration at column breaks.
+struct InlineColumns {
+    count: i64 = 0, pitch: f64 = 0.0, depth: f64 = 0.0, edge: f64 = 0.0,
+    vertical: bool = false, back: bool = false,
+}
+fn slice_positioned(es: Es&, c: i64, run: InlineColumns, x: f64, y: f64) -> f64, f64 {
+    let v = run.vertical;
+    let q = es.boxes[c];
+    let all = if v { q.w } else { q.h };
+    let start = if !v { y - run.edge } else if run.back { run.edge - x - all } else { x - run.edge };
+    let first = es.slices.len;
+    var left = 1.0e30; var top = 1.0e30;
+    var right = -1.0e30; var bottom = -1.0e30;
+    for k in run.count {
+        let base = (k as f64) * run.depth;
+        let lo = if k == 0 { start } else { max(start, base) };
+        let hi = if k == run.count - 1 { start + all } else { min(start + all, base + run.depth) };
+        if hi <= lo { continue; }
+        let block_pos = if run.back { run.edge - (hi - base) } else { run.edge + (lo - base) };
+        let shift = (k as f64) * run.pitch;
+        let sx = if v { block_pos } else { x + shift };
+        let sy = if v { y + shift } else { block_pos };
+        let sw = if v { hi - lo } else { q.w };
+        let sh = if v { q.h } else { hi - lo };
+        let off = if run.back { start + all - hi } else { lo - start };
+        es.slices.push(Slice { x: sx, y: sy, w: sw, h: sh, off: off, all: all });
+        left = min(left, sx); top = min(top, sy);
+        right = max(right, sx + sw); bottom = max(bottom, sy + sh);
+    }
+    if es.slices.len == first { return x, y; }
+    for i in first..es.slices.len { es.slices[i].x -= left; es.slices[i].y -= top; }
+    bx_set_sl(es, c, first);
+    bx_set_sl_n(es, c, es.slices.len - first);
+    es.boxes[c].w = right - left; es.boxes[c].h = bottom - top;
+    es.boxes[c].vertical_stack = v;
+    return left, top;
+}
 // CSS Position 3 §2.1: containing block formed by a fragmented inline is the
 // rectangle from the first box's start edge to the last box's end edge.
-fn inline_cb_rect(es: Es&, b: i64) -> Rect {
+fn inline_cb_rect(es: Es&, b: i64, fragment: bool) -> Rect, InlineColumns {
+    var span = InlineColumns {};
     let root = ifc_root(es, b);
     var r = Rect { x: es.boxes[b].ax, y: es.boxes[b].ay, w: 0.0, h: 0.0 };
-    if root < 0 { return r; }
+    if root < 0 { return r, span; }
     var first_i: i64 = -1;
     var last_i: i64 = -1;
     let q = es.boxes[root];
@@ -1681,7 +1726,33 @@ fn inline_cb_rect(es: Es&, b: i64) -> Rect {
         if first_i < 0 { first_i = i; }
         last_i = i;
     }
-    if first_i < 0 { return r; }
+    if first_i < 0 { return r, span; }
+    // Keep the ranges of the first and last lines separate. Fragments in
+    // adjacent columns can have identical physical line coordinates.
+    var first_end: i64 = q.f0 + q.fn_;
+    var last_start: i64 = q.f0;
+    var advance = 0.0;
+    var across = 0.0;
+    if fragment && lb_cr_n(es, q) == 1 && lb_ln_n(es, q) > 0 {
+        let run = es.col_runs[lb_cr(es, q)];
+        var a: i64 = 0; var z: i64 = 0;
+        for i in lb_ln(es, q)..lb_ln(es, q) + lb_ln_n(es, q) {
+            let line = es.col_lines[i];
+            if first_i >= line.f0 && first_i < line.f1 { first_end = line.f1; a = line.column; }
+            if last_i >= line.f0 && last_i < line.f1 { last_start = line.f0; z = line.column; }
+        }
+        if z > a && run.h > 0.0 {
+            let axis = if q.vertical_stack { writing_axis(s_kw(es, q.st, X_WRITING_MODE)) } else { 0 };
+            span.count = z - a + 1;
+            span.depth = run.h;
+            span.pitch = if axis == 2 { -run.pitch } else { run.pitch };
+            span.vertical = q.vertical_stack;
+            span.back = axis < 0;
+            span.edge = if !q.vertical_stack { q.ay + run.y } else if axis < 0 { q.ax + q.w - run.y } else { q.ax + run.y };
+            advance = ((z - a) as f64) * run.h;
+            across = ((z - a) as f64) * span.pitch;
+        }
+    }
     let f0 = es.frags[first_i];
     let f1 = es.frags[last_i];
     let bx = es.boxes[b];
@@ -1691,8 +1762,8 @@ fn inline_cb_rect(es: Es&, b: i64) -> Rect {
     let bb = lb_bb(es, bx);
     if q.vertical_stack {
         let axis = writing_axis(s_kw(es, q.st, X_WRITING_MODE));
-        let x0 = (if axis < 0 { bx.ax + f1.x } else { bx.ax + f0.x }) + bl;
-        let x1 = (if axis < 0 { bx.ax + f0.x + f0.w } else { bx.ax + f1.x + f1.w }) - br;
+        let x0 = (if axis < 0 { bx.ax + f1.x - advance } else { bx.ax + f0.x }) + bl;
+        let x1 = (if axis < 0 { bx.ax + f0.x + f0.w } else { bx.ax + f1.x + f1.w + advance }) - br;
         var f0_t = bx.ay + f0.y;
         var f0_b = f0_t + f0.h;
         var f0_has = f0.h > 0.0;
@@ -1704,22 +1775,23 @@ fn inline_cb_rect(es: Es&, b: i64) -> Rect {
             if f.k != 2 || f.box != b { continue; }
             let fy0 = bx.ay + f.y;
             let fy1 = fy0 + f.h;
-            if abs_f(f.x - f0.x) < 0.01 && f.h > 0.0 {
+            if i < first_end && abs_f(f.x - f0.x) < 0.01 && f.h > 0.0 {
                 if !f0_has { f0_t = fy0; f0_b = fy1; f0_has = true; }
                 else { f0_t = min(f0_t, fy0); f0_b = max(f0_b, fy1); }
             }
-            if abs_f(f.x - f1.x) < 0.01 && f.h > 0.0 {
+            if i >= last_start && abs_f(f.x - f1.x) < 0.01 && f.h > 0.0 {
                 if !f1_has { f1_t = fy0; f1_b = fy1; f1_has = true; }
                 else { f1_t = min(f1_t, fy0); f1_b = max(f1_b, fy1); }
             }
         }
+        f1_t -= across; f1_b -= across;
         let flip = is_rtl(es, root) != (axis == 2);
         let y0 = (if flip { f1_t } else { f0_t }) + bt;
         let y1 = (if flip { f0_b } else { f1_b }) - bb;
-        return Rect { x: x0, y: y0, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) };
+        return Rect { x: x0, y: y0, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) }, span;
     }
     let y0 = bx.ay + f0.y + bt;
-    let y1 = bx.ay + f1.y + f1.h - bb;
+    let y1 = bx.ay + f1.y + f1.h - bb + advance;
     var f0_l = bx.ax + f0.x;
     var f0_r = f0_l + f0.w;
     var f0_has = f0.w > 0.0;
@@ -1731,19 +1803,20 @@ fn inline_cb_rect(es: Es&, b: i64) -> Rect {
         if f.k != 2 || f.box != b { continue; }
         let fx0 = bx.ax + f.x;
         let fx1 = fx0 + f.w;
-        if abs_f(f.y - f0.y) < 0.01 {
+        if i < first_end && abs_f(f.y - f0.y) < 0.01 {
             if f.w > 0.0 {
                 if !f0_has { f0_l = fx0; f0_r = fx1; f0_has = true; }
                 else { f0_l = min(f0_l, fx0); f0_r = max(f0_r, fx1); }
             }
         }
-        if abs_f(f.y - f1.y) < 0.01 {
+        if i >= last_start && abs_f(f.y - f1.y) < 0.01 {
             if f.w > 0.0 {
                 if !f1_has { f1_l = fx0; f1_r = fx1; f1_has = true; }
                 else { f1_l = min(f1_l, fx0); f1_r = max(f1_r, fx1); }
             }
         }
     }
+    f1_l -= across; f1_r -= across;
     var x0 = 0.0;
     var x1 = 0.0;
     if is_rtl(es, root) {
@@ -1753,7 +1826,7 @@ fn inline_cb_rect(es: Es&, b: i64) -> Rect {
         x0 = f0_l + bl;
         x1 = f1_r - br;
     }
-    return Rect { x: x0, y: y0, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) };
+    return Rect { x: x0, y: y0, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) }, span;
 }
 // Document-space bounds of an inline box's fragments.
 fn inline_bounds(es: Es&, b: i64) -> Rect {
@@ -2122,7 +2195,10 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
         let c = es.clips[max(clip, 0)];
         if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { continue; }
         let q = es.boxes[b];
-        if q.anon && q.kind != BX_TEXT { continue; }
+        if q.anon && q.kind != BX_TEXT {
+            if q.kind != BX_BLOCK || q.node < 0 || es.nodes[q.node].box < 0 ||
+                bx_part(es, es.nodes[q.node].box) < 0 { continue; }
+        }
         var n: i64 = q.node;
         var p: i64 = q.parent;
         if inert_at(es, b) || outside_clip_path(es, b, vx + es.doc_sx, vy + es.doc_sy) { continue; }
@@ -2187,6 +2263,30 @@ fn node_rects(es: Es&, n: i64) {
     placed_rects(es, n);
 }
 fn placed_rects(es: Es&, n: i64) { placed_rects_opt(es, n, false); }
+fn inline_part_rects(es: Es&, b: i64) {
+    let x = es.boxes[b];
+    let root = ifc_root(es, b);
+    if root < 0 { return; }
+    let r = es.boxes[root];
+    let mark = es.rect_out.len;
+    var base = -1.0e9;
+    for i in r.f0..r.f0 + r.fn_ {
+        let f = es.frags[i];
+        if f.box != b || (f.k == 3 && x.kind == BX_TEXT) { continue; }
+        let fx = x.ax + f.x - es.doc_sx;
+        let fy = x.ay + f.y - es.doc_sy;
+        if f.k == 1 && es.rect_out.len > mark && abs_f(base - f.base) < 0.001 {
+            // the same line: extend
+            let o = es.rect_out.len - 4;
+            if x.vertical_stack { es.rect_out[o + 3] = fy + f.h - es.rect_out[o + 1]; }
+            else { es.rect_out[o + 2] = fx + f.w - es.rect_out[o]; }
+        } else {
+            es.rect_out.push(fx); es.rect_out.push(fy); es.rect_out.push(f.w); es.rect_out.push(f.h);
+        }
+        base = f.base;
+    }
+    rects_out(es, b, mark);
+}
 fn placed_rects_opt(es: Es&, n: i64, stroke: bool) {
     if n < 0 { return; }
     if es.realms[es.shown].layout_off {
@@ -2209,27 +2309,12 @@ fn placed_rects_opt(es: Es&, n: i64, stroke: bool) {
     }
     let x = es.boxes[b];
     if x.kind == BX_INLINE || x.kind == BX_TEXT || x.kind == BX_BR {
-        let root = ifc_root(es, b);
-        if root < 0 { return; }
-        let r = es.boxes[root];
-        let mark = es.rect_out.len;
-        var base = -1.0e9;
-        for i in r.f0..r.f0 + r.fn_ {
-            let f = es.frags[i];
-            if f.box != b || (f.k == 3 && x.kind == BX_TEXT) { continue; }
-            let fx = x.ax + f.x - es.doc_sx;
-            let fy = x.ay + f.y - es.doc_sy;
-            if f.k == 1 && es.rect_out.len > mark && abs_f(base - f.base) < 0.001 {
-                // the same line: extend
-                let o = es.rect_out.len - 4;
-                if x.vertical_stack { es.rect_out[o + 3] = fy + f.h - es.rect_out[o + 1]; }
-                else { es.rect_out[o + 2] = fx + f.w - es.rect_out[o]; }
-            } else {
-                es.rect_out.push(fx); es.rect_out.push(fy); es.rect_out.push(f.w); es.rect_out.push(f.h);
-            }
-            base = f.base;
+        var part: i64 = b;
+        while part >= 0 {
+            inline_part_rects(es, part);
+            if x.kind != BX_INLINE { break; }
+            part = bx_part(es, part);
         }
-        rects_out(es, b, mark);
         return;
     }
     let mark = es.rect_out.len;
@@ -3208,7 +3293,8 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
             if all_ws { return; }
         }
         let keep = !ws_collapses(es, st);
-        let lines = s_kw(es, st, X_WHITE_SPACE) == W_PRE_LINE;
+        let ws = s_kw(es, st, X_WHITE_SPACE);
+        let lines = ws == W_PRE_LINE || ws == W_BREAKS_NOWRAP;
         let tt = s_kw(es, st, X_TEXT_TRANSFORM);
         let turkic = !es.inner_sel && inner_is_turkic(es, n, t.a_lang, t.a_xml);
         var start = true;
