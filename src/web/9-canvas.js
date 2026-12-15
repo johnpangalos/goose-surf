@@ -359,66 +359,38 @@ const graphemeRanges = text => {
   }
   return out;
 };
-const isRtlCp = cp => (cp >= 0x0590 && cp <= 0x08ff) || (cp >= 0xfb1d && cp <= 0xfdff) || (cp >= 0xfe70 && cp <= 0xfeff) || (cp >= 0x10800 && cp <= 0x10fff) || (cp >= 0x1e800 && cp <= 0x1efff);
-const isLtrCp = cp => (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a) || (cp >= 0x00c0 && cp <= 0x02b8) || (cp >= 0x0370 && cp <= 0x058f);
 const visualLayout = tm => {
   if (tm._vis) return tm._vis;
   const text = tm._text, families = tm._families, font = tm._font, baseRtl = tm._rtl, left = tm._left;
   const grs = graphemeRanges(text);
-  const dirs = [];
-  let override = 0;
-  for (const [s, e] of grs) {
-    const cp = text.codePointAt(s);
-    if (cp === 0x202d) { override = 1; dirs.push(0); continue; }
-    if (cp === 0x202e) { override = -1; dirs.push(0); continue; }
-    if (cp === 0x202c) { override = 0; dirs.push(0); continue; }
-    if (override) dirs.push(override);
-    else if (isRtlCp(cp)) dirs.push(-1);
-    else if (isLtrCp(cp)) dirs.push(1);
-    else dirs.push(0);
+  const metrics = $.textPath(text, families, font, baseRtl);
+  const items = [], order = [];
+  let max = 0, prev = 0;
+  for (const [start, end] of grs) {
+    const level = metrics[2 * start + 1], edge = metrics[2 * end - 2];
+    max = Math.max(max, level);
+    order.push(items.length);
+    items.push({ start, end, text: text.slice(start, end), level, rtl: !!(level & 1), w: edge - prev });
+    prev = edge;
   }
-  const baseDir = baseRtl ? -1 : 1;
-  const levels = dirs.map(d => (d === 0 ? null : d === -1 ? 1 : 0));
-  for (let i = 0; i < levels.length; i++) {
-    if (levels[i] !== null) continue;
-    let prev = baseDir, next = baseDir;
-    for (let j = i - 1; j >= 0; j--) if (dirs[j] !== 0) { prev = dirs[j]; break; }
-    for (let j = i + 1; j < dirs.length; j++) if (dirs[j] !== 0) { next = dirs[j]; break; }
-    const eff = prev === next ? prev : baseDir;
-    levels[i] = eff === -1 ? 1 : 0;
-  }
-  const runs = [];
-  for (let i = 0; i < grs.length; ) {
-    const lv = levels[i];
-    let j = i + 1;
-    while (j < grs.length && levels[j] === lv) j++;
-    runs.push({ lv, startIdx: i, endIdx: j });
-    i = j;
-  }
-  if (baseRtl) runs.reverse();
-  const order = [];
-  for (const r of runs) {
-    if (r.lv === 1) { for (let k = r.endIdx - 1; k >= r.startIdx; k--) order.push(k); }
-    else { for (let k = r.startIdx; k < r.endIdx; k++) order.push(k); }
-  }
-  const items = new Array(grs.length);
-  let pen = -left;
-  for (const r of runs) {
-    const idxs = [];
-    if (r.lv === 1) { for (let k = r.endIdx - 1; k >= r.startIdx; k--) idxs.push(k); }
-    else { for (let k = r.startIdx; k < r.endIdx; k++) idxs.push(k); }
-    let prefix = '', prevW = 0;
-    for (const gi of idxs) {
-      const [s, e] = grs[gi];
-      const sub = text.slice(s, e);
-      prefix += sub;
-      const totW = $.textPath(prefix, families, font, null)[0];
-      const adv = totW - prevW;
-      const m = $.textPath(sub, families, font, null);
-      items[gi] = { start: s, end: e, text: sub, x: pen + prevW, w: adv, m, rtl: r.lv === 1 };
-      prevW = totW;
+  // UAX #9 L2, at grapheme boundaries so a surrogate pair or a
+  // combining sequence cannot be torn apart by visual reordering.
+  for (let level = max; level > 0; --level) {
+    let i = 0;
+    while (i < order.length) {
+      if (items[order[i]].level < level) { ++i; continue; }
+      let j = i;
+      while (i < order.length && items[order[i]].level >= level) ++i;
+      for (let k = i - 1; j < k; ++j, --k) {
+        const a = order[j]; order[j] = order[k]; order[k] = a;
+      }
     }
-    pen += prevW;
+  }
+  let pen = -left;
+  for (const gi of order) {
+    const it = items[gi];
+    it.x = pen;
+    pen += it.w;
   }
   return (tm._vis = { grs, items, order, total: pen + left });
 };
@@ -483,7 +455,7 @@ class TextMetrics {
     for (const gi of vis.order) {
       const it = vis.items[gi];
       if (it.end <= start || it.start >= end) continue;
-      const m = it.m;
+      const m = it.m || (it.m = $.textPath(it.text, d._families, d._font, null));
       if (m[5] > m[3] || m[6] > m[4]) {
         x0 = Math.min(x0, it.x + m[3]);
         x1 = Math.max(x1, it.x + m[5]);

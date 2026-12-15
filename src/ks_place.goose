@@ -2899,6 +2899,7 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
     let mark = es.rect_out.len;
     var base = -1.0e9;
     var after_br: i64 = -1;
+    var reversed = false;
     for i in r.f0..r.f0 + r.fn_ {
         let f = es.frags[i];
         if f.box != b { continue; }
@@ -2918,8 +2919,12 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
         }
         if f.k != 1 || f.d0 + f.dn < lo || f.d0 > hi { continue; }
         if (f.d0 + f.dn == lo || f.d0 == hi) && lo != hi { continue; }
-        let a = max(0, min(f.n as i64, lo - (f.d0 as i64)));
-        let z = max(a, min(f.n as i64, hi - (f.d0 as i64)));
+        var a = max(0, min(f.n as i64, lo - (f.d0 as i64)));
+        var z = max(a, min(f.n as i64, hi - (f.d0 as i64)));
+        // Include the complete character even for a collapsed DOM range
+        // between its two code units. Reversed runs store visual order.
+        if inside_pair(es, f.s, if f.rev { f.n - a } else { a }, f.n) { a -= 1; }
+        if inside_pair(es, f.s, if f.rev { f.n - z } else { z }, f.n) { z += 1; }
         let orient = if x.vertical_stack { run_orientation(es, x.st) } else { -1 };
         var xa = line_prefix(es, orient, face, fs, sp, f.s, a, f.n);
         var xz = line_prefix(es, orient, face, fs, sp, f.s, z, f.n);
@@ -2928,6 +2933,7 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
             xa = extent - line_width(es, orient, face, fs, sp, f.s + f.n - a, a);
             xz = extent - line_width(es, orient, face, fs, sp, f.s + f.n - z, z);
         }
+        if a == f.n && f.dn >= f.n { xa = if f.rev { 0.0 } else { extent }; }
         if z == f.n && f.dn >= f.n { xz = if f.rev { 0.0 } else { extent }; }
         if x.vertical_stack && s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_LR {
             xa = extent - xa; xz = extent - xz;
@@ -2936,7 +2942,7 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
         let w = max(0.0, xz - xa);
         let fx = x.ax + f.x - es.doc_sx;
         let fy = x.ay + f.y - es.doc_sy;
-        if es.rect_out.len > mark && abs_f(base - f.base) < 0.001 {
+        if es.rect_out.len > mark && abs_f(base - f.base) < 0.001 && reversed == f.rev {
             let o = es.rect_out.len - 4;
             if x.vertical_stack {
                 let far = max(es.rect_out[o + 1] + es.rect_out[o + 3], fy + xz);
@@ -2944,11 +2950,12 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
                 es.rect_out[o + 3] = far - es.rect_out[o + 1];
             }
             else { es.rect_out[o + 2] = fx + xz - es.rect_out[o]; }
-        } else if !(lo == hi && es.rect_out.len > mark) {
+        } else if !(lo == hi && es.rect_out.len > mark && abs_f(base - f.base) >= 0.001) {
             if x.vertical_stack { es.rect_out.push(fx); es.rect_out.push(fy + xa); es.rect_out.push(f.w); es.rect_out.push(w); }
             else { es.rect_out.push(fx + xa); es.rect_out.push(fy); es.rect_out.push(w); es.rect_out.push(f.h); }
         }
         base = f.base;
+        reversed = f.rev;
     }
     if lo == hi && es.rect_out.len == mark && after_br >= 0 {
         let f = es.frags[after_br];
@@ -2989,7 +2996,11 @@ fn caret_in(es: Es&, st: i64, lo: i64, n: i64, x: f64) -> i64 {
         var before = 0.0;
         var after = line_prefix(es,orient,face,fs,sp,lo,n,n);
         while z > a+1 {
-            let mid = (a+z)/2;
+            var mid = (a+z)/2;
+            if inside_pair(es, lo, mid, n) {
+                if mid + 1 < z { mid += 1; }
+                else { break; }
+            }
             let edge = line_prefix(es,orient,face,fs,sp,lo,mid,n);
             if edge <= x { a = mid; before = edge; }
             else { z = mid; after = edge; }
@@ -2997,10 +3008,13 @@ fn caret_in(es: Es&, st: i64, lo: i64, n: i64, x: f64) -> i64 {
         return if x <= (before+after)/2.0 { a } else { z };
     }
     var was = 0.0;
+    var prev: i64 = 0;
     for i in n {
+        if inside_pair(es, lo, i + 1, n) { continue; }
         let now = line_prefix(es, orient, face, fs, sp, lo, i + 1, n);
-        if x <= (was + now) / 2.0 { return i; }
+        if x <= (was + now) / 2.0 { return prev; }
         was = now;
+        prev = i + 1;
     }
     return n;
 }
@@ -3049,7 +3063,11 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
     let q = es.boxes[f.box];
     var at: i64 = 0;
     if q.vertical_stack && s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR { into = f.h - into; }
-    if f.rev { at = f.n - caret_in(es, q.st, f.s, f.n, into); } else { at = caret_in(es, q.st, f.s, f.n, into); }
+    if f.n == 1 {
+        let half = (if q.vertical_stack { f.h } else { f.w }) * 0.5;
+        at = if (into > half) != f.rev { 1 } else { 0 };
+    }
+    else if f.rev { at = f.n - caret_in(es, q.st, f.s, f.n, into); } else { at = caret_in(es, q.st, f.s, f.n, into); }
     return q.node, f.d0 + min(at, f.dn);
 }
 // Build the same transient run for painting, measuring and locating a

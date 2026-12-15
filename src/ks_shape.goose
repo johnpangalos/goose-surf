@@ -57,13 +57,25 @@ fn face_for(es: Es&, face: i64, cp: i64) -> i64 {
     es.shown_by.insert(key, to);
     return to;
 }
+// Offsets are UTF-16 code units. A boundary inside a supplementary
+// character is a valid DOM offset, but never a separate glyph or caret.
+fn inside_pair(es: const Es&, lo: i64, pos: i64, n: i64) -> bool {
+    if pos <= 0 || pos >= n { return false; }
+    let a = es.ltext[lo + pos - 1] as i64;
+    if a < 0xD800 || a >= 0xDC00 { return false; }
+    let b = es.ltext[lo + pos] as i64;
+    return b >= 0xDC00 && b < 0xE000;
+}
 // What's next of the text es.ltext[at..end]: the face that shows it, its
 // glyph, how much of the text that is, and its first character. `join`:
 // letters may make one shape.
 fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i64, i64 {
     var c = es.ltext[at] as i64;
     var used: i64 = 1;
-    if c >= 0xD800 && c < 0xDC00 && at + 1 < end { c = ((c - 0xD800) << 10) + ((es.ltext[at + 1] as i64) - 0xDC00) + 0x10000; used = 2; }
+    if c >= 0xD800 && c < 0xDC00 && inside_pair(es, at, 1, end - at) {
+        c = ((c - 0xD800) << 10) + ((es.ltext[at + 1] as i64) - 0xDC00) + 0x10000;
+        used = 2;
+    }
     if es.hosted && (c >= 0x203C || at + used < end && (es.ltext[at + used] as i64 == 0xFE0F || es.ltext[at + used] as i64 == 0x20E3)) {
         let n = emoji_span(es.ltext[at..end], 0);
         if n > 0 {
@@ -122,6 +134,11 @@ fn wide_kind(c: i64) -> i64 {
     if c == 0xFF09 || c == 0xFF0C || c == 0xFF0E || c == 0xFF3D || c == 0xFF5D || c == 0xFF60 { return 2; }
     return 0;
 }
+// Adjacent full-width punctuation shares one half-em of side bearing.
+fn shared_bearing(es: Es&, face: i64, a: i64, b: i64) -> bool {
+    return a >= 0x3001 && b >= 0x3001 && wide_mark(a, b) &&
+        char_adv(es, face, a) >= 1.0 && char_adv(es, face, b) >= 1.0;
+}
 // Position the next glyph on the same pixel grid used by advances.
 fn pair_px(es: Es&, face: i64, l: i64, r: i64, size: f64) -> f64 {
     let k = pair_em(es, face, l, r) * size;
@@ -141,9 +158,7 @@ fn pair_of(es: Es&, face: i64, a: i64, b: i64, size: f64) -> f64 {
     }
     let s = face_for(es, face, a);
     if face_for(es, face, b) != s { return 0.0; }
-    // A half-width punctuation glyph has no spare half-em to remove.
-    if a >= 0x3001 && b >= 0x3001 && wide_mark(a, b) &&
-            char_adv(es, s, a) >= 1.0 && char_adv(es, s, b) >= 1.0 { return -0.5 * size; }
+    if shared_bearing(es, s, a, b) { return -0.5 * size; }
     let l = face_gid(es, s, a);
     let r = face_gid(es, s, b);
     return pair_px(es, s, l, r, size);

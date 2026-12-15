@@ -1178,7 +1178,7 @@ fn draw_text_background(es: Es&, b: i64, s: const Shape&, r: Rect, color: i64) {
         if p < 0 { continue; }
         let q = es.boxes[f.box];
         es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
-        draw_text(es, q.st, f.s, f.n, q.ax + f.x, q.ay + f.base, 255, 1.0, 0.0);
+        draw_text(es, q.st, f.s, f.n, text_ink_x(es, f, q.st, q.ax + f.x), q.ay + f.base, 255, 1.0, 0.0);
     }
     layer_close(es, v2);
     for i in w * h { let a = es.la[es.la_at + i] as f64; let k = es.lay[i * 4 + 3] as f64; es.la[es.la_at + i] = (a * k / 255.0 + 0.5) as! u8; }

@@ -659,7 +659,7 @@ struct LBox {
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct HighlightSpan { pe: i64, lo: i64, hi: i64, next: i64 }
 struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false }
-struct Frag { k: u8, box: i32, st: i32 = -1, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
+struct Frag { k: u8, box: i32, st: i32 = -1, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false, trim_start: bool = false }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
 struct ColLine { column: i64 = 0, y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
 struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
@@ -677,7 +677,7 @@ struct ColUnit { y0: f64, y1: f64, forced: bool, soft: bool }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
 struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
-struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false }
+struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false }
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 // Print-only data, indexed by layout box while composing a PDF.
 struct PageBox { start: f64 = 0.0, end: f64 = 0.0, band: i64 = -1, group: i64 = -1 }

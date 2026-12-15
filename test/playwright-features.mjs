@@ -9037,6 +9037,26 @@ fghij</textarea>`);
             outer.offsetNode === document.body, outer.offset, controls];
   });
   assert.deepEqual(result,[true,true,true,2,true,0,[[true,2,true,true,true],[true,8,true,true,true]]]);
+
+  // A DOM range may split a surrogate pair, but its rectangle still
+  // covers the glyph. Clicking either half must land outside the pair.
+  await page.setContent('<!doctype html><p style="font:20px sans-serif;white-space:pre"></p>');
+  const pairs = await page.evaluate(() => {
+    const p = document.querySelector('p');
+    return ['🎶', 'aaaaaaaaaaaa🎶bbbbbbbbbbbb'].map(text => {
+      p.textContent = text;
+      const start = text.indexOf('🎶'), r = new Range();
+      r.setStart(p.firstChild, start);
+      r.setEnd(p.firstChild, start + 2);
+      const box = r.getBoundingClientRect();
+      r.setEnd(p.firstChild, start + 1);
+      const half = r.getBoundingClientRect();
+      const hit = f => document.caretPositionFromPoint(
+        box.x + f * box.width, box.y + box.height / 2).offset - start;
+      return [box.width > 0, half.x === box.x, half.width === box.width, hit(.25), hit(.75)];
+    });
+  });
+  assert.deepEqual(pairs, [[true,true,true,0,2],[true,true,true,0,2]]);
 };
 
 T.keyframeIndex = async ({page}) => {

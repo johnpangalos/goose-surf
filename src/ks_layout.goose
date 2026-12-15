@@ -3056,15 +3056,18 @@ fn kern_items(es: Es&, mark: i64) {
     for j in mark..es.items.len {
         let it = es.items[j];
         if it.k == IT_WORD || it.k == IT_SPACE {
-            if last >= 0 && bx_part(es, es.items[last].box) != it.box && it.n > 0 && it.lv == es.items[last].lv && it.lv % 2 == 0 {
+            if last >= 0 && bx_part(es, es.items[last].box) != it.box && it.n > 0 && it.lv == es.items[last].lv {
                 let was = es.items[last];
                 let st = es.boxes[it.box].st;
                 let sw = es.boxes[was.box].st;
                 let face = if !es.feats_used { style_face_plain(es, st) } else { style_face(es, st) };
                 let a = es.ltext[was.s + was.n - 1] as i64;
                 let b2 = es.ltext[it.s] as i64;
-                var skip = false;
-                if a < 128 && b2 < 128 && face >= 0 && face < ascii_faces.len && ascii_faces[face].state == 1 {
+                // RTL text has already been mirrored, but the items
+                // remain in logical order until the line is broken.
+                let rtl = it.lv % 2 != 0;
+                var skip = rtl && !(a >= 0x3001 && b2 >= 0x3001 && wide_mark(b2, a));
+                if !skip && a < 128 && b2 < 128 && face >= 0 && face < ascii_faces.len && ascii_faces[face].state == 1 {
                     if es.faces[face].nokern { skip = true; }
                     else {
                         let has_l = if a < 64 { (ascii_faces[face].lk0 & (1 << a)) != 0 } else { (ascii_faces[face].lk1 & (1 << (a - 64))) != 0 };
@@ -3077,10 +3080,17 @@ fn kern_items(es: Es&, mark: i64) {
                             orient == 0 && (vertical_kind(a) != 0 || vertical_kind(b2) != 0) { skip = true; }
                 }
                 if !skip && (st == sw || face == style_face(es, sw) && s_fs(es, st) == s_fs(es, sw)) {
-                    let k = pair_of(es, face, a, b2, font_size(s_fs(es, st)));
+                    let size = font_size(s_fs(es, st));
+                    let k = if rtl { pair_of(es, face, b2, a, size) } else { pair_of(es, face, a, b2, size) };
                     // with a space the space takes it, which goes at the end of a line
                     var to = last;
-                    if it.k == IT_SPACE { to = j; }
+                    if it.k == IT_SPACE || rtl { to = j; }
+                    // An opening mark loses its leading bearing. Keep
+                    // the preceding glyph's full hit and selection area.
+                    if !rtl && k < 0.0 && b2 >= 0x3001 && wide_kind(b2) == 1 && wide_mark(a, b2) && es.axis_box < 0 {
+                        to = j;
+                        es.items[j].trim_start = true;
+                    }
                     if k != 0.0 { es.items[to].w += k; }
                 }
             }
@@ -3147,11 +3157,14 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     return h;
 }
+fn text_ink_x(es: const Es&, f: Frag, st: i64, x: f64) -> f64 {
+    return if f.trim_start { x - 0.5 * font_size(s_fs(es, st)) } else { x };
+}
 fn push_text_frag(es: Es&, lf: i64, it: LItem, fx: f64, fy: f64, fh: f64, fbase: f64, allow_merge: bool) {
-    if allow_merge && es.frags.len > lf && it.tab == 0.0 && !it.rev && it.n > 0 && it.n == it.dn {
+    if allow_merge && es.frags.len > lf && !it.trim_start && it.tab == 0.0 && !it.rev && it.n > 0 && it.n == it.dn {
         let last = es.frags.len - 1;
         let prev = es.frags[last];
-        if prev.k == 1 && prev.box == it.box && !prev.rev && prev.n > 0 && prev.n == prev.dn &&
+        if prev.k == 1 && prev.box == it.box && !prev.trim_start && !prev.rev && prev.n > 0 && prev.n == prev.dn &&
             prev.y == fy && prev.h == fh && prev.base == fbase &&
             prev.s + prev.n == it.s && prev.d0 + prev.dn == it.d0 &&
             abs_f((prev.x + prev.w) - fx) < 1.0e-6 &&
@@ -3170,7 +3183,7 @@ fn push_text_frag(es: Es&, lf: i64, it: LItem, fx: f64, fy: f64, fh: f64, fbase:
             }
         }
     }
-    es.frags.push(Frag { k: 1, box: it.box as i32, x: fx, y: fy, w: it.w, h: fh, base: fbase, s: it.s as i32, n: it.n as i32, d0: it.d0 as i32, dn: it.dn as i32, rev: it.rev });
+    es.frags.push(Frag { k: 1, box: it.box as i32, x: fx, y: fy, w: it.w, h: fh, base: fbase, s: it.s as i32, n: it.n as i32, d0: it.d0 as i32, dn: it.dn as i32, rev: it.rev, trim_start: it.trim_start });
 }
 // Does the line stay at the same origin and keep the same contents
 // whenever its border box has room for every item? Invoked only for
@@ -3703,7 +3716,7 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
             ta = face_asc(es, tf, tfs);
             td = face_desc(es, tf, tfs);
         }
-        es.frags.push(Frag { k: 1, box: it.box as i32, x: x0 + cx, y: y0 + ln.base + shift - ta, w: it.w, h: ta + td, base: y0 + ln.base + shift, s: it.s as i32, n: it.n as i32, d0: it.d0 as i32, dn: it.dn as i32, rev: it.rev });
+        es.frags.push(Frag { k: 1, box: it.box as i32, x: x0 + cx, y: y0 + ln.base + shift - ta, w: it.w, h: ta + td, base: y0 + ln.base + shift, s: it.s as i32, n: it.n as i32, d0: it.d0 as i32, dn: it.dn as i32, rev: it.rev, trim_start: it.trim_start });
     }
     else if it.k == IT_ATOM {
         let up, _dn, full = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);

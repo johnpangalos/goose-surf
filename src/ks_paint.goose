@@ -2028,7 +2028,7 @@ fn draw_oriented_run(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64) {
         let start = if s_kw(es, st, X_WRITING_MODE) == W_SIDEWAYS_LR { y + f.h } else { y };
         draw_glyph_run(es, st, f.s, f.n, start, x, color, 1.0, 0.0, true);
     } else {
-        draw_text(es, st, f.s, f.n, x, y, color, 1.0, 0.0);
+        draw_text(es, st, f.s, f.n, text_ink_x(es, f, st, x), y, color, 1.0, 0.0);
     }
 }
 fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64) {
@@ -2134,7 +2134,7 @@ fn paint_item(es: Es&, d: DItem) {
         if es.record_spans && sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { es.span_failed = true; return; }
         draw_text_shadows(es, f, x, q.ay + f.base);
         draw_lines(es, d.f, x, false);
-        draw_text(es, text_st, f.s, f.n, x, q.ay + f.base, text_col, 1.0, 0.0);
+        draw_text(es, text_st, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, 1.0, 0.0);
         draw_lines(es, d.f, x, true);
         return;
     }

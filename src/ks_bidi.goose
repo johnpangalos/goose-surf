@@ -176,6 +176,8 @@ fn bidi_piece(es: Es&, it: LItem, at: i64, k: i64, n: i64, lv: i64, pl: i64) {
     var q = it;
     q.lv = lv;
     q.pl = pl;
+    // Keep an interword space in the same selection run as its words.
+    if it.k == IT_SPACE { q.rev = lv % 2 == 1; }
     if it.k == IT_WORD {
         q.s = it.s + k;
         if n != it.n {
@@ -511,18 +513,24 @@ fn bidi_reorder(es: Es&) {
         lv -= 1;
     }
 }
-// Put the characters es.ltext[lo..lo+n], a line of their own, in the order
-// they're drawn. Does it read from right to left?
-fn bidi_text(es: Es&, lo: i64, n: i64, rtl: bool, plain: bool) -> bool {
-    var need = rtl;
-    for i in n { if unit_is_bidi(es.ltext[lo + i] as i64) { need = true; break; } }
-    if !need { es.bd_v.clear(); return false; }
+// Resolve embedding levels without reordering or modifying the source.
+// Canvas needs the logical offsets for its TextMetrics methods.
+fn text_levels(es: Es&, lo: i64, n: i64, rtl: bool, plain: bool) -> i64 {
     es.bd_c.clear(); es.bd_t.clear(); es.bd_w.clear(); es.bd_l.clear(); es.bd_m.clear(); es.bd_i.clear();
     for i in n { let t = unit_class(es, lo + i); bidi_add(es, es.ltext[lo + i] as i64, t, i); }
     bidi_match(es);
     var pl = css_yes(rtl);
     if plain { let d = bidi_first(es, 0, n); if d >= 0 { pl = d; } else { pl = 0; } }
     bidi_levels(es, pl);
+    return pl;
+}
+// Put the characters es.ltext[lo..lo+n], a line of their own, in the order
+// they're drawn. Does it read from right to left?
+fn bidi_text(es: Es&, lo: i64, n: i64, rtl: bool, plain: bool) -> bool {
+    var need = rtl;
+    for i in n { if unit_is_bidi(es.ltext[lo + i] as i64) { need = true; break; } }
+    if !need { es.bd_v.clear(); return false; }
+    let pl = text_levels(es, lo, n, rtl, plain);
     es.bd_v.clear(); es.bd_k.clear();
     for i in n { let l = es.bd_l[i]; es.bd_v.push(i); es.bd_k.push(l); }
     var z = n;

@@ -5,6 +5,7 @@
 // draws a line, 2 and 3 curves with one and two control points, 4 closes.
 import ks_paint;
 import ks_svg;
+import ks_bidi;
 
 const CV_SOLID: i64 = 0;
 const CV_LINEAR: i64 = 1;
@@ -814,12 +815,18 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
     let s = es.strs[text];
     var pen = 0.0;
     var prev: i64 = -1;
+    var prev_cp: i64 = -1;
     var pf: i64 = -1;
     let lo = es.ltext.len;
     for j in s.len { es.ltext.push(es.units[s.start + j]); }
+    // A boolean requests logical UTF-16 advances and embedding levels.
+    // Skip glyph outlines for position queries, even on very long runs.
+    let measure = matrix.k == VK_BOOL;
+    if measure && s.len > 0 { let _pl = text_levels(es, lo, s.len, matrix.r != 0, false); }
     var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
     var i: i64 = 0;
     while i < s.len {
+        let before = pen;
         var gsize = size;
         var small_c: i64 = -1;
         let u0 = es.ltext[lo + i] as i64;
@@ -840,11 +847,15 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
         }
         i += used;
         let k = gsize / es.faces[shown].upem;
-        if !nokern && prev >= 0 && pf == shown && gsize == size { pen += pair_px(es, shown, prev, g, size); }
+        if prev >= 0 && pf == shown && gsize == size {
+            if shared_bearing(es, shown, prev_cp, c) { pen -= 0.5 * size; }
+            else if !nokern { pen += pair_px(es, shown, prev, g, size); }
+        }
+        prev_cp = c;
         prev = if gsize == size { g } else { -1 };
         pf = shown;
         es.segs.clear();
-        if g != 0 && c != 32 {
+        if !measure && g != 0 && c != 32 {
             if mn == 6 {
                 let a = es.cv_num[mf]; let b = es.cv_num[mf + 1]; let cc = es.cv_num[mf + 2]; let d = es.cv_num[mf + 3];
                 glyph_outline(es, shown, g, a * k, b * k, -cc * k, -d * k, a * pen + es.cv_num[mf + 4], b * pen + es.cv_num[mf + 5], 0);
@@ -865,9 +876,18 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
         }
         pen += adv_px(es, shown, g, c, gsize) + sp;
         if c == 32 { pen += wsp; }
+        if measure {
+            // Share a ligature's advance among its characters. The
+            // caller only consumes boundaries of whole graphemes.
+            for u in used {
+                let edge = if u + 1 == used { pen } else { before + (pen - before) * ((u + 1) as f64) / (used as f64) };
+                el_push(es, l, v_num(edge));
+                el_push(es, l, v_int(es.bd_l[i - used + u]));
+            }
+        }
     }
     es.ltext.resize(lo);
-    if mn == 6 { return l; }
+    if measure || mn == 6 { return l; }
     if x1 < x0 { x0 = 0.0; y0 = 0.0; x1 = 0.0; y1 = 0.0; }
     let f = es.faces[face];
     let hang = if f.has_hang { f.base_hang * size / f.upem } else { f.asc * 0.8 * size / f.upem };
