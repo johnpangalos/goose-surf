@@ -9421,6 +9421,318 @@ T.inspectorGeometryAndOverlay = async ({ page, context }) => {
   } finally { await c.detach(); }
 };
 
+T.isolatedWorlds = async ({ page, context }) => {
+  await page.setContent('<div id="box">hi</div>');
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('Page.enable');
+    await c.send('Runtime.enable');
+    const { frameTree } = await c.send('Page.getFrameTree');
+    const frameId = frameTree.frame.id;
+    const { executionContextId: alpha } = await c.send('Page.createIsolatedWorld', { frameId, worldName: 'alpha' });
+    const { executionContextId: beta } = await c.send('Page.createIsolatedWorld', { frameId, worldName: 'beta' });
+    assert.notEqual(alpha, beta);
+    const ev = async (expression, contextId) => {
+      const r = await c.send('Runtime.evaluate', { expression, ...(contextId ? { contextId } : {}), returnByValue: true });
+      assert.ok(!r.exceptionDetails, r.exceptionDetails?.exception?.description);
+      return r.result.value;
+    };
+    // Global lexical (let/const), global properties, and DOM expandos must stay isolated across main, alpha, and beta.
+    await ev('let secret = "main"; const tag = "M"; window.shared = "main-w"; document.getElementById("box")._k = "main-exp";');
+    await ev('let secret = "alpha"; const tag = "A"; window.shared = "alpha-w"; document.getElementById("box")._k = "alpha-exp";', alpha);
+    await ev('let secret = "beta"; const tag = "B"; window.shared = "beta-w"; document.getElementById("box")._k = "beta-exp";', beta);
+    assert.deepEqual(await ev('[secret, tag, window.shared, document.getElementById("box")._k]'), ['main', 'M', 'main-w', 'main-exp']);
+    assert.deepEqual(await ev('[secret, tag, window.shared, document.getElementById("box")._k]', alpha), ['alpha', 'A', 'alpha-w', 'alpha-exp']);
+    assert.deepEqual(await ev('[secret, tag, window.shared, document.getElementById("box")._k]', beta), ['beta', 'B', 'beta-w', 'beta-exp']);
+
+    // Per-world bindings must not overwrite each other.
+    const calls = [];
+    c.on('Runtime.bindingCalled', e => calls.push([e.name, e.payload, e.executionContextId]));
+    await c.send('Runtime.addBinding', { name: 'report', executionContextName: 'alpha' });
+    await c.send('Runtime.addBinding', { name: 'report', executionContextName: 'beta' });
+    await ev('report("from-alpha")', alpha);
+    await ev('report("from-beta")', beta);
+    assert.equal(await ev('typeof report'), 'undefined');
+    assert.deepEqual(calls, [['report', 'from-alpha', alpha], ['report', 'from-beta', beta]]);
+
+    // Per-world init scripts run only in their named world after navigation.
+    await c.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.initTag = "A-init";', worldName: 'alpha' });
+    await c.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.initTag = "B-init";', worldName: 'beta' });
+    await page.goto(base + '/app');
+    const { frameTree: ft2 } = await c.send('Page.getFrameTree');
+    const { executionContextId: alpha2 } = await c.send('Page.createIsolatedWorld', { frameId: ft2.frame.id, worldName: 'alpha' });
+    const { executionContextId: beta2 } = await c.send('Page.createIsolatedWorld', { frameId: ft2.frame.id, worldName: 'beta' });
+    assert.equal(await ev('typeof window.initTag'), 'undefined');
+    assert.equal(await ev('window.initTag', alpha2), 'A-init');
+    assert.equal(await ev('window.initTag', beta2), 'B-init');
+  } finally { await c.detach(); }
+};
+
+T.debuggerBreakpointsAndStepping = async ({ page, context }) => {
+  const dbg = await context.newCDPSession(page);
+  const runner = await context.newCDPSession(page);
+  try {
+    await dbg.send('Debugger.enable');
+    const vendorSrc = 'function vendorWrap(fn) {\n  return fn();\n}\n//# sourceURL=vendor-lib.js';
+    const appSrc = [
+      'function helper(x) {',
+      '  let y = x + 1;',
+      '  return y * 2;',
+      '}',
+      'function runLoop() {',
+      '  let sum = 0;',
+      '  for (let i = 0; i < 5; i++) {',
+      '    sum += i;',
+      '  }',
+      '  let v = vendorWrap(() => helper(sum));',
+      '  return v;',
+      '}',
+      '//# sourceURL=step-test.js',
+    ].join('\n');
+    const parsed = new Map();
+    const waitScript = url => new Promise(resolve => {
+      if (parsed.has(url)) return resolve(parsed.get(url));
+      const onP = e => { if (e.url) parsed.set(e.url, e); if (e.url === url) { dbg.off('Debugger.scriptParsed', onP); resolve(e); } };
+      dbg.on('Debugger.scriptParsed', onP);
+    });
+    const vendorP = waitScript('vendor-lib.js');
+    const appP = waitScript('step-test.js');
+    await runner.send('Runtime.evaluate', { expression: vendorSrc });
+    await runner.send('Runtime.evaluate', { expression: appSrc });
+    await vendorP;
+    const appScript = await appP;
+    assert.ok(appScript, 'step-test.js not reported via scriptParsed');
+
+    // getPossibleBreakpoints returns executable locations.
+    const possible = await dbg.send('Debugger.getPossibleBreakpoints', {
+      start: { scriptId: appScript.scriptId, lineNumber: 0, columnNumber: 0 },
+      end: { scriptId: appScript.scriptId, lineNumber: 12, columnNumber: 0 },
+    });
+    assert.ok(possible.locations.length >= 4);
+
+    // Conditional breakpoint inside loop stops only when i === 3.
+    const condBp = await dbg.send('Debugger.setBreakpointByUrl', {
+      url: 'step-test.js', lineNumber: 7, condition: 'i === 3',
+    });
+    assert.ok(condBp.locations.length >= 1);
+    const waitPause = () => new Promise(r => dbg.once('Debugger.paused', r));
+    let pauseP = waitPause();
+    let evalP = runner.send('Runtime.evaluate', { expression: 'runLoop()', returnByValue: true });
+    let ev = await pauseP;
+    assert.ok(ev.hitBreakpoints.includes(condBp.breakpointId));
+    assert.equal(ev.callFrames[0].location.lineNumber, 7);
+    const iVal = await dbg.send('Debugger.evaluateOnCallFrame', { callFrameId: ev.callFrames[0].callFrameId, expression: 'i', returnByValue: true });
+    assert.equal(iVal.result.value, 3);
+
+    // Remove conditional breakpoint and step over to line 9, then stepInto skipping blackboxed vendor-lib.js!
+    await dbg.send('Debugger.removeBreakpoint', { breakpointId: condBp.breakpointId });
+    await dbg.send('Debugger.setBlackboxPatterns', { patterns: ['vendor-lib\\.js$'], skipAnonymous: true });
+    const line9Bp = await dbg.send('Debugger.setBreakpoint', { location: { scriptId: appScript.scriptId, lineNumber: 9, columnNumber: 0 } });
+    pauseP = waitPause();
+    await dbg.send('Debugger.resume');
+    ev = await pauseP;
+    assert.equal(ev.callFrames[0].location.lineNumber, 9);
+    await dbg.send('Debugger.removeBreakpoint', { breakpointId: line9Bp.breakpointId });
+
+    // stepInto on vendorWrap(() => helper(sum)) skips vendor-lib.js and enters helper or callback in step-test.js.
+    for (let s = 0; s < 6; s++) {
+      if (ev.callFrames[0].functionName === 'helper') break;
+      pauseP = waitPause();
+      await dbg.send('Debugger.stepInto');
+      ev = await pauseP;
+      assert.notEqual(ev.callFrames[0].url, 'vendor-lib.js');
+    }
+    assert.equal(ev.callFrames[0].functionName, 'helper');
+    // stepOut leaves helper back to runLoop/arrow.
+    pauseP = waitPause();
+    await dbg.send('Debugger.stepOut');
+    ev = await pauseP;
+    assert.notEqual(ev.callFrames[0].functionName, 'helper');
+    await dbg.send('Debugger.resume');
+    assert.equal((await evalP).result.value, 22);
+
+    // Debugger.pause stops at the next script statement (clear skipAnonymous first).
+    await dbg.send('Debugger.setBlackboxPatterns', { patterns: [], skipAnonymous: false });
+    await dbg.send('Debugger.pause');
+    pauseP = waitPause();
+    const p2 = runner.send('Runtime.evaluate', { expression: 'let q = 99; q + 1;', returnByValue: true });
+    ev = await pauseP;
+    assert.ok(ev.callFrames.length >= 1);
+    await dbg.send('Debugger.resume');
+    assert.equal((await p2).result.value, 100);
+  } finally {
+    await dbg.detach().catch(() => {});
+    await runner.detach().catch(() => {});
+  }
+};
+
+T.debuggerScopesAndEval = async ({ page, context }) => {
+  const dbg = await context.newCDPSession(page);
+  const dbg2 = await context.newCDPSession(page);
+  const runner = await context.newCDPSession(page);
+  try {
+    await dbg.send('Debugger.enable');
+    const code = [
+      'let topLet = 5;',
+      'function outer(a) {',
+      '  let captured = 10;',
+      '  function inner(b) {',
+      '    let localVar = a + b;',
+      '    {',
+      '      let blockVar = 3;',
+      '      debugger;',
+      '      return localVar + captured + blockVar + topLet + this.extra;',
+      '    }',
+      '  }',
+      '  return inner.call({ extra: 1 }, 4);',
+      '}',
+      'outer(2);',
+      '//# sourceURL=scopes.js',
+    ].join('\n');
+    const waitPause = c => new Promise(r => c.once('Debugger.paused', r));
+    const p1 = waitPause(dbg);
+    const evalP = runner.send('Runtime.evaluate', { expression: code, returnByValue: true });
+    const ev = await p1;
+    const top = ev.callFrames[0];
+    assert.equal(top.functionName, 'inner');
+    assert.ok(top.this.objectId, 'expected remote objectId for this');
+    const scopes = top.scopeChain;
+    const blockIdx = scopes.findIndex(s => s.type === 'block');
+    const localIdx = scopes.findIndex(s => s.type === 'local');
+    const closureIdx = scopes.findIndex(s => s.type === 'closure');
+    assert.ok(blockIdx >= 0 && localIdx >= 0 && closureIdx >= 0, `unexpected scopes: ${scopes.map(s => s.type)}`);
+
+    const propsOf = async objId => {
+      const { result } = await dbg.send('Runtime.getProperties', { objectId: objId });
+      return Object.fromEntries(result.map(p => [p.name, p.value?.value]));
+    };
+    assert.equal((await propsOf(scopes[blockIdx].object.objectId)).blockVar, 3);
+    assert.equal((await propsOf(scopes[localIdx].object.objectId)).localVar, 6);
+    assert.equal((await propsOf(scopes[closureIdx].object.objectId)).captured, 10);
+    assert.equal((await propsOf(top.this.objectId)).extra, 1);
+
+    // evaluateOnCallFrame on top frame and caller frame.
+    const rTop = await dbg.send('Debugger.evaluateOnCallFrame', {
+      callFrameId: top.callFrameId, expression: 'localVar + captured + blockVar + this.extra', returnByValue: true,
+    });
+    assert.equal(rTop.result.value, 20);
+    const caller = ev.callFrames.find(f => f.functionName === 'outer');
+    assert.ok(caller);
+    const rCaller = await dbg.send('Debugger.evaluateOnCallFrame', {
+      callFrameId: caller.callFrameId, expression: 'a + captured', returnByValue: true,
+    });
+    assert.equal(rCaller.result.value, 12);
+
+    // setVariableValue mutates live local & closure variables!
+    await dbg.send('Debugger.setVariableValue', {
+      callFrameId: top.callFrameId, scopeNumber: localIdx, variableName: 'localVar', newValue: { value: 100 },
+    });
+    await dbg.send('Debugger.setVariableValue', {
+      callFrameId: top.callFrameId, scopeNumber: closureIdx, variableName: 'captured', newValue: { value: 20 },
+    });
+
+    // Late second client enabling Debugger while paused joins and holds pause when first detaches.
+    const latePause = waitPause(dbg2);
+    await dbg2.send('Debugger.enable');
+    if (!real) {
+      const ev2 = await latePause;
+      assert.equal(ev2.callFrames[0].functionName, 'inner');
+      await dbg.detach();
+      await dbg2.send('Debugger.resume');
+    } else {
+      await dbg.send('Debugger.resume');
+      await dbg.detach();
+    }
+    // 100 (localVar) + 20 (captured) + 3 (blockVar) + 5 (topLet) + 1 (this.extra) = 129
+    assert.equal((await evalP).result.value, 129);
+
+    // Explicit Promise.reject pauses under uncaught exception pause mode.
+    await dbg2.send('Debugger.setPauseOnExceptions', { state: 'uncaught' });
+    const rejPause = waitPause(dbg2);
+    const rejEval = runner.send('Runtime.evaluate', { expression: 'Promise.reject(new Error("explicit-rej")); 0' });
+    const rejEv = await rejPause;
+    assert.equal(rejEv.reason, 'promiseRejection');
+    assert.match(rejEv.data.description, /explicit-rej/);
+    await dbg2.send('Debugger.resume');
+    await rejEval;
+    await dbg2.send('Debugger.setPauseOnExceptions', { state: 'none' });
+  } finally {
+    await dbg.detach().catch(() => {});
+    await dbg2.detach().catch(() => {});
+    await runner.detach().catch(() => {});
+  }
+};
+
+T.debuggerSourcesAndAsyncStacks = async ({ page, context }) => {
+  await page.goto(base + '/app');
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('Runtime.enable');
+    await c.send('Debugger.enable');
+    await c.send('Runtime.setAsyncCallStackDepth', { maxDepth: 8 });
+    const parsed = [], failed = [], logs = [];
+    c.on('Debugger.scriptParsed', e => parsed.push(e));
+    c.on('Debugger.scriptFailedToParse', e => failed.push(e));
+    c.on('Runtime.consoleAPICalled', e => logs.push(e));
+
+    // scriptFailedToParse on syntax error.
+    await c.send('Runtime.evaluate', { expression: 'const = ;\n//# sourceURL=bad-syntax.js' });
+    assert.ok(failed.some(e => e.url === 'bad-syntax.js'), 'expected scriptFailedToParse for bad-syntax.js');
+    assert.ok(!parsed.some(e => e.url === 'bad-syntax.js'));
+
+    // Dynamic eval with sourceURL emits scriptParsed and populates real scriptId in console stackTrace.
+    await c.send('Runtime.evaluate', { expression: 'eval("function dynTrace(){ console.trace(\'from-dyn\'); } dynTrace();\\n//# sourceURL=dyn-eval.js")' });
+    const dynScript = parsed.find(e => e.url === 'dyn-eval.js');
+    assert.ok(dynScript, 'expected scriptParsed for dynamic eval');
+    assert.match((await c.send('Debugger.getScriptSource', { scriptId: dynScript.scriptId })).scriptSource, /dynTrace/);
+    const dynLog = logs.find(e => e.type === 'trace' && e.args[0]?.value === 'from-dyn');
+    assert.ok(dynLog);
+    assert.equal(dynLog.stackTrace.callFrames[0].scriptId, dynScript.scriptId);
+
+    // Async stack across async/await, queueMicrotask, fetch, and postMessage + Debugger.paused.asyncStackTrace.
+    const asyncSrc = [
+      'async function leafAsync() {',
+      '  await Promise.resolve();',
+      '  console.trace("await-chain");',
+      '  debugger;',
+      '}',
+      'async function midAsync() {',
+      '  await Promise.resolve();',
+      '  await leafAsync();',
+      '}',
+      'function startFetchChain() {',
+      '  fetch("/app").then(() => queueMicrotask(() => window.postMessage("go", "*")));',
+      '}',
+      'window.addEventListener("message", () => { midAsync(); });',
+      'startFetchChain();',
+      '//# sourceURL=async-chain.js',
+    ].join('\n');
+    const pauseP = new Promise(r => c.once('Debugger.paused', r));
+    await c.send('Runtime.evaluate', { expression: asyncSrc });
+    const pausedEv = await pauseP;
+    const chainNames = [];
+    for (let st = pausedEv.asyncStackTrace; st; st = st.parent) {
+      chainNames.push(st.description);
+      for (const f of st.callFrames) if (f.functionName) chainNames.push(f.functionName);
+    }
+    assert.ok(pausedEv.asyncStackTrace, 'expected asyncStackTrace on Debugger.paused');
+    assert.ok(chainNames.includes('midAsync'), `missing midAsync in asyncStackTrace: ${JSON.stringify(chainNames)}`);
+    await c.send('Debugger.resume');
+
+    const traceLog = logs.find(e => e.type === 'trace' && e.args[0]?.value === 'await-chain');
+    assert.ok(traceLog?.stackTrace?.parent, 'expected async parent stack on console.trace');
+    const traceAll = [];
+    for (let st = traceLog.stackTrace; st; st = st.parent) {
+      if (st.description) traceAll.push(st.description);
+      for (const f of st.callFrames) if (f.functionName) traceAll.push(f.functionName);
+    }
+    assert.ok(traceAll.includes('midAsync') && traceAll.includes('postMessage'),
+      `expected async await+postMessage stack, got ${JSON.stringify(traceAll)}`);
+    if (!real) assert.ok(traceAll.includes('startFetchChain'),
+      `expected Goose fetch->microtask->postMessage->await stack, got ${JSON.stringify(traceAll)}`);
+  } finally { await c.detach(); }
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

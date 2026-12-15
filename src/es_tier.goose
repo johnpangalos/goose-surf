@@ -1035,6 +1035,7 @@ recursive fn warm_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
 }
 // Only ordinary calls, with [callee, receiver, arguments...] on the stack.
 fn try_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
+    if es.debug_bps.count > 0 || es.debug_step != 0 { return false; }
     let tier: i64 = es.tmpl_tier[t];
     if tier >= HOT_CALLS { return run_leaf(es, tier - HOT_CALLS, base, argc); }
     if tier == -1 || es.fp >= MAX_JS_FRAMES { return false; }

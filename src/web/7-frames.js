@@ -848,7 +848,7 @@ K.enterWorker = o => {
       if (url.startsWith('data:')) r = dataURL(url); else if (url.startsWith('blob:')) r = blobResponse(url, 'GET'); else r = K.ask('load', { kind: 'worker', url });
       if (!r || r.error || r.status >= 300) bad();
       if (/^https?:/i.test(url)) K.recordResource('other', url, startTime, r);
-      $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body, url);
+      $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body, url, 1, rememberScript);
     }
   });
   $.immutableProto(G);
@@ -875,7 +875,7 @@ K.workerRun = async ({ text, module, url }) => {
       await loadGraph(m);
       ran = true;
       await runModule(m);
-    } else $.run(text, K.url);
+    } else $.run(text, K.url, 1, rememberScript);
   } catch (f) {
     if (K.inServiceWorker) { $.post('service', '{"type":"failed"}'); return; }
     const e = f && f.e ? f.e : f;

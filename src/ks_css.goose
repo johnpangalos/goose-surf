@@ -287,11 +287,6 @@ fn css_absolute(v: CVal) -> CVal {
     if v.k == CV_DIM && v.s == U_PCT { return CVal { k: CV_LEN, b: v.a }; }
     return v;
 }
-fn dict_or(d: const dictionary<i64, i64>&, k: i64, other: i64) -> i64 {
-    let hit = d.get(k);
-    if hit { return hit; }
-    return other;
-}
 fn cv_kw(a: i64) -> CVal { return CVal { k: CV_KW, s: a as i32 }; }
 fn cv_px(a: f64) -> CVal { return CVal { k: CV_LEN, a: a }; }
 

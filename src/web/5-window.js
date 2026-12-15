@@ -248,7 +248,7 @@ expose('postMessage', function postMessage(message, options) {
   if (K.left) return;
   queueTask(() => {
     if (!K.left && (target === '*' || target === K.originHere())) deliver(G, record, { origin, source });
-  });
+  }, 'postMessage');
 });
 expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);

@@ -40,12 +40,15 @@ recursive fn dispatch_tasks(es: Es&) {
         es.realm = m.realm;
         let limit = es.realms[m.realm].task_limit;
         let start = if limit >= 0.0 { page_ticks(es) } else { -1 };
+        let prev_trace = es.async_current;
+        es.async_current = m.trace;
         if es.objs[m.callback].cls == OC_FINALIZATION {
             if !registry_cleanup(es, m.callback) { let e = es.exc; host_report(es, e); }
         } else {
             let v, ok = call0(es, v_obj(m.callback), v_undef());
             if !ok { let e = es.exc; host_report(es, e); }
         }
+        es.async_current = prev_trace;
         run_microtasks(es);
         if start >= 0 { violation(es, "longTask", "", limit, ((page_ticks(es) - start) as f64) / 10.0); }
     }
@@ -155,6 +158,10 @@ recursive fn commit(es: Es&, msg: Val, keep: bool) {
     let r = es.realm;
     es.realms[r].ctx = param_num(es, msg, "ctx", 1.0) as! i64;
     es.realms[r].trace_nodes = param_num(es, msg, "traceNodes", 0.0) as! i32;
+    let dm = param(es, msg, "debugMask");
+    if dm.k == VK_NUM { es.realms[r].debug_mask = (dm.n as! i32) & 15; }
+    let ad = param(es, msg, "asyncDepth");
+    if ad.k == VK_NUM { es.realms[r].async_depth = min(32, max(0, ad.n as! i64)) as! i32; }
     set_layout_mode(es, param_true(es, msg, "layoutOff"));
     let met = param(es, msg, "metrics");
     if met.k == VK_OBJ { set_viewport(es, met); }
@@ -172,15 +179,30 @@ recursive fn commit(es: Es&, msg: Val, keep: bool) {
     out(es, "{\"committed\":true}\n");
     let b = param(es, msg, "bindings");
     if b.k == VK_OBJ { for i in es.objs[b.r].el_len { add_binding(es, el_get(es, b.r, i)); } }
-    es.world = r * 2;
+    es.world = world_make(r, 0);
     run_list(es, param(es, msg, "scripts"));
     let ws = param(es, msg, "worldScripts");
     if ws.k == VK_OBJ && es.objs[ws.r].el_len > 0 {
-        ensure_world(es, r);
-        es.world = r * 2 + 1;
-        run_list(es, ws);
+        for i in es.objs[ws.r].el_len {
+            let item = el_get(es, ws.r, i);
+            if item.k == VK_STR {
+                ensure_world(es, r, 1);
+                es.world = world_make(r, 1);
+                let _v, ok = eval_str(es, item.r, "", "");
+                if !ok { let e = es.exc; page_error(es, e); }
+            } else if item.k == VK_OBJ {
+                let off = param_num(es, item, "world", 1.0) as! i64;
+                let src = param_str(es, item, "source");
+                if off > 0 && off < 256 && src >= 0 {
+                    ensure_world(es, r, off);
+                    es.world = world_make(r, off);
+                    let _v, ok = eval_str(es, src, "", "");
+                    if !ok { let e = es.exc; page_error(es, e); }
+                }
+            }
+        }
     }
-    es.world = r * 2;
+    es.world = world_make(r, 0);
     if !keep { hook0(es, "boot"); }
 }
 // A document for a frame that shares this process: in the place that the
@@ -206,7 +228,7 @@ recursive fn enter(es: Es&, msg: Val) {
         if is_callable(es, f) && h >= 0 { let x, ok = call2(es, f, v_undef(), v_int(slot), v_obj(h)); }
     }
     // A replacement may have changed both the realm and its built-ins.
-    es.world = es.realm * 2;
+    es.world = world_make(es.realm, 0);
     adopt_command(es, msg.r, es.realm);
     show_realm(es, es.realm);
     commit(es, msg, keep);
@@ -321,7 +343,7 @@ recursive fn handle(es: Es&, line: const u8[:]) -> bool {
         return false;
     }
     es.realm = realm;
-    es.world = es.realm * 2;
+    es.world = world_make(es.realm, 0);
     if realm != 0 && !str_eq_ascii(es, t, "enter") { adopt_command(es, msg.r, realm); }
     let cdp = str_eq_ascii(es, t, "cdp");
     let m = if cdp { param_str(es, msg, "method") } else { -1 };
@@ -458,7 +480,7 @@ fn main() {
             if record_prelude || record { write_stderr("cannot compile web.js\n"); return; }
             let e = es.exc; page_error(es, e); out_flush(es);
         }
-        world_init(es, 0);
+        world_init(es, 0, 1);
         gc_init(es, roots);
         if record { boot_record(es, roots); return; }
         if record_prelude {

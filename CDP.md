@@ -82,17 +82,21 @@ CDP client tears down only that connection’s remote locations.
 With `Target.setAutoAttach` and `waitForDebuggerOnStart`, the browser
 holds a new page’s first navigation or a dedicated worker’s first script
 until each waiting client sends `Runtime.runIfWaitingForDebugger` or
-detaches. An existing target keeps running. The initial empty document
+detaches. A late auto-attaching client that arrives while startup is
+still held also joins the pause; an already-started target keeps
+running. `Target.setDiscoverTargets`, `Target.setAutoAttach` and
+`Target.getTargets` honor CDP `TargetFilter` arrays and include
+dedicated worker targets alongside pages. The initial empty document
 is available during setup. Clients can install bindings and scripts
 before the requested document loads.
 
-The [startup check](test/target-start.mjs) exercises two browser sessions
-and workers with and without a pause. Run `node test/target-start.mjs`
+The [startup check](test/target-start.mjs) exercises two browser sessions,
+target filters, early detach, late attachment during startup, and
+dedicated workers with and without a pause. Run `node test/target-start.mjs`
 for the native host, add `--node` for the Node adapter or use
 `CHROMIUM=/path/to/chrome-headless-shell node test/target-start.mjs --chromium`
 for the startup comparison. Full headless Chrome sometimes resumes after
-the first client in this test. Message ordering during initial load and
-target filters remain partial.
+the first client in this test.
 
 `Page.bringToFront` and `Target.activateTarget` change the active tab in
 a window. Background tabs retain their active element. The host updates
@@ -109,14 +113,15 @@ either domain. Both update the same setting. The page uses the largest
 depth requested by any attached client. Set the depth to zero to release
 a subscription. `Debugger.disable` and disconnect also release it.
 
-Warnings, errors, traces and exceptions can include the code that scheduled
-a timer or registered a promise callback. Ordinary console logs keep the
-current stack. The [asynchronous stack check](test/playwright-features.mjs)
-resolves a promise in a different timer from the one that registered it.
-Goose keeps at most 512 scheduling records per engine, ten frames per
-record and 32 parent links per report. Older or oversized stacks can be
-omitted. Async functions, network callbacks and cross-frame chains have
-partial coverage.
+Warnings, errors, traces, exceptions and `Debugger.paused` events can
+include the scheduling stack across timers, `Promise.then`, `async`/`await`,
+`queueMicrotask`, `fetch`, `postMessage` and same-process cross-frame
+callbacks, on both pages and dedicated workers. Ordinary console logs
+keep the current stack. The [asynchronous stack checks](test/playwright-features.mjs)
+verify timer, promise, `await`, microtask, `fetch` and cross-frame chains
+against Chromium. Goose keeps at most 512 scheduling records per engine,
+ten frames per record and 32 parent links per report. Older or oversized
+stacks can be omitted.
 
 ## Accessibility snapshots
 
@@ -296,10 +301,12 @@ Disabling Runtime clears the session’s pending IDs. Bytecode still lives
 in the engine’s template storage for the lifetime of the process.
 
 The [compiledScripts check](test/playwright-features.mjs) covers exceptions,
-promise results, session boundaries, navigation and writes to the isolated
-global object. Use the same execution context for compilation and execution.
-Named isolated worlds share one overlay per document in Goose. This test
-does not establish full isolation between worlds.
+promise results, session boundaries, navigation and writes to isolated
+global objects. Use the same execution context for compilation and
+execution. Each named isolated world (`Page.createIsolatedWorld` /
+`Page.addScriptToEvaluateOnNewDocument` with `worldName`) owns its own
+global overlay, global lexical environment, DOM node expando table and
+`Runtime.addBinding` registrations.
 
 For `returnByValue`, the protocol serializer ignores page-defined
 `toJSON` methods. Scripts calling `JSON.stringify` still use those methods.
@@ -312,43 +319,56 @@ still complete its request.
 
 ## Pausing JavaScript
 
-Enable `Debugger` before running the script. A `debugger` statement
-suspends the page and reports the source location in `Debugger.paused`.
-Read the source with `Debugger.getScriptSource`, then send
-`Debugger.resume` to let the original call finish. A client waiting
-for that call to return before listening for events will miss the stop.
-Disconnecting the last paused client also releases the page.
+Enable `Debugger` before running the script (on a page or dedicated worker).
+`debugger` statements, line breakpoints (`Debugger.setBreakpointByUrl`,
+`Debugger.setBreakpoint`, `Debugger.removeBreakpoint`,
+`Debugger.getPossibleBreakpoints`, conditional breakpoints),
+`Debugger.pause`, stepping (`Debugger.stepInto`, `Debugger.stepOver`,
+`Debugger.stepOut`, `Debugger.continueToLocation`) and exceptions
+(including explicit `Promise.reject` / executor `reject` calls) suspend
+the engine and emit `Debugger.paused` with live `scopeChain`, remote
+`this` / `exception` objects, `hitBreakpoints` and `asyncStackTrace`.
 
-Use `setBreakpointsActive` for debugger statements and
-`setPauseOnExceptions` for caught, uncaught or all exceptions.
-`setSkipAllPauses` suppresses both. Each client can also ignore scripts
-by URL pattern or ranges of source positions. A range must cover the
-entire function. The [pause tests](test/playwright-features.mjs) compare
-two sessions, exception propagation, timer errors, promise rejections,
-source locations, blackboxing and detach behavior against Chromium.
+While paused, clients can inspect scopes and live objects via
+`Runtime.getProperties`, `Runtime.callFunctionOn`, `Runtime.releaseObject`,
+`Debugger.evaluateOnCallFrame` and `Debugger.setVariableValue`, install or
+remove breakpoints, or resume/step. Enabling `Debugger` on a second
+session while already paused attaches it to the active stop; disconnecting
+the last paused client releases the engine. Top-level `Runtime.evaluate`,
+`Runtime.runScript`, `Runtime.compileScript` and `Runtime.awaitPromise`
+remain rejected on the paused process until resumed.
 
-Goose reports up to 64 synchronous frames. It does not expose live
-scopes, support stepping or install breakpoints at arbitrary lines.
-Resume before evaluating code or inspecting live objects. Promise
-classification uses the handlers already attached at the throw site.
-A later handler can change whether the rejection goes unhandled.
+Use `setBreakpointsActive` for breakpoints and `debugger` statements,
+`setPauseOnExceptions` for caught, uncaught or all exceptions, and
+`setSkipAllPauses` to suppress both. `setBlackboxPatterns` (including
+`skipAnonymous`) and `setBlackboxedRanges` skip matching frames both on
+pauses and while stepping. The [debugger tests](test/playwright-features.mjs)
+verify breakpoints, stepping, live scopes, `evaluateOnCallFrame`,
+`setVariableValue`, blackboxing, worker debugging, multi-client detach
+and promise rejections against Chromium.
+
+Goose reports up to 64 synchronous frames. Promise rejection classification
+uses handlers already attached when the throw or `reject` call occurs.
 
 ## Script sources
 
-Enable `Debugger` to receive `Debugger.scriptParsed`. Use the reported
-`scriptId` with `Debugger.getScriptSource`. The [source retrieval
-test](test/playwright-features.mjs) compares the original source, its
-SHA-256 digest, JavaScript string length, module flag, session behavior
-and navigation with Chromium.
+Enable `Debugger` to receive `Debugger.scriptParsed` and
+`Debugger.scriptFailedToParse`. Use the reported `scriptId` with
+`Debugger.getScriptSource`. Stack traces in `Runtime.consoleAPICalled`,
+`Runtime.exceptionThrown`, `DOM.getNodeStackTraces` and `Debugger.paused`
+report matching script IDs. The [source retrieval tests](test/playwright-features.mjs)
+verify classic scripts, ES modules, dynamic `eval` / `new Function`,
+dedicated worker scripts (including `importScripts`), `scriptFailedToParse`,
+SHA-256 digests, UTF-16 lengths, session behavior and navigation against
+Chromium.
 
-Each document keeps up to 128 recent classic scripts and modules for
-late attachment, up to 1,048,576 UTF-16 units total. While attached,
-the host also reports successful Runtime evaluations, function calls
-and persisted compilations. The host keeps at most 256 records and
-2,097,152 units per page. Sources larger than 1,048,576 units are
-omitted. Navigation drops the old document’s records. Inline start
-columns are approximate. Worker, dynamic eval and failed script
-notifications are incomplete.
+Each document or worker keeps up to 128 recent scripts and modules for
+late attachment, up to 1,048,576 UTF-16 units total. While attached, the
+host also reports dynamic `eval`/`Function` scripts, parse failures,
+Runtime evaluations, function calls and persisted compilations. The host
+keeps at most 256 records and 2,097,152 units per target. Sources larger
+than 1,048,576 units are omitted. Navigation drops the old document’s
+records. Inline start columns are approximate.
 
 ## Heap measurements
 

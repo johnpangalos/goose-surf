@@ -446,6 +446,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "uaCss", 1636);
     web_fn(es, o, "matchInspect", 1637);
     web_fn(es, o, "forcePseudo", 1638);
+    web_fn(es, o, "asyncTrace", 1639);
     web_fn(es, o, "interfaceNames", 1596);
     web_fn(es, o, "publishMembers", 1599);
     web_fn(es, o, "publishHandlers", 1600);
@@ -591,18 +592,18 @@ fn realm_end(es: Es&, r: i64) {
 }
 // The isolated world of a realm: the standard globals as they are before the
 // page can touch them, and whatever the world's own scripts define.
-fn world_init(es: Es&, r: i64) {
+fn world_init(es: Es&, r: i64, off: i64) {
     // An isolated world may be created from another document's stack.
     // Allocate its overlay and namespace copies in the target realm.
     let old_r = es.builtin_realm;
     let old_fp = es.builtin_fp;
     es.builtin_fp = es.fp;
     es.builtin_realm = r;
-    world_install(es, r);
+    world_install(es, r, off);
     es.builtin_realm = old_r;
     es.builtin_fp = old_fp;
 }
-fn world_install(es: Es&, r: i64) {
+fn world_install(es: Es&, r: i64, off: i64) {
     let g = es.realms[r].global;
     // Keep globalThis writes on the same overlay as isolated declarations.
     // Inherit DOM accessors, symbol-keyed state (including window listeners)
@@ -610,9 +611,11 @@ fn world_install(es: Es&, r: i64) {
     let w = obj_new(es, g, OC_PLAIN);
     // Keep the live viewport getters in the isolated world even if page
     // code shadows its own geometry with data properties.
+    let src_g = if off > 1 && es.realms[r].alone >= 0 { es.realms[r].alone } else { g };
     for field in ["innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio"] {
         let key = atom(es, field);
-        let p = own_prop(es, g, key);
+        var p = own_prop(es, src_g, key);
+        if p < 0 || (es.props[p].flags & PF_ACCESSOR) == 0 { p = own_prop(es, g, key); }
         if p >= 0 && (es.props[p].flags & PF_ACCESSOR) != 0 {
             let pair = es.accessors[prop_access(es.props[p])];
             put_accessor(es, w, key, pair.getter, pair.setter, es.props[p].flags);
@@ -670,13 +673,14 @@ fn world_install(es: Es&, r: i64) {
             let cls = es.objs[pr_obj].cls;
             if cls == OC_NATIVE && es.objs[pr_obj].a == 718 {
                 let eval_fn = make_native(es, 718, "eval", 1);
-                es.objs[eval_fn].pv = pv_tag(1, (r * 2 + 1) as i32);
+                es.objs[eval_fn].pv = pv_tag(1, world_make(r, off) as i32);
                 add_prop(es, w, sp.key, v_obj(eval_fn), PF_DEFAULT);
             } else if es.objs[pr_obj].callable || cls == OC_PLAIN {
                 add_prop(es, w, sp.key, v_obj(pr_obj), PF_DEFAULT);
             }
         }
-        es.realms[r].alone = w;
+        if off == 1 { es.realms[r].alone = w; }
+        else { let wk = world_make(r, off); es.iso_worlds.insert(wk, w); es.iso_world_keys.push(wk); }
         return;
     }
     var p = es.objs[g].first;
@@ -700,16 +704,22 @@ fn world_install(es: Es&, r: i64) {
             add_prop(es, w, pr.key, v_obj(ns), PF_DEFAULT);
         } else if cls == OC_NATIVE && es.objs[pr_obj].a == 718 {
             let eval_fn = make_native(es, 718, "eval", 1);
-            es.objs[eval_fn].pv = pv_tag(1, (r * 2 + 1) as i32);
+            es.objs[eval_fn].pv = pv_tag(1, world_make(r, off) as i32);
             add_prop(es, w, pr.key, v_obj(eval_fn), PF_DEFAULT);
         } else if es.objs[pr_obj].callable || cls == OC_PLAIN {
             add_prop(es, w, pr.key, v_obj(pr_obj), PF_DEFAULT);
         }
     }
-    es.realms[r].alone = w;
+    if off == 1 { es.realms[r].alone = w; }
+    else { let wk = world_make(r, off); es.iso_worlds.insert(wk, w); es.iso_world_keys.push(wk); }
 }
-fn ensure_world(es: Es&, r: i64) {
-    if r >= 0 && es.realms[r].alone < 0 { world_init(es, r); }
+fn ensure_world(es: Es&, r: i64, off: i64) {
+    if r < 0 || off <= 0 || off >= 256 { return; }
+    if off == 1 {
+        if es.realms[r].alone < 0 { world_init(es, r, 1); }
+    } else if !es.iso_worlds.contains(world_make(r, off)) {
+        world_init(es, r, off);
+    }
 }
 fn allocate_realm(es: Es&) -> i64 {
     if es.free_realms.len > 0 {
@@ -757,7 +767,7 @@ fn detach_bindings(es: Es&, r: i64) {
 recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     let was = slot_realm(es, slot);
     let r = if es.realms[was].doc < 0 { was } else { allocate_realm(es) };
-    let g = realm_this(es, was * 2);
+    let g = realm_this(es, world_make(was, 0));
     let parent = es.realms[was].parent;
     let embedded = es.realms[was].embedded;
     let owner = es.realms[was].frame_owner;
@@ -806,7 +816,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     es.builtin_realm = old_r;
     es.builtin_fp = old_fp;
     // Instantiate fresh closures and globals over the shared prelude.
-    let f = closure_in_world(es, es.prelude, -1, r * 2);
+    let f = closure_in_world(es, es.prelude, -1, world_make(r, 0));
     let prior = es.loading_prelude;
     es.loading_prelude = true;
     let v, ok = call0(es, v_obj(f), v_obj(g));
@@ -828,7 +838,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
         es.realms[r].hooks = -1;
         if seed_restore(es, r) { return r; }
     }
-    world_init(es, r);
+    world_init(es, r, 1);
     return r;
 }
 recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
@@ -1212,7 +1222,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443, 1605 => { return; }, // synchronous post, traced hooks and queued callbacks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632, 1633, 1634, 1635, 1636, 1637, 1638 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632, 1633, 1634, 1635, 1636, 1637, 1638, 1639 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585, 1603 => { return; }, // asciiLower and hasName only read the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
@@ -1358,9 +1368,32 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1605 {
         let realm = realm_now(es);
         if !es.no_timers && !es.realms[realm].gone && is_callable(es, a0) {
-            es.page_tasks.push(PageTask { callback: a0.r, realm: realm as i32 });
+            var tr: i32 = 0;
+            if argc >= 2 {
+                let t1 = arg(es, ab, argc, 1);
+                if t1.k == VK_NUM { tr = t1.n as! i32; }
+                else if t1.k == VK_STR {
+                    var kind = TRACE_TASK;
+                    if str_eq_ascii(es, t1.r, "fetch") { kind = TRACE_NETWORK; }
+                    else if str_eq_ascii(es, t1.r, "postMessage") { kind = TRACE_POSTMESSAGE; }
+                    else if str_eq_ascii(es, t1.r, "microtask") { kind = TRACE_MICROTASK; }
+                    tr = async_schedule(es, kind);
+                }
+            } else {
+                tr = async_schedule(es, TRACE_TASK);
+            }
+            es.page_tasks.push(PageTask { callback: a0.r, realm: realm as i32, trace: tr });
         }
         return v_undef(), true;
+    }
+    if id == 1639 {
+        var kind = TRACE_TASK;
+        if a0.k == VK_STR {
+            if str_eq_ascii(es, a0.r, "fetch") { kind = TRACE_NETWORK; }
+            else if str_eq_ascii(es, a0.r, "postMessage") { kind = TRACE_POSTMESSAGE; }
+            else if str_eq_ascii(es, a0.r, "microtask") { kind = TRACE_MICROTASK; }
+        }
+        return v_int(async_schedule(es, kind) as i64), true;
     }
     if id == 1603 {
         if es.doc_quirks { return v_bool(true), true; }
@@ -1660,8 +1693,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1612 && a0.k == VK_OBJ {
         let o = es.objs[a0.r];
         var r: i64 = max(0, o.owner_realm);
-        if o.cls == OC_FUNC { r = fn_world(o.pv) >> 1; }
-        else if child_builtin(o) { r = pv_r(o.pv) >> 1; }
+        if o.cls == OC_FUNC { r = world_realm(fn_world(o.pv)); }
+        else if child_builtin(o) { r = world_realm(pv_r(o.pv)); }
         if es.realms[r].gone { return v_undef(), true; }
         return hook_at(es, r, "acceptFilter"), true;
     }
@@ -1727,7 +1760,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         var r: i64 = -1;
         while cur >= 0 {
             let o = es.objs[cur];
-            if o.cls == OC_FUNC { r = fn_world(o.pv) >> 1; break; }
+            if o.cls == OC_FUNC { r = world_realm(fn_world(o.pv)); break; }
             if child_builtin(o) { r = pv_r(o.pv) >> 1; break; }
             if o.cls == OC_BOUND { cur = o.a; continue; }
             if o.cls == OC_PROXY {
@@ -1750,7 +1783,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         while target >= 0 {
             let cls = es.objs[target].cls;
             if cls == OC_FUNC {
-                let r = fn_world(es.objs[target].pv) >> 1;
+                let r = world_realm(fn_world(es.objs[target].pv));
                 if truthy(es, arg(es, ab, argc, 1)) { return hook_at(es, r, "deliverMutations"), true; }
                 return hook_at(es, r, "report"), true;
             }
@@ -2007,10 +2040,23 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
         source_is(es, a1, arg(es, ab, argc, 2));
-        es.compile_world = realm_now(es) * 2;
+        let file = es.srcs.len;
+        let world = world_make(realm_now(es), 0);
+        es.compile_world = world;
         let t = compile_module_source(es, start, end);
         es.compile_world = 0;
-        if t < 0 { return v_undef(), false; }
+        if t < 0 {
+            if (es.realms[realm_now(es)].debug_mask & 8) != 0 && es.srcs.len > file {
+                host_script_event(es, file, world, true);
+            }
+            return v_undef(), false;
+        }
+        let notify = arg(es, ab, argc, 3);
+        if is_callable(es, notify) {
+            let serial, ok = call3(es, notify, v_undef(), a0, a1, arg(es, ab, argc, 2));
+            if !ok { return v_undef(), false; }
+            if serial.k == VK_NUM && es.srcs.len > file { es.srcs[file].script_id = -(serial.n as! i64); }
+        }
         return v_obj(module_value(es, t)), true;
     }
     if id == 1445 {
@@ -2319,7 +2365,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         source_is(es, a1, arg(es, ab, argc, 2));
         let file = es.srcs.len;
         let script, world = compile_global(es, start, end);
-        if script < 0 { return v_undef(), false; }
+        if script < 0 {
+            if (es.realms[world_realm(world)].debug_mask & 8) != 0 && es.srcs.len > file {
+                host_script_event(es, file, world, true);
+            }
+            return v_undef(), false;
+        }
         let notify = arg(es, ab, argc, 3);
         if is_callable(es, notify) {
             let serial, ok = call3(es, notify, v_undef(), a0, a1, arg(es, ab, argc, 2));

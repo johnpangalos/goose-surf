@@ -9,6 +9,7 @@ import { TabHistory } from './history.mjs';
 import { PageNetwork } from './network.mjs';
 import { scriptHash } from './encoding.mjs';
 import { newId } from './common.mjs';
+import { DebugSupport } from './engine.mjs';
 
 export const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36';
 const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.pdf': 'application/pdf', '.csv': 'text/csv', '.svg': 'image/svg+xml' };
@@ -85,7 +86,11 @@ export class Page {
   #debuggers = new Set();
   #compiling = new Map();
   #breakOptions = new Map();
-  #paused;
+  #breakpoints = new Map();
+  #bpByPc = new Map(); // engine.owner -> Map<pc, Set<bpId>>
+  #nextBp = 1;
+  #paused = new Map(); // engine.owner -> stop
+  #stepping = new Map(); // engine.owner -> stepCmd
   #pauseId = 0;
   debugMask;
   #traceClients = new Map();
@@ -138,6 +143,7 @@ export class Page {
 
   // Auto-attached clients install bindings and init scripts before a
   // new target's first navigation. Each client owns its own pause.
+  get isWaitingForStart() { return this.#waiting.size > 0; }
   pauseStart(sessionId) {
     this.#waiting.add(sessionId);
     if (!this.startup) this.startup = new Promise(resolve => { this.#resume = resolve; });
@@ -283,9 +289,14 @@ export class Page {
         this.browser.send({sessionId,method,params:{...params,args}});
     });
   }
+  #callMaybePaused(frame, method, p) {
+    const owner = frame.engine?.owner;
+    if (owner && this.#paused.has(owner)) return frame.engine.callWhilePaused(method, p);
+    return frame.call(method, p);
+  }
   #runtimeCall(sessionId,frame,method,p) {
     const state = this.#formatters.get(sessionId), base = frame.base;
-    const request = frame.call(method,p);
+    const request = this.#callMaybePaused(frame, method, p);
     if (!state) return request;
     return request.then(async result => {
       await state.pending;
@@ -307,10 +318,10 @@ export class Page {
     for (const [id, domains] of this.sessions) {
       if (domain && !domains.has(domain)) continue;
       if (method === 'Runtime.bindingCalled') {
-        const binding = this.#bindings.get(id)?.get(params.name);
-        if (!binding) continue;
-        const expected = binding.contextId ?? (this.#frameOf(params).base + binding.world);
-        if (params.executionContextId !== expected) continue;
+        const list = this.#bindings.get(id)?.get(params.name);
+        if (!list?.length) continue;
+        const base = this.#frameOf(params).base;
+        if (!list.some(b => (b.contextId ?? (base + b.world)) === params.executionContextId)) continue;
       }
       this.#sendEvent(id,method,params);
     }
@@ -343,10 +354,10 @@ export class Page {
   documentSetup() {
     const scripts = [...this.#scripts.values()];
     const bindings = [];
-    for (const entries of this.#bindings.values()) for (const binding of entries.values()) {
+    for (const entries of this.#bindings.values()) for (const list of entries.values()) for (const binding of list) {
       if (binding.contextId === undefined) bindings.push(binding);
     }
-    return { media: this.#media, traceNodes:this.#nodeTraces.size ? this.#traceEpoch : 0, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
+    return { media: this.#media, traceNodes:this.#nodeTraces.size ? this.#traceEpoch : 0, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => ({ world: this.#worlds.indexOf(s.world) + 1, source: s.source })) };
   }
   // Every change of subscribers starts a new interval. A node stores
   // one number even if several inspectors were watching its creation.
@@ -610,14 +621,15 @@ export class Page {
     const updates = [];
     for (const f of this.main.tree()) if (f.base && f.engine) {
       const sent = f.hook('asyncDepth', next).catch(() => {});
-      if (f.engine !== this.#paused?.engine) updates.push(sent);
+      if (!this.#paused.has(f.engine.owner)) updates.push(sent);
     }
     await Promise.all(updates);
   }
+  fixStackTrace(frame, st) { DebugSupport.fixStackTrace(st, frame.base); }
   #breakSettings(session) {
     let opts = this.#breakOptions.get(session);
     if (!opts) {
-      opts = {skip:false, active:true, exceptions:0, patterns:[], ranges:new Map()};
+      opts = {skip:false, active:true, exceptions:0, patterns:[], skipAnonymous:false, ranges:new Map()};
       this.#breakOptions.set(session, opts);
     }
     return opts;
@@ -636,20 +648,60 @@ export class Page {
     for (const f of this.main.tree()) if (f.base && f.engine) f.hook('debugMask', mask).catch(() => {});
   }
   #ignored(session, top, range) {
-    const state = this.#breakOptions.get(session);
-    if (top.url && state.patterns.some(pattern => pattern.test(top.url))) return true;
-    const points = state.ranges.get(top.location.scriptId);
-    if (!points) return false;
-    const compare = (a,b) => a.lineNumber - b.lineNumber || a.columnNumber - b.columnNumber;
-    for (let i=0; i<points.length; i+=2) {
-      if (compare(points[i], range.begin || top.location) > 0) break;
-      if (!points[i+1] || compare(points[i+1], range.end || top.location) >= 0) return true;
-    }
-    return false;
+    return DebugSupport.isBlackboxed(this.#breakOptions.get(session), top, range);
   }
-  paused(frame, message) {
+  #pausedForSession(sessionId) {
+    for (const stop of this.#paused.values()) if (stop.owners.has(sessionId)) return stop;
+    return null;
+  }
+  #pausedForCallFrame(callFrameId) {
+    const [tok, idx] = String(callFrameId ?? '').split('.');
+    const token = Number(tok), index = Number(idx);
+    for (const stop of this.#paused.values()) {
+      if (stop.token === token && stop.rawFrames[index]) return { stop, frameIndex: stop.rawFrames[index].frameIndex };
+    }
+    return null;
+  }
+  async #resolveBreakpointOn(bp, scriptId, entry) {
+    if (!entry || !entry.frame.engine || bp.resolved.has(scriptId)) return null;
+    if (bp.scriptId ? bp.scriptId !== scriptId : !DebugSupport.matchesBreakpoint(bp, entry.params)) return null;
+    const serial = DebugSupport.serialFor(scriptId, entry.frame.base);
+    if (!serial) return null;
+    const res = await this.#callMaybePaused(entry.frame, 'Debugger.setBreakpoint', {
+      serial, lineNumber: bp.lineNumber, columnNumber: bp.columnNumber || 0,
+    }).catch(() => null);
+    if (!res || res.pc === undefined) return null;
+    const location = { scriptId, lineNumber: res.lineNumber, columnNumber: res.columnNumber };
+    const owner = entry.frame.engine.owner;
+    bp.resolved.set(scriptId, { frame: entry.frame, owner, pc: res.pc, location });
+    let byPc = this.#bpByPc.get(owner);
+    if (!byPc) { byPc = new Map(); this.#bpByPc.set(owner, byPc); }
+    let set = byPc.get(res.pc);
+    if (!set) { set = new Set(); byPc.set(res.pc, set); }
+    set.add(bp.id);
+    return location;
+  }
+  async #removeBreakpoint(bpId) {
+    const bp = this.#breakpoints.get(bpId);
+    if (!bp) return;
+    this.#breakpoints.delete(bpId);
+    for (const { frame, owner, pc } of bp.resolved.values()) {
+      const byPc = this.#bpByPc.get(owner);
+      const set = byPc?.get(pc);
+      if (set) {
+        set.delete(bpId);
+        if (!set.size) {
+          byPc.delete(pc);
+          if (!byPc.size) this.#bpByPc.delete(owner);
+          if (frame.engine) await this.#callMaybePaused(frame, 'Debugger.removeBreakpoint', { pc }).catch(() => {});
+        }
+      }
+    }
+  }
+  async paused(frame, message) {
     const engine = frame.engine;
-    if (this.#closed || this.#paused || !this.#debuggers.size) {
+    const owner = engine?.owner;
+    if (this.#closed || !owner || this.#paused.has(owner) || !this.#debuggers.size) {
       engine?.answerDialog(false, '');
       return;
     }
@@ -663,8 +715,30 @@ export class Page {
       const location = {scriptId,lineNumber:f.lineNumber || 0,columnNumber:f.columnNumber || 0};
       return {callFrameId:token+'.'+index, functionName:f.functionName, location,
         ...(f.begin ? {functionLocation:{scriptId,...f.begin}} : {}),
-        url:f.url || this.#sources.get(scriptId)?.params.url || '', scopeChain:[], this:f.this};
+        url:f.url || this.#sources.get(scriptId)?.params.url || '', scopeChain:f.scopeChain || [], this:f.this};
     });
+    const hitBreakpoints = [];
+    if (message.bpPc !== undefined) {
+      const bpIds = this.#bpByPc.get(owner)?.get(message.bpPc);
+      if (bpIds) {
+        for (const id of bpIds) {
+          const bp = this.#breakpoints.get(id);
+          if (!bp) continue;
+          if (bp.condition) {
+            const r = await engine.callWhilePaused('Debugger.evaluateOnCallFrame', {
+              frameIndex: message.frames[0]?.frameIndex ?? 0, expression: bp.condition, returnByValue: true,
+            }).catch(() => null);
+            if (!r || r.exceptionDetails || !r.result?.value) continue;
+          }
+          hitBreakpoints.push(id);
+        }
+      }
+      if (!hitBreakpoints.length) {
+        const stepCmd = this.#stepping.get(owner);
+        engine.answerDialog(stepCmd ? true : false, stepCmd || '');
+        return;
+      }
+    }
     const data = message.exception && {...message.exception,uncaught:message.uncaught};
     const kind = data ? (message.uncaught ? 4 : 2) : 1;
     const top = callFrames[0];
@@ -672,22 +746,34 @@ export class Page {
     for (const session of this.#debuggers) {
       if (top && (this.#stopMask(session) & kind) && !this.#ignored(session,top,message.frames[0])) owners.add(session);
     }
-    if (!owners.size) { engine?.answerDialog(false,''); return; }
-    this.#paused = {frame, engine, owners};
-    const params = {callFrames,reason:message.rejection ? 'promiseRejection' : data ? 'exception' : 'other',hitBreakpoints:[]};
+    if (!owners.size) {
+      const stepCmd = this.#stepping.get(owner);
+      engine?.answerDialog(stepCmd ? true : false, stepCmd || '');
+      return;
+    }
+    this.#stepping.delete(owner);
+    if (message.asyncStackTrace) DebugSupport.fixStackTrace(message.asyncStackTrace, frame.base);
+    const params = {callFrames,reason:message.rejection ? 'promiseRejection' : data ? 'exception' : 'other',hitBreakpoints};
     if (data) params.data = data;
+    if (message.asyncStackTrace) params.asyncStackTrace = message.asyncStackTrace;
+    this.#paused.set(owner, {frame, engine, owner, owners, token, rawFrames: message.frames, params, kind, top});
     for (const session of owners) this.#sendEvent(session, 'Debugger.paused', params);
   }
-  #resumeDebugger() {
-    const stop = this.#paused;
+  #resumeDebugger(stop, cmd = 'resume') {
     if (!stop) return;
-    this.#paused = undefined;
-    stop.engine?.answerDialog(false, '');
+    if (!this.#paused.delete(stop.owner)) return;
+    if (cmd === 'stepInto' || cmd === 'stepOver' || cmd === 'stepOut') this.#stepping.set(stop.owner, cmd);
+    else this.#stepping.delete(stop.owner);
+    if (cmd && cmd !== 'resume') stop.engine?.answerDialog(true, cmd);
+    else stop.engine?.answerDialog(false, '');
     for (const session of stop.owners) this.#sendEvent(session, 'Debugger.resumed', {});
   }
   #stopDebugger(sessionId) {
     this.#breakOptions.delete(sessionId);
-    if (this.#paused?.owners.delete(sessionId) && !this.#paused.owners.size) this.#resumeDebugger();
+    for (const [id, bp] of [...this.#breakpoints]) if (bp.sessionId === sessionId) this.#removeBreakpoint(id).catch(() => {});
+    for (const stop of [...this.#paused.values()]) {
+      if (stop.owners.delete(sessionId) && !stop.owners.size) this.#resumeDebugger(stop);
+    }
     if (!this.#debuggers.delete(sessionId)) return;
     this.#syncBreaks();
     if (this.#debuggers.size) return;
@@ -702,25 +788,35 @@ export class Page {
       this.parsed(frame, {text:entry.text, line:1}, String(id), entry.context);
     }
   }
+  dynScript(frame, {serial, text, url, line, ctx}) {
+    this.parsed(frame, {text, url, line, isModule:false, serial}, String(serial), ctx || frame.base);
+  }
+  scriptFailed(frame, {serial, text, url, line, ctx, errorLine, errorColumn, errorMessage}) {
+    if (!this.#debuggers.size || text.length > 1048576) return;
+    const m = DebugSupport.scriptMetrics(text, url, line);
+    const params = {
+      scriptId: String(serial), ...m,
+      executionContextId: ctx || frame.base, hash: scriptHash(text), isModule: false,
+      scriptLanguage: 'JavaScript', errorLine: errorLine || 0, errorColumn: errorColumn || 0,
+      errorMessage: errorMessage || 'SyntaxError',
+    };
+    this.emit('Debugger', 'Debugger.scriptFailedToParse', params);
+  }
   parsed(frame, {text, url, line, isModule = false, serial}, scriptId = frame.base + '.' + serial, context = frame.base) {
     if (!this.#debuggers.size || this.#sources.has(scriptId) || text.length > 1048576) return;
-    if (!url) url = /\/\/# sourceURL=([^\r\n]+)/.exec(text.slice(-512))?.[1].trim();
-    const startLine = Math.max(0, line-1);
-    let endLine = startLine, endColumn = 0;
-    for (let i=0; i<text.length; i++) {
-      const c = text.charCodeAt(i);
-      if (c === 13 || c === 10 || c === 8232 || c === 8233) {
-        if (c === 13 && text.charCodeAt(i+1) === 10) i++;
-        endLine++;
-        endColumn = 0;
-      } else endColumn++;
-    }
-    const params = {scriptId, url:url || '', startLine, startColumn:0, endLine, endColumn,
-      executionContextId:context, hash:scriptHash(text), length:text.length, isModule, scriptLanguage:'JavaScript'};
-    this.#sources.set(scriptId, {frame,text,params});
+    const m = DebugSupport.scriptMetrics(text, url, line);
+    const params = {scriptId, ...m,
+      executionContextId:context, hash:scriptHash(text), isModule, scriptLanguage:'JavaScript'};
+    const entry = {frame,text,params};
+    this.#sources.set(scriptId, entry);
     this.#sourceUnits += text.length;
     while (this.#sources.size > 256 || this.#sourceUnits > 2097152) this.#forgetSource(this.#sources.keys().next().value);
     this.emit('Debugger','Debugger.scriptParsed',params);
+    for (const bp of this.#breakpoints.values()) {
+      this.#resolveBreakpointOn(bp, scriptId, entry).then(loc => {
+        if (loc && this.#debuggers.has(bp.sessionId)) this.#sendEvent(bp.sessionId, 'Debugger.breakpointResolved', { breakpointId: bp.id, location: loc });
+      }).catch(() => {});
+    }
   }
   announceContexts(frame) {
     if (frame.main) {
@@ -741,6 +837,8 @@ export class Page {
     if (frame.main) {
       this.#sheets.clear(); this.#sources.clear(); this.#sourceUnits = 0;
       for (const opts of this.#breakOptions.values()) opts.ranges.clear();
+      for (const bp of this.#breakpoints.values()) bp.resolved.clear();
+      this.#bpByPc.clear();
     }
     if (frame.main) for (const scripts of this.#compiled.values()) scripts.clear();
     for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
@@ -761,7 +859,10 @@ export class Page {
       this.#sheets.delete(styleSheetId);
       this.emit('CSS','CSS.styleSheetRemoved',{styleSheetId});
     }
-    for (const [id, entry] of this.#sources) if (entry.frame === frame) this.#forgetSource(id);
+    for (const [id, entry] of this.#sources) if (entry.frame === frame) {
+      this.#forgetSource(id);
+      for (const bp of this.#breakpoints.values()) bp.resolved.delete(id);
+    }
     for (const scripts of this.#compiled.values()) {
       for (const [id, entry] of scripts) if (entry.frame === frame) scripts.delete(id);
     }
@@ -852,7 +953,9 @@ export class Page {
     this.emit('Page', 'Page.javascriptDialogClosed', { frameId: frame.id, result: accept, userInput: text ?? '' });
   }
   dropDialog(frame) {
-    if (this.#paused?.frame === frame) this.#resumeDebugger();
+    for (const stop of [...this.#paused.values()]) {
+      if (stop.frame === frame) this.#resumeDebugger(stop);
+    }
     if (this.#dialog?.frame === frame) this.#closeDialog(false, '');
   }
 
@@ -1314,11 +1417,15 @@ export class Page {
   async handle(method, p, sessionId, reply) {
     const domains = this.sessions.get(sessionId);
     const [domain, name] = method.split('.');
-    // A client waiting for a nested evaluation would never get to resume
-    // this engine. Source inspection and debugger configuration stay live.
-    if (this.#paused && domain === 'Runtime' &&
-        ['evaluate','callFunctionOn','runScript','compileScript','getProperties','awaitPromise'].includes(name))
-      throw new Error('Resume the debugger before inspecting live objects or executing code.');
+    // A client waiting for a top-level evaluation would never get to resume
+    // this engine. Paused inspection (getProperties, callFunctionOn, Debugger.*)
+    // and unrelated processes stay live.
+    if (this.#paused.size && domain === 'Runtime' &&
+        ['evaluate','runScript','compileScript','awaitPromise'].includes(name)) {
+      const targetFrame = this.#frameOf(p);
+      if (targetFrame?.engine && this.#paused.has(targetFrame.engine.owner))
+        throw new Error('Resume the debugger before inspecting live objects or executing code.');
+    }
     if (domain === 'Input' && this.#ignoreInput.size && (name.startsWith('dispatch') || name.startsWith('synthesize'))) return {};
     // CDP input positions are CSS pixels from the visible corner.
     if (domain === 'Input' && this.#visual && method !== 'Input.synthesizePinchGesture') {
@@ -1356,6 +1463,12 @@ export class Page {
           this.#syncBreaks();
           for (const {params} of this.#sources.values()) this.browser.send({sessionId,method:'Debugger.scriptParsed',params});
           if (this.#debuggers.size === 1) await Promise.all([...this.main.tree()].map(f => this.watchScripts(f)));
+          for (const stop of this.#paused.values()) {
+            if (stop.top && (this.#stopMask(sessionId) & stop.kind) && !this.#ignored(sessionId, stop.top, stop.rawFrames[0])) {
+              stop.owners.add(sessionId);
+              this.#sendEvent(sessionId, 'Debugger.paused', stop.params);
+            }
+          }
         }
         return {debuggerId:'debugger-' + this.id};
       }
@@ -1466,11 +1579,15 @@ export class Page {
           throw new Error('Specify either executionContextId or executionContextName');
         let entries = this.#bindings.get(sessionId);
         if (!entries) this.#bindings.set(sessionId,entries = new Map());
+        let list = entries.get(p.name);
+        if (!list) entries.set(p.name, list = []);
         if (p.executionContextId !== undefined) {
           const frame = this.#frameOf(p);
           const world = p.executionContextId - frame.base;
           if (!frame.base || world < 0 || world > this.#worlds.length) throw new Error('Cannot find context with specified id');
-          entries.set(p.name,{name:p.name,world,contextId:p.executionContextId});
+          const reg = {name:p.name,world,contextId:p.executionContextId};
+          const idx = list.findIndex(b => b.contextId === p.executionContextId);
+          if (idx >= 0) list[idx] = reg; else list.push(reg);
           await frame.call(method,{name:p.name,world});
           return {};
         }
@@ -1478,7 +1595,8 @@ export class Page {
         // engine can install the binding before document scripts execute.
         const world = p.executionContextName ? this.#world(this.main,p.executionContextName)-this.main.base : 0;
         const binding = {name:p.name,world};
-        entries.set(p.name,binding);
+        const idx = list.findIndex(b => b.contextId === undefined && b.world === world);
+        if (idx >= 0) list[idx] = binding; else list.push(binding);
         for (const f of this.main.tree()) if (f.base) await f.call(method,binding);
         return {};
       }
@@ -1564,10 +1682,97 @@ export class Page {
         if (res?.error) throw new Error(res.error);
         return {};
       }
-      case 'Debugger.resume':
-        if (!this.#paused?.owners.has(sessionId)) throw new Error('Can only perform operation while paused.');
-        this.#resumeDebugger();
+      case 'Debugger.resume': {
+        const stop = this.#pausedForSession(sessionId);
+        if (!stop) throw new Error('Can only perform operation while paused.');
+        this.#resumeDebugger(stop, 'resume');
         return {};
+      }
+      case 'Debugger.stepInto': case 'Debugger.stepOver': case 'Debugger.stepOut': {
+        const stop = this.#pausedForSession(sessionId);
+        if (!stop) throw new Error('Can only perform operation while paused.');
+        this.#resumeDebugger(stop, name);
+        return {};
+      }
+      case 'Debugger.pause': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        const sent = new Set();
+        for (const f of this.main.tree()) if (f.engine && !this.#paused.has(f.engine.owner) && !sent.has(f.engine.owner)) {
+          sent.add(f.engine.owner);
+          await f.call('Debugger.pause', {}).catch(() => {});
+        }
+        return {};
+      }
+      case 'Debugger.continueToLocation': {
+        const stop = this.#pausedForSession(sessionId);
+        if (!stop) throw new Error('Can only perform operation while paused.');
+        const loc = p.location;
+        const entry = this.#sources.get(loc?.scriptId);
+        if (!entry) throw new Error('No script with passed id.');
+        const serial = DebugSupport.serialFor(loc.scriptId, entry.frame.base);
+        const res = await this.#callMaybePaused(entry.frame, 'Debugger.getPossibleBreakpoints', {
+          serial, startLine: loc.lineNumber || 0, startColumn: loc.columnNumber || 0,
+        });
+        const first = res.locations?.[0];
+        if (!first) throw new Error('Could not resolve target location.');
+        this.#resumeDebugger(stop, 'toPc:' + first.pc);
+        return {};
+      }
+      case 'Debugger.setBreakpointByUrl': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        if (!Number.isInteger(p.lineNumber) || p.lineNumber < 0) throw new Error('Invalid parameters');
+        let urlRegex;
+        if (p.urlRegex !== undefined) {
+          try { urlRegex = new RegExp(p.urlRegex); }
+          catch (err) { throw new Error('Invalid urlRegex: ' + err.message); }
+        }
+        const id = 'bp:' + (this.#nextBp++);
+        const bp = { id, sessionId, url: p.url, urlRegex, scriptHash: p.scriptHash, lineNumber: p.lineNumber, columnNumber: p.columnNumber || 0, condition: p.condition || '', resolved: new Map() };
+        this.#breakpoints.set(id, bp);
+        const locations = [];
+        for (const [sid, entry] of this.#sources) {
+          const loc = await this.#resolveBreakpointOn(bp, sid, entry);
+          if (loc) locations.push(loc);
+        }
+        return { breakpointId: id, locations };
+      }
+      case 'Debugger.setBreakpoint': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        const loc = p.location;
+        const entry = this.#sources.get(loc?.scriptId);
+        if (!entry) throw new Error('No script with passed id.');
+        const id = 'bp:' + (this.#nextBp++);
+        const bp = { id, sessionId, scriptId: loc.scriptId, lineNumber: loc.lineNumber || 0, columnNumber: loc.columnNumber || 0, condition: p.condition || '', resolved: new Map() };
+        this.#breakpoints.set(id, bp);
+        const actualLocation = await this.#resolveBreakpointOn(bp, loc.scriptId, entry);
+        if (!actualLocation) { this.#breakpoints.delete(id); throw new Error('Could not resolve breakpoint'); }
+        return { breakpointId: id, actualLocation };
+      }
+      case 'Debugger.removeBreakpoint':
+        await this.#removeBreakpoint(p.breakpointId);
+        return {};
+      case 'Debugger.getPossibleBreakpoints': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        const start = p.start;
+        const entry = this.#sources.get(start?.scriptId);
+        if (!entry) throw new Error('No script with passed id.');
+        const serial = DebugSupport.serialFor(start.scriptId, entry.frame.base);
+        const res = await this.#callMaybePaused(entry.frame, 'Debugger.getPossibleBreakpoints', {
+          serial, startLine: start.lineNumber || 0, startColumn: start.columnNumber || 0,
+          ...(p.end ? { endLine: p.end.lineNumber || 0, endColumn: p.end.columnNumber || 0 } : {}),
+        });
+        return { locations: (res.locations || []).map(l => ({ scriptId: start.scriptId, lineNumber: l.lineNumber, columnNumber: l.columnNumber })) };
+      }
+      case 'Debugger.evaluateOnCallFrame': {
+        const hit = this.#pausedForCallFrame(p.callFrameId);
+        if (!hit || !hit.stop.owners.has(sessionId)) throw new Error('Can only perform operation while paused.');
+        return hit.stop.engine.callWhilePaused('Debugger.evaluateOnCallFrame', { ...p, frameIndex: hit.frameIndex });
+      }
+      case 'Debugger.setVariableValue': {
+        const hit = this.#pausedForCallFrame(p.callFrameId);
+        if (!hit || !hit.stop.owners.has(sessionId)) throw new Error('Can only perform operation while paused.');
+        return hit.stop.engine.callWhilePaused('Debugger.setVariableValue', { ...p, frameIndex: hit.frameIndex });
+      }
       case 'Debugger.setSkipAllPauses': case 'Debugger.setBreakpointsActive': {
         const key = name === 'setSkipAllPauses' ? 'skip' : 'active';
         if (typeof p[key] !== 'boolean') throw new Error('Invalid parameters');
@@ -1589,7 +1794,9 @@ export class Page {
         let patterns;
         try { patterns = p.patterns.map(pattern => new RegExp(pattern)); }
         catch (err) { throw new Error('Pattern parser error: ' + err.message); }
-        this.#breakSettings(sessionId).patterns = patterns;
+        const st = this.#breakSettings(sessionId);
+        st.patterns = patterns;
+        st.skipAnonymous = !!p.skipAnonymous;
         return {};
       }
       case 'Debugger.setBlackboxedRanges': {
@@ -1677,7 +1884,9 @@ export class Page {
         }
         return this.#runtimeCall(sessionId,frame,method,p);
       }
-      case 'Runtime.releaseObjectGroup': for (const f of this.main.tree()) if (f.base) f.call(method, p).catch(() => {}); return {};
+      case 'Runtime.releaseObject':
+        return this.#callMaybePaused(this.#frameOf(p), method, p);
+      case 'Runtime.releaseObjectGroup': for (const f of this.main.tree()) if (f.base) this.#callMaybePaused(f, method, p).catch(() => {}); return {};
       case 'Page.bringToFront': return this.tabs.activate(this);
       case 'Emulation.setFocusEmulationEnabled': return this.#emulateFocus(sessionId, p.enabled);
       case 'Page.navigate': {
@@ -1820,8 +2029,10 @@ export class Page {
       case 'DOM.removeNode': case 'DOM.moveTo':
         return this.#dom(sessionId).edit(this.#frameOf(p),name,p);
       case 'DOM.getNodeStackTraces': {
-        const {epoch,creation} = await this.#call(this.#frameOf(p),method,p);
+        const frame = this.#frameOf(p);
+        const {epoch,creation} = await this.#call(frame,method,p);
         const tracked = this.#traceRanges.get(sessionId)?.some(r => epoch >= r.start && epoch < r.end);
+        if (tracked && creation) this.fixStackTrace(frame, creation);
         return tracked ? {creation} : {};
       }
       case 'DOM.setNodeStackTracesEnabled': return this.#traceNodes(sessionId, !!p.enable);

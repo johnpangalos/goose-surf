@@ -235,7 +235,7 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     P_FUNCTION = obj_new(es, P_OBJECT, OC_NATIVE);
     es.objs[P_FUNCTION].a = 206;
     es.objs[P_FUNCTION].callable = true;
-    es.objs[P_FUNCTION].pv = pv_tag(1, (es.installing_realm * 2) as i32);
+    es.objs[P_FUNCTION].pv = pv_tag(1, world_make(es.installing_realm, 0) as i32);
     P_ARRAY = obj_new(es, P_OBJECT, OC_ARRAY);
     P_STRING = obj_new(es, P_OBJECT, OC_STRING);
     es.objs[P_STRING].pv = pv_tag(VK_STR, A_EMPTY as i32);
@@ -1087,7 +1087,7 @@ recursive fn native_call(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     let old_r = es.builtin_realm;
     let old_fp = es.builtin_fp;
-    es.builtin_realm = pv_r(es.objs[f].pv) >> 1;
+    es.builtin_realm = world_realm(pv_r(es.objs[f].pv));
     es.builtin_fp = es.fp;
     let result, ok = native_dispatch(es, id, f, this, ab, argc, construct, nt);
     es.builtin_fp = old_fp;
@@ -1527,7 +1527,11 @@ recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc:
             if argc > 0 { let s = es.ktmp[mark + argc - 1]; append_str_utf8_src(es, s); }
             es.src.append("\n})");
             es.ktmp.resize(mark);
+            let file = es.srcs.len;
             let script, world = compile_global_in(es, start, es.src.len, pv_r(es.objs[f].pv));
+            if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop && es.srcs.len > file {
+                host_script_event(es, file, world, script < 0);
+            }
             if script < 0 { return v_undef(), false; }
             let fnv, ok = call0(es, v_obj(script), v_obj(realm_this(es, world)));
             if ok && construct && nt.k == VK_OBJ && nt.r != f {

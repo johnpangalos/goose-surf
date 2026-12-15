@@ -575,12 +575,12 @@ recursive fn materialize(es: Es&, o: i64) {
     }
     if own_prop(es, o, A_PROTOTYPE) < 0 {
         if (tm.flags & TF_GEN) != 0 {
-            var gp = intrinsic_in(es, fn_world(es.objs[o].pv) >> 1, P_GENERATOR);
-            if (tm.flags & TF_ASYNC) != 0 { gp = intrinsic_in(es, fn_world(es.objs[o].pv) >> 1, P_ASYNC_GENERATOR); }
+            var gp = intrinsic_in(es, world_realm(fn_world(es.objs[o].pv)), P_GENERATOR);
+            if (tm.flags & TF_ASYNC) != 0 { gp = intrinsic_in(es, world_realm(fn_world(es.objs[o].pv)), P_ASYNC_GENERATOR); }
             let proto = obj_new(es, gp, OC_PLAIN);
             add_prop(es, o, A_PROTOTYPE, v_obj(proto), PF_WRITE);
         } else if es.objs[o].ctor {
-            let proto = obj_new(es, intrinsic_in(es, fn_world(es.objs[o].pv) >> 1, P_OBJECT), OC_PLAIN);
+            let proto = obj_new(es, intrinsic_in(es, world_realm(fn_world(es.objs[o].pv)), P_OBJECT), OC_PLAIN);
             add_prop(es, proto, A_CONSTRUCTOR, v_obj(o), PF_HIDDEN);
             add_prop(es, o, A_PROTOTYPE, v_obj(proto), PF_WRITE);
         }
@@ -591,28 +591,31 @@ recursive fn materialize(es: Es&, o: i64) {
 // added by scripts belong to their wrapper in each isolated world. Keep
 // these dictionaries lazy and linked through GC-traced object values.
 fn isolated_node_key(es: const Es&, o: i64, key: i64) -> bool {
-    return es.objs[o].cls == OC_NODE && es.fp > 0 && (es.frames[es.fp - 1].world & 1) != 0 &&
+    return es.objs[o].cls == OC_NODE && es.fp > 0 && world_off(es.frames[es.fp - 1].world) != 0 &&
         !key_is_sym(key) && !(es.objs[o].b == NODE_DOC && str_eq_ascii(es, key, "location"));
 }
 // An adopted node retains its page wrapper, but access from an isolated
 // world uses the interface of the containing document.
 fn lookup_proto(es: Es&, o: i64, key: i64) -> i64 {
     if isolated_node_key(es, o, key) {
-        return node_interface(es, es.objs[o].a, es.frames[es.fp - 1].world >> 1);
+        return node_interface(es, es.objs[o].a, world_realm(es.frames[es.fp - 1].world));
     }
     return es.objs[o].proto;
 }
 fn node_properties(es: Es&, o: i64, create: bool) -> i64 {
-    let realm = es.frames[es.fp - 1].world >> 1;
+    let w = es.frames[es.fp - 1].world;
+    let realm = world_realm(w);
+    let off = world_off(w);
     var link = es.objs[o].pv;
     while pv_k(link) == VK_OBJ {
         let id = pv_r(link);
-        if es.objs[id].owner_realm == realm { return id; }
+        if es.objs[id].owner_realm == realm as i32 && es.objs[id].a == off { return id; }
         link = es.objs[id].pv;
     }
     if !create { return -1; }
     let id = obj_new(es, -1, OC_PLAIN);
     es.objs[id].owner_realm = realm as i32;
+    es.objs[id].a = off;
     es.objs[id].pv = es.objs[o].pv;
     es.objs[o].pv = val_pack(v_obj(id));
     return id;
@@ -628,11 +631,12 @@ fn own(es: Es&, o: i64, key: i64) -> i64 {
 }
 
 // A world's key in Es.global_lex.
-fn lex_key(world: i64, name: i64) -> i64 { return ((world >> 1) << 40) + name; }
+fn lex_key(world: i64, name: i64) -> i64 { return (world << 40) + name; }
 // The property holding global `name` for code of a world, or -1.
 fn world_prop(es: Es&, w: i64, name: i64) -> i64 {
-    if (w & 1) == 0 { return -1; }
-    return own_prop(es, es.realms[w >> 1].alone, name);
+    if world_off(w) == 0 { return -1; }
+    let iso = world_iso(es, w);
+    return if iso < 0 { -1 } else { own_prop(es, iso, name) };
 }
 // Get with receiver; obj is an object id.
 recursive fn get_from(es: Es&, obj: i64, key: i64, receiver: Val) -> Val, bool {
@@ -1214,7 +1218,7 @@ recursive fn own_keys_prefix(es: Es&, obj: i64, strings: bool, symbols: bool, en
         } else if cls == OC_NODE && es.objs[obj].b > 0 {
             node_names(es, obj, enum_only);
         }
-        let isolated = cls == OC_NODE && es.fp > 0 && (es.frames[es.fp - 1].world & 1) != 0;
+        let isolated = cls == OC_NODE && es.fp > 0 && world_off(es.frames[es.fp - 1].world) != 0;
         let storage = if isolated { node_properties(es, obj, false) } else { obj };
         let head = if storage < 0 { -1 } else { es.objs[storage].first as i64 };
         // integer-like named keys first (ascending), then others
@@ -1314,7 +1318,7 @@ fn closure_in_world(es: Es&, t: i64, env: i64, world: i64) -> i64 {
     var proto = P_FUNCTION;
     if (f & TF_GEN) != 0 { proto = if (f & TF_ASYNC) != 0 { P_ASYNC_GENERATOR_FUNCTION } else { P_GENERATOR_FUNCTION }; }
     else if (f & TF_ASYNC) != 0 { proto = P_ASYNC_FUNCTION; }
-    let o = obj_new(es, intrinsic_in(es, world >> 1, proto), OC_FUNC);
+    let o = obj_new(es, intrinsic_in(es, world_realm(world), proto), OC_FUNC);
     es.objs[o].a = t;
     es.objs[o].pv = fn_pv(world, false, 0);
     es.objs[o].b = env;
@@ -1326,7 +1330,7 @@ fn make_native(es: Es&, id: i64, name: const u8[:], length: i64) -> i64 {
     let o = obj_new(es, js_intrinsic(es, P_FUNCTION), OC_NATIVE);
     es.objs[o].a = id;
     es.objs[o].callable = true;
-    es.objs[o].pv = pv_tag(1, (es.installing_realm * 2) as i32);
+    es.objs[o].pv = pv_tag(1, world_make(es.installing_realm, 0) as i32);
     add_prop(es, o, A_LENGTH, v_int(length), PF_CONF);
     add_prop(es, o, A_NAME, v_str(atom(es, name)), PF_CONF);
     return o;
@@ -1335,7 +1339,7 @@ fn make_native_anon(es: Es&, id: i64, length: i64) -> i64 {
     let o = obj_new(es, js_intrinsic(es, P_FUNCTION), OC_NATIVE);
     es.objs[o].a = id;
     es.objs[o].callable = true;
-    es.objs[o].pv = pv_tag(1, (es.installing_realm * 2) as i32);
+    es.objs[o].pv = pv_tag(1, world_make(es.installing_realm, 0) as i32);
     add_prop(es, o, A_LENGTH, v_int(length), PF_CONF);
     add_prop(es, o, A_NAME, v_str(A_EMPTY), PF_CONF);
     return o;
@@ -1403,9 +1407,9 @@ recursive fn constructor_realm(es: Es&, target: i64) -> i64, bool {
         if es.objs[f].cls == OC_PROXY && es.objs[f].b < 0 { return -1, throw_type(es, "Cannot use a revoked proxy as constructor"); }
         f = es.objs[f].a;
     }
-    if es.objs[f].cls == OC_FUNC { return fn_world(es.objs[f].pv) >> 1, true; }
+    if es.objs[f].cls == OC_FUNC { return world_realm(fn_world(es.objs[f].pv)), true; }
     if es.objs[f].cls == OC_NATIVE {
-        if child_builtin(es.objs[f]) { return pv_r(es.objs[f].pv) >> 1, true; }
+        if child_builtin(es.objs[f]) { return world_realm(pv_r(es.objs[f].pv)), true; }
         return 0, true;
     }
     return builtin_world(es), true;
@@ -1447,7 +1451,7 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
     if es.loading_prelude && !is_prelude(es, t) { es.seed_custom = true; }
     var outer_env = es.objs[f].b;
     if outer_env <= -2 {
-        outer_env = seed_env_for(es, fn_world(es.objs[f].pv) >> 1, -2 - outer_env);
+        outer_env = seed_env_for(es, world_realm(fn_world(es.objs[f].pv)), -2 - outer_env);
         es.objs[f].b = outer_env;
     }
     let env = env_new(es, outer_env, es.tmpls[t].nslots);
@@ -1466,7 +1470,7 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
             let world = fn_world(es.objs[f].pv);
             if is_nullish(thisv) { thisv = v_obj(realm_this(es, world)); }
             else {
-                let boxed, ok = to_object_in(es, thisv, world >> 1);
+                let boxed, ok = to_object_in(es, thisv, world_realm(world));
                 if !ok { return false; }
                 thisv = v_obj(boxed);
             }
@@ -1483,13 +1487,13 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
         if func_slot >= 0 { es.env_vals[ev + func_slot] = pv_tag(VK_OBJ, f as i32); }
         let args_slot: i64 = es.tmpls[t].args_slot;
         if args_slot >= 0 {
-            let a = obj_new(es, intrinsic_in(es, fn_world(es.objs[f].pv) >> 1, P_OBJECT), OC_ARGUMENTS);
+            let a = obj_new(es, intrinsic_in(es, world_realm(fn_world(es.objs[f].pv)), P_OBJECT), OC_ARGUMENTS);
             el_reserve(es, a, argc);
             let s: i64 = es.objs[a].el_start;
             for i in argc { es.els[s + i] = val_pack(es.stack[argbase + i]); }
             es.objs[a].el_len = argc as u32;
             add_prop(es, a, A_LENGTH, v_int(argc), PF_HIDDEN);
-            let r = fn_world(es.objs[f].pv) >> 1;
+            let r = world_realm(fn_world(es.objs[f].pv));
             add_prop(es, a, key_sym(SYM_ITERATOR), v_obj(intrinsic_in(es, r, P_ARRAY_VALUES)), PF_HIDDEN);
             if (flags & (TF_STRICT | TF_SIMPLE_PARAMS)) == TF_SIMPLE_PARAMS {
                 add_prop(es, a, A_CALLEE, v_obj(f), PF_HIDDEN);
@@ -1537,7 +1541,7 @@ recursive fn invoke(es: Es&, argbase: i64, argc: i64, construct: bool, newtarget
     if cls == OC_FUNC {
         let tf = es.tmpls[es.objs[f].a].flags;
         if (tf & TF_CTOR) != 0 && !construct {
-            es.exc = make_realm_error(es, fn_world(es.objs[f].pv) >> 1, P_TYPE_ERROR, "Class constructor cannot be invoked without 'new'");
+            es.exc = make_realm_error(es, world_realm(fn_world(es.objs[f].pv)), P_TYPE_ERROR, "Class constructor cannot be invoked without 'new'");
             return false;
         }
         if (tf & (TF_GEN | TF_ASYNC)) != 0 {
@@ -1653,8 +1657,8 @@ recursive fn invoke_special(es: Es&, f: i64, argbase: i64, argc: i64, tf: i64) -
     es.susp.push(Suspended { frame: Frame { fobj: f, tmpl: 0, pc: 0, base: 0, env: 0, entry_env: 0, argc: 0, args: 0, hbase: 0 }, stack_start: 0, stack_len: 0, h_start: 0, h_len: 0 });
     if (tf & TF_GEN) != 0 {
         // generator: run prologue until GEN_START, then return generator object
-        var proto = intrinsic_in(es, fn_world(es.objs[f].pv) >> 1, P_GENERATOR);
-        if (tf & TF_ASYNC) != 0 { proto = intrinsic_in(es, fn_world(es.objs[f].pv) >> 1, P_ASYNC_GENERATOR); }
+        var proto = intrinsic_in(es, world_realm(fn_world(es.objs[f].pv)), P_GENERATOR);
+        if (tf & TF_ASYNC) != 0 { proto = intrinsic_in(es, world_realm(fn_world(es.objs[f].pv)), P_ASYNC_GENERATOR); }
         let pv, ok0 = get_from(es, f, A_PROTOTYPE, v_obj(f));
         if !ok0 { es.sp = argbase - 2; return false; }
         if pv.k == VK_OBJ { proto = pv.r; }
@@ -1776,6 +1780,11 @@ fn promise_new(es: Es&) -> i64 {
 fn promise_state(es: const Es&, p: i64) -> i64 { return es.promises[es.objs[p].a].state; }
 
 const TRACE_PROMISE: i64 = 1;
+const TRACE_AWAIT: i64 = 2;
+const TRACE_MICROTASK: i64 = 3;
+const TRACE_NETWORK: i64 = 4;
+const TRACE_POSTMESSAGE: i64 = 5;
+const TRACE_TASK: i64 = 6;
 const TRACE_SLOTS: i64 = 512;
 // Capture at registration, even for an unsettled promise. Settlement can
 // run in another callback long after the registering function returned.
@@ -1991,15 +2000,72 @@ recursive fn async_await(es: Es&, v: Val) {
     let sid = es.frames[fi].gen;
     let p = to_promise(es, v);
     es.promises[es.objs[p].a].handled = true;
+    let trace = async_schedule(es, TRACE_AWAIT);
     suspend_frame(es, sid);
     es.susp[sid].state = GEN_YIELD;
-    add_reaction_await(es, p, sid);
+    add_reaction_await(es, p, sid, trace);
 }
-fn add_reaction_await(es: Es&, p: i64, sid: i64) {
+fn add_reaction_await(es: Es&, p: i64, sid: i64, trace: i32) {
     let rec = es.objs[p].a;
     let st = es.promises[rec].state;
-    if st == PS_PENDING { add_reaction(es, p, RK_AWAIT, sid, v_undef(), es.async_current); return; }
-    enqueue(es, Job { kind: JOB_AWAIT, trace: es.async_current, a: es.promises[rec].value, b: v_bool(st == PS_FULFILLED), c: v_undef(), d: sid });
+    if st == PS_PENDING { add_reaction(es, p, RK_AWAIT, sid, v_undef(), trace); return; }
+    enqueue(es, Job { kind: JOB_AWAIT, trace: trace, a: es.promises[rec].value, b: v_bool(st == PS_FULFILLED), c: v_undef(), d: sid });
+}
+recursive fn debug_pause_rejection(es: Es&, p: i64, reason: Val) {
+    if es.debug_silent || es.in_pause_loop || es.fp <= 0 || is_prelude(es, es.frames[es.fp - 1].tmpl) { return; }
+    let r = world_realm(es.frames[es.fp - 1].world);
+    let mode = es.realms[r].debug_mask;
+    if (mode & 6) == 0 { return; }
+    let handled = p >= 0 && es.objs[p].cls == OC_PROMISE && es.promises[es.objs[p].a].handled;
+    if (mode & (if handled { 2 } else { 4 })) == 0 { return; }
+    let saved = es.exc;
+    es.exc = reason;
+    host_pause(es, true, true, if handled { 1 } else { 0 }, -1);
+    es.exc = saved;
+}
+fn source_url(es: Es&, start: i64, end: i64) -> i64 {
+    let tag: const u8[:] = "# sourceURL=";
+    var i = end - tag.len;
+    let lo = max(start, end - 512);
+    while i >= lo {
+        var hit = true;
+        for c, k in tag { if es.src[i + k] != c { hit = false; break; } }
+        if hit && i >= start + 2 && es.src[i - 1] == 47 && es.src[i - 2] == 47 {
+            let a = i + tag.len;
+            var z = a;
+            while z < end && es.src[z] > 32 { z += 1; }
+            if z > a { return str_new(es, es.src[a..z]); }
+        }
+        i -= 1;
+    }
+    return es.src_url;
+}
+fn debug_mark_at(es: const Es&, pc: i64) -> i64 {
+    var lo: i64 = 0;
+    var hi = es.mark_pc.len;
+    while lo < hi {
+        let mid = (lo + hi) >> 1;
+        if es.mark_pc[mid] < pc { lo = mid + 1; } else { hi = mid; }
+    }
+    if lo < es.mark_pc.len && es.mark_pc[lo] == pc { return lo; }
+    return -1;
+}
+fn debug_step_check(es: Es&, fi: i64, pc: i64) -> bool {
+    if es.in_pause_loop || is_prelude(es, es.frames[fi].tmpl) { return false; }
+    if es.debug_step == 5 { return pc == es.debug_step_pc; }
+    if es.debug_step == 2 && es.fp > es.debug_step_fp { return false; }
+    if es.debug_step == 3 && es.fp >= es.debug_step_fp { return false; }
+    let mi = debug_mark_at(es, pc);
+    if mi < 0 { return false; }
+    if es.debug_step == 4 { return true; }
+    if pc == es.debug_skip_once_pc { return false; }
+    let k, line, col = source_place(es, es.mark_pos[mi]);
+    if k < 0 { return false; }
+    if (es.debug_step == 1 || es.debug_step == 2) && es.fp == es.debug_step_fp &&
+       k == es.debug_step_file && line == es.debug_step_line && col == es.debug_step_col {
+        return false;
+    }
+    return true;
 }
 
 recursive fn async_resume(es: Es&, sid: i64, v: Val, ok: bool) {
@@ -2646,7 +2712,12 @@ fn compile_direct_eval(es: Es&, s_id: i64, site: i64, world: i64) -> i64 {
     let eflags = if es.eval_sites[site].strict { FN_STRICT } else { 0 };
     let efi = parse_script(p, es, eflags);
     es.scripts.push(unit);
-    es.srcs.push(Src { start: start, end: es.src.len, url: -1, line: 1 });
+    let file = es.srcs.len;
+    let prev_url = es.src_url;
+    es.src_url = -1;
+    let url = source_url(es, start, es.src.len);
+    es.src_url = prev_url;
+    es.srcs.push(Src { start: start, end: es.src.len, url: url, line: 1 });
     if p.err {
         es.script_literals.resize(unit.literals);
         es.thrown_pos = start + p.err_pos;
@@ -2654,6 +2725,7 @@ fn compile_direct_eval(es: Es&, s_id: i64, site: i64, world: i64) -> i64 {
         b.append(p.err_msg[..]);
         es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
         es.syntax_error = es.exc.r;
+        if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop { host_script_event(es, file, world, true); }
         return -1;
     }
     es.compile_world = world;
@@ -2665,8 +2737,10 @@ fn compile_direct_eval(es: Es&, s_id: i64, site: i64, world: i64) -> i64 {
         b.append(c.err_msg[..]);
         es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
         es.syntax_error = es.exc.r;
+        if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop { host_script_event(es, file, world, true); }
         return -1;
     }
+    if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop { host_script_event(es, file, world, false); }
     return t;
 }
 // Out-of-line cold opcodes so run_loop stays compact in L1 I-cache and registers.
@@ -3175,7 +3249,7 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             pc += 3;
             es.frames[fi].pc = pc;
             var proto_parent = js_intrinsic(es, P_OBJECT);
-            var ctor_parent = intrinsic_in(es, es.frames[fi].world >> 1, P_FUNCTION);
+            var ctor_parent = intrinsic_in(es, world_realm(es.frames[fi].world), P_FUNCTION);
             if has_super != 0 {
                 let sv = pop(es);
                 if sv.k == VK_NULL { proto_parent = -1; }
@@ -3300,9 +3374,11 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             }
         },
         OP_DEBUGGER => {
-            if !es.debug_silent && (es.realms[es.frames[fi].world >> 1].debug_mask & 1) != 0 {
+            if !es.debug_silent && !es.in_pause_loop && (es.realms[world_realm(es.frames[fi].world)].debug_mask & 1) != 0 {
                 es.frames[fi].pc = pc;
-                host_pause(es, false);
+                es.frames[fi].env = env;
+                es.debug_step = 0;
+                host_pause(es, false, false, -1, -1);
             }
         },
         OP_DUP3 => { let a = es.stack[es.sp - 3]; let b = es.stack[es.sp - 2]; let c = es.stack[es.sp - 1]; push(es, a); push(es, b); push(es, c); },
@@ -3340,7 +3416,7 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             let wp = world_prop(es, world, name);
             if wp >= 0 {
                 es.frames[fi].pc = pc;
-                let v, read = get(es, v_obj(es.realms[world >> 1].alone), name);
+                let v, read = get(es, v_obj(world_iso(es, world)), name);
                 if read { push(es, v_str(typeof_atom(es, v))); } else { ok = false; }
             }
             else if gl {
@@ -3357,8 +3433,8 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             pc += 1;
             let world = es.frames[fi].world;
             let global = realm_global(es, world);
-            if (world & 1) == 1 {
-                let alone = es.realms[world >> 1].alone;
+            if world_off(world) != 0 {
+                let alone = world_iso(es, world);
                 if own_prop(es, alone, name) < 0 { add_prop(es, alone, name, v_undef(), PF_DEFAULT); }
             } else if own(es, global, name) < 0 && !es.global_lex.contains(lex_key(world, name)) {
                 add_prop(es, global, name, v_undef(), PF_ENUM | PF_WRITE);
@@ -3370,8 +3446,7 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             let v = pop(es);
             let world = es.frames[fi].world;
             let lk = lex_key(world, name);
-            if (world & 1) == 1 { put_prop(es, es.realms[world >> 1].alone, name, v, PF_DEFAULT); }
-            else if !es.global_lex.contains(lk) {
+            if !es.global_lex.contains(lk) {
                 let slot = es.env_vals.len;
                 es.env_vals.push(val_pack(v));
                 let gk = es.env_gkeys.len;
@@ -3618,7 +3693,7 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
     if wp >= 0 {
         if (es.props[wp].flags & PF_ACCESSOR) != 0 {
             es.frames[fi].pc = pc;
-            let v, read = get(es, v_obj(es.realms[world >> 1].alone), name);
+            let v, read = get(es, v_obj(world_iso(es, world)), name);
             if !read { return false; }
             push(es, v);
         } else { push(es, val_unpack(es.props[wp].v)); }
@@ -3632,7 +3707,7 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
     }
     if gl_slot >= 0 {
         let u = es.env_vals[gl_slot];
-        if (world & 1) == 0 { global_ic_fill(es, at, world, global, name, 1, gl_slot); }
+        if world_off(world) == 0 { global_ic_fill(es, at, world, global, name, 1, gl_slot); }
         push(es, val_unpack(u));
         if for_call { push(es, v_undef()); }
         return true;
@@ -3640,7 +3715,7 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
     let p = own_prop(es, global, name);
     if p >= 0 && (es.props[p].flags & PF_ACCESSOR) == 0 {
         let u = es.props[p].v;
-        if (world & 1) == 0 { global_ic_fill(es, at, world, global, name, 2, p); }
+        if world_off(world) == 0 { global_ic_fill(es, at, world, global, name, 2, p); }
         push(es, val_unpack(u));
         if for_call { push(es, v_undef()); }
         return true;
@@ -3651,7 +3726,7 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
         let g = es.accessors[prop_access(es.props[p])].getter;
         if dw >= 0 && g >= 0 && es.objs[g].cls == OC_FUNC && es.objs[g].a == es.dom_doc_getter as i64 {
             mark_proto(es, global);
-            if (world & 1) == 0 { global_ic_fill(es, at, world, global, name, 3, p); }
+            if world_off(world) == 0 { global_ic_fill(es, at, world, global, name, 3, p); }
             push(es, v_obj(dw));
             if for_call { push(es, v_undef()); }
             return true;
@@ -3792,7 +3867,7 @@ fn exec_scan_op(es: Es&, env: i64, pc: i64, code_base: i64, keep: bool) -> i64 {
 // These errors are reported after the constructor body has returned.
 fn constructor_caller(es: const Es&, fi: i64) -> i64 {
     if es.builtin_fp == fi { return es.builtin_realm; }
-    if fi > 0 { return es.frames[fi - 1].world >> 1; }
+    if fi > 0 { return world_realm(es.frames[fi - 1].world); }
     return es.realm;
 }
 fn exec_return_val(es: Es&, v_in: Val, fi: i64, env: i64) -> bool, bool {
@@ -3850,8 +3925,35 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
         code_base = es.tmpls[es.frames[fi].tmpl].code_start;
     }
     loop {
-        let op = es.code[pc];
+        if es.debug_step != 0 && !es.debug_silent && debug_step_check(es, fi, pc) {
+            es.frames[fi].pc = pc;
+            es.frames[fi].env = env;
+            es.debug_step = 0;
+            host_pause(es, false, false, -1, -2);
+            fi = es.fp - 1;
+            env = es.frames[fi].env;
+            env_start = if env >= 0 { es.envs[env].start } else { 0 };
+            code_base = es.tmpls[es.frames[fi].tmpl].code_start;
+        }
+        var op = es.code[pc];
+        let op_pc = pc;
         pc += 1;
+        if op == OP_BREAK {
+            if !es.debug_silent && !es.in_pause_loop && es.debug_skip_once_pc != op_pc && (es.realms[world_realm(es.frames[fi].world)].debug_mask & 1) != 0 {
+                es.frames[fi].pc = op_pc;
+                es.frames[fi].env = env;
+                es.debug_step = 0;
+                host_pause(es, false, false, -1, op_pc);
+                fi = es.fp - 1;
+                env = es.frames[fi].env;
+                env_start = if env >= 0 { es.envs[env].start } else { 0 };
+                code_base = es.tmpls[es.frames[fi].tmpl].code_start;
+            }
+            if es.debug_skip_once_pc == op_pc { es.debug_skip_once_pc = -1; }
+            op = if es.code[op_pc] == OP_BREAK as u16 { dict_or(es.debug_bps, op_pc, OP_NOP) as u16 } else { es.code[op_pc] };
+        } else if es.debug_skip_once_pc >= 0 && op_pc != es.debug_skip_once_pc {
+            es.debug_skip_once_pc = -1;
+        }
         var ok = true;
         if op >= OP_COLD_BASE {
             let npc, cok = exec_cold_op(es, op, fi, pc, env, code_base);
@@ -3949,7 +4051,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             let sp = es.sp;
                             if sp < es.stack.len { es.stack[sp] = lv; es.sp = sp + 1; } else { push_grow(es, lv); }
                             continue;
-                        } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 {
+                        } else if cls == OC_NODE && world_off(es.frames[fi].world) == 0 {
                             let nb = es.objs[o].b;
                             if nb <= 0 || (nb == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))) {
                                 let cnt = es.objs[o].count;
@@ -4027,7 +4129,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     } else if ((cls == OC_ARRAY && key != A_LENGTH) || cls == OC_MAP || cls == OC_SET) && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
                         let pp = cached_proto_prop(es, pc, es.objs[o].proto, key);
                         if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { pu = es.props[pp].v; hit = true; }
-                    } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 {
+                    } else if cls == OC_NODE && world_off(es.frames[fi].world) == 0 {
                         let nb = es.objs[o].b;
                         if nb <= 0 || (nb == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))) {
                             let cnt = es.objs[o].count;
@@ -4289,7 +4391,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let slot = es.envs[e].start + s;
                 var u = es.env_vals[slot];
                 if pv_k(u) == VK_SEED {
-                    let obj = seed_obj_for(es, es.frames[fi].world >> 1, pv_r(u));
+                    let obj = seed_obj_for(es, world_realm(es.frames[fi].world), pv_r(u));
                     u = pv_tag(VK_OBJ, obj as i32);
                     es.env_vals[slot] = u;
                 }
@@ -4313,11 +4415,11 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let name = if nw < CODE_WIDE { nw } else { code_wide(es, pc, nw) };
                 pc += 1;
                 let world = es.frames[fi].world;
-                let global = es.realms[world >> 1].global;
+                let global = es.realms[world_realm(world)].global;
                 var u: u64 = 0;
                 var got_u = false;
                 let at = pc & (GLOBAL_SITES - 1);
-                if (world & 1) == 0 && es.global_ic.len > 0 {
+                if world_off(world) == 0 && es.global_ic.len > 0 {
                     if es.global_ic[at].ver == (es.proto_ver as! i32) && es.global_ic[at].world == world &&
                        es.global_ic[at].obj == global && es.global_ic[at].key == name {
                         let idx: i64 = es.global_ic[at].idx;
@@ -4350,7 +4452,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                                     let pp = cached_proto_prop(es, site, es.objs[o].proto, kw);
                                     if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { pu = es.props[pp].v; mhit = true; }
                                 }
-                            } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 {
+                            } else if cls == OC_NODE && world_off(es.frames[fi].world) == 0 {
                                 let nb = es.objs[o].b;
                                 if nb <= 0 || (nb == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(kw))) {
                                     let cnt = es.objs[o].count;
@@ -4387,11 +4489,11 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let name = if nw < CODE_WIDE { nw } else { code_wide(es, pc, nw) };
                 pc += 1;
                 let world = es.frames[fi].world;
-                let global = es.realms[world >> 1].global;
+                let global = es.realms[world_realm(world)].global;
                 var u: u64 = 0;
                 var got_u = false;
                 let at = pc & (GLOBAL_SITES - 1);
-                if (world & 1) == 0 && es.global_ic.len > 0 {
+                if world_off(world) == 0 && es.global_ic.len > 0 {
                     if es.global_ic[at].ver == (es.proto_ver as! i32) && es.global_ic[at].world == world &&
                        es.global_ic[at].obj == global && es.global_ic[at].key == name {
                         let idx: i64 = es.global_ic[at].idx;
@@ -4438,7 +4540,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             let pp = cached_proto_prop(es, pc, es.objs[o].proto, key);
                             if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { es.stack[es.sp - 1] = val_unpack(es.props[pp].v); continue; }
                         }
-                    } else if (cls == OC_NODE && (es.frames[fi].world & 1) == 0 && (es.objs[o].b <= 0 || (es.objs[o].b == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))))) ||
+                    } else if (cls == OC_NODE && world_off(es.frames[fi].world) == 0 && (es.objs[o].b <= 0 || (es.objs[o].b == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))))) ||
                               (cls == OC_ARGUMENTS && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 && (key == A_LENGTH || key_is_sym(key) || str_index(es, key) < 0)) {
                         var op_own: i64 = -1;
                         if es.objs[o].count > 0 || es.objs[o].seed_idx >= 0 { op_own = cached_field(es, pc, o, key); }
@@ -4489,7 +4591,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     } else if ((cls == OC_ARRAY && key != A_LENGTH) || cls == OC_MAP || cls == OC_SET) && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
                         let pp = cached_proto_prop(es, pc, es.objs[o].proto, key);
                         if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { pu = es.props[pp].v; hit = true; }
-                    } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 {
+                    } else if cls == OC_NODE && world_off(es.frames[fi].world) == 0 {
                         let nb = es.objs[o].b;
                         if nb <= 0 || (nb == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))) {
                             let cnt = es.objs[o].count;
@@ -4541,7 +4643,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             es.props[p].v = val_pack(v);
                             done = true;
                         }
-                    } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 && es.objs[o].b <= 0 && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
+                    } else if cls == OC_NODE && world_off(es.frames[fi].world) == 0 && es.objs[o].b <= 0 && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
                         let pp = cached_proto_prop(es, pc, es.objs[o].proto, key);
                         if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) != 0 {
                             let setter: i64 = es.accessors[pv_r(es.props[pp].v)].setter;
@@ -5110,7 +5212,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let slot = es.envs[e].start + code_operand(es, pc + 1);
                 var u = es.env_vals[slot];
                 if pv_k(u) == VK_SEED {
-                    let obj = seed_obj_for(es, es.frames[fi].world >> 1, pv_r(u));
+                    let obj = seed_obj_for(es, world_realm(es.frames[fi].world), pv_r(u));
                     u = pv_tag(VK_OBJ, obj as i32);
                     es.env_vals[slot] = u;
                 }
@@ -5129,8 +5231,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let global = realm_global(es, world);
                 let lk = lex_key(world, name);
                 let gl = es.global_lex.get(lk);
-                let alone = es.realms[world >> 1].alone;
-                if (world & 1) == 1 && (mode == 2 || own_prop(es, alone, name) >= 0 || (!es.global_lex.contains(lk) && own_prop(es, global, name) < 0)) {
+                let alone = world_iso(es, world);
+                if world_off(world) != 0 && (mode == 2 || own_prop(es, alone, name) >= 0 || (!es.global_lex.contains(lk) && own_prop(es, global, name) < 0)) {
                     let wp = own_prop(es, alone, name);
                     if wp >= 0 && (es.props[wp].flags & PF_ACCESSOR) != 0 {
                         es.frames[fi].pc = pc;
@@ -5366,12 +5468,13 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
         }
         if !ok {
             es.frames[fi].pc = pc;
+            es.frames[fi].env = env;
             // Native calls (e.g. Array.map) may run a nested VM loop. Stop
             // at the original throw, not again at the calling instruction.
             let escaped = es.debug_escape == fi + 1 && es.debug_resume_pc == pc;
             es.debug_escape = 0;
-            let watching = !es.debug_silent && es.exc.k != VK_RETSIG && (es.realms[es.frames[fi].world >> 1].debug_mask & 6) != 0;
-            if watching && !escaped && op != OP_RETHROW && op != OP_CLOSE_THROW { host_pause(es, true); }
+            let watching = !es.debug_silent && !es.in_pause_loop && es.exc.k != VK_RETSIG && (es.realms[world_realm(es.frames[fi].world)].debug_mask & 6) != 0;
+            if watching && !escaped && op != OP_RETHROW && op != OP_CLOSE_THROW { host_pause(es, true, false, -1, -1); }
             if !unwind(es, floor) {
                 if watching && floor > 0 {
                     es.debug_escape = floor;

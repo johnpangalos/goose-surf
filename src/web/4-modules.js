@@ -117,8 +117,7 @@ const fillModule = (m, text, type, essence = '') => {
     if (type === 'json') { const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
     if (type === 'text') { m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => text]; return; }
     if (type === 'css') { const v = new G.CSSStyleSheet(); v.replaceSync(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
-    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1);
-    rememberScript(text, m.url, m.line || 1, true);
+    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1, (s, u, l) => rememberScript(s, u, l, true));
     m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
   } catch (e) { m.failure = { e }; }
 };

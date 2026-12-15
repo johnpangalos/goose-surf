@@ -173,7 +173,7 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     else if id == 1215 { kind = "timeEnd"; }
     else if id == 1216 { kind = "dirxml"; }
     let held = es.world;
-    if (es.world >> 1) != realm_now(es) { es.world = realm_now(es) * 2; }
+    if world_realm(es.world) != realm_now(es) { es.world = world_make(realm_now(es), 0); }
     event_open(es, "Runtime.consoleAPICalled");
     out(es, "{\"type\":\""); out(es, kind); out(es, "\",\"args\":[");
     var first: i64 = 0;
@@ -358,7 +358,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             // inherit the inspected handle's world and release group.
             if a0.k != VK_STR { return v_undef(), true; }
             let i = handle_index(es, a0.r);
-            if i < 0 || (es.handle_worlds[i] >> 1) != es.realm { return v_undef(), true; }
+            if i < 0 || world_realm(es.handle_worlds[i]) != es.realm { return v_undef(), true; }
             if id == 1601 { return es.handles[i], true; }
             let world = es.world;
             es.world = es.handle_worlds[i];
@@ -395,75 +395,569 @@ fn page_natives(es: Es&, o: i64) {
     web_fn(es, o, "previewRemote", 1602);
 }
 
-// A debugger stop shares the synchronous page channel with modal dialogs.
-// Keep the suspended VM intact. Never invoke getters or allocate persistent
-// remote handles while describing an exception or a frame's receiver.
-fn pause_value(es: Es&, value: Val) {
-    out(es, "{\"type\":\""); out_type_name(es, value); out(es, "\"");
-    if value.k == VK_STR { out(es, ",\"value\":"); out_q(es, value.r); }
-    else if value.k == VK_BOOL { out(es, ",\"value\":"); out_bool(es, value.r != 0); }
-    else if value.k == VK_NUM && odd_number(value.n) == 0 { out(es, ",\"value\":"); out_num(es, value.n); }
-    else if value.k == VK_NULL { out(es, ",\"subtype\":\"null\",\"value\":null"); }
-    else if value.k == VK_OBJ && es.objs[value.r].cls == OC_ERROR {
-        let p = own_prop(es, value.r, A_STACK);
-        out(es, ",\"subtype\":\"error\"");
-        if p >= 0 && pv_k(es.props[p].v) == VK_STR { out(es, ",\"description\":"); out_q(es, pv_r(es.props[p].v)); }
+fn host_script_event(es: Es&, file: i64, world: i64, failed: bool) {
+    if file < 0 || file >= es.srcs.len { return; }
+    if es.srcs[file].script_id == 0 {
+        es.debug_dyn_seq += 1;
+        es.srcs[file].script_id = es.debug_dyn_seq;
     }
-    out(es, "}");
+    let s = es.srcs[file];
+    let ctx = es.realms[world_realm(world)].ctx + world_off(world);
+    line_open(es);
+    if !failed {
+        out(es, "{\"post\":\"dynScript\",\"data\":{\"serial\":"); out_int(es, s.script_id);
+        out(es, ",\"url\":"); if s.url >= 0 { out_q(es, s.url); } else { out(es, "\"\""); }
+        out(es, ",\"line\":"); out_int(es, s.line);
+        out(es, ",\"ctx\":"); out_int(es, ctx);
+        out(es, ",\"text\":");
+        if s.end - s.start <= 1048576 { out_bytes_q(es, es.src[s.start..s.end]); } else { out(es, "\"\""); }
+        out(es, "}}\n");
+    } else {
+        let _k, el, ec = source_place(es, es.thrown_pos);
+        var msg: i64 = -1;
+        if es.exc.k == VK_OBJ { msg = own_text(es, es.exc.r, A_MESSAGE); }
+        out(es, "{\"post\":\"scriptFailed\",\"data\":{\"serial\":"); out_int(es, s.script_id);
+        out(es, ",\"url\":"); if s.url >= 0 { out_q(es, s.url); } else { out(es, "\"\""); }
+        out(es, ",\"line\":"); out_int(es, s.line);
+        out(es, ",\"ctx\":"); out_int(es, ctx);
+        out(es, ",\"errorLine\":"); out_int(es, max(0, el - 1));
+        out(es, ",\"errorColumn\":"); out_int(es, max(0, ec - 1));
+        out(es, ",\"errorMessage\":"); if msg >= 0 { out_q(es, msg); } else { out(es, "\"SyntaxError\""); }
+        out(es, ",\"text\":");
+        if s.end - s.start <= 1048576 { out_bytes_q(es, es.src[s.start..s.end]); } else { out(es, "\"\""); }
+        out(es, "}}\n");
+    }
+    out_flush(es);
 }
-fn host_pause(es: Es&, exception: bool) {
-    if es.fp <= 0 || is_prelude(es, es.frames[es.fp - 1].tmpl) { return; }
+fn find_src_by_serial(es: const Es&, serial: i64) -> i64 {
+    if serial == 0 { return -1; }
+    var i = es.srcs.len;
+    while i > 0 {
+        i -= 1;
+        if es.srcs[i].script_id == serial { return i; }
+    }
+    return -1;
+}
+fn find_script_serial(es: const Es&, url: i64, line: i64) -> i64 {
+    if url < 0 || es.strs[url].len == 0 { return 0; }
+    var i = es.srcs.len;
+    var checked: i64 = 0;
+    while i > 0 && checked < 256 {
+        i -= 1;
+        checked += 1;
+        let s = es.srcs[i];
+        if s.script_id == 0 || s.url < 0 { continue; }
+        if s.line <= line && str_eq(es, s.url, url) { return s.script_id; }
+    }
+    return 0;
+}
+fn find_bp_pc(es: Es&, serial: i64, line0: i64, col0: i64) -> i64, i64, i64 {
+    let k = find_src_by_serial(es, serial);
+    if k < 0 { return -1, 0, 0; }
+    let s = es.srcs[k];
+    var best_pc: i64 = -1;
+    var best_l: i64 = 0x7fffffff;
+    var best_c: i64 = 0x7fffffff;
+    var same_pc: i64 = -1;
+    var same_c: i64 = 0x7fffffff;
+    for i in es.mark_pc.len {
+        let pos = es.mark_pos[i];
+        if pos < s.start || pos >= s.end { continue; }
+        let _kk, ml, mc = source_place(es, pos);
+        let l = ml - 1;
+        let c = mc - 1;
+        let pc = es.mark_pc[i];
+        if l == line0 && c < same_c { same_pc = pc; same_c = c; }
+        if l > line0 || (l == line0 && c >= col0) {
+            if l < best_l || (l == best_l && c < best_c) {
+                best_pc = pc; best_l = l; best_c = c;
+            }
+        }
+    }
+    if best_pc >= 0 { return best_pc, best_l, best_c; }
+    if same_pc >= 0 { return same_pc, line0, same_c; }
+    return -1, 0, 0;
+}
+fn set_bp_at(es: Es&, pc: i64) {
+    if pc < 0 || pc >= es.code.len { return; }
+    if !es.debug_bps.contains(pc) {
+        es.debug_bps.insert(pc, es.code[pc] as i64);
+        es.code[pc] = OP_BREAK as u16;
+    }
+}
+fn remove_bp_at(es: Es&, pc: i64) {
+    if es.debug_bps.contains(pc) {
+        let orig = dict_or(es.debug_bps, pc, OP_NOP);
+        es.debug_bps.remove(pc);
+        if pc >= 0 && pc < es.code.len && es.code[pc] == OP_BREAK as u16 { es.code[pc] = orig as u16; }
+    }
+}
+fn out_async_kind(es: Es&, kind: i64) {
+    if kind == TRACE_PROMISE { out(es, "Promise.then"); }
+    else if kind == TRACE_AWAIT { out(es, "await"); }
+    else if kind == TRACE_MICROTASK { out(es, "queueMicrotask"); }
+    else if kind == TRACE_NETWORK { out(es, "fetch"); }
+    else if kind == TRACE_POSTMESSAGE { out(es, "postMessage"); }
+    else if kind == TRACE_TASK { out(es, "Task"); }
+    else if kind == 713 { out(es, "setInterval"); }
+    else if kind == 719 { out(es, "requestAnimationFrame"); }
+    else if kind == 720 { out(es, "setImmediate"); }
+    else { out(es, "setTimeout"); }
+}
+fn out_async_stack(es: Es&) {
+    let r = realm_now(es);
+    var id = es.async_current;
+    var n: i64 = 0;
+    while id > 0 && n < es.realms[r].async_depth {
+        let t = es.async_traces[((id as i64) - 1) % TRACE_SLOTS];
+        if t.id != id || t.text < 0 { break; }
+        if n == 0 { out(es, ",\"asyncStackTrace\":{\"description\":\""); }
+        else { out(es, ",\"parent\":{\"description\":\""); }
+        out_async_kind(es, t.kind);
+        out(es, "\",\"callFrames\":[");
+        out_frames(es, es.strs[t.text]);
+        out(es, "]");
+        n += 1;
+        id = t.parent;
+    }
+    for _ in n { out(es, "}"); }
+}
+fn debug_scope_type_name(kind: i64) -> const u8[:] {
+    if kind == 0 { return "local"; }
+    if kind == 2 { return "catch"; }
+    if kind == 3 { return "with"; }
+    if kind == 4 { return "script"; }
+    if kind == 5 { return "closure"; }
+    return "block";
+}
+fn debug_has_global_lex(es: const Es&, world: i64) -> bool {
+    for lk in es.env_gkeys {
+        if (lk >> 40) == world && es.global_lex.contains(lk) { return true; }
+    }
+    return false;
+}
+fn debug_register_scope(es: Es&, fi: i64, env: i64, scope_idx: i64, kind: i64, scope_num: i64, world: i64, group: i64) -> i64 {
+    let hi = es.handles.len;
+    let oid = handle_new(es, v_undef(), group);
+    let psi = es.paused_scopes.len;
+    es.paused_scopes.push(PausedScope { frame: fi as i32, env: env as i32, scope_idx: scope_idx as i32, kind: kind as i32, scope_num: scope_num as i32, world: world });
+    es.paused_scope_handles.insert(hi, psi);
+    return oid;
+}
+recursive fn debug_emit_scopes(es: Es&, fi: i64, pause_group: i64) {
+    let f = es.frames[fi];
+    let packed = dict_or(es.debug_tmpl_scopes, f.tmpl, -1);
+    let rel_pc = f.pc - es.tmpls[f.tmpl].code_start;
+    var snum: i64 = 0;
+    out(es, ",\"scopeChain\":[");
+    if packed >= 0 {
+        let s0 = packed >> 20;
+        let sn = packed & 0xfffff;
+        var best: i64 = -1;
+        for si in s0..(s0 + sn) {
+            let ds = es.debug_scopes[si];
+            if ds.kind == 5 { continue; }
+            if si > s0 && ds.parent < 0 && ds.kind == 3 { continue; }
+            if ds.pc_start <= rel_pc && rel_pc <= ds.pc_end { best = si; }
+        }
+        var cur = best;
+        var cur_env = f.env;
+        while cur >= 0 {
+            let ds = es.debug_scopes[cur];
+            if ds.kind == 3 {
+                if cur_env >= 0 && es.envs[cur_env].len > 0 {
+                    let wv = val_unpack(es.env_vals[es.envs[cur_env].start]);
+                    if snum > 0 { out(es, ","); }
+                    out(es, "{\"type\":\"with\",\"object\":"); out_remote(es, wv, pause_group); out(es, "}");
+                    es.paused_scopes.push(PausedScope { frame: fi as i32, env: cur_env as i32, scope_idx: cur as i32, kind: 3, scope_num: snum as i32, world: f.world });
+                    snum += 1;
+                }
+            } else if ds.kind != 4 && cur_env >= 0 && (ds.kind == 0 || ds.bn > 0) {
+                let oid = debug_register_scope(es, fi, cur_env, cur, ds.kind, snum, f.world, pause_group);
+                if snum > 0 { out(es, ","); }
+                out(es, "{\"type\":\""); out(es, debug_scope_type_name(ds.kind));
+                out(es, "\",\"object\":{\"type\":\"object\",\"className\":\"Object\",\"description\":\"Object\",\"objectId\":\"");
+                out_int(es, oid); out(es, "\"}}");
+                snum += 1;
+            }
+            if ds.materialized && cur_env >= 0 { cur_env = es.envs[cur_env].parent; }
+            cur = ds.parent;
+        }
+        let outer_env = if f.fobj >= 0 { es.objs[f.fobj].b } else { -1 };
+        for si in s0..(s0 + sn) {
+            let ds = es.debug_scopes[si];
+            let is_clo = ds.kind == 5 || (si > s0 && ds.parent < 0 && ds.kind == 3);
+            if !is_clo { continue; }
+            var ce = outer_env;
+            for _h in ds.hops { if ce >= 0 { ce = es.envs[ce].parent; } }
+            if ce < 0 { continue; }
+            if ds.kind == 3 {
+                if es.envs[ce].len > 0 {
+                    let wv = val_unpack(es.env_vals[es.envs[ce].start]);
+                    if snum > 0 { out(es, ","); }
+                    out(es, "{\"type\":\"with\",\"object\":"); out_remote(es, wv, pause_group); out(es, "}");
+                    es.paused_scopes.push(PausedScope { frame: fi as i32, env: ce as i32, scope_idx: si as i32, kind: 3, scope_num: snum as i32, world: f.world });
+                    snum += 1;
+                }
+            } else {
+                let oid = debug_register_scope(es, fi, ce, si, 5, snum, f.world, pause_group);
+                if snum > 0 { out(es, ","); }
+                out(es, "{\"type\":\"closure\",\"object\":{\"type\":\"object\",\"className\":\"Object\",\"description\":\"Object\",\"objectId\":\"");
+                out_int(es, oid); out(es, "\"}}");
+                snum += 1;
+            }
+        }
+    }
+    if debug_has_global_lex(es, f.world) {
+        let oid = debug_register_scope(es, fi, -1, -1, 4, snum, f.world, pause_group);
+        if snum > 0 { out(es, ","); }
+        out(es, "{\"type\":\"script\",\"object\":{\"type\":\"object\",\"className\":\"Object\",\"description\":\"Object\",\"objectId\":\"");
+        out_int(es, oid); out(es, "\"}}");
+        snum += 1;
+    }
+    if snum > 0 { out(es, ","); }
+    out(es, "{\"type\":\"global\",\"object\":");
+    out_remote(es, v_obj(realm_this(es, f.world)), pause_group);
+    out(es, "}]");
+}
+fn read_pause_line(es: Es&) -> i64 {
+    var line: u8[>..] = [];
+    if !read_line(line) { return 0; }
+    if bytes_start(line[..], "{\"t\":\"dialog\",\"accept\":true") {
+        let text = str_new(es, line[..]);
+        es.dialog_text = text;
+        return 1;
+    }
+    if bytes_start(line[..], "{\"t\":\"dialog\"") { return 2; }
+    if bytes_start(line[..], "{\"t\":\"cdp\",\"paused\":true") {
+        let text = str_new(es, line[..]);
+        es.dialog_text = text;
+        return 4;
+    }
+    es.inq.append(line[..]);
+    es.inq.push('\n');
+    return 3;
+}
+fn queue_dialog_text(es: Es&) {
+    if es.dialog_text >= 0 {
+        let su = es.strs[es.dialog_text];
+        units_to_utf8(es.inq, es.units[su.start..su.start + su.len]);
+        es.inq.push('\n');
+    }
+}
+fn is_pause_safe_method(es: const Es&, m: i64) -> bool {
+    return str_eq_ascii(es, m, "Runtime.getProperties") ||
+        str_eq_ascii(es, m, "Runtime.callFunctionOn") ||
+        str_eq_ascii(es, m, "Runtime.releaseObject") ||
+        str_eq_ascii(es, m, "Runtime.releaseObjectGroup") ||
+        str_eq_ascii(es, m, "Debugger.evaluateOnCallFrame") ||
+        str_eq_ascii(es, m, "Debugger.setVariableValue") ||
+        str_eq_ascii(es, m, "Debugger.setBreakpoint") ||
+        str_eq_ascii(es, m, "Debugger.removeBreakpoint") ||
+        str_eq_ascii(es, m, "Debugger.getPossibleBreakpoints") ||
+        str_eq_ascii(es, m, "Debugger.pause");
+}
+fn build_frame_eval_site(es: Es&, fi: i64) -> i64 {
+    let f = es.frames[fi];
+    let eb_mark = es.eval_binds.len;
+    var max_hops: i64 = -1;
+    var seen = dictionary<i64, bool> {};
+    let packed = dict_or(es.debug_tmpl_scopes, f.tmpl, -1);
+    let rel_pc = f.pc - es.tmpls[f.tmpl].code_start;
+    if packed >= 0 {
+        let s0 = packed >> 20;
+        let sn = packed & 0xfffff;
+        var best: i64 = -1;
+        for si in s0..(s0 + sn) {
+            let ds = es.debug_scopes[si];
+            if ds.kind == 5 || (si > s0 && ds.parent < 0 && ds.kind == 3) { continue; }
+            if ds.pc_start <= rel_pc && rel_pc <= ds.pc_end { best = si; }
+        }
+        var cur = best;
+        var hops: i64 = 0;
+        while cur >= 0 {
+            let ds = es.debug_scopes[cur];
+            for bi in ds.b0..(ds.b0 + ds.bn) {
+                let b = es.debug_binds[bi];
+                if seen.contains(b.name) { continue; }
+                seen.insert(b.name, true);
+                es.eval_binds.push(EvalBind { name: b.name, hops: hops as i32, slot: b.slot, kind: b.kind, imported: b.imported });
+                if hops > max_hops { max_hops = hops; }
+            }
+            if ds.materialized {
+                if hops > max_hops { max_hops = hops; }
+                hops += 1;
+            }
+            cur = ds.parent;
+        }
+        let outer_hops = hops;
+        for si in s0..(s0 + sn) {
+            let ds = es.debug_scopes[si];
+            if ds.kind != 5 { continue; }
+            let h = outer_hops + ds.hops;
+            for bi in ds.b0..(ds.b0 + ds.bn) {
+                let b = es.debug_binds[bi];
+                if seen.contains(b.name) { continue; }
+                seen.insert(b.name, true);
+                es.eval_binds.push(EvalBind { name: b.name, hops: h as i32, slot: b.slot, kind: b.kind, imported: b.imported });
+                if h > max_hops { max_hops = h; }
+            }
+        }
+    }
+    let strict = (es.tmpls[f.tmpl].flags & TF_STRICT) != 0;
+    let site_id = es.eval_sites.len;
+    es.eval_sites.push(EvalSite { start: eb_mark as i32, count: (es.eval_binds.len - eb_mark) as i32, max_hops: max_hops as i32, strict: strict });
+    return site_id;
+}
+fn out_possible_breakpoints(es: Es&, serial: i64, sl: i64, sc: i64, el: i64, ec: i64) {
+    let k = find_src_by_serial(es, serial);
+    out(es, "{\"locations\":[");
+    if k >= 0 {
+        let s = es.srcs[k];
+        var seen = dictionary<i64, bool> {};
+        var first = true;
+        for i in es.mark_pc.len {
+            let pos = es.mark_pos[i];
+            if pos < s.start || pos >= s.end { continue; }
+            let _kk, ml, mc = source_place(es, pos);
+            let l = ml - 1;
+            let c = mc - 1;
+            if l < sl || (l == sl && c < sc) { continue; }
+            if l > el || (l == el && c >= ec) { continue; }
+            let key = (l << 24) | (c & 0xffffff);
+            if seen.contains(key) { continue; }
+            seen.insert(key, true);
+            if !first { out(es, ","); }
+            first = false;
+            out(es, "{\"lineNumber\":"); out_int(es, l);
+            out(es, ",\"columnNumber\":"); out_int(es, c);
+            out(es, ",\"pc\":"); out_int(es, es.mark_pc[i]);
+            out(es, "}");
+        }
+    }
+    out(es, "]}");
+}
+recursive fn cdp_eval_on_frame(es: Es&, id: i64, p: Val) {
+    let fi = param_num(es, p, "frameIndex", -1.0) as! i64;
+    let src = param_str(es, p, "expression");
+    if fi < 0 || fi >= es.fp || src < 0 { reply_error(es, id, "Invalid call frame or expression"); return; }
+    let f = es.frames[fi];
+    let saved_realm = es.realm;
+    let saved_world = es.world;
+    let saved_silent = es.debug_silent;
+    es.world = f.world;
+    es.realm = world_realm(f.world);
+    es.debug_silent = true;
+    let eb_mark = es.eval_binds.len;
+    let es_mark = es.eval_sites.len;
+    let site_id = build_frame_eval_site(es, fi);
+    var t = compile_direct_eval(es, src, site_id, f.world);
+    if t < 0 {
+        let su = es.strs[src];
+        var k: i64 = 0;
+        while k < su.len && is_ws_unit(es.units[su.start + k] as i64) { k += 1; }
+        if k < su.len && es.units[su.start + k] as i64 == '{' {
+            let u0 = es.units.len;
+            es.units.push(40);
+            units_add(es, src);
+            es.units.push(41);
+            let wrapped = str_from_tail(es, u0);
+            let t2 = compile_direct_eval(es, wrapped, site_id, f.world);
+            if t2 >= 0 { t = t2; }
+        }
+    }
+    var v = v_undef();
+    var ok = false;
+    if t >= 0 {
+        let fn_o = closure_in_world(es, t, f.env, f.world);
+        es.objs[fn_o].ctor = false;
+        v, ok = call0(es, v_obj(fn_o), f.thisv);
+    }
+    es.eval_sites.resize(es_mark);
+    es.eval_binds.resize(eb_mark);
+    let group = group_of(es, p);
+    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), false, group, param_true(es, p, "generatePreview"));
+    es.debug_silent = saved_silent;
+    es.realm = saved_realm;
+    es.world = saved_world;
+}
+recursive fn cdp_set_var(es: Es&, id: i64, p: Val) {
+    let fi = param_num(es, p, "frameIndex", -1.0) as! i64;
+    let snum = param_num(es, p, "scopeNumber", -1.0) as! i64;
+    let vname = param_str(es, p, "variableName");
+    if fi < 0 || fi >= es.fp || snum < 0 || vname < 0 { reply_error(es, id, "Invalid parameters"); return; }
+    let val, ok = call_arg(es, param(es, p, "newValue"));
+    if !ok { reply_error(es, id, "Invalid newValue"); return; }
+    let name = intern(es, vname);
+    var found: i64 = -1;
+    var max_snum: i64 = -1;
+    for i in es.paused_scopes.len {
+        let ps = es.paused_scopes[i];
+        if ps.frame != fi { continue; }
+        if ps.scope_num > max_snum { max_snum = ps.scope_num; }
+        if ps.scope_num == snum { found = i; break; }
+    }
+    if found >= 0 {
+        let ps = es.paused_scopes[found];
+        if ps.kind == 4 {
+            let lk = lex_key(ps.world, name);
+            let slot = dict_or(es.global_lex, lk, -1);
+            if slot < 0 { reply_error(es, id, "Variable not found"); return; }
+            es.env_vals[slot] = val_pack(val);
+            reply_empty(es, id);
+            return;
+        }
+        if ps.kind == 3 {
+            let wv = val_unpack(es.env_vals[es.envs[ps.env].start]);
+            if wv.k == VK_OBJ { let _ok = set_on(es, wv.r, name, val, wv); reply_empty(es, id); return; }
+            reply_error(es, id, "Invalid with scope"); return;
+        }
+        let ds = es.debug_scopes[ps.scope_idx];
+        for bi in ds.b0..(ds.b0 + ds.bn) {
+            let b = es.debug_binds[bi];
+            if b.name != name || b.kind == BK_PSEUDO { continue; }
+            if b.kind == BK_CONST || b.kind == BK_IMPORT { reply_error(es, id, "Cannot assign to constant variable"); return; }
+            es.env_vals[es.envs[ps.env].start + b.slot] = val_pack(val);
+            reply_empty(es, id);
+            return;
+        }
+        reply_error(es, id, "Variable not found");
+        return;
+    }
+    if snum == max_snum + 1 {
+        let g = realm_this(es, es.frames[fi].world);
+        let _ok = set_on(es, g, name, val, v_obj(g));
+        reply_empty(es, id);
+        return;
+    }
+    reply_error(es, id, "Scope not found");
+}
+recursive fn cdp_debug_call(es: Es&, id: i64, m: i64, p: Val, paused: bool) -> bool {
+    if str_eq_ascii(es, m, "Debugger.setBreakpoint") {
+        let serial = param_num(es, p, "serial", 0.0) as! i64;
+        let line0 = param_num(es, p, "lineNumber", 0.0) as! i64;
+        let col0 = param_num(es, p, "columnNumber", 0.0) as! i64;
+        let pc, al, ac = find_bp_pc(es, serial, line0, col0);
+        if pc < 0 { reply_error(es, id, "Could not resolve breakpoint"); return true; }
+        set_bp_at(es, pc);
+        reply_open(es, id);
+        out(es, "{\"pc\":"); out_int(es, pc);
+        out(es, ",\"lineNumber\":"); out_int(es, al);
+        out(es, ",\"columnNumber\":"); out_int(es, ac);
+        out(es, "}");
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "Debugger.removeBreakpoint") {
+        let pc = param_num(es, p, "pc", -1.0) as! i64;
+        remove_bp_at(es, pc);
+        reply_empty(es, id);
+        return true;
+    }
+    if str_eq_ascii(es, m, "Debugger.getPossibleBreakpoints") {
+        let serial = param_num(es, p, "serial", 0.0) as! i64;
+        let sl = param_num(es, p, "startLine", 0.0) as! i64;
+        let sc = param_num(es, p, "startColumn", 0.0) as! i64;
+        let el = param_num(es, p, "endLine", 1000000000.0) as! i64;
+        let ec = param_num(es, p, "endColumn", 1000000000.0) as! i64;
+        reply_open(es, id);
+        out_possible_breakpoints(es, serial, sl, sc, el, ec);
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "Debugger.pause") {
+        if !paused { es.debug_step = 4; }
+        reply_empty(es, id);
+        return true;
+    }
+    if str_eq_ascii(es, m, "Debugger.evaluateOnCallFrame") {
+        if !paused { reply_error(es, id, "Can only perform operation while paused."); return true; }
+        cdp_eval_on_frame(es, id, p);
+        return true;
+    }
+    if str_eq_ascii(es, m, "Debugger.setVariableValue") {
+        if !paused { reply_error(es, id, "Can only perform operation while paused."); return true; }
+        cdp_set_var(es, id, p);
+        return true;
+    }
+    return false;
+}
+recursive fn host_pause(es: Es&, exception: bool, rejection_in: bool, handled_override: i64, bp_pc: i64) {
+    if es.in_pause_loop || es.fp <= 0 || is_prelude(es, es.frames[es.fp - 1].tmpl) { return; }
     // Runtime evaluations turn a thrown value into exceptionDetails.
     var caught = es.debug_eval;
-    var rejection = false;
+    var rejection = rejection_in;
     if exception {
-        // An exception leaving an async function becomes a rejection even
-        // inside a synchronous caller's try block. A catch within it wins.
-        var floor: i64 = 0;
-        var i = es.fp;
-        var promise: i64 = -1;
-        while i > 0 {
-            i -= 1;
-            let frame = es.frames[i];
-            if frame.gen >= 0 && (es.tmpls[frame.tmpl].flags & TF_ASYNC) != 0 {
-                floor = i;
-                promise = es.susp[frame.gen].promise;
-                break;
+        if handled_override >= 0 {
+            caught = handled_override != 0;
+        } else {
+            // An exception leaving an async function becomes a rejection even
+            // inside a synchronous caller's try block. A catch within it wins.
+            var floor: i64 = 0;
+            var i = es.fp;
+            var promise: i64 = -1;
+            while i > 0 {
+                i -= 1;
+                let frame = es.frames[i];
+                if frame.gen >= 0 && (es.tmpls[frame.tmpl].flags & TF_ASYNC) != 0 {
+                    floor = i;
+                    promise = es.susp[frame.gen].promise;
+                    break;
+                }
+            }
+            if promise < 0 && es.in_jobs && es.job_head > 0 {
+                let job = es.jobs[es.job_head - 1];
+                if job.kind == JOB_REACTION && job.c.k == VK_OBJ { promise = job.c.r; }
+            }
+            if promise >= 0 && es.objs[promise].cls == OC_PROMISE {
+                rejection = true;
+                caught = es.promises[es.objs[promise].a].handled;
+            }
+            for j in es.hp {
+                let h = es.handlers[j];
+                if h.frame >= floor && h.is_catch && !is_prelude(es, es.frames[h.frame].tmpl) {
+                    caught = true;
+                    rejection = false;
+                    break;
+                }
             }
         }
-        if promise < 0 && es.in_jobs && es.job_head > 0 {
-            let job = es.jobs[es.job_head - 1];
-            if job.kind == JOB_REACTION && job.c.k == VK_OBJ { promise = job.c.r; }
-        }
-        if promise >= 0 && es.objs[promise].cls == OC_PROMISE {
-            rejection = true;
-            caught = es.promises[es.objs[promise].a].handled;
-        }
-        for j in es.hp {
-            let h = es.handlers[j];
-            if h.frame >= floor && h.is_catch && !is_prelude(es, es.frames[h.frame].tmpl) {
-                caught = true;
-                rejection = false;
-                break;
-            }
-        }
-        let mode = es.realms[realm_now(es)].debug_mask;
+        let mode = es.realms[world_realm(es.frames[es.fp - 1].world)].debug_mask;
         if (mode & (if caught { 2 } else { 4 })) == 0 { return; }
     }
+    let saved_realm = es.realm;
+    let saved_world = es.world;
+    let saved_silent = es.debug_silent;
+    es.in_pause_loop = true;
+    es.debug_silent = true;
+    es.paused_scopes.clear();
+    es.paused_scope_handles.clear();
+    let pause_group = atom(es, "debugger-pause");
+    let top_fi = es.fp - 1;
+    let top_pc = es.frames[top_fi].pc;
+    let at_pc = bp_pc >= 0 || bp_pc == -2;
+    let top_pos = code_pos(es, es.frames[top_fi].tmpl, if at_pc { top_pc + 1 } else { top_pc });
+    let top_file, top_line, top_col = source_place(es, top_pos);
     line_open(es);
-    out(es, "{\"dialog\":\"debugger\",\"frames\":[");
+    out(es, "{\"dialog\":\"debugger\"");
+    if bp_pc >= 0 { out(es, ",\"bpPc\":"); out_int(es, bp_pc); }
+    out(es, ",\"frames\":[");
     var fi = es.fp;
     var n: i64 = 0;
     while fi > 0 && n < 64 {
         fi -= 1;
         let f = es.frames[fi];
         if is_prelude(es, f.tmpl) { continue; }
-        let pos = code_pos(es, f.tmpl, f.pc);
+        es.world = f.world;
+        es.realm = world_realm(f.world);
+        let pos = code_pos(es, f.tmpl, if fi == top_fi && at_pc { f.pc + 1 } else { f.pc });
         let k, line, col = source_place(es, pos);
         if n > 0 { out(es, ","); }
         n += 1;
-        out(es, "{\"functionName\":"); out_q(es, es.tmpls[f.tmpl].name);
-        out(es, ",\"this\":"); pause_value(es, f.thisv);
+        out(es, "{\"frameIndex\":"); out_int(es, fi);
+        out(es, ",\"functionName\":"); out_q(es, es.tmpls[f.tmpl].name);
+        out(es, ",\"this\":"); out_remote(es, f.thisv, pause_group);
+        debug_emit_scopes(es, fi, pause_group);
         if k >= 0 {
             // V8 compares blackboxed ranges with the entire function,
             // starting at the parameter list for non-arrow functions.
@@ -492,14 +986,88 @@ fn host_pause(es: Es&, exception: bool) {
         out(es, "}");
     }
     out(es, "]");
+    es.world = es.frames[top_fi].world;
+    es.realm = world_realm(es.world);
     if exception {
         if rejection { out(es, ",\"rejection\":true"); }
-        out(es, ",\"exception\":"); pause_value(es, es.exc);
+        out(es, ",\"exception\":"); out_remote(es, es.exc, pause_group);
         out(es, ",\"uncaught\":"); out_bool(es, !caught);
     }
+    out_async_stack(es);
     out(es, "}\n");
     out_flush(es);
-    loop { if read_dialog_line(es) != 3 { break; } }
+    es.debug_step = 0;
+    loop {
+        let kind = read_pause_line(es);
+        if kind == 0 || kind == 2 { break; }
+        if kind == 1 {
+            let m = parse_text(es, es.dialog_text);
+            let cmd = param_str(es, m, "text");
+            if cmd >= 0 {
+                if str_eq_ascii(es, cmd, "stepInto") {
+                    es.debug_step = 1;
+                    es.debug_step_fp = es.fp;
+                    es.debug_step_file = top_file;
+                    es.debug_step_line = top_line;
+                    es.debug_step_col = top_col;
+                    es.debug_skip_once_pc = if bp_pc >= 0 { bp_pc } else { top_pc };
+                } else if str_eq_ascii(es, cmd, "stepOver") {
+                    es.debug_step = 2;
+                    es.debug_step_fp = es.fp;
+                    es.debug_step_file = top_file;
+                    es.debug_step_line = top_line;
+                    es.debug_step_col = top_col;
+                    es.debug_skip_once_pc = if bp_pc >= 0 { bp_pc } else { top_pc };
+                } else if str_eq_ascii(es, cmd, "stepOut") {
+                    es.debug_step = 3;
+                    es.debug_step_fp = es.fp;
+                    es.debug_skip_once_pc = if bp_pc >= 0 { bp_pc } else { top_pc };
+                } else if str_starts_ascii(es, cmd, "toPc:") {
+                    let tail = str_slice(es, cmd, 5, es.strs[cmd].len);
+                    let target_pc = str_index(es, tail);
+                    if target_pc >= 0 {
+                        es.debug_step = 5;
+                        es.debug_step_pc = target_pc;
+                        es.debug_skip_once_pc = if bp_pc >= 0 { bp_pc } else { top_pc };
+                    }
+                }
+            }
+            break;
+        }
+        if kind == 4 {
+            let msg = parse_text(es, es.dialog_text);
+            let method = param_str(es, msg, "method");
+            if method >= 0 && is_pause_safe_method(es, method) {
+                let cid = param_num(es, msg, "id", 0.0) as! i64;
+                let cp = param(es, msg, "params");
+                if !cdp_debug_call(es, cid, method, cp, true) {
+                    if str_eq_ascii(es, method, "Runtime.getProperties") { cdp_get_properties(es, cid, cp); }
+                    else if str_eq_ascii(es, method, "Runtime.callFunctionOn") { cdp_call_function(es, cid, cp); }
+                    else if str_eq_ascii(es, method, "Runtime.releaseObject") {
+                        let hi = handle_index(es, param_str(es, cp, "objectId"));
+                        if hi >= 0 { es.handles[hi] = v_undef(); es.handle_group[hi] = -2; es.paused_scope_handles.remove(hi); }
+                        reply_empty(es, cid);
+                    } else if str_eq_ascii(es, method, "Runtime.releaseObjectGroup") {
+                        let g = group_of(es, cp);
+                        for hi in es.handles.len { if es.handle_group[hi] == g { es.handles[hi] = v_undef(); es.handle_group[hi] = -2; es.paused_scope_handles.remove(hi); } }
+                        reply_empty(es, cid);
+                    }
+                }
+                out_flush(es);
+            } else {
+                queue_dialog_text(es);
+            }
+        }
+    }
+    for hi in es.handles.len {
+        if es.handle_group[hi] == pause_group { es.handles[hi] = v_undef(); es.handle_group[hi] = -2; }
+    }
+    es.paused_scopes.clear();
+    es.paused_scope_handles.clear();
+    es.in_pause_loop = false;
+    es.debug_silent = saved_silent;
+    es.realm = saved_realm;
+    es.world = saved_world;
 }
 
 // alert/confirm/prompt block the page until the host answers; other input
@@ -569,7 +1137,7 @@ fn bytes_start(b: const u8[:], p: const u8[:]) -> bool {
 // An objectId is the document's context id and an index into es.handles, so
 // ids do not outlive the document. Released handles have group -2.
 // The context of the realm that a CDP call is about.
-fn realm_ctx(es: const Es&) -> i64 { return es.realms[es.world >> 1].ctx; }
+fn realm_ctx(es: const Es&) -> i64 { return es.realms[world_realm(es.world)].ctx; }
 fn handle_new(es: Es&, v: Val, group: i64) -> i64 {
     es.handles.push(v);
     es.handle_group.push(group);
@@ -584,7 +1152,7 @@ fn handle_index(es: const Es&, s: i64) -> i64 {
     if n != n || n < 0.0 || n > 1.0e15 { return -1; }
     let i = (n as! i64) & 16777215;
     if i >= es.handles.len || es.handle_group[i] == -2 { return -1; }
-    let r = es.handle_worlds[i] >> 1;
+    let r = world_realm(es.handle_worlds[i]);
     if es.realms[r].gone || es.realms[r].ctx != (n as! i64) >> 24 { return -1; }
     return i;
 }
@@ -884,7 +1452,8 @@ fn out_frames(es: Es&, s: Str) {
         if line == 0 { continue; }
         if !first { out(es, ","); }
         first = false;
-        out(es, "{\"functionName\":"); out_q(es, name); out(es, ",\"scriptId\":\"0\",\"url\":"); out_q(es, url);
+        let sid = find_script_serial(es, url, line);
+        out(es, "{\"functionName\":"); out_q(es, name); out(es, ",\"scriptId\":\""); out_int(es, sid); out(es, "\",\"url\":"); out_q(es, url);
         out(es, ",\"lineNumber\":"); out_int(es, line - 1); out(es, ",\"columnNumber\":"); out_int(es, col - 1); out(es, "}");
     }
     es.strs.resize(mark);
@@ -895,13 +1464,9 @@ fn out_async_parents(es: Es&) {
     var n: i64 = 0;
     while id > 0 && n < es.realms[r].async_depth {
         let t = es.async_traces[((id as i64) - 1) % TRACE_SLOTS];
-        if t.id != id || t.realm != r || t.text < 0 { break; }
+        if t.id != id || t.text < 0 { break; }
         out(es, ",\"parent\":{\"description\":\"");
-        if t.kind == TRACE_PROMISE { out(es, "Promise.then"); }
-        else if t.kind == 713 { out(es, "setInterval"); }
-        else if t.kind == 719 { out(es, "requestAnimationFrame"); }
-        else if t.kind == 720 { out(es, "setImmediate"); }
-        else { out(es, "setTimeout"); }
+        out_async_kind(es, t.kind);
         out(es, "\",\"callFrames\":[");
         out_frames(es, es.strs[t.text]);
         out(es, "]");
@@ -1043,6 +1608,8 @@ fn compile_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:], unique: b
     if t >= 0 && !unique && es.debug_script > 0 {
         line_open(es);
         out(es, "{\"post\":\"runtimeScript\",\"data\":"); out_int(es, es.debug_script); out(es, "}\n");
+    } else if t < 0 && !es.in_pause_loop && (es.realms[world_realm(es.world)].debug_mask & 8) != 0 && es.srcs.len > file {
+        host_script_event(es, file, es.world, true);
     }
     es.compile_world = 0;
     return t;
@@ -1088,11 +1655,12 @@ recursive fn run_template(es: Es&, request: Val, t: i64) -> Val, bool {
 // Which world a call naming an execution context means.
 recursive fn world_of(es: Es&, p: Val, name: const u8[:]) -> i64 {
     let ctx = es.realms[es.realm].ctx as f64;
-    if param_num(es, p, name, ctx) > ctx {
-        ensure_world(es, es.realm);
-        return es.realm * 2 + 1;
+    let off = (param_num(es, p, name, ctx) - ctx) as! i64;
+    if off > 0 && off < 256 {
+        ensure_world(es, es.realm, off);
+        return world_make(es.realm, off);
     }
-    return es.realm * 2;
+    return world_make(es.realm, 0);
 }
 recursive fn group_of(es: Es&, p: Val) -> i64 {
     let g = param_str(es, p, "objectGroup");
@@ -1121,7 +1689,7 @@ recursive fn cdp_compile_script(es: Es&, id: i64, p: Val) {
     if !param_true(es, p, "persistScript") { reply_empty(es, id); return; }
     // A template has no captured environment. Only create a closure at run time.
     pin_scripts(es);
-    es.cdp_scripts.insert(t, realm_ctx(es) * 2 + (es.world & 1));
+    es.cdp_scripts.insert(t, realm_ctx(es) * 256 + world_off(es.world));
     reply_open(es, id);
     out(es, "{\"scriptId\":\""); out_int(es, t); out(es, "\"}");
     reply_close(es);
@@ -1132,7 +1700,7 @@ recursive fn cdp_run_script(es: Es&, id: i64, p: Val) {
     var t: i64 = -1;
     if key >= 0 { t = str_index(es, key); }
     es.world = world_of(es, p, "executionContextId");
-    if t < 0 || dict_or(es.cdp_scripts, t, -1) != realm_ctx(es) * 2 + (es.world & 1) {
+    if t < 0 || dict_or(es.cdp_scripts, t, -1) != realm_ctx(es) * 256 + world_off(es.world) {
         reply_error(es, id, "No script with given id"); return;
     }
     es.cdp_scripts.remove(t);
@@ -1213,7 +1781,7 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
         if !is_callable(es, v) { reply_error(es, id, "Given expression does not evaluate to a function"); return; }
         f = v;
         if es.debug_script == 0 {
-            es.gc_owned.push(RealmRoot { realm: es.world >> 1, key: key, obj: v.r, cdp: true });
+            es.gc_owned.push(RealmRoot { realm: world_realm(es.world), key: key, obj: v.r, cdp: true });
             es.fn_cache.insert(key, v.r);
         }
     }
@@ -1231,6 +1799,75 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
 }
 recursive fn cdp_get_properties(es: Es&, id: i64, p: Val) {
     let source = handle_index(es, param_str(es, p, "objectId"));
+    if source >= 0 && es.paused_scope_handles.contains(source) {
+        let psi = dict_or(es.paused_scope_handles, source, -1);
+        if psi < 0 || psi >= es.paused_scopes.len { reply_error(es, id, "Could not find object with given id"); return; }
+        let ps = es.paused_scopes[psi];
+        es.world = ps.world;
+        let group = es.handle_group[source];
+        let preview = param_true(es, p, "generatePreview");
+        reply_open(es, id);
+        out(es, "{\"result\":[");
+        var n: i64 = 0;
+        if ps.kind == 4 {
+            let mark = es.ktmp.len;
+            for lk in es.env_gkeys {
+                if (lk >> 40) == ps.world && es.global_lex.contains(lk) { es.ktmp.push(lk); }
+            }
+            let end = es.ktmp.len;
+            for i in mark..end {
+                let lk = es.ktmp[i];
+                let slot = dict_or(es.global_lex, lk, -1);
+                if slot < 0 { continue; }
+                let nm = lk & 0xffffffffff;
+                let v = val_unpack(es.env_vals[slot]);
+                if n > 0 { out(es, ","); }
+                n += 1;
+                out(es, "{\"name\":"); out_q(es, nm);
+                out(es, ",\"value\":");
+                let shown = if v.k == VK_TDZ { v_undef() } else { v };
+                if preview { out_remote_preview(es, shown, group); } else { out_remote(es, shown, group); }
+                out(es, ",\"writable\":true,\"configurable\":true,\"enumerable\":true,\"isOwn\":true}");
+            }
+            es.ktmp.resize(mark);
+        } else {
+            let ds = es.debug_scopes[ps.scope_idx];
+            let base = es.envs[ps.env].start;
+            let elen = es.envs[ps.env].len;
+            for bi in ds.b0..(ds.b0 + ds.bn) {
+                let b = es.debug_binds[bi];
+                if b.kind == BK_PSEUDO { continue; }
+                let st = es.strs[b.name];
+                if st.len > 0 && es.units[st.start] == 37 { continue; }
+                if b.slot < 0 || b.slot >= elen { continue; }
+                var v = val_unpack(es.env_vals[base + b.slot]);
+                if v.k == VK_TDZ { v = v_undef(); }
+                else if b.kind == BK_IMPORT && b.imported >= 0 && v.k == VK_OBJ {
+                    let imp = own_prop(es, v.r, b.imported);
+                    if imp >= 0 {
+                        if (es.props[imp].flags & PF_ACCESSOR) != 0 {
+                            let acc = prop_access(es.props[imp]);
+                            let gt = es.accessors[acc].getter;
+                            if gt >= 0 {
+                                let gv, gok = call0(es, v_obj(gt), v);
+                                if gok { v = gv; } else { v = v_undef(); }
+                            }
+                        } else { v = val_unpack(es.props[imp].v); }
+                    }
+                }
+                if n > 0 { out(es, ","); }
+                n += 1;
+                out(es, "{\"name\":"); out_q(es, b.name);
+                out(es, ",\"value\":");
+                if preview { out_remote_preview(es, v, group); } else { out_remote(es, v, group); }
+                out(es, ",\"writable\":"); out_bool(es, b.kind != BK_CONST && b.kind != BK_IMPORT);
+                out(es, ",\"configurable\":true,\"enumerable\":true,\"isOwn\":true}");
+            }
+        }
+        out(es, "],\"internalProperties\":[]}");
+        reply_close(es);
+        return;
+    }
     if source < 0 || es.handles[source].k != VK_OBJ { reply_error(es, id, "Could not find object with given id"); return; }
     let v = es.handles[source];
     es.world = es.handle_worlds[source];
@@ -1827,7 +2464,21 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         reply_value(es, id, es.handles[source], true, param_true(es, p, "returnByValue"), true, es.handle_group[source], param_true(es, p, "generatePreview"));
         return;
     }
-    if str_eq_ascii(es, m, "Runtime.globalLexicalScopeNames") { reply_open(es, id); out(es, "{\"names\":[]}"); reply_close(es); return; }
+    if str_eq_ascii(es, m, "Runtime.globalLexicalScopeNames") {
+        let w = world_of(es, p, "executionContextId");
+        reply_open(es, id);
+        out(es, "{\"names\":[");
+        var first = true;
+        for lk in es.env_gkeys {
+            if (lk >> 40) != w || !es.global_lex.contains(lk) { continue; }
+            if !first { out(es, ","); }
+            first = false;
+            out_q(es, lk & 0xffffffffff);
+        }
+        out(es, "]}");
+        reply_close(es);
+        return;
+    }
     if str_eq_ascii(es, m, "Input.dispatchMouseEvent") { hook1(es, "mouse", p); reply_empty(es, id); return; }
     if str_eq_ascii(es, m, "Input.dispatchKeyEvent") { hook1(es, "key", p); reply_empty(es, id); return; }
     if str_eq_ascii(es, m, "Input.insertText") { hook1(es, "insertText", param(es, p, "text")); reply_empty(es, id); return; }
@@ -1937,6 +2588,7 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         return;
     }
     let st = es.strs[m];
+    if st.len > 9 && str_starts_ascii(es, m, "Debugger.") { if cdp_debug_call(es, id, m, p, false) { return; } }
     if st.len > 4 && (str_starts_ascii(es, m, "DOM.") || str_starts_ascii(es, m, "CSS.")) { if cdp_dom(es, id, m, p) { return; } }
     if st.len > 7 && str_ends_ascii(es, m, ".enable") || str_ends_ascii(es, m, ".disable") { reply_empty(es, id); return; }
     var b: u8[>..] = [];
@@ -1972,10 +2624,10 @@ recursive fn add_binding(es: Es&, binding: Val) {
     let k = intern(es, name);
     let f = make_native_anon(es, 1499, 1);
     es.objs[f].b = k;
-    if offset > 0 { ensure_world(es, es.realm); }
+    if offset > 0 { ensure_world(es, es.realm, offset); }
     let r = es.realms[es.realm];
     es.objs[f].c = r.ctx + offset;
-    let target = if offset > 0 { r.alone } else { r.global };
+    let target = if offset > 0 { world_iso(es, world_make(es.realm, offset)) } else { r.global };
     put_prop(es, target, k, v_obj(f), PF_DEFAULT);
 }
 recursive fn set_viewport(es: Es&, p: Val) {

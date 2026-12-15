@@ -682,6 +682,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             let p, ok = promise_for_ctor(es, this);
             if !ok { return v_undef(), false; }
             promise_reject(es, p, a0);
+            debug_pause_rejection(es, p, a0);
             return v_obj(p), true;
         },
         906, 907, 909 => {
@@ -811,7 +812,8 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             if es.objs[rec].a != 0 { return v_undef(), true; }
             es.objs[rec].a = 1;
             let p = es.objs[f].b;
-            if id == 920 { promise_resolve_val(es, p, a0); } else { promise_reject(es, p, a0); }
+            if id == 920 { promise_resolve_val(es, p, a0); }
+            else { promise_reject(es, p, a0); debug_pause_rejection(es, p, a0); }
             return v_undef(), true;
         },
         _ => { return v_undef(), true; },

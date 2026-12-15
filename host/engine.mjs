@@ -73,6 +73,16 @@ export class Engine {
       this.#send({ t: 'cdp', id, ...(r ? { place: r } : {}), method, params });
     });
   }
+  // Runs a pause-safe inspection command while the engine is blocked in host_pause.
+  // Does not increment #owed because host_pause replies without an idle marker.
+  callWhilePaused(method, params = {}, r = 0) {
+    if (this.#exited) return Promise.reject(new Error('Target crashed'));
+    const id = ++this.#nextId;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject, r });
+      this.#write({ t: 'cdp', paused: true, id, ...(r ? { place: r } : {}), method, params });
+    });
+  }
   // `t` must stay the first key of every line: the engine looks for it there.
   commit(message) {
     this.#commits.push({ last: this.#nextId, slot: 0 });
@@ -226,10 +236,74 @@ class Seat {
   onexit = () => {};
   constructor(engine, place, send) { this.#engine = engine; this.#place = place; this.#send = send; }
   call(method, params) { return this.#engine.call(method, params, this.#place); }
+  callWhilePaused(method, params) { return this.#engine.callWhilePaused(method, params, this.#place); }
   commit(message) { this.#send({ t: 'enter', place: this.#place, ...message }); }
   fetched(id, r) { this.#send({ t: 'fetched', place: this.#place, id, r }); }
   answerDialog(accept, text) { this.#engine.answerDialog(accept, text); }
   seat(place) { return this.#engine.seat(place); }
   kill() { this.#send({ t: 'leave', place: this.#place }); }
 }
+export const matchesTargetFilter = (filter, type) => {
+  if (!Array.isArray(filter) || !filter.length) return true;
+  for (const entry of filter) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.type === undefined || entry.type === type) return !entry.exclude;
+  }
+  return false;
+};
+export const DebugSupport = {
+  scriptMetrics(text, url, line = 1) {
+    if (!url) url = /\/\/# sourceURL=([^\r\n]+)/.exec(text.slice(-512))?.[1].trim();
+    const startLine = Math.max(0, (line || 1) - 1);
+    let endLine = startLine, endColumn = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c === 13 || c === 10 || c === 8232 || c === 8233) {
+        if (c === 13 && text.charCodeAt(i + 1) === 10) i++;
+        endLine++;
+        endColumn = 0;
+      } else endColumn++;
+    }
+    return { url: url || '', startLine, startColumn: 0, endLine, endColumn, length: text.length };
+  },
+  serialFor(scriptId, base) {
+    const s = String(scriptId ?? '');
+    const prefix = base + '.';
+    if (s.startsWith(prefix)) {
+      const n = Number(s.slice(prefix.length));
+      return Number.isInteger(n) && n > 0 ? -n : 0;
+    }
+    const n = Number(s);
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  },
+  fixStackTrace(st, base) {
+    for (let cur = st; cur; cur = cur.parent) {
+      if (!Array.isArray(cur.callFrames)) continue;
+      for (const f of cur.callFrames) {
+        if (typeof f.scriptId === 'string' && f.scriptId.startsWith('-')) {
+          f.scriptId = base + '.' + f.scriptId.slice(1);
+        }
+      }
+    }
+  },
+  isBlackboxed(state, top, rawFrame) {
+    if (!state || !top) return false;
+    if (!top.url && state.skipAnonymous) return true;
+    if (top.url && state.patterns.some(pattern => pattern.test(top.url))) return true;
+    const points = state.ranges.get(top.location.scriptId);
+    if (!points) return false;
+    const compare = (a, b) => a.lineNumber - b.lineNumber || a.columnNumber - b.columnNumber;
+    for (let i = 0; i < points.length; i += 2) {
+      if (compare(points[i], rawFrame?.begin || top.location) > 0) break;
+      if (!points[i + 1] || compare(points[i + 1], rawFrame?.end || top.location) >= 0) return true;
+    }
+    return false;
+  },
+  matchesBreakpoint(bp, params) {
+    if (bp.scriptHash !== undefined && bp.scriptHash !== params.hash) return false;
+    if (bp.url !== undefined && bp.url !== params.url) return false;
+    if (bp.urlRegex !== undefined && !bp.urlRegex.test(params.url || '')) return false;
+    return true;
+  },
+};
 export { Seat };

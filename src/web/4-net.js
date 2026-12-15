@@ -890,7 +890,7 @@ let fetchSeq = 0;
 const inflight = new Map();
 // Ask the host for a resource; cb({error}|{status,statusText,headers,body,url}).
 // With `stream`, cb hears {more, status, ...}, then {more, chunk}s, then {end}.
-const hostFetch = (o, cb) => { const id = ++fetchSeq; inflight.set(id, K.timeResource(o.kind, o.url, cb)); $.post('fetch', JSON.stringify({ id, ...o })); return id; };
+const hostFetch = (o, cb) => { const id = ++fetchSeq, trace = $.asyncTrace('fetch'), wrapped = K.timeResource(o.kind, o.url, cb); inflight.set(id, trace ? r => queueTask(() => wrapped(r), trace) : wrapped); $.post('fetch', JSON.stringify({ id, ...o })); return id; };
 // Asks the host something, for a promise.
 K.hostAsk = (what, o) => new Promise((res, rej) => { const id = ++fetchSeq; inflight.set(id, r => res(r.answer)); $.post('ask', JSON.stringify({ id, what, ...o })); });
 const cancelLoad = id => { if (id && inflight.delete(id)) $.post('cancel', JSON.stringify({ id })); };
@@ -934,7 +934,7 @@ const loadURL = (o, cb) => {
   if (r.body !== undefined && (o.kind === 'script' || o.kind === 'stylesheet' || (o.kind === 'module' && mimeOf({ list: lowerHeaders(r.headers || []) })?.essence !== 'application/wasm'))) r.body = unbom(r.body);
   const id = ++fetchSeq;
   inflight.set(id, cb);
-  queueTask(() => { if (inflight.delete(id)) cb(r); });
+  queueTask(() => { if (inflight.delete(id)) cb(r); }, 'fetch');
   return id;
 };
 // The headers a page may see of a response from elsewhere.

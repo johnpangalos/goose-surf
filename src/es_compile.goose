@@ -197,6 +197,7 @@ const OP_DISPOSE_POP: i64 = 183;  // jdone: ... arr -> ... arr val method kind
 const OP_DISPOSE_CALL: i64 = 184; // val method kind -> res need_await
 const OP_DISPOSE_SUPPRESS: i64 = 185; // err flag arr new_err -> err flag arr
 const OP_DISPOSE_FINISH: i64 = 186; // err flag arr ->
+const OP_BREAK: i64 = 187; // patched breakpoint placeholder
 
 // Binding kinds.
 const BK_VAR: i64 = 0;
@@ -226,6 +227,8 @@ struct Scope {
     disp_slot: i64 = -1,
     disp_async: bool = false,
     disp_err: i64 = -1,
+    pc_start: i32 = 0,
+    pc_end: i32 = -1,
 }
 struct Target {
     label: i64,       // atom or -1
@@ -334,6 +337,9 @@ fn emit(c: Cs&, op: i64) { c.code.push(op); }
 fn emit1(c: Cs&, op: i64, a: i64) {
     if c.relocatable && (op == OP_CONST || op == OP_CLOSURE || op == OP_REDUCE || op == OP_REDUCE_RESULT) { c.refs.push(c.code.len + 1); }
     c.code.push(op); c.code.push(a);
+    if op == OP_PUSH_ENV && c.cur_scope >= 0 && c.fctx.len > 0 && c.scopes[c.cur_scope].materialized {
+        c.scopes[c.cur_scope].pc_start = here(c) as i32;
+    }
 }
 fn emit2(c: Cs&, op: i64, a: i64, b: i64) { c.code.push(op); c.code.push(a); c.code.push(b); }
 fn emit3(c: Cs&, op: i64, a: i64, b: i64, d: i64) {
@@ -382,11 +388,62 @@ fn const_num(c: Cs&, es: Es&, n: f64) -> i64 {
 
 fn push_scope(c: Cs&, is_fn: bool, materialized: bool) -> i64 {
     let id = c.scopes.len;
-    c.scopes.push(Scope { parent: c.cur_scope, is_fn: is_fn, materialized: materialized, first: c.binds.len, nbind: 0, nslots: 0, fctx: c.fctx.len - 1 });
+    let p0 = if c.fctx.len > 0 { here(c) as i32 } else { 0 };
+    c.scopes.push(Scope { parent: c.cur_scope, is_fn: is_fn, materialized: materialized, first: c.binds.len, nbind: 0, nslots: 0, fctx: c.fctx.len - 1, pc_start: p0, pc_end: -1 });
     c.cur_scope = id;
     return id;
 }
-fn pop_scope(c: Cs&) { c.cur_scope = c.scopes[c.cur_scope].parent; }
+fn pop_scope(c: Cs&) {
+    if c.cur_scope >= 0 && c.fctx.len > 0 { c.scopes[c.cur_scope].pc_end = here(c) as i32; }
+    c.cur_scope = c.scopes[c.cur_scope].parent;
+}
+fn record_debug_scopes(c: const Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
+    if es.loading_prelude || fn_scope < 0 { return; }
+    let s0 = es.debug_scopes.len;
+    let my_fctx = c.scopes[fn_scope].fctx;
+    var local_map = dictionary<i64, i64> {};
+    for si in fn_scope..c.scopes.len {
+        let sc = c.scopes[si];
+        if sc.fctx != my_fctx { continue; }
+        if si != fn_scope && sc.is_fn { continue; }
+        let b0 = es.debug_binds.len;
+        var has_catch = false;
+        for bi in c.binds.len {
+            let b = c.binds[bi];
+            if b.scope != si || (b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO) { continue; }
+            if b.kind == BK_CATCH { has_catch = true; }
+            es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
+        }
+        let bn = es.debug_binds.len - b0;
+        let kind = if si == fn_scope { if sc.script { 4 } else { 0 } } else if sc.over { 3 } else if has_catch { 2 } else { 1 };
+        let par = dict_or(local_map, sc.parent, -1);
+        let idx = es.debug_scopes.len;
+        local_map.insert(si, idx);
+        let pe = if sc.pc_end < 0 { here(c) as i32 } else { sc.pc_end };
+        es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: par as i32, kind: kind as i32, pc_start: sc.pc_start, pc_end: pe, b0: b0 as i32, bn: bn as i32, hops: 0, materialized: sc.materialized });
+    }
+    // Capture enclosing function/block scopes as closure scopes above fn_scope.
+    // hops counts materialized envs above the function's captured outer env.
+    var up = c.scopes[fn_scope].parent;
+    var hops: i64 = 0;
+    while up >= 0 && !c.scopes[up].script {
+        let b0 = es.debug_binds.len;
+        for bi in c.binds.len {
+            let b = c.binds[bi];
+            if b.scope != up || (b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO) { continue; }
+            es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
+        }
+        let bn = es.debug_binds.len - b0;
+        if bn > 0 || c.scopes[up].over {
+            let k = if c.scopes[up].over { 3 } else { 5 };
+            es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: -1, kind: k as i32, pc_start: 0, pc_end: 0x7fffffff, b0: b0 as i32, bn: bn as i32, hops: hops as i32, materialized: c.scopes[up].materialized });
+        }
+        if c.scopes[up].materialized { hops += 1; }
+        up = c.scopes[up].parent;
+    }
+    let sn = es.debug_scopes.len - s0;
+    if sn > 0 { es.debug_tmpl_scopes.insert(tmpl, (s0 << 20) | sn); }
+}
 
 // Find binding in a single scope.
 fn scope_find(c: const Cs&, s: i64, name: i64) -> i64 {
@@ -1973,6 +2030,7 @@ recursive fn compile_expr_discard(c: Cs&, p: const Ps&, es: Es&, id: i64) {
 recursive fn compile_stmt(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     if id < 0 { return; }
     let n = p.nodes[id];
+    if !es.loading_prelude && n.pos >= 0 && n.k != N_BLOCK && n.k != N_EMPTY && n.k != N_FUNC_DECL { mark_at(c, n.pos); }
     begin_result(c, n.k);
     match n.k {
         N_EXPR => {
@@ -3030,6 +3088,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         if has_u { end_dispose(c, s); }
         emit(c, OP_RET_UNDEF);
     }
+    record_debug_scopes(c, es, t, s);
     pop_scope(c);
     // move code into es.code
     let start = code_done(c, es, mark, marks);
@@ -3221,6 +3280,7 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
         let k = p.nodes[st].k;
         if k == N_FUNC_DECL { continue; }
         if k == N_EXPR {
+            if !es.loading_prelude && p.nodes[st].pos >= 0 { mark_at(c, p.nodes[st].pos); }
             emit(c, OP_POP);
             compile_expr(c, p, es, p.nodes[st].a);
         } else {
@@ -3228,6 +3288,7 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
         }
     }
     emit(c, OP_RETURN);
+    record_debug_scopes(c, es, t, s);
     pop_scope(c);
     let start = code_done(c, es, mark, marks);
     c.fctx.pop();

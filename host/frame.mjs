@@ -247,7 +247,11 @@ export class Frame {
   #event(m) {
     if (m.event) {
       if (m.event === 'Page.fileChooserOpened') this.page.choosing(this, m.params);
-      else this.page.emit(m.event.split('.')[0], m.event, m.params);
+      else {
+        if (m.event === 'Runtime.consoleAPICalled' && m.params?.stackTrace) this.page.fixStackTrace(this, m.params.stackTrace);
+        if (m.event === 'Runtime.exceptionThrown' && m.params?.exceptionDetails?.stackTrace) this.page.fixStackTrace(this, m.params.exceptionDetails.stackTrace);
+        this.page.emit(m.event.split('.')[0], m.event, m.params);
+      }
     }
     else if (m.lifecycle) {
       // The initial blank frame can finish synchronously before its host
@@ -328,6 +332,8 @@ export class Frame {
       case 'domMuts': page.domMuts(this,data); break;
       case 'sheet': page.sheetEvent(this,data); break;
       case 'script': page.parsed(this, data); break;
+      case 'dynScript': page.dynScript(this, data); break;
+      case 'scriptFailed': page.scriptFailed(this, data); break;
       case 'runtimeScript': page.runtimeScript(this, data); break;
       case 'violation': page.violation(data); break;
       case 'tools': page.toolsChanged(this,data); break;

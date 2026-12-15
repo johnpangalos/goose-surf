@@ -3,25 +3,6 @@ import es_vm;
 
 // Parse + compile source as a script. Returns template id or -1 (es.exc set to SyntaxError).
 // Source text must already be in es.src[start..end].
-// The URL a script's text is known by: what its sourceURL comment says, else
-// what it was loaded from.
-fn source_url(es: Es&, start: i64, end: i64) -> i64 {
-    let tag: const u8[:] = "# sourceURL=";
-    var i = end - tag.len;
-    let lo = max(start, end - 512);
-    while i >= lo {
-        var hit = true;
-        for c, k in tag { if es.src[i + k] != c { hit = false; break; } }
-        if hit && i >= start + 2 && es.src[i - 1] == 47 && es.src[i - 2] == 47 {
-            let a = i + tag.len;
-            var z = a;
-            while z < end && es.src[z] > 32 { z += 1; }
-            if z > a { return str_new(es, es.src[a..z]); }
-        }
-        i -= 1;
-    }
-    return es.src_url;
-}
 fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
     let unit = script_mark(es, start);
     var p = Ps { collect_literals: es.gc_floor > 0 && !es.gc_host };
@@ -134,13 +115,13 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
 // Keep compilation separate so script observers see a parsed script
 // before it runs, even if execution itself throws a SyntaxError.
 fn compile_global(es: Es&, start: i64, end: i64) -> i64, i64 {
-    var world = es.realm * 2;
+    var world = world_make(es.realm, 0);
     if es.fp > 0 { world = es.frames[es.fp - 1].world; }
     return compile_global_in(es, start, end, world);
 }
 fn compile_global_in(es: Es&, start: i64, end: i64, world: i64) -> i64, i64 {
     es.compile_world = world;
-    let t = compile_repeated(es, start, end);
+    let t = if (es.realms[world_realm(world)].debug_mask & 8) != 0 { compile_source(es, start, end, false) } else { compile_repeated(es, start, end) };
     es.compile_world = 0;
     if t < 0 { return -1, world; }
     let f = closure_in_world(es, t, -1, world);

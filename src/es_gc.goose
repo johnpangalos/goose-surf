@@ -465,7 +465,16 @@ fn gc_realm(es: Es&, r: Realm) {
 fn gc_realm_roots(es: Es&) {
     for i in es.envs.len {
         let key = env_gkey(es, es.envs[i]);
-        if key >= 0 && es.realms[key >> 40].marked { gc_scope(es, i); }
+        if key >= 0 && es.realms[world_realm(key >> 40)].marked { gc_scope(es, i); }
+    }
+    if es.iso_world_keys.len > 0 {
+        for wk in es.iso_world_keys {
+            let r = world_realm(wk);
+            if r >= 0 && r < es.realms.len && es.realms[r].marked {
+                let obj = dict_or(es.iso_worlds, wk, -1);
+                if obj >= 0 { gc_mark(es, obj); }
+            }
+        }
     }
     // An image can keep a decoded buffer or a parsed SVG alive, but
     // CSS resources of an unreachable document are not roots.
@@ -561,17 +570,19 @@ fn gc_roots(es: Es&) {
     gc_mark(es, es.clean_json); gc_mark(es, es.clean_math); gc_mark(es, es.clean_reflect);
     gc_val(es, es.exc);
     for i in es.consts.len { gc_pv(es, es.consts[i]); }
+    for b in es.debug_binds { if b.name >= 0 { gc_keep_text(es, b.name); } }
     // CDP invalidates remote objects when their execution context
     // disappears. Playwright may never explicitly release these handles.
     for i in es.handles.len {
         if i < es.handle_worlds.len && es.handle_group[i] != -2 {
-            let r = es.handle_worlds[i] >> 1;
+            let r = world_realm(es.handle_worlds[i]);
             if es.realms[r].gone {
                 es.handles[i] = v_undef();
                 es.handle_group[i] = -2;
                 continue;
             }
             gc_mark(es, es.realms[r].global);
+            if world_off(es.handle_worlds[i]) > 0 { gc_mark(es, world_iso(es, es.handle_worlds[i])); }
         }
         gc_val(es, es.handles[i]);
     }
@@ -818,7 +829,8 @@ fn gc_trace(es: Es&, request: Val) {
         for i in es.fp {
             let frame = es.frames[i];
             gc_mark(es, frame.fobj);
-            gc_mark(es, es.realms[frame.world >> 1].global);
+            gc_mark(es, es.realms[world_realm(frame.world)].global);
+            if world_off(frame.world) > 0 { gc_mark(es, world_iso(es, frame.world)); }
             gc_scope(es, frame.env); gc_scope(es, frame.entry_env);
             gc_val(es, frame.thisv); gc_val(es, frame.newtarget);
         }
@@ -949,7 +961,10 @@ fn gc_drain(es: Es&) {
                 gc_keep_text(es, if pending < 0 { -pending - 1 } else { pending - 1 });
             }
             let world = fn_world(o.pv);
-            if world > 0 { gc_mark(es, es.realms[world >> 1].global); }
+            if world > 0 {
+                gc_mark(es, es.realms[world_realm(world)].global);
+                if world_off(world) > 0 { gc_mark(es, world_iso(es, world)); }
+            }
         }
         // Only these untagged fields hold string IDs. Other classes
         // use the same words for unrelated object or template indices.
@@ -975,7 +990,9 @@ fn gc_drain(es: Es&) {
         else if o.cls == OC_GENERATOR { gc_suspended(es, o.a); }
         else if gc_reply(o) {
             es.gc_await[o.b] = 0;
-            gc_mark(es, es.realms[es.awaits[o.b].world >> 1].global);
+            let aw = es.awaits[o.b].world;
+            gc_mark(es, es.realms[world_realm(aw)].global);
+            if world_off(aw) > 0 { gc_mark(es, world_iso(es, aw)); }
         }
         else if gc_callback(o) {
             // pv above contains the value/thrower or the paired callback.
@@ -990,7 +1007,10 @@ fn gc_drain(es: Es&) {
         }
         else if o.cls == OC_NATIVE && (o.a == 718 || child_builtin(o)) {
             let w = pv_r(o.pv);
-            if w > 0 { gc_mark(es, es.realms[w >> 1].global); }
+            if w > 0 {
+                gc_mark(es, es.realms[world_realm(w)].global);
+                if world_off(w) > 0 { gc_mark(es, world_iso(es, w)); }
+            }
         }
         else if o.cls == OC_NODE { gc_node(es, o.a); }
         else if o.cls == OC_HOST { gc_mark(es, o.b); }

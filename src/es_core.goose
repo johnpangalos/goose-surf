@@ -718,7 +718,10 @@ struct OpenI { box: i64, x: f64, shift: f64, cont: bool = false }
 // Where a line is: its box's content edges, its baseline and extent.
 struct LineAt { x0: f64, y0: f64, y: f64, base: f64, a: f64, d: f64, xh: f64, asc: f64, desc: f64 }
 
-struct PageTask { callback: i32, realm: i32 }
+struct DebugScope { tmpl: i32, parent: i32, kind: i32, pc_start: i32, pc_end: i32, b0: i32, bn: i32, hops: i32, materialized: bool = false }
+struct DebugBind { name: i32, slot: i32, kind: i32, imported: i32 }
+struct PausedScope { frame: i32, env: i32, scope_idx: i32, kind: i32, scope_num: i32 = 0, world: i64 = 0 }
+struct PageTask { callback: i32, realm: i32, trace: i32 = 0 }
 struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, trace: i32 = 0, realm: i64 = 0 }
 
 root struct Es {
@@ -831,6 +834,21 @@ root struct Es {
     jobs: Job[>..] = [],
     debug_escape: i64 = 0, debug_resume_pc: i64 = -1,
     debug_eval: bool = false, debug_silent: bool = false, debug_script: i64 = 0,
+    debug_scopes: DebugScope[>..] = [],
+    debug_binds: DebugBind[>..] = [],
+    debug_tmpl_scopes: dictionary<i64, i64> = dictionary<i64, i64> {},
+    debug_bps: dictionary<i64, i64> = dictionary<i64, i64> {},
+    debug_step: i64 = 0,
+    debug_step_fp: i64 = 0,
+    debug_step_file: i64 = -1,
+    debug_step_line: i64 = -1,
+    debug_step_col: i64 = -1,
+    debug_step_pc: i64 = -1,
+    debug_skip_once_pc: i64 = -1,
+    paused_scopes: PausedScope[>..] = [],
+    paused_scope_handles: dictionary<i64, i64> = dictionary<i64, i64> {},
+    in_pause_loop: bool = false,
+    debug_dyn_seq: i64 = 1000000,
     async_traces: AsyncTrace[>..] = [], async_serial: i32 = 0, async_current: i32 = 0,
     bytes: u8[>..] = [],      // contents of all array buffers
     loading_prelude: bool = false,
@@ -880,6 +898,8 @@ root struct Es {
     vtmp: Val[>..] = [],
     // well-known objects
     global: i64 = -1,
+    iso_worlds: dictionary<i64, i64> = dictionary<i64, i64> {},
+    iso_world_keys: i64[>..] = [],
     global_lex: dictionary<i64, i64> = dictionary<i64, i64> {},
     global_lex_env: i64 = -1,
     timers: HostTimer[>..] = [],
@@ -2493,7 +2513,7 @@ fn node_realm(es: const Es&, n: i64) -> i64 {
 
 // The realm of the code that is running.
 fn realm_now(es: const Es&) -> i64 {
-    if es.fp > 0 { return es.frames[es.fp - 1].world >> 1; }
+    if es.fp > 0 { return world_realm(es.frames[es.fp - 1].world); }
     return es.realm;
 }
 // Native operations use their callee's realm. A callback above that
@@ -2536,13 +2556,27 @@ fn js_intrinsic(es: const Es&, root: i64) -> i64 {
 fn child_builtin(o: Obj) -> bool {
     return o.cls == OC_NATIVE && o.a < 1400 && pv_k(o.pv) == VK_NULL && pv_r(o.pv) > 0;
 }
-fn realm_this(es: const Es&, world: i64) -> i64 {
-    if (world & 1) != 0 { return es.realms[world >> 1].alone; }
-    let proxy = es.realms[world >> 1].window_proxy;
-    if proxy >= 0 { return proxy; }
-    return es.realms[world >> 1].global;
+fn dict_or(d: const dictionary<i64, i64>&, k: i64, other: i64) -> i64 {
+    let hit = d.get(k);
+    if hit { return hit; }
+    return other;
 }
-fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world >> 1].global; }
+fn world_make(r: i64, off: i64) -> i64 { return (r << 8) | (off & 255); }
+fn world_realm(w: i64) -> i64 { return w >> 8; }
+fn world_off(w: i64) -> i64 { return w & 255; }
+fn world_iso(es: const Es&, w: i64) -> i64 {
+    let off = w & 255;
+    if off == 0 { return -1; }
+    if off == 1 { return es.realms[w >> 8].alone; }
+    return dict_or(es.iso_worlds, w, -1);
+}
+fn realm_this(es: const Es&, world: i64) -> i64 {
+    if world_off(world) != 0 { return world_iso(es, world); }
+    let proxy = es.realms[world_realm(world)].window_proxy;
+    if proxy >= 0 { return proxy; }
+    return es.realms[world_realm(world)].global;
+}
+fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world_realm(world)].global; }
 // Is the function part of the prelude?
 fn is_prelude(es: const Es&, t: i64) -> bool { return t < es.quiet_tmpls; }
 fn pmap_hash(k: u64) -> u64 {
@@ -2828,9 +2862,9 @@ recursive fn seed_obj_for(es: Es&, r: i64, ref: i64) -> i64 {
         o.b = if so.b >= 0 { -2 - so.b } else { -1 };
         o.c = -1;
         o.d = -1;
-        o.pv = fn_pv(r * 2, fn_mat(so.pv), fn_pending(so.pv));
+        o.pv = fn_pv(world_make(r, 0), fn_mat(so.pv), fn_pending(so.pv));
     } else if o.cls == OC_NATIVE {
-        o.pv = pv_tag(1, (r * 2) as i32);
+        o.pv = pv_tag(1, world_make(r, 0) as i32);
     } else if o.cls == OC_NODE {
         o.a = es.realms[r].doc;
         es.nodes[es.realms[r].doc].wrap = id as i32;
