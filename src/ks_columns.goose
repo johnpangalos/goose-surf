@@ -76,7 +76,9 @@ fn spans_columns(es: Es&, c: i64) -> bool {
 // May a box be cut?
 fn may_cut(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
-    if x.kind != BX_BLOCK || x.out != 0 || is_bfc(es, c) { return false; }
+    if x.out != 0 { return false; }
+    let tbl_part = x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW || x.kind == BX_BLOCK && is_cell(es, c);
+    if !tbl_part && (x.kind != BX_BLOCK || is_bfc(es, c)) { return false; }
     if x.anon || !es.styles[x.st].broken { return true; }
     let s, _w = kept_of(es, x.st, "break-inside", "-webkit-column-break-inside", "page-break-inside", false);
     return s < 0 || !(str_eq_ascii(es, s, "avoid") || str_eq_ascii(es, s, "avoid-column"));
@@ -101,6 +103,9 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64) {
             es.cut_units[m].y0 = min(es.cut_units[m].y0, top);
             let l = es.cut_units.len - 1;
             if lb_pb(es, x) + lb_bb(es, x) > 0.0 { es.cut_units[l].y1 = max(es.cut_units[l].y1, top + x.h); }
+            var max_y = top;
+            for k in m..es.cut_units.len { max_y = max(max_y, es.cut_units[k].y1); }
+            if top + x.h > max_y + 0.01 { cut_unit(es, max_y, top + x.h, true); }
         }
     }
     if broken && says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after") { es.cut_next = true; }
@@ -136,23 +141,20 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
         if !forced {
             if brk >= s1 - eps { break; }
             var moved = true;
-            var stuck = 0.0;
             for i in um..es.cut_units.len { let u = es.cut_units[i]; if u.y1 > brk + eps { short = min(short, u.y1 - brk); } }
             while moved {
                 moved = false;
-                stuck = 0.0;
                 for i in um..es.cut_units.len {
                     let u = es.cut_units[i];
                     if u.soft || u.y0 >= brk - eps || u.y1 <= brk + eps { continue; }
-                    if u.y0 > s + eps { brk = u.y0; moved = true; } else { stuck = max(stuck, u.y1); }
+                    if u.y0 > s + eps { brk = u.y0; moved = true; }
                 }
-                if !moved && stuck > brk + eps { brk = stuck; moved = true; }
             }
         }
         var next = 1.0e18;
         for i in um..es.cut_units.len {
             let u = es.cut_units[i];
-            if u.y0 >= brk - eps { next = min(next, u.y0); } else if u.soft && u.y1 > brk + eps { next = min(next, brk); }
+            if u.y0 >= brk - eps { next = min(next, u.y0); } else if u.y1 > brk + eps { next = min(next, brk); }
         }
         if next > 1.0e17 || next <= s + eps { break; }
         es.cuts.push(next);
@@ -184,7 +186,12 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
 }
 recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     let x = es.boxes[c];
-    if x.kind == BX_TEXT || x.kind == BX_INLINE || x.kind == BX_BR || x.inl && x.out == 0 { return; }
+    if x.kind == BX_INLINE {
+        var ch = x.first;
+        while ch >= 0 { cut_move(es, ch, ox, oy, nx, ny); ch = es.boxes[ch].next; }
+        return;
+    }
+    if x.kind == BX_TEXT || x.kind == BX_BR || x.inl && x.out == 0 { return; }
     if x.out >= 3 {
         let xsux = lb_sux(es, x);
         let xsuy = lb_suy(es, x);
@@ -200,7 +207,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     var my = fy - es.cuts[es.cut_m + k] + es.cut_top;
     let cut = may_cut(es, c);
     var z = k;
-    if cut && x.h > 0.0 { z = max(k, cut_column(es, fy + x.h - 0.03)); }
+    if (cut || x.kind == BX_BLOCK) && x.h > 0.0 { z = max(k, cut_column(es, fy + x.h - 0.03)); }
     if z > k {
         let x0 = min(mx, mx + ((z - k) as f64) * es.cut_pitch);
         let y0 = min(my, es.cut_top);
@@ -224,7 +231,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     }
     es.boxes[c].x = mx - nx;
     es.boxes[c].y = my - ny;
-    if cut { cut_shift(es, c, fx, fy, mx, my); }
+    if cut || z > k { cut_shift(es, c, fx, fy, mx, my); }
 }
 // Lays out b's contents in columns, in a box cw wide and ch high inside, less
 // than 0 if that's not known. Returns their height.

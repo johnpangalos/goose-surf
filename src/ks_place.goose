@@ -1471,6 +1471,15 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     if !auto_h { h = clamp_h(es, c, h, ch); }
     else if !ta && !ba && !whole && x.kind != BX_TABLE && a_fills && !fits_height(es, st) && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - lb_mt(es, x) - lb_mb(es, x), ch); }
     if h >= 0.0 { if amax_h >= 0.0 { h = min(h, amax_h); } if amin_h >= 0.0 { h = max(h, amin_h); } }
+    var lay_ch = ch;
+    if ta && ba && !arow && vertical_context(es, c) {
+        let mv = lb_mt(es, x) + lb_mb(es, x);
+        let sy, sh, share = static_side(es, c, false);
+        let at = oy + sy + sh * share;
+        if share == 0.5 { lay_ch = max(0.0, 2.0 * min(at - y0, y0 + ch - at) - mv); }
+        else if share == 1.0 && sh > 0.0 { lay_ch = max(0.0, at - y0 - mv); }
+        else { lay_ch = max(0.0, y0 + ch - oy - lb_suy(es, x) - mv); }
+    }
     if auto_w && !la && !ra && !whole && x.kind != BX_TABLE && j_fills { w = clamp_w(es, c, cw - l - r - m, cw); }
     else if auto_w && ratio && h >= 0.0 {
         let k = aspect_of(es, c);
@@ -1482,7 +1491,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         var avail = cw - m;
         if !la { avail -= l; }
         if !ra { avail -= r; }
-        es.ih = ch;
+        es.ih = lay_ch;
         if la && ra && !acol { avail = max(0.0, x0 + cw - ox - lb_sux(es, x) - m); if static_rtl(es, c) { avail = max(0.0, ox + lb_sux(es, x) - x0 - m); }
             let sx, sw, share = static_side(es, c, true);
             let at = ox + sx + sw * share;
@@ -1491,13 +1500,26 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             else if top_layer { avail = max(0.0, cw - m); }
         }
         if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
-        else if h >= 0.0 && auto_w && vertical_context(es, c) { w = clamp_w(es, c, vertical_size(es, c, -1.0, h, ch), cw); }
+        else if h >= 0.0 && auto_w && vertical_context(es, c) { w = clamp_w(es, c, vertical_size(es, c, -1.0, h, lay_ch), cw); }
         else { w = fit_width(es, c, cw, avail); }
         es.ih = -1.0;
     }
     if amax_w >= 0.0 { w = min(w, amax_w); }
     if amin_w >= 0.0 { w = max(w, amin_w); }
-    lay(es, c, w, h, ch);
+    let max_hk = s_kw(es, st, X_MAX_HEIGHT);
+    let min_hk = s_kw(es, st, X_MIN_HEIGHT);
+    let fit_max_h = max_hk == W_FIT_CONTENT || max_hk == W_MIN_CONTENT || max_hk == W_MAX_CONTENT;
+    let fit_min_h = min_hk == W_FIT_CONTENT || min_hk == W_MIN_CONTENT || min_hk == W_MAX_CONTENT;
+    if h >= 0.0 && (fit_max_h || fit_min_h) {
+        lay(es, c, w, -1.0, lay_ch);
+        let nat_h = es.boxes[c].h;
+        if fit_max_h { h = min(h, nat_h); }
+        if fit_min_h { h = max(h, nat_h); }
+        h = clamp_h(es, c, h, ch);
+        if amax_h >= 0.0 { h = min(h, amax_h); }
+        if amin_h >= 0.0 { h = max(h, amin_h); }
+    }
+    lay(es, c, w, h, lay_ch);
     h = es.boxes[c].h;
     if amax_h >= 0.0 && h > amax_h { h = amax_h; es.boxes[c].h = h; }
     if amin_h >= 0.0 && h < amin_h { h = amin_h; es.boxes[c].h = h; }
@@ -1667,6 +1689,35 @@ fn inline_cb_rect(es: Es&, b: i64) -> Rect {
     let br = lb_br(es, bx);
     let bt = lb_bt(es, bx);
     let bb = lb_bb(es, bx);
+    if q.vertical_stack {
+        let axis = writing_axis(s_kw(es, q.st, X_WRITING_MODE));
+        let x0 = (if axis < 0 { bx.ax + f1.x } else { bx.ax + f0.x }) + bl;
+        let x1 = (if axis < 0 { bx.ax + f0.x + f0.w } else { bx.ax + f1.x + f1.w }) - br;
+        var f0_t = bx.ay + f0.y;
+        var f0_b = f0_t + f0.h;
+        var f0_has = f0.h > 0.0;
+        var f1_t = bx.ay + f1.y;
+        var f1_b = f1_t + f1.h;
+        var f1_has = f1.h > 0.0;
+        for i in q.f0..q.f0 + q.fn_ {
+            let f = es.frags[i];
+            if f.k != 2 || f.box != b { continue; }
+            let fy0 = bx.ay + f.y;
+            let fy1 = fy0 + f.h;
+            if abs_f(f.x - f0.x) < 0.01 && f.h > 0.0 {
+                if !f0_has { f0_t = fy0; f0_b = fy1; f0_has = true; }
+                else { f0_t = min(f0_t, fy0); f0_b = max(f0_b, fy1); }
+            }
+            if abs_f(f.x - f1.x) < 0.01 && f.h > 0.0 {
+                if !f1_has { f1_t = fy0; f1_b = fy1; f1_has = true; }
+                else { f1_t = min(f1_t, fy0); f1_b = max(f1_b, fy1); }
+            }
+        }
+        let flip = is_rtl(es, root) != (axis == 2);
+        let y0 = (if flip { f1_t } else { f0_t }) + bt;
+        let y1 = (if flip { f0_b } else { f1_b }) - bb;
+        return Rect { x: x0, y: y0, w: max(0.0, x1 - x0), h: max(0.0, y1 - y0) };
+    }
     let y0 = bx.ay + f0.y + bt;
     let y1 = bx.ay + f1.y + f1.h - bb;
     var f0_l = bx.ax + f0.x;

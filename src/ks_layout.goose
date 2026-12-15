@@ -784,7 +784,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     }
     let ctl = control_kind(es, c);
     if ctl > 0 {
-        if es.boxes[b].kind == BX_INLINE { es.boxes[b].inl = true; }
+        if es.boxes[b].kind == BX_INLINE || disp == W_TABLE_CELL { es.boxes[b].inl = true; }
         es.boxes[b].kind = BX_REPL as u8;
         es.boxes[b].ctl = ctl as u8;
         return;
@@ -1120,7 +1120,7 @@ fn wrap_runs(es: Es&, b: i64, mode: i64) {
 // What part of a table a box is: 0 none, 1 cell, 2 row, 3 group, 4 caption, 5 columns.
 fn table_part(es: const Es&, b: i64) -> i64 {
     let kind = es.boxes[b].kind;
-    if es.boxes[b].out != 0 || es.boxes[b].anon && kind != BX_ROW || kind == BX_TEXT { return 0; }
+    if es.boxes[b].out != 0 || es.boxes[b].anon && kind != BX_ROW || kind == BX_TEXT || kind == BX_REPL { return 0; }
     if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) { return 0; }
     if kind == BX_ROW { return 2; }
     if kind == BX_GROUP { return 3; }
@@ -2139,10 +2139,7 @@ recursive fn collapsed_top(es: Es&, b: i64, cbw: f64) -> f64 {
     if c < 0 { return m; }
     if clears(es, c) { return m; }
     box_edges(es, c, cbw);
-    let was = es.quirk_top;
-    if es.quirks && quirk_body(es, b) { es.quirk_top = true; }
     let under = collapsed_top(es, c, cbw);
-    es.quirk_top = was;
     return margin_join(m, under);
 }
 fn clears(es: const Es&, b: i64) -> bool {
@@ -3202,11 +3199,17 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 bx_set_sux(es, it.box, at);
                 bx_set_suy(es, it.box, y0 + y);
                 i += 1;
+                if bp == i - 1 { bp = i; }
                 continue;
             }
             if it.k == IT_BR { i += 1; forced = true; while i < end && es.items[i].k == IT_CLOSE { has_open = true; i += 1; } break; }
             if it.k == IT_WBR { i += 1; if it.wrap && content { bp = i; } continue; }
             if it.k == IT_OPEN || it.k == IT_CLOSE { has_open = true; }
+            if it.k == IT_OPEN && it.w == 0.0 && bp == i {
+                var peek = i + 1;
+                while peek < end && es.items[peek].k == IT_OPEN && es.items[peek].w == 0.0 { peek += 1; }
+                if peek < end && es.items[peek].k == IT_ABS { bp = i + 1; }
+            }
             if it.k == IT_ATOM { has_atom = true; }
             if it.k == IT_ATOM && it.wrap && it.stuck & 1 == 0 && content {
                 // what opens right before it goes along
@@ -3327,7 +3330,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     es.opens.push(OpenI { box: it.box, x: shift, shift: s2 });
                     shift = s2;
                     let ob = it.box;
-                    if !blank && (!quirky || bx_bl(es, ob) != 0.0 || bx_pl(es, ob) != 0.0 || bx_br(es, ob) != 0.0 || bx_pr(es, ob) != 0.0) { let ba, bd = inl_extent(es, es.boxes[ob].st); a = max(a, ba - shift); d = max(d, bd + shift); }
+                    if !blank && (!quirky || (forced && es.items[e - 1].k == IT_BR && es.boxes[es.items[e - 1].box].kind == BX_TEXT) || bx_bl(es, ob) != 0.0 || bx_pl(es, ob) != 0.0 || bx_br(es, ob) != 0.0 || bx_pr(es, ob) != 0.0) { let ba, bd = inl_extent(es, es.boxes[ob].st); a = max(a, ba - shift); d = max(d, bd + shift); }
                 }
                 else if it.k == IT_CLOSE {
                     if es.opens.len > om { es.opens.resize(es.opens.len - 1); }
@@ -3346,14 +3349,27 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         if tall > a + d { d = tall - a; }
         // what is written above and under it takes room between it and the lines around
         if lay_has_ruby {
-            let over, under = ruby_room(es, p, e, a);
-            if lined && over < ruled { a += floor(ruled - over + 0.5); }
-            if under >= 0.0 {
+            let over, under0, top_b, bot_b = ruby_room(es, p, e, a, d, xh, asc, desc);
+            var under = under0;
+            var da = 0.0;
+            if over < 1.0e8 {
+                let bound = if lined { ruled } else { 0.0 };
+                if over < bound { da = max(da, floor(bound - over + 0.5)); }
+            }
+            if lined && top_b < 1.0e8 && top_b < ruled {
+                da = max(da, floor(ruled - top_b + 0.5));
+            }
+            if da > 0.0 {
+                a += da;
+                if under >= 0.0 { under += da; }
+            }
+            if under >= 0.0 && e == end {
                 // Under-ruby on the last line may overflow into the block's bottom padding.
-                let pad_allow = if e == end { bx_pb(es, b) } else { 0.0 };
+                let pad_allow = bx_pb(es, b);
                 d = max(d, floor(under - a - pad_allow + 0.5));
             }
-            ruled = max(under, a + fs * (1.0 - es.faces[face].em)) - a - d;
+            let base_bot = if bot_b > -1.0e8 { bot_b + da } else { a + fs * (1.0 - es.faces[face].em) };
+            ruled = max(under, base_bot) - a - d;
         }
         lined = !blank;
         // -- position

@@ -212,19 +212,67 @@ fn ruby_slack(es: const Es&, mark: i64, i: i64, by: i64) -> f64 {
     return max(w, 0.0);
 }
 // How far from a line's top, its baseline `a` from there, what is over it
-// and under it reaches: 1e9 and -1 without any.
-fn ruby_room(es: Es&, p: i64, e: i64, a: f64) -> f64, f64 {
+// and under it reaches: 1e9 and -1 without any, plus content/emphasis bounds.
+fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, f64 {
     var over = 1.0e9;
     var under = -1.0;
+    var top_b = 1.0e9;
+    var bot_b = -1.0e9;
+    var sstack: f64[32] = [0.0; 32];
+    var sd: i64 = 0;
+    var shift = 0.0;
     for i in p..e {
         let it = es.items[i];
-        if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 { continue; }
+        if it.k == IT_OPEN {
+            let s2 = shift + inl_shift(es, it.box);
+            if sd < 32 { sstack[sd] = shift; }
+            sd += 1;
+            shift = s2;
+            continue;
+        }
+        if it.k == IT_CLOSE {
+            if sd > 0 { sd -= 1; shift = if sd < 32 { sstack[sd] } else { 0.0 }; }
+            continue;
+        }
+        if it.k == IT_WORD {
+            let wst = es.boxes[it.box].st;
+            let wf = style_face(es, wst);
+            let wfs = s_fs(es, wst);
+            let wup = wfs * es.faces[wf].em;
+            var tt = a + shift - wup;
+            var tb = a + shift + wfs - wup;
+            let emp, _ew = kept_of(es, wst, "text-emphasis-style", "text-emphasis", "-webkit-text-emphasis", true);
+            if emp >= 0 && !str_eq_ascii(es, emp, "none") && es.strs[emp].len > 0 {
+                let epos, _epw = kept_of(es, wst, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
+                if epos >= 0 && has_word(es, epos, "under") { tb += 0.5 * wfs; }
+                else { tt -= 0.5 * wfs; }
+            }
+            top_b = min(top_b, tt);
+            bot_b = max(bot_b, tb);
+            continue;
+        }
+        if it.k != IT_ATOM { continue; }
+        let up, dn, full = atom_extent(es, it.box, xh, asc, desc);
+        if es.boxes[it.box].ruby != 1 {
+            let x = es.boxes[it.box];
+            var ty = a + shift - up;
+            if full > 0.0 {
+                ty = if s_kw(es, x.st, X_VERTICAL_ALIGN) == W_BOTTOM { a + d - full } else { 0.0 };
+                top_b = min(top_b, ty);
+                bot_b = max(bot_b, ty + full);
+            } else {
+                top_b = min(top_b, ty);
+                bot_b = max(bot_b, a + shift + dn);
+            }
+            continue;
+        }
         let x = es.boxes[it.box];
         let t = es.boxes[x.last];
+        let ty = a + shift - up;
         let ta = ruby_empty_atom(es, x.last);
         if ruby_empty_atom(es, x.first) >= 0 && ta >= 0 {
             let r = es.boxes[ta];
-            let y = a - lb_b1(es, x) + t.y + r.y;
+            let y = ty + t.y + r.y;
             if ruby_under(es, it.box) { under = max(under, y + r.h + lb_mb(es, r)); }
             else { over = min(over, y - lb_mt(es, r)); }
             continue;
@@ -232,10 +280,16 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64) -> f64, f64 {
         // as far as its em
         let face = style_face(es, t.st);
         let fs = s_fs(es, t.st);
-        let up = fs * es.faces[face].em;
-        if t.y < lb_b0(es, x) { over = min(over, a - lb_b1(es, x) + t.y + max(lb_b0(es, t), 0.0) - up); } else { under = max(under, a - lb_b1(es, x) + t.y + max(lb_b1(es, t), 0.0) + fs - up); }
+        let rup = fs * es.faces[face].em;
+        if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup); }
+        else { under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup); }
+        let bf = style_face(es, x.st);
+        let bfs = s_fs(es, x.st);
+        let bup = bfs * es.faces[bf].em;
+        top_b = min(top_b, ty + lb_b0(es, x) - bup);
+        bot_b = max(bot_b, ty + lb_b1(es, x) + bfs - bup);
     }
-    return over, under;
+    return over, under, top_b, bot_b;
 }
 // The character at an end of a box's text, or 0.
 recursive fn box_edge(es: const Es&, b: i64, last: bool) -> i64 {
