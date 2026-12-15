@@ -326,7 +326,7 @@ export class Page {
       this.#sendEvent(id,method,params);
     }
   }
-  infoChanged() { if (this.main) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
+  infoChanged() { if (this.main && this.browser.page(this.id)) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
   cookiesChanged(from) { for (const f of this.main.tree()) if (f !== from && !f.opaque && /^https?:/.test(f.site)) f.engine?.fetched(-1, { cookies: this.context.cookies.forScript(f.site) }); }
   // ------------------------------------------------------------ frames
   adopt(frame) { this.#frames.set(this.#nextFrame, frame); return this.#nextFrame++; }

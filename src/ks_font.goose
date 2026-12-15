@@ -410,12 +410,13 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
         var z = e;
         if !quoted { while z > i && text[z - 1] == ' ' { z -= 1; } }
         if z > i {
-            let generic = !quoted && is_generic_family(text[i..z]);
+            let is_gen = is_generic_family(text[i..z]);
+            let generic = !quoted && is_gen;
             if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
-            if !quoted {
+            if !(quoted && is_gen) {
                 r = family_word(text[i..z]);
                 if generic && r < 0 { r = 1; }
-                if r == 2 && es.hosted && z - i == 9 && has_sub(text[i..z], "monospace") {
+                if !quoted && r == 2 && es.hosted && z - i == 9 && has_sub(text[i..z], "monospace") {
                     let mono = system_mono(es, kind);
                     if mono >= 0 {
                         if es.links.len == from { return mono; }

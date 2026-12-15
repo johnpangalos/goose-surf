@@ -25,7 +25,7 @@ const hook=(name,argument)=>send('Host.call',{name,argument});
 evalIn(setup,0);
 frames.push({t:'enter',place:1,ctx:2,html:child,url:'about:srcdoc',opts:{frame:{name:''}},metrics:{width:120,height:80,deviceScaleFactor:1}},
   {t:'fetched',id:-1,r:{frameLoaded:1}});
-const frameBox=hook('frameBox',{key:1});
+const frameBox=hook('framePoints',{key:1,points:[0,0],inverse:false});
 const hit=hook('frameAt',point);
 const miss=hook('frameAt',outside);
 const before=evalIn(inspect,1);
@@ -71,9 +71,9 @@ try {
   await el.waitFor();
   const box=await page.evaluate(()=>{const r=f.getBoundingClientRect(),s=getComputedStyle(f);return {x:r.x+parseFloat(s.borderLeftWidth)+parseFloat(s.paddingLeft),y:r.y+parseFloat(s.borderTopWidth)+parseFloat(s.paddingTop)};});
   assert.deepEqual(box,{x:40,y:30});
-  assert.deepEqual(json(frameBox),box);
+  assert.deepEqual(json(frameBox),[box.x,box.y]);
   assert.equal(await page.evaluate(p=>document.elementFromPoint(p.x,p.y)===f,point),true);
-  assert.deepEqual(json(hit),{key:1,...box});
+  assert.deepEqual(json(hit),{key:1,x:point.x-box.x,y:point.y-box.y});
   assert.equal(await page.evaluate(p=>document.elementFromPoint(p.x,p.y)===f,outside),false);
   assert.equal(json(miss),null);
   const read=()=>page.evaluate('({clicks:f.contentWindow.clicks,focus:f.contentDocument.activeElement.id})');

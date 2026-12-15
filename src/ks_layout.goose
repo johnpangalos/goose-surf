@@ -2131,13 +2131,17 @@ fn quirk_margin(es: Es&, b: i64, m: f64) -> bool {
 // The top margin of b once its first children's margins collapse into it.
 recursive fn collapsed_top(es: Es&, b: i64, cbw: f64) -> f64 {
     var m = bx_mt(es, b);
+    if es.quirk_top && quirk_margin(es, b, m) { m = 0.0; }
     if es.boxes[b].ifc || !top_collapses(es, b) { return m; }
     var c = es.boxes[b].first;
     while c >= 0 && es.boxes[c].out != 0 { c = es.boxes[c].next; }
     if c < 0 { return m; }
     if clears(es, c) { return m; }
     box_edges(es, c, cbw);
+    let was = es.quirk_top;
+    if es.quirks && quirk_body(es, b) { es.quirk_top = true; }
     let under = collapsed_top(es, c, cbw);
+    es.quirk_top = was;
     return margin_join(m, under);
 }
 fn clears(es: const Es&, b: i64) -> bool {

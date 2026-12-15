@@ -286,6 +286,13 @@ export class Browser {
     }
     return false;
   }
+  // Goose represents each tab directly as a page target rather than wrapping
+  // it in a separate tab target. Clients like Puppeteer exclude page targets
+  // from browser-level auto-attach while allowing tab targets (`[{type:'page',
+  // exclude:true}, {}]`) expecting to receive each tab via auto-attach.
+  #matchesPageAutoAttach(filter) {
+    return matchesTargetFilter(filter, 'page') || matchesTargetFilter(filter, 'tab');
+  }
   // Starts a session with a page, or with a worker under a session of its page.
   attach(target, waiting = false, parent = null, automatic = false) {
     const sessionId = newId();
@@ -328,7 +335,7 @@ export class Browser {
     this.#pages.set(page.id, page);
     this.emit('Target.targetCreated', { targetInfo: page.info }, 'page');
     for (const [parent, sub] of this.#autoAttach) {
-      if (matchesTargetFilter(sub.filter, page.info.type)) this.attach(page, sub.wait, parent, true);
+      if (this.#matchesPageAutoAttach(sub.filter)) this.attach(page, sub.wait, parent, true);
     }
     // A newly opened window replaces its initial empty document.
     if (navigate) page.main.navigate(url, {replace:!!opening.opener}).catch(() => {});
@@ -739,19 +746,23 @@ export class Browser {
         }
         const sub = { wait: !!p.waitForDebuggerOnStart, filter: p.filter ?? null };
         subscriptions.set(owner, sub);
-        const attachExisting = target => {
-          if (!matchesTargetFilter(sub.filter, target.info.type) || this.#alreadyAutoAttached(target, owner)) return;
+        const attachExisting = (target, matches) => {
+          if (!matches || this.#alreadyAutoAttached(target, owner)) return;
           // Existing started targets do not pause again; targets still waiting on startup join the pause.
           this.attach(target, sub.wait && !!target.isWaitingForStart, owner, true);
         };
         if (page?.main) {
-          for (const frame of page.main.tree()) for (const worker of frame.workers.values()) attachExisting(worker);
+          for (const frame of page.main.tree()) for (const worker of frame.workers.values())
+            attachExisting(worker, matchesTargetFilter(sub.filter, worker.info.type));
         } else if (page?.workers) {
-          for (const worker of page.workers.values()) attachExisting(worker);
+          for (const worker of page.workers.values())
+            attachExisting(worker, matchesTargetFilter(sub.filter, worker.info.type));
         } else {
-          for (const q of this.#pages.values()) attachExisting(q);
+          if (this.#matchesPageAutoAttach(sub.filter)) {
+            for (const q of this.#pages.values()) attachExisting(q, true);
+          }
           if (Array.isArray(sub.filter) && sub.filter.some(e => e?.type === 'worker') && matchesTargetFilter(sub.filter, 'worker')) {
-            for (const w of this.#workers.values()) attachExisting(w);
+            for (const w of this.#workers.values()) attachExisting(w, true);
           }
         }
         return {};

@@ -1761,7 +1761,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         while cur >= 0 {
             let o = es.objs[cur];
             if o.cls == OC_FUNC { r = world_realm(fn_world(o.pv)); break; }
-            if child_builtin(o) { r = pv_r(o.pv) >> 1; break; }
+            if child_builtin(o) { r = world_realm(pv_r(o.pv)); break; }
             if o.cls == OC_BOUND { cur = o.a; continue; }
             if o.cls == OC_PROXY {
                 if o.b < 0 || !is_callable(es, v_obj(cur)) { r = max(0, o.owner_realm); break; }
