@@ -252,6 +252,12 @@ export class Frame {
     }
     if (tasks.length) await Promise.all(tasks);
   }
+  #detachSubtree(child) {
+    for (const d of [...child.children.values()]) this.#detachSubtree(d);
+    this.page.abandon(child);
+    this.page.dropContexts(child);
+    this.page.emit('Page', 'Page.frameDetached', { frameId: child.id, reason: 'remove' });
+  }
   #remove(child, reason) {
     this.children.delete(child.key);
     this.setChildSight(child.key, false);
@@ -408,8 +414,11 @@ export class Frame {
         const c = this.children.get(data.key);
         if (c) {
           this.children.delete(data.key);
-          if (c.engine && !(c.engine instanceof Seat)) c.unloadTree().finally(() => this.#remove(c, 'remove'));
-          else this.#remove(c, 'remove');
+          this.setChildSight(c.key, false);
+          if (c.engine && !(c.engine instanceof Seat)) {
+            this.#detachSubtree(c);
+            c.unloadTree().finally(() => c.close('page closed'));
+          } else this.#remove(c, 'remove');
         }
         break;
       }

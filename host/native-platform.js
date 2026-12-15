@@ -175,7 +175,7 @@ function fetched(kind, id, text) {
   const body = noBody ? {
     [Symbol.asyncIterator]() { return this; },
     next() { return Promise.resolve({done:true}); },
-    cancel() {},
+    async cancel() {},
     async return() { return {done:true}; },
   } : {
     [Symbol.asyncIterator]() { return this; },
@@ -185,7 +185,7 @@ function fetched(kind, id, text) {
         requests.set(id, {resolve, reject, wire});
       });
     },
-    cancel() { bridge(9, id); },
+    async cancel() { bridge(9, id); },
     async return() { this.cancel(); return {done:true}; },
   };
   resolve({status, statusText, headers, body, wire, ok:status >= 200 && status < 300});

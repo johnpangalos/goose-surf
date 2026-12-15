@@ -4319,7 +4319,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1573 { // selectedText(): what of this is selected, as it reads
         style_now(es);
         let u0 = es.units.len;
-        var t = InnerT {};
+        var t = InnerT { u0: u0 };
         es.inner_sel = true;
         inner_walk(es, n, -1, t);
         es.inner_sel = false;

@@ -1027,7 +1027,7 @@ export class PageNetwork {
         };
         // Checks of a response from another origin, for the redirects too.
         const barred = async why => {
-          if (response.stream?.body && !response.stream.body.locked) await response.stream.body.cancel().catch(() => {});
+          if (response.stream?.body && !response.stream.body.locked) await Promise.resolve(response.stream.body.cancel()).catch(() => {});
           emitNet('Network.responseReceived', { requestId: id, loaderId: frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo, frameId: frame.id });
           return refuse(hop, why);
         };
