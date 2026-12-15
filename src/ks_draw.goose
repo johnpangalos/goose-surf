@@ -1630,7 +1630,11 @@ fn rounded_polygon(es: Es&, points: const ClipVertex[:], radius: f64) {
     path_close(es);
 }
 // Adds a basic shape function's path. Does it take the even-odd rule?
-fn path_basic(es: Es&, t: VTok, r: Rect, fs: f64) -> bool {
+fn path_basic(es: Es&, t: VTok, r: Rect, st: i64) -> bool {
+    // Resolve font-relative coordinates against the clipped element.
+    let saved = es.cx_st; let lh = es.cx_lh; let zoom = es.cx_zoom;
+    es.cx_st = st; es.cx_lh = st;
+    let fs = fs_for(es, st);
     let mark = es.vt.len;
     css_tokens(es, t.lo, t.hi);
     let end = es.vt.len;
@@ -1743,6 +1747,7 @@ fn path_basic(es: Es&, t: VTok, r: Rect, fs: f64) -> bool {
     }
     else if str_eq_ascii(es, t.s, "shape") { odd = path_commands(es, mark, end, r, fs); }
     es.vt.resize(mark);
+    es.cx_st = saved; es.cx_lh = lh; es.cx_zoom = zoom;
     return odd;
 }
 // A coordinate of shape(), a word or a length.
@@ -1904,7 +1909,7 @@ recursive fn clip_cover(es: Es&, b: i64, dest: ClipTarget) -> bool {
     else if f >= 0 {
         let t = es.vt[f];
         let from = path_start(es);
-        let odd = path_basic(es, t, r, fs_for(es, st));
+        let odd = path_basic(es, t, r, st);
         clip_samples(es, from, odd, dest);
         done = true;
     }

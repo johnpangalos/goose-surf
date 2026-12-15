@@ -202,6 +202,9 @@ fn svg_filter(es: Es&, f: i64, w: i64, h: i64) {
     fx_read_layer(es, src, alp, w, rx0, ry0, rx1, ry1);
     es.fxr.push(FxR { name: -1, at: src, lin: false, hot: b.hot, x0: rx0, y0: ry0, x1: rx1, y1: ry1 });
     es.fxr.push(FxR { name: -1, at: alp, lin: false, x0: rx0, y0: ry0, x1: rx1, y1: ry1 });
+    // Chromium uses the source color space for a filter defined under
+    // display:none unless the filter requests an interpolation space.
+    let linear = style_displayed(es, es.nodes[f].style);
     let frac = fx_says(es, f, "primitiveUnits", "objectBoundingBox");
     var e = es.nodes[f].first;
     while e >= 0 {
@@ -219,7 +222,7 @@ fn svg_filter(es: Es&, f: i64, w: i64, h: i64) {
                 p.x1 = min(rx1, r0((x + pw) * b.kx + b.tx) as! i64); p.y1 = min(ry1, r0((y + ph) * b.ky + b.ty) as! i64);
             }
             let sp = fx_prop(es, e, "color-interpolation-filters", true);
-            p.lin = !(sp >= 0 && str_eq_ascii(es, sp, "sRGB"));
+            p.lin = if sp < 0 { linear } else { !str_eq_ascii(es, sp, "sRGB") };
             es.fx_hot = false;
             p.at = fx_part(es, e, p, w, h, frac);
             p.hot = es.fx_hot;

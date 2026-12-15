@@ -30,7 +30,15 @@ const definitions = '<svg xmlns="http://www.w3.org/2000/svg">'+
   '<filter id="y"><feOffset dy="-2"/></filter></svg>';
 const inline = 'data:image/svg+xml,'+encodeURIComponent(definitions);
 const base64 = 'data:image/svg+xml;base64,'+Buffer.from(definitions).toString('base64');
+const matrix = (display, space='') => css('url(#invert)') +
+  `<svg style="display:${display}" width="0" height="0"><defs>
+    <filter id="invert" ${space}><feColorMatrix type="matrix"
+      values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>
+  </defs></svg>`;
 const cases=[
+  ['rendered SVG defaults to linear RGB', matrix('block'),1],
+  ['hidden SVG uses source color space', matrix('none'),1],
+  ['explicit interpolation in a hidden SVG', matrix('none','color-interpolation-filters="linearRGB"'),1],
   ['opacity applies to overlapping content once', nested('background:#0000ff;opacity:.5')
     .replace('<div></div>', '<div><b style="display:block;width:40px;height:20px;background:#ffe400"></b></div>'),2],
   ['opacity with filter retains independent effect',nested('background:#ff00ff;opacity:.5;filter:invert(1)'),1],

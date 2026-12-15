@@ -3394,6 +3394,9 @@ fn unit_lh(es: Es&, st: i64, fs: f64) -> f64 {
 fn unit_tall(es: Es&, st: i64, fs: f64, caps: bool) -> f64 {
     if st < 0 { if caps { return fs * 0.7; } return fs * 0.519; }
     let f = style_face(es, st);
+    // An empty box can still need a web font for ex or cap. The face
+    // chain takes its primary metrics from the face covering space.
+    if es.faces[f].chain >= 0 { let _space = face_for(es, f, 32); }
     if caps { return es.faces[f].cap * fs / es.faces[f].upem; }
     return es.faces[f].xh * fs / es.faces[f].upem;
 }
@@ -4873,7 +4876,7 @@ fn remember_values(es: Es&) {
     es.pseudo_prev.clear();
     for i in es.nodes.len {
         let st = es.nodes[i].style;
-        if st >= 0 && es.starting_rules.count > 0 && !motion_displayed(es, st) {
+        if st >= 0 && es.starting_rules.count > 0 && !style_displayed(es, st) {
             es.nodes[i].values_prev = -1;
             continue;
         }
@@ -5818,8 +5821,8 @@ fn highlight_style(es: Es&, st: i64, pe: i64) -> HighlightStyle {
     es.cx_lh = st;
     return h;
 }
-// A descendant under display:none has no generated CSS animations.
-fn motion_displayed(es: const Es&, st: i64) -> bool {
+// Whether the style and its ancestors participate in rendering.
+fn style_displayed(es: const Es&, st: i64) -> bool {
     var p = st;
     while p >= 0 {
         if s_kw(es, p, X_DISPLAY) == W_NONE { return false; }
@@ -5858,7 +5861,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
         es.anim_watch.insert(n,1);
         es.anim_restyle.push(n);
     }
-    if sv(es, st, X_ANIMATION_NAME).k == CV_STR && motion_displayed(es, st) {
+    if sv(es, st, X_ANIMATION_NAME).k == CV_STR && style_displayed(es, st) {
         if key != n { es.pseudo_motion = true; }
         es.css_moving.push(key);
         var at = dict_or(es.anim_slot, key, -1);
@@ -5886,7 +5889,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     // finishes. The animation layer checks the per-property behavior list.
     let hidden = s_kw(es, st, X_DISPLAY) == W_NONE;
     let behavior = sv(es, st, X_TRANSITION_BEHAVIOR);
-    let rendered = d.k == CV_STR && motion_displayed(es, es.styles[st].parent);
+    let rendered = d.k == CV_STR && style_displayed(es, es.styles[st].parent);
     if rendered && (!hidden || behavior.k == CV_STR && !str_eq_ascii(es, behavior.s, "normal")) {
         let s = es.strs[d.s];
         for i in s.len { let c = es.units[s.start + i] as i64; if c >= '1' && c <= '9' { on = true; } }
@@ -5896,7 +5899,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     // A transition with a zero *new* duration can still be running.
     // Report changes to its destination until the last overlay is gone.
     // Otherwise an interrupted sample becomes the next before-change style.
-    if on || over >= 0 && slot >= 0 && es.css_held[slot] && !hidden && motion_displayed(es, es.styles[st].parent) {
+    if on || over >= 0 && slot >= 0 && es.css_held[slot] && !hidden && style_displayed(es, es.styles[st].parent) {
         if key != n { es.pseudo_motion = true; }
         if on { es.css_easing.push(key); }
         if slot < 0 {

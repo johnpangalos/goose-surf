@@ -985,7 +985,7 @@ recursive fn svg_clip_value(es: Es&, n: i64, st: i64, box: Rect, dest: ClipTarge
         }
         let from = es.cv_num.len;
         var odd = false;
-        if f >= 0 { let t = es.vt[f]; odd = path_basic(es, t, r, fs_for(es, st)); }
+        if f >= 0 { let t = es.vt[f]; odd = path_basic(es, t, r, st); }
         else { path_rect(es, r.x, r.y, r.w, r.h); }
         clip_samples(es, from, odd, dest);
         done = true;
