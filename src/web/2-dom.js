@@ -1807,7 +1807,11 @@ class MathMLElement extends Element {
 tag(MathMLElement, 'MathMLElement');
 for (const c of [HTMLElement, SVGElement, MathMLElement]) onHandlers(c.prototype, ON);
 
-class DOMRectList { constructor() { illegal(); } get length() { return $.count(this); } item(i) { return this[toULong(i)] || null; } }
+class DOMRectList {
+  constructor() { illegal(); }
+  get length() { if (!(this instanceof DOMRectList) || this === DOMRectList.prototype) throw new TypeError('Illegal invocation'); return $.count(this); }
+  item(i) { if (!(this instanceof DOMRectList) || this === DOMRectList.prototype) throw new TypeError('Illegal invocation'); need(1, arguments, "'item' on 'DOMRectList'"); return this[toULong(i)] || null; }
+}
 hide(DOMRectList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 const rectList = l => $.list(l.map(r => new DOMRect(r[0], r[1], r[2], r[3])), DOMRectList.prototype);
 tag(DOMRectList, 'DOMRectList');

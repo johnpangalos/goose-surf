@@ -59,7 +59,7 @@ fn ns_index(es: Es&, uri: i64) -> i64 {
     return 6 + es.ns_uris.len;
 }
 fn ua_css(b: u8[>..]&) {
-    b.append("@namespace url(http://www.w3.org/1999/xhtml);\nstyle,script,title,desc,metadata{display:none}*|*:root{color:canvastext}\n");
+    b.append("@namespace url(http://www.w3.org/1999/xhtml);\n@namespace math url(http://www.w3.org/1998/Math/MathML);\nstyle,script,title,desc,metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,dir,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
     b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display:none}@media (scripting:enabled){noscript{display:none}}\n");
     b.append("[hidden]{display:none}\n");
@@ -153,6 +153,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("ruby{display:ruby}rb{display:ruby-base}rtc{display:ruby-text-container}rt{display:ruby-text;font-size:50%;line-height:normal;text-align:start;text-emphasis:none}ruby,rt{text-indent:0}\n");
     b.append("br[clear=left i]{clear:left}br[clear=right i]{clear:right}br[clear=all i],br[clear=both i]{clear:both}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
+    b.append("math|math{display:inline;math-style:compact;math-depth:0}math|math[display=block i]{display:block;math-style:normal}math|mi{text-transform:math-auto}math|mi[mathvariant=normal i]{text-transform:none}math|*[displaystyle=true i]{math-style:normal}math|*[displaystyle=false i]{math-style:compact}math|mmultiscripts>math|*:not(:first-child){math-depth:add(1)}\n");
 }
 
 var W_PERSPECTIVE: i64 = -1;
@@ -1368,6 +1369,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         }
         if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-flex") { css_push(es, id, cv_kw(W_FLEX), imp); return; }
         if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-inline-flex") { css_push(es, id, cv_kw(W_INLINE_FLEX), imp); return; }
+        if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "math") { css_push(es, id, cv_kw(W_INLINE), imp); return; }
         if n > 1 || !css_display_ok(es, t) { return; }
         css_push(es, id, cv_kw(t.s), imp);
         return;
@@ -1412,7 +1414,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
         if t.t != VT_IDENT { return -1; }
         if (t.s == W_BLOCK || t.s == W_INLINE) && out < 0 { out = t.s; }
         else if t.s == W_LIST_ITEM && !item { item = true; }
-        else if (t.s == W_FLEX || t.s == W_GRID || t.s == W_TABLE || t.s == W_FLOW_ROOT || str_eq_ascii(es, t.s, "flow")) && ins < 0 { ins = t.s; }
+        else if (t.s == W_FLEX || t.s == W_GRID || t.s == W_TABLE || t.s == W_FLOW_ROOT || str_eq_ascii(es, t.s, "flow") || str_eq_ascii(es, t.s, "math")) && ins < 0 { ins = t.s; }
         else { return -1; }
     }
     let flow = ins < 0 || ins == W_FLOW_ROOT || ins != W_FLEX && ins != W_GRID && ins != W_TABLE;
@@ -5758,6 +5760,65 @@ fn style_hints(es: Es&, n: i64) {
             return;
         }
         hints_of(es, n);
+        return;
+    }
+    if ns == 2 {
+        let sl = attr_get(es, n, atom(es, "scriptlevel"));
+        if sl >= 0 {
+            let s = es.strs[sl];
+            var a: i64 = 0;
+            var b: i64 = s.len;
+            while a < b && (es.units[s.start + a] == 32 || es.units[s.start + a] == 9 || es.units[s.start + a] == 10 || es.units[s.start + a] == 12 || es.units[s.start + a] == 13) { a += 1; }
+            while b > a && (es.units[s.start + b - 1] == 32 || es.units[s.start + b - 1] == 9 || es.units[s.start + b - 1] == 10 || es.units[s.start + b - 1] == 12 || es.units[s.start + b - 1] == 13) { b -= 1; }
+            if a < b {
+                let first = es.units[s.start + a] as i64;
+                let signed = first == '+' || first == '-';
+                let d0 = if signed { a + 1 } else { a };
+                var ok = d0 < b;
+                for k in d0..b {
+                    let u = es.units[s.start + k] as i64;
+                    if u < '0' || u > '9' { ok = false; break; }
+                }
+                if ok {
+                    var out: u8[>..] = [];
+                    if signed {
+                        out.append("add(");
+                        if first == '-' { out.push('-'); }
+                        for k in d0..b { out.push(es.units[s.start + k] as u8); }
+                        out.push(')');
+                    } else {
+                        for k in d0..b { out.push(es.units[s.start + k] as u8); }
+                    }
+                    let val = CVal { k: CV_STR, s: atom(es, out[..]) as i32 };
+                    let nm_md = atom(es, "math-depth");
+                    es.hints.push(CssHint { prop: -4, v: val, name: nm_md });
+                }
+            }
+        }
+        let ms = attr_get(es, n, atom(es, "mathsize"));
+        if ms >= 0 {
+            let s = es.strs[ms];
+            let m = es.decls.len;
+            css_decl(es, atom(es, "font-size"), s.start, s.start + s.len, false);
+            for j in m..es.decls.len { let d = es.decls[j]; if d.prop == X_FONT_SIZE { style_hint(es, X_FONT_SIZE, d.v); } }
+            es.decls.resize(m);
+        }
+        let mc = attr_get(es, n, atom(es, "mathcolor"));
+        if mc >= 0 {
+            let s = es.strs[mc];
+            let m = es.decls.len;
+            css_decl(es, atom(es, "color"), s.start, s.start + s.len, false);
+            for j in m..es.decls.len { let d = es.decls[j]; if d.prop == X_COLOR { style_hint(es, X_COLOR, d.v); } }
+            es.decls.resize(m);
+        }
+        let mb = attr_get(es, n, atom(es, "mathbackground"));
+        if mb >= 0 {
+            let s = es.strs[mb];
+            let m = es.decls.len;
+            css_decl(es, atom(es, "background-color"), s.start, s.start + s.len, false);
+            for j in m..es.decls.len { let d = es.decls[j]; if d.prop == X_BACKGROUND_COLOR { style_hint(es, X_BACKGROUND_COLOR, d.v); } }
+            es.decls.resize(m);
+        }
         return;
     }
     if ns == 1 { svg_hints(es, n); }

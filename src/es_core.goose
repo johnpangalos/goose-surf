@@ -531,6 +531,7 @@ struct Face {
     whole: bool = false,              // takes the text on by whole pixels
     nokern: bool = false, varied: bool = false, subs_at: i64 = 0, subs_n: i64 = 0, // as the features a style asks for have it
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
+    base_hang: f64 = 0.0, base_ideo: f64 = 0.0, has_hang: bool = false, has_ideo: bool = false,
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
 struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }

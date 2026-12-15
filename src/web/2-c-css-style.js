@@ -1039,20 +1039,29 @@ const get = (el, name, pe, plain) => {
   if (p === 'outline-width' && !plain) { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
   if (p === 'display' && pe === 'first-line') return 'inline';
   if (p === 'display' && pe === 'first-letter') return $.style(el, 'float', pe) === 'none' ? 'inline' : 'block';
-  if (p === 'display' && !plain && !pe) {
+  if (p === 'display' && !plain) {
     const blockified = /^(absolute|fixed)$/.test($.style(el, 'position', pe)) || $.style(el, 'float', pe) !== 'none';
-    const inl = $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'display') : '';
-    const d = inl && (inl.includes(' ') || inl === 'run-in' || inl === 'grid-lanes' || inl === 'inline-grid-lanes' || inl === 'ruby-base') ? inl : kept(el, p, pe);
-    if (d === 'ruby-base' && blockified) return 'block';
-    if (d && (d.includes(' ') || d === 'run-in' || d === 'grid-lanes' || d === 'inline-grid-lanes')) {
-      if (blockified) {
-        if (d === 'inline-grid-lanes' || d === 'inline grid-lanes') return 'grid-lanes';
-        if (d === 'inline flow-root') return 'flow-root';
-        if (d === 'inline list-item') return 'list-item';
-        if (d === 'inline flow-root list-item') return 'flow-root list-item';
-        if (d.startsWith('inline ')) return d.slice(7);
+    const inl = !pe && $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'display') : '';
+    const d = inl && (inl.includes(' ') || inl === 'math' || inl === 'run-in' || inl === 'grid-lanes' || inl === 'inline-grid-lanes' || inl === 'ruby-base') ? inl : kept(el, p, pe);
+    if (d === 'math' || d === 'inline math' || d === 'math inline') {
+      if (pe || $.ns(el) !== 2) return blockified ? 'block' : 'inline';
+      return blockified ? 'block math' : 'math';
+    }
+    if (d === 'block math' || d === 'math block') {
+      return pe || $.ns(el) !== 2 ? 'block' : 'block math';
+    }
+    if (!pe) {
+      if (d === 'ruby-base' && blockified) return 'block';
+      if (d && (d.includes(' ') || d === 'run-in' || d === 'grid-lanes' || d === 'inline-grid-lanes')) {
+        if (blockified) {
+          if (d === 'inline-grid-lanes' || d === 'inline grid-lanes') return 'grid-lanes';
+          if (d === 'inline flow-root') return 'flow-root';
+          if (d === 'inline list-item') return 'list-item';
+          if (d === 'inline flow-root list-item') return 'flow-root list-item';
+          if (d.startsWith('inline ')) return d.slice(7);
+        }
+        return d;
       }
-      return d;
     }
   }
   if (p === 'object-fit' && !plain && !pe) {

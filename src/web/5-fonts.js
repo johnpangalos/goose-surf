@@ -10,6 +10,7 @@ const FONT_DESCRIPTORS = { style: ['style', 'normal'], weight: ['weight', 'norma
 const FONT_SIZES = { 'xx-small': 9, 'x-small': 10, small: 13, medium: 16, large: 18, 'x-large': 24, 'xx-large': 32, 'xxx-large': 48 };
 const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'math', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']);
 const isGenericFamily = n => { const l = lc(n); return GENERIC_FAMILIES.has(l) || /^generic\(\s*[a-z_][\w-]*\s*\)$/.test(l); };
+const CANVAS_GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'fangsong', 'emoji']);
 const parseFont = text => {
   const f = { style: 'normal', caps: 'normal', weight: 400, stretch: 'normal', size: null, line: 'normal', families: [], quoted: [] };
   let t = text.trim(), m;
@@ -20,15 +21,22 @@ const parseFont = text => {
     if (/^\d/.test(w)) { if (+w < 1 || +w > 1000) return null; f.weight = +w; } else if (w === 'bold' || w === 'bolder') f.weight = 700; else if (w === 'lighter') f.weight = 100; else if (w === 'small-caps') f.caps = w; else if (/^(italic|oblique)/.test(w)) f.style = w; else if (w !== 'normal') f.stretch = w;
     t = t.slice(m[0].length);
   }
-  m = /^(?:((?:x?x-)?small|medium|(?:x?x?x-)?large|smaller|larger)|(\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|pt|pc|in|cm|mm|q|r?em|ex|ch|v[wh]|vmin|vmax|%))(?:\s*\/\s*([^\s,]+))?\s+([^]+)$/i.exec(t);
+  m = /^(?:((?:x?x-)?small|medium|(?:x?x?x-)?large|smaller|larger)|(\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|pt|pc|in|cm|mm|q|r?em|r?ex|r?ch|r?ic|r?cap|r?lh|v[whib]|vmin|vmax|[sld]v[whib]|%))(?:\s*\/\s*([^\s,]+))?\s+([^]+)$/i.exec(t);
   if (!m) return null;
   f.size = m[1] ? (FONT_SIZES[lc(m[1])] ? [FONT_SIZES[lc(m[1])], 'px'] : [lc(m[1]) === 'larger' ? 1.2 : 1 / 1.2, 'em']) : [+m[2], lc(m[3])];
   if (m[4]) f.line = m[4];
-  for (const name of commas(m[5])) {
-    if (/^"[^"]*"$|^'[^']*'$/.test(name)) { f.families.push(name.slice(1, -1)); f.quoted.push(true); }
-    else if (/^generic\(\s*[a-z_][\w-]*\s*\)$/i.test(name)) { f.families.push(name.replace(/\s+/g, '')); f.quoted.push(false); }
-    else if (/^-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*(\s+-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*)*$/i.test(name) && !/^(inherit|initial|unset|default|revert)$/i.test(name)) { f.families.push(name.replace(/\s+/g, ' ')); f.quoted.push(false); }
-    else return null;
+  const parts = typeof CSSV !== 'undefined' ? CSSV.splitComma(CSSV.tokenize(m[5])) : commas(m[5]).map(s => [{ t: 'raw', v: s }]);
+  if (!parts.length) return null;
+  for (const p of parts) {
+    if (!p.length) return null;
+    if (p.length === 1 && p[0].t === 's') { f.families.push(p[0].v); f.quoted.push(true); }
+    else if (p.length === 1 && p[0].t === 'f' && p[0].l === 'generic' && p[0].a.length === 1 && p[0].a[0].t === 'i') { f.families.push('generic(' + p[0].a[0].v + ')'); f.quoted.push(false); }
+    else if (p.every(x => x.t === 'i')) {
+      const joined = p.map(x => x.v).join(' '), low = lc(joined);
+      if (p.length === 1 && /^(inherit|initial|unset|default|revert|revert-layer)$/.test(low)) return null;
+      f.families.push(p.length === 1 && CANVAS_GENERIC_FAMILIES.has(low) ? low : joined);
+      f.quoted.push(false);
+    } else return null;
   }
   return f;
 };

@@ -1603,7 +1603,12 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     if x.ctl == CT_RANGE { return 129.0, 16.0; }
     if x.ctl == CT_COLOR { return 44.0, 23.0; }
     if es.nodes[n].ns == 1 {
+        let sw = svg_attr_px(es, b, n, A_WIDTH);
+        let sh = svg_attr_px(es, b, n, A_HEIGHT);
         let r = svg_ratio(es, n);
+        if sw >= 0.0 && sh >= 0.0 { return sw, sh; }
+        if sw >= 0.0 { return sw, if r > 0.0 { sw / r } else { 150.0 }; }
+        if sh >= 0.0 { return if r > 0.0 { sh * r } else { 300.0 }, sh; }
         if r > 0.0 { return 300.0, 300.0 / r; }
     }
     if es.nodes[n].ns == 0 && es.nodes[n].name == A_CANVAS {
@@ -1623,6 +1628,25 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if (pic.k == 1 || pic.k == 2) && pic.w > 0.0 && pic.h > 0.0 { return pic.w, pic.h; }
     }
     return 300.0, 150.0;
+}
+fn svg_attr_px(es: Es&, b: i64, n: i64, attr: i64) -> f64 {
+    let a = attr_get(es, n, attr);
+    if a < 0 { return -1.0; }
+    let s = es.strs[a];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var res = -1.0;
+    if es.vt.len == mark + 1 {
+        let t = es.vt[mark];
+        let st = es.boxes[b].st;
+        if t.t == VT_NUM && t.a >= 0.0 { res = t.a * st_zoom(es, st); }
+        else if t.t == VT_DIM && t.s != U_PCT && t.a >= 0.0 {
+            es.cx_st = st; es.cx_lh = st; es.cx_zoom = st_zoom(es, st); es.cx_node = n;
+            res = css_abs_px(es, t.a, t.s, s_fs(es, st)) * st_zoom(es, st);
+        }
+    }
+    es.vt.resize(mark);
+    return res;
 }
 fn svg_ratio_of(es: Es&, n: i64) -> f64 {
     let a = attr_get(es, n, atom(es, "viewBox"));
@@ -1745,7 +1769,12 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
     }
     if es.boxes[b].kind == BX_REPL && (es.boxes[b].ctl == CT_IMG || es.boxes[b].ctl == CT_OTHER) {
         let n = es.boxes[b].node;
-        if es.boxes[b].ctl == CT_OTHER && es.nodes[n].ns == 1 { return svg_ratio(es, n); }
+        if es.boxes[b].ctl == CT_OTHER && es.nodes[n].ns == 1 {
+            let sw = svg_attr_px(es, b, n, A_WIDTH);
+            let sh = svg_attr_px(es, b, n, A_HEIGHT);
+            if sw > 0.0 && sh > 0.0 { return sw / sh; }
+            return svg_ratio(es, n);
+        }
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS { return 0.0; }
         let img = image_size(es, b);
         if img.flags >= 0 { return img.ratio; }
@@ -1770,7 +1799,8 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     if h >= 0.0 && r > 0.0 { return max(0.0, clamp_h(es, b, h, es.ih) - vedge(es, b)) * r + hedge(es, b); }
     // with a ratio but no size of its own, an svg takes the width there is
     let shape = image_size(es, b).flags;
-    if r > 0.0 && cbw >= 0.0 && ((shape == 0) || (es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1)) { return max(0.0, cbw - bx_ml(es, b) - bx_mr(es, b)); }
+    let svg_no_own = es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1 && svg_attr_px(es, b, es.boxes[b].node, A_WIDTH) < 0.0 && svg_attr_px(es, b, es.boxes[b].node, A_HEIGHT) < 0.0;
+    if r > 0.0 && cbw >= 0.0 && ((shape == 0) || svg_no_own) { return max(0.0, cbw - bx_ml(es, b) - bx_mr(es, b)); }
     let nw, nh = natural_size(es, b);
     if r > 0.0 && h < 0.0 {
         // CSS Sizing 4: transfer block min/max constraints through the preferred aspect ratio.

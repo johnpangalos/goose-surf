@@ -264,7 +264,9 @@ fn cv_mix(es: Es&, at: i64, op: i64, r: f64, g: f64, b: f64, a: f64, clip: f64) 
     let dr = (es.ipix[at] as f64) / 255.0; let dg = (es.ipix[at + 1] as f64) / 255.0; let db = (es.ipix[at + 2] as f64) / 255.0;
     var fa = 1.0; var fb = 1.0 - a;
     var nr = 0.0; var ng = 0.0; var nb = 0.0; var na = 0.0;
-    if op >= 11 {
+    if op == 26 {
+        na = 0.0; nr = 0.0; ng = 0.0; nb = 0.0;
+    } else if op >= 11 {
         na = a + da * (1.0 - a);
         var sr = 0.0; var sg = 0.0; var sb = 0.0;
         if a > 0.0 { sr = min(1.0, r / a); sg = min(1.0, g / a); sb = min(1.0, b / a); }
@@ -733,6 +735,7 @@ fn cv_contains(es: const Es&, evenodd: bool, x: f64, y: f64) -> bool {
     while i < es.segs.len {
         let x0 = es.segs[i]; let y0 = es.segs[i + 1]; let x1 = es.segs[i + 2]; let y1 = es.segs[i + 3];
         i += 4;
+        if x0 == x1 && y0 == y1 { continue; }
         // on the edge counts
         let cross = (x1 - x0) * (y - y0) - (x - x0) * (y1 - y0);
         if abs_f(cross) < 0.000001 && x >= min(x0, x1) && x <= max(x0, x1) && y >= min(y0, y1) && y <= max(y0, y1) { return true; }
@@ -752,6 +755,9 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
     let mf, mn = cv_read(es, matrix);
     let size = es.cv_num[ff]; let weight = es.cv_num[ff + 1]; let italic = es.cv_num[ff + 2] != 0.0;
     let sp = es.cv_num[ff + 3]; let wsp = es.cv_num[ff + 4];
+    let nokern = fn_ > 5 && es.cv_num[ff + 5] != 0.0;
+    let caps = if fn_ > 6 { es.cv_num[ff + 6] as! i64 } else { 0 };
+    let no_lig = fn_ > 7 && es.cv_num[ff + 7] != 0.0;
     var kind: i64 = 0;
     if weight >= 600.0 { kind = 1; }
     if italic { kind += 2; }
@@ -766,11 +772,28 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
     var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
     var i: i64 = 0;
     while i < s.len {
-        let shown, g, used, c = next_glyph(es, face, lo + i, lo + s.len, sp == 0.0);
+        var gsize = size;
+        var small_c: i64 = -1;
+        let u0 = es.ltext[lo + i] as i64;
+        if caps == 1 && u0 >= 'a' && u0 <= 'z' { small_c = u0 - 32; gsize = size * 0.7; }
+        else if caps == 2 && ((u0 >= 'a' && u0 <= 'z') || (u0 >= 'A' && u0 <= 'Z')) { small_c = if u0 >= 'a' { u0 - 32 } else { u0 }; gsize = size * 0.7; }
+        var shown: i64 = face;
+        var g: i64 = 0;
+        var used: i64 = 1;
+        var c: i64 = u0;
+        if small_c >= 0 {
+            es.ltext[lo + i] = small_c as u16;
+            let sh2, g2, u2, c2 = next_glyph(es, face, lo + i, lo + i + 1, false);
+            es.ltext[lo + i] = u0 as u16;
+            shown = sh2; g = g2; used = u2; c = c2;
+        } else {
+            let sh2, g2, u2, c2 = next_glyph(es, face, lo + i, lo + s.len, sp == 0.0 && !no_lig);
+            shown = sh2; g = g2; used = u2; c = c2;
+        }
         i += used;
-        let k = size / es.faces[shown].upem;
-        if prev >= 0 && pf == shown { pen += pair_px(es, shown, prev, g, size); }
-        prev = g;
+        let k = gsize / es.faces[shown].upem;
+        if !nokern && prev >= 0 && pf == shown && gsize == size { pen += pair_px(es, shown, prev, g, size); }
+        prev = if gsize == size { g } else { -1 };
         pf = shown;
         es.segs.clear();
         if g != 0 && c != 32 {
@@ -792,14 +815,16 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
                 while j < es.segs.len { x0 = min(x0, es.segs[j]); x1 = max(x1, es.segs[j]); y0 = min(y0, es.segs[j + 1]); y1 = max(y1, es.segs[j + 1]); j += 2; }
             }
         }
-        pen += adv_px(es, shown, g, c, size) + sp;
+        pen += adv_px(es, shown, g, c, gsize) + sp;
         if c == 32 { pen += wsp; }
     }
     es.ltext.resize(lo);
     if mn == 6 { return l; }
     if x1 < x0 { x0 = 0.0; y0 = 0.0; x1 = 0.0; y1 = 0.0; }
     let f = es.faces[face];
-    let nums: f64[8] = [pen, f.asc * size / f.upem, f.desc * size / f.upem, x0, y0, x1, y1, f.xh * size / f.upem];
+    let hang = if f.has_hang { f.base_hang * size / f.upem } else { f.asc * 0.8 * size / f.upem };
+    let ideo = if f.has_ideo { f.base_ideo * size / f.upem } else { -f.desc * size / f.upem };
+    let nums: f64[10] = [pen, f.asc * size / f.upem, f.desc * size / f.upem, x0, y0, x1, y1, f.xh * size / f.upem, hang, ideo];
     for v in nums { el_push(es, l, v_num(v)); }
     return l;
 }

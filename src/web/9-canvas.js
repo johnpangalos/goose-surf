@@ -2,7 +2,7 @@
 // The drawing itself is the engine's ($.draw, $.strokePath, ...). Paths are
 // lists of numbers (see ks_canvas.goose), matrices [a, b, c, d, e, f].
 const CV = $.symbol('canvas'), PEN = $.symbol('path'), PAINT = $.symbol('paint'), PIXELS = $.symbol('pixels'), BITMAP = $.symbol('bitmap'), OFFSCREEN = $.symbol('offscreen');
-const ops = ['source-over', 'source-in', 'source-out', 'source-atop', 'destination-over', 'destination-in', 'destination-out', 'destination-atop', 'lighter', 'copy', 'xor', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'];
+const ops = ['source-over', 'source-in', 'source-out', 'source-atop', 'destination-over', 'destination-in', 'destination-out', 'destination-atop', 'lighter', 'copy', 'xor', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'clear'];
 const times = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
 const undo = m => { const d = m[0] * m[3] - m[1] * m[2]; if (!d || !Number.isFinite(d)) return null; return [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]; };
 const UNIT = [1, 0, 0, 1, 0, 0];
@@ -17,10 +17,11 @@ const through = (path, m) => {
   }
   return out;
 };
+const clampFin = v => (Number.isFinite(v) ? v : (v < 0 ? -1e150 : 1e150));
 // A path being made, in the space of its matrix.
 class Pen {
   constructor() { this.list = []; this.m = UNIT; this.x = this.y = this.sx = this.sy = 0; }
-  put(op, ...l) { const m = this.m; this.list.push(op); for (let i = 0; i < l.length; i += 2) this.list.push(this.x = m[0] * l[i] + m[2] * l[i + 1] + m[4], this.y = m[1] * l[i] + m[3] * l[i + 1] + m[5]); }
+  put(op, ...l) { const m = this.m; this.list.push(op); for (let i = 0; i < l.length; i += 2) this.list.push(this.x = clampFin(m[0] * l[i] + m[2] * l[i + 1] + m[4]), this.y = clampFin(m[1] * l[i] + m[3] * l[i + 1] + m[5])); }
   here() { const u = undo(this.m); return u ? [u[0] * this.x + u[2] * this.y + u[4], u[1] * this.x + u[3] * this.y + u[5]] : [this.x, this.y]; }
   move(x, y) { if (!finite([x, y])) return; this.put(0, x, y); this.sx = this.x; this.sy = this.y; }
   begin(x, y) { if (!this.list.length) this.move(x, y); }
@@ -34,7 +35,10 @@ class Pen {
     if (rx < 0 || ry < 0) fail('IndexSizeError', `The radius provided (${rx < 0 ? rx : ry}) is negative.`);
     const full = 2 * Math.PI;
     let sweep = to - from;
-    if (!back) sweep = sweep >= full ? full : ((sweep % full) + full) % full; else sweep = -sweep >= full ? -full : -((((-sweep) % full) + full) % full);
+    if (to !== from) {
+      if (!back) sweep = sweep >= full ? full : ((((sweep % full) + full) % full) || full);
+      else sweep = -sweep >= full ? -full : -(((((-sweep) % full) + full) % full) || full);
+    }
     const co = Math.cos(turn), si = Math.sin(turn);
     const at = (t, dx = 0, dy = 0) => { const u = rx * (Math.cos(t) + dx), v = ry * (Math.sin(t) + dy); return [x + u * co - v * si, y + u * si + v * co]; };
     const start = at(from);
@@ -63,7 +67,7 @@ class Pen {
   roundRect(x, y, w, h, radii) {
     const list = radii === undefined ? [0] : typeof radii === 'object' && radii !== null && typeof radii[Symbol.iterator] === 'function' ? [...radii] : [radii];
     if (list.length < 1 || list.length > 4) throw new RangeError(`Failed to execute 'roundRect' on 'CanvasPath': ${list.length} radii provided. Between one and four radii are necessary.`);
-    const r = list.map(p => (typeof p === 'object' && p !== null ? { x: toDouble(p.x, 0), y: toDouble(p.y, 0) } : { x: Number(p === undefined ? 0 : p), y: Number(p === undefined ? 0 : p) }));
+    const r = list.map(p => (typeof p === 'object' && p !== null ? { x: toDouble(p.x, 0), y: toDouble(p.y, 0) } : { x: p === undefined ? 0 : +p, y: p === undefined ? 0 : +p }));
     if (!finite([x, y, w, h, ...r.flatMap(p => [p.x, p.y])])) return;
     for (const p of r) if (p.x < 0 || p.y < 0) throw new RangeError(`Failed to execute 'roundRect' on 'CanvasPath': Radius value ${p.x < 0 ? p.x : p.y} is negative.`);
     let [a, b, c, d] = r.length === 4 ? r : r.length === 3 ? [r[0], r[1], r[2], r[1]] : r.length === 2 ? [r[0], r[1], r[0], r[1]] : [r[0], r[0], r[0], r[0]];
@@ -177,17 +181,74 @@ tag(Path2D, 'Path2D');
 const matrixSix = init => { const { m } = matrixFromInit(init === null || init === undefined ? {} : init); return [m[0], m[1], m[4], m[5], m[12], m[13]]; };
 
 // ------------------------------------------------------ paints and pixels
+const parseCanvasColor = (v, own = [0, 0, 0, 1], allowObj = false) => {
+  if (allowObj && v !== null && typeof v === 'object' && !(v instanceof CanvasGradient) && !(v instanceof CanvasPattern)) {
+    if ('r' in v && 'g' in v && 'b' in v) {
+      const r = +v.r, g = +v.g, b = +v.b, a = v.a === undefined ? 1 : +v.a;
+      if (!finite([r, g, b, a])) return null;
+      const ca = Math.max(0, Math.min(1, a));
+      const out = [Math.max(0, Math.min(255, r * 255)), Math.max(0, Math.min(255, g * 255)), Math.max(0, Math.min(255, b * 255)), ca];
+      out.hdr = [r, g, b, ca];
+      out.cssText = typeof CSSV !== 'undefined' ? CSSV.colText({ sp: 'srgb', c: [r, g, b], a: ca }) : null;
+      return out;
+    }
+  }
+  const text = str(v);
+  if (typeof CSSV !== 'undefined') {
+    const toks = CSSV.tokenize(text);
+    if (toks.length === 1) {
+      const col = CSSV.computing({
+        color: () => ({ sp: 'srgb', c: [own[0] / 255, own[1] / 255, own[2] / 255], a: own[3], old: true }),
+        system: name => { const s = systemColor(name); return s || [0, 0, 0, 1]; },
+        dark: () => false,
+      }, () => CSSV.readColor(toks[0]));
+      if (col && !col.text) {
+        const rgb = CSSV.convert(col, 'srgb');
+        const sr = rgb[0] || 0, sg = rgb[1] || 0, sb = rgb[2] || 0;
+        const ca = col.a === null ? 0 : Math.max(0, Math.min(1, col.a));
+        const out = [Math.max(0, Math.min(255, sr * 255)), Math.max(0, Math.min(255, sg * 255)), Math.max(0, Math.min(255, sb * 255)), ca];
+        out.hdr = [sr, sg, sb, ca];
+        out.cssText = col.old ? null : CSSV.colText(col);
+        return out;
+      }
+    }
+  }
+  return parseColor(text, own);
+};
 const addStop = (g, offset, color) => {
   const at = Number(offset);
   if (!Number.isFinite(at)) throw new TypeError("Failed to execute 'addColorStop' on 'CanvasGradient': The provided double value is non-finite.");
   if (at < 0 || at > 1) fail('IndexSizeError', `Failed to execute 'addColorStop' on 'CanvasGradient': The provided value (${at}) is outside the range (0.0, 1.0).`);
-  const c = parseColor(str(color));
+  const c = parseCanvasColor(color, [0, 0, 0, 1], false);
   if (!c) fail('SyntaxError', `Failed to execute 'addColorStop' on 'CanvasGradient': The value provided ('${color}') could not be parsed as a color.`);
   const p = g[PAINT];
+  if (c.cssText) p.oklab = true;
   let i = p.stops.length;
   while (i > 0 && p.stops[i - 1][0] > at) i--;
   p.stops.splice(i, 0, [at, c[0] / 255, c[1] / 255, c[2] / 255, c[3]]);
-  p.flat = p.stops.flat();
+  if (p.oklab && typeof CSSV !== 'undefined' && p.stops.length >= 2) {
+    const flat = [];
+    const N = 16;
+    for (let s = 0; s < p.stops.length - 1; s++) {
+      const A = p.stops[s], B = p.stops[s + 1];
+      const ca = { sp: 'srgb', c: [A[1], A[2], A[3]], a: A[4] }, cb = { sp: 'srgb', c: [B[1], B[2], B[3]], a: B[4] };
+      if (B[0] <= A[0] + 1e-9) {
+        flat.push(A[0], A[1], A[2], A[3], A[4]);
+        continue;
+      }
+      for (let k = 0; k < N; k++) {
+        const u = k / N;
+        const m = CSSV.blend({ sp: 'oklab', hue: 'shorter' }, ca, cb, 1 - u);
+        const rgb = CSSV.convert(m, 'srgb');
+        flat.push(A[0] + (B[0] - A[0]) * u, Math.max(0, Math.min(1, rgb[0] || 0)), Math.max(0, Math.min(1, rgb[1] || 0)), Math.max(0, Math.min(1, rgb[2] || 0)), m.a === null ? 0 : Math.max(0, Math.min(1, m.a)));
+      }
+    }
+    const last = p.stops[p.stops.length - 1];
+    flat.push(last[0], last[1], last[2], last[3], last[4]);
+    p.flat = flat;
+  } else {
+    p.flat = p.stops.flat();
+  }
 };
 class CanvasGradient { constructor() { illegal(); } addColorStop(offset, color) { need(2, arguments, "'addColorStop' on 'CanvasGradient'"); addStop(this, offset, color); } }
 tag(CanvasGradient, 'CanvasGradient');
@@ -195,31 +256,54 @@ class CanvasPattern { constructor() { illegal(); } setTransform(transform) { con
 tag(CanvasPattern, 'CanvasPattern');
 const gradient = (kind, at) => { const g = Object.create(CanvasGradient.prototype); hide(g, PAINT, { kind, at, stops: [], flat: [] }); return g; };
 
+const parseImageDataSettings = opts => {
+  if (opts === undefined || opts === null) return { colorSpace: 'srgb', pixelFormat: 'rgba-unorm8' };
+  if (typeof opts !== 'object') throw new TypeError('ImageDataSettings must be an object.');
+  const cs = opts.colorSpace === undefined ? 'srgb' : str(opts.colorSpace);
+  if (cs !== 'srgb' && cs !== 'display-p3') throw new TypeError(`The provided value '${cs}' is not a valid enum value of type PredefinedColorSpace.`);
+  const pf = opts.pixelFormat === undefined ? 'rgba-unorm8' : str(opts.pixelFormat);
+  if (pf !== 'rgba-unorm8' && pf !== 'rgba-float16') throw new TypeError(`The provided value '${pf}' is not a valid enum value of type ImageDataPixelFormat.`);
+  return { colorSpace: cs, pixelFormat: pf };
+};
 class ImageData {
   constructor(a, b, c, d) {
     need(2, arguments, "construct 'ImageData'");
-    let data, width, height;
+    let data, width, height, settings;
     if (a !== null && typeof a === 'object') {
-      if (!(a instanceof G.Uint8ClampedArray)) throw new TypeError("Failed to construct 'ImageData': parameter 1 is not of type 'Uint8ClampedArray'.");
+      if (ArrayBuffer.isView(a) && typeof G.SharedArrayBuffer === 'function' && a.buffer instanceof G.SharedArrayBuffer) throw new TypeError("Failed to construct 'ImageData': SharedArrayBuffer is not supported.");
+      const isU8 = a instanceof G.Uint8ClampedArray;
+      const isF16 = G.Float16Array && a instanceof G.Float16Array;
+      if (!isU8 && !isF16) {
+        if (ArrayBuffer.isView(a)) fail('IndexSizeError', "Failed to construct 'ImageData': parameter 1 is not of type 'ImageDataArray'.");
+        throw new TypeError("Failed to construct 'ImageData': parameter 1 is not of type 'ImageDataArray'.");
+      }
       data = a; width = toULong(b);
+      const hasH = c !== undefined && (typeof c !== 'object' || c === null);
+      settings = parseImageDataSettings(hasH ? d : c);
+      if (isU8 && settings.pixelFormat !== 'rgba-unorm8') fail('InvalidStateError', "Failed to construct 'ImageData': Uint8ClampedArray requires 'rgba-unorm8' pixelFormat.");
+      if (isF16 && settings.pixelFormat !== 'rgba-float16') fail('InvalidStateError', "Failed to construct 'ImageData': Float16Array requires 'rgba-float16' pixelFormat.");
       if (!data.length) fail('InvalidStateError', "Failed to construct 'ImageData': The input data has zero elements.");
       if (data.length % 4) fail('InvalidStateError', "Failed to construct 'ImageData': The input data length is not a multiple of 4.");
       if (!width) fail('IndexSizeError', "Failed to construct 'ImageData': The source width is zero or not a number.");
       if (data.length / 4 % width) fail('IndexSizeError', "Failed to construct 'ImageData': The input data length is not a multiple of (4 * width).");
       height = data.length / 4 / width;
-      if (c !== undefined && toULong(c) !== height) fail('IndexSizeError', "Failed to construct 'ImageData': The input data length is not equal to (4 * width * height).");
+      if (hasH && toULong(c) !== height) fail('IndexSizeError', "Failed to construct 'ImageData': The input data length is not equal to (4 * width * height).");
     } else {
-      width = toULong(a); height = toULong(b); d = c;
+      if (a === null) throw new TypeError("Failed to construct 'ImageData': parameter 1 cannot be null.");
+      width = toULong(a); height = toULong(b);
+      settings = parseImageDataSettings(c);
       if (!width || !height) fail('IndexSizeError', `Failed to construct 'ImageData': The source ${width ? 'height' : 'width'} is zero or not a number.`);
-      if (width * height * 4 > 0x7fffffff) throw new RangeError("Failed to construct 'ImageData': Out of memory at ImageData creation.");
-      data = new G.Uint8ClampedArray(width * height * 4);
+      const bpe = settings.pixelFormat === 'rgba-float16' ? 2 : 1;
+      if (width * height * 4 * bpe > 0x7fffffff) fail('IndexSizeError', "Failed to construct 'ImageData': Requested dimensions exceed maximum size.");
+      data = settings.pixelFormat === 'rgba-float16' ? new G.Float16Array(width * height * 4) : new G.Uint8ClampedArray(width * height * 4);
     }
-    hide(this, PIXELS, { width, height, space: (d && typeof d === 'object' && d.colorSpace) || 'srgb' });
+    hide(this, PIXELS, { width, height, space: settings.colorSpace, format: settings.pixelFormat });
     Object.defineProperty(this, 'data', { value: data, enumerable: true, configurable: true });
   }
   get width() { return this[PIXELS].width; }
   get height() { return this[PIXELS].height; }
   get colorSpace() { return this[PIXELS].space; }
+  get pixelFormat() { return this[PIXELS].format; }
 }
 tag(ImageData, 'ImageData');
 CLONES.ImageData = [v => [v.width, v.height, $.latin1(v.data.buffer, v.data.byteOffset, v.data.byteLength)], ([w, h, d]) => { const i = new ImageData(w, h); $.unlatin1(d, i.data.buffer); return i; }];
@@ -230,7 +314,7 @@ class ImageBitmap {
   close() { Object.assign(this[CV], { id: -1, w: 0, h: 0, pixels: null }); }
 }
 tag(ImageBitmap, 'ImageBitmap');
-const newBitmap = (id, w, h, pixels) => { const b = Object.create(ImageBitmap.prototype); hide(b, BITMAP, true); hide(b, CV, { id, w, h, pixels, clean: true }); return b; };
+const newBitmap = (id, w, h, pixels, hdr = null, space = 'srgb') => { const b = Object.create(ImageBitmap.prototype); hide(b, BITMAP, true); hide(b, CV, { id, w, h, pixels, clean: true, hdr, space }); return b; };
 CLONES.ImageBitmap = [(v, transferring = false) => {
   const c = v[CV];
   if (c.id < 0) notCloned(`An ImageBitmap is detached and could not be ${transferring ? 'transferred' : 'cloned'}.`);
@@ -245,14 +329,210 @@ CLONES.ImageBitmap = [(v, transferring = false) => {
   $.putPixels(id, buf, w, [0, 0, 0, 0, w, h]);
   return newBitmap(id, w, h, pixels);
 }];
-class TextMetrics { constructor() { illegal(); } }
+const enforceUInt = (v, what) => {
+  v = +v;
+  if (!Number.isFinite(v)) throw new TypeError(`${what}: value is not finite.`);
+  v = Math.trunc(v);
+  if (v < 0 || v > 0xffffffff) throw new TypeError(`${what}: value is outside unsigned long range.`);
+  return v;
+};
+const graphemeRanges = text => {
+  if (!text.length) return [];
+  if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+    const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    const out = [];
+    for (const part of seg.segment(text)) out.push([part.index, part.index + part.segment.length]);
+    return out;
+  }
+  const out = [];
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i), len = cp > 0xffff ? 2 : 1;
+    out.push([i, i + len]);
+    i += len;
+  }
+  return out;
+};
+const isRtlCp = cp => (cp >= 0x0590 && cp <= 0x08ff) || (cp >= 0xfb1d && cp <= 0xfdff) || (cp >= 0xfe70 && cp <= 0xfeff) || (cp >= 0x10800 && cp <= 0x10fff) || (cp >= 0x1e800 && cp <= 0x1efff);
+const isLtrCp = cp => (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a) || (cp >= 0x00c0 && cp <= 0x02b8) || (cp >= 0x0370 && cp <= 0x058f);
+const visualLayout = tm => {
+  if (tm._vis) return tm._vis;
+  const text = tm._text, families = tm._families, font = tm._font, baseRtl = tm._rtl, left = tm._left;
+  const grs = graphemeRanges(text);
+  const dirs = [];
+  let override = 0;
+  for (const [s, e] of grs) {
+    const cp = text.codePointAt(s);
+    if (cp === 0x202d) { override = 1; dirs.push(0); continue; }
+    if (cp === 0x202e) { override = -1; dirs.push(0); continue; }
+    if (cp === 0x202c) { override = 0; dirs.push(0); continue; }
+    if (override) dirs.push(override);
+    else if (isRtlCp(cp)) dirs.push(-1);
+    else if (isLtrCp(cp)) dirs.push(1);
+    else dirs.push(0);
+  }
+  const baseDir = baseRtl ? -1 : 1;
+  const levels = dirs.map(d => (d === 0 ? null : d === -1 ? 1 : 0));
+  for (let i = 0; i < levels.length; i++) {
+    if (levels[i] !== null) continue;
+    let prev = baseDir, next = baseDir;
+    for (let j = i - 1; j >= 0; j--) if (dirs[j] !== 0) { prev = dirs[j]; break; }
+    for (let j = i + 1; j < dirs.length; j++) if (dirs[j] !== 0) { next = dirs[j]; break; }
+    const eff = prev === next ? prev : baseDir;
+    levels[i] = eff === -1 ? 1 : 0;
+  }
+  const runs = [];
+  for (let i = 0; i < grs.length; ) {
+    const lv = levels[i];
+    let j = i + 1;
+    while (j < grs.length && levels[j] === lv) j++;
+    runs.push({ lv, startIdx: i, endIdx: j });
+    i = j;
+  }
+  if (baseRtl) runs.reverse();
+  const order = [];
+  for (const r of runs) {
+    if (r.lv === 1) { for (let k = r.endIdx - 1; k >= r.startIdx; k--) order.push(k); }
+    else { for (let k = r.startIdx; k < r.endIdx; k++) order.push(k); }
+  }
+  const items = new Array(grs.length);
+  let pen = -left;
+  for (const r of runs) {
+    const idxs = [];
+    if (r.lv === 1) { for (let k = r.endIdx - 1; k >= r.startIdx; k--) idxs.push(k); }
+    else { for (let k = r.startIdx; k < r.endIdx; k++) idxs.push(k); }
+    let prefix = '', prevW = 0;
+    for (const gi of idxs) {
+      const [s, e] = grs[gi];
+      const sub = text.slice(s, e);
+      prefix += sub;
+      const totW = $.textPath(prefix, families, font, null)[0];
+      const adv = totW - prevW;
+      const m = $.textPath(sub, families, font, null);
+      items[gi] = { start: s, end: e, text: sub, x: pen + prevW, w: adv, m, rtl: r.lv === 1 };
+      prevW = totW;
+    }
+    pen += prevW;
+  }
+  return (tm._vis = { grs, items, order, total: pen + left });
+};
+const baselineOffset = (l, name) => ({ top: l[1], hanging: l[8], middle: (l[1] - l[2]) / 2, alphabetic: 0, ideographic: l[9], bottom: -l[2] }[name]);
+class TextCluster { constructor() { illegal(); } }
+for (const k of ['text', 'start', 'end', 'align', 'baseline', 'x', 'y']) Object.defineProperty(TextCluster.prototype, k, { get() { return this[CV][k]; }, enumerable: true, configurable: true });
+tag(TextCluster, 'TextCluster');
+class TextMetrics {
+  constructor() { illegal(); }
+  getSelectionRects(start, end) {
+    const d = this[CV];
+    if (!d) throw new TypeError('Illegal invocation');
+    need(2, arguments, "'getSelectionRects' on 'TextMetrics'");
+    start = enforceUInt(start, "'getSelectionRects' on 'TextMetrics'");
+    end = enforceUInt(end, "'getSelectionRects' on 'TextMetrics'");
+    if (start > d._text.length || end > d._text.length) fail('IndexSizeError', "Failed to execute 'getSelectionRects' on 'TextMetrics': Index out of range.");
+    const top = -d.fontBoundingBoxAscent, h = d.fontBoundingBoxAscent + d.fontBoundingBoxDescent;
+    if (start >= end) return [new DOMRectReadOnly(0, top, 0, h)];
+    const vis = visualLayout(d);
+    const picked = [];
+    for (const gi of vis.order) {
+      const it = vis.items[gi];
+      if (it.end <= start || it.start >= end) continue;
+      picked.push(it);
+    }
+    if (!picked.length) return [new DOMRectReadOnly(0, top, 0, h)];
+    const rects = [];
+    let curX = picked[0].x, curEnd = picked[0].x + picked[0].w;
+    for (let i = 1; i < picked.length; i++) {
+      const it = picked[i];
+      if (Math.abs(it.x - curEnd) < 0.01) curEnd = it.x + it.w;
+      else { rects.push(new DOMRectReadOnly(curX, top, curEnd - curX, h)); curX = it.x; curEnd = it.x + it.w; }
+    }
+    rects.push(new DOMRectReadOnly(curX, top, curEnd - curX, h));
+    return rects;
+  }
+  getActualBoundingBox(start, end) {
+    const d = this[CV];
+    if (!d) throw new TypeError('Illegal invocation');
+    need(2, arguments, "'getActualBoundingBox' on 'TextMetrics'");
+    start = enforceUInt(start, "'getActualBoundingBox' on 'TextMetrics'");
+    end = enforceUInt(end, "'getActualBoundingBox' on 'TextMetrics'");
+    if (start >= d._text.length || end > d._text.length) fail('IndexSizeError', "Failed to execute 'getActualBoundingBox' on 'TextMetrics': Index out of range.");
+    if (start >= end) return new DOMRectReadOnly(0, 0, 0, 0);
+    const vis = visualLayout(d);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const gi of vis.order) {
+      const it = vis.items[gi];
+      if (it.end <= start || it.start >= end) continue;
+      const m = it.m;
+      if (m[5] > m[3] || m[6] > m[4]) {
+        x0 = Math.min(x0, it.x + m[3]);
+        x1 = Math.max(x1, it.x + m[5]);
+        y0 = Math.min(y0, m[4] + d._up);
+        y1 = Math.max(y1, m[6] + d._up);
+      }
+    }
+    if (!Number.isFinite(x0)) return new DOMRectReadOnly(0, 0, 0, 0);
+    return new DOMRectReadOnly(x0, y0, x1 - x0, y1 - y0);
+  }
+  getIndexFromOffset(x) {
+    const d = this[CV];
+    if (!d) throw new TypeError('Illegal invocation');
+    need(1, arguments, "'getIndexFromOffset' on 'TextMetrics'");
+    x = +x;
+    if (!Number.isFinite(x)) return 0;
+    const vis = visualLayout(d);
+    if (!vis.order.length) return 0;
+    const first = vis.items[vis.order[0]], last = vis.items[vis.order[vis.order.length - 1]];
+    if (x <= first.x) return d._rtl ? d._text.length : 0;
+    if (x >= last.x + last.w) return d._rtl ? 0 : d._text.length;
+    for (const gi of vis.order) {
+      const it = vis.items[gi];
+      if (x >= it.x && x <= it.x + it.w) {
+        const mid = it.x + it.w / 2;
+        if (it.rtl) return x <= mid ? it.end : it.start;
+        return x <= mid ? it.start : it.end;
+      }
+    }
+    return d._rtl ? 0 : d._text.length;
+  }
+  getTextClusters(a, b, c) {
+    const d = this[CV];
+    if (!d) throw new TypeError('Illegal invocation');
+    let start = 0, end = d._text.length, opts;
+    if (arguments.length === 0) {
+      opts = {};
+    } else if (arguments.length === 1 && (a === undefined || a === null || typeof a === 'object')) {
+      opts = a || {};
+    } else {
+      need(2, arguments, "'getTextClusters' on 'TextMetrics'");
+      start = enforceUInt(a, "'getTextClusters' on 'TextMetrics'");
+      end = enforceUInt(b, "'getTextClusters' on 'TextMetrics'");
+      if (start >= d._text.length || end > d._text.length) fail('IndexSizeError', "Failed to execute 'getTextClusters' on 'TextMetrics': Index out of range.");
+      opts = c || {};
+    }
+    const align = opts.align && ['start', 'end', 'left', 'right', 'center'].includes(opts.align) ? opts.align : d._align;
+    const baseline = opts.baseline && ['top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom'].includes(opts.baseline) ? opts.baseline : d._baseline;
+    const effAlign = align === 'start' ? (d._rtl ? 'right' : 'left') : align === 'end' ? (d._rtl ? 'left' : 'right') : align;
+    const targetUp = baselineOffset(d._l, baseline);
+    const cy = d._up - targetUp;
+    const vis = visualLayout(d);
+    const out = [];
+    for (const gi of vis.order) {
+      const it = vis.items[gi];
+      if (it.end <= start || it.start >= end) continue;
+      const cx = effAlign === 'right' ? it.x + it.w : effAlign === 'center' ? it.x + it.w / 2 : it.x;
+      const tc = Object.create(TextCluster.prototype);
+      hide(tc, CV, { text: it.text, start: it.start, end: it.end, align, baseline, x: cx, y: cy, _families: d._families, _font: d._font, _rtl: d._rtl, _l: d._l });
+      out.push(tc);
+    }
+    return out;
+  }
+}
 for (const k of ['width', 'actualBoundingBoxLeft', 'actualBoundingBoxRight', 'fontBoundingBoxAscent', 'fontBoundingBoxDescent', 'actualBoundingBoxAscent', 'actualBoundingBoxDescent', 'emHeightAscent', 'emHeightDescent', 'hangingBaseline', 'alphabeticBaseline', 'ideographicBaseline']) Object.defineProperty(TextMetrics.prototype, k, { get() { return this[CV][k]; }, enumerable: true, configurable: true });
 tag(TextMetrics, 'TextMetrics');
 
 // The pixels behind a canvas: {id, w, h, clean, context}.
 const ROOM = 100e6;
 const sizedCanvas = (c, w, h) => {
-  c.w = w; c.h = h; c.clean = true;
+  c.w = w; c.h = h; c.clean = true; c.hdr = null;
   c.pixels = {};
   c.id = w > 0 && h > 0 && w <= 32767 && h <= 32767 && w * h <= ROOM ? $.bitmap(w, h, c.id >= 0 ? c.id : undefined, c.pixels) : -1;
   if (c.el) $.showImage(c.el, c.id);
@@ -280,7 +560,7 @@ const contextOf = (owner, c, kind, options) => {
     return c.context;
   }
   const x = Object.create((owner instanceof OffscreenCanvas ? OffscreenCanvasRenderingContext2D : CanvasRenderingContext2D).prototype);
-  hide(x, CV, { canvas: c, owner, s: null, stack: [], opts: { alpha: !(options && options.alpha === false), desynchronized: !!(options && options.desynchronized), willReadFrequently: !!(options && options.willReadFrequently), colorSpace: (options && options.colorSpace) || 'srgb' } });
+  hide(x, CV, { canvas: c, owner, s: null, stack: [], opts: { alpha: !(options && options.alpha === false), desynchronized: !!(options && options.desynchronized), willReadFrequently: !!(options && options.willReadFrequently), colorSpace: (options && options.colorSpace) || 'srgb', colorType: (options && options.colorType) || 'unorm8' } });
   hide(x, PEN, new Pen());
   c.context = x;
   sizedCanvas(c, c.w, c.h);
@@ -349,7 +629,12 @@ const sourceOf = (image, what) => {
     return c;
   }
   if (image instanceof ImageBitmap) { if (image[CV].id < 0) fail('InvalidStateError', `${what}: The image source is detached.`); return image[CV]; }
-  if ((G.HTMLVideoElement && image instanceof G.HTMLVideoElement) || ($.isNode(image) && $.kind(image) === 1 && $.name(image) === 'image')) return null;
+  if ($.isNode(image) && $.kind(image) === 1 && $.ns(image) === 1 && $.name(image) === 'image') {
+    const href = $.attr(image, 'href') ?? $.attr(image, 'xlink:href');
+    if (href) fail('InvalidStateError', `${what}: The SVGImageElement provided is in the 'broken' state.`);
+    return null;
+  }
+  if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) return null;
   throw new TypeError(`${what}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`);
 };
 expose('createImageBitmap', async function createImageBitmap(image, ...l) {
@@ -363,7 +648,11 @@ expose('createImageBitmap', async function createImageBitmap(image, ...l) {
     if (!part && !opts) return newBitmap(d[0], d[1], d[2], d);
     s = { id: d[0], w: d[1], h: d[2], clean: true };
   } else if (image instanceof ImageData) {
-    s = { id: $.bitmap(image.width, image.height, undefined, {}), w: image.width, h: image.height, clean: true };
+    s = { id: $.bitmap(image.width, image.height, undefined, {}), w: image.width, h: image.height, clean: true, hdr: null, space: image.colorSpace };
+    if (image.pixelFormat === 'rgba-float16') {
+      s.hdr = new G.Float32Array(image.data.length);
+      for (let i = 0; i < image.data.length; i++) s.hdr[i] = image.data[i];
+    }
     putPixels(s.id, image, 0, 0, 0, 0, s.w, s.h);
   } else { s = sourceOf(image, "Failed to execute 'createImageBitmap' on 'Window'"); if (!s) fail('InvalidStateError', 'The source image is not available.'); }
   let [x, y, w, h] = part || [0, 0, s.w, s.h];
@@ -373,16 +662,37 @@ expose('createImageBitmap', async function createImageBitmap(image, ...l) {
   const pixels = {}, id = $.bitmap(W, H, undefined, pixels), flip = opts && opts.imageOrientation === 'flipY';
   const box = [0, 0, 0, 1, W, 0, 1, W, H, 1, 0, H, 4];
   $.draw(id, box, [4, 1, 9, 0, w / W, 0, 0, (flip ? -h : h) / H, x, flip ? y + h : y, s.id, 0, 0, W === w && H === h ? 0 : 1, 0, 0, s.w, s.h, 0], [], [], []);
-  const b = newBitmap(id, W, H, pixels);
+  let bhdr = null;
+  if (s.hdr && W === s.w && H === s.h && x === 0 && y === 0 && !flip) bhdr = new G.Float32Array(s.hdr);
+  const b = newBitmap(id, W, H, pixels, bhdr, s.space || 'srgb');
   b[CV].clean = s.clean;
   return b;
 });
-const putPixels = (id, image, dx, dy, x, y, w, h) => { const d = image.data; $.putPixels(id, d.byteOffset ? d.slice().buffer : d.buffer, image.width, [dx, dy, x, y, w, h]); };
+const convertSpace = (r, g, b, from, to) => {
+  if (from === to || typeof CSSV === 'undefined') return [r, g, b];
+  return CSSV.convert({ sp: from, c: [r, g, b] }, to);
+};
+const putPixels = (id, image, dx, dy, x, y, w, h) => {
+  const d = image.data;
+  if (image.pixelFormat === 'rgba-float16') {
+    const tmp = new G.Uint8ClampedArray(image.width * image.height * 4);
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, g, b] = convertSpace(d[i], d[i + 1], d[i + 2], image.colorSpace, 'srgb');
+      tmp[i] = Math.round(Math.max(0, Math.min(1, r)) * 255);
+      tmp[i + 1] = Math.round(Math.max(0, Math.min(1, g)) * 255);
+      tmp[i + 2] = Math.round(Math.max(0, Math.min(1, b)) * 255);
+      tmp[i + 3] = Math.round(Math.max(0, Math.min(1, d[i + 3])) * 255);
+    }
+    $.putPixels(id, tmp.buffer, image.width, [dx, dy, x, y, w, h]);
+    return;
+  }
+  $.putPixels(id, d.byteOffset ? d.slice().buffer : d.buffer, image.width, [dx, dy, x, y, w, h]);
+};
 
 // ------------------------------------------------------------ the context
 const freshState = () => ({
   m: UNIT, clips: [], fill: [0, 0, 0, 1], stroke: [0, 0, 0, 1], width: 1, cap: 'butt', join: 'miter', miter: 10, dash: [], offset: 0, alpha: 1, op: 'source-over', shadow: [0, 0, 0, 0], blur: 0, sx: 0, sy: 0, filter: 'none',
-  font: parseFont('10px sans-serif'), px: 10, align: 'start', baseline: 'alphabetic', direction: 'inherit', letter: '0px', word: '0px', kerning: 'auto', stretch: 'normal', caps: 'normal', rendering: 'auto', smooth: true, quality: 'low',
+  font: parseFont('10px sans-serif'), px: 10, align: 'start', baseline: 'alphabetic', direction: 'inherit', lang: 'inherit', letter: '0px', word: '0px', kerning: 'auto', stretch: 'normal', caps: 'normal', rendering: 'auto', smooth: true, quality: 'low',
 });
 const resetContext = x => { const c = x[CV]; c.s = freshState(); c.stack = []; Object.assign(x[PEN], new Pen()); if (!c.opts.alpha && c.canvas.id >= 0) $.draw(c.canvas.id, [0, 0, 0, 1, c.canvas.w, 0, 1, c.canvas.w, c.canvas.h, 1, 0, c.canvas.h, 4], [0, 1, 0, 0, ...UNIT, 0, 0, 0, 1], [], [], []); };
 const ctxOf = x => { const c = x && x[CV]; if (!c || !c.canvas) throw new TypeError('Illegal invocation'); return c; };
@@ -416,25 +726,39 @@ const box = (m, x, y, w, h) => through([0, x, y, 1, x + w, y, 1, x + w, y + h, 1
 const ruleOf = (v, what) => { if (v === undefined || v === 'nonzero') return false; if (str(v) === 'evenodd') return true; if (str(v) === 'nonzero') return false; throw new TypeError(`${what}: The provided value '${v}' is not a valid enum value of type CanvasFillRule.`); };
 // (path?, rule?) as [list in device space, rule]
 const pathArgs = (x, a, b, what) => { const c = ctxOf(x); if (a instanceof Path2D) return [through(a[PEN].list, c.s.m), ruleOf(b, what)]; if (a !== null && typeof a === 'object') throw new TypeError(`${what}: parameter 1 is not of type 'Path2D'.`); return [x[PEN].list, ruleOf(a, what)]; };
-const styleValue = (x, v, old) => { if (v instanceof CanvasGradient || v instanceof CanvasPattern) return v; return parseColor(str(v), ownColor(x)) || old; };
+const styleValue = (x, v, old) => { if (v instanceof CanvasGradient || v instanceof CanvasPattern) return v; return parseCanvasColor(v, ownColor(x), true) || old; };
 const ownColor = x => { const o = ctxOf(x).owner; if (!(o instanceof HTMLElement) || !$.connected(o)) return [0, 0, 0, 1]; return parseColor($.style(o, 'color')) || [0, 0, 0, 1]; };
-const styleText = v => (Array.isArray(v) ? colorText(v) : v);
-const UNITS = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, rem: 16 };
-const inPixels = ([n, u], em) => (u === 'em' ? n * em : u === '%' ? n * em / 100 : u === 'ex' || u === 'ch' ? n * em / 2 : u === 'vw' ? n * vp()[0] / 100 : u === 'vh' ? n * vp()[1] / 100 : u === 'vmin' ? n * Math.min(vp()[0], vp()[1]) / 100 : u === 'vmax' ? n * Math.max(vp()[0], vp()[1]) / 100 : n * (UNITS[u] || 1));
+const styleText = v => (Array.isArray(v) ? (v.cssText || colorText(v)) : v);
+const UNITS = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, rem: 16, rlh: 19.2, ric: 16, rcap: 11.2, rex: 8, rch: 8 };
+const inPixels = ([n, u], em, lh = em * 1.2) => (u === 'em' || u === 'ic' ? n * em : u === 'lh' ? n * lh : u === '%' ? n * em / 100 : u === 'ex' || u === 'ch' ? n * em / 2 : u === 'cap' ? n * em * 0.7 : u === 'vw' || u === 'svw' || u === 'lvw' || u === 'dvw' || u === 'vi' ? n * vp()[0] / 100 : u === 'vh' || u === 'svh' || u === 'lvh' || u === 'dvh' || u === 'vb' ? n * vp()[1] / 100 : u === 'vmin' ? n * Math.min(vp()[0], vp()[1]) / 100 : u === 'vmax' ? n * Math.max(vp()[0], vp()[1]) / 100 : n * (UNITS[u] || 1));
+const quoteFamily = (n, q) => (!q && /^-?[a-z_][\w-]*( -?[a-z_][\w-]*)*$/i.test(n) ? n : `"${n.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
 const fontText = s => {
   const f = s.font, w = f.weight;
-  return [f.style === 'normal' ? '' : f.style, f.caps === 'normal' ? '' : f.caps, w === 400 ? '' : w === 700 ? 'bold' : String(w), f.stretch === 'normal' ? '' : f.stretch, `${+s.px.toFixed(4)}px`, f.families.map(n => (/^-?[a-z_][\w-]*( -?[a-z_][\w-]*)*$/i.test(n) ? n : `"${n}"`)).join(', ')].filter(Boolean).join(' ');
+  return [f.style === 'normal' ? '' : f.style, f.caps === 'normal' ? '' : f.caps, w === 400 ? '' : w === 700 ? 'bold' : String(w), f.stretch === 'normal' ? '' : f.stretch, `${+s.px.toFixed(4)}px`, f.families.map((n, i) => quoteFamily(n, f.quoted && f.quoted[i])).join(', ')].filter(Boolean).join(' ');
+};
+const effectiveLang = c => {
+  if (c.s.lang && c.s.lang !== 'inherit') return lc(c.s.lang);
+  let e = c.owner;
+  while (e && $.isNode(e) && $.kind(e) === 1) {
+    const l = $.attr(e, 'lang');
+    if (l !== null && l !== '') return lc(l);
+    e = $.parent(e);
+  }
+  return '';
 };
 const textSetup = (c, text) => {
   const s = c.s, gap = t => { const m = /^(-?[\d.]+)([a-z]+)$/.exec(t); return m ? inPixels([+m[1], m[2]], s.px) : 0; };
-  const font = [s.px, s.font.weight, s.font.style === 'normal' ? 0 : 1, gap(s.letter), gap(s.word)], families = s.font.families.map((n, i) => (s.font.quoted && s.font.quoted[i] ? `"${n}"` : n)).join(',');
+  const caps = s.caps === 'all-small-caps' || s.caps === 'all-petite-caps' ? 2 : (s.caps === 'small-caps' || s.caps === 'petite-caps' || s.font.caps === 'small-caps') ? 1 : 0;
+  const lang = effectiveLang(c);
+  const noLig = /^(tr|az|crh|tt|ba)(?:-|$)/.test(lang);
+  const font = [s.px, s.font.weight, s.font.style === 'normal' ? 0 : 1, gap(s.letter), gap(s.word), s.kerning === 'none' ? 1 : 0, caps, noLig ? 1 : 0], families = s.font.families.map((n, i) => (s.font.quoted && s.font.quoted[i] ? `"${n}"` : n)).join(',');
   text = str(text).replace(/[\t\n\v\f\r]/g, ' ').replace(/\0/g, '');
   const l = $.textPath(text, families, font, null);
   const rtl = s.direction === 'rtl' || (s.direction === 'inherit' && c.owner instanceof HTMLElement && $.connected(c.owner) && $.style(c.owner, 'direction') === 'rtl');
   const align = s.align === 'start' ? (rtl ? 'right' : 'left') : s.align === 'end' ? (rtl ? 'left' : 'right') : s.align;
   const left = align === 'right' ? l[0] : align === 'center' ? l[0] / 2 : 0;
-  const up = { top: l[1], hanging: l[1] * 0.8, middle: (l[1] - l[2]) / 2, alphabetic: 0, ideographic: -l[2], bottom: -l[2] }[s.baseline];
-  return { text, families, font, l, left, up };
+  const up = baselineOffset(l, s.baseline);
+  return { text, families, font, l, left, up, rtl };
 };
 const drawText = (x, text, px, py, room, stroked) => {
   const c = ctxOf(x), s = c.s;
@@ -445,16 +769,33 @@ const drawText = (x, text, px, py, room, stroked) => {
   const path = $.textPath(t.text, t.families, t.font, times(s.m, [k, 0, 0, 1, px - t.left * k, py + t.up]));
   paintPath(c, stroked ? outline(c, path) : path, stroked ? s.stroke : s.fill, false);
 };
+const drawTextCluster = (x, cluster, px, py, opts, stroked) => {
+  const c = ctxOf(x), s = c.s;
+  if (!cluster || !(cluster instanceof TextCluster)) throw new TypeError(`Failed to execute '${stroked ? 'strokeTextCluster' : 'fillTextCluster'}' on 'CanvasRenderingContext2D': parameter 1 is not of type 'TextCluster'.`);
+  px = +px; py = +py;
+  if (!finite([px, py])) return;
+  const d = cluster[CV], o = opts && typeof opts === 'object' ? opts : {};
+  const cx = o.x !== undefined ? +o.x : d.x, cy = o.y !== undefined ? +o.y : d.y;
+  if (!finite([cx, cy])) return;
+  const align = o.align !== undefined ? str(o.align) : d.align;
+  const baseline = o.baseline !== undefined ? str(o.baseline) : d.baseline;
+  const m = $.textPath(d.text, d._families, d._font, null);
+  const effAlign = align === 'start' ? (d._rtl ? 'right' : 'left') : align === 'end' ? (d._rtl ? 'left' : 'right') : align;
+  const left = effAlign === 'right' ? m[0] : effAlign === 'center' ? m[0] / 2 : 0;
+  const up = baselineOffset(m, baseline);
+  const path = $.textPath(d.text, d._families, d._font, times(s.m, [1, 0, 0, 1, px + cx - left, py + cy + up]));
+  paintPath(c, stroked ? outline(c, path) : path, stroked ? s.stroke : s.fill, false);
+};
 const choice = (key, values) => ({ get() { return ctxOf(this).s[key]; }, set(v) { v = str(v); if (values.includes(v)) ctxOf(this).s[key] = v; } });
 const numeric = (key, ok) => ({ get() { return ctxOf(this).s[key]; }, set(v) { v = Number(v); if (Number.isFinite(v) && ok(v)) ctxOf(this).s[key] = v; } });
-const length = key => ({ get() { return ctxOf(this).s[key]; }, set(v) { v = lc(str(v)).trim(); const m = /^(-?(?:\d+\.?\d*|\.\d+))(px|em|rem|pt|pc|in|cm|mm|q|ex|ch|vw|vh)$/.exec(v); if (m) ctxOf(this).s[key] = String(+m[1]) + m[2]; else if (v === '0') ctxOf(this).s[key] = '0px'; } });
+const length = key => ({ get() { return ctxOf(this).s[key]; }, set(v) { v = lc(str(v)).trim(); const m = /^(-?(?:\d+\.?\d*|\.\d+))(px|r?em|r?ex|r?ch|r?ic|r?cap|r?lh|pt|pc|in|cm|mm|q|v[whib]|vmin|vmax|[sld]v[whib])$/.exec(v); if (m) ctxOf(this).s[key] = String(+m[1]) + m[2]; else if (v === '0') ctxOf(this).s[key] = '0px'; } });
 const attributes = {
   globalAlpha: numeric('alpha', v => v >= 0 && v <= 1),
   globalCompositeOperation: choice('op', ops),
   lineWidth: numeric('width', v => v > 0), miterLimit: numeric('miter', v => v > 0), lineDashOffset: numeric('offset', () => true),
   lineCap: choice('cap', ['butt', 'round', 'square']), lineJoin: choice('join', ['miter', 'round', 'bevel']),
   shadowBlur: numeric('blur', v => v >= 0), shadowOffsetX: numeric('sx', () => true), shadowOffsetY: numeric('sy', () => true),
-  shadowColor: { get() { return colorText(ctxOf(this).s.shadow); }, set(v) { const c = parseColor(str(v), ownColor(this)); if (c) ctxOf(this).s.shadow = c; } },
+  shadowColor: { get() { return colorText(ctxOf(this).s.shadow); }, set(v) { const c = parseCanvasColor(v, ownColor(this), false); if (c) ctxOf(this).s.shadow = c; } },
   fillStyle: { get() { return styleText(ctxOf(this).s.fill); }, set(v) { const s = ctxOf(this).s; s.fill = styleValue(this, v, s.fill); } },
   strokeStyle: { get() { return styleText(ctxOf(this).s.stroke); }, set(v) { const s = ctxOf(this).s; s.stroke = styleValue(this, v, s.stroke); } },
   imageSmoothingEnabled: { get() { return ctxOf(this).s.smooth; }, set(v) { ctxOf(this).s.smooth = !!v; } },
@@ -462,6 +803,7 @@ const attributes = {
   textAlign: choice('align', ['start', 'end', 'left', 'right', 'center']),
   textBaseline: choice('baseline', ['top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom']),
   direction: choice('direction', ['ltr', 'rtl', 'inherit']),
+  lang: { get() { return ctxOf(this).s.lang; }, set(v) { ctxOf(this).s.lang = str(v); } },
   letterSpacing: length('letter'), wordSpacing: length('word'),
   fontKerning: choice('kerning', ['auto', 'normal', 'none']), fontStretch: choice('stretch', ['ultra-condensed', 'extra-condensed', 'condensed', 'semi-condensed', 'normal', 'semi-expanded', 'expanded', 'extra-expanded', 'ultra-expanded']),
   fontVariantCaps: choice('caps', ['normal', 'small-caps', 'all-small-caps', 'petite-caps', 'all-petite-caps', 'unicase', 'titling-caps']), textRendering: choice('rendering', ['auto', 'optimizeSpeed', 'optimizeLegibility', 'geometricPrecision']),
@@ -471,8 +813,11 @@ const attributes = {
     set(v) {
       const c = ctxOf(this), f = parseFont(str(v));
       if (!f) return;
-      const em = c.owner instanceof HTMLElement && $.connected(c.owner) ? parseFloat($.style(c.owner, 'font-size')) || 10 : 10;
-      c.s.font = f; c.s.px = inPixels(f.size, em);
+      const connected = c.owner instanceof HTMLElement && $.connected(c.owner);
+      const em = connected ? parseFloat($.style(c.owner, 'font-size')) || 10 : 10;
+      const lhRaw = connected ? $.style(c.owner, 'line-height') : '';
+      const lh = lhRaw && lhRaw !== 'normal' ? parseFloat(lhRaw) || em * 1.2 : em * 1.2;
+      c.s.font = f; c.s.px = inPixels(f.size, em, lh);
     },
   },
 };
@@ -521,7 +866,23 @@ const methods = {
     need(4, arguments, "'fillRect' on 'CanvasRenderingContext2D'");
     const c = ctxOf(this);
     [x, y, w, h] = [x, y, w, h].map(Number);
-    if (finite([x, y, w, h]) && w && h) paintPath(c, box(c.s.m, x, y, w, h), c.s.fill, false);
+    if (finite([x, y, w, h]) && w && h) {
+      paintPath(c, box(c.s.m, x, y, w, h), c.s.fill, false);
+      if (c.opts.colorType === 'float16' && Array.isArray(c.s.fill) && c.s.fill.hdr && c.s.op === 'source-over' && !c.s.clips.length && c.canvas.w > 0 && c.canvas.h > 0) {
+        if (!c.canvas.hdr) c.canvas.hdr = new G.Float32Array(c.canvas.w * c.canvas.h * 4);
+        const [r, g, b, a] = c.s.fill.hdr, effA = a * c.s.alpha;
+        const [cr, cg, cb] = convertSpace(r, g, b, 'srgb', c.opts.colorSpace);
+        const x0 = Math.max(0, Math.floor(Math.min(x, x + w))), x1 = Math.min(c.canvas.w, Math.ceil(Math.max(x, x + w)));
+        const y0 = Math.max(0, Math.floor(Math.min(y, y + h))), y1 = Math.min(c.canvas.h, Math.ceil(Math.max(y, y + h)));
+        for (let py = y0; py < y1; py++) {
+          for (let px = x0; px < x1; px++) {
+            const idx = (py * c.canvas.w + px) * 4;
+            if (effA >= 1) { c.canvas.hdr[idx] = cr; c.canvas.hdr[idx + 1] = cg; c.canvas.hdr[idx + 2] = cb; c.canvas.hdr[idx + 3] = 1; }
+            else { const inv = 1 - effA; c.canvas.hdr[idx] = cr * effA + c.canvas.hdr[idx] * inv; c.canvas.hdr[idx + 1] = cg * effA + c.canvas.hdr[idx + 1] * inv; c.canvas.hdr[idx + 2] = cb * effA + c.canvas.hdr[idx + 2] * inv; c.canvas.hdr[idx + 3] = effA + c.canvas.hdr[idx + 3] * inv; }
+          }
+        }
+      }
+    }
   },
   strokeRect(x, y, w, h) {
     need(4, arguments, "'strokeRect' on 'CanvasRenderingContext2D'");
@@ -556,10 +917,12 @@ const methods = {
   },
   fillText(text, x, y, maxWidth) { need(3, arguments, "'fillText' on 'CanvasRenderingContext2D'"); drawText(this, text, x, y, maxWidth, false); },
   strokeText(text, x, y, maxWidth) { need(3, arguments, "'strokeText' on 'CanvasRenderingContext2D'"); drawText(this, text, x, y, maxWidth, true); },
+  fillTextCluster(cluster, x, y, options) { need(3, arguments, "'fillTextCluster' on 'CanvasRenderingContext2D'"); drawTextCluster(this, cluster, x, y, options, false); },
+  strokeTextCluster(cluster, x, y, options) { need(3, arguments, "'strokeTextCluster' on 'CanvasRenderingContext2D'"); drawTextCluster(this, cluster, x, y, options, true); },
   measureText(text) {
     need(1, arguments, "'measureText' on 'CanvasRenderingContext2D'");
-    const { l, left, up } = textSetup(ctxOf(this), text), t = Object.create(TextMetrics.prototype);
-    hide(t, CV, { width: l[0], actualBoundingBoxLeft: left - l[3], actualBoundingBoxRight: l[5] - left, fontBoundingBoxAscent: l[1] - up, fontBoundingBoxDescent: l[2] + up, actualBoundingBoxAscent: -l[4] - up, actualBoundingBoxDescent: l[6] + up, emHeightAscent: l[1] / (l[1] + l[2]) * ctxOf(this).s.px - up, emHeightDescent: l[2] / (l[1] + l[2]) * ctxOf(this).s.px + up, hangingBaseline: l[1] * 0.8 - up, alphabeticBaseline: -up || 0, ideographicBaseline: -l[2] - up });
+    const c = ctxOf(this), t0 = textSetup(c, text), { l, left, up, rtl, families, font } = t0, t = Object.create(TextMetrics.prototype);
+    hide(t, CV, { width: l[0], actualBoundingBoxLeft: left - l[3], actualBoundingBoxRight: l[5] - left, fontBoundingBoxAscent: l[1] - up, fontBoundingBoxDescent: l[2] + up, actualBoundingBoxAscent: -l[4] - up, actualBoundingBoxDescent: l[6] + up, emHeightAscent: l[1] / (l[1] + l[2]) * c.s.px - up, emHeightDescent: l[2] / (l[1] + l[2]) * c.s.px + up, hangingBaseline: l[8] - up, alphabeticBaseline: -up || 0, ideographicBaseline: l[9] - up, _text: t0.text, _families: families, _font: font, _l: l, _left: left, _up: up, _rtl: rtl, _align: c.s.align, _baseline: c.s.baseline });
     return t;
   },
   createLinearGradient(x0, y0, x1, y1) { need(4, arguments, "'createLinearGradient' on 'CanvasRenderingContext2D'"); return gradient(1, gradientNumbers('createLinearGradient', [x0, y0, x1, y1])); },
@@ -601,24 +964,64 @@ const methods = {
     if (!s.clean) c.canvas.clean = false;
     const id = s.id === c.canvas.id ? $.copyBitmap(s.id, {}) : s.id;
     $.draw(c.canvas.id, box(c.s.m, dx, dy, dw, dh), [4, c.s.alpha, ops.indexOf(c.s.op), 0, ...times([1 / kx, 0, 0, 1 / ky, x0 - dx / kx, y0 - dy / ky], u), id, 0, 0, c.s.smooth ? 1 : 0, Math.floor(x0), Math.floor(y0), Math.ceil(x1) - Math.floor(x0), Math.ceil(y1) - Math.floor(y0), 1], [], c.s.clips, shadowOf(c.s));
+    if (c.opts.colorType === 'float16' && s.hdr && c.canvas.w > 0 && c.canvas.h > 0) {
+      if (!c.canvas.hdr) c.canvas.hdr = new G.Float32Array(c.canvas.w * c.canvas.h * 4);
+      const sx0 = Math.floor(x0), sy0 = Math.floor(y0), ix0 = Math.max(0, Math.floor(dx)), iy0 = Math.max(0, Math.floor(dy));
+      const ix1 = Math.min(c.canvas.w, Math.ceil(dx + dw)), iy1 = Math.min(c.canvas.h, Math.ceil(dy + dh));
+      const srcSpace = s.space || 'srgb', dstSpace = c.opts.colorSpace;
+      for (let py = iy0; py < iy1; py++) {
+        const srcY = Math.min(s.h - 1, Math.max(0, sy0 + Math.floor((py - dy) / ky)));
+        for (let px = ix0; px < ix1; px++) {
+          const srcX = Math.min(s.w - 1, Math.max(0, sx0 + Math.floor((px - dx) / kx)));
+          const si = (srcY * s.w + srcX) * 4, di = (py * c.canvas.w + px) * 4;
+          const [r, g, b] = convertSpace(s.hdr[si], s.hdr[si + 1], s.hdr[si + 2], srcSpace, dstSpace);
+          c.canvas.hdr[di] = r; c.canvas.hdr[di + 1] = g; c.canvas.hdr[di + 2] = b; c.canvas.hdr[di + 3] = s.hdr[si + 3];
+        }
+      }
+    }
   },
-  createImageData(a, b) {
+  createImageData(a, b, settings) {
     const w = peerRealm(this); if (w) return w.CanvasRenderingContext2D.prototype.createImageData.apply(this, arguments);
     need(1, arguments, "'createImageData' on 'CanvasRenderingContext2D'");
     ctxOf(this);
-    if (arguments.length === 1) { if (!(a instanceof ImageData)) throw new TypeError("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'."); return new ImageData(a.width, a.height); }
-    return new ImageData(...imageSize('createImageData', a, b));
+    if (arguments.length === 1) { if (!(a instanceof ImageData)) throw new TypeError("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'."); return new ImageData(a.width, a.height, { colorSpace: a.colorSpace, pixelFormat: a.pixelFormat }); }
+    return new ImageData(...imageSize('createImageData', a, b), settings);
   },
-  getImageData(sx, sy, sw, sh) {
+  getImageData(sx, sy, sw, sh, settings) {
     const pw = peerRealm(this); if (pw) return pw.CanvasRenderingContext2D.prototype.getImageData.apply(this, arguments);
     need(4, arguments, "'getImageData' on 'CanvasRenderingContext2D'");
-    const c = ctxOf(this), n = [sx, sy].map(v => wholeNumber(v)), raw = [sw, sh].map(v => wholeNumber(v));
-    let [x, y] = n;
+    const c = ctxOf(this);
+    let x = enforcedLong(sx, 'getImageData'), y = enforcedLong(sy, 'getImageData');
+    const raw = [enforcedLong(sw, 'getImageData'), enforcedLong(sh, 'getImageData')];
     if (!c.canvas.clean) fail('SecurityError', "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.");
     const [w, h] = imageSize('getImageData', ...raw);
     if (raw[0] < 0) x += raw[0];
     if (raw[1] < 0) y += raw[1];
-    const d = new ImageData(w, h);
+    const d = new ImageData(w, h, settings);
+    if (d.pixelFormat === 'rgba-float16') {
+      if (c.canvas.hdr) {
+        const srcSpace = c.opts.colorSpace, dstSpace = d.colorSpace;
+        for (let py = 0; py < h; py++) {
+          const cy = y + py;
+          if (cy < 0 || cy >= c.canvas.h) continue;
+          for (let px = 0; px < w; px++) {
+            const cx = x + px;
+            if (cx < 0 || cx >= c.canvas.w) continue;
+            const si = (cy * c.canvas.w + cx) * 4, di = (py * w + px) * 4;
+            const [r, g, b] = convertSpace(c.canvas.hdr[si], c.canvas.hdr[si + 1], c.canvas.hdr[si + 2], srcSpace, dstSpace);
+            d.data[di] = r; d.data[di + 1] = g; d.data[di + 2] = b; d.data[di + 3] = c.canvas.hdr[si + 3];
+          }
+        }
+      } else if (c.canvas.id >= 0) {
+        const tmp = new G.Uint8ClampedArray(w * h * 4);
+        $.getPixels(c.canvas.id, tmp.buffer, w, [x, y, 0, 0, w, h]);
+        for (let i = 0; i < tmp.length; i += 4) {
+          const [r, g, b] = convertSpace(tmp[i] / 255, tmp[i + 1] / 255, tmp[i + 2] / 255, 'srgb', d.colorSpace);
+          d.data[i] = r; d.data[i + 1] = g; d.data[i + 2] = b; d.data[i + 3] = tmp[i + 3] / 255;
+        }
+      }
+      return d;
+    }
     if (c.canvas.id >= 0) $.getPixels(c.canvas.id, d.data.buffer, w, [x, y, 0, 0, w, h]);
     return d;
   },
@@ -626,8 +1029,8 @@ const methods = {
     need(3, arguments, "'putImageData' on 'CanvasRenderingContext2D'");
     const c = ctxOf(this);
     if (!(image instanceof ImageData)) throw new TypeError("Failed to execute 'putImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'.");
-    dx = wholeNumber(dx); dy = wholeNumber(dy);
-    if (arguments.length > 3) { need(7, arguments, "'putImageData' on 'CanvasRenderingContext2D'"); [x, y, w, h] = [x, y, w, h].map(v => wholeNumber(v)); } else { x = y = 0; w = image.width; h = image.height; }
+    dx = enforcedLong(dx, 'putImageData'); dy = enforcedLong(dy, 'putImageData');
+    if (arguments.length > 3) { need(7, arguments, "'putImageData' on 'CanvasRenderingContext2D'"); [x, y, w, h] = [x, y, w, h].map(v => enforcedLong(v, 'putImageData')); } else { x = y = 0; w = image.width; h = image.height; }
     if (w < 0) { x += w; w = -w; }
     if (h < 0) { y += h; h = -h; }
     if (x < 0) { w += x; x = 0; }
@@ -635,12 +1038,37 @@ const methods = {
     w = Math.min(w, image.width - x); h = Math.min(h, image.height - y);
     if (w <= 0 || h <= 0 || c.canvas.id < 0) return;
     putPixels(c.canvas.id, image, dx, dy, x, y, w, h);
+    if (c.opts.colorType === 'float16' && c.canvas.w > 0 && c.canvas.h > 0) {
+      if (!c.canvas.hdr) c.canvas.hdr = new G.Float32Array(c.canvas.w * c.canvas.h * 4);
+      const isF16 = image.pixelFormat === 'rgba-float16', srcSpace = image.colorSpace, dstSpace = c.opts.colorSpace;
+      for (let py = 0; py < h; py++) {
+        const cy = dy + y + py;
+        if (cy < 0 || cy >= c.canvas.h) continue;
+        for (let px = 0; px < w; px++) {
+          const cx = dx + x + px;
+          if (cx < 0 || cx >= c.canvas.w) continue;
+          const si = ((y + py) * image.width + (x + px)) * 4, di = (cy * c.canvas.w + cx) * 4;
+          const sr = isF16 ? image.data[si] : image.data[si] / 255;
+          const sg = isF16 ? image.data[si + 1] : image.data[si + 1] / 255;
+          const sb = isF16 ? image.data[si + 2] : image.data[si + 2] / 255;
+          const sa = isF16 ? image.data[si + 3] : image.data[si + 3] / 255;
+          const [r, g, b] = convertSpace(sr, sg, sb, srcSpace, dstSpace);
+          c.canvas.hdr[di] = r; c.canvas.hdr[di + 1] = g; c.canvas.hdr[di + 2] = b; c.canvas.hdr[di + 3] = sa;
+        }
+      }
+    }
   },
   drawFocusIfNeeded() {},
 };
-const wholeNumber = v => { v = Number(v); return Number.isFinite(v) ? Math.trunc(v) | 0 : 0; };
+const enforcedLong = (v, what) => {
+  v = +v;
+  if (!Number.isFinite(v)) throw new TypeError(`Failed to execute '${what}' on 'CanvasRenderingContext2D': The provided long value is non-finite.`);
+  v = Math.trunc(v);
+  if (v < -2147483648 || v > 2147483647) throw new TypeError(`Failed to execute '${what}' on 'CanvasRenderingContext2D': Value is outside the 'long' value range.`);
+  return v;
+};
 const imageSize = (what, w, h) => {
-  w = Math.abs(wholeNumber(w)); h = Math.abs(wholeNumber(h));
+  w = Math.abs(enforcedLong(w, what)); h = Math.abs(enforcedLong(h, what));
   if (!w || !h) fail('IndexSizeError', `Failed to execute '${what}' on 'CanvasRenderingContext2D': The source ${w ? 'height' : 'width'} is 0.`);
   if (w * h * 4 > 0x7fffffff) throw new RangeError(`Failed to execute '${what}' on 'CanvasRenderingContext2D': Out of memory at ImageData creation`);
   return [w, h];

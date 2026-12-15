@@ -206,14 +206,14 @@ const isFirstSummary = n => {
 };
 K.defaultTabIndex = n => {
   const ns = $.ns(n), t = $.name(n);
-  if (ns === 1) return t === 'a' ? 0 : -1;
+  if (ns === 1 || ns === 2) return t === 'a' ? 0 : -1;
   if (ns !== 0) return -1;
   if (['a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea'].includes(t) || isFirstSummary(n)) return 0;
   return -1;
 };
 K.naturallyFocusable = n => {
   const ns = $.ns(n), t = $.name(n);
-  if (ns === 1) return t === 'a' && ($.attr(n, 'href') !== null || $.attr(n, 'xlink:href') !== null);
+  if (ns === 1 || ns === 2) return t === 'a' && ($.attr(n, 'href') !== null || (ns === 1 && $.attr(n, 'xlink:href') !== null));
   if (ns !== 0) return false;
   if (t === 'input') return lc($.attr(n, 'type') || '') !== 'hidden';
   if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null;

@@ -71,6 +71,57 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         else if tag == 0x48564152 { f.hvar = off; }
         else if tag == 0x47504f53 { f.gpos = off; }
         else if tag == 0x47535542 { f.gsub = off; }
+        else if tag == 0x42415345 {  // BASE
+            let tlen = fu32(es, e + 12);
+            if tlen >= 8 && off + tlen <= es.fdata.len {
+                let horiz = fu16(es, off + 4);
+                if horiz > 0 && horiz + 4 <= tlen {
+                    let h = off + horiz;
+                    let bt = fu16(es, h);
+                    let bs = fu16(es, h + 2);
+                    var hang_idx: i64 = -1;
+                    var ideo_idx: i64 = -1;
+                    if bt > 0 && horiz + bt + 2 <= tlen {
+                        let cnt = fu16(es, h + bt);
+                        if horiz + bt + 2 + cnt * 4 <= tlen {
+                            for bti in cnt {
+                                let btag = fu32(es, h + bt + 2 + bti * 4);
+                                if btag == 0x68616e67 { hang_idx = bti; }
+                                else if btag == 0x6964656f { ideo_idx = bti; }
+                            }
+                        }
+                    }
+                    if bs > 0 && horiz + bs + 2 <= tlen && (hang_idx >= 0 || ideo_idx >= 0) {
+                        let scnt = fu16(es, h + bs);
+                        var pick: i64 = -1;
+                        if horiz + bs + 2 + scnt * 6 <= tlen {
+                            for si in scnt {
+                                let stag = fu32(es, h + bs + 2 + si * 6);
+                                let soff = fu16(es, h + bs + 6 + si * 6);
+                                if pick < 0 || stag == 0x44464c54 || stag == 0x6c61746e { pick = h + bs + soff; if stag == 0x44464c54 { break; } }
+                            }
+                        }
+                        if pick >= off && pick + 6 <= off + tlen {
+                            let bv = fu16(es, pick);
+                            if bv > 0 && pick + bv + 4 <= off + tlen {
+                                let vp = pick + bv;
+                                let vcnt = fu16(es, vp + 2);
+                                if vp + 4 + vcnt * 2 <= off + tlen {
+                                    if hang_idx >= 0 && hang_idx < vcnt {
+                                        let coff = fu16(es, vp + 4 + hang_idx * 2);
+                                        if vp + coff + 4 <= off + tlen { f.base_hang = fi16(es, vp + coff + 2) as f64; f.has_hang = true; }
+                                    }
+                                    if ideo_idx >= 0 && ideo_idx < vcnt {
+                                        let coff = fu16(es, vp + 4 + ideo_idx * 2);
+                                        if vp + coff + 4 <= off + tlen { f.base_ideo = fi16(es, vp + coff + 2) as f64; f.has_ideo = true; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         else if tag == 0x4f532f32 {  // OS/2
             f.avg = fi16(es, off + 2) as f64;
             let up = fi16(es, off + 68) as f64;
