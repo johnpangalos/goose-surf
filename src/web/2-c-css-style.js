@@ -788,7 +788,7 @@ const turned = (box, moved, list, out) => {
 };
 // The computed value of a longhand that layout doesn't know.
 const kept = (el, p, pe, plain) => {
-  if (p === 'overlay' && (!pe || pe === 'backdrop')) return popShows(el) || isModal(el) ? 'auto' : 'none';
+  if (p === 'overlay' && (!pe || pe === 'backdrop')) return (K.overlayState.get(el) ?? (popShows(el) || isModal(el))) ? 'auto' : 'none';
   const d = PROPS.get(p), backs = LOGICAL_BACK.get(p);
   let logical = null, wantedStr;
   if (!backs) {

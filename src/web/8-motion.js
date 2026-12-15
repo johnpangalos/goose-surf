@@ -1312,7 +1312,7 @@ const mixed = (prop, a, b, p) => {
 const discrete = (prop, a, b, p) => {
   // Keep the box visible for the full duration of an entry or exit.
   // This is still discrete for deciding whether to start a transition.
-  if (prop === 'display') {
+  if (prop === 'display' || prop === 'overlay') {
     if (b === 'none') return p < 1 ? a : b;
     if (a === 'none') return p > 0 ? b : a;
   }
@@ -2903,6 +2903,46 @@ const endTransition = a => {
   st.start = st.hold = null;
   deactivate(a);
 };
+// Logical open state changes synchronously. The sampled overlay controls
+// when the box (and its backdrop) joins or leaves the painted top layer.
+const overlayState = K.overlayState = new Map();
+const syncOverlay = n => {
+  const by = transitions.get(n);
+  const a = by?.get('overlay');
+  let shown = popShows(n) || isModal(n);
+  if (a && a[MOTION].effect) {
+    const sample = new Map();
+    sampleInto(a, sample);
+    if (sample.has('overlay')) shown = sample.get('overlay') === 'auto';
+  }
+  if (shown !== overlayState.get(n)) $.top(n, shown);
+  if (a) overlayState.set(n, shown);
+  else {
+    overlayState.delete(n);
+    if (by && !by.size) transitions.delete(n);
+  }
+};
+K.changeOverlay = (n, show) => {
+  // With no before-change box there is no entry transition.
+  const old = overlayState.get(n) ?? !show;
+  if (overlayState.has(n) || ($.top(n) && $.style(n, 'transition-behavior').includes('allow-discrete'))) {
+    transitionGeneration++;
+    startTransition(n, 'overlay', show ? 'none' : 'auto', show ? 'auto' : 'none', null, {});
+    overlayState.set(n, old);
+    syncOverlay(n);
+  } else $.top(n, show);
+};
+K.dropOverlay = n => {
+  overlayState.delete(n);
+  const by = transitions.get(n);
+  const a = by?.get('overlay');
+  if (a) {
+    by.delete('overlay');
+    if (!by.size) transitions.delete(n);
+    endTransition(a);
+  }
+  $.top(n, false);
+};
 // What changed in an animation since last time: events to fire.
 const passPhase = (a, n) => {
   const st = a[MOTION];
@@ -3071,6 +3111,7 @@ K.motionNow = () => {
     }
     for (const n of painted.keys()) if (!over.has(n)) { painted.delete(n); applyMotion(n, null); }
   }
+  if (overlayState.size) for (const n of overlayState.keys()) syncOverlay(n);
   if (fireSoon.length && !eventTask) { eventTask = true; setTimeout(dispatchMotion, 0); }
   K.motionSoon();
 };

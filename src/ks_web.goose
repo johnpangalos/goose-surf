@@ -2203,6 +2203,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1572 { // top(node, on): puts an element on top of the top layer, or takes it out
         let n = node_of(es, a0);
+        // Query the previously rendered box without forcing a layout.
+        if argc == 1 { return v_bool(n >= 0 && es.nodes[n].box >= 0), true; }
         var w: i64 = 0;
         for i in es.tops.len { let t = es.tops[i]; if t != n { es.tops[w] = t; w += 1; } }
         es.tops.resize(w);

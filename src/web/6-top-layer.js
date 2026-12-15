@@ -108,15 +108,17 @@ const showPop = (n, loud, source) => {
     s.before = null;
     s.source = source || null;
     const was = $.focus();
-    $.top(n, true);
     s.showing = true;
     $.setState(n, $.state(n) | 256);
+    K.changeOverlay(n, true);
     popFocus(n);
     if (refocus && popMode(n) !== null) s.before = was;
     tellToggle(n, 'closed', 'open', source);
   } finally { s.busy = nested; }
 };
 const popFocus = n => {
+  // Resolve the new popover style before running the focusing steps.
+  $.metrics(n);
   if (isDialog(n)) { dialogFocus(n); return; }
   const to = $.attr(n, 'autofocus') !== null ? n : autofocused(n);
   if (to) K.focus(to);
@@ -140,10 +142,10 @@ const hidePop = (n, refocus, events, loud, source) => {
       if (!popShows(n)) return;
     }
     dropFrom(popAuto, n); dropFrom(popHint, n); dropFrom(popManual, n); dropFrom(closeable, n);
-    $.top(n, false);
     s.showing = false;
     s.as = null;
     $.setState(n, $.state(n) & ~256);
+    K.changeOverlay(n, false);
     if (events) tellToggle(n, 'open', 'closed', source);
     const to = s.before;
     s.before = null;
@@ -189,7 +191,7 @@ const openDialog = (n, modal, source) => {
   if (modal && (!$.connected(n) || popShows(n))) return;
   tellToggle(n, 'closed', 'open', source, TOLDOPEN);
   n.setAttribute('open', '');
-  if (modal) { s.modal = true; $.setState(n, $.state(n) | 512); $.top(n, true); }
+  if (modal) { s.modal = true; $.setState(n, $.state(n) | 512); K.changeOverlay(n, true); }
   s.before = $.focus();
   if (popAuto.length || popHint.length) hidePopsTo(popParent(n, popHint, null, false) || popParent(n, popAuto, null, false), false, true);
   dialogFocus(n);
@@ -200,7 +202,7 @@ const closeDialog = (n, value, source) => {
   if (!opened(n)) return;
   const s = dlgOf(n), modal = s.modal;
   n.removeAttribute('open');
-  if (modal) { $.top(n, false); s.modal = false; $.setState(n, $.state(n) & ~512); }
+  if (modal) { s.modal = false; $.setState(n, $.state(n) & ~512); K.changeOverlay(n, false); }
   if (value !== undefined && value !== null) s.value = str(value);
   const to = s.before;
   s.before = null;
@@ -228,6 +230,8 @@ const blocked = n => {
 };
 // What was taken out of the document goes from the top layer.
 K.topGone = () => {
+  // Closing elements can still be painted after leaving the open lists.
+  if (K.overlayState?.size) for (const n of K.overlayState.keys()) if (!$.connected(n)) K.dropOverlay(n);
   if (!popAuto.length && !popHint.length && !popManual.length && !openDialogs.length) return;
   for (const n of [...popAuto, ...popHint, ...popManual, ...openDialogs]) if (!$.connected(n)) leaveTop(n);
 };
@@ -235,7 +239,7 @@ const leaveTop = n => {
   if (popAuto.includes(n)) hideAbove(popAuto, n, false, false); else if (popHint.includes(n)) hideAbove(popHint, n, false, false);
   dropFrom(popManual, n);
   dropFrom(popAuto, n); dropFrom(popHint, n); dialogDown(n);
-  $.top(n, false);
+  K.dropOverlay(n);
   if (popShows(n)) { const s = n[POP]; s.showing = false; s.as = null; s.before = null; }
   if (isModal(n)) n[DLG].modal = false;
   $.setState(n, $.state(n) & ~768);

@@ -485,6 +485,32 @@ T.motionDepth = async ({ page }) => {
   });
   assert.deepEqual(frames, [[.7071,.7071,-.7071,.7071,15], 80, 80, 0]);
 };
+T.popoverOverlay = async ({ page }) => {
+  await page.setContent('<div popover="manual" style="display:block;transition:overlay 60s step-end allow-discrete"></div>');
+  const states = await page.evaluate(() => {
+    const box = document.querySelector('[popover]');
+    const read = () => [box.matches(':popover-open'), getComputedStyle(box).overlay, box.getAnimations().length];
+    const results = [read()];
+    box.showPopover();
+    results.push(read());
+    box.getAnimations()[0].finish();
+    results.push(read());
+    box.hidePopover();
+    results.push(read());
+    box.getAnimations()[0].cancel();
+    results.push(read());
+    box.showPopover();
+    results.push(read());
+    box.remove();
+    document.body.append(box);
+    results.push(read());
+    return results;
+  });
+  assert.deepEqual(states, [
+    [false, 'none', 0], [true, 'none', 1], [true, 'auto', 0],
+    [false, 'auto', 1], [false, 'none', 0], [true, 'none', 1], [false, 'none', 0],
+  ]);
+};
 T.motionBeforeInsertion = async ({ page }) => {
   await page.setContent('<style>body{margin:0}span{display:block;width:40px;height:20px;opacity:.8}</style>');
   const states = await page.evaluate(() => {
