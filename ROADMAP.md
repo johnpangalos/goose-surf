@@ -25,32 +25,44 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `499faee` passed **2,754 of 2,808** selected web
-platform tests. It kept all 2,750 passes from `d09afd8` and gained four
-from Grid fragmentation, font-relative clips, SVG filters and SVG interfaces.
-The net gain since `ffafadf` is 33 files.
+The source build at `709abb4` passed **2,760 of 2,808** selected web
+platform tests. It kept all 2,754 passes from `499faee`. Six anonymous
+table cases now match their reference images byte for byte. Rounding each
+cell's intrinsic width up to 1/64 px had shifted later glyphs relative to
+the same text on a single line. Keeping the measured width through column
+sizing brings [#39](https://github.com/mewhhaha/goose-surf/issues/39)
+to 370 of 370 in `/css/CSS2/tables/`. A separate run passed all 21
+`/css/css-tables/` files.
 
-The [case list](docs/rendering-checks.tsv) tracks 131 files across five
+A separate paired check of the scripted 500-row workload measured
+12.53 ms before the table fix and 12.69 ms after (20 trials each).
+The middle halves overlapped at 12.08–12.81 ms and 11.89–12.94 ms.
+These timings support no clear speed change.
+
+The net gain since `ffafadf` is 39 files, including Grid fragmentation,
+font-relative clips, SVG filters and SVG interfaces.
+
+The [case list](docs/rendering-checks.tsv) tracks 131 files across six
 Goose builds and gives the GitHub issue for each outstanding file. The
-other 2,677 files passed on all five builds. Since `8256e85` (2,679 passes),
-76 files started passing, including eight table tests where the runner
+other 2,677 files passed on all six builds. Since `8256e85` (2,679 passes),
+82 files started passing, including eight table tests where the runner
 now checks a second permitted reference at the same pixel thresholds.
 One file stopped passing. Goose and Chromium 159 resume the outer counter
 at 3 in `counter-list-item-2.html`, while the reference expects 2.2.
 
-**54 files remain** across 18 trackers. There were 50 failures, three
+**48 files remain** across 17 trackers. There were 44 failures, three
 errors and one timeout. The largest groups are print
 ([#44](https://github.com/mewhhaha/goose-surf/issues/44), 14), Grid
 ([#36](https://github.com/mewhhaha/goose-surf/issues/36) and
-[#37](https://github.com/mewhhaha/goose-surf/issues/37), 11) and tables
-([#39](https://github.com/mewhhaha/goose-surf/issues/39), 6).
+[#37](https://github.com/mewhhaha/goose-surf/issues/37), 11) and CSSOM,
+syntax and Typed OM ([#52](https://github.com/mewhhaha/goose-surf/issues/52), 5).
 
-Chromium 159 passed one of those 54 files in the same runner. In
+Chromium 159 passed one of those 48 files in the same runner. In
 `tab-size-inheritance-001.html`, both engines put the square 50 px
 from the left edge of the text block. Puppeteer's Chromium used Liberation
 Mono and placed it one pixel higher. Playwright's Chromium and Goose used
 Noto Sans Mono and matched on baseline, line height and tab advance at
-11 font sizes. All 54 files remain in the totals. A shared failure can
+11 font sizes. All 48 files remain in the totals. A shared failure can
 have different causes in each browser.
 
 - The three errors occur in the pinned tests. A missing comma joins two
@@ -125,16 +137,22 @@ ONCE=1 WORKERS=5 TIMEOUT=31000 CHROMIUM=/path/to/chrome-headless-shell \
 ### Printed pages
 
 The screenshot runner switches to print media and captures one viewport.
-The [print diagnostic](test/print-checks.mjs) prints 15 self-contained
+The [print diagnostic](test/print-checks.mjs) prints 16 self-contained
 fixtures and their references to PDF. It compares all pages at 96 dpi
 within each browser and leaves the PDFs and page images in `out/`.
 These measurements are separate from the 2,808-file score above.
 
-| Browser | Matching page counts | All pages pixel-identical to reference |
-|---|---:|---:|
-| Goose Surf `163d648` | 11/15 | 0/15 |
-| Goose Surf `499faee` | 15/15 | 15/15 |
-| Chromium 159 | 15/15 | 10/15 |
+| Browser | Matching page counts | All pages pixel-identical to reference | Expected mismatch |
+|---|---:|---:|---:|
+| Goose Surf `163d648` | 11/15 | 0/15 | Unmeasured |
+| Goose Surf `709abb4` | 15/15 | 15/15 | 1/1 |
+| Chromium 159 | 15/15 | 10/15 | 0/1 |
+
+The last fixture compares a table containing a frameset with a blank
+document. Both first pages are blank. Goose printed a second page for
+the overflowing frameset. Chromium printed one page for each document.
+All 14 print cases still failing in the single-viewport runner passed
+their separate PDF checks.
 
 Goose now chooses breaks during layout and repeats table headers and
 footers. In Chromium, the four table references and one transform
@@ -620,9 +638,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `499faee` the scripted 500-row page took **20.89 ms** and
-**23.50 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `709abb4` the scripted 500-row page took **12.69 ms** and
+**23.90 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -697,13 +715,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `499faee` was measured on 2026-12-15.
+Goose Surf `709abb4` was measured on 2026-12-15.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 4.8 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 3.0 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 19.16 ms | 4.75 ms | 28.58 MiB |
+| Goose Surf | 179 | 60.07 | 18.21 ms | 3.90 ms | 28.91 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -739,7 +757,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `499faee` includes the engine, native host,
+for each browser. Goose Surf `709abb4` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.

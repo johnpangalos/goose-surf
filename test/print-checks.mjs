@@ -1,4 +1,4 @@
-// Print the CSS fragmentation and text trimming references in the rendering selection.
+// Print the CSS fragmentation, printing and text trimming references in the rendering selection.
 // Compare each browser to its own rendering of the supplied reference.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readdir, readFile } from 'node:fs/promises';
@@ -12,8 +12,8 @@ const { chromium } = createRequire(deps + '/')('playwright-core');
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 const cases = (await readFile(new URL('../docs/rendering-checks.tsv', import.meta.url), 'utf8'))
   .split('\n').map(line => line.split('\t')[0])
-  .filter(path => /^\/css\/(css-break|css-inline)\/.*-print\.html$/.test(path));
-if (cases.length !== 15) throw Error('Check the print selection, expected 15 fixtures');
+  .filter(path => /^\/css\/(css-break|css-inline|printing)\/.*-print\.html$/.test(path));
+if (cases.length !== 16) throw Error('Check the print selection, expected 16 fixtures');
 const out = await mkdtemp('out/print-checks-');
 console.log('PDFs and 96 dpi page images in', out);
 
@@ -50,25 +50,37 @@ async function print(browser, file, name) {
 }
 
 async function check(browser, engine) {
-  let counts = 0, exact = 0;
+  let counts = 0, exact = 0, positives = 0, different = 0;
   try {
     for (const path of cases) {
       const file = join(root, path);
       const html = await readFile(file, 'utf8');
-      const links = [...html.matchAll(/<link rel="match" href="([^"]+)"/g)];
+      const links = [...html.matchAll(/<link rel="(match|mismatch)" href="([^"]+)"/g)];
       if (links.length !== 1) throw Error('Expected one reference for ' + file);
       const name = engine + '-' + basename(file, '.html');
       const test = await print(browser, file, name + '-test');
-      const ref = await print(browser, join(dirname(file), links[0][1]), name + '-ref');
+      const [, relation, href] = links[0];
+      const reference = join(href.startsWith('/') ? root : dirname(file), href);
+      const ref = await print(browser, reference, name + '-ref');
       const changes = [];
       for (let i = 0; i < Math.max(test.length, ref.length); i++)
         if (!test[i] || !ref[i] || !test[i].equals(ref[i])) changes.push(i + 1);
+      // A mismatch reference can differ only in page count, as when a
+      // frameset overflows onto an otherwise blank second sheet.
+      if (relation === 'mismatch') {
+        if (changes.length) different++;
+        console.log(name, test.length + '/' + ref.length, changes.length ? 'different as expected' : 'unexpected match');
+        continue;
+      }
+      positives++;
       if (test.length === ref.length) counts++;
       if (!changes.length) exact++;
       console.log(name, test.length + '/' + ref.length, changes.length ? 'different pages ' + changes.join(',') : 'exact');
     }
-    if (engine === 'goose' && exact !== cases.length) process.exitCode = 1;
-    console.log(engine, counts + '/' + cases.length, 'page counts match,', exact + '/' + cases.length, 'exact');
+    if (positives !== 15) throw Error('Expected 15 match references and one mismatch');
+    if (engine === 'goose' && exact + different !== cases.length) process.exitCode = 1;
+    console.log(engine, counts + '/' + positives, 'page counts match,', exact + '/' + positives, 'exact,',
+      different + '/' + (cases.length - positives), 'expected differences');
   } finally { await browser.close(); }
 }
 
