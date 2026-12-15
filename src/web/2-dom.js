@@ -165,21 +165,22 @@ const removeNode = (node, quiet, batch, moving = false) => {
   const parent = $.parent(node);
   if (!parent) return;
   const was = K.docs || K.realms ? docOf(node) : null;
-  const wasConnected = $.kind(node) === 1 && $.connected(node);
+  const nk = $.kind(node), pk = $.kind(parent), pn = pk === 1 ? $.name(parent) : '';
+  const wasConnected = nk === 1 && $.connected(node);
   const prev = observers.length ? $.prev(node) : null, next = observers.length ? $.next(node) : null;
-  const nextPic = $.kind(parent) === 1 && $.name(parent) === 'picture' && $.kind(node) === 1 && $.name(node) === 'source' ? $.next(node) : null;
+  const nextPic = pn === 'picture' && nk === 1 && $.name(node) === 'source' ? $.next(node) : null;
   const act = wasConnected ? $.focus() : null;
   if (act && $.contains(node, act)) $.focus(null);
-  K.wheelNodeRemoved?.(node);
+  if (K.wheelActive) K.wheelNodeRemoved(node);
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
-  if ($.kind(node) === 1 && $.name(node) === 'track' && parent instanceof HTMLMediaElement) K.syncTextTracks(parent);
-  if ($.kind(parent) === 1 && $.name(parent) === 'picture') {
-    if ($.kind(node) === 1 && $.name(node) === 'img') K.image(node, true);
+  if (nk === 1 && $.name(node) === 'track' && parent instanceof HTMLMediaElement) K.syncTextTracks(parent);
+  if (pn === 'picture') {
+    if (nk === 1 && $.name(node) === 'img') K.image(node, true);
     else if (nextPic) for (let s = nextPic; s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
   }
-  if ($.kind(parent) === 1 && $.name(parent) === 'textarea' && $.ns(parent) === 0) K.textareaChildrenChanged(parent);
+  if (pn === 'textarea' && $.ns(parent) === 0) K.textareaChildrenChanged(parent);
   if (was && K.xmlDocs) markXML(node,was);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
   if (wasConnected) {
@@ -220,7 +221,7 @@ const inserted = (list,batch,moving) => {
 const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
-    else if (n === 'img' || (n === 'embed' && !K.isEmbedFrame(el)) || ($.ns(el) === 1 && n === 'image') || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
+    else if (n === 'img' || (n === 'embed' && !K.isEmbedFrame(el)) || (n === 'image' && $.ns(el) === 1) || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
     else if (n === 'audio' || n === 'video') { K.media(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
     else if (n === 'style') K.style(el);
     else if (n === 'form' && $.attr(el, 'toolname') !== null) K.formToolTouched?.();
@@ -1126,6 +1127,7 @@ const attrChanged = (el, n, old, v, ns) => {
   if (observers.length) record('attributes', el, { name: n, ns, old });
   const t = $.name(el);
   if (!ns) {
+    if (n !== 'class' && n !== 'id') {
     if (t === 'input' && n === 'type') K.typeChanged(el, old, v);
     else if (t === 'input' && n === 'multiple') K.multipleChanged(el);
     else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
@@ -1140,7 +1142,7 @@ const attrChanged = (el, n, old, v, ns) => {
       if (relevant) K.image(el, true);
     }
     else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
-    else if ($.ns(el) === 1 && t === 'image' && n === 'href') K.image(el, true);
+    else if (t === 'image' && n === 'href' && $.ns(el) === 1) K.image(el, true);
     else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
@@ -1168,7 +1170,8 @@ const attrChanged = (el, n, old, v, ns) => {
       const arr = v === null ? win[LIST] && win[LIST].get(type) : listOf(win, type);
       if (arr) { const i = arr.findIndex(l => l.handler); if (v === null) { if (i >= 0) { arr[i].gone = true; arr.splice(i, 1); } } else if (i < 0) arr.push({ handler: true, capture: false }); }
     }
-  } else if ($.ns(el) === 1 && t === 'image' && n === 'href') {
+    }
+  } else if (t === 'image' && n === 'href' && $.ns(el) === 1) {
     K.image(el, true);
   }
   const def = el[UP];

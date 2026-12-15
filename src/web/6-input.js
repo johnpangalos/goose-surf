@@ -1546,7 +1546,8 @@ const scrollFrom = (t, dx, dy, gesture) => {
   if (K.inFrame) $.post('scrollOn', JSON.stringify({ dx, dy }));
 };
 let wheelTxn = null;
-const clearWheelTxn = () => { if (wheelTxn) { clearTimeout(wheelTxn.timer); wheelTxn = null; } };
+K.wheelActive = false;
+const clearWheelTxn = () => { if (wheelTxn) { clearTimeout(wheelTxn.timer); wheelTxn = null; K.wheelActive = false; } };
 K.frameHover = (target,p) => {
   K.lastMouse = target ? p : null;
   hover(target,p);
@@ -1642,9 +1643,10 @@ K.mouse = (p, hosted = false) => {
     } else {
       clearWheelTxn();
       wheelTxn = { target: wt, x: p.x, y: p.y, timer: 0 };
+      K.wheelActive = true;
     }
     clearTimeout(wheelTxn.timer);
-    wheelTxn.timer = setTimeout(() => { wheelTxn = null; }, 500);
+    wheelTxn.timer = setTimeout(() => { wheelTxn = null; K.wheelActive = false; }, 500);
     if (!fire(wt, new WheelEvent('wheel', mouseInit(p, { deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
     let dx = p.deltaX || 0, dy = p.deltaY || 0;
     scrollFrom(wt, dx, dy);
