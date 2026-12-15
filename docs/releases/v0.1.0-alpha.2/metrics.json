@@ -1,15 +1,15 @@
 {
   "version": "v0.1.0-alpha.2",
-  "engine": "efa6cfa28e88a03440513d4f87bca34ee0a22377",
-  "benchmarks": "774f75f222187b7f11abc8ffd5bc0ccdfa768bce",
+  "engine": "d7d6cfe36e181053a893d157b4a732f20dd82d9c",
+  "benchmarks": "ded8e76751ea60aa930cb6597b620fe45ed4bafb",
   "measured": "2026-12-15",
   "scope": "Trusted local fixtures on Linux x86-64",
   "packages": {
     "linux-x64": {
       "testedOn": "CachyOS",
       "libraries": "libsoup 3.8.1, ICU 78, OpenSSL 4",
-      "installedBytes": 12925959,
-      "manifestSha256": "ce0c25fd133493f133f45bca22f06417da6c0135abe74e3fad3a5d5d30ff8173",
+      "installedBytes": 13118094,
+      "manifestSha256": "71e3094bf06f7a3ae4c48b449cca12b8f01a6148a01a489a94641e005fff5eb5",
       "nativeFeatures": {
         "passed": 269,
         "total": 269
@@ -28,8 +28,8 @@
     "ubuntu-24.04-x64": {
       "testedOn": "Ubuntu 24.04",
       "libraries": "libsoup 3.4.4, ICU 74, OpenSSL 3",
-      "installedBytes": 12848222,
-      "manifestSha256": "e77981ef0293a41f4a5149ce31bd7cf7deec7bcf1ee6a53e79faa6b9d31a26d4",
+      "installedBytes": 13052645,
+      "manifestSha256": "5a2230866dc8a8778839d092daafc4ee9df6c145432b9efcc8af291db0484db9",
       "nativeFeatures": {
         "passed": 269,
         "total": 269
@@ -129,40 +129,40 @@
     "linuxNative": {
       "total": 2460,
       "actual": {
-        "failed": 12,
-        "passed": 2428,
+        "failed": 10,
+        "passed": 2431,
         "skipped": 18,
-        "timedOut": 2
+        "timedOut": 1
       },
       "upstreamPass": 1884,
-      "bothPass": 1883,
-      "additionalPasses": 545,
-      "remainingUpstreamPasses": 1
+      "bothPass": 1884,
+      "additionalPasses": 547,
+      "remainingUpstreamPasses": 0
     },
     "node": {
       "total": 2460,
       "actual": {
-        "failed": 11,
-        "passed": 2429,
+        "failed": 10,
+        "passed": 2431,
         "skipped": 18,
-        "timedOut": 2
+        "timedOut": 1
       },
       "upstreamPass": 1884,
       "bothPass": 1884,
-      "additionalPasses": 545,
+      "additionalPasses": 547,
       "remainingUpstreamPasses": 0
     },
     "ubuntuNative": {
       "total": 2460,
       "actual": {
-        "failed": 11,
-        "passed": 2429,
+        "failed": 10,
+        "passed": 2431,
         "skipped": 18,
-        "timedOut": 2
+        "timedOut": 1
       },
       "upstreamPass": 1884,
       "bothPass": 1884,
-      "additionalPasses": 545,
+      "additionalPasses": 547,
       "remainingUpstreamPasses": 0
     }
   },
@@ -174,35 +174,44 @@
     "chromium": "Google Chrome for Testing 159.0.8154.6",
     "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
     "tasks": 24,
-    "fastest": 22,
+    "fastest": 21,
     "lowestPss": 24,
     "slower": [
       {
-        "task": "typedInputs",
+        "task": "dom",
         "milliseconds": {
-          "goose": 4.88,
-          "chromium": 4.73,
-          "kitesurf": 94.19
+          "goose": 8.13,
+          "chromium": 7.95,
+          "kitesurf": 199.54
         },
-        "behindFastestMs": 0.15
+        "behindFastestMs": 0.18
+      },
+      {
+        "task": "wasmValidation",
+        "milliseconds": {
+          "goose": 3.38,
+          "chromium": 3.74,
+          "kitesurf": 3.35
+        },
+        "behindFastestMs": 0.03
       },
       {
         "task": "wasmDecode",
         "milliseconds": {
-          "goose": 7.58,
+          "goose": 4.11,
           "chromium": 3.94,
           "kitesurf": 94.66
         },
-        "behindFastestMs": 3.64
+        "behindFastestMs": 0.17
       }
     ],
     "liveCapture": {
       "goose": {
         "distinct": 179,
         "fps": 60.05,
-        "p95GapMs": 18.02,
-        "cpuPerDistinctMs": 3.72,
-        "pssMiB": 28.83
+        "p95GapMs": 18.1,
+        "cpuPerDistinctMs": 3.88,
+        "pssMiB": 29.62
       },
       "chromium": {
         "distinct": 179,
@@ -221,8 +230,8 @@
     },
     "script": {
       "goose": {
-        "elapsedMs": 13.36,
-        "pssMiB": 22.84
+        "elapsedMs": 13.63,
+        "pssMiB": 24.93
       },
       "chromium": {
         "elapsedMs": 45.83,
@@ -243,84 +252,72 @@
     "firstAttempt": {
       "total": 12862,
       "actual": {
-        "ERROR": 16,
-        "FAIL": 534,
-        "PASS": 12255,
-        "TIMEOUT": 57
+        "ERROR": 10,
+        "FAIL": 305,
+        "PASS": 12500,
+        "TIMEOUT": 47
       },
       "upstreamPass": 9695,
-      "bothPass": 9609,
-      "additionalPasses": 2646,
-      "remainingUpstreamPasses": 86,
+      "bothPass": 9688,
+      "additionalPasses": 2812,
+      "remainingUpstreamPasses": 7,
       "remainingUpstreamByStatus": {
-        "ERROR": 5,
-        "FAIL": 76,
-        "TIMEOUT": 5
+        "ERROR": 3,
+        "FAIL": 2,
+        "TIMEOUT": 2
       },
       "reportedCrash": null
     },
     "remainingByDirectory": {
       "console": 1,
-      "cors": 1,
       "css/CSS2": 17,
-      "css/css-anchor-position": 1,
       "css/css-backgrounds": 2,
       "css/css-borders": 7,
-      "css/css-break": 18,
-      "css/css-color": 3,
-      "css/css-grid": 91,
+      "css/css-break": 13,
+      "css/css-color": 2,
+      "css/css-grid": 13,
       "css/css-images": 1,
       "css/css-inline": 2,
       "css/css-lists": 19,
       "css/css-masking": 2,
-      "css/css-mixins": 8,
-      "css/css-overflow": 2,
-      "css/css-position": 25,
-      "css/css-ruby": 1,
-      "css/css-shapes": 1,
+      "css/css-position": 20,
       "css/css-syntax": 1,
       "css/css-text": 3,
-      "css/css-transitions": 1,
-      "css/css-typed-om": 3,
-      "css/css-ui": 6,
-      "css/css-values": 22,
-      "css/css-variables": 2,
-      "css/cssom": 1,
-      "css/cssom-view": 5,
-      "css/filter-effects": 2,
+      "css/css-typed-om": 2,
+      "css/css-ui": 2,
+      "css/css-values": 6,
+      "css/css-variables": 1,
+      "css/cssom": 2,
+      "css/cssom-view": 2,
+      "css/filter-effects": 1,
       "css/printing": 1,
-      "css/selectors": 1,
       "dom": 2,
-      "dom/events": 12,
-      "dom/nodes": 4,
+      "dom/events": 10,
+      "dom/nodes": 3,
       "domparsing": 2,
-      "editing": 108,
-      "encoding": 2,
-      "fetch": 50,
+      "editing": 84,
+      "fetch": 20,
       "hr-time": 3,
-      "html/browsers": 11,
-      "html/canvas": 11,
-      "html/dom": 11,
+      "html/browsers": 8,
+      "html/canvas": 5,
+      "html/dom": 9,
       "html/rendering": 2,
-      "html/semantics": 53,
+      "html/semantics": 38,
       "html/syntax": 1,
-      "html/webappapis": 7,
+      "html/webappapis": 3,
       "input-events": 8,
-      "intersection-observer": 9,
+      "intersection-observer": 1,
       "mimesniff": 2,
       "navigation-timing": 1,
       "payment-request": 1,
-      "quirks": 5,
+      "quirks": 3,
       "sanitizer-api": 1,
-      "selection": 14,
-      "shadow-dom": 2,
+      "selection": 9,
+      "shadow-dom": 1,
       "svg": 1,
-      "svg/coordinate-systems": 1,
       "touch-events": 1,
-      "uievents": 4,
-      "url": 1,
+      "uievents": 5,
       "wasm/core": 2,
-      "wasm/jsapi": 6,
       "wasm/serialization": 1,
       "web-animations": 1,
       "webaudio": 1,
@@ -329,8 +326,7 @@
       "webgl": 2,
       "webmessaging": 4,
       "webnn": 2,
-      "websockets": 2,
-      "xhr": 3
+      "websockets": 2
     }
   }
 }
