@@ -25,9 +25,9 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `1a05530` passed **2,764 of 2,808** selected web
+The source build at `c1786c1` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
-`6080d40`. Four files started passing since `7795303` and none stopped
+`1a05530`. Four files started passing since `7795303` and none stopped
 passing. The [case list](docs/rendering-checks.tsv) maps each
 remaining case to its GitHub issue.
 
@@ -125,9 +125,9 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `1a05530` each passed all 299 Playwright
-feature checks. The `compressionStreaming` test that timed out on the
-previous build finished within the same 15-second limit on both hosts.
+The native and Node hosts at `c1786c1` each passed all 299 Playwright
+feature checks. The `compressionStreaming` test that timed out at
+`6080d40` finished within the same 15-second limit on both hosts.
 Both hosts passed
 [page selectors](#printed-pages),
 [permission controls](#permission-controls),
@@ -493,6 +493,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `df71a01` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `6080d40` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `1a05530` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `c1786c1` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -558,17 +559,17 @@ This includes the 80 above. It serves the original files over loopback
 with their fonts, images and child documents. Four pairs require a
 pixel or page-count difference. The others require an exact match.
 
-| WPT paper, 96 dpi | Goose `5d0757a` | Goose `df71a01` | Goose `6080d40` | Goose `1a05530` | Chromium 159 |
-|---|---:|---:|---:|---:|---:|
-| All 180 pairs | 130 | 165 | 169 | 172 | 135 |
-| Fixed positioning | 0/14 | 13/14 | 13/14 | 13/14 | 13/14 |
-| Page boxes | 1/12 | 11/12 | 11/12 | 11/12 | 8/12 |
-| Margins and inherited values | 7/14 | 14/14 | 14/14 | 14/14 | 14/14 |
-| Monolithic overflow | 23/31 | 24/31 | 26/31 | 26/31 | 6/31 |
-| Print media queries | 0/3 | 0/3 | 1/3 | 3/3 | 3/3 |
-| Independent content checks | 0/11 | 2/11 | 9/11 | 11/11 | 11/11 |
+| WPT paper, 96 dpi | Goose `5d0757a` | Goose `df71a01` | Goose `6080d40` | Goose `1a05530` | Goose `c1786c1` | Chromium 159 |
+|---|---:|---:|---:|---:|---:|---:|
+| All 180 pairs | 130 | 165 | 169 | 172 | 177 | 135 |
+| Fixed positioning | 0/14 | 13/14 | 13/14 | 13/14 | 13/14 | 13/14 |
+| Page boxes | 1/12 | 11/12 | 11/12 | 11/12 | 11/12 | 8/12 |
+| Margins and inherited values | 7/14 | 14/14 | 14/14 | 14/14 | 14/14 | 14/14 |
+| Monolithic overflow | 23/31 | 24/31 | 26/31 | 26/31 | 31/31 | 6/31 |
+| Print media queries | 0/3 | 0/3 | 1/3 | 3/3 | 3/3 | 3/3 |
+| Independent content checks | 0/11 | 2/11 | 9/11 | 11/11 | 11/11 | 11/11 |
 
-All 169 previous passes held. Both paper setups kept every result in the
+All 172 previous passes held. Both paper setups kept every result in the
 original 80 pairs. All 337 Goose PDFs in the expanded run passed
 `qpdf --check`. The table compares each browser to its own references.
 The numbers do not measure pixel equality between browsers.
@@ -606,14 +607,27 @@ text, image opacity, clipping and return to screen layout. Documents with
 frames need an extra layout pass and temporarily hold the child resources
 until the parent PDF is ready.
 
-**Eight pairs still fail.** Chromium also missed six. Five involve
-overflow, including three tables with repeated headers or footers.
-Only `monolithic-overflow-023` and `031` passed in Chromium alone.
+Only the five previously failing overflow tests changed their page images
+since `1a05530`. All 180 reference images or page sequences stayed identical.
 
-The other three are the positioned block described above and two small
-raster differences. The second page of `fixedpos-with-iframe` differed
+- An oversized cell can run under a repeated header or footer. Text after
+  the cell starts below the header and moves to the next page if it
+  would overlap the footer. This brought `monolithic-overflow-016`
+  from five pages to four and moved the second row in `023` up 30 px.
+  The short tail of the table must fit on one sheet. Longer tails and
+  page-size changes within a table still need per-row break tracking.
+- A wrapper that fits on the next page moves with its first unbreakable
+  child. In `018`, this keeps the red background off the third sheet.
+  In `031`, the yellow block now extends to the bottom of the fifth
+  page without extra copies of the outer border.
+
+**Three pairs still fail** in both Goose and Chromium 159. One is the
+positioned block described above. The other two differ in raster shading.
+The second page of `fixedpos-with-iframe` differed
 by one level per RGB channel at two pixels in Goose and three in Chromium.
-Both PDFs contained the child's text. Painting an opaque white sheet removed
+Both PDFs contained the child's text. A separate 96 dpi render with
+`pdftocairo` matched both pages exactly. The pinned `pdftoppm` result
+still determines the score. Painting an opaque white sheet removed
 the difference in a local experiment but lost the reference's transparency.
 In `page-box-005`, only the first sheet differed, by at most one level per
 RGB channel in Goose and two in Chromium. Both differences still count.
@@ -1662,8 +1676,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `1a05530` the scripted 500-row page took **13.62 ms** and
-**25.24 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `c1786c1` the scripted 500-row page took **21.05 ms** and
+**25.06 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1763,13 +1777,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `1a05530` was measured on 2026-12-16.
+Goose Surf `c1786c1` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 9.4 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 23.3 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 59.59 | 22.86 ms | 4.55 ms | 30.23 MiB |
+| Goose Surf | 179 | 60.07 | 18.37 ms | 4.31 ms | 30.61 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1805,16 +1819,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `1a05530` includes the engine, native host,
+for each browser. Goose Surf `c1786c1` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.10 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.25 | 298.49 | 275.45 |
-| With service libraries too | 84.39 | 298.49 | 275.45 |
+| Browser runtime | 13.11 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.26 | 298.49 | 275.45 |
+| With service libraries too | 84.40 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
