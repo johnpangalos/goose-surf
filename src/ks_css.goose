@@ -3154,6 +3154,16 @@ fn css_media_num(es: Es&, m: i64, n: i64, fk: i64) -> f64, bool {
     }
     return 0.0, false;
 }
+// A CSS page size can itself depend on a media query. Keep print
+// queries tied to the requested printable area while the containing
+// block and viewport units follow the selected CSS sheet.
+fn paper_view(p: const PrintSettings&) -> f64, f64 {
+    return max(1.0, (p.width - p.left - p.right) / p.scale), max(1.0, (p.height - p.top - p.bottom) / p.scale);
+}
+fn media_view(es: const Es&) -> f64, f64 {
+    if es.paginating { return paper_view(es.page_settings); }
+    return es.vw, es.vh;
+}
 // What the window has of a feature that is a range, and its value kind (0 if not a range).
 fn css_media_has(es: const Es&, name: const u16[:]) -> f64, i64 {
     if es.mq_node >= 0 {
@@ -3164,11 +3174,12 @@ fn css_media_has(es: const Es&, name: const u16[:]) -> f64, i64 {
     }
     let sw = if es.shown > 0 { es.realms[0].vw } else { es.vw };
     let sh = if es.shown > 0 { es.realms[0].vh } else { es.vh };
-    if css_is(name, "width") { return es.vw, FK_LEN; }
-    if css_is(name, "height") { return es.vh, FK_LEN; }
+    let w, h = media_view(es);
+    if css_is(name, "width") { return w, FK_LEN; }
+    if css_is(name, "height") { return h, FK_LEN; }
     if css_is(name, "device-width") { return sw, FK_LEN; }
     if css_is(name, "device-height") { return sh, FK_LEN; }
-    if css_is(name, "aspect-ratio") { return if es.vh == 0.0 { 0.0 } else { es.vw / es.vh }, FK_RATIO; }
+    if css_is(name, "aspect-ratio") { return if h == 0.0 { 0.0 } else { w / h }, FK_RATIO; }
     if css_is(name, "device-aspect-ratio") { return if sh == 0.0 { 0.0 } else { sw / sh }, FK_RATIO; }
     if css_is(name, "resolution") { return es.dpr, FK_RES; }
     if css_is(name, "device-pixel-ratio") { return es.dpr, FK_DPR; }
@@ -3276,8 +3287,9 @@ fn css_media_tokens(es: Es&, m: i64, n: i64) -> i64 {
         }
         if str_eq_ascii(es, t.s, "orientation") {
             if v < 0 { return 1; }
-            if str_eq_ascii(es, v, "landscape") { return css_yes(es.vw > es.vh); }
-            if str_eq_ascii(es, v, "portrait") { return css_yes(es.vw <= es.vh); }
+            let w, h = media_view(es);
+            if str_eq_ascii(es, v, "landscape") { return css_yes(w > h); }
+            if str_eq_ascii(es, v, "portrait") { return css_yes(w <= h); }
             return 2;
         }
         if str_eq_ascii(es, t.s, "hover") || str_eq_ascii(es, t.s, "any-hover") {

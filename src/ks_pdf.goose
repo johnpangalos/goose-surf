@@ -74,12 +74,24 @@ fn pdf_outlines(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, face: i64, lo:
             let k = fs * g.k / es.faces[shown].upem;
             glyph_outline(es, shown, glyph, k, 0.0, if es.faces[shown].slant { k * 0.25 } else { 0.0 }, k,
                 g.x + pen * g.k, g.y - (y - g.top) * g.k, 0);
+            // Close each contour explicitly. Degenerate edges and
+            // duplicate endpoints can turn a straight pixel edge into
+            // an antialiased seam in a PDF reader.
+            var start = mark;
             var j = mark;
             while j < es.segs.len {
-                if j == mark || es.segs[j] != es.segs[j - 2] || es.segs[j + 1] != es.segs[j - 1] {
-                    pdf_num(es, o, es.segs[j]); pdf_num(es, o, es.segs[j + 1]); o.append("m\n");
+                let x0 = es.segs[j]; let y0 = es.segs[j + 1];
+                let x1 = es.segs[j + 2]; let y1 = es.segs[j + 3];
+                if j == start || x0 != es.segs[j - 2] || y0 != es.segs[j - 1] {
+                    start = j;
+                    pdf_num(es, o, x0); pdf_num(es, o, y0); o.append("m\n");
                 }
-                pdf_num(es, o, es.segs[j + 2]); pdf_num(es, o, es.segs[j + 3]); o.append("l\n");
+                if x0 != x1 || y0 != y1 {
+                    if x1 == es.segs[start] && y1 == es.segs[start + 1] {
+                        o.append("h\n");
+                        start = j + 4;
+                    } else { pdf_num(es, o, x1); pdf_num(es, o, y1); o.append("l\n"); }
+                }
                 j += 4;
             }
             if j > mark { o.append("f\n"); es.segs.resize(mark, 0.0); }
@@ -88,12 +100,29 @@ fn pdf_outlines(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, face: i64, lo:
     }
 }
 fn pdf_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, lo: i64, n: i64, x: f64, y: f64, c: i64, alpha: f64) {
-    if n == 0 || y < g.top || y >= g.bottom || (c & 255) == 0 { return; }
+    if n == 0 || (c & 255) == 0 { return; }
     let face = style_face(es, st);
+    // An oversized line may put a glyph on two sheets. Its baseline
+    // alone does not determine which pages receive the outline.
+    var clip = false;
+    if face >= BUILTIN_FACES && g.width > 0.0 {
+        let fs = s_fs(es, st);
+        let top = y - face_asc(es, face, fs);
+        let bottom = y + face_desc(es, face, fs);
+        if bottom <= g.top || top >= g.bottom { return; }
+        clip = top < g.top || bottom > g.bottom;
+        if clip {
+            o.append("q ");
+            pdf_num(es, o, g.x); pdf_num(es, o, g.y - (g.bottom - g.top) * g.k);
+            pdf_num(es, o, g.width * g.k); pdf_num(es, o, (g.bottom - g.top) * g.k);
+            o.append("re W n\n");
+        }
+    } else if y < g.top || y >= g.bottom { return; }
     let saved = pdf_color(es, o, c, alpha, false);
     if face >= BUILTIN_FACES {
         pdf_outlines(es, o, g, st, face, lo, n, x, y);
         if saved { o.append("Q\n"); }
+        if clip { o.append("Q\n"); }
         return;
     }
     o.append("BT /F");
@@ -632,18 +661,24 @@ fn pdf_selector(es: Es&, selector: i64, name: i64, index: i64) -> i64 {
         sp.pos += 1;
     }
 }
-recursive fn pdf_paper(es: Es&, p: Val) -> f64, f64 {
+recursive fn pdf_paper(es: Es&, p: Val) -> PrintSettings {
     var paper_w = param_num(es, p, "paperWidth", 8.5) * 96.0;
     var paper_h = param_num(es, p, "paperHeight", 11.0) * 96.0;
     if truthy(es, param(es, p, "landscape")) { let t = paper_w; paper_w = paper_h; paper_h = t; }
-    return paper_w, paper_h;
+    return PrintSettings { width: paper_w, height: paper_h, scale: param_num(es, p, "scale", 1.0),
+        prefer: truthy(es, param(es, p, "preferCSSPageSize")),
+        left: param_num(es, p, "marginLeft", 0.4) * 96.0,
+        right: param_num(es, p, "marginRight", 0.4) * 96.0,
+        top: param_num(es, p, "marginTop", 0.4) * 96.0,
+        bottom: param_num(es, p, "marginBottom", 0.4) * 96.0 };
 }
 
 // Discover images before the synchronous PDF pass, using the same print
 // media dimensions. Named sheets do not have a DOM style of their own.
 recursive fn pdf_wants(es: Es&, p: Val) {
-    let w, h = pdf_paper(es, p);
-    if w <= 0.0 || h <= 0.0 { return; }
+    let settings = pdf_paper(es, p);
+    if settings.scale <= 0.0 || settings.width <= 0.0 || settings.height <= 0.0 { return; }
+    let w, h = paper_view(settings);
     let old = es.print; let vw = es.vw; let vh = es.vh;
     es.print = true; es.vw = w; es.vh = h;
     dom_touch(es);
@@ -928,23 +963,18 @@ fn pdf_frame(es: Es&, o: u8[>..]&, images: PdfImages&, page: const PrintSheet&, 
 }
 
 recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
-    let paper_w, paper_h = pdf_paper(es, p);
-    let scale = param_num(es, p, "scale", 1.0);
-    if scale <= 0.0 || paper_w <= 0.0 || paper_h <= 0.0 { reply_error(es, id, "invalid print dimensions"); return; }
+    let settings = pdf_paper(es, p);
+    if settings.scale <= 0.0 || settings.width <= 0.0 || settings.height <= 0.0 { reply_error(es, id, "invalid print dimensions"); return; }
+    let view_w, view_h = paper_view(settings);
     let bg = truthy(es, param(es, p, "printBackground"));
-    let prefer = truthy(es, param(es, p, "preferCSSPageSize"));
     let vw = es.vw; let vh = es.vh; let sx = es.doc_sx; let sy = es.doc_sy; let pr = es.print;
     // Evaluate print-media rules against the requested paper before using
     // the resulting page area as the containing block for pagination.
-    es.print = true; es.vw = paper_w; es.vh = paper_h;
+    es.print = true; es.vw = view_w; es.vh = view_h;
     dom_touch(es);
     style_update(es);
-    es.page_settings = PrintSettings { width: paper_w, height: paper_h, scale: scale, prefer: prefer,
-        left: param_num(es, p, "marginLeft", 0.4) * 96.0,
-        right: param_num(es, p, "marginRight", 0.4) * 96.0,
-        top: param_num(es, p, "marginTop", 0.4) * 96.0,
-        bottom: param_num(es, p, "marginBottom", 0.4) * 96.0,
-        first_left: es.root_st >= 0 && s_kw(es, es.root_st, X_DIRECTION) == W_RTL };
+    es.page_settings = settings;
+    es.page_settings.first_left = es.root_st >= 0 && s_kw(es, es.root_st, X_DIRECTION) == W_RTL;
     es.doc_sx = 0.0; es.doc_sy = 0.0;
     es.page_min_h = 0.0;
     es.paginating = true;

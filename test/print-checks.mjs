@@ -104,7 +104,24 @@ async function artwork(browser, engine) {
       if (await page.evaluate(() => getComputedStyle(document.querySelector('div')).backgroundImage !== 'none'))
         throw Error('Print styles leaked to screen in ' + name);
     }
-    console.log(engine,'print artwork and text passed');
+    // Media queries use the requested printable area, even when @page
+    // picks a different sheet. CSS viewport units follow the CSS sheet.
+    await page.setContent(`<!doctype html><style>
+      @page {size:10in; margin:2in}
+      @media print and (orientation:landscape) and (width:4in) and (height:2in) {
+        p::before {content:"normal"}
+      }
+      @media print and (aspect-ratio:2/1) and (width:2in) and (height:1in) {
+        p::before {content:"scaled"}
+      }
+    </style><p></p>`);
+    const margin = {left:'0.5in', right:'0.5in', top:'0.5in', bottom:'0.5in'};
+    for (const [scale,expected] of [[1,'normal'],[2,'scaled']]) {
+      const input = await page.pdf({preferCSSPageSize:true, width:'5in', height:'3in', margin, scale});
+      const text = execFileSync('pdftotext',['-','-'],{input,encoding:'utf8'}).trim();
+      if (text !== expected) throw Error(`${engine} at scale ${scale} expected ${expected}, got ${text}`);
+    }
+    console.log(engine,'print artwork, text and media queries passed');
   } finally { await page.close(); }
 }
 
