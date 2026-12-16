@@ -4968,6 +4968,10 @@ function deleteSelection(flags) {
 
     // Before changing the tree, distinguish removing only the separator
     // between two list items from cutting text out of either endpoint.
+    // When deletion includes the placeholder on an empty final line,
+    // the preceding break is visible and must survive the paragraph join.
+    var precedingBreak = isHtmlElement(startNode.childNodes[startOffset], "br")
+        ? startNode.childNodes[startOffset - 1] : null;
     var betweenItems = startOffset == startNode.childNodes.length && endOffset == 0
         && separateLists(startNode, endNode);
 
@@ -5346,8 +5350,18 @@ function deleteSelection(flags) {
             while (list.firstChild) movePreservingRanges(list.firstChild, startBlock.parentNode, -1);
             list.remove();
         } else {
-            if (isInlineNode(endBlock.firstChild) && isHtmlElement(startBlock.lastChild, "br")) {
+            if (isInlineNode(endBlock.firstChild) && isHtmlElement(startBlock.lastChild, "br")
+            && startBlock.lastChild !== precedingBreak) {
                 startBlock.removeChild(startBlock.lastChild);
+            }
+            // Leading spaces from a preformatted paragraph retain their
+            // width when moved into a paragraph that collapses spaces.
+            var leading = endBlock.firstChild;
+            if (leading && leading.nodeType == Node.TEXT_NODE && leading.data.startsWith("  ")
+            && /^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(endBlock).whiteSpace)
+            && /^(normal|nowrap)$/.test(getComputedStyle(startBlock).whiteSpace)) {
+                var count = leading.data.match(/^ +/)[0].length;
+                leading.replaceData(0, count, canonicalSpaceSequence(count, true, count == leading.length || count % 2 == 1));
             }
             values = recordValues([].slice.call(endBlock.childNodes));
             while (endBlock.firstChild) movePreservingRanges(endBlock.firstChild, startBlock, -1);

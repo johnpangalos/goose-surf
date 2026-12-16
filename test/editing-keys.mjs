@@ -209,6 +209,95 @@ async function check(browser, name) {
         }
       }
     }
+    // Forward Delete can join the next line, but a placeholder at the
+    // end of the editor has no next line. Exercise both live and canceled
+    // edits and observe the boundary before the DOM can change.
+    for (const [html, selector, offset] of [
+      ['<p>abc<br></p>', 'p', 3],
+      ['<p>abc<br>  </p>', 'p', 3],
+      ['<p><b>abc</b><br></p>', 'b', 3],
+      ['<p><img><br></p>', 'p', 1],
+      ['<p><br></p>', 'p', 0],
+      ['<p>abc<br>    def</p>', 'p', 3],
+      ['<pre>abc<br> def</pre>', 'pre', 3],
+    ]) {
+      for (const cancel of [true, false]) {
+        await page.evaluate(({ html, selector, offset, cancel }) => {
+          const field = document.querySelector('#editor');
+          field.innerHTML = html;
+          field.focus();
+          const block = field.querySelector(selector);
+          const node = block.firstChild.nodeType === 3 ? block.firstChild : block;
+          getSelection().collapse(node, offset);
+          window.events = [];
+          field.onbeforeinput = event => {
+            if (cancel) event.preventDefault();
+            events.push(event.getTargetRanges().map(r => [
+              r.startContainer.nodeName, r.startOffset, r.endContainer.nodeName, r.endOffset,
+            ]));
+          };
+          field.oninput = e => events.push(e.inputType);
+        }, { html, selector, offset, cancel });
+        await page.keyboard.press('Delete');
+        const state = await page.evaluate(() => {
+          const field = document.querySelector('#editor'), sel = getSelection();
+          field.onbeforeinput = field.oninput = null;
+          const state = [events, field.innerHTML, sel.anchorNode.nodeName, sel.anchorOffset];
+          if (events.includes('deleteContentForward')) state.push(document.execCommand('undo'), field.innerHTML);
+          return state;
+        });
+        results.push({ html, cancel, state });
+      }
+    }
+    // A listener can move the caret away from the original placeholder.
+    // The target range describes the old position, the edit uses the new one.
+    await page.evaluate(() => {
+      const field = document.querySelector('#editor');
+      field.innerHTML = '<p>abc<br></p>';
+      field.focus();
+      getSelection().collapse(field.firstChild.firstChild, 3);
+      field.onbeforeinput = e => {
+        const [range] = e.getTargetRanges();
+        window.before = [range.startOffset, range.endOffset];
+        getSelection().collapse(field.firstChild.firstChild, 1);
+      };
+    });
+    await page.keyboard.press('Delete');
+    results.push({ moved: await page.evaluate(() => {
+      const field = document.querySelector('#editor');
+      field.onbeforeinput = null;
+      return [window.before, field.innerHTML, getSelection().anchorOffset];
+    }) });
+    // These edits have the same visible result even where the pinned
+    // input-events fixtures and Chromium use different range containers.
+    for (const [html, selector, key, select] of [
+      ['<ul><li><ol><li><br></li></ol></li><li>abc</li></ul>', 'ol li', 'Backspace'],
+      ['<ol><li><ul><li><br></li><li>abc</li></ul></li></ol>', 'ul li', 'Backspace'],
+      ['<div><ul><li><br></li><li contenteditable="false">x</li><li><br></li></ul></div>', 'ul', 'Delete', true],
+      ['<div><ol><li><br></li><li><br></li></ol></div>', 'ol', 'Backspace', true],
+      ['<p>abc<br><br></p><p>def</p>', 'p', 'Delete'],
+      ['<p>abc</p><p><span></span><br></p>', 'span', 'Backspace'],
+      ['<p>abc</p><pre>   def</pre>', 'pre', 'Backspace'],
+      ['<p>abc</p><pre>    def</pre>', 'pre', 'Backspace'],
+    ]) {
+      await page.evaluate(({ html, selector, select }) => {
+        const field = document.querySelector('#editor');
+        field.innerHTML = html;
+        field.focus();
+        const node = field.querySelector(selector);
+        if (select) getSelection().selectAllChildren(node.parentNode);
+        else if (node.localName === 'pre') getSelection().collapse(node.firstChild, 0);
+        else getSelection().collapse(node, node.localName === 'p' ? 2 : 0);
+      }, { html, selector, select });
+      await page.keyboard.press(key);
+      const state = await page.evaluate(() => {
+        const field = document.querySelector('#editor');
+        const markup = field.innerHTML;
+        const undone = document.execCommand('undo');
+        return [markup, undone, field.innerHTML];
+      });
+      results.push({ html, key, state });
+    }
     // Same-size replacement text, soft and hard breaks, width and type
     // changes must invalidate the wrapped rows used for caret placement.
     await page.setContent('<textarea style="padding:0;border:0;height:40px;font:16px/20px monospace"></textarea>');
