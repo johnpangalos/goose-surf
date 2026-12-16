@@ -4163,7 +4163,14 @@ function normalizeSublists(item) {
     }
 }
 
-function getSelectionListState() {
+function listItemAt(node) {
+    for (; isEditable(node); node = node.parentNode) {
+        if (isHtmlElement(node, "li")) return node;
+    }
+    return null;
+}
+
+function getSelectionListState(forToggle) {
     // "If the active range is null, return "none"."
     if (!getActiveRange()) {
         return "none";
@@ -4232,6 +4239,14 @@ function getSelectionListState() {
     // is either a ul or the child or ancestor of a ul or the child of an li
     // child of a ul, return "mixed"."
     if (hasOl && hasUl) {
+        // An unselected sublist of the other type prevents a uniform
+        // list state, but does not make the selection indeterminate.
+        var range = getActiveRange();
+        var item = listItemAt(range.startContainer);
+        if (item && item == listItemAt(range.endContainer) && isHtmlElement(item.parentNode, ["ol", "ul"])) {
+            // A second click still toggles the containing list off.
+            return forToggle ? item.parentNode.localName : "none";
+        }
         return "mixed";
     }
 
@@ -5924,7 +5939,7 @@ function outdentNode(node) {
 function toggleLists(tagName) {
     // "Let mode be "disable" if the selection's list state is tag name, and
     // "enable" otherwise."
-    var mode = getSelectionListState() == tagName ? "disable" : "enable";
+    var mode = getSelectionListState(true) == tagName ? "disable" : "enable";
 
     var range = getActiveRange();
     tagName = tagName.toUpperCase();
@@ -5960,11 +5975,20 @@ function toggleLists(tagName) {
         }
     })();
 
-    // "For each item in items, normalize sublists of item."
-    items.forEach(normalizeSublists);
-
-    // "Block-extend the range, and let new range be the result."
-    var newRange = blockExtend(range);
+    // Changing the type of a parent item moves its nested lists with
+    // it. Only convert nested lists that the selection actually enters.
+    var parentItem = listItemAt(range.startContainer);
+    var keepChildren = mode == "enable" && parentItem && isHtmlElement(parentItem.parentNode, otherTagName)
+        && isEditable(parentItem.parentNode) && isAncestorContainer(parentItem, range.endContainer)
+        && parentItem.querySelector("ol, ul");
+    var newRange;
+    if (keepChildren) {
+        newRange = document.createRange();
+        newRange.selectNode(parentItem);
+    } else {
+        items.forEach(normalizeSublists);
+        newRange = blockExtend(range);
+    }
 
     // "If mode is "enable", then let lists to convert consist of every
     // editable HTML element with local name other tag name that is contained
@@ -5972,8 +5996,30 @@ function toggleLists(tagName) {
     if (mode == "enable") {
         getAllContainedNodes(newRange, function(node) {
             return isEditable(node)
-                && isHtmlElement(node, otherTagName);
+                && isHtmlElement(node, otherTagName)
+                && (!keepChildren || range.intersectsNode(node));
         }).forEach(function(list) {
+            // A selection entering a sublist may stop partway through it.
+            // Convert only the leading items reached by the selection.
+            if (keepChildren && isAncestorContainer(list, range.endContainer)) {
+                var prefix = [];
+                for (var child = list.firstChild; child && range.intersectsNode(child); child = child.nextSibling) {
+                    prefix.push(child);
+                }
+                if (!prefix.length) return;
+                // Chromium converts the final item in place once every
+                // preceding item has moved to the new list.
+                if (!child) prefix.pop();
+                if (prefix.length) {
+                    var values = recordValues(prefix);
+                    var converted = list.ownerDocument.createElement(tagName);
+                    list.parentNode.insertBefore(converted, list);
+                    for (var i = 0; i < prefix.length; i++) movePreservingRanges(prefix[i], converted, -1);
+                    restoreValues(values);
+                }
+                if (!child) setTagName(list, tagName);
+                return;
+            }
             // "If list's previousSibling or nextSibling is an editable HTML
             // element with local name tag name:"
             if ((isEditable(list.previousSibling) && isHtmlElement(list.previousSibling, tagName))

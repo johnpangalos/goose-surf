@@ -157,6 +157,22 @@ async function check(browser) {
           run([css, attrs], 'unlink');
         }
       }
+      // A type switch moves the parent item. It can also convert just
+      // the selected prefix of a nested list. Compare the resulting tree
+      // and the live selection in both directions.
+      for (const tag of ['ol', 'ul']) {
+        const command = tag === 'ol' ? 'insertUnorderedList' : 'insertOrderedList';
+        for (const tail of ['</li><li>next', 'suffix']) {
+          for (const depth of [0, 1, 2]) {
+            field.innerHTML = '<' + tag + '><li>top<' + tag + '><li>one</li><li>two</li></' + tag +
+              '>' + tail + '</li></' + tag + '>';
+            const items = field.querySelectorAll('li');
+            sel.setBaseAndExtent(items[0].firstChild, 0, items[depth].firstChild, 3);
+            const ok = document.execCommand(command);
+            rows.push({ command, tail, depth, ok, html: field.innerHTML, selected: sel.toString() });
+          }
+        }
+      }
       return rows;
     });
     return results.concat(atoms, formatting);
