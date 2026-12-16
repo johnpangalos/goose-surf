@@ -1831,11 +1831,47 @@ At `e4f1593`, the sealed native Linux build with ICU 78.3 passed **1,353
 of 1,353**. The same runner reproduced all 74 alpha failures by name on
 the published Linux x64 package. With the locale changes in `b0117ed`,
 Ubuntu 24.04 with ICU 74.2 passed **1,349 of 1,353**, up from 1,267 on
-its alpha package. Four cases remain around time zone aliases, numbering
-systems and compact notation. The Node development host passed 1,298
-with Node 24.19.0 and 1,318 with Node 26.13.1. The selection includes
-Intl calls with Temporal arguments and excludes standalone
-`intl402/Temporal/` tests.
+its alpha package. The Node development host then passed 1,298
+with Node 24.19.0 and 1,318 with Node 26.13.1.
+
+#### Intl results at `5b59874`
+
+Test262 supplies the assertions. Each browser ran the same 1,353 scripts,
+each on a fresh page. The selection includes Intl calls with Temporal
+arguments and excludes standalone Temporal, asynchronous and negative
+tests. The [comparison by script](docs/intl-checks.tsv) lists all 67
+scripts that failed in at least one current or baseline configuration.
+
+| Browser or host | Scripts passed |
+| --- | ---: |
+| Goose Surf Linux, ICU 78.3 | 1,353 |
+| Goose Surf Ubuntu 24.04, ICU 74.2 | 1,353 |
+| Development host, Node 24.19.0 with ICU adapter | 1,353 |
+| Development host, Node 26.13.1 with ICU adapter | 1,353 |
+| Development host, Node 24.19.0 fallback | 1,325 |
+| Chromium 159.0.8154.6 | 1,320 |
+
+The two “before” columns show Node 24 at `37a413b` with 1,299 passes and
+Ubuntu at `0e10337` with 1,349. The development host can now use the
+packaged browser's ICU service. On Ubuntu, the update supplies nine missing
+decimal digit sets, handles legacy time zone keywords and formats one
+thousand as `1K` in Indian English. Ubuntu ran offline without the optional
+video codec. The two ICU versions agreed on 1,236 additional comparisons
+of the adapter's output, including formatted fields and ranges.
+
+For example, one Test262 assertion expects `Asia/Kolkata` to survive
+a round trip through `DateTimeFormat`. Chromium returned `Asia/Calcutta`.
+In a separate [browser check](test/playwright-features.mjs), Chromium
+split the mathematical bold digits in the exponent of `𝟏E𝟏𝟐` into
+unpaired UTF-16 surrogates. Both Goose packages kept the digits intact.
+This browser check runs outside the 1,353 scripts.
+
+Both packages and all three development configurations passed the eight
+cases named in [#85](https://github.com/mewhhaha/goose-surf/issues/85).
+Chromium passed five and differed on calendar fallback, era labels and
+the list of supported calendars. The Node 24 fallback still missed 28
+other scripts. See [the adapter options](docs/native.md#running-and-packaging)
+to select a backend.
 
 To repeat the comparison, use the [test dependencies](#animation-checks)
 and the [vendored Test262 snapshot](https://github.com/mewhhaha/scriptw/tree/feba3add9e5c6956027c5bf699adc8099688bf70/test262/vendor/test262)
@@ -1847,6 +1883,9 @@ test fails and returns a nonzero exit code for failures.
 TEST262=../scriptw/test262/vendor/test262
 node tools/scorecard.mjs --run-intl --test262 "$TEST262" --host out/ks-serve --out out/intl.json
 node tools/scorecard.mjs --diff --intl out/intl.json --host out/ks-serve --out out/intl-diff
+node tools/scorecard.mjs --run-intl --test262 "$TEST262" --out out/intl-node.json
+KS_NODE_INTL=node node tools/scorecard.mjs --run-intl --test262 "$TEST262" --out out/intl-fallback.json
+CHROMIUM=/path/to/chrome node tools/scorecard.mjs --run-intl --test262 "$TEST262" --chromium --out out/intl-chromium.json
 ```
 
 At `f978952`, a fresh browser package passed the seven live app checks
@@ -2195,9 +2234,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `59be815` the scripted 500-row page took **43.16 ms** and
-**27.14 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `5b59874` the scripted 500-row page took **56.75 ms** and
+**26.15 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement and the record filter. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -2296,13 +2335,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `59be815` was measured on 2026-12-16.
+Goose Surf `5b59874` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`d822f09`).
-The median one-minute system load before each task was 35.3 for Goose Surf and 37.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 39.6 for Goose Surf and 37.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 59.59 | 22.99 ms | 6.64 ms | 31.37 MiB |
+| Goose Surf | 157 | 47.04 | 38.22 ms | 8.55 ms | 32.79 MiB |
 | Chromium 159 | 178 | 59.94 | 23.94 ms | 5.75 ms | 182.54 MiB |
 | Kitesurf | 180 | 62.25 | 21.94 ms | 6.93 ms | 457.66 MiB |
 
@@ -2338,7 +2377,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `59be815` includes the engine, native host,
+for each browser. Goose Surf `5b59874` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
