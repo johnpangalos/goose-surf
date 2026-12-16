@@ -106,6 +106,79 @@ async function measure(browser) {
   } finally { await page.close(); }
 }
 
+// Chromium 159 lacks white-space-trim. For the geometry reference,
+// remove the spaces explicitly and measure the same surviving letter.
+async function trimLayout(browser, reference) {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(`<!doctype html><style>
+      @font-face { font-family: Ahem; src: url(data:font/ttf;base64,${font}) }
+      body { margin: 0; font: 20px/1 Ahem }
+      div { width: max-content }
+      .winner { white-space-trim: discard-before !important }
+      .both { white-space-trim: var(--edges) }
+      .outer { white-space-trim: discard-after }
+      .use { white-space-trim: inherit }
+      .inner { white-space: preserve discard-inner }
+    </style><div>A <span>B</span> C</div>`);
+    return await page.evaluate(async reference => {
+      await document.fonts.ready;
+      const row = document.querySelector('div');
+      const el = row.querySelector('span');
+      const result = [];
+      const range = document.createRange();
+      function check(trim, before, after) {
+        if (reference) {
+          row.firstChild.data = before;
+          row.lastChild.data = after;
+          el.textContent = 'B';
+        } else {
+          const value = getComputedStyle(el).whiteSpaceTrim;
+          if (value !== trim) throw Error('Expected ' + trim + ', got ' + value);
+          if (row.firstChild.data !== 'A ' || row.lastChild.data !== ' C') throw Error('Changed outer text');
+        }
+        const start = el.firstChild.data.indexOf('B');
+        range.setStart(el.firstChild,start);
+        range.setEnd(el.firstChild,start+1);
+        const r = range.getBoundingClientRect();
+        result.push([row.offsetWidth,row.offsetHeight,r.left,r.top,r.width,range.toString()]);
+      }
+      check('none','A ',' C');
+      el.className = 'winner';
+      el.style.whiteSpaceTrim = 'discard-after';
+      check('discard-before','A',' C');
+      el.className = '';
+      check('discard-after','A ','C');
+      el.style.whiteSpace = 'normal';
+      check('none','A ',' C');
+      el.style.cssText = '';
+      row.style.setProperty('--edges','discard-after discard-before');
+      el.className = 'both';
+      check('discard-before discard-after','A','C');
+      row.className = 'outer';
+      el.className = 'use';
+      check('discard-after','A ','C');
+      el.className = '';
+      check('none','A ',' C');
+      el.className = 'inner';
+      el.textContent = '  B\n ';
+      check('discard-inner','A ',' C');
+      if (!reference && el.textContent !== '  B\n ') throw Error('Changed inner text');
+      return result;
+    },reference);
+  } finally { await page.close(); }
+}
+
+function differentPixels(image,reference) {
+  const pixels = [];
+  for (let i=0; i<image.length; i+=3) {
+    if (image[i]!==reference[i] || image[i+1]!==reference[i+1] || image[i+2]!==reference[i+2]) {
+      pixels.push(i/3);
+    }
+  }
+  return pixels;
+}
+
 // Load the original tests and reference over HTTP. Record direct observations
 // separately from the WPT run, which uses a different browser launcher.
 async function inspectFixtures(goose,chrome) {
@@ -113,8 +186,10 @@ async function inspectFixtures(goose,chrome) {
   const range = dir + 'trailing-space-before-block-in-inline-001.html';
   const page = dir + 'white-space-pre-wrap-trailing-spaces-021.html';
   const ref = dir + 'reference/white-space-pre-wrap-trailing-spaces-021-ref.html';
+  const separators = [1,3,4].map(n => dir+'trailing-other-space-separators-00'+n+'.html');
+  const green = dir+'reference/trailing-other-space-separators-001-ref.html';
   const files = new Map();
-  for (const file of [range,page,ref,'/fonts/ahem.css','/fonts/Ahem.ttf',
+  for (const file of [range,page,ref,green,...separators,'/fonts/ahem.css','/fonts/Ahem.ttf',
     '/resources/testharness.js','/resources/testharnessreport.js']) {
     files.set(file,await readFile(join(root,file)));
   }
@@ -155,15 +230,23 @@ async function inspectFixtures(goose,chrome) {
         const image = colors(await p.screenshot(),800,600);
         await visit(ref);
         const reference = colors(await p.screenshot(),800,600);
-        const mismatches = [];
-        for (let i=0; i<image.length; i+=3) {
-          if (image[i]!==reference[i] || image[i+1]!==reference[i+1] || image[i+2]!==reference[i+2]) {
-            mismatches.push(i/3);
-          }
-        }
+        const mismatches = differentPixels(image,reference);
         observations.push({widths:info.widths,scroll,mismatches});
         console.log(name, 'client / scroll width',scroll,'different pixels',mismatches.length,
           'first and last pixel',mismatches[0],mismatches.at(-1));
+        // Distinguish red exposed by an oversized line from green ink
+        // extending beyond the reference. Both count in the WPT result.
+        await visit(green);
+        const shape = colors(await p.screenshot(),800,600);
+        for (const path of separators) {
+          await visit(path);
+          const actual = colors(await p.screenshot(),800,600);
+          const diff = differentPixels(actual,shape);
+          const red = diff.filter(i => actual[3*i]===255 && !actual[3*i+1] && !actual[3*i+2]);
+          const rows = new Set(diff.map(i => Math.floor(i/800)));
+          console.log(name,path.split('/').pop(),diff.length,'different pixels on',rows.size,rows.size === 1 ? 'row,' : 'rows,',red.length,'red');
+          if (browser === goose) assert.equal(red.length,0,path);
+        }
       } finally { await p.close(); }
     }
     // Agreement here is independent of whether the reference matched.
@@ -192,6 +275,10 @@ try {
   }
   assert.deepEqual(actual.grid,expected.grid);
   console.log('48/48 RTL blocks and textareas match Chromium in visible cells and scroll dimensions');
+  const trimmed = await trimLayout(chrome,true);
+  assert.deepEqual(trimmed.map(x => x[0]),[100,80,80,100,60,80,100,100]);
+  assert.deepEqual(await trimLayout(goose,false),trimmed);
+  console.log('8 trimming states match explicitly spaced Chromium references in width, height and text ranges');
   if (process.argv.includes('--fixtures')) await inspectFixtures(goose,chrome);
 } finally {
   await Promise.allSettled([chrome?.close(),goose?.close()]);

@@ -981,7 +981,6 @@ const get = (el, name, pe, plain) => {
   const sh = SHORTS.get(p);
   if (p === 'background-position') return position(el, pe);
   if (p === 'background-position-x' || p === 'background-position-y') { const own = $.cascaded(el, p + ' background-position', false, pe); if (!own || own[0] !== p) { const i = p.endsWith('x') ? 0 : 1; return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', '); } return kept(el, p, pe); }
-  const rawInl = (inl, k) => { const e = inl && inl.get(k); return e && !e.from && e.v && !WIDEWORD.has(lc(e.v)) && !/\bvar\(/i.test(e.v) ? e.v : ''; };
   if (p === 'white-space') {
     if (get(el, 'white-space-trim', pe) !== 'none' || get(el, 'white-space-collapse', pe) === 'preserve-spaces') return sh.text(l => get(el, l, pe), true);
     if (native(p)) return $.style(el, p, pe);
@@ -995,12 +994,6 @@ const get = (el, name, pe, plain) => {
     const base = r ? r[p] : initial(el, p, pe);
     if (base === 'collapse' && kept(el, p, pe) === 'preserve-spaces') return 'preserve-spaces';
     return base;
-  }
-  if (p === 'white-space-trim') {
-    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]() : null;
-    const iv = rawInl(inl, p);
-    if (iv) return iv;
-    return kept(el, p, pe);
   }
   if (sh) {
     if (sh.longs.length > 100) return '';

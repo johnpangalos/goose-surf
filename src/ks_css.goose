@@ -1161,6 +1161,20 @@ fn css_deco(lines: i64) -> CVal {
     if lines % 2 == 1 { w = W_UNDERLINE; }
     return CVal { k: CV_KW, a: lines as f64, s: w as i32 };
 }
+// Retain the canonical keyword for CSSOM and its edge flags for layout.
+fn trim_value(es: Es&, bits: i64) -> CVal {
+    var id = W_NONE;
+    if bits == 1 { id = atom(es, "discard-before"); }
+    else if bits == 2 { id = atom(es, "discard-after"); }
+    else if bits == 3 { id = atom(es, "discard-before discard-after"); }
+    else if bits == 4 { id = atom(es, "discard-inner"); }
+    else if bits == 5 { id = atom(es, "discard-before discard-inner"); }
+    else if bits == 6 { id = atom(es, "discard-after discard-inner"); }
+    else if bits == 7 { id = atom(es, "discard-before discard-after discard-inner"); }
+    var v = cv_kw(id);
+    v.a = bits as f64;
+    return v;
+}
 // Is this word of white-space one for wrapping, 1, or for white space, 2?
 fn css_space_word(es: const Es&, t: VTok) -> i64 {
     if t.t != VT_IDENT { return 0; }
@@ -1262,20 +1276,21 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
             return;
         }
     }
-    if id == X_WHITE_SPACE {
+    if id == X_WHITE_SPACE || id == X_SPACE_TRIM {
+        var trims: i64 = 0;
         var base = W_NORMAL;
         var mode = W_AUTO;
         var collapse = W_AUTO;
-        if n == 1 && (css_wide(es, t) || css_space_word(es, t) == 0 && css_takes(es, id, cv_kw(t.s))) {
+        if n == 1 && (css_wide(es, t) || id == X_SPACE_TRIM && t.s == W_NONE ||
+            id == X_WHITE_SPACE && css_space_word(es, t) == 0 && css_takes(es, id, cv_kw(t.s))) {
             if t.t != VT_IDENT { return; }
             base = t.s;
         } else {
             // Validate all three components before resetting any longhand.
-            // Trimming stays in the retained declaration for CSSOM.
-            var trims: i64 = 0;
             for i in m..m + n {
                 let v = es.vt[i];
                 let kind = css_space_word(es, v);
+                if kind != 0 && id == X_SPACE_TRIM { return; }
                 if kind == 1 && mode == W_AUTO { mode = v.s; continue; }
                 if kind == 2 && collapse == W_AUTO { collapse = v.s; continue; }
                 if v.t != VT_IDENT { return; }
@@ -1284,9 +1299,13 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
                 trims = trims | bit;
             }
         }
-        css_push(es, id, cv_kw(base), imp);
-        css_push(es, X_WRAP, cv_kw(mode), imp);
-        css_push(es, X_COLLAPSE, cv_kw(collapse), imp);
+        if id == X_WHITE_SPACE {
+            css_push(es, id, cv_kw(base), imp);
+            css_push(es, X_WRAP, cv_kw(mode), imp);
+            css_push(es, X_COLLAPSE, cv_kw(collapse), imp);
+        }
+        let trim = if n == 1 && css_wide(es,t) { cv_kw(base) } else { trim_value(es,trims) };
+        css_push(es, X_SPACE_TRIM, trim, imp);
         return;
     }
     if n == 1 && css_wide(es, t) { css_push(es, id, cv_kw(t.s), imp); return; }
