@@ -124,6 +124,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("input,textarea{background-color:field;border:2px inset #767676;padding:1px 2px;cursor:text}\n");
     b.append("input[type=search i]{box-sizing:border-box}input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i]){font-family:monospace;padding:0 0 0 1px}\n");
     b.append("textarea{white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;padding:2px;border:1px solid #767676;resize:both}\n");
+    b.append("textarea[wrap=off i]{white-space:pre;overflow-wrap:normal}\n");
     b.append("select{box-sizing:border-box;border:1px solid #767676;background-color:buttonface;border-radius:0;white-space:pre}option,optgroup{white-space:nowrap}option{font-weight:normal;padding:0 2px 1px;min-height:1.2em}\n");
     b.append("select:disabled{border-color:rgba(118,118,118,.3)}option:disabled,optgroup:disabled{color:graytext}optgroup{font-weight:bolder}optgroup option{padding-left:20px}select hr{margin:.5em 0 0;border:0}\n");
     b.append("select:is([size],[multiple]) option{min-height:calc(1.2em + 1px)}select:is([size],[multiple]) option:checked{background-color:#cecece;color:#101010}select:is([size],[multiple]):focus option:checked{background-color:#1967d2;color:#fff}select:disabled:is([size],[multiple]) option:checked{color:graytext}\n");

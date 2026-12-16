@@ -3509,7 +3509,8 @@ fn control_line_position(es: Es&, st: i64, lo: i64, n: i64, w: f64, soft: bool, 
     return rtl, width, shift, gaps;
 }
 fn area_wrap(es: Es&, q: const LBox&, w: f64) -> f64 {
-    if says(es, attr_get(es,q.node,W_WRAP), "off") { return -1.0; }
+    let ws = s_kw(es,q.st,X_WHITE_SPACE);
+    if ws == W_NOWRAP || ws == W_PRE || ws == W_BREAKS_NOWRAP || ws == W_SPACES_NOWRAP { return -1.0; }
     return max(0.0, w);
 }
 // Single-line inputs expose their inner editor as the scrollport.

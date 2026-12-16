@@ -1207,6 +1207,28 @@ fn draw_control_line(es: Es&, b: i64, lo: i64, n: i64, offset: i64, x: f64, w: f
     let st = q.st;
     let rtl, width, shift, gaps = control_line_position(es,st,lo,n,w,soft,lo-offset,length,para);
     let at = x + shift;
+    // Paint the marker over the end of the editor's visual line. Keep
+    // the full value for scroll geometry, caret movement and selection.
+    if width > w + 0.02 && es.focus != q.node && nd_sx(es,q.node) == 0.0 {
+        let dots = overflow_mark(es,st);
+        if dots >= 0 {
+            let face = style_face(es,st);
+            let fs = s_fs(es,st);
+            let gap = s_len(es,st,X_LETTER_SPACING,0.0);
+            let mw = mark_width(es,dots,face,fs);
+            let keep, used = overflow_fit(es,face,fs,gap,lo,n,w-mw,rtl,true);
+            let start = if rtl { n-keep } else { 0 };
+            let left = if rtl { at+width-used } else { at };
+            draw_control_run(es,b,lo+start,keep,offset,left,used,y,c,rtl);
+            if dots != NO_MARK {
+                let pos = es.ltext.len;
+                mark_visual(es,dots,rtl);
+                draw_text(es,st,pos,es.ltext.len-pos,if rtl { left-mw } else { left+used },y,c,1.0,0.0);
+                es.ltext.resize(pos);
+            }
+            return;
+        }
+    }
     if gaps.add == 0.0 {
         draw_control_run(es,b,lo,n,offset,at,width,y,c,rtl);
         return;

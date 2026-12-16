@@ -104,6 +104,49 @@ async function checkAccents(browser) {
   } finally { await page.close(); }
 }
 
+async function checkEditors(browser) {
+  const page = await browser.newPage({viewport:{width:180,height:75}});
+  try {
+    const results = [];
+    for (const tag of ['textarea','input']) {
+      await page.setContent(`<!doctype html><style>
+        input,textarea {appearance:none;border:0;padding:0;resize:none;outline:none;
+          font:16px/20px monospace;width:10.5ch;height:40px;overflow:hidden}
+        </style><${tag}></${tag}>`);
+      for (const mode of tag === 'textarea' ? ['nowrap','pre','pre-wrap','off'] : ['nowrap']) {
+        const metrics = await page.evaluate(mode => {
+          const field = document.body.firstElementChild;
+          field.style.whiteSpace = mode === 'off' ? '' : mode;
+          if (mode === 'off') field.wrap = 'off';
+          field.value = 'a'.repeat(49);
+          return [getComputedStyle(field).whiteSpace, field.clientWidth, field.scrollWidth, field.scrollHeight];
+        }, mode);
+        results.push([tag,mode,...metrics]);
+        const paint = async (overflow,value) => {
+          await page.evaluate(([overflow,value]) => {
+            const field = document.body.firstElementChild;
+            field.style.textOverflow = overflow;
+            field.value = value;
+          }, [overflow,value]);
+          return page.screenshot();
+        };
+        const full = 'a'.repeat(49);
+        const clipped = await paint('clip',full);
+        for (const [style,marker] of [['ellipsis','…'],['"[...]"','[...]']]) {
+          const marked = await paint(style,full);
+          const wrapped = mode === 'pre-wrap';
+          assert.equal(marked.equals(clipped),wrapped,`${tag} ${mode} ${style} visibility`);
+          if (!wrapped) {
+            const expected = await paint('clip','a'.repeat(10-marker.length)+marker);
+            assert(marked.equals(expected),`${tag} ${mode} ${style} placement`);
+          }
+        }
+      }
+    }
+    return results;
+  } finally { await page.close(); }
+}
+
 const host = spawn(process.env.KS_HOST || 'out/ks-serve', ['--port','0'], {stdio:['ignore','pipe','inherit']});
 let goose, chrome;
 try {
@@ -123,6 +166,8 @@ try {
   await checkAccents(chrome);
   await checkAccents(goose);
   console.log('Both browsers preserve DOM offsets and match composed and decomposed ink for eight accents in both directions');
+  assert.deepEqual(await checkEditors(goose), await checkEditors(chrome));
+  console.log('Five editor layouts match Chromium in wrapping and scroll sizes, with both markers checked against visible text');
   await checkMarker(goose);
   console.log('The block ellipsis preserves a combining accent');
 } finally {
