@@ -119,6 +119,27 @@ else
   fi
 fi
 
+# Optional software audio codecs. PCM and G.711 also work without this module.
+if [[ "${KS_AUDIO:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists opus; then
+  mkdir -p out/ks-modules
+  read -r -a audio_flags <<< "$(pkg-config --cflags --libs opus)"
+  for entry in AAC:fdk-aac MP3:libmpg123 FLAC:flac VORBIS:vorbis; do
+    if pkg-config --exists "${entry#*:}"; then
+      read -r -a codec_flags <<< "$(pkg-config --cflags --libs "${entry#*:}")"
+      audio_flags+=("-DKS_${entry%:*}" "${codec_flags[@]}")
+    fi
+  done
+  "$cc" -O2 -Wall -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now \
+    src/native/audio.c -o out/ks-modules/audio.so.new "${audio_flags[@]}"
+  mv out/ks-modules/audio.so.new out/ks-modules/audio.so
+else
+  rm -f out/ks-modules/audio.so
+  if [[ "${KS_AUDIO:-auto}" == 1 ]]; then
+    echo 'KS_AUDIO=1 requires Opus development files' >&2
+    exit 1
+  fi
+fi
+
 # Both hosts use the same page engine. Neither links a graphics library.
 # Install the optional software renderer next to the executable that loads it.
 if [[ "${KS_WEBGL2:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists egl glesv2; then

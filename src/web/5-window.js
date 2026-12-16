@@ -2115,6 +2115,8 @@ K.start = (url, html, o) => {
   if (!secure) {
     K.insecure();
     navInsecure();
+    delete G.AudioEncoder;
+    delete G.AudioDecoder;
     delete G.VideoEncoder;
     delete G.VideoDecoder;
   }

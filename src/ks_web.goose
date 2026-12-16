@@ -10,6 +10,7 @@ import ks_sel;
 import es_wasm_run;
 import os;
 
+extern fn ks_audio(args: i64[:], data: const u8[:], description: const u8[:], out: u8[:]) -> i64;
 extern fn ks_codec(args: i64[:], data: const u8[:], out: u8[:]) -> i64;
 extern fn ks_video(id: i64, data: const u8[:], out: u8[:], w: i64, h: i64) -> i64;
 extern fn ks_clock_ticks() -> i64;
@@ -460,6 +461,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "run", 1441);
     web_fn(es, o, "video", 1641);
     web_fn(es, o, "videoCodec", 1642);
+    web_fn(es, o, "audioCodec", 1643);
     web_fn(es, o, "decodeImage", 1474);
     web_fn(es, o, "showImage", 1475);
     web_fn(es, o, "module", 1473);
@@ -2014,22 +2016,38 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         run_microtasks(es);
         return v_undef(), true;
     }
-    if id == 1642 {
+    if id == 1642 || id == 1643 {
         // Session parameters are copied in both directions. The module
         // borrows the input only for this call and owns no script memory.
         var params: i64[12] = [0; 12];
+        if id == 1643 && argc == 0 { return v_int(ks_audio(params[..0], es.bytes[..0], es.bytes[..0], es.itmp[..0])), true; }
         if argc == 0 { return v_int(ks_codec(params[..0], es.bytes[..0], es.itmp[..0])), true; }
         if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_ARRAY { return v_null(), true; }
         for i in min(12, es.objs[a0.r].el_len) { params[i] = el_get(es, a0.r, i).n as! i64; }
+        if id == 1643 && a1.k == VK_NULL { return v_int(ks_audio(params[..], es.bytes[..0], es.bytes[..0], es.itmp[..0])), true; }
         if a1.k == VK_NULL { return v_int(ks_codec(params[..], es.bytes[..0], es.itmp[..0])), true; }
         if a1.k != VK_OBJ || es.objs[a1.r].cls != OC_BUFFER || a2.k != VK_OBJ { return v_null(), true; }
         let input = es.objs[a1.r];
         if input.b <= 0 || input.b > 16777216 { return v_null(), true; }
         let area = min(2048, max(0, params[2])) * min(2048, max(0, params[3]));
-        let capacity = if params[0] < 0 { 6291456 } else { min(4194304, max(input.b, area) * 2 + 65536) };
+        let capacity = if id == 1643 { 262144 } else if params[0] < 0 { 6291456 } else { min(4194304, max(input.b, area) * 2 + 65536) };
         es.itmp.resize(capacity, 0);
-        let got = ks_codec(params[..], es.bytes[input.a..input.a + input.b], es.itmp[..]);
-        if got <= 0 || got > capacity { es.itmp.clear(); return v_null(), true; }
+        var got = 0;
+        if id == 1643 {
+            let desc = arg(es, ab, argc, 3);
+            var start = 0;
+            var size = 0;
+            if desc.k == VK_OBJ && es.objs[desc.r].cls == OC_BUFFER {
+                start = es.objs[desc.r].a;
+                size = es.objs[desc.r].b;
+                if size < 0 || size > 1048576 { es.itmp.clear(); return v_null(), true; }
+            }
+            got = ks_audio(params[..], es.bytes[input.a..input.a + input.b], es.bytes[start..start + size], es.itmp[..]);
+        } else {
+            got = ks_codec(params[..], es.bytes[input.a..input.a + input.b], es.itmp[..]);
+        }
+        // Audio decoders can consume a priming packet without producing PCM.
+        if got < 0 || (got == 0 && id == 1642) || got > capacity { es.itmp.clear(); return v_null(), true; }
         let b = buffer_new(es, 0, a2.r);
         es.bytes.append(es.itmp[..got]);
         es.objs[b].b = got;

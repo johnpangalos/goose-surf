@@ -156,11 +156,13 @@
     return [new videoFrames.VideoFrame(bytes,init)];
   };
   const release = s => {
-    if (s.handle) $.videoCodec([s.op,s.handle,0,0,0,0,0,0],null);
+    if (s.audio) audioCodecs.release(s);
+    else if (s.handle) $.videoCodec([s.op,s.handle,0,0,0,0,0,0],null);
     s.handle = 0;
     s.config = null;
   };
   const cancel = (s,closed,error = new DOMException('Codec reset','AbortError')) => {
+    s.epoch++;
     s.state = closed ? 'closed' : 'unconfigured';
     release(s);
     s.count = 0;
@@ -177,22 +179,36 @@
       s.pending = false;
       const msg = s.queue.shift();
       if (!msg) return;
+      const epoch = s.epoch;
+      const emit = (...args) => {
+        if (s.epoch === epoch) invoke(s.output,...args);
+        return s.epoch === epoch;
+      };
       try {
+        if (s.audio && s.config && (msg.config || msg.resolve)) {
+          audioCodecs.flush(s,emit);
+          if (s.epoch !== epoch) {
+            msg.reject?.(new DOMException('Codec reset','AbortError'));
+            return;
+          }
+        }
         if (msg.config) {
           release(s);
           if (!msg.supported) fail('NotSupportedError','Unsupported codec configuration');
           s.frameIndex = 0;
-          s.op = codecId(msg.config.codec)*(s.encode ? 1 : -1);
+          if (s.audio) audioCodecs.configure(s,msg.config);
+          else s.op = codecId(msg.config.codec)*(s.encode ? 1 : -1);
           s.config = msg.config;
         } else if (msg.resolve) msg.resolve();
         else {
           s.count--;
-          const args = process(s,msg.frame,msg.key);
-          invoke(s.output,...args);
-          fireSimple(s.target,'dequeue');
+          if (s.audio) audioCodecs.process(s,msg.frame,emit);
+          else emit(...process(s,msg.frame,msg.key));
+          if (s.epoch === epoch) fireSimple(s.target,'dequeue');
         }
       } catch (e) {
-        const error = e instanceof DOMException ? e : new DOMException('Invalid video data','EncodingError');
+        const error = e instanceof DOMException ? e : new DOMException('Invalid media data','EncodingError');
+        msg.reject?.(error);
         cancel(s,true,error);
         invoke(s.error,error);
       }
@@ -200,10 +216,11 @@
     },0);
   };
   const enqueue = (s,msg) => { s.queue.push(msg); schedule(s); };
-  const install = (name,encode) => {
+  const install = (name,encode,audio = false) => {
+    const parseConfig = audio ? audioCodecs.parse : parse;
     const get = obj => {
       const s = obj?.[slot];
-      if (!s || s.target !== obj || s.encode !== encode) throw new TypeError('Illegal invocation');
+      if (!s || s.target !== obj || s.encode !== encode || s.audio !== audio) throw new TypeError('Illegal invocation');
       return s;
     };
     const active = (obj,configured = false) => {
@@ -216,24 +233,24 @@
         super();
         const {output,error} = init;
         if (typeof output !== 'function' || typeof error !== 'function') throw new TypeError('Missing callbacks');
-        hide(this,slot,{target:this,output,error,encode,state:'unconfigured',queue:[],count:0,handle:0});
+        hide(this,slot,{target:this,output,error,encode,audio,epoch:0,state:'unconfigured',queue:[],count:0,handle:0});
       }
-      static async isConfigSupported(config) { return parse(config,encode); }
+      static async isConfigSupported(config) { return parseConfig(config,encode); }
       get state() { return get(this).state; }
       get [encode ? 'encodeQueueSize' : 'decodeQueueSize']() { return get(this).count; }
       configure(config) {
-        const msg = parse(config,encode), s = active(this);
+        const msg = parseConfig(config,encode), s = active(this);
         s.state = 'configured';
         s.orientation = null;
         s.needKey = true;
         enqueue(s,msg);
       }
       [encode ? 'encode' : 'decode'](input,options = {}) {
-        const f = state(input,encode ? 'VideoFrame' : 'EncodedVideoChunk');
+        const f = state(input,audio ? (encode ? 'AudioData' : 'EncodedAudioChunk') : (encode ? 'VideoFrame' : 'EncodedVideoChunk'));
         if (!f.bytes) throw new TypeError('Closed input');
-        const key = encode ? !!options?.keyFrame : f.type === 'key';
+        const key = encode ? audio || !!options?.keyFrame : f.type === 'key';
         const s = active(this,true);
-        if (encode) {
+        if (encode && !audio) {
           if (s.orientation && (s.orientation.rotation !== f.rotation || s.orientation.flip !== f.flip))
             fail('DataError','Frame orientation changed');
           s.orientation = {rotation:f.rotation,flip:f.flip};
@@ -255,6 +272,8 @@
     tag(C,name);
     onHandlers(C.prototype,['dequeue']);
   };
+  install('AudioEncoder',true,true);
+  install('AudioDecoder',false,true);
   install('VideoEncoder',true);
   install('VideoDecoder',false);
 })();

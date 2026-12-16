@@ -27,6 +27,11 @@ int64_t ks_brotli(Bytes input, Bytes output) { (void)input; (void)output; return
 #endif
 
 typedef struct { int64_t *data; int64_t len; } CodecArgs;
+static int64_t (*audio_codec)(CodecArgs, Bytes, Bytes, Bytes);
+int64_t ks_audio(CodecArgs args, Bytes input, Bytes desc, Bytes output) {
+  return audio_codec ? audio_codec(args, input, desc, output) : (args.len ? -1 : 0);
+}
+
 static int64_t (*video_codec)(CodecArgs, Bytes, Bytes);
 int64_t ks_codec(CodecArgs args, Bytes input, Bytes output) {
   return video_codec ? video_codec(args, input, output) : 0;
@@ -455,13 +460,16 @@ static void listen_at(char *path) {
 
 /* Resolve only the installed sibling module, before file access is
    restricted. No page data or decoding state exists at this point. */
-static void video_module(void) {
+static void codec_modules(void) {
   char path[PATH_MAX];
   ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
   if (n <= 0 || n >= (ssize_t)sizeof path - 1) return;
   path[n] = 0;
   char *end = strrchr(path, '/');
   if (!end || (size_t)(end - path) + sizeof "/ks-modules/video.so" > sizeof path) return;
+  strcpy(end, "/ks-modules/audio.so");
+  void *audio = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (audio) audio_codec = dlsym(audio, "ks_audio_codec");
   strcpy(end, "/ks-modules/video.so");
   void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
   if (lib) {
@@ -471,7 +479,7 @@ static void video_module(void) {
 }
 
 __attribute__((constructor)) static void begin(int argc, char **argv) {
-  video_module();
+  codec_modules();
   assets_dir = argc > 1 ? argv[argc - 1] : ".";
   if (argc == 4 && !strcmp(argv[1], "--from")) listen_at(argv[2]);
   else confine(assets_dir);
