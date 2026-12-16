@@ -25,10 +25,35 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `7795303` passed **2,760 of 2,808** selected web
-platform tests. All file outcomes matched `709abb4`. The changes at
-`0443b9b` added four passing assertions in two files. The [case list](docs/rendering-checks.tsv)
-maps the outstanding cases to their GitHub issues.
+The source build at `5957372` passed **2,764 of 2,808** selected web
+platform tests. Four files started passing since `7795303` and none
+stopped passing. The [case list](docs/rendering-checks.tsv) maps each
+remaining case to its GitHub issue.
+
+- [Positioning](https://github.com/mewhhaha/goose-surf/issues/40) passed
+  **274 of 274** files at `6f62365`. When a block interrupts an inline
+  across columns, the outer text fragments now determine the containing
+  block. Clicks in the gutter miss the element, including after a resize
+  or a direction change. All 144 vertical positions still matched Chromium.
+  Four of 32 additional combinations differed when a third column formed
+  in vertical writing. Chromium extended the first piece 20 px past the
+  column edge when the positioned child came last. The original issue
+  covers 32 files, including one CSSOM View case. Of those, 31 passed.
+  The tentative subpixel test expects vertical scrolling even though the
+  container has auto height and its child fits. It also expects 44.9 px
+  horizontally. Goose returns 44.90625 px and Chromium returns 45 px.
+- [Lists](https://github.com/mewhhaha/goose-surf/issues/47) passed **183
+  of 184** files at `a4f3296`. Closing borders now stay on the line before
+  a soft break. Measuring and placing inline edges on the same 1/64 px
+  boundary cleared the inline list and bidirectional marker references.
+- [Grid](https://github.com/mewhhaha/goose-surf/issues/37) passed **877 of
+  888** files. The [geometry suite](test-engine-grid.mjs) compares
+  `self-start` and `self-end` in five writing modes with both directions
+  on the container and child. **200 of 200** item rectangles matched
+  Chromium, up from 120. In `grid-item-mixed-baseline-001.html` both
+  browsers place the horizontal right-to-left item at x = 3 px and the
+  reference places it at 60 px. Goose previously used 73 px. The file
+  still fails and the pixel difference rose from 528 to 1,584.
 
 Six anonymous table cases now match their reference images byte for byte.
 Rounding each cell's intrinsic width up to 1/64 px had shifted later glyphs
@@ -42,29 +67,29 @@ A separate paired check of the scripted 500-row workload measured
 The middle halves overlapped at 12.08–12.81 ms and 11.89–12.94 ms.
 These timings support no clear speed change.
 
-The net gain since `ffafadf` is 39 files, including Grid fragmentation,
+The net gain since `ffafadf` is 43 files, including Grid fragmentation,
 font-relative clips, SVG filters and SVG interfaces.
 
-The table tracks 131 files across six Goose builds through `709abb4`.
-The other 2,677 files passed on all six builds. Since `8256e85` (2,679 passes),
-82 files started passing, including eight table tests where the runner
+The table tracks 131 files across eight Goose builds through `5957372`.
+The other 2,677 files passed on all eight builds. Since `8256e85` (2,679 passes),
+86 files started passing, including eight table tests where the runner
 now checks a second permitted reference at the same pixel thresholds.
 One file stopped passing. Goose and Chromium 159 resume the outer counter
 at 3 in `counter-list-item-2.html`, while the reference expects 2.2.
 
-**48 files remain** across 17 trackers. There were 44 failures, three
+**44 files remain** across 16 trackers. There were 40 failures, three
 errors and one timeout. The largest groups are print
 ([#44](https://github.com/mewhhaha/goose-surf/issues/44), 14), Grid
 ([#36](https://github.com/mewhhaha/goose-surf/issues/36) and
 [#37](https://github.com/mewhhaha/goose-surf/issues/37), 11) and CSSOM,
 syntax and Typed OM ([#52](https://github.com/mewhhaha/goose-surf/issues/52), 5).
 
-Chromium 159 passed one of those 48 files in the same runner. In
+Chromium 159 passed one of those 44 files in the same runner. In
 `tab-size-inheritance-001.html`, both engines put the square 50 px
 from the left edge of the text block. Puppeteer's Chromium used Liberation
 Mono and placed it one pixel higher. Playwright's Chromium and Goose used
 Noto Sans Mono and matched on baseline, line height and tab advance at
-11 font sizes. All 48 files remain in the totals. A shared failure can
+11 font sizes. All 44 files remain in the totals. A shared failure can
 have different causes in each browser.
 
 - The three errors occur in the pinned tests. A missing comma joins two
@@ -91,8 +116,9 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native build passed 274 Playwright feature checks. At `0443b9b`, all
-28 rendering suites passed against Chromium, including 41 Grid fixtures. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
+The native build passed 275 Playwright feature checks. All 28 rendering
+suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
+all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
 
 The SVG interface check went from 1,423 to **1,685 of 1,685** assertions.
@@ -684,9 +710,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `7795303` the scripted 500-row page took **13.74 ms** and
-**23.91 MiB** of browser-tree PSS. Goose Surf was fastest on **21 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
+At `5957372` the scripted 500-row page took **12.86 ms** and
+**23.83 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -761,13 +787,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `7795303` was measured on 2026-12-16.
+Goose Surf `5957372` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 1.7 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 2.4 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.16 ms | 4.08 ms | 28.76 MiB |
+| Goose Surf | 179 | 60.05 | 18.10 ms | 3.81 ms | 28.95 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -803,7 +829,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `7795303` includes the engine, native host,
+for each browser. Goose Surf `5957372` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
