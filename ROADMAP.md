@@ -25,9 +25,9 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `0443b9b` passed **2,760 of 2,808** selected web
-platform tests. All file outcomes matched `709abb4`, with four more
-individual assertions passing in two files. The [case list](docs/rendering-checks.tsv)
+The source build at `7795303` passed **2,760 of 2,808** selected web
+platform tests. All file outcomes matched `709abb4`. The changes at
+`0443b9b` added four passing assertions in two files. The [case list](docs/rendering-checks.tsv)
 maps the outstanding cases to their GitHub issues.
 
 Six anonymous table cases now match their reference images byte for byte.
@@ -91,8 +91,8 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native build passed 273 Playwright feature checks and all 28 rendering
-suites against Chromium, including 41 Grid fixtures. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
+The native build passed 274 Playwright feature checks. At `0443b9b`, all
+28 rendering suites passed against Chromium, including 41 Grid fixtures. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
 
 The SVG interface check went from 1,423 to **1,685 of 1,685** assertions.
@@ -159,7 +159,7 @@ These measurements are separate from the 2,808-file score above.
 | Browser | Matching page counts | All pages pixel-identical to reference | Expected mismatch |
 |---|---:|---:|---:|
 | Goose Surf `163d648` | 11/15 | 0/15 | Unmeasured |
-| Goose Surf `709abb4` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `7795303` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -170,10 +170,21 @@ their separate PDF checks.
 
 Goose now chooses breaks during layout and repeats table headers and
 footers. In Chromium, the four table references and one transform
-reference had pixel differences. The print commands specify 5 × 3 inch
-or Letter paper with half-inch margins, or 400 px square paper with
-zero margins. These checks leave automatic CSS page sizing, general
-nested fragmentation and selection of outlined font glyphs unverified.
+reference had pixel differences. The control specifies 5 × 3 inch or Letter paper with
+half-inch margins, or 400 px square paper with zero margins.
+
+When a fixture declares its own paper size, the diagnostic prints it
+again with `preferCSSPageSize: true` and no API dimensions or margins.
+In both browsers, all 62 page images from 24 CSS-sized PDFs matched
+their own explicit-paper controls byte for byte. Goose also reproduced
+all 83 page images from its previous explicit-paper run. The `cssPaper`
+feature check covers direct and streamed output, CSS variables in
+print rules, fixed paper and recovery after invalid margins.
+
+The source build resolves unqualified `@page` rules. Named pages,
+page selectors such as `:first` and margin boxes remain open. Rounding
+can move scaled content by a pixel at 96 dpi. General nested fragmentation
+and selection of outlined font glyphs remain unverified.
 
 With the native build, the pinned WPT checkout, Playwright and Poppler's
 `pdftoppm` installed, run the following. Omit `CHROMIUM` to check Goose alone.
@@ -673,9 +684,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `0443b9b` the scripted 500-row page took **12.87 ms** and
-**23.86 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `7795303` the scripted 500-row page took **13.74 ms** and
+**23.91 MiB** of browser-tree PSS. Goose Surf was fastest on **21 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -750,13 +761,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `0443b9b` was measured on 2026-12-15.
+Goose Surf `7795303` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 2.0 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 1.7 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.10 ms | 3.72 ms | 28.83 MiB |
+| Goose Surf | 179 | 60.06 | 18.16 ms | 4.08 ms | 28.76 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -792,16 +803,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `0443b9b` includes the engine, native host,
+for each browser. Goose Surf `7795303` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.78 | 280.23 | 272.49 |
-| With libraries linked to the executables | 30.93 | 298.49 | 275.45 |
-| With service libraries too | 82.46 | 298.49 | 275.45 |
+| Browser runtime | 12.79 | 280.23 | 272.49 |
+| With libraries linked to the executables | 30.94 | 298.49 | 275.45 |
+| With service libraries too | 82.47 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
