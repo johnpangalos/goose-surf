@@ -1,108 +1,207 @@
-path	group	727131a geometry	bca225a	Chromium 159	tracker
-/svg/animations/accumulate-values-width-animation.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/additive-color-precision-animation.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/additive-from-to-width-animation.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/additive-type-by-animation.html	geometry	FAIL	FAIL	PASS	#60
-/svg/animations/additive-values-width-animation.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animVal-basics.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-calcMode-spline-by.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-calcMode-spline-from-by.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-calcMode-spline-from-to.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-calcMode-spline-to.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-calcMode-spline-values.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-color-calcMode-discrete.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/animate-color-fill-currentColor.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/animate-color-fill-from-by.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/animate-color-transparent.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/animate-currentColor.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/animate-currentcolor-in-visited-link.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/animate-elem-02-t-drt.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-elem-14-t-drt.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-elem-15-t-drt.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-elem-16-t-drt.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-elem-17-t-drt.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-elem-18-t-drt.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-elem-19-t-drt.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-end-attribute-numeric-precision.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-fill-freeze-with-repeatDur.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-from-to-keyTimes.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-insert-begin.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-insert-no-begin.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-keySplines.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-number-calcMode-discrete-keyTimes.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-number-calcMode-discrete.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-reset-freeze.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/animate-stop-currentcolor-ci.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/animate-stop-currentcolor-escaped.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/animate-stop-currentcolor.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/attributeTypes.html	both	FAIL	PASS	PASS	#60
-/svg/animations/change-css-property-while-animating-fill-freeze.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/change-css-property-while-animating-fill-remove.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/change-target-while-animating-SVG-property.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/event-listeners.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/force-use-shadow-tree-recreation-while-animating.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/multiple-animations-ending.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/multiple-animations-fill-freeze.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/multiple-begin-additive-animation.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/pause-and-seek-before-begin.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/reinserting-svg-into-document.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/remove-animation-element-while-animation-is-running.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/repeatcount-attribute-mutation.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/scripted/SVGAnimationElement-getStartTime.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/scripted/keytimes-attribute-trailing-semi.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/scripted/paced-value-animation-overwrites-keyTimes.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/scripted/smil-values-empty-segments.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/seeking-events-1.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/seeking-events-2.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/seeking-events-3.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/seeking-events-4.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/seeking-events-5.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/seeking-events-6.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/seeking-events-7.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/seeking-events-8.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/set-target-inserted-after-animation.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/short-simple-duration-and-fractional-repeatcount.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/single-values-animation.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/smil-clock-value-large-hours.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/smil-clock-value-parsing.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svgcolor-animation-invalid-value-1.html	paint and timing	-	PASS	PASS	#58
-/svg/animations/svglength-additive-by-1.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-by-2.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-by-3.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-by-4.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-by-6.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-by-7.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-by-8.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-from-by-1.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-from-by-2.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-from-by-3.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-additive-from-by-4.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-LengthModeHeight.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-LengthModeOther.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-LengthModeWidth.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-1.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-2.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-3.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-4.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-5.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-6.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-7.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-8.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-invalid-value-9.html	geometry	PASS	PASS	PASS	#60
-/svg/animations/svglength-animation-number-to-number.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-px-to-cm.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-px-to-ems.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-px-to-in.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-px-to-number.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-px-to-pc.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-px-to-pt.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-px-to-px.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-unitType.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglength-animation-values.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglengthlist-animation-1.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglengthlist-animation-2.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglengthlist-animation-3.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglengthlist-animation-4.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglengthlist-animation-5.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/svglengthlist-animation-percentage.html	geometry	FAIL	PASS	PASS	#60
-/svg/animations/syncbase-remove-add-while-running.html	geometry	FAIL	PASS	PASS	#60
+path	group	727131a geometry	bca225a	f0eb5a0	Chromium 159	tracker
+/svg/animations/accumulate-values-width-animation.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/additive-color-precision-animation.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/additive-from-to-width-animation.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/additive-type-by-animation.html	geometry	FAIL	FAIL	FAIL	PASS	#60
+/svg/animations/additive-values-width-animation.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animVal-basics.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-calcMode-spline-by.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-calcMode-spline-from-by.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-calcMode-spline-from-to.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-calcMode-spline-to.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-calcMode-spline-values.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-color-calcMode-discrete.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animate-color-fill-currentColor.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animate-color-fill-from-by.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animate-color-transparent.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animate-currentColor.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animate-currentcolor-in-visited-link.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animate-elem-02-t-drt.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-elem-14-t-drt.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-elem-15-t-drt.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-elem-16-t-drt.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-elem-17-t-drt.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-elem-18-t-drt.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-elem-19-t-drt.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-end-attribute-numeric-precision.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-fill-freeze-with-repeatDur.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-from-to-keyTimes.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-gradient-transform.html	transforms	-	FAIL	FAIL	PASS	#60
+/svg/animations/animate-insert-begin.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-insert-no-begin.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-keySplines.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-marker-orient-from-angle-to-angle.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/animate-marker-orient-from-angle-to-auto.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/animate-marker-orient-from-auto-to-auto-start-reverse.html	orientation	-	FAIL	PASS	FAIL	#60
+/svg/animations/animate-marker-orient-to-angle.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/animate-number-calcMode-discrete-keyTimes.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-number-calcMode-discrete.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-path-additive-sum-both-empty-over-base.tentative.html	additive types	-	PASS	PASS	PASS	#60
+/svg/animations/animate-path-by-animation-additive-mismatch.tentative.html	additive types	-	PASS	PASS	PASS	#60
+/svg/animations/animate-path-by-animation-additive.tentative.html	additive types	-	PASS	PASS	PASS	#60
+/svg/animations/animate-path-from-to-animation-additive.tentative.html	additive types	-	PASS	PASS	PASS	#60
+/svg/animations/animate-reset-freeze.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/animate-stop-currentcolor-ci.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animate-stop-currentcolor-escaped.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animate-stop-currentcolor.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/animateMotion-base.html	motion paths	-	FAIL	FAIL	FAIL	#58
+/svg/animations/animateMotion-calcMode-discrete-accumulate.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-calcMode-discrete-from-to-trailing-junk.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-calcMode-discrete-from-to.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-calcMode-discrete-keyPoints.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-calcMode-discrete-keyTimes.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-calcMode-discrete-path-curves.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-calcMode-discrete-path.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-calcMode-discrete-values.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-circle.html	motion paths	-	FAIL	FAIL	FAIL	#58
+/svg/animations/animateMotion-display-none.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-ellipse.html	motion paths	-	FAIL	FAIL	FAIL	#58
+/svg/animations/animateMotion-fill-freeze.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-fill-remove.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-from-to-rotate-auto-horizontal.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-from-to-rotate-auto-no-motion.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-from-to-rotate-auto.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-keyPoints-001.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-keyPoints-002.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-line.html	motion paths	-	FAIL	FAIL	FAIL	#58
+/svg/animations/animateMotion-mpath.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-multiple.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-path-moveto-only.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-path-zero-length-subpaths.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateMotion-rect.html	motion paths	-	FAIL	FAIL	FAIL	#58
+/svg/animations/animateMotion-rotate-angle.html	motion paths	-	FAIL	FAIL	FAIL	#58
+/svg/animations/animateMotion-spline-invalid-keyTimes.html	motion paths	-	PASS	PASS	PASS	#58
+/svg/animations/animateMotion-still.html	motion paths	-	FAIL	FAIL	PASS	#58
+/svg/animations/animateTransform-pattern-transform.html	transforms	-	FAIL	FAIL	PASS	#60
+/svg/animations/attributeTypes.html	both	FAIL	PASS	PASS	PASS	#60
+/svg/animations/change-css-property-while-animating-fill-freeze.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/change-css-property-while-animating-fill-remove.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/change-target-while-animating-SVG-property.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/correct-events-for-short-animations-with-syncbases.html	timing dependencies	-	TIMEOUT	TIMEOUT	PASS	#58
+/svg/animations/cyclic-syncbase-2.html	timing dependencies	-	PASS	PASS	PASS	#58
+/svg/animations/cyclic-syncbase-events.html	timing dependencies	-	PASS	PASS	PASS	#58
+/svg/animations/cyclic-syncbase.html	timing dependencies	-	FAIL	FAIL	PASS	#58
+/svg/animations/dependent-begin-on-syncbase.html	timing dependencies	-	PASS	PASS	PASS	#58
+/svg/animations/dependent-end-on-syncbase.html	timing dependencies	-	FAIL	FAIL	PASS	#58
+/svg/animations/event-listeners.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/force-use-shadow-tree-recreation-while-animating.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/multiple-animations-ending.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/multiple-animations-fill-freeze.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/multiple-begin-additive-animation.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/non-additive-type-by-animation.html	additive types	-	PASS	PASS	PASS	#60
+/svg/animations/non-additive-type-from-by-animation.html	additive types	-	PASS	PASS	PASS	#60
+/svg/animations/pause-and-seek-before-begin.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/reinserting-svg-into-document.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/remove-animation-element-while-animation-is-running.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/repeatcount-attribute-mutation.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/scripted/SVGAnimationElement-getStartTime.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/scripted/keytimes-attribute-trailing-semi.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/scripted/paced-value-animation-overwrites-keyTimes.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/scripted/smil-values-empty-segments.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/seeking-events-1.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/seeking-events-2.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/seeking-events-3.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/seeking-events-4.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/seeking-events-5.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/seeking-events-6.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/seeking-events-7.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/seeking-events-8.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/set-target-inserted-after-animation.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/short-simple-duration-and-fractional-repeatcount.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/single-values-animation.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/smil-clock-value-large-hours.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/smil-clock-value-parsing.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svgangle-animation-deg-to-grad.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/svgangle-animation-deg-to-rad.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/svgangle-animation-grad-to-deg.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/svgangle-animation-grad-to-rad.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/svgangle-animation-rad-to-deg.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/svgangle-animation-rad-to-grad.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/animations/svgangle-animation-unitType.html	orientation	-	FAIL	PASS	FAIL	#60
+/svg/animations/svgcolor-animation-invalid-value-1.html	paint and timing	-	PASS	PASS	PASS	#58
+/svg/animations/svglength-additive-by-1.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-by-2.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-by-3.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-by-4.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-by-6.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-by-7.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-by-8.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-from-by-1.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-from-by-2.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-from-by-3.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-additive-from-by-4.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-LengthModeHeight.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-LengthModeOther.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-LengthModeWidth.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-1.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-2.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-3.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-4.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-5.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-6.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-7.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-8.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-invalid-value-9.html	geometry	PASS	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-number-to-number.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-px-to-cm.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-px-to-ems.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-px-to-in.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-px-to-number.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-px-to-pc.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-px-to-pt.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-px-to-px.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-unitType.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglength-animation-values.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglengthlist-animation-1.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglengthlist-animation-2.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglengthlist-animation-3.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglengthlist-animation-4.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglengthlist-animation-5.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svglengthlist-animation-percentage.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/svgpointlist-animation-1.html	point lists	-	FAIL	FAIL	PASS	#60
+/svg/animations/svgpointlist-animation-2.html	point lists	-	FAIL	FAIL	PASS	#60
+/svg/animations/svgpointlist-animation-invalid-value-1.html	point lists	-	PASS	PASS	PASS	#60
+/svg/animations/svgpointlist-animation-invalid-value-2.html	point lists	-	PASS	PASS	PASS	#60
+/svg/animations/svgpointlist-animation-invalid-value-3.html	point lists	-	PASS	PASS	PASS	#60
+/svg/animations/svgtransform-animation-1.html	transforms	-	FAIL	FAIL	PASS	#60
+/svg/animations/svgtransform-animation-discrete.html	transforms	-	FAIL	FAIL	PASS	#60
+/svg/animations/svgtransformlist-animation-invalid-value-1.html	transforms	-	PASS	PASS	PASS	#60
+/svg/animations/svgtransformlist-animation-invalid-value-2.html	transforms	-	PASS	PASS	PASS	#60
+/svg/animations/svgtransformlist-animation-invalid-value-3.html	transforms	-	PASS	PASS	PASS	#60
+/svg/animations/syncbase-escaped-dots.html	timing dependencies	-	TIMEOUT	TIMEOUT	PASS	#58
+/svg/animations/syncbase-offset-overflow.html	timing dependencies	-	FAIL	FAIL	FAIL	#58
+/svg/animations/syncbase-remove-add-while-running.html	geometry	FAIL	PASS	PASS	PASS	#60
+/svg/animations/syncbases-with-tangled-dependencies.html	timing dependencies	-	PASS	PASS	PASS	#58
+/svg/types/scripted/SVGAngle-valueAsString.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGAnimatedAngle-initial-values.html	orientation	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGAnimatedAngle.html	orientation	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGAnimatedEnumeration-SVGMarkerElement.html	orientation	-	FAIL	PASS	FAIL	#60
+/svg/types/scripted/SVGAnimatedLength-initial-values.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGAnimatedLength.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGAnimatedLengthList.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGGeometryElement.getTotalLength-02.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength-cap.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-ch.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-convertToSpecifiedUnits-font-change.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength-convertToSpecifiedUnits-non-px-source.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength-convertToSpecifiedUnits-percentage-directionality.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength-convertToSpecifiedUnits-readonly.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength-convertToSpecifiedUnits-reserialization.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength-ex.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-ic.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-invalid-value-initial-value.html	lengths	-	FAIL	PASS	FAIL	#60
+/svg/types/scripted/SVGLength-invalid-value-no-throw.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength-lh.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-px-with-context.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength-px.html	lengths	-	FAIL	PASS	FAIL	#60
+/svg/types/scripted/SVGLength-rem.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-rlh.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-value-setter-font-change.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-viewport.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLength-zoom.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLength.html	lengths	-	FAIL	PASS	PASS	#60
+/svg/types/scripted/SVGLengthList-appendItem.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLengthList-appendItemFromClearedList.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLengthList-basics.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGLengthList-getItem.html	lengths	-	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGPathElement.getTotalLength-01.html	lengths	-	PASS	PASS	PASS	#60

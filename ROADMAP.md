@@ -137,12 +137,27 @@ paused SVG clock. Enclosure checks use bounding boxes. A shadow animation
 copies the source timing and effect when created and does not mirror later
 changes.
 
-**Declarative SVG animation** now passes **106 of 107** additional
-[files](docs/svg-animation-checks.tsv) at `bca225a`. Chromium 159 passed
-all 107. These files are outside the 2,808 above. The geometry group rose
-from 9 to 80 of 81 with no lost passes. All 27 paint and timing files
-passed. One file belongs to both groups. A dash in the earlier column
-means the geometry baseline did not include that file.
+**SVG animation and length APIs** passed **167 of 206** additional
+[files](docs/svg-animation-checks.tsv) at `f0eb5a0`, up from 140 at
+`bca225a` with no lost passes. These files are outside the 2,808 above.
+Chromium 159 passed 194. Both engines passed 162. Goose alone passed
+five and Chromium alone passed 32. Seven failed in both.
+
+| Group | `bca225a` | `f0eb5a0` | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| Geometry, paint and timing | 106/107 | 106/107 | 107/107 |
+| Marker orientation and angles | 1/15 | 15/15 | 12/15 |
+| Lengths | 16/29 | 29/29 | 27/29 |
+| Motion paths | 1/28 | 1/28 | 22/28 |
+| Timing dependencies | 4/9 | 4/9 | 8/9 |
+| Transforms | 3/7 | 3/7 | 7/7 |
+| Point lists | 3/5 | 3/5 | 5/5 |
+| Other additive types | 6/6 | 6/6 | 6/6 |
+
+The original geometry selection rose from 9 to 80 of 81. All 27 paint
+and timing files passed. One file belongs to both groups and counts once
+in the first row. A dash in the earliest column of the case list means
+the file was outside that geometry baseline.
 
 The SVG clock drives lengths, text positions, class selectors and paint
 through repeats, pauses and backward seeks. The feature checks compare
@@ -150,13 +165,23 @@ glyph positions, hit targets, captured pixels and underlying style with
 Chromium. A live check ran two 250 ms iterations. Both browsers
 delivered a repeat event followed by an end event and froze at x = 100.
 
-The remaining file, `additive-type-by-animation.html`, first diverges at
-the marker angle. Goose reported 0° where the test expects −22.5°.
-The same file checks filter parameters, points, view boxes and transforms
-([#60](https://github.com/mewhhaha/goose-surf/issues/60)). Path motion,
-transform animation and timing dependencies beyond direct begin and end
-references still need work
+Marker angles now reflect the authored orientation, including unit
+conversions during playback. Lengths use the CSS font and viewport
+metrics. Negative dimensions retain the written attribute and fall back
+to the element's default length. Chromium disagreed with the pinned tests
+on two auto-start-reverse cases, angle unit changes, detached lengths
+and invalid dimensions. These API checks do not verify marker pixels.
+
+In `additive-type-by-animation.html` the marker angle now passes.
+The first mismatch moved to the convolution filter divisor, which
+stayed at 37.5 instead of reaching 28.75. The file also checks points,
+view boxes and transforms
+([#60](https://github.com/mewhhaha/goose-surf/issues/60)).
+Motion paths account for 27 of the remaining 39 files
 ([#58](https://github.com/mewhhaha/goose-surf/issues/58)).
+The 69 pinned SVG and presentation attribute files kept their results
+at `f0eb5a0`. The two SVG rendering suites and seven SVG feature checks
+also passed on the rebuilt engine.
 
 To reproduce the extra selection with the pinned WPT checkout, set
 `CHROMIUM` to the Chromium executable and run
@@ -1089,8 +1114,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `bca225a` the scripted 500-row page took **13.46 ms** and
-**25.00 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+At `f0eb5a0` the scripted 500-row page took **13.12 ms** and
+**24.87 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1166,13 +1191,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `bca225a` was measured on 2026-12-16.
+Goose Surf `f0eb5a0` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 6.5 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 1.5 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.15 ms | 3.94 ms | 29.73 MiB |
+| Goose Surf | 179 | 60.05 | 18.17 ms | 3.96 ms | 29.84 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -1208,7 +1233,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `bca225a` includes the engine, native host,
+for each browser. Goose Surf `f0eb5a0` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
