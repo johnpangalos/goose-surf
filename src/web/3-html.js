@@ -673,29 +673,34 @@ const indexOf = n => { let i = 0, p = $.prev(n); while (p) { i++; p = $.prev(p);
 const cmpPoint = (a, ao, b, bo) => { if (a === b) return ao < bo ? -1 : ao > bo ? 1 : 0; const o = $.order(a, b); if (o === -1 && $.contains(a, b)) { let c = b; while ($.parent(c) !== a) c = $.parent(c); return indexOf(c) < ao ? 1 : -1; } if (o === 1 && $.contains(b, a)) { let c = a; while ($.parent(c) !== b) c = $.parent(c); return indexOf(c) < bo ? -1 : 1; } return o; };
 const rangesRemove = (node, parent) => {
   let i = -1;
-  const pRoot = $.root(parent);
-  const holdsWhole = n => { for (; n; n = $.hostOf($.root(n))) { if ($.contains(node, n)) return true; if ($.kind($.root(n)) !== 11) return false; } return false; };
-  for (const r of ranges) {
+  const holdsWhole = n => {
+    while (n) {
+      if ($.contains(node, n)) return true;
+      const root = $.root(n);
+      if ($.kind(root) !== 11) break;
+      n = $.hostOf(root);
+    }
+    return false;
+  };
+  // A command can create many live ranges before the next collection.
+  // Avoid allocating an iterator result for each range on every mutation.
+  for (let k = 0; k < ranges.length; k++) {
+    const r = ranges[k];
     if (r.control !== undefined) {
       if (r.control && holdsWhole(r.control)) disconnectValueRange(r);
       continue;
     }
-    const sc = r.sc;
-    if (sc === parent) { if (i < 0) i = indexOf(node); if (r.so > i) r.so--; }
-    else {
-      const sr = $.root(sc);
-      if ((sr === pRoot || (r.whole && $.kind(sr) === 11)) && (r.whole ? holdsWhole(sc) : $.contains(node, sc))) {
-        if (i < 0) i = indexOf(node); r.sc = parent; r.so = i;
-      }
-    }
-    const ec = r.ec;
-    if (ec === parent) { if (i < 0) i = indexOf(node); if (r.eo > i) r.eo--; }
-    else {
-      const er = $.root(ec);
-      if ((er === pRoot || (r.whole && $.kind(er) === 11)) && (r.whole ? holdsWhole(ec) : $.contains(node, ec))) {
-        if (i < 0) i = indexOf(node); r.ec = parent; r.eo = i;
-      }
-    }
+    // Ordinary containment already stops at a shadow root. Only composed
+    // selection endpoints and control ranges follow the host chain.
+    const sc = r.sc, ec = r.ec;
+    const startInside = sc !== parent && (r.whole ? holdsWhole(sc) : $.contains(node, sc));
+    const endInside = sc === ec ? startInside : ec !== parent && (r.whole ? holdsWhole(ec) : $.contains(node, ec));
+    if (sc !== parent && ec !== parent && !startInside && !endInside) continue;
+    if (i < 0) i = indexOf(node);
+    if (startInside) { r.sc = parent; r.so = i; }
+    else if (sc === parent && r.so > i) r.so--;
+    if (endInside) { r.ec = parent; r.eo = i; }
+    else if (ec === parent && r.eo > i) r.eo--;
   }
   for (const w of iterators) {
     if (node === w.root || !$.contains(w.root, node)) continue;
@@ -715,16 +720,24 @@ const adjustIterator = (position, root, node, parent) => {
   if (!p) p = parent; else while ($.last(p)) p = $.last(p);
   position.at = p;
 };
-const rangesInsert = (parent, i, count) => { for (const r of ranges) { if (r.sc === parent && r.so > i) r.so += count; if (r.ec === parent && r.eo > i) r.eo += count; } };
+const rangesInsert = (parent, i, count) => {
+  for (let k = 0; k < ranges.length; k++) {
+    const r = ranges[k];
+    if (r.sc === parent && r.so > i) r.so += count;
+    if (r.ec === parent && r.eo > i) r.eo += count;
+  }
+};
 const rangesReplace = (n, o, c, len) => {
-  for (const r of ranges) {
+  for (let k = 0; k < ranges.length; k++) {
+    const r = ranges[k];
     if (r.sc === n) { if (r.so > o && r.so <= o + c) r.so = o; else if (r.so > o + c) r.so += len - c; }
     if (r.ec === n) { if (r.eo > o && r.eo <= o + c) r.eo = o; else if (r.eo > o + c) r.eo += len - c; }
   }
 };
 const rangesSplit = (n, t, o, p) => {
   const i = indexOf(n);
-  for (const r of ranges) {
+  for (let k = 0; k < ranges.length; k++) {
+    const r = ranges[k];
     if (r.sc === n && r.so > o) { r.sc = t; r.so -= o; }
     if (r.ec === n && r.eo > o) { r.ec = t; r.eo -= o; }
     if (r.sc === p && r.so === i + 1) r.so++;
@@ -735,7 +748,8 @@ const rangesSplit = (n, t, o, p) => {
 const rangesMerge = (m, c, len) => {
   if (!ranges.length) return;
   const p = $.parent(m), i = indexOf(m);
-  for (const r of ranges) {
+  for (let k = 0; k < ranges.length; k++) {
+    const r = ranges[k];
     if (r.sc === m) { r.sc = c; r.so += len; } else if (r.sc === p && r.so === i) { r.sc = c; r.so = len; }
     if (r.ec === m) { r.ec = c; r.eo += len; } else if (r.ec === p && r.eo === i) { r.ec = c; r.eo = len; }
   }

@@ -1502,16 +1502,16 @@ function wrap(nodeList, siblingCriteria, newParentInstructions) {
         newParentInstructions = function() { return null };
     }
 
+    // A previous wrap can consume the trailing br from a later group.
+    // Avoid measuring a detached break or querying an empty group.
+    if (!nodeList.length || !nodeList[0].parentNode) {
+        return null;
+    }
+
     // "If every member of node list is invisible, and none is a br, return
     // null and abort these steps."
     if (nodeList.every(isInvisible)
     && !nodeList.some(function(node) { return isHtmlElement(node, "br") })) {
-        return null;
-    }
-
-    // "If node list's first member's parent is null, return null and abort
-    // these steps."
-    if (!nodeList[0].parentNode) {
         return null;
     }
 
@@ -2084,22 +2084,14 @@ function isSimpleModifiableElement(node) {
     // "text-decoration", which is set to "line-through" or "underline" or
     // "overline" or "none"."
     //
-    // The weird extra node.style.length check is for Firefox, which as of
-    // 8.0a2 has annoying and weird behavior here.
+    // A single text-decoration shorthand expands to four longhands.
+    // Only merge wrappers whose entire declaration is the decoration.
     if (["A", "FONT", "S", "SPAN", "STRIKE", "U"].indexOf(node.tagName) != -1
     && node.hasAttribute("style")
-    && (node.style.length == 1
-        || (node.style.length == 4
-            && "MozTextBlink" in node.style
-            && "MozTextDecorationColor" in node.style
-            && "MozTextDecorationLine" in node.style
-            && "MozTextDecorationStyle" in node.style)
-        || (node.style.length == 4
-            && "MozTextBlink" in node.style
-            && "textDecorationColor" in node.style
-            && "textDecorationLine" in node.style
-            && "textDecorationStyle" in node.style)
-    )
+    && (node.style.length == 1 || (node.style.length == 4
+        && Array.prototype.every.call(node.style, function(property) {
+            return property.indexOf("text-decoration-") == 0;
+        })))
     && (node.style.textDecoration == "line-through"
     || node.style.textDecoration == "underline"
     || node.style.textDecoration == "overline"
@@ -2801,7 +2793,10 @@ function pushDownValues(node, command, newValue) {
 
             // "Force the value of child, with command as in this algorithm
             // and new value equal to propagated value."
-            forceValue(child, command, propagatedValue);
+            // Splitting a semantic s keeps its unselected siblings in s.
+            // Descendants of other wrappers get the command's normal markup.
+            forceValue(child, command, propagatedValue,
+                isHtmlElement(currentAncestor, "s") ? "s" : "strike");
         }
     }
 }
@@ -2811,7 +2806,7 @@ function pushDownValues(node, command, newValue) {
 ///// Forcing the value of a node /////
 //@{
 
-function forceValue(node, command, newValue) {
+function forceValue(node, command, newValue, strikeTag) {
     // "If node's parent is null, abort this algorithm."
     if (!node.parentNode) {
         return;
@@ -2877,7 +2872,7 @@ function forceValue(node, command, newValue) {
         // "Force the value of each Node in children, with command and new
         // value as in this invocation of the algorithm."
         for (var i = 0; i < children.length; i++) {
-            forceValue(children[i], command, newValue);
+            forceValue(children[i], command, newValue, strikeTag);
         }
 
         // "Abort this algorithm."
@@ -2893,8 +2888,7 @@ function forceValue(node, command, newValue) {
     // "Let new parent be null."
     var newParent = null;
 
-    // "If the CSS styling flag is false:"
-    if (!cssStylingFlag) {
+    if (!cssStylingFlag || (command == "strikethrough" && strikeTag == "s")) {
         // "If command is "bold" and new value is "bold", let new parent be the
         // result of calling createElement("b") on the ownerDocument of node."
         if (command == "bold" && (newValue == "bold" || newValue == "700")) {
@@ -2908,11 +2902,10 @@ function forceValue(node, command, newValue) {
             newParent = node.ownerDocument.createElement("i");
         }
 
-        // "If command is "strikethrough" and new value is "line-through", let
-        // new parent be the result of calling createElement("s") on the
-        // ownerDocument of node."
+        // Explicit strikethrough creates strike. Restoring a recorded
+        // decoration after a structural edit uses the default s wrapper.
         if (command == "strikethrough" && newValue == "line-through") {
-            newParent = node.ownerDocument.createElement("s");
+            newParent = node.ownerDocument.createElement(strikeTag || "s");
         }
 
         // "If command is "underline" and new value is "underline", let new
@@ -3070,7 +3063,7 @@ function forceValue(node, command, newValue) {
         // "Force the value of each Node in children, with command and new
         // value as in this invocation of the algorithm."
         for (var i = 0; i < children.length; i++) {
-            forceValue(children[i], command, newValue);
+            forceValue(children[i], command, newValue, strikeTag);
         }
     }
 }
@@ -3188,7 +3181,7 @@ function setSelectionValue(command, newValue) {
 
         // "If node is an allowed child of span, force the value of node."
         if (isAllowedChild(node, "span")) {
-            forceValue(node, command, newValue);
+            forceValue(node, command, newValue, "strike");
         }
     });
 }
@@ -6453,6 +6446,14 @@ commands["delete"] = {
             // let values be the result."
             var values = recordValues([node]);
 
+            // Keep a line box and a live caret when an empty first item
+            // becomes a paragraph. The break moves with the item as its
+            // list is split and the item is retagged.
+            if (!node.hasChildNodes()) {
+                node.appendChild(node.ownerDocument.createElement("br"));
+                getSelection().collapse(node, 0);
+            }
+
             // "Split the parent of the one-node list consisting of node."
             splitParent([node]);
 
@@ -6712,10 +6713,11 @@ commands["delete"] = {
 //@}
 ///// The formatBlock command /////
 //@{
-// "A formattable block name is "address", "dd", "div", "dt", "h1", "h2", "h3",
-// "h4", "h5", "h6", "p", or "pre"."
-var formattableBlockNames = ["address", "blockquote", "dd", "div", "dt", "h1", "h2", "h3",
-    "h4", "h5", "h6", "p", "pre"];
+// Keep the names accepted by formatBlock in sync with its state and
+// value queries, including sectioning elements.
+var formattableBlockNames = ["address", "article", "aside", "blockquote", "dd",
+    "div", "dt", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+    "hgroup", "main", "nav", "p", "pre", "section"];
 
 commands.formatblock = {
     preservesOverrides: true,
@@ -6734,7 +6736,14 @@ commands.formatblock = {
             return false;
         }
 
-        // "Block-extend the active range, and let new range be the result."
+        // An inline editing host cannot accept a block, and splitting
+        // through a non-editable ancestor would escape the editing host.
+        var host = getEditingHostOf(getActiveRange().startContainer);
+        // A definition item gets an enclosing dl when needed.
+        var needsList = value == "dd" || value == "dt";
+        if (host && !isAllowedChild(value, host) && !(needsList && isAllowedChild("dl", host))) {
+            return false;
+        }
         var newRange = blockExtend(getActiveRange());
 
         // "Let node list be an empty list of nodes."
@@ -6779,9 +6788,9 @@ commands.formatblock = {
         while (nodeList.length) {
             var sublist;
 
-            // "If the first member of node list is a single-line
-            // container:"
-            if (isSingleLineContainer(nodeList[0])) {
+            // Replace ordinary paragraphs but keep preformatted listing
+            // and xmp elements intact inside the new block.
+            if (isSingleLineContainer(nodeList[0]) && isHtmlElement(nodeList[0], formattableBlockNames)) {
                 // "Let sublist be the children of the first member of node
                 // list."
                 sublist = [].slice.call(nodeList[0].childNodes);
@@ -6823,14 +6832,9 @@ commands.formatblock = {
                 }
             }
 
-            // "Wrap sublist. If value is "div" or "p", sibling criteria
-            // returns false; otherwise it returns true for an HTML element
-            // with local name value and no attributes, and false otherwise.
-            // New parent instructions return the result of running
-            // createElement(value) on the context object. Then fix disallowed
-            // ancestors of the result."
+            // Keep independent paragraphs, divisions and quotations separate.
             fixDisallowedAncestors(wrap(sublist,
-                ["div", "p"].indexOf(value) == - 1
+                ["div", "p", "blockquote"].indexOf(value) == - 1
                     ? function(node) { return isHtmlElement(node, value) && !node.attributes.length }
                     : function() { return false },
                 function() { return document.createElement(value) }));
@@ -6907,7 +6911,12 @@ commands.formatblock = {
             return "";
         }
 
-        // "Block-extend the active range, and let new range be the result."
+        var common = getActiveRange().commonAncestorContainer;
+        // Mixed terms and descriptions share a definition list. A selection
+        // made up of only one kind of item keeps that item's format.
+        if (isHtmlElement(common, "dl") && isEditable(common) && commands.formatblock.indeterm()) {
+            return "dl";
+        }
         var newRange = blockExtend(getActiveRange());
 
         // "Let node be the first visible editable node that is contained in
@@ -6932,13 +6941,12 @@ commands.formatblock = {
             node = node.parentNode;
         }
 
-        // "If node is an editable HTML element whose local name is a
-        // formattable block name, and node is not the ancestor of a prohibited
-        // paragraph child, return node's local name, converted to ASCII
-        // lowercase."
+        // A wrapper around preformatted content is still the format block.
         if (isEditable(node)
         && isHtmlElement(node, formattableBlockNames)
-        && !getDescendants(node).some(isProhibitedParagraphChild)) {
+        && !getDescendants(node).some(function(child) {
+            return isProhibitedParagraphChild(child) && !isHtmlElement(child, ["xmp", "listing"]);
+        })) {
             return node.tagName.toLowerCase();
         }
 
