@@ -695,16 +695,16 @@ function myQueryCommandValue(command, range) {
 // particular HTML element, like isHtmlElement(node, "OL").  It accepts arrays
 // too, like isHtmlElement(node, ["OL", "UL"]) to check if it's an ol or ul.
 function isHtmlElement(node, tags) {
-    if (typeof tags == "string") {
-        tags = [tags];
+    if (!node || node.nodeType != Node.ELEMENT_NODE || !isHtmlNamespace(node.namespaceURI)) return false;
+    if (tags === undefined) return true;
+    var name = node.tagName;
+    if (typeof tags == "string") return name == tags.toUpperCase();
+    // Tags on the editing path are constants. Compare in place so repeated
+    // ancestor checks do not allocate temporary arrays and callbacks.
+    for (var i = 0; i < tags.length; i++) {
+        if (name == tags[i].toUpperCase()) return true;
     }
-    if (typeof tags == "object") {
-        tags = tags.map(function(tag) { return tag.toUpperCase() });
-    }
-    return node
-        && node.nodeType == Node.ELEMENT_NODE
-        && isHtmlNamespace(node.namespaceURI)
-        && (typeof tags == "undefined" || tags.indexOf(node.tagName) != -1);
+    return false;
 }
 
 // "A prohibited paragraph child name is "address", "article", "aside",
@@ -1128,7 +1128,7 @@ function isVisible(node) {
 
     if (isBlockNode(node)
     || (node.nodeType == Node.TEXT_NODE && !isCollapsedWhitespaceNode(node))
-    || isHtmlElement(node, "img")
+    || isAtomicEditChild(node)
     || (isHtmlElement(node, "br") && !isExtraneousLineBreak(node))) {
         return true;
     }
@@ -1192,12 +1192,11 @@ function getActiveRange() {
     } else {
         return null;
     }
-    if ([Node.TEXT_NODE, Node.ELEMENT_NODE].indexOf(ret.startContainer.nodeType) == -1
-    || [Node.TEXT_NODE, Node.ELEMENT_NODE].indexOf(ret.endContainer.nodeType) == -1
-    || !ret.startContainer.ownerDocument
-    || !ret.endContainer.ownerDocument
-    || !ret.startContainer.isConnected
-    || !ret.endContainer.isConnected) {
+    var start = ret.startContainer, end = ret.endContainer;
+    if ((start.nodeType != Node.TEXT_NODE && start.nodeType != Node.ELEMENT_NODE)
+    || (end.nodeType != Node.TEXT_NODE && end.nodeType != Node.ELEMENT_NODE)
+    || !start.ownerDocument || !start.isConnected
+    || (start != end && (!end.ownerDocument || !end.isConnected))) {
         throw "Invalid active range; test bug?";
     }
     return ret;
@@ -1227,14 +1226,15 @@ var getStateOverride, setStateOverride, unsetStateOverride,
     var storedRange = null;
 
     function resetOverrides() {
+        var active = getActiveRange();
         if (!storedRange
-        || storedRange.startContainer != getActiveRange().startContainer
-        || storedRange.endContainer != getActiveRange().endContainer
-        || storedRange.startOffset != getActiveRange().startOffset
-        || storedRange.endOffset != getActiveRange().endOffset) {
+        || storedRange.startContainer != active.startContainer
+        || storedRange.endContainer != active.endContainer
+        || storedRange.startOffset != active.startOffset
+        || storedRange.endOffset != active.endOffset) {
             stateOverrides = {};
             valueOverrides = {};
-            storedRange = getActiveRange().cloneRange();
+            storedRange = active.cloneRange();
         }
     }
 
@@ -4212,6 +4212,7 @@ function getNextEquivalentPoint(node, offset) {
     if (0 <= offset
     && offset < node.childNodes.length
     && getNodeLength(node.childNodes[offset]) != 0
+    && !isAtomicEditChild(node.childNodes[offset])
     && isInlineNode(node.childNodes[offset])) {
         return [node.childNodes[offset], 0];
     }
@@ -4240,6 +4241,7 @@ function getPreviousEquivalentPoint(node, offset) {
     if (0 <= offset - 1
     && offset - 1 < node.childNodes.length
     && getNodeLength(node.childNodes[offset - 1]) != 0
+    && !isAtomicEditChild(node.childNodes[offset - 1])
     && isInlineNode(node.childNodes[offset - 1])) {
         return [node.childNodes[offset - 1], getNodeLength(node.childNodes[offset - 1])];
     }
@@ -4839,7 +4841,9 @@ function deleteSelection(flags) {
     // node is editable; and node is not a thead, tbody, tfoot, tr, th, or td."
     var nodeList = getContainedNodes(getActiveRange(),
         function(node) {
-            return isEditable(node)
+            // Structural replacements leave noneditable islands intact.
+            return (isEditable(node) || (blockMerging && isAtomicEditChild(node)
+                && (isEditingHost(node.parentNode) || isEditable(node.parentNode))))
                 && !isHtmlElement(node, ["thead", "tbody", "tfoot", "tr", "th", "td"]);
         }
     );
@@ -4873,7 +4877,7 @@ function deleteSelection(flags) {
         // editable or an editing host, call createElement("br") on the context
         // object and append the result as the last child of parent."
         if (![].some.call(getBlockNodeOf(parent_).childNodes, isVisible)
-        && (isEditable(parent_) || isEditingHost(parent_))) {
+        && (isEditable(parent_) || (isEditingHost(parent_) && isBlockNode(parent_)))) {
             parent_.appendChild(document.createElement("br"));
         }
     }
@@ -4958,7 +4962,7 @@ function deleteSelection(flags) {
             while (isEditable(endBlock)
             && endBlock.parentNode.childNodes.length == 1
             && endBlock.parentNode != startBlock) {
-                var parent_ = endBlock;
+                var parent_ = endBlock.parentNode;
                 parent_.removeChild(endBlock);
                 endBlock = parent_;
             }
@@ -5164,6 +5168,21 @@ function deleteSelection(flags) {
     removeExtraneousLineBreaksAtTheEndOf(startBlock);
 
     // "Restore states and values from overrides."
+    // The logical join sits between siblings. When a block boundary
+    // disappears, the caret retains the upstream text's typing style.
+    if (!overrides.length && getActiveRange().collapsed) {
+        var join = getActiveRange();
+        var left = join.startContainer.childNodes[join.startOffset - 1];
+        while (left && isEditable(left) && isInlineNode(left)
+        && !isAtomicEditChild(left) && !isHtmlElement(left, "a") && left.lastChild) {
+            left = left.lastChild;
+        }
+        if (left && left.nodeType == Node.TEXT_NODE && isFormattableNode(left)) {
+            getSelection().collapse(left, left.length);
+            join.setStart(left, left.length);
+            join.collapse(true);
+        }
+    }
     restoreStatesAndValues(overrides);
 }
 
@@ -6327,6 +6346,17 @@ function autolink(node, endOffset) {
 //@}
 ///// The delete command /////
 //@{
+// A control or a noneditable subtree is one unit of its outer editor.
+// Selecting it first lets ordinary deletion preserve ranges and wrappers.
+function deleteAtomicChild(parent, index) {
+    var child = parent.childNodes[index];
+    if (!isAtomicEditChild(child) || !isVisible(child)
+    || !(isEditable(parent) || isEditingHost(parent))) return false;
+    getActiveRange().selectNode(child);
+    deleteSelection();
+    return true;
+}
+
 commands["delete"] = {
     preservesOverrides: true,
     action: function() {
@@ -6346,6 +6376,8 @@ commands["delete"] = {
 
         // "Repeat the following steps:"
         while (true) {
+            if (deleteAtomicChild(node, offset - 1)) return true;
+
             // "If offset is zero and node's previousSibling is an editable
             // invisible node, remove node's previousSibling from its parent."
             if (offset == 0
@@ -6411,10 +6443,10 @@ commands["delete"] = {
             getSelection().collapse(node, offset);
             getActiveRange().setEnd(node, offset);
 
-            // "Call extend(node, offset \u2212 1) on the context object's
-            // Selection."
-            getSelection().extend(node, offset - 1);
-            getActiveRange().setStart(node, offset - 1);
+            var from = node.nodeType == Node.TEXT_NODE
+                ? characterEdge(node.data, offset, false, true) : offset - 1;
+            getSelection().extend(node, from);
+            getActiveRange().setStart(node, from);
 
             // "Delete the selection."
             deleteSelection();
@@ -6983,6 +7015,14 @@ commands.forwarddelete = {
 
         // "Repeat the following steps:"
         while (true) {
+            if (deleteAtomicChild(node, offset)) return true;
+
+            // Do not clean up the cell's trailing break when there is no
+            // character to delete on this side of the cell boundary.
+            var next = offset == getNodeLength(node) ? node.nextSibling : node.childNodes[offset];
+            if (isHtmlElement(next, "br") && !next.nextSibling
+            && isHtmlElement(next.parentNode, ["td", "th"]) && isExtraneousLineBreak(next)) return true;
+
             // "If offset is the length of node and node's nextSibling is an
             // editable invisible node, remove node's nextSibling from its
             // parent."
@@ -7026,21 +7066,7 @@ commands.forwarddelete = {
         // "If node is a Text node and offset is not node's length:"
         if (node.nodeType == Node.TEXT_NODE
         && offset != getNodeLength(node)) {
-            // "Let end offset be offset plus one."
-            var endOffset = offset + 1;
-
-            // "While end offset is not node's length and the end offsetth
-            // element of node's data has general category M when interpreted
-            // as a Unicode code point, add one to end offset."
-            //
-            // TODO: Not even going to try handling anything beyond the most
-            // basic combining marks, since I couldn't find a good list.  I
-            // special-case a few Hebrew diacritics too to test basic coverage
-            // of non-Latin stuff.
-            while (endOffset != node.length
-            && /^[\u0300-\u036f\u0591-\u05bd\u05c1\u05c2]$/.test(node.data[endOffset])) {
-                endOffset++;
-            }
+            var endOffset = characterEdge(node.data, offset, true, true);
 
             // "Call collapse(node, offset) on the context object's Selection."
             getSelection().collapse(node, offset);
@@ -7067,7 +7093,10 @@ commands.forwarddelete = {
         // or img, but is not a collapsed block prop:"
         if (offset < node.childNodes.length
         && isHtmlElement(node.childNodes[offset], ["br", "hr", "img"])
-        && !isCollapsedBlockProp(node.childNodes[offset])) {
+        // A break between two blocks occupies its own editable line.
+        // Skipping it here would extract the next block's first line.
+        && (!isCollapsedBlockProp(node.childNodes[offset])
+            || (isBlockNode(node.childNodes[offset - 1]) && isBlockNode(node.childNodes[offset + 1])))) {
             // "Call collapse(node, offset) on the context object's Selection."
             getSelection().collapse(node, offset);
             getActiveRange().setStart(node, offset);
@@ -7737,6 +7766,9 @@ commands.insertparagraph = {
     action: function() {
         // "Delete the selection."
         var replacingSelection = !getActiveRange().collapsed;
+        // A position inside the break itself requests a split before
+        // that node. Only an ordinary empty list item exits the list.
+        var insideBreak = !replacingSelection && isHtmlElement(getActiveRange().startContainer, "br");
         deleteSelection();
 
         // "If the active range's start node is neither editable nor an editing
@@ -7951,7 +7983,7 @@ commands.insertparagraph = {
 
         // "If container's local name is "li", "dt", or "dd"; and either it has
         // no children or it has a single child and that child is a br:"
-        if (["LI", "DT", "DD"].indexOf(container.tagName) != -1
+        if (!insideBreak && ["LI", "DT", "DD"].indexOf(container.tagName) != -1
         && (!container.hasChildNodes()
         || (container.childNodes.length == 1
         && isHtmlElement(container.firstChild, "br")))) {

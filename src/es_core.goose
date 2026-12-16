@@ -1297,6 +1297,10 @@ root struct Es {
     cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
     ltext: u16[>..] = [],
+    // The last long wrapped textarea. No references into the JS heap.
+    area_text: u16[>..] = [], area_breaks: i32[>..] = [],
+    area_font: i64 = -1, area_gen: i64 = -1,
+    area_size: f64 = 0.0, area_spacing: f64 = 0.0, area_width: f64 = 0.0,
     items: LItem[>..] = [],
     // see ks_bidi
     bd_c: i64[>..] = [], bd_t: i64[>..] = [], bd_w: i64[>..] = [], bd_l: i64[>..] = [], bd_m: i64[>..] = [], bd_i: i64[>..] = [],

@@ -357,7 +357,7 @@ static json_object *case_map(const char *loc, json_object *arg, gboolean upper) 
     return U_SUCCESS(status) && n >= 0 ? json_object_new_string_len(large ? large : small, n) : NULL;
 }
 
-static json_object *segments(const char *loc, const char *granularity, json_object *text) {
+static json_object *segments(const char *loc, const char *granularity, json_object *text, json_object *position) {
     UBreakIteratorType kind = UBRK_CHARACTER;
     if (!strcmp(granularity, "word")) kind = UBRK_WORD;
     if (!strcmp(granularity, "sentence")) kind = UBRK_SENTENCE;
@@ -368,6 +368,19 @@ static json_object *segments(const char *loc, const char *granularity, json_obje
     UBreakIterator *it = ubrk_open(kind, loc, utf16, units, &status);
     if (!it) return NULL;
     json_object *list = json_object_new_array();
+    // A caret asks about one UTF-16 position. Do not materialize a list
+    // of all the other boundaries in the paragraph.
+    if (position) {
+        int32_t index = json_object_get_int(position);
+        if (index >= 0 && index < units) {
+            int32_t end = ubrk_following(it, index);
+            int32_t start = ubrk_previous(it);
+            json_object_array_add(list, json_object_new_int(start));
+            json_object_array_add(list, json_object_new_int(end));
+        }
+        ubrk_close(it);
+        return list;
+    }
     int32_t start = ubrk_first(it), end;
     while ((end = ubrk_next(it)) != UBRK_DONE) {
         json_object *pair = json_object_new_array();
@@ -1446,7 +1459,8 @@ static json_object *operate(json_object *req) {
 #endif
     if (!strcmp(method, "date")) return date(loc, o, g_ascii_strtod(input, NULL));
     if (!strcmp(method, "upper") || !strcmp(method, "lower")) return case_map(loc, a, !strcmp(method, "upper"));
-    if (!strcmp(method, "segment")) return segments(loc, field(o, "granularity"), a);
+    if (!strcmp(method, "segment")) return segments(loc, field(o, "granularity"), a, NULL);
+    if (!strcmp(method, "segmentAt")) return segments(loc, "grapheme", a, json_object_object_get(req, "b"));
     if (!strcmp(method, "select")) {
         UPluralType type = !strcmp(field(o, "type"), "ordinal") ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;
         UPluralRules *rules = uplrules_openForType(loc, type, &status);

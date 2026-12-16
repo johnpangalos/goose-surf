@@ -185,6 +185,10 @@ const run = ({ cls, method, locales, options, args }) => {
       throw new TypeError('Invalid number input');
     return values.map(x => f.format(Number(x)));
   }
+  if (cls === 'Segmenter' && method === 'segmentAt') {
+    const part = f.segment(args[0]).containing(args[1]);
+    return part && [part.index, part.index + part.segment.length];
+  }
   if (method === 'segment') return [...f.segment(args[0])].map(s => [s.index, s.isWordLike]);
   if (!METHODS.has(method) || typeof f[method] !== 'function') throw new TypeError('not a function');
   if (cls === 'DateTimeFormat' && (method === 'format' || method === 'formatToParts')) {

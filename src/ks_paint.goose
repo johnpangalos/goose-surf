@@ -1430,8 +1430,10 @@ fn draw_control(es: Es&, b: i64) {
         let left = x - nd_sx(es,n);
         y -= nd_sy(es,n);
         var s: i64 = 0;
+        var row_at = area_rows(es,st,lo,z.len,wrap);
         while s <= z.len && y - lh < q.ay + q.h {
-            let e, next = area_line(es, st, lo, s, z.len, wrap);
+            let e, next = area_line(es, st, lo, s, z.len, wrap, row_at);
+            if row_at >= 0 { row_at += 1; }
             if y + lh > q.ay { draw_control_line(es, b, lo + s, e - s, s, left, w, y, c); }
             y += lh;
             if next <= s { break; }

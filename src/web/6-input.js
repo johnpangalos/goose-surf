@@ -784,13 +784,9 @@ const computeDeleteTargetRange = (host, r, back, word) => {
   const c = r.startContainer, o = r.startOffset;
   if (!word && $.kind(c) === 3) {
     const s = $.data(c);
-    if (back && o > 0) {
-      const step = o > 1 && /[\udc00-\udfff]/.test(s[o - 1]) && /[\ud800-\udbff]/.test(s[o - 2]) ? 2 : 1;
-      return new G.StaticRange({ startContainer: c, startOffset: o - step, endContainer: c, endOffset: o });
-    }
-    if (!back && o < s.length) {
-      const step = o + 1 < s.length && /[\ud800-\udbff]/.test(s[o]) && /[\udc00-\udfff]/.test(s[o + 1]) ? 2 : 1;
-      return new G.StaticRange({ startContainer: c, startOffset: o, endContainer: c, endOffset: o + step });
+    if (back ? o > 0 : o < s.length) {
+      const edge = characterEdge(s, o, !back, true);
+      return new G.StaticRange({ startContainer: c, startOffset: back ? edge : o, endContainer: c, endOffset: back ? o : edge });
     }
   }
   const saved = r.cloneRange();
@@ -921,8 +917,8 @@ const deleteText = (n, back, word, fromExec = false) => {
     const r = editRange(n), v = rawValue(n);
     let s = r.start, e = r.end;
     if (s === e) {
-      if (back) { if (s === 0) return true; s -= s > 1 && /[\udc00-\udfff]/.test(v[s - 1]) ? 2 : 1; if (word) while (s > 0 && !(/\s/.test(v[s - 1]) && !/\s/.test(v[s]))) s--; }
-      else { if (e >= v.length) return true; e += /[\ud800-\udbff]/.test(v[e]) && e + 1 < v.length ? 2 : 1; if (word) while (e < v.length && !/\s/.test(v[e])) e++; }
+      if (back) { if (s === 0) return true; s = characterEdge(v, s, false, true); if (word) while (s > 0 && !(/\s/.test(v[s - 1]) && !/\s/.test(v[s]))) s--; }
+      else { if (e >= v.length) return true; e = characterEdge(v, e, true, true); if (word) while (e < v.length && !/\s/.test(v[e])) e++; }
     }
     return editControl(n, s, e, '', back ? 'deleteContentBackward' : 'deleteContentForward', null, fromExec);
   }
@@ -930,10 +926,8 @@ const deleteText = (n, back, word, fromExec = false) => {
   if (!h) return;
   let r0 = selRange0();
   if (!r0 || !$.contains(h, r0.startContainer)) r0 = placeCaretStart(h);
-  const targetRange = computeDeleteTargetRange(h, r0, back, word);
+  const targetRange = plainHost(h) ? null : computeDeleteTargetRange(h, r0, back, word);
   const inputType = word ? (back ? 'deleteWordBackward' : 'deleteWordForward') : (back ? 'deleteContentBackward' : 'deleteContentForward');
-  const hadContent = h.innerHTML;
-  const wasCollapsedAtEdge = r0.collapsed && targetRange.startContainer === targetRange.endContainer && targetRange.startOffset === targetRange.endOffset;
   editRich(h, r => {
     if (word && r.collapsed) theSelection.modify('extend', back ? 'backward' : 'forward', 'word');
     const cur = selRange0() || r;
@@ -941,9 +935,13 @@ const deleteText = (n, back, word, fromExec = false) => {
     if (!cur.collapsed) { cur.deleteContents(); return; }
     let c = cur.startContainer, o = cur.startOffset;
     if ($.kind(c) !== 3) { const k = $.kids(c, false)[back ? o - 1 : o]; if (!k) return; if ($.kind(k) !== 3) { removeNode(k); return; } c = k; o = back ? $.data(k).length : 0; }
-    if (back && o > 0) { c.deleteData(o - 1, 1); const nr = new Range(); nr.setStart(c, o - 1); nr.setEnd(c, o - 1); selected(theSelection, nr); } else if (!back) c.deleteData(o, 1);
-  }, inputType, null, [targetRange]);
-  void hadContent; void wasCollapsedAtEdge;
+    const edge = characterEdge($.data(c), o, !back, true);
+    if (edge !== o) {
+      const start = Math.min(o, edge);
+      c.deleteData(start, Math.abs(edge - o));
+      theSelection.collapse(c, start);
+    }
+  }, inputType, null, targetRange ? [targetRange] : []);
 };
 const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, rawValue(n).length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); if ((!selRange0() || selRange0().collapsed) && !fire(h || document.body || document, new Event('selectstart', { bubbles: true, cancelable: true, composed: true }))) return; const r = new Range(); r.selectNodeContents(h || document.body || document); selected(theSelection, r); };
 // The editing commands, which are loaded once a page first asks for one.
@@ -966,7 +964,9 @@ const fastEditStyle = e => {
     getPropertyValue(p) { return COMPUTED.get(e, p, ''); },
   };
 };
-const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node', K.ask('editing', {}).text)(document, () => theSelection, fastEditStyle, Node);
+const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node',
+  'isAtomicEditChild', 'characterEdge', K.ask('editing', {}).text)(
+    document, () => theSelection, fastEditStyle, Node, isAtomicEditChild, characterEdge);
 const CONTROL_EXTRA = new Set(['cut', 'copy', 'paste', 'undo', 'redo', 'selectall']);
 // A question about a command: an unknown one, or one that fails, answers `or`.
 K.editing = (ask, c, or) => {
@@ -1116,7 +1116,7 @@ const defaultKey = p => {
     else if (k === 'ArrowUp' || k === 'ArrowDown') { const ls = v.lastIndexOf('\n', head - 1) + 1; if (k === 'ArrowUp') { if (ls === 0) to = 0; else { const ps = v.lastIndexOf('\n', ls - 2) + 1; to = Math.min(ps + head - ls, ls - 1); } } else { const le = v.indexOf('\n', head); if (le < 0) to = v.length; else { const ne = v.indexOf('\n', le + 1); to = Math.min(le + 1 + head - ls, ne < 0 ? v.length : ne); } } }
     else if (!(p.modifiers & 8) && r.start !== r.end) to = fwd ? r.end : r.start;
     else if (p.modifiers & 2) { to = K.wordStep ? K.wordStep(v, head, fwd) : head; }
-    else to = Math.max(0, Math.min(v.length, head + (fwd ? 1 : -1)));
+    else to = characterEdge(v, head, fwd);
     if (p.modifiers & 8) hide(n, SELR, { start: Math.min(anchor, to), end: Math.max(anchor, to), dir: to < anchor ? 'backward' : 'forward' }); else caret(n, to);
     $.touch();
     revealCaret(n, to);

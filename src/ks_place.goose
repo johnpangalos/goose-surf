@@ -3152,11 +3152,13 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
     var top = q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node);
     var s: i64 = 0;
     var out = offset;
+    var row_at = if single { -1 } else { area_rows(es,st,start,z.len,wrap) };
     while s <= z.len {
         var e = z.len;
         var next = e + 1;
         if !single {
-            let last, following = area_line(es, st, start, s, z.len, wrap);
+            let last, following = area_line(es, st, start, s, z.len, wrap, row_at);
+            if row_at >= 0 { row_at += 1; }
             e = last;
             next = following;
         }
@@ -3282,16 +3284,29 @@ fn area_layout(es: Es&, b: i64) {
     let lh = line_height(es,q.st);
     let rtl = s_kw(es,q.st,X_DIRECTION) == W_RTL;
     let inset = if rtl { lb_pr(es,q) } else { lb_pl(es,q) };
-    var sw = cw; var sh = lb_pt(es,q) + lb_pb(es,q);
+    var sw = cw; var sh = lb_pt(es,q);
+    var last_text = 0.0;
     var start: i64 = 0;
+    var row_at = area_rows(es,q.st,lo,z.len,wrap);
     while start <= z.len {
-        let end, next = area_line(es,q.st,lo,start,z.len,wrap);
+        let end, next = area_line(es,q.st,lo,start,z.len,wrap,row_at);
+        if row_at >= 0 { row_at += 1; }
         if wrap < 0.0 {
             let advance = text_width(es,style_face(es,q.st),s_fs(es,q.st),s_len(es,q.st,X_LETTER_SPACING,0.0),lo+start,end-start);
             sw = max(sw, floor(inset + advance + 0.5));
         }
         sh += lh;
+        if end > start { last_text = sh; }
         start = next;
+    }
+    // Text may extend below a short line box into the bottom padding.
+    // The empty row after a final newline contributes only its line box.
+    sh += lb_pb(es,q);
+    if last_text > 0.0 {
+        let face = style_face(es,q.st);
+        let fs = s_fs(es,q.st);
+        let h = face_asc(es,face,fs) + face_desc(es,face,fs);
+        sh = max(sh,last_text + floor((h - lh) / 2.0));
     }
     es.ltext.resize(lo);
     bx_set_sw(es,b,sw); bx_set_sh(es,b,max(sh,ch));
@@ -3300,9 +3315,43 @@ fn area_layout(es: Es&, b: i64) {
     if nd_sx(es,n) < x0 || nd_sx(es,n) > x1 { nd_set_sx(es,n,max(x0,min(nd_sx(es,n),x1))); }
     if nd_sy(es,n) > max(0.0,sh-ch) { nd_set_sy(es,n,max(0.0,sh-ch)); }
 }
+// A caret move may ask for the same wrapped lines during layout, hit
+// testing, scrolling and paint. Keep one bounded list of row starts.
+// Compare the shaped UTF-16 units, since string ids can be reclaimed.
+fn area_rows(es: Es&, st: i64, lo: i64, n: i64, w: f64) -> i64 {
+    if n < 256 || n > 65536 || w < 0.0 { return -1; }
+    let face = style_face(es,st);
+    let fs = s_fs(es,st);
+    let sp = s_len(es,st,X_LETTER_SPACING,0.0);
+    if es.area_text.len == n && es.area_width == w && es.area_font == face
+        && es.area_gen == font_cache_gen && es.area_size == fs && es.area_spacing == sp {
+        var same = true;
+        for i in n {
+            if es.area_text[i] != es.ltext[lo+i] { same = false; break; }
+        }
+        if same { return 0; }
+    }
+    es.area_width = w; es.area_font = face; es.area_gen = font_cache_gen;
+    es.area_size = fs; es.area_spacing = sp;
+    es.area_text.resize(n, 0);
+    for i in n { es.area_text[i] = es.ltext[lo+i]; }
+    es.area_breaks.clear();
+    return 0;
+}
+fn area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64, row: i64) -> i64, i64 {
+    if row >= 0 && row < es.area_breaks.len {
+        let next = es.area_breaks[row] as i64;
+        // Hard breaks skip a newline. Soft wraps resume at the end.
+        let skip = next > n || es.ltext[lo+next-1] == 10;
+        return if skip { next-1 } else { next }, next;
+    }
+    let end, next = measure_area_line(es,st,lo,s,n,w);
+    if row >= 0 { es.area_breaks.push(next as i32); }
+    return end, next;
+}
 // Find the longest fitting prefix without measuring every prefix of a
 // long line. Then prefer the preceding word break, including a hanging space.
-fn area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, i64 {
+fn measure_area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, i64 {
     if s >= n { return n, n + 1; }
     let face = style_face(es, st);
     let fs = s_fs(es, st);

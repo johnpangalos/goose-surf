@@ -590,7 +590,7 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       if (method === 'compare') return run('compare');
     } else if (cls === 'Segmenter') {
       o.granularity = choice('granularity',['grapheme','word','sentence'],'grapheme');
-      if (method === 'segment') return run('segment');
+      if (method === 'segment' || method === 'segmentAt') return run(method);
     } else return unsupported;
     return resolved ? {value:o} : unsupported;
   } catch (e) {

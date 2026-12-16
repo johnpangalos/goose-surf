@@ -1,0 +1,149 @@
+// Exercise real CDP keystrokes, including the ranges seen by beforeinput.
+// Set CHROMIUM to the reference binary and KITESURF_TEST_DEPS to Playwright's prefix.
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { isDeepStrictEqual } from 'node:util';
+
+const deps = resolve(process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps'));
+const { chromium } = createRequire(deps + '/')('playwright-core');
+if (!process.env.CHROMIUM) throw Error('Set CHROMIUM to the reference browser executable');
+
+const samples = [
+  'a' + '\u0301'.repeat(45), '🇳🇿'.repeat(12),
+  'x', '😀', 'e\u0301', '👩🏽‍🚀', '🇵🇱', 'क्\u200dष', '1️⃣', '✌️', 'صَ', '가',
+  'क्ष', 'க்க', 'ක්ක', 'ക്ക', 'ಕ್\u200dಕ', 'က္က', '👁️‍🗨️', '한',
+];
+
+async function check(browser) {
+  const results = [];
+  try {
+    const page = await browser.newPage();
+    for (const host of ['true', 'plaintext-only', 'input', 'textarea']) {
+      const control = host === 'input' || host === 'textarea';
+      await page.setContent(control ? `<${host} id="editor"></${host}>`
+        : `<div id="editor" contenteditable="${host}"></div>`);
+      await page.evaluate(() => {
+        document.querySelector('#editor').onbeforeinput = event => {
+          window.before = [event.inputType, event.getTargetRanges().map(r => [r.startOffset, r.endOffset])];
+        };
+      });
+      for (const sample of samples) {
+        for (const key of ['Delete', 'Backspace', 'ArrowRight', 'ArrowLeft']) {
+          await page.evaluate(({ sample, key }) => {
+            const node = document.querySelector('#editor');
+            const value = 'a' + sample + 'z';
+            const offset = key === 'Delete' || key === 'ArrowRight' ? 1 : value.length - 1;
+            node.focus();
+            if ('value' in node) {
+              node.value = value;
+              node.setSelectionRange(offset, offset);
+            } else {
+              node.textContent = value;
+              getSelection().collapse(node.firstChild, offset);
+            }
+            window.before = null;
+          }, { sample, key });
+          await page.keyboard.press(key);
+          const state = await page.evaluate(() => {
+            const node = document.querySelector('#editor');
+            return 'value' in node ? [node.value, node.selectionStart, node.selectionEnd, window.before]
+              : [node.textContent, getSelection().anchorOffset, getSelection().focusOffset, window.before];
+          });
+          results.push({ host, sample, key, state });
+        }
+      }
+    }
+    // Same-size replacement text, soft and hard breaks, width and type
+    // changes must invalidate the wrapped rows used for caret placement.
+    await page.setContent('<textarea style="padding:0;border:0;height:40px;font:16px/20px monospace"></textarea>');
+    const wrapping = await page.evaluate(() => {
+      const field = document.querySelector('textarea');
+      const heights = [];
+      const measure = () => heights.push(field.scrollHeight);
+      field.style.width = '200px';
+      field.value = 'a'.repeat(600);
+      measure();
+      field.value = ('b'.repeat(11) + '\n').repeat(50);
+      measure();
+      field.value = 'a'.repeat(600);
+      measure();
+      field.style.width = '100px';
+      measure();
+      field.style.letterSpacing = '3px';
+      measure();
+      field.style.fontSize = '20px';
+      measure();
+      field.wrap = 'off';
+      measure();
+      field.wrap = 'soft';
+      measure();
+      field.style.lineHeight = '24px';
+      measure();
+      return heights;
+    });
+    results.push({ wrapping });
+    const atoms = await page.evaluate(() => {
+      const rows = [];
+      const editor = document.createElement('div');
+      editor.contentEditable = 'true';
+      document.body.appendChild(editor);
+      editor.focus();
+      for (const html of ['<meter>abc</meter>', '<video>abc</video>', '<textarea>abc</textarea>',
+        '<span contenteditable="false">abc</span>', '<span><span contenteditable="false">abc</span></span>']) {
+        for (const command of ['delete', 'forwardDelete']) {
+          editor.innerHTML = 'xyz' + html + 'def';
+          if (command === 'delete') getSelection().collapse(editor.lastChild, 0);
+          else getSelection().collapse(editor.firstChild, 3);
+          rows.push({ html, command, ok: document.execCommand(command), result: editor.innerHTML });
+        }
+      }
+      return rows;
+    });
+    return results.concat(atoms);
+  } finally { await browser.close(); }
+}
+
+async function timeArrows(browser, name) {
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<textarea></textarea>');
+    for (const letter of ['a', 'あ', 'आ']) {
+      await page.evaluate(letter => {
+        const field = document.querySelector('textarea');
+        field.value = letter.repeat(32000);
+        field.focus();
+        field.setSelectionRange(16000, 16000);
+      }, letter);
+      await page.keyboard.press('ArrowRight');
+      const start = performance.now();
+      for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowRight');
+      const elapsed = performance.now() - start;
+      const offset = await page.evaluate(() => document.querySelector('textarea').selectionStart);
+      if (offset !== 16021) throw Error(`${name} ended at ${offset} for ${letter}`);
+      console.log(name, letter, elapsed.toFixed(1), 'ms for 20 caret moves');
+    }
+  } finally { await browser.close(); }
+}
+
+const compare = process.argv.includes('--timing') ? timeArrows : check;
+const expected = await compare(await chromium.launch({ executablePath: process.env.CHROMIUM }), 'Chromium');
+const host = spawn(process.env.KS_HOST || 'out/ks-serve', ['--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+try {
+  const lines = createInterface({ input: host.stdout });
+  const first = await lines[Symbol.asyncIterator]().next();
+  const endpoint = first.value?.match(/ws:\/\/\S+/)?.[0];
+  if (!endpoint) throw Error('No browser endpoint from host');
+  const actual = await compare(await chromium.connectOverCDP(endpoint), 'Goose');
+  if (expected) {
+    let passed = 0;
+    for (const [i, reference] of expected.entries()) {
+      if (isDeepStrictEqual(actual[i], reference)) passed++;
+      else console.error({ chromium: reference, goose: actual[i] });
+    }
+    console.log(passed + '/' + expected.length, 'editing results match Chromium');
+    if (passed !== expected.length || actual.length !== expected.length) process.exitCode = 1;
+  }
+} finally { host.kill(); }

@@ -1061,6 +1061,21 @@ const selectFrom = (s, a, ao, b, bo) => {
 const selAnchor = s => { const { c, back } = s[SEL]; return back ? [c.ec, c.eo] : [c.sc, c.so]; };
 // Words, lines and characters, over the text of a document as it is shown.
 const UNSEEN = ['script', 'style', 'head', 'template', 'title', 'textarea', 'select', 'option'];
+// Caret movement and editing commands must agree on which subtrees
+// have editable contents. An object can switch to its fallback children.
+const isAtomicEditChild = n => {
+  if (!n || $.kind(n) !== 1) return false;
+  if (lc($.attr(n, 'contenteditable') || '') === 'false') return true;
+  switch ($.name(n)) {
+    case 'object': return !!($.state(n) & OBJECT_ACTIVE);
+    case 'audio': return $.attr(n, 'controls') !== null;
+    case 'embed': return !!$.attr(n, 'src');
+    case 'img': case 'iframe': case 'video': case 'meter':
+    case 'progress': case 'canvas': case 'input': case 'select': case 'textarea':
+      return true;
+    default: return false;
+  }
+};
 const textRun = (root = document, visible = false, editing = false) => {
   const list = [], starts = new Map(), extents = new Map(), breaks = new Set([0]);
   let text = '';
@@ -1068,11 +1083,13 @@ const textRun = (root = document, visible = false, editing = false) => {
     const k = $.kind(n);
     if (k === 3 && visible && $.style($.parent(n), 'visibility') !== 'visible') return;
     if (k === 3) { starts.set(n, text.length); list.push({ n, at: text.length, len: $.data(n).length, text: true }); text += $.data(n); return; }
-    if (k !== 1 || UNSEEN.includes($.name(n))) return;
+    if (k !== 1) return;
+    const atom = editing && isAtomicEditChild(n);
+    if (!atom && UNSEEN.includes($.name(n))) return;
     const d = $.style(n, 'display');
     if (d === 'none' || visible && $.style(n, 'content-visibility') === 'hidden') return;
     starts.set(n, text.length);
-    if (editing && lc($.attr(n, 'contenteditable') || '') === 'false') {
+    if (atom) {
       list.push({ n, at: text.length, len: 1, text: false, atom: true });
       text += '\ufffc';
       return;
@@ -1152,6 +1169,68 @@ const textSegment = (run, pos, unit, end, before) => {
 };
 const SegmenterForText = Intl.Segmenter;
 const segmentsForText = Function.prototype.call.bind(SegmenterForText.prototype.segment);
+// Keyboard navigation uses a virama immediately before a letter to
+// join Indic consonants. A ZWJ between them introduces a caret stop.
+// Unicode Indic_Syllabic_Category=Virama, except the Tamil pulli.
+const editingVirama = /[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0c4d\u0ccd\u0d4d\u0dca\u1b44\ua806\ua8c4\ua9c0\u{11046}\u{110b9}\u{111c0}\u{11235}\u{1134d}\u{11442}\u{114c2}\u{115bf}\u{1163f}\u{116b6}\u{11839}\u{119e0}\u{11c3f}]/u;
+const previousScalar = (text, end) => end - (end >= 2 && text.codePointAt(end - 2) > 0xffff ? 2 : 1);
+// Ask ICU about one cluster, without retaining versions of an edited field
+// in the public Segmenter cache. Grow past long clusters and runs whose
+// boundaries can depend on earlier text (e.g. pairs of regional indicators).
+const clusterAt = (text, i) => {
+  for (let radius = 16; ; radius *= 2) {
+    let a = Math.max(0, i - radius), b = Math.min(text.length, i + radius);
+    if (a && text.codePointAt(a - 1) > 0xffff) a--;
+    if (b < text.length && text.codePointAt(b - 1) > 0xffff) b++;
+    if (a && /^[\u200d\p{Grapheme_Extend}\p{Regional_Indicator}\p{Emoji_Modifier}]/u.test(text.slice(a, a + 2))) continue;
+    const part = K.ask('intl', {cls:'Segmenter', method:'segmentAt', locales:['en'], options:{}, args:[text.slice(a,b),i-a]})?.value;
+    if (!part || part.length !== 2) return null;
+    const start = a + part[0], end = a + part[1];
+    if (start < a || start > i || end <= i || end > b) return null;
+    if ((start === a && a) || (end === b && b < text.length)) continue;
+    return [start, end];
+  }
+};
+const characterEdge = (text, offset, forward, deleting = false) => {
+  const pos = forward ? offset : offset - 1;
+  if (pos < 0 || pos >= text.length) return offset;
+  const unit = text.charCodeAt(pos);
+  if (forward && unit === 13 && text.charCodeAt(pos + 1) === 10) return offset + 2;
+  if (!forward && unit === 10 && text.charCodeAt(pos - 1) === 13) return offset - 2;
+  if (unit < 128 && (forward ? !(text.charCodeAt(pos + 1) >= 128) : !(text.charCodeAt(pos - 1) >= 128))) {
+    return offset + (forward ? 1 : -1);
+  }
+  // Backspace can erase a single accent, but keeps emoji sequences,
+  // flags, keycaps and variation selectors with their base.
+  const scalar = forward ? pos + (text.codePointAt(pos) > 0xffff ? 2 : 1) : previousScalar(text, offset);
+  if (!forward && deleting) {
+    const ch = text.slice(scalar, offset);
+    if (!/[\u20e3\ufe00-\ufe0f\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\p{Regional_Indicator}\p{Emoji_Modifier}]/u.test(ch)
+        && !(text.charCodeAt(scalar - 1) === 0x200d && /\p{Extended_Pictographic}/u.test(ch))) return scalar;
+  }
+  let i = pos;
+  for (;;) {
+    const bounds = clusterAt(text, i);
+    if (!bounds) return scalar;
+    const [start, end] = bounds;
+    let edge = forward ? end : start;
+    // Some ICU versions group consonants across joiners and stackers.
+    for (let k = start; k < end;) {
+      const cp = text.codePointAt(k);
+      if (k > start && /\p{Lo}/u.test(String.fromCodePoint(cp))) {
+        const prev = text.slice(previousScalar(text, k), k);
+        if (/[\u200d\p{Grapheme_Extend}]/u.test(prev) && !editingVirama.test(prev)) {
+          if (forward && k > i) return k;
+          if (!forward && k <= i) edge = k;
+        }
+      }
+      k += cp > 0xffff ? 2 : 1;
+    }
+    if (edge <= 0 || edge >= text.length || !editingVirama.test(text.slice(previousScalar(text, edge), edge))
+        || !/\p{Lo}/u.test(String.fromCodePoint(text.codePointAt(edge)))) return edge;
+    i = forward ? edge : edge - 1;
+  }
+};
 const expandRange = (range, unit) => {
   const {sc, so, ec, eo} = range[R];
   if (!['word','sentence','block','document'].includes(unit) || !$.connected(sc)) return;
@@ -1399,9 +1478,7 @@ class Selection {
       if (host) point = editStep(run, fn, fo, p, forward);
       if (!point) {
         if (host && forward) p = skipCollapsed(run, p, 1);
-        const u = run.text.charCodeAt(forward ? p : p - 1);
-        p = forward ? Math.min(p + (u >= 0xd800 && u < 0xdc00 ? 2 : 1), run.text.length)
-                    : Math.max(p - (u >= 0xdc00 && u < 0xe000 ? 2 : 1), 0);
+        p = characterEdge(run.text, p, forward);
         if (host && !forward) p = skipCollapsed(run, p, -1);
       }
     }
