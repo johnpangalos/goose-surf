@@ -1239,6 +1239,12 @@ const editStep = (run, n, offset, p, forward) => {
     const edge = forward ? e.at : e.at + e.len;
     if (forward ? edge < p : edge > p) continue;
     if (e.n === n || (e.text && caretIndent(e.n))) continue;
+    // Cross a hard break in one step. Use a text endpoint on the other
+    // side if present, retaining a DOM boundary for empty lines.
+    if (!e.text && !e.atom && edge === p) {
+      const next = run.list[forward ? i + 1 : run.list.length - 2 - i];
+      if (next?.text && !caretIndent(next.n)) return editBoundary(next, !forward);
+    }
     const dest = editBoundary(e, !forward);
     if ((edge !== p || run.breaks.has(p)) && (dest[0] !== n || dest[1] !== offset)) return dest;
     if (e.atom) {
@@ -1261,6 +1267,12 @@ const lineStep = (run, c, inline, forward, root, mode, paragraph) => {
     if (!at || !run.starts.has(at[0])) return;
     const rect = caretPlace(at[0], at[1]);
     if (rect && rect[block] <= pos && pos < rect[block] + rect[size]) return at;
+    // At a soft wrap one DOM offset has two visual positions. A collapsed
+    // range reports the preceding line, even for a hit on the next one.
+    if ($.kind(at[0]) === 3 && at[1] < $.data(at[0]).length) {
+      const next = $.rangeRect(at[0], at[1], at[1] + 1)[0];
+      if (next && next[block] <= pos && pos < next[block] + next[size]) return at;
+    }
   };
   if (!paragraph) {
     const direct = hit(mid(c) + sign * c[size]);

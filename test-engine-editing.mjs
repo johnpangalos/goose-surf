@@ -39,6 +39,31 @@ press('Delete','Delete',46);read();
 insert('b');read();
 press('Tab','Tab',9);read();
 
+// Rich editors leave adjacent text nodes and empty formatting spans behind.
+// Check every split of the same word, including cases where each half fits.
+function wrappedHeights() {
+  const rows=[];
+  for (const style of ['overflow-wrap:normal','overflow-wrap:anywhere','overflow-wrap:break-word','word-break:break-all']) {
+    for (const width of [3.5,5.5,8.5,10.5]) {
+      const word='0123456789';
+      for (let split=1;split<word.length;split++) {
+        for (const kind of ['empty','span','adjacent']) {
+          const d=document.createElement('div');
+          d.style.cssText='font:16px/20px serif;width:'+width+'ch;'+style;
+          d.textContent=word.slice(0,split);
+          if (kind!=='adjacent') d.appendChild(document.createElement('span'));
+          (kind==='span'?d.lastChild:d).appendChild(document.createTextNode(word.slice(split)));
+          document.body.appendChild(d);
+          rows.push(d);
+        }
+      }
+    }
+  }
+  return rows.map(d=>d.offsetHeight);
+}
+evalJS('('+wrappedHeights+')()');
+const heightsId=steps.length;
+
 const input=[{t:'commit',url:'https://fixture.invalid/',html,metrics:{...viewport,deviceScaleFactor:1}},...steps];
 const assets=join(root,'out/assets');
 const engine=spawn(join(root,'out/ks-engine'),[assets],{cwd:root,env:{},stdio:['pipe','pipe','inherit']});
@@ -87,8 +112,12 @@ try {
     const reply=await cdp.send(s.method,s.params);
     assert(!reply.exceptionDetails,JSON.stringify(reply));
     if(checks.includes(s.id)) want.push(reply.result.value);
+    if(s.id===heightsId) {
+      assert.equal(reply.result.value.length,432);
+      assert.deepEqual(replies.find(x=>x.id===heightsId).result.result.value,reply.result.value);
+    }
   }
   assert.deepEqual(want.map(x=>x.html),['<b>ab</b>cd','<b>ażb</b>cd','<b>ażb</b>cd','<b>ab</b>cd','<b>a</b>cd','<b>ab</b>cd','<b>ab</b>cd']);
   assert.deepEqual(got,want);
 } finally { await browser.close(); }
-console.log('Offline rich editing: Unicode, canceled insertion, Backspace, Delete and Tab match Chromium');
+console.log('Unicode editing, canceled insertion, Backspace, Delete, Tab and 432 line heights match Chromium');

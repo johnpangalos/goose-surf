@@ -311,12 +311,14 @@ fn item_edge(es: const Es&, it: LItem, last: bool) -> i64 {
     return 0;
 }
 // Tells where a line may break between texts of different elements.
-fn join_items(es: Es&, b: i64, mark: i64) {
-    if es.items.len - mark <= 1 { return; }
+fn join_items(es: Es&, b: i64, mark: i64) -> bool {
+    if es.items.len - mark <= 1 { return mark < es.items.len && es.items[mark].emergency; }
+    var emergency = false;
     var was: i64 = -1;
     var prev_attached = false;
     for j in mark..es.items.len {
         let it = es.items[j];
+        if it.emergency { emergency = true; }
         if it.k == IT_OPEN || it.k == IT_CLOSE { continue; }
         if it.k != IT_WORD && it.k != IT_ATOM { was = -1; prev_attached = false; continue; }
         let a = was;
@@ -334,4 +336,5 @@ fn join_items(es: Es&, b: i64, mark: i64) {
         if pr.k == IT_WORD { es.items[a].brk = may; } else if !may { es.items[a].stuck |= 2; }
         if it.k == IT_ATOM && !may { es.items[j].stuck |= 1; }
     }
+    return emergency;
 }

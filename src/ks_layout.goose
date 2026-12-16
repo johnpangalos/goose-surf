@@ -2076,7 +2076,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         let mark = es.items.len;
         es.il_ws = true;
         inl_collect(es, b, -1.0, -1.0, true);
-        join_items(es, b, mark);
+        let _joined = join_items(es, b, mark);
         kern_items(es, mark);
         // A percentage depends on the eventual containing width. Use
         // only the fixed part for intrinsic sizing. Max-content has no
@@ -3022,18 +3022,61 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         let n = es.ltext.len - at;
         if any_arab { arab_join(es, face, at, n); }
         let w = line_width(es, orient, face, fs, sp, at, n);
-        if any_break && n > 1 && (cw >= 0.0 && w > cw || wb == W_BREAK_ALL) {
-            var k: i64 = 0;
-            while k < n {
-                let m = char_span(es.ltext[at..at + n], k);
-                let cwid = line_width(es, orient, face, fs, sp, at + k, m);
-                es.items.push(LItem { k: IT_WORD, box: b, s: at + k, n: m, d0: st0 + k, dn: m, w: cwid, brk: true, wrap: true });
-                k += m;
-            }
-        } else {
-            es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: i - st0, w: w, brk: brk, wrap: wrap });
-        }
+        let item = LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: i - st0, w: w,
+            brk: brk, wrap: wrap, emergency: any_break && cw >= 0.0 };
+        if any_break && wb == W_BREAK_ALL && n > 1 { split_word(es, item); }
+        else { es.items.push(item); }
         es.il_ws = false;
+    }
+}
+fn split_word(es: Es&, it: LItem) {
+    let st = es.boxes[it.box].st;
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
+    let orient = if es.axis_box >= 0 && !es.axis_sideways { text_orientation(es, st) } else { -1 };
+    var k: i64 = 0;
+    while k < it.n {
+        let m = char_span(es.ltext[it.s..it.s + it.n], k);
+        let w = line_width(es, orient, face, fs, sp, it.s + k, m);
+        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: true });
+        k += m;
+    }
+}
+// A word can span several text nodes and inline edges. Split at character
+// boundaries only when the entire run between normal breaks is too wide.
+// Append the replacement suffix out of the way of the input, then move it
+// back once. Lines without an overflow need no temporary storage.
+fn emergency_breaks(es: Es&, mark: i64, cw: f64) {
+    let end = es.items.len;
+    var replace = end;
+    var start = mark;
+    var width = 0.0;
+    var eligible = false;
+    for i in mark..end {
+        let it = es.items[i];
+        if it.k == IT_WORD || it.k == IT_OPEN || it.k == IT_CLOSE {
+            width += it.w;
+            if it.emergency { eligible = true; }
+            if !(it.brk && it.wrap) && i + 1 < end { continue; }
+        }
+        let split = eligible && width > cw + 0.02;
+        if split && replace == end { replace = start; }
+        if replace < end {
+            for j in start..i+1 {
+                let part = es.items[j];
+                if split && part.emergency { split_word(es, part); }
+                else { es.items.push(part); }
+            }
+        }
+        start = i + 1;
+        width = 0.0;
+        eligible = false;
+    }
+    if replace < end {
+        let count = es.items.len - end;
+        for i in count { es.items[replace + i] = es.items[end + i]; }
+        es.items.resize(replace + count);
     }
 }
 // Distance from the line's baseline (positive down) of an inline box's own baseline.
@@ -3245,7 +3288,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         return 0.0;
     }
     if lay_has_ruby { ruby_hangs(es, mark); }
-    join_items(es, b, mark);
+    if join_items(es, b, mark) { emergency_breaks(es, mark, cw); }
     let bidi = bidi_items(es, b, mark);
     bx_set_ln_n(es, b, 0);
     kern_items(es, mark);
