@@ -2025,9 +2025,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `24711b2` the scripted 500-row page took **14.68 ms** and
-**26.91 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `d822f09` the scripted 500-row page took **51.04 ms** and
+**26.22 MiB** of browser-tree PSS. Goose Surf was fastest on **20 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement, the record filter, and German collation. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -2126,15 +2126,14 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `24711b2` was measured on 2026-12-16.
-Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 7.0 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+We tested Goose Surf `d822f09`, Chromium 159 and Kitesurf on one shared
+Linux machine on 2026-12-16, rotating browser order between trials.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 165 | 46.32 | 46.07 ms | 8.34 ms | 33.59 MiB |
-| Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
-| Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
+| Goose Surf | 174 | 56.96 | 29.12 ms | 7.44 ms | 33.09 MiB |
+| Chromium 159 | 178 | 59.94 | 23.94 ms | 5.75 ms | 182.54 MiB |
+| Kitesurf | 180 | 62.25 | 21.94 ms | 6.93 ms | 457.66 MiB |
 
 <!-- /benchmarks:live -->
 
@@ -2168,16 +2167,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `24711b2` includes the engine, native host,
+for each browser. Goose Surf `d822f09` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.16 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.31 | 298.49 | 275.45 |
-| With service libraries too | 103.78 | 298.49 | 275.45 |
+| Browser runtime | 13.18 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.33 | 298.49 | 275.45 |
+| With service libraries too | 103.80 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
