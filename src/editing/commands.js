@@ -2080,7 +2080,7 @@ function isSimpleModifiableElement(node) {
     if ((node.tagName == "A" || node.tagName == "FONT" || node.tagName == "SPAN")
     && node.hasAttribute("style")
     && node.style.length == 1
-    && node.style.textDecoration == "") {
+    && node.style.textDecorationLine == "") {
         return true;
     }
 
@@ -2098,10 +2098,10 @@ function isSimpleModifiableElement(node) {
         && Array.prototype.every.call(node.style, function(property) {
             return property.indexOf("text-decoration-") == 0;
         })))
-    && (node.style.textDecoration == "line-through"
-    || node.style.textDecoration == "underline"
-    || node.style.textDecoration == "overline"
-    || node.style.textDecoration == "none")) {
+    && (node.style.textDecorationLine == "line-through"
+    || node.style.textDecorationLine == "underline"
+    || node.style.textDecorationLine == "overline"
+    || node.style.textDecorationLine == "none")) {
         return true;
     }
 
@@ -2355,10 +2355,10 @@ function getSpecifiedCommandValue(element, command) {
     // "If command is "strikethrough", and element has a style attribute set,
     // and that attribute sets "text-decoration":"
     if (command == "strikethrough"
-    && element.style.textDecoration != "") {
+    && element.style.textDecorationLine != "") {
         // "If element's style attribute sets "text-decoration" to a value
         // containing "line-through", return "line-through"."
-        if (element.style.textDecoration.indexOf("line-through") != -1) {
+        if (element.style.textDecorationLine.indexOf("line-through") != -1) {
             return "line-through";
         }
 
@@ -2376,10 +2376,10 @@ function getSpecifiedCommandValue(element, command) {
     // "If command is "underline", and element has a style attribute set, and
     // that attribute sets "text-decoration":"
     if (command == "underline"
-    && element.style.textDecoration != "") {
+    && element.style.textDecorationLine != "") {
         // "If element's style attribute sets "text-decoration" to a value
         // containing "underline", return "underline"."
-        if (element.style.textDecoration.indexOf("underline") != -1) {
+        if (element.style.textDecorationLine.indexOf("underline") != -1) {
             return "underline";
         }
 
@@ -2625,33 +2625,13 @@ function clearValue(element, command) {
         return children;
     }
 
-    // "If command is "strikethrough", and element has a style attribute that
-    // sets "text-decoration" to some value containing "line-through", delete
-    // "line-through" from the value."
-    if (command == "strikethrough"
-    && element.style.textDecoration.indexOf("line-through") != -1) {
-        if (element.style.textDecoration == "line-through") {
-            element.style.textDecoration = "";
-        } else {
-            element.style.textDecoration = element.style.textDecoration.replace("line-through", "");
-        }
-        if (element.getAttribute("style") == "") {
-            element.removeAttribute("style");
-        }
-    }
-
-    // "If command is "underline", and element has a style attribute that sets
-    // "text-decoration" to some value containing "underline", delete
-    // "underline" from the value."
-    if (command == "underline"
-    && element.style.textDecoration.indexOf("underline") != -1) {
-        if (element.style.textDecoration == "underline") {
-            element.style.textDecoration = "";
-        } else {
-            element.style.textDecoration = element.style.textDecoration.replace("underline", "");
-        }
-        if (element.getAttribute("style") == "") {
-            element.removeAttribute("style");
+    if (command == "strikethrough" || command == "underline") {
+        var line = command == "underline" ? "underline" : "line-through";
+        var property = element.style.textDecoration ? "textDecoration" : "textDecorationLine";
+        var decoration = element.style[property];
+        if (decoration.indexOf(line) != -1) {
+            element.style[property] = decoration.replace(line, "").trim();
+            if (element.getAttribute("style") == "") element.removeAttribute("style");
         }
     }
 
@@ -2837,10 +2817,12 @@ function forceValue(node, command, newValue, strikeTag) {
     // "If node is an allowed child of "span":"
     if (isAllowedChild(node, "span")) {
         // "Reorder modifiable descendants of node's previousSibling."
-        reorderModifiableDescendants(node.previousSibling, command, newValue);
+        var left = node.previousSibling, right = node.nextSibling;
+        reorderModifiableDescendants(left, command, newValue);
 
         // "Reorder modifiable descendants of node's nextSibling."
-        reorderModifiableDescendants(node.nextSibling, command, newValue);
+        reorderModifiableDescendants(right, command, newValue);
+        var reordered = left != node.previousSibling || right != node.nextSibling;
 
         // "Wrap the one-node list consisting of node, with sibling criteria
         // returning true for a simple modifiable element whose specified
@@ -2849,6 +2831,11 @@ function forceValue(node, command, newValue, strikeTag) {
         // with new parent instructions returning null."
         wrap([node],
             function(node) {
+                // A formatting command must not extend semantic emphasis
+                // to adjacent text or merge a CSS run into a legacy tag.
+                if (command == "strikethrough" && isHtmlElement(node, "s")) return false;
+                if (command == "bold" && (isHtmlElement(node, "strong")
+                    || (cssStylingFlag && !reordered && isHtmlElement(node, "b")))) return false;
                 return isSimpleModifiableElement(node)
                     && areEquivalentValues(command, getSpecifiedCommandValue(node, command), newValue)
                     && areLooselyEquivalentValues(command, getEffectiveCommandValue(node, command), newValue);
@@ -3095,7 +3082,66 @@ function forceValue(node, command, newValue, strikeTag) {
 ///// Setting the selection's value /////
 //@{
 
-function setSelectionValue(command, newValue) {
+// Keep the original wrapper around the selected run and clone its style
+// for the unselected ends. Moves must preserve both live range endpoints.
+function isolateRun(n, last) {
+    var parent = n.parentNode;
+    if (n.previousSibling) {
+        var before = parent.cloneNode(false);
+        parent.parentNode.insertBefore(before, parent);
+        while (n.previousSibling) movePreservingRanges(parent.firstChild, before, before.childNodes.length);
+    }
+    if (last.nextSibling) {
+        var after = parent.cloneNode(false);
+        parent.parentNode.insertBefore(after, parent.nextSibling);
+        while (last.nextSibling) movePreservingRanges(parent.lastChild, after, 0);
+    }
+}
+
+// Toggling one line on a decorated run replaces its line list. The HTML
+// tag is not authoritative here: an inline declaration can override it.
+function toggleDecoration(command, newValue) {
+    var range = getActiveRange(), text = range.startContainer;
+    if (text != range.endContainer || text.nodeType != Node.TEXT_NODE
+    || range.startOffset || range.endOffset != text.length || !isEditable(text)) return false;
+    var el = text.parentNode;
+    if (!isHtmlElement(el, ["s", "strike", "u", "span"]) || !isEditable(el)
+    || !isModifiableElement(el) || !isInlineNode(el)
+    || !Array.prototype.every.call(el.style, function(prop) {
+        return /^text-decoration-(line|style|color|thickness)$/.test(prop);
+    })) return false;
+
+    // Applying a strike to a restyled <s> replaces that part of the
+    // semantic element, even in legacy mode. Otherwise combine lines
+    // only for whole CSS runs. Keep overridden <u> and <strike> tags
+    // intact when reapplying their own default decoration.
+    var explicit = el.style.textDecorationLine;
+    if (!(isHtmlElement(el, "s") && explicit && newValue == "line-through")) {
+        if (!cssStylingFlag || text.previousSibling || text.nextSibling) return false;
+        if (explicit && (isHtmlElement(el, "u") && newValue == "underline"
+            || isHtmlElement(el, "strike") && newValue == "line-through")) return false;
+    }
+    var lines = (explicit || getComputedStyle(el).textDecorationLine).split(" ");
+    var line = command == "underline" ? "underline" : "line-through";
+    if (!newValue && (lines.indexOf(line) == -1 || getEffectiveCommandValue(el.parentNode, command))) return false;
+    var result = ["underline", "overline", "line-through"].filter(function(token) {
+        return token == line ? !!newValue : lines.indexOf(token) != -1;
+    });
+    if (!result.length || (newValue && result.length == 1)) return false;
+
+    isolateRun(text, text);
+    el.removeAttribute("style");
+    if (cssStylingFlag) {
+        setTagName(el, "span").style.textDecorationLine = result.join(" ");
+    } else {
+        var outer = setTagName(el, result[0] == "underline" ? "u" : "span");
+        if (lines.indexOf("overline") != -1) outer.style.textDecorationLine = "overline";
+        movePreservingRanges(text, outer.appendChild(document.createElement("strike")), 0);
+    }
+    return true;
+}
+
+function setSelectionValue(command, newValue, restoring) {
     // "If there is no formattable node effectively contained in the active
     // range:"
     if (!getAllEffectivelyContainedNodes(getActiveRange())
@@ -3186,6 +3232,22 @@ function setSelectionValue(command, newValue) {
     // A partially selected run needs siblings for the old and new styles.
     // Isolate only participating children and preserve the original element
     // and its attributes on the unselected sides.
+    if (command == "strikethrough" || command == "underline") {
+        if (toggleDecoration(command, newValue)) return;
+
+        // A selection ending just outside a decoration or in a neighboring
+        // formatting run leaves the unselected prefix in its original tag.
+        var start = getActiveRange().startContainer, end = getActiveRange().endContainer;
+        var wrapper = start.parentNode;
+        if (!newValue && start.nodeType == Node.TEXT_NODE && start.previousSibling
+        && !start.nextSibling && isEditable(wrapper)
+        && isHtmlElement(wrapper, command == "underline" ? "u" : ["s", "strike"])
+        && !wrapper.attributes.length && (end == wrapper.parentNode
+            || (end.parentNode == wrapper.nextSibling && isModifiableElement(end.parentNode)))) {
+            isolateRun(start, start);
+        }
+    }
+
     if (command == "fontsize" || command == "fontname" || command == "forecolor") {
         var selected = getAllEffectivelyContainedNodes(getActiveRange(), isEditable);
         for (var i = 0; i < selected.length; i++) {
@@ -3200,16 +3262,7 @@ function setSelectionValue(command, newValue) {
             while (last.nextSibling && isEffectivelyContained(last.nextSibling, getActiveRange())) {
                 last = last.nextSibling;
             }
-            if (n.previousSibling) {
-                var before = parent.cloneNode(false);
-                parent.parentNode.insertBefore(before, parent);
-                while (n.previousSibling) movePreservingRanges(parent.firstChild, before, before.childNodes.length);
-            }
-            if (last.nextSibling) {
-                var after = parent.cloneNode(false);
-                parent.parentNode.insertBefore(after, parent.nextSibling);
-                while (last.nextSibling) movePreservingRanges(parent.lastChild, after, 0);
-            }
+            isolateRun(n, last);
         }
     }
 
@@ -3227,11 +3280,23 @@ function setSelectionValue(command, newValue) {
     // range.
     //
     // "For each node in node list:"
-    getAllEffectivelyContainedNodes(getActiveRange(), isEditable).forEach(function(node) {
+    var targets = getAllEffectivelyContainedNodes(getActiveRange(), isEditable);
+    targets.forEach(function(node) {
         // "Push down values on node."
         pushDownValues(node, command, newValue);
 
         // "If node is an allowed child of span, force the value of node."
+        // When an endpoint is inside an inline element, put the new
+        // formatting around the text. A fully selected element can be
+        // wrapped as a unit.
+        // An explicit toggle inside an inline element wraps its contents.
+        // Typing replays saved styles from the inside out, so each replay
+        // must wrap the previously restored run instead.
+        if (!restoring && !cssStylingFlag && isHtmlElement(node) && isInlineNode(node)
+        && node.firstChild && !node.hasAttribute("style")
+        && (command == "bold" || command == "italic" || command == "strikethrough" || command == "underline")
+        && isAncestorContainer(node, targets[0]) && isAncestorContainer(node, targets[targets.length - 1])
+        && !isContained(node, getActiveRange())) return;
         // Do not introduce a wrapper between a flex or grid container
         // and its item. The walk visits the item's contents separately.
         if (node.nodeType == Node.ELEMENT_NODE && isBlockNode(node)
@@ -3284,15 +3349,8 @@ commands.backcolor = {
 ///// The bold command /////
 //@{
 commands.bold = {
-    action: function() {
-        // "If queryCommandState("bold") returns true, set the selection's
-        // value to "normal". Otherwise set the selection's value to "bold".
-        // Either way, return true."
-        if (myQueryCommandState("bold")) {
-            setSelectionValue("bold", "normal");
-        } else {
-            setSelectionValue("bold", "bold");
-        }
+    action: function(value, restoring) {
+        setSelectionValue("bold", myQueryCommandState("bold") ? "normal" : "bold", restoring);
         return true;
     }, inlineCommandActivatedValues: ["bold", "600", "700", "800", "900"],
     relevantCssProperty: "fontWeight",
@@ -3629,15 +3687,8 @@ commands.hilitecolor = {
 ///// The italic command /////
 //@{
 commands.italic = {
-    action: function() {
-        // "If queryCommandState("italic") returns true, set the selection's
-        // value to "normal". Otherwise set the selection's value to "italic".
-        // Either way, return true."
-        if (myQueryCommandState("italic")) {
-            setSelectionValue("italic", "normal");
-        } else {
-            setSelectionValue("italic", "italic");
-        }
+    action: function(value, restoring) {
+        setSelectionValue("italic", myQueryCommandState("italic") ? "normal" : "italic", restoring);
         return true;
     }, inlineCommandActivatedValues: ["italic", "oblique"],
     relevantCssProperty: "fontStyle"
@@ -3757,15 +3808,8 @@ commands.removeformat = {
 ///// The strikethrough command /////
 //@{
 commands.strikethrough = {
-    action: function() {
-        // "If queryCommandState("strikethrough") returns true, set the
-        // selection's value to null. Otherwise set the selection's value to
-        // "line-through".  Either way, return true."
-        if (myQueryCommandState("strikethrough")) {
-            setSelectionValue("strikethrough", null);
-        } else {
-            setSelectionValue("strikethrough", "line-through");
-        }
+    action: function(value, restoring) {
+        setSelectionValue("strikethrough", myQueryCommandState("strikethrough") ? null : "line-through", restoring);
         return true;
     }, inlineCommandActivatedValues: ["line-through"]
 };
@@ -3839,15 +3883,8 @@ commands.superscript = {
 ///// The underline command /////
 //@{
 commands.underline = {
-    action: function() {
-        // "If queryCommandState("underline") returns true, set the selection's
-        // value to null. Otherwise set the selection's value to "underline".
-        // Either way, return true."
-        if (myQueryCommandState("underline")) {
-            setSelectionValue("underline", null);
-        } else {
-            setSelectionValue("underline", "underline");
-        }
+    action: function(value, restoring) {
+        setSelectionValue("underline", myQueryCommandState("underline") ? null : "underline", restoring);
         return true;
     }, inlineCommandActivatedValues: ["underline"]
 };
@@ -4664,7 +4701,7 @@ function restoreStatesAndValues(overrides) {
             // command, with value equal to the empty string."
             if (typeof override == "boolean"
             && myQueryCommandState(command) != override) {
-                commands[command].action("");
+                commands[command].action("", true);
 
             // "Otherwise, if override is a string, and command is neither
             // "createLink" nor "fontSize", and queryCommandValue(command)
@@ -6795,6 +6832,44 @@ var formattableBlockNames = ["address", "article", "aside", "blockquote", "dd",
     "div", "dt", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header",
     "hgroup", "main", "nav", "p", "pre", "section"];
 
+// A list item can inherit its enclosing block format. Table cells and
+// nested paragraphs have their own formatting contexts.
+function enclosingListBlock(node) {
+    while (isEditable(node) && isInlineNode(node)) node = node.parentNode;
+    if (!isEditable(node) || !isHtmlElement(node, "li")) return null;
+    node = node.parentNode;
+    while (isEditable(node) && isHtmlElement(node, ["ul", "ol", "li"])) node = node.parentNode;
+    return isEditable(node) && isHtmlElement(node, formattableBlockNames) ? node : null;
+}
+
+// A uniform value is a tag name (or "" for plain lines). A null value
+// indicates that the selection spans several kinds of paragraph.
+function selectionBlockFormat() {
+    var range = getActiveRange();
+    if (!range) return "";
+    var nodes = getAllContainedNodes(blockExtend(range), function(node) {
+        return isVisible(node) && isEditable(node) && !node.hasChildNodes();
+    });
+    var type = "", previous, previousList;
+    for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        while (isEditable(node.parentNode) && inSameEditingHost(node, node.parentNode)
+        && !isHtmlElement(node, formattableBlockNames)) node = node.parentNode;
+        var list = enclosingListBlock(nodes[i]);
+        if (node == previous && list == previousList) continue;
+        previous = node;
+        previousList = list;
+        var current = "";
+        if (isEditable(node) && isHtmlElement(node, formattableBlockNames)
+        && (list == node || !getDescendants(node).some(function(child) {
+            return isProhibitedParagraphChild(child) && !isHtmlElement(child, ["xmp", "listing"]);
+        }))) current = node.localName;
+        if (i && current != type) return null;
+        type = current;
+    }
+    return type;
+}
+
 commands.formatblock = {
     preservesOverrides: true,
     action: function(value) {
@@ -6830,12 +6905,33 @@ commands.formatblock = {
         // container or an allowed child of "p" or a dd or dt, and node is not
         // the ancestor of a prohibited paragraph child."
         var nodeList = getContainedNodes(newRange, function(node) {
-            return isEditable(node)
+            // A noneditable inline child moves as a unit with its paragraph.
+            return (isEditable(node) || (isAtomicEditChild(node) && isInlineNode(node)
+                && getEditingHostOf(node.parentNode) == host))
                 && (isNonListSingleLineContainer(node)
                 || isAllowedChild(node, "p")
                 || isHtmlElement(node, ["dd", "dt"]))
                 && !getDescendants(node).some(isProhibitedParagraphChild);
         });
+
+        var range = getActiveRange();
+        var outer = enclosingListBlock(range.startContainer);
+        if (outer && outer.localName == value && enclosingListBlock(range.endContainer) == outer) return true;
+
+        // A whole paragraph keeps its inline style on the replacement
+        // block, without manufacturing font wrappers for its children.
+        var block = nodeList[0];
+        if (nodeList.length == 1 && !needsList && isNonListSingleLineContainer(block)
+        && isHtmlElement(block, formattableBlockNames)
+        && (isAllowedChild(value, block.parentNode) || isHtmlElement(block.parentNode, "hgroup"))) {
+            if (block.localName == value) return true;
+            var replacement = block.ownerDocument.createElement(value);
+            if (block.hasAttribute("style")) replacement.setAttribute("style", block.getAttribute("style"));
+            block.parentNode.insertBefore(replacement, block);
+            while (block.firstChild) movePreservingRanges(block.firstChild, replacement, -1);
+            block.parentNode.removeChild(block);
+            return true;
+        }
 
         // "Record the values of node list, and let values be the result."
         var values = recordValues(nodeList);
@@ -6908,6 +7004,13 @@ commands.formatblock = {
                 }
             }
 
+            // The first line of a division can precede a nested block.
+            // Move that line out, leaving the other paragraphs in place.
+            var parent = sublist.length && sublist[0].parentNode;
+            if (isHtmlElement(parent, "div") && isEditable(parent)
+            && sublist[0] == parent.firstChild && isBlockNode(sublist[sublist.length - 1].nextSibling)
+            && isAllowedChild(value, parent.parentNode)) splitParent(sublist);
+
             // Keep independent paragraphs, divisions and quotations separate.
             fixDisallowedAncestors(wrap(sublist,
                 ["div", "p", "blockquote"].indexOf(value) == - 1
@@ -6919,115 +7022,12 @@ commands.formatblock = {
         // "Return true."
         return true;
     }, indeterm: function() {
-        // "If the active range is null, return false."
-        if (!getActiveRange()) {
-            return false;
-        }
-
-        // "Block-extend the active range, and let new range be the result."
-        var newRange = blockExtend(getActiveRange());
-
-        // "Let node list be all visible editable nodes that are contained in
-        // new range and have no children."
-        var nodeList = getAllContainedNodes(newRange, function(node) {
-            return isVisible(node)
-                && isEditable(node)
-                && !node.hasChildNodes();
-        });
-
-        // "If node list is empty, return false."
-        if (!nodeList.length) {
-            return false;
-        }
-
-        // "Let type be null."
-        var type = null;
-
-        // "For each node in node list:"
-        for (var i = 0; i < nodeList.length; i++) {
-            var node = nodeList[i];
-
-            // "While node's parent is editable and in the same editing host as
-            // node, and node is not an HTML element whose local name is a
-            // formattable block name, set node to its parent."
-            while (isEditable(node.parentNode)
-            && inSameEditingHost(node, node.parentNode)
-            && !isHtmlElement(node, formattableBlockNames)) {
-                node = node.parentNode;
-            }
-
-            // "Let current type be the empty string."
-            var currentType = "";
-
-            // "If node is an editable HTML element whose local name is a
-            // formattable block name, and node is not the ancestor of a
-            // prohibited paragraph child, set current type to node's local
-            // name."
-            if (isEditable(node)
-            && isHtmlElement(node, formattableBlockNames)
-            && !getDescendants(node).some(isProhibitedParagraphChild)) {
-                currentType = node.tagName;
-            }
-
-            // "If type is null, set type to current type."
-            if (type === null) {
-                type = currentType;
-
-            // "Otherwise, if type does not equal current type, return true."
-            } else if (type != currentType) {
-                return true;
-            }
-        }
-
-        // "Return false."
-        return false;
+        return selectionBlockFormat() === null;
     }, value: function() {
-        // "If the active range is null, return the empty string."
-        if (!getActiveRange()) {
-            return "";
-        }
-
+        var type = selectionBlockFormat();
+        if (type !== null) return type;
         var common = getActiveRange().commonAncestorContainer;
-        // Mixed terms and descriptions share a definition list. A selection
-        // made up of only one kind of item keeps that item's format.
-        if (isHtmlElement(common, "dl") && isEditable(common) && commands.formatblock.indeterm()) {
-            return "dl";
-        }
-        var newRange = blockExtend(getActiveRange());
-
-        // "Let node be the first visible editable node that is contained in
-        // new range and has no children. If there is no such node, return the
-        // empty string."
-        var nodes = getAllContainedNodes(newRange, function(node) {
-            return isVisible(node)
-                && isEditable(node)
-                && !node.hasChildNodes();
-        });
-        if (!nodes.length) {
-            return "";
-        }
-        var node = nodes[0];
-
-        // "While node's parent is editable and in the same editing host as
-        // node, and node is not an HTML element whose local name is a
-        // formattable block name, set node to its parent."
-        while (isEditable(node.parentNode)
-        && inSameEditingHost(node, node.parentNode)
-        && !isHtmlElement(node, formattableBlockNames)) {
-            node = node.parentNode;
-        }
-
-        // A wrapper around preformatted content is still the format block.
-        if (isEditable(node)
-        && isHtmlElement(node, formattableBlockNames)
-        && !getDescendants(node).some(function(child) {
-            return isProhibitedParagraphChild(child) && !isHtmlElement(child, ["xmp", "listing"]);
-        })) {
-            return node.tagName.toLowerCase();
-        }
-
-        // "Return the empty string."
-        return "";
+        return isHtmlElement(common, "dl") && isEditable(common) ? "dl" : "";
     }
 };
 

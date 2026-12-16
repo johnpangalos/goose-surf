@@ -202,6 +202,61 @@ async function check(browser) {
           }
         }
       }
+      for (const [markup, tag] of [
+        ['<div><ol><li>abc</li></ol></div>', 'div'],
+        ['<section><hgroup><h1>abc</h1><h2>next</h2></hgroup></section>', 'blockquote'],
+        ['<div id="a" class="label" style="color:red">abc</div>', 'h1'],
+        ['<p dir="rtl" style="color:red">abc</p>', 'div'],
+        ['<p style="color:blue">abc</p>', 'h2'],
+        ['<p class="label">abc</p>', 'p'],
+        ['<p id="a">abc</p>', 'h1'],
+        ['<p style="color:red">abc<br>def</p>', 'h1'],
+      ]) {
+        field.innerHTML = markup;
+        const text = document.createTreeWalker(field, NodeFilter.SHOW_TEXT).nextNode();
+        const end = field.querySelector('br')?.nextSibling || text;
+        sel.setBaseAndExtent(text, 0, end, end.length);
+        const state = () => [document.queryCommandValue('formatBlock'), document.queryCommandIndeterm('formatBlock')];
+        const before = state();
+        const ok = document.execCommand('formatBlock', false, tag);
+        rows.push({ markup, tag, before, ok, after: state(), html: field.innerHTML, selected: sel.toString() });
+      }
+      for (const css of ['false', 'true']) {
+        document.execCommand('styleWithCSS', false, css);
+        for (const decoration of ['underline', 'overline']) {
+          for (const offset of [0, 1]) {
+            field.innerHTML = 'x<s style="text-decoration:' + decoration + '">abc</s>y';
+            const text = field.firstElementChild.firstChild;
+            sel.setBaseAndExtent(text, offset, text, 3 - offset);
+            const before = document.queryCommandState('strikeThrough');
+            const ok = document.execCommand('strikeThrough');
+            rows.push({ css, decoration, offset, before, ok, after: document.queryCommandState('strikeThrough'),
+              html: field.innerHTML, selected: sel.toString() });
+          }
+        }
+      }
+      for (const command of ['strikeThrough', 'underline']) {
+        for (const lines of ['underline line-through', command === 'underline' ? 'line-through' : 'underline']) {
+          field.innerHTML = 'x<span style="text-decoration:' + lines + ' dotted blue">abc</span>y';
+          const text = field.firstElementChild.firstChild;
+          sel.setBaseAndExtent(text, 0, text, 3);
+          const states = [];
+          for (let i = 0; i < 2; i++) {
+            const ok = document.execCommand(command);
+            states.push([ok, document.queryCommandState(command), field.innerHTML, sel.toString()]);
+          }
+          rows.push({ command, lines, states });
+        }
+      }
+      document.execCommand('styleWithCSS', false, 'false');
+      for (const tag of ['i', 'em', 'strong', 'u', 'span class="test"']) {
+        field.innerHTML = 'x<' + tag + '>abc</' + tag.split(' ')[0] + '>y';
+        const text = field.firstElementChild.firstChild;
+        sel.setBaseAndExtent(text, 0, text, 3);
+        const command = tag === 'strong' ? 'italic' : 'bold';
+        const ok = document.execCommand(command);
+        rows.push({ tag, command, ok, html: field.innerHTML, selected: sel.toString() });
+      }
       return rows;
     });
     return results.concat(atoms, formatting);
