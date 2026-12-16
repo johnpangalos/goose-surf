@@ -1,4 +1,4 @@
-path	d822f09 Node	Chromium 159	Kitesurf expected	tracker
+path	5184f25 Node	Chromium 159	Kitesurf expected	tracker
 /css/CSS2/normal-flow/block-in-inline-hittest-001.html	PASS	PASS	PASS	-
 /css/CSS2/normal-flow/block-in-inline-hittest-float-001.html	PASS	PASS	PASS	-
 /css/CSS2/normal-flow/block-in-inline-hittest-float-002.html	PASS	PASS	PASS	-
@@ -2655,7 +2655,7 @@ path	d822f09 Node	Chromium 159	Kitesurf expected	tracker
 /html/canvas/element/text/2d.text.draw.fill.rtl-manual.html	PASS	PASS	PASS	-
 /html/canvas/element/text/2d.text.draw.fill.unaffected.html	PASS	PASS	PASS	-
 /html/canvas/element/text/2d.text.draw.fontface.html	PASS	PASS	PASS	-
-/html/canvas/element/text/2d.text.draw.fontface.notinpage.html	FAIL	PASS	FAIL	#46
+/html/canvas/element/text/2d.text.draw.fontface.notinpage.html	PASS	PASS	FAIL	#46
 /html/canvas/element/text/2d.text.draw.fontface.repeat.html	PASS	PASS	FAIL	-
 /html/canvas/element/text/2d.text.draw.kern.consistent-manual.html	PASS	PASS	PASS	-
 /html/canvas/element/text/2d.text.draw.space.basic.html	PASS	PASS	PASS	-

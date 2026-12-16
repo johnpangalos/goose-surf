@@ -1,0 +1,9 @@
+path	gooseVsRefPx	gooseDiffBounds	chromiumVsRefPx	gooseVsChromiumPx	gooseVsRefBoxes	gooseVsRefTextRanges	gooseVsChromiumBoxes
+/css/css-grid/abspos/grid-abspos-staticpos-align-self-safe-001.html	1386	16,9,161,48	1386	0	4/8	-	8/8
+/css/css-grid/alignment/grid-baseline-justify-001.html	10426	43,70,221,281	13810	10537	-	-	10/21
+/css/css-grid/alignment/grid-item-content-baseline-001.html	2604	74,313,434,446	69797	68409	109/126	162/180	14/126
+/css/css-grid/alignment/grid-item-content-baseline-002.html	1360	112,436,643,563	21544	23300	116/126	166/180	90/126
+/css/css-grid/alignment/grid-item-content-baseline-003.html	2016	74,313,432,446	69066	68771	109/126	113/126	19/126
+/css/css-grid/alignment/grid-item-content-baseline-004.html	2476	74,313,432,446	71463	71393	109/126	113/126	19/126
+/css/css-grid/alignment/grid-item-mixed-baseline-001.html	1584	3,553,340,594	17050	21792	143/146	226/232	108/146
+/css/css-grid/subgrid/subgrid-item-with-margin-left-auto.html	420	279,18,355,30	638	2060	-	-	3/3
