@@ -634,6 +634,7 @@ struct BoxExt {
     stx: i32 = -1, sty: i32 = -1,     // what scrolls it along each axis
     fl_st: i32 = -1,                  // ::first-line style, or -1
     fl_edges: i32 = -1,               // inline edges resolved with that font
+    overflow_line: bool = false,      // scrolling can move an ellipsis
 }
 struct LBox {
     node: i32 = -1, st: i32 = -1,
@@ -667,7 +668,10 @@ struct HighlightSpan { pe: i64, lo: i64, hi: i64, next: i64 }
 struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false }
 // A hanging end contributes ink and selection geometry but no scroll
 // range. Negative for a left overhang. Fits before the aligned coordinates.
-struct Frag { k: u8, box: i32, st: i32 = -1, hang: f32 = 0.0, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false, trim_start: bool = false }
+struct Frag { k: u8, box: i32, st: i32 = -1, hang: f32 = 0.0, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false, trim_start: bool = false, cut: i32 = -1 }
+// Frag.cut is -1 for uncut text, a TextCut index for shortened text,
+// and -2 minus the corresponding cut index for a generated marker.
+struct TextCut { n: i32, left: bool, w: f64, node: i32, pos: i32 }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
 struct ColLine { column: i32 = 0, slice: i32 = 0, y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
 struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
@@ -1333,6 +1337,7 @@ root struct Es {
     b_lay: BoxLay[>..] = [],
     b_ext: BoxExt[>..] = [],
     frags: Frag[>..] = [],
+    overflow_cuts: TextCut[>..] = [],
     flt: Flt = Flt {}, fpx: f32[>..] = [], fx_hot: bool = false, fxr: FxR[>..] = [], fxn: f64[>..] = [], fx_lin: f64[>..] = [], fx_gam: f64[>..] = [], fx_perm: i64[>..] = [], fx_grid: f64[>..] = [],
     tile_cut: Cut = Cut {},
     grid_lines: f64[>..] = [],

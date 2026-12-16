@@ -1285,6 +1285,13 @@ fn draw_control_run(es: Es&, b: i64, lo: i64, n: i64, offset: i64, at: f64, widt
 const CHOSEN: i64 = 0x3390FFFF;
 // Which units of fragment f, of text node n, are selected.
 fn chosen_part(es: const Es&, f: const Frag&, n: i64) -> i64, i64 {
+    if f.cut < -1 {
+        let cut = es.overflow_cuts[-2 - f.cut];
+        let sel = dict_or(es.sel_at, cut.node, -1);
+        let pos = cut.pos;
+        if sel >= 0 && es.sel_lo[sel] <= pos && es.sel_hi[sel] > pos { return 0, f.n; }
+        return 0, 0;
+    }
     let i = dict_or(es.sel_at, n, -1);
     if i < 0 { return 0, 0; }
     let lo = max(0, es.sel_lo[i] - (f.d0 as i64));
@@ -1314,7 +1321,7 @@ fn fill_text_part(es: Es&, f: Frag, x: f64, y: f64, sa: i64, sz: i64, color: i64
 }
 struct HighlightPart { lo: i64, hi: i64, st: HighlightStyle, default_target: bool = false }
 fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], through: bool) {
-    let f = es.frags[fi];
+    let f = visible_fragment(es, fi);
     let q = es.boxes[f.box];
     if !q.vertical_stack {
         draw_lines(es, fi, x, through);
@@ -1330,7 +1337,7 @@ fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], thro
 // Overlay backgrounds in registration/priority order. Clip the original
 // glyph run for each foreground interval instead of reshaping substrings.
 fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i64) -> bool {
-    let f = es.frags[fi];
+    let f = visible_fragment(es, fi);
     let q = es.boxes[f.box];
     var parts: HighlightPart[>..] = [];
     var chosen = sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE;
@@ -1864,12 +1871,13 @@ fn fill_path(es: Es&, from: i64, color: i64, x: f64, y: f64, size: f64) {
 // Lines under, over (or, when `through`, through) a text fragment, from the
 // ancestors that decorate it.
 fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
-    let f = es.frags[fi];
+    let f = visible_fragment(es, fi);
     // the words of a line are done as one, with the first
     if fi > 0 && frag_goes_on(es, fi - 1) { return; }
     var last = fi;
     while last + 1 < es.frags.len && frag_goes_on(es, last) { last += 1; }
-    let wide = es.frags[last].x + es.frags[last].w - f.x;
+    let tail = visible_fragment(es, last);
+    let wide = tail.x + tail.w - f.x;
     var p = f.box;
     var first = true;
     var was: i64 = -1;
@@ -1984,7 +1992,7 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64) -> f64, 
     return a, z;
 }
 fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64) {
-    let f = es.frags[fi];
+    let f = visible_fragment(es, fi);
     let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
     var want = lines & 3;
     if through { want = lines & 4; }
@@ -2005,7 +2013,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         if (want & 1) != 0 {
             let y = base + deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, max(1.0, ceil_f(th / 2.0)), false);
             es.gaps.clear();
-            if s_kw(es, st, X_TEXT_DECORATION_SKIP_INK) != W_NONE { for k in fi..(last + 1) { let g = es.frags[k]; ink_gaps(es, g, x + g.x - f.x, y - base, y - base + th, min(th, 13.0)); } }
+            if s_kw(es, st, X_TEXT_DECORATION_SKIP_INK) != W_NONE { for k in fi..(last + 1) { let g = visible_fragment(es, k); ink_gaps(es, g, x + g.x - f.x, y - base, y - base + th, min(th, 13.0)); } }
             draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, 1.0);
         }
         es.gaps.clear();
@@ -2017,7 +2025,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
 fn frag_goes_on(es: const Es&, fi: i64) -> bool {
     let a = es.frags[fi];
     let b = es.frags[fi + 1];
-    return a.k == 1 && b.k == 1 && a.box == b.box && a.base == b.base && abs_f(a.x + a.w - b.x) < 0.01;
+    return a.k == 1 && b.k == 1 && a.cut < 0 && b.cut < 0 && a.box == b.box && a.base == b.base && abs_f(a.x + a.w - b.x) < 0.01;
 }
 // A length of a decoration in pixels of the device.
 fn deco_length(es: Es&, st: i64, p: i64, size: f64, other: f64, least: bool) -> f64 {
@@ -2238,7 +2246,8 @@ fn first_line_color(es: Es&, b: i64, line: i64) -> i64 {
 recursive fn paint_item(es: Es&, d: DItem) {
     if d.box >= 0 && es.boxes[d.box].st >= 0 { let x = es.boxes[d.box]; es.cx_st = x.st; es.cx_lh = x.st; es.cx_node = x.node; if x.node < 0 { es.cx_node = es.styles[x.st].node; } }
     if d.k == 2 {
-        let f = es.frags[d.f];
+        let f = visible_fragment(es, d.f);
+        if f.k == 1 && f.n == 0 { return; }
         let q = es.boxes[f.box];
         if is_hidden(es, q.st) { return; }
         set_clip(es, if q.kind == BX_BLOCK && (f.k == 1 || f.st >= 0) { q.iclip } else { q.clip });
@@ -2261,12 +2270,11 @@ recursive fn paint_item(es: Es&, d: DItem) {
             return;
         }
         if f.k == 2 { draw_decor(es, f.box, x, y, f.w, f.h, f.lo, f.ro); return; }
-        if f.n == 0 { return; }
         let sa, sz = chosen_part(es, f, q.node);
         let hi = if es.hi_spans.len > 0 { dict_or(es.hi_at, q.node, -1) } else { -1 };
         if (hi >= 0 || sz > sa) && draw_highlights(es, d.f, hi, x, y, sa, sz) { return; }
         if sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
-        let text_st = if f.st >= 0 && style_face(es, q.st) == style_face(es, es.boxes[d.box].st) && s_fs(es, q.st) == s_fs(es, es.boxes[d.box].st) { f.st as i64 } else { q.st };
+        let text_st = if f.st >= 0 && q.kind != BX_BLOCK && style_face(es, q.st) == style_face(es, es.boxes[d.box].st) && s_fs(es, q.st) == s_fs(es, es.boxes[d.box].st) { f.st as i64 } else { q.st };
         let text_col = if f.st >= 0 { first_line_color(es, f.box, f.st) } else { s_color_own(es, text_st) };
         if q.vertical_stack {
             draw_text_shadows(es, f, q.ax + f.base, y);

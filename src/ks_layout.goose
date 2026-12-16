@@ -371,6 +371,7 @@ fn layout_pass(es: Es&, size_only: bool) {
         es.b_lay.clear();
         es.b_ext.clear();
         es.frags.clear();
+        es.overflow_cuts.clear();
         es.ltext.clear();
     }
     es.col_lines.clear();
@@ -773,6 +774,12 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
         let p = es.boxes[b].parent;
         if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { es.boxes[b].out = 0; }
     }
+    // Ordinary tables become inline tables within a ruby base. Internal
+    // table parts get a wrapper in wrap_parts, except on replaced controls.
+    // Floats and positioned children stay outside the inline flow.
+    if lay_has_ruby && !inl && es.boxes[b].out == 0 &&
+       (k == BX_TABLE || k == BX_ROW || k == BX_GROUP || d == W_TABLE_CELL) &&
+       inside_ruby_base(es, es.boxes[b].parent) { es.boxes[b].inl = true; }
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     let d = es.nodes[c];
@@ -3173,7 +3180,10 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
         else {
             box_edges(es, c, max(cw, 0.0));
             let m = bx_ml(es, c) + bx_mr(es, c);
-            let wraps = inl_wraps(es, es.boxes[c].parent);
+            // Do not split a base at an embedded atom. A completed
+            // base/annotation column still allows breaks on either side.
+            let wraps = inl_wraps(es, es.boxes[c].parent) &&
+                !(lay_has_ruby && es.boxes[c].ruby == 0 && inside_ruby_base(es, es.boxes[c].parent));
             if measure { let lo, hi = intrinsic(es, c); es.items.push(LItem { k: IT_ATOM, box: c, w: hi + m, m: lo + m, wrap: wraps }); }
             else {
                 let bw = fit_width(es, c, cw, cw - m);
@@ -4015,9 +4025,24 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         strut_a = asc + floor((lh - asc - desc) / 2.0);
         strut_d = lh - strut_a;
     }
-    var ellipsis = !es.boxes[b].anon && (bfl & LF_OVF_VISIBLE) == 0 && s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE;
-    var dots: i64 = -1; // what an overfull line ends with
-    if ellipsis { dots = overflow_mark(es, st); ellipsis = dots >= 0; }
+    // Inline runs separated by block children live in anonymous boxes.
+    // The clipping parent supplies their non-inherited text-overflow.
+    let parent = es.boxes[b].parent;
+    let owner = if es.boxes[b].anon && parent >= 0 && es.boxes[parent].kind == BX_BLOCK { parent } else { b };
+    let ost = es.boxes[owner].st;
+    let node = es.boxes[owner].node;
+    var dots: i64 = -1;
+    var offset = 0.0;
+    if !es.boxes[owner].anon && node >= 0 && ost >= 0 &&
+       ((if owner == b { bfl } else { layout_flags(es, ost) }) & LF_OVF_VISIBLE) == 0 &&
+       s_kw(es, ost, if es.axis_box >= 0 { X_OVERFLOW_Y } else { X_OVERFLOW_X }) != W_VISIBLE {
+        dots = overflow_mark(es, ost);
+        if dots >= 0 && es.focus == node && sel_writable(es, node) { dots = -1; }
+        if dots >= 0 {
+            offset = if es.axis_box >= 0 { nd_sy(es, node) } else { nd_sx(es, node) };
+            if es.axis_lr && es.axis_sideways { offset = 0.0 - offset; }
+        }
+    }
     es.boxes[b].f0 = es.frags.len as i32;
     let om = es.opens.len;
     var y = 0.0;
@@ -4034,6 +4059,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let hyphen_limit = s_num(es, st, X_HYPHENATE_LIMIT_LINES, 1.0e9);
     var lined = false;   // has there been a line, and how far down does what's in it reach, from where the next starts
     var ruled = 0.0;
+    var prior_under = -1.0e9;
     let fl_st = first_line_style(es, b);
     var fl_done = fl_st < 0;
     let fl_measure = fl_st >= 0 && (style_face(es, fl_st) != face || s_fs(es, fl_st) != fs ||
@@ -4045,6 +4071,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var paragraph = true;
     var visible_height = -1.0;
     while p < end {
+        let line_st = if fl_done { -1 } else { fl_st };
         let measure = !fl_done && fl_measure;
         let spacing = if fl_done || measure { 0.0 } else { s_len(es, fl_st, X_WORD_SPACING, 0.0) - s_len(es, st, X_WORD_SPACING, 0.0) };
         if balance && paragraph {
@@ -4436,8 +4463,10 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 let bound = if lined { ruled } else { 0.0 };
                 if over < bound { da = max(da, floor(bound - over + 0.5)); }
             }
-            if lined && top_b < 1.0e8 && top_b < ruled {
-                da = max(da, floor(ruled - top_b + 0.5));
+            // Only a preceding annotation below the base can push
+            // this base down. Ordinary lines may have negative leading.
+            if lined && top_b < prior_under {
+                da = max(da, floor(prior_under - top_b + 0.5));
             }
             if da > 0.0 {
                 a += da;
@@ -4449,6 +4478,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 d = max(d, floor(under - a - pad_allow + 0.5));
             }
             let base_bot = if bot_b > -1.0e8 { bot_b + da } else { a + fs * (1.0 - es.faces[face].em) };
+            prior_under = if under >= 0.0 { under - a - d } else { -1.0e9 };
             ruled = max(under, base_bot) - a - d;
         }
         if !blank {
@@ -4676,7 +4706,17 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         }
         // A custom overflow string uses the bidi scratch space. Finish
         // positioning placeholders in the original visual order first.
-        if ellipsis && lw > r - l + 0.02 { let f1 = es.frags.len; cut_line(es, b, lf, f1, if rtl { x0 + l } else { x0 + r }, dots, p, e, rtl); }
+        if dots >= 0 && lw > r - l + 0.02 {
+            let ext = bx_ext_at(es, owner);
+            es.b_ext[ext].overflow_line = true;
+            if lw > r - l + (if rtl { 0.0 - offset } else { offset }) + 0.02 {
+                let edge = if rtl { x0 + l } else { x0 + r };
+                let f1 = es.frags.len;
+                // Text moves with the scrollable content. A marker on the
+                // scroller itself is already in viewport coordinates.
+                cut_line(es, b, lf, f1, edge + offset, dots, p, e, rtl, y0 + base, line_st, if owner == b { offset } else { 0.0 });
+            }
+        }
         es.line_blank = false;
         if es.col_deep > 0 {
             let a0 = es.col_atoms.len;
@@ -4762,6 +4802,10 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
 }
 // The string that text-overflow puts where a line is cut: 0 an ellipsis, -1 nothing.
 fn overflow_mark(es: Es&, st: i64) -> i64 {
+    // A keyword inherited from another box has already been resolved
+    // by the cascade. Keep tokenization for strings and two-value forms.
+    let v = sv(es, st, X_TEXT_OVERFLOW);
+    if v.k == CV_KW && v.s == W_ELLIPSIS { return 0; }
     let s, _w = kept_of(es, st, "text-overflow", "-o-text-overflow", "text-overflow", false);
     if s < 0 { return -1; }
     let mark = es.vt.len;
@@ -4776,20 +4820,30 @@ fn overflow_mark(es: Es&, st: i64) -> i64 {
     return out_;
 }
 const NO_MARK: i64 = 1000000000000;
+// A segment break between wide East Asian characters disappears.
+// Korean syllables and halfwidth forms keep their word separator.
+fn mark_wide(u: i64) -> bool {
+    return is_cjk(u) && !(u >= 0xAC00 && u <= 0xD7FF) && !(u >= 0xFF61 && u <= 0xFFDC);
+}
 // Puts it at the end of es.ltext.
 fn mark_push(es: Es&, dots: i64) {
     if dots == NO_MARK { return; }
     if dots <= 0 { es.ltext.push(0x2026 as u16); return; }
     let s = es.strs[dots];
-    // Forced line breaks in a marker collapse even in preformatted text.
+    // Collapse each run of segment breaks even in preformatted text.
+    let start = es.ltext.len;
     var breaking = false;
     for k in s.len {
         let u = es.units[s.start + k];
         let br = u >= 10 && u <= 13 || u == 0x85 || u == 0x2028 || u == 0x2029;
-        if !br { es.ltext.push(u); }
-        else if !breaking { es.ltext.push(32 as u16); }
-        breaking = br;
+        if br { breaking = true; continue; }
+        if breaking {
+            if es.ltext.len == start || !mark_wide(es.ltext[es.ltext.len - 1]) || !mark_wide(u) { es.ltext.push(32 as u16); }
+            breaking = false;
+        }
+        es.ltext.push(u);
     }
+    if breaking { es.ltext.push(32 as u16); }
 }
 // The marker is an isolate in the paragraph's direction. Reorder its
 // generated text independently, leaving the original line intact.
@@ -4833,9 +4887,37 @@ fn overflow_fit(es: Es&, face: i64, fs: f64, gap: f64, lo: i64, len: i64, room: 
     if left { es.bd_p.resize(saved); }
     return n, w;
 }
-// Drop what is past `edge` on the line of items p0..p1 (on the right, or on
-// the left) and put a mark there, in b's own style.
-fn cut_line(es: Es&, b: i64, f0: i64, f1: i64, edge: f64, dots: i64, p0: i64, p1: i64, left: bool) {
+// Keep the full fragment for scroll bounds, ranges and caret positions.
+// Only paint and PDF output need the shortened run.
+fn set_text_cut(es: Es&, i: i64, n: i64, w: f64, left: bool) {
+    let run = es.frags[i];
+    // A logical suffix can extend its selection onto the marker. In a
+    // counter-directional run the hidden prefix precedes the visible text.
+    let pos = if left != run.rev { -1 } else { run.d0 + n };
+    es.frags[i].cut = es.overflow_cuts.len as i32;
+    es.overflow_cuts.push(TextCut { n: n as i32, left: left, w: w, node: es.boxes[run.box].node as i32, pos: pos as i32 });
+}
+fn visible_fragment(es: const Es&, i: i64) -> Frag {
+    var f = es.frags[i];
+    if f.cut < 0 { return f; }
+    let cut = es.overflow_cuts[f.cut];
+    let skip = f.n - cut.n;
+    if cut.left { f.s += skip; }
+    if cut.left != f.rev { f.d0 += skip; }
+    f.n = cut.n;
+    f.dn = min(f.dn, cut.n);
+    let q = es.boxes[f.box];
+    if q.vertical_stack {
+        if cut.left != (s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR) { f.y += f.h - cut.w; }
+        f.h = cut.w;
+    } else {
+        if cut.left { f.x += f.w - cut.w; }
+        f.w = cut.w;
+    }
+    return f;
+}
+// Place the marker on the line baseline, independent of shifted child runs.
+fn cut_line(es: Es&, b: i64, f0: i64, f1: i64, edge: f64, dots: i64, p0: i64, p1: i64, left: bool, base: f64, line_st: i64, fixed_offset: f64) {
     let bst = es.boxes[b].st;
     let bface = style_face(es, bst);
     let bfs = s_fs(es, bst);
@@ -4844,7 +4926,8 @@ fn cut_line(es: Es&, b: i64, f0: i64, f1: i64, edge: f64, dots: i64, p0: i64, p1
     let lim = way * edge - ew;
     var at = -1.0e9;     // where what still shows ends
     var shown = false;
-    var base = 0.0;
+    var elided: i64 = -1;
+    var nearest = 1.0e9;
     var first: i64 = -1; // of the text: what is the nearest to the start
     for i in f0..f1 { let f = es.frags[i]; if f.k != 1 || f.n == 0 { continue; } if first < 0 || way * f.x < way * es.frags[first].x { first = i; } }
     for j in p0..p1 {
@@ -4859,20 +4942,20 @@ fn cut_line(es: Es&, b: i64, f0: i64, f1: i64, edge: f64, dots: i64, p0: i64, p1
     for i in f0..f1 {
         let f = es.frags[i];
         if f.k != 1 { continue; }
-        base = f.base;
         if f.n == 0 { continue; }
         let begin = if left { 0.0 - f.x - f.w } else { f.x };
         let end = begin + f.w;
         if end <= lim + 0.02 { at = max(at, end); shown = true; continue; }
-        if begin >= lim && (i != first || shown) { es.frags[i].n = 0; continue; }
-        let ts = es.boxes[f.box].st;
+        if begin < nearest { nearest = begin; elided = i; }
+        if begin >= lim && (i != first || shown) { set_text_cut(es, i, 0, 0.0, left); continue; }
+        let own = es.boxes[f.box].st;
+        let root = es.boxes[b].st;
+        let ts = if f.st >= 0 && style_face(es, own) == style_face(es, root) && s_fs(es, own) == s_fs(es, root) { f.st } else { own };
         let face = style_face(es, ts);
         let fs = s_fs(es, ts);
         let gap = s_px(es, ts, X_LETTER_SPACING);
         let n, w = overflow_fit(es, face, fs, gap, f.s, f.n, lim - begin, left, i == first && !shown);
-        if left { es.frags[i].s = (f.s + f.n - n) as i32; es.frags[i].x = f.x + f.w - w; }
-        es.frags[i].n = n as i32;
-        es.frags[i].w = w;
+        set_text_cut(es, i, n, w, left);
         if n > 0 { at = max(at, begin + w); shown = true; }
     }
     if at < -0.9e9 { return; }
@@ -4881,7 +4964,10 @@ fn cut_line(es: Es&, b: i64, f0: i64, f1: i64, edge: f64, dots: i64, p0: i64, p1
     let n = es.ltext.len - s;
     if n == 0 { return; }
     let ta = face_asc(es, bface, bfs);
-    es.frags.push(Frag { k: 1, box: b as i32, x: if left { 0.0 - at - ew } else { at }, y: base - ta, w: ew, h: ta + face_desc(es, bface, bfs), base: base, s: s as i32, n: n as i32 });
+    // A marker belongs to the block, but its selection follows the
+    // first hidden character. Link to its cut, independent of fragment order.
+    let marker = if elided >= 0 { -2 - es.frags[elided].cut } else { -1 };
+    es.frags.push(Frag { k: 1, box: b as i32, st: line_st as i32, x: (if left { 0.0 - at - ew } else { at }) - fixed_offset, y: base - ta, w: ew, h: ta + face_desc(es, bface, bfs), base: base, s: s as i32, n: n as i32, cut: marker as i32 });
 }
 fn block_mark(es: Es&, st: i64) -> i64 {
     let v = sv(es, st, X_BLOCK_ELLIPSIS);

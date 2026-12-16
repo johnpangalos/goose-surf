@@ -356,7 +356,9 @@ fn char_span(u: const u16[:], at: i64) -> i64 {
             else if cls == INCB_CONSONANT && linked { linked = false; }
             else if cls != INCB_EXTEND { consonant = false; }
         }
-        if !consonant && !wrap_mark(d) { break; }
+        // Thai and Lao SARA AM have grapheme property SpacingMark
+        // even though their general category is Letter.
+        if !consonant && d != 0x0e33 && d != 0x0eb3 && !wrap_mark(d) { break; }
         i += count;
     }
     return i - at;

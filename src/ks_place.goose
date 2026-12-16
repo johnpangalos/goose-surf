@@ -690,7 +690,7 @@ fn rounded(es: const Es&, st: i64) -> bool {
 // belong to the viewport.
 fn clips_content(es: const Es&, b: i64) -> bool {
     let kind = es.boxes[b].kind;
-    if kind == BX_TEXT || kind == BX_INLINE || es.boxes[b].anon { return false; }
+    if kind == BX_TEXT || kind == BX_INLINE || kind == BX_ROW || kind == BX_GROUP || es.boxes[b].anon { return false; }
     if kind == BX_REPL { return true; }
     let parent = es.boxes[b].parent;
     if parent < 0 { return false; }
@@ -926,6 +926,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         for i in bf0..bf0 + bfn {
             let f = es.frags[i];
             mr = max(mr, bx + scroll_right(f));
+            if clips && es.boxes[b].vertical_stack && (back & 2) != 0 { es.ext_t = min(es.ext_t, by + f.y - bpt); }
             if clips { es.ext_l = min(es.ext_l, bx + f.x - min(0.0, f.hang as f64) - bpl); }
             if f.k == 1 { mb = max(mb, by + f.y + f.h); }
         }
@@ -2490,6 +2491,8 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
         var clip = es.boxes[b].clip;
         if d.k == 2 {
             let f = es.frags[d.f];
+            // Hit test the original inline content under a generated marker.
+            if f.cut < -1 { continue; }
             b = f.box;
             bx = es.boxes[b].ax + f.x;
             by = es.boxes[b].ay + f.y;
@@ -3095,7 +3098,8 @@ fn scroll_offset(es: Es&, n: i64, x: f64, y: f64, explicit: bool) -> bool {
     if explicit { anchor_watch(es,n,nx,ny); }
     nd_set_sx(es, n, nx);
     nd_set_sy(es, n, ny);
-    if explicit && !reposition_scroll(es, false) { es.layout_ver = -1; }
+    let ext = es.boxes[b].ext;
+    if explicit && ((ext >= 0 && es.b_ext[ext].overflow_line) || !reposition_scroll(es, false)) { es.layout_ver = -1; }
     return true;
 }
 fn rect_array(es: Es&, x: f64, y: f64, w: f64, h: f64) -> Val {

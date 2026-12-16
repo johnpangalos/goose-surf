@@ -3,6 +3,16 @@ import ks_columns;
 
 // Is a box what ruby is in?
 fn ruby_in(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind == BX_INLINE && es.boxes[b].st >= 0 && s_kw(es, es.boxes[b].st, X_DISPLAY) == W_RUBY; }
+// A ruby base is an inline formatting context. Inlinification
+// continues through ordinary inline descendants but stops at an atom.
+fn inside_ruby_base(es: const Es&, parent: i64) -> bool {
+    var p = parent;
+    while p >= 0 && es.boxes[p].kind == BX_INLINE {
+        if ruby_in(es, p) { return true; }
+        p = es.boxes[p].parent;
+    }
+    return false;
+}
 fn ruby_rtc(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && es.boxes[b].st >= 0 && str_eq_ascii(es, s_kw(es, es.boxes[b].st, X_DISPLAY), "ruby-text-container"); }
 fn ruby_text(es: const Es&, c: i64) -> bool {
     if es.boxes[c].anon || es.boxes[c].kind == BX_TEXT || es.boxes[c].out != 0 { return false; }

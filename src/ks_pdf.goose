@@ -387,7 +387,8 @@ fn pdf_decor(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, b: i64
 fn pdf_item(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, d: DItem, bg: bool) {
     if d.k >= 3 { return; }
     if d.k == 2 {
-        let f = es.frags[d.f];
+        let f = visible_fragment(es, d.f);
+        if f.k == 1 && f.n == 0 { return; }
         let q = es.boxes[f.box];
         if is_hidden(es, q.st) { return; }
         if f.k == 2 { pdf_decor(es, o, images, g, f.box, q.ax + f.x, q.ay + f.y, f.w, f.h, bg); return; }

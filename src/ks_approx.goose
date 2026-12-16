@@ -66,6 +66,7 @@ fn rough_layout(es: Es&) {
     es.b_lay.clear();
     es.b_ext.clear();
     es.frags.clear();
+    es.overflow_cuts.clear();
     es.clips.clear();
     es.tforms.clear();
     es.root_box = -1;
