@@ -1,4 +1,4 @@
-path	5957372	5957372 missed	ffcd8ea	ffcd8ea passed	ffcd8ea missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
+path	5957372	5957372 missed	d45d397	d45d397 passed	d45d397 missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
 /editing/event.html	FAIL	8	FAIL	172	8	FAIL	173	7	3	5	#64
 /editing/other/cloning-attributes-at-splitting-element.tentative.html	PASS	0	PASS	60	0	FAIL	53	7	0	0	-
 /editing/other/exec-command-with-text-editor.tentative.html?type=password	FAIL	4	FAIL	694	4	FAIL	632	56	2	2	#64
@@ -38,9 +38,9 @@ path	5957372	5957372 missed	ffcd8ea	ffcd8ea passed	ffcd8ea missed	Chromium 159	C
 /editing/run/delete.html?2001-3000	PASS	0	PASS	1000	0	FAIL	977	23	0	0	-
 /editing/run/delete.html?3001-4000	PASS	0	PASS	1000	0	FAIL	974	26	0	0	-
 /editing/run/delete.html?4001-5000	PASS	0	PASS	1000	0	FAIL	987	13	0	0	-
-/editing/run/delete.html?5001-6000	FAIL	2	FAIL	998	2	FAIL	989	11	2	0	#64
-/editing/run/delete.html?6001-7000	FAIL	13	FAIL	999	1	FAIL	972	28	1	0	#64
-/editing/run/delete.html?7001-last	FAIL	46	FAIL	836	6	FAIL	816	26	6	0	#64
+/editing/run/delete.html?5001-6000	FAIL	2	PASS	1000	0	FAIL	989	11	0	0	#64
+/editing/run/delete.html?6001-7000	FAIL	13	PASS	1000	0	FAIL	972	28	0	0	#64
+/editing/run/delete.html?7001-last	FAIL	46	PASS	842	0	FAIL	816	26	0	0	#64
 /editing/run/fontname.html?1-1000	FAIL	1	FAIL	999	1	FAIL	977	23	0	1	#65
 /editing/run/fontname.html?1001-2000	FAIL	10	PASS	1000	0	FAIL	938	62	0	0	-
 /editing/run/fontname.html?2001-last	FAIL	5	PASS	225	0	FAIL	219	6	0	0	-
@@ -61,9 +61,9 @@ path	5957372	5957372 missed	ffcd8ea	ffcd8ea passed	ffcd8ea missed	Chromium 159	C
 /editing/run/forwarddelete.html?2001-3000	PASS	0	PASS	1000	0	FAIL	988	12	0	0	-
 /editing/run/forwarddelete.html?3001-4000	PASS	0	PASS	1000	0	FAIL	973	27	0	0	-
 /editing/run/forwarddelete.html?4001-5000	PASS	0	PASS	1000	0	FAIL	987	13	0	0	-
-/editing/run/forwarddelete.html?5001-6000	FAIL	2	FAIL	998	2	FAIL	984	16	0	2	#64
-/editing/run/forwarddelete.html?6001-7000	FAIL	40	FAIL	994	6	FAIL	978	22	3	3	#64
-/editing/run/forwarddelete.html?7001-last	FAIL	30	FAIL	484	7	FAIL	470	21	6	1	#64
+/editing/run/forwarddelete.html?5001-6000	FAIL	2	PASS	1000	0	FAIL	984	16	0	0	#64
+/editing/run/forwarddelete.html?6001-7000	FAIL	40	FAIL	997	3	FAIL	978	22	0	3	#64
+/editing/run/forwarddelete.html?7001-last	FAIL	30	FAIL	490	1	FAIL	470	21	0	1	#64
 /editing/run/hilitecolor.html	FAIL	5	FAIL	1217	1	FAIL	1022	196	0	1	#65
 /editing/run/indent.html	FAIL	6	FAIL	1323	6	FAIL	1258	71	3	3	#65
 /editing/run/insert-list-items-in-table-cell.html	FAIL	31	FAIL	86	26	FAIL	110	2	24	2	#64
@@ -121,7 +121,7 @@ path	5957372	5957372 missed	ffcd8ea	ffcd8ea passed	ffcd8ea missed	Chromium 159	C
 /editing/run/multitest.html?6001-7000	FAIL	30	FAIL	972	28	FAIL	913	87	0	28	#65
 /editing/run/multitest.html?7001-8000	FAIL	10	FAIL	993	7	FAIL	883	117	0	7	#65
 /editing/run/multitest.html?8001-9000	FAIL	23	FAIL	977	23	FAIL	959	41	1	22	#65
-/editing/run/multitest.html?9001-last	TIMEOUT	-	TIMEOUT	1075	17	FAIL	1044	48	6	11	#65
+/editing/run/multitest.html?9001-last	TIMEOUT	-	FAIL	1075	17	FAIL	1044	48	6	11	#65
 /editing/run/outdent.html?1-1000	FAIL	1	FAIL	999	1	FAIL	948	52	0	1	#65
 /editing/run/outdent.html?1001-2000	PASS	0	PASS	1000	0	FAIL	941	59	0	0	-
 /editing/run/outdent.html?2001-last	PASS	0	PASS	550	0	FAIL	516	34	0	0	-

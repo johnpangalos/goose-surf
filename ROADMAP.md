@@ -1242,8 +1242,17 @@ protected node. The typing file expects `input` on an empty editor,
 where Chromium emits only `beforeinput`. Goose follows the typing fixture
 and still sends an extra `input` at two plain paragraph boundaries.
 
-At `ffcd8ea`, both hosts matched Chromium on **1,207 of 1,207** direct
-[editing comparisons](test/editing-keys.mjs). Two further checks compare
+At `d45d397`, [Backspace and Delete](https://github.com/mewhhaha/goose-surf/issues/22)
+passed **1,701 of 1,918** input-event checks in both shared and fresh
+contexts. All 1,697 previous passes held. Backspace now reports the
+range of the empty paragraph inside a nested editor. Two range checks
+started passing and the fixtures ran two additional markup checks.
+Eight of nine files still failed. When the only selected list item
+is empty, the keyboard fixture expects Delete to remove the list.
+Chromium sometimes keeps the empty list.
+
+Both hosts matched Chromium 159 on **1,263 of 1,263** direct
+[editing comparisons](test/editing-keys.mjs) at `d45d397`. Two further checks compare
 Backspace and Delete to the pinned nested-list fixture. Both hosts
 kept the inner ordered list nested. Chromium moved its item into the
 previous ordered list and left an empty outer item. All three restored
@@ -1510,7 +1519,7 @@ ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1 RESULTS=out/api.json \
 
 ### Editing, ranges and selection
 
-At `ffcd8ea`, Goose passed **231 of 305 files** on the first attempt,
+At `d45d397`, Goose passed **235 of 305 files** on the first attempt,
 including all 146 expected upstream passes. The [editing results](docs/editing-checks.tsv)
 show each of the 142 editing files alongside Chromium 159 and link the
 remaining work to its tracker. These are development builds. The alpha 2
@@ -1518,20 +1527,33 @@ release counts are unchanged.
 
 | Selection | Files passed | Assertions passed | Outstanding results |
 | --- | ---: | ---: | --- |
-| Editing | 77 / 142 | 99,932 / 100,291 reported | 64 failures and 1 timeout |
+| Editing | 81 / 142 | 101,027 / 101,383 | 61 failures |
 | DOM ranges | 36 / 36 | 44,351 / 44,351 | None |
 | Selection | 118 / 127 | 34,064 passed | 6 failures, 2 errors and 1 timeout |
 
 Editing rose from 58 passing files at `5957372`. The last multi-command
-file, `multitest.html?9001-last`, timed out at 31 seconds in the suite
-and again on its own. With a 90-second diagnostic deadline, the previous
-and current builds both returned 1,075 passes and the same 17 failures.
-The TSV keeps the first-run status and uses the diagnostic counts for
-that row. Including those assertions gives **101,007 of 101,383** passing.
+file finished within the 31-second limit with 1,075 passes and 17
+failures. Those counts match the longer diagnostic run at `ffcd8ea`,
+when the first attempt timed out.
 The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
-covers 129 failed assertions in 25 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
+covers 109 failed assertions in 21 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
 covers 247 in 40.
 
+- At `d45d397`, **15,327 of 15,333** deletion assertions passed, up
+  from 15,307. Four more files passed and no assertion regressed.
+  Deleting a line before a list leaves the first unselected item in
+  place. When two lists of the same kind meet, the following list
+  keeps its numbering. Forward Delete stops at the editor boundary.
+  Direct comparisons now include 56 more edits covering markup, caret
+  position and history. In separate probes, exact matches rose from
+  zero to 48 of 48 adjacent-list edits and from 25 to 54 of 54 edits
+  at the end of an editor.
+- Chromium 159 passed 15,046 deletion assertions. Both browsers missed
+  the same six that remain in Goose. Five produced identical failures
+  involving `styleWithCSS`, nested empty editors and a grid item.
+  The sixth expects `bar` after deleting the first letter of `f\nbar`
+  with `white-space: nowrap`. Goose kept the newline and Chromium
+  replaced it with a nonbreaking space.
 - At `ffcd8ea`, list markers follow the first block's direction. A selection
   ending at the start of the next paragraph leaves that paragraph alone.
   Protected inline content moves with its line. Across six ordered,
@@ -1671,11 +1693,11 @@ covers 247 in 40.
   The remaining assertion in `insertparagraph.html?1001-2000` expects
   `styleWithCSS` to be off after the fixture explicitly enables it. Both
   browsers returned true. The failure remains in the totals.
-- Chromium also missed all 65 outstanding editing files and returned the
+- Chromium also missed all 61 outstanding editing files and returned the
   same file statuses on the nine outstanding selection cases. Comparing
-  failure names within each editing file, 98 of 376 failures were
+  failure names within each editing file, 80 of 356 failures were
   reported only by Goose, down from 462 of 809 at `ed2dc3f`. Both
-  browsers failed the other 278 assertions. The three text editor
+  browsers failed the other 276 assertions. The three text editor
   fixtures ran ten fewer assertions each in Chromium, so a missing
   failure there does not establish a pass.
 
@@ -2255,9 +2277,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `ffcd8ea` the scripted 500-row page took **101.15 ms** and
-**24.63 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **16 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `d45d397` the scripted 500-row page took **13.84 ms** and
+**25.15 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -2356,15 +2378,14 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `ffcd8ea` was measured on 2026-12-16.
-Chromium and Kitesurf use saved results from 2026-12-16 (`d822f09`).
-The median one-minute system load before each task was 55.5 for Goose Surf and 37.5 for the saved trials. Differences in load can affect timing.
+We tested Goose Surf `d45d397`, Chromium 159 and Kitesurf on one shared
+Linux machine on 2026-12-16, rotating browser order between trials.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 138 | 37.87 | 48.80 ms | 9.47 ms | 32.31 MiB |
-| Chromium 159 | 178 | 59.94 | 23.94 ms | 5.75 ms | 182.54 MiB |
-| Kitesurf | 180 | 62.25 | 21.94 ms | 6.93 ms | 457.66 MiB |
+| Goose Surf | 141 | 38.47 | 49.92 ms | 9.15 ms | 31.68 MiB |
+| Chromium 159 | 179 | 59.89 | 28.35 ms | 5.95 ms | 182.69 MiB |
+| Kitesurf | 180 | 62.35 | 22.49 ms | 7.28 ms | 707.67 MiB |
 
 <!-- /benchmarks:live -->
 
@@ -2398,16 +2419,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `ffcd8ea` includes the engine, native host,
+for each browser. Goose Surf `d45d397` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.18 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.33 | 298.49 | 275.45 |
-| With service libraries too | 103.80 | 298.49 | 275.45 |
+| Browser runtime | 13.20 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.34 | 298.49 | 275.45 |
+| With service libraries too | 103.81 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
