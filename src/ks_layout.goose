@@ -3487,6 +3487,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var atom_cbox: i64 = -1;
         var atom_cup = 0.0;
         var atom_cfull = 0.0;
+        var atom_edge = false;
         if quirky || has_open || has_atom || es.fallen || es.links.len > 0 || es.opens.len > om {
             for j in p..e {
                 let it = es.items[j];
@@ -3537,9 +3538,9 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     if es.opens.len > om { shift = es.opens[es.opens.len - 1].shift; }
                 }
                 else if it.k == IT_ATOM {
-                    let up, dn, full = atom_extent(es, it.box, xh, asc, desc);
-                    atom_cbox = it.box; atom_cup = up; atom_cfull = full;
-                    if full > 0.0 { tall = max(tall, full); } else { a = max(a, up - shift); d = max(d, dn + shift); }
+                    let up, dn, full, edge = atom_extent(es, it.box, xh, asc, desc);
+                    atom_cbox = it.box; atom_cup = up; atom_cfull = full; atom_edge = edge;
+                    if edge { tall = max(tall, full); } else { a = max(a, up - shift); d = max(d, dn + shift); }
                 }
             }
             // undo the open-box bookkeeping; positioning repeats it
@@ -3664,11 +3665,11 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 }
                 else if it.k == IT_ATOM {
                     var up = atom_cup;
-                    var full = atom_cfull;
-                    if it.box != atom_cbox { let u2, _d2, f2 = atom_extent(es, it.box, xh, asc, desc); up = u2; full = f2; }
+                    var full = atom_cfull; var edge = atom_edge;
+                    if it.box != atom_cbox { let u2, _d2, f2, e2 = atom_extent(es, it.box, xh, asc, desc); up = u2; full = f2; edge = e2; }
                     var ty = y + a + shift - up;
                     if es.axis_lr { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
-                    if full > 0.0 { ty = y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = y + a + d - full; } }
+                    if edge { ty = y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = y + a + d - full; } }
                     es.boxes[it.box].cut = false;
                     es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
                     es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
@@ -3781,10 +3782,10 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
         es.frags.push(Frag { k: 1, box: it.box as i32, x: x0 + cx, y: y0 + ln.base + shift - ta, w: it.w, h: ta + td, base: y0 + ln.base + shift, s: it.s as i32, n: it.n as i32, d0: it.d0 as i32, dn: it.dn as i32, rev: it.rev, trim_start: it.trim_start });
     }
     else if it.k == IT_ATOM {
-        let up, _dn, full = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
+        let up, _dn, full, edge = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
         var ty = ln.y + ln.a + shift - up;
         if es.axis_lr { ty = ln.y + ln.d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
-        if full > 0.0 { ty = ln.y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = ln.y + ln.a + ln.d - full; } }
+        if edge { ty = ln.y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = ln.y + ln.a + ln.d - full; } }
         es.boxes[it.box].cut = false;
         es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
         es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
@@ -3967,8 +3968,9 @@ fn inl_extent(es: Es&, st: i64) -> f64, f64 {
     return up, lh - up;
 }
 // Extent of an atomic inline above and below the baseline; or its full
-// height when it aligns to the line box.
-fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64 {
+// height when it aligns to the line box. A zero-height atom may still
+// align to an edge, so its height cannot stand in for the alignment.
+fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, bool {
     let mt = bx_mt(es, b);
     let full = es.boxes[b].h + mt + bx_mb(es, b);
     let st = es.boxes[b].st;
@@ -3996,14 +3998,14 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64 {
         if v.k == CV_LEN { up += v.a; if v.b != 0.0 { up += v.b * line_height(es, st) / 100.0; } }
         else if v.k == CV_KW {
             if v.s == W_MIDDLE { up = full / 2.0 + xh / 2.0; }
-            else if v.s == W_TOP || v.s == W_BOTTOM { return 0.0, 0.0, full; }
+            else if v.s == W_TOP || v.s == W_BOTTOM { return 0.0, 0.0, full, true; }
             else if v.s == W_TEXT_TOP { up = asc; }
             else if v.s == W_TEXT_BOTTOM { up = full - desc; }
             else if v.s == W_SUPER { up += s_fs(es, st) * 0.4; }
             else if v.s == W_SUB { up -= s_fs(es, st) * 0.2; }
         }
     }
-    return up, full - up, 0.0;
+    return up, full - up, 0.0, false;
 }
 // Text takes whole 64ths of a pixel.
 fn up64(x: f64) -> f64 { return ceil(x * 64.0 - 0.001) / 64.0; }

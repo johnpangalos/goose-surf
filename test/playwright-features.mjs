@@ -1320,6 +1320,58 @@ T.svgPatternPaint = async ({page}) => {
   }
 };
 
+T.svgPathAnimation = async ({page}) => {
+  await page.setViewportSize({width:120,height:60});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="120" height="60">
+      <path d="M0 0 H20 V40 H0 Z" fill="blue">
+        <animate attributeName="d" to="M0 0 h100 v40 H0 Z" dur="2s" fill="freeze"/>
+      </path>
+    </svg>`);
+  for (const [time,width] of [[0,20],[1,60],[2,100],[0,20]]) {
+    assert.deepEqual(await page.evaluate(t => {
+      const svg = document.querySelector('svg'), path = svg.querySelector('path');
+      svg.pauseAnimations();
+      svg.setCurrentTime(t);
+      return [path.getTotalLength(),path.getBBox().width,path.getAttribute('d')];
+    },time),[2*(width+40),width,'M0 0 H20 V40 H0 Z']);
+    const pixels = colors(await page.screenshot(),120,60);
+    for (const x of [10,40,80,110])
+      assert.equal(pixels.readUIntBE(3*(20*120+x),3),x < width ? 0x0000ff : 0xffffff);
+  }
+};
+
+T.svgPaintCascade = async ({page}) => {
+  await page.setViewportSize({width:200,height:120});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="200" height="120"><defs>
+      <linearGradient id="lg" gradientTransform="translate(0.5 0)">
+        <stop stop-color="red"/><stop offset=".5" stop-color="red"/><stop offset=".5" stop-color="blue"/>
+      </linearGradient>
+      <mask id="cut"><rect width="25" height="100" fill="white"/></mask>
+    </defs>
+    <rect width="100" height="45" fill="url(#lg)"/>
+    <rect id="mixed" y="52" width="100" height="40" fill="lime" style="
+      mask-image:url(#cut),linear-gradient(black,black);mask-repeat:no-repeat;mask-size:100%,50% 100%"/>
+    <path d="M105,0 H200 V50 H105 z" fill="purple"/></svg>`);
+  const sample = async () => {
+    const pixels = colors(await page.screenshot(),200,120);
+    const data = await page.evaluate(() => {
+      const path = document.querySelector('path');
+      return [getComputedStyle(path).d,path.getTotalLength()];
+    });
+    return [...data,...[[80,15],[15,64],[40,64],[70,64],[110,25]].map(([x,y]) =>
+      pixels.readUIntBE(3*(200*y+x),3))];
+  };
+  assert.deepEqual(await sample(),['path("M 105 0 H 200 V 50 H 105 Z")',290,0xff0000,0x00ff00,0x00ff00,0xffffff,0x800080]);
+  await page.evaluate(() => {
+    document.querySelector('#lg').style.transform = 'scale(1)';
+    document.querySelector('path').style.d = 'none';
+    document.querySelector('#mixed').style.maskComposite = 'exclude';
+  });
+  assert.deepEqual(await sample(),['none',0,0x0000ff,0xffffff,0x00ff00,0xffffff,0xffffff]);
+};
+
 T.svgAnimatedViewBox = async ({page}) => {
   await page.setViewportSize({width:200,height:100});
   await page.setContent(`<!doctype html><style>body{margin:0}</style>

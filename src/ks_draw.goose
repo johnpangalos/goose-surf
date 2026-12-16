@@ -1251,7 +1251,7 @@ recursive fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const S
     let pic = pic_of(es, tok);
     if pic.k == 0 { return; }
     // where it goes
-    var area = box_part(es, b, r, named_box(es, st, org_, k));
+    var area = if b < 0 { r } else { box_part(es, b, r, named_box(es, st, org_, k)) };
     if !mask && list_is(es, st, X_BACKGROUND_ATTACHMENT, k, "fixed") && bx_tf(es, b) < 0 { area = Rect { x: es.doc_sx, y: es.doc_sy, w: es.vw, h: es.vh }; }
     let ax = r0(dev_x(es, area.x)); let ay = r0(dev_y(es, area.y));
     let w = r0(dev_x(es, area.x + area.w)) - ax; let h = r0(dev_y(es, area.y + area.h)) - ay;
@@ -1484,7 +1484,7 @@ fn path_arc(es: Es&, x0: f64, y0: f64, rx0: f64, ry0: f64, turn: f64, large: boo
     }
 }
 // A path's data, as SVG's d has it, from es.units[lo..hi].
-fn path_data(es: Es&, lo: i64, hi: i64, track_arcs: bool = false) {
+fn path_data(es: Es&, lo: i64, hi: i64, track_arcs: bool = false, serialize: bool = false) {
     var i = lo;
     var cmd: i64 = 0;
     var x = 0.0; var y = 0.0; var sx = 0.0; var sy = 0.0;
@@ -1499,7 +1499,10 @@ fn path_data(es: Es&, lo: i64, hi: i64, track_arcs: bool = false) {
             if cmd == 0 && c != 'M' && c != 'm' { return; }
             cmd = c;
             i += 1;
-            if c == 'Z' || c == 'z' { path_close(es); x = sx; y = sy; last = 'Z'; continue; }
+            if c == 'Z' || c == 'z' {
+                if serialize { units_ascii(es, " Z"); } else { path_close(es); }
+                x = sx; y = sy; last = 'Z'; continue;
+            }
         }
         else if cmd == 0 || cmd == 'Z' || cmd == 'z' { return; }
         let up = cmd & 0xDF;
@@ -1521,6 +1524,14 @@ fn path_data(es: Es&, lo: i64, hi: i64, track_arcs: bool = false) {
             if after == i { return; }
             n[k] = value;
             i = after;
+        }
+        if serialize {
+            if last != 0 { es.units.push(' '); }
+            es.units.push(cmd as u16);
+            for j in want { es.units.push(' '); units_num(es, n[j]); }
+            if up == 'M' { cmd = if rel { 'l' } else { 'L' }; }
+            last = up;
+            continue;
         }
         var dx = 0.0; var dy = 0.0;
         if rel { dx = x; dy = y; }
@@ -1993,7 +2004,7 @@ recursive fn mask_layer(es: Es&, b: i64, w: i64, h: i64) {
     let all = Shape { x0: 0.0, y0: 0.0, x1: w as f64, y1: h as f64 };
     var k = n - 1;
     while k >= 0 {
-        let ref = mask_ref(es, b, k);
+        let ref = mask_ref(es, es.boxes[b].node, st, k);
         if ref >= 0 {
             let _f = path_start(es);
             pm_mul(es, 1.0, 0.0, 0.0, 1.0, r.x, r.y);
@@ -2011,28 +2022,40 @@ recursive fn mask_layer(es: Es&, b: i64, w: i64, h: i64) {
             layer_close(es, v);
         }
         let lum = ref < 0 && list_is(es, st, X_MASK_MODE, k, "luminance");
-        var op: i64 = 0;
-        if list_is(es, st, X_MASK_COMPOSITE, k, "subtract") { op = 1; } else if list_is(es, st, X_MASK_COMPOSITE, k, "intersect") { op = 2; } else if list_is(es, st, X_MASK_COMPOSITE, k, "exclude") { op = 3; }
+        let op = mask_operation(es, st, k, n);
         for i in w * h {
-            var a = (es.lay[i * 4 + 3] as f64) / 255.0;
-            if lum && a > 0.0 { a = a * ((es.lay[i * 4] as f64) * 0.2125 + (es.lay[i * 4 + 1] as f64) * 0.7154 + (es.lay[i * 4 + 2] as f64) * 0.0721) / 255.0; }
-            let d = es.cv_cov[base + i];
-            if k < n - 1 {
-                if op == 0 { a = a + d * (1.0 - a); } else if op == 1 { a = a * (1.0 - d); } else if op == 2 { a = a * d; } else { a = a * (1.0 - d) + d * (1.0 - a); }
-            }
-            es.cv_cov[base + i] = a;
+            let a = mask_alpha(es, i, lum);
+            es.cv_cov[base + i] = mask_combine(a, es.cv_cov[base + i], op);
         }
         k -= 1;
     }
     cover_layer(es, base, w * h);
 }
-// The mask element layer k of box b's mask refers to.
-fn mask_ref(es: Es&, b: i64, k: i64) -> i64 {
-    let lo, hi = list_at(es, es.boxes[b].st, X_MASK_IMAGE, k);
+// CSS boxes and SVG shapes composite the same stack, bottom layer first.
+fn mask_operation(es: const Es&, st: i64, k: i64, count: i64) -> i64 {
+    if k == count - 1 { return 0; }
+    if list_is(es, st, X_MASK_COMPOSITE, k, "subtract") { return 1; }
+    if list_is(es, st, X_MASK_COMPOSITE, k, "intersect") { return 2; }
+    if list_is(es, st, X_MASK_COMPOSITE, k, "exclude") { return 3; }
+    return 0;
+}
+fn mask_alpha(es: const Es&, i: i64, lum: bool) -> f64 {
+    let a = (es.lay[i * 4 + 3] as f64) / 255.0;
+    if !lum || a == 0.0 { return a; }
+    return a * ((es.lay[i * 4] as f64) * 0.2125 + (es.lay[i * 4 + 1] as f64) * 0.7154 + (es.lay[i * 4 + 2] as f64) * 0.0721) / 255.0;
+}
+fn mask_combine(a: f64, d: f64, op: i64) -> f64 {
+    if op == 1 { return a * (1.0 - d); }
+    if op == 2 { return a * d; }
+    if op == 3 { return a * (1.0 - d) + d * (1.0 - a); }
+    return a + d * (1.0 - a);
+}
+fn mask_ref(es: Es&, node: i64, st: i64, k: i64) -> i64 {
+    let lo, hi = list_at(es, st, X_MASK_IMAGE, k);
     let mark = es.vt.len;
     css_tokens(es, lo, hi);
     var r: i64 = -1;
-    if es.vt.len > mark { let t = es.vt[mark]; if t.t == VT_FUNC && str_eq_ascii(es, t.s, "url") && es.boxes[b].node >= 0 { r = svg_ref(es, es.boxes[b].node, t.lo, t.hi); } }
+    if es.vt.len > mark { let t = es.vt[mark]; if t.t == VT_FUNC && str_eq_ascii(es, t.s, "url") && node >= 0 { r = svg_ref(es, node, t.lo, t.hi); } }
     es.vt.resize(mark);
     if !svg_mask_available(es, r) { return -1; }
     return r;

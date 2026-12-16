@@ -6308,7 +6308,7 @@ fn style_hints(es: Es&, n: i64) {
     style_hint_len(es, n, A_HEIGHT, X_HEIGHT);
 }
 // The attributes of SVG that are properties too.
-const SVG_PROPS = "fill stroke stroke-width fill-opacity stroke-opacity fill-rule clip-rule stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity text-anchor opacity visibility display color font-size font-family font-weight font-style clip clip-path mask filter letter-spacing overflow pointer-events cursor mask-type dominant-baseline alignment-baseline baseline-shift paint-order text-decoration word-spacing direction unicode-bidi font-variant font-stretch font-size-adjust writing-mode image-rendering shape-rendering text-rendering color-interpolation color-interpolation-filters flood-color flood-opacity lighting-color marker-start marker-mid marker-end vector-effect transform-origin";
+const SVG_PROPS = "fill stroke stroke-width fill-opacity stroke-opacity fill-rule clip-rule stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity text-anchor opacity visibility display text-overflow color font-size font-family font-weight font-style clip clip-path mask filter letter-spacing overflow pointer-events cursor mask-type dominant-baseline alignment-baseline baseline-shift paint-order text-decoration word-spacing direction unicode-bidi font-variant font-stretch font-size-adjust writing-mode image-rendering shape-rendering text-rendering color-interpolation color-interpolation-filters flood-color flood-opacity lighting-color marker-start marker-mid marker-end vector-effect transform-origin";
 fn svg_nested_viewport(es: Es&, n: i64) -> bool {
     let p = es.nodes[n].parent;
     return p >= 0 && es.nodes[p].kind == NK_ELEMENT && es.nodes[p].ns == 1 && !svg_is(es, p, "foreignObject");
@@ -6346,6 +6346,13 @@ fn svg_hint(es: Es&, n: i64, name: i64) {
     if plain { num = es.vt[mark].a; }
     es.vt.resize(mark);
     if plain && id >= 0 && (es.css_types[id] == 'l' || es.css_types[id] == 'f') { style_hint(es, id, cv_px(num)); return; }
+    if plain && str_eq_ascii(es, name, "baseline-shift") {
+        let start = es.units.len;
+        units_num(es, num); units_ascii(es, "px");
+        let value = str_from_tail(es, start);
+        es.hints.push(CssHint { prop: -4, v: CVal { k: CV_STR, s: value as i32 }, name: name });
+        return;
+    }
     css_decl(es, name, s.start, s.start + s.len, false);
     for j in m..es.decls.len { let d = es.decls[j]; if d.prop >= 0 { style_hint(es, d.prop, d.v); } else if d.prop == -4 || d.prop == -3 { es.hints.push(CssHint { prop: d.prop, v: d.v, name: d.name }); } }
     es.decls.resize(m);
@@ -6457,7 +6464,15 @@ fn svg_hints(es: Es&, n: i64) {
     }
     if es.nodes[n].attr < 0 { return; }
     svg_hint_geometry(es, n);
-    let attr = attr_get(es, n, atom(es, "transform"));
+    // Keep the path in its original units. Serialize the command stream
+    // only when CSSOM asks for it, using the same parser as painting.
+    if svg_is(es, n, "path") {
+        let d = attr_get(es, n, atom(es, "d"));
+        if d >= 0 { style_hint(es, X_D, CVal { k: CV_STR, a: 1.0, s: d as i32 }); }
+    }
+    let pattern = svg_is(es, n, "pattern");
+    let gradient = svg_is(es, n, "linearGradient") || svg_is(es, n, "radialGradient");
+    let attr = attr_get(es, n, if pattern { atom(es, "patternTransform") } else if gradient { atom(es, "gradientTransform") } else { atom(es, "transform") });
     if attr >= 0 {
         let value = svg_transform_value(es, attr);
         if value >= 0 { style_hint(es, X_TRANSFORM, CVal { k: CV_STR, s: value as i32 }); }
@@ -6467,7 +6482,10 @@ fn svg_hints(es: Es&, n: i64) {
         var i: i64 = 0;
         while i < t.len { let e = css_word_end(t, i); es.svg_names.push(atom(es, t[i..e])); i = e + 1; }
     }
+    // On SMIL elements fill is timing behavior, not a paint.
+    let timing = svg_is(es, n, "animate") || svg_is(es, n, "animateMotion") || svg_is(es, n, "animateTransform") || svg_is(es, n, "set");
     for i in es.svg_names.len {
+        if timing && str_eq_ascii(es, es.svg_names[i], "fill") { continue; }
         svg_hint(es, n, es.svg_names[i]);
     }
     if (es.nodes[n].state & NS_DOM_IMAGE) == 0 && str_eq_ascii(es, es.nodes[n].name, "image") {
@@ -8801,6 +8819,18 @@ fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
 }
 fn css_longhand_text(es: Es&, st: i64, p: i64, value: CVal) -> i64 {
     var v = value;
+    // Both CSSOM and animation sampling need the computed path below
+    // any animation overlay. Keep the attribute raw until a read.
+    if p == X_D && v.k == CV_STR && v.a == 1.0 {
+        let s = es.strs[v.s];
+        let u = es.units.len;
+        units_ascii(es, "path(\"");
+        let mark = es.units.len;
+        path_data(es, s.start, s.start + s.len, false, true);
+        if es.units.len == mark { es.units.resize(u); return W_NONE; }
+        units_ascii(es, "\")");
+        return str_from_tail(es, u);
+    }
     if v.k == CV_STR { return v.s; }
     let z = st_zoom(es, st);
     if v.k == CV_LEN { if p == X_FONT_SIZE { v.a = min(10000.0, v.a); } v.a = v.a / z; }

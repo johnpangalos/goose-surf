@@ -300,8 +300,9 @@ fn svg_outline(es: Es&, n: i64, track_arcs: bool = false) {
         if st >= 0 {
             let v = sv(es, st, X_D);
             if v.k == CV_STR {
-                // path("...")
                 let s = es.strs[v.s];
+                if v.a == 1.0 { path_data(es, s.start, s.start + s.len, track_arcs); return; }
+                // path("...")
                 var lo = s.start;
                 var hi = s.start + s.len;
                 while lo < hi && es.units[lo] as i64 != '"' && es.units[lo] as i64 != '\'' { lo += 1; }
@@ -309,6 +310,8 @@ fn svg_outline(es: Es&, n: i64, track_arcs: bool = false) {
                 if lo + 1 < hi { path_data(es, lo + 1, hi - 1, track_arcs); return; }
             }
         }
+        // An explicit CSS d:none suppresses the attribute.
+        if st >= 0 { return; }
         let a = attr_get(es, n, atom(es, "d"));
         if a >= 0 { let s = es.strs[a]; path_data(es, s.start, s.start + s.len, track_arcs); }
     }
@@ -437,23 +440,41 @@ fn grad_spread(es: const Es&, p: Paint, u: f64, v: f64) -> i64 {
     return grad_at(es, g, t, 0.0);
 }
 // An attribute of a paint server, following template references.
+fn paint_server_transform(es: Es&, n: i64, name: i64, w: f64, h: f64) {
+    var g = n;
+    for i in 8 {
+        if es.svg_motion.count > 0 {
+            let samples = es.svg_motion.get(g);
+            if samples {
+                let t = el_get(es, samples, 8);
+                if t.k == VK_STR {
+                    let s = es.strs[t.r];
+                    pm_list(es, s.start, s.start + s.len, 16.0, w, h);
+                    return;
+                }
+            }
+        }
+        let st = es.nodes[g].style;
+        // Presentation attributes participate in the cascade. CSS can
+        // override the local transform, including resetting it to none.
+        if st >= 0 && sv(es, st, X_TRANSFORM).k == CV_STR { svg_transform(es, g, st); return; }
+        let a = attr_get(es, g, name);
+        if a >= 0 {
+            let value = svg_transform_value(es, a);
+            if value >= 0 {
+                if st < 0 { let s = es.strs[value]; pm_list(es, s.start, s.start + s.len, 16.0, w, h); }
+                return;
+            }
+        }
+        g = svg_href(es, g);
+        if g < 0 { break; }
+    }
+}
 fn grad_attr(es: Es&, n: i64, name: i64) -> i64 {
     var g = n;
     for i in 8 {
-        if es.svg_motion.count > 0 && (str_eq_ascii(es, name, "gradientTransform") || str_eq_ascii(es, name, "patternTransform")) {
-            let samples = es.svg_motion.get(g);
-            if samples {
-                let transform = el_get(es, samples, 8);
-                if transform.k == VK_STR { return transform.r; }
-            }
-        }
         let a = attr_get(es, g, name);
-        if a >= 0 {
-            if !str_eq_ascii(es, name, "patternTransform") { return a; }
-            // Empty and malformed transforms leave the template in effect.
-            let value = svg_transform_value(es, a);
-            if value >= 0 { return value; }
-        }
+        if a >= 0 { return a; }
         g = svg_href(es, g);
         if g < 0 { return -1; }
         let _i = i;
@@ -497,8 +518,7 @@ fn svg_gradient(es: Es&, n: i64, box: Rect) -> Paint {
     // from device pixels to the gradient's units
     let was = es.pm;
     if !user { pm_mul(es, box.w, 0.0, 0.0, box.h, box.x, box.y); }
-    let t = grad_attr(es, n, atom(es, "gradientTransform"));
-    if t >= 0 { let s = es.strs[t]; pm_list(es, s.start, s.start + s.len, 16.0, 0.0, 0.0); }
+    paint_server_transform(es, n, atom(es, "gradientTransform"), 0.0, 0.0);
     let m = es.pm;
     es.pm = was;
     let det = m[0] * m[3] - m[1] * m[2];
@@ -603,12 +623,7 @@ recursive fn svg_pattern(es: Es&, p: Paint, box: Rect) -> Paint {
     }
     if !(tw > 0.0 && th > 0.0) { return fallback; }
     let was = es.pm;
-    let st = es.nodes[n].style;
-    if st >= 0 && sv(es, st, X_TRANSFORM).k == CV_STR { svg_transform(es, n, st); }
-    else {
-        let t = grad_attr(es, n, atom(es, "patternTransform"));
-        if t >= 0 { let s = es.strs[t]; pm_list(es, s.start, s.start + s.len, 16.0, sw, sh); }
-    }
+    paint_server_transform(es, n, atom(es, "patternTransform"), sw, sh);
     pm_mul(es, 1.0, 0.0, 0.0, 1.0, x, y);
     let m = es.pm;
     es.pm = was;
@@ -1553,11 +1568,82 @@ fn svg_mask_available(es: Es&, n: i64) -> bool {
     return n >= 0 && svg_is(es, n, "mask") && es.nodes[n].style >= 0 && style_displayed(es, es.nodes[n].style);
 }
 recursive fn svg_mask_layer(es: Es&, n: i64, st: i64, box: Rect, w: i64, h: i64, depth: i64) {
-    let m = svg_url(es, n, st, X_MASK_IMAGE);
-    if depth > 10 || !svg_mask_available(es, m) { return; }
+    if depth > 10 || sv(es, st, X_MASK_IMAGE).k != CV_STR { return; }
+    let count = list_len(es, st, X_MASK_IMAGE);
     let base = es.cv_cov.len;
-    svg_mask_cover(es, m, box, w, h, depth);
-    cover_layer(es, base, w * h);
+    if count == 1 {
+        let m = mask_ref(es, n, st, 0);
+        if m >= 0 {
+            svg_mask_cover(es, m, box, w, h, depth);
+            cover_layer(es, base, w * h);
+            return;
+        }
+    }
+    let matrix = es.pm;
+    let vw = es.svg_w; let vh = es.svg_h;
+    es.cv_cov.resize(base + w * h, 0.0);
+    var any = false;
+    var k = count - 1;
+    while k >= 0 {
+        let ref = mask_ref(es, n, st, k);
+        let op = mask_operation(es, st, k, count);
+        if ref >= 0 {
+            svg_mask_cover(es, ref, box, w, h, depth);
+            let top = base + w * h;
+            for i in w * h { es.cv_cov[base + i] = mask_combine(es.cv_cov[top + i], es.cv_cov[base + i], op); }
+            es.cv_cov.resize(top);
+            any = true;
+        } else {
+            // Fragment URLs with no rendered mask have no effect on SVG.
+            let lo, hi = list_at(es, st, X_MASK_IMAGE, k);
+            let mark = es.vt.len;
+            css_tokens(es, lo, hi);
+            var picture = false;
+            if es.vt.len > mark { let t = es.vt[mark]; picture = pic_of(es, t).k != 0; }
+            es.vt.resize(mark);
+            if picture {
+                var area = box;
+                if !list_is(es, st, X_MASK_ORIGIN, k, "fill-box") && !list_is(es, st, X_MASK_ORIGIN, k, "content-box") && !list_is(es, st, X_MASK_ORIGIN, k, "padding-box") {
+                    area = svg_bbox_with_stroke(es, n, depth, true);
+                }
+                if list_is(es, st, X_MASK_ORIGIN, k, "view-box") { area = Rect { x: 0.0, y: 0.0, w: vw, h: vh }; }
+                es.pm = matrix;
+                svg_picture_mask(es, st, k, area, w, h, base, op);
+                any = true;
+            }
+        }
+        es.pm = matrix; es.svg_w = vw; es.svg_h = vh;
+        k -= 1;
+    }
+    if any { cover_layer(es, base, w * h); } else { es.cv_cov.resize(base); }
+}
+// Rasterize CSS image tiles in local user space, then sample through
+// the inverse SVG transform. Bound the scratch image for large viewBoxes.
+recursive fn svg_picture_mask(es: Es&, st: i64, k: i64, area: Rect, w: i64, h: i64, base: i64, op: i64) {
+    let m = es.pm;
+    let det = m[0] * m[3] - m[1] * m[2];
+    if !(abs_f(det) > 0.0 && area.w > 0.0 && area.h > 0.0) { return; }
+    let z = min(3072.0 / max(area.w, area.h), sqrt(abs_f(det)));
+    if !(z > 0.0) { return; }
+    let rw = max(1, ceil_f(area.w * z) as! i64); let rh = max(1, ceil_f(area.h * z) as! i64);
+    let v = layer_open(es, 0, 0, rw, rh);
+    es.p_x = area.x; es.p_y = area.y; es.p_s = z;
+    let all = Shape { x0: 0.0, y0: 0.0, x1: rw as f64, y1: rh as f64 };
+    draw_layer(es, st, -1, true, k, all, area, 0);
+    layer_close(es, v);
+    let lum = list_is(es, st, X_MASK_MODE, k, "luminance");
+    for y in h {
+        let dy = (y as f64) + 0.5 - m[5];
+        for x in w {
+            let dx = (x as f64) + 0.5 - m[4];
+            let u = ((m[3] * dx - m[2] * dy) / det - area.x) * z;
+            let t = ((m[0] * dy - m[1] * dx) / det - area.y) * z;
+            var a = 0.0;
+            if u >= 0.0 && u < rw as f64 && t >= 0.0 && t < rh as f64 { a = mask_alpha(es, (t as! i64) * rw + (u as! i64), lum); }
+            let at = base + y * w + x;
+            es.cv_cov[at] = mask_combine(a, es.cv_cov[at], op);
+        }
+    }
 }
 // What a mask element lets through, at the end of es.cv_cov.
 recursive fn svg_mask_cover(es: Es&, m: i64, box: Rect, w: i64, h: i64, depth: i64) {
@@ -1778,6 +1864,31 @@ fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
         return svg_motion_path(es, n, a, what == 7);
     }
     layout_update(es);
+    if what == 10 {
+        // Screen CTM starts in the same viewport and CSS transform chain
+        // as painting. Bounding rectangles lose orientation and scale.
+        let saved = es.pm; let w = es.svg_w; let h = es.svg_h;
+        let owner = svg_place(es, n);
+        var m = es.pm;
+        es.pm = saved; es.svg_w = w; es.svg_h = h;
+        if owner < 0 { return v_null(); }
+        var tf = bx_tf(es, owner);
+        while tf >= 0 {
+            let t = es.tforms[tf];
+            if t.g != 0.0 || t.h != 0.0 { return v_null(); }
+            let old = m;
+            for k in [0, 2, 4] {
+                m[k] = t.a * old[k] + t.c * old[k+1];
+                m[k+1] = t.b * old[k] + t.d * old[k+1];
+            }
+            m[4] += t.e; m[5] += t.f;
+            tf = t.parent;
+        }
+        m[4] -= es.doc_sx; m[5] -= es.doc_sy;
+        let o = array_new(es);
+        for i in 6 { el_push(es, o, v_num(m[i])); }
+        return v_obj(o);
+    }
     svg_info_space(es, n);
     if what == 0 {
         let r = svg_bbox(es, n, 0);

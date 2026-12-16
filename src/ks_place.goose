@@ -153,10 +153,17 @@ fn tm_turn(es: Es&, t: VTok, fs: f64) -> f64 {
     return d;
 }
 fn name_is(es: const Es&, s: i64, t: const u8[:]) -> bool { return str_eq_ascii(es, s, t); }
+// A CSS layout box uses the content box for both content-box and
+// fill-box. Other transform-box values refer to its border box.
+fn content_transform(es: Es&, st: i64) -> bool {
+    let v = style_kept_value(es, st, atom(es, "transform-box"));
+    return v.k == CV_STR && (str_eq_ascii(es, v.s, "content-box") || str_eq_ascii(es, v.s, "fill-box"));
+}
 // The matrix of b's transform, about its top left corner, into es.tm.
 fn transform_matrix(es: Es&, b: i64) {
     tm_reset(es);
-    let x = es.boxes[b];
+    var x = es.boxes[b];
+    if content_transform(es, x.st) { x.w -= hedge(es, b); x.h -= vedge(es, b); }
     if es.styles[x.st].parts { transform_parts(es, x.st, x.w, x.h); }
     if sv(es, x.st, X_TRANSFORM).k == CV_STR { transform_list(es, x.st, x.w, x.h); }
 }
@@ -287,6 +294,8 @@ fn transform_list(es: Es&, st: i64, width: f64, height: f64) {
 fn transform_origin(es: Es&, b: i64, fragment_h: f64 = -1.0) -> f64, f64 {
     var x = es.boxes[b];
     if fragment_h >= 0.0 { x.h = fragment_h; }
+    let content = content_transform(es, x.st);
+    if content { x.w -= hedge(es, b); x.h -= vedge(es, b); }
     let v = sv(es, x.st, X_TRANSFORM_ORIGIN);
     var ox = x.w / 2.0;
     var oy = x.h / 2.0;
@@ -307,6 +316,7 @@ fn transform_origin(es: Es&, b: i64, fragment_h: f64 = -1.0) -> f64, f64 {
         k += 1;
     }
     es.vt.resize(mark);
+    if content { ox += lb_bl(es, x) + lb_pl(es, x); oy += lb_bt(es, x) + lb_pt(es, x); }
     return ox, oy;
 }
 // A transform that only moves the box is part of its position.

@@ -385,7 +385,18 @@ const matrixTo = (n, all) => {
 svgEl('SVGGraphicsElement', '', SVGElement, {
   getBBox() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); if (svgTracks.size || svgSamples.size) K.motionCheck(); const r = $.svgInfo(this, 0); return new DOMRect(r[0], r[1], r[2], r[3]); },
   getCTM() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const [m, svg] = matrixTo(this, false); return svg ? m : null; },
-  getScreenCTM() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const [m, svg] = matrixTo(this, true); if (!svg) return null; const r = $.rect(svg), b = $.metrics(svg); return new DOMMatrix().translateSelf(r[0] + (b[3] || 0) + (parseFloat($.style(svg, 'padding-left')) || 0), r[1] + (b[2] || 0) + (parseFloat($.style(svg, 'padding-top')) || 0)).multiply(m); },
+  getScreenCTM() {
+    if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation');
+    if (svgTracks.size || svgSamples.size) K.motionCheck();
+    const screen = $.svgInfo(this, 10);
+    if (screen) return new DOMMatrix(screen);
+    const [m, svg] = matrixTo(this, true);
+    if (!svg) return null;
+    const r = $.rect(svg), b = $.metrics(svg);
+    return new DOMMatrix().translateSelf(
+      r[0] + (b[3] || 0) + (parseFloat($.style(svg, 'padding-left')) || 0),
+      r[1] + (b[2] || 0) + (parseFloat($.style(svg, 'padding-top')) || 0)).multiply(m);
+  },
 });
 const animatedTransforms = (n,k) => {
   const base = transformList(n,k), anim = animatedList(transformList(n,k));
@@ -744,7 +755,7 @@ const svgTrackPlan = el => {
       TRANSFORMS.indexOf(transform) < 2)) return null;
   const filter = Object.hasOwn(convolveTypes,name);
   const vector = transform || filter || name === 'points' || name === 'viewBox';
-  if (!motion && !vector && !paint && name !== 'class' && name !== 'orient' && !svgLengthName.test(name)) return null;
+  if (!motion && !vector && !paint && name !== 'class' && name !== 'orient' && name !== 'd' && !svgLengthName.test(name)) return null;
   const type = $.attr(el, 'attributeType');
   if (type && type !== 'XML' && type !== 'CSS' && type !== 'auto') return null;
   const set = $.name(el) === 'set', values = !set && $.attr(el, 'values');
@@ -753,7 +764,7 @@ const svgTrackPlan = el => {
   const implicit = !set && values === null && from === null;
   const parts = set ? [to] : values !== null ? svgParts(values) : [from ?? (motion ? '0,0' : '0'), delta ? by : to];
   // The interval remains observable even if it supplies no value.
-  const hasEffect = motion || parts.every(s => s !== null && (s !== '' || name === 'class'));
+  const hasEffect = motion || parts.every(s => s !== null && (s !== '' || name === 'class' || name === 'd'));
   const mode = $.attr(el, 'calcMode') || (motion ? 'paced' : 'linear');
   if (!['linear','spline','paced','discrete'].includes(mode)) return null;
   const discrete = mode === 'discrete' || name === 'class';
@@ -808,7 +819,8 @@ const svgTrackPlan = el => {
   // precedence over values/from/to/by. Its endpoint count is dynamic.
   const path = motion && ($.attr(el,'path') !== null || parts[1] === null);
   const vectors = hasEffect && vector ? svgVectors(parts,transform,implicit,delta,name) : null;
-  return { name, paint, transform, filter, vector, vectors, hasEffect, sync, parts, mode, times, splines, discrete, duration, span,
+  const paths = hasEffect && name === 'd' ? svgPathValues(parts,implicit,delta) : null;
+  return { name, paint, transform, filter, vector, vectors, paths, hasEffect, sync, parts, mode, times, splines, discrete, duration, span,
     keyPoints, rotate, values:motion ? svgMotionValues(parts,delta,mode) : null,
     starts: svgTimes($.attr(el, 'begin') ?? '0'), ends: svgTimes($.attr(el, 'end') || ''),
     restart: $.attr(el,'restart'), freeze: $.attr(el, 'fill') === 'freeze',
@@ -1037,6 +1049,46 @@ const svgPaintValue = (target, name, text) => {
   const c = CSSV.computing(COMPUTED.contextOf(target,''), () => CSSV.readColor(tokens[0]));
   return c && !c.text ? CSSV.colorBytes(c) : null;
 };
+// Use the same absolute command coordinates as CSS path interpolation.
+// An empty path is a discrete value. Malformed path data invalidates the effect.
+const svgPathMatch = (a,b) => a.length === b.length && a.every(([cmd],i) => cmd === b[i][0]);
+const svgPathValues = (parts,implicit,delta) => {
+  const values = parts.map((s,i) => {
+    if ((!i && implicit) || !s.trim()) return [];
+    return CSSP.pathData('path("' + s.replace(/[\n\r\f]/g,' ') + '")',true)?.segments;
+  });
+  if (values.some(v => !v)) return null;
+  if (delta) {
+    const [from,by] = values;
+    if (!by.length) return null;
+    if (implicit) values[0] = by.map(([cmd,args]) => [cmd,args.map(() => 0)]);
+    else {
+      if (!svgPathMatch(from,by)) return null;
+      values[1] = from.map(([cmd,args],i) => [cmd,args.map((x,j) => x + by[i][1][j])]);
+    }
+  }
+  return values;
+};
+const svgPathSample = (p,target,previous,time) => {
+  if (!p.paths) return null;
+  let base;
+  if (p.underlying || p.sum) {
+    base = previous?.segments ?? CSSP.pathData($.computed(target,'d',true) ?? $.computed(target,'d'),true)?.segments ?? [];
+  }
+  const [i,f] = svgSegment(p,time.progress);
+  const a = !i && p.underlying ? base : p.paths[i], b = f ? p.paths[i+1] : a;
+  const mix = a !== b && svgPathMatch(a,b);
+  const start = mix || f < 0.5 ? a : b;
+  const last = p.paths[p.paths.length-1], repeats = p.accumulate && time.iteration;
+  if ((p.sum && !svgPathMatch(start,base)) || (repeats && !svgPathMatch(start,last))) return null;
+  const segments = start.map(([cmd,args],k) => [cmd,args.map((x,j) => {
+    if (mix) x += f*(b[k][1][j]-x);
+    if (repeats) x += repeats*last[k][1][j];
+    if (p.sum) x += base[k][1][j];
+    return cmd === 'A' && (j === 3 || j === 4) ? +(x >= 0.5) : x;
+  })]);
+  return {segments,css:segments.length ? CSSP.pathValue({segments,fill:'',box:''}) : 'none'};
+};
 const svgSamplePaint = (p, target, previous, time) => {
   const [i, f] = svgSegment(p,time.progress);
   if (p.name === 'visibility') {
@@ -1253,7 +1305,9 @@ const svgSample = seeking => {
     const props = samples.get(target) || new Map();
     let sample;
     if (p.name === 'motion') sample = svgMotionSample(track,props.get(p.name),time);
-    else if (p.vector) {
+    else if (p.name === 'd') {
+      if (tag === 'path') sample = svgPathSample(p,target,props.get(p.name),time);
+    } else if (p.vector) {
       if (!p.vectors || (p.filter && tag !== 'feConvolveMatrix') ||
           (p.name === 'viewBox' && !['svg','view','symbol','marker','pattern'].includes(tag)) ||
           (p.name === 'points' && tag !== 'polygon' && tag !== 'polyline') ||

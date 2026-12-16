@@ -252,11 +252,11 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
             continue;
         }
         if it.k != IT_ATOM { continue; }
-        let up, dn, full = atom_extent(es, it.box, xh, asc, desc);
+        let up, dn, full, edge = atom_extent(es, it.box, xh, asc, desc);
         if es.boxes[it.box].ruby != 1 {
             let x = es.boxes[it.box];
             var ty = a + shift - up;
-            if full > 0.0 {
+            if edge {
                 ty = if s_kw(es, x.st, X_VERTICAL_ALIGN) == W_BOTTOM { a + d - full } else { 0.0 };
                 top_b = min(top_b, ty);
                 bot_b = max(bot_b, ty + full);
