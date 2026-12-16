@@ -56,6 +56,62 @@ async function check(browser, name) {
         }
       }
     }
+    // At a boundary, editors use input to decide whether to save. Check
+    // both notifications and the exact caret position, including the
+    // formatting that would apply to the next typed character.
+    for (const host of ['true', 'plaintext-only']) {
+      await page.setContent(`<div id="editor" contenteditable="${host}"></div>`);
+      for (const key of ['Backspace', 'Delete', 'Control+Backspace', 'Control+Delete',
+                         'Alt+Backspace', 'Alt+Delete', 'Meta+Backspace', 'Meta+Delete']) {
+        for (const html of ['abc', '<p><b>abc</b></p>', '<div>אבג</div>']) {
+          await page.evaluate(({ html, key }) => {
+            const field = document.querySelector('#editor');
+            field.innerHTML = html;
+            field.focus();
+            const text = document.createTreeWalker(field, NodeFilter.SHOW_TEXT).nextNode();
+            getSelection().collapse(text, /^(Alt|Meta)/.test(key) ? 1 : key.endsWith('Delete') ? text.length : 0);
+            window.events = [];
+            field.onbeforeinput = field.oninput = e => events.push([e.type, e.inputType,
+              e.getTargetRanges().map(r => [r.startContainer === text, r.startOffset, r.endContainer === text, r.endOffset])]);
+          }, { html, key });
+          await page.keyboard.press(key);
+          const state = await page.evaluate(() => {
+            const sel = getSelection();
+            return [events, document.querySelector('#editor').innerHTML, sel.anchorNode.nodeName, sel.anchorOffset];
+          });
+          results.push({ host, key, html, state });
+        }
+      }
+    }
+    // Deleting across inline formatting must target the neighboring text
+    // run, including when removing its only character detaches the node.
+    await page.setContent('<div id="editor" contenteditable></div>');
+    for (const html of ['a<i>bc</i>def', 'ab<i>c</i>d', 'a<i>bc</i><u>def</u>', 'a<b>x<i>b</i></b>def']) {
+      for (const key of ['Delete', 'Backspace']) for (const cancel of [true, false]) {
+        await page.evaluate(({ html, key, cancel }) => {
+          const field = document.querySelector('#editor');
+          field.innerHTML = html;
+          field.focus();
+          const text = field.querySelector('i').firstChild;
+          getSelection().collapse(text, key === 'Delete' ? text.length : 0);
+          window.events = [];
+          field.onbeforeinput = e => {
+            if (cancel) e.preventDefault();
+            events.push(e.getTargetRanges().map(r => [r.startContainer.data, r.startOffset, r.endContainer.data, r.endOffset]));
+          };
+          field.oninput = e => events.push(e.inputType);
+        }, { html, key, cancel });
+        await page.keyboard.press(key);
+        const state = await page.evaluate(() => {
+          const field = document.querySelector('#editor'), sel = getSelection();
+          field.onbeforeinput = field.oninput = null;
+          const state = [events, field.innerHTML, sel.anchorNode.nodeName, sel.anchorNode.parentNode.nodeName, sel.anchorOffset];
+          if (events.length === 2) state.push(document.execCommand('undo'), field.innerHTML, document.execCommand('redo'), field.innerHTML);
+          return state;
+        });
+        results.push({ html, key, cancel, state });
+      }
+    }
     // The target range describes one rendered unit. Deleting it also
     // consumes any whitespace collapsed into that unit by CSS.
     await page.setContent('<div id="editor" contenteditable><div></div></div>');
@@ -268,6 +324,44 @@ async function check(browser, name) {
       field.onbeforeinput = null;
       return [window.before, field.innerHTML, getSelection().anchorOffset];
     }) });
+    // The pinned list fixture requires Delete to outdent the sole empty
+    // marker. Chromium can leave it in place, so report this separately
+    // from the direct comparisons. History must retain the original nodes.
+    let markers = 0;
+    for (const nested of [true, false]) for (const cancel of [true, false]) {
+      await page.evaluate(({ nested, cancel }) => {
+        const field = document.querySelector('#editor');
+        const sub = '<ol><li><br></li></ol>';
+        field.innerHTML = '<ul>' + (nested ? '<li>' + sub + '</li>' : sub) + '<li>next</li></ul>';
+        field.focus();
+        const list = field.querySelector('ol'), item = list.firstChild, br = item.firstChild;
+        const parent = list.parentNode, original = field.innerHTML;
+        getSelection().collapse(item, 0);
+        const events = [];
+        field.onbeforeinput = e => {
+          const [r] = e.getTargetRanges();
+          events.push(r.startContainer === parent && r.startOffset === 0 && r.endContainer === parent && r.endOffset === 1);
+          if (cancel) e.preventDefault();
+        };
+        field.oninput = e => events.push(e.inputType);
+        window.checkMarker = () => {
+          field.onbeforeinput = field.oninput = null;
+          const intact = () => field.innerHTML === original && list.parentNode === parent && item.firstChild === br;
+          const promoted = () => field.innerHTML === '<ul><li><br></li><li>next</li></ul>' &&
+            field.firstChild.firstChild.firstChild === br;
+          if (cancel) return events.length === 1 && events[0] && intact();
+          return events.length === 2 && events[0] && events[1] === 'deleteContentForward' && promoted() &&
+            document.execCommand('undo') && intact() && document.execCommand('redo') && promoted();
+        };
+      }, { nested, cancel });
+      await page.keyboard.press('Delete');
+      if (await page.evaluate(() => checkMarker())) markers++;
+      else if (name === 'Goose') {
+        console.error('Empty marker fixture failed', {nested, cancel});
+        process.exitCode = 1;
+      }
+    }
+    console.log(name, markers + '/4 empty marker fixture checks');
     // These edits have the same visible result even where the pinned
     // input-events fixtures and Chromium use different range containers.
     for (const [html, selector, key, select] of [
