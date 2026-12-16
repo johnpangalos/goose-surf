@@ -3349,7 +3349,10 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             if it.k == IT_BR { i += 1; forced = true; while i < end && es.items[i].k == IT_CLOSE { has_open = true; i += 1; } break; }
             if it.k == IT_WBR { i += 1; if it.wrap && content { bp = i; } continue; }
-            if it.k == IT_OPEN || it.k == IT_CLOSE { has_open = true; }
+            if it.k == IT_OPEN || it.k == IT_CLOSE {
+                has_open = true;
+                x = inline_edge_x(x, it.w);
+            }
             if it.k == IT_OPEN && it.w == 0.0 && bp == i {
                 var peek = i + 1;
                 while peek < end && es.items[peek].k == IT_OPEN && es.items[peek].w == 0.0 { peek += 1; }
@@ -3379,6 +3382,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if it.k == IT_WORD || it.k == IT_ATOM { content = true; }
             i += 1;
             if it.k == IT_SPACE && it.wrap { bp = i; }
+            // Keep closing edges with the content before a soft break.
+            if it.k == IT_CLOSE && bp == i - 1 { bp = i; }
             if it.k == IT_ATOM && it.wrap && it.stuck & 2 == 0 { bp = i; }
             if it.k == IT_WORD && it.brk && it.wrap { bp = i; }
         }
@@ -3401,7 +3406,11 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var lw = x;
         if rewound || wrapped || forced || trimmed {
             lw = indent;
-            for j in p..e { let k = es.items[j].k; if k != IT_ABS && k != 0 && k != IT_FLOAT && k != IT_BR { lw += es.items[j].w; } }
+            for j in p..e {
+                let k = es.items[j].k;
+                if k == IT_OPEN || k == IT_CLOSE { lw = inline_edge_x(lw, es.items[j].w); }
+                if k != IT_ABS && k != 0 && k != IT_FLOAT && k != IT_BR { lw += es.items[j].w; }
+            }
         }
         var blank = !content && !forced;
         // inline boxes with edges make a line even when empty
@@ -3524,7 +3533,9 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         // An empty line does not spend the indent on line alignment.
         // Its hypothetical inline position is offset after alignment.
         let empty_indent = if blank && has_abs && !has_open { indent } else { 0.0 };
-        let room = r - l - lw + empty_indent;
+        // For a right-aligned run, reserve its full layout width before
+        // positioning atomic inlines from the left (including markers).
+        let room = r - l - (if rtl || align == W_RIGHT { up64(lw) } else { lw }) + empty_indent;
         if room > 0.0 { if align == W_CENTER { lx = l + room / 2.0; } else if align == W_RIGHT || align == W_JUSTIFY && rtl { lx = l + room; } }
         else if rtl { lx = l + room; }
         let base = y + a;
@@ -3566,12 +3577,14 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in p..e {
                 let it = es.items[j];
                 if it.k == IT_OPEN {
+                    cx = inline_edge_x(cx, it.w);
                     let s2 = shift + inl_shift(es, it.box);
                     es.opens.push(OpenI { box: it.box, x: cx + bx_ml(es, it.box), shift: s2 });
                     shift = s2;
                     cx += it.w;
                 }
                 else if it.k == IT_CLOSE {
+                    cx = inline_edge_x(cx, it.w);
                     cx += it.w;
                     if es.opens.len > om {
                         let o = es.opens[es.opens.len - 1];
@@ -3947,6 +3960,12 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64 {
 }
 // Text takes whole 64ths of a pixel.
 fn up64(x: f64) -> f64 { return ceil(x * 64.0 - 0.001) / 64.0; }
+// A nonzero edge ends a text run. Start the next one at the same
+// layout-unit boundary used for the inline fragment itself. Keep full
+// precision through unstyled spans, including those split by bidi.
+fn inline_edge_x(x: f64, edge: f64) -> f64 {
+    return if edge == 0.0 { x } else { up64(x) };
+}
 fn inline_frag(es: Es&, b: i64, xa0: f64, xb0: f64, base: f64, lo: bool, ro: bool) {
     let xa = up64(xa0);
     let xb = up64(xb0);
