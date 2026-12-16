@@ -5,6 +5,7 @@ import ks_page;
 import ks_image;
 import dictionary;
 import es_regex;
+import ks_conjuncts;
 
 // ------------------------------------------------------- fonts for characters
 // What the host says of a font: the face, or -1, and whether it's bold itself.
@@ -311,18 +312,118 @@ fn keep_word_unit(c: i64) -> bool {
     if c < 128 { return is_alpha_unit(c) || is_digit_unit(c); }
     return unicode_member(wrap_letters, "Letter", c) || unicode_member(wrap_numbers, "Number", c) || wrap_mark(c);
 }
+// Indic_Conjunct_Break in the low two bits, first scalar above them.
+fn conjunct_class(cp: i64) -> i64 {
+    var lo = 0;
+    var hi = INCB.len;
+    while lo < hi {
+        let mid = (lo + hi) >> 1;
+        if (INCB[mid] as i64) >> 2 <= cp { lo = mid + 1; } else { hi = mid; }
+    }
+    return if lo == 0 { 0 } else { (INCB[lo - 1] as i64) & 3 };
+}
+// A decomposed Hangul syllable stays together at a character break.
+fn jamo_type(c: i64) -> i64 {
+    if c >= 0x1100 && c <= 0x115F || c >= 0xA960 && c <= 0xA97C { return 1; }
+    if c >= 0x1160 && c <= 0x11A7 || c >= 0xD7B0 && c <= 0xD7C6 { return 2; }
+    if c >= 0x11A8 && c <= 0x11FF || c >= 0xD7CB && c <= 0xD7FB { return 3; }
+    return 0;
+}
 // How many units at `at` are one character with what goes with it.
 fn char_span(u: const u16[:], at: i64) -> i64 {
     let e = emoji_span(u, at);
     if e > 0 { return e; }
-    let _c, n = char_at(u, at);
+    let cp, n = char_at(u, at);
     var i = at + n;
+    if cp >= 0x1100 {
+        var kind = jamo_type(cp);
+        while kind > 0 && i < u.len {
+            let next = jamo_type(u[i] as i64);
+            if next != kind && next != kind + 1 { break; }
+            kind = next;
+            i += 1;
+        }
+    }
+    // UAX #29 GB9c: a consonant linked to the preceding consonant
+    // remains in the same cluster, even with intervening marks.
+    var consonant = cp >= 0x900 && i < u.len && conjunct_class(cp) == INCB_CONSONANT;
+    var linked = false;
     while i < u.len {
         let d, count = char_at(u, i);
-        if !wrap_mark(d) { break; }
+        if consonant {
+            let cls = conjunct_class(d);
+            if cls == INCB_LINKER { linked = true; }
+            else if cls == INCB_CONSONANT && linked { linked = false; }
+            else if cls != INCB_EXTEND { consonant = false; }
+        }
+        if !consonant && !wrap_mark(d) { break; }
         i += count;
     }
     return i - at;
+}
+
+// These scripts can wrap without an explicit space between words. Ask
+// the same ICU service as Intl, only for runs that need a dictionary.
+fn dictionary_script(c: i64) -> bool {
+    return c >= 0xE00 && c <= 0xEFF || c >= 0x1000 && c <= 0x109F ||
+           c >= 0x1780 && c <= 0x17FF || c >= 0x1A20 && c <= 0x1AAF ||
+           c >= 0xA9E0 && c <= 0xA9FF || c >= 0xAA60 && c <= 0xAA7F;
+}
+// Intrinsic sizing and line layout often visit the same run repeatedly.
+// Retain a bounded set of copies, never string ids or offsets into a page.
+struct BreakRun { start: i64, size: i64, index: i64, count: i64 }
+var break_runs: BreakRun[>..] = [];
+var break_units: u16[>..] = [];
+var break_points: i64[>..] = [];
+fn dictionary_breaks(es: Es&, start: i64, n: i64, points: i64[>..]&) {
+    points.clear();
+    if !es.hosted || n < 2 { return; }
+    for run in break_runs {
+        if run.size != n { continue; }
+        var same = true;
+        for j in n { if break_units[run.start + j] != es.units[start + j] { same = false; break; } }
+        if same {
+            points.append(break_points[run.index..run.index + run.count]);
+            return;
+        }
+    }
+    line_open(es);
+    out(es, "{\"dialog\":\"sync\",\"message\":\"{\\\"what\\\":\\\"intl\\\",\\\"cls\\\":\\\"TextLayout\\\",\\\"args\\\":[\\\"");
+    // All units in this run are BMP letters, signs and marks.
+    for j in n { out_unit(es, es.units[start + j] as i64); }
+    out(es, "\\\"]}\"}\n");
+    out_flush(es);
+    loop {
+        let line = read_dialog_line(es);
+        if line == 0 || line == 2 { return; }
+        if line == 1 { break; }
+    }
+    // The host returns an array of increasing UTF-16 end offsets.
+    let s = es.strs[es.dialog_text];
+    var i = s.start;
+    let end = i + s.len;
+    while i < end && es.units[i] != '[' { i += 1; }
+    var prev = 0;
+    while i < end && es.units[i] != ']' {
+        i += 1;
+        var off = 0;
+        while i < end && is_digit_unit(es.units[i] as i64) {
+            off = 10 * off + (es.units[i] as i64) - 48;
+            if off > n { points.clear(); return; }
+            i += 1;
+        }
+        if off <= prev { points.clear(); return; }
+        prev = off;
+        if off < n { points.push(off); }
+    }
+    if prev != n || i >= end { points.clear(); return; }
+    if n > 8192 { return; }
+    if break_runs.len >= 32 || break_units.len + n > 8192 {
+        break_runs.clear(); break_units.clear(); break_points.clear();
+    }
+    break_runs.push(BreakRun { start: break_units.len, size: n, index: break_points.len, count: points.len });
+    break_units.append(es.units[start..start + n]);
+    break_points.append(points[..]);
 }
 
 // ------------------------------------------------------------------- Arabic

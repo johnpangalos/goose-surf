@@ -2165,7 +2165,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         let mark = es.items.len;
         es.il_ws = true;
         if inl_collect(es, b, -1.0, -1.0, true) { hyphenate_items(es, mark); }
-        let _joined = join_items(es, b, mark);
+        let _joined = join_items(es, b, mark, true);
         kern_items(es, mark);
         // A percentage depends on the eventual containing width. Use
         // only the fixed part for intrinsic sizing. Max-content has no
@@ -3054,6 +3054,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     var wb = W_NORMAL;
     var anywhere = false;
     var any_break = false;
+    var emergency = false;
     if (fl & LF_PLAIN_TEXT) == 0 {
         ws = s_kw(es, st, X_WHITE_SPACE);
         collapse = ws == W_NORMAL || ws == W_NOWRAP || ws == W_PRE_LINE || ws == W_BREAKS_NOWRAP;
@@ -3068,7 +3069,8 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         // word-break:break-word contribute to min-content sizing.
         anywhere = wrap && (s_kw(es, st, X_LINE_BREAK) == W_ANYWHERE ||
             (cw < 0.0 && (wb == W_BREAK_WORD || ow == W_ANYWHERE)));
-        any_break = wrap && (anywhere || wb == W_BREAK_ALL || wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
+        emergency = wrap && (wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
+        any_break = emergency || wrap && (anywhere || wb == W_BREAK_ALL);
     }
     let marker = es.boxes[b].anon && es.boxes[b].parent >= 0 && es.boxes[es.boxes[b].parent].anon && lb_mst(es, es.boxes[es.boxes[b].parent]) >= 0;
     if marker {
@@ -3138,6 +3140,12 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         }
         if !fell { return; }
     }
+    let use_dictionary = wrap && wb != W_BREAK_ALL && !anywhere &&
+        (wb == W_NORMAL || wb < 0 || !str_eq_ascii(es, wb, "manual"));
+    var points: i64[>..] = [];
+    var run_start = 0;
+    var run_end = 0;
+    var next_point = 0;
     while i < s.len {
         let c = es.units[s.start + i] as i64;
         if c == 10 && keep_nl { es.items.push(LItem { k: IT_BR, box: b, d0: i, dn: 1 }); es.il_ws = true; i += 1; continue; }
@@ -3186,6 +3194,19 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
             let u = es.units[s.start + i] as i64;
             if is_text_space(u) { break; }
             if i > st0 && u >= 0x1680 && space_ba(u) { break; }
+            if u >= 0xE00 && use_dictionary && dictionary_script(u) {
+                if i >= run_end {
+                    run_start = i;
+                    run_end = i + 1;
+                    while run_end < s.len && dictionary_script(es.units[s.start + run_end] as i64) { run_end += 1; }
+                    dictionary_breaks(es, s.start + run_start, run_end - run_start, points);
+                    next_point = 0;
+                }
+                if next_point < points.len && i == run_start + points[next_point] {
+                    next_point += 1;
+                    if i > st0 { brk = true; break; }
+                }
+            }
             if u == 0xAD { shy = true; }
             if u >= 0x231A || ((u < 0x40 || u == 0xA9 || u == 0xAE) && i + 1 < s.len && (es.units[s.start + i + 1] as i64 == 0xFE0F || es.units[s.start + i + 1] as i64 == 0x20E3)) {
                 let ideo = ideo_span(es.units[s.start + i..s.start + s.len], 0);
@@ -3204,7 +3225,8 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
             es.ltext.push(o as u16);
             i += 1;
             if (u == '-' || u == 0x2010 || u == 0x2013 || u == 0x2014) && i < s.len && i - st0 > 1 && !is_digit_unit(es.units[s.start + i] as i64) { brk = true; break; }
-            if u == 0x200B || (u >= 0x1680 && space_ba(u)) { brk = true; break; }
+            // Tibetan tsheg and Ethiopic wordspace stay on the preceding line.
+            if u == 0xF0B || u == 0x1361 || u == 0x200B || (u >= 0x1680 && space_ba(u)) { brk = true; break; }
         }
         if i < s.len && i > st0 {
             let p = es.units[s.start + i - 1] as i64;
@@ -3227,7 +3249,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
                 if es.ltext[at + j] != 0xAD { continue; }
                 if j > start {
                     let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: st0 + start, dn: j - start,
-                        w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: any_break && cw >= 0.0 };
+                        w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: emergency && cw >= 0.0 };
                     if any_break && (anywhere || wb == W_BREAK_ALL) { split_word(es, part, false); }
                     else { es.items.push(part); }
                 }
@@ -3239,7 +3261,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
             let len = n - start;
             let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
                 w: line_width(es, orient, face, fs, sp, at + start, len),
-                brk: anywhere || brk, wrap: wrap, emergency: any_break && cw >= 0.0 };
+                brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0 };
             if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
             else { es.items.push(item); }
         }
@@ -3249,12 +3271,21 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     // immediately following it in the list item.
     if marker && s.len > 0 && is_text_space(es.units[s.start + s.len - 1] as i64) { es.il_ws = true; }
 }
+// Break-all adds opportunities between letters. Glue and punctuation
+// still constrain both sides of the break, including across inline edges.
+fn break_all_pair(es: Es&, b: i64, st: i64, p: i64, q: i64) -> bool {
+    if is_alpha_unit(p) && is_alpha_unit(q) { return true; }
+    if q == '/' || q == 0x1361 || q == 0xF0B || p == '\\' || p == 0x2060 || q == 0x2060 { return false; }
+    return may_break(es, b, st, p, q);
+}
 fn split_word(es: Es&, it: LItem, fallback: bool) {
     let st = es.boxes[it.box].st;
     let face = style_face(es, st);
     let fs = s_fs(es, st);
     let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
     let orient = if es.axis_box >= 0 && !es.axis_sideways { text_orientation(es, st) } else { -1 };
+    let break_all = !fallback && s_kw(es, st, X_WORD_BREAK) == W_BREAK_ALL && s_kw(es, st, X_LINE_BREAK) != W_ANYWHERE;
+    let spaces = s_kw(es, st, X_WHITE_SPACE) == W_BREAK_SPACES;
     var k: i64 = 0;
     while k < it.n {
         let m = char_span(es.ltext[it.s..it.s + it.n], k);
@@ -3262,8 +3293,11 @@ fn split_word(es: Es&, it: LItem, fallback: bool) {
         // break-all gives breaks inside words, but not before the first
         // preserved space. An emergency break can still prevent overflow.
         let original = k + m == it.n && it.brk;
-        let brk = fallback || original || k + m < it.n || s_kw(es, st, X_WHITE_SPACE) != W_BREAK_SPACES;
-        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && !original });
+        var brk = fallback || original || k + m < it.n || !spaces;
+        if break_all && k + m < it.n {
+            brk = break_all_pair(es, it.box, st, es.ltext[it.s + k] as i64, es.ltext[it.s + k + m] as i64);
+        }
+        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break) });
         k += m;
     }
 }
@@ -3282,7 +3316,9 @@ fn emergency_breaks(es: Es&, mark: i64, cw: f64) {
         if it.k == IT_WORD || it.k == IT_OPEN || it.k == IT_CLOSE {
             width += it.w;
             if it.emergency { eligible = true; }
-            if !(it.brk && it.wrap) && i + 1 < end { continue; }
+            // An emergency opportunity at an inline edge must not
+            // split the word for the purpose of measuring overflow.
+            if !(it.brk && it.wrap && !it.fallback_break) && i + 1 < end { continue; }
         }
         let split = eligible && width > cw + 0.02;
         if split && replace == end { replace = start; }
@@ -3654,7 +3690,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         return 0.0;
     }
     if lay_has_ruby { ruby_hangs(es, mark); }
-    if join_items(es, b, mark) { emergency_breaks(es, mark, cw); }
+    if join_items(es, b, mark, false) { emergency_breaks(es, mark, cw); }
     let bidi = bidi_items(es, b, mark);
     bx_set_ln_n(es, b, 0);
     kern_items(es, mark);

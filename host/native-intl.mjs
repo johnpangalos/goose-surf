@@ -309,6 +309,9 @@ export function nativeIntl({cls, method, locales = [], options = {}, args = []},
   };
   const unsupported = {error:'Unsupported native Intl operation', name:'TypeError'};
   try {
+    // Layout needs ICU's dictionary line boundaries, independent of
+    // the language declared by the page. Keep them out of Intl.Segmenter.
+    if (cls === 'TextLayout') return call('segment', 'und', {granularity:'line'}, args[0]);
     if (cls === 'Temporal') return {value:call(method, 'en', options)};
     const tags = [...new Set(locales.map(l => canonicalLocale(l, call)))];
     if (method === 'supportedValuesOf') return {value:availableValues(args[0],call)};

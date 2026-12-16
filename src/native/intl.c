@@ -391,6 +391,7 @@ static json_object *case_map(const char *loc, json_object *arg, gboolean upper) 
 static json_object *segments(const char *loc, const char *granularity, json_object *text, json_object *position) {
     UBreakIteratorType kind = UBRK_CHARACTER;
     if (!strcmp(granularity, "word")) kind = UBRK_WORD;
+    if (!strcmp(granularity, "line")) kind = UBRK_LINE;
     if (!strcmp(granularity, "sentence")) kind = UBRK_SENTENCE;
     int32_t len = json_object_get_string_len(text), units = 0;
     g_autofree UChar *utf16 = g_new(UChar, len + 1);
@@ -414,6 +415,10 @@ static json_object *segments(const char *loc, const char *granularity, json_obje
     }
     int32_t start = ubrk_first(it), end;
     while ((end = ubrk_next(it)) != UBRK_DONE) {
+        if (kind == UBRK_LINE) {
+            json_object_array_add(list, json_object_new_int(end));
+            continue;
+        }
         json_object *pair = json_object_new_array();
         json_object_array_add(pair, json_object_new_int(start));
         if (kind == UBRK_WORD)

@@ -311,7 +311,7 @@ fn item_edge(es: const Es&, it: LItem, last: bool) -> i64 {
     return 0;
 }
 // Tells where a line may break between texts of different elements.
-fn join_items(es: Es&, b: i64, mark: i64) -> bool {
+fn join_items(es: Es&, b: i64, mark: i64, measure: bool) -> bool {
     if es.items.len - mark <= 1 { return mark < es.items.len && es.items[mark].emergency; }
     var emergency = false;
     var was: i64 = -1;
@@ -319,7 +319,7 @@ fn join_items(es: Es&, b: i64, mark: i64) -> bool {
     for j in mark..es.items.len {
         let it = es.items[j];
         if it.emergency { emergency = true; }
-        if it.k == IT_OPEN || it.k == IT_CLOSE { continue; }
+        if it.k == IT_OPEN || it.k == IT_CLOSE || it.k == IT_ABS { continue; }
         if it.k != IT_WORD && it.k != IT_ATOM { was = -1; prev_attached = false; continue; }
         let a = was;
         let had_prev = prev_attached;
@@ -335,6 +335,31 @@ fn join_items(es: Es&, b: i64, mark: i64) -> bool {
         var may = pr.brk || (p == '-' || p == 0x2010 || p == 0x2013 || p == 0x2014) && (pr.n > 1 || had_prev) && !is_digit_unit(q) && may_break(es, b, es.boxes[b].st, p, q);
         if is_cjk(p) || is_cjk(q) || space_ba(p) || (pr.brk && (space_ba(q) || space_gl(q))) {
             may = may_break(es, b, es.boxes[pr.box].st, p, q);
+        }
+        if pr.k == IT_WORD && it.k == IT_WORD && !pr.hyphen {
+            let ps = es.boxes[pr.box].st;
+            let qs = es.boxes[it.box].st;
+            let all = s_kw(es, ps, X_WORD_BREAK) == W_BREAK_ALL || s_kw(es, qs, X_WORD_BREAK) == W_BREAK_ALL;
+            let po = s_kw(es, ps, X_OVERFLOW_WRAP);
+            let qo = s_kw(es, qs, X_OVERFLOW_WRAP);
+            let overflow = po == W_ANYWHERE || qo == W_ANYWHERE ||
+                !measure && (po == W_BREAK_WORD || qo == W_BREAK_WORD);
+            if all || overflow {
+                // At a boundary, white-space comes from the nearest
+                // common ancestor, including when a span preserves text.
+                var parent = es.boxes[pr.box].parent;
+                while parent >= 0 && !anchor_box_in(es, it.box, parent) { parent = es.boxes[parent].parent; }
+                if parent >= 0 {
+                    es.items[a].wrap = inl_wraps(es, parent);
+                    if all { may = break_all_pair(es, parent, es.boxes[parent].st, p, q); }
+                    // A normal space or other legal break wins over
+                    // overflow-wrap, even when it is earlier on the line.
+                    if !may && overflow {
+                        may = true;
+                        es.items[a].fallback_break = !measure;
+                    }
+                }
+            }
         }
         if pr.k == IT_WORD { es.items[a].brk = may; } else if !may { es.items[a].stuck |= 2; }
         if it.k == IT_ATOM && !may { es.items[j].stuck |= 1; }

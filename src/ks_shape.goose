@@ -1,6 +1,7 @@
 // Fonts past their outlines: which face of a list shows a character, letters
 // drawn closer together or joined, and weights between those a font has.
 import ks_font;
+import es_normalize;
 import dictionary;
 
 // ------------------------------------------------------------ lists of faces
@@ -129,6 +130,22 @@ fn control_glyph(es: Es&, face: i64, c: i64) -> i64, i64 {
 // letters may make one shape.
 fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i64, i64 {
     var c = es.ltext[at] as i64;
+    // Compose modern Hangul before choosing a fallback face. Count the
+    // original jamo as consumed so text ranges keep their UTF-16 offsets.
+    if c >= 0x1100 && c <= 0x1112 && at + 1 < end {
+        let v = es.ltext[at + 1] as i64;
+        if v >= 0x1161 && v <= 0x1175 {
+            var syllable = norm_pair(c, v);
+            var count = 2;
+            if at + 2 < end {
+                let t = es.ltext[at + 2] as i64;
+                if t >= 0x11A8 && t <= 0x11C2 { syllable = norm_pair(syllable, t); count = 3; }
+            }
+            let shown = face_for(es, face, syllable);
+            let glyph = face_gid(es, shown, syllable);
+            if glyph != 0 { return shown, glyph, count, syllable; }
+        }
+    }
     if visible_control(c) {
         let shown, glyph = control_glyph(es, face, c);
         return shown, glyph, 1, -1;

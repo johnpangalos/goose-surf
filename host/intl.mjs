@@ -263,6 +263,11 @@ export const intl = o => {
   if (service === undefined) service = loadService();
   if (service) return nativeIntl(o, service);
   try {
+    // Without the ICU adapter, Node still has dictionary word boundaries.
+    if (o.cls === 'TextLayout') {
+      const it = new Intl.Segmenter('und', {granularity:'word'});
+      return Array.from(it.segment(o.args[0]), s => s.index + s.segment.length);
+    }
     return { value: run({ ...o, locales: o.locales ?? [], args: (o.args ?? []).map(value) }) };
   } catch (e) {
     return { error: String(e.message), name: e instanceof RangeError ? 'RangeError' : 'TypeError' };
