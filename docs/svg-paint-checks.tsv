@@ -1,46 +1,46 @@
-path	contains pattern	043bb5a	b689caf	Chromium 159	tracker
-/svg/coordinate-systems/viewBox-zero-disables-rendering-pattern.svg	yes	PASS	PASS	PASS	#60
-/svg/linking/reftests/href-pattern-element.html	yes	PASS	PASS	PASS	#60
-/svg/painting/currentColor-override-pserver-fill.svg	yes	PASS	PASS	PASS	#60
-/svg/painting/currentColor-override-pserver-stroke.svg	yes	PASS	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-001.html	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-002.html	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-003.html	no	FAIL	FAIL	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-004.html	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-005.html	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-006.html	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-007.html	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-008.html	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-009.html	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-010.html	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-non-uniform-scale.html	no	FAIL	FAIL	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-outer-svg-transform.html	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-paint-server-transform.html	yes	FAIL	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-text-css-transform.html	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-with-none-preserve-aspect-ratio.html	no	FAIL	FAIL	PASS	#60
-/svg/painting/reftests/paint-context-001.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/paint-context-002.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/paint-context-003.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/paint-context-004.svg	yes	PASS	PASS	PASS	#60
-/svg/painting/reftests/paint-context-006.svg	no	FAIL	FAIL	PASS	#60
-/svg/painting/reftests/paint-context-007.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/paint-context-008.svg	yes	PASS	PASS	PASS	#60
-/svg/pservers/reftests/pattern-ancestor-transform-scale-change.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-inheritance-not-in-rendertree-01.tentative.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-inheritance-not-in-rendertree-02.tentative.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-inheritance-template-pattern-removed.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-nested-different-scales.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-opacity-01.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-target-bbox-change.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-text-01.svg	yes	PASS	PASS	PASS	#60
-/svg/pservers/reftests/pattern-transform-01.svg	yes	PASS	PASS	PASS	#60
-/svg/pservers/reftests/pattern-transform-02.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-transform-03.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-transform-empty-attr.svg	yes	FAIL	PASS	PASS	#60
-/svg/pservers/reftests/pattern-transform-template-inheritance.svg	yes	PASS	PASS	PASS	#60
-/svg/pservers/reftests/pattern-viewbox-01.svg	yes	PASS	PASS	PASS	#60
-/svg/pservers/scripted/pattern-transform-clear.svg	yes	FAIL	PASS	PASS	#60
-/svg/render/reftests/filter-effects-on-pattern.html	yes	PASS	PASS	PASS	#60
-/svg/render/reftests/never-rendered-element-display-attribute.svg	yes	PASS	PASS	PASS	#60
-/svg/render/reftests/never-rendered-element-display-important.svg	yes	PASS	PASS	PASS	#60
-/svg/struct/reftests/conditional-processing-never-rendered-resources.svg	yes	FAIL	FAIL	PASS	#60
+path	contains pattern	043bb5a	b689caf	263fab3	Chromium 159	tracker
+/svg/coordinate-systems/viewBox-zero-disables-rendering-pattern.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/linking/reftests/href-pattern-element.html	yes	PASS	PASS	PASS	PASS	#60
+/svg/painting/currentColor-override-pserver-fill.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/painting/currentColor-override-pserver-stroke.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-001.html	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-002.html	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-003.html	no	FAIL	FAIL	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-004.html	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-005.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-006.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-007.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-008.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-009.html	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-010.html	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-non-uniform-scale.html	no	FAIL	FAIL	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-outer-svg-transform.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-paint-server-transform.html	yes	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-text-css-transform.html	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-with-none-preserve-aspect-ratio.html	no	FAIL	FAIL	PASS	PASS	#60
+/svg/painting/reftests/paint-context-001.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-context-002.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-context-003.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-context-004.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-context-006.svg	no	FAIL	FAIL	PASS	PASS	#60
+/svg/painting/reftests/paint-context-007.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-context-008.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-ancestor-transform-scale-change.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-inheritance-not-in-rendertree-01.tentative.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-inheritance-not-in-rendertree-02.tentative.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-inheritance-template-pattern-removed.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-nested-different-scales.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-opacity-01.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-target-bbox-change.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-text-01.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-transform-01.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-transform-02.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-transform-03.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-transform-empty-attr.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-transform-template-inheritance.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/pservers/reftests/pattern-viewbox-01.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/pservers/scripted/pattern-transform-clear.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/render/reftests/filter-effects-on-pattern.html	yes	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/never-rendered-element-display-attribute.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/never-rendered-element-display-important.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/struct/reftests/conditional-processing-never-rendered-resources.svg	yes	FAIL	FAIL	PASS	PASS	#60
