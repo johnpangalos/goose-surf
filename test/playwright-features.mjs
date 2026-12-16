@@ -1075,6 +1075,101 @@ T.svgAnimatedGeometry = async ({page}) => {
   }),[4,4,25,25]);
 };
 
+T.svgMotionPath = async ({page}) => {
+  await page.setViewportSize({width:200,height:100});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="200" height="100">
+      <defs><path id="route" d="M0 0 H80 V80"/></defs>
+      <rect width="10" height="10" transform="scale(2)" fill="red">
+        <animateMotion dur="4s" fill="freeze"><mpath href="#route"/></animateMotion>
+      </rect>
+    </svg>`);
+  const result = await page.evaluate(() => {
+    const svg = document.querySelector('svg'), rect = svg.querySelector('rect');
+    svg.pauseAnimations();
+    return [0,1,2,3,4,2].map(t => {
+      svg.setCurrentTime(t);
+      const m = rect.getCTM(), client = rect.getBoundingClientRect(), box = svg.getBBox();
+      return [m.a,m.e,m.f,client.x,client.y,box.x,box.y,rect.getBBox().x,
+        document.elementFromPoint(90,10) === rect, getComputedStyle(rect).transform];
+    });
+  });
+  const expected = (x,y) => [2,x,y,x,y,x,y,0,x===80 && y===0,'matrix(2, 0, 0, 2, 0, 0)'];
+  assert.deepEqual(result,[expected(0,0),expected(40,0),expected(80,0),expected(80,40),expected(80,80),expected(80,0)]);
+  const pixels = colors(await page.screenshot(),200,100);
+  assert.equal(pixels.readUIntBE(3*(10*200+90),3),0xff0000);
+  assert.equal(pixels.readUIntBE(3*(10*200+10),3),0xffffff);
+  assert.deepEqual(await page.evaluate(() => {
+    const svg = document.querySelector('svg'), rect = svg.querySelector('rect');
+    document.querySelector('#route').setAttribute('d','M0 0 H60');
+    svg.setCurrentTime(2);
+    const changed = rect.getCTM().e;
+    rect.querySelector('animateMotion').remove();
+    return [changed,rect.getCTM().e,rect.getBoundingClientRect().x,document.elementFromPoint(10,10) === rect];
+  }),[30,0,0,true]);
+};
+
+T.svgAnimatedLists = async ({page}) => {
+  await page.setViewportSize({width:200,height:100});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="200" height="100">
+      <linearGradient id="g" gradientUnits="userSpaceOnUse" x2="20">
+        <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+        <animateTransform attributeName="gradientTransform" type="translate" from="0" to="40" dur="4s"/>
+      </linearGradient>
+      <polygon points="0,0 20,0 20,20 0,20" transform="translate(10)" fill="url(#g)">
+        <animate attributeName="points" by="0,0 80,0 80,0 0,0" dur="4s"/>
+        <animateTransform attributeName="transform" type="translate" from="0" to="80" additive="sum" dur="4s"/>
+      </polygon>
+    </svg>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const svg = document.querySelector('svg'), poly = svg.querySelector('polygon');
+    const points = poly.animatedPoints, transforms = poly.transform.animVal;
+    svg.pauseAnimations();
+    svg.setCurrentTime(2);
+    const errors = [];
+    try { points[1].x = 30; } catch (e) { errors.push(e.name); }
+    try { transforms.getItem(1).setTranslate(15,0); } catch (e) { errors.push(e.name); }
+    return [poly.points[1].x,points[1].x,poly.transform.baseVal.numberOfItems,transforms.numberOfItems,
+      poly.getBBox().width,poly.getCTM().e,poly.getBoundingClientRect().x,
+      document.elementFromPoint(105,10) === poly,errors];
+  }),[20,60,1,2,60,50,50,true,['NoModificationAllowedError','NoModificationAllowedError']]);
+  const pixels = colors(await page.screenshot(),200,100);
+  assert.deepEqual([15,55,105].map(x => pixels.readUIntBE(3*(10*200+x),3)),[0xffffff,0xff0000,0x0000ff]);
+  assert.deepEqual(await page.evaluate(() => {
+    const poly = document.querySelector('polygon');
+    document.querySelector('svg').setCurrentTime(5);
+    return [poly.animatedPoints[1].x,poly.getBBox().width,poly.getCTM().e];
+  }),[20,20,10]);
+};
+
+T.svgAnimatedViewBox = async ({page}) => {
+  await page.setViewportSize({width:200,height:100});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="200" height="100" viewBox="0 0 200 100">
+      <animate attributeName="viewBox" dur="3s" by="0 0 -150 -75" fill="freeze"/>
+      <filter id="f" color-interpolation-filters="sRGB">
+        <feConvolveMatrix order="1" kernelMatrix="1" divisor="1" preserveAlpha="true">
+          <animate attributeName="divisor" dur="2s" from="1" to="2" fill="freeze"/>
+        </feConvolveMatrix>
+      </filter>
+      <rect x="20" y="5" width="20" height="20" fill="red" filter="url(#f)"/>
+    </svg>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const svg = document.querySelector('svg'), rect = svg.querySelector('rect');
+    const box = svg.viewBox, filter = svg.querySelector('feConvolveMatrix');
+    svg.pauseAnimations();
+    return [0,2].map(t => {
+      svg.setCurrentTime(t);
+      return [box.baseVal.width,box.animVal.width,rect.getCTM().a,rect.getBoundingClientRect().x,
+        filter.divisor.baseVal,filter.divisor.animVal,document.elementFromPoint(60,20) === rect];
+    });
+  }),[[200,200,1,20,1,1,false],[200,100,2,40,1,2,true]]);
+  const pixels = colors(await page.screenshot(),200,100);
+  assert.equal(pixels.readUIntBE(3*(20*200+30),3),0xffffff);
+  assert.ok(Math.abs(pixels[3*(20*200+60)]-128) <= 1);
+};
+
 T.svgAnimatedSeek = async ({page}) => {
   await page.setContent(`<!doctype html><svg>
     <rect x="2" width="10" height="10" style="opacity:.2">

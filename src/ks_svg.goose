@@ -38,8 +38,24 @@ fn svg_len(es: Es&, n: i64, name: const u8[:], base: f64, other: f64) -> f64 {
     es.vt.resize(mark);
     return r;
 }
+// The DOM sampler resolves units against the same viewport as animVal.
+fn svg_sampled_list(es: const Es&, n: i64, slot: i64) -> i64 {
+    let lists = es.svg_motion.get(n);
+    if lists {
+        let value = el_get(es, lists, slot);
+        if value.k == VK_OBJ && es.objs[value.r].cls == OC_ARRAY { return value.r; }
+    }
+    return -1;
+}
 // The numbers of a list, at most four. How many?
 fn svg_four(es: Es&, n: i64, name: const u8[:], v: f64[:]) -> i64 {
+    if es.svg_motion.count > 0 && name == "viewBox" {
+        let list = svg_sampled_list(es, n, 9);
+        if list >= 0 && es.objs[list].el_len == 4 {
+            for i in 4 { v[i] = el_get(es, list, i).n; }
+            return 4;
+        }
+    }
     let a = attr_get(es, n, atom(es, name));
     if a < 0 { return 0; }
     let s = es.strs[a];
@@ -198,6 +214,14 @@ fn pm_list(es: Es&, lo: i64, hi: i64, fs: f64, w: f64, h: f64) {
     es.vt.resize(mark);
 }
 fn svg_transform(es: Es&, n: i64, st: i64) {
+    // Motion is in parent space, outside the element's own transform.
+    if es.svg_motion.count > 0 {
+        let motion = svg_sampled_list(es, n, 6);
+        if motion >= 0 {
+            pm_mul(es, el_get(es, motion, 0).n, el_get(es, motion, 1).n, el_get(es, motion, 2).n,
+                el_get(es, motion, 3).n, el_get(es, motion, 4).n, el_get(es, motion, 5).n);
+        }
+    }
     if es.styles[st].parts {
         es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
         transform_parts(es, st, es.svg_w, es.svg_h);
@@ -315,6 +339,17 @@ fn svg_outline(es: Es&, n: i64) {
         path_line(es, x2, y2);
     }
     else if svg_is(es, n, "polyline") || svg_is(es, n, "polygon") {
+        let list = if es.svg_motion.count > 0 { svg_sampled_list(es, n, 7) } else { -1 };
+        if list >= 0 {
+            let count = es.objs[list].el_len / 2;
+            for i in count {
+                let x = el_get(es, list, i*2).n;
+                let y = el_get(es, list, i*2 + 1).n;
+                if i == 0 { path_move(es, x, y); } else { path_line(es, x, y); }
+            }
+            if count > 0 && svg_is(es, n, "polygon") { path_close(es); }
+            return;
+        }
         let a = attr_get(es, n, atom(es, "points"));
         if a < 0 { return; }
         let s = es.strs[a];
@@ -394,6 +429,13 @@ fn grad_spread(es: const Es&, p: Paint, u: f64, v: f64) -> i64 {
 fn grad_attr(es: Es&, n: i64, name: i64) -> i64 {
     var g = n;
     for i in 8 {
+        if es.svg_motion.count > 0 && str_eq_ascii(es, name, "gradientTransform") {
+            let samples = es.svg_motion.get(g);
+            if samples {
+                let transform = el_get(es, samples, 8);
+                if transform.k == VK_STR { return transform.r; }
+            }
+        }
         let a = attr_get(es, g, name);
         if a >= 0 { return a; }
         g = svg_href(es, g);
@@ -1139,8 +1181,68 @@ fn svg_resize_rect(es: Es&, n: i64) -> Rect {
     svg_info_space(es, n);
     return svg_bbox(es, n, 0);
 }
+// A motion path can be an inline path or the outline of an mpath
+// reference. Both use the same user-space geometry as getPointAtLength.
+// Return the position and tangent, plus the endpoint for accumulation.
+fn svg_motion_path(es: Es&, n: i64, progress: f64, discrete: bool) -> Val {
+    let from = es.cv_num.len;
+    let fine = 16.0;
+    es.pm = [fine, 0.0, 0.0, fine, 0.0, 0.0];
+    if svg_is(es, n, "animateMotion") {
+        let path = attr_get(es, n, atom(es, "path"));
+        if path < 0 { return v_null(); }
+        let s = es.strs[path];
+        path_data(es, s.start, s.start + s.len);
+    } else { svg_outline(es, n); }
+    if es.cv_num.len < from + 3 { es.cv_num.resize(from); return v_null(); }
+    let out = array_new(es);
+    var x = es.cv_num[from + 1]; var y = es.cv_num[from + 2];
+    if discrete {
+        // Use the endpoints of commands, never the line segments the
+        // rasterizer generates while approximating a curve.
+        var i = from;
+        var sx = x; var sy = y;
+        while i < es.cv_num.len {
+            let op = es.cv_num[i];
+            i += cv_args(op) + 1;
+            if op == 4.0 { x = sx; y = sy; }
+            else { x = es.cv_num[i - 2]; y = es.cv_num[i - 1]; }
+            if op == 0.0 { sx = x; sy = y; }
+            el_push(es, out, v_num(x / fine)); el_push(es, out, v_num(y / fine));
+        }
+    } else {
+        cv_flatten(es, from, es.cv_num.len - from, false);
+        var distance = segs_length(es) * progress;
+        var dx = 0.0; var dy = 0.0;
+        var end_x = x; var end_y = y;
+        var i: i64 = 0;
+        while i + 3 < es.segs.len {
+            let a = es.segs[i]; let b = es.segs[i + 1];
+            i += 4;
+            if a != a { continue; }
+            end_x = es.segs[i - 2]; end_y = es.segs[i - 1];
+            if distance < 0.0 { continue; }
+            let vx = end_x - a; let vy = end_y - b;
+            let len = sqrt(vx * vx + vy * vy);
+            if len > 0.0 {
+                dx = vx; dy = vy;
+                let t = min(1.0, distance / len);
+                x = a + t * vx; y = b + t * vy;
+                distance = if distance <= len { -1.0 } else { distance - len };
+            }
+        }
+        el_push(es, out, v_num(x / fine)); el_push(es, out, v_num(y / fine));
+        el_push(es, out, v_num(dx)); el_push(es, out, v_num(dy));
+        el_push(es, out, v_num(end_x / fine)); el_push(es, out, v_num(end_y / fine));
+    }
+    es.cv_num.resize(from);
+    return v_obj(out);
+}
 fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
     if n < 0 { return v_null(); }
+    if (what == 6 || what == 7) && svg_is(es, n, "animateMotion") {
+        return svg_motion_path(es, n, a, what == 7);
+    }
     layout_update(es);
     svg_info_space(es, n);
     if what == 0 {
@@ -1150,6 +1252,7 @@ fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
         return v_obj(o);
     }
     if what == 5 { return svg_chars_said(es, n); }
+    if what == 6 || what == 7 { return svg_motion_path(es, n, a, what == 7); }
     let from = es.cv_num.len;
     // in finer units, for curves
     let fine = 16.0;

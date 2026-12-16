@@ -15,15 +15,6 @@ fn svg_under(es: const Es&, n: i64, up: i64) -> bool {
     while p >= 0 { if p == up { return true; } p = es.nodes[p].parent; }
     return false;
 }
-// The DOM sampler resolves units against the same viewport as animVal.
-fn svg_sampled_list(es: const Es&, n: i64, slot: i64) -> i64 {
-    let lists = es.svg_motion.get(n);
-    if lists {
-        let value = el_get(es, lists, slot);
-        if value.k == VK_OBJ && es.objs[value.r].cls == OC_ARRAY { return value.r; }
-    }
-    return -1;
-}
 // The lengths an attribute lists, as es.slist.
 fn svg_list(es: Es&, n: i64, name: const u8[:], base: f64) {
     es.slist.clear();

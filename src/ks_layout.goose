@@ -1733,15 +1733,8 @@ fn svg_attr_px(es: Es&, b: i64, n: i64, attr: i64) -> f64 {
     return res;
 }
 fn svg_ratio_of(es: Es&, n: i64) -> f64 {
-    let a = attr_get(es, n, atom(es, "viewBox"));
-    if a < 0 { return 0.0; }
-    let s = es.strs[a];
     var v: f64[4] = [0.0; 4];
-    var k: i64 = 0;
-    let mark = es.vt.len;
-    css_tokens(es, s.start, s.start + s.len);
-    for i in mark..es.vt.len { if es.vt[i].t == VT_NUM && k < 4 { v[k] = es.vt[i].a; k += 1; } }
-    es.vt.resize(mark);
+    let k = svg_four(es, n, "viewBox", v[..]);
     if k < 4 || v[2] <= 0.0 || v[3] <= 0.0 { return 0.0; }
     return v[2] / v[3];
 }

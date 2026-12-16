@@ -4482,7 +4482,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1455 { let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
     if id == 1477 {
         // The third argument is a pseudo-element number or SVG samples
-        // (position lists and class) with no equivalent CSS declarations.
+        // (geometry, transforms, class and filter values) outside the CSS cascade.
         let key = motion_key(n, motion_arg(a2));
         let before = svg_motion_class(es, n);
         if a2.k == VK_OBJ && es.objs[a2.r].cls == OC_ARRAY { es.svg_motion.insert(n, a2.r); }

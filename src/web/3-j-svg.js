@@ -59,8 +59,8 @@ svgPart(SVGNumber, 'SVGNumber');
 // auto orientations from a literal angle of zero.
 const angleSuffix = ['turn', '', 'deg', 'rad', 'grad'];
 const angleScale = [360, 1, 1, 180 / Math.PI, 0.9];
-const angleFloat = v => Math.fround(Math.max(-3.4028234663852886e38, Math.min(3.4028234663852886e38, v)));
-const angleValue = (v, u = 1, type = 2) => ({v:angleFloat(v), u, type});
+const svgFloat = v => Math.fround(Math.max(-3.4028234663852886e38, Math.min(3.4028234663852886e38, v)));
+const angleValue = (v, u = 1, type = 2) => ({v:svgFloat(v), u, type});
 const readAngle = text => {
   if (text === 'auto' || text === 'auto-start-reverse') return angleValue(0,1,text === 'auto' ? 1 : 3);
   const m = LENGTH.exec(text), unit = m && angleSuffix.indexOf(m[2] || '');
@@ -76,7 +76,7 @@ const checkedAngleUnit = u => {
 class SVGAngle {
   constructor() { illegal(); }
   get unitType() { return svgOf(this).get().u; }
-  get value() { return angleFloat(angleDegrees(svgOf(this).get())); }
+  get value() { return svgFloat(angleDegrees(svgOf(this).get())); }
   set value(v) {
     const s = svgOf(this), u = s.get().u;
     s.put(angleValue(svg_finite(v, 'SVGAngle.value') / angleScale[u],u));
@@ -131,7 +131,7 @@ const svgList = (name, Item, make) => {
       if (sample) {
         if (s.t !== sample) {
           s.t = sample;
-          s.items = sample.list.map(([v,u]) => {
+          s.items = make.sample ? make.sample(sample) : sample.list.map(([v,u]) => {
             const scale = unitSize(s.n,u,s.way);
             return lengthPart(scale ? [v/scale,u] : [v,''], s.n,s.way,readonlyPart);
           });
@@ -171,12 +171,35 @@ const svgList = (name, Item, make) => {
   };
 };
 const words = t => t.trim().split(/[\s,]+/).filter(Boolean);
-const numberPart = (v, save) => newPart(SVGNumber, { get: () => v, put: x => { v = x; save(); } });
-const numberMake = { text: x => String(x.value), read: (t, s) => words(t).map(w => numberPart(parseFloat(w) || 0, () => s.save())), adopt: (x, save) => numberPart(x.value, save) };
+const numberPart = (v,save) => newPart(SVGNumber, {get:() => v, put:x => { if (save === readonlyPart) readonlyPart(); v = x; save(); }});
+const numberMake = {
+  text:x => String(x.value),
+  read:(t,s) => words(t).map(w => numberPart(parseFloat(w) || 0,s.animated ? readonlyPart : () => s.save())),
+  sample:v => v.numbers.map(x => numberPart(x,readonlyPart)),
+  adopt:(x,save) => numberPart(x.value,save)
+};
 const lengthPart = (v, n, way, save) => newPart(SVGLength, { n, way, get: () => v, put: x => { if (save === readonlyPart) readonlyPart(); v = x; save(); } });
 const lengthMake = { text: x => x.valueAsString, read: (t, s) => words(t).map(w => { const m = LENGTH.exec(w); return lengthPart(m ? [+m[1], m[2] || ''] : [0, ''], s.n, s.way, s.animated ? readonlyPart : () => s.save()); }), adopt: (x, save, s) => lengthPart(svgOf(x).get(), s.n, s.way, save) };
-const pointPart = (x, y, save) => { const p = new DOMPoint(x, y), s = p[SHAPE]; for (const k of ['x', 'y']) { let v = s[k]; Object.defineProperty(s, k, { get: () => v, set: w => { v = w; save(); }, enumerable: true, configurable: true }); } return p; };
-const pointMake = { sep: ' ', text: p => `${p.x} ${p.y}`, read: (t, s) => { const l = words(t.replace(/(\d)-/g, '$1 -')).map(Number), out = []; for (let i = 0; i + 1 < l.length; i += 2) { if (Number.isNaN(l[i]) || Number.isNaN(l[i + 1])) break; out.push(pointPart(l[i], l[i + 1], () => s.save())); } return out; }, adopt: (p, save) => pointPart(p.x, p.y, save) };
+const pointPart = (x, y, save) => { const p = new DOMPoint(x, y), s = p[SHAPE]; for (const k of ['x', 'y']) { let v = s[k]; Object.defineProperty(s, k, { get: () => v, set: w => { if (save === readonlyPart) readonlyPart(); v = w; save(); }, enumerable: true, configurable: true }); } return p; };
+const pointItems = (l,save) => {
+  const out = [];
+  for (let i=0; i+1<l.length; i+=2) {
+    if (Number.isNaN(l[i]) || Number.isNaN(l[i+1])) break;
+    out.push(pointPart(l[i],l[i+1],save));
+  }
+  return out;
+};
+const pointMake = {
+  sep:' ', text:p => `${p.x} ${p.y}`,
+  read:(t,s) => pointItems(words(t.replace(/(\d)-/g, '$1 -')).map(Number),s.animated ? readonlyPart : () => s.save()),
+  sample:v => pointItems(v.points,readonlyPart),
+  adopt:(p,save) => pointPart(p.x,p.y,save)
+};
+const animatedList = l => {
+  l[SVGP].animated = true;
+  l[SVGP].save = readonlyPart;
+  return l;
+};
 const listMaker = (name, Item, make) => {
   const f = svgList(name, Item, make);
   return (n, attr, way) => { const l = f(n, attr, way), s = l[SVGP]; s.save = () => { const t = s.items.map(make.text).join(make.sep || ' '); s.t = t; s.n.setAttribute(s.attr, t); }; return l; };
@@ -213,12 +236,17 @@ class SVGTransform {
   setSkewX(a) { this._put(['skewX', [svg_finite(a, 'angle')]]); }
   setSkewY(a) { this._put(['skewY', [svg_finite(a, 'angle')]]); }
 }
-hide(SVGTransform.prototype, '_put', function (v) { const s = svgOf(this); s.v = v; s.save(); });
+hide(SVGTransform.prototype, '_put', function (v) { const s = svgOf(this); if (s.save === readonlyPart) readonlyPart(); s.v = v; s.save(); });
 constants(SVGTransform, ['SVG_TRANSFORM_UNKNOWN', 'SVG_TRANSFORM_MATRIX', 'SVG_TRANSFORM_TRANSLATE', 'SVG_TRANSFORM_SCALE', 'SVG_TRANSFORM_ROTATE', 'SVG_TRANSFORM_SKEWX', 'SVG_TRANSFORM_SKEWY']);
 svgPart(SVGTransform, 'SVGTransform');
 Object.defineProperty(SVGTransform.prototype, 'matrix', { configurable: true, enumerable: true, get() { const s = svgOf(this), v = JSON.stringify(s.v); if (s.mv !== v) { s.mv = v; s.m = transformMatrix(s.v); } return s.m; } });
 const transformPart = (v, save) => newPart(SVGTransform, { v, save });
-const transformMake = { text: x => { const [k, a] = svgOf(x).v; return `${k}(${a.join(k === 'matrix' ? ' ' : ', ').replace(/, /g, k === 'matrix' ? ' ' : ' ')})`; }, read: (t, s) => readTransform(t).map(v => transformPart(v, () => s.save())), adopt: (x, save) => transformPart(svgOf(x).v, save) };
+const transformMake = {
+  text:x => { const [k,a] = svgOf(x).v; return `${k}(${a.join(' ')})`; },
+  read:(t,s) => readTransform(t).map(v => transformPart(v,s.animated ? readonlyPart : () => s.save())),
+  sample:v => v.transforms.map(t => transformPart(t,readonlyPart)),
+  adopt:(x,save) => transformPart(svgOf(x).v,save)
+};
 const transformList = listMaker('SVGTransformList', SVGTransform, transformMake);
 G.SVGTransformList.prototype.createSVGTransformFromMatrix = { createSVGTransformFromMatrix(m = {}) { svgOf(this); const t = transformPart(['matrix', [1, 0, 0, 1, 0, 0]], () => {}); t.setMatrix(m); return t; } }.createSVGTransformFromMatrix;
 G.SVGTransformList.prototype.consolidate = { consolidate() { const l = [...this]; if (!l.length) return null; const m = l.reduce((x, t) => x.multiply(t.matrix), new DOMMatrix()); return this.initialize(this.createSVGTransformFromMatrix(m)); } }.consolidate;
@@ -279,9 +307,30 @@ const ALIGNS = ['', 'none', 'xMinYMin', 'xMidYMin', 'xMaxYMin', 'xMinYMid', 'xMi
 constants(SVGPreserveAspectRatio, ['UNKNOWN', 'NONE', ...ALIGNS.slice(2).map(s => s.toUpperCase())].map(s => 'SVG_PRESERVEASPECTRATIO_' + s));
 constants(SVGPreserveAspectRatio, ['SVG_MEETORSLICE_UNKNOWN', 'SVG_MEETORSLICE_MEET', 'SVG_MEETORSLICE_SLICE']);
 svgPart(SVGPreserveAspectRatio, 'SVGPreserveAspectRatio');
-const viewBoxOf = n => { const t = $.attr(n, 'viewBox'); if (t === null) return null; const l = words(t).map(Number); return l.length === 4 && !l.some(Number.isNaN) && l[2] >= 0 && l[3] >= 0 ? l : null; };
+const baseViewBox = n => { const t = $.attr(n, 'viewBox'); if (t === null) return null; const l = words(t).map(Number); return l.length === 4 && !l.some(Number.isNaN) && l[2] >= 0 && l[3] >= 0 ? l : null; };
+const viewBoxOf = n => svgSamples.get(n)?.props.get('viewBox')?.numbers || baseViewBox(n);
+const viewBoxRect = (n,animated) => {
+  const r = new DOMRect();
+  ['x','y','width','height'].forEach((k,i) => Object.defineProperty(r[SHAPE], k, {
+    enumerable:true, configurable:true,
+    get() {
+      if (animated && (svgTracks.size || svgSamples.size)) K.motionCheck();
+      return (animated ? viewBoxOf(n) : baseViewBox(n))?.[i] ?? 0;
+    },
+    set(v) {
+      if (animated) readonlyPart();
+      const l = baseViewBox(n) || [0,0,0,0];
+      l[i] = v;
+      n.setAttribute('viewBox',l.join(' '));
+    }
+  }));
+  return r;
+};
 const fitsBox = C => {
-  lazily(C, 'viewBox', n => { const r = new DOMRect(), s = r[SHAPE]; ['x', 'y', 'width', 'height'].forEach((k, i) => Object.defineProperty(s, k, { enumerable: true, configurable: true, get: () => (viewBoxOf(n) || [0, 0, 0, 0])[i], set: v => { const l = viewBoxOf(n) || [0, 0, 0, 0]; l[i] = v; n.setAttribute('viewBox', l.join(' ')); } })); return newPart(SVGAnimatedRect, { get: () => r }); });
+  lazily(C, 'viewBox', n => {
+    const base = viewBoxRect(n,false);
+    return newPart(SVGAnimatedRect,{get:() => base, anim:viewBoxRect(n,true)});
+  });
   aspect(C);
 };
 const aspect = C => lazily(C, 'preserveAspectRatio', n => { const p = newPart(SVGPreserveAspectRatio, { get: () => { const m = /^\s*(none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max))(?:\s+(meet|slice))?\s*$/.exec($.attr(n, 'preserveAspectRatio') || ''); return m ? [ALIGNS.indexOf(m[1]), m[2] === 'slice' ? 2 : 1] : [6, 1]; }, put: ([a, m]) => n.setAttribute('preserveAspectRatio', ALIGNS[a] + (m === 2 ? ' slice' : ' meet')) }); return newPart(SVGAnimatedPreserveAspectRatio, { get: () => p }); });
@@ -298,7 +347,13 @@ const svgEl = (name, tags, Base = SVGElement, members) => {
   return cls;
 };
 // An element's own transform.
-const ownTransform = n => { const css = $.style(n, 'transform'); if (css && css !== 'none') return new DOMMatrix(css); return readTransform($.attr(n, 'transform') || '').reduce((m, t) => m.multiply(transformMatrix(t)), new DOMMatrix()); };
+const ownTransform = n => {
+  const css = $.style(n, 'transform');
+  const base = css && css !== 'none' ? new DOMMatrix(css) :
+    readTransform($.attr(n, 'transform') || '').reduce((m,t) => m.multiply(transformMatrix(t)), new DOMMatrix());
+  const motion = svgSamples.get(n)?.props.get('motion');
+  return motion ? new DOMMatrix(motion).multiply(base) : base;
+};
 const isViewport = n => $.ns(n) === 1 && $.name(n) === 'svg';
 // From the inside of an svg element to its own box.
 const viewportMatrix = n => {
@@ -313,6 +368,7 @@ const viewportMatrix = n => {
 };
 const isInnerViewport = n => { const p = $.parent(n); return !!p && $.kind(p) === 1 && $.ns(p) === 1 && $.name(p) !== 'foreignObject'; };
 const matrixTo = (n, all) => {
+  if (svgTracks.size || svgSamples.size) K.motionCheck();
   let m = new DOMMatrix();
   if (isViewport(n)) { m = viewportMatrix(n); if (!all && !isInnerViewport(n)) return [m, n]; if (!isInnerViewport(n)) return [m, n]; }
   else m = ownTransform(n);
@@ -327,7 +383,11 @@ svgEl('SVGGraphicsElement', '', SVGElement, {
   getCTM() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const [m, svg] = matrixTo(this, false); return svg ? m : null; },
   getScreenCTM() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const [m, svg] = matrixTo(this, true); if (!svg) return null; const r = $.rect(svg), b = $.metrics(svg); return new DOMMatrix().translateSelf(r[0] + (b[3] || 0) + (parseFloat($.style(svg, 'padding-left')) || 0), r[1] + (b[2] || 0) + (parseFloat($.style(svg, 'padding-top')) || 0)).multiply(m); },
 });
-lazily(G.SVGGraphicsElement, 'transform', n => { const l = transformList(n, 'transform'); return newPart(SVGAnimatedTransformList, { get: () => l }); });
+const animatedTransforms = (n,k) => {
+  const base = transformList(n,k), anim = animatedList(transformList(n,k));
+  return newPart(SVGAnimatedTransformList, {get:() => base, anim});
+};
+lazily(G.SVGGraphicsElement, 'transform', n => animatedTransforms(n,'transform'));
 svgEl('SVGGeometryElement', '', G.SVGGraphicsElement, {
   getTotalLength() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const l = $.svgInfo(this, 1); if (l === null) fail('InvalidStateError', "Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element."); return Math.fround(l); },
   getPointAtLength(d) { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); need(1, arguments, "'getPointAtLength' on 'SVGGeometryElement'"); const p = $.svgInfo(this, 2, svg_finite(d, 'getPointAtLength')); return new DOMPoint(Math.fround(p[0]), Math.fround(p[1])); },
@@ -420,7 +480,11 @@ svgEl('SVGRectElement', 'rect', GEO); svgLengths(G.SVGRectElement, 'x:x y:y widt
 svgEl('SVGCircleElement', 'circle', GEO); svgLengths(G.SVGCircleElement, 'cx:x cy:y r');
 svgEl('SVGEllipseElement', 'ellipse', GEO); svgLengths(G.SVGEllipseElement, 'cx:x cy:y rx:x ry:y');
 svgEl('SVGLineElement', 'line', GEO); svgLengths(G.SVGLineElement, 'x1:x y1:y x2:x y2:y');
-for (const [c, t] of [['SVGPolylineElement', 'polyline'], ['SVGPolygonElement', 'polygon']]) { svgEl(c, t, GEO); for (const k of ['points', 'animatedPoints']) lazily(G[c], k, n => pointList(n, 'points')); }
+for (const [c, t] of [['SVGPolylineElement', 'polyline'], ['SVGPolygonElement', 'polygon']]) {
+  svgEl(c, t, GEO);
+  lazily(G[c], 'points', n => pointList(n,'points'));
+  lazily(G[c], 'animatedPoints', n => animatedList(pointList(n,'points')));
+}
 // The letters of a text: [x, y, how far it takes the text, how it's turned, up, down, units].
 const lettersOf = n => { svgReceiver(n, ['text', 'textPath', 'tspan']); const a = $.svgInfo(n, 5) || [], out = []; for (let i = 0; i < a.length; i += 7) { const l = a.slice(i, i + 7); for (let k = 0; k < l[6]; k++) out.push(l); } return out; };
 const letterAt = (n, i, what) => { need(1, [i].filter(x => x !== undefined), `'${what}' on 'SVGTextContentElement'`); i = i >>> 0; const l = lettersOf(n); if (i >= l.length) fail('IndexSizeError', `Failed to execute '${what}' on 'SVGTextContentElement': The charnum provided (${i}) is greater than or equal to the maximum bound (${l.length}).`); return l[i]; };
@@ -455,9 +519,7 @@ svgLengths(G.SVGTextContentElement, 'textLength:x'); svgEnums(G.SVGTextContentEl
 constants(G.SVGTextContentElement, ['LENGTHADJUST_UNKNOWN', 'LENGTHADJUST_SPACING', 'LENGTHADJUST_SPACINGANDGLYPHS']);
 svgEl('SVGTextPositioningElement', '', G.SVGTextContentElement);
 for (const [k, w] of [['x', 'x'], ['y', 'y'], ['dx', 'x'], ['dy', 'y']]) lazily(G.SVGTextPositioningElement, k, n => {
-  const l = lengthList(n, k, w), anim = lengthList(n, k, w);
-  anim[SVGP].animated = true;
-  anim[SVGP].save = readonlyPart;
+  const l = lengthList(n, k, w), anim = animatedList(lengthList(n, k, w));
   return newPart(SVGAnimatedLengthList, { get: () => l, anim });
 });
 lazily(G.SVGTextPositioningElement, 'rotate', n => { const l = numberList(n, 'rotate'); return newPart(SVGAnimatedNumberList, { get: () => l }); });
@@ -522,10 +584,10 @@ lazily(G.SVGMarkerElement, 'orientAngle', n => {
 });
 fitsBox(G.SVGMarkerElement);
 svgEl('SVGPatternElement', 'pattern'); svgLengths(G.SVGPatternElement, 'x:x y:y width:x height:y'); svgStrings(G.SVGPatternElement, 'href'); svgEnums(G.SVGPatternElement, 'patternUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGPatternElement, 'patternContentUnits', ['userSpaceOnUse', 'objectBoundingBox'], 1); fitsBox(G.SVGPatternElement);
-lazily(G.SVGPatternElement, 'patternTransform', n => { const l = transformList(n, 'patternTransform'); return newPart(SVGAnimatedTransformList, { get: () => l }); });
+lazily(G.SVGPatternElement, 'patternTransform', n => animatedTransforms(n,'patternTransform'));
 svgEl('SVGGradientElement', ''); svgStrings(G.SVGGradientElement, 'href'); svgEnums(G.SVGGradientElement, 'gradientUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGGradientElement, 'spreadMethod', ['pad', 'reflect', 'repeat'], 1);
 constants(G.SVGGradientElement, ['SVG_SPREADMETHOD_UNKNOWN', 'SVG_SPREADMETHOD_PAD', 'SVG_SPREADMETHOD_REFLECT', 'SVG_SPREADMETHOD_REPEAT']);
-lazily(G.SVGGradientElement, 'gradientTransform', n => { const l = transformList(n, 'gradientTransform'); return newPart(SVGAnimatedTransformList, { get: () => l }); });
+lazily(G.SVGGradientElement, 'gradientTransform', n => animatedTransforms(n,'gradientTransform'));
 svgEl('SVGLinearGradientElement', 'linearGradient', G.SVGGradientElement); svgLengths(G.SVGLinearGradientElement, 'x1:x=0% y1:y=0% x2:x=100% y2:y=0%');
 svgEl('SVGRadialGradientElement', 'radialGradient', G.SVGGradientElement); svgLengths(G.SVGRadialGradientElement, 'cx:x=50% cy:y=50% r=50% fx:x=50% fy:y=50% fr=0%');
 svgEl('SVGStopElement', 'stop'); svgNumbers(G.SVGStopElement, 'offset');
@@ -552,9 +614,41 @@ svgEnums(G.SVGFECompositeElement, 'operator', ['over', 'in', 'out', 'atop', 'xor
 svgStrings(G.SVGFECompositeElement, 'in2'); svgNumbers(G.SVGFECompositeElement, 'k1 k2 k3 k4');
 svgConst(G.SVGFEConvolveMatrixElement, 'SVG_EDGEMODE_', ['UNKNOWN', 'DUPLICATE', 'WRAP', 'NONE']);
 svgEnums(G.SVGFEConvolveMatrixElement, 'edgeMode', ['duplicate', 'wrap', 'none'], 1);
-svgNumbers(G.SVGFEConvolveMatrixElement, 'divisor bias kernelUnitLengthX kernelUnitLengthY');
-for (const k of ['orderX', 'orderY', 'targetX', 'targetY']) lazily(G.SVGFEConvolveMatrixElement, k, n => newPart(SVGAnimatedInteger, { get: () => parseInt($.attr(n, k) || '0', 10) || 0, put: v => n.setAttribute(k, str(toLong(v))) }));
-lazily(G.SVGFEConvolveMatrixElement, 'kernelMatrix', n => { const l = numberList(n, 'kernelMatrix'); return newPart(SVGAnimatedNumberList, { get: () => l }); });
+// A single order or kernelUnitLength supplies both axes. Writing one
+// component preserves the other in the same underlying attribute.
+const convolveTypes = {order:2,kernelUnitLength:2,kernelMatrix:0,divisor:1,bias:1,targetX:1,targetY:1};
+const convolveInteger = name => name === 'order' || name === 'targetX' || name === 'targetY';
+const convolveBase = (n,name) => {
+  const args = svgTupleNumbers($.attr(n,name));
+  const size = convolveTypes[name];
+  if (args && (!size || args.length === size)) return args;
+  if (args?.length === 1 && size === 2) return [args[0],args[0]];
+  return name === 'order' ? [3,3] : Array(size).fill(0);
+};
+for (const [name,size] of Object.entries(convolveTypes)) {
+  for (let i=0; i<size; i++) {
+    const key = size === 2 ? name + 'XY'[i] : name;
+    const integer = convolveInteger(name);
+    lazily(G.SVGFEConvolveMatrixElement,key,n => {
+      const get = () => (integer ? Math.trunc : Math.fround)(convolveBase(n,name)[i]);
+      return newPart(integer ? SVGAnimatedInteger : SVGAnimatedNumber, {
+        get, animated() {
+          if (svgTracks.size || svgSamples.size) K.motionCheck();
+          return svgSamples.get(n)?.props.get(name)?.numbers[i] ?? get();
+        },
+        put(v) {
+          const values = convolveBase(n,name);
+          values[i] = integer ? toLong(v) : svg_finite(v,name);
+          n.setAttribute(name,values.join(' '));
+        }
+      });
+    });
+  }
+}
+lazily(G.SVGFEConvolveMatrixElement, 'kernelMatrix', n => {
+  const l = numberList(n,'kernelMatrix'), anim = animatedList(numberList(n,'kernelMatrix'));
+  return newPart(SVGAnimatedNumberList,{get:() => l,anim});
+});
 lazily(G.SVGFEConvolveMatrixElement, 'preserveAlpha', n => newPart(SVGAnimatedBoolean, { get: () => $.attr(n, 'preserveAlpha') === 'true', put: v => n.setAttribute('preserveAlpha', v ? 'true' : 'false') }));
 svgConst(G.SVGFEDisplacementMapElement, 'SVG_CHANNEL_', ['UNKNOWN', 'R', 'G', 'B', 'A']);
 svgEnums(G.SVGFEDisplacementMapElement, 'xChannelSelector', ['R', 'G', 'B', 'A'], 4);
@@ -628,26 +722,48 @@ const svgTimes = text => text.split(';').map(s => svgSeconds(s.trim())).filter(N
 const svgPaintName = /^(?:fill|stroke|color|stop-color|flood-color|opacity|fill-opacity|stroke-opacity|stop-opacity|visibility)$/;
 const svgParts = text => text.trim().replace(/;$/, '').split(';').map(s => s.trim());
 const svgTrackPlan = el => {
-  const name = $.attr(el, 'attributeName');
+  const motion = $.name(el) === 'animateMotion';
+  const name = motion ? 'motion' : $.attr(el, 'attributeName');
   const paint = svgPaintName.test(name);
-  if (!paint && name !== 'class' && name !== 'orient' && !svgLengthName.test(name)) return null;
+  const transform = $.name(el) === 'animateTransform' ? ($.attr(el,'type') ?? 'translate') : null;
+  if (transform !== null && (!['transform','gradientTransform','patternTransform'].includes(name) ||
+      TRANSFORMS.indexOf(transform) < 2)) return null;
+  const filter = Object.hasOwn(convolveTypes,name);
+  const vector = transform || filter || name === 'points' || name === 'viewBox';
+  if (!motion && !vector && !paint && name !== 'class' && name !== 'orient' && !svgLengthName.test(name)) return null;
   const type = $.attr(el, 'attributeType');
   if (type && type !== 'XML' && type !== 'CSS' && type !== 'auto') return null;
   const set = $.name(el) === 'set', values = !set && $.attr(el, 'values');
   const from = !set && $.attr(el, 'from'), to = $.attr(el, 'to'), by = $.attr(el, 'by');
   const delta = !set && values === null && to === null;
   const implicit = !set && values === null && from === null;
-  const parts = set ? [to] : values !== null ? svgParts(values) : [from ?? '0', delta ? by : to];
+  const parts = set ? [to] : values !== null ? svgParts(values) : [from ?? (motion ? '0,0' : '0'), delta ? by : to];
   // The interval remains observable even if it supplies no value.
-  const hasEffect = parts.every(s => s !== null && (s !== '' || name === 'class'));
-  const mode = $.attr(el, 'calcMode') || 'linear';
+  const hasEffect = motion || parts.every(s => s !== null && (s !== '' || name === 'class'));
+  const mode = $.attr(el, 'calcMode') || (motion ? 'paced' : 'linear');
   if (!['linear','spline','paced','discrete'].includes(mode)) return null;
   const discrete = mode === 'discrete' || name === 'class';
-  let times = null, splines = null;
-  if (mode !== 'paced' && $.attr(el, 'keyTimes') !== null) {
+  let times = null, splines = null, keyPoints = null, rotate = 0;
+  if (motion) {
+    const attr = ($.attr(el,'rotate') || '').trim();
+    if (attr === 'auto' || attr === 'auto-reverse') rotate = attr;
+    else {
+      const angle = readAngle(attr);
+      if (angle) rotate = angleDegrees(angle)*Math.PI/180;
+    }
+    const keys = $.attr(el,'keyPoints');
+    if (keys !== null) {
+      const raw = svgParts(keys);
+      keyPoints = raw.map(Number);
+      if (raw.length < 2 || keyPoints.some((v,i) => !raw[i] || !(v >= 0 && v <= 1)) ||
+          $.attr(el,'keyTimes') === null) return null;
+    }
+  }
+  if ((mode !== 'paced' || keyPoints) && $.attr(el, 'keyTimes') !== null) {
     const raw = svgParts($.attr(el, 'keyTimes'));
     times = raw.map(Number);
-    if (times.length !== parts.length || times[0] !== 0 ||
+    if ((!motion && times.length !== parts.length) || (keyPoints && times.length !== keyPoints.length) ||
+        (motion && !discrete && times.length < 2) || times[0] !== 0 ||
         times.some((v,i) => !raw[i] || !(v >= 0 && v <= 1) || v < times[i-1]) ||
         (!discrete && times.length > 1 && times[times.length-1] !== 1)) return null;
   }
@@ -656,7 +772,8 @@ const svgTrackPlan = el => {
       const coords = s.split(/[ ,\t\r\n]+/).map(Number);
       return coords.length === 4 && coords.every(v => v >= 0 && v <= 1) ? bezier(...coords) : null;
     });
-    if (splines.length !== parts.length - 1 || splines.includes(null)) return null;
+    const count = motion ? (times?.length || (parts[1] === null ? 2 : parts.length)) : parts.length;
+    if (splines.length !== count - 1 || splines.includes(null)) return null;
   }
   const dur = svgDuration(el);
   const duration = dur > 0 ? dur : Infinity;
@@ -665,16 +782,25 @@ const svgTrackPlan = el => {
   const iterations = count === 'indefinite' || (count === null && repeat !== null) ? Infinity : +count > 0 ? +count : 1;
   const span = Math.min(duration * iterations, limit > 0 ? limit : Infinity);
   const sync = [];
-  for (const token of ($.attr(el,'begin') || '').split(';')) {
-    const m = /^(.+)\.(begin|end)\s*([+-].+)?$/.exec(token.trim());
-    if (m) sync.push({id:m[1], end:m[2] === 'end', offset:svgSeconds((m[3] || '0').replace(/\s/g,''))});
+  for (const attr of ['begin','end']) {
+    for (const token of ($.attr(el,attr) || '').split(';')) {
+      const m = /^(.+)\.(begin|end)\s*([+-].+)?$/.exec(token.trim());
+      if (!m) continue;
+      const offset = svgSeconds((m[3] || '0').replace(/\s/g,''));
+      if (Number.isFinite(offset)) sync.push({id:m[1].replace(/\\\./g,'.'), end:m[2] === 'end', stop:attr === 'end', offset});
+    }
   }
-  return { name, paint, hasEffect, sync, parts, mode, times, splines, discrete, duration, span,
+  // Path data (including a dynamically attached mpath) takes
+  // precedence over values/from/to/by. Its endpoint count is dynamic.
+  const path = motion && ($.attr(el,'path') !== null || parts[1] === null);
+  const vectors = hasEffect && vector ? svgVectors(parts,transform,implicit,delta,name) : null;
+  return { name, paint, transform, filter, vector, vectors, hasEffect, sync, parts, mode, times, splines, discrete, duration, span,
+    keyPoints, rotate, values:motion ? svgMotionValues(parts,delta,mode) : null,
     starts: svgTimes($.attr(el, 'begin') ?? '0'), ends: svgTimes($.attr(el, 'end') || ''),
     restart: $.attr(el,'restart'), freeze: $.attr(el, 'fill') === 'freeze',
     delta, underlying: implicit && !delta,
-    sum: !set && (implicit ? delta : $.attr(el, 'additive') === 'sum'),
-    accumulate: !set && !(implicit && !delta) && $.attr(el, 'accumulate') === 'sum' };
+    sum: !set && (implicit && !path ? delta : $.attr(el, 'additive') === 'sum'),
+    accumulate: !set && !(implicit && !delta && !path) && $.attr(el, 'accumulate') === 'sum' };
 };
 const svgAnimationTarget = el => {
   const h = $.attr(el, 'href') ?? $.attr(el, 'xlink:href');
@@ -703,8 +829,8 @@ const svgTrackLength = (target, way, text) => {
   }
   return null;
 };
-const svgSegment = (p, progress, times = p.times) => {
-  const last = p.parts.length - 1;
+const svgSegment = (p, progress, times = p.times, length = p.parts.length) => {
+  const last = length - 1;
   if (!last || progress >= 1) return [last, 0];
   const count = p.discrete ? last+1 : last;
   let i = times ? 0 : Math.floor(progress*count);
@@ -712,6 +838,162 @@ const svgSegment = (p, progress, times = p.times) => {
   if (i === last || p.discrete) return [i, 0];
   const part = times ? (progress-times[i])/(times[i+1]-times[i]) : progress*count-i;
   return [i, p.splines ? p.splines[i](part) : part];
+};
+// Parse the entire tuple. Ignoring bad tokens would shift subsequent
+// coordinates and turn an invalid animation into a valid one.
+const svgTupleNumbers = text => {
+  if (!text || !text.trim()) return null;
+  const tokens = text.trim().split(/\s*,\s*|\s+/);
+  if (!tokens.every(t => /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) && Number.isFinite(+t))) return null;
+  return tokens.map(Number);
+};
+const svgTransformArgs = (kind,v) => {
+  if (!v || !TRANSFORM_ARGS[kind].includes(v.length)) return null;
+  if (v.length === 1) {
+    if (kind === 'translate') return [v[0],0];
+    if (kind === 'scale') return [v[0],v[0]];
+    if (kind === 'rotate') return [v[0],0,0];
+  }
+  return v;
+};
+const svgVectors = (parts,kind,implicit,delta,name) => {
+  const values = parts.map(text => {
+    const v = svgTupleNumbers(text);
+    if (!v) return null;
+    if (kind) return svgTransformArgs(kind,v);
+    if (name === 'points') return v.length%2 === 0 ? v : null;
+    if (name === 'viewBox') return v.length === 4 ? v : null;
+    if (convolveInteger(name) && !v.every(Number.isInteger)) return null;
+    const size = convolveTypes[name];
+    if (size === 2 && v.length === 1) return [v[0],v[0]];
+    return !size || v.length === size ? v : null;
+  });
+  const last = values[values.length-1];
+  if (!last) return null;
+  if (implicit) values[0] = last.map(() => 0);
+  if (values.some(v => !v || v.length !== last.length)) return null;
+  if (delta) values[1] = values[1].map((x,i) => x + values[0][i]);
+  return values;
+};
+const svgVectorSample = (p,target,previous,time) => {
+  const kind = p.transform, values = p.vectors;
+  const last = values[values.length-1];
+  let base, start = values[0];
+  if (p.underlying || p.sum) {
+    const attr = $.attr(target,p.name) || '';
+    if (kind) {
+      base = previous?.transforms || readTransform(attr);
+      if (p.underlying && base.length === 1 && base[0][0] === kind) start = svgTransformArgs(kind,base[0][1]);
+    } else {
+      base = previous?.points || previous?.numbers || (p.filter ? convolveBase(target,p.name) : svgTupleNumbers(attr));
+      if (base && base.length !== last.length) return null;
+      if (p.underlying && base) start = base;
+    }
+  }
+  const [i,f] = svgSegment(p,time.progress);
+  const out = (i ? values[i] : start).map((x,j) => {
+    if (f) x += (values[i+1][j]-x)*f;
+    if (p.accumulate) x += time.iteration*last[j];
+    if (!kind && p.sum && base) x += base[j];
+    return x;
+  });
+  if (!out.every(Number.isFinite)) return null;
+  if (p.name === 'points') return {points:out};
+  if (!kind) {
+    if (p.name === 'viewBox' && (out[2] < 0 || out[3] < 0)) return null;
+    return {numbers:convolveInteger(p.name) ? out.map(Math.round) : out};
+  }
+  // Keep the typed list for animVal. Only the renderer needs a matrix.
+  const transforms = p.sum ? [...base,[kind,out]] : [[kind,out]];
+  const matrix = transforms.reduce((m,t) => m.multiply(transformMatrix(t)),new DOMMatrix()).toString();
+  return {transforms, matrix, css:p.name === 'transform' ? matrix : null};
+};
+// Motion has a separate transform in parent coordinates. The authored
+// transform and its computed CSS value stay unchanged during playback.
+const svgMotionPoint = text => {
+  const v = svgTupleNumbers(text);
+  return v?.length === 2 ? v : null;
+};
+const svgMotionValues = (parts,delta,mode) => {
+  const points = parts.map(svgMotionPoint);
+  if (points.includes(null)) return null;
+  if (delta) {
+    points[1][0] += points[0][0];
+    points[1][1] += points[0][1];
+  }
+  let times = null;
+  if (mode === 'paced' && points.length > 2) {
+    const distances = [0];
+    for (let i=1; i<points.length; i++) {
+      const [x,y] = points[i-1];
+      distances.push(distances[i-1] + Math.hypot(points[i][0]-x,points[i][1]-y));
+    }
+    const total = distances[distances.length-1];
+    if (total) times = distances.map(s => s/total);
+  }
+  return {points,times};
+};
+const svgMotionSample = (track, previous, time) => {
+  const {el,plan:p} = track;
+  let source = null;
+  for (let child=$.first(el); child; child=$.next(child)) {
+    if ($.kind(child) !== 1 || $.ns(child) !== 1 || $.name(child) !== 'mpath') continue;
+    const ref = svgAnimationTarget(child);
+    if (ref && $.ns(ref) === 1 && /^(path|circle|ellipse|line|polyline|polygon|rect)$/.test($.name(ref))) {
+      source = ref;
+      break;
+    }
+  }
+  if (!source && $.attr(el,'path') !== null) source = el;
+  let x,y,dx,dy,endX,endY;
+  if (source) {
+    if (p.discrete && !p.keyPoints) {
+      const vertices = $.svgInfo(source,7);
+      if (!vertices || p.times && p.times.length !== vertices.length/2) return null;
+      const [index] = svgSegment(p,time.progress,p.times,vertices.length/2);
+      const i = index*2, j = i || (vertices.length > 2 ? 2 : 0);
+      x = vertices[i]; y = vertices[i+1];
+      dx = j ? vertices[j]-vertices[j-2] : 0;
+      dy = j ? vertices[j+1]-vertices[j-1] : 0;
+      endX = vertices[vertices.length-2]; endY = vertices[vertices.length-1];
+    } else {
+      let fraction = time.progress;
+      if (p.keyPoints || p.times || p.splines) {
+        const count = p.keyPoints?.length || p.times?.length || 2;
+        const [i,f] = svgSegment(p,time.progress,p.times,count);
+        if (p.keyPoints) {
+          fraction = p.keyPoints[i];
+          if (f) fraction += (p.keyPoints[i+1]-fraction)*f;
+        } else fraction = (i+f)/(count-1);
+      }
+      const point = $.svgInfo(source,6,fraction);
+      if (!point) return null;
+      [x,y,dx,dy,endX,endY] = point;
+    }
+  } else {
+    if (!p.values || p.keyPoints || p.times && p.times.length !== p.parts.length) return null;
+    const {points,times} = p.values, last = points.length-1;
+    const [i,f] = svgSegment(p,time.progress,times || p.times);
+    const start = p.underlying && previous ? [previous[4],previous[5]] : points[0];
+    const j = Math.min(i,last-1);
+    const left = j > 0 ? points[j] : start, right = points[j+1];
+    dx = right[0]-left[0]; dy = right[1]-left[1];
+    [x,y] = i ? points[i] : start;
+    x += dx*f; y += dy*f;
+    [endX,endY] = points[last];
+  }
+  if (p.accumulate) { x += time.iteration*endX; y += time.iteration*endY; }
+  let a = p.rotate;
+  if (a === 'auto' || a === 'auto-reverse') {
+    a = (dx || dy ? Math.atan2(dy,dx) : 0) + (a === 'auto-reverse' ? Math.PI : 0);
+  }
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(a)) return null;
+  const c = Math.cos(a), s = Math.sin(a);
+  if (previous && p.sum) {
+    const [u,v,,,tx,ty] = previous;
+    return [u*c-v*s,v*c+u*s,-v*c-u*s,u*c-v*s,tx+u*x-v*y,ty+v*x+u*y];
+  }
+  return [c,s,-s,c,x,y];
 };
 const svgPaintValue = (target, name, text) => {
   if (name.endsWith('opacity')) {
@@ -819,33 +1101,77 @@ const svgTrackEvent = (track, type, detail = 0) => {
     fire(track.el, event);
   }, 0);
 };
-// Recompute intervals from instance times on seek, including backward
-// seeks. A long jump never needs to replay every intermediate iteration.
-const svgTrackTime = (track, now, seeking) => {
-  const {plan:p} = track;
-  let start = -Infinity, end = -Infinity, next = Infinity;
-  const ends = p.ends.concat(track.ends);
-  const starts = p.starts.concat(track.starts);
-  // Resolve syncbases on each sample so swapping the element with the
-  // referenced id cannot leave a stale start time behind.
-  for (const sync of p.sync) {
-    const other = svgTracks.get(track.el.ownerDocument.getElementById(sync.id));
-    if (!other || other.clock !== track.clock || !Number.isFinite(sync.offset)) continue;
-    for (const begin of other.plan.starts.concat(other.starts)) {
-      let edge = begin;
-      if (sync.end) {
-        edge += other.plan.span;
-        for (const stop of other.plan.ends.concat(other.ends)) if (stop >= begin) edge = Math.min(edge,stop);
+const svgStopsAt = (start,span,ends) => {
+  let end = start+span;
+  for (const t of ends) if (t >= start) end = Math.min(end,t);
+  return end;
+};
+// Resolve references against this sample's document and clock. A reference
+// can supply a start or a stop, and its own interval may also be dependent.
+const svgSyncTimes = () => {
+  const sources = new Map(), instances = new Map();
+  for (const track of svgTracks.values()) for (const edge of track.plan.sync) {
+    const source = svgTracks.get(track.el.ownerDocument.getElementById(edge.id));
+    if (!source || source.clock !== track.clock || !$.connected(source.el)) continue;
+    if (!sources.has(source)) sources.set(source,[]);
+    sources.get(source).push({track,edge});
+  }
+  if (!sources.size) return instances;
+  const times = track => {
+    if (!instances.has(track)) instances.set(track,{
+      starts:new Set(track.plan.starts.concat(track.starts)), ends:new Set(track.plan.ends.concat(track.ends))
+    });
+    return instances.get(track);
+  };
+  const queue = [];
+  for (const track of sources.keys()) {
+    for (const start of times(track).starts) queue.push({track,start});
+  }
+  for (let i=0; i<queue.length; i++) {
+    const item = queue[i], source = item.track;
+    const end = svgStopsAt(item.start,source.plan.span,times(source).ends);
+    for (const {track,edge} of sources.get(source)) {
+      let t = (edge.end ? end : item.start) + edge.offset;
+      if (!Number.isFinite(t)) continue;
+      const dest = times(track);
+      if (edge.stop) {
+        if (dest.ends.has(t)) continue;
+        dest.ends.add(t);
+        if (sources.has(track)) for (const start of dest.starts) {
+          if (start <= t) queue.push({track,start,parent:item});
+        }
+        continue;
       }
-      if (Number.isFinite(edge)) starts.push(edge + sync.offset);
+      // A zero-time cycle cannot create another instance. For a positive
+      // cycle jump to the last turn at or before now and keep the next
+      // boundary. Seeking hours ahead must not replay hours of events.
+      if (dest.starts.has(t)) continue;
+      let prior = item;
+      while (prior && prior.track !== track) prior = prior.parent;
+      if (prior) {
+        const period = t-prior.start, now = svgTime(track.clock);
+        if (!(period > 0) || prior.start > now) continue;
+        if (t < now) t += Math.floor((now-t)/period)*period;
+        if (dest.starts.has(t)) continue;
+      }
+      dest.starts.add(t);
+      if (sources.has(track)) queue.push({track,start:t,parent:item});
     }
   }
+  return instances;
+};
+// Recompute intervals from instance times on seek, including backward
+// seeks. A long jump never needs to replay every intermediate iteration.
+const svgTrackTime = (track, now, seeking, sync) => {
+  const {plan:p} = track;
+  let start = -Infinity, end = -Infinity, next = Infinity;
+  const ends = sync ? sync.ends : p.ends.concat(track.ends);
+  const starts = sync ? [...sync.starts] : p.starts.concat(track.starts);
   for (const t of starts.sort((a,b) => a-b)) {
     if (t <= start || (p.restart === 'whenNotActive' && t < end)) continue;
     if (t > now) { next = t; break; }
     start = t;
-    end = t + p.span;
-    for (const stop of ends) if (stop >= t) end = Math.min(end, stop);
+    end = svgStopsAt(t,p.span,ends);
     if (p.restart === 'never') break;
   }
   // Subtracting a fractional start from its end can add an extra
@@ -860,20 +1186,24 @@ const svgTrackTime = (track, now, seeking) => {
     if (!last?.active || last.start !== start) svgTrackEvent(track,'beginEvent');
     else if (!seeking && iteration > last.iteration) svgTrackEvent(track,'repeatEvent',iteration);
     next = Math.min(next, end, start + (iteration+1)*p.duration);
+  } else if (!seeking && last && start > last.now && end > start) {
+    // A short interval can fall entirely between two frames.
+    svgTrackEvent(track,'beginEvent');
+    svgTrackEvent(track,'endEvent');
   }
-  track.last = { start, active, iteration, next };
+  track.last = { start, active, iteration, next, now };
   if (!Number.isFinite(start) || !(end > start) || (!active && !p.freeze)) return null;
   return { start, iteration, progress:cycles-iteration };
 };
 let svgNext = Infinity, svgTimer = null;
 const svgSample = seeking => {
   if (!svgTracks.size && !svgSamples.size && svgTimer === null) return;
-  const pending = [], samples = new Map();
+  const pending = [], samples = new Map(), sync = svgSyncTimes();
   let deadline = Infinity;
   for (const [el,track] of svgTracks) {
     if (!$.connected(el)) { svgTracks.delete(el); continue; }
     const clock = track.clock, now = svgTime(clock);
-    const time = svgTrackTime(track, now, clock === seeking);
+    const time = svgTrackTime(track, now, clock === seeking, sync.get(track));
     if (clock.paused === null && K.loaded) deadline = Math.min(deadline, track.last.next + clock.origin + (K.svgEpoch || 0)/1000);
     if (time && track.plan.hasEffect) pending.push({ track, time });
   }
@@ -885,7 +1215,15 @@ const svgSample = seeking => {
     const tag = $.name(target);
     const props = samples.get(target) || new Map();
     let sample;
-    if (p.name === 'class') {
+    if (p.name === 'motion') sample = svgMotionSample(track,props.get(p.name),time);
+    else if (p.vector) {
+      if (!p.vectors || (p.filter && tag !== 'feConvolveMatrix') ||
+          (p.name === 'viewBox' && !['svg','view','symbol','marker','pattern'].includes(tag)) ||
+          (p.name === 'points' && tag !== 'polygon' && tag !== 'polyline') ||
+          (p.name === 'gradientTransform' && tag !== 'linearGradient' && tag !== 'radialGradient') ||
+          (p.name === 'patternTransform' && tag !== 'pattern')) continue;
+      sample = svgVectorSample(p,target,props.get(p.name),time);
+    } else if (p.name === 'class') {
       const [i] = svgSegment(p,time.progress);
       sample = {className:p.underlying && !i ? $.attr(target,'class') || '' : p.parts[i]};
     } else if (p.name === 'orient') {
@@ -911,13 +1249,20 @@ const svgSample = seeking => {
   for (const [target,props] of samples) {
     let text = '', lists = null;
     for (const [name,v] of props) {
-      if (name === 'orient') continue;
+      if (name === 'orient' || name === 'patternTransform') continue;
       if (v.css) text += name + ':' + v.css + ';';
-      else if (name === 'class') {
-        lists ||= [null,null,null,null,null,null];
-        lists[5] = v.className;
+      else if (v.numbers) {
+        lists ||= [];
+        if (name === 'viewBox') lists[9] = v.numbers;
+        else (lists[10] ||= []).push(name,v.numbers);
+      } else if (name === 'class' || name === 'motion' || name === 'points' || name === 'gradientTransform') {
+        lists ||= [];
+        if (name === 'class') lists[5] = v.className;
+        else if (name === 'motion') lists[6] = v;
+        else if (name === 'points') lists[7] = v.points;
+        else lists[8] = v.matrix;
       } else if (v.list || name === 'startOffset') {
-        lists ||= [null,null,null,null,null,null];
+        lists ||= [];
         const index = ['x','y','dx','dy','startOffset'].indexOf(name);
         lists[index] = v.list ? v.list.map(x => x[0]) : [v[0]];
       } else {
@@ -1027,8 +1372,8 @@ svgEl('SVGAnimationElement', '', SVGElement, {
       if (!track.last) svgSample();
       else K.motionCheck();
       const sample = track.last;
-      if (sample?.active) return Math.fround(sample.start);
-      if (Number.isFinite(sample?.next)) return Math.fround(sample.next);
+      if (sample?.active) return svgFloat(sample.start);
+      if (Number.isFinite(sample?.next)) return svgFloat(sample.next);
       fail('InvalidStateError', 'No current interval');
     }
     const start = interval.start ?? clock.queue.find(e => e.el === this && e.begin)?.time ?? svgSeconds($.attr(this, 'begin') ?? '0');

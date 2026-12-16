@@ -6,6 +6,20 @@ fn fx_attr(es: Es&, n: i64, name: const u8[:]) -> i64 { return attr_get(es, n, a
 fn fx_says(es: Es&, n: i64, name: const u8[:], word: const u8[:]) -> bool { let a = fx_attr(es, n, name); return a >= 0 && str_eq_ascii(es, a, word); }
 // The numbers in an attribute, onto es.fxn; how many. A percentage counts as a part of one.
 fn fx_nums(es: Es&, n: i64, name: const u8[:]) -> i64 {
+    if es.svg_motion.count > 0 {
+        let attrs = svg_sampled_list(es, n, 10);
+        if attrs >= 0 {
+            for i in (es.objs[attrs].el_len / 2) {
+                let key = el_get(es, attrs, 2*i);
+                let value = el_get(es, attrs, 2*i+1);
+                if key.k == VK_STR && value.k == VK_OBJ && str_eq_ascii(es, key.r, name) {
+                    let count = es.objs[value.r].el_len;
+                    for j in count { es.fxn.push(el_get(es, value.r, j).n); }
+                    return count;
+                }
+            }
+        }
+    }
     let a = fx_attr(es, n, name);
     if a < 0 { return 0; }
     let s = es.strs[a];
