@@ -258,6 +258,56 @@ textured 3D scenes using Mesa. Both WebGL paths are single-sampled.
 Same-origin popup adoption preserves DOM handles and listeners in the
 shared VM.
 
+### Editing, ranges and selection
+
+At `334ec33`, Goose passed **221 of 305 files**, including all 146
+expected upstream passes. The [editing results](docs/editing-checks.tsv)
+show each of the 142 editing files alongside Chromium 159 and link the
+remaining work to its tracker. These are development builds. The alpha 2
+release counts are unchanged.
+
+| Selection | Files passed | Assertions passed | Outstanding results |
+| --- | ---: | ---: | --- |
+| Editing | 67 / 142 | 100,465 / 101,383 | 75 failures |
+| DOM ranges | 36 / 36 | 44,351 / 44,351 | None |
+| Selection | 118 / 127 | 34,064 passed | 6 failures, 2 errors and 1 timeout |
+
+Editing rose from 58 passing files at `5957372`. Of the 141 files that
+finished previously, 296 more assertions passed and none stopped passing.
+The last multi-command file had timed out. Reducing temporary allocations
+when updating live ranges let it finish under the same 1 GiB limit, with
+978 passes and 114 failures. Those 114 count in the remaining 918 editing
+failures. The next groups are [insertion and deletion](https://github.com/mewhhaha/goose-surf/issues/64)
+with 392 failed assertions in 28 files and
+[formatting](https://github.com/mewhhaha/goose-surf/issues/65) with 526 in 47.
+
+- [Caret navigation](https://github.com/mewhhaha/goose-surf/issues/63)
+  passed all 20 moves, up from nine. A word split across text nodes and
+  inline elements now wraps as one run. The [editing comparison](test-engine-editing.mjs)
+  matched Chromium on 432 line heights. At `93a7a6f` all 2,808 rendering
+  file outcomes were unchanged from `5957372`. All 28 layout suites and
+  275 native feature checks passed.
+- Paragraph insertion passed 7,194 of 7,195 assertions, up from 7,096.
+  Enter now splits a flex or grid item in place, keeps an earlier hard
+  break and preserves visible spaces and formatting at the split.
+  The remaining assertion in `insertparagraph.html?1001-2000` expects
+  `styleWithCSS` to be off after the fixture explicitly enables it. Both
+  browsers returned true. The failure remains in the totals.
+- Chromium also missed all 75 outstanding editing files and returned the
+  same file statuses on the nine outstanding selection cases. Two browsers
+  can fail different assertions in one file. Compare individual outcomes
+  before treating a difference as a fixture problem.
+
+Use the [pinned setup](#web-platform-baseline) and unset `KS_HOST` to
+repeat the development run and its editing comparison.
+
+```sh
+ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1 RESULTS="$PWD/out/editing.json" \
+  node test/wpt-suite.mjs --list /editing/ /dom/ranges/ /selection/
+ONCE=1 WORKERS=5 TIMEOUT=31000 CHROMIUM=/path/to/chrome-headless-shell \
+  RESULTS="$PWD/out/editing-chromium.json" node test/wpt-suite.mjs --chromium --list /editing/
+```
+
 ### Playwright follow-up
 
 A focused native run at `0443b9b` checked two entries in the
@@ -710,8 +760,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `5957372` the scripted 500-row page took **12.86 ms** and
-**23.83 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
+At `334ec33` the scripted 500-row page took **13.03 ms** and
+**23.87 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -787,13 +837,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `5957372` was measured on 2026-12-16.
+Goose Surf `334ec33` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 2.4 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 5.3 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.05 | 18.10 ms | 3.81 ms | 28.95 MiB |
+| Goose Surf | 179 | 60.04 | 18.23 ms | 4.01 ms | 28.70 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -829,16 +879,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `5957372` includes the engine, native host,
+for each browser. Goose Surf `334ec33` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.79 | 280.23 | 272.49 |
-| With libraries linked to the executables | 30.94 | 298.49 | 275.45 |
-| With service libraries too | 82.47 | 298.49 | 275.45 |
+| Browser runtime | 12.80 | 280.23 | 272.49 |
+| With libraries linked to the executables | 30.95 | 298.49 | 275.45 |
+| With service libraries too | 82.48 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

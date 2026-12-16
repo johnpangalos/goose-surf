@@ -15,51 +15,51 @@ Independent review for public browsing is still pending.
 
 Goose Surf was fastest on **22 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on WebAssembly decoding. Kitesurf was fastest on WebAssembly validation.
-The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **12.79 MiB** on disk,
+The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **12.80 MiB** on disk,
 compared with 280.23 MiB for Chromium’s headless shell and 272.49 MiB for
-Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 82.47 MiB.
+Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 82.48 MiB.
 
-Goose Surf `5957372` was measured on 2026-12-16.
+Goose Surf `334ec33` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 2.4 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 5.3 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 Each chart shows the median of 12 trials in an open browser. Lower is better.
 
-### Render a 500-row page and capture a PNG in 12.86 ms
+### Render a 500-row page and capture a PNG in 13.03 ms
 
 JavaScript built the rows, changed the first row’s height 20 times and read
 the layout after each change. The timer stopped when Playwright received
 the 1280 × 800 PNG.
 
-![Page load, updates and PNG capture in milliseconds. Goose Surf 12.86, Chromium 73.14, Kitesurf 364.94.](docs/charts/page-time.svg)
+![Page load, updates and PNG capture in milliseconds. Goose Surf 13.03, Chromium 73.14, Kitesurf 364.94.](docs/charts/page-time.svg)
 
 [Starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser) and running the same task
-took **30.80 ms** in Goose Surf and 132.58 ms in Chromium.
+took **30.49 ms** in Goose Surf and 132.58 ms in Chromium.
 We excluded Kitesurf because its endpoint was already running.
 
-### 23.83 MiB of memory after the screenshot
+### 23.87 MiB of memory after the screenshot
 
 Goose Surf used **88% less memory than Chromium** on this page.
 We measured proportional set size (PSS) across browser processes, counting
 each process’s share of shared memory.
 
-![Browser process tree memory in MiB. Goose Surf 23.83, Chromium 191.57, Kitesurf 578.82.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 23.87, Chromium 191.57, Kitesurf 578.82.](docs/charts/page-memory.svg)
 
-### Update a canvas chart and capture the page in 1.36 ms
+### Update a canvas chart and capture the page in 1.48 ms
 
 We moved one bar on a 1000 × 640 canvas and captured the full 1280 × 800 viewport.
 Goose Surf reuses parts of the PNG where pixels haven’t changed.
 
-![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 1.36, Chromium 33.19, Kitesurf 8.63.](docs/charts/canvas.svg)
+![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 1.48, Chromium 33.19, Kitesurf 8.63.](docs/charts/canvas.svg)
 
-### Capture an animation at a chosen time in 4.29 ms
+### Capture an animation at a chosen time in 4.30 ms
 
 We paused 48 moving boxes. Each measurement starts when we set the animation
 time and ends when Playwright receives the PNG.
 
-![Animation seek and PNG capture in milliseconds. Goose Surf 4.29, Chromium 33.51, Kitesurf 9.10.](docs/charts/animation.svg)
+![Animation seek and PNG capture in milliseconds. Goose Surf 4.30, Chromium 33.51, Kitesurf 9.10.](docs/charts/animation.svg)
 
 In a separate [live capture test](ROADMAP.md#live-capture-during-animation), Goose Surf
-delivered **60.05 distinct images per second**, Chromium 60.08 and Kitesurf 62.52.
+delivered **60.04 distinct images per second**, Chromium 60.08 and Kitesurf 62.52.
 
 <!-- /benchmarks:highlights -->
 
@@ -121,7 +121,9 @@ node examples/screenshot.mjs
 
 Both alpha 2 packages passed all seven local app checks and 2,433 of 2,460
 Playwright cases. Check the [failures and skips](docs/releases/v0.1.0-alpha.2/playwright-remaining.tsv)
-for features your suite depends on.
+for features your suite depends on. For source builds, see the latest
+[rendering](ROADMAP.md#rendering-and-javascript-after-alpha-2) and
+[editing results](ROADMAP.md#editing-ranges-and-selection).
 
 Start a persistent host with `./out/ks-serve --port 8787`. In your Playwright
 script, connect to the WebSocket URL it prints.
