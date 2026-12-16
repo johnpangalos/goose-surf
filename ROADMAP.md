@@ -1148,7 +1148,7 @@ node test/print-content.mjs out/page-rules-REPLACE_WITH_RUN_ID
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 304 local Playwright cases pass with `KS_WEBGL2=1` on the Linux source build and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 307 local Playwright cases pass with `KS_WEBGL2=1` on the packaged Linux build and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed. The native host decodes compressed streams through GIO filters. | [HTTP tests](test/playwright-features.mjs), [encoding comparisons](test/content-encoding.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -1158,17 +1158,24 @@ node test/print-content.mjs out/page-rules-REPLACE_WITH_RUN_ID
 | Animation accuracy | At `499faee`, 123 of 124 selected WPT files passed, including all 116 recorded as passing upstream. Both browsers missed the same interface assertion. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
-With the Node adapter and compiled script support, the Playwright
-`elementhandle`, `queryselector` and `page-screenshot` selection at `60ba571`
-passed all 195 tests, including all 120 upstream passes. With debugger startup pauses at
-`74405cd`, the Puppeteer selection had 383 passes, 13 failures and 26 skips,
-including 345 of 348 upstream passes. The three misses involve a circular
-object, a shadow root attached after the wait starts and a client redirect.
-Puppeteer returned the redirect destination on both Goose and Chromium
-159 in three local comparisons. The suite expects the first URL. Two other suites
-requested a separate Chrome executable that was missing. All 36 non-skipped
-query-handler tests passed, including ARIA selectors by role and name.
-These are client subsets.
+At `59be815`, the Linux x64 package and Node host each passed
+**384 of 422** pinned Puppeteer cases on the first attempt. Twelve failed and 26
+were skipped. All 422 outcomes matched the [saved Chromium 159 run](docs/releases/v0.1.0-alpha.2/puppeteer-results.tsv).
+Of the 348 cases Kitesurf expects to pass, three still fail in both
+browsers. They cover circular objects, attaching a shadow root during a
+wait and a client redirect. In the last case the test expects the first
+URL and both browsers reported the destination. Two other failures came
+from fixtures that try to launch a separate Chrome 156 executable. It was
+unavailable, so those results tell us nothing about Goose behavior.
+
+The [debugger](https://github.com/mewhhaha/goose-surf/issues/97) now
+preserves the name and message when a page throws a `DOMException` or
+rejects a promise with one. This restored one Puppeteer pass since
+`5184f25`. A fresh run of the 52 evaluation cases on Chromium 159 matched
+both hosts, including five failures and five skips. The inspector reads
+the built-in fields without executing page getters. In a separate check
+Chromium read a subclass getter during inspection and Goose left it alone.
+
 The [DOM and CSS checks](test/playwright-features.mjs) cover node
 inspection, child events, hit testing and style changes on both hosts.
 A command with a handler may still lack options or events.
@@ -1707,10 +1714,11 @@ CHROMIUM=/path/to/chrome-headless-shell node test/editing-keys.mjs --history-tim
 
 ### Playwright follow-up
 
-With the same engine at `e0bb4c7` (Node) and `06ea7c1` (native), each host passed **2,433 of 2,460**
-pinned tests with four workers and a 30-second timeout. Both passed
-all 1,884 upstream passes. Nine tests failed and 18 were skipped.
-The two recovered cases check error descriptions when the page deletes
+At `59be815`, the packaged Linux x64 browser and Node host each passed
+**2,433 of 2,460** pinned cases with four workers and a 30-second timeout.
+All 1,884 expected passes held. Nine tests failed and 18 were skipped.
+Every outcome matched the previous runs at `e0bb4c7` (Node) and `06ea7c1` (native).
+The two cases recovered at `e0bb4c7` check error descriptions when the page deletes
 or overrides the stack. The debugger retains its own frames. The VM
 still passed 410 comparisons with Node and 2,384 selected Test262 scripts.
 
@@ -1868,6 +1876,18 @@ and matches lookbehind from right to left. The string methods use Unicode
 17 case mappings. All 33 error stack tests also failed in Node 24.19.0.
 These tests expect an inherited `Error.prototype.stack` accessor. Assigning
 a string creates an own property and deleting it reveals the original trace.
+
+On the 11 pinned Web IDL exception files, Goose on the Node host
+passed all 11 at `59be815`. Chromium 159 passed nine. It omitted the stack
+on a constructed `DOMException` in both the window and worker tests.
+
+Two additional [WPT cases](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.js)
+outside that selection failed in both browsers. They expect calling the
+stack setter on `Error.prototype` itself to return normally. The pinned
+[Test262 case](https://github.com/mewhhaha/scriptw/blob/feba3add9e5c6956027c5bf699adc8099688bf70/test262/vendor/test262/test/built-ins/Error/prototype/stack/setter-receiver-is-prototype.js)
+requires a `TypeError` on that receiver. Goose threw it and passed Test262
+in strict and non-strict mode. Chromium 159 had no setter on that prototype.
+Both additional WPT failures remain counted separately.
 
 Use the same [vendored test tree](https://github.com/mewhhaha/scriptw/tree/feba3add9e5c6956027c5bf699adc8099688bf70/test262/vendor/test262)
 after a full build. The runner writes one result per selected path and runs
@@ -2175,8 +2195,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `5184f25` the scripted 500-row page took **48.13 ms** and
-**26.40 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `59be815` the scripted 500-row page took **43.16 ms** and
+**27.14 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -2276,13 +2296,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `5184f25` was measured on 2026-12-16.
+Goose Surf `59be815` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`d822f09`).
-The median one-minute system load before each task was 35.2 for Goose Surf and 37.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 35.3 for Goose Surf and 37.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.28 ms | 4.09 ms | 31.94 MiB |
+| Goose Surf | 179 | 59.59 | 22.99 ms | 6.64 ms | 31.37 MiB |
 | Chromium 159 | 178 | 59.94 | 23.94 ms | 5.75 ms | 182.54 MiB |
 | Kitesurf | 180 | 62.25 | 21.94 ms | 6.93 ms | 457.66 MiB |
 
@@ -2318,7 +2338,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `5184f25` includes the engine, native host,
+for each browser. Goose Surf `59be815` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
