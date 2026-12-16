@@ -3855,6 +3855,56 @@ commands.underline = {
 //@}
 ///// The unlink command /////
 //@{
+// Named anchors remain navigation targets after their href is removed.
+// For ordinary links, keep explicit text formatting without carrying
+// over link classes, event handlers or the browser's default link style.
+function removeLink(link) {
+    if (!isEditable(link) || !link.parentNode) return;
+    if (link.hasAttribute("id") || link.hasAttribute("name") || isSimpleModifiableElement(link)) {
+        clearValue(link, "unlink");
+        return;
+    }
+
+    var doc = link.ownerDocument;
+    var span = doc.createElement("span");
+    var style = span.style, source = link.style;
+    for (var i = 0; i < source.length; i++) {
+        var prop = source.item(i);
+        if (/^(font(-.*)?|text-decoration(-.*)?|color|background-color|vertical-align|letter-spacing|word-spacing|text-transform)$/.test(prop)) {
+            style.setProperty(prop, source.getPropertyValue(prop), source.getPropertyPriority(prop));
+        }
+    }
+
+    var wrappers = [];
+    if (!cssStylingFlag) {
+        var color = style.color && parseSimpleColor(style.color);
+        if (color || style.fontFamily) {
+            var font = doc.createElement("font");
+            if (color) { font.color = color; style.color = ""; }
+            if (style.fontFamily) { font.face = style.fontFamily; style.fontFamily = ""; }
+            wrappers.push(font);
+        }
+        if (style.fontWeight == "bold" || style.fontWeight == "700") {
+            wrappers.push(doc.createElement("b"));
+            style.fontWeight = "";
+        }
+        if (style.fontStyle == "italic") {
+            wrappers.push(doc.createElement("i"));
+            style.fontStyle = "";
+        }
+    }
+    if (style.length) wrappers.unshift(span);
+    var parent = link.parentNode, index = getNodeIndex(link);
+    if (wrappers.length) {
+        parent.insertBefore(wrappers[0], link);
+        parent = wrappers[0];
+        for (var i = 1; i < wrappers.length; i++) parent = parent.appendChild(wrappers[i]);
+        index = 0;
+    }
+    while (link.firstChild) movePreservingRanges(link.firstChild, parent, index++);
+    link.parentNode.removeChild(link);
+}
+
 commands.unlink = {
     action: function() {
         // "Let hyperlinks be a list of every a element that has an href
@@ -3891,7 +3941,7 @@ commands.unlink = {
 
         // "Clear the value of each member of hyperlinks."
         for (var i = 0; i < hyperlinks.length; i++) {
-            clearValue(hyperlinks[i], "unlink");
+            removeLink(hyperlinks[i]);
         }
 
         // "Return true."
@@ -7477,6 +7527,18 @@ commands.insertimage = {
 
         // "Run insertNode(img) on the range."
         range.insertNode(img);
+
+        // Text formatting stops at the image. Keep the two styled runs
+        // on either side, but stay inside links and structural elements.
+        while (isModifiableElement(img.parentNode) && !isHtmlElement(img.parentNode, "a")
+        && isEditable(img.parentNode) && isInlineNode(img.parentNode)) {
+            // Inserting at a text boundary can leave an empty split node.
+            if (img.previousSibling && img.previousSibling.nodeType == Node.TEXT_NODE
+            && !img.previousSibling.length) img.previousSibling.remove();
+            if (img.nextSibling && img.nextSibling.nodeType == Node.TEXT_NODE
+            && !img.nextSibling.length) img.nextSibling.remove();
+            splitParent([img]);
+        }
 
         // "Run collapse() on the Selection, with first argument equal to the
         // parent of img and the second argument equal to one plus the index of

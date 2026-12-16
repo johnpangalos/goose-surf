@@ -141,6 +141,22 @@ async function check(browser) {
         sel.collapse(field.firstChild, text.length);
         run(text, 'insertText', ' ');
       }
+      for (const tag of ['b', 'i', 'strong', 'span', 'span style="color:red"', 'em', 'u', 'sub',
+        'font size="3"', 'span class="test"', 'span id="s"', 'code', 'a href="/abc"']) {
+        field.innerHTML = 'x<' + tag + '>abc</' + tag.split(' ')[0] + '>y';
+        sel.collapse(field.firstElementChild.firstChild, 1);
+        run(tag, 'insertImage', 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==');
+      }
+      for (const css of ['false', 'true']) {
+        document.execCommand('styleWithCSS', false, css);
+        for (const attrs of ['class="label"', 'style="font-weight:bold"', 'style="background-color:yellow"',
+          'style="font-weight:700;color:red;font-style:italic"']) {
+          field.innerHTML = 'x<a href="/abc" ' + attrs + '>abc</a>y';
+          const text = field.firstElementChild.firstChild;
+          sel.setBaseAndExtent(text, 0, text, 3);
+          run([css, attrs], 'unlink');
+        }
+      }
       return rows;
     });
     return results.concat(atoms, formatting);
