@@ -5553,7 +5553,7 @@ function canonicalizeWhitespace(node, offset, fixCollapsedSpace) {
         // node's data is a space (0x0020) or non-breaking space (0x00A0),
         // subtract one from start offset."
         } else if (startNode.nodeType == Node.TEXT_NODE
-        && ["pre", "pre-wrap"].indexOf(getComputedStyle(startNode.parentNode).whiteSpace) == -1
+        && ["pre", "pre-wrap", "break-spaces"].indexOf(getComputedStyle(startNode.parentNode).whiteSpace) == -1
         && startOffset != 0
         && /[ \xa0]/.test(startNode.data[startOffset - 1])) {
             startOffset--;
@@ -5599,7 +5599,7 @@ function canonicalizeWhitespace(node, offset, fixCollapsedSpace) {
         // offset is not end node's length and the end offsetth element of
         // end node's data is a space (0x0020) or non-breaking space (0x00A0):"
         } else if (endNode.nodeType == Node.TEXT_NODE
-        && ["pre", "pre-wrap"].indexOf(getComputedStyle(endNode.parentNode).whiteSpace) == -1
+        && ["pre", "pre-wrap", "break-spaces"].indexOf(getComputedStyle(endNode.parentNode).whiteSpace) == -1
         && endOffset != getNodeLength(endNode)
         && /[ \xa0]/.test(endNode.data[endOffset])) {
             // "If fix collapsed space is true, and collapse spaces is true,
@@ -5655,7 +5655,7 @@ function canonicalizeWhitespace(node, offset, fixCollapsedSpace) {
             // offset is end node's length and the last code unit of end node's
             // data is a space (0x0020) and end node precedes a line break:"
             } else if (endNode.nodeType == Node.TEXT_NODE
-            && ["pre", "pre-wrap"].indexOf(getComputedStyle(endNode.parentNode).whiteSpace) == -1
+            && ["pre", "pre-wrap", "break-spaces"].indexOf(getComputedStyle(endNode.parentNode).whiteSpace) == -1
             && endOffset == getNodeLength(endNode)
             && endNode.data[endNode.data.length - 1] == " "
             && precedesLineBreak(endNode)) {
@@ -6482,7 +6482,7 @@ commands["delete"] = {
             getActiveRange().setEnd(node, offset);
 
             var from = node.nodeType == Node.TEXT_NODE
-                ? characterEdge(node.data, offset, false, true) : offset - 1;
+                ? richDeleteRange(node, offset, false)[0] : offset - 1;
             getSelection().extend(node, from);
             getActiveRange().setStart(node, from);
 
@@ -7104,7 +7104,7 @@ commands.forwarddelete = {
         // "If node is a Text node and offset is not node's length:"
         if (node.nodeType == Node.TEXT_NODE
         && offset != getNodeLength(node)) {
-            var endOffset = characterEdge(node.data, offset, true, true);
+            var endOffset = richDeleteRange(node, offset, true)[1];
 
             // "Call collapse(node, offset) on the context object's Selection."
             getSelection().collapse(node, offset);

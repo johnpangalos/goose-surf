@@ -779,14 +779,41 @@ const runHistory = (n, redo, fromExec = false) => {
   fire(host, new InputEvent('input', { bubbles: true, composed: true, data: null, inputType }));
   return true;
 };
+// Several spaces, tabs and source line breaks can render as one unit.
+// beforeinput targets its visible character. The edit removes the
+// collapsed characters alongside it, staying within the text node.
+const collapsibleBlank = ch => ch === ' ' || ch === '\t' || ch === '\n';
+const richDeleteRange = (node, offset, forward, target = false, text = $.data(node)) => {
+  const edge = characterEdge(text, offset, forward, true);
+  const step = forward ? 1 : -1;
+  let i = forward ? offset : offset - 1;
+  if (edge === offset + step && collapsibleBlank(text[i])) {
+    const ws = $.style(node.parentNode, 'white-space');
+    if (ws === 'normal' || ws === 'nowrap' || ws === 'pre-line') {
+      // pre-line preserves each hard break and collapses adjacent blanks.
+      let newline = -1;
+      for (; i >= 0 && i < text.length && collapsibleBlank(text[i]); i += step) {
+        if (ws === 'pre-line' && text[i] === '\n') {
+          if (newline >= 0) break;
+          newline = i;
+        }
+      }
+      const start = forward ? offset : i + 1;
+      if (!target) return [start, forward ? i : offset];
+      const visible = newline < 0 ? start : newline;
+      return [visible, visible + 1];
+    }
+  }
+  return forward ? [offset, edge] : [edge, offset];
+};
 const computeDeleteTargetRange = (host, r, back, word) => {
   if (!r.collapsed) return new G.StaticRange({ startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset });
   const c = r.startContainer, o = r.startOffset;
   if (!word && $.kind(c) === 3) {
     const s = $.data(c);
     if (back ? o > 0 : o < s.length) {
-      const edge = characterEdge(s, o, !back, true);
-      return new G.StaticRange({ startContainer: c, startOffset: back ? edge : o, endContainer: c, endOffset: back ? o : edge });
+      const [startOffset, endOffset] = richDeleteRange(c, o, !back, true, s);
+      return new G.StaticRange({ startContainer: c, startOffset, endContainer: c, endOffset });
     }
   }
   const saved = r.cloneRange();
@@ -965,8 +992,8 @@ const fastEditStyle = e => {
   };
 };
 const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node',
-  'isAtomicEditChild', 'characterEdge', K.ask('editing', {}).text)(
-    document, () => theSelection, fastEditStyle, Node, isAtomicEditChild, characterEdge);
+  'isAtomicEditChild', 'richDeleteRange', K.ask('editing', {}).text)(
+    document, () => theSelection, fastEditStyle, Node, isAtomicEditChild, richDeleteRange);
 const CONTROL_EXTRA = new Set(['cut', 'copy', 'paste', 'undo', 'redo', 'selectall']);
 // A question about a command: an unknown one, or one that fails, answers `or`.
 K.editing = (ask, c, or) => {

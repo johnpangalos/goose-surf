@@ -56,6 +56,35 @@ async function check(browser) {
         }
       }
     }
+    // The target range describes one rendered unit. Deleting it also
+    // consumes any whitespace collapsed into that unit by CSS.
+    await page.setContent('<div id="editor" contenteditable><div></div></div>');
+    await page.evaluate(() => {
+      const field = document.querySelector('#editor');
+      field.onbeforeinput = e => {
+        window.before = e.getTargetRanges().map(r => [r.startOffset, r.endOffset]);
+      };
+    });
+    for (const ws of ['pre', 'pre-wrap', 'break-spaces', 'pre-line', 'normal', 'nowrap']) {
+      for (const key of ['Backspace', 'Delete']) {
+        for (const text of [' \n', '\n ', '\n\n', '\t ', ' \t', '  ', ' \n  ', '\t\n\t', '\n\n\n', '\n  \n']) {
+          await page.evaluate(({ ws, key, text }) => {
+            const field = document.querySelector('#editor');
+            field.focus();
+            const line = field.firstChild;
+            line.style.whiteSpace = ws;
+            line.textContent = 'x' + text + 'y';
+            getSelection().collapse(line.firstChild, key === 'Backspace' ? 1 + text.length : 1);
+            window.before = null;
+          }, { ws, key, text });
+          await page.keyboard.press(key);
+          const state = await page.evaluate(() => [
+            document.querySelector('#editor').innerHTML, getSelection().anchorOffset, window.before,
+          ]);
+          results.push({ ws, key, text, state });
+        }
+      }
+    }
     // Same-size replacement text, soft and hard breaks, width and type
     // changes must invalidate the wrapped rows used for caret placement.
     await page.setContent('<textarea style="padding:0;border:0;height:40px;font:16px/20px monospace"></textarea>');
