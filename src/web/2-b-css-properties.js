@@ -603,7 +603,6 @@ zoom ~ normal | <number [0,∞]> | <percentage [0,∞]> ~ 1
 -webkit-box-reflect ~ none | [ above | below | left | right ] <lp>? <image>? ~ none
 -webkit-border-image ~ none | <any> ~ none
 -webkit-font-smoothing ~ auto | none | antialiased | subpixel-antialiased ~ auto ~ i
--webkit-line-clamp ~ none | <integer [1,∞]> ~ none
 -webkit-locale ~ auto | <string> ~ auto ~ i
 -webkit-mask-box-image ~ none | <any> ~ none
 -webkit-rtl-ordering ~ logical | visual ~ logical ~ i
@@ -1616,6 +1615,20 @@ pairShort('place-items', 'align-items', 'justify-items', x => x);
 pairShort('place-self', 'align-self', 'justify-self', x => x);
 anyShort('outline', 'outline-color outline-style outline-width');
 Object.assign(SHORTS.get('outline'), { parse: T => { const o = {}; if (T.length < 1 || T.length > 3) return null; for (const t of T) { let hit = false; for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) { const s = value(k, [t]); if (s !== null && !(k === 'outline-color' && s === 'auto')) { o[k] = s; hit = true; break; } } if (!hit && t.t === 'i' && t.l === 'auto' && !('outline-color' in o)) { o['outline-color'] = 'auto'; hit = true; } if (!hit) return null; } for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) o[k] = initial(k); return o; }, text: g => { const v = ['outline-width', 'outline-style', 'outline-color'].filter(l => g(l) !== initial(l)).map(g); return v.length ? v.join(' ') : g('outline-style'); } });
+// Both spellings participate in the same cascade. Only the two sets of
+// longhands expressible in the legacy syntax can serialize that way.
+short('-webkit-line-clamp', 'max-lines block-ellipsis continue', T => {
+  const match = CSSV.matchAll(CSSV.compile('none | <integer [1,∞]>'), T);
+  if (!match) return null;
+  const n = join(match);
+  return n === 'none'
+    ? { 'max-lines':'auto', 'block-ellipsis':'no-ellipsis', continue:'normal' }
+    : { 'max-lines':n, 'block-ellipsis':'ellipsis', continue:'-webkit-legacy' };
+}, g => {
+  const n = g('max-lines'), dots = g('block-ellipsis'), mode = g('continue');
+  if (mode === 'normal' && n === 'auto' && dots === 'no-ellipsis') return 'none';
+  return mode === '-webkit-legacy' && dots === 'ellipsis' && /^\d+$/.test(n) ? n : '';
+});
 short('line-clamp', ['max-lines', 'block-ellipsis', 'continue'], T => {
   if (T.length === 1 && T[0].t === 'i' && T[0].l === 'none') return { 'max-lines': 'auto', 'block-ellipsis': 'no-ellipsis', continue: 'normal' };
   const m = CSSV.matchAll(CSSV.compile('[ <integer [1,∞]> || auto || [ no-ellipsis | ellipsis | <string> ] ] -webkit-legacy?'), T);

@@ -509,7 +509,20 @@ fn rects_out(es: Es&, b: i64, mark: i64) {
 }
 // Place a box; when its transform does more than move it, its contents keep
 // untransformed coordinates and a matrix of their own.
-recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
+recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, inherited_clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
+    var clip = inherited_clip;
+    var bottom = 1.0e30;
+    let out_ = es.boxes[b].out;
+    if out_ == 1 || out_ == 2 {
+        // Clip floats in the enclosing formatting context's coordinates,
+        // before any transform on the float. Leave the other edges open.
+        var root = es.boxes[b].parent;
+        while root >= 0 && !is_bfc(es, root) { root = es.boxes[root].parent; }
+        if root >= 0 && !es.boxes[root].anon && line_clamp(es, es.boxes[root].st) != 0 {
+            bottom = es.boxes[root].ay + es.boxes[root].h - bx_pb(es, root) - bx_bb(es, root);
+            clip = clip_with(es, clip, -1.0e9, -1.0e9, 1.0e9, bottom);
+        }
+    }
     var turned = false;
     if transformed(es, b) {
         transform_matrix(es, b);
@@ -530,7 +543,7 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb:
         bx_set_m3(es, b, es.form3.len);
         es.form3.push(Form3 { up: up, base: base, clip: bclip, box: b, m: mat_one() });
     }
-    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, d; }
+    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, min(d, bottom); }
     let i = es.tforms.len;
     es.tforms.push(TForm { parent: base, clip: bclip });
     es.form3[bx_m3(es, b)].tf = i;
@@ -539,12 +552,12 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb:
     let open = es.clips.len - 1;
     let r, d = place_in(es, b, ox, oy, open, open, cb, alpha);
     es.cur_tf = was;
-    if up >= 0 || es.paginating { return r, d; }
+    if up >= 0 || es.paginating { return r, min(d, bottom); }
     let x = es.boxes[b];
     es.tforms[i].parent = -1;
     let o = tf_bounds(es, i, x.ax, x.ay, r - x.ax, d - x.ay);
     es.tforms[i].parent = base;
-    return o.x + o.w, o.y + o.h;
+    return o.x + o.w, min(o.y + o.h, bottom);
 }
 // The containing block of a box in the flow, from its parent.
 fn flow_cb(es: const Es&, b: i64) -> i64 {
@@ -2110,16 +2123,25 @@ fn is_context(es: const Es&, b: i64) -> bool {
     }
     return holds_fixed(es, b);
 }
-recursive fn layer_collect(es: Es&, b: i64) {
+recursive fn layer_collect(es: Es&, b: i64, clipped: i64) {
     var c = es.boxes[b].first;
     while c >= 0 {
-        if is_layered(es, c) {
+        var cut = clipped;
+        if cut >= 0 && es.boxes[c].out >= 3 {
+            // Fixed and absolute descendants follow their containing
+            // block even if the DOM parent lies past the clamp.
+            let cb = anchor_box_cb(es, c);
+            if cb < 0 || cb != cut && !anchor_box_in(es, cb, cut) { cut = -1; }
+        }
+        if cut < 0 && es.boxes[c].cut { cut = c; }
+        if cut >= 0 { layer_collect(es, c, cut); }
+        else if is_layered(es, c) {
             let sc = is_context(es, c);
             var z = s_num(es, es.boxes[c].st, X_Z_INDEX, 0.0);
             if bx_top(es, c) > 0 { z = 1.0e15 + bx_top(es, c) as! f64; }
             es.zl.push(ZEnt { z: z, box: c, sc: sc });
-            if !sc { layer_collect(es, c); }
-        } else { layer_collect(es, c); }
+            if !sc { layer_collect(es, c, -1); }
+        } else { layer_collect(es, c, -1); }
         c = es.boxes[c].next;
     }
 }
@@ -2212,7 +2234,7 @@ fn canvas_source(es: Es&) -> i64 {
 recursive fn paint_flat(es: Es&, b: i64, context: bool) {
     let mark = es.zl.len;
     if context && dl_has_layer {
-        layer_collect(es, b);
+        layer_collect(es, b, -1);
         var i = mark + 1;
         while i < es.zl.len {
             let v = es.zl[i];
@@ -2250,6 +2272,7 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
 // Does a box's children paint one whole after another?
 fn paints_items(es: const Es&, b: i64) -> bool { return es.boxes[b].kind == BX_FLEX || es.boxes[b].kind == BX_GRID; }
 recursive fn paint_block_child(es: Es&, c: i64) {
+    if es.boxes[c].cut { return; }
     let kind = es.boxes[c].kind;
     if es.boxes[c].out == 0 && !es.boxes[c].inl && kind != BX_TEXT && (!dl_has_layer || !is_layered(es, c)) {
         es.dl.push(DItem { k: 1, box: c as i32 });
@@ -2281,6 +2304,7 @@ recursive fn paint_floats(es: Es&, b: i64) {
         let out_ = es.boxes[c].out;
         let kind = es.boxes[c].kind;
         let nx = es.boxes[c].next;
+        if es.boxes[c].cut { c = nx; continue; }
         if out_ == 1 || out_ == 2 { if !dl_has_layer || !is_layered(es, c) { paint_context(es, c, false); } }
         else if out_ == 0 && kind != BX_TEXT && kind != BX_REPL && (!dl_has_layer || !is_layered(es, c)) && (!es.boxes[c].inl || kind == BX_INLINE) { paint_floats(es, c); }
         c = nx;
@@ -2296,10 +2320,17 @@ fn in_layer(es: const Es&, i: i64, root: i64) -> i64 {
     }
     return -1;
 }
+fn paint_frag_count(es: const Es&, b: i64) -> i64 {
+    let ext = es.boxes[b].ext;
+    if ext >= 0 && es.b_ext[ext].visible_frags >= 0 {
+        return min(es.b_ext[ext].visible_frags, es.boxes[b].fn_);
+    }
+    return es.boxes[b].fn_;
+}
 recursive fn paint_inline(es: Es&, b: i64) {
     if es.boxes[b].ifc {
         let f0 = es.boxes[b].f0;
-        let f1 = f0 + es.boxes[b].fn_;
+        let f1 = f0 + paint_frag_count(es, b);
         if !dl_has_layer {
             var i: i64 = f1 - 1;
             while i >= f0 { if es.frags[i].k == 2 { es.dl.push(DItem { k: 2, box: b as i32, f: i as i32 }); } i -= 1; }
@@ -2317,6 +2348,7 @@ recursive fn paint_inline(es: Es&, b: i64) {
     while c >= 0 {
         let kind = es.boxes[c].kind;
         let nx = es.boxes[c].next;
+        if es.boxes[c].cut { c = nx; continue; }
         if es.boxes[c].out == 0 && kind != BX_TEXT && (!dl_has_layer || !is_layered(es, c)) {
             if items { paint_context(es, c, false); }
             else if kind != BX_REPL { paint_inline(es, c); }
@@ -2341,7 +2373,7 @@ recursive fn paint_inline_box(es: Es&, b: i64) {
     let root = ifc_root(es, b);
     if root < 0 { return; }
     let f0 = es.boxes[root].f0;
-    let f1 = f0 + es.boxes[root].fn_;
+    let f1 = f0 + paint_frag_count(es, root);
     var i: i64 = f1 - 1;
     while i >= f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, root) == b { es.dl.push(DItem { k: 2, box: root as i32, f: i as i32 }); } i -= 1; }
     for j in f0..f1 { if es.frags[j].k == 1 && in_layer(es, es.frags[j].box, root) == b { es.dl.push(DItem { k: 2, box: root as i32, f: j as i32 }); } }

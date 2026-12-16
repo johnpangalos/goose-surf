@@ -605,6 +605,7 @@ struct BoxLay {
 }
 struct Gutters { l: u8 = 0, r: u8 = 0, t: u8 = 0, b: u8 = 0 }
 struct BoxExt {
+    visible_frags: i32 = -1,  // legacy clamp keeps later lines for DOM geometry
     gutters: Gutters = Gutters {},
     top: i32 = 0,             // its place in the top layer, from 1
     t0: i32 = 0, t1: i32 = -1, part: i32 = -1, // the part of its text a box has, and the box of the next part
@@ -684,8 +685,8 @@ struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
 struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, hyphen: bool = false, wrap: bool = true, emergency: bool = false, fallback_break: bool = false, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false }
 struct LineClamp {
     left: i64 = -1, root: i64 = -1, box: i64 = -1, over: bool = false,
-    f0: i64 = 0, f1: i64 = 0, x: f64 = 0.0, y: f64 = 0.0,
-    collapse: bool = false, dots: i64 = 0
+    f0: i64 = 0, f1: i64 = 0, x: f64 = 0.0,
+    bottom: f64 = -1.0, dots: i64 = 0, shift: f64 = 0.0
 }
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 // Print-only data, indexed by layout box while composing a PDF.

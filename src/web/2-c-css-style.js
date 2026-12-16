@@ -584,7 +584,7 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
     const arr = DECLS.lines(m, true), t = arr.join(' ');
     const specArr = DECLS.lines(m, false), specT = specArr.join(' ');
     src = specT; map = m;
-    const expandForEngine = /(?:border-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)-radius|line-clamp):|background:[^;]*border-area/.test(t);
+    const expandForEngine = /border-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)-radius:|background:[^;]*border-area/.test(t);
     if ((expandForEngine || t !== specT) && !t.includes('url(')) {
       if (expandForEngine) {
         const longArr = [];
@@ -1117,7 +1117,7 @@ const get = (el, name, pe, plain) => {
     if (!pe && isPermissionTag($.name(el)) && $.ns(el) === 0) return raw;
     return compute(contextOf(el, pe), p, raw) || raw;
   }
-  if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe)) && ($.style(el, '-webkit-line-clamp', pe) !== 'none' || /^(collapse|discard|-webkit-legacy)$/.test(get(el, 'continue', pe)))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
+  if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe)) && /^(collapse|discard|-webkit-legacy)$/.test(get(el, 'continue', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || ((p === 'grid-template-columns' || p === 'grid-template-rows') && /\(|\d(?!px)[a-z]/.test(raw)) || (p.endsWith('color') && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = computeFor(el, pe, p, raw);
