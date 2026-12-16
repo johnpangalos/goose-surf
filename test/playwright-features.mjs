@@ -3998,6 +3998,26 @@ T.websocket = async ({ page }) => {
   }));
   assert.equal(reply, 'hello 世界!');
 };
+T.uploadStream = async ({ page }) => {
+  await page.goto(base);
+  const state = await page.evaluate(async () => {
+    const url = 'data:text/plain,ready';
+    const options = () => ({ method: 'POST', duplex: 'half', body: new ReadableStream() });
+    const direct = options();
+    const text = await (await fetch(url, direct)).text();
+    const request = new Request(url, options());
+    const fromRequest = await (await fetch(request)).text();
+    const ac = new AbortController();
+    const reason = { stop: true };
+    let cancelled;
+    const body = new ReadableStream({ cancel(r) { cancelled = r; } });
+    const pending = fetch('/upload', { method: 'POST', duplex: 'half', body, signal: ac.signal });
+    ac.abort(reason);
+    const rejected = await pending.catch(e => e);
+    return [text, direct.body.locked, fromRequest, request.bodyUsed, rejected === reason, cancelled === reason];
+  });
+  assert.deepEqual(state, ['ready', false, 'ready', true, true, true]);
+};
 T.httpStream = async ({ page }) => {
   await page.goto(base);
   // The server can finish only once the page has received the first bytes.

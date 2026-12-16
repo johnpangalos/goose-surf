@@ -989,7 +989,7 @@ Object.defineProperty(G, 'fetch', { value: function fetch(input, init = undefine
       if (reqReadRef.reader) {
         const rr = reqReadRef.reader;
         reqReadRef.reader = null;
-        if (rr[ST]?.owner) quietly(cancelReadable(rr[ST].owner, e));
+        if (rr[ST].stream) quietly(cancelReadable(rr[ST].stream, e));
       } else if (r.body && r.body.stream && !bodyBusy(r.body)) quietly(cancelReadable(r.body.stream, e));
       if (ctl) {
         if (resBody && ctl[ST].stream[ST].state === 'readable') resBody.abortError = e;
@@ -1024,9 +1024,10 @@ Object.defineProperty(G, 'fetch', { value: function fetch(input, init = undefine
         res(newResponse(o, 'immutable'));
       });
     };
-    const u0 = parseURL(r.url);
-    if (r.body && r.body.stream) {
-      if (u0 && u0.scheme === 'data' && r.method !== 'GET' && r.method !== 'HEAD') { queueTask(bad); return; }
+    // A data URL supplies its own response. The upload may never close,
+    // and no network request will consume it or acquire a reader.
+    if (r.url.startsWith('data:')) start(null);
+    else if (r.body && r.body.stream) {
       then(readAll(r.body.stream, reqReadRef), b => { reqReadRef.reader = null; start(b); }, e => { reqReadRef.reader = null; if (!over) { stop(); rej(e instanceof TypeError ? e : new TypeError('Failed to fetch')); } });
     }
     else start(r.body ? r.body.bytes : null);
