@@ -623,6 +623,93 @@ async function check(browser, name) {
       }
       return rows;
     });
+    // Deleting a list joins visible lines. Compare the caret as a path
+    // within the editor so that equivalent text in a different item fails.
+    const deletion = await page.evaluate(() => {
+      const rows = [], main = document.querySelector('main'), sel = getSelection();
+      for (const command of ['delete', 'forwardDelete']) {
+        const run = (markup, select) => {
+          main.innerHTML = '<div contenteditable>' + markup + '</div>';
+          const field = main.firstChild, range = document.createRange();
+          field.focus();
+          select(field, range);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          const before = main.innerHTML, ok = document.execCommand(command);
+          const after = main.innerHTML, path = [sel.anchorOffset];
+          for (let n = sel.anchorNode; n && n !== main && n.parentNode; n = n.parentNode)
+            path.unshift([...n.parentNode.childNodes].indexOf(n));
+          const undo = document.execCommand('undo') && main.innerHTML === before;
+          const redo = document.execCommand('redo') && main.innerHTML === after;
+          rows.push({command, markup, ok, after, path, undo, redo});
+        };
+        for (const tag of ['ol', 'ul']) {
+          const list = '<' + tag + ' id="items"><li class="lead">abc</li><li>def</li></' + tag + '>';
+          for (const [left, right] of [
+            ['', ''], ['abc', ''], ['', 'xyz'], ['<p>abc</p>', '<div>xyz</div>'],
+            ['abc<br>', '<p contenteditable="false">xyz</p>'], ['', '<ul><li>xyz</li></ul>'],
+          ]) run(left + list + right, (field, range) => range.selectNode(field.querySelector('#items')));
+          for (const line of ['abc', '<div><b>abc</b></div>']) {
+            run('<p>foo</p>' + line + list, (field, range) => {
+              const item = field.querySelector('#items');
+              const start = field.querySelector('b')?.firstChild || item.previousSibling;
+              range.setStart(start, 0);
+              range.setEnd(item.firstChild.firstChild, 0);
+            });
+          }
+        }
+        for (const left of ['foo', '<table><tr><td>abc</td></tr></table>']) {
+          run('<span>' + left + '<br><br>bar</span>', (field, range) => {
+            range.setStart(field.firstChild, command === 'delete' ? 2 : 1);
+            range.collapse(true);
+          });
+        }
+        if (command === 'forwardDelete') {
+          // A terminal placeholder is not a character to delete.
+          // Include a second editor in the result to catch cross-host edits.
+          for (const tag of ['span', 'p', 'div']) {
+            for (const count of [0, 1, 2]) {
+              run('<' + tag + '>abc' + '<br>'.repeat(count) + '</' + tag + '>', (field, range) => {
+                field.insertAdjacentHTML('afterend', '<div contenteditable>other</div>');
+                range.setStart(field.firstChild, count || 1);
+                range.collapse(true);
+              });
+            }
+          }
+          for (const display of ['flex', 'inline-flex', 'inline-grid']) {
+            run('<div style="display:' + display + '"><span><br></span></div><p>abc</p>', (field, range) => {
+              range.setStart(field.querySelector('span'), 0);
+              range.collapse(true);
+            });
+          }
+          for (const next of ['<br>', 'def']) {
+            run('<p>abc<br> </p> <p>' + next + '</p>', (field, range) => {
+              range.setStart(field.firstChild, 1);
+              range.collapse(true);
+            });
+          }
+        }
+        if (command === 'delete') {
+          for (const text of [' x', '&nbsp;x']) {
+            for (const line of ['<br>' + text, '<div>' + text + '</div>']) {
+              run('<span contenteditable="false">A</span>' + line, (field, range) => {
+                range.setStart(field.lastChild.firstChild || field.lastChild, 0);
+                range.collapse(true);
+              });
+            }
+          }
+          run('<div><div><br></div></div>', (field, range) => {
+            range.setStart(field.querySelector('br').parentNode, 0);
+            range.collapse(true);
+          });
+          run('foo<br><br><p>bar</p>', (field, range) => {
+            range.setStart(field, 3);
+            range.setEnd(field.lastChild.firstChild, 0);
+          });
+        }
+      }
+      return rows;
+    });
     const lists = await page.evaluate(() => {
       const rows = [], main = document.querySelector('main'), sel = getSelection();
       for (const command of ['insertUnorderedList', 'insertOrderedList']) {
@@ -721,7 +808,7 @@ async function check(browser, name) {
       }
       return rows;
     });
-    return results.concat(atoms, formatting, history, lists, typing, runs);
+    return results.concat(atoms, formatting, history, lists, deletion, typing, runs);
   } finally { await browser.close(); }
 }
 

@@ -6649,6 +6649,13 @@ function blockDeleteRange(range, back, joinItems) {
     }
 
     var host = getEditingHostOf(block);
+    // Backspace can clear the only paragraph in an editor. The target
+    // starts in this host, even when it is nested inside a locked region.
+    if (back && block.parentNode == host && !block.previousSibling && !block.nextSibling
+    && isHtmlElement(block, ["p", "div"]) && isHtmlElement(block.firstChild, "br")
+    && block.firstChild == block.lastChild && isEditable(block.firstChild)) {
+        return {startContainer: host, startOffset: 0, endContainer: block, endOffset: 1};
+    }
     var skipped = false;
     while (node != host) {
         var next = back ? node.previousSibling : node.nextSibling;
@@ -6730,9 +6737,100 @@ function atCollapsedEdge(range, back) {
     return isEditingHost(node);
 }
 
+// A pair of breaks separates an empty line from its neighbours, even
+// inside a formatting element. Remove just one break and keep the caret
+// at the preceding text edge when the two positions are equivalent.
+function deleteLineBreakAt(range, back) {
+    var parent = range.startContainer, index = range.startOffset - (back ? 1 : 0);
+    if (parent.nodeType != Node.ELEMENT_NODE || index < 0) return false;
+    var br = parent.childNodes[index];
+    // A terminal break can be a placeholder. Forward delete must
+    // still reach the next paragraph in that case.
+    if (!isHtmlElement(br, "br") || (!back && !br.nextSibling) || !isEditable(br)
+    || (!isHtmlElement(br.nextSibling, "br") && !isHtmlElement(br.previousSibling, "br"))) return false;
+    var prev = br.previousSibling;
+    br.remove();
+    if (prev && prev.nodeType == Node.TEXT_NODE) placeParagraphCaret(prev, prev.length);
+    else placeParagraphCaret(parent, index);
+    return true;
+}
+
+// Look through wrappers around the editor's only placeholder, without
+// crossing a list, a table, or an editing host.
+function deletePlaceholder(range, back) {
+    var node = range.startContainer, child = node.firstChild;
+    if (range.startOffset || !isHtmlElement(child, "br") || !isEditable(child)) return false;
+    while (isEditable(node)) {
+        if (node.firstChild != child || node.lastChild != child) return false;
+        // An inline element becomes a block when it is a flex or grid item.
+        if (isProhibitedParagraphChild(node) && !isNonListSingleLineContainer(node)
+        && !isHtmlElement(node, "section")) return false;
+        // An inline box or flex container with an empty item is removed
+        // as a unit. The next paragraph retains its own formatting.
+        if (!back && isHtmlElement(node.nextSibling, ["div", "p"]) && isEditable(node.nextSibling)) {
+            var display = getComputedStyle(node).display;
+            if (display != "inline-block" && display != "inline-grid" && display != "inline-flex"
+            && !(display == "flex" && !isHtmlElement(child, "br"))) return false;
+            var next = node.nextSibling;
+            node.remove();
+            placeParagraphCaret(next.firstChild && next.firstChild.nodeType == Node.TEXT_NODE ? next.firstChild : next);
+            return true;
+        }
+        child = node;
+        node = node.parentNode;
+    }
+    if (!back || !isEditingHost(node) || isHtmlElement(child, "br")
+    || node.firstChild != child || node.lastChild != child) return false;
+    child.remove();
+    placeParagraphCaret(node);
+    return true;
+}
+
+// The break after a noneditable inline element belongs to its own
+// line. Removing it must not convert a following nonbreaking space.
+function deleteAfterWidget(range) {
+    var text = range.startContainer;
+    if (range.startOffset || text.nodeType != Node.TEXT_NODE || !isEditable(text)) return false;
+    var line = text.previousSibling || text.parentNode;
+    if (!isHtmlElement(line, text.previousSibling ? "br" : ["div", "p"]) || !isEditable(line)) return false;
+    var widget = line.previousSibling;
+    if (!isHtmlElement(widget) || widget.contentEditable != "false" || !isInlineNode(widget)) return false;
+    var before = widget.previousSibling;
+    if (line == text.parentNode && before && (before.previousSibling || !isCollapsedWhitespaceNode(before))) return false;
+    if (/^[ \t\n]/.test(text.data)) canonicalizeWhitespace(text, 0);
+    if (line == text.parentNode) {
+        if (before) before.remove();
+        widget.remove();
+    } else {
+        line.remove();
+    }
+    placeParagraphCaret(text);
+    return true;
+}
+
+// A trailing placeholder and the next paragraph can be separated by
+// collapsed whitespace on either side of the closing tag. Clear that
+// gap before looking for the next visible line.
+function trimParagraphGap(range) {
+    var block = range.startContainer;
+    if (block.nodeType != Node.ELEMENT_NODE) return;
+    var br = block.childNodes[range.startOffset];
+    if (!isHtmlElement(br, "br") || !isEditable(br) || !isEditable(block) || !isBlockNode(block)) return;
+    var tail = br.nextSibling, gap = block.nextSibling;
+    if (tail && (!isCollapsedWhitespaceNode(tail) || tail.nextSibling)) return;
+    if (!isCollapsedWhitespaceNode(gap)) gap = null;
+    var next = gap ? gap.nextSibling : block.nextSibling;
+    if (!isBlockNode(next) || !isEditable(next)) return;
+    if (tail) tail.remove();
+    if (gap) gap.remove();
+}
+
 function deleteAcrossBlocks(back) {
     var range = getActiveRange();
+    if (deleteLineBreakAt(range, back) || deletePlaceholder(range, back)) return true;
+    if (back && deleteAfterWidget(range)) return true;
     if (atCollapsedEdge(range, back)) return true;
+    if (!back) trimParagraphGap(range);
     var points = blockDeleteRange(range, back);
     if (!points) return false;
     if (points.startContainer != points.endContainer) {
@@ -6754,13 +6852,132 @@ function deleteAtomicChild(parent, index) {
     return true;
 }
 
+// A selected list occupies the line between the preceding text and the
+// next paragraph. At the start of a line its first marker survives.
+// Keep the original item so its attributes and listeners survive too.
+function deleteWholeList(list, forward) {
+    var item = list.firstElementChild;
+    if (!isEditable(list) || !isHtmlElement(item, "li") || !isEditable(item)
+    || !isBlockNode(list) || !isBlockNode(item)) return false;
+    var left = list.previousSibling, next = list.nextSibling;
+    var keep = !left || isBlockNode(left) || isHtmlElement(left, "br");
+    if (!keep && (left.nodeType != Node.TEXT_NODE || !isEditable(left))) return false;
+
+    // Selecting the last empty marker removes the list itself.
+    if (list.firstChild == item && item == list.lastChild && isHtmlElement(item.firstChild, "br")
+    && item.firstChild == item.lastChild) {
+        if (forward || left || next) return false;
+        var line = document.createElement(defaultSingleLineContainerName);
+        list.parentNode.replaceChild(line, list);
+        line.appendChild(item.firstChild);
+        placeParagraphCaret(line);
+        return true;
+    }
+
+    if (keep) {
+        while (item.previousSibling) item.previousSibling.remove();
+        while (item.nextSibling) item.nextSibling.remove();
+        while (item.firstChild) item.removeChild(item.firstChild);
+    } else {
+        list.remove();
+    }
+
+    // Only the first line joins the deletion. Leave later lines, tables
+    // and independent editing hosts where they are.
+    var dest = keep ? item : left.parentNode;
+    var container = isHtmlElement(next, ["ol", "ul"]) && isEditable(next) ? next : null;
+    // Adjacent lists of the same kind join at the item boundary.
+    // The following list keeps its numbering and its children.
+    if (keep && container && container.localName == list.localName) {
+        item.appendChild(document.createElement("br"));
+        container.insertBefore(item, container.firstChild);
+        list.remove();
+        placeParagraphCaret(item);
+        return true;
+    }
+    var block = container ? container.firstElementChild : next;
+    if (isHtmlElement(block, ["li", "div", "p"]) && isEditable(block) && isBlockNode(block)) {
+        while (block.firstChild && isEditable(block.firstChild) && isInlineNode(block.firstChild)) {
+            var child = block.firstChild;
+            if (isHtmlElement(child, "br")) {
+                child.remove();
+                break;
+            }
+            dest.insertBefore(child, keep ? null : next);
+        }
+        if (!block.firstChild) block.remove();
+        if (container && !container.firstChild) container.remove();
+    } else if (keep) {
+        while (next && isEditable(next) && isInlineNode(next)) {
+            var sibling = next.nextSibling;
+            item.appendChild(next);
+            if (isHtmlElement(next, "br")) break;
+            next = sibling;
+        }
+    }
+    if (!keep) {
+        placeParagraphCaret(left, left.length);
+    } else {
+        if (!item.firstChild) item.appendChild(document.createElement("br"));
+        placeParagraphCaret(item.firstChild.nodeType == Node.TEXT_NODE ? item.firstChild : item);
+    }
+    return true;
+}
+
+// Ending at the very start of a list doesn't select the first item.
+// If the selection starts on a fresh line, remove that line without
+// moving unselected text out of the list.
+function deleteToList(range, forward) {
+    if (range.endOffset || range.startOffset) return false;
+    var end = range.endContainer, item = listItemAt(end);
+    if (!item || item.previousSibling || !isHtmlElement(item.parentNode, ["ol", "ul"])) return false;
+    var list = item.parentNode, start = range.startContainer;
+    if (!isEditable(list) || !isEditable(start) || !inSameEditingHost(start, end)) return false;
+    for (var n = end; n != item; n = n.parentNode) if (n.previousSibling) return false;
+    while (start && start.parentNode != list.parentNode) {
+        if (start.previousSibling || !isInlineNode(start)) return false;
+        start = start.parentNode;
+    }
+    if (!start || start.nextSibling != list) return false;
+    // Keep an explicit paragraph unless deleting forward into a matching
+    // paragraph in the first item. In that case the latter survives.
+    if (!isInlineNode(start) && !isHtmlElement(start, "div")
+    && !(forward && isHtmlElement(start, "p") && isHtmlElement(item.firstChild, "p"))) return false;
+    if (isInlineNode(start) && start.previousSibling && !isBlockStartPoint(start.parentNode, getNodeIndex(start))) return false;
+    start.remove();
+    placeParagraphCaret(end);
+    return true;
+}
+
+function deleteCommandSelection(forward) {
+    var range = getActiveRange();
+    if (range.startContainer == range.endContainer && range.endOffset == range.startOffset + 1) {
+        var node = range.startContainer.childNodes[range.startOffset];
+        if (isHtmlElement(node, ["ol", "ul"]) && deleteWholeList(node, forward)) return;
+    }
+    // A range can span the end of an empty line and the equivalent
+    // start of the next paragraph without selecting any of its text.
+    if (!range.endOffset && range.startContainer.nodeType == Node.ELEMENT_NODE) {
+        var next = range.startContainer.childNodes[range.startOffset];
+        if (isHtmlElement(next, ["div", "p"]) && isEditable(next)
+        && next.firstChild == range.endContainer && isHtmlElement(next.previousSibling, "br")
+        && isBlockStartPoint(range.startContainer, range.startOffset - 1)
+        && isEditable(next.previousSibling)) {
+            next.previousSibling.remove();
+            placeParagraphCaret(range.endContainer);
+            return;
+        }
+    }
+    if (!deleteToList(range, forward)) deleteSelection();
+}
+
 commands["delete"] = {
     preservesOverrides: true,
     action: function() {
         // "If the active range is not collapsed, delete the selection and
         // return true."
         if (!getActiveRange().collapsed) {
-            deleteSelection();
+            deleteCommandSelection(false);
             return true;
         }
 
@@ -7365,7 +7582,7 @@ commands.forwarddelete = {
         // "If the active range is not collapsed, delete the selection and
         // return true."
         if (!getActiveRange().collapsed) {
-            deleteSelection();
+            deleteCommandSelection(true);
             return true;
         }
 
@@ -7382,11 +7599,16 @@ commands.forwarddelete = {
         while (true) {
             if (deleteAtomicChild(node, offset)) return true;
 
-            // Do not clean up the cell's trailing break when there is no
-            // character to delete on this side of the cell boundary.
+            // A terminal break can be the editor's only placeholder.
+            // Keep it when the search cannot reach another line.
+            if (offset == getNodeLength(node) && isEditingHost(node)) return true;
             var next = offset == getNodeLength(node) ? node.nextSibling : node.childNodes[offset];
-            if (isHtmlElement(next, "br") && !next.nextSibling
-            && isHtmlElement(next.parentNode, ["td", "th"]) && isExtraneousLineBreak(next)) return true;
+            if (isHtmlElement(next, "br") && !next.nextSibling) {
+                var edge = next.parentNode;
+                if (isHtmlElement(edge, ["td", "th"]) && isExtraneousLineBreak(next)) return true;
+                while (isEditable(edge) && !edge.nextSibling) edge = edge.parentNode;
+                if (isEditingHost(edge)) return true;
+            }
 
             // "If offset is the length of node and node's nextSibling is an
             // editable invisible node, remove node's nextSibling from its
@@ -7494,6 +7716,9 @@ commands.forwarddelete = {
             // "If end offset is the length of end node, set end offset to one
             // plus the index of end node and then set end node to its parent."
             if (endOffset == getNodeLength(endNode)) {
+                // Forward Delete at the end of the editor is a successful
+                // no-op. Its search must not enter the next editing host.
+                if (isEditingHost(endNode)) return true;
                 endOffset = 1 + getNodeIndex(endNode);
                 endNode = endNode.parentNode;
 
@@ -8160,10 +8385,11 @@ function fixSplitSpace(block, edge) {
     }
 }
 
-function placeParagraphCaret(node) {
-    getSelection().collapse(node, 0);
-    getActiveRange().setStart(node, 0);
-    getActiveRange().setEnd(node, 0);
+function placeParagraphCaret(node, offset) {
+    if (offset === undefined) offset = 0;
+    getSelection().collapse(node, offset);
+    getActiveRange().setStart(node, offset);
+    getActiveRange().collapse(true);
 }
 
 // Keep the prefix and its separator in the host when splitting a line
