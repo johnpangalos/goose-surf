@@ -562,7 +562,7 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
         var pc: i64 = -1;
         while i < end {
             let c = es.ltext[i] as i64;
-            if c >= 128 { break; }
+            if c < 32 || c >= 127 { break; }
             if hosted && i + 1 < end {
                 let nx = es.ltext[i + 1] as i64;
                 if nx == 0xFE0F || nx == 0x20E3 { break; }

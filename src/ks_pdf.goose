@@ -125,6 +125,26 @@ fn pdf_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, lo: i64, n: i64, x
         if clip { o.append("Q\n"); }
         return;
     }
+    // WinAnsi would drop C0 codes and reinterpret C1 as punctuation.
+    // Outline just the control glyphs so surrounding text stays selectable.
+    var pen = x;
+    var start = lo;
+    for i in lo..lo + n {
+        if !visible_control(es.ltext[i] as i64) { continue; }
+        let fs = s_fs(es, st);
+        let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+        if i > start {
+            pdf_base_text(es, o, g, st, face, start, i - start, pen, y);
+            pen += text_width(es, face, fs, spacing, start, i - start);
+        }
+        pdf_outlines(es, o, g, st, face, i, 1, pen, y);
+        pen += text_width(es, face, fs, spacing, i, 1);
+        start = i + 1;
+    }
+    if start < lo + n { pdf_base_text(es, o, g, st, face, start, lo + n - start, pen, y); }
+    if saved { o.append("Q\n"); }
+}
+fn pdf_base_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, face: i64, lo: i64, n: i64, x: f64, y: f64) {
     o.append("BT /F");
     push_int(o, face + 1);
     o.push(' ');
@@ -154,7 +174,6 @@ fn pdf_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, lo: i64, n: i64, x
         o.push(w as! u8);
     }
     o.append(") Tj ET\n");
-    if saved { o.append("Q\n"); }
 }
 fn pdf_string(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, s: i64, x: f64, y: f64, c: i64, alpha: f64) {
     let lo = es.ltext.len;

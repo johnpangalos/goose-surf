@@ -1070,10 +1070,13 @@ fn list_marker(es: Es&, n: i64, b: i64, st: i64, which: i64 = 0) {
 }
 
 fn ws_collapses(es: const Es&, st: i64) -> bool { let w = s_kw(es, st, X_WHITE_SPACE); return w == W_NORMAL || w == W_NOWRAP || w == W_PRE_LINE || w == W_BREAKS_NOWRAP; }
+// A form feed separates CSS tokens, but in document text or escaped
+// generated content it needs its own visible glyph (CSS Text section 4).
+fn is_text_space(c: i64) -> bool { return c == 32 || c == 9 || c == 10 || c == 13; }
 fn white_text(es: const Es&, b: i64) -> bool {
     if es.boxes[b].kind != BX_TEXT { return false; }
     let s = box_span(es, b);
-    for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { return false; } }
+    for i in s.len { if !is_text_space(es.units[s.start + i] as i64) { return false; } }
     return true;
 }
 fn blank_text(es: const Es&, b: i64) -> bool {
@@ -3048,9 +3051,9 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         var fell = false;
         while i < s.len {
             let c = es.units[s.start + i] as i64;
-            if c <= 32 && is_css_space(c) {
+            if c <= 32 && is_text_space(c) {
                 let st0 = i;
-                while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+                while i < s.len && is_text_space(es.units[s.start + i] as i64) { i += 1; }
                 if es.il_ws { continue; }
                 es.il_ws = true;
                 let at = es.ltext.len;
@@ -3066,8 +3069,8 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
             var ok = true;
             while i < s.len {
                 let u = es.units[s.start + i] as i64;
-                if u <= 32 && is_css_space(u) { break; }
-                if u >= 127 || u == '-' { ok = false; break; }
+                if u <= 32 && is_text_space(u) { break; }
+                if u < 32 || u >= 127 || u == '-' { ok = false; break; }
                 es.ltext.push(u as u16);
                 w += ascii_chars[base + u].adv * size;
                 if !nokern && pc >= 0 {
@@ -3095,10 +3098,10 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     while i < s.len {
         let c = es.units[s.start + i] as i64;
         if c == 10 && keep_nl { es.items.push(LItem { k: IT_BR, box: b, d0: i, dn: 1 }); es.il_ws = true; i += 1; continue; }
-        if is_css_space(c) {
+        if is_text_space(c) {
             let st0 = i;
             if collapse {
-                while i < s.len && is_css_space(es.units[s.start + i] as i64) && !(keep_nl && es.units[s.start + i] as i64 == 10) { i += 1; }
+                while i < s.len && is_text_space(es.units[s.start + i] as i64) && !(keep_nl && es.units[s.start + i] as i64 == 10) { i += 1; }
                 if es.il_ws { continue; }
                 es.il_ws = true;
                 let at = es.ltext.len;
@@ -3132,13 +3135,13 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         // a word: up to a space, after a hyphen, or one CJK character
         let st0 = i;
         let at = es.ltext.len;
-        var cap = tt == W_CAPITALIZE && !(i > 0 && i == bx_t0(es, b) && !is_css_space(es.units[s.start + i - 1] as i64));
+        var cap = tt == W_CAPITALIZE && !(i > 0 && i == bx_t0(es, b) && !is_text_space(es.units[s.start + i - 1] as i64));
         var brk = false;
         var any_arab = false;
         var shy = false;
         while i < s.len {
             let u = es.units[s.start + i] as i64;
-            if is_css_space(u) { break; }
+            if is_text_space(u) { break; }
             if i > st0 && u >= 0x1680 && space_ba(u) { break; }
             if u == 0xAD { shy = true; }
             if u >= 0x231A || ((u < 0x40 || u == 0xA9 || u == 0xAE) && i + 1 < s.len && (es.units[s.start + i + 1] as i64 == 0xFE0F || es.units[s.start + i + 1] as i64 == 0x20E3)) {
@@ -3163,7 +3166,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         if i < s.len && i > st0 {
             let p = es.units[s.start + i - 1] as i64;
             let q = es.units[s.start + i] as i64;
-            if is_css_space(q) {
+            if is_text_space(q) {
                 if ws == W_BREAK_SPACES { brk = anywhere || space_ba(p); }
             } else {
                 let q_ideo = q >= 0x231A || ((q < 0x40 || q == 0xA9 || q == 0xAE) && i + 1 < s.len && (es.units[s.start + i + 1] as i64 == 0xFE0F || es.units[s.start + i + 1] as i64 == 0x20E3));
@@ -3201,7 +3204,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     }
     // Preserve the marker's own suffix while collapsing whitespace
     // immediately following it in the list item.
-    if marker && s.len > 0 && is_css_space(es.units[s.start + s.len - 1] as i64) { es.il_ws = true; }
+    if marker && s.len > 0 && is_text_space(es.units[s.start + s.len - 1] as i64) { es.il_ws = true; }
 }
 fn split_word(es: Es&, it: LItem, fallback: bool) {
     let st = es.boxes[it.box].st;

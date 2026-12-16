@@ -78,11 +78,61 @@ fn inside_pair(es: const Es&, lo: i64, pos: i64, n: i64) -> bool {
     let b = es.ltext[lo + pos] as i64;
     return b >= 0xDC00 && b < 0xE000;
 }
+// CSS Text excludes tab, LF and CR from the visible Cc characters.
+fn visible_control(c: i64) -> bool {
+    return (c < 32 && c >= 0 && c != 9 && c != 10 && c != 13) || (c >= 127 && c <= 159);
+}
+
+// A mapped space or an empty outline is not a representation of a
+// control. Check before accepting the font's character map.
+fn control_has_ink(es: Es&, face: i64, g: i64) -> bool {
+    if g == 0 || g >= es.faces[face].nglyphs { return false; }
+    if es.faces[face].cff > 0 {
+        let start = es.segs.len;
+        cff_outline(es, face, g, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        let ink = es.segs.len > start;
+        es.segs.resize(start);
+        return ink;
+    }
+    if es.faces[face].glyf == 0 { return false; }
+    let at = glyph_at(es, face, g);
+    return at >= 0 && fi16(es, at) != 0 && fi16(es, at + 2) < fi16(es, at + 6) &&
+        fi16(es, at + 4) < fi16(es, at + 8);
+}
+
+// Keep the original UTF-16 unit for DOM offsets, selection and copy.
+// C0 and DEL have Unicode Control Pictures. C1 can have glyphs in a
+// fallback symbol font. A bundled square also works without host fonts.
+fn control_glyph(es: Es&, face: i64, c: i64) -> i64, i64 {
+    let own = face_for(es, face, c);
+    let g = face_gid(es, own, c);
+    if control_has_ink(es, own, g) { return own, g; }
+    if c < 128 {
+        let picture = if c == 127 { 0x2421 } else { 0x2400 + c };
+        let shown = face_for(es, face, picture);
+        let symbol = face_gid(es, shown, picture);
+        if control_has_ink(es, shown, symbol) { return shown, symbol; }
+    } else if es.hosted {
+        let shown = fallback_face(es, c, face_kind(es, face));
+        if shown >= 0 {
+            let symbol = face_gid(es, shown, c);
+            if control_has_ink(es, shown, symbol) { return shown, symbol; }
+        }
+    }
+    let base = face_kind(es, face);
+    face_load(es, base);
+    return base, face_gid(es, base, 0x25A1);
+}
+
 // What's next of the text es.ltext[at..end]: the face that shows it, its
 // glyph, how much of the text that is, and its first character. `join`:
 // letters may make one shape.
 fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i64, i64 {
     var c = es.ltext[at] as i64;
+    if visible_control(c) {
+        let shown, glyph = control_glyph(es, face, c);
+        return shown, glyph, 1, -1;
+    }
     var used: i64 = 1;
     if c >= 0xD800 && c < 0xDC00 && inside_pair(es, at, 1, end - at) {
         c = ((c - 0xD800) << 10) + ((es.ltext[at + 1] as i64) - 0xDC00) + 0x10000;
