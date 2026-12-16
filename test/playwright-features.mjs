@@ -7884,6 +7884,42 @@ T.pdf = async ({ page }) => {
     assert.equal(await top(), 250);
   }
 };
+T.pageSelectors = async ({page}) => {
+  const sheets = async () => {
+    const pdf = (await page.pdf({preferCSSPageSize:true})).toString('latin1');
+    return Array.from(pdf.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/g),
+      box => [Math.round(Number(box[1])), Math.round(Number(box[2]))]);
+  };
+  await page.setContent(`<!doctype html><style>
+    @page { size: 4in 5in; margin: 0 }
+    @page :first { size: 3in 5in }
+    @page :left { size: 6in 5in }
+    @page chapter { size: 7in 5in }
+    @page chapter:first { size: 8in 5in }
+    body { margin: 0 }
+    article { page: chapter }
+  </style><main><article>One</article><article>Two</article></main>
+  <div>Three</div><article>Four</article>`);
+  const width = await page.evaluate(() => document.body.offsetWidth);
+  // Same-named siblings stay together. The first descendant sets the
+  // first sheet and the unnamed block starts on a left sheet.
+  assert.deepEqual(await sheets(), [[576,360],[432,360],[504,360]]);
+  assert.equal(await page.evaluate(() => document.body.offsetWidth),width);
+  await page.evaluate(() => document.documentElement.dir = 'rtl');
+  assert.deepEqual(await sheets(), [[576,360],[288,360],[504,360]]);
+  await page.evaluate(() => {
+    document.querySelectorAll('article').forEach(el => el.style.page = 'auto');
+  });
+  assert.deepEqual(await sheets(), [[216,360]]);
+  // The positioned flow has its own writing mode and page breaks.
+  await page.setContent(`<!doctype html><style>
+    @page { size: 4in 5in; margin: 0 }
+    html { writing-mode: vertical-rl }
+    body { margin: 0 }
+    main { position: absolute; top: 0; left: 0; writing-mode: horizontal-tb }
+  </style><main><div style="page:a">One</div><div style="page:b">Two</div></main>`);
+  assert.deepEqual(await sheets(), [[288,360],[288,360]]);
+};
 T.cssPaper = async ({ page, context }) => {
   const geometry = data => {
     const pdf = data.toString('latin1');

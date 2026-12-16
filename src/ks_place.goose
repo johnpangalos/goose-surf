@@ -1716,6 +1716,12 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         let px, py = slice_positioned(es, c, columns, nx, ny);
         nx = px; ny = py;
     }
+    if es.paginating && !fixed && es.page_sheets.len > 0 && es.boxes[c].kind == BX_BLOCK && !es.boxes[c].ifc {
+        // Positioned descendants fragment independently at their used
+        // origin, after resolving insets against the containing block.
+        page_names(es, c, -1, atom(es, "page"), false);
+        let _growth = page_flow(es, c, ny, es.vh, 0.0, true);
+    }
     let mr, mb = place(es, c, nx, ny, kc, kc, kcb, alpha);
     es.stx = stx;
     es.sty = sty;

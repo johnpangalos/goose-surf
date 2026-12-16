@@ -2602,11 +2602,13 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         if key >= 0 { css_property(es, intern(es, key), b + 1, e, media, layer); }
     } else if str_eq_ascii(es, name, "function") && parent < 0 {
         css_function(es, sp.pos, b, b + 1, e, media, layer);
-    } else if str_eq_ascii(es, name, "page") && parent < 0 && css_skip(es, sp.pos, b) == b {
-        // Only unqualified rules apply to every sheet. Keep the body on
-        // the cached stylesheet so media and layers resolve at print time.
+    } else if str_eq_ascii(es, name, "page") && parent < 0 {
+        // Match the selector against the eventual sheet, after flow
+        // has propagated named pages and established left/right parity.
+        let lo = css_skip(es, sp.pos, b);
+        let selector = if lo == b { -1 } else { css_text(es, lo, b) };
         let body = css_text(es, b + 1, e);
-        es.named_rules.push(CssNamedRule { name: -1, body: body, media: media, layer: layer, page: true });
+        es.named_rules.push(CssNamedRule { name: selector, body: body, media: media, layer: layer, page: true });
     } else if str_eq_ascii(es, name, "font-face") {
         es.css_fonts.push(CssFontRule { offset: p0, layer: layer, media: media });
     } else if str_eq_ascii(es, name, "counter-style") {

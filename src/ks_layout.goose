@@ -519,13 +519,23 @@ fn layout_place(es: Es&) {
     es.doc_up = axis != 0 && (rtl != (axis == 2));
     var mt = if axis == 0 { collapsed_top(es, r, view.w) }
         else if es.doc_up { view.y + view.h - b.h - lb_mb(es, b) } else { view.y + lb_mt(es, b) };
+    if es.paginating {
+        es.page_sheets.clear();
+        es.page_settings.first_left = es.doc_back;
+        es.page_min_h = 0.0;
+        page_names(es, r, -1, atom(es, "page"), axis != 0);
+        let sheet = pdf_sheet(es, es.page_boxes[r].first_name, 0, 0.0);
+        es.page_sheets.push(sheet);
+    }
     if es.paginating && axis == 0 && view.h > 0.0 {
         mt = min(mt, view.h);
-        es.page_min_h = 0.0;
-        let _growth = page_flow(es, r, mt, view.h);
+        let _growth = page_flow(es, r, mt, view.h, view.w, false);
         b = es.boxes[r];
     }
     let left = if es.doc_back { view.x + view.w - b.w - lb_mr(es, b) } else { view.x + lb_ml(es, b) };
+    if es.paginating && axis != 0 {
+        let _last = page_vertical(es, r, left, 0, es.doc_back);
+    }
     es.clips.push(Clip {
         x0: if view.x > 0.0 { es.doc_sx + view.x } else { -1.0e9 },
         y0: if view.y > 0.0 { es.doc_sy + view.y } else { -1.0e9 },
@@ -546,7 +556,7 @@ fn layout_place(es: Es&) {
     es.doc_w = max(view.w, if es.doc_back { view.x + view.w - min(es.ext_l, left - lb_ml(es,b)) }
         else { max(mr, left + b.w + lb_mr(es, b)) - view.x });
     es.doc_h = max(view.h, if es.doc_up { view.y + view.h - min(es.ext_t, mt - lb_mt(es,b)) }
-        else { max(mb, mt + b.h + lb_mb(es, b)) - view.y });
+        else { max(mb, mt + b.h + (if es.paginating { 0.0 } else { lb_mb(es, b) })) - view.y });
     let x0, x1 = scroll_span(es.doc_w - view.w, es.doc_back);
     let y0, y1 = scroll_span(es.doc_h - view.h, es.doc_up);
     es.doc_sx = max(x0, min(es.doc_sx, x1));
@@ -2666,18 +2676,19 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             c = es.boxes[c].next;
             continue;
         }
-        box_edges(es, c, cw);
+        let available = if es.paginating && c < es.page_widths.len { max(0.0, cw + es.page_widths[c]) } else { cw };
+        box_edges(es, c, available);
         if out_ > 0 {
             all_fit = false;
-            let bw = fit_width(es, c, cw, cw - bx_ml(es, c) - bx_mr(es, c));
+            let bw = fit_width(es, c, available, available - bx_ml(es, c) - bx_mr(es, c));
             lay(es, c, bw, -1.0, ch);
             var fy = y + pm;
             if at_top { fy = y; }
-            float_place(es, b, c, fy, cw);
+            float_place(es, b, c, fy, available);
             c = es.boxes[c].next;
             continue;
         }
-        let mt = collapsed_top(es, c, cw);
+        let mt = collapsed_top(es, c, available);
         var gap = margin_join(pm, mt);
         if at_top { gap = 0.0; }
         var cy = y + gap;
@@ -2685,18 +2696,18 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             let fb = floats_bottom(es, float_side(es, c, X_CLEAR));
             if fb > cy { cy = fb; at_top = false; }
         }
-        var bw = block_width(es, c, cw);
+        var bw = block_width(es, c, available);
         var cx = bx_ml(es, c);
         if is_bfc(es, c) && es.floats.len > es.fl_mark {
             // sits beside the floats
-            let l, r = float_band(es, cy, 1.0, cw);
-            if l > 0.0 || r < cw {
-                if es.boxes[c].anon || s_auto(es, es.boxes[c].st, X_WIDTH) && es.boxes[c].kind != BX_TABLE { bw = clamp_w(es, c, r - l - bx_ml(es, c) - bx_mr(es, c), cw); }
+            let l, r = float_band(es, cy, 1.0, available);
+            if l > 0.0 || r < available {
+                if es.boxes[c].anon || s_auto(es, es.boxes[c].st, X_WIDTH) && es.boxes[c].kind != BX_TABLE { bw = clamp_w(es, c, r - l - bx_ml(es, c) - bx_mr(es, c), available); }
                 if bw <= r - l + 0.01 { cx = l + bx_ml(es, c); }
-                else { let fb = floats_bottom(es, W_BOTH); cy = max(cy, fb); bw = block_width(es, c, cw); }
+                else { let fb = floats_bottom(es, W_BOTH); cy = max(cy, fb); bw = block_width(es, c, available); }
             }
         }
-        else if rtl && !margin_auto(es, c, X_MARGIN_RIGHT) { cx = cw - bw - bx_mr(es, c); }
+        else if rtl && !margin_auto(es, c, X_MARGIN_RIGHT) { cx = available - bw - bx_mr(es, c); }
         let sx = es.bfc_x;
         let sy = es.bfc_y;
         es.bfc_x = sx + cx + bx_bl(es, c) + bx_pl(es, c);

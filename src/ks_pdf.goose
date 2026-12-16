@@ -2,7 +2,7 @@
 // share their metrics with the PDF base fonts, so none are embedded.
 import ks_paint;
 
-struct PdfPage { x: f64, y: f64, k: f64, top: f64, bottom: f64 }
+struct PdfPage { canvas: i64 = -1, x: f64, y: f64, k: f64, top: f64, bottom: f64 }
 
 fn pdf_num(es: Es&, o: u8[>..]&, v: f64) {
     var r = floor(v * 100.0 + 0.5) as! i64;
@@ -92,10 +92,23 @@ fn pdf_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, lo: i64, n: i64, x
     o.append("Tf ");
     pdf_num(es, o, s_len(es, st, X_LETTER_SPACING, 0.0) * g.k);
     o.append("Tc ");
-    pdf_num(es, o, g.x + x * g.k);
-    pdf_num(es, o, g.y - (y - g.top) * g.k);
-    o.append("Td (");
+    // Collapsed whitespace may split otherwise identical lines into
+    // different runs. Anchor words to layout advances, so rounding of
+    // base-font widths in a PDF reader does not accumulate across spaces.
+    var pen = x;
+    var start = 0;
     for i in n {
+        if i == 0 || es.ltext[lo + i - 1] == ' ' && es.ltext[lo + i] != ' ' {
+            if i > 0 {
+                o.append(") Tj ");
+                pen += text_width(es, face, s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo + start, i - start);
+                start = i;
+            }
+            o.append("1 0 0 1 ");
+            pdf_num(es, o, g.x + pen * g.k);
+            pdf_num(es, o, g.y - (y - g.top) * g.k);
+            o.append("Tm (");
+        }
         let w = win_ansi(es.ltext[lo + i] as i64);
         if w == '(' || w == ')' || w == '\\' { o.push('\\'); }
         o.push(w as! u8);
@@ -111,7 +124,7 @@ fn pdf_string(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, s: i64, x: f64, 
 }
 fn pdf_decor(es: Es&, o: u8[>..]&, g: const PdfPage&, b: i64, x: f64, y: f64, w: f64, h: f64, bg: bool) {
     let q = es.boxes[b];
-    if bg && b != es.root_box { let c = s_color(es, q.st, X_BACKGROUND_COLOR); pdf_rect(es, o, g, x, y, x + w, y + h, c, lb_alpha(es, q)); }
+    if bg && b != es.root_box && b != g.canvas { let c = s_color(es, q.st, X_BACKGROUND_COLOR); pdf_rect(es, o, g, x, y, x + w, y + h, c, lb_alpha(es, q)); }
     pdf_rect(es, o, g, x, y, x + w, y + lb_bt(es, q), s_color(es, q.st, X_BORDER_TOP_COLOR), lb_alpha(es, q));
     pdf_rect(es, o, g, x, y + h - lb_bb(es, q), x + w, y + h, s_color(es, q.st, X_BORDER_BOTTOM_COLOR), lb_alpha(es, q));
     pdf_rect(es, o, g, x, y, x + lb_bl(es, q), y + h, s_color(es, q.st, X_BORDER_LEFT_COLOR), lb_alpha(es, q));
@@ -267,7 +280,9 @@ fn pdf_font(o: u8[>..]&, i: i64) {
 // percentages depend on the winning size, even if it was declared later.
 struct PdfStyle {
     width: f64, height: f64, rotate: i64 = 0,
-    margins: CVal[4], priority: i64[6],
+    // Physical margins in TRBL order, then height and width. The last
+    // two cascade priorities belong to size and page-orientation.
+    lengths: CVal[6], priority: i64[8],
 }
 fn pdf_paper_name(es: const Es&, name: i64) -> f64, f64 {
     let mm = 96.0 / 25.4;
@@ -317,53 +332,93 @@ fn pdf_size(es: Es&, m: i64, n: i64, pw: f64, ph: f64) -> f64, f64 {
 fn pdf_descriptor(es: Es&, page: PdfStyle&, key: i64, m: i64, n: i64, rank: i64, pw: f64, ph: f64) {
     if n < 1 || n > 2 { return; }
     if str_eq_ascii(es, key, "size") {
-        if rank < page.priority[4] { return; }
+        if rank < page.priority[6] { return; }
         let w, h = pdf_size(es, m, n, pw, ph);
         if w >= 1.0 && h >= 1.0 && w <= 1000000.0 && h <= 1000000.0 {
-            page.width = w; page.height = h; page.priority[4] = rank;
+            page.width = w; page.height = h; page.priority[6] = rank;
         }
         return;
     }
     if str_eq_ascii(es, key, "page-orientation") {
-        if n != 1 || es.vt[m].t != VT_IDENT || rank < page.priority[5] { return; }
+        if n != 1 || es.vt[m].t != VT_IDENT || rank < page.priority[7] { return; }
         let s = es.vt[m].s;
         if str_eq_ascii(es, s, "rotate-left") { page.rotate = 270; }
         else if str_eq_ascii(es, s, "rotate-right") { page.rotate = 90; }
         else if str_eq_ascii(es, s, "upright") { page.rotate = 0; }
         else { return; }
-        page.priority[5] = rank;
+        page.priority[7] = rank;
         return;
     }
 }
 // Reuse the normal cascade's margin expansion, including logical edges.
 // Size and orientation are retained as descriptors rather than longhands.
-fn pdf_apply(es: Es&, page: PdfStyle&, d: CssDecl, layer: i64, pw: f64, ph: f64) {
-    let rank = if d.imp { 10000 - layer } else { 1 + layer };
+fn pdf_apply(es: Es&, page: PdfStyle&, d: CssDecl, layer: i64, specificity: i64, pw: f64, ph: f64) {
+    let rank = (if d.imp { 10000 - layer } else { 1 + layer }) * 131072 + specificity;
     if d.prop == -4 && (str_eq_ascii(es, d.name, "size") || str_eq_ascii(es, d.name, "page-orientation")) {
         let v = es.strs[d.v.s];
         let m = es.vt.len;
         css_tokens(es, v.start, v.start + v.len);
         pdf_descriptor(es, page, d.name, m, es.vt.len - m, rank, pw, ph);
         es.vt.resize(m);
+    } else if d.prop == X_WIDTH || d.prop == X_HEIGHT {
+        let dim = if d.prop == X_WIDTH { 5 } else { 4 };
+        if rank >= page.priority[dim] {
+            page.lengths[dim] = d.v;
+            page.priority[dim] = rank;
+        }
     } else if d.prop >= X_MARGIN_TOP && d.prop <= X_MARGIN_LEFT {
         let edge = (if es.root_st >= 0 { decl_prop(es, es.root_st, d) } else { d.prop as i64 }) - X_MARGIN_TOP;
         if rank >= page.priority[edge] {
-            page.margins[edge] = d.v;
+            page.lengths[edge] = d.v;
             page.priority[edge] = rank;
         }
     }
 }
-fn pdf_style(es: Es&, pw: f64, ph: f64) -> PdfStyle {
-    var page = PdfStyle { width: pw, height: ph, margins: [CVal {}; 4], priority: [0; 6] };
+// A page selector list uses the strongest matching selector. The three
+// specificity components count page names, first/blank and left/right.
+fn pdf_selector(es: Es&, selector: i64, name: i64, index: i64) -> i64 {
+    if selector < 0 { return 0; }
+    let text = es.strs[selector];
+    var sp = SelP { pos: text.start, end: text.start + text.len };
+    let left = (index % 2 == 0) == es.page_settings.first_left;
+    var best = -1;
+    loop {
+        sp_ws(es, sp);
+        let id = sp_ident(es, sp, false);
+        var ok = id < 0 || id == name;
+        var first = 0;
+        var side = 0;
+        while sp_unit(es, sp, 0) == ':' {
+            sp.pos += 1;
+            let pseudo = sp_ident(es, sp, true);
+            if pseudo < 0 { return -1; }
+            if str_eq_ascii(es, pseudo, "first") { ok = ok && index == 0; first += 1; }
+            else if str_eq_ascii(es, pseudo, "blank") { ok = false; first += 1; }
+            else if str_eq_ascii(es, pseudo, "left") { ok = ok && left; side += 1; }
+            else if str_eq_ascii(es, pseudo, "right") { ok = ok && !left; side += 1; }
+            else { return -1; }
+        }
+        if id < 0 && first + side == 0 { return -1; }
+        if ok { best = max(best, (if id < 0 { 0 } else { 65536 }) + min(first, 255) * 256 + min(side, 255)); }
+        sp_ws(es, sp);
+        if sp.pos == sp.end { return best; }
+        if sp_unit(es, sp, 0) != ',' { return -1; }
+        sp.pos += 1;
+    }
+}
+fn pdf_style(es: Es&, pw: f64, ph: f64, name: i64, index: i64) -> PdfStyle {
+    var page = PdfStyle { width: pw, height: ph, lengths: [CVal {}; 6], priority: [0; 8] };
     for i in es.named_use.len {
         let rule = es.named_rules[es.named_use[i]];
         if !rule.page || es.named_roots[i] != es.doc { continue; }
+        let specificity = pdf_selector(es, rule.name, name, index);
+        if specificity < 0 { continue; }
         let layer = css_layer_at(es, rule.layer);
         let range = css_inline(es, rule.body);
         let start = range / 65536;
         for j in start..start + range % 65536 {
             let d = es.decls[j];
-            if d.prop != -3 { pdf_apply(es, page, d, layer, pw, ph); continue; }
+            if d.prop != -3 { pdf_apply(es, page, d, layer, specificity, pw, ph); continue; }
             if es.root_st < 0 { continue; }
             let old = es.sub_node;
             es.sub_node = es.styles[es.root_st].node;
@@ -373,21 +428,71 @@ fn pdf_style(es: Es&, pw: f64, ph: f64) -> PdfStyle {
             let v = es.strs[resolved];
             let mark = es.decls.len;
             css_decl(es, d.name, v.start, v.start + v.len, d.imp);
-            for k in mark..es.decls.len { pdf_apply(es, page, es.decls[k], layer, pw, ph); }
+            for k in mark..es.decls.len { pdf_apply(es, page, es.decls[k], layer, specificity, pw, ph); }
             es.decls.resize(mark);
         }
     }
     return page;
 }
-fn pdf_margin(es: Es&, page: const PdfStyle&, side: i64, fallback: f64) -> f64 {
+fn pdf_length(es: Es&, page: const PdfStyle&, side: i64, fallback: f64) -> f64 {
     if page.priority[side] == 0 { return fallback; }
-    let v = page.margins[side];
+    let v = page.lengths[side];
     let basis = if side % 2 == 0 { page.height } else { page.width };
     if v.k == CV_DIM && v.s == U_PCT { return basis * v.a / 100.0; }
     es.cx_st = -1; es.cx_node = -1; es.cx_lh = -1; es.cx_zoom = 1.0;
     if v.k == CV_CALC { return css_calc(es, v.s, 16.0, basis); }
     if v.k == CV_DIM { return css_abs_px(es, v.a, v.s, 16.0); }
-    return 0.0;
+    return if side >= 4 { fallback } else { 0.0 };
+}
+
+fn pdf_sheet(es: Es&, name: i64, index: i64, top: f64) -> PrintSheet {
+    // Beyond :first, equal names on the same side share a cascade.
+    // Avoid parsing the same declarations for every sheet of a long job.
+    if index >= 3 && es.page_sheets[index - 2].name == name {
+        var same = es.page_sheets[index - 2];
+        same.top = top;
+        return same;
+    }
+    let settings = es.page_settings;
+    var paper_w = settings.width;
+    var paper_h = settings.height;
+    let scale = settings.scale;
+    let prefer = settings.prefer;
+    var page = pdf_style(es, paper_w, paper_h, name, index);
+    var left = pdf_length(es, page, 3, settings.left);
+    var right = pdf_length(es, page, 1, settings.right);
+    var top_margin = pdf_length(es, page, 0, settings.top);
+    var bottom = pdf_length(es, page, 2, settings.bottom);
+    // Width and height constrain the content area. Resolve all percentages
+    // against the specified sheet size before fitting the outer page box.
+    let width = pdf_length(es, page, 5, -1.0);
+    let height = pdf_length(es, page, 4, -1.0);
+    if width >= 0.0 { page.width = width + left + right; }
+    if height >= 0.0 { page.height = height + top_margin + bottom; }
+    // If CSS leaves no printable area, Chromium retries with the
+    // requested paper and margins. Reject unusable API settings below.
+    if page.width <= left + right || page.height <= top_margin + bottom {
+        page.width = paper_w; page.height = paper_h; page.rotate = 0;
+        left = settings.left; right = settings.right; top_margin = settings.top; bottom = settings.bottom;
+    }
+    let w = (page.width - left - right) / scale;
+    let h = (page.height - top_margin - bottom) / scale;
+    if w < 1.0 || h < 1.0 { es.page_settings.invalid = true; }
+    // With fixed output paper, preserve CSS page breaks. Centre a smaller
+    // sheet or shrink an oversized one uniformly, matching print preview.
+    if prefer { paper_w = page.width; paper_h = page.height; }
+    else if (paper_w > paper_h) != (page.width > page.height) {
+        let t = paper_w; paper_w = paper_h; paper_h = t;
+    }
+    let fit = min(1.0, min(paper_w / page.width, paper_h / page.height));
+    let pw = paper_w * 0.75; let ph = paper_h * 0.75;
+    let k = 0.75 * scale * fit;
+    let ml = 0.75 * ((paper_w - page.width * fit) * 0.5 + left * fit);
+    let inset = (paper_h - page.height * fit) * 0.5;
+    let mt = 0.75 * (inset + top_margin * fit);
+    let mb = 0.75 * (inset + bottom * fit);
+    return PrintSheet { name: name, top: top, w: max(1.0, w), h: max(1.0, h),
+        pw: pw, ph: ph, k: k, ml: ml, mt: mt, mb: mb, rotate: page.rotate };
 }
 
 recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
@@ -404,49 +509,46 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
     es.print = true; es.vw = paper_w; es.vh = paper_h;
     dom_touch(es);
     style_update(es);
-    var page = pdf_style(es, paper_w, paper_h);
-    let default_l = param_num(es, p, "marginLeft", 0.4) * 96.0;
-    let default_r = param_num(es, p, "marginRight", 0.4) * 96.0;
-    let default_t = param_num(es, p, "marginTop", 0.4) * 96.0;
-    let default_b = param_num(es, p, "marginBottom", 0.4) * 96.0;
-    var left = pdf_margin(es, page, 3, default_l);
-    var right = pdf_margin(es, page, 1, default_r);
-    var top_margin = pdf_margin(es, page, 0, default_t);
-    var bottom = pdf_margin(es, page, 2, default_b);
-    // If CSS leaves no printable area, Chromium retries with the
-    // requested paper and margins. Reject unusable API settings below.
-    if page.width <= left + right || page.height <= top_margin + bottom {
-        page.width = paper_w; page.height = paper_h; page.rotate = 0;
-        left = default_l; right = default_r; top_margin = default_t; bottom = default_b;
+    es.page_settings = PrintSettings { width: paper_w, height: paper_h, scale: scale, prefer: prefer,
+        left: param_num(es, p, "marginLeft", 0.4) * 96.0,
+        right: param_num(es, p, "marginRight", 0.4) * 96.0,
+        top: param_num(es, p, "marginTop", 0.4) * 96.0,
+        bottom: param_num(es, p, "marginBottom", 0.4) * 96.0,
+        first_left: es.root_st >= 0 && s_kw(es, es.root_st, X_DIRECTION) == W_RTL };
+    es.doc_sx = 0.0; es.doc_sy = 0.0;
+    es.page_min_h = 0.0;
+    es.paginating = true;
+    // The first page name can come from an in-flow descendant. Resolve
+    // the initial containing block again if that changes its dimensions.
+    var first = pdf_sheet(es, -1, 0, 0.0);
+    let initial_invalid = es.page_settings.invalid;
+    // A changed sheet width may rewrap earlier content and move a later
+    // break. Bound the number of relayouts even for oscillating documents.
+    for pass in 4 {
+        es.page_settings.changed = false;
+        es.page_boxes.clear(); es.page_bands.clear(); es.page_sheets.clear();
+        es.page_settings.invalid = false;
+        es.vw = first.w; es.vh = first.h;
+        dom_touch(es);
+        display_list(es);
+        if es.page_sheets.len == 0 {
+            es.page_settings.invalid = initial_invalid;
+            es.page_sheets.push(first);
+            break;
+        }
+        first = es.page_sheets[0];
+        if !es.page_settings.changed && es.vw == first.w && es.vh == first.h { break; }
     }
-    let w = (page.width - left - right) / scale;
-    let h = (page.height - top_margin - bottom) / scale;
-    if w < 1.0 || h < 1.0 {
-        es.vw = vw; es.vh = vh; es.print = pr;
+    es.page_widths.clear();
+    es.paginating = false;
+    let pages = page_at(es, max(es.page_min_h, es.doc_h) - 0.5) + 1;
+    if es.page_settings.invalid {
+        es.page_boxes.clear(); es.page_bands.clear(); es.page_sheets.clear();
+        es.vw = vw; es.vh = vh; es.doc_sx = sx; es.doc_sy = sy; es.print = pr;
         dom_touch(es);
         reply_error(es, id, "invalid print parameters: content area is empty");
         return;
     }
-    // With fixed output paper, preserve CSS page breaks. Centre a smaller
-    // sheet or shrink an oversized one uniformly, matching print preview.
-    if prefer { paper_w = page.width; paper_h = page.height; }
-    else if (paper_w > paper_h) != (page.width > page.height) {
-        let t = paper_w; paper_w = paper_h; paper_h = t;
-    }
-    let fit = min(1.0, min(paper_w / page.width, paper_h / page.height));
-    let pw = paper_w * 0.75; let ph = paper_h * 0.75;
-    let k = 0.75 * scale * fit;
-    let ml = 0.75 * ((paper_w - page.width * fit) * 0.5 + left * fit);
-    let inset = (paper_h - page.height * fit) * 0.5;
-    let mt = 0.75 * (inset + top_margin * fit);
-    let mb = 0.75 * (inset + bottom * fit);
-    if es.vw != w || es.vh != h { es.vw = w; es.vh = h; dom_touch(es); }
-    es.doc_sx = 0.0; es.doc_sy = 0.0;
-    es.page_min_h = 0.0;
-    es.paginating = true;
-    display_list(es);
-    es.paginating = false;
-    let pages = max(1, min(500, ceil_f((max(es.page_min_h, es.doc_h) - 0.5) / h) as! i64));
     var o: u8[>..] = [];
     var at: i64[>..] = [];
     o.append("%PDF-1.4\n");
@@ -462,7 +564,12 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
     o.append("<</Font<<");
     for i in 12 { o.append("/F"); push_int(o, i + 1); o.append("<</Type/Font/Subtype/Type1/Encoding/WinAnsiEncoding/BaseFont/"); pdf_font(o, i); o.append(">>"); }
     o.append(">>>>\nendobj\n");
+    let canvas = if bg && es.root_box >= 0 { canvas_source(es) } else { -1 };
     for i in pages {
+        let page = es.page_sheets[i];
+        let pw = page.pw; let ph = page.ph; let k = page.k;
+        let w = page.w; let h = page.h;
+        let ml = page.ml; let mt = page.mt; let mb = page.mb;
         pdf_obj(o, at);
         o.append("<</Type/Page/Parent 2 0 R/Resources 3 0 R/MediaBox[0 0 ");
         pdf_num(es, o, pw);
@@ -473,8 +580,12 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
         push_int(o, 5 + i * 2);
         o.append(" 0 R>>\nendobj\n");
         var c: u8[>..] = [];
-        let top = (i as f64) * h;
-        let g = PdfPage { x: ml, y: ph - mt, k: k, top: top, bottom: top + h };
+        let top = page.top;
+        let g = PdfPage { canvas: canvas, x: ml, y: ph - mt, k: k, top: top, bottom: top + h };
+        if canvas >= 0 {
+            let color = s_color(es, es.boxes[canvas].st, X_BACKGROUND_COLOR);
+            pdf_rect(es, c, g, 0.0, top, w, top + h, color, 1.0);
+        }
         if es.tforms.len > 0 {
             pdf_origins(es, g);
             pdf_num(es, c, ml); pdf_num(es, c, mb);
@@ -494,6 +605,7 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
     }
     es.page_boxes.clear();
     es.page_bands.clear();
+    es.page_sheets.clear();
     let xref = o.len;
     o.append("xref\n0 ");
     push_int(o, at.len + 1);
