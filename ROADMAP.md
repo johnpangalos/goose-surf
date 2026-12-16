@@ -1301,10 +1301,22 @@ value. Median round trips over three trials were
 | Goose Surf `c930beb` | 4,912 ms | 401 ms |
 | Chromium 159 | 2,834 ms | 120 ms |
 
-These paths use different serializers. The next step is to profile
-numeric array serialization in the engine and the Playwright client
-separately. The original feature check still uses Playwright and its
-15-second limit.
+These paths use different serializers. The original feature check still
+uses Playwright and its 15-second limit.
+
+At `4b41635` all **308 Playwright feature checks** reported a pass on the
+native Linux build, including the four optional WebGL 2 and Brotli checks.
+Streaming compression completed in 16.95 seconds in the full run. The
+JavaScript timer did not enforce a hard deadline. In isolated trials
+with the same limit, the new package took 11.67 and 12.04 seconds. The
+previous package took 13.31 and 11.55 seconds. Both builds remain
+sensitive to machine load.
+
+The [array transfer measurements](docs/benchmarks.md#json-serialization-and-value-comparisons)
+show where the time went. Playwright spent much of its client CPU time
+validating values. Avoiding unnecessary string conversions in Goose and
+speeding up `Object.is` cut median browser CPU per Playwright round trip
+from 375 to 260 ms. The two builds split the elapsed-time wins evenly.
 
 ### Follow-up on alpha 2 platform failures
 
@@ -1911,6 +1923,36 @@ Across 313 resize, intersection, animation-frame and CSSOM View files,
 
 ### JavaScript compatibility
 
+#### JSON and value comparisons
+
+At `4b41635` the standalone interpreter passed **2,569 of 2,569** selected
+Test262 scripts. The [runner](tools/javascript-checks.py) kept the original
+2,384 and added JSON and `Object.is`. The [35 new passes](docs/json-checks.tsv)
+resolve [#104](https://github.com/mewhhaha/goose-surf/issues/104).
+Node 24.19.0 also passed those 35 cases.
+
+| Additional Test262 scripts | Standalone `13286a2` | Standalone `4b41635` | Native browser `4b41635` | Chromium 159 |
+|---|---:|---:|---:|---:|
+| Raw JSON and brand checks | 0/16 | 16/16 | 16/16 | 16/16 |
+| `JSON.parse` | 63/77 | 77/77 | 77/77 | 77/77 |
+| `JSON.stringify` | 60/65 | 65/65 | 65/65 | 65/65 |
+| JSON object | 6/6 | 6/6 | 6/6 | 6/6 |
+| `Object.is` | 21/21 | 21/21 | 21/21 | 21/21 |
+
+Each browser ran the same synchronous scripts and Test262 helpers in
+a fresh iframe per case. The counts cover this selection only.
+
+A JSON reviver can now read the exact input text through `context.source`.
+For example, parsing `1.00e+2` gives the number `100` and the original
+spelling. A reviver can preserve that spelling with `JSON.rawJSON` or
+recover the exact digits of a large integer with `BigInt(context.source)`.
+Goose keeps source positions only for parses with a reviver. Replacing
+a later object in a callback discards that subtree’s source information.
+The [differential fixtures](fixtures/js/json-source.js) exercise nested
+calls, duplicate keys and lossless round trips.
+
+#### Earlier results
+
 The browser passed 2,993 of 2,993 selected synchronous Test262 array and
 descriptor tests at `7a61d61`. At `71b26e4` it passed 1,093 of 1,353
 internationalization tests, up from 933 on the same selection. At `803a908`,
@@ -2030,7 +2072,7 @@ python3 test-js-engine.py
 
 The diagnostic runs each positive synchronous script once. It excludes
 property-escape sweeps, negative tests, modules, raw scripts and tests
-requiring host hooks. The separate differential fixtures compare 410
+requiring host hooks. The separate differential fixtures compare 417
 results with Node. The historical 1,727-file sample reached 1,666 passes
 at `f978952`. Its exact file list is unavailable, so the two totals cover
 different selections.
@@ -2325,9 +2367,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `c930beb` the scripted 500-row page took **73.94 ms** and
-**25.44 MiB** of browser-tree PSS. Goose Surf was fastest on **21 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on WebAssembly decoding. Kitesurf was fastest on WebAssembly validation and moving labels. See the [complete table](docs/benchmarks.md#chart-data)
+At `4b41635` the scripted 500-row page took **50.57 ms** and
+**24.81 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -2426,12 +2468,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-We tested Goose Surf `c930beb`, Chromium 159 and Kitesurf on one shared
-Linux machine on 2026-12-16, rotating browser order between trials.
+Goose Surf `4b41635` was measured on 2026-12-16.
+Chromium and Kitesurf use saved results from 2026-12-16 (`c930beb`).
+The median one-minute system load before each task was 29.8 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 143 | 29.47 | 84.79 ms | 9.41 ms | 33.28 MiB |
+| Goose Surf | 170 | 55.18 | 31.68 ms | 7.59 ms | 31.98 MiB |
 | Chromium 159 | 177 | 59.60 | 28.89 ms | 5.99 ms | 183.08 MiB |
 | Kitesurf | 180 | 62.57 | 29.00 ms | 7.26 ms | 585.79 MiB |
 
@@ -2467,16 +2510,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `c930beb` includes the engine, native host,
+for each browser. Goose Surf `4b41635` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.20 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.34 | 298.49 | 275.45 |
-| With service libraries too | 103.81 | 298.49 | 275.45 |
+| Browser runtime | 13.21 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.36 | 298.49 | 275.45 |
+| With service libraries too | 103.83 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
