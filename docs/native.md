@@ -125,13 +125,25 @@ no profiling runtime or training pages. See the [paired measurements](../ROADMAP
 `bash build.sh --browser` builds only the native browser and requires
 the host dependencies. Plain `bash build.sh` also builds the original
 renderer and standalone JavaScript VM, with the native host included
-when its dependencies are installed. Set `KS_NATIVE_HOST=0` to skip it. The original host runs with
+when its dependencies are installed. Set `KS_NATIVE_HOST=0` to skip it.
+The development host runs with
 `node host/ks-serve.mjs --port 8787`. Connect Playwright or Puppeteer to
 the URL printed by the host.
 
 ```js
 const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/browser');
 ```
+
+When the build finds both ICU and Node headers, it also builds
+`out/ks-intl.node`. This small adapter lets the development host use the
+same `ks-modules/intl.so` as the native browser. The packaged browser
+omits the adapter and runs without Node.
+
+The development host loads the adapter on the first Intl request and
+falls back to Node's Intl implementation if the adapter is unavailable.
+Set `KS_NODE_INTL=native` to require the adapter or `KS_NODE_INTL=node`
+to test the fallback. Page scripts run in Goose Surf's JavaScript engine
+in both modes.
 
 ## Processes and limits
 
@@ -291,8 +303,8 @@ before localizing the list and keep fractional seconds exact to the nanosecond.
 The browser exposes Temporal date, time, duration and instant types for
 formatting. The [Intl scorecard](../ROADMAP.md#javascript-compatibility)
 covers range formatting, calendar conversions and precision. Standalone
-Temporal conformance is still unverified. The Node development host uses
-the installed Node runtime for some calendar operations. In particular,
+Temporal conformance is still unverified. The development host's fallback
+uses the installed Node runtime for some calendar operations. In particular,
 Node 24 lacks the Temporal helpers needed for some non-ISO calendars.
 The native host also supplies `Intl.Locale`, canonical language tags and
 `Intl.supportedValuesOf`. Calendar, week, text direction, time zone and
@@ -309,7 +321,8 @@ number and date ranges with source labels on their parts. Range formatting
 uses the common options above. Plural ranges use default digit settings.
 Display names cover languages, scripts, regions, currencies, calendars
 and date fields. Localized text can vary with the installed ICU data.
-Use the Node adapter for additional key formats, algorithms and Intl options.
+The Node adapter supports additional key formats and algorithms.
+Set `KS_NODE_INTL=node` to use the Intl options provided by Node.
 
 ### Workers
 

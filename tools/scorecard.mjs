@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Reproducible scorecard manifest verifier, Test262 Intl402 selector, and alpha diff generator.
 //   node tools/scorecard.mjs --check-manifest [--suite wpt|playwright|puppeteer|intl402|all] [--test262 <dir>]
-//   node tools/scorecard.mjs --run-intl --test262 <dir> --out <path> [--host out/ks-serve]
+//   node tools/scorecard.mjs --run-intl --test262 <dir> --out <path> [--host out/ks-serve | --chromium]
 //   node tools/scorecard.mjs --list-intl --test262 <dir> [--out <path>]
 //   node tools/scorecard.mjs --diff --alpha docs/releases/v0.1.0-alpha.1 [--wpt <json>] [--playwright <json>] [--intl <json>] [--out <dir>] [--host <path>]
 //   node tools/scorecard.mjs --self-test
@@ -243,11 +243,15 @@ if (flag('--run-intl')) {
   const tests = selectIntl402(dir);
   assert.equal(tests.length, loadManifest().suites.intl402.expectedCount, 'Unexpected Intl selection');
   const { runIntl402 } = await import('../test/intl-suite.mjs');
-  const results = await runIntl402(dir, tests, opt('--host'));
+  const reference = flag('--chromium');
+  if (reference && (opt('--host') || !process.env.CHROMIUM))
+    throw new Error('For --chromium set CHROMIUM and omit --host');
+  const results = await runIntl402(dir, tests, opt('--host'), reference && process.env.CHROMIUM);
   assert.ok(detectCoverage(tests.map(t => t.path), Object.keys(results)).ok, 'Incomplete Intl report');
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(results, null, 2) + '\n');
   const passed = Object.values(results).filter(r => r === 'PASS').length;
+  if (reference) console.log('Chromium reference ' + process.env.CHROMIUM);
   console.log(passed + '/' + tests.length + ' selected Intl scripts passed');
   process.exit(passed === tests.length ? 0 : 1);
 }
@@ -290,5 +294,5 @@ if (flag('--diff')) {
   process.exit(0);
 }
 
-console.error('Usage: node tools/scorecard.mjs [--check-manifest | --run-intl --test262 <dir> --out <path> [--host out/ks-serve] | --list-intl --test262 <dir> | --diff --alpha <dir> ... | --self-test]');
+console.error('Usage: node tools/scorecard.mjs [--check-manifest | --run-intl --test262 <dir> --out <path> [--host out/ks-serve | --chromium] | --list-intl --test262 <dir> | --diff --alpha <dir> ... | --self-test]');
 process.exit(2);

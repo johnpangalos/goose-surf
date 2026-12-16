@@ -8,26 +8,30 @@ import {dirname,join,resolve} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {ROOT} from './manifest.mjs';
 
-export async function runIntl402(dir, tests, host) {
+export async function runIntl402(dir, tests, host, reference) {
   const deps = process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps');
   const {chromium} = createRequire(join(deps, 'package.json'))('playwright-core');
-  const bin = host && dirname(resolve(host));
-  const args = host ? ['--engine',join(bin,'ks-engine'),'--assets',join(bin,'assets')] : [join(ROOT,'host/ks-serve.mjs')];
-  const child = spawn(host || process.execPath, [...args, '--port','0'],
-    {stdio:['ignore','pipe','inherit']});
-  let browser;
+  let child, browser;
   try {
-    const lines = createInterface({input:child.stdout});
-    const endpoint = await new Promise((resolve,reject) => {
-      child.once('error',reject);
-      child.once('exit',code => reject(new Error('Host exited before startup with code '+code)));
-      lines.on('line',line => {
-        const match = /ws:\/\/\S+/.exec(line);
-        if (match) resolve(match[0]);
+    if (reference) {
+      browser = await chromium.launch({executablePath: reference, headless: true});
+    } else {
+      const bin = host && dirname(resolve(host));
+      const args = host ? ['--engine',join(bin,'ks-engine'),'--assets',join(bin,'assets')] : [join(ROOT,'host/ks-serve.mjs')];
+      child = spawn(host || process.execPath, [...args, '--port','0'],
+        {stdio:['ignore','pipe','inherit']});
+      const lines = createInterface({input:child.stdout});
+      const endpoint = await new Promise((resolve,reject) => {
+        child.once('error',reject);
+        child.once('exit',code => reject(new Error('Host exited before startup with code '+code)));
+        lines.on('line',line => {
+          const match = /ws:\/\/\S+/.exec(line);
+          if (match) resolve(match[0]);
+        });
       });
-    });
-    browser = await chromium.connectOverCDP(endpoint);
-    const context = browser.contexts()[0];
+      browser = await chromium.connectOverCDP(endpoint);
+    }
+    const context = reference ? await browser.newContext() : browser.contexts()[0];
     const cache = new Map(), records = [];
     const include = name => {
       if (!cache.has(name)) cache.set(name, readFileSync(join(dir,name),'utf8'));
@@ -70,6 +74,6 @@ export async function runIntl402(dir, tests, host) {
     return Object.fromEntries(records);
   } finally {
     await browser?.close().catch(()=>{});
-    child.kill();
+    child?.kill();
   }
 }

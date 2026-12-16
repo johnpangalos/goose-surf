@@ -1,7 +1,20 @@
+import { createRequire } from 'node:module';
+import { nativeIntl } from './native-intl.mjs';
+import { canonicalLocale, localeData } from './locale.mjs';
 import { durationText } from './duration.mjs';
 
-// Intl for pages: the engine has no locale data of its own, so formats are
-// made here and their results sent over.
+// Load ICU on first use. A script-engine-only build can still use Node.
+const loadService = () => {
+  if (process.env.KS_NODE_INTL === 'node') return null;
+  try {
+    return createRequire(import.meta.url)('../out/ks-intl.node');
+  } catch (error) {
+    if (process.env.KS_NODE_INTL === 'native' ||
+        !['MODULE_NOT_FOUND', 'ERR_DLOPEN_FAILED', 'ERR_DLOPEN_DISABLED'].includes(error.code)) throw error;
+    return null;
+  }
+};
+let service;
 const CLASSES = new Set(['NumberFormat', 'DateTimeFormat', 'PluralRules', 'RelativeTimeFormat', 'ListFormat', 'Collator', 'DisplayNames', 'Segmenter', 'DurationFormat'].filter(c => Intl[c]));
 const METHODS = new Set(['format', 'formatToParts', 'formatRange', 'formatRangeToParts', 'select', 'selectRange', 'compare', 'of', 'resolvedOptions']);
 const DATES = new Set(['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']);
@@ -22,13 +35,27 @@ const formatter = (cls, locales, options) => {
 // Numbers JSON cannot carry come as {n} and {b}.
 const value = a => (a === null || typeof a !== 'object' || Array.isArray(a) ? a : 'n' in a ? Number(a.n) : 'b' in a ? BigInt(a.b) : a);
 
-const PARTS = ['baseName', 'calendar', 'caseFirst', 'collation', 'firstDayOfWeek', 'hourCycle', 'language', 'numberingSystem', 'numeric', 'region', 'script', 'variants'];
-const LISTS = ['getCalendars', 'getCollations', 'getHourCycles', 'getNumberingSystems', 'getTimeZones', 'getTextInfo', 'getWeekInfo'];
-const locale = (tag, options) => {
-  const l = new Intl.Locale(tag, options), o = { tag: l.toString(), max: l.maximize().toString(), min: l.minimize().toString(), lists: {} };
-  for (const k of PARTS) o[k] = l[k];
-  for (const k of LISTS) o.lists[k] = l[k]?.() ?? null;
-  return o;
+// Query locale lists lazily. Looking up an unsupported numbering system
+// must not prevent constructing a locale with a valid Unicode extension.
+const lists = new Set(['getCalendars', 'getCollations', 'getHourCycles', 'getNumberingSystems', 'getTimeZones', 'getTextInfo', 'getWeekInfo']);
+const localeQuery = (method, tag) => {
+  if (method === 'canonical') return Intl.getCanonicalLocales(tag)[0];
+  const l = new Intl.Locale(tag);
+  if (method === 'localeInfo') {
+    const max = l.maximize();
+    return {baseName:l.baseName, max:max.toString(), min:max.minimize().toString()};
+  }
+  if (method === 'getTextInfo') {
+    const script = l.script || l.maximize().script;
+    if (!script || ['Zyyy', 'Zzzz', 'Zinh', 'Zxxx', 'Brai'].includes(script)) return {};
+    const names = formatter('DisplayNames', 'en', {type:'script', fallback:'none'});
+    if (!names.of(script)) return {};
+    // Nastaliq is written right to left, like the Arabic script.
+    if (script === 'Aran') return {direction:'rtl'};
+  }
+  if (!lists.has(method)) throw new TypeError('Unknown locale query');
+  // Older Node versions expose the same data through accessors.
+  return l[method]?.() ?? l[method[3].toLowerCase() + method.slice(4)] ?? null;
 };
 
 const run = ({ cls, method, locales, options, args }) => {
@@ -65,9 +92,9 @@ const run = ({ cls, method, locales, options, args }) => {
     }
     return out;
   }
-  if (cls === 'Locale') return locale(locales[0], options);
+  if (cls === 'Locale') return localeData(canonicalLocale(locales[0], localeQuery), method, options ?? {}, localeQuery);
   if (cls === 'Intl') {
-    if (method === 'getCanonicalLocales') return Intl.getCanonicalLocales(locales);
+    if (method === 'getCanonicalLocales') return [...new Set(locales.map(l => canonicalLocale(l, localeQuery)))];
     if (method === 'lower') return args[0].toLocaleLowerCase(locales);
     if (method === 'upper') return args[0].toLocaleUpperCase(locales);
     if (method === 'validateTimeZone') return new Intl.DateTimeFormat('en', {timeZone:args[0]}).resolvedOptions().timeZone;
@@ -217,6 +244,8 @@ const run = ({ cls, method, locales, options, args }) => {
 };
 
 export const intl = o => {
+  if (service === undefined) service = loadService();
+  if (service) return nativeIntl(o, service);
   try {
     return { value: run({ ...o, locales: o.locales ?? [], args: (o.args ?? []).map(value) }) };
   } catch (e) {

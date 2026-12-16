@@ -64,6 +64,7 @@ function hashHex(data) {
   for (let i=0; i<bytes.length; i++) hex += bytes.charCodeAt(i).toString(16).padStart(2,'0');
   return hex;
 }
+const intlRequest = json => bridge(25, 0, json);
 async function answer(network, frame, o) {
   switch (o.what) {
     case 'editing': return {text: bridge(10)};
@@ -71,7 +72,7 @@ async function answer(network, frame, o) {
     case 'load': return network.loadForPage(frame, o, {control() {}});
     case 'domain': return nativeDomain(o.text);
     case 'font': return bridge(23, o.cp * 8 + (o.bold ? 1 : 0) + (o.emoji ? 2 : 0) + (o.mono ? 4 : 0)) || null;
-    case 'intl': return nativeIntl(o);
+    case 'intl': return nativeIntl(o, intlRequest);
     case 'hash': return {hash:bridge(24, Number(o.bits), btoa($.utf8(o.text)))};
     case 'cryptoCapabilities': return { native: true, keys: !!bridge(26) };
     case 'crypto': {

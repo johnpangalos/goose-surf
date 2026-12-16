@@ -156,6 +156,23 @@ else
   fi
 fi
 
+# The development adapter can use the same ICU service via Node-API.
+# Keep the shim outside ks-modules so the browser archive stays standalone.
+rm -f out/ks-intl.node
+build_node_intl() {
+  local inc
+  local -a glib
+  [[ -f out/ks-modules/intl.so ]] || return 0
+  command -v node >/dev/null || return 0
+  inc=$(node -p "require('node:path').resolve(process.execPath, '../../include/node')")
+  [[ -f "$inc/node_api.h" ]] || return 0
+  read -r -a glib <<< "$(pkg-config --cflags --libs glib-2.0)"
+  "$cc" -Os -I"$inc" -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now \
+    -Wl,-rpath,'$ORIGIN/ks-modules' src/native/node-intl.c -Lout/ks-modules -l:intl.so \
+    "${glib[@]}" -o out/ks-intl.node.new
+  mv out/ks-intl.node.new out/ks-intl.node
+}
+
 # Use the system HTTP/WebSocket implementation on supported Linux builds.
 # KS_NATIVE_HOST=1 requires this target, 0 builds only the original targets.
 if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
@@ -196,6 +213,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     build_service font KS_FONTCONFIG fontconfig
     build_service crypto KS_CRYPTO libcrypto json-c
     build_service intl KS_ICU icu-i18n icu-uc json-c
+    build_node_intl
     host_cc=(-O2)
     if [[ "${KS_COMPACT_HOST:-0}" == 1 ]]; then
       host_cc=(-Os -ffunction-sections -fdata-sections)
