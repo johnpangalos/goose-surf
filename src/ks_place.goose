@@ -2160,18 +2160,29 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
 }
 // Does a box's children paint one whole after another?
 fn paints_items(es: const Es&, b: i64) -> bool { return es.boxes[b].kind == BX_FLEX || es.boxes[b].kind == BX_GRID; }
+recursive fn paint_block_child(es: Es&, c: i64) {
+    let kind = es.boxes[c].kind;
+    if es.boxes[c].out == 0 && !es.boxes[c].inl && kind != BX_TEXT && (!dl_has_layer || !is_layered(es, c)) {
+        es.dl.push(DItem { k: 1, box: c as i32 });
+        if kind != BX_REPL { paint_blocks(es, c); }
+    }
+}
 recursive fn paint_blocks(es: Es&, b: i64) {
     if paints_items(es, b) { return; }
+    var head = -1;
+    var foot = -1;
+    if es.paginating && es.boxes[b].kind == BX_TABLE && b < es.page_boxes.len && es.page_boxes[b].band >= 0 {
+        let band = es.page_bands[es.page_boxes[b].band];
+        if band.box == b && band.sliced { head = band.head; foot = band.foot; }
+    }
     var c = es.boxes[b].first;
     while c >= 0 {
-        let kind = es.boxes[c].kind;
-        let nx = es.boxes[c].next;
-        if es.boxes[c].out == 0 && !es.boxes[c].inl && kind != BX_TEXT && (!dl_has_layer || !is_layered(es, c)) {
-            es.dl.push(DItem { k: 1, box: c });
-            if kind != BX_REPL { paint_blocks(es, c); }
-        }
-        c = nx;
+        if c != head && c != foot { paint_block_child(es, c); }
+        c = es.boxes[c].next;
     }
+    // Repeated rows paint over content sliced through a page edge.
+    if head >= 0 { paint_block_child(es, head); }
+    if foot >= 0 { paint_block_child(es, foot); }
     if es.boxes[b].kind == BX_TABLE && es.boxes[b].bare { es.dl.push(DItem { k: 5, box: b as i32 }); }
 }
 recursive fn paint_floats(es: Es&, b: i64) {

@@ -484,6 +484,10 @@ fn pdf_fragment(es: Es&, o: u8[>..]&, images: PdfImages&, page: const PdfPage&, 
     let first = box.ay >= page.top;
     let last = box.ay + box.h <= page.bottom;
     var g = page;
+    if band.sliced && ((info.group == band.head && first) || (info.group == band.foot && last)) {
+        pdf_item(es, o, images, page, d, bg);
+        return;
+    }
     if info.group == band.head && !first {
         let inset = if band.clone { lb_bt(es, box) + lb_pt(es, box) } else { 0.0 };
         g.top = es.boxes[band.head].ay;

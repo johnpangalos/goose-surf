@@ -704,7 +704,7 @@ struct PrintSettings {
 // Information carried from break selection into the next layout pass.
 struct PageConstraint { width_delta: f64 = 0.0, has_floats: bool = false, clear_floats: bool = false }
 struct PageBox { fixed: bool = false, first_name: i64 = -1, last_name: i64 = -1, start: f64 = 0.0, end: f64 = 0.0, band: i64 = -1, group: i64 = -1 }
-struct PageBand { box: i64, clone: bool, head: i64 = -1, foot: i64 = -1, before: f64 = 0.0, after: f64 = 0.0 }
+struct PageBand { box: i64, clone: bool, sliced: bool = false, head: i64 = -1, foot: i64 = -1, before: f64 = 0.0, after: f64 = 0.0 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
 // A grid track: its sizing functions, size and place. fit: the argument of
 // fit-content(), or -1; gb: the gap before it; afit, gone: from an auto-fit

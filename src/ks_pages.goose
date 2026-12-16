@@ -164,6 +164,65 @@ recursive fn mark_page_band(es: Es&, b: i64, band: i64, group: i64) {
         c = es.boxes[c].next;
     }
 }
+// An unbreakable child can paint across a repeated header or footer.
+// Reserve space again at the first opportunity to resume normal flow.
+recursive fn page_sliced_child(es: Es&, b: i64, band: const PageBand&, offset: f64, room: f64, capacity: f64) -> i64, f64 {
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let q = es.boxes[c];
+        if q.out == 0 && !q.inl && c != band.head && c != band.foot && q.h > capacity {
+            let start = offset + q.y;
+            if start < room {
+                if !q.anon && (sizeless(es, c) & 2) != 0 { return c, start + q.h; }
+                if q.kind == BX_ROW || q.kind == BX_GROUP || q.kind == BX_BLOCK && !q.ifc {
+                    let child, end = page_sliced_child(es, c, band, start, room, capacity);
+                    if child >= 0 { return child, end; }
+                }
+            }
+        }
+        c = q.next;
+    }
+    return -1, 0.0;
+}
+
+// The remaining rows and footer fit on one sheet. Start them below the
+// repeated header or move them to the next sheet if they overlap the footer.
+fn page_resume(es: Es&, band: const PageBand&, child: i64, end: f64, height: f64, tail: f64) -> f64 {
+    let room = page_rest(end, height);
+    var delta = max(0.0, band.before - (height - room));
+    if tail > room - delta { delta = room + band.before; }
+    if delta == 0.0 { return 0.0; }
+    // Shift following siblings up the ancestor chain, skipping adjacent
+    // cells in the same row. The footer may precede the body in DOM order.
+    var c = child;
+    while c != band.box {
+        let parent = es.boxes[c].parent;
+        if es.boxes[parent].kind != BX_ROW {
+            var next = es.boxes[c].next;
+            while next >= 0 {
+                if es.boxes[next].out == 0 && next != band.head && next != band.foot { es.boxes[next].y += delta; }
+                next = es.boxes[next].next;
+            }
+        }
+        es.boxes[parent].h += delta;
+        c = parent;
+    }
+    if band.foot >= 0 { es.boxes[band.foot].y += delta; }
+    return delta;
+}
+
+// Move an enclosing block with its first child if the whole block fits
+// on the next page and has no independent content before the child.
+recursive fn page_first_kept(es: Es&, b: i64, room: f64) -> bool {
+    let q = es.boxes[b];
+    if q.kind != BX_BLOCK || q.ifc || q.cut || q.vertical_stack || in_columns(es, b) { return false; }
+    let c = q.first;
+    if c < 0 { return false; }
+    let first = es.boxes[c];
+    if first.out != 0 || first.inl || first.y < 0.0 || first.y + first.h <= room || first.y + first.h > q.h { return false; }
+    return page_keep(es, c) || page_first_kept(es, c, room - first.y);
+}
+
 fn page_repeat(es: Es&, b: i64, top: f64, height: f64) -> f64 {
     let box = es.boxes[b];
     let room = page_rest(top, height);
@@ -197,6 +256,22 @@ fn page_repeat(es: Es&, b: i64, top: f64, height: f64) -> f64 {
     }
     let reserved = band.before + band.after;
     if reserved <= 0.0 || reserved >= height || reserved >= room { return 0.0; }
+    let child, end = page_sliced_child(es, b, band, 0.0, room, height - reserved);
+    if child >= 0 {
+        // An overflowing atomic child leaves no internal break at which
+        // to clone the outer border. Keep its continuous paint coordinates.
+        if clone && end >= box.h - band.after { return 0.0; }
+        if !clone && box.kind == BX_TABLE && box.h - end <= height - band.before {
+            let growth = page_resume(es, band, child, top + end, height, box.h - end);
+            let id = es.page_bands.len;
+            band.sliced = true;
+            es.page_bands.push(band);
+            es.page_boxes[b].band = id;
+            if band.head >= 0 { mark_page_band(es, band.head, id, band.head); }
+            if band.foot >= 0 { mark_page_band(es, band.foot, id, band.foot); }
+            return growth;
+        }
+    }
     let count = ceil((box.h - room) / (height - reserved));
     let delta = count * reserved;
     if count > 500.0 { return 0.0; }
@@ -276,12 +351,14 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
         let y = top + x.y + shift;
         let keep = page_keep(es, c);
         var moved = 0.0;
-        if keep || x.ifc && bx_b0(es, c) > 0.0 {
+        let wrapper = !flex && x.kind == BX_BLOCK && !x.ifc && x.h <= height;
+        if keep || wrapper || x.ifc && bx_b0(es, c) > 0.0 {
             let i = page_at(es, y);
             let page = es.page_sheets[i];
             let room = page.top + page.h - y;
             // Do not split off just the padding before the first line.
-            if x.h > room && x.h <= page.h && (keep || bx_b0(es, c) > room) { moved = room; }
+            if x.h > room && x.h <= page.h && (keep || x.ifc && bx_b0(es, c) > room ||
+                wrapper && page_first_kept(es, c, room)) { moved = room; }
         }
         // The viewport for vw/vh stays on the first page. A normal-flow
         // block that starts on a different sheet has the new inline space
