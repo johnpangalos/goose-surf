@@ -1205,8 +1205,39 @@ const WHITE: i64 = 0xFFFFFFFF;
 fn draw_control_line(es: Es&, b: i64, lo: i64, n: i64, offset: i64, x: f64, w: f64, y: f64, c: i64, soft: bool, length: i64, para: ControlParagraph&) {
     let q = es.boxes[b];
     let st = q.st;
-    let rtl, width, shift = control_line_position(es,st,lo,n,w,soft,lo-offset,length,para);
+    let rtl, width, shift, gaps = control_line_position(es,st,lo,n,w,soft,lo-offset,length,para);
     let at = x + shift;
+    if gaps.add == 0.0 {
+        draw_control_run(es,b,lo,n,offset,at,width,y,c,rtl);
+        return;
+    }
+    // Leave expanded spaces as separate fragments so selections cover
+    // their whole advance. The bidi map relates visual runs to the value.
+    let face = style_face(es,st);
+    let fs = s_fs(es,st);
+    let sp = s_len(es,st,X_LETTER_SPACING,0.0);
+    var i: i64 = 0;
+    var pos = at;
+    while i < n {
+        let gap = control_gap(es,gaps,lo,i);
+        var end = i+1;
+        if !gap {
+            while end < n && !control_gap(es,gaps,lo,end) {
+                if es.bd_v.len > 0 && es.bd_k[end] != es.bd_k[i] { break; }
+                end += 1;
+            }
+        }
+        let advance = text_width(es,face,fs,sp,lo+i,end-i) + (if gap { gaps.add } else { 0.0 });
+        let rev = es.bd_v.len > 0 && es.bd_k[i] % 2 == 1;
+        let start = if es.bd_v.len > 0 { es.bd_v[if rev { end-1 } else { i }] } else { i };
+        draw_control_run(es,b,lo+i,end-i,offset+start,pos,advance,y,c,rev);
+        pos += advance;
+        i = end;
+    }
+}
+fn draw_control_run(es: Es&, b: i64, lo: i64, n: i64, offset: i64, at: f64, width: f64, y: f64, c: i64, rtl: bool) {
+    let q = es.boxes[b];
+    let st = q.st;
     let chosen = dict_or(es.sel_at, q.node, -1);
     let hi = if es.hi_spans.len > 0 { dict_or(es.hi_at, q.node, -1) } else { -1 };
     if (hi >= 0 || chosen >= 0) && n > 0 {

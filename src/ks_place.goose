@@ -3356,10 +3356,10 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
         if here {
             let lo = start + s;
             let n = e - s;
-            let rtl, _width, shift = control_line_position(es,st,lo,n,w,!single && e == next,start,z.len,para);
+            let rtl, _width, shift, gaps = control_line_position(es,st,lo,n,w,!single && e == next,start,z.len,para);
             let at = left + shift;
             if hit {
-                let i = caret_in(es,st,lo,n,x-at);
+                let i = control_hit(es,st,lo,n,x-at,gaps);
                 out = s + i;
                 if es.bd_v.len > 0 {
                     // At a boundary between opposite runs the same x
@@ -3398,8 +3398,8 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
                     a = first; z1 = last;
                 }
             }
-            let x0 = text_upto(es,face,fs,spacing,lo,a,n);
-            let x1 = if limit == offset { x0 } else { text_upto(es,face,fs,spacing,lo,z1,n) };
+            let x0 = text_upto(es,face,fs,spacing,lo,a,n) + control_extra(es,gaps,lo,a);
+            let x1 = if limit == offset { x0 } else { text_upto(es,face,fs,spacing,lo,z1,n) + control_extra(es,gaps,lo,z1) };
             es.rect_out.push(at + x0 - es.doc_sx);
             es.rect_out.push(row - es.doc_sy);
             es.rect_out.push(max(0.0, x1 - x0));
@@ -3419,9 +3419,43 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
 // Shared scratch levels hold one paragraph at a time during a walk
 // over a control. Each row is reordered independently for display.
 struct ControlParagraph { start: i64 = 0, end: i64 = -1, level: i64 = 0 }
+// A justified row keeps its original logical offsets. Only visible spaces
+// following the last tab can expand, even after bidi reordering.
+struct ControlSpacing { first: i64 = 0, end: i64 = 0, add: f64 = 0.0 }
+fn control_gap(es: const Es&, gaps: ControlSpacing, lo: i64, i: i64) -> bool {
+    let c = es.ltext[lo+i];
+    if c != 32 && c != 0xA0 { return false; }
+    let logical = if es.bd_v.len > 0 { es.bd_v[i] } else { i };
+    return logical >= gaps.first && logical < gaps.end;
+}
+fn control_extra(es: const Es&, gaps: ControlSpacing, lo: i64, pos: i64) -> f64 {
+    if gaps.add == 0.0 { return 0.0; }
+    var extra = 0.0;
+    for i in pos { if control_gap(es,gaps,lo,i) { extra += gaps.add; } }
+    return extra;
+}
+// Hit-test words with the ordinary shaped-text routine. A stretched
+// space has a caret stop on either side of its new midpoint.
+fn control_hit(es: Es&, st: i64, lo: i64, n: i64, x: f64, gaps: ControlSpacing) -> i64 {
+    if gaps.add == 0.0 { return caret_in(es,st,lo,n,x); }
+    let face = style_face(es,st);
+    let fs = s_fs(es,st);
+    let sp = s_len(es,st,X_LETTER_SPACING,0.0);
+    var start: i64 = 0;
+    var at = 0.0;
+    for i in n {
+        if !control_gap(es,gaps,lo,i) { continue; }
+        let edge = at + text_width(es,face,fs,sp,lo+start,i-start);
+        if x < edge { return start + caret_in(es,st,lo+start,i-start,x-at); }
+        at = edge + text_width(es,face,fs,sp,lo+i,1) + gaps.add;
+        if x < at { return if x <= (edge+at)/2.0 { i } else { i+1 }; }
+        start = i+1;
+    }
+    return start + caret_in(es,st,lo+start,n-start,x-at);
+}
 // Align the visible part of the row while leaving hanging spaces in
 // the bidi map. Painting, caret rectangles and point hits share the origin.
-fn control_line_position(es: Es&, st: i64, lo: i64, n: i64, w: f64, soft: bool, base: i64, length: i64, para: ControlParagraph&) -> bool, f64, f64 {
+fn control_line_position(es: Es&, st: i64, lo: i64, n: i64, w: f64, soft: bool, base: i64, length: i64, para: ControlParagraph&) -> bool, f64, f64, ControlSpacing {
     let face = style_face(es,st);
     let fs = s_fs(es,st);
     let sp = s_len(es,st,X_LETTER_SPACING,0.0);
@@ -3445,13 +3479,34 @@ fn control_line_position(es: Es&, st: i64, lo: i64, n: i64, w: f64, soft: bool, 
     } else { rtl = bidi_text(es,lo,n,direction,plain); }
     let width = text_width(es,face,fs,sp,lo,n);
     let room = w - width + hanging;
-    let al = text_alignment(es,st);
+    var al = text_alignment(es,st);
+    if !soft {
+        let last = last_alignment(es,st);
+        if last != W_AUTO { al = last; }
+        else if al == W_JUSTIFY { al = W_START; }
+    }
+    var gaps = ControlSpacing { end: end };
     var shift = if rtl { -hanging } else { 0.0 };
+    if al == W_JUSTIFY && room > 0.0 {
+        for i in n {
+            if es.ltext[lo+i] == 9 {
+                let logical = if es.bd_v.len > 0 { es.bd_v[i] } else { i };
+                gaps.first = max(gaps.first, logical + 1);
+            }
+        }
+        var count: i64 = 0;
+        for i in n { if control_gap(es,gaps,lo,i) { count += 1; } }
+        if count > 0 {
+            gaps.add = room / (count as f64);
+            return rtl, width + room, shift, gaps;
+        }
+        al = justify_fallback(es,st,rtl);
+    }
     if room < 0.0 {
         if rtl { shift += room; }
     } else if al == W_CENTER { shift += room / 2.0; }
-    else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { shift += room; }
-    return rtl, width, shift;
+    else if physical_alignment(al,rtl) == W_RIGHT { shift += room; }
+    return rtl, width, shift, gaps;
 }
 fn area_wrap(es: Es&, q: const LBox&, w: f64) -> f64 {
     if says(es, attr_get(es,q.node,W_WRAP), "off") { return -1.0; }

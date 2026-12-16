@@ -202,6 +202,7 @@ fn css_init(es: Es&) {
         id += 1;
     }
     es.css_ids.insert(atom(es, "-webkit-text-orientation"), X_TEXT_ORIENTATION);
+    es.css_ids.insert(atom(es, "text-align-all"), X_TEXT_ALIGN);
     es.css_ids.insert(atom(es, "-webkit-hyphens"), X_HYPHENS);
     es.css_ids.insert(atom(es, "-webkit-hyphenate-character"), X_HYPHENATE_CHARACTER);
     let ws = CSS_WORDS;
@@ -1035,7 +1036,9 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         if id >= 0 {
             if css_legacy_length(id) && !css_length_list(es,mark,n) { es.vt.resize(mark); return; }
             es.quirks_color_prop = es.doc_quirks && css_quirky_color_prop(id);
-            css_longhand(es, id, mark, n, lo, hi, imp);
+            if id == X_TEXT_ALIGN && !str_eq_ascii(es, name, "text-align-all") {
+                if n == 1 { css_text_align(es, es.vt[mark], imp); }
+            } else { css_longhand(es, id, mark, n, lo, hi, imp); }
             es.quirks_color_prop = false;
             // layout takes less than all of these
             let t = es.vt[mark];
@@ -1544,6 +1547,19 @@ fn alignment_word(s: i64) -> i64 {
     if s == W_FLOW_START { return W_FLEX_START; }
     if s == W_FLOW_END { return W_FLEX_END; }
     return s;
+}
+// The shorthand resets last-line alignment unless it explicitly
+// requests justification on every line or follows the parent.
+fn css_text_align(es: Es&, t: VTok, imp: bool) {
+    if t.t != VT_IDENT { return; }
+    if str_eq_ascii(es, t.s, "justify-all") {
+        css_push(es, X_TEXT_ALIGN, cv_kw(W_JUSTIFY), imp);
+        css_push(es, X_TEXT_ALIGN_LAST, cv_kw(W_JUSTIFY), imp);
+    } else if css_takes(es, X_TEXT_ALIGN, cv_kw(t.s)) {
+        let last = if css_wide(es,t) || str_eq_ascii(es,t.s,"match-parent") { t.s } else { W_AUTO };
+        css_push(es, X_TEXT_ALIGN, cv_kw(t.s), imp);
+        css_push(es, X_TEXT_ALIGN_LAST, cv_kw(last), imp);
+    }
 }
 fn text_alignment(es: const Es&, st: i64) -> i64 {
     let v = s_kw(es, st, X_TEXT_ALIGN);
@@ -8749,6 +8765,27 @@ fn permission_style(es: Es&, st: i64) {
         if v.k == CV_LEN { es.cvals[at + p].s = 2; }
     }
 }
+fn resolve_parent_alignment(es: Es&, st: i64, prop: i64) {
+    // Resolve match-parent against the parent's direction and alignment.
+    let ta = s_kw(es, st, prop);
+    if ta >= 0 && ta != W_AUTO && ta != W_START && (str_eq_ascii(es, ta, "match-parent") || str_eq_ascii(es, ta, "-webkit-match-parent")) {
+        let pst = es.styles[st].parent;
+        if pst < 0 {
+            es.cvals[es.styles[st].values + prop] = cv_kw(W_START);
+        } else {
+            let pa = s_kw(es, pst, prop);
+            // An automatic last line follows the parent's ordinary alignment.
+            // Retain match-parent through computed style when the inherited
+            // last alignment is itself automatic, until line layout.
+            if prop == X_TEXT_ALIGN_LAST && pa == W_AUTO { return; }
+            let prtl = s_kw(es, pst, X_DIRECTION) == W_RTL;
+            let resolved = if pa == W_START { if prtl { W_RIGHT } else { W_LEFT } }
+                else if pa == W_END { if prtl { W_LEFT } else { W_RIGHT } }
+                else { pa };
+            es.cvals[es.styles[st].values + prop] = cv_kw(resolved);
+        }
+    }
+}
 fn style_fix(es: Es&, st: i64, n: i64) {
     if es.nodes[n].ns == 0 && permission_control(es.nodes[n].name) { permission_style(es, st); }
     let at = es.styles[st].values;
@@ -8841,21 +8878,8 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     let oy = s_kw(es, st, X_OVERFLOW_Y);
     if ox == W_VISIBLE && oy != W_VISIBLE && oy != W_CLIP { es.cvals[at + X_OVERFLOW_X] = cv_kw(W_AUTO); }
     if oy == W_VISIBLE && ox != W_VISIBLE && ox != W_CLIP { es.cvals[at + X_OVERFLOW_Y] = cv_kw(W_AUTO); }
-    // Resolve text-align: match-parent against the parent's direction and alignment.
-    let ta = s_kw(es, st, X_TEXT_ALIGN);
-    if ta >= 0 && (str_eq_ascii(es, ta, "match-parent") || str_eq_ascii(es, ta, "-webkit-match-parent")) {
-        let pst = es.styles[st].parent;
-        if pst < 0 {
-            es.cvals[at + X_TEXT_ALIGN] = cv_kw(W_START);
-        } else {
-            let pa = s_kw(es, pst, X_TEXT_ALIGN);
-            let prtl = s_kw(es, pst, X_DIRECTION) == W_RTL;
-            let resolved = if pa == W_START { if prtl { W_RIGHT } else { W_LEFT } }
-                else if pa == W_END { if prtl { W_LEFT } else { W_RIGHT } }
-                else { pa };
-            es.cvals[at + X_TEXT_ALIGN] = cv_kw(resolved);
-        }
-    }
+    resolve_parent_alignment(es, st, X_TEXT_ALIGN);
+    resolve_parent_alignment(es, st, X_TEXT_ALIGN_LAST);
     let _n = n;
 }
 fn box_vertical(es: const Es&, st: i64) -> bool { let o = s_kw(es, st, X_BOX_ORIENT); return o >= 0 && (str_eq_ascii(es, o, "vertical") || str_eq_ascii(es, o, "block-axis")); }

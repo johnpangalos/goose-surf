@@ -2944,6 +2944,60 @@ fn space_gl(c: i64) -> bool { return c == 0xA0 || c == 0x2007 || c == 0x202F; }
 // Figure and narrow no-break spaces hang with the other Unicode
 // separators, but never introduce a break of their own.
 fn other_separator(c: i64) -> bool { return c >= 0x1680 && (space_ba(c) || c == 0x2007 || c == 0x202F); }
+fn physical_alignment(value: i64, rtl: bool) -> i64 {
+    if value == W_START { return if rtl { W_RIGHT } else { W_LEFT }; }
+    if value == W_END { return if rtl { W_LEFT } else { W_RIGHT }; }
+    return value;
+}
+fn last_alignment(es: const Es&, st: i64) -> i64 {
+    let v = s_kw(es, st, X_TEXT_ALIGN_LAST);
+    if v == W_AUTO || v < 0 || !str_eq_ascii(es, v, "match-parent") { return v; }
+    var pst = es.styles[st].parent;
+    while pst >= 0 {
+        let pa = s_kw(es, pst, X_TEXT_ALIGN_LAST);
+        if pa == W_AUTO {
+            let regular = text_alignment(es, pst);
+            return physical_alignment(if regular == W_JUSTIFY { W_START } else { regular }, s_kw(es, pst, X_DIRECTION) == W_RTL);
+        }
+        pst = es.styles[pst].parent;
+    }
+    return W_START;
+}
+// A justified last line with no expansion opportunities falls back to
+// center. Normal justification falls back to the last-line alignment.
+fn justify_fallback(es: const Es&, st: i64, rtl: bool) -> i64 {
+    let v = last_alignment(es, st);
+    if v == W_JUSTIFY { return W_CENTER; }
+    return physical_alignment(if v == W_AUTO { W_START } else { v }, rtl);
+}
+// Adjust the advance of a space or the gap between adjacent ideographs.
+// Inline boundaries do not break a run of ideographs.
+fn justify_gaps(es: Es&, start: i64, end: i64, add: f64) -> i64 {
+    var count: i64 = 0;
+    var prev: i64 = -1;
+    for j in start..end {
+        let it = es.items[j];
+        if it.k == IT_OPEN || it.k == IT_CLOSE || it.k == IT_ABS { continue; }
+        if it.k == IT_WORD && it.n == 1 {
+            let c = es.ltext[it.s] as i64;
+            if (c >= U_LRI && c <= U_PDI) || (c >= U_LRE && c <= U_RLO) || c == 0x200E || c == 0x200F { continue; }
+        }
+        if it.k == IT_WORD && it.n > 0 && is_cjk(es.ltext[it.s] as i64) {
+            if prev >= 0 {
+                count += 1;
+                if add > 0.0 { es.items[prev].w += add; }
+            }
+            prev = j;
+        } else {
+            if justify_space(es, it) {
+                count += 1;
+                if add > 0.0 { es.items[j].w += add; }
+            }
+            prev = -1;
+        }
+    }
+    return count;
+}
 fn justify_space(es: const Es&, it: LItem) -> bool {
     if it.k == IT_SPACE { return it.w > 0.0; }
     if it.k != IT_WORD || it.n != 1 || it.tab > 0.0 { return false; }
@@ -3879,8 +3933,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         let rtl = es.items[p].pl == 1;
         var align = if (bfl & LF_TA_START) != 0 { W_START } else { text_alignment(es, st) };
         if lay_has_ruby && align == W_START && ruby_centres(es, b) { align = W_CENTER; }
-        if align == W_START { align = W_LEFT; if rtl { align = W_RIGHT; } }
-        if align == W_END { align = W_RIGHT; if rtl { align = W_LEFT; } }
+        align = physical_alignment(align, rtl);
         var l = 0.0;
         var r = cw;
         if es.floats.len > es.fl_mark { let fl0, fr0 = float_band(es, y, lh, cw); l = fl0; r = fr0; }
@@ -4019,6 +4072,10 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var e = i;
         let rewound = e <= p;
         if rewound { e = p + 1; }
+        // Forced breaks and the end of a block use text-align-last.
+        let last_line = forced || e == end;
+        let last_align = if last_line { last_alignment(es, st) } else { W_AUTO };
+        if last_align != W_AUTO { align = physical_alignment(last_align, rtl); }
         // Only commit first-line spacing after the final break is known.
         if spacing != 0.0 && has_space {
             var seen = false;
@@ -4107,13 +4164,16 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             lw -= hanging;
         }
-        if align == W_JUSTIFY && e < end && !forced {
-            var gaps: i64 = 0;
-            for j in p..justify_end { if justify_space(es, es.items[j]) { gaps += 1; } }
-            if gaps > 0 && r - l > lw {
-                let add = (r - l - lw) / (gaps as f64);
-                for j in p..justify_end { if justify_space(es, es.items[j]) { es.items[j].w += add; } }
+        if align == W_JUSTIFY && (!last_line || last_align == W_JUSTIFY) && r - l > lw {
+            // Stretching spaces before a preserved tab would move its stop.
+            var start = p;
+            for j in p..e { if es.items[j].tab > 0.0 { start = min(j + 1, justify_end); } }
+            let gaps = justify_gaps(es, start, justify_end, 0.0);
+            if gaps > 0 {
+                justify_gaps(es, start, justify_end, (r - l - lw) / (gaps as f64));
                 lw = r - l;
+            } else {
+                align = justify_fallback(es, st, rtl);
             }
         }
         // -- vertical extent
