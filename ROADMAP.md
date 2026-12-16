@@ -63,15 +63,15 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`9f9b7c0` on the Node host passed **2,764**. The saved run of headless
+`1f641cc` on the Node host passed **2,765**. The saved run of headless
 Chromium 159 passed **2,414**. These are selected CSS, canvas, SVG and related tests.
 They do not measure compatibility across the whole web.
 
 | First attempt | Files |
 | --- | ---: |
-| Both passed | 2,412 |
+| Both passed | 2,413 |
 | Only Goose passed | 352 |
-| Only Chromium passed | 2 |
+| Only Chromium passed | 1 |
 | Neither passed | 42 |
 
 Of the 352 files only Goose passed, Chromium differed from a reference
@@ -92,10 +92,10 @@ passes, Goose matched 1,979 and Chromium matched 1,867. The [historical
 table](docs/rendering-checks.tsv) follows 131 cases selected because
 Goose had trouble with them. The full comparison includes the other
 2,677 cases too. All but one outcome matched
-[the previous run](https://github.com/mewhhaha/goose-surf/blob/c02912d/docs/rendering-comparison.tsv).
-The [canvas font test](#canvas-text-and-the-font-cache) stopped passing.
-The new line balancing passes come from the separate
-[text layout selection](#hyphenation-and-white-space).
+[the previous run](https://github.com/mewhhaha/goose-surf/blob/5789ca6/docs/rendering-comparison.tsv).
+The [canvas font test](#canvas-text-and-the-font-cache) passed this time.
+Both browsers still fail it with an empty font cache. The 142 new
+[line clamping passes](#line-clamping-and-ellipses) are in a separate set.
 
 - [Positioning](https://github.com/mewhhaha/goose-surf/issues/40) passed
   **274 of 274** files at `6f62365`. When a block interrupts an inline
@@ -140,21 +140,20 @@ font-relative clips, SVG filters and SVG interfaces.
 
 The table tracks 131 files across eight Goose builds through `5957372`.
 The other 2,677 files passed on all eight builds. Since `8256e85` (2,679 passes),
-86 files started passing, including eight table tests where the runner
+87 files started passing, including eight table tests where the runner
 now checks a second permitted reference at the same pixel thresholds.
 One file stopped passing. Goose and Chromium 159 resume the outer counter
 at 3 in `counter-list-item-2.html`, while the reference expects 2.2.
 
-**44 files did not pass** across 16 trackers. There were 40 failures, three
+**43 files did not pass** across 15 trackers. There were 39 failures, three
 errors and one timeout. The largest groups are print
 ([#44](https://github.com/mewhhaha/goose-surf/issues/44), 14), Grid
 ([#36](https://github.com/mewhhaha/goose-surf/issues/36) and
 [#37](https://github.com/mewhhaha/goose-surf/issues/37), 11) and CSSOM,
 syntax and Typed OM ([#52](https://github.com/mewhhaha/goose-surf/issues/52), 5).
 
-Chromium alone passed the [canvas font test](#canvas-text-and-the-font-cache)
-and `tab-size-inheritance-001.html`. The canvas result varied with the
-font cache. The table keeps the first attempt for each browser.
+Chromium alone passed `tab-size-inheritance-001.html`. The table
+keeps the first attempt for each browser.
 
 For the tab test, both engines put the square 50 px from the left edge of the text block.
 Puppeteer's Chromium used Liberation
@@ -583,7 +582,8 @@ and 12 parsing files. The wrapping group covers 89 `word-break` and 58
 | Word and overflow wrapping | 112/147 | 112/147 | 112/147 | 96/147 |
 | Total | 553/734 | 614/734 | 634/734 | 384/734 |
 
-All 614 previous passes held. Both browsers passed 350 files and
+All 614 previous passes held. Native `1f641cc` repeated all 734
+outcomes at `9f9b7c0`. Both browsers passed 350 files and
 Chromium alone passed 34. Of the 100 remaining Goose failures, 65
 cover white space and parsing and 35 cover word and overflow wrapping.
 [Issue #45](https://github.com/mewhhaha/goose-surf/issues/45)
@@ -611,16 +611,67 @@ Run `node test/text-balance.mjs` with `CHROMIUM` set to the pinned
 headless shell and `KS_HOST` set to the native host. The test uses
 Ahem from the pinned WPT checkout.
 
-A separate check of 11 CSS Overflow parsing files passed 10 on both
-builds. [The remaining file](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-overflow/parsing/webkit-line-clamp-computed.html)
-covers how `-webkit-line-clamp` interacts with the unprefixed longhands.
-It remains open under [#45](https://github.com/mewhhaha/goose-surf/issues/45).
-
 The planner uses ordinary wrapping beyond six lines or 256 candidate
 breaks, and for tabs and discretionary hyphens. A shared line measurement
 routine could handle widths that depend on the break, at the cost of
 measuring more candidate lines. These 35 files do not establish coverage
 of those cases.
+
+#### Line clamping and ellipses
+
+Native Goose `1f641cc` passed **324 of 382** [CSS Overflow tests](docs/line-clamp.tsv),
+up from 182. All earlier passes held. These files are separate from
+the 2,808 screen tests and the 734 text tests.
+
+| First attempt | Goose `9f9b7c0` | Goose `1f641cc` | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| Parsing and computed style | 10/11 | 11/11 | 7/11 |
+| Line clamping | 172/371 | 313/371 | 87/371 |
+| Total | 182/382 | 324/382 | 94/382 |
+
+Both browsers passed 94 files, Goose alone passed 230, and both
+missed 58. These tests include draft features. In Chromium 159,
+`CSS.supports('-webkit-line-clamp: 2')` returned true, while
+`CSS.supports('line-clamp: 2')` and `CSS.supports('line-clamp: auto')`
+returned false. WPT grades each browser against the test's own
+assertions or reference pages.
+
+For a direct comparison, [the live layout check](test/line-clamp.mjs)
+changes the line limit, orientation, display and a CSS variable on a
+five-line paragraph. All 11 states matched Chromium for the computed
+legacy clamp and display, visible height, scroll height, the next
+element's position and the position of the fifth line. Pages can use
+the difference between scroll height and visible height to decide
+whether to show an expand button. A separate Goose screenshot check
+verifies that trimming a line preserves a combining accent.
+
+The [two spellings](https://drafts.csswg.org/css-overflow-4/#webkit-line-clamp)
+now share a cascade. The layout engine checks the height of each line
+and reserves space for the enclosing block's bottom edges. In the
+`line-clamp-auto-*` group, passes rose from 14 to 63 of 77.
+[Issue #55](https://github.com/mewhhaha/goose-surf/issues/55) tracks
+the remaining 58 files. Six failing `text-overflow` string tests
+combine left-to-right and right-to-left text. In
+[one example](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-overflow/line-clamp/reference/line-clamp-with-text-overflow-string-004-ref.html),
+the first line has a custom marker and the second has an ellipsis.
+Checking each marker in isolation would help identify which line
+differs. A larger change would place the marker during line breaking,
+before alignment and bidirectional reordering. That could address
+more of the 21 failing `block-ellipsis-*` cases, but may require
+shaping a line again when the last word moves.
+
+To repeat the comparison, set `KS_HOST` to the native host and
+`CHROMIUM` to the pinned headless shell. Use the same WPT checkout as
+the screen tests.
+
+```sh
+node test/line-clamp.mjs
+cut -f1 docs/line-clamp.tsv | tail -n +2 | python3 -c \
+  'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/line-clamp.json
+export TESTS="$PWD/out/line-clamp.json" ONCE=1 WORKERS=4 TIMEOUT=31000 VERIFY_MANIFEST=1
+RESULTS=out/line-clamp-goose.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/line-clamp-chrome.json node test/wpt-suite.mjs --chromium --list
+```
 
 #### Visible control characters
 
@@ -758,7 +809,7 @@ done
 
 ### Client rectangles
 
-Native Goose `9f9b7c0` and Chromium 159 passed all [30 CSSOM View
+Native Goose `1f641cc` and Chromium 159 passed all [30 CSSOM View
 checks](docs/client-rects.tsv) for element and range rectangles. Goose
 passed 28 at `ecadaf5`, including all 12 on Kitesurf's list. The two
 additional passes are outside the 2,808 screen tests.
@@ -848,9 +899,9 @@ produced these first attempts. The second row runs
 | Fresh browser | Fail | Fail | Fail | Fail | Fail |
 | Previous page loaded the font | Fail | Pass | Pass | Pass | Pass |
 
-A repeat with the native builds at `9db1d92` and `9f9b7c0` and headless
-Chromium 159 gave the same result in all three. Each failed on a fresh
-visit and passed when the preceding page had loaded the font.
+At `1f641cc`, the native and Node hosts and Chromium 159 all failed on
+a fresh visit and passed when the preceding page had loaded the font.
+This repeats the result from `9db1d92` and `9f9b7c0`.
 [Issue #46](https://github.com/mewhhaha/goose-surf/issues/46) tracks this case.
 
 Canvas can now use a fresh same-origin font response from the browser
@@ -1288,6 +1339,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `b45a258` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `9db1d92` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `9f9b7c0` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `1f641cc` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -1363,7 +1415,7 @@ pixel or page-count difference. The others require an exact match.
 | Print media queries | 0/3 | 0/3 | 1/3 | 3/3 | 3/3 | 3/3 |
 | Independent content checks | 0/11 | 2/11 | 9/11 | 11/11 | 11/11 | 11/11 |
 
-The `9f9b7c0` run matched `c1786c1` on every pair, including the three
+The `1f641cc` run matched `c1786c1` on every pair, including the three
 misses. All 11 independent content checks passed. All 337 PDFs passed
 `qpdf --check`.
 
@@ -1607,7 +1659,11 @@ value. Median round trips over three trials were
 These paths use different serializers. The original feature check still
 uses Playwright and its 15-second limit.
 
-At `9f9b7c0`, **all 311 Playwright feature checks passed** on native
+At `1f641cc`, **all 311 Playwright feature checks passed** on native
+Linux with WebGL 2 and Brotli enabled. Streaming compression took
+11.88 s. All 28 layout suites also passed.
+
+At `9f9b7c0`, all 311 Playwright feature checks passed on native
 Linux with WebGL 2 and Brotli enabled. Streaming compression took
 7.72 s. All 28 layout suites also passed.
 
@@ -2695,12 +2751,29 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `9f9b7c0` the scripted 500-row page took **22.42 ms** and
-**25.32 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `1f641cc` the scripted 500-row page took **69.93 ms** and
+**25.05 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
+
+#### Checking the clamping changes on the 500-row page
+
+The separate chart runs measured 22.42 ms at `9f9b7c0` and 69.93 ms at
+`1f641cc`. With [48 alternating trials per build](docs/clamp-script-trials.json)
+on the same machine, the large difference disappeared.
+
+| Packaged native build | Median time | Middle half of trials | Median CPU time |
+| --- | ---: | ---: | ---: |
+| `9f9b7c0` | 28.75 ms | 23.97–37.65 ms | 20.79 ms |
+| `1f641cc` | 28.08 ms | 25.04–37.47 ms | 21.16 ms |
+
+The new build's median was 0.67 ms lower, but the median difference
+within pairs was 1.13 ms slower. There is no clear speed change here.
+The chart keeps the original result. In a separate 12-trial comparison
+with rotating browser order, Goose took 26.26 ms, Chromium 96.71 ms
+and Kitesurf 379.26 ms.
 
 #### Checking the frame changes on the 500-row page
 
@@ -2796,13 +2869,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `9f9b7c0` was measured on 2026-12-16.
+Goose Surf `1f641cc` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`c930beb`).
-The median one-minute system load before each task was 16.9 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 33.7 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.04 | 18.43 ms | 4.27 ms | 30.25 MiB |
+| Goose Surf | 180 | 59.90 | 23.44 ms | 7.14 ms | 30.64 MiB |
 | Chromium 159 | 177 | 59.60 | 28.89 ms | 5.99 ms | 183.08 MiB |
 | Kitesurf | 180 | 62.57 | 29.00 ms | 7.26 ms | 585.79 MiB |
 
@@ -2838,7 +2911,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `9f9b7c0` includes the engine, native host,
+for each browser. Goose Surf `1f641cc` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
@@ -2847,7 +2920,7 @@ Chromium includes the full unpacked headless shell directory.
 | --- | ---: | ---: | ---: |
 | Browser runtime | 13.46 | 280.23 | 272.49 |
 | With libraries linked to the executables | 31.61 | 298.49 | 275.45 |
-| With service libraries too | 104.07 | 298.49 | 275.45 |
+| With service libraries too | 104.08 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
