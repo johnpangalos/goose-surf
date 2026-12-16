@@ -1,4 +1,4 @@
-path	a46dfdc native	82aefdc native	Chromium 159	tracker
+path	82aefdc native	fdce47e native	Chromium 159	tracker
 /css/cssom-view/GetBoundingRect.html	PASS	PASS	PASS	-
 /css/cssom-view/cssom-getBoundingClientRect-001.html	PASS	PASS	PASS	-
 /css/cssom-view/cssom-getBoundingClientRect-002.html	PASS	PASS	PASS	-

@@ -63,7 +63,7 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`82aefdc` on the Node host passed **2,765**. The saved run of headless
+`fdce47e` on the Node host passed **2,765**. The saved run of headless
 Chromium 159 passed **2,414**. Each file gets one vote. WPT supplies
 the assertions or the reference page that each browser must match.
 The [direct comparisons](#comparing-line-breaks-directly) measure how
@@ -93,9 +93,10 @@ settings. The Kitesurf column shows its recorded expectations. Of 1,983 expected
 passes, Goose matched 1,979 and Chromium matched 1,867. The [historical
 table](docs/rendering-checks.tsv) follows 131 cases selected because
 Goose had trouble with them. The full comparison includes the other
-2,677 cases too. All but the [canvas font case](#canvas-text-and-the-font-cache) matched
-[the previous run](https://github.com/mewhhaha/goose-surf/blob/f92c324/docs/rendering-comparison.tsv).
-All 25 new [white space passes](#trimming-and-hanging-spaces) are outside this set.
+2,677 cases too. All 2,808 outcomes matched
+[the previous run](https://github.com/mewhhaha/goose-surf/blob/2d2d870/docs/rendering-comparison.tsv).
+The 38 new [alignment passes](#last-line-alignment-and-justification) and two
+[white space passes](#hyphenation-and-white-space) are outside this set.
 
 - [Positioning](https://github.com/mewhhaha/goose-surf/issues/40) passed
   **274 of 274** files at `6f62365`. When a block interrupts an inline
@@ -567,6 +568,52 @@ node test/rendering-references.mjs --lists > out/list-references.tsv
 diff -u docs/list-references.tsv out/list-references.tsv
 ```
 
+### Last-line alignment and justification
+
+Native Goose `fdce47e` went from **64 to 102 passes on [103 files](docs/text-alignment.tsv)**.
+Chromium 159 passed 80. The browsers both passed 79, only Goose passed 23
+and only Chromium passed one. All 64 earlier passes held. The gain includes
+27 of the 28 cases where only Chromium had passed. Nine files overlap the
+2,808 screen tests. All nine already passed in Goose.
+
+Goose now handles inherited `text-align-last`, including forced breaks.
+It distributes extra space between adjacent ideographs and leaves spaces
+before a preserved tab alone. Text areas use the same spacing for painting,
+selection and caret placement.
+
+The [direct check](test/text-alignment.mjs) compares computed alignment and
+character rectangles with Chromium. All 84 combinations of text direction,
+line ending and alignment matched, as did a Japanese example. Another four
+checks use explicit declarations in Chromium to model `justify-all`,
+`text-align-all` and the physical edge of a parent after direction changes.
+Those four check layout against equivalent styles. They do not measure
+whether the browsers parse the same syntax. Four text areas matched in
+painted cells, scroll dimensions and 32 caret positions.
+
+[Issue #45](https://github.com/mewhhaha/goose-surf/issues/45) still covers
+`text-align-last-justify-block-in-inline.html`. The first line matched.
+The next two contained single words with no gaps to expand. Goose centered
+them following the [CSS Text justification fallback](https://drafts.csswg.org/css-text-3/#justify-algos).
+Chromium and the reference aligned them to the start. Goose differed from
+its reference by 4,000 pixels, Chromium by zero. A second test,
+`text-align-last-empty-inline.html`, explicitly checks centering when
+there are no gaps. Goose passed it and Chromium failed it.
+
+An initial run shared a fixture server with a Grid job and had two timeouts.
+The runner now queues Linux jobs that share the WPT ports. The table uses
+a new run of the entire group with the same 31-second limit and no retries.
+
+```sh
+# Set CHROMIUM to the pinned headless shell and KITESURF_TEST_DEPS to the client install.
+KS_HOST=out/ks-serve node test/text-alignment.mjs --fixtures
+python3 -c 'import json; print(json.dumps([row.split("\t")[0] for row in open("docs/text-alignment.tsv").readlines()[1:]]))' > out/alignment-files.json
+(
+  export TESTS="$PWD/out/alignment-files.json" VERIFY_MANIFEST=1 ONCE=1 WORKERS=2 TIMEOUT=31000
+  KS_HOST=out/ks-serve RESULTS=out/align-goose.json node test/wpt-suite.mjs --list
+  KS_HOST= RESULTS=out/align-chromium.json node test/wpt-suite.mjs --chromium --list
+)
+```
+
 ### Hyphenation and white space
 
 The [text layout results](docs/text-layout.tsv) compare native Linux
@@ -576,22 +623,25 @@ screen tests above. The white-space group includes 485 layout files
 and 12 hyphenation parsing files. The wrapping group covers 89 `word-break` and 58
 `overflow-wrap` files.
 
-| First attempt | Goose `b45a258` | Goose `9db1d92` | Goose `1f641cc` | Goose `1931238` | Goose `a46dfdc` | Goose `82aefdc` | Chromium 159 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hyphenation | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 40/48 |
-| White space and parsing | 351/497 | 412/497 | 432/497 | 432/497 | 455/497 | 480/497 | 234/497 |
-| `line-break: anywhere` | 42/42 | 42/42 | 42/42 | 42/42 | 42/42 | 42/42 | 14/42 |
-| Word and overflow wrapping | 112/147 | 112/147 | 112/147 | 140/147 | 140/147 | 140/147 | 96/147 |
-| Total | 553/734 | 614/734 | 634/734 | 662/734 | 685/734 | 710/734 | 384/734 |
+| First attempt | Goose `b45a258` | Goose `9db1d92` | Goose `1f641cc` | Goose `1931238` | Goose `a46dfdc` | Goose `82aefdc` | Goose `fdce47e` | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hyphenation | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 40/48 |
+| White space and parsing | 351/497 | 412/497 | 432/497 | 432/497 | 455/497 | 480/497 | 482/497 | 234/497 |
+| `line-break: anywhere` | 42/42 | 42/42 | 42/42 | 42/42 | 42/42 | 42/42 | 42/42 | 14/42 |
+| Word and overflow wrapping | 112/147 | 112/147 | 112/147 | 140/147 | 140/147 | 140/147 | 140/147 | 96/147 |
+| Total | 553/734 | 614/734 | 634/734 | 662/734 | 685/734 | 710/734 | 712/734 | 384/734 |
 
-All 685 previous passes held. Both browsers passed 381 files,
-Goose alone passed 329, Chromium alone passed three and both missed 21.
+All 710 previous passes held. Both browsers passed 381 files,
+Goose alone passed 331, Chromium alone passed three and both missed 19.
+The [alignment changes](#last-line-alignment-and-justification) fixed
+`textarea-pre-wrap-014.html` and `white-space-pre-wrap-justify-004.html` in
+this group. Both are outside the 103 dedicated alignment tests.
 [Issue #45](https://github.com/mewhhaha/goose-surf/issues/45) tracks
-the remaining 17 white space cases and seven wrapping cases.
+the remaining 15 white space cases and seven wrapping cases.
 
 #### Trimming and hanging spaces
 
-All 25 gains were on tests Chromium 159 also missed. The biggest
+At `82aefdc`, all 25 gains were on tests Chromium 159 also missed. The biggest
 group is `white-space-trim`, which that version of Chromium does
 not support. Goose passed **20 of 20** layout files, up from one.
 The browser used to accept the property but drop its value before
@@ -664,13 +714,20 @@ With the pinned headless shell in `CHROMIUM` and WPT checkout in
 KS_HOST=out/ks-serve node test/white-space-layout.mjs --fixtures
 ```
 
-Eight of the 17 remaining white space files cover tentative rules
-for line breaks in East Asian text. Two cover textareas. For the
-justified textarea, the shortest path is to distribute the unused
-space across the gaps on a wrapped row. A paint-only fix would
-leave selection and hit testing out of sync. Sharing the same
-positioned text runs across controls and regular blocks would cover
-all three paths, with extra work to map them to value offsets.
+Eight of the 15 remaining white space files cover tentative segment
+break rules. Both browsers missed all eight. Six check East Asian
+character widths around a line break. Two also check inline boundaries
+or out-of-flow content. A change to how Goose handles adjacent characters
+could address up to six files with a small layout change, but could
+also introduce differences from Chromium. Resolving segment breaks across
+a whole paragraph would cover the other two cases as well. That requires
+tracking original DOM offsets across inline boundaries for selections
+and hit testing. These are estimates based on the fixtures.
+
+One textarea case remains, `textarea-pre-wrap-012.html`. It checks
+right alignment with preserved spaces before a newline and at the end
+of the value. The [justified textarea](#last-line-alignment-and-justification)
+now passes.
 
 #### Word boundaries
 
@@ -760,11 +817,11 @@ of those cases.
 
 #### Line clamping and ellipses
 
-Native Goose `82aefdc` passed **324 of 382** [CSS Overflow tests](docs/line-clamp.tsv),
+Native Goose `fdce47e` passed **324 of 382** [CSS Overflow tests](docs/line-clamp.tsv),
 up from 182. All earlier passes held. These files are separate from
 the 2,808 screen tests and the 734 text tests.
 
-| First attempt | Goose `9f9b7c0` | Goose `82aefdc` | Chromium 159 |
+| First attempt | Goose `9f9b7c0` | Goose `fdce47e` | Chromium 159 |
 | --- | ---: | ---: | ---: |
 | Parsing and computed style | 10/11 | 11/11 | 7/11 |
 | Line clamping | 172/371 | 313/371 | 87/371 |
@@ -950,7 +1007,7 @@ done
 
 ### Client rectangles
 
-Native Goose `82aefdc` and Chromium 159 passed all [30 CSSOM View
+Native Goose `fdce47e` and Chromium 159 passed all [30 CSSOM View
 checks](docs/client-rects.tsv) for element and range rectangles. Goose
 passed 28 at `ecadaf5`, including all 12 on Kitesurf's list. The two
 additional passes are outside the 2,808 screen tests.
@@ -973,6 +1030,17 @@ KS_HOST=out/ks-serve RESULTS="$PWD/out/rects-goose.json" node test/wpt-suite.mjs
 KS_HOST= RESULTS="$PWD/out/rects-chromium.json" node test/wpt-suite.mjs --chromium --list
 )
 ```
+
+### Grid column sizing
+
+Goose and Chromium 159 both passed 37 of the same 42 assertions in
+`grid-content-sized-columns-resolution.html` and missed the same five.
+An experiment distributing excess width over more tracks fixed those
+five but broke `gridAutoMaxContentUnsorted`. The two columns became
+40 px and 50 px. The test expects 0 px and 90 px in that grid and 40 px
+and 50 px in a narrower container. The experiment stayed out of the
+build. [Issue #36](https://github.com/mewhhaha/goose-surf/issues/36)
+tracks intrinsic Grid sizing.
 
 ### Grid baseline alignment
 
@@ -1484,6 +1552,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `1931238` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `a46dfdc` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `82aefdc` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `fdce47e` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -1559,7 +1628,7 @@ pixel or page-count difference. The others require an exact match.
 | Print media queries | 0/3 | 0/3 | 1/3 | 3/3 | 3/3 | 3/3 |
 | Independent content checks | 0/11 | 2/11 | 9/11 | 11/11 | 11/11 | 11/11 |
 
-The `82aefdc` run matched `c1786c1` on every pair, including the three
+The `fdce47e` run matched `c1786c1` on every pair, including the three
 misses. All 11 independent content checks passed. All 337 PDFs passed
 `qpdf --check`.
 
@@ -1803,7 +1872,7 @@ value. Median round trips over three trials were
 These paths use different serializers. The original feature check still
 uses Playwright and its 15-second limit.
 
-At both `82aefdc` and `a46dfdc`, all 311 native Playwright feature checks
+At `fdce47e`, `82aefdc` and `a46dfdc`, all 311 native Playwright feature checks
 and all 28 layout suites passed.
 
 At `1931238`, **all 311 Playwright feature checks passed** on native
@@ -2903,12 +2972,30 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `82aefdc` the scripted 500-row page took **51.67 ms** and
-**25.65 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `fdce47e` the scripted 500-row page took **45.93 ms** and
+**26.09 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
+
+#### Checking alignment changes on the 500-row page
+
+The headline chart uses saved reference runs. To isolate changes in
+Goose, we alternated the previous and current native packages for
+[48 pairs of trials](docs/alignment-script-trials.json) on the scripted page.
+
+| Packaged native build | Median time | Middle half of trials | Median CPU time |
+| --- | ---: | ---: | ---: |
+| `82aefdc` | 27.63 ms | 23.86–29.96 ms | 19.51 ms |
+| `fdce47e` | 26.09 ms | 24.31–28.26 ms | 19.40 ms |
+
+The median change within pairs was -0.35 ms (current minus previous).
+The middle halves overlapped and CPU times were close. These samples
+show no clear speed change. A separate [12-trial comparison](docs/local-workloads.json)
+rotated all three browsers. Goose took 35.81 ms, Chromium 115.03 ms and
+Kitesurf 500.83 ms. The chart above uses a separate Goose measurement
+of 45.93 ms against saved Chromium and Kitesurf runs.
 
 #### Checking trimming and hanging spaces on the 500-row page
 
@@ -3073,13 +3160,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `82aefdc` was measured on 2026-12-16.
+Goose Surf `fdce47e` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`c930beb`).
-The median one-minute system load before each task was 34.2 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 38.1 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 154 | 44.67 | 42.28 ms | 8.22 ms | 33.46 MiB |
+| Goose Surf | 178 | 60.15 | 21.58 ms | 7.03 ms | 33.77 MiB |
 | Chromium 159 | 177 | 59.60 | 28.89 ms | 5.99 ms | 183.08 MiB |
 | Kitesurf | 180 | 62.57 | 29.00 ms | 7.26 ms | 585.79 MiB |
 
@@ -3115,7 +3202,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `82aefdc` includes the engine, native host,
+for each browser. Goose Surf `fdce47e` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
@@ -3124,7 +3211,7 @@ Chromium includes the full unpacked headless shell directory.
 | --- | ---: | ---: | ---: |
 | Browser runtime | 13.50 | 280.23 | 272.49 |
 | With libraries linked to the executables | 31.65 | 298.49 | 275.45 |
-| With service libraries too | 104.11 | 298.49 | 275.45 |
+| With service libraries too | 104.12 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
