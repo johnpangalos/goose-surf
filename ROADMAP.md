@@ -25,6 +25,13 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
+**How to read the scores.** Web Platform Tests (WPT) check each browser
+against the assertions or reference page supplied by the test. A higher
+count means more passes on that selection. To check Chromium parity,
+we also compare the browsers’ geometry, pixels and API results directly.
+For example, [one Grid test](#absolutely-positioned-boxes) produced
+identical pixels in both browsers, yet both failed against the reference.
+
 The source build at `5162d03` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
 `c1786c1`. Four files started passing since `7795303` and none stopped
@@ -125,7 +132,7 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `5162d03` each passed all 299 Playwright
+The native and Node hosts at `352b51c` each passed all 300 Playwright
 feature checks. The `compressionStreaming` test that timed out at
 `6080d40` finished within the same 15-second limit on both hosts.
 Both hosts passed
@@ -427,6 +434,52 @@ Goose failures and cannot estimate overall browser compatibility.
 ONCE=1 WORKERS=5 TIMEOUT=31000 CHROMIUM=/path/to/chrome-headless-shell \
   RESULTS="$PWD/out/rendering-chromium.json" node test/wpt-suite.mjs --chromium --list \
   $(tail -n +2 docs/rendering-checks.tsv | cut -f1)
+```
+
+### WebCodecs data objects
+
+At `352b51c`, the Node host passed **19 of 23** selected
+[WebCodecs files](docs/webcodecs-checks.tsv), up from zero at `5162d03`.
+Chromium 159 passed all 23. The native runner passed all 14 HTTP files.
+The nine HTTPS files are marked as untested on that host.
+
+Pages and dedicated workers can now copy, convert, clone and transfer
+uncompressed audio samples with `AudioData`. The two encoded chunk
+classes preserve byte ranges, timestamps and duration. The
+[`mediaData` check](test/playwright-features.mjs) got the same samples,
+bytes and errors on Chromium and both Goose hosts. The installed
+Goose runtime stayed at 13,746,542 bytes.
+
+A separate test of sending encoded video chunks between agent clusters
+passed all eight assertions on the Node host. Chromium timed out after
+one assertion, so the direct comparison is inconclusive. The 306 related
+files covering messaging, structured cloning, workers, history, navigation,
+IndexedDB, media and WebVTT kept all 297 previous passes.
+
+The two interface tests still fail. Each went from one passing assertion
+to 39. The two transfer tests now pass four of 14 assertions each.
+[Issue 73](https://github.com/mewhhaha/goose-surf/issues/73) still covers
+`VideoFrame`, `ImageDecoder` and the audio and video encoders and decoders.
+The next step is to support raw video frames with explicit plane layouts.
+Sharing frame memory with the decoder and canvas could avoid copies, but
+would also require tracking the lifetime of those buffers across workers.
+
+To repeat both groups, set `CHROMIUM` to the pinned browser and run
+
+```sh
+(
+export ONCE=1 WORKERS=3 TIMEOUT=31000 VERIFY_MANIFEST=1
+for group in data cluster; do
+  export TESTS="$PWD/out/webcodecs-$group.json"
+  python3 -c 'import csv,json,sys; json.dump([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t") if r["set"] == sys.argv[1]], sys.stdout)' "$group" \
+    < docs/webcodecs-checks.tsv > "$TESTS"
+  KS_HOST= RESULTS="$PWD/out/$group-node.json" node test/wpt-suite.mjs --list
+  KS_HOST= RESULTS="$PWD/out/$group-chrome.json" node test/wpt-suite.mjs --list --chromium
+  if [ "$group" = data ]; then
+    KS_HOST=out/ks-serve RESULTS="$PWD/out/$group-native.json" node test/wpt-suite.mjs --list
+  fi
+done
+)
 ```
 
 ### Absolutely positioned boxes
@@ -797,7 +850,7 @@ Both missed the other 80. Eight of those 20 check permission elements.
 [All eight passed at `abdf146`](#permission-controls). With one
 [worker wait](#worker-waits) and four [frame cases](#nested-frames-and-document-domains)
 now passing, **13 of the original 20** have passed on follow-up runs.
-The other seven cover shared memory, WebCodecs, sibling frames and
+The other seven cover shared memory, [WebCodecs](#webcodecs-data-objects), sibling frames and
 which window runs event listeners or creates broadcast channels.
 Nine of the 113 also appear in the rendering suite.
 
@@ -1716,8 +1769,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `5162d03` the scripted 500-row page took **13.20 ms** and
-**25.53 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `352b51c` the scripted 500-row page took **14.50 ms** and
+**25.78 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1817,13 +1870,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `5162d03` was measured on 2026-12-16.
+Goose Surf `352b51c` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 8.3 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 6.4 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.31 ms | 4.25 ms | 30.64 MiB |
+| Goose Surf | 179 | 60.04 | 18.30 ms | 3.92 ms | 30.73 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1859,7 +1912,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `5162d03` includes the engine, native host,
+for each browser. Goose Surf `352b51c` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
