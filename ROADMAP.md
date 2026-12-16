@@ -44,11 +44,32 @@ Hardware support and browser flags can also change the result. In the
 [frame upload tests](#video-frames-and-webgl), headless Chromium passed
 zero of five with WebGL unavailable and four of five with SwiftShader.
 
-The source build at `5162d03` passed **2,764 of 2,808** selected web
-platform tests on the Node host. Every file kept its result from
-`c1786c1`. Four files started passing since `7795303` and none stopped
-passing. The [case list](docs/rendering-checks.tsv) maps each
-remaining case to its GitHub issue.
+### Same rendering tests in both browsers
+
+On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
+`d822f09` on the Node host passed **2,764** and headless Chromium 159
+passed **2,414**. These are selected CSS, canvas, SVG and related tests.
+They do not measure compatibility across the whole web.
+
+| First attempt | Files |
+| --- | ---: |
+| Both passed | 2,412 |
+| Only Goose passed | 352 |
+| Only Chromium passed | 2 |
+| Neither passed | 42 |
+
+Of the 352 files only Goose passed, Chromium differed from a reference
+image in 208. The other 144 reported nonpassing subtests. Related tests
+can give one feature a lot of weight. For example, 90 files were in CSS
+Lists. In a separate check, Goose accepted `counter-reset: reversed(foo)`
+and Chromium discarded it. Both engines reproduced their respective
+results for three reversed counter tests in a smaller run.
+
+The Kitesurf column shows its recorded expectations. Of 1,983 expected
+passes, Goose matched 1,979 and Chromium matched 1,867. The [historical
+table](docs/rendering-checks.tsv) follows 131 cases selected because
+Goose had trouble with them. The full comparison includes the other
+2,677 cases too. All Goose outcomes held steady since `5162d03`.
 
 - [Positioning](https://github.com/mewhhaha/goose-surf/issues/40) passed
   **274 of 274** files at `6f62365`. When a block interrupts an inline
@@ -104,9 +125,18 @@ errors and one timeout. The largest groups are print
 [#37](https://github.com/mewhhaha/goose-surf/issues/37), 11) and CSSOM,
 syntax and Typed OM ([#52](https://github.com/mewhhaha/goose-surf/issues/52), 5).
 
-Chromium 159 passed one of those 44 files in the same runner. In
-`tab-size-inheritance-001.html`, both engines put the square 50 px
-from the left edge of the text block. Puppeteer's Chromium used Liberation
+Chromium passed two of the 44 files in the full run. The canvas case
+`2d.text.draw.fontface.notinpage.html` failed in both browsers when
+run alone. It waits for `document.fonts.ready` before using a font for
+the first time. On loopback, both browsers missed the expected pixels
+on a cold load and matched all four after an explicit
+`await document.fonts.load('67px CanvasTest', 'AA')`. On a subsequent
+navigation without that explicit load, only Chromium matched all four.
+The [font issue](https://github.com/mewhhaha/goose-surf/issues/46)
+remains open in the case list.
+
+In the other case, `tab-size-inheritance-001.html`, both engines put
+the square 50 px from the left edge of the text block. Puppeteer's Chromium used Liberation
 Mono and placed it one pixel higher. Playwright's Chromium and Goose used
 Noto Sans Mono and matched on baseline, line height and tab advance at
 11 font sizes. All 44 files remain in the totals. A shared failure can
@@ -425,28 +455,23 @@ const samples = [16, 64, 128, 64, 128, 64, 128].map(n => {
 console.table(samples)
 ```
 
-To repeat the rendering selection with the Node host and the pinned
-[web platform test setup](#web-platform-baseline), run the following
-from the repository root.
+To repeat the [full comparison](docs/rendering-comparison.tsv), use the
+[pinned WPT setup](#web-platform-baseline) and set `CHROMIUM` to the
+reference executable. The runner reports a nonzero exit status for
+misses. Keep both result files, including all failures and timeouts.
 
 ```sh
-ONCE=1 WORKERS=5 TIMEOUT=31000 RESULTS="$PWD/out/rendering-checks.json" \
-  node test/wpt-suite.mjs --list \
+(
+export KS_HOST= ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+set -- \
   /html/canvas/element/text/ /html/canvas/element/fill-and-stroke-styles/ \
   /svg/ /css/CSS2/normal-flow/ /css/CSS2/tables/ /css/css-lists/ \
   /css/css-position/ /css/css-grid/ /css/css-text/ /css/css-ui/ \
   /css/css-break/ /css/css-borders/ /css/css-backgrounds/ \
   $(tail -n +2 docs/rendering-checks.tsv | cut -f1)
-```
-
-To compare the 131 tracked cases in the same runner, unset `KS_HOST` and
-specify a separate output file. This selection concentrates on previous
-Goose failures and cannot estimate overall browser compatibility.
-
-```sh
-ONCE=1 WORKERS=5 TIMEOUT=31000 CHROMIUM=/path/to/chrome-headless-shell \
-  RESULTS="$PWD/out/rendering-chromium.json" node test/wpt-suite.mjs --chromium --list \
-  $(tail -n +2 docs/rendering-checks.tsv | cut -f1)
+RESULTS="$PWD/out/rendering-chromium.json" node test/wpt-suite.mjs --chromium --list "$@"
+RESULTS="$PWD/out/rendering-checks.json" node test/wpt-suite.mjs --list "$@"
+)
 ```
 
 ### WebCodecs data objects
