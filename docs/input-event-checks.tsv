@@ -1,0 +1,10 @@
+path	d45d397 passed	d45d397 missed	c930beb passed	c930beb missed	c930beb fresh passed	c930beb fresh missed	Chromium 159 passed	Chromium 159 missed	Goose only missed	both missed	same failure message	tracker
+/input-events/input-events-get-target-ranges-backspace.tentative.html	128	41	129	40	129	40	80	89	0	40	22	#22
+/input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.html?Backspace,ol	297	19	299	17	299	17	230	86	0	17	11	#22
+/input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.html?Backspace,ul	297	19	299	17	299	17	230	86	0	17	11	#22
+/input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.html?Delete,ol	274	42	300	16	300	16	215	101	0	16	13	#22
+/input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.html?Delete,ul	274	42	300	16	300	16	215	101	0	16	13	#22
+/input-events/input-events-get-target-ranges-forwarddelete.tentative.html	138	38	140	36	140	36	85	91	0	36	19	#22
+/input-events/input-events-get-target-ranges-joining-dl-element-and-another-list.tentative.html?Backspace	132	12	132	12	132	12	120	24	0	12	12	#22
+/input-events/input-events-get-target-ranges-joining-dl-element-and-another-list.tentative.html?Delete	148	4	148	4	148	4	128	24	0	4	4	#22
+/input-events/input-events-typing.html	13	0	13	0	13	0	11	2	0	0	0	#22

@@ -1239,8 +1239,7 @@ expect one writable item to remain. Chromium 159 sometimes leaves the
 list unchanged instead. Goose follows the fixture. Cancel, undo and redo
 passed 16 checks on each host, including restoration of the original
 protected node. The typing file expects `input` on an empty editor,
-where Chromium emits only `beforeinput`. Goose follows the typing fixture
-and still sends an extra `input` at two plain paragraph boundaries.
+where Chromium emits only `beforeinput`. Goose follows the typing fixture.
 
 At `d45d397`, [Backspace and Delete](https://github.com/mewhhaha/goose-surf/issues/22)
 passed **1,701 of 1,918** input-event checks in both shared and fresh
@@ -1251,12 +1250,44 @@ Eight of nine files still failed. When the only selected list item
 is empty, the keyboard fixture expects Delete to remove the list.
 Chromium sometimes keeps the empty list.
 
-Both hosts matched Chromium 159 on **1,263 of 1,263** direct
-[editing comparisons](test/editing-keys.mjs) at `d45d397`. Two further checks compare
-Backspace and Delete to the pinned nested-list fixture. Both hosts
-kept the inner ordered list nested. Chromium moved its item into the
-previous ordered list and left an empty outer item. All three restored
-the original markup on undo.
+At `c930beb`, Goose passed **1,760 of 1,918** [input-event checks](docs/input-event-checks.tsv)
+in shared and fresh contexts. All 1,701 previous passes held.
+[Keyboard deletion](https://github.com/mewhhaha/goose-surf/issues/22)
+now outdents a lone empty list marker without consuming the following
+item. This recovered 56 checks. Two more passed when a key at a paragraph
+boundary stopped reporting an edit. Meta+Delete on Linux no longer
+removes text, which recovered one more.
+
+Eight of nine files still failed. Chromium 159 passed 1,314 assertions
+and missed all 158 that Goose missed. The messages matched on 105 of
+those. For example, when Delete starts just before a horizontal rule,
+the fixture targets the rule. Goose extends the range into the following
+text and Chromium ends it just before the rule.
+
+The [driver](test/wpt-testdriver.patch) at `774ff95` ends a click sequence
+on a non-modifier key. Previously it could turn separate clicks into a
+triple-click and select the whole paragraph across typing. Both browser
+runs used that fix. Rerunning the previous engine with the updated
+driver reproduced all nine files' pass counts and failed assertion names.
+
+Both hosts matched Chromium 159 on **1,327 of 1,327** direct
+[editing comparisons](test/editing-keys.mjs). The previous engine matched
+1,263 on the expanded suite. The 64 new cases cover keyboard shortcuts,
+caret placement, target ranges across inline formatting and undo.
+
+Six further checks use the pinned list expectations. Both hosts passed
+all six. Chromium moved the inner ordered item into the previous list in
+two cases. The other four check cancellation and history when Delete
+targets an empty nested marker. Chromium reported a different target
+range in all four, including when a listener canceled the edit.
+
+The wider run retained 235 passing files and 179,442 passing assertions
+across editing, ranges and selection. The packaged Linux browser passed
+303 of 304 Playwright feature checks. [Streaming compression](https://github.com/mewhhaha/goose-surf/issues/94)
+exceeded 15 seconds, including when run alone on both builds. With a
+longer diagnostic timeout it finished in 19.97 seconds on `d45d397` and
+21.75 seconds on `c930beb`. Those single trials do not establish a speed
+change. The timeout remains in the first-run result.
 
 ### Follow-up on alpha 2 platform failures
 
