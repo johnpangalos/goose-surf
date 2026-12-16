@@ -31,6 +31,18 @@ fn range_has(es: const Es&, x: FaceLink, cp: i64) -> bool {
     for k in x.n { if cp >= es.font_ranges[x.at + k * 2] && cp <= es.font_ranges[x.at + k * 2 + 1] { return true; } }
     return false;
 }
+// A missing figure, punctuation or narrow no-break space can be
+// synthesized from the current font instead of switching families.
+fn space_metric(cp: i64) -> i64 {
+    if cp == 0x2007 { return '0'; }
+    if cp == 0x2008 { return '.'; }
+    if cp == 0x202F { return 32; }
+    return 0;
+}
+fn can_make_space(es: Es&, face: i64, cp: i64) -> bool {
+    let metric = space_metric(cp);
+    return metric != 0 && face_gid(es, face, 32) != 0 && face_gid(es, face, metric) != 0;
+}
 // The face that shows a character.
 fn face_for(es: Es&, face: i64, cp: i64) -> i64 {
     if face < BUILTIN_FACES && (cp < 0x250 || !es.hosted) { return face; }
@@ -47,10 +59,10 @@ fn face_for(es: Es&, face: i64, cp: i64) -> i64 {
         if !range_has(es, x, cp) { continue; }
         if x.face < 0 { if !is_unseen(cp) { es.web_fonts[-2 - x.face].wanted = true; } continue; }
         if any < 0 { any = x.face; }
-        if face_gid(es, x.face, cp) != 0 { to = x.face; any = -1; break; }
+        if face_gid(es, x.face, cp) != 0 || (cp >= 0x2007 && can_make_space(es, x.face, cp)) { to = x.face; any = -1; break; }
     }
     if any >= 0 && is_unseen(cp) { to = any; }
-    if cp >= 0x250 && es.hosted && !is_unseen(cp) && !(cp >= 0xD800 && cp < 0xF900) && face_gid(es, to, cp) == 0 {
+    if cp >= 0x250 && es.hosted && !is_unseen(cp) && !(cp >= 0xD800 && cp < 0xF900) && face_gid(es, to, cp) == 0 && !can_make_space(es, to, cp) {
         let other = fallback_face(es, cp, face_kind(es, face));
         if other >= 0 { to = other; }
     }
@@ -85,6 +97,7 @@ fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i6
     }
     let shown = face_for(es, face, c);
     var g = face_gid(es, shown, c);
+    if g == 0 && can_make_space(es, shown, c) { return shown, face_gid(es, shown, 32), used, c; }
     var said = c;
     if es.faces[shown].subs_n > 0 { let to = glyph_swap(es, shown, g); if to != g { g = to; said = -1; } }
     if join && es.faces[shown].ligs_n > 0 {

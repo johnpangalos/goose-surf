@@ -183,7 +183,10 @@ fn face_gid(es: Es&, face: i64, cp: i64) -> i64 {
     let key = face * 0x200000 + cp;
     let hit = es.gids.get(key);
     if hit { return hit; }
-    let g = face_lookup(es, face, cp);
+    var g = face_lookup(es, face, cp);
+    // Keep the nonbreaking character for layout even when the font
+    // provides only the ordinary hyphen glyph.
+    if g == 0 && cp == 0x2011 { g = face_lookup(es, face, 0x2010); }
     es.gids.insert(key, g);
     return g;
 }
@@ -221,7 +224,7 @@ fn face_lookup(es: const Es&, face: i64, cp: i64) -> i64 {
 }
 // Characters that only say something about others.
 fn is_unseen(cp: i64) -> bool {
-    if cp < 0x200B { return cp == 0xAD || cp == 0x34F || cp == 0x61C; }
+    if cp < 0x200B { return cp == 0xAD || cp == 0x34F || cp == 0x61C || (cp >= 0x180B && cp <= 0x180F); }
     return cp <= 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF || cp >= 0xE0000;
 }
 struct AsciiFace { kern_at: i64 = 0, kern_n: i64 = 0, state: i64 = 0, lk0: i64 = 0, lk1: i64 = 0 }
@@ -291,6 +294,10 @@ fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
     if f.nhm > 0 {
         let g = face_gid(es, face, cp);
         if is_unseen(cp) { a = 0.0; }
+        else if g == 0 && can_make_space(es, face, cp) {
+            a = hmtx_adv(es, face, face_gid(es, face, space_metric(cp)));
+            if cp == 0x202F { a *= 0.5; }
+        }
         else if g == 0 && cp >= 0x1100 && cp != 0xA0 { a = 1.0; }
         else {
             a = hmtx_adv(es, face, g);

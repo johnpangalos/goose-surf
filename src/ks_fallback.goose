@@ -4,6 +4,7 @@ import ks_shape;
 import ks_page;
 import ks_image;
 import dictionary;
+import es_regex;
 
 // ------------------------------------------------------- fonts for characters
 // What the host says of a font: the face, or -1, and whether it's bold itself.
@@ -298,6 +299,18 @@ fn ideo_span(u: const u16[:], at: i64) -> i64 {
     if c < 0x2C00 || c >= 0xD83C && c <= 0xD83E { return emoji_span(u, at); }
     return 0;
 }
+// Reuse the Unicode ranges shipped for JS property escapes. Decode each
+// category on first use rather than looking it up for every character.
+var wrap_letters: i64[>..] = [];
+var wrap_numbers: i64[>..] = [];
+var wrap_marks: i64[>..] = [];
+fn wrap_mark(c: i64) -> bool {
+    return c >= 0x300 && (is_joined(c) || unicode_member(wrap_marks, "Mark", c));
+}
+fn keep_word_unit(c: i64) -> bool {
+    if c < 128 { return is_alpha_unit(c) || is_digit_unit(c); }
+    return unicode_member(wrap_letters, "Letter", c) || unicode_member(wrap_numbers, "Number", c) || wrap_mark(c);
+}
 // How many units at `at` are one character with what goes with it.
 fn char_span(u: const u16[:], at: i64) -> i64 {
     let e = emoji_span(u, at);
@@ -305,9 +318,9 @@ fn char_span(u: const u16[:], at: i64) -> i64 {
     let _c, n = char_at(u, at);
     var i = at + n;
     while i < u.len {
-        let d = u[i] as i64;
-        if !is_joined(d) { break; }
-        i += 1;
+        let d, count = char_at(u, i);
+        if !wrap_mark(d) { break; }
+        i += count;
     }
     return i - at;
 }

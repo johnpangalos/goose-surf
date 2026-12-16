@@ -1,8 +1,8 @@
-// Direct measurements for the Grid and Lists reftests. Keep the WPT
+// Direct measurements for the Grid, Lists and line-break reftests. Keep the WPT
 // results separate. Every test and reference loads unchanged over HTTP.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -17,11 +17,16 @@ const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 assert.equal(gitRev(root), loadManifest().revisions.wpt, 'Use the pinned WPT checkout');
 assert(process.env.CHROMIUM, 'Set CHROMIUM to the pinned headless shell');
 const lists = process.argv.includes('--lists');
-const cases = (await readFile(new URL('../docs/rendering-comparison.tsv', import.meta.url), 'utf8'))
+const lineBreak = process.argv.includes('--line-break');
+assert(!(lists && lineBreak), 'Choose one test group');
+const dir = '/css/css-text/line-break/';
+const cases = lineBreak
+  ? (await readdir(join(root, dir))).filter(n => /^line-break-anywhere.*\.html$/.test(n)).sort().map(n => [dir + n])
+  : (await readFile(new URL('../docs/rendering-comparison.tsv', import.meta.url), 'utf8'))
   .split('\n').map(line => line.split('\t'))
   .filter(([path, result]) => lists ? path.startsWith('/css/css-lists/') :
     path.startsWith('/css/css-grid/') && result === 'FAIL (reference)');
-assert.equal(cases.length, lists ? 184 : 8, 'Check the pinned selection');
+assert.equal(cases.length, lineBreak ? 42 : lists ? 184 : 8, 'Check the pinned selection');
 
 const files = new Map();
 async function include(path) {
@@ -46,7 +51,7 @@ for (const [path] of cases) {
   await include(ref);
   pairs.push([path, ref]);
 }
-assert.equal(pairs.length, lists ? 158 : 8, 'Check reference selection');
+assert.equal(pairs.length, lineBreak ? 42 : lists ? 158 : 8, 'Check reference selection');
 const types = {
   '.png':'image/png', '.gif':'image/gif',
   '.html':'text/html', '.xht':'application/xhtml+xml', '.css':'text/css', '.ttf':'font/ttf'
@@ -66,9 +71,29 @@ async function capture(browser, path) {
   try {
     const response = await page.goto('http://127.0.0.1:' + server.address().port + path);
     assert.equal(response.status(), 200, path);
-    const geometry = await page.evaluate(async lists => {
+    const geometry = await page.evaluate(async ({lists, lineBreak}) => {
       await document.fonts.ready;
       const rect = r => [r.x, r.y, r.width, r.height];
+      if (lineBreak) {
+        // Each test labels the wrapping sample. Compare its text across
+        // browsers even when the reference is just a solid rectangle.
+        const boxes = [], chars = [];
+        for (const el of document.querySelectorAll('#test, .test')) {
+          boxes.push(rect(el.getBoundingClientRect()));
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            let at = 0;
+            for (const c of n.data) {
+              range.setStart(n, at);
+              at += c.length;
+              range.setEnd(n, at);
+              chars.push([c, ...rect(range.getBoundingClientRect())]);
+            }
+          }
+        }
+        return {boxes, chars};
+      }
       if (lists) {
         // Compare the same DOM across engines. Reference pages can use a
         // different tree, and list markers have no element of their own.
@@ -87,7 +112,7 @@ async function capture(browser, path) {
         }
       }
       return {boxes, words};
-    }, lists);
+    }, {lists, lineBreak});
     const rgb = colors(await page.screenshot(), viewport.width, viewport.height);
     return {...geometry, rgb};
   } finally { await page.close(); }
@@ -126,7 +151,10 @@ try {
   goose = await chromium.connectOverCDP(endpoint);
   chrome = await chromium.launch({executablePath:process.env.CHROMIUM});
   assert.match(chrome.version(), /^159\.0\.8154\.6$/);
-  const rows = [lists
+  const rows = [lineBreak
+    ? ['path','gooseVsRefPx','chromiumVsRefPx','gooseVsChromiumPx',
+      'gooseVsChromiumTestBoxes','gooseVsChromiumCharacterRects']
+    : lists
     ? ['path', 'gooseVsRefPx', 'chromiumVsRefPx', 'gooseVsChromiumPx', 'gooseRefVsChromiumRefPx',
       'gooseVsChromiumBoxes', 'gooseRefVsChromiumRefBoxes']
     : ['path','gooseVsRefPx','gooseDiffBounds','chromiumVsRefPx','gooseVsChromiumPx',
@@ -137,6 +165,11 @@ try {
     const diff = pixels(a, ar);
     const chromeDiff = pixels(b, br).count;
     const direct = pixels(a, b).count;
+    if (lineBreak) {
+      assert(a.chars.length && b.chars.length, test);
+      rows.push([test, diff.count, chromeDiff, direct, matches(a.boxes, b.boxes), matches(a.chars, b.chars)]);
+      continue;
+    }
     if (lists) {
       rows.push([test, diff.count, chromeDiff, direct, pixels(ar, br).count,
         matches(a.boxes, b.boxes), matches(ar.boxes, br.boxes)]);

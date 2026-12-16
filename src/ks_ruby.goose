@@ -333,7 +333,9 @@ fn join_items(es: Es&, b: i64, mark: i64) -> bool {
         let q = item_edge(es, it, false);
         if p == 0 || q == 0 { continue; }
         var may = pr.brk || (p == '-' || p == 0x2010 || p == 0x2013 || p == 0x2014) && (pr.n > 1 || had_prev) && !is_digit_unit(q) && may_break(es, b, es.boxes[b].st, p, q);
-        if is_cjk(p) || is_cjk(q) { may = may_break(es, b, es.boxes[b].st, p, q); }
+        if is_cjk(p) || is_cjk(q) || space_ba(p) || (pr.brk && (space_ba(q) || space_gl(q))) {
+            may = may_break(es, b, es.boxes[pr.box].st, p, q);
+        }
         if pr.k == IT_WORD { es.items[a].brk = may; } else if !may { es.items[a].stuck |= 2; }
         if it.k == IT_ATOM && !may { es.items[j].stuck |= 1; }
     }

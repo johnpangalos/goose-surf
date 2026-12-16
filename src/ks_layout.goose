@@ -113,7 +113,9 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
     }
     let wb = es.cvals[v0 + X_WORD_BREAK];
     let ow = es.cvals[v0 + X_OVERFLOW_WRAP];
-    let wb_ok = wb.k == CV_KW && wb.s == W_NORMAL && ow.k == CV_KW && ow.s == W_NORMAL;
+    let lb = es.cvals[v0 + X_LINE_BREAK];
+    let wb_ok = wb.k == CV_KW && wb.s == W_NORMAL && ow.k == CV_KW && ow.s == W_NORMAL &&
+        !(lb.k == CV_KW && lb.s == W_ANYWHERE);
     if wb_ok { f = f | LF_WORD_BREAK_OK; }
     let disp = es.cvals[v0 + X_DISPLAY];
     let d = if disp.k == CV_KW { disp.s } else { -1 };
@@ -2188,6 +2190,13 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 if it.wrap { lo = max(lo, seg - tail); seg = soft; tail = 0.0; } else { seg += it.w; tail += it.w; }
                 continue;
             }
+            if hanging_separator(es, it) {
+                line += it.w;
+                hang += it.w;
+                if it.brk && it.wrap { lo = max(lo, seg - tail); seg = soft; tail = 0.0; }
+                else { seg += it.w; tail += it.w; }
+                continue;
+            }
             if it.k == IT_WORD || it.k == IT_ATOM { hang = 0.0; }
             if it.k == IT_ATOM {
                 var stuck = it.stuck;
@@ -2202,6 +2211,15 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 if it.wrap && stuck & 2 == 0 { lo = max(lo, seg); seg = soft; }
                 line += it.w; continue; }
             if it.k == IT_WORD { tail = 0.0; at_start = false; }
+            // In pre-wrap the preserved separator hangs at a soft break.
+            // It still advances the unwrapped line for max-content.
+            if it.k == IT_WORD && it.wrap && it.brk && it.n == 1 && es.ltext[it.s] == 32 &&
+                    s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) == W_PRE_WRAP {
+                lo = max(lo, seg);
+                seg = soft;
+                line += if it.tab > 0.0 { tab_advance(line, it.tab) } else { it.w };
+                continue;
+            }
             if it.tab > 0.0 {
                 seg += tab_advance(seg, it.tab);
                 line += tab_advance(line, it.tab);
@@ -2872,10 +2890,29 @@ const LB_MARK: i64[6] = [0x3005, 0x303B, 0x309D, 0x309E, 0x30FD, 0x30FE];
 const LB_DOT: i64[10] = [0x30FB, 0xFF1A, 0xFF1B, 0xFF65, 0x203C, 0x2047, 0x2048, 0x2049, 0xFF01, 0xFF1F];
 const LB_AFTER: i64[14] = [0xB0, 0x25, 0xA2, 0x2031, 0x2109, 0xFE6A, 0x20A7, 0x2030, 0x2032, 0x2033, 0x2035, 0x2103, 0xFF05, 0xFFE0];
 const LB_BEFORE: i64[9] = [0x24, 0x20AC, 0xA3, 0xA5, 0x2116, 0xFF04, 0xFFE1, 0xFFE5, 0x2035];
-// May a line end between two characters, one of them East Asian?
+// Unicode spaces with a break after them (BA) and nonbreaking spaces (GL).
+fn space_ba(c: i64) -> bool {
+    return c == 0x1680 || (c >= 0x2000 && c <= 0x200A && c != 0x2007) || c == 0x205F || c == 0x3000;
+}
+fn space_gl(c: i64) -> bool { return c == 0xA0 || c == 0x2007 || c == 0x202F; }
+// Non-ASCII separators hang even at a forced break under collapsing
+// white-space modes. Their advance still contributes inside a line.
+fn hanging_separator(es: const Es&, it: LItem) -> bool {
+    if it.k != IT_WORD || it.n != 1 || es.ltext[it.s] < 0x1680 || !space_ba(es.ltext[it.s] as i64) { return false; }
+    let ws = s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE);
+    return ws == W_NORMAL || ws == W_PRE_LINE || ws == W_NOWRAP;
+}
+// Shared by the text scanner and inline element boundaries.
 fn may_break(es: Es&, b: i64, st: i64, p: i64, c: i64) -> bool {
-    if in_list(p, LB_OPEN[..]) || in_list(c, LB_CLOSE[..]) { return false; }
     let how = s_kw(es, st, X_LINE_BREAK);
+    if how == W_ANYWHERE { return true; }
+    if p == 32 { return true; }
+    if space_gl(p) || space_gl(c) { return false; }
+    if s_kw(es, st, X_WORD_BREAK) == W_KEEP_ALL && keep_word_unit(p) && keep_word_unit(c) { return false; }
+    if space_ba(c) || (c == 32 && s_kw(es, st, X_WHITE_SPACE) == W_BREAK_SPACES) {
+        return space_ba(p) && s_kw(es, st, X_WHITE_SPACE) == W_BREAK_SPACES;
+    }
+    if in_list(p, LB_OPEN[..]) || in_list(c, LB_CLOSE[..]) { return false; }
     let loose = how == W_LOOSE;
     let small = in_list(c, LB_SMALL[..]) || (c >= 0x31F0 && c <= 0x31FF) || c == 0xFF70;
     if small { return how != W_STRICT; }
@@ -2969,6 +3006,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     var wsp = 0.0;
     var tt = W_NONE;
     var wb = W_NORMAL;
+    var anywhere = false;
     var any_break = false;
     if (fl & LF_PLAIN_TEXT) == 0 {
         ws = s_kw(es, st, X_WHITE_SPACE);
@@ -2980,12 +3018,16 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         tt = s_kw(es, st, X_TEXT_TRANSFORM);
         wb = s_kw(es, st, X_WORD_BREAK);
         let ow = s_kw(es, st, X_OVERFLOW_WRAP);
-        any_break = wrap && (wb == W_BREAK_ALL || wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
+        // Unlike overflow-wrap:break-word, anywhere and the legacy
+        // word-break:break-word contribute to min-content sizing.
+        anywhere = wrap && (s_kw(es, st, X_LINE_BREAK) == W_ANYWHERE ||
+            (cw < 0.0 && (wb == W_BREAK_WORD || ow == W_ANYWHERE)));
+        any_break = wrap && (anywhere || wb == W_BREAK_ALL || wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
     }
     let marker = es.boxes[b].anon && es.boxes[b].parent >= 0 && es.boxes[es.boxes[b].parent].anon && lb_mst(es, es.boxes[es.boxes[b].parent]) >= 0;
     if marker {
         ws = W_PRE; collapse = false; keep_nl = true; wrap = false;
-        any_break = false; tt = W_NONE;
+        anywhere = false; any_break = false; tt = W_NONE;
     }
     let face = if rm >= 0 { style_row_cache[rm].mface } else { style_face(es, st) };
     let fs = if rm >= 0 { style_row_cache[rm].fs } else { s_fs(es, st) };
@@ -3097,6 +3139,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         while i < s.len {
             let u = es.units[s.start + i] as i64;
             if is_css_space(u) { break; }
+            if i > st0 && u >= 0x1680 && space_ba(u) { break; }
             if u == 0xAD { shy = true; }
             if u >= 0x231A || ((u < 0x40 || u == 0xA9 || u == 0xAE) && i + 1 < s.len && (es.units[s.start + i + 1] as i64 == 0xFE0F || es.units[s.start + i + 1] as i64 == 0x20E3)) {
                 let ideo = ideo_span(es.units[s.start + i..s.start + s.len], 0);
@@ -3115,12 +3158,14 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
             es.ltext.push(o as u16);
             i += 1;
             if (u == '-' || u == 0x2010 || u == 0x2013 || u == 0x2014) && i < s.len && i - st0 > 1 && !is_digit_unit(es.units[s.start + i] as i64) { brk = true; break; }
-            if u == 0x200B { brk = true; break; }
+            if u == 0x200B || (u >= 0x1680 && space_ba(u)) { brk = true; break; }
         }
         if i < s.len && i > st0 {
             let p = es.units[s.start + i - 1] as i64;
             let q = es.units[s.start + i] as i64;
-            if !is_css_space(q) {
+            if is_css_space(q) {
+                if ws == W_BREAK_SPACES { brk = anywhere || space_ba(p); }
+            } else {
                 let q_ideo = q >= 0x231A || ((q < 0x40 || q == 0xA9 || q == 0xAE) && i + 1 < s.len && (es.units[s.start + i + 1] as i64 == 0xFE0F || es.units[s.start + i + 1] as i64 == 0x20E3));
                 if brk || is_cjk(p) || (q_ideo && ideo_span(es.units[s.start + i..s.start + s.len], 0) > 0) { brk = may_break(es, b, st, p, q); }
             }
@@ -3137,7 +3182,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
                 if j > start {
                     let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: st0 + start, dn: j - start,
                         w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: any_break && cw >= 0.0 };
-                    if any_break && wb == W_BREAK_ALL { split_word(es, part); }
+                    if any_break && (anywhere || wb == W_BREAK_ALL) { split_word(es, part, false); }
                     else { es.items.push(part); }
                 }
                 hyphen_item(es, b, at + j, st0 + j, 1);
@@ -3148,8 +3193,8 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
             let len = n - start;
             let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
                 w: line_width(es, orient, face, fs, sp, at + start, len),
-                brk: brk, wrap: wrap, emergency: any_break && cw >= 0.0 };
-            if any_break && wb == W_BREAK_ALL && len > 1 { split_word(es, item); }
+                brk: anywhere || brk, wrap: wrap, emergency: any_break && cw >= 0.0 };
+            if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
             else { es.items.push(item); }
         }
         es.il_ws = false;
@@ -3158,7 +3203,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     // immediately following it in the list item.
     if marker && s.len > 0 && is_css_space(es.units[s.start + s.len - 1] as i64) { es.il_ws = true; }
 }
-fn split_word(es: Es&, it: LItem) {
+fn split_word(es: Es&, it: LItem, fallback: bool) {
     let st = es.boxes[it.box].st;
     let face = style_face(es, st);
     let fs = s_fs(es, st);
@@ -3168,7 +3213,11 @@ fn split_word(es: Es&, it: LItem) {
     while k < it.n {
         let m = char_span(es.ltext[it.s..it.s + it.n], k);
         let w = line_width(es, orient, face, fs, sp, it.s + k, m);
-        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: true });
+        // break-all gives breaks inside words, but not before the first
+        // preserved space. An emergency break can still prevent overflow.
+        let original = k + m == it.n && it.brk;
+        let brk = fallback || original || k + m < it.n || s_kw(es, st, X_WHITE_SPACE) != W_BREAK_SPACES;
+        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && !original });
         k += m;
     }
 }
@@ -3194,7 +3243,7 @@ fn emergency_breaks(es: Es&, mark: i64, cw: f64) {
         if replace < end {
             for j in start..i+1 {
                 let part = es.items[j];
-                if split && part.emergency { split_word(es, part); }
+                if split && part.emergency { split_word(es, part, true); }
                 else { es.items.push(part); }
             }
         }
@@ -3480,6 +3529,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         if es.floats.len > es.fl_mark { let fl0, fr0 = float_band(es, y, lh, cw); l = fl0; r = fr0; }
         var x = indent;
         var bp: i64 = -1;
+        var fallback_bp: i64 = -1;
+        var separator_tail = false;
         var i = p;
         var content = false;     // something visible on the line
         var forced = false;
@@ -3551,14 +3602,23 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             // Preserved spaces hang together at the end of the line.
             // If a preceding collapsible space already overflowed, the
             // first ideographic space starts a new run on the next line.
-            if over && it.k == IT_WORD && it.wrap && it.n == 1 {
+            if it.k == IT_WORD && it.wrap && it.n == 1 {
                 let c = es.ltext[it.s] as i64;
-                if c == 32 && s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) == W_PRE_WRAP { over = false; }
-                if c == 0x3000 && s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) != W_BREAK_SPACES &&
-                        (x <= r - l + 0.02 || i > p && item_edge(es, es.items[i - 1], true) == 0x3000) { over = false; }
-            }
+                if c == 32 {
+                    if over && s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) == W_PRE_WRAP { over = false; }
+                } else {
+                    let separator = c >= 0x1680 && space_ba(c) && s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) != W_BREAK_SPACES;
+                    if separator && (x <= r - l + 0.02 || separator_tail) { over = false; }
+                    separator_tail = separator;
+                }
+            } else if it.k == IT_WORD || it.k == IT_ATOM { separator_tail = false; }
             if it.k == IT_CLOSE || it.k == IT_OPEN { over = false; }
-            if over && bp > p { i = bp; wrapped = true; break; }
+            // overflow-wrap only divides a word if no regular break
+            // could keep this line within the available width.
+            if over && (bp > p || fallback_bp > p) {
+                i = if bp > p { bp } else { fallback_bp };
+                wrapped = true; break;
+            }
             // The first piece of a word may fit beside a float while
             // the hyphen needed to end the line there does not.
             if !over && !content && (l > 0.0 || r < cw) && it.k == IT_WORD && i + 1 < end && es.items[i + 1].hyphen {
@@ -3574,11 +3634,16 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             i += 1;
             if it.k == IT_SPACE && it.wrap { bp = i; }
             // Keep closing edges with the content before a soft break.
-            if it.k == IT_CLOSE && bp == i - 1 { bp = i; }
+            if it.k == IT_CLOSE {
+                if bp == i - 1 { bp = i; }
+                if fallback_bp == i - 1 { fallback_bp = i; }
+            }
             if it.k == IT_ATOM && it.wrap && it.stuck & 2 == 0 { bp = i; }
             // Prefer a previous break if the extra hyphen would overflow.
             if it.k == IT_WORD && it.brk && it.wrap && (!it.hyphen ||
-                    (hyphen_lines as f64) < hyphen_limit && (bp <= p || x + it.m <= r - l + 0.02)) { bp = i; }
+                    (hyphen_lines as f64) < hyphen_limit && (bp <= p || x + it.m <= r - l + 0.02)) {
+                if it.fallback_break { fallback_bp = i; } else { bp = i; }
+            }
         }
         var e = i;
         let rewound = e <= p;
@@ -3630,11 +3695,12 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         // A preserved space at a soft wrap stays selectable outside the
         // aligned content. In an RTL paragraph it hangs on the left.
         var hanging = 0.0;
-        if wrapped && (rtl || align != W_LEFT) {
+        if rtl || align != W_LEFT {
             var j = e - 1;
             while j >= p {
                 let t = es.items[j];
-                if t.k == IT_WORD && t.n == 1 && es.ltext[t.s] == 32 && s_kw(es, es.boxes[t.box].st, X_WHITE_SPACE) == W_PRE_WRAP {
+                if hanging_separator(es, t) || (wrapped && t.k == IT_WORD && t.n == 1 &&
+                        (es.ltext[t.s] == 32 || space_ba(es.ltext[t.s] as i64)) && s_kw(es, es.boxes[t.box].st, X_WHITE_SPACE) == W_PRE_WRAP) {
                     hanging += t.w;
                 } else if t.k != IT_CLOSE && t.k != IT_OPEN && t.k != IT_SPACE && t.k != IT_ABS { break; }
                 j -= 1;
