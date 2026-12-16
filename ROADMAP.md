@@ -1242,7 +1242,7 @@ protected node. The typing file expects `input` on an empty editor,
 where Chromium emits only `beforeinput`. Goose follows the typing fixture
 and still sends an extra `input` at two plain paragraph boundaries.
 
-Both hosts matched Chromium on **1,197 of 1,197** direct
+At `ffcd8ea`, both hosts matched Chromium on **1,207 of 1,207** direct
 [editing comparisons](test/editing-keys.mjs). Two further checks compare
 Backspace and Delete to the pinned nested-list fixture. Both hosts
 kept the inner ordered list nested. Chromium moved its item into the
@@ -1510,26 +1510,46 @@ ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1 RESULTS=out/api.json \
 
 ### Editing, ranges and selection
 
-At `fbe09b0`, Goose passed **231 of 305 files**, including all 146
-expected upstream passes. The [editing results](docs/editing-checks.tsv)
+At `ffcd8ea`, Goose passed **231 of 305 files** on the first attempt,
+including all 146 expected upstream passes. The [editing results](docs/editing-checks.tsv)
 show each of the 142 editing files alongside Chromium 159 and link the
 remaining work to its tracker. These are development builds. The alpha 2
 release counts are unchanged.
 
 | Selection | Files passed | Assertions passed | Outstanding results |
 | --- | ---: | ---: | --- |
-| Editing | 77 / 142 | 100,993 / 101,383 | 65 failures |
+| Editing | 77 / 142 | 99,932 / 100,291 reported | 64 failures and 1 timeout |
 | DOM ranges | 36 / 36 | 44,351 / 44,351 | None |
 | Selection | 118 / 127 | 34,064 passed | 6 failures, 2 errors and 1 timeout |
 
-Editing rose from 58 passing files at `5957372`. Across the 141 files
-that finished previously, 727 more assertions passed and none stopped
-passing. The last multi-command file had timed out. It now completes
-under the same 1 GiB limit with 1,075 passes and 17 failures. Those 17
-count in the 390 remaining editing failures. The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
-covers 143 failed assertions in 25 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
+Editing rose from 58 passing files at `5957372`. The last multi-command
+file, `multitest.html?9001-last`, timed out at 31 seconds in the suite
+and again on its own. With a 90-second diagnostic deadline, the previous
+and current builds both returned 1,075 passes and the same 17 failures.
+The TSV keeps the first-run status and uses the diagnostic counts for
+that row. Including those assertions gives **101,007 of 101,383** passing.
+The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
+covers 129 failed assertions in 25 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
 covers 247 in 40.
 
+- At `ffcd8ea`, list markers follow the first block's direction. A selection
+  ending at the start of the next paragraph leaves that paragraph alone.
+  Protected inline content moves with its line. Across six ordered,
+  unordered and table-cell list files, Goose passed 3,879 of 3,938
+  assertions, up from 3,865 with no lost passes. Chromium 159 passed
+  3,098. The two sets of fixtures expect different values for the same
+  command. This accounts for 50 of Goose's 59 misses and 566 of
+  Chromium's 840. Ten new checks compare list direction, selection
+  boundaries, row state, undo and redo with Chromium on both hosts.
+- In a separate probe of 90 list edits, full matches with Chromium rose
+  from zero to 30. Markup matched in 40, up from ten. Undo and redo
+  restored the expected markup in all 90, up from 82. All 24 direction
+  checks using adjacent `div` elements matched. All 24 using paragraphs
+  differed. For two right-to-left paragraphs, Chromium kept the first
+  `p` around the list. Goose put `dir="rtl"` on each list item.
+  A shared way to find visible lines for selection and block commands
+  could also resolve nested list boundaries. It would affect more
+  commands than the focused list changes and needs broader testing.
 - At `fbe09b0`, 26 more formatting assertions passed. Subscript and
   superscript clear conflicting vertical alignment on selected text.
   Removing emphasis from part of a word preserves the original tags
@@ -1627,8 +1647,9 @@ covers 247 in 40.
 - List fixtures disagree about `queryCommandValue`. Across ordered,
   unordered and table-cell lists, 50 assertions expected boolean strings
   where Goose returned an empty string. Chromium returned boolean strings
-  in 566 assertions that expected an empty string. Each failure stays in
-  its browser's results.
+  in 566 assertions that expected an empty string. For example, before
+  converting plain text to an ordered list, Chromium reports `"false"`
+  and Goose reports `""`. Each failure stays in its browser's results.
 - The `fontSize` event fixture expects an input event for `15px`. In a
   direct check, Chromium accepted the numeric prefixes of `15px`, `2em`,
   `20pt` and `1.`. The font size fixtures require rejection of the last
@@ -1652,9 +1673,9 @@ covers 247 in 40.
   browsers returned true. The failure remains in the totals.
 - Chromium also missed all 65 outstanding editing files and returned the
   same file statuses on the nine outstanding selection cases. Comparing
-  failure names within each editing file, 110 of 390 failures were
+  failure names within each editing file, 98 of 376 failures were
   reported only by Goose, down from 462 of 809 at `ed2dc3f`. Both
-  browsers failed the other 280 assertions. The three text editor
+  browsers failed the other 278 assertions. The three text editor
   fixtures ran ten fewer assertions each in Chromium, so a missing
   failure there does not establish a pass.
 
@@ -2234,9 +2255,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `5b59874` the scripted 500-row page took **56.75 ms** and
-**26.15 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement and the record filter. See the [complete table](docs/benchmarks.md#chart-data)
+At `ffcd8ea` the scripted 500-row page took **101.15 ms** and
+**24.63 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **16 of 24 local tasks** and used the least
+memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -2335,13 +2356,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `5b59874` was measured on 2026-12-16.
+Goose Surf `ffcd8ea` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`d822f09`).
-The median one-minute system load before each task was 39.6 for Goose Surf and 37.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 55.5 for Goose Surf and 37.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 157 | 47.04 | 38.22 ms | 8.55 ms | 32.79 MiB |
+| Goose Surf | 138 | 37.87 | 48.80 ms | 9.47 ms | 32.31 MiB |
 | Chromium 159 | 178 | 59.94 | 23.94 ms | 5.75 ms | 182.54 MiB |
 | Kitesurf | 180 | 62.25 | 21.94 ms | 6.93 ms | 457.66 MiB |
 
@@ -2377,7 +2398,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `5b59874` includes the engine, native host,
+for each browser. Goose Surf `ffcd8ea` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.

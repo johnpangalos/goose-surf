@@ -1,4 +1,4 @@
-path	5957372	5957372 missed	fbe09b0	fbe09b0 passed	fbe09b0 missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
+path	5957372	5957372 missed	ffcd8ea	ffcd8ea passed	ffcd8ea missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
 /editing/event.html	FAIL	8	FAIL	172	8	FAIL	173	7	3	5	#64
 /editing/other/cloning-attributes-at-splitting-element.tentative.html	PASS	0	PASS	60	0	FAIL	53	7	0	0	-
 /editing/other/exec-command-with-text-editor.tentative.html?type=password	FAIL	4	FAIL	694	4	FAIL	632	56	2	2	#64
@@ -66,14 +66,14 @@ path	5957372	5957372 missed	fbe09b0	fbe09b0 passed	fbe09b0 missed	Chromium 159	C
 /editing/run/forwarddelete.html?7001-last	FAIL	30	FAIL	484	7	FAIL	470	21	6	1	#64
 /editing/run/hilitecolor.html	FAIL	5	FAIL	1217	1	FAIL	1022	196	0	1	#65
 /editing/run/indent.html	FAIL	6	FAIL	1323	6	FAIL	1258	71	3	3	#65
-/editing/run/insert-list-items-in-table-cell.html	FAIL	31	FAIL	84	28	FAIL	110	2	26	2	#64
+/editing/run/insert-list-items-in-table-cell.html	FAIL	31	FAIL	86	26	FAIL	110	2	24	2	#64
 /editing/run/inserthorizontalrule.html	FAIL	1	FAIL	1347	1	FAIL	1302	46	0	1	#64
 /editing/run/inserthtml.html	FAIL	23	FAIL	1556	9	FAIL	1504	61	0	9	#64
 /editing/run/insertimage.html	FAIL	20	FAIL	961	1	FAIL	945	17	0	1	#64
 /editing/run/insertlinebreak.html?1-1000	PASS	0	PASS	1000	0	FAIL	988	12	0	0	-
 /editing/run/insertlinebreak.html?1001-last	FAIL	14	FAIL	686	5	FAIL	677	14	0	5	#64
 /editing/run/insertorderedlist.html?1-1000	PASS	0	PASS	1000	0	FAIL	767	233	0	0	-
-/editing/run/insertorderedlist.html?1001-last	FAIL	40	FAIL	736	25	FAIL	600	161	21	4	#64
+/editing/run/insertorderedlist.html?1001-last	FAIL	40	FAIL	741	20	FAIL	600	161	17	3	#64
 /editing/run/insertparagraph.html?1-1000	PASS	0	PASS	1000	0	FAIL	962	38	0	0	-
 /editing/run/insertparagraph.html?1001-2000	FAIL	5	FAIL	999	1	FAIL	962	38	0	1	#64
 /editing/run/insertparagraph.html?2001-3000	PASS	0	PASS	1000	0	FAIL	974	26	0	0	-
@@ -87,7 +87,7 @@ path	5957372	5957372 missed	fbe09b0	fbe09b0 passed	fbe09b0 missed	Chromium 159	C
 /editing/run/inserttext.html?2001-last	FAIL	28	FAIL	1006	3	FAIL	990	19	0	3	#64
 /editing/run/insertunorderedlist.html?1-1000	FAIL	12	FAIL	998	2	FAIL	766	234	2	0	#64
 /editing/run/insertunorderedlist.html?1001-2000	FAIL	9	FAIL	995	5	FAIL	800	200	3	2	#64
-/editing/run/insertunorderedlist.html?2001-last	FAIL	14	FAIL	52	13	FAIL	55	10	11	2	#64
+/editing/run/insertunorderedlist.html?2001-last	FAIL	14	FAIL	59	6	FAIL	55	10	5	1	#64
 /editing/run/italic.html?1-1000	FAIL	3	FAIL	999	1	FAIL	840	160	0	1	#65
 /editing/run/italic.html?1001-2000	PASS	0	PASS	1000	0	FAIL	836	164	0	0	-
 /editing/run/italic.html?2001-last	PASS	0	PASS	73	0	FAIL	61	12	0	0	-
@@ -121,7 +121,7 @@ path	5957372	5957372 missed	fbe09b0	fbe09b0 passed	fbe09b0 missed	Chromium 159	C
 /editing/run/multitest.html?6001-7000	FAIL	30	FAIL	972	28	FAIL	913	87	0	28	#65
 /editing/run/multitest.html?7001-8000	FAIL	10	FAIL	993	7	FAIL	883	117	0	7	#65
 /editing/run/multitest.html?8001-9000	FAIL	23	FAIL	977	23	FAIL	959	41	1	22	#65
-/editing/run/multitest.html?9001-last	TIMEOUT	-	FAIL	1075	17	FAIL	1044	48	6	11	#65
+/editing/run/multitest.html?9001-last	TIMEOUT	-	TIMEOUT	1075	17	FAIL	1044	48	6	11	#65
 /editing/run/outdent.html?1-1000	FAIL	1	FAIL	999	1	FAIL	948	52	0	1	#65
 /editing/run/outdent.html?1001-2000	PASS	0	PASS	1000	0	FAIL	941	59	0	0	-
 /editing/run/outdent.html?2001-last	PASS	0	PASS	550	0	FAIL	516	34	0	0	-
