@@ -1,4 +1,4 @@
-path	5957372	5957372 missed	ec8908d	ec8908d passed	ec8908d missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
+path	5957372	5957372 missed	4bd10e1	4bd10e1 passed	4bd10e1 missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
 /editing/event.html	FAIL	8	FAIL	172	8	FAIL	173	7	3	5	#64
 /editing/other/cloning-attributes-at-splitting-element.tentative.html	PASS	0	PASS	60	0	FAIL	53	7	0	0	-
 /editing/other/exec-command-with-text-editor.tentative.html?type=password	FAIL	4	FAIL	694	4	FAIL	632	56	2	2	#64
@@ -73,7 +73,7 @@ path	5957372	5957372 missed	ec8908d	ec8908d passed	ec8908d missed	Chromium 159	C
 /editing/run/insertlinebreak.html?1-1000	PASS	0	PASS	1000	0	FAIL	988	12	0	0	-
 /editing/run/insertlinebreak.html?1001-last	FAIL	14	FAIL	677	14	FAIL	677	14	9	5	#64
 /editing/run/insertorderedlist.html?1-1000	PASS	0	PASS	1000	0	FAIL	767	233	0	0	-
-/editing/run/insertorderedlist.html?1001-last	FAIL	40	FAIL	721	40	FAIL	600	161	34	6	#64
+/editing/run/insertorderedlist.html?1001-last	FAIL	40	FAIL	731	30	FAIL	600	161	24	6	#64
 /editing/run/insertparagraph.html?1-1000	PASS	0	PASS	1000	0	FAIL	962	38	0	0	-
 /editing/run/insertparagraph.html?1001-2000	FAIL	5	FAIL	999	1	FAIL	962	38	0	1	#64
 /editing/run/insertparagraph.html?2001-3000	PASS	0	PASS	1000	0	FAIL	974	26	0	0	-
@@ -85,7 +85,7 @@ path	5957372	5957372 missed	ec8908d	ec8908d passed	ec8908d missed	Chromium 159	C
 /editing/run/inserttext.html?1-1000	FAIL	16	FAIL	998	2	FAIL	991	9	0	2	#64
 /editing/run/inserttext.html?1001-2000	FAIL	5	FAIL	997	3	FAIL	986	14	0	3	#64
 /editing/run/inserttext.html?2001-last	FAIL	28	FAIL	989	20	FAIL	990	19	11	9	#64
-/editing/run/insertunorderedlist.html?1-1000	FAIL	12	FAIL	988	12	FAIL	766	234	12	0	#64
+/editing/run/insertunorderedlist.html?1-1000	FAIL	12	FAIL	998	2	FAIL	766	234	2	0	#64
 /editing/run/insertunorderedlist.html?1001-2000	FAIL	9	FAIL	991	9	FAIL	800	200	6	3	#64
 /editing/run/insertunorderedlist.html?2001-last	FAIL	14	FAIL	51	14	FAIL	55	10	11	3	#64
 /editing/run/italic.html?1-1000	FAIL	3	FAIL	997	3	FAIL	840	160	2	1	#65
