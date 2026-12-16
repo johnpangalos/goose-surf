@@ -1,4 +1,4 @@
-path	ecadaf5 native	9d7a100 native	Chromium 159	tracker
+path	9d7a100 native	b45a258 native	Chromium 159	tracker
 /css/cssom-view/GetBoundingRect.html	PASS	PASS	PASS	-
 /css/cssom-view/cssom-getBoundingClientRect-001.html	PASS	PASS	PASS	-
 /css/cssom-view/cssom-getBoundingClientRect-002.html	PASS	PASS	PASS	-
@@ -10,7 +10,7 @@ path	ecadaf5 native	9d7a100 native	Chromium 159	tracker
 /css/cssom-view/getBoundingClientRect-empty-inline.html	PASS	PASS	PASS	-
 /css/cssom-view/getBoundingClientRect-newline.html	PASS	PASS	PASS	-
 /css/cssom-view/getBoundingClientRect-scroll.html	PASS	PASS	PASS	-
-/css/cssom-view/getBoundingClientRect-shy.html	FAIL	PASS	PASS	-
+/css/cssom-view/getBoundingClientRect-shy.html	PASS	PASS	PASS	-
 /css/cssom-view/getBoundingClientRect-svg.html	PASS	PASS	PASS	-
 /css/cssom-view/getBoundingClientRect-zoom.html	PASS	PASS	PASS	-
 /css/cssom-view/getClientRects-br-htb-ltr.html	PASS	PASS	PASS	-
@@ -24,7 +24,7 @@ path	ecadaf5 native	9d7a100 native	Chromium 159	tracker
 /css/cssom-view/getClientRects-inline-with-block-child.html	PASS	PASS	PASS	-
 /css/cssom-view/getClientRects-zoom.html	PASS	PASS	PASS	-
 /css/cssom-view/range-bounding-client-rect-rtl-ligature-split.html	PASS	PASS	PASS	-
-/css/cssom-view/range-bounding-client-rect-with-display-contents.html	FAIL	PASS	PASS	-
+/css/cssom-view/range-bounding-client-rect-with-display-contents.html	PASS	PASS	PASS	-
 /css/cssom-view/range-bounding-client-rect-with-nested-text.html	PASS	PASS	PASS	-
 /css/cssom-view/range-bounding-client-rect-with-shadow-dom.html	PASS	PASS	PASS	-
 /css/cssom-view/range-client-rects-surrogate-indexing.html	PASS	PASS	PASS	-
