@@ -102,7 +102,48 @@ async function check(browser) {
       }
       return rows;
     });
-    return results.concat(atoms);
+    // Exercise a second edit at the caret left by the first command.
+    const formatting = await page.evaluate(() => {
+      const field = document.createElement('div');
+      field.contentEditable = 'true';
+      document.body.appendChild(field);
+      field.focus();
+      const rows = [];
+      const sel = getSelection();
+      function run(label, command, argument = '') {
+        const ok = document.execCommand(command, false, argument);
+        const selected = sel.toString();
+        const typed = document.execCommand('insertText', false, 'Z');
+        rows.push({ label, command, ok, selected, typed, html: field.innerHTML });
+      }
+      for (const prefix of ['', '<img>']) {
+        for (const command of ['delete', 'forwardDelete', 'insertParagraph', 'insertLineBreak', 'insertText']) {
+          for (const length of [2, 3]) {
+            field.innerHTML = '<div>abc<b><i>' + prefix + 'def</i></b>ghi</div>';
+            sel.setBaseAndExtent(field.firstChild.firstChild, 3, field.querySelector('i').lastChild, length);
+            run([prefix, length], command, command === 'insertText' ? 'Q' : '');
+          }
+        }
+      }
+      for (const [command, attr, argument] of [
+        ['fontSize', 'size="2"', '5'], ['foreColor', 'color="red"', '#0000ff'],
+        ['fontName', 'face="monospace"', 'sans-serif'],
+      ]) {
+        for (const [start, end] of [[0, 3], [3, 6], [6, 9]]) {
+          field.innerHTML = '<font ' + attr + '>abcdefghi</font>';
+          const text = field.firstChild.firstChild;
+          sel.setBaseAndExtent(text, start, text, end);
+          run([attr, start, end], command, argument);
+        }
+      }
+      for (const text of ['https://example.org', 'name@example.org']) {
+        field.textContent = text;
+        sel.collapse(field.firstChild, text.length);
+        run(text, 'insertText', ' ');
+      }
+      return rows;
+    });
+    return results.concat(atoms, formatting);
   } finally { await browser.close(); }
 }
 

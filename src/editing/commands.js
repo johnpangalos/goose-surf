@@ -1218,7 +1218,7 @@ function getActiveRange() {
 // so no one can access anything except via the provided functions, since
 // otherwise callers might mistakenly use outdated overrides (if the selection
 // has changed).
-var getStateOverride, setStateOverride, unsetStateOverride,
+var overrideStates, getStateOverride, setStateOverride, unsetStateOverride,
     getValueOverride, setValueOverride, unsetValueOverride;
 (function() {
     var stateOverrides = {};
@@ -1238,6 +1238,12 @@ var getStateOverride, setStateOverride, unsetStateOverride,
         }
     }
 
+    overrideStates = function() {
+        resetOverrides();
+        return Object.keys(stateOverrides).reverse().map(function(key) {
+            return [key, stateOverrides[key]];
+        });
+    };
     getStateOverride = function(command) {
         resetOverrides();
         return stateOverrides[command];
@@ -2813,6 +2819,11 @@ function pushDownValues(node, command, newValue) {
 //@{
 
 function forceValue(node, command, newValue, strikeTag) {
+    // The placeholder in an empty paragraph has no text to resize.
+    if (command == "fontsize" && isHtmlElement(node, "br") && isCollapsedBlockProp(node)) {
+        return;
+    }
+
     // "If node's parent is null, abort this algorithm."
     if (!node.parentNode) {
         return;
@@ -3003,7 +3014,12 @@ function forceValue(node, command, newValue, strikeTag) {
         newParent = node.ownerDocument.createElement("span");
     }
 
-    // "Insert new parent in node's parent before node."
+    // Color, family and size can share a single legacy font element.
+    if (isHtmlElement(newParent, "font") && isHtmlElement(node, "font") && isModifiableElement(node)) {
+        var attr = newParent.attributes[0];
+        node.setAttribute(attr.name, attr.value);
+        return;
+    }
     node.parentNode.insertBefore(newParent, node);
 
     // "If the effective command value of command for new parent is not loosely
@@ -3042,7 +3058,7 @@ function forceValue(node, command, newValue, strikeTag) {
     // "If node is an Element and the effective command value of command for
     // node is not loosely equivalent to new value:"
     if (node.nodeType == Node.ELEMENT_NODE
-    && !areEquivalentValues(command, getEffectiveCommandValue(node, command), newValue)) {
+    && !areLooselyEquivalentValues(command, getEffectiveCommandValue(node, command), newValue)) {
         // "Insert node into the parent of new parent before new parent,
         // preserving ranges."
         movePreservingRanges(node, newParent.parentNode, getNodeIndex(newParent));
@@ -3167,6 +3183,36 @@ function setSelectionValue(command, newValue) {
         getSelection().addRange(activeRange);
     }
 
+    // A partially selected run needs siblings for the old and new styles.
+    // Isolate only participating children and preserve the original element
+    // and its attributes on the unselected sides.
+    if (command == "fontsize" || command == "fontname" || command == "forecolor") {
+        var selected = getAllEffectivelyContainedNodes(getActiveRange(), isEditable);
+        for (var i = 0; i < selected.length; i++) {
+            var n = selected[i], parent = n.parentNode;
+            if (!isHtmlElement(parent, ["font", "span"]) || !isEditable(parent)
+            || !isModifiableElement(parent) || !isInlineNode(parent)
+            || getSpecifiedCommandValue(parent, command) === null
+            || isEffectivelyContained(parent, getActiveRange())
+            || areLooselyEquivalentValues(command, getEffectiveCommandValue(parent, command), newValue)
+            || areLooselyEquivalentValues(command, getEffectiveCommandValue(parent.parentNode, command), newValue)) continue;
+            var last = n;
+            while (last.nextSibling && isEffectivelyContained(last.nextSibling, getActiveRange())) {
+                last = last.nextSibling;
+            }
+            if (n.previousSibling) {
+                var before = parent.cloneNode(false);
+                parent.parentNode.insertBefore(before, parent);
+                while (n.previousSibling) movePreservingRanges(parent.firstChild, before, before.childNodes.length);
+            }
+            if (last.nextSibling) {
+                var after = parent.cloneNode(false);
+                parent.parentNode.insertBefore(after, parent.nextSibling);
+                while (last.nextSibling) movePreservingRanges(parent.lastChild, after, 0);
+            }
+        }
+    }
+
     // "Let element list be all editable Elements effectively contained in the
     // active range.
     //
@@ -3186,6 +3232,10 @@ function setSelectionValue(command, newValue) {
         pushDownValues(node, command, newValue);
 
         // "If node is an allowed child of span, force the value of node."
+        // Do not introduce a wrapper between a flex or grid container
+        // and its item. The walk visits the item's contents separately.
+        if (node.nodeType == Node.ELEMENT_NODE && isBlockNode(node)
+        && /^(inline-)?(flex|grid)$/.test(getComputedStyle(node.parentNode).display)) return;
         if (isAllowedChild(node, "span")) {
             forceValue(node, command, newValue, "strike");
         }
@@ -4481,22 +4531,10 @@ function recordCurrentOverrides() {
         overrides.push(["createlink", getValueOverride("createlink")]);
     }
 
-    // "For each command in the list "bold", "italic", "strikethrough",
-    // "subscript", "superscript", "underline", in order: if there is a state
-    // override for command, add (command, command's state override) to
-    // overrides."
-    ["bold", "italic", "strikethrough", "subscript", "superscript",
-    "underline"].forEach(function(command) {
-        if (getStateOverride(command) !== undefined) {
-            overrides.push([command, getStateOverride(command)]);
-        }
-    });
-
-    // "For each command in the list "fontName", "fontSize", "foreColor",
-    // "hiliteColor", in order: if there is a value override for command, add
-    // (command, command's value override) to overrides."
-    ["fontname", "fontsize", "forecolor",
-    "hilitecolor"].forEach(function(command) {
+    // Each successive inline command wraps the previous one. Restore
+    // innermost styles first, then apply font properties around them.
+    overrides = overrides.concat(overrideStates());
+    ["hilitecolor", "fontsize", "fontname", "forecolor"].forEach(function(command) {
         if (getValueOverride(command) !== undefined) {
             overrides.push([command, getValueOverride(command)]);
         }
@@ -4506,20 +4544,9 @@ function recordCurrentOverrides() {
     return overrides;
 }
 
-function recordCurrentStatesAndValues() {
-    // "Let overrides be a list of (string, string or boolean) ordered pairs,
-    // initially empty."
+function recordCurrentStatesAndValues(node) {
     var overrides = [];
-
-    // "Let node be the first formattable node effectively contained in the
-    // active range, or null if there is none."
-    var node = getAllEffectivelyContainedNodes(getActiveRange())
-        .filter(isFormattableNode)[0];
-
-    // "If node is null, return overrides."
-    if (!node) {
-        return overrides;
-    }
+    if (!node) return overrides;
 
     // "Add ("createLink", node's effective command value for "createLink") to
     // overrides."
@@ -4789,8 +4816,15 @@ function deleteSelection(flags) {
         endBlock = null;
     }
 
-    // "Record current states and values, and let overrides be the result."
-    var overrides = recordCurrentStatesAndValues();
+    // At a run boundary Delete keeps the upstream caret. Typing can
+    // replace the leading text of the run without recreating its styles.
+    var first = getAllEffectivelyContainedNodes(getActiveRange(), isFormattableNode)[0];
+    var image = isHtmlElement(first, "img");
+    var partial = endNode.nodeType == Node.TEXT_NODE && endOffset < endNode.length
+        && (first == endNode || image) && startNode != endNode;
+    var upstream = image || (partial && (stripWrappers || flags.breakLine));
+    var overrides = upstream ? [] : recordCurrentStatesAndValues(first);
+    if (image) stripWrappers = true;
 
     // "If start node and end node are the same, and start node is an editable
     // Text node:"
@@ -4919,6 +4953,20 @@ function deleteSelection(flags) {
                 getSelection().collapseToEnd();
             }
             getActiveRange().collapse(false);
+        }
+
+        if (startBlock && startBlock == endBlock && upstream) {
+            var edge = getFirstEquivalentPoint(getActiveRange().startContainer, getActiveRange().startOffset);
+            if (inSameEditingHost(startBlock, edge[0])) {
+                getSelection().collapse(edge[0], edge[1]);
+                getActiveRange().setStart(edge[0], edge[1]);
+                getActiveRange().collapse(true);
+            }
+        } else if (partial && flags.typeText && endNode.isConnected && startBlock == endBlock
+        && inSameEditingHost(endNode, getActiveRange().startContainer)) {
+            getSelection().collapse(endNode, 0);
+            getActiveRange().setStart(endNode, 0);
+            getActiveRange().collapse(true);
         }
 
         // "Restore states and values from overrides."
@@ -6238,112 +6286,6 @@ function justifySelection(alignment) {
 
 
 //@}
-///// Automatic linking /////
-//@{
-// "An autolinkable URL is a string of the following form:"
-var autolinkableUrlRegexp =
-    // "Either a string matching the scheme pattern from RFC 3986 section 3.1
-    // followed by the literal string ://, or the literal string mailto:;
-    // followed by"
-    //
-    // From the RFC: scheme      = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )
-    "([a-zA-Z][a-zA-Z0-9+.-]*://|mailto:)"
-    // "Zero or more characters other than space characters; followed by"
-    + "[^ \t\n\f\r]*"
-    // "A character that is not one of the ASCII characters !"'(),-.:;<>[]`{}."
-    + "[^!\"'(),\\-.:;<>[\\]`{}]";
-
-// "A valid e-mail address is a string that matches the ABNF production 1*(
-// atext / "." ) "@" ldh-str *( "." ldh-str ) where atext is defined in RFC
-// 5322 section 3.2.3, and ldh-str is defined in RFC 1034 section 3.5."
-//
-// atext: ALPHA / DIGIT / "!" / "#" / "$" / "%" / "&" / "'" / "*" / "+" / "-" /
-// "/" / "=" / "?" / "^" / "_" / "`" / "{" / "|" / "}" / "~"
-//
-//<ldh-str> ::= <let-dig-hyp> | <let-dig-hyp> <ldh-str>
-//<let-dig-hyp> ::= <let-dig> | "-"
-//<let-dig> ::= <letter> | <digit>
-var validEmailRegexp =
-    "[a-zA-Z0-9!#$%&'*+\\-/=?^_`{|}~.]+@[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*";
-
-function autolink(node, endOffset) {
-    // "While (node, end offset)'s previous equivalent point is not null, set
-    // it to its previous equivalent point."
-    while (getPreviousEquivalentPoint(node, endOffset)) {
-        var prev = getPreviousEquivalentPoint(node, endOffset);
-        node = prev[0];
-        endOffset = prev[1];
-    }
-
-    // "If node is not a Text node, or has an a ancestor, do nothing and abort
-    // these steps."
-    if (node.nodeType != Node.TEXT_NODE
-    || getAncestors(node).some(function(ancestor) { return isHtmlElement(ancestor, "a") })) {
-        return;
-    }
-
-    // "Let search be the largest substring of node's data whose end is end
-    // offset and that contains no space characters."
-    var search = /[^ \t\n\f\r]*$/.exec(node.substringData(0, endOffset))[0];
-
-    // "If some substring of search is an autolinkable URL:"
-    if (new RegExp(autolinkableUrlRegexp).test(search)) {
-        // "While there is no substring of node's data ending at end offset
-        // that is an autolinkable URL, decrement end offset."
-        while (!(new RegExp(autolinkableUrlRegexp + "$").test(node.substringData(0, endOffset)))) {
-            endOffset--;
-        }
-
-        // "Let start offset be the start index of the longest substring of
-        // node's data that is an autolinkable URL ending at end offset."
-        var startOffset = new RegExp(autolinkableUrlRegexp + "$").exec(node.substringData(0, endOffset)).index;
-
-        // "Let href be the substring of node's data starting at start offset
-        // and ending at end offset."
-        var href = node.substringData(startOffset, endOffset - startOffset);
-
-    // "Otherwise, if some substring of search is a valid e-mail address:"
-    } else if (new RegExp(validEmailRegexp).test(search)) {
-        // "While there is no substring of node's data ending at end offset
-        // that is a valid e-mail address, decrement end offset."
-        while (!(new RegExp(validEmailRegexp + "$").test(node.substringData(0, endOffset)))) {
-            endOffset--;
-        }
-
-        // "Let start offset be the start index of the longest substring of
-        // node's data that is a valid e-mail address ending at end offset."
-        var startOffset = new RegExp(validEmailRegexp + "$").exec(node.substringData(0, endOffset)).index;
-
-        // "Let href be "mailto:" concatenated with the substring of node's
-        // data starting at start offset and ending at end offset."
-        var href = "mailto:" + node.substringData(startOffset, endOffset - startOffset);
-
-    // "Otherwise, do nothing and abort these steps."
-    } else {
-        return;
-    }
-
-    // "Let original range be the active range."
-    var originalRange = getActiveRange();
-
-    // "Create a new range with start (node, start offset) and end (node, end
-    // offset), and set the context object's selection's range to it."
-    var newRange = document.createRange();
-    newRange.setStart(node, startOffset);
-    newRange.setEnd(node, endOffset);
-    getSelection().removeAllRanges();
-    getSelection().addRange(newRange);
-    globalRange = newRange;
-
-    // "Take the action for "createLink", with value equal to href."
-    commands.createlink.action(href);
-
-    // "Set the context object's selection's range to original range."
-    getSelection().removeAllRanges();
-    getSelection().addRange(originalRange);
-    globalRange = originalRange;
-}
-//@}
 ///// The delete command /////
 //@{
 // A control or a noneditable subtree is one unit of its outer editor.
@@ -7565,7 +7507,7 @@ commands.insertlinebreak = {
     preservesOverrides: true,
     action: function(value) {
         // "Delete the selection, with strip wrappers false."
-        deleteSelection({stripWrappers: false});
+        deleteSelection({stripWrappers: false, breakLine: true});
 
         // "If the active range's start node is neither editable nor an editing
         // host, return true."
@@ -8221,7 +8163,7 @@ commands.insertparagraph = {
 commands.inserttext = {
     action: function(value) {
         // "Delete the selection, with strip wrappers false."
-        deleteSelection({stripWrappers: false});
+        deleteSelection({stripWrappers: false, typeText: true});
 
         // "If the active range's start node is neither editable nor an editing
         // host, return true."
@@ -8347,11 +8289,6 @@ commands.inserttext = {
         // "Canonicalize whitespace at the active range's end, with fix
         // collapsed space false."
         canonicalizeWhitespace(getActiveRange().endContainer, getActiveRange().endOffset, false);
-
-        // "If value is a space character, autolink the active range's start."
-        if (/^[ \t\n\f\r]$/.test(value)) {
-            autolink(getActiveRange().startContainer, getActiveRange().startOffset);
-        }
 
         // "Call collapseToEnd() on the context object's Selection."
         //
@@ -8902,8 +8839,36 @@ commandNames.forEach(function(command) {
 
         commands[command].action = function(value) {
             var overrides = recordCurrentOverrides();
+            var tail = null;
+            if ((command == "insertparagraph" || command == "insertlinebreak") && !getActiveRange().collapsed) {
+                var text = getAllEffectivelyContainedNodes(getActiveRange(), isFormattableNode)[0];
+                var end = getActiveRange().endContainer;
+                if (end != getActiveRange().startContainer && end.nodeType == Node.TEXT_NODE
+                && getActiveRange().endOffset < end.length
+                && (end == text || isHtmlElement(text, "img")) && isModifiableElement(end.parentNode)) {
+                    tail = end;
+                } else if (text && text.nodeType == Node.TEXT_NODE && isInlineNode(text.parentNode)) {
+                    // Carry inline styles to the new line. Formatting from a
+                    // block (for example a heading) ends with the block.
+                    var styles = [];
+                    for (var el = text.parentNode; isEditable(el) && isInlineNode(el); el = el.parentNode) {
+                        ["bold", "italic", "strikethrough", "subscript", "superscript", "underline"].forEach(function(key) {
+                            var value = getSpecifiedCommandValue(el, key);
+                            if (value !== null && commands[key].inlineCommandActivatedValues.indexOf(value) != -1) {
+                                styles.unshift([key, true]);
+                            }
+                        });
+                    }
+                    overrides = styles.concat(overrides);
+                }
+            }
             var ret = oldAction(value);
             if (getActiveRange().collapsed) {
+                if (tail && tail.isConnected && inSameEditingHost(tail, getActiveRange().startContainer)) {
+                    getSelection().collapse(tail, 0);
+                    getActiveRange().setStart(tail, 0);
+                    getActiveRange().collapse(true);
+                }
                 restoreStatesAndValues(overrides);
             }
             return ret;
