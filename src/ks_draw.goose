@@ -1214,7 +1214,7 @@ fn draw_text_background(es: Es&, b: i64, s: const Shape&, r: Rect, color: i64) {
 }
 // The images of box b's background, the last first. Their places are of box
 // `from`, at the rectangle r.
-fn draw_layers(es: Es&, b: i64, from: i64, s: const Shape&, r: Rect, canvas: bool) {
+recursive fn draw_layers(es: Es&, b: i64, from: i64, s: const Shape&, r: Rect, canvas: bool) {
     let st = es.boxes[b].st;
     var k = list_len(es, st, X_BACKGROUND_IMAGE) - 1;
     while k >= 0 {
@@ -2460,6 +2460,13 @@ fn layer_ink(src: const u8[:], w: i64, h: i64) -> i64[4] {
     }
     return [x0, y0, x1, y1];
 }
+// A propagated canvas background participates in the root element's
+// opacity and filter. Its bounds extend beyond the root's border box.
+fn canvas_in_effects(es: Es&) -> bool {
+    if es.root_box < 0 { return false; }
+    let st = es.boxes[es.root_box].st;
+    return has_effects(es, st) && (s_num(es, st, X_OPACITY, 1.0) < 1.0 || s_kw(es, st, X_FILTER) != W_NONE);
+}
 // Paint items lo..hi, all there is of box b, as one picture with its effects.
 recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
     paint_effects_opacity(es, b, lo, hi, s_num(es, es.boxes[b].st, X_OPACITY, 1.0), true);
@@ -2468,7 +2475,12 @@ recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f
     let q = es.boxes[b];
     let st = q.st;
     if opacity <= 0.0 { return; }
-    let x0, y0, x1, y1 = items_bounds(es, lo, hi, lb_tf(es, q));
+    let canvas = b == es.root_box && es.canvas_box >= 0 && canvas_in_effects(es);
+    var x0, y0, x1, y1 = items_bounds(es, lo, hi, lb_tf(es, q));
+    if canvas {
+        x0 = es.p_x; y0 = es.p_y;
+        x1 = x0 + (es.pw as f64) / es.p_s; y1 = y0 + (es.ph as f64) / es.p_s;
+    }
     if x1 <= x0 || y1 <= y0 { return; }
     flt_of(es, b, lo, hi);
     let reach = filter_reach(es, st, X_FILTER);
@@ -2496,7 +2508,7 @@ recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f
     var immediate_new = false;
     var keep = false;
     var revision: i64 = -1;
-    if bytes <= 524288 && !(lb_tf(es, q) >= 0 && es.in_layer) &&
+    if !canvas && bytes <= 524288 && !(lb_tf(es, q) >= 0 && es.in_layer) &&
        (!es.in_layer || es.in_replace > 0 || es.raster_motion.contains(node)) &&
        !filter_has_url(es, st, X_FILTER) && local_clip_path(es, st) && local_mask(es, st) {
         revision = raster_revision(es, b, lo, hi, !es.in_layer || es.in_replace > 0);
@@ -2552,6 +2564,14 @@ recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f
         return;
     }
     let v = layer_open(es, dx, dy, w, h);
+    if canvas {
+        let cst = es.boxes[es.canvas_box].st;
+        let all = Shape { x0: 0.0, y0: 0.0, x1: w as f64, y1: h as f64 };
+        fill_rect(es, 0.0, 0.0, all.x1, all.y1, s_color(es, cst, X_BACKGROUND_COLOR), 1.0);
+        if sv(es, cst, X_BACKGROUND_IMAGE).k == CV_STR {
+            draw_layers(es, es.canvas_box, b, all, Rect { x: q.ax, y: q.ay, w: q.w, h: q.h }, true);
+        }
+    }
     let base_was = es.clip_base;
     if more > 0 { es.clip_base = max(q.clip, 0); }
     if replace >= 0 || resize_slot >= 0 || probe_changed { es.in_replace += 1; }

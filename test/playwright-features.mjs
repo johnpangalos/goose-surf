@@ -1189,6 +1189,25 @@ T.svgImageSubresources = async ({page}) => {
   assert.deepEqual(requests,['index','picture.svg']);
 };
 
+T.rootEffects = async ({page}) => {
+  await page.setViewportSize({width:160,height:100});
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;background:#123456}
+    div{width:24px;height:24px;background:#ff0000}
+  </style><div></div>`);
+  // Sample a child and the propagated canvas well below the root box.
+  const sample = async style => {
+    await page.evaluate(style => document.documentElement.style.cssText = style,style);
+    const pixels = colors(await page.screenshot(),160,100);
+    return [[5,5],[150,90]].map(([x,y])=>pixels.readUIntBE(3*(160*y+x),3));
+  };
+  assert.deepEqual(await sample(''),[0xff0000,0x123456]);
+  assert.deepEqual(await sample('filter:invert(1)'),[0x00ffff,0xedcba9]);
+  assert.deepEqual(await sample('background:black;filter:invert(1)'),[0x00ffff,0xffffff]);
+  assert.deepEqual(await sample('opacity:0'),[0xffffff,0xffffff]);
+  assert.deepEqual(await sample(''),[0xff0000,0x123456]);
+};
+
 T.svgViewportPan = async ({page}) => {
   await page.setViewportSize({width:200,height:200});
   await page.setContent(`<!doctype html><style>body{margin:0}</style>

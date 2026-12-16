@@ -5134,12 +5134,14 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     var bg = (es.under << 24) | (es.under << 16) | (es.under << 8) | 255;
     let under = es.under as f64;
     es.canvas_box = -1;
+    var grouped = false;
     if es.root_box >= 0 {
         let c = canvas_source(es);
         let col = s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR);
         if sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k == CV_STR { es.canvas_box = c; }
-        if (col & 255) > 0 {
-            es.canvas_box = c;
+        if (col & 255) > 0 { es.canvas_box = c; }
+        grouped = es.canvas_box >= 0 && canvas_in_effects(es);
+        if !grouped && (col & 255) > 0 {
             let a = ((col & 255) as f64) / 255.0;
             var out_: i64 = 0;
             for s in 3 { let v = ((col >> (24 - s * 8)) & 255) as f64; out_ = out_ * 256 + ((under + (v - under) * a + 0.5) as! i64); }
@@ -5159,10 +5161,10 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     }
     let tracks = track_x > 0.0 || track_y > 0.0;
     es.frame_partial = false;
-    es.frame_direct = !tracks && capture_regions(es, bg);
+    es.frame_direct = !grouped && !tracks && capture_regions(es, bg);
     es.frame_ready = es.frame_direct && es.frame_allow;
     es.cm_for = -1;
-    es.span_ready = !tracks && !es.frame_ready && capture_spans(es, bg, reuse);
+    es.span_ready = !grouped && !tracks && !es.frame_ready && capture_spans(es, bg, reuse);
     if es.span_ready { es.frame_ready = true; return; }
     es.spans.clear(); es.span_images.clear();
     if es.frame_partial { paint_regions(es, bg); return; }
@@ -5178,7 +5180,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
         rem -= n;
     }
     es.cm_for = -1;
-    if es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
+    if !grouped && es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
         set_clip(es, 0);
         let q = es.boxes[es.root_box];
         let all = Shape { x0: 0.0, y0: 0.0, x1: w as f64, y1: h as f64 };
