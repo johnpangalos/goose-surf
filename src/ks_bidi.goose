@@ -137,6 +137,16 @@ fn bidi_para(es: Es&, p: i64, e: i64, rtl: i64, plain: bool, over: i64) {
     var pl = rtl;
     if plain { let d = bidi_first(es, 0, es.bd_t.len); if d >= 0 { pl = d; } else { pl = 0; } }
     bidi_levels(es, pl);
+    // Tabs separate runs even inside a directional override. Reset the
+    // level of the separator and its preceding spaces before reordering.
+    for j in es.bd_i.len {
+        let item = es.bd_i[j];
+        if item >= 0 && es.items[item].tab > 0.0 {
+            es.bd_l[j] = pl;
+            var k = j;
+            while k > 0 && es.bd_t[k-1] == BT_WS { k -= 1; es.bd_l[k] = pl; }
+        }
+    }
     // hand the levels out
     var at: i64 = 0;
     var lv = pl;
@@ -458,7 +468,13 @@ fn bidi_in(es: const Es&, it: LItem, b: i64) -> bool {
     while q >= 0 && es.boxes[q].kind == BX_INLINE { if q == b { return true; } q = es.boxes[q].parent; }
     return false;
 }
-fn bidi_blank(es: const Es&, it: LItem) -> bool { return it.k == IT_SPACE || it.k == IT_BR || it.k == IT_WORD && it.n == 1 && es.ltext[it.s] as i64 == 32; }
+fn bidi_blank(es: const Es&, it: LItem) -> bool {
+    if it.k == IT_SPACE || it.k == IT_BR { return true; }
+    // Under break-spaces these advances belong to the run, including
+    // at a soft break between words of the opposite direction.
+    return it.k == IT_WORD && it.n == 1 && es.ltext[it.s] == 32 &&
+        s_kw(es,es.boxes[it.box].st,X_WHITE_SPACE) != W_BREAK_SPACES;
+}
 fn bidi_leaf(es: const Es&, it: LItem) -> bool {
     return it.k == IT_WORD || it.k == IT_ATOM || it.k == IT_BR || it.k == IT_SPACE && it.w > 0.0 || abs_placeholder(es, it);
 }
@@ -533,14 +549,19 @@ fn bidi_text(es: Es&, lo: i64, n: i64, rtl: bool, plain: bool) -> bool {
     for i in n { if unit_is_bidi(es.ltext[lo + i] as i64) { need = true; break; } }
     if !need { es.bd_v.clear(); return false; }
     let pl = text_levels(es, lo, n, rtl, plain);
+    return bidi_row(es,lo,n,0,pl,true);
+}
+// The embedding levels are paragraph-relative. Keep the visual index
+// map relative to the row for caret hit testing.
+fn bidi_row(es: Es&, lo: i64, n: i64, start: i64, pl: i64, reset: bool) -> bool {
     es.bd_v.clear(); es.bd_k.clear();
-    for i in n { let l = es.bd_l[i]; es.bd_v.push(i); es.bd_k.push(l); }
+    for i in n { let l = es.bd_l[start + i]; es.bd_v.push(i); es.bd_k.push(l); }
     var z = n;
-    while z > 0 && es.bd_t[z - 1] == BT_WS { z -= 1; es.bd_k[z] = pl; }
+    while reset && z > 0 && es.bd_t[start + z - 1] == BT_WS { z -= 1; es.bd_k[z] = pl; }
     bidi_reorder(es);
     for i in n {
         let v = es.bd_v[i];
-        var c = es.bd_c[v];
+        var c = es.bd_c[start + v];
         if es.bd_k[i] % 2 == 1 { c = bidi_mirror(c); }
         es.ltext[lo + i] = c as u16;
     }
@@ -550,9 +571,9 @@ fn bidi_text(es: Es&, lo: i64, n: i64, rtl: bool, plain: bool) -> bool {
         if es.bd_k[i] % 2 == 0 { i += 1; continue; }
         let u = es.ltext[lo + i] as i64;
         let low = u >= 0xDC00 && u < 0xE000;
-        if !low && es.bd_t[es.bd_v[i]] != BT_NSM { i += 1; continue; }
+        if !low && es.bd_t[start + es.bd_v[i]] != BT_NSM { i += 1; continue; }
         var e = i;
-        while e + 1 < n && es.bd_k[e] == es.bd_k[i] && (es.bd_t[es.bd_v[e]] == BT_NSM || es.ltext[lo + e] as i64 >= 0xDC00 && (es.ltext[lo + e] as i64) < 0xE000) { e += 1; if low { break; } }
+        while e + 1 < n && es.bd_k[e] == es.bd_k[i] && (es.bd_t[start + es.bd_v[e]] == BT_NSM || es.ltext[lo + e] as i64 >= 0xDC00 && (es.ltext[lo + e] as i64) < 0xE000) { e += 1; if low { break; } }
         var a = i;
         var y = e;
         while a < y {

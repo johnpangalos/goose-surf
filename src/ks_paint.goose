@@ -1202,24 +1202,18 @@ const BLUE: i64 = 0x0075FFFF;
 const WHITE: i64 = 0xFFFFFFFF;
 
 // A line of a control's text, between x and x + w.
-fn draw_control_line(es: Es&, b: i64, lo: i64, n: i64, offset: i64, x: f64, w: f64, y: f64, c: i64) {
+fn draw_control_line(es: Es&, b: i64, lo: i64, n: i64, offset: i64, x: f64, w: f64, y: f64, c: i64, soft: bool, length: i64, para: ControlParagraph&) {
     let q = es.boxes[b];
     let st = q.st;
-    let plain = s_kw(es, st, X_UNICODE_BIDI) == W_PLAINTEXT;
-    let rtl = bidi_text(es, lo, n, s_kw(es, st, X_DIRECTION) == W_RTL, plain);
-    let al = text_alignment(es, st);
-    let face = style_face(es, st);
-    let fs = s_fs(es, st);
-    let width = text_width(es, face, fs, s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
-    let room = w - width;
-    var at = x;
-    if al == W_CENTER && room > 0.0 { at += room / 2.0; }
-    else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { if room > 0.0 || rtl { at += room; } }
+    let rtl, width, shift = control_line_position(es,st,lo,n,w,soft,lo-offset,length,para);
+    let at = x + shift;
     let chosen = dict_or(es.sel_at, q.node, -1);
     let hi = if es.hi_spans.len > 0 { dict_or(es.hi_at, q.node, -1) } else { -1 };
     if (hi >= 0 || chosen >= 0) && n > 0 {
         // Form controls do not expose their text nodes. Describe this
         // wrapped line in value coordinates for the ordinary text painter.
+        let face = style_face(es, st);
+        let fs = s_fs(es, st);
         let asc = face_asc(es, face, fs);
         let f = Frag { k: 1, box: b as i32, x: at - q.ax, y: y - asc - q.ay, w: width,
             h: asc + face_desc(es, face, fs), base: y - q.ay, s: lo as i32, n: n as i32,
@@ -1483,8 +1477,9 @@ fn draw_control(es: Es&, b: i64) {
         set_clip(es, q.iclip);
         let z = es.strs[v];
         let lo = control_text(es,st,v,q.ctl == CT_TEXT && input_type_is(es,n,"password") && !placeholder);
+        var para = ControlParagraph {};
         if q.ctl == CT_TEXT {
-            draw_control_line(es, b, lo, z.len, 0, x - nd_sx(es,n), w, q.ay + lb_b0(es, q), c);
+            draw_control_line(es, b, lo, z.len, 0, x - nd_sx(es,n), w, q.ay + lb_b0(es, q), c, false, z.len, para);
             es.ltext.resize(lo);
             return;
         }
@@ -1500,7 +1495,7 @@ fn draw_control(es: Es&, b: i64) {
         while s <= z.len && y - lh < q.ay + q.h {
             let e, next = area_line(es, st, lo, s, z.len, wrap, row_at);
             if row_at >= 0 { row_at += 1; }
-            if y + lh > q.ay { draw_control_line(es, b, lo + s, e - s, s, left, w, y, c); }
+            if y + lh > q.ay { draw_control_line(es, b, lo + s, e - s, s, left, w, y, c, e == next, z.len, para); }
             y += lh;
             if next <= s { break; }
             s = next;

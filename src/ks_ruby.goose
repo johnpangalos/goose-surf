@@ -344,7 +344,7 @@ fn join_items(es: Es&, b: i64, mark: i64, measure: bool) -> bool {
             let qo = s_kw(es, qs, X_OVERFLOW_WRAP);
             let overflow = po == W_ANYWHERE || qo == W_ANYWHERE ||
                 !measure && (po == W_BREAK_WORD || qo == W_BREAK_WORD);
-            if all || overflow {
+            if all || overflow || may && !pr.wrap {
                 // At a boundary, white-space comes from the nearest
                 // common ancestor, including when a span preserves text.
                 var parent = es.boxes[pr.box].parent;

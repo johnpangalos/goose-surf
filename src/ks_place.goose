@@ -925,8 +925,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         }
         for i in bf0..bf0 + bfn {
             let f = es.frags[i];
-            mr = max(mr, bx + f.x + f.w);
-            if clips { es.ext_l = min(es.ext_l, bx + f.x - bpl); }
+            mr = max(mr, bx + scroll_right(f));
+            if clips { es.ext_l = min(es.ext_l, bx + f.x - min(0.0, f.hang as f64) - bpl); }
             if f.k == 1 { mb = max(mb, by + f.y + f.h); }
         }
         if !clips { break; }
@@ -3335,13 +3335,11 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
     let wrap = area_wrap(es,q,w);
     let lh = line_height(es, st);
     let h = face_asc(es, face, fs) + face_desc(es, face, fs);
-    let al = text_alignment(es, st);
-    let plain = s_kw(es,st,X_UNICODE_BIDI) == W_PLAINTEXT;
-    let base_rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
     let mark = es.rect_out.len;
     var top = q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node);
     var s: i64 = 0;
     var out = offset;
+    var para = ControlParagraph {};
     var row_at = if single { -1 } else { area_rows(es,st,start,z.len,wrap) };
     while s <= z.len {
         var e = z.len;
@@ -3358,15 +3356,8 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
         if here {
             let lo = start + s;
             let n = e - s;
-            let rtl = bidi_text(es,lo,n,base_rtl,plain);
-            let align_right = al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl;
-            let width = text_width(es,face,fs,spacing,lo,n);
-            let room = w - width;
-            var at = left;
-            if room > 0.0 || rtl && align_right {
-                if al == W_CENTER { at += room / 2.0; }
-                else if align_right { at += room; }
-            }
+            let rtl, _width, shift = control_line_position(es,st,lo,n,w,!single && e == next,start,z.len,para);
+            let at = left + shift;
             if hit {
                 let i = caret_in(es,st,lo,n,x-at);
                 out = s + i;
@@ -3425,6 +3416,43 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
 }
 // Scroll geometry, painting, caret positions and hit tests all use the
 // same line boundaries. A negative width permits only hard line breaks.
+// Shared scratch levels hold one paragraph at a time during a walk
+// over a control. Each row is reordered independently for display.
+struct ControlParagraph { start: i64 = 0, end: i64 = -1, level: i64 = 0 }
+// Align the visible part of the row while leaving hanging spaces in
+// the bidi map. Painting, caret rectangles and point hits share the origin.
+fn control_line_position(es: Es&, st: i64, lo: i64, n: i64, w: f64, soft: bool, base: i64, length: i64, para: ControlParagraph&) -> bool, f64, f64 {
+    let face = style_face(es,st);
+    let fs = s_fs(es,st);
+    let sp = s_len(es,st,X_LETTER_SPACING,0.0);
+    var end = n;
+    if soft && s_kw(es,st,X_WHITE_SPACE) != W_BREAK_SPACES {
+        while end > 0 && es.ltext[lo+end-1] == 32 { end -= 1; }
+    }
+    let hanging = if end < n { text_width(es,face,fs,sp,lo+end,n-end) } else { 0.0 };
+    let direction = s_kw(es,st,X_DIRECTION) == W_RTL;
+    let plain = s_kw(es,st,X_UNICODE_BIDI) == W_PLAINTEXT;
+    var rtl = false;
+    if n > 0 && (soft || para.end > lo || lo > base) && s_kw(es,st,X_WHITE_SPACE) == W_BREAK_SPACES {
+        if para.end <= lo {
+            para.start = lo;
+            while para.start > base && es.ltext[para.start-1] != 10 { para.start -= 1; }
+            para.end = lo + n;
+            while para.end < base + length && es.ltext[para.end] != 10 { para.end += 1; }
+            para.level = text_levels(es,para.start,para.end-para.start,direction,plain);
+        }
+        rtl = bidi_row(es,lo,n,lo-para.start,para.level,false);
+    } else { rtl = bidi_text(es,lo,n,direction,plain); }
+    let width = text_width(es,face,fs,sp,lo,n);
+    let room = w - width + hanging;
+    let al = text_alignment(es,st);
+    var shift = if rtl { -hanging } else { 0.0 };
+    if room < 0.0 {
+        if rtl { shift += room; }
+    } else if al == W_CENTER { shift += room / 2.0; }
+    else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { shift += room; }
+    return rtl, width, shift;
+}
 fn area_wrap(es: Es&, q: const LBox&, w: f64) -> f64 {
     if says(es, attr_get(es,q.node,W_WRAP), "off") { return -1.0; }
     return max(0.0, w);
@@ -3481,7 +3509,7 @@ fn area_layout(es: Es&, b: i64) {
     while start <= z.len {
         let end, next = area_line(es,q.st,lo,start,z.len,wrap,row_at);
         if row_at >= 0 { row_at += 1; }
-        if wrap < 0.0 {
+        if wrap < 0.0 || s_kw(es,q.st,X_WHITE_SPACE) == W_BREAK_SPACES {
             let advance = text_width(es,style_face(es,q.st),s_fs(es,q.st),s_len(es,q.st,X_LETTER_SPACING,0.0),lo+start,end-start);
             sw = max(sw, floor(inset + advance + 0.5));
         }
@@ -3509,7 +3537,7 @@ fn area_layout(es: Es&, b: i64) {
 // testing, scrolling and paint. Keep one bounded list of row starts.
 // Compare the shaped UTF-16 units, since string ids can be reclaimed.
 fn area_rows(es: Es&, st: i64, lo: i64, n: i64, w: f64) -> i64 {
-    if n < 256 || n > 65536 || w < 0.0 { return -1; }
+    if n < 256 || n > 65536 || w < 0.0 || s_kw(es,st,X_WHITE_SPACE) == W_BREAK_SPACES { return -1; }
     let face = style_face(es,st);
     let fs = s_fs(es,st);
     let sp = s_len(es,st,X_LETTER_SPACING,0.0);
@@ -3560,15 +3588,27 @@ fn measure_area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, 
         if text_width(es,face,fs,sp,lo+s,mid-s) > w { e = mid; }
         else { good = mid; }
     }
-    var i = good;
+    // break-spaces allows a break after each space, without hanging
+    // the rest of the run. Prefer an earlier opportunity to overflow.
+    let split = s_kw(es,st,X_WHITE_SPACE) == W_BREAK_SPACES;
+    var i = if split { good - 1 } else { good };
     while i >= s {
         if es.ltext[lo+i] == 32 {
             var next = i + 1;
-            while next < n && es.ltext[lo+next] == 32 { next += 1; }
+            while !split && next < n && es.ltext[lo+next] == 32 { next += 1; }
             if next == n || es.ltext[lo+next] == 10 { return next,next+1; }
             return next,next;
         }
         i -= 1;
+    }
+    if split && s_kw(es,st,X_OVERFLOW_WRAP) == W_NORMAL && s_kw(es,st,X_WORD_BREAK) == W_NORMAL {
+        // With no emergency wrapping an overlong word extends to the
+        // next legal break. Its first following space stays on the row.
+        var next = good;
+        while next < n && es.ltext[lo+next] != 10 && es.ltext[lo+next] != 32 { next += 1; }
+        if next == n || es.ltext[lo+next] == 10 { return next,next+1; }
+        if next + 1 == n || es.ltext[lo+next+1] == 10 { return next+1,next+2; }
+        return next+1,next+1;
     }
     good = max(s+1,good);
     if good < n && es.ltext[lo+good] >= 0xdc00 && es.ltext[lo+good] <= 0xdfff {
@@ -4890,13 +4930,20 @@ fn in_flat_tree(es: Es&, n: i64) -> bool {
     }
     return true;
 }
+// Both scrollports and overflow:visible boxes expose scrollWidth.
+fn scroll_right(f: const Frag&) -> f64 { return f.x + f.w - max(0.0, f.hang as f64); }
 // How far the contents of a box that doesn't clip them reach, with its
 // padding around those in the flow.
 fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     var mr = x.ax + lb_bl(es, x);
     var mb = x.ay + lb_bt(es, x);
-    for i in x.f0..x.f0 + x.fn_ { let f = es.frags[i]; if f.k == 1 { mr = max(mr, es.boxes[f.box].ax + f.x + f.w); mb = max(mb, es.boxes[f.box].ay + f.y + f.h); } }
+    for i in x.f0..x.f0 + x.fn_ {
+        let f = es.frags[i];
+        if f.k != 1 { continue; }
+        mr = max(mr, es.boxes[f.box].ax + scroll_right(f));
+        mb = max(mb, es.boxes[f.box].ay + f.y + f.h);
+    }
     if x.kind == BX_REPL { return mr, mb; }
     var c = x.first;
     while c >= 0 {
@@ -4923,7 +4970,12 @@ recursive fn content_extent(es: const Es&, b: i64) -> f64, f64 {
     var mb = x.ay + x.h;
     if x.kind == BX_TEXT || x.kind == BX_BR { return -1.0e9, -1.0e9; }
     if x.kind == BX_INLINE { mr = -1.0e9; mb = -1.0e9; }
-    for i in x.f0..x.f0 + x.fn_ { let f = es.frags[i]; if f.k == 1 { mr = max(mr, es.boxes[f.box].ax + f.x + f.w); mb = max(mb, es.boxes[f.box].ay + f.y + f.h); } }
+    for i in x.f0..x.f0 + x.fn_ {
+        let f = es.frags[i];
+        if f.k != 1 { continue; }
+        mr = max(mr, es.boxes[f.box].ax + scroll_right(f));
+        mb = max(mb, es.boxes[f.box].ay + f.y + f.h);
+    }
     if x.kind == BX_REPL { return mr, mb; }
     var c = x.first;
     while c >= 0 {

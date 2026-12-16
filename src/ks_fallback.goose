@@ -459,9 +459,12 @@ fn arab_join(es: Es&, face: i64, at: i64, n: i64) {
             after = c >= 2;
             if u == 0x644 && q == k + 1 { if d == 0x622 { alef = 0; } else if d == 0x623 { alef = 1; } else if d == 0x625 { alef = 2; } else if d == 0x627 { alef = 3; } }
         }
+        // Presentation forms are a shaping fallback within the face
+        // selected for the letter. A different font can change both
+        // the advance and the design, even for an isolated consonant.
         if alef >= 0 {
             let to = 0xFEF5 + alef * 2 + (if before { 1 } else { 0 });
-            if face_gid(es, face_for(es, face, to), to) != 0 {
+            if face_gid(es, face_for(es, face, u), to) != 0 {
                 es.ltext[at + k] = to as! u16;
                 es.ltext[at + k + 1] = 0x200B as u16;
                 before = false;
@@ -474,7 +477,7 @@ fn arab_join(es: Es&, face: i64, at: i64, n: i64) {
             if after { form += 2; }
             if count == 2 { form = form & 1; } else if count == 1 { form = 0; }
             let to = first + form;
-            if face_gid(es, face_for(es, face, to), to) != 0 { es.ltext[at + k] = to as! u16; }
+            if face_gid(es, face_for(es, face, u), to) != 0 { es.ltext[at + k] = to as! u16; }
         }
         before = count == 4;
     }

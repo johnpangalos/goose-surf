@@ -279,6 +279,13 @@ fn ascii_prepare(es: Es&, face: i64) -> bool {
     return true;
 }
 
+// Use the same pixel advance for layout spaces and ch units as for
+// individually shaped glyphs, including web fonts with integer advances.
+fn metric_advance(es: Es&, face: i64, cp: i64, size: f64) -> f64 {
+    let w = char_adv(es, face, cp) * size;
+    if face >= BUILTIN_FACES && es.faces[face_for(es,face,cp)].whole { return floor(w + 0.5); }
+    return w;
+}
 // Advance of a character in em units.
 fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
     if cp >= 0 && cp < 128 && first >= 0 && first < ascii_faces.len && ascii_faces[first].state == 1 {
