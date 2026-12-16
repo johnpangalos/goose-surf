@@ -5060,6 +5060,49 @@ T.workerAtomics = async ({page}) => {
     waited:'timed-out', sync:true, sent:1, reply:'ok'});
   assert.ok(elapsed >= 25, '30 ms worker wait ended after ' + elapsed + ' ms');
 };
+T.mediaData = async ({page}) => {
+  await page.goto(base + '/local-worker/');
+  const result = await page.evaluate(async () => {
+    const error = fn => { try { fn(); } catch (e) { return e.name; } return 'none'; };
+    const storage = new Uint8Array([99, 0, 128, 255, 255, 128, 0, 99]);
+    const init = {data:new DataView(storage.buffer, 1, 6), format:'u8-planar',
+      numberOfChannels:2, numberOfFrames:3, timestamp:-100, sampleRate:48000};
+    const duplicate = error(() => new AudioData({...init, transfer:[storage.buffer, storage.buffer]}));
+    const data = new AudioData({...init, transfer:[storage.buffer]});
+    const copy = data.clone();
+    const chunk = new EncodedVideoChunk({type:'key', timestamp:7, duration:12,
+      data:new Uint8Array([0, 128, 255, 19]).subarray(1, 3)});
+    const historyError = error(() => history.replaceState({chunk}, ''));
+    const src = URL.createObjectURL(new Blob([`
+      onmessage = ({data:{frame, chunk}}) => {
+        const bytes = new Uint8Array(10).fill(17);
+        frame.copyTo(new DataView(bytes.buffer, 1, 8), {planeIndex:0, frameOffset:1, format:'s16'});
+        postMessage({frame, bytes, chunk, size:frame.allocationSize({planeIndex:0, format:'s16'})}, [frame]);
+      };
+    `], {type:'text/javascript'}));
+    const worker = new Worker(src);
+    try {
+      const {frame, bytes, chunk:received, size} = await new Promise((resolve, reject) => {
+        worker.onmessage = e => resolve(e.data);
+        worker.onerror = e => reject(new Error(e.message));
+        worker.onmessageerror = () => reject(new Error('media message could not be cloned'));
+        worker.postMessage({frame:data, chunk}, [data]);
+      });
+      const packed = new Uint8Array(4).fill(23);
+      received.copyTo(packed.subarray(1));
+      const samples = new Uint8Array(3);
+      copy.copyTo(samples, {planeIndex:1});
+      return {duplicate, historyError, detached:storage.byteLength, closed:data.format,
+        cloneError:error(() => structuredClone(data)), samples:[...samples], size,
+        frame:[frame instanceof AudioData, frame.timestamp, frame.duration, frame.format],
+        bytes:[...bytes], chunk:[received instanceof EncodedVideoChunk, received.duration, ...packed]};
+    } finally { worker.terminate(); URL.revokeObjectURL(src); }
+  });
+  assert.deepEqual(result, {duplicate:'DataCloneError', historyError:'DataCloneError', detached:0,
+    closed:null, cloneError:'DataCloneError', samples:[255, 128, 0], size:12,
+    frame:[true, -100, 62, 'u8-planar'], bytes:[17, 0, 0, 0, 0, 255, 127, 0, 128, 17],
+    chunk:[true, 12, 23, 128, 255, 23]});
+};
 T.workerObjectURLs = async ({page}) => {
   await page.goto(base + '/local-worker/');
   const bytes = await page.evaluate(async () => {

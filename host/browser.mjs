@@ -347,6 +347,7 @@ export class Browser {
     const opening = {tabs:page.tabs, opener:page.id, openerNumber:frame.number, openerFrameId:frame.id,
       openerReachable:!noopener, sandboxFlags};
     if (!noopener) {
+      opening.clusterGroup = page.clusterGroup ?? page.id;
       opening.sessionStorage = new Map([...page.sessionStorage].map(([key,values]) => [key,new Map(values)]));
       if (place && !sandboxFlags && frame.engine instanceof Engine &&
           (frame.origin !== 'null' || (!frame.cspSandboxed && frame.allows('popups-to-escape-sandbox')) ||

@@ -902,6 +902,12 @@ K.enterWorker = o => {
     if (k === 'CSSStyleValue') continue;
     if (/^(HTML|SVG|MathML|CSSStyle|CSS[A-Z].*Rule$|TextTrack)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|XMLSerializer|Range|Selection)$/.test(k)) delete G[k];
   }
+  if (o.worker.service || o.worker.shared) {
+    for (const type of mediaTypes) {
+      delete G[type];
+      delete CLONES[type];
+    }
+  }
   if (o.worker.service) delete G.Worker;
   else {
     for (const k of ['CookieStore', 'cookieStore', 'CookieStoreManager', 'CookieChangeEvent']) delete G[k];

@@ -575,6 +575,13 @@ export class Frame {
     if (this.crossOriginIsolated || this.page.originClusters?.get(origin)) return origin;
     return new URL(origin).protocol + site(origin);
   }
+  // Ports and broadcasts can outlive a sender. Include its browsing
+  // context group and document cluster when cloning media resources.
+  get mediaCluster() {
+    const cluster = this.#agentCluster;
+    const key = cluster === this ? `opaque:${this.id}:${this.#doc}` : cluster;
+    return JSON.stringify([this.page.clusterGroup ?? this.page.id, key]);
+  }
   // Another window did something this document can notice.
   windowEvent(other, event) {
     const from = this.#nameOf(other);
@@ -993,7 +1000,7 @@ export class Frame {
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed,
-        type: mime, charset, originAgentCluster,
+        type: mime, charset, originAgentCluster, mediaCluster: this.mediaCluster,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&
           this.origin !== 'null' && this.origin === this.parent.origin,

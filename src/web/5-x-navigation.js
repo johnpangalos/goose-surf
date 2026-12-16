@@ -17,7 +17,7 @@
   };
   // Serialize for storage once, before exposing a new entry or firing
   // navigate. A fresh value is produced for every getState() call.
-  const snapshot = value => value === undefined ? undefined : wire(serialize(value));
+  const snapshot = value => value === undefined ? undefined : wire(serialize(value, [], 'Navigation', true));
   const copy = data => data === undefined ? undefined : deserialize(unwire(data)).value;
   let nav, active, transition = null, activation;
   const initial = () => K.initialBlank;

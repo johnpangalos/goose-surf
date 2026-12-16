@@ -999,8 +999,8 @@ class History {
       scrollDirty = true;
     }
   }
-  pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, s === null ? null : wire(serialize(s)), true); }
-  replaceState(s, t, u) { const url = historyURL(u, 'replaceState'); sameDoc(url, s === null ? null : wire(serialize(s)), false); }
+  pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, s === null ? null : wire(serialize(s, [], 'History', true)), true); }
+  replaceState(s, t, u) { const url = historyURL(u, 'replaceState'); sameDoc(url, s === null ? null : wire(serialize(s, [], 'History', true)), false); }
   // History.go takes a Web IDL long, not an arbitrary JavaScript value.
   go(n = 0) {
     n |= 0;
@@ -2102,6 +2102,7 @@ K.start = (url, html, o) => {
   // Blank and srcdoc documents inherit the creator's live origin.
   // Assigning document.domain must not change the network/storage origin.
   const inherited = embedder && /^about:/.test(K.url) && K.may('same-origin');
+  K.mediaCluster = inherited ? embedder.mediaCluster : o.mediaCluster;
   K.domainRecord = inherited ? embedder.domainRecord : {domain:null};
   K.originAgentCluster = inherited ? embedder.originAgentCluster :
     !K.may('same-origin') || K.crossOriginIsolated || (o.originAgentCluster ?? G.isSecureContext);

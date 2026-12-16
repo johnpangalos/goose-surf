@@ -25,7 +25,15 @@ for (const [name, cls] of CLONED) CLONES[name] = [v => { const s = v[SHAPE]; ret
     return new cls(...l.map(Number));
   }];
 const ERR_CTORS = { Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
-const clonesAs = v => (v[QUOTA_ERR] ? 'QuotaExceededError' : v[DOMEX] ? 'DOMException' : hasOwn(v,BLOB_BYTES) ? (hasOwn(v,FILE_META) ? 'File' : 'Blob') : v[SHAPE] ? v[GEOMETRY] : v[PIXELS] ? 'ImageData' : v[BITMAP] ? 'ImageBitmap' : v[KEY] ? 'CryptoKey' : wasmIs(v, 'Module') ? 'WasmModule' : null);
+const MEDIA_DATA = $.symbol('media data');
+const mediaTypes = new Set(['AudioData', 'EncodedAudioChunk', 'EncodedVideoChunk']);
+const clonesAs = v => (
+  v[QUOTA_ERR] ? 'QuotaExceededError' : v[DOMEX] ? 'DOMException' :
+  hasOwn(v, BLOB_BYTES) ? (hasOwn(v, FILE_META) ? 'File' : 'Blob') :
+  v[SHAPE] ? v[GEOMETRY] : v[PIXELS] ? 'ImageData' : v[BITMAP] ? 'ImageBitmap' :
+  v[KEY] ? 'CryptoKey' : v[MEDIA_DATA] ? v[MEDIA_DATA].name :
+  wasmIs(v, 'Module') ? 'WasmModule' : null
+);
 // Whether an interface of the platform made an object.
 const isPlatform = v => { if (v === G) return true; for (let p = Object.getPrototypeOf(v); p; p = Object.getPrototypeOf(p)) if (PLATFORM.has(p)) return true; return false; };
 
@@ -36,10 +44,18 @@ const serialize = (value, transfer = [], what = '', forStorage = false) => {
   cloning = what;
   const list = [], seen = new Map(), moving = [];
   for (const t of transfer) {
-    const kind = $.classOf(t) === CLS.buffer && !$.bufferInfo(t, 1) ? 'Y' : t[PORT] ? 'P' : t[BITMAP] ? 'B' : t[OFFSCREEN] ? 'C' : isA(t, 'readable') || isA(t, 'writable') || isA(t, 'transform') ? 'Z' : null;
+    const kind = $.classOf(t) === CLS.buffer && !$.bufferInfo(t, 1) ? 'Y' :
+      t[PORT] ? 'P' : t[BITMAP] ? 'B' : t[OFFSCREEN] ? 'C' :
+      t[MEDIA_DATA]?.name === 'AudioData' ? 'AD' :
+      isA(t, 'readable') || isA(t, 'writable') || isA(t, 'transform') ? 'Z' : null;
     if (!kind) notCloned('Value at index 0 does not have a transferable type.');
-    if (seen.has(t)) notCloned(`${kind === 'Y' ? 'ArrayBuffer' : kind === 'P' ? 'Message port' : kind === 'B' ? 'ImageBitmap' : kind === 'C' ? 'OffscreenCanvas' : 'Stream'} at index ${list.length} is a duplicate of an earlier ${kind === 'Y' ? 'ArrayBuffer' : kind === 'P' ? 'port' : kind === 'B' ? 'ImageBitmap' : kind === 'C' ? 'OffscreenCanvas' : 'stream'}.`);
+    if (seen.has(t)) {
+      const type = { Y:'ArrayBuffer', P:'Message port', B:'ImageBitmap', C:'OffscreenCanvas', AD:'AudioData', Z:'Stream' }[kind];
+      const earlier = kind === 'P' ? 'port' : kind === 'Z' ? 'stream' : type;
+      notCloned(`${type} at index ${list.length} is a duplicate of an earlier ${earlier}.`);
+    }
     if (kind === 'Y' && $.bufferInfo(t, 3)) throw new TypeError('An ArrayBuffer could not be transferred.');
+    if (kind === 'AD' && !t[MEDIA_DATA].bytes) notCloned('AudioData is closed.');
     seen.set(t, list.length);
     moving.push([t, kind]);
     list.push(null);
@@ -65,7 +81,11 @@ const serialize = (value, transfer = [], what = '', forStorage = false) => {
   const fields = (v, out) => { for (const k of Object.keys(v)) if (hasOwn(v, k)) out.push([k, ref(v[k])]); };
   const body = (v, put) => {
     const as = clonesAs(v);
-    if (as) { if (as === 'WasmModule' && forStorage) uncloneable(v); put(['X', as, CLONES[as][0](v)]); return; }
+    if (as) {
+      if (forStorage && (as === 'WasmModule' || mediaTypes.has(as))) uncloneable(v);
+      put(['X', as, CLONES[as][0](v)]);
+      return;
+    }
     if (fileLists.has(v)) {
       const e = put(['FL', []]);
       for (let i = 0; i < v.length; i++) e[1].push(ref(v[i]));
@@ -128,7 +148,10 @@ const serialize = (value, transfer = [], what = '', forStorage = false) => {
       if (max >= 0 && $.bufferInfo(b, 2) < 0) $.bufferMark(b, max, 0);
       list[i] = ['Y', b];
     } else if (kind === 'P') { ports.push(i); list[i] = ['P', undock(t)]; }
-    else if (kind === 'B') {
+    else if (kind === 'AD') {
+      list[i] = ['X', 'AudioData', CLONES.AudioData[0](t)];
+      closeAudioData(t[MEDIA_DATA]);
+    } else if (kind === 'B') {
       const data = CLONES.ImageBitmap[0](t, true);
       t.close();
       list[i] = ['B', ...data];
@@ -174,7 +197,9 @@ const deserialize = ({ root, list, ports }) => {
       case 'FL': { const arr = []; o = made[at] = fileList(arr); for (const f of e[1]) arr.push(val(f)); return o; }
       case 'B': return made[at] = CLONES.ImageBitmap[1]([e[1], e[2], e[3]]);
       case 'C': return made[at] = new OffscreenCanvas(e[1], e[2]);
-      case 'X': return made[at] = CLONES[e[1]][1](e[2]);
+      case 'X':
+        if (!CLONES[e[1]]) notCloned('Interface unavailable in this realm.');
+        return made[at] = CLONES[e[1]][1](e[2]);
       case 'Y': case 'H': return made[at] = e[1];
       case 'T': { const b = val(e[2]), C = e[1] === 'DataView' ? DataView : G[e[1]]; return made[at] = e[4] === null ? new C(b, e[3]) : new C(b, e[3], e[4]); }
       case 'P': return made[at] = dock(e[1]);
@@ -225,7 +250,7 @@ const wire = ({ root, list, ports, activation }) => {
 // Encode just the binary field. Preserve all metadata in both directions.
 const wirePlatform = (e, convert) => {
   const [, type, fields] = e;
-  const index = type === 'Blob' || type === 'File' ? 0
+  const index = type === 'Blob' || type === 'File' || mediaTypes.has(type) ? 0
     : type === 'ImageBitmap' || type === 'ImageData' ? 2 : -1;
   if (index < 0) return e;
   const copy = fields.slice();
