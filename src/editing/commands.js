@@ -2534,7 +2534,7 @@ function recordValues(nodeList) {
     return values;
 }
 
-function restoreValues(values) {
+function restoreValues(values, joinedBlock) {
     // "For each (node, command, value) triple in values:"
     values.forEach(function(triple) {
         var node = triple[0];
@@ -2562,6 +2562,12 @@ function restoreValues(values) {
         if (value === null
         && ancestor
         && ancestor.nodeType == Node.ELEMENT_NODE) {
+            // The surviving block's font size also sets its line box and
+            // em-based dimensions. Keep it on the block and let incoming
+            // content with no explicit size inherit it.
+            if (command == "fontsize" && ancestor === joinedBlock) {
+                return;
+            }
             pushDownValues(node, command, null);
 
         // "Otherwise, if ancestor is an Element and its specified command
@@ -5146,7 +5152,7 @@ function deleteSelection(flags) {
     }
 
     // "Restore the values from values."
-    restoreValues(values);
+    restoreValues(values, startBlock);
 
     // "If start block has no children, call createElement("br") on the context
     // object and append the result as the last child of start block."
