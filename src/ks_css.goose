@@ -133,7 +133,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("input:not([type=range i],[type=checkbox i],[type=radio i]),select{overflow:clip!important}textarea{overflow:auto}:is(input,textarea,button):disabled{color:#545454}select:disabled,select:disabled option{color:graytext}\n");
     b.append(":is(input,textarea):disabled{border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}input:is([type=checkbox i],[type=radio i],[type=range i],[type=file i]):disabled{background-color:transparent}\n");
     b.append(":is(button,input[type=submit i],input[type=button i],input[type=reset i],input[type=color i]):disabled{color:rgba(16,16,16,.3);border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}\n");
-    b.append("*|marker{overflow:hidden}img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
+    b.append("*|marker,*|foreignObject{overflow:hidden}img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
     b.append("progress,meter{display:inline-block;box-sizing:border-box;width:10em;height:1em;vertical-align:-.2em}meter{width:5em}\n");
     b.append("audio:not([controls]){display:none}\n");
     b.append("iframe{border:2px inset}\n");
@@ -3755,12 +3755,16 @@ fn s_kw(es: const Es&, st: i64, p: i64) -> i64 { let v = es.cvals[es.styles[st].
 fn s_px(es: const Es&, st: i64, p: i64) -> f64 { return es.cvals[es.styles[st].values + p].a; }
 fn s_auto(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return v.k != CV_LEN && v.k != CV_CALC && v.k != CV_SIZE; }
 // Length with percentages of `base`; keywords are 0.
-fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
+fn s_len_raw(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     let v = es.cvals[es.styles[st].values + p];
     var r = 0.0;
     if v.k == CV_LEN { r = v.a + v.b * base / 100.0; }
     else if v.k == CV_CALC { es.cx_st = st; es.cx_lh = st; es.cx_zoom = st_zoom(es, st); es.cx_node = es.styles[st].node; r = css_calc(es, v.s, v.a, base); }
     else { return 0.0; }
+    return r;
+}
+fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
+    let r = s_len_raw(es, st, p, base);
     // LayoutUnit truncates each margin, padding, size and inset toward
     // zero before box edges are added. Keep paint and font values precise.
     if p >= X_MARGIN_TOP && p <= X_LEFT {
@@ -6299,12 +6303,16 @@ fn style_hints(es: Es&, n: i64) {
         return;
     }
     if ns == 1 { svg_hints(es, n); }
-    if nm != A_SVG { return; }
+    if nm != A_SVG || svg_nested_viewport(es, n) { return; }
     style_hint_len(es, n, A_WIDTH, X_WIDTH);
     style_hint_len(es, n, A_HEIGHT, X_HEIGHT);
 }
 // The attributes of SVG that are properties too.
 const SVG_PROPS = "fill stroke stroke-width fill-opacity stroke-opacity fill-rule clip-rule stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity text-anchor opacity visibility display color font-size font-family font-weight font-style clip clip-path mask filter letter-spacing overflow pointer-events cursor mask-type dominant-baseline alignment-baseline baseline-shift paint-order text-decoration word-spacing direction unicode-bidi font-variant font-stretch font-size-adjust writing-mode image-rendering shape-rendering text-rendering color-interpolation color-interpolation-filters flood-color flood-opacity lighting-color marker-start marker-mid marker-end vector-effect transform-origin";
+fn svg_nested_viewport(es: Es&, n: i64) -> bool {
+    let p = es.nodes[n].parent;
+    return p >= 0 && es.nodes[p].kind == NK_ELEMENT && es.nodes[p].ns == 1 && !svg_is(es, p, "foreignObject");
+}
 // Which of an SVG element's attributes are its geometry.
 fn svg_geometry(es: Es&, n: i64) -> const u8[:] {
     let nm = es.nodes[n].name;
@@ -6312,7 +6320,9 @@ fn svg_geometry(es: Es&, n: i64) -> const u8[:] {
     if str_eq_ascii(es, nm, "circle") { return "cx cy r"; }
     if str_eq_ascii(es, nm, "ellipse") { return "cx cy rx ry"; }
     if str_eq_ascii(es, nm, "image") || str_eq_ascii(es, nm, "use") || str_eq_ascii(es, nm, "foreignObject") { return "x y width height"; }
-    if str_eq_ascii(es, nm, "svg") && es.nodes[n].parent >= 0 && es.nodes[es.nodes[n].parent].ns == 1 { return "x y width height"; }
+    // A nested svg sets its viewport from attributes, without mapping
+    // those dimensions onto the CSS width and height properties.
+    if nm == A_SVG && svg_nested_viewport(es, n) { return "x y"; }
     return "";
 }
 // An attribute that is a property.

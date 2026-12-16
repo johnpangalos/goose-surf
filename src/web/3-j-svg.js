@@ -359,6 +359,10 @@ const isViewport = n => $.ns(n) === 1 && $.name(n) === 'svg';
 const viewportMatrix = n => {
   const m = new DOMMatrix(), outer = !isInnerViewport(n), w = outer ? svgSize(n, 'width') : n.width.baseVal.value, h = outer ? svgSize(n, 'height') : n.height.baseVal.value;
   if (!outer) m.translateSelf(n.x.baseVal.value, n.y.baseVal.value);
+  else {
+    const {translate, scale} = svgClock(n);
+    m.translateSelf(translate.x, translate.y).scaleSelf(scale, scale);
+  }
   const v = viewBoxOf(n);
   if (!v || !v[2] || !v[3]) return m;
   const p = n.preserveAspectRatio.baseVal, sx = w / v[2], sy = h / v[3];
@@ -402,8 +406,18 @@ const svgReceiver = (n, tags) => {
 const svgRoot = n => svgReceiver(n, ['svg']);
 const svgClock = n => {
   svgRoot(n);
-  return cached(n, 'svg clock', () => ({ origin: 0, paused: null, scale: 1, translate: new DOMPoint(), queue: [], active: new Set(), timer: null }));
+  return cached(n, 'svg clock', () => {
+    const c = { origin: 0, paused: null, scale: 1, translate: new DOMPoint(), queue: [], active: new Set(), timer: null };
+    // Keep the live DOMPoint, including writes through its prototype setters.
+    const point = c.translate[SHAPE];
+    for (const axis of ['x','y']) {
+      let value = 0;
+      Object.defineProperty(point, axis, {enumerable:true, get() { return value; }, set(v) { value = v; syncViewport(n, c); }});
+    }
+    return c;
+  });
 };
+const syncViewport = (n, c) => $.svgInfo(n, 9, c.translate.x, c.translate.y, c.scale);
 // Timelines start at load. A pause or seek in an inline script sets
 // the initial position without counting time spent waiting for resources.
 const svgElapsed = () => K.loaded ? Math.max(0, motionNow() - (K.svgEpoch || 0))/1000 : 0;
@@ -435,8 +449,8 @@ const svgRegionList = (root, rect, ref, inside) => {
     .filter(el => $.ns(el) === 1 && svgIntersects(el, region, inside)));
 };
 svgEl('SVGSVGElement', 'svg', GRA, {
-  get currentScale() { return svgClock(this).scale; },
-  set currentScale(v) { svgClock(this).scale = svg_finite(v, 'currentScale'); },
+  get currentScale() { return isInnerViewport(this) ? 1 : svgClock(this).scale; },
+  set currentScale(v) { const scale = svg_finite(v, 'currentScale'); if (!isInnerViewport(this)) { const c = svgClock(this); c.scale = scale; syncViewport(this, c); } },
   get currentTranslate() { return svgClock(this).translate; },
   suspendRedraw(ms) { svgRoot(this); need(1, arguments, 'suspendRedraw'); toULong(ms); return 1; },
   unsuspendRedraw(handle) { svgRoot(this); need(1, arguments, 'unsuspendRedraw'); toULong(handle); },
@@ -1418,7 +1432,7 @@ svgEl('SVGAnimationElement', '', SVGElement, {
 for (const [c, t] of [['Animate', 'animate'], ['AnimateMotion', 'animateMotion'], ['AnimateTransform', 'animateTransform'], ['Set', 'set']]) svgEl(`SVG${c}Element`, t, G.SVGAnimationElement);
 svgEl('SVGMPathElement', 'mpath'); svgStrings(G.SVGMPathElement, 'href');
 Object.defineProperty(SVGElement.prototype, 'viewportElement', { configurable: true, enumerable: true, get() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); for (let p = this.parentElement; p && $.ns(p) === 1; p = p.parentElement) if (isViewport(p)) return p; return null; } });
-Object.defineProperty(SVGElement.prototype, 'ownerSVGElement', { configurable: true, enumerable: true, get() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); return this.viewportElement; } });
+Object.defineProperty(SVGElement.prototype, 'ownerSVGElement', { configurable: true, enumerable: true, get() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); return isViewport(this) && !isInnerViewport(this) ? null : this.viewportElement; } });
 lazily(SVGElement, 'className', n => newPart(SVGAnimatedString, {
   get: () => $.attr(n,'class') || '', put: v => n.setAttribute('class',v),
   animated() {

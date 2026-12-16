@@ -397,7 +397,17 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.cnts.clear();
     es.cnt_mark = 0;
     es.quote_at = 0;
-    if !es.flow_reuse { for i in es.nodes.len { es.nodes[i].box = -1; } }
+    if !es.flow_reuse {
+        es.svg_has_foreign = false; es.svg_has_blend = false;
+        for i in es.nodes.len {
+            es.nodes[i].box = -1;
+            if es.nodes[i].ns == 1 && es.nodes[i].kind == NK_ELEMENT {
+                if svg_is(es, i, "foreignObject") { es.svg_has_foreign = true; }
+                let st = es.nodes[i].style;
+                if st >= 0 && st < es.styles.len && s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { es.svg_has_blend = true; }
+            }
+        }
+    }
     let h = doc_element(es);
     es.quirks = es.doc_quirks;
     es.doc_w = es.vw;
@@ -547,6 +557,7 @@ fn layout_place(es: Es&) {
         if es.anchor_redo { es.anchor_redo = false; es.anchor_pass = 2; let _r2, _d2 = place(es, r, left, mt, 0, 0, -1, 1.0); }
     }
     es.anchor_pass = 0;
+    if es.svg_has_foreign { svg_layout_foreign(es); }
 }
 
 // ---------------------------------------------------------------- box tree

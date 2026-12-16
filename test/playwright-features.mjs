@@ -1189,6 +1189,67 @@ T.svgImageSubresources = async ({page}) => {
   assert.deepEqual(requests,['index','picture.svg']);
 };
 
+T.svgViewportPan = async ({page}) => {
+  await page.setViewportSize({width:200,height:200});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="200" height="200">
+      <rect width="0.3" height="15"/>
+      <rect id="target" x="30" y="12" width="17" height="24" fill="green"/>
+    </svg>`);
+  const inspect = () => page.evaluate(() => {
+    const target = document.querySelector('#target');
+    const box = target.getBoundingClientRect();
+    const m = target.getScreenCTM();
+    return [getComputedStyle(document.querySelector('rect')).width,box.x,box.y,box.width,m.a,m.e,
+      document.elementFromPoint(35,32).id,document.elementFromPoint(59,32).id];
+  });
+  const pixel = async () => colors(await page.screenshot(),200,200).readUIntBE(3*(200*32+59),3);
+  assert.deepEqual(await inspect(),['0.3px',30,12,17,1,0,'target','']);
+  assert.equal(await pixel(),0xffffff);
+  await page.evaluate(() => {
+    const svg = document.querySelector('svg');
+    const point = svg.currentTranslate;
+    point.x = -20;
+    svg.currentScale = 2;
+  });
+  assert.deepEqual(await inspect(),['0.3px',40,24,34,2,-20,'','target']);
+  assert.equal(await pixel(),0x008000);
+};
+
+T.svgForeignObject = async ({page}) => {
+  await page.setViewportSize({width:200,height:120});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="200" height="120" viewBox="0 0 100 60">
+      <g transform="translate(5 4)">
+        <foreignObject id="fo" x="10" y="6" width="40" height="30">
+          <div id="tile" style="position:absolute;left:5px;top:3px;width:100%;height:100%;background:lime"></div>
+        </foreignObject>
+        <rect id="cover" x="20" y="11" width="5" height="10" fill="blue"/>
+      </g>
+    </svg>`);
+  const inspect = () => page.evaluate(() => {
+    const rect = document.querySelector('#tile').getBoundingClientRect();
+    return [document.querySelector('#tile').offsetParent?.id,rect.x,rect.y,rect.width,rect.height,...[44,54,104,115].map(x => document.elementFromPoint(x,36).id)];
+  });
+  const samples = async () => {
+    const pixels = colors(await page.screenshot(),200,120);
+    return [44,54,104,115].map(x => pixels.readUIntBE(3*(200*36+x),3));
+  };
+  assert.deepEqual(await inspect(),['fo',40,26,80,60,'tile','cover','tile','']);
+  assert.deepEqual(await samples(),[0x00ff00,0x0000ff,0x00ff00,0xffffff]);
+  await page.evaluate(() => {
+    const tile = document.querySelector('#tile');
+    tile.addEventListener('click', () => tile.style.background = 'red');
+    const fo = document.querySelector('#fo');
+    fo.setAttribute('x', '15');
+    fo.setAttribute('width', '30');
+    fo.style.overflow = 'visible';
+  });
+  await page.mouse.click(104,36);
+  assert.deepEqual(await inspect(),['fo',50,26,60,60,'fo','cover','tile','']);
+  assert.deepEqual(await samples(),[0xffffff,0x0000ff,0xff0000,0xffffff]);
+};
+
 T.svgMarkerPaint = async ({page}) => {
   await page.setViewportSize({width:120,height:60});
   await page.setContent(`<!doctype html><style>body{margin:0}</style>

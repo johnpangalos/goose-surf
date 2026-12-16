@@ -1562,6 +1562,7 @@ class HTMLElement extends Element {
     if (!$.rects(this).length || $.name(this) === 'body') return null;
     const selfPos = $.style(this, 'position');
     const isFixedCB = e => {
+      if ($.ns(e) === 1 && $.name(e) === 'foreignObject') return true;
       const tf = $.style(e, 'transform'); if (tf && tf !== 'none') return true;
       const fl = $.style(e, 'filter'); if (fl && fl !== 'none') return true;
       const bf = $.style(e, 'backdrop-filter'); if (bf && bf !== 'none') return true;

@@ -1961,7 +1961,17 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1512 { // svgInfo(element, 0 for its bounding box | 1 for its length | 2 for the point that far along | 3, 4 whether a point is inside or on it, ...)
         let x = arg(es, ab, argc, 2);
         let y = arg(es, ab, argc, 3);
-        return svg_info(es, node_of(es, a0), arg(es, ab, argc, 1).n as! i64, x.n, y.n), true;
+        let n = node_of(es, a0);
+        let mode = arg(es, ab, argc, 1).n as! i64;
+        if mode == 9 {
+            let scale = arg(es, ab, argc, 4).n;
+            if n >= 0 && num_is_finite(x.n) && num_is_finite(y.n) && num_is_finite(scale) {
+                es.svg_pan.insert(n, SvgPan { x: x.n, y: y.n, scale: scale });
+                touch_shown(es);
+            }
+            return v_undef(), true;
+        }
+        return svg_info(es, n, mode, x.n, y.n), true;
     }
     if id == 1515 { // imageWants(): images the styles newly mention, [number, text]s
         style_now(es);

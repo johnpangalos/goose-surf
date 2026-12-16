@@ -645,7 +645,7 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
         // own scroll and transforms, even across a shadow boundary.
         if q.out == 4 {
             c = if bx_top(es, c) > 0 { -1 } else { q.parent };
-            while c >= 0 && !holds_fixed(es, c) { c = es.boxes[c].parent; }
+            while c >= 0 && c != to && !holds_fixed(es, c) { c = es.boxes[c].parent; }
             if c < 0 { x -= es.doc_sx; y -= es.doc_sy; break; }
         } else { c = q.parent; }
         if q.out == 3 { while c >= 0 && !positioned(es, c) && !holds_fixed(es, c) { c = es.boxes[c].parent; } }
@@ -2080,6 +2080,25 @@ recursive fn paint_scene(es: Es&, b: i64, context: bool) {
     es.plane_z.resize(zm);
     es.plane_at.resize(at);
 }
+// A transparent root propagates the body's background onto the canvas.
+// When neither supplies a background the root group must blend against
+// transparency, before the screenshot backing color is applied.
+fn has_canvas_paint(es: Es&, b: i64) -> bool {
+    let st = es.boxes[b].st;
+    return (s_color(es, st, X_BACKGROUND_COLOR) & 255) != 0 || sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR;
+}
+fn canvas_source(es: Es&) -> i64 {
+    let root = es.root_box;
+    if !has_canvas_paint(es, root) {
+        var k = es.boxes[root].first;
+        while k >= 0 {
+            let n = es.boxes[k].node;
+            if n >= 0 && es.nodes[n].name == A_BODY { return k; }
+            k = es.boxes[k].next;
+        }
+    }
+    return root;
+}
 recursive fn paint_flat(es: Es&, b: i64, context: bool) {
     let mark = es.zl.len;
     if context && dl_has_layer {
@@ -2100,7 +2119,11 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
     if m3 >= 0 { turned = bx_tf(es, b) != es.form3[m3].base; }
     if turned { es.dl.push(DItem { k: 3, box: b as i32 }); }
     var whole: i64 = -1;
-    if !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && (has_effects(es, es.boxes[b].st) || (es.any_blend && context && is_context(es, b))) { whole = es.dl.len; es.dl.push(DItem { k: 4, box: b as i32 }); }
+    let isolate = es.any_blend && context && (is_context(es, b) || b == es.root_box && !has_canvas_paint(es, canvas_source(es)));
+    if !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && (has_effects(es, es.boxes[b].st) || isolate) {
+        whole = es.dl.len;
+        es.dl.push(DItem { k: 4, box: b as i32 });
+    }
     if es.boxes[b].kind != BX_INLINE { es.dl.push(DItem { k: 1, box: b as i32 }); }
     for i in mark..end { let z = es.zl[i]; if z.z < 0.0 { paint_context(es, z.box, z.sc); } }
     if es.boxes[b].kind == BX_INLINE { if dl_has_float { paint_floats(es, b); } paint_inline_box(es, b); }
@@ -2209,7 +2232,7 @@ fn display_list(es: Es&) {
     es.dl_ver = es.layout_seq;
     es.dl.clear();
     es.zl.clear();
-    es.any_blend = false;
+    es.any_blend = es.svg_has_blend;
     var any_layer = false;
     var any_float = false;
     for i in es.boxes.len {
@@ -2269,10 +2292,16 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
     var x = vx + es.doc_sx;
     var y = vy + es.doc_sy;
     if es.realms[es.shown].layout_off { return rough_hit(es, x, y), 0; }
+    let node, pseudo = hit_range(es, vx, vy, 0);
+    return if node >= 0 { node } else { doc_element(es) }, pseudo;
+}
+recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
+    var x = vx + es.doc_sx;
+    var y = vy + es.doc_sy;
     var tf: i64 = -1;
     var seen = true;
     var i = es.dl.len - 1;
-    while i >= 0 {
+    while i >= start {
         let d = es.dl[i];
         i -= 1;
         if d.k >= 3 || d.k == 1 && es.boxes[d.box].kind == BX_COL { continue; }
@@ -2348,7 +2377,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
             return n, 0;
         }
     }
-    return doc_element(es), 0;
+    return -1, 0;
 }
 
 // ------------------------------------------------------------------ queries
@@ -3677,6 +3706,19 @@ fn px_text(es: Es&, v: f64) -> i64 {
 fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
     let b = es.nodes[n].box;
     let z = st_zoom(es, st);
+    // Geometry properties on displayed SVG graphics resolve against
+    // their viewport even though they have no independent CSS box.
+    if b < 0 && !pseudo && (p == X_WIDTH || p == X_HEIGHT) && es.nodes[n].ns == 1 &&
+        (svg_is(es, n, "rect") || svg_is(es, n, "image") || svg_is(es, n, "foreignObject")) {
+        let m = es.pm; let w = es.svg_w; let h = es.svg_h;
+        let owner = svg_place(es, n);
+        let base = if p == X_WIDTH { es.svg_w } else { es.svg_h };
+        es.pm = m; es.svg_w = w; es.svg_h = h;
+        if owner >= 0 {
+            let used = if s_auto(es, st, p) { 0.0 } else { s_len_raw(es, st, p, base) };
+            return px_text(es, max(0.0, used) / z);
+        }
+    }
     if b >= 0 && !pseudo {
         let x = es.boxes[b];
         if x.kind != BX_INLINE {

@@ -726,6 +726,7 @@ struct ScrollAnchor {
     reported: f64 = 0.0, pending: bool = false,
 }
 struct Rect { x: f64, y: f64, w: f64, h: f64 }
+struct SvgPan { x: f64, y: f64, scale: f64 }
 struct SvgContext { parent: i64, owner: i64, resource: i64, matrix: f64[6], bounds: Rect }
 struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1, in_: i64 = -1, own: Rect = Rect { x: -1.0e9, y: -1.0e9, w: 2.0e9, h: 2.0e9 } }
 // A colour in its space. `none` has a bit for each component given as that,
@@ -1404,6 +1405,10 @@ root struct Es {
     svg_context: i64 = -1,
     svg_image_zoom: f64 = 1.0,
     svg_contexts: SvgContext[>..] = [],
+    svg_pan: dictionary<i64, SvgPan> = dictionary<i64, SvgPan> {},
+    svg_has_foreign: bool = false,
+    svg_has_blend: bool = false,
+    svg_foreign_depth: i64 = 0,
     svg_arc_joins: i64[>..] = [],
     svg_images: i64[>..] = [],
     sheet_base: dictionary<i64, i64> = dictionary<i64, i64> {},

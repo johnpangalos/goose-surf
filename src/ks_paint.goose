@@ -2109,7 +2109,7 @@ fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64) 
     } }
 }
 fn is_hidden(es: const Es&, st: i64) -> bool { let v = s_kw(es, st, X_VISIBILITY); return v == W_HIDDEN || v == W_COLLAPSE; }
-fn paint_item(es: Es&, d: DItem) {
+recursive fn paint_item(es: Es&, d: DItem) {
     if d.box >= 0 && es.boxes[d.box].st >= 0 { let x = es.boxes[d.box]; es.cx_st = x.st; es.cx_lh = x.st; es.cx_node = x.node; if x.node < 0 { es.cx_node = es.styles[x.st].node; } }
     if d.k == 2 {
         let f = es.frags[d.f];
@@ -5135,12 +5135,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let under = es.under as f64;
     es.canvas_box = -1;
     if es.root_box >= 0 {
-        var c = es.root_box;
-        if (s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR) & 255) == 0 && sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k != CV_STR {
-            // the body's background covers the canvas
-            var k = es.boxes[c].first;
-            while k >= 0 { let n = es.boxes[k].node; if n >= 0 && es.nodes[n].name == A_BODY { c = k; } k = es.boxes[k].next; }
-        }
+        let c = canvas_source(es);
         let col = s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR);
         if sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k == CV_STR { es.canvas_box = c; }
         if (col & 255) > 0 {

@@ -479,6 +479,32 @@ fn layer_onto_source(es: Es&, from_raster: bool, src_at: i64, dx: i64, dy: i64, 
     let x1 = min(es.cx1, dx + w);
     if x1 <= x0 || y1 <= y0 || alpha <= 0.0 { return; }
     let bytes = w * h * 4;
+    // plus-lighter adds premultiplied components and alpha, clamping
+    // both before converting back to our straight-alpha layer format.
+    if mode == 26 {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let at = src_at + ((y - dy) * w + x - dx) * 4;
+                var a = (if from_raster { es.raster_rgba[at + 3] } else { es.lay[at + 3] }) as f64 * alpha;
+                if a <= 0.0 { continue; }
+                if es.cm_on {
+                    if x < es.cm_x0 || x >= es.cm_x1 || y < es.cm_y0 || y >= es.cm_y1 { continue; }
+                    a *= (es.cmask[(y - es.cm_y0) * (es.cm_x1 - es.cm_x0) + x - es.cm_x0] as f64) / 255.0;
+                    if a <= 0.0 { continue; }
+                }
+                let pos = y * es.pw + x;
+                let dst = if es.in_layer { es.la[es.la_at + pos] as f64 } else { 255.0 };
+                let out_ = min(255.0, dst + a);
+                for ch in 3 {
+                    let s = (if from_raster { es.raster_rgba[at + ch] } else { es.lay[at + ch] }) as f64;
+                    let i = es.fb_at + pos * 3 + ch;
+                    es.fb[i] = clamp8((s * a + (es.fb[i] as f64) * dst) / out_) as! u8;
+                }
+                if es.in_layer { es.la[es.la_at + pos] = clamp8(out_) as! u8; }
+            }
+        }
+        return;
+    }
     if !es.cm_on {
         if !es.in_layer {
             if from_raster { layer_onto_opaque(es.fb[..], es.fb_at, es.pw, es.raster_rgba[src_at..src_at + bytes], dx, dy, w, x0, y0, x1, y1, alpha, mode); }
@@ -1211,7 +1237,7 @@ fn list_mode(es: Es&, st: i64, k: i64) -> i64 {
     return blend_mode(es, id);
 }
 // One image of a background (or a mask), in shape s.
-fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const Shape&, r: Rect, mode: i64) {
+recursive fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const Shape&, r: Rect, mode: i64) {
     var base = X_BACKGROUND_IMAGE; var at_ = X_BACKGROUND_POSITION; var size_ = X_BACKGROUND_SIZE; var rep_ = X_BACKGROUND_REPEAT; var org_ = X_BACKGROUND_ORIGIN;
     if mask { base = X_MASK_IMAGE; at_ = X_MASK_POSITION; size_ = X_MASK_SIZE; rep_ = X_MASK_REPEAT; org_ = X_MASK_ORIGIN; }
     let z = es.p_s;
@@ -2008,7 +2034,7 @@ fn mask_ref(es: Es&, b: i64, k: i64) -> i64 {
     var r: i64 = -1;
     if es.vt.len > mark { let t = es.vt[mark]; if t.t == VT_FUNC && str_eq_ascii(es, t.s, "url") && es.boxes[b].node >= 0 { r = svg_ref(es, es.boxes[b].node, t.lo, t.hi); } }
     es.vt.resize(mark);
-    if r >= 0 && !svg_is(es, r, "mask") { return -1; }
+    if !svg_mask_available(es, r) { return -1; }
     return r;
 }
 // Multiplies the layer being painted by the coverage at the end of es.cv_cov.
