@@ -132,7 +132,7 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `a6f1e37` each passed all 304 Playwright
+The native and Node hosts at `3b40ac7` each passed all 304 Playwright
 feature checks with `KS_WEBGL2=1`. The `compressionStreaming` test that timed out at
 `6080d40` finished within the same 15-second limit on both hosts.
 Both hosts passed
@@ -336,8 +336,9 @@ files](docs/media-checks.tsv), up from 41. Chromium 159 passed 38.
 These 43 files are separate from the video blend check. Goose now
 updates the same active cue list as playback advances and as scripts
 add cues. The remaining `canPlayType.html` file still counts as a
-failure. Goose passed 23 assertions and lacked 37 optional codec
-preconditions. Chromium passed 54, lacked five preconditions and
+failure. At `3b40ac7` Goose passed 25 assertions, up from 23 with the
+addition of AVC Main and High. It lacked 35 optional codec preconditions.
+Chromium passed 54, lacked five preconditions and
 failed one 3GPP assertion. Its active cue and cue list tests timed out.
 
 The [local playback check](test/video-playback.mjs) uses a worker import
@@ -479,21 +480,37 @@ done
 
 ### Video frames and WebGL
 
-At `a6f1e37`, Goose passed **54 of 64** [video frame tests](docs/video-frame-checks.tsv)
-on the Node host, up from one at `352b51c`. Chromium 159 passed 38.
-The native runner passed **47 of 50** HTTP tests. The 14 HTTPS tests
-require a different runner. Two additional URLs in the table are helper
-documents. They timed out when loaded alone and have no independent
-assertions. The file counts exclude them for every browser.
+At `3b40ac7`, Goose passed **63 of 64** [video frame tests](docs/video-frame-checks.tsv)
+on the Node host, up from 54 at `a6f1e37` and one at `352b51c`.
+Chromium 159 passed 38. The score counts each test against its own WPT
+expectations. Two additional helper documents timed out when loaded
+alone. They have no independent assertions and appear separately in the
+table for every browser.
 
 | WPT result | Files |
 | --- | ---: |
-| Both passed | 31 |
-| Only Goose passed | 23 |
-| Only Chromium passed | 7 |
-| Neither passed | 3 |
+| Both passed | 38 |
+| Only Goose passed | 25 |
+| Only Chromium passed | 0 |
+| Neither passed | 1 |
 
-The sole earlier pass was an optional WebRTC test that returns early
+The remaining file, `videoFrame-encode-preserves-input.crossOrigin.https.html`,
+timed out in both browsers. Its child listens for a message carrying
+a frame from another origin. A [two-port check](test/video-codecs.mjs)
+confirmed that both browsers dispatch `messageerror` instead when each
+origin has its own agent cluster. With `Origin-Agent-Cluster: ?0` on
+both documents, the frame arrived in both browsers. The pinned fixture
+and its timeout remain unchanged.
+
+The packaged native runner passed **49 of 50** HTTP tests, up from 47.
+It does not run the 14 HTTPS tests. Its remaining cross-origin source
+file failed to load even the first image. The native runner uses
+`127.0.0.1` and lacks the Node runner's WPT hostname mapping.
+In a separate [local playback test](test/video-playback.mjs), the packaged
+browser and Chromium agreed on all four cross-origin video outcomes,
+including the difference between displaying a movie and reading pixels.
+
+The sole pass at `352b51c` was an optional WebRTC test that returns early
 without `MediaStreamTrackProcessor`. It still takes that branch. The
 new passes include plane layouts, cropping, orientation, cloning and
 transfer, opaque pixels, canvas drawing and WebGL texture uploads.
@@ -507,13 +524,11 @@ orientation and the bytes outside the destination view. A separate
 by `requestVideoFrameCallback` after seeking to 15 seconds. Goose and
 Chromium agreed on both checks.
 
-- [Media](https://github.com/mewhhaha/goose-surf/issues/73) still has
-  ten nonpassing files. Seven require `VideoEncoder` or `VideoDecoder`.
-  Three exercise video elements with formats or sources outside the
-  current local playback coverage. The VP9 construction test timed
-  out. The two WebCodecs interface files now pass 73 assertions each,
-  up from 39. The two transfer files pass 10 of 14 each, up from four.
-  All four files still count as failures.
+- [Media](https://github.com/mewhhaha/goose-surf/issues/73) gained six frame
+  tests using the codecs and three using MP4 playback. Both WebCodecs
+  interface files now pass 101 assertions each, up from 73. Both transfer
+  files still pass 10 of 14. All four [files](docs/webcodecs-checks.tsv)
+  still count as failures.
 - [WebGL](https://github.com/mewhhaha/goose-surf/issues/74) passed all
   five frame upload files with the [graphics module](docs/native.md#software-webgl).
   WebGL 1 now starts the same renderer as WebGL 2 when available.
@@ -521,8 +536,8 @@ Chromium agreed on both checks.
   A [separate SwiftShader run](docs/video-frame-checks.tsv) passed four.
   Its RGBX test failed nine assertions about opaque pixels.
   Using the graphics module adds a process for WebGL 1 pages. The
-  built-in triangle renderer still passed without the module. The context pressure test checks that
-  a lost context cannot draw into its replacement.
+  built-in triangle renderer still passed without the module. The context
+  pressure test checks that a lost context cannot draw into its replacement.
 
 Both WebGL IDL files still fail in both browsers. Goose passed 2,096
 of 2,099 assertions in each. Chromium passed 2,095. In the window
@@ -535,7 +550,8 @@ methods. The failures stay in the totals.
 
 Across 1,126 related files, all 1,118 earlier passes stayed green.
 The checks cover canvas, SVG, WebGL, messaging, structured cloning,
-media elements and WebVTT. The installed runtime grew by 12,288 bytes.
+media elements and WebVTT. The frame implementation at `a6f1e37` added
+12,288 installed bytes.
 Raw frames currently copy bytes when sent to another worker. Sharing
 the decoder's frame buffers could reduce copies on larger videos, at
 the cost of coordinating their lifetime with workers and canvas.
@@ -557,6 +573,52 @@ for group in video-frame video-color; do
   KS_HOST=out/ks-serve RESULTS="$PWD/out/$group-native.json" node test/wpt-suite.mjs --list
   KS_HOST= RESULTS="$PWD/out/$group-chrome.json" node test/wpt-suite.mjs --list --chromium
 done
+)
+```
+
+### Video encoders and decoders
+
+The Node host at `3b40ac7` passed **62 of 64** [codec variants](docs/video-codec-checks.tsv)
+and 432 assertions. The same selection on `a6f1e37` passed zero.
+These are separate from the frame tests above. Each row represents a
+window or dedicated worker URL, including the query strings declared
+by the pinned WPT files. Chromium 159 passed 60 variants and 428
+assertions. The two URLs that passed only in Goose were the window
+and worker versions of `video-encoder.https.any.js`. Chromium failed
+the reconfiguration and reset assertions in both.
+
+Both browsers failed the optional H.264 High Level 6.2 precondition
+in the window and worker. The request is for 7,680 × 4,320 video.
+Goose limits each dimension to 2,048 pixels. Both failures count.
+[Issue 73](https://github.com/mewhhaha/goose-surf/issues/73) tracks
+the remaining media work.
+
+The [interoperability check](test/video-codecs.mjs) sends video both
+ways between the packaged browser and Chromium. All ten combinations
+passed for VP8, VP9, AV1 and H.264 with either AVC or Annex B framing.
+Each receiver decoded three frames and verified dimensions, timestamps
+and colors. Without the module, Goose reported all five configurations
+as unsupported.
+
+The installed runtime grew by 12,360 bytes from `a6f1e37`. Counting
+all linked libraries, the increase was 11.01 MiB, mostly libaom and
+libvpx. These [software codecs](docs/native.md#encoding-and-decoding-video)
+run one task per operation on the calling thread. A dedicated worker
+keeps that work off the page thread. A shared decoder buffer pool could
+reduce copying, but would need to coordinate frame lifetimes across
+decoding, painting and worker transfers.
+
+To repeat the HTTPS selection with the same WPT checkout and the
+reference executable in `CHROMIUM`, run
+
+```sh
+(
+export TESTS="$PWD/out/video-codec.json" ONCE=1 WORKERS=3 TIMEOUT=31000 VERIFY_MANIFEST=1
+python3 -c 'import csv,json,sys; json.dump([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")], sys.stdout)' \
+  < docs/video-codec-checks.tsv > "$TESTS"
+KS_HOST= RESULTS="$PWD/out/video-codec-node.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/video-codec-chrome.json" node test/wpt-suite.mjs --list --chromium
+node test/video-codecs.mjs
 )
 ```
 
@@ -1847,8 +1909,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `a6f1e37` the scripted 500-row page took **22.57 ms** and
-**25.02 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `3b40ac7` the scripted 500-row page took **15.62 ms** and
+**26.05 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1948,13 +2010,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `a6f1e37` was measured on 2026-12-16.
+Goose Surf `3b40ac7` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 14.1 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 6.1 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.20 ms | 4.29 ms | 29.97 MiB |
+| Goose Surf | 179 | 60.07 | 18.62 ms | 4.79 ms | 30.99 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1990,16 +2052,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `a6f1e37` includes the engine, native host,
+for each browser. Goose Surf `3b40ac7` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.12 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.27 | 298.49 | 275.45 |
-| With service libraries too | 84.42 | 298.49 | 275.45 |
+| Browser runtime | 13.13 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.28 | 298.49 | 275.45 |
+| With service libraries too | 95.43 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
