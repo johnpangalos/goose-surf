@@ -69,7 +69,7 @@ They do not measure compatibility across the whole web.
 
 Of the 352 files only Goose passed, Chromium differed from a reference
 image in 208. It failed assertions in 143 more and timed out in one.
-Related tests can give a feature a lot of weight. CSS Lists alone
+Related tests can give a feature a lot of weight. [CSS Lists](#css-lists-and-direct-pixel-comparisons)
 accounted for 90 of those 352 files. [One test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-lists/counter-reset-reversed-display-none.html) asks a reversed CSS counter to number
 four rows. One row is hidden and another has no box. Its
 [reference page](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-lists/counter-reset-reversed-display-none-ref.html) prints **3** and **1** using fixed labels. Goose matched it byte for byte.
@@ -490,6 +490,52 @@ set -- \
 RESULTS="$PWD/out/rendering-chromium.json" node test/wpt-suite.mjs --chromium --list "$@"
 RESULTS="$PWD/out/rendering-checks.json" node test/wpt-suite.mjs --list "$@"
 )
+```
+
+### CSS Lists and direct pixel comparisons
+
+Of the 184 CSS Lists files, 158 have a visual reference. The other
+26 use assertions. Goose alone passed 84 visual tests and six assertion
+tests. Of those 84, 60 use reversed numbering. There are 27 with
+`<ol reversed>` alone, 18 with `counter-reset: reversed(...)` alone
+and 15 with both. These counts describe the fixtures. Individual
+failures can also involve other features.
+
+The [direct comparison](docs/list-references.tsv) used native Goose
+`4b41635` and headless Chromium 159. Each browser drew all 158 tests
+and their references at 800 × 600. Within each browser, the results
+agreed with the [screen run](docs/rendering-comparison.tsv) on every
+file. Both passed 73 pairs and both missed `counter-list-item-2.html`
+([#47](https://github.com/mewhhaha/goose-surf/issues/47)).
+
+Across browsers, all 158 test images and all 158 reference images
+differed. All measured element rectangles matched on 126 test pages
+and 140 reference pages. Of the 73 tests both browsers passed, 64
+matched on every measured test rectangle. The other nine are part of
+the 32 test pages to investigate under [#47](https://github.com/mewhhaha/goose-surf/issues/47).
+
+In [list-marker-alignment.html](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-lists/list-marker-alignment.html),
+each browser matched its own reference exactly at the comparison
+threshold. Both placed the two 16 × 17 px text ranges at (48, 24) and
+(48, 42). The screenshots differed at 233 pixels. In a separate probe,
+hiding the marker left 210 differing pixels. Disabling LCD text in
+Chromium on the original page reduced 233 to 199. Text rasterization
+explains part of the difference.
+
+The first two pixel columns compare each browser with its own reference.
+The next two compare the test images across browsers, then the reference
+images across browsers. A pixel counts if any RGB channel differs by more
+than one level. These diagnostic counts precede any per-test allowance.
+The last two columns compare the bounding rectangles of the body and its
+descendant elements in document order, including their tag names. Markers
+and generated text have no separate element rectangle. A dash means the
+lists could not be paired.
+
+Use the same pinned checkout and browser setup as the Grid check below.
+
+```sh
+node test/rendering-references.mjs --lists > out/list-references.tsv
+diff -u docs/list-references.tsv out/list-references.tsv
 ```
 
 ### Grid baseline alignment

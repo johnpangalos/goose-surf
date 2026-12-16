@@ -74,9 +74,9 @@ and rotated which browser ran first. Goose Surf led all four on time and memory.
 a reference page. For [visual comparisons](ROADMAP.md#same-rendering-tests-in-both-browsers),
 each browser draws both pages and the test runner compares its two images. For
 [JavaScript built-ins](ROADMAP.md#javascript-compatibility),
-Test262 supplies the expected results. Either browser can score higher
-on a given selection. We also [compare pixels and API results directly](ROADMAP.md#rendering-and-javascript-after-alpha-2)
-with Chromium.
+Test262 supplies the expected results. We also [compare pixels and API results directly](ROADMAP.md#rendering-and-javascript-after-alpha-2)
+with Chromium. For example, both browsers passed the [list marker test](ROADMAP.md#css-lists-and-direct-pixel-comparisons)
+and placed both lines of text in the same rectangles. Their screenshots still differed at 233 pixels.
 
 [All results](docs/benchmarks.md#chart-data) · [Refresh the charts](docs/benchmarks.md#refresh-the-readme-charts) · [Compatibility](ROADMAP.md#acceptance-record) · [Raw samples](docs/local-workloads.json)
 
