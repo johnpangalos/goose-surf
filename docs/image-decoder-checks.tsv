@@ -1,0 +1,8 @@
+path	24711b2 Node	24711b2 Node passed	24711b2 Node nonpassing	d822f09 Node	d822f09 Node passed	d822f09 Node nonpassing	Chromium 159	Chromium 159 passed	Chromium 159 nonpassing	tracker
+/webcodecs/image-decoder-animated-zero-delay.https.any.html	FAIL	0	2	PASS	2	0	PASS	2	0	#73
+/webcodecs/image-decoder-animated-zero-delay.https.any.worker.html	FAIL	0	2	PASS	2	0	PASS	2	0	#73
+/webcodecs/image-decoder-image-orientation-none.https.html	FAIL	0	16	PASS	16	0	PASS	16	0	#73
+/webcodecs/image-decoder.crossOriginIsolated.https.any.html	FAIL	0	2	PASS	2	0	PASS	2	0	#73
+/webcodecs/image-decoder.crossOriginIsolated.https.any.worker.html	FAIL	0	2	PASS	2	0	PASS	2	0	#73
+/webcodecs/image-decoder.https.any.html	FAIL	0	47	PASS	47	0	FAIL	41	6	#73
+/webcodecs/image-decoder.https.any.worker.html	FAIL	0	47	PASS	47	0	FAIL	41	6	#73

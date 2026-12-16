@@ -413,6 +413,31 @@ timestamps after decoding them in the other. It also checks frame
 delivery between windows in the same and different agent clusters.
 For a build without the module, run `node test/video-codecs.mjs --no-video`.
 
+## Image decoding
+
+On secure contexts such as loopback, pages and dedicated workers can
+use [`ImageDecoder`](../src/web/4-media-z-image.js) with a buffer or a
+readable stream. The engine shares its PNG, JPEG, GIF and WebP decoders
+with page images. For AVIF, build the optional video module with libaom.
+Use `ImageDecoder.isTypeSupported('image/avif')` to check availability.
+
+The decoder exposes complete GIF frames as they arrive. It buffers other
+formats through the end of the stream. Inputs are limited to 64 MiB.
+JPEG size hints select an output in eighths of the original dimensions.
+The engine samples the full decode, so a smaller output still needs
+memory for the full image and can differ from a scaled JPEG transform.
+The AVIF path reads a primary picture or a timed AV1 sequence, up to
+2,048 pixels per axis and 4 MiB per access unit. It lacks tiled grids,
+auxiliary alpha and general HDR tone mapping. Animated PNG and WebP,
+partial image output and ICC profile conversion are also unfinished.
+
+With the WPT files installed and `CHROMIUM` set, run
+[`node test/image-decoder.mjs`](../test/image-decoder.mjs) to compare
+frame metadata, plane samples and canvas output on loopback. For ten
+planar AVIF images it also compares SHA-256 digests of the full
+`VideoFrame.copyTo()` buffers. The command exits nonzero on differences,
+including the [known HLG results](../ROADMAP.md#image-decoding).
+
 ## Audio codecs
 
 Use `AudioEncoder` and `AudioDecoder` on loopback or HTTPS. They run in a

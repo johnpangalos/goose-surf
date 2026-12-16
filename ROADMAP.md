@@ -31,6 +31,9 @@ count means more passes on that selection. To check Chromium parity,
 we also compare the browsers’ geometry, pixels and API results directly.
 For example, [one Grid test](#absolutely-positioned-boxes) produced
 identical pixels in both browsers, yet both failed against the reference.
+In the [image decoder tests](#image-decoding), the two browsers decoded
+the same AVIF bytes but drew slightly different colors. Only Goose
+matched the expected blue in six HDR images.
 
 The [runner](test/wpt-suite.mjs) reports Kitesurf's recorded expectations
 only for files on its list. Additional files from the same WPT checkout
@@ -466,8 +469,11 @@ one assertion, so the direct comparison is inconclusive. The 306 related
 files covering messaging, structured cloning, workers, history, navigation,
 IndexedDB, media and WebVTT kept all 297 previous passes.
 
-For the later interface and transfer results, see
-[video frames and WebGL](#video-frames-and-webgl).
+At `d822f09`, the Node host passed **23 of 23** files and 764 assertions.
+Adding [image decoding](#image-decoding) and exposing the static codec
+methods as enumerable cleared the four remaining files. The window and
+worker each passed all 315 interface and 14 transfer assertions.
+The separate agent cluster file kept all eight passes.
 
 To repeat both groups, set `CHROMIUM` to the pinned browser and run
 
@@ -620,8 +626,8 @@ encoder, so the three checks failed there.
 The 64 video codec results held steady. In both the window and worker,
 the [WebCodecs interface tests](docs/webcodecs-checks.tsv) improved from
 101 to 129 passing assertions each, and the transfer tests improved
-from 10 to 11 of 14. All four files still fail. The remaining work
-includes image decoding and the enumerability of static codec methods
+from 10 to 11 of 14. All four files still failed at that revision.
+[Image decoding](#image-decoding) later cleared those failures
 ([#73](https://github.com/mewhhaha/goose-surf/issues/73)).
 
 The installed runtime grew by 30,480 bytes. Including all linked
@@ -639,6 +645,49 @@ export TESTS="$PWD/out/audio-urls.json" ONCE=1 WORKERS=3 TIMEOUT=31000 VERIFY_MA
 python3 -c 'import csv,json,sys; json.dump([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")],sys.stdout)' < docs/audio-codec-checks.tsv > "$TESTS"
 KS_HOST= RESULTS="$PWD/out/audio-goose.json" node test/wpt-suite.mjs --list
 KS_HOST= RESULTS="$PWD/out/audio-chromium.json" node test/wpt-suite.mjs --chromium --list
+)
+```
+
+### Image decoding
+
+At `d822f09`, the Node host passed **7 of 7** [image decoder files](docs/image-decoder-checks.tsv)
+and all 118 assertions. The same selection at `24711b2` had no passes.
+The files come from the pinned WPT checkout, outside Kitesurf's list.
+Chromium 159 passed five files and 106 assertions. The six HLG images
+below account for all 12 Chromium misses across the window and worker.
+
+The [direct comparison](test/image-decoder.mjs) with Chromium 159 checks
+decoding separately from display. The packaged browser matched metadata
+and plane samples in all 23 cases. For ten planar AVIF images, the
+full decoded buffers also matched byte for byte. **17 of 23** canvas comparisons
+agreed within three levels per channel. On the other six, WPT expects
+blue at 255 ± 3. Goose drew 255 and Chromium drew 247. The test command
+reports all six differences and exits nonzero. Goose currently converts
+the YUV samples to RGB without general HDR tone mapping. A higher WPT
+score here establishes agreement with the expected color patches only.
+
+Reusing the raster and AV1 decoders kept the change within existing
+libraries. The installed runtime grew by 20,480 bytes. A single Goose
+pass now combines color conversion and orientation for packed frames.
+The previous conversion path took 18.2 seconds to run these seven files
+and timed out in a worker. The final build completed in 5.0 seconds
+with three workers. System load varied between runs.
+
+A future color-managed canvas path
+could handle transfer functions and display headroom consistently across
+images and video. It would also require new reference measurements at
+different brightness levels and more processing per pixel.
+
+To repeat, build with [AVIF support](docs/native.md#image-decoding)
+and set `CHROMIUM` to the reference executable.
+
+```sh
+(
+export TESTS="$PWD/out/image-urls.json" ONCE=1 WORKERS=3 TIMEOUT=31000 VERIFY_MANIFEST=1
+python3 -c 'import csv,json,sys; json.dump([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")],sys.stdout)' < docs/image-decoder-checks.tsv > "$TESTS"
+KS_HOST= RESULTS="$PWD/out/image-goose.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/image-chromium.json" node test/wpt-suite.mjs --chromium --list
+node test/image-decoder.mjs
 )
 ```
 
@@ -1054,9 +1103,10 @@ alpha 2. At `abba8c7` the Node host passed 13 and Chromium 159 passed
 26. Six passed in both, seven only in Goose and 20 only in Chromium.
 Both missed the other 80. Eight of those 20 check permission elements.
 [All eight passed at `abdf146`](#permission-controls). With one
-[worker wait](#worker-waits) and four [frame cases](#nested-frames-and-document-domains)
-now passing, **13 of the original 20** have passed on follow-up runs.
-The other seven cover shared memory, [WebCodecs](#webcodecs-data-objects), sibling frames and
+[worker wait](#worker-waits), four [frame cases](#nested-frames-and-document-domains)
+and both [WebCodecs interface files](#webcodecs-data-objects) now
+passing, **15 of the original 20** have passed on follow-up runs.
+The other five cover shared memory, sibling frames and
 which window runs event listeners or creates broadcast channels.
 Nine of the 113 also appear in the rendering suite.
 

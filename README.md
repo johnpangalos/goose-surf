@@ -63,8 +63,11 @@ delivered **46.32 distinct images per second**, Chromium 60.14 and Kitesurf 62.4
 
 <!-- /benchmarks:highlights -->
 
-The charts reuse saved Chromium and Kitesurf trials. [System load](docs/benchmarks.md#system-load-and-timing)
-can change the rankings, especially when timings are close.
+[System load](docs/benchmarks.md#system-load-and-timing) can change the
+rankings, especially when timings are close. For compatibility, see
+[how we compare browsers](ROADMAP.md#rendering-and-javascript-after-alpha-2).
+Web Platform Tests score each browser against the test’s expected result.
+We also compare pixels and API results directly with Chromium.
 
 [All results](docs/benchmarks.md#chart-data) · [Refresh the charts](docs/benchmarks.md#refresh-the-readme-charts) · [Compatibility](ROADMAP.md#acceptance-record) · [Raw samples](docs/local-workloads.json)
 
