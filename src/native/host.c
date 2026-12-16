@@ -334,6 +334,8 @@ failed:
     return -1;
 }
 
+GInputStream *http_decode(GInputStream *stream, const char *encoding);
+
 // The shared network module checks each redirect. The adapter handles one
 // loopback HTTP exchange, with no proxy, cookie jar or automatic redirects.
 typedef struct {
@@ -454,7 +456,11 @@ static void read_body(GObject *stream, GAsyncResult *result, gpointer data) {
     g_autoptr(GError) error = NULL;
     g_autoptr(GBytes) bytes = g_input_stream_read_bytes_finish(r->stream, result, &error);
     if (!bytes || g_cancellable_is_cancelled(r->cancel)) {
-        r->error_code = map_error(error, FALSE);
+        if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_MESSAGE_TOO_LARGE))
+            r->error_code = "ZSTD_WINDOW_SIZE_TOO_BIG";
+        else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA))
+            r->error_code = "CONTENT_DECODING_FAILED";
+        else r->error_code = map_error(error, FALSE);
         finish_request(r, FALSE);
         return;
     }
@@ -477,6 +483,8 @@ static void response(GObject *session, GAsyncResult *result, gpointer data) {
         finish_request(r, FALSE);
         return;
     }
+    SoupMessageHeaders *h = soup_message_get_response_headers(r->msg);
+    r->stream = http_decode(r->stream, soup_message_headers_get_list(h, "Content-Encoding"));
     r->busy = FALSE;
     emit_response_head(r, FALSE);
 }
@@ -516,6 +524,10 @@ static int request(Slice data) {
             soup_message_headers_append(h, k, lv);
         }
     }
+    /* Decode only on body reads. libsoup can return malformed gzip as plain text. */
+    soup_message_disable_feature(msg, SOUP_TYPE_CONTENT_DECODER);
+    if (!soup_message_headers_get_one(h, "Accept-Encoding"))
+        soup_message_headers_append(h, "Accept-Encoding", "gzip, deflate, br, zstd");
     json_object_put(j);
     Request *r = g_new0(Request, 1);
     r->id = ++serial;

@@ -1,8 +1,8 @@
-// Raw HTTP/1.1 fallback for Node when Undici rejects spec-allowed header bytes
-// (e.g. 0x01-0x08, 0x0B, 0x0C, 0x0E-0x1F, 0x7F) or 101 Switching Protocols.
 import net from 'node:net';
 import tls from 'node:tls';
-import zlib from 'node:zlib';
+import http from 'node:http';
+import https from 'node:https';
+import { decodedBody } from './content-decoding.mjs';
 
 const trimOWS = s => s.replace(/^[\t ]+|[\t ]+$/g, '');
 
@@ -30,6 +30,95 @@ function emptyBody() {
   };
 }
 
+const needsRaw = list => list.some(([, v]) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v));
+const rawRetryable = (e, method) => {
+  // A response parser error can happen after the server committed a write.
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  return String(e?.code ?? '').startsWith('HPE_');
+};
+
+export async function transportFetch(url, options) {
+  const u = new URL(url);
+  if (u.hostname.endsWith('.') || needsRaw(options.headers)) return rawFetch(url, options);
+  try { return await pooledFetch(u, options); }
+  catch (e) {
+    if (options.signal.aborted || !rawRetryable(e, options.method)) throw e;
+    return rawFetch(url, options);
+  }
+}
+
+// Use pooled Node HTTP sockets and take delivery of compressed bytes. The
+// global fetch API decodes before the host can bound Zstandard history or
+// account for concatenated frames.
+function pooledFetch(u, { method, headers, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const client = u.protocol === 'https:' ? https : http;
+    const outgoing = Object.fromEntries(headers);
+    const has = key => headers.some(([name]) => name.toLowerCase() === key);
+    // Set Connection explicitly so CDP sees the same field as the server.
+    if (!has('connection')) outgoing.Connection = 'keep-alive';
+    if (!has('accept-encoding')) outgoing['Accept-Encoding'] = has('range') ? 'identity' :
+      client === https ? 'gzip, deflate, br, zstd' : 'gzip, deflate';
+    if (body != null) outgoing['Content-Length'] = Buffer.byteLength(body);
+    else if (method === 'POST' || method === 'PUT') outgoing['Content-Length'] = 0;
+    const req = client.request(u, { method, headers: outgoing, signal });
+    // Node uppercases extension methods and defaults some of them to an
+    // empty upload. Fetch preserves their spelling and omits body framing.
+    req.method = method;
+    if (body == null && method !== 'POST' && method !== 'PUT') {
+      req.removeHeader('Content-Length');
+      req.removeHeader('Transfer-Encoding');
+    }
+    let start;
+    req.once('socket', socket => { start = socket.bytesRead; });
+    req.on('error', err => {
+      if (err.code === 'ECONNRESET' && err.message === 'socket hang up') err.code = 'EMPTY_RESPONSE';
+      reject(err);
+    });
+    const receive = res => {
+      const { statusCode: status, statusMessage: statusText, rawHeaders } = res;
+      const raw = [];
+      let text = `HTTP/${res.httpVersion} ${status} ${statusText}\r\n`;
+      for (let i = 0; i < rawHeaders.length; i += 2) {
+        raw.push([rawHeaders[i], rawHeaders[i + 1]]);
+        text += `${rawHeaders[i]}: ${rawHeaders[i + 1]}\r\n`;
+      }
+      text += '\r\n';
+      const wire = {
+        rawRequestHeaders: req.getRawHeaderNames().map(k => [k, String(req.getHeader(k))]),
+        rawResponseHeaders: raw, headersText: text, headerBytes: text.length, bytes: 0, framing: 5,
+      };
+      const headers = makeHeaders(raw);
+      // A stream read can contain many HTTP chunks, or part of one.
+      // Measure on this exchange's socket before it returns to the pool.
+      if (headers.get('transfer-encoding') === 'chunked') {
+        const socket = req.socket;
+        res.once('end', () => {
+          wire.transferBytes = socket.bytesRead - start - wire.headerBytes;
+        });
+      }
+      const source = {
+        async *[Symbol.asyncIterator]() {
+          for await (const chunk of res) {
+            wire.bytes += chunk.length;
+            yield chunk;
+          }
+          if (wire.transferBytes >= wire.bytes) wire.framing = wire.transferBytes - wire.bytes;
+        },
+        cancel() { res.destroy(); },
+      };
+      const noBody = method === 'HEAD' || [101, 204, 205, 304].includes(status);
+      if (noBody) res.resume();
+      resolve({ status, statusText, headers, wire, ok: status >= 200 && status < 300,
+        body: noBody ? emptyBody() : decodedBody(source, headers.get('content-encoding')) });
+    };
+    req.on('response', receive);
+    req.on('upgrade', (res, socket) => { socket.destroy(); receive(res); });
+    req.end(body);
+  });
+}
+
+// Fallback for spec-allowed header bytes the Node HTTP parser rejects.
 export function rawFetch(url, { method = 'GET', headers = [], body = null, signal } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
@@ -157,16 +246,17 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
         const te = (hObj.get('transfer-encoding') || '').toLowerCase();
         const chunked = te.split(',').map(x => x.trim()).includes('chunked');
         const ce = (hObj.get('content-encoding') || '').toLowerCase().trim();
-        const decoder = ce === 'gzip' || ce === 'x-gzip' ? zlib.createGunzip()
-          : ce === 'deflate' ? zlib.createInflate()
-          : ce === 'br' ? zlib.createBrotliDecompress() : null;
-
         const chunks = [];
         let waiter = null;
         let done = false, inputEnded = false;
         let streamErr = null;
         const notify = () => { if (waiter) { const w = waiter; waiter = null; w(); } };
-        const pushDecoded = chunk => { if (chunk.length) { chunks.push(chunk); notify(); } };
+        const feed = chunk => {
+          if (!chunk.length) return;
+          chunks.push(chunk);
+          socket.pause();
+          notify();
+        };
         const finishStream = err => {
           if (done) return;
           done = true;
@@ -178,22 +268,7 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
         const abortBody = () => finishStream(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
         signal?.addEventListener?.('abort', abortBody, { once: true });
 
-        if (decoder) {
-          decoder.on('data', pushDecoded);
-          decoder.on('end', () => finishStream(null));
-          decoder.on('error', err => finishStream(err));
-        }
-        const feed = data => {
-          if (!data.length) return;
-          if (decoder) decoder.write(data);
-          else pushDecoded(data);
-        };
-        const endFeed = () => {
-          if (inputEnded) return;
-          inputEnded = true; // Decoder output may still be pending at socket EOF.
-          if (decoder) decoder.end();
-          else finishStream(null);
-        };
+        const endFeed = () => { inputEnded = true; finishStream(null); };
 
         let remain = contentLength;
         let cbuf = Buffer.alloc(0);
@@ -270,7 +345,9 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
         const asyncBody = {
           [Symbol.asyncIterator]() { return this; },
           async next() {
-            while (!chunks.length && !done) await new Promise(r => { waiter = r; });
+            while (!chunks.length && !done) {
+              await new Promise(r => { waiter = r; socket.resume(); });
+            }
             if (chunks.length) return { done: false, value: chunks.shift() };
             if (streamErr) throw streamErr;
             return { done: true, value: undefined };
@@ -283,7 +360,7 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
         else if (remain === 0 || eof) endFeed();
         buf = Buffer.alloc(0);
 
-        return resolve({ status, statusText, headers: hObj, body: asyncBody, wire, ok: status >= 200 && status < 300 });
+        return resolve({ status, statusText, headers: hObj, body: decodedBody(asyncBody, ce), wire, ok: status >= 200 && status < 300 });
       }
     };
 

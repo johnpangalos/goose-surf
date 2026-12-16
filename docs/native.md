@@ -7,13 +7,14 @@ Keep the host on loopback and use trusted content only.
 
 For the native host on Linux x86-64 with AVX2/BMI2, install Bash, curl,
 tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
-development packages for libsoup 3 and json-c. Install the Fontconfig
-and ICU development packages for system font fallback and locale support.
-Install OpenSSL development files for AES and HMAC and Brotli development
-files for compressed WOFF2 web fonts. The build detects these optional
-libraries through pkg-config. Set `KS_BROTLI=1` to require libbrotlidec
-or `KS_BROTLI=0` to build without the native decoder. The page process
-decodes the font stream with a 40 MB limit on the expanded tables.
+development packages for libsoup 3, json-c, zlib, libbrotlidec and libzstd
+(1.4 or newer). Install the Fontconfig and ICU development packages for
+system font fallback and locale support. Install OpenSSL development
+files for AES and HMAC. The build detects these optional libraries
+through pkg-config. The page process also uses libbrotlidec for WOFF2
+fonts, with a 40 MB limit on expanded tables. `KS_BROTLI=0` disables
+WOFF2 decoding in the page process. The host still needs libbrotlidec
+for HTTP responses.
 
 To build the optional [WebGL 2 renderer](#software-webgl), install EGL and GLES
 development files and Mesa's software driver. Run from the repository root.
@@ -244,8 +245,23 @@ default. Set `maxTotalBufferSize` and `maxResourceBufferSize` on
 `Network.enable` to change the byte limits. Sessions share the underlying
 bytes and evict independently. Disabling Network or detaching clears that
 session’s cache. A new top-level document commit keeps only its own
-response. Durable messages are unsupported. HTTP content decoding uses libsoup,
-including Brotli on builds with that decoder. Character decoding is limited.
+response. Durable messages are unsupported.
+
+Both adapters decode gzip, deflate, Brotli and Zstandard as the body is
+read. The [native adapter](../src/native/http-decoder.c) wraps the libsoup
+stream in GIO filters. The [Node adapter](../host/content-decoding.mjs)
+uses Node's HTTP streams and zlib. Use Node 24 for Zstandard support.
+A response with more than ten content codings fails before Fetch returns
+headers. A malformed body or Zstandard frame requiring more than 8 MiB
+of history fails during body consumption. The history limit applies to
+each frame, including later frames in a concatenated stream.
+
+With the [test dependencies](../ROADMAP.md#animation-checks) installed,
+run `CHROMIUM=/path/to/chrome node test/content-encoding.mjs` to compare
+both adapters with Chromium on split loopback responses. The comparison
+checks body lengths, checksums, content encodings and CDP failure codes.
+
+Character decoding is limited.
 Both hosts use the page engine’s stateful Goose codec for gzip, deflate
 and deflate-raw in CompressionStream and DecompressionStream, emitting
 output incrementally with a bounded 32 KiB sliding window per active

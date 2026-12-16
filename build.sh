@@ -116,9 +116,9 @@ fi
 # KS_NATIVE_HOST=1 requires this target, 0 builds only the original targets.
 if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
   if command -v python3 >/dev/null && command -v pkg-config >/dev/null &&
-      pkg-config --exists libsoup-3.0 json-c; then
+      pkg-config --exists libsoup-3.0 json-c zlib libbrotlidec libzstd; then
     python3 tools/bundle-host.py > out/assets/host.js
-    read -r -a host_flags <<< "$(pkg-config --cflags --libs libsoup-3.0 json-c)"
+    read -r -a host_flags <<< "$(pkg-config --cflags --libs libsoup-3.0 json-c zlib libbrotlidec libzstd)"
     # Avoid loading locale, font and crypto libraries on jobs that never
     # use them. The host resolves these modules beside its own executable.
     mkdir -p out/ks-modules
@@ -160,15 +160,15 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     compile_native ks_host ks-serve "${host_cc[@]}"
     link_host() {
       "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
-        out/ks-serve.o src/native/host.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
+        out/ks-serve.o src/native/host.c src/native/http-decoder.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
     }
     link_host
     mv out/ks-serve.new out/ks-serve
     embed_program ks-serve host --record-host --embed-host link_host
   elif [[ "${KS_NATIVE_HOST:-auto}" == 1 ]]; then
-    echo 'ks-serve needs Python 3, pkg-config, libsoup-3.0 and json-c development files' >&2
+    echo 'ks-serve needs Python 3, pkg-config, libsoup-3.0, json-c, zlib, libbrotlidec and libzstd development files' >&2
     exit 1
   else
-    echo 'Skipping the optional native host (missing Python 3, pkg-config, libsoup-3.0 or json-c)' >&2
+    echo 'Skipping the optional native host (missing Python 3, pkg-config, libsoup-3.0, json-c, zlib, libbrotlidec or libzstd)' >&2
   fi
 fi

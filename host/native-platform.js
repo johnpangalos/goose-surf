@@ -6,10 +6,9 @@ const safeDecode = s => { try { return decodeURIComponent(s); } catch { return s
 const basename = path => path.split('/').pop();
 const extname = path => /\.[^.]*$/.exec(basename(path))?.[0] ?? '';
 const newId = () => bridge(21);
-class AsyncLocalStorage { run(counter, f) { return f(); } }
+const transportFetch = fetch;
 let handshake;
 const subscribe = (name, fn) => { if (name === 'undici:websocket:open') handshake = fn; };
-const rawFetch = null;
 const shaBase64 = (bits, bytes) => bridge(24, bits, btoa(bytes.bytes));
 const str = String, embedder = null;
 const need = (n, args) => { if (args.length < n) throw TypeError('Missing argument'); };

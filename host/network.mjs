@@ -1,44 +1,7 @@
 // Page-initiated HTTP: redirects, cookies, interception, CDP Network events.
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { subscribe } from 'node:diagnostics_channel';
 import { textOf, extractMime, isNoSniff, shaBase64, sniffBom, decodeAs, inHeader } from './encoding.mjs';
 import { site } from './cookies.mjs';
-import { rawFetch } from './raw-http.mjs';
-
-// How many body bytes a fetch received, before decompression, plus raw wire headers.
-const fetching = new AsyncLocalStorage(), counters = new WeakMap();
-subscribe('undici:request:create', ({ request }) => { const c = fetching.getStore(); if (c) counters.set(request, c); });
-subscribe('undici:client:sendHeaders', ({ request, headers }) => {
-  const c = counters.get(request);
-  if (!c || typeof headers !== 'string') return;
-  const lines = headers.split('\r\n');
-  const out = [];
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line) continue;
-    const colon = line.indexOf(':');
-    if (colon > 0) out.push([line.slice(0, colon), line.slice(colon + 1).replace(/^[\t ]+/, '')]);
-  }
-  c.rawRequestHeaders = out;
-});
-subscribe('undici:request:headers', ({ request, response }) => {
-  const c = counters.get(request);
-  if (!c || !response) return;
-  const raw = [];
-  const list = response.headers || [];
-  let text = `HTTP/1.1 ${response.statusCode} ${response.statusText || ''}\r\n`;
-  for (let i = 0; i + 1 < list.length; i += 2) {
-    const k = Buffer.isBuffer(list[i]) ? list[i].toString('latin1') : String(list[i]);
-    const v = Buffer.isBuffer(list[i + 1]) ? list[i + 1].toString('latin1') : String(list[i + 1]);
-    raw.push([k, v]);
-    text += `${k}: ${v}\r\n`;
-  }
-  text += '\r\n';
-  c.rawResponseHeaders = raw;
-  c.headersText = text;
-  c.headerBytes = text.length;
-});
-subscribe('undici:request:bodyChunkReceived', ({ request, chunk }) => { const c = counters.get(request); if (c) { c.bytes += chunk.length; c.framing += chunk.length.toString(16).length + 4; } });
+import { transportFetch } from './raw-http.mjs';
 
 // Ports no page may reach.
 const BAD_PORTS = new Set([0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
@@ -58,6 +21,8 @@ const FORBIDDEN = /^(accept-charset|accept-encoding|access-control-request-.*|co
 
 const errorText = (e, beforeHeaders = false) => {
   const code = e?.cause?.code ?? e?.code;
+  if (code === 'ZSTD_WINDOW_SIZE_TOO_BIG') return 'net::ERR_ZSTD_WINDOW_SIZE_TOO_BIG';
+  if (code === 'CONTENT_DECODING_FAILED') return 'net::ERR_CONTENT_DECODING_FAILED';
   if (code === 'EMPTY_RESPONSE' || (beforeHeaders && code === 'UND_ERR_SOCKET'))
     return 'net::ERR_EMPTY_RESPONSE';
   if (code === 'ECONNREFUSED') return 'net::ERR_CONNECTION_REFUSED';
@@ -67,16 +32,6 @@ const errorText = (e, beforeHeaders = false) => {
   if (/CERT|SIGNED|SSL|TLS/.test(String(code))) return 'net::ERR_CERT_AUTHORITY_INVALID';
   if (e?.name === 'AbortError') return 'net::ERR_ABORTED';
   return 'net::ERR_FAILED';
-};
-const needsRaw = list => list.some(([, v]) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v));
-const rawRetryable = (e, method) => {
-  // A response parser error can happen after the server committed a write.
-  if (method !== 'GET' && method !== 'HEAD') return false;
-  const code = e?.cause?.code ?? e?.code;
-  if (code === 'ERR_ASSERTION' || code === 'UND_ERR_INVALID_ARG' || String(code || '').startsWith('HPE_')) return true;
-  if (code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH') return true;
-  const msg = String(e?.cause?.message || e?.message || '');
-  return /Response does not match the HTTP\/1\.1 protocol|Invalid header value char|invalid .* header|Duplicate Content-Length|Expected LF/i.test(msg);
 };
 // The Referer a policy lets a document at `from` send to `target`.
 const refererFor = (policy, from, target) => {
@@ -734,7 +689,7 @@ export class PageNetwork {
           else { seenHeaders.add(low); h.set(k, v); }
         }
         for (const [k, v] of Object.entries(this.extraHeaders)) h.set(k, v);
-        if (!rawFetch && h.has('range') && !h.has('accept-encoding')) h.set('accept-encoding', 'identity');
+        if (h.has('range') && !h.has('accept-encoding')) h.set('accept-encoding', 'identity');
         if (this.cacheDisabled && cache === 'default') cache = 'reload';
         if (cache === 'default' && ['if-modified-since', 'if-none-match', 'if-unmodified-since', 'if-match', 'if-range'].some(k => h.has(k))) cache = 'no-store';
         if (cache === 'no-cache' && !h.has('cache-control')) h.set('cache-control', 'max-age=0');
@@ -892,9 +847,9 @@ export class PageNetwork {
               };
               let ok;
               try {
-                ok = rawFetch && preflightTarget.hostname.endsWith('.')
-                  ? await rawFetch(preflightUrl, { method: 'OPTIONS', headers: Object.entries(preflightHeaders), signal: control.signal })
-                  : await fetch(preflightUrl, { method: 'OPTIONS', redirect: 'manual', signal: control.signal, headers: preflightHeaders });
+                ok = await transportFetch(preflightUrl, {
+                  method: 'OPTIONS', headers: Object.entries(preflightHeaders), signal: control.signal,
+                });
                 await ok.body?.cancel();
               } catch (e) { return failed(e, true); }
               const say = k => ok.headers.get('access-control-' + k) ?? '';
@@ -919,26 +874,19 @@ export class PageNetwork {
           const destination = request.url === hop ? bare : request.url;
           let outbound = request.headers.map(([k, v]) => [cased(k, overrideHeaders), v]);
           for (let attempt = 0; ; attempt++) {
-            wire = { bytes: 0, framing: 5 };
-            const reqBody = request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined;
-            const doFetch = async () => {
-              // Undici injects Pragma/Cache-Control: no-cache when conditional headers are present;
-              // use rawFetch on Node for internal cache revalidation so wire headers stay exact.
-              if (rawFetch && (revalidated || target.hostname.endsWith('.') || needsRaw(outbound))) return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
-              try {
-                return await fetching.run(wire, () => fetch(destination, {
-                  method: request.method, headers: outbound, redirect: 'manual', signal: control.signal, body: reqBody,
-                  ...(script && (mode === 'no-cors' || mode === 'same-origin') ? { mode } : {}),
-                }));
-              } catch (e) {
-                if (rawFetch && !control.signal.aborted && rawRetryable(e, request.method))
-                  return rawFetch(destination, { method: request.method, headers: outbound, signal: control.signal, body: reqBody });
-                throw e;
-              }
-            };
             try {
-              r = await doFetch();
+              r = await transportFetch(destination, {
+                method: request.method, headers: outbound, signal: control.signal,
+                body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
+              });
             } catch (e) { forget(); return failed(e, true); }
+            // Match Chromium's limit before exposing a response or reading
+            // any body data. Unknown codings count toward the same limit.
+            const encoding = r.headers.get('content-encoding');
+            if (encoding && encoding.split(',', 11).length > 10) {
+              await r.body?.cancel();
+              return fail('net::ERR_ABORTED');
+            }
             if (r.status !== 401 || !client?.auth || attempt || !cookies || tainted ||
                 this.#intercepts.get(client.session) !== client) break;
             const challenge = r.headers.get('www-authenticate') || '';
@@ -954,9 +902,7 @@ export class PageNetwork {
             outbound = outbound.filter(([key]) => key.toLowerCase() !== 'authorization');
             outbound.push(['Authorization', 'Basic ' + Buffer.from(verdict.value).toString('base64')]);
           }
-          // Native fetch and rawFetch report transfer metrics per response.
-          // Node fetch fills the per-attempt counter through Undici's diagnostic channel.
-          if (r.wire) wire = r.wire;
+          wire = r.wire;
           const clear = cookies && r.headers.get('clear-site-data');
           if (clear) {
             const parts = clear.split(',').map(t => t.trim());
