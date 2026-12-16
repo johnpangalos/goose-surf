@@ -125,8 +125,9 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `abdf146` each passed all 294 Playwright
-feature checks, including the updated interface check rerun separately.
+The native and Node hosts at `c98c98d` each passed all 295 Playwright
+feature checks, including [permission controls](#permission-controls)
+and [worker waits](#worker-waits).
 All 28 rendering suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
@@ -682,19 +683,61 @@ Validation does not cover every visibility or policy check. Location
 and media requests use the existing providers on trusted activation.
 The browser has no app installation service.
 
-To repeat the focused checks, set `CHROMIUM` to the reference executable
-and use the pinned WPT checkout.
+### Worker waits
+
+The [six worker wait checks](docs/worker-wait-checks.tsv) cover four
+execution environments. The Node host went from **2 to 4 of 6** URLs
+at `c98c98d`. Dedicated and shared workers now pause during
+`Atomics.wait`. Windows and service workers still reject blocking waits.
+The native runner passed both HTTP URLs and omits the four HTTPS URLs.
+Chromium 159 passed five files and timed out on the nested worker
+notification.
+
+One of these new passes, the dedicated worker case, also appears in
+the [platform comparison](docs/platform-gap-checks.tsv). Together with
+the eight permission element cases, that accounts for nine of the 20
+files where only Chromium passed at `abba8c7`.
+
+[Cross-process notification](https://github.com/mewhhaha/goose-surf/issues/78)
+remains open. Both `waitAsync` files pass the timer assertion in Goose
+and fail when a page or worker tries to send a shared buffer. Goose
+rejects the send with `DataCloneError`. Supporting it requires shared backing storage and
+a wait queue that all participating processes can access. Copying bytes
+would leave later writes invisible to other workers.
+
+The `workerAtomics` Playwright check measures a 30 ms wait, checks that
+timers cannot run during it and wakes an async waiter through a second
+view of the same memory. It passed on both hosts and Chromium. On both
+Goose hosts the worker lifetime check counted two child processes with
+the page open, three during a long or indefinite wait and two after
+termination. Closing the page left one engine parent. The 26 worker
+script variants above still passed all 56 assertions on Node.
+
+### Repeating the permission and worker checks
+
+Set `CHROMIUM` to the reference executable and run these commands against
+the pinned WPT checkout. The worker suite has two known Goose failures.
+Each host writes its results to a separate file.
 
 ```sh
 (
-export TESTS="$PWD/out/permission-tests.json" ONCE=1 WORKERS=4 TIMEOUT=16000 VERIFY_MANIFEST=1
-python3 -c 'import json,sys
-print(json.dumps([line.split("\t")[0] for line in list(sys.stdin)[1:]]))' \
-  < docs/permission-element-checks.tsv > "$TESTS"
-KS_HOST= RESULTS="$PWD/out/permission-node.json" node test/wpt-suite.mjs --list
-KS_HOST=out/ks-serve RESULTS="$PWD/out/permission-native.json" node test/wpt-suite.mjs --list
-KS_HOST= RESULTS="$PWD/out/permission-chromium.json" node test/wpt-suite.mjs --list --chromium
+export ONCE=1 VERIFY_MANIFEST=1
+for set in permission-element worker-wait; do
+  case $set in
+    permission-element) export WORKERS=4 TIMEOUT=16000 ;;
+    worker-wait) export WORKERS=3 TIMEOUT=13000 ;;
+  esac
+  export TESTS="$PWD/out/$set-tests.json"
+  python3 -c 'import csv,json,sys
+print(json.dumps([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")]))' \
+    < "docs/$set-checks.tsv" > "$TESTS"
+  KS_HOST= RESULTS="$PWD/out/$set-node.json" node test/wpt-suite.mjs --list
+  KS_HOST=out/ks-serve RESULTS="$PWD/out/$set-native.json" node test/wpt-suite.mjs --list
+  KS_HOST= RESULTS="$PWD/out/$set-chromium.json" node test/wpt-suite.mjs --list --chromium
+done
 )
+node test/worker-lifetime.mjs
+node test/worker-lifetime.mjs --node
 ```
 
 ### Browser API checks after alpha 2
@@ -1438,14 +1481,18 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `abdf146` the scripted 500-row page took **24.54 ms** and
-**25.25 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `c98c98d` the scripted 500-row page took **13.18 ms** and
+**25.88 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
 
 #### Earlier page timings
+
+The 500-row page measured 24.54 ms at `abdf146` and 13.18 ms at
+`c98c98d`. The latter change affects worker waits, which this page
+doesn't use. These separate runs show how much local timings can vary.
 
 The table below gives local medians from seven measured runs at `6e18bab`.
 [Raw measurements](docs/measurements.json) include the starting build as a fourth series.
@@ -1515,13 +1562,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `abdf146` was measured on 2026-12-16.
+Goose Surf `c98c98d` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 14.5 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 3.0 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.49 ms | 4.52 ms | 30.54 MiB |
+| Goose Surf | 179 | 60.06 | 18.11 ms | 4.03 ms | 30.94 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1557,7 +1604,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `abdf146` includes the engine, native host,
+for each browser. Goose Surf `c98c98d` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
@@ -1566,7 +1613,7 @@ Chromium includes the full unpacked headless shell directory.
 | --- | ---: | ---: | ---: |
 | Browser runtime | 13.00 | 280.23 | 272.49 |
 | With libraries linked to the executables | 31.15 | 298.49 | 275.45 |
-| With service libraries too | 84.29 | 298.49 | 275.45 |
+| With service libraries too | 84.30 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
