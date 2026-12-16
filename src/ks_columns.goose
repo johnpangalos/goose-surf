@@ -128,13 +128,19 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64) {
         }
     }
     if x.ifc && lb_ln_n(es, x) > 0 {
-        // two lines at least on either side, if there are four
+        // An anonymous wrapper following a block in an inline resumes
+        // the paragraph. Its first line can fill the previous column.
         let n = lb_ln_n(es, x);
+        let head = x.first;
+        let first = if x.anon && head >= 0 && es.boxes[head].kind == BX_INLINE && es.boxes[head].node >= 0 {
+            es.nodes[es.boxes[head].node].box
+        } else { -1 };
+        let resumes = first >= 0 && first != head && bx_part(es, first) >= 0;
         var i: i64 = 0;
         while i < n {
             var e = i + 1;
-            if i == 0 { e = min(n, 2); }
-            if i > 0 && n - e == 1 { e = n; }
+            if i == 0 && !resumes { e = min(n, 2); }
+            if n - e == 1 && (i > 0 || resumes) { e = n; }
             cut_unit(es, top + es.col_lines[lb_ln(es, x) + i].y0, top + es.col_lines[lb_ln(es, x) + e - 1].y1, false);
             i = e;
         }
@@ -215,7 +221,8 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         for i in lb_ln(es, x)..lb_ln(es, x) + lb_ln_n(es, x) {
             let l = es.col_lines[i];
             let k = cut_column(es, oy + l.y0);
-            es.col_lines[i].column = k - first;
+            es.col_lines[i].column = k as i32;
+            es.col_lines[i].slice = (k - first) as i32;
             let dx = ox + column_x(es, k) - nx;
             let dy = oy - cut_origin(es, k, oy + l.y0) + column_y(es, k) - ny;
             for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }

@@ -1400,10 +1400,11 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         if p.kind == BX_INLINE {
             let first = if p.node >= 0 { es.nodes[p.node].box } else { -1 };
             if first >= 0 && bx_part(es, first) >= 0 {
-                let r = interrupted_cb(es, first);
+                let r, span = interrupted_cb(es, first);
+                if span.count > 1 { columns = span; split = -1; }
                 x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
             } else {
-                let r, span = inline_cb_rect(es, cb, root, es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0, split >= 0);
+                let r, span = inline_cb_rect(es, cb, root, es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0, split >= 0, 0);
                 columns = span;
                 x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
             }
@@ -1716,6 +1717,21 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
 struct InlineColumns {
     count: i64 = 0, pitch: f64 = 0.0, depth: f64 = 0.0, edge: f64 = 0.0,
     vertical: bool = false, back: bool = false,
+    first: i64 = 0, last: i64 = 0,
+}
+fn inline_column_span(es: const Es&, q: const LBox&, first: i64, last: i64) -> InlineColumns {
+    var span = InlineColumns { first: first, last: last };
+    if last <= first || lb_cr_n(es, q) != 1 { return span; }
+    let run = es.col_runs[lb_cr(es, q)];
+    if run.h <= 0.0 { return span; }
+    let axis = if q.vertical_stack { writing_axis(s_kw(es, q.st, X_WRITING_MODE)) } else { 0 };
+    span.count = last - first + 1;
+    span.depth = run.h;
+    span.pitch = if axis == 2 { -run.pitch } else { run.pitch };
+    span.vertical = q.vertical_stack;
+    span.back = axis < 0;
+    span.edge = if !q.vertical_stack { q.ay + run.y } else if axis < 0 { q.ax + q.w - run.y } else { q.ax + run.y };
+    return span;
 }
 fn slice_positioned(es: Es&, c: i64, run: InlineColumns, x: f64, y: f64) -> f64, f64 {
     let v = run.vertical;
@@ -1757,29 +1773,46 @@ fn slice_shift(piece: Slice, vertical: bool) -> f64, f64 {
 // A block interrupts the inline formatting context, but the outer fragments
 // still supply the containing edges. The trailing run can be unplaced when
 // placing a descendant of the first run, so use the wrappers' layout offsets.
-fn interrupted_cb(es: Es&, first: i64) -> Rect {
+fn interrupted_cb(es: Es&, first: i64) -> Rect, InlineColumns {
     var last = first;
     while bx_part(es, last) >= 0 { last = bx_part(es, last); }
     let a = ifc_root(es, first);
     let b = ifc_root(es, last);
-    let start, _a = inline_cb_rect(es, first, a, false, false);
-    let end, _b = inline_cb_rect(es, last, b, false, false);
-    if a < 0 || b < 0 { return start; }
-    let ex = end.x - es.boxes[last].ax + es.boxes[first].ax + es.boxes[b].x - es.boxes[a].x;
-    let ey = end.y - es.boxes[last].ay + es.boxes[first].ay + es.boxes[b].y - es.boxes[a].y;
+    let start, leading = inline_cb_rect(es, first, a, false, false, -1);
+    let end, trailing = inline_cb_rect(es, last, b, false, false, 1);
+    var span = InlineColumns {};
+    if a < 0 || b < 0 { return start, span; }
+    var ex = end.x - es.boxes[last].ax + es.boxes[first].ax + es.boxes[b].x - es.boxes[a].x;
+    var ey = end.y - es.boxes[last].ay + es.boxes[first].ay + es.boxes[b].y - es.boxes[a].y;
     let vertical = es.boxes[a].vertical_stack;
     let axis = if vertical { writing_axis(s_kw(es, es.boxes[a].st, X_WRITING_MODE)) } else { 0 };
+    // The two wrappers use separate sets of slices. Reconstruct the
+    // continuous end position from the columns in their common run.
+    let parent = es.boxes[a].parent;
+    if parent >= 0 && parent == es.boxes[b].parent {
+        span = inline_column_span(es, es.boxes[parent], leading.first, trailing.last);
+        if span.count > 1 {
+            let n = (span.count - 1) as f64;
+            if vertical {
+                ex += n * (if span.back { -span.depth } else { span.depth });
+                ey -= n * span.pitch;
+            } else {
+                ex -= n * span.pitch;
+                ey += n * span.depth;
+            }
+        }
+    }
     let x_back = if vertical { axis < 0 } else { is_rtl(es, first) };
     let y_back = vertical && (is_rtl(es, first) != (axis == 2));
     let x = if x_back { ex } else { start.x };
     let y = if y_back { ey } else { start.y };
     let right = if x_back { start.x + start.w } else { ex + end.w };
     let bottom = if y_back { start.y + start.h } else { ey + end.h };
-    return Rect { x: x, y: y, w: max(0.0, right - x), h: max(0.0, bottom - y) };
+    return Rect { x: x, y: y, w: max(0.0, right - x), h: max(0.0, bottom - y) }, span;
 }
 // CSS Position 3 §2.1: containing block formed by a fragmented inline is the
 // rectangle from the first box's start edge to the last box's end edge.
-fn inline_cb_rect(es: Es&, b: i64, root: i64, fragment: bool, split: bool) -> Rect, InlineColumns {
+fn inline_cb_rect(es: Es&, b: i64, root: i64, fragment: bool, split: bool, endpoint: i64) -> Rect, InlineColumns {
     var span = InlineColumns {};
     var r = Rect { x: es.boxes[b].ax, y: es.boxes[b].ay, w: 0.0, h: 0.0 };
     if root < 0 { return r, span; }
@@ -1793,6 +1826,11 @@ fn inline_cb_rect(es: Es&, b: i64, root: i64, fragment: bool, split: bool) -> Re
         last_i = i;
     }
     if first_i < 0 { return r, span; }
+    // For an interrupted inline only one line of each wrapper supplies
+    // an edge. In physical coordinates the last line may precede the
+    // first, so taking the wrapper's clamped rectangle loses that edge.
+    if endpoint < 0 { last_i = first_i; }
+    if endpoint > 0 { first_i = last_i; }
     // Keep the ranges of the first and last lines separate. Fragments in
     // adjacent columns can have identical physical line coordinates.
     var first_end: i64 = q.f0 + q.fn_;
@@ -1801,12 +1839,12 @@ fn inline_cb_rect(es: Es&, b: i64, root: i64, fragment: bool, split: bool) -> Re
     var across = 0.0;
     var dx = 0.0;
     var dy = 0.0;
-    if (split || (fragment && lb_cr_n(es, q) == 1)) && lb_ln_n(es, q) > 0 {
+    if (split || endpoint != 0 || (fragment && lb_cr_n(es, q) == 1)) && lb_ln_n(es, q) > 0 {
         var a: i64 = 0; var z: i64 = 0;
         for i in lb_ln(es, q)..lb_ln(es, q) + lb_ln_n(es, q) {
             let line = es.col_lines[i];
-            if first_i >= line.f0 && first_i < line.f1 { first_end = line.f1; a = line.column; }
-            if last_i >= line.f0 && last_i < line.f1 { last_start = line.f0; z = line.column; }
+            if first_i >= line.f0 && first_i < line.f1 { first_end = line.f1; a = line.slice; span.first = line.column; }
+            if last_i >= line.f0 && last_i < line.f1 { last_start = line.f0; z = line.slice; span.last = line.column; }
         }
         let axis = if q.vertical_stack { writing_axis(s_kw(es, q.st, X_WRITING_MODE)) } else { 0 };
         if split {
@@ -1819,15 +1857,9 @@ fn inline_cb_rect(es: Es&, b: i64, root: i64, fragment: bool, split: bool) -> Re
                 advance = if !q.vertical_stack { y - ey } else if axis < 0 { ex - x } else { x - ex };
                 across = if q.vertical_stack { ey - y } else { ex - x };
             }
-        } else if z > a && es.col_runs[lb_cr(es, q)].h > 0.0 {
-            let run = es.col_runs[lb_cr(es, q)];
-            span.count = z - a + 1;
-            span.depth = run.h;
-            span.pitch = if axis == 2 { -run.pitch } else { run.pitch };
-            span.vertical = q.vertical_stack;
-            span.back = axis < 0;
-            span.edge = if !q.vertical_stack { q.ay + run.y } else if axis < 0 { q.ax + q.w - run.y } else { q.ax + run.y };
-            advance = ((z - a) as f64) * run.h;
+        } else if fragment && z > a && lb_cr_n(es, q) == 1 {
+            span = inline_column_span(es, q, a, z);
+            advance = ((z - a) as f64) * span.depth;
             across = ((z - a) as f64) * span.pitch;
         }
     }
@@ -2273,6 +2305,18 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
         let c = es.clips[max(clip, 0)];
         if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { continue; }
         let q = es.boxes[b];
+        // The bounding box spans the gutters too. Only the painted column
+        // pieces can be targeted. Inline fragments already have their own bounds.
+        if d.k != 2 && lb_sl_n(es, q) > 0 {
+            var inside = false;
+            for j in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+                let piece = es.slices[j];
+                let left = bx + piece.x;
+                let top = by + piece.y;
+                if x >= left && x < left + piece.w && y >= top && y < top + piece.h { inside = true; break; }
+            }
+            if !inside { continue; }
+        }
         if q.anon && q.kind != BX_TEXT {
             if q.kind != BX_BLOCK || q.node < 0 || es.nodes[q.node].box < 0 ||
                 bx_part(es, es.nodes[q.node].box) < 0 { continue; }

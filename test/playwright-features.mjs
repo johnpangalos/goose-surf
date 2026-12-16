@@ -4879,6 +4879,44 @@ T.paintDamage = async ({page,context}) => {
   await c.detach();
 };
 
+T.columnFragments = async ({page}) => {
+  // Both positioned children use the outer span, even when the last
+  // line is in another column and hasn't been placed yet.
+  await page.setContent(`<!doctype html><style>
+    body { margin:0 }
+    main { columns:2; column-gap:16px; column-fill:auto; width:176px; height:60px; font:0/20px sans-serif }
+    span { position:relative }
+    b { display:inline-block; width:48px; height:20px; vertical-align:top }
+    div { height:20px }
+    i { position:absolute; inset:0 }
+  </style><main><b style="width:12px"></b><span><i></i><b></b><br><div></div><b></b><br><b></b><br><b></b><br><b></b><i></i></span></main>`);
+  const pieces = await page.evaluate(() => Array.from(document.querySelectorAll('i'),
+    el => Array.from(el.getClientRects(), r => [r.x, r.y, r.width, r.height])));
+  // Zero font size puts the inline edges halfway down the outer lines.
+  const expected = [[12, 10, 36, 50], [108, 0, 36, 50]];
+  assert.deepEqual(pieces, [expected, expected]);
+  // The gutter stays outside the hit area, including after reflow.
+  const actual = await page.evaluate(() => {
+    const main = document.querySelector('main');
+    const target = document.querySelector('i:last-child');
+    function probe() {
+      const hit = x => document.elementFromPoint(x, 25) === target;
+      return [20, 85, 110, 150, 180].map(hit);
+    }
+    const before = probe();
+    main.style.width = '216px';
+    main.style.columnGap = '56px';
+    const wider = probe();
+    main.style.direction = 'rtl';
+    return [before, wider, probe()];
+  });
+  assert.deepEqual(actual, [
+    [true, false, true, false, false],
+    [true, false, false, true, true],
+    [false, false, false, false, true],
+  ]);
+};
+
 T.layoutMode = async ({page,context}) => {
   if (real) return;
   const c = await context.newCDPSession(page);
