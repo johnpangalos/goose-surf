@@ -7681,10 +7681,62 @@ commands.insertorderedlist = {
 //@}
 ///// The insertParagraph command /////
 //@{
+// An in-flow child of a flex or grid container establishes its
+// own block. Split the item and keep its siblings in the same layout.
+function isParagraphContainer(el) {
+    if (isSingleLineContainer(el)) return true;
+    if (!el.parentElement || !isBlockNode(el) || !isAllowedChild(el, "p")) return false;
+    var display = getComputedStyle(el.parentElement).display;
+    if (!/^(inline-)?(flex|grid)$/.test(display)) return false;
+    var pos = getComputedStyle(el).getPropertyValue("position");
+    return pos != "absolute" && pos != "fixed";
+}
+
+// A space beside a split must remain visible on its new line.
+function fixSplitSpace(block, edge) {
+    var n = block[edge];
+    while (n && isEditable(n) && n.nodeType == Node.ELEMENT_NODE && isInlineNode(n)) n = n[edge];
+    if (n && n.nodeType == Node.TEXT_NODE && /[ \xa0]/.test(n.data)) {
+        canonicalizeWhitespace(n, edge == "lastChild" ? n.length : 0, false);
+    }
+}
+
+function placeParagraphCaret(node) {
+    getSelection().collapse(node, 0);
+    getActiveRange().setStart(node, 0);
+    getActiveRange().setEnd(node, 0);
+}
+
+// Keep the prefix and its separator in the host when splitting a line
+// after a hard break. Wrapping the prefix would remove the original break.
+// Leave collapsed whitespace outside both ends of the run in the host.
+function splitHostLine(host, offset, nodes, tag) {
+    var first = getNodeIndex(nodes[0]);
+    var end = first + nodes.length;
+    if (offset < first || offset > end) return false;
+    while (first < offset && isCollapsedWhitespaceNode(host.childNodes[first])) first++;
+    var prev = host.childNodes[first - 1];
+    if (!isHtmlElement(prev, "br") && !isCollapsedWhitespaceNode(prev)) return false;
+    while (end > offset && isCollapsedWhitespaceNode(host.childNodes[end - 1])) end--;
+    if (end == offset + 1 && isHtmlElement(host.childNodes[offset], "br")) offset++;
+
+    var paragraph = document.createElement(tag);
+    host.insertBefore(paragraph, host.childNodes[offset] || null);
+    if (offset == first) host.insertBefore(document.createElement("br"), paragraph);
+    for (var i = offset; i < end; i++) paragraph.appendChild(paragraph.nextSibling);
+    if (!paragraph.hasChildNodes() || !isEditable(paragraph.firstChild)) {
+        paragraph.insertBefore(document.createElement("br"), paragraph.firstChild);
+    }
+    fixSplitSpace(paragraph, "firstChild");
+    placeParagraphCaret(paragraph);
+    return true;
+}
+
 commands.insertparagraph = {
     preservesOverrides: true,
     action: function() {
         // "Delete the selection."
+        var replacingSelection = !getActiveRange().collapsed;
         deleteSelection();
 
         // "If the active range's start node is neither editable nor an editing
@@ -7736,10 +7788,7 @@ commands.insertparagraph = {
         // "Let container equal node."
         var container = node;
 
-        // "While container is not a single-line container, and container's
-        // parent is editable and in the same editing host as node, set
-        // container to its parent."
-        while (!isSingleLineContainer(container)
+        while (!isParagraphContainer(container)
         && isEditable(container.parentNode)
         && inSameEditingHost(node, container.parentNode)) {
             container = container.parentNode;
@@ -7772,9 +7821,26 @@ commands.insertparagraph = {
         // An inline / inline-block editing host without an editable block
         // single-line container inside inserts a line break instead of blocks.
         var editHost = getEditingHostOf(node);
+        // Deleting all content of the host's only anonymous block leaves
+        // a bare first line. An explicit paragraph retains its own tag.
+        if (replacingSelection && isHtmlElement(container, "div")
+        && editHost && container.parentNode == editHost && editHost.childNodes.length == 1
+        && !container.attributes.length && container.childNodes.length == 1
+        && isHtmlElement(container.firstChild, "br") && !container.firstChild.attributes.length) {
+            editHost.replaceChild(container.firstChild, container);
+            var empty = document.createElement(defaultSingleLineContainerName);
+            empty.appendChild(document.createElement("br"));
+            editHost.appendChild(empty);
+            placeParagraphCaret(empty);
+            return true;
+        }
+
+        if (container == editHost && isHtmlElement(editHost, ["h1", "h2", "h3", "h4", "h5", "h6", "dt"])) {
+            return commands.insertlinebreak.action();
+        }
         if (editHost && !isBlockNode(editHost)
         && (!isEditable(container) || !inSameEditingHost(container, node)
-            || !isSingleLineContainer(container) || !isBlockNode(container))) {
+            || !isParagraphContainer(container) || !isBlockNode(container))) {
             return commands.insertlinebreak.action();
         }
 
@@ -7782,7 +7848,7 @@ commands.insertparagraph = {
         // node or is not a single-line container:"
         if (!isEditable(container)
         || !inSameEditingHost(container, node)
-        || !isSingleLineContainer(container)) {
+        || !isParagraphContainer(container)) {
             // "Let tag be the default single-line container name."
             var tag = defaultSingleLineContainerName;
 
@@ -7818,9 +7884,7 @@ commands.insertparagraph = {
 
                 // "Call collapse(container, 0) on the context object's
                 // Selection."
-                getSelection().collapse(container, 0);
-                getActiveRange().setStart(container, 0);
-                getActiveRange().setEnd(container, 0);
+                placeParagraphCaret(container);
 
                 // "Return true."
                 return true;
@@ -7829,8 +7893,14 @@ commands.insertparagraph = {
             // "While the nextSibling of the last member of node list is not
             // null and is an allowed child of "p", append it to node list."
             while (nodeList[nodeList.length - 1].nextSibling
+            && !isBlockNode(nodeList[nodeList.length - 1].nextSibling)
             && isAllowedChild(nodeList[nodeList.length - 1].nextSibling, "p")) {
                 nodeList.push(nodeList[nodeList.length - 1].nextSibling);
+            }
+
+            if (node == editHost && nodeList[0].parentNode == node
+            && isAllowedChild(tag, node) && splitHostLine(node, offset, nodeList, tag)) {
+                return true;
             }
 
             // "Wrap node list, with sibling criteria returning false and new
@@ -7917,15 +7987,25 @@ commands.insertparagraph = {
         // Collect editable inline formatting ancestors (excluding <a>) so an
         // empty split half retains active inline styles around its padding <br>.
         var inlineAncestors = [];
+        var splitLink = false;
         for (var ia = getActiveRange().startContainer; ia && ia != container; ia = ia.parentNode) {
+            if (isHtmlElement(ia, "a")) {
+                splitLink = true;
+                inlineAncestors = [];
+            }
             if (ia.nodeType == Node.ELEMENT_NODE && isEditable(ia) && isInlineNode(ia)
             && !isHtmlElement(ia, "a") && !isHtmlElement(ia, "br")
             && !(isHtmlElement(ia, "span") && !ia.attributes.length)) {
                 inlineAncestors.unshift(ia);
             }
         }
+        // A trailing space at the link boundary ends the typing style.
+        var beforeSplit = getActiveRange().startContainer.childNodes[getActiveRange().startOffset - 1];
+        if (splitLink && beforeSplit && beforeSplit.nodeType == Node.TEXT_NODE
+        && /[ \xa0]$/.test(beforeSplit.data)) inlineAncestors = [];
         var inlineContainerWrap = (container.tagName == "P" || container.tagName == "DIV")
-            && !isBlockNode(container) && container.parentNode && isBlockNode(container.parentNode);
+            && !isBlockNode(container) && getComputedStyle(container).display != "none"
+            && container.parentNode && isBlockNode(container.parentNode);
 
         // "Let new line range be a new range whose start is the same as
         // the active range's, and whose end is (container, length of
@@ -7938,6 +8018,7 @@ commands.insertparagraph = {
         // not a prohibited paragraph child, set its start to (parent of start
         // node, index of start node)."
         while (newLineRange.startOffset == 0
+        && newLineRange.startContainer != container
         && !isProhibitedParagraphChild(newLineRange.startContainer)) {
             newLineRange.setStart(newLineRange.startContainer.parentNode, getNodeIndex(newLineRange.startContainer));
         }
@@ -7946,6 +8027,7 @@ commands.insertparagraph = {
         // and its start node is not a prohibited paragraph child, set its
         // start to (parent of start node, 1 + index of start node)."
         while (newLineRange.startOffset == getNodeLength(newLineRange.startContainer)
+        && newLineRange.startContainer != container
         && !isProhibitedParagraphChild(newLineRange.startContainer)) {
             newLineRange.setStart(newLineRange.startContainer.parentNode, 1 + getNodeIndex(newLineRange.startContainer));
         }
@@ -8036,7 +8118,7 @@ commands.insertparagraph = {
         // "If container has no visible children, call createElement("br") on
         // the context object, and append the result as the last child of
         // container."
-        var wrapInlineClones = function(target) {
+        var wrapInlineClones = function(target, padding) {
             var cur = target;
             for (var ci = 0; ci < inlineAncestors.length; ci++) {
                 var cl = inlineAncestors[ci].cloneNode(false);
@@ -8044,9 +8126,11 @@ commands.insertparagraph = {
                 cur.appendChild(cl);
                 cur = cl;
             }
-            cur.appendChild(document.createElement("br"));
+            cur.appendChild(padding || document.createElement("br"));
             return cur;
         };
+        fixSplitSpace(container, "lastChild");
+        fixSplitSpace(newContainer, "firstChild");
         if (![].some.call(container.childNodes, isVisible)) {
             if (inlineAncestors.length && !container.hasChildNodes()) {
                 wrapInlineClones(container);
@@ -8059,6 +8143,21 @@ commands.insertparagraph = {
         // on the context object, and append the result as the last child of
         // new container."
         var caretNode = newContainer;
+        // A lone padding break can carry the formatting at the split,
+        // but must not keep an empty link active.
+        var padding = newContainer.firstChild;
+        if (newContainer.childNodes.length == 1 && isHtmlElement(padding, "br") && inlineAncestors.length) {
+            caretNode = wrapInlineClones(newContainer, padding);
+        } else if ((splitLink || inlineAncestors.length) && newContainer.childNodes.length == 1) {
+            while (padding.childNodes.length == 1 && isInlineNode(padding) && isEditable(padding)) {
+                padding = padding.firstChild;
+            }
+            if (isHtmlElement(padding, "br") && padding != newContainer.firstChild
+            && containedNodes.indexOf(newContainer.firstChild) == -1) {
+                newContainer.replaceChild(padding, newContainer.firstChild);
+                if (!splitLink) caretNode = wrapInlineClones(newContainer, padding);
+            }
+        }
         if (![].some.call(newContainer.childNodes, isVisible)) {
             if (inlineAncestors.length && !newContainer.hasChildNodes()) {
                 caretNode = wrapInlineClones(newContainer);
@@ -8077,9 +8176,7 @@ commands.insertparagraph = {
         }
 
         // "Call collapse(caretNode, 0) on the context object's Selection."
-        getSelection().collapse(caretNode, 0);
-        getActiveRange().setStart(caretNode, 0);
-        getActiveRange().setEnd(caretNode, 0);
+        placeParagraphCaret(caretNode);
 
         // "Return true."
         return true;
