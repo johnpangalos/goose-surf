@@ -10,6 +10,7 @@ import ks_sel;
 import es_wasm_run;
 import os;
 
+extern fn ks_codec(args: i64[:], data: const u8[:], out: u8[:]) -> i64;
 extern fn ks_video(id: i64, data: const u8[:], out: u8[:], w: i64, h: i64) -> i64;
 extern fn ks_clock_ticks() -> i64;
 fn page_ticks(es: const Es&) -> i64 {
@@ -458,6 +459,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
     web_fn(es, o, "video", 1641);
+    web_fn(es, o, "videoCodec", 1642);
     web_fn(es, o, "decodeImage", 1474);
     web_fn(es, o, "showImage", 1475);
     web_fn(es, o, "module", 1473);
@@ -2012,6 +2014,32 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         run_microtasks(es);
         return v_undef(), true;
     }
+    if id == 1642 {
+        // Session parameters are copied in both directions. The module
+        // borrows the input only for this call and owns no script memory.
+        var params: i64[12] = [0; 12];
+        if argc == 0 { return v_int(ks_codec(params[..0], es.bytes[..0], es.itmp[..0])), true; }
+        if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_ARRAY { return v_null(), true; }
+        for i in min(12, es.objs[a0.r].el_len) { params[i] = el_get(es, a0.r, i).n as! i64; }
+        if a1.k == VK_NULL { return v_int(ks_codec(params[..], es.bytes[..0], es.itmp[..0])), true; }
+        if a1.k != VK_OBJ || es.objs[a1.r].cls != OC_BUFFER || a2.k != VK_OBJ { return v_null(), true; }
+        let input = es.objs[a1.r];
+        if input.b <= 0 || input.b > 16777216 { return v_null(), true; }
+        let area = min(2048, max(0, params[2])) * min(2048, max(0, params[3]));
+        let capacity = if params[0] < 0 { 6291456 } else { min(4194304, max(input.b, area) * 2 + 65536) };
+        es.itmp.resize(capacity, 0);
+        let got = ks_codec(params[..], es.bytes[input.a..input.a + input.b], es.itmp[..]);
+        if got <= 0 || got > capacity { es.itmp.clear(); return v_null(), true; }
+        let b = buffer_new(es, 0, a2.r);
+        es.bytes.append(es.itmp[..got]);
+        es.objs[b].b = got;
+        es.itmp.clear();
+        let reply = array_new(es);
+        el_push(es, reply, v_obj(b));
+        for i in 3 { el_push(es, reply, v_int(params[i + 1])); }
+        el_push(es, reply, v_int(params[7]));
+        return v_obj(reply), true;
+    }
     if id == 1641 { // video(buffer, decoder, width, height, image to update)
         if argc == 0 { return v_bool(ks_video(-1, es.bytes[..0], es.ipix[..0], 0, 0) != 0), true; }
         let handle = a1.n as! i64;
@@ -2024,11 +2052,23 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let present = key.k == VK_NUM;
         let size = if present { w * h * 4 } else { 0 };
         es.itmp.resize(size, 0);
-        let got = ks_video(handle, es.bytes[input.a..input.a + input.b], es.itmp[..], w, h);
+        let codec = arg(es, ab, argc, 5);
+        var got = 0;
+        if codec.k == VK_NUM && codec.n > 0.0 {
+            // MP4 playback can skip intermediate pictures without copying
+            // their planes. The presented sample writes RGBA directly.
+            var params: i64[12] = [0; 12];
+            params[0] = -(codec.n as! i64); params[1] = handle;
+            params[2] = w; params[3] = h; params[11] = if present { 1 } else { 2 };
+            let n = ks_codec(params[..], es.bytes[input.a..input.a + input.b], es.itmp[..]);
+            got = if n > 0 { params[1] } else { n };
+        } else {
+            got = ks_video(handle, es.bytes[input.a..input.a + input.b], es.itmp[..], w, h);
+        }
         if got <= 0 || !present { es.itmp.clear(); return v_int(got), true; }
         let img = img_new(es, w, h, key.n as! i64);
         let at = es.imgs[img].at;
-        for i in size { es.ipix[at + i] = es.itmp[i]; }
+        es.ipix[at..at + size].copy_from(es.itmp[..size]);
         es.itmp.clear();
         let l = array_new(es);
         es.imgs[img].owner = l;

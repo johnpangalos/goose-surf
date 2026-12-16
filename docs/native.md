@@ -17,6 +17,7 @@ WOFF2 decoding in the page process. The host still needs libbrotlidec
 for HTTP responses.
 
 Install the OpenH264 development files for [local video](#local-video).
+Add libvpx and libaom development files for VP8, VP9 and AV1.
 To build the optional [WebGL renderer](#software-webgl), install EGL and GLES
 development files and Mesa's software driver. Run from the repository root.
 
@@ -344,22 +345,25 @@ The [loading policy](loading-policy.md) applies to workers as well as pages.
 The build looks for `openh264` via pkg-config. Set `KS_VIDEO=1` to
 require the development files or `KS_VIDEO=0` to omit the module.
 The engine resolves `ks-modules/video.so` beside its executable at startup.
-The module needs the matching system OpenH264 library. A missing module
-or library leaves `canPlayType('video/mp4')` empty. The page starts
+With OpenH264 present, the build also checks for `vpx` and `aom` using
+pkg-config. The module needs the corresponding system libraries at
+runtime. A missing module or linked library leaves `canPlayType('video/mp4')` empty. The page starts
 decoding only after process confinement. Both hosts use the same engine.
 
 [The media element](../src/web/3-m-video.js) chooses sources and reads a
-bounded response into memory. For non-fragmented MP4 with Baseline AVC,
-it indexes sample times, byte ranges and sync samples. It passes one
-access unit at a time to the [decoder](../src/native/video.c). The page
-clock drives frame selection and active WebVTT cues. A seek can replay
-up to 600 earlier samples without converting each one to RGB. Four
-decoder slots per process are shared across videos. Pausing releases
-a slot and the last image remains visible.
+bounded response into memory. For non-fragmented MP4 with AVC, VP9 or
+AV1, it indexes sample times, byte ranges and sync samples. It passes one
+access unit at a time to the [AVC decoder](../src/native/video.c) or the
+[codec module](../src/native/video-codec.c). The page clock drives frame
+selection and active WebVTT cues. A seek can replay up to 600 earlier
+samples without converting each one to RGB. Four slots per process
+handle AVC playback. Other video elements share the eight WebCodecs
+slots. Pausing releases a slot and the last image remains visible.
 
 Use short local clips up to 16 MiB, 36,000 frames, 2,048 pixels per
 axis and 4 MiB per access unit. The reader needs 32-bit chunk offsets
-and decode-order samples. Conversion assumes limited-range BT.601.
+and decode-order samples. Conversion assumes limited-range BT.601 for
+4:2:0 video. AV1 can also carry full-resolution RGB planes.
 Playback is silent. The media element does not implement audio
 decoding, streaming, reordered frames or visible caption layout.
 
@@ -380,7 +384,34 @@ module. They support planar YUV, NV12 and packed RGB data. Converting
 to RGB uses the specified YUV matrix and range. The canvas byte
 surface stores sRGB, with Display P3 readback. HDR tone mapping and
 full color management for arbitrary transfer functions remain open.
-The separate WebCodecs encoder and decoder interfaces are still missing.
+### Encoding and decoding video
+
+Secure pages and dedicated workers can use [VideoEncoder and
+VideoDecoder](../src/web/4-media-z-codecs.js). Ask
+`isConfigSupported()` about the desired configuration. Raw frame and
+chunk operations remain available when the module is absent.
+
+| Library | Supported subset |
+| --- | --- |
+| OpenH264 | H.264 Baseline, Main and High with AVC or Annex B framing |
+| libvpx | VP8 and VP9 profile 0 |
+| libaom | AV1 Main |
+
+The codecs use software, 8-bit 4:2:0, one picture per packet and
+decode order. The encoder converts pixels in private storage and
+scales to the configured size. Each page process keeps up to eight
+codec sessions. Close unused encoders and decoders to release their
+slots. Opening a ninth evicts the least recently used session. A
+subsequent operation on an evicted WebCodecs session can fail.
+The codec queue runs one task per operation on the calling thread.
+For interactive pages, move the work to a dedicated worker.
+
+With all three libraries installed and `CHROMIUM` pointing to the
+reference executable, run `node test/video-codecs.mjs`. The test
+encodes three frames in each browser and checks colors, dimensions and
+timestamps after decoding them in the other. It also checks frame
+delivery between windows in the same and different agent clusters.
+For a build without the module, run `node test/video-codecs.mjs --no-video`.
 
 ## Software WebGL
 

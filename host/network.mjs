@@ -639,7 +639,8 @@ export class PageNetwork {
     // Both adapters track cancellation here, including when a native
     // transport reports only that the connection closed.
     const failed = (e, beforeHeaders = false) => fail(control.signal.aborted ? 'net::ERR_ABORTED' : errorText(e, beforeHeaders));
-    const script = kind === 'fetch' || kind === 'xhr' || kind === 'eventsource';
+    const script = kind === 'fetch' || kind === 'xhr' || kind === 'eventsource' ||
+      (kind === 'media' && mode === 'cors');
     const origin = frame.origin;
     const refuse = (hop, why) => {
       frame.console('error', `Access to ${kind === 'xhr' ? 'XMLHttpRequest' : kind} at '${hop}' from origin '${origin}' has been blocked by CORS policy: ${why}`);
@@ -715,7 +716,7 @@ export class PageNetwork {
         if ((script || kind === 'font') && tainted && mode !== 'no-cors' && !h.has('origin')) h.set('origin', sent);
         if (referer) h.set('referer', referer);
         if (/^https?:$/.test(target.protocol) && isTrustworthy(target)) {
-          h.set('sec-fetch-dest', kind === 'document' ? (frame.main ? 'document' : 'iframe') : kind === 'stylesheet' ? 'style' : script ? 'empty' : kind);
+          h.set('sec-fetch-dest', kind === 'document' ? (frame.main ? 'document' : 'iframe') : kind === 'stylesheet' ? 'style' : kind === 'media' ? 'video' : script ? 'empty' : kind);
           h.set('sec-fetch-mode', kind === 'document' ? 'navigate' : (script || kind === 'font') ? mode : kind === 'worker' ? 'same-origin' : 'no-cors');
           h.set('sec-fetch-site', fetchSite);
         }

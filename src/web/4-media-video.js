@@ -292,5 +292,18 @@ const videoFrames = (() => {
     const {bytes,picture,...fields} = s;
     return [pack(bytes),fields];
   }, ([data,fields]) => restore(VideoFrame,{...fields,bytes:unpack(data).buffer}));
-  return {source,close};
+  const encodeInput = s => {
+    const {width,height} = s.rect;
+    const fmt = ['I420','NV12','RGBA','BGRA','RGBX','BGRX'].includes(s.format) ? s.format : 'RGBA';
+    const kind = {I420:1,NV12:2,RGBA:3,BGRA:4,RGBX:3,BGRX:4}[fmt];
+    const packed = layout(fmt,width,height);
+    if (fmt === s.format && !s.rect.x && !s.rect.y && width === s.w && height === s.h &&
+        $.bufferLength(s.bytes) === packed.size && s.slots.every((slot,i) =>
+          slot.offset === packed.slots[i].offset && slot.stride === packed.slots[i].stride)) return [kind,s.bytes];
+    const bytes = $.buffer(packed.size,ArrayBuffer.prototype);
+    if (fmt === s.format) copyPlanes(s,s.bytes,0,s.rect,packed.slots,bytes,0);
+    else copy(s,plan(s,{format:fmt}),bytes,0);
+    return [kind,bytes];
+  };
+  return {source,close,encodeInput,VideoFrame};
 })();

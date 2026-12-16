@@ -42,6 +42,37 @@ const server = createServer((req,res) => {
 });
 await new Promise(r => server.listen(0,'127.0.0.1',r));
 
+// A successful no-CORS load can display the movie, but does not permit
+// reading its pixels. Anonymous loads require permission from the server.
+async function checkMediaOrigin(page) {
+  const other = createServer((req,res) => {
+    res.setHeader('content-type','video/mp4');
+    if (req.url.startsWith('/allow')) res.setHeader('Access-Control-Allow-Origin','*');
+    res.end(mp4);
+  });
+  await new Promise(resolve => other.listen(0,'127.0.0.1',resolve));
+  try {
+    const actual = await page.evaluate(async base => {
+      const probe = (path,cross) => new Promise(resolve => {
+        const video = document.createElement('video');
+        if (cross) video.crossOrigin = cross;
+        video.onerror = () => resolve('load error');
+        video.onloadeddata = () => {
+          try {
+            const frame = new VideoFrame(video);
+            frame.close();
+            resolve('read');
+          } catch (e) { resolve(e.name); }
+        };
+        video.src = base + path;
+      });
+      return [await probe('/allow-display',null),await probe('/deny','anonymous'),
+        await probe('/allow-read','anonymous'),await probe('/allow-anonymous-only','use-credentials')];
+    },'http://127.0.0.1:'+other.address().port);
+    assert.deepEqual(actual,['SecurityError','load error','read','load error']);
+  } finally { other.close(); }
+}
+
 async function check(browser, name, noVideo) {
   try {
     const page = await browser.newPage({viewport:{width:320,height:240}});
@@ -52,6 +83,7 @@ async function check(browser, name, noVideo) {
     const support = await video.evaluate(v => [v.canPlayType('video/mp4'),v.canPlayType('video/mp4; codecs="avc1.42C01E"'),v.canPlayType('video/mp4; codecs="bogus"')]);
     assert.deepEqual(support,noVideo ? ['','',''] : ['maybe','probably','']);
     if (!noVideo) {
+      await checkMediaOrigin(page);
       await page.waitForFunction(() => document.querySelector('video').readyState >= 2);
       assert.deepEqual(await video.evaluate(v => [v.currentSrc.endsWith('/movie'),v.videoWidth,v.videoHeight,Math.round(v.duration)]),[true,320,240,30]);
       const frame = async () => colors(await page.screenshot(),320,240);

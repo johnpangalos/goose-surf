@@ -26,6 +26,12 @@ int64_t ks_has_brotli(void) { return 0; }
 int64_t ks_brotli(Bytes input, Bytes output) { (void)input; (void)output; return 0; }
 #endif
 
+typedef struct { int64_t *data; int64_t len; } CodecArgs;
+static int64_t (*video_codec)(CodecArgs, Bytes, Bytes);
+int64_t ks_codec(CodecArgs args, Bytes input, Bytes output) {
+  return video_codec ? video_codec(args, input, output) : 0;
+}
+
 static int64_t (*decode_avc)(int64_t, Bytes, Bytes, int64_t, int64_t);
 int64_t ks_video(int64_t id, Bytes input, Bytes output, int64_t w, int64_t h) {
   if (id < 0) return decode_avc != NULL;
@@ -458,7 +464,10 @@ static void video_module(void) {
   if (!end || (size_t)(end - path) + sizeof "/ks-modules/video.so" > sizeof path) return;
   strcpy(end, "/ks-modules/video.so");
   void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-  if (lib) decode_avc = dlsym(lib, "ks_decode_avc");
+  if (lib) {
+    decode_avc = dlsym(lib, "ks_decode_avc");
+    video_codec = dlsym(lib, "ks_video_codec");
+  }
 }
 
 __attribute__((constructor)) static void begin(int argc, char **argv) {

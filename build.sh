@@ -96,12 +96,20 @@ embed_program ks-engine web --record-prelude --embed link_engine
 rm out/ks-sandbox.o
 cp src/editing/commands.js out/assets/editing.js
 
-# Decode local baseline AVC when the optional system library is installed.
+# The optional video module handles AVC, plus VP8/VP9 and AV1 when available.
 if [[ "${KS_VIDEO:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists openh264; then
   mkdir -p out/ks-modules
   read -r -a video_flags <<< "$(pkg-config --cflags --libs openh264)"
+  if pkg-config --exists vpx; then
+    read -r -a vp_flags <<< "$(pkg-config --cflags --libs vpx)"
+    video_flags+=(-DKS_VPX "${vp_flags[@]}")
+  fi
+  if pkg-config --exists aom; then
+    read -r -a av1_flags <<< "$(pkg-config --cflags --libs aom)"
+    video_flags+=(-DKS_AOM "${av1_flags[@]}")
+  fi
   "$cc" -O2 -Wall -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now \
-    src/native/video.c -o out/ks-modules/video.so.new "${video_flags[@]}"
+    src/native/video.c src/native/video-codec.c -o out/ks-modules/video.so.new "${video_flags[@]}"
   mv out/ks-modules/video.so.new out/ks-modules/video.so
 else
   rm -f out/ks-modules/video.so

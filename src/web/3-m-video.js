@@ -1,5 +1,5 @@
-// Local, non-fragmented baseline AVC in MP4. Keep one compressed copy and
-// index samples by decode time. This profile has no reordered pictures.
+// Local, non-fragmented MP4 with AVC, VP9 or AV1. Keep one compressed copy and
+// index samples by decode time. Reordered pictures are unsupported.
 const videoMP4 = bytes => {
   const view = new DataView(bytes.buffer);
   const u32 = at => view.getUint32(at), u16 = at => view.getUint16(at);
@@ -41,24 +41,33 @@ const videoMP4 = bytes => {
   check(scale && !boxes(table,'ctts').length);
   const desc = box(table,'stsd',8);
   check(u32(desc.at+4) === 1);
-  const sample = box(desc,'avc1',78,8);
+  const name = String.fromCharCode(...bytes.subarray(desc.at+12,desc.at+16));
+  const codec = name === 'vp09' ? 2 : name === 'av01' ? 4 : 0;
+  check(codec ? $.videoCodec() & (1<<codec) : name === 'avc1');
+  const sample = box(desc,name,78,8);
   const w = u16(sample.at+24), h = u16(sample.at+26);
   check(w && h && w <= 2048 && h <= 2048);
-  const config = box(sample,'avcC',7,78);
-  check(bytes[config.at] === 1 && bytes[config.at+1] === 66);
-  const prefix = 1 + (bytes[config.at+4] & 3);
   const headers = [];
-  let pos = config.at+5;
-  for (const mask of [31,255]) {
-    check(pos < config.end);
-    const count = bytes[pos++] & mask;
-    check(count);
-    for (let j = 0; j < count; j++) {
-      const n = u16(pos);
-      pos += 2;
-      check(n && pos+n <= config.end);
-      headers.push(bytes.subarray(pos,pos+n));
-      pos += n;
+  let prefix = 0;
+  if (codec) {
+    const config = box(sample,codec === 2 ? 'vpcC' : 'av1C',4,78);
+    if (codec === 4) check(bytes[config.at] === 0x81);
+  } else {
+    const config = box(sample,'avcC',7,78);
+    check(bytes[config.at] === 1 && [66,77,100].includes(bytes[config.at+1]));
+    prefix = 1 + (bytes[config.at+4] & 3);
+    let pos = config.at+5;
+    for (const mask of [31,255]) {
+      check(pos < config.end);
+      const count = bytes[pos++] & mask;
+      check(count);
+      for (let j = 0; j < count; j++) {
+        const n = u16(pos);
+        pos += 2;
+        check(n && pos+n <= config.end);
+        headers.push(bytes.subarray(pos,pos+n));
+        pos += n;
+      }
     }
   }
 
@@ -111,6 +120,7 @@ const videoMP4 = bytes => {
   // Convert the selected length-prefixed NAL units to Annex B. Supply
   // parameter sets on every restart, including after a backward seek.
   const packet = (i,restart) => {
+    if (codec) return bytes.slice(offsets[i],offsets[i]+sizes[i]).buffer;
     const parts = restart ? headers.slice() : [];
     let at = offsets[i], end = at + sizes[i];
     while (at < end) {
@@ -132,7 +142,7 @@ const videoMP4 = bytes => {
     }
     return data.buffer;
   };
-  return {w,h,times,keys,duration:ticks/scale,packet};
+  return {w,h,times,keys,duration:ticks/scale,packet,codec};
 };
 
 const MOVIE = $.symbol('media state');
@@ -141,7 +151,11 @@ const videoCanPlay = type => {
   if (mime?.essence !== 'video/mp4' || !$.video()) return '';
   const codecs = mime.params.get('codecs');
   if (!codecs) return 'maybe';
-  return /^avc1\.42[0-9a-fA-F]{4}$/.test(codecs.trim()) ? 'probably' : '';
+  const label = codecs.trim();
+  if (/^avc1\.(?:42|4[dD]|64)[0-9a-fA-F]{4}$/.test(label)) return 'probably';
+  if (/^vp09\.00\.\d{2}\.08$/.test(label) && ($.videoCodec() & 4)) return 'probably';
+  if (/^av01\.[01]\.\d{2}M\.08$/.test(label) && ($.videoCodec() & 16)) return 'probably';
+  return '';
 };
 const mediaState = n => n[MOVIE] || hide(n,MOVIE,{time:0, pending:[], index:-1, decoder:0});
 const mediaTime = s => !s ? 0 : s.clock == null ? s.time :
@@ -150,7 +164,8 @@ const mediaCues = (n,tick = false) => {
   if (n[TRACK]) for (const track of n[TRACK][TRACK]) updateActiveCues(track,tick);
 };
 const releaseDecoder = s => {
-  if (s.decoder) $.video(null,s.decoder);
+  if (s.decoder && s.movie?.codec) $.videoCodec([-s.movie.codec,s.decoder],null);
+  else if (s.decoder) $.video(null,s.decoder);
   s.decoder = 0;
 };
 const stopMovie = s => {
@@ -191,7 +206,7 @@ const presentVideos = () => {
   }
 };
 const showVideoFrame = (n,s,time) => {
-  const {w,h,times,keys,packet} = s.movie;
+  const {w,h,times,keys,packet,codec} = s.movie;
   let i = 0, end = times.length;
   while (i+1 < end) {
     const mid = (i+end) >> 1;
@@ -210,7 +225,7 @@ const showVideoFrame = (n,s,time) => {
   if (keys[start]) releaseDecoder(s);
   try {
     for (let j = start; j <= i; j++) {
-      const result = $.video(packet(j,!s.decoder),s.decoder,w,h,j === i ? (s.pixels?.[0] ?? -1) : undefined);
+      const result = $.video(packet(j,!s.decoder),s.decoder,w,h,j === i ? (s.pixels?.[0] ?? -1) : undefined,codec);
       if (result === -1 && s.decoder) { s.decoder = 0; return showVideoFrame(n,s,time); }
       if (!result || result === -1) return false;
       if (j === i) {
@@ -323,7 +338,9 @@ const settleMedia = s => {
   if (s.blocking) { s.blocking = false; K.settle(); }
 };
 const loadMovie = (n,s,choices) => {
-  const mode = $.attr(n,'crossorigin') === null ? 'no-cors' : 'cors';
+  const cross = $.attr(n,'crossorigin');
+  const mode = cross === null ? 'no-cors' : 'cors';
+  const credentials = cross && lc(cross) === 'use-credentials' ? 'include' : 'same-origin';
   const decode = $.name(n) === 'video' && $.video();
   let index = 0;
   const choose = () => {
@@ -345,12 +362,12 @@ const loadMovie = (n,s,choices) => {
     try { s.url = new URL(src,K.baseURL()).href; } catch { skip(); return; }
     if (!allowed(n,'media',s.url)) { skip(); return; }
     const chunks = [];
-    s.clean = s.url.startsWith('data:') || (K.originHere() !== 'null' && new URL(s.url).origin === K.originHere());
+    s.clean = mode === 'cors' || s.url.startsWith('data:') || (K.originHere() !== 'null' && new URL(s.url).origin === K.originHere());
     let size = 0;
-    s.request = loadURL({kind:'media',url:s.url,method:'GET',headers:[['Range','bytes=0-']],body:null,mode,stream:true}, r => {
+    s.request = loadURL({kind:'media',url:s.url,method:'GET',headers:[['Range','bytes=0-']],body:null,mode,credentials,stream:true}, r => {
       if (done || n[MOVIE] !== s) return;
       if (r.error || r.status >= 400) { skip(); return; }
-      if (r.crossed || r.opaque) s.clean = false;
+      if ((mode !== 'cors' && r.crossed) || r.opaque) s.clean = false;
       const chunk = r.chunk ?? r.body;
       if (chunk !== undefined) {
         size += chunk.length;
