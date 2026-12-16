@@ -1,74 +1,74 @@
-path	in paint checks	b689caf	263fab3	Chromium 159	tracker
-/svg/animations/conditional-processing-01.html	no	FAIL	PASS	PASS	#60
-/svg/animations/switch-animation-01.html	no	FAIL	PASS	PASS	#60
-/svg/animations/switch-animation-02.html	no	FAIL	PASS	PASS	#60
-/svg/coordinate-systems/viewBox-zero-disables-rendering-marker.svg	no	PASS	PASS	PASS	#60
-/svg/embedded/image-embedding-nested-data-url.html	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-embedding-nesteder-data-url.html	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-embedding-svg-viewref-with-viewbox.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-embedding-svg-with-auto-height.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-embedding-svg-with-fractional-viewbox.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-embedding-svg-with-viewport-units-inline-style.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-embedding-svg-with-viewport-units.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-fractional-width-vertical-fidelity.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-modify-href-1.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-modify-href-2.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-modify-href-3.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-preserveaspectratio-does-not-affect-img.html	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-preserveaspectratio-ignores-svg-root-viewbox.html	no	FAIL	FAIL	FAIL	#60
-/svg/embedded/image-preserveaspectratio-meet-svg-viewbox-only.html	no	FAIL	FAIL	FAIL	#60
-/svg/embedded/image-preserveaspectratio-meet-svg-with-size.html	no	FAIL	FAIL	FAIL	#60
-/svg/embedded/image-preserveaspectratio-none-animated-viewbox.html	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-preserveaspectratio-none-shared-document.html	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-preserveaspectratio-none-svg-viewbox-only.html	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-preserveaspectratio-overrides-svg-root.html	no	FAIL	FAIL	FAIL	#60
-/svg/embedded/image-preserveaspectratio-slice-svg.html	no	FAIL	FAIL	FAIL	#60
-/svg/embedded/image-remove-href-1.svg	no	PASS	PASS	PASS	#60
-/svg/embedded/image-remove-href-2.svg	no	FAIL	PASS	PASS	#60
-/svg/embedded/image-remove-href-3.svg	no	PASS	PASS	PASS	#60
-/svg/painting/marker-001.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/marker-002.svg	no	PASS	PASS	PASS	#60
-/svg/painting/marker-003.svg	no	PASS	PASS	PASS	#60
-/svg/painting/marker-004.svg	no	PASS	PASS	PASS	#60
-/svg/painting/marker-005.svg	no	PASS	FAIL	FAIL	#60
-/svg/painting/marker-006.svg	no	FAIL	PASS	FAIL	#60
-/svg/painting/marker-007.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/marker-008.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/marker-009.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/marker-orient-001.svg	no	PASS	PASS	PASS	#60
-/svg/painting/mask-containing-image-with-clip-path.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/marker-implicit-subpaths.html	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/marker-orient-auto-closepath.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/marker-path-001.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/marker-path-002.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/marker-path-003.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/marker-path-011.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/marker-path-012.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/marker-path-013.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/marker-path-021.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/marker-path-022.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/marker-path-023.svg	no	PASS	PASS	FAIL	#60
-/svg/painting/reftests/marker-units-strokewidth-non-scaling-stroke-bounds.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/marker-units-strokewidth-non-scaling-stroke.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/marker-units-userspaceonuse-non-scaling-stroke.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/markers-orient-001.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/markers-orient-002.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-non-uniform-scale.html	yes	FAIL	PASS	PASS	#60
-/svg/painting/reftests/non-scaling-stroke-with-none-preserve-aspect-ratio.html	yes	FAIL	PASS	PASS	#60
-/svg/painting/reftests/paint-context-001.svg	yes	PASS	PASS	PASS	#60
-/svg/painting/reftests/paint-context-006.svg	yes	FAIL	PASS	PASS	#60
-/svg/painting/reftests/paint-order-001.svg	no	PASS	PASS	PASS	#60
-/svg/painting/reftests/paint-order-002.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/paint-order-003.svg	no	FAIL	PASS	PASS	#60
-/svg/painting/reftests/paint-order-text-decorations.svg	no	FAIL	PASS	PASS	#60
-/svg/path/property/marker-path.svg	no	PASS	PASS	PASS	#60
-/svg/render/reftests/never-rendered-element-display-attribute.svg	yes	PASS	PASS	PASS	#60
-/svg/render/reftests/never-rendered-element-display-important.svg	yes	PASS	PASS	PASS	#60
-/svg/shapes/reftests/polygon-with-filtered-marker.html	no	PASS	PASS	PASS	#60
-/svg/struct/reftests/conditional-processing-never-rendered-resources.svg	yes	FAIL	PASS	PASS	#60
-/svg/struct/reftests/image-symbol.svg	no	PASS	PASS	PASS	#60
-/svg/struct/reftests/requiredextensions-empty-string.svg	no	FAIL	PASS	PASS	#60
-/svg/struct/reftests/requiredextensions-xhtml.tentative.svg	no	FAIL	FAIL	PASS	#60
-/svg/styling/invalidation/pct-marker-grow.html	no	PASS	PASS	PASS	#60
-/svg/styling/invalidation/pct-marker.html	no	PASS	PASS	PASS	#60
-/svg/text/reftests/text-context-fill.svg	no	PASS	PASS	PASS	#60
+path	in paint checks	b689caf	263fab3	bf09309	Chromium 159	tracker
+/svg/animations/conditional-processing-01.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/animations/switch-animation-01.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/animations/switch-animation-02.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/coordinate-systems/viewBox-zero-disables-rendering-marker.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/embedded/image-embedding-nested-data-url.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-embedding-nesteder-data-url.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-embedding-svg-viewref-with-viewbox.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-embedding-svg-with-auto-height.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-embedding-svg-with-fractional-viewbox.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-embedding-svg-with-viewport-units-inline-style.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-embedding-svg-with-viewport-units.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-fractional-width-vertical-fidelity.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-modify-href-1.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-modify-href-2.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-modify-href-3.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-preserveaspectratio-does-not-affect-img.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-preserveaspectratio-ignores-svg-root-viewbox.html	no	FAIL	FAIL	FAIL	FAIL	#60
+/svg/embedded/image-preserveaspectratio-meet-svg-viewbox-only.html	no	FAIL	FAIL	FAIL	FAIL	#60
+/svg/embedded/image-preserveaspectratio-meet-svg-with-size.html	no	FAIL	FAIL	FAIL	FAIL	#60
+/svg/embedded/image-preserveaspectratio-none-animated-viewbox.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-preserveaspectratio-none-shared-document.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-preserveaspectratio-none-svg-viewbox-only.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-preserveaspectratio-overrides-svg-root.html	no	FAIL	FAIL	FAIL	FAIL	#60
+/svg/embedded/image-preserveaspectratio-slice-svg.html	no	FAIL	FAIL	FAIL	FAIL	#60
+/svg/embedded/image-remove-href-1.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/embedded/image-remove-href-2.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/embedded/image-remove-href-3.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/marker-001.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/marker-002.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/marker-003.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/marker-004.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/marker-005.svg	no	PASS	FAIL	FAIL	FAIL	#60
+/svg/painting/marker-006.svg	no	FAIL	PASS	PASS	FAIL	#60
+/svg/painting/marker-007.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/marker-008.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/marker-009.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/marker-orient-001.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/mask-containing-image-with-clip-path.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-implicit-subpaths.html	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-orient-auto-closepath.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-001.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-002.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-003.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-011.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-012.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-013.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-021.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-022.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-path-023.svg	no	PASS	PASS	PASS	FAIL	#60
+/svg/painting/reftests/marker-units-strokewidth-non-scaling-stroke-bounds.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-units-strokewidth-non-scaling-stroke.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/marker-units-userspaceonuse-non-scaling-stroke.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/markers-orient-001.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/markers-orient-002.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-non-uniform-scale.html	yes	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/non-scaling-stroke-with-none-preserve-aspect-ratio.html	yes	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-context-001.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-context-006.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-order-001.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-order-002.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-order-003.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/painting/reftests/paint-order-text-decorations.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/path/property/marker-path.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/never-rendered-element-display-attribute.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/never-rendered-element-display-important.svg	yes	PASS	PASS	PASS	PASS	#60
+/svg/shapes/reftests/polygon-with-filtered-marker.html	no	PASS	PASS	PASS	PASS	#60
+/svg/struct/reftests/conditional-processing-never-rendered-resources.svg	yes	FAIL	PASS	PASS	PASS	#60
+/svg/struct/reftests/image-symbol.svg	no	PASS	PASS	PASS	PASS	#60
+/svg/struct/reftests/requiredextensions-empty-string.svg	no	FAIL	PASS	PASS	PASS	#60
+/svg/struct/reftests/requiredextensions-xhtml.tentative.svg	no	FAIL	FAIL	PASS	PASS	#60
+/svg/styling/invalidation/pct-marker-grow.html	no	PASS	PASS	PASS	PASS	#60
+/svg/styling/invalidation/pct-marker.html	no	PASS	PASS	PASS	PASS	#60
+/svg/text/reftests/text-context-fill.svg	no	PASS	PASS	PASS	PASS	#60
