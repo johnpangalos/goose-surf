@@ -124,7 +124,7 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `043bb5a` each passed all 282 Playwright
+The native and Node hosts at `b689caf` each passed all 283 Playwright
 feature checks. All 28 rendering
 suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
@@ -184,10 +184,11 @@ now expose separate base and animated lists. In
 halfway through while the base stays at 37.5. The three new Playwright
 checks compare captured pixels, coordinates and hit targets with Chromium
 after a route change, during a polygon and gradient animation, and while
-zooming a filtered shape. The pattern transform check covers the DOM list
-only. A separate pixel probe with a 10 px red stripe in a 20 px tile
-confirmed a rendering gap. Goose and Chromium both reported translations
-of 0 and 10 px, but only Chromium painted the stripes.
+zooming a filtered shape. The pattern transform file only checks the DOM list.
+At `043bb5a`, both engines reported translations of 0 and 10 px but only
+Chromium painted the stripes. The `svgPatternPaint` feature check now
+compares stripe pixels and a gradient stroke before and after the
+translation and on a backward seek.
 
 At `043bb5a` all nine SVG sizing fixtures matched Chromium for geometry
 and viewport pixels. All 17 SVG text fixtures matched within 1/16 CSS px
@@ -197,15 +198,43 @@ They cover SVG presentation attributes (11), the animation timeline IDL
 (1) and the mask shorthand (2). The 69-file SVG and presentation subset
 still passes 68 files.
 
-To reproduce the extra selection with the pinned WPT checkout, set
-`CHROMIUM` to the Chromium executable and run
+**SVG paint** passed **40 of 45** [reference tests](docs/svg-paint-checks.tsv)
+at `b689caf`, up from 20 at `043bb5a`. No earlier pass was lost. Chromium
+159 passed all 45. One file, `viewBox-zero-disables-rendering-pattern.svg`,
+also appears in the main rendering suite. None overlap the 206 above.
+
+| Selection | `043bb5a` | `b689caf` | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| Files containing patterns | 13/26 | 25/26 | 26/26 |
+| Non-scaling strokes | 6/15 | 12/15 | 15/15 |
+| Context paint | 3/7 | 6/7 | 7/7 |
+
+Three files appear in two rows. A pattern renders once per shape paint
+into a transparent tile. Each axis is capped at 2,048 pixels, or 1,024
+for nested tiles. Very large patterns can lose detail when resampled.
+Fills and strokes now resolve their own transforms. Shapes inside
+`<use>` can share a paint server across their combined bounding box.
+
+Five files still differ from Chromium
+([#60](https://github.com/mewhhaha/goose-surf/issues/60)). In
+`non-scaling-stroke-003.html` the nested viewport starts at −50 px
+instead of 0. Two stretched images differ by 398 and 298 pixels. The
+other two files exercise gradient markers and conditional rendering
+of SVG resources. The marker case needs the path’s paint and coordinate
+system inside two nested markers. The conditional case also uses clips,
+masks, filters and gradients, so that file may still fail after marker support lands.
+
+To reproduce either SVG selection with the pinned WPT checkout, set
+`CHROMIUM` to the Chromium executable. Run the following for the animation
+selection or set `CASES=docs/svg-paint-checks.tsv` for the paint selection.
 
 ```sh
-python3 -c 'import csv,json
-with open("docs/svg-animation-checks.tsv") as f:
-    print(json.dumps([row["path"] for row in csv.DictReader(f, delimiter="\t")]))' > out/svg-tests.json
+python3 -c 'import csv,json,sys
+with open(sys.argv[1]) as f:
+    print(json.dumps([row["path"] for row in csv.DictReader(f, delimiter="\t")]))' \
+    "${CASES:-docs/svg-animation-checks.tsv}" > out/svg-tests.json
 (
-export TESTS=out/svg-tests.json ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+export TESTS=out/svg-tests.json ONCE=1 WORKERS=4 TIMEOUT=31000 VERIFY_MANIFEST=1
 KS_HOST=out/ks-serve RESULTS=out/svg-native.json node test/wpt-suite.mjs --list
 KS_HOST= RESULTS=out/svg-chromium.json node test/wpt-suite.mjs --list --chromium
 )
@@ -1128,9 +1157,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `043bb5a` the scripted 500-row page took **21.57 ms** and
-**24.51 MiB** of browser-tree PSS. Goose Surf was fastest on **17 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `b689caf` the scripted 500-row page took **15.21 ms** and
+**24.78 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -1205,13 +1234,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `043bb5a` was measured on 2026-12-16.
+Goose Surf `b689caf` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 16.7 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 16.4 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 21.21 ms | 6.07 ms | 29.51 MiB |
+| Goose Surf | 179 | 60.06 | 18.94 ms | 4.93 ms | 29.47 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -1247,16 +1276,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `043bb5a` includes the engine, native host,
+for each browser. Goose Surf `b689caf` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.88 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.03 | 298.49 | 275.45 |
-| With service libraries too | 82.56 | 298.49 | 275.45 |
+| Browser runtime | 12.89 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.04 | 298.49 | 275.45 |
+| With service libraries too | 82.57 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
