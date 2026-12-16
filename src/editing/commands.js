@@ -4218,13 +4218,34 @@ function listItemAt(node) {
     return null;
 }
 
+// Query and apply the command to the same blocks. A selection starting
+// and ending inside the rows belongs to the cells, even when extending
+// the range covered the whole table. The table itself can be selected.
+function listTargets(newRange) {
+    return getContainedNodes(newRange, function(node) {
+        return isEditable(node) && !isIndentationElement(node)
+            && !(isHtmlElement(node, "table") && isAncestor(node, getActiveRange().commonAncestorContainer))
+            && (isHtmlElement(node, ["ol", "ul"])
+            || isHtmlElement(node.parentNode, ["ol", "ul"])
+            || isAllowedChild(node, "li"));
+    });
+}
+
 function getSelectionListState(forToggle) {
     // "If the active range is null, return "none"."
     if (!getActiveRange()) {
         return "none";
     }
 
-    // "Block-extend the active range, and let new range be the result."
+    // A caret in a leaf item takes its state from the nearest list,
+    // even when a containing block would also be fully selected.
+    if (getActiveRange().collapsed) {
+        var item = listItemAt(getActiveRange().startContainer);
+        if (item && isHtmlElement(item.parentNode, ["ol", "ul"]) && !item.querySelector("ol, ul")) {
+            return item.parentNode.localName;
+        }
+    }
+
     var newRange = blockExtend(getActiveRange());
 
     // "Let node list be a list of nodes, initially empty."
@@ -4233,13 +4254,7 @@ function getSelectionListState(forToggle) {
     // last member of node list (if any) is not an ancestor of node; node is
     // editable; node is not an indentation element; and node is either an ol
     // or ul, or the child of an ol or ul, or an allowed child of "li"."
-    var nodeList = getContainedNodes(newRange, function(node) {
-        return isEditable(node)
-            && !isIndentationElement(node)
-            && (isHtmlElement(node, ["ol", "ul"])
-            || isHtmlElement(node.parentNode, ["ol", "ul"])
-            || isAllowedChild(node, "li"));
-    });
+    var nodeList = listTargets(newRange);
 
     // "If node list is empty, return "none"."
     if (!nodeList.length) {
@@ -6015,6 +6030,24 @@ function outdentNode(node) {
 ///// Toggling lists /////
 //@{
 
+function unwrapSimpleList(host, list, tagName, newRange) {
+    if (list == host.firstChild && list == host.lastChild && isHtmlElement(list, tagName)
+    && !list.attributes.length && list.firstChild
+    && [].every.call(list.childNodes, function(item) {
+        return isHtmlElement(item, "li") && !item.attributes.length
+            && isContained(item, newRange) && item.firstChild
+            && [].every.call(item.childNodes, isInlineNode);
+    })) {
+        for (var item = list.firstChild; item; item = item.nextSibling) {
+            if (item != list.firstChild) host.insertBefore(document.createElement("br"), list);
+            while (item.firstChild) movePreservingRanges(item.firstChild, host, getNodeIndex(list));
+        }
+        host.removeChild(list);
+        return true;
+    }
+    return false;
+}
+
 function toggleLists(tagName) {
     // "Let mode be "disable" if the selection's list state is tag name, and
     // "enable" otherwise."
@@ -6026,6 +6059,29 @@ function toggleLists(tagName) {
     // "Let other tag name be "ol" if tag name is "ul", and "ul" if tag name is
     // "ol"."
     var otherTagName = tagName == "OL" ? "UL" : "OL";
+
+    // An empty editing host or table cell has no nodes to wrap. A
+    // placeholder break still belongs to the line inside its block.
+    if (mode == "enable" && range.collapsed) {
+        var line = range.startContainer;
+        var empty = !line.firstChild;
+        var placeholder = !empty && line.firstChild == line.lastChild && isHtmlElement(line.firstChild, "br");
+        if ((empty || placeholder) && (isEditingHost(line) || isHtmlElement(line, ["td", "th", "div", "p"]))) {
+            if (isHtmlElement(line, "p") && !isEditingHost(line)) {
+                // Let the usual paragraph conversion carry its attributes.
+                if (empty) line.appendChild(document.createElement("br"));
+                placeParagraphCaret(line);
+            } else {
+                var list = document.createElement(tagName);
+                var item = document.createElement("li");
+                list.appendChild(item);
+                item.appendChild(placeholder ? line.firstChild : document.createElement("br"));
+                line.appendChild(list);
+                placeParagraphCaret(item);
+                return;
+            }
+        }
+    }
 
     // "Let items be a list of all lis that are ancestor containers of the
     // range's start and/or end node."
@@ -6134,13 +6190,7 @@ function toggleLists(tagName) {
     // is not an indentation element; and either node is an ol or ul, or its
     // parent is an ol or ul, or it is an allowed child of "li"; then append
     // node to node list."
-    var nodeList = getContainedNodes(newRange, function(node) {
-        return isEditable(node)
-        && !isIndentationElement(node)
-        && (isHtmlElement(node, ["OL", "UL"])
-        || isHtmlElement(node.parentNode, ["OL", "UL"])
-        || isAllowedChild(node, "li"));
-    });
+    var nodeList = listTargets(newRange);
 
     // "If mode is "enable", remove from node list any ol or ul whose parent is
     // not also an ol or ul."
@@ -6159,20 +6209,26 @@ function toggleLists(tagName) {
         // general splitting algorithm below.
         var host = getEditingHostOf(range.startContainer);
         var list = host && host.firstChild;
-        if (list && list == host.lastChild && isHtmlElement(list, tagName)
-        && !list.attributes.length && list.firstChild
-        && [].every.call(list.childNodes, function(item) {
-            return isHtmlElement(item, "li") && !item.attributes.length
-                && isContained(item, newRange) && item.firstChild
-                && [].every.call(item.childNodes, isInlineNode);
-        })) {
-            for (var item = list.firstChild; item; item = item.nextSibling) {
-                if (item != list.firstChild) host.insertBefore(document.createElement("br"), list);
-                while (item.firstChild) movePreservingRanges(item.firstChild, host, getNodeIndex(list));
+        if (list && unwrapSimpleList(host, list, tagName, newRange)) return;
+        // After typing in a nested block, the outer block may itself
+        // be the list target. Keep its attributes when toggling off.
+        if (range.collapsed) {
+            var item = listItemAt(range.startContainer);
+            var block = item && item.parentNode.parentNode;
+            if (isHtmlElement(block, "div") && isEditable(block)
+            && unwrapSimpleList(block, item.parentNode, tagName, newRange)) {
+                if (!block.attributes.length && block == host.firstChild && block == host.lastChild) {
+                    removePreservingDescendants(block);
+                }
+                return;
             }
-            host.removeChild(list);
-            return;
         }
+        // A cell is a separate line container even if adjacent cells
+        // were selected. Restore its inline children in place.
+        nodeList = nodeList.filter(function(node) {
+            var cell = node.parentNode;
+            return !isHtmlElement(cell, ["td", "th"]) || !unwrapSimpleList(cell, node, tagName, newRange);
+        });
         while (nodeList.length) {
             // "Let sublist be an empty list of nodes."
             var sublist = [];

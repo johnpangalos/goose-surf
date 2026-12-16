@@ -454,7 +454,27 @@ async function check(browser) {
       }
       return rows;
     });
-    return results.concat(atoms, formatting, history);
+    const lists = await page.evaluate(() => {
+      const rows = [], main = document.querySelector('main'), sel = getSelection();
+      for (const command of ['insertUnorderedList', 'insertOrderedList']) {
+        for (const markup of ['', '<br>', '<div><br></div>', '<div dir="rtl"><br></div>',
+          '<table><tr><td></td></tr></table>', '<table><tr><th></th></tr></table>']) {
+          main.innerHTML = '<div contenteditable>' + markup + '</div>';
+          const field = main.firstChild;
+          field.focus();
+          sel.collapse(field.querySelector('div,td,th') || field, 0);
+          const enabled = document.execCommand(command);
+          const state = document.queryCommandState(command);
+          const before = field.innerHTML;
+          document.execCommand('insertText', false, 'abc');
+          const typed = field.innerHTML;
+          const disabled = document.execCommand(command);
+          rows.push({command, markup, enabled, state, before, typed, disabled, after: field.innerHTML});
+        }
+      }
+      return rows;
+    });
+    return results.concat(atoms, formatting, history, lists);
   } finally { await browser.close(); }
 }
 
