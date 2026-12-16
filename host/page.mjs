@@ -1124,6 +1124,38 @@ export class Page {
     return result;
   }
 
+  // Print descendants at their parent's print-media content-box size.
+  // Assign resource names in postorder so forms can refer to their children
+  // without rewriting streams or sending siblings' data to another frame.
+  async #printPDF(p) {
+    const assets = [], alpha = new Set();
+    const render = async (frame, paper) => {
+      const child = frame !== this.main;
+      await frame.imagesLoaded(paper);
+      if (!child && !frame.children.size) return frame.call('Page.printToPDF', paper);
+      const placements = [];
+      if (frame.children.size) {
+        const keys = [...frame.children.keys()];
+        const { frames } = await frame.call('Host.print', { paper, child, keys });
+        for (const { key, width, height } of frames) {
+          const sub = frame.children.get(key);
+          if (!sub?.engine || !sub.base) continue;
+          const index = await render(sub, {
+            paperWidth: width / 96, paperHeight: height / 96, printBackground: paper.printBackground,
+            marginLeft: 0, marginTop: 0, marginRight: 0, marginBottom: 0,
+          });
+          if (frame.children.get(key) === sub) placements.push({ key, index });
+        }
+      }
+      if (!child) return frame.call('Host.print', { paper, placements, assets, alpha: [...alpha] });
+      const result = await frame.call('Host.print', { paper, child, placements, offset: assets.length });
+      for (const item of result.items) assets.push(item);
+      for (const a of result.alpha) alpha.add(a);
+      return assets.length - 1;
+    };
+    return render(this.main, p);
+  }
+
   // Shows each frame's document in the frame element that holds it.
   async #drawFrames(frame) {
     await Promise.all([...frame.children.values()].filter(c => c.engine && c.base).map(async c => {
@@ -1914,9 +1946,9 @@ export class Page {
       case 'Page.setInterceptFileChooserDialog': this.#chooser = p.enabled; return {};
       case 'Page.setBypassCSP': this.bypassCSP = p.enabled; return {};
       case 'Page.close': this.browser.closePage(this); return {};
+      case 'Host.print': throw new Error('Internal print command');
       case 'Page.printToPDF': {
-        await this.main.imagesLoaded(p);
-        const { data } = await this.main.call(method, p);
+        const { data } = await this.#printPDF(p);
         if (p.transferMode !== 'ReturnAsStream') return { data };
         const handle = newId();
         this.#streams.set(handle, data);

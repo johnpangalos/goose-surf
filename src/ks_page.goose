@@ -2426,7 +2426,7 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         reply_empty(es, id);
         return;
     }
-    if es.realms[es.realm].layout_off && (str_eq_ascii(es, m, "Page.captureScreenshot") || str_eq_ascii(es, m, "Page.printToPDF")) {
+    if es.realms[es.realm].layout_off && (str_eq_ascii(es, m, "Page.captureScreenshot") || str_eq_ascii(es, m, "Page.printToPDF") || str_eq_ascii(es, m, "Host.print")) {
         reply_error(es, id, "Rendering requires full layout");
         return;
     }
@@ -2535,7 +2535,8 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         cdp_screenshot(es, id, p, caret);
         return;
     }
-    if str_eq_ascii(es, m, "Page.printToPDF") { cdp_pdf(es, id, p); return; }
+    if str_eq_ascii(es, m, "Page.printToPDF") { cdp_pdf(es, id, p, v_undef()); return; }
+    if str_eq_ascii(es, m, "Host.print") { cdp_pdf(es, id, param(es, p, "paper"), p); return; }
     if str_eq_ascii(es, m, "Kitesurf.disposeRenderer") {
         release_raster(es);
         reply_empty(es, id);

@@ -121,7 +121,41 @@ async function artwork(browser, engine) {
       const text = execFileSync('pdftotext',['-','-'],{input,encoding:'utf8'}).trim();
       if (text !== expected) throw Error(`${engine} at scale ${scale} expected ${expected}, got ${text}`);
     }
-    console.log(engine,'print artwork, text and media queries passed');
+    // Print after a screen capture to catch reuse of screen-sized snapshots.
+    // The nested document has its own image, soft mask and media query.
+    const inner = `<!doctype html><style>
+      body {margin:0} img {display:block;width:32px;height:32px}
+      @media print and (width:96px) and (height:64px) {
+        body {background:blue}
+        body::after {content:"Nested"}
+      }
+    </style><img src="${url}">`;
+    const outer = `<!doctype html><style>
+      body {margin:0} iframe {display:block;border:0;width:100%;height:64px}
+    </style><iframe src="data:text/html,${encodeURIComponent(inner)}"></iframe>Outer<img style="float:right;opacity:0.5" width="24" height="24" src="${url}">`;
+    await page.setContent(`<!doctype html><style>
+      @page {size:240px 160px;margin:0}
+      body {margin:0} iframe {display:block;border:4px solid green;width:160px;height:96px}
+      @media print {iframe {width:96px}}
+    </style><iframe srcdoc="${outer.replaceAll('&','&amp;').replaceAll('"','&quot;')}"></iframe>
+    <img width="32" height="32" src="${url}">`);
+    await page.screenshot();
+    const name = engine + '-frames';
+    const file = join(out,name + '.pdf');
+    await page.pdf({path:file, preferCSSPageSize:true, printBackground:true});
+    const text = execFileSync('pdftotext',[file,'-'],{encoding:'utf8'});
+    if (!text.includes('Nested') || !text.includes('Outer')) throw Error(name + ' lost frame text ' + text);
+    const [ppm] = await raster(name);
+    const header = /^P6\s+240\s+160\s+255\s/.exec(ppm.toString('ascii',0,64));
+    if (!header) throw Error('Unexpected page size in ' + name);
+    for (const [x,y,rgb] of [[16,16,[128,0,127]], [80,16,[0,0,255]], [110,16,[255,255,255]],
+                              [88,80,[255,191,191]], [16,116,[255,127,127]]]) {
+      const at = header[0].length + 3 * (240*y + x);
+      const actual = ppm.subarray(at,at+3);
+      if (actual.some((v,i) => Math.abs(v - rgb[i]) > 3)) throw Error(`${name} at ${x},${y} has RGB ${actual.join(',')}`);
+    }
+    if (await page.locator('iframe').evaluate(el => el.clientWidth) !== 160) throw Error(name + ' lost screen viewport');
+    console.log(engine,'print artwork, text, media queries and nested frames passed');
   } finally { await page.close(); }
 }
 
