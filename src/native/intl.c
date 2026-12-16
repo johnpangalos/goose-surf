@@ -4,6 +4,7 @@
 #include <math.h>
 #include <json-c/json.h>
 #include <unicode/ubrk.h>
+#include <unicode/uidna.h>
 #include <unicode/ucal.h>
 #include <unicode/uscript.h>
 #include <unicode/ucol.h>
@@ -1471,6 +1472,35 @@ static json_object *operate(json_object *req) {
         return formatted(buf, n, status);
     }
     return NULL;
+}
+
+// URL host parsing uses non-transitional UTS #46 without DNS length or
+// hyphen checks. Keep context, bidi and invalid-label errors fatal.
+GBytes *ks_domain(const char *data, gsize len, gboolean unicode) {
+    if (len > INT32_MAX) return NULL;
+    UErrorCode status = U_ZERO_ERROR;
+    UIDNA *idna = uidna_openUTS46(UIDNA_CHECK_BIDI | UIDNA_CHECK_CONTEXTJ |
+        UIDNA_NONTRANSITIONAL_TO_ASCII | UIDNA_NONTRANSITIONAL_TO_UNICODE, &status);
+    if (U_FAILURE(status)) return NULL;
+    const uint32_t ignored = UIDNA_ERROR_EMPTY_LABEL | UIDNA_ERROR_LABEL_TOO_LONG |
+        UIDNA_ERROR_DOMAIN_NAME_TOO_LONG | UIDNA_ERROR_LEADING_HYPHEN |
+        UIDNA_ERROR_TRAILING_HYPHEN | UIDNA_ERROR_HYPHEN_3_4;
+    int32_t capacity = 256;
+    for (;;) {
+        UIDNAInfo info = UIDNA_INFO_INITIALIZER;
+        g_autofree char *out = g_malloc(capacity);
+        int32_t n = unicode
+            ? uidna_nameToUnicodeUTF8(idna, data, len, out, capacity, &info, &status)
+            : uidna_nameToASCII_UTF8(idna, data, len, out, capacity, &info, &status);
+        if (status == U_BUFFER_OVERFLOW_ERROR && n > capacity) {
+            capacity = n;
+            status = U_ZERO_ERROR;
+            continue;
+        }
+        uidna_close(idna);
+        if (U_FAILURE(status) || (info.errors & ~ignored) || n <= 0) return NULL;
+        return g_bytes_new_take(g_steal_pointer(&out), n);
+    }
 }
 
 GBytes *ks_intl(const char *data, gsize len) {

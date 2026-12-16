@@ -37,7 +37,10 @@ const $ = {
   utf8: s => unescape(encodeURIComponent(s)),
   unutf8: b => decodeURIComponent(escape(b)),
 };
-const K = {ask: (what, o) => { if (what === 'domain') return bridge(12, 0, o.text); }};
+const domainToASCII = s => bridge(12, 0, s);
+const domainToUnicode = s => bridge(12, 1, s);
+const nativeDomain = text => toASCIICompat(text, domainToASCII, domainToUnicode);
+const K = {ask: (what, o) => { if (what === 'domain') return nativeDomain(o.text); }};
 const engines = new Map();
 class Process {
   constructor() {
@@ -66,7 +69,7 @@ async function answer(network, frame, o) {
   switch (o.what) {
     case 'editing': return {text: bridge(10)};
     case 'load': return network.loadForPage(frame, o, {control() {}});
-    case 'domain': return bridge(12, 0, o.text);
+    case 'domain': return nativeDomain(o.text);
     case 'font': return bridge(23, o.cp * 8 + (o.bold ? 1 : 0) + (o.emoji ? 2 : 0) + (o.mono ? 4 : 0)) || null;
     case 'intl': return nativeIntl(o);
     case 'hash': return {hash:bridge(24, Number(o.bits), btoa($.utf8(o.text)))};

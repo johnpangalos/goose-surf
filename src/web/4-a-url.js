@@ -21,7 +21,11 @@ const inEncoding = (s, encoding) => $.encodeText(encoding, s);
 const outEncoding = () => { const c = K.charset || 'UTF-8'; return c.startsWith('UTF-16') || c === 'replacement' ? 'UTF-8' : c; };
 
 const toASCII = domain => {
-  if (!/[^\0-\x7f]|(?:^|\.)xn--/i.test(domain)) return domain.toLowerCase();
+  // The URL parser preserves ASCII labels, including literal xn-- prefixes.
+  // Validate the entire domain together only when it needs Unicode mapping.
+  if (!/[^\0-\x7f]/.test(domain)) return domain.toLowerCase();
+  // Some host converters parse URL delimiters and percent escapes again.
+  if (/[#%\/?\\]/.test(domain)) return null;
   return K.ask('domain', { text: domain }) || null;
 };
 const parseV4 = s => {

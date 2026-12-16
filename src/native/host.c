@@ -858,6 +858,16 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         return result;
     }
     if (op == 12) {
+#ifdef KS_ICU
+        typedef GBytes *(*DomainService)(const char *, gsize, gboolean);
+        static Service domain;
+        DomainService run = load_service(&domain, "intl.so", "ks_domain");
+        if (run) {
+            current.data = run(data.data, data.len, id != 0);
+            return -2;
+        }
+#endif
+        if (id) return -2;
         g_autofree char *input = g_strndup(data.data, data.len);
         char *name = g_hostname_to_ascii(input);
         if (name) current.data = g_bytes_new_take(name, strlen(name));

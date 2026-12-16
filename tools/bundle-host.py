@@ -5,6 +5,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1] / 'host'
 print('(function() { "use strict";')
+print((root / 'idna.mjs').read_text().replace('export ', ''))
 print((root / 'native-platform.js').read_text())
 print((root / 'native-intl.js').read_text())
 print((root / 'native-crypto.js').read_text())
