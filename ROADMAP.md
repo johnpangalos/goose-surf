@@ -132,8 +132,8 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `352b51c` each passed all 300 Playwright
-feature checks. The `compressionStreaming` test that timed out at
+The native and Node hosts at `a6f1e37` each passed all 304 Playwright
+feature checks with `KS_WEBGL2=1`. The `compressionStreaming` test that timed out at
 `6080d40` finished within the same 15-second limit on both hosts.
 Both hosts passed
 [page selectors](#printed-pages),
@@ -456,13 +456,8 @@ one assertion, so the direct comparison is inconclusive. The 306 related
 files covering messaging, structured cloning, workers, history, navigation,
 IndexedDB, media and WebVTT kept all 297 previous passes.
 
-The two interface tests still fail. Each went from one passing assertion
-to 39. The two transfer tests now pass four of 14 assertions each.
-[Issue 73](https://github.com/mewhhaha/goose-surf/issues/73) still covers
-`VideoFrame`, `ImageDecoder` and the audio and video encoders and decoders.
-The next step is to support raw video frames with explicit plane layouts.
-Sharing frame memory with the decoder and canvas could avoid copies, but
-would also require tracking the lifetime of those buffers across workers.
+For the later interface and transfer results, see
+[video frames and WebGL](#video-frames-and-webgl).
 
 To repeat both groups, set `CHROMIUM` to the pinned browser and run
 
@@ -478,6 +473,89 @@ for group in data cluster; do
   if [ "$group" = data ]; then
     KS_HOST=out/ks-serve RESULTS="$PWD/out/$group-native.json" node test/wpt-suite.mjs --list
   fi
+done
+)
+```
+
+### Video frames and WebGL
+
+At `a6f1e37`, Goose passed **54 of 64** [video frame tests](docs/video-frame-checks.tsv)
+on the Node host, up from one at `352b51c`. Chromium 159 passed 38.
+The native runner passed **47 of 50** HTTP tests. The 14 HTTPS tests
+require a different runner. Two additional URLs in the table are helper
+documents. They timed out when loaded alone and have no independent
+assertions. The file counts exclude them for every browser.
+
+| WPT result | Files |
+| --- | ---: |
+| Both passed | 31 |
+| Only Goose passed | 23 |
+| Only Chromium passed | 7 |
+| Neither passed | 3 |
+
+The sole earlier pass was an optional WebRTC test that returns early
+without `MediaStreamTrackProcessor`. It still takes that branch. The
+new passes include plane layouts, cropping, orientation, cloning and
+transfer, opaque pixels, canvas drawing and WebGL texture uploads.
+Both [color space tests](docs/video-color-checks.tsv) passed in both
+Goose hosts and Chromium. The native host previously failed both.
+
+The [worker test](test/playwright-features.mjs) transfers a rotated
+two-pixel frame. It checks the original byte order, the displayed
+orientation and the bytes outside the destination view. A separate
+[playback test](test/video-playback.mjs) checks the picture reported
+by `requestVideoFrameCallback` after seeking to 15 seconds. Goose and
+Chromium agreed on both checks.
+
+- [Media](https://github.com/mewhhaha/goose-surf/issues/73) still has
+  ten nonpassing files. Seven require `VideoEncoder` or `VideoDecoder`.
+  Three exercise video elements with formats or sources outside the
+  current local playback coverage. The VP9 construction test timed
+  out. The two WebCodecs interface files now pass 73 assertions each,
+  up from 39. The two transfer files pass 10 of 14 each, up from four.
+  All four files still count as failures.
+- [WebGL](https://github.com/mewhhaha/goose-surf/issues/74) passed all
+  five frame upload files with the [graphics module](docs/native.md#software-webgl).
+  WebGL 1 now starts the same renderer as WebGL 2 when available.
+  In the default Chromium run, all five failed to create a WebGL context.
+  A [separate SwiftShader run](docs/video-frame-checks.tsv) passed four.
+  Its RGBX test failed nine assertions about opaque pixels.
+  Using the graphics module adds a process for WebGL 1 pages. The
+  built-in triangle renderer still passed without the module. The context pressure test checks that
+  a lost context cannot draw into its replacement.
+
+Both WebGL IDL files still fail in both browsers. Goose passed 2,096
+of 2,099 assertions in each. Chromium passed 2,095. In the window
+and the worker the pinned `resources/idlharness.js` treats operations
+with the same name and argument count as duplicates. The three
+shared failures concern `bufferData` and `texImage3D` overloads with
+different argument types. Chromium also missed `WebGLObject.label`.
+These three assertions check the IDL declarations without invoking those
+methods. The failures stay in the totals.
+
+Across 1,126 related files, all 1,118 earlier passes stayed green.
+The checks cover canvas, SVG, WebGL, messaging, structured cloning,
+media elements and WebVTT. The installed runtime grew by 12,288 bytes.
+Raw frames currently copy bytes when sent to another worker. Sharing
+the decoder's frame buffers could reduce copies on larger videos, at
+the cost of coordinating their lifetime with workers and canvas.
+
+To repeat the comparison, set `CHROMIUM` to the pinned browser. The
+commands include the two helper URLs to reproduce the raw results.
+For the supplementary WebGL column, set `CHROMIUM` to a wrapper
+that passes `--use-gl=angle --use-angle=swiftshader` to the same binary
+and select the five WebGL paths in the table.
+
+```sh
+(
+export ONCE=1 WORKERS=3 TIMEOUT=31000 VERIFY_MANIFEST=1
+for group in video-frame video-color; do
+  export TESTS="$PWD/out/$group.json"
+  python3 -c 'import csv,json,sys; json.dump([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")], sys.stdout)' \
+    < "docs/$group-checks.tsv" > "$TESTS"
+  KS_HOST= RESULTS="$PWD/out/$group-node.json" node test/wpt-suite.mjs --list
+  KS_HOST=out/ks-serve RESULTS="$PWD/out/$group-native.json" node test/wpt-suite.mjs --list
+  KS_HOST= RESULTS="$PWD/out/$group-chrome.json" node test/wpt-suite.mjs --list --chromium
 done
 )
 ```
@@ -747,7 +825,7 @@ node test/print-content.mjs out/page-rules-REPLACE_WITH_RUN_ID
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 292 local Playwright cases pass on the Linux source build and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 304 local Playwright cases pass with `KS_WEBGL2=1` on the Linux source build and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed. The native host decodes compressed streams through GIO filters. | [HTTP tests](test/playwright-features.mjs), [encoding comparisons](test/content-encoding.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -774,7 +852,7 @@ A command with a handler may still lack options or events.
 
 The Playwright page screenshot selection passed all 67 tests, up from 64.
 Blinking caret, box shadows and a WebGL triangle strip now pass. The
-[software WebGL 2 module](docs/native.md#software-webgl) now draws
+[software WebGL module](docs/native.md#software-webgl) now draws
 textured 3D scenes using Mesa. Both WebGL paths are single-sampled.
 Same-origin popup adoption preserves DOM handles and listeners in the
 shared VM.
@@ -1769,8 +1847,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `352b51c` the scripted 500-row page took **14.50 ms** and
-**25.78 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `a6f1e37` the scripted 500-row page took **22.57 ms** and
+**25.02 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1870,13 +1948,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `352b51c` was measured on 2026-12-16.
+Goose Surf `a6f1e37` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 6.4 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 14.1 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.04 | 18.30 ms | 3.92 ms | 30.73 MiB |
+| Goose Surf | 179 | 60.07 | 18.20 ms | 4.29 ms | 29.97 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1912,16 +1990,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `352b51c` includes the engine, native host,
+for each browser. Goose Surf `a6f1e37` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.11 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.26 | 298.49 | 275.45 |
-| With service libraries too | 84.41 | 298.49 | 275.45 |
+| Browser runtime | 13.12 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.27 | 298.49 | 275.45 |
+| With service libraries too | 84.42 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

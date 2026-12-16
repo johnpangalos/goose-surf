@@ -17,7 +17,7 @@ WOFF2 decoding in the page process. The host still needs libbrotlidec
 for HTTP responses.
 
 Install the OpenH264 development files for [local video](#local-video).
-To build the optional [WebGL 2 renderer](#software-webgl), install EGL and GLES
+To build the optional [WebGL renderer](#software-webgl), install EGL and GLES
 development files and Mesa's software driver. Run from the repository root.
 
 ```sh
@@ -40,7 +40,7 @@ The host loads each optional service on first use. System font fallback
 uses `font.so` with Fontconfig, locale formatting uses `intl.so` with ICU
 and additional Web Crypto operations use `crypto.so` with libcrypto.
 The engine looks for `ks-modules/graphics.so` beside `ks-engine` when
-a page requests a WebGL 2 context.
+a page requests a WebGL 1 or 2 context.
 The build includes each module when its development packages are present.
 Keep `ks-modules/` beside the actual `ks-serve` executable, even when
 launching it through a symbolic link. Changing `--assets` has no effect
@@ -369,19 +369,35 @@ in Chromium. For builds without the module, run
 `node test/video-playback.mjs --no-video` to check unsupported sources.
 See the [media results](media-checks.tsv) for both browsers.
 
+A local video can register a one-shot `requestVideoFrameCallback` or
+cancel it before presentation. The callback reports the displayed
+sample's media timestamp and dimensions. `new VideoFrame(video)` copies
+the current origin-clean picture. The playback check seeks to the green
+frame at 15 seconds and verifies it through both `copyTo()` and canvas.
+
+Raw [video frames](video-frame-checks.tsv) also work without the video
+module. They support planar YUV, NV12 and packed RGB data. Converting
+to RGB uses the specified YUV matrix and range. The canvas byte
+surface stores sRGB, with Display P3 readback. HDR tone mapping and
+full color management for arbitrary transfer functions remain open.
+The separate WebCodecs encoder and decoder interfaces are still missing.
+
 ## Software WebGL
 
-A WebGL 1 canvas can draw triangles, triangle strips and triangle fans
-from vertex and index buffers. Goose clips in homogeneous coordinates,
-interpolates color with perspective correction and renders into the same
-bitmap used by screenshots, canvas export and pixel readback.
+With the graphics module installed, WebGL 1 and 2 use the same
+software renderer. WebGL 1 exposes its own context type, constants and
+method signatures. Both versions can upload a `VideoFrame` to an RGB
+or RGBA texture. Uploads honor rotation, mirroring, unpack alignment,
+vertical flipping and alpha premultiplication.
 
-The shader compiler accepts straight-line float and vector assignments,
-arithmetic, swizzles and uniforms. Fragment expressions must be affine in
-the varyings. Unsupported syntax fails compilation. This WebGL 1 path
-does not support textures, depth testing or blending.
+Without the module, WebGL 1 uses the built-in triangle renderer. It
+clips in homogeneous coordinates, interpolates color with perspective
+correction and renders into the canvas bitmap. Its shader compiler
+accepts straight-line float and vector assignments, arithmetic,
+swizzles and uniforms. Fragment expressions must be affine in the
+varyings. This fallback lacks textures, depth testing and blending.
 
-For WebGL 2, the Linux engine can start a separate process running Mesa's
+The graphics module runs in a separate process using Mesa's
 llvmpipe CPU renderer. Install `libegl-dev libgles-dev libegl-mesa0
 libgl1-mesa-dri` on Ubuntu. The build looks for `egl` and `glesv2` via
 pkg-config. Set `KS_WEBGL2=1` during the build to require development
@@ -400,11 +416,14 @@ and screenshots. Both WebGL paths retain the drawing buffer and use
 one sample per pixel. Antialiased edges can differ from Chromium.
 Pixel buffer objects, arbitrary row skips, compressed texture uploads,
 sync objects and the full WebGL validation rules are outside this subset.
-A page process has up to 16 live contexts. One transfer may occupy up to
+A page process has up to 16 live GLES contexts. When one realm holds
+all 16 and requests another, the oldest loses its context and receives
+`webglcontextlost`. Scripts can detect this with `isContextLost()`.
+There is no automatic restoration. One transfer may occupy up to
 64 MiB. The maximum drawing buffer side is 8,192 pixels and the total
 size must fit the transfer limit.
 
-A page that never requests WebGL 2 loads no graphics libraries. The factory
+A page that never requests WebGL loads no graphics libraries. The factory
 creates the renderer on demand, counts it toward process budgets and closes
 it with the page. The driver starts before the helper receives page data.
 Once initialized, the helper can use the private stream and memory but
@@ -416,7 +435,7 @@ cannot create executable mappings. Use only [trusted local fixtures](loading-pol
 To exercise both WebGL paths and context collection after building, run
 
 ```sh
-KS_HOST=out/ks-serve node test/playwright-features.mjs webgl webgl2 webglLifetime
+KS_HOST=out/ks-serve node test/playwright-features.mjs webgl webgl2 webglLifetime webglPressure
 ```
 
 ## Screenshots and animation
