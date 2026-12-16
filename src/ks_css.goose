@@ -5339,8 +5339,9 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
         } else { css_candidates(es, css_rule_key(pe, 1, nm)); }
     }
     let a0 = es.nodes[n].attr;
-    if a0 >= 0 {
-        if es.attrs[a0].next < 0 && es.attrs[a0].ns == 0 {
+    let sampled_class = svg_motion_class(es, n) >= 0;
+    if a0 >= 0 || sampled_class {
+        if !sampled_class && es.attrs[a0].next < 0 && es.attrs[a0].ns == 0 {
             let an = es.attrs[a0].name;
             if an == A_CLASS {
                 if !es.doc_quirks && (mask & 4) != 0 {

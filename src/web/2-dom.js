@@ -216,7 +216,7 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,iframe,frame,object,embed,meta,[autofocus],form[toolname]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,animate,set,iframe,frame,object,embed,meta,[autofocus],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
@@ -233,7 +233,8 @@ const inserted = (list,batch,moving) => {
   if (batch) ceFlush(batch);
 };
 const nowIn = (el, n) => {
-    if (n === 'link') K.link(el);
+    if ((n === 'animate' || n === 'set') && $.ns(el) === 1) svgMount(el);
+    else if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
     else if (n === 'img' || (n === 'embed' && !K.isEmbedFrame(el)) || (n === 'image' && $.ns(el) === 1) || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
     else if (n === 'audio' || n === 'video') { K.media(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
@@ -1145,6 +1146,7 @@ const attrChanged = (el, n, old, v, ns) => {
   if (treeState.editLog && !ns && old !== v && inEdit(el)) treeState.editLog.changes.push({ target: el, name: n, old, value: v });
   if (observers.length) record('attributes', el, { name: n, ns, old });
   const t = $.name(el);
+  if ((t === 'animate' || t === 'set') && $.ns(el) === 1 && $.connected(el)) svgMount(el);
   if (t === 'image' && $.ns(el) === 1) {
     const xlink = ns === NS[4] && n === 'href' || !ns && n === 'xlink:href';
     if ((!ns && n === 'href') || (xlink && $.attr(el, 'href') === null)) K.image(el, true);

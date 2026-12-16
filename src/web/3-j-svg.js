@@ -60,12 +60,28 @@ const svgList = (name, Item, make) => {
     appendItem(v) { need(1, arguments, "appendItem"); const x = entry(this, v); listPut(this, [...listNow(this), x]); return x; }
   } })[name];
   const listNow = o => {
-    const s = svgOf(o), t = $.attr(s.n, s.attr) || '';
+    const s = svgOf(o);
+    if (s.animated) {
+      K.motionCheck();
+      const sample = svgSamples.get(s.n)?.props.get(s.attr);
+      if (sample) {
+        if (s.t !== sample) {
+          s.t = sample;
+          s.items = sample.list.map(([v,u]) => {
+            const scale = unitSize(s.n,u,s.way);
+            return lengthPart(scale ? [v/scale,u] : [v,''], s.n,s.way,readonlyPart);
+          });
+        }
+        return s.items;
+      }
+    }
+    const t = $.attr(s.n, s.attr) || '';
     if (s.t !== t) { s.t = t; s.items = make.read(t, s); }
     return s.items;
   };
   const listPut = (o, l) => {
     const s = svgOf(o);
+    if (s.animated) readonlyPart();
     s.items = l;
     s.t = l.map(make.text).join(s.attr === 'systemLanguage' ? ',' : make.sep || ' ');
     if (!l.length && Item === String) s.n.removeAttribute(s.attr);
@@ -93,8 +109,8 @@ const svgList = (name, Item, make) => {
 const words = t => t.trim().split(/[\s,]+/).filter(Boolean);
 const numberPart = (v, save) => newPart(SVGNumber, { get: () => v, put: x => { v = x; save(); } });
 const numberMake = { text: x => String(x.value), read: (t, s) => words(t).map(w => numberPart(parseFloat(w) || 0, () => s.save())), adopt: (x, save) => numberPart(x.value, save) };
-const lengthPart = (v, n, way, save) => newPart(SVGLength, { n, way, get: () => v, put: x => { v = x; save(); } });
-const lengthMake = { text: x => x.valueAsString, read: (t, s) => words(t).map(w => { const m = LENGTH.exec(w); return lengthPart(m ? [+m[1], m[2] || ''] : [0, ''], s.n, s.way, () => s.save()); }), adopt: (x, save, s) => lengthPart(svgOf(x).get(), s.n, s.way, save) };
+const lengthPart = (v, n, way, save) => newPart(SVGLength, { n, way, get: () => v, put: x => { if (save === readonlyPart) readonlyPart(); v = x; save(); } });
+const lengthMake = { text: x => x.valueAsString, read: (t, s) => words(t).map(w => { const m = LENGTH.exec(w); return lengthPart(m ? [+m[1], m[2] || ''] : [0, ''], s.n, s.way, s.animated ? readonlyPart : () => s.save()); }), adopt: (x, save, s) => lengthPart(svgOf(x).get(), s.n, s.way, save) };
 const pointPart = (x, y, save) => { const p = new DOMPoint(x, y), s = p[SHAPE]; for (const k of ['x', 'y']) { let v = s[k]; Object.defineProperty(s, k, { get: () => v, set: w => { v = w; save(); }, enumerable: true, configurable: true }); } return p; };
 const pointMake = { sep: ' ', text: p => `${p.x} ${p.y}`, read: (t, s) => { const l = words(t.replace(/(\d)-/g, '$1 -')).map(Number), out = []; for (let i = 0; i + 1 < l.length; i += 2) { if (Number.isNaN(l[i]) || Number.isNaN(l[i + 1])) break; out.push(pointPart(l[i], l[i + 1], () => s.save())); } return out; }, adopt: (p, save) => pointPart(p.x, p.y, save) };
 const listMaker = (name, Item, make) => {
@@ -147,20 +163,40 @@ G.SVGTransformList.prototype.consolidate = { consolidate() { const l = [...this]
 const animated = (name, settable, get) => svgPart(({ [name]: class {
   constructor() { illegal(); }
   get baseVal() { return svgOf(this).get(); }
-  get animVal() { return svgOf(this).get(); }
+  get animVal() { const s = svgOf(this); return s.anim || s.get(); }
 } })[name], name);
 const animatedSettable = name => svgPart(({ [name]: class {
   constructor() { illegal(); }
   get baseVal() { return svgOf(this).get(); } set baseVal(v) { svgOf(this).put(v); }
-  get animVal() { return svgOf(this).get(); }
+  get animVal() { const s = svgOf(this); return s.animated ? s.animated() : s.get(); }
 } })[name], name);
 const SVGAnimatedLength = animated('SVGAnimatedLength'), SVGAnimatedLengthList = animated('SVGAnimatedLengthList'), SVGAnimatedNumberList = animated('SVGAnimatedNumberList'), SVGAnimatedTransformList = animated('SVGAnimatedTransformList'), SVGAnimatedRect = animated('SVGAnimatedRect'), SVGAnimatedPreserveAspectRatio = animated('SVGAnimatedPreserveAspectRatio'), SVGAnimatedAngle = animated('SVGAnimatedAngle');
 const SVGAnimatedString = animatedSettable('SVGAnimatedString'), SVGAnimatedNumber = animatedSettable('SVGAnimatedNumber'), SVGAnimatedInteger = animatedSettable('SVGAnimatedInteger'), SVGAnimatedBoolean = animatedSettable('SVGAnimatedBoolean'), SVGAnimatedEnumeration = animatedSettable('SVGAnimatedEnumeration');
 const lazily = (C, prop, make) => Object.defineProperty(C.prototype, prop, { configurable: true, enumerable: true, get() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return cached(this, 'svg ' + prop, () => make(this)); } });
+// Read the same defaults in the sampler and in baseVal. Sampling must
+// never run a page-defined property getter on the target.
+const svgLengthTypes = new Map(), svgElementTypes = new Map();
 // Lengths: name, or name=what it is without, with :x or :y for what % are of.
 const svgLengths = (C, t) => { for (const w of t.split(' ')) {
   const [, name, way, dflt] = /^(\w+)(?::(\w))?(?:=(.+))?$/.exec(w), base = LENGTH.exec(dflt || '0');
-  lazily(C, name, n => { const l = newPart(SVGLength, { n, way, get: () => { const m = LENGTH.exec($.attr(n, name) || ''); return m ? [+m[1], m[2] || ''] : [+base[1], base[2] || '']; }, put: ([v, u]) => n.setAttribute(name, round(v, 6) + (u || '')) }); return newPart(SVGAnimatedLength, { get: () => l }); });
+  const read = n => {
+    const m = LENGTH.exec($.attr(n, name) || '') || base;
+    return [+m[1], m[2] || ''];
+  };
+  if (!svgLengthTypes.has(C)) svgLengthTypes.set(C, new Map());
+  svgLengthTypes.get(C).set(name, {read,way});
+  lazily(C, name, n => {
+    const lengthBase = { n, way, get: () => read(n), put: ([v,u]) => n.setAttribute(name, round(v,6) + (u || '')) };
+    const l = newPart(SVGLength, lengthBase);
+    const anim = newPart(SVGLength, { n, way, put: readonlyPart, get: () => {
+      if (svgTracks.size || svgSamples.size) K.motionCheck();
+      const sample = svgSamples.get(n)?.props.get(name);
+      if (!sample) return lengthBase.get();
+      const [v,u] = sample, scale = unitSize(n,u,way);
+      return scale ? [v / scale,u] : [v,''];
+    } });
+    return newPart(SVGAnimatedLength, { anim, get: () => l });
+  });
 } };
 const svgNumbers = (C, t, K1 = SVGAnimatedNumber) => { for (const w of t.split(' ')) { const [name, dflt] = w.split('='); lazily(C, name, n => newPart(K1, { get: () => { const v = parseFloat($.attr(n, name)); return Number.isNaN(v) ? +(dflt || 0) : K1 === SVGAnimatedInteger ? Math.trunc(v) : Math.fround(v); }, put: v => n.setAttribute(name, K1 === SVGAnimatedInteger ? toLong(v) : svg_finite(v, name)) })); } };
 const svgEnums = (C, name, values, dflt) => lazily(C, name, n => newPart(SVGAnimatedEnumeration, { get: () => { const i = values.indexOf($.attr(n, name)); return i < 0 ? dflt : i + 1; }, put: v => { v = toUShort(v); if (v < 1 || v > values.length) throw new TypeError(`The enumeration value provided is ${v}.`); n.setAttribute(name, values[v - 1]); } }));
@@ -187,7 +223,10 @@ const svgEl = (name, tags, Base = SVGElement, members) => {
   const cls = ({ [name]: class extends Base {} })[name];
   if (members) Object.defineProperties(cls.prototype, Object.getOwnPropertyDescriptors(members));
   tag(cls, name);
-  for (const t of tags.split(' ').filter(Boolean)) $.proto('svg ' + t, cls.prototype);
+  for (const t of tags.split(' ').filter(Boolean)) {
+    $.proto('svg ' + t, cls.prototype);
+    svgElementTypes.set(lc(t), cls);
+  }
   return cls;
 };
 // An element's own transform.
@@ -216,7 +255,7 @@ const matrixTo = (n, all) => {
   return [m, null];
 };
 svgEl('SVGGraphicsElement', '', SVGElement, {
-  getBBox() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const r = $.svgInfo(this, 0); return new DOMRect(r[0], r[1], r[2], r[3]); },
+  getBBox() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); if (svgTracks.size || svgSamples.size) K.motionCheck(); const r = $.svgInfo(this, 0); return new DOMRect(r[0], r[1], r[2], r[3]); },
   getCTM() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const [m, svg] = matrixTo(this, false); return svg ? m : null; },
   getScreenCTM() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); const [m, svg] = matrixTo(this, true); if (!svg) return null; const r = $.rect(svg), b = $.metrics(svg); return new DOMMatrix().translateSelf(r[0] + (b[3] || 0) + (parseFloat($.style(svg, 'padding-left')) || 0), r[1] + (b[2] || 0) + (parseFloat($.style(svg, 'padding-top')) || 0)).multiply(m); },
 });
@@ -237,7 +276,10 @@ const svgClock = n => {
   svgRoot(n);
   return cached(n, 'svg clock', () => ({ origin: 0, paused: null, scale: 1, translate: new DOMPoint(), queue: [], active: new Set(), timer: null }));
 };
-const svgTime = clock => clock.paused ?? performance.now() / 1000 - clock.origin;
+// Timelines start at load. A pause or seek in an inline script sets
+// the initial position without counting time spent waiting for resources.
+const svgElapsed = () => K.loaded ? Math.max(0, motionNow() - (K.svgEpoch || 0))/1000 : 0;
+const svgTime = clock => clock.paused ?? svgElapsed() - clock.origin;
 // Convert the query rectangle from the viewport's user coordinates to
 // the same client coordinates as the graphics elements' bounding boxes.
 const svgRegion = (root, rect) => {
@@ -275,13 +317,13 @@ svgEl('SVGSVGElement', 'svg', GRA, {
   pauseAnimations() { const c = svgClock(this); c.paused = svgTime(c); svgSchedule(c); },
   unpauseAnimations() {
     const c = svgClock(this);
-    if (c.paused !== null) { c.origin = performance.now() / 1000 - c.paused; c.paused = null; svgSchedule(c); }
+    if (c.paused !== null) { c.origin = svgElapsed() - c.paused; c.paused = null; svgSchedule(c); }
   },
   animationsPaused() { return svgClock(this).paused !== null; },
   getCurrentTime() { return svgTime(svgClock(this)); },
   setCurrentTime(seconds) {
     const c = svgClock(this), value = Math.max(0, svg_finite(seconds, 'seconds'));
-    if (c.paused === null) c.origin = performance.now() / 1000 - value;
+    if (c.paused === null) c.origin = svgElapsed() - value;
     else c.paused = value;
     svgSchedule(c);
   },
@@ -344,7 +386,12 @@ svgEl('SVGTextContentElement', '', GRA, {
 svgLengths(G.SVGTextContentElement, 'textLength:x'); svgEnums(G.SVGTextContentElement, 'lengthAdjust', ['spacing', 'spacingAndGlyphs'], 1);
 constants(G.SVGTextContentElement, ['LENGTHADJUST_UNKNOWN', 'LENGTHADJUST_SPACING', 'LENGTHADJUST_SPACINGANDGLYPHS']);
 svgEl('SVGTextPositioningElement', '', G.SVGTextContentElement);
-for (const [k, w] of [['x', 'x'], ['y', 'y'], ['dx', 'x'], ['dy', 'y']]) lazily(G.SVGTextPositioningElement, k, n => { const l = lengthList(n, k, w); return newPart(SVGAnimatedLengthList, { get: () => l }); });
+for (const [k, w] of [['x', 'x'], ['y', 'y'], ['dx', 'x'], ['dy', 'y']]) lazily(G.SVGTextPositioningElement, k, n => {
+  const l = lengthList(n, k, w), anim = lengthList(n, k, w);
+  anim[SVGP].animated = true;
+  anim[SVGP].save = readonlyPart;
+  return newPart(SVGAnimatedLengthList, { get: () => l, anim });
+});
 lazily(G.SVGTextPositioningElement, 'rotate', n => { const l = numberList(n, 'rotate'); return newPart(SVGAnimatedNumberList, { get: () => l }); });
 svgEl('SVGTextElement', 'text', G.SVGTextPositioningElement); svgEl('SVGTSpanElement', 'tspan', G.SVGTextPositioningElement);
 svgEl('SVGTextPathElement', 'textPath', G.SVGTextContentElement); svgLengths(G.SVGTextPathElement, 'startOffset:x'); svgStrings(G.SVGTextPathElement, 'href');
@@ -459,8 +506,313 @@ tag(TimeEvent, 'TimeEvent');
 const svgSeconds = value => {
   const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(ms|s|min|h)?$/.exec(value.trim());
   if (match) return +match[1] * ({ms:0.001, s:1, min:60, h:3600}[match[2]] || 1);
-  if (/^(?:\d+:)?\d\d:\d\d(?:\.\d+)?$/.test(value)) return value.split(':').reduce((n, field) => 60*n + +field, 0);
+  if (/^(?:\d+:)?[0-5]\d:[0-5]\d(?:\.\d+)?$/.test(value)) return value.split(':').reduce((n, field) => 60*n + +field, 0);
   return NaN;
+};
+// SVG lengths have two observers. The DOM exposes the sampled number in
+// its original units. The cascade, hit testing and paint use user units.
+// Keep the samples separate from the attributes, including frozen ones.
+const svgTracks = new Map(), svgSamples = new Map();
+const svgLengthName = /^(?:x|y|dx|dy|cx|cy|r|rx|ry|width|height|startOffset)$/;
+const svgRootOf = el => {
+  for (let p = $.parent(el); p; p = $.parent(p)) {
+    if ($.ns(p) === 1 && $.name(p) === 'svg') return p;
+  }
+  return null;
+};
+const svgTimes = text => text.split(';').map(s => svgSeconds(s.trim())).filter(Number.isFinite);
+const svgPaintName = /^(?:fill|stroke|color|stop-color|flood-color|opacity|fill-opacity|stroke-opacity|stop-opacity|visibility)$/;
+const svgParts = text => text.trim().replace(/;$/, '').split(';').map(s => s.trim());
+const svgTrackPlan = el => {
+  const name = $.attr(el, 'attributeName');
+  const paint = svgPaintName.test(name);
+  if (!paint && name !== 'class' && !svgLengthName.test(name)) return null;
+  const type = $.attr(el, 'attributeType');
+  if (type && type !== 'XML' && type !== 'CSS' && type !== 'auto') return null;
+  const set = $.name(el) === 'set', values = !set && $.attr(el, 'values');
+  const from = !set && $.attr(el, 'from'), to = $.attr(el, 'to'), by = $.attr(el, 'by');
+  const delta = !set && values === null && to === null;
+  const implicit = !set && values === null && from === null;
+  const parts = set ? [to] : values !== null ? svgParts(values) : [from ?? '0', delta ? by : to];
+  // The interval remains observable even if it supplies no value.
+  const hasEffect = parts.every(s => s !== null && (s !== '' || name === 'class'));
+  const mode = $.attr(el, 'calcMode') || 'linear';
+  if (!['linear','spline','paced','discrete'].includes(mode)) return null;
+  const discrete = mode === 'discrete' || name === 'class';
+  let times = null, splines = null;
+  if (mode !== 'paced' && $.attr(el, 'keyTimes') !== null) {
+    const raw = svgParts($.attr(el, 'keyTimes'));
+    times = raw.map(Number);
+    if (times.length !== parts.length || times[0] !== 0 ||
+        times.some((v,i) => !raw[i] || !(v >= 0 && v <= 1) || v < times[i-1]) ||
+        (!discrete && times.length > 1 && times[times.length-1] !== 1)) return null;
+  }
+  if (mode === 'spline') {
+    splines = svgParts($.attr(el, 'keySplines') || '').map(s => {
+      const coords = s.split(/[ ,\t\r\n]+/).map(Number);
+      return coords.length === 4 && coords.every(v => v >= 0 && v <= 1) ? bezier(...coords) : null;
+    });
+    if (splines.length !== parts.length - 1 || splines.includes(null)) return null;
+  }
+  const dur = svgDuration(el);
+  const duration = dur > 0 ? dur : Infinity;
+  const count = $.attr(el, 'repeatCount'), repeat = $.attr(el, 'repeatDur');
+  const limit = svgSeconds(repeat || '');
+  const iterations = count === 'indefinite' || (count === null && repeat !== null) ? Infinity : +count > 0 ? +count : 1;
+  const span = Math.min(duration * iterations, limit > 0 ? limit : Infinity);
+  const sync = [];
+  for (const token of ($.attr(el,'begin') || '').split(';')) {
+    const m = /^(.+)\.(begin|end)\s*([+-].+)?$/.exec(token.trim());
+    if (m) sync.push({id:m[1], end:m[2] === 'end', offset:svgSeconds((m[3] || '0').replace(/\s/g,''))});
+  }
+  return { name, paint, hasEffect, sync, parts, mode, times, splines, discrete, duration, span,
+    starts: svgTimes($.attr(el, 'begin') ?? '0'), ends: svgTimes($.attr(el, 'end') || ''),
+    restart: $.attr(el,'restart'), freeze: $.attr(el, 'fill') === 'freeze',
+    delta, underlying: implicit && !delta,
+    sum: !set && (implicit ? delta : $.attr(el, 'additive') === 'sum'),
+    accumulate: !set && !(implicit && !delta) && $.attr(el, 'accumulate') === 'sum' };
+};
+const svgAnimationTarget = el => {
+  const h = $.attr(el, 'href') ?? $.attr(el, 'xlink:href');
+  if (h) return h[0] === '#' && h.length > 1 ? $.query(docOf(el), '#' + CSS.escape(h.slice(1)), false) : null;
+  const parent = $.parent(el);
+  return parent && $.kind(parent) === 1 ? parent : null;
+};
+const svgMount = el => {
+  const plan = svgTrackPlan(el), root = plan && svgRootOf(el);
+  if (!root || !$.connected(el)) { svgTracks.delete(el); return; }
+  const prev = svgTracks.get(el);
+  svgTracks.set(el, { el, plan, clock:svgClock(root), starts:prev?.starts || [], ends:prev?.ends || [], last:prev?.last });
+};
+// All lengths in an interval are converted against the current viewport.
+// Retain the unit of the nearer endpoint for SVGLength.unitType.
+const svgTrackLength = (target, way, text) => {
+  const m = LENGTH.exec(text);
+  if (m) {
+    const u = lc(m[2] || '');
+    if (LENGTH_UNITS.includes(u)) return [+m[1] * unitSize(target, u, way), u];
+  } else if (text.startsWith('calc(')) {
+    const parsed = CSSV.computing(COMPUTED.contextOf(target, ''), () =>
+      CSSV.matchAll(CSSV.compile('<length-percentage>'), CSSV.tokenize(text)));
+    const parts = parsed && lengthParts(CSSV.join(parsed));
+    if (parts) return [parts[0] + parts[1] * percentOf(target, way) / 100, 'px'];
+  }
+  return null;
+};
+const svgSegment = (p, progress, times = p.times) => {
+  const last = p.parts.length - 1;
+  if (!last || progress >= 1) return [last, 0];
+  const count = p.discrete ? last+1 : last;
+  let i = times ? 0 : Math.floor(progress*count);
+  if (times) while (i < last && times[i+1] <= progress) i++;
+  if (i === last || p.discrete) return [i, 0];
+  const part = times ? (progress-times[i])/(times[i+1]-times[i]) : progress*count-i;
+  return [i, p.splines ? p.splines[i](part) : part];
+};
+const svgPaintValue = (target, name, text) => {
+  if (name.endsWith('opacity')) {
+    const v = text.endsWith('%') ? Number(text.slice(0,-1))/100 : Number(text);
+    return Number.isFinite(v) ? [v] : null;
+  }
+  const tokens = CSSV.tokenize(text);
+  if (tokens.length !== 1) return null;
+  if (tokens[0].l === 'currentcolor') return rgba($.style(target,'color'));
+  const c = CSSV.computing(COMPUTED.contextOf(target,''), () => CSSV.readColor(tokens[0]));
+  return c && !c.text ? CSSV.colorBytes(c) : null;
+};
+const svgSamplePaint = (p, target, previous, time) => {
+  const [i, f] = svgSegment(p,time.progress);
+  if (p.name === 'visibility') {
+    const value = p.parts[i];
+    return /^(visible|hidden|collapse)$/.test(value) ? {css:value} : null;
+  }
+  const parts = p.parts.map(t => svgPaintValue(target,p.name,t));
+  let base;
+  if (p.sum || p.underlying) {
+    base = previous?.channels || svgPaintValue(target,p.name,$.computed(target,p.name,true) ?? $.style(target,p.name));
+    if (!base) return null;
+    if (p.underlying) parts[0] = base;
+    else if (p.delta && p.parts[0] === '0') parts[0] = base.map(() => 0);
+  }
+  if (parts.includes(null)) return null;
+  if (p.delta) parts[1] = parts[0].map((v,j) => v+parts[1][j]);
+  // SVG interpolates the color channels independently. Keep fractional
+  // channels through additive composition and round once for CSS.
+  const channels = parts[i].map((v,j) => {
+    if (f) v += (parts[i+1][j] - v)*f;
+    if (p.accumulate) v += time.iteration*parts[parts.length-1][j];
+    if (p.sum) v += base[j];
+    return v;
+  });
+  const css = channels.length === 1 ? String(Math.min(1,Math.max(0,channels[0]))) : CSSV.rgbText(...channels);
+  return {css, channels};
+};
+const svgInterpolateLength = (p, target, way, base, progress, iteration, parts = p.parts) => {
+  const values = parts.map(s => svgTrackLength(target, way, s));
+  if (values.includes(null)) return null;
+  if (p.underlying) values[0] = base;
+  if (p.delta) values[1][0] += values[0][0];
+  const last = values.length - 1;
+  let times = p.times;
+  if (p.mode === 'paced' && last > 1) {
+    const distances = [0];
+    for (let i=1; i<=last; i++) distances.push(distances[i-1] + Math.abs(values[i][0] - values[i-1][0]));
+    if (distances[last]) times = distances.map(d => d / distances[last]);
+  }
+  const [i, fraction] = svgSegment(p, progress, times);
+  let [value, unit] = values[i];
+  if (fraction) {
+    value += (values[i+1][0] - value) * fraction;
+    if (fraction >= 0.5) unit = values[i+1][1];
+  }
+  if (p.accumulate) value += values[last][0] * iteration;
+  if (p.sum) value += base[0];
+  return Number.isFinite(value) ? [value, unit] : null;
+};
+const svgInterpolateList = (p, target, way, prior, time) => {
+  const parts = p.parts.map(words);
+  if (p.delta && p.sum && p.parts[0] === '0') parts[0] = parts[1].map(() => '0');
+  const list = [];
+  const base = prior?.list || words($.attr(target, p.name) || '').map(s => svgTrackLength(target,way,s));
+  if (parts.some(row => row.length !== parts[0].length)) {
+    // Lists with different arity switch as a whole at the midpoint.
+    if (parts.length !== 2 || p.delta) return null;
+    const row = parts[time.progress < 0.5 ? 0 : 1];
+    if (p.underlying && time.progress < 0.5) return null;
+    for (const s of row) list.push(svgTrackLength(target,way,s));
+  } else {
+    for (let i=0; i<parts[0].length; i++) {
+      list.push(svgInterpolateLength(p,target,way,base[i] || [0,''],time.progress,time.iteration,parts.map(row => row[i])));
+    }
+  }
+  return list.includes(null) ? null : {list};
+};
+const svgTrackEvent = (track, type, detail = 0) => {
+  setTimeout(() => {
+    if (svgTracks.get(track.el) !== track) return;
+    const event = new TimeEvent(SVG_TIME, type);
+    event[SVG_TIME].detail = detail;
+    fire(track.el, event);
+  }, 0);
+};
+// Recompute intervals from instance times on seek, including backward
+// seeks. A long jump never needs to replay every intermediate iteration.
+const svgTrackTime = (track, now, seeking) => {
+  const {plan:p} = track;
+  let start = -Infinity, end = -Infinity, next = Infinity;
+  const ends = p.ends.concat(track.ends);
+  const starts = p.starts.concat(track.starts);
+  // Resolve syncbases on each sample so swapping the element with the
+  // referenced id cannot leave a stale start time behind.
+  for (const sync of p.sync) {
+    const other = svgTracks.get(track.el.ownerDocument.getElementById(sync.id));
+    if (!other || other.clock !== track.clock || !Number.isFinite(sync.offset)) continue;
+    for (const begin of other.plan.starts.concat(other.starts)) {
+      let edge = begin;
+      if (sync.end) {
+        edge += other.plan.span;
+        for (const stop of other.plan.ends.concat(other.ends)) if (stop >= begin) edge = Math.min(edge,stop);
+      }
+      if (Number.isFinite(edge)) starts.push(edge + sync.offset);
+    }
+  }
+  for (const t of starts.sort((a,b) => a-b)) {
+    if (t <= start || (p.restart === 'whenNotActive' && t < end)) continue;
+    if (t > now) { next = t; break; }
+    start = t;
+    end = t + p.span;
+    for (const stop of ends) if (stop >= t) end = Math.min(end, stop);
+    if (p.restart === 'never') break;
+  }
+  // Subtracting a fractional start from its end can add an extra
+  // iteration to a frozen effect. Use the original span at its end.
+  const active = now < end;
+  const elapsed = !Number.isFinite(start) ? 0 : !active && end === start + p.span ? p.span : Math.min(now,end)-start;
+  const cycles = elapsed / p.duration;
+  const iteration = active ? Math.floor(cycles) : Math.max(0, Math.ceil(cycles)-1);
+  const last = track.last;
+  if (last?.active && (last.start !== start || !active)) svgTrackEvent(track,'endEvent');
+  if (active) {
+    if (!last?.active || last.start !== start) svgTrackEvent(track,'beginEvent');
+    else if (!seeking && iteration > last.iteration) svgTrackEvent(track,'repeatEvent',iteration);
+    next = Math.min(next, end, start + (iteration+1)*p.duration);
+  }
+  track.last = { start, active, iteration, next };
+  if (!Number.isFinite(start) || !(end > start) || (!active && !p.freeze)) return null;
+  return { start, iteration, progress:cycles-iteration };
+};
+let svgNext = Infinity, svgTimer = null;
+const svgSample = seeking => {
+  if (!svgTracks.size && !svgSamples.size && svgTimer === null) return;
+  const pending = [], samples = new Map();
+  let deadline = Infinity;
+  for (const [el,track] of svgTracks) {
+    if (!$.connected(el)) { svgTracks.delete(el); continue; }
+    const clock = track.clock, now = svgTime(clock);
+    const time = svgTrackTime(track, now, clock === seeking);
+    if (clock.paused === null && K.loaded) deadline = Math.min(deadline, track.last.next + clock.origin + (K.svgEpoch || 0)/1000);
+    if (time && track.plan.hasEffect) pending.push({ track, time });
+  }
+  // Later starts have higher priority. Ties follow document order.
+  pending.sort((a,b) => a.time.start-b.time.start || (a.track.el.compareDocumentPosition(b.track.el) & 2 ? 1 : -1));
+  for (const {track, time} of pending) {
+    const target = svgAnimationTarget(track.el), p = track.plan;
+    if (!target || $.ns(target) !== 1) continue;
+    const tag = $.name(target);
+    const props = samples.get(target) || new Map();
+    let sample;
+    if (p.name === 'class') {
+      const [i] = svgSegment(p,time.progress);
+      sample = {className:p.underlying && !i ? $.attr(target,'class') || '' : p.parts[i]};
+    } else if (p.paint) sample = svgSamplePaint(p,target,props.get(p.name),time);
+    else if ((tag === 'text' || tag === 'tspan') && /^d?[xy]$/.test(p.name)) {
+      sample = svgInterpolateList(p,target,p.name.slice(-1),props.get(p.name),time);
+    } else {
+      const base = svgLengthTypes.get(svgElementTypes.get(lc(tag)))?.get(p.name);
+      if (!base) continue;
+      const [value,unit] = base.read(target);
+      const previous = props.get(p.name) || [value * unitSize(target,unit,base.way),unit];
+      sample = svgInterpolateLength(p,target,base.way,previous,time.progress,time.iteration);
+    }
+    if (!sample) continue;
+    props.set(p.name,sample);
+    samples.set(target,props);
+  }
+  for (const target of svgSamples.keys()) if (!samples.has(target)) {
+    svgSamples.delete(target);
+    svgApplySample(target);
+  }
+  for (const [target,props] of samples) {
+    let text = '', lists = null;
+    for (const [name,v] of props) {
+      if (v.css) text += name + ':' + v.css + ';';
+      else if (name === 'class') {
+        lists ||= [null,null,null,null,null,null];
+        lists[5] = v.className;
+      } else if (v.list || name === 'startOffset') {
+        lists ||= [null,null,null,null,null,null];
+        const index = ['x','y','dx','dy','startOffset'].indexOf(name);
+        lists[index] = v.list ? v.list.map(x => x[0]) : [v[0]];
+      } else {
+        const axis = name === 'r' ? undefined : /^(?:cy|y|ry|height)$/.test(name) ? 'y' : 'x';
+        const scale = v[1] === '%' ? unitSize(target,'%',axis) : 0;
+        text += name + ':' + (scale ? v[0]/scale + '%' : v[0] + 'px') + ';';
+      }
+    }
+    const old = svgSamples.get(target);
+    const positions = lists && JSON.stringify(lists);
+    svgSamples.set(target,{ props, text, lists, positions });
+    if (old?.text !== text || old?.positions !== positions) svgApplySample(target);
+  }
+  if (deadline !== svgNext) {
+    if (svgTimer !== null) clearTimeout(svgTimer);
+    svgNext = deadline;
+    svgTimer = deadline === Infinity ? null : setTimeout(() => {
+      svgNext = Infinity;
+      svgTimer = null;
+      K.motion();
+    }, Math.min(2147483647, Math.max(1, Math.ceil(deadline*1000 - K.now()))));
+  }
 };
 const svgInterval = el => {
   svgReceiver(el, ['animate', 'animateMotion', 'animateTransform', 'set']);
@@ -470,8 +822,8 @@ const svgInterval = el => {
   return {clock, interval:cached(el, 'svg interval', () => ({start:null, end:null}))};
 };
 const svgDuration = el => svgSeconds($.attr(el, 'dur') || '');
-// Script-started presentation attributes share the Web Animations
-// interpolator. Geometry and motion paths need their own SVG sampler.
+// Script-started properties outside the SVG sampler still use the
+// Web Animations interpolator when CSS accepts all endpoints.
 const svgEffect = (el, duration) => {
   if ($.name(el) !== 'animate' || !Number.isFinite(duration) || duration <= 0) return null;
   const target = el.targetElement, attr = $.attr(el, 'attributeName');
@@ -487,6 +839,7 @@ const svgEnqueue = (clock, event) => {
   clock.queue.splice(i, 0, event);
 };
 const svgSchedule = clock => {
+  svgSample(clock);
   if (clock.timer !== null) clearTimeout(clock.timer);
   clock.timer = null;
   const now = svgTime(clock);
@@ -531,16 +884,26 @@ const svgSchedule = clock => {
 const svgTrigger = (el, begin, offset) => {
   offset = svg_finite(offset, 'offset');
   const {clock, interval} = svgInterval(el);
-  svgEnqueue(clock, {el, interval, begin, time:svgTime(clock) + offset});
+  const track = svgTracks.get(el);
+  if (track) (begin ? track.starts : track.ends).push(svgTime(clock) + offset);
+  else svgEnqueue(clock, {el, interval, begin, time:svgTime(clock) + offset});
   svgSchedule(clock);
 };
 svgEl('SVGAnimationElement', '', SVGElement, {
   get targetElement() {
-    const h = $.attr(this, 'href') ?? $.attr(this, 'xlink:href');
-    return h && h[0] === '#' ? this.ownerDocument.getElementById(h.slice(1)) : this.parentElement;
+    return svgAnimationTarget(this);
   },
   getStartTime() {
     const {clock, interval} = svgInterval(this);
+    const track = svgTracks.get(this);
+    if (track) {
+      if (!track.last) svgSample();
+      else K.motionCheck();
+      const sample = track.last;
+      if (sample?.active) return Math.fround(sample.start);
+      if (Number.isFinite(sample?.next)) return Math.fround(sample.next);
+      fail('InvalidStateError', 'No current interval');
+    }
     const start = interval.start ?? clock.queue.find(e => e.el === this && e.begin)?.time ?? svgSeconds($.attr(this, 'begin') ?? '0');
     if (!Number.isFinite(start) || (interval.end !== null && interval.end >= start)) fail('InvalidStateError', 'No current interval');
     return start;
@@ -550,7 +913,7 @@ svgEl('SVGAnimationElement', '', SVGElement, {
     svgReceiver(this, ['animate', 'animateMotion', 'animateTransform', 'set']);
     const seconds = svgDuration(this);
     if (!(seconds > 0) || !Number.isFinite(seconds)) fail('NotSupportedError', 'Indefinite duration');
-    return seconds;
+    return Math.fround(seconds);
   },
   beginElement() { svgTrigger(this, true, 0); },
   beginElementAt(offset) { svgTrigger(this, true, offset); },
@@ -561,7 +924,13 @@ for (const [c, t] of [['Animate', 'animate'], ['AnimateMotion', 'animateMotion']
 svgEl('SVGMPathElement', 'mpath'); svgStrings(G.SVGMPathElement, 'href');
 Object.defineProperty(SVGElement.prototype, 'viewportElement', { configurable: true, enumerable: true, get() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); for (let p = this.parentElement; p && $.ns(p) === 1; p = p.parentElement) if (isViewport(p)) return p; return null; } });
 Object.defineProperty(SVGElement.prototype, 'ownerSVGElement', { configurable: true, enumerable: true, get() { if (!$.isNode(this) || $.ns(this) !== 1) throw new TypeError('Illegal invocation'); return this.viewportElement; } });
-lazily(SVGElement, 'className', n => newPart(SVGAnimatedString, { get: () => $.attr(n, 'class') || '', put: v => n.setAttribute('class', v) }));
+lazily(SVGElement, 'className', n => newPart(SVGAnimatedString, {
+  get: () => $.attr(n,'class') || '', put: v => n.setAttribute('class',v),
+  animated() {
+    if (svgTracks.size || svgSamples.size) K.motionCheck();
+    return svgSamples.get(n)?.props.get('class')?.className ?? this.get();
+  }
+}));
 const stringList = svgList('SVGStringList', String, {
   read: (text, s) => s.attr === 'systemLanguage'
     ? text.split(',').map(part => part.trim()).filter(Boolean)

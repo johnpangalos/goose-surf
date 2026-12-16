@@ -4481,8 +4481,19 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     if id == 1455 { let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
     if id == 1477 {
-        // animate(element, declarations or null): what its animations say now
+        // The third argument is a pseudo-element number or SVG samples
+        // (position lists and class) with no equivalent CSS declarations.
         let key = motion_key(n, motion_arg(a2));
+        let before = svg_motion_class(es, n);
+        if a2.k == VK_OBJ && es.objs[a2.r].cls == OC_ARRAY { es.svg_motion.insert(n, a2.r); }
+        else if key == n && es.svg_motion.count > 0 { es.svg_motion.remove(n); }
+        let after = svg_motion_class(es, n);
+        if before != after {
+            let base = attr_get(es, n, A_CLASS);
+            mark_attr_change(es, n, A_CLASS, if before >= 0 { before } else { base }, if after >= 0 { after } else { base });
+            es.nodes[n].csrc = -1;
+            es.raster_ver = -1;
+        }
         if key != n { es.pseudo_motion = true; es.raster_ver = -1; }
         let reuse = key == n && es.raster_ver == es.dom_ver && a1.k == VK_STR && es.raster_motion.contains(n) && mark_motion_parents(es, n);
         if a1.k == VK_STR { es.css_over.insert(key, a1.r); }

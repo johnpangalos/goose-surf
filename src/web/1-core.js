@@ -453,7 +453,8 @@ K.rejected = (promise, reason) => {
 const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
 const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
-  const src = $.attr(node, 'on' + lc(type));
+  const timing = (type === 'beginEvent' || type === 'repeatEvent' || type === 'endEvent') && $.ns(node) === 1;
+  const src = $.attr(node, 'on' + (timing ? type.slice(0,-5) : lc(type)));
   if (src === null || docInfo(node.ownerDocument) || !K.inlineAllowed()) return null;
   const cache = node[HAND] || hide(node, HAND, {});
   const key = '@' + type;

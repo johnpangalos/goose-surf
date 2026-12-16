@@ -15,9 +15,26 @@ fn svg_under(es: const Es&, n: i64, up: i64) -> bool {
     while p >= 0 { if p == up { return true; } p = es.nodes[p].parent; }
     return false;
 }
+// The DOM sampler resolves units against the same viewport as animVal.
+fn svg_sampled_list(es: const Es&, n: i64, slot: i64) -> i64 {
+    let lists = es.svg_motion.get(n);
+    if lists {
+        let value = el_get(es, lists, slot);
+        if value.k == VK_OBJ && es.objs[value.r].cls == OC_ARRAY { return value.r; }
+    }
+    return -1;
+}
 // The lengths an attribute lists, as es.slist.
 fn svg_list(es: Es&, n: i64, name: const u8[:], base: f64) {
     es.slist.clear();
+    if es.svg_motion.count > 0 && name != "rotate" {
+        let slot = if name == "x" { 0 } else if name == "y" { 1 } else if name == "dx" { 2 } else { 3 };
+        let list = svg_sampled_list(es, n, slot);
+        if list >= 0 {
+            for i in es.objs[list].el_len { es.slist.push(el_get(es, list, i).n); }
+            return;
+        }
+    }
     let a = attr_get(es, n, atom(es, name));
     if a < 0 { return; }
     let s = es.strs[a];
@@ -311,6 +328,10 @@ fn svg_on_path(es: Es&, p: i64, lo: i64, hi: i64) {
     es.cv_num.resize(from);
     let l = segs_length(es) / 16.0;
     var at = svg_len(es, p, "startOffset", l, 0.0);
+    if es.svg_motion.count > 0 {
+        let offset = svg_sampled_list(es, p, 4);
+        if offset >= 0 { at = el_get(es, offset, 0).n; }
+    }
     let said = svg_len(es, to, "pathLength", 0.0, 0.0);
     if said > 0.0 {
         let a = attr_get(es, p, atom(es, "startOffset"));

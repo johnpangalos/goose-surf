@@ -677,9 +677,10 @@ fn h_foreign_el(es: Es&, name: i64, ns: i64) {
     var nm = name;
     if ns == 1 { let hit = es.svg_tags.get(name); if hit { nm = hit; } }
     let n = h_new(es, nm, ns);
-    // Foreign elements bypass h_create. Register SVG images for the
-    // same load/error events and canvas source state as HTML images.
-    if ns == 1 && !es.h.frag && tag_code(es, name) == HT_IMAGE { es.hp_seen.push(n); }
+    // Foreign elements bypass h_create. Images need load events and
+    // animation elements need to join their SVG time container.
+    if ns == 1 && !es.h.frag && (tag_code(es, name) == HT_IMAGE ||
+        str_eq_ascii(es, nm, "animate") || str_eq_ascii(es, nm, "set")) { es.hp_seen.push(n); }
     for i in es.hp_an.len {
         var an = es.hp_an[i];
         if ns == 1 { let hit = es.svg_attrs.get(an); if hit { an = hit; } }

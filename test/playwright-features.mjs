@@ -1037,6 +1037,85 @@ T.svgImageLifecycle = async ({page}) => {
   assert.equal(rgb.readUIntBE(3*(16*32+16),3),0xff0000);
   assert.deepEqual(requests,['index','missing.png','red.png']);
 };
+T.svgAnimatedGeometry = async ({page}) => {
+  await page.setViewportSize({width:160,height:80});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="160" height="80">
+      <rect x="4" y="4" width="20" height="20" fill="red">
+        <animate attributeName="x" from="0" to="50%" dur="2s" repeatCount="2" fill="freeze"/>
+      </rect>
+      <text x="5 25" y="60">AB<animate attributeName="x" from="5 25" to="25 65" dur="2s"/></text>
+    </svg>`);
+  const result = await page.evaluate(() => {
+    const svg = document.querySelector('svg'), rect = svg.querySelector('rect'), label = svg.querySelector('text');
+    svg.pauseAnimations();
+    const length = rect.x.animVal, list = label.x.animVal;
+    const take = time => {
+      svg.setCurrentTime(time);
+      return [length.value, rect.getBBox().x, getComputedStyle(rect).x,
+        list[1].value, label.getStartPositionOfChar(1).x];
+    };
+    const samples = [1, 2, 4, 0, 1].map(take);
+    let error;
+    try { length.value = 200; } catch (e) { error = e.name; }
+    return [samples, error, rect.x.baseVal.value, rect.getAttribute('x'), rect.style.cssText,
+      label.getAttribute('x'), document.elementFromPoint(45,10) === rect, document.elementFromPoint(6,10) === rect];
+  });
+  assert.deepEqual(result, [[
+    [40,40,'25%',45,45], [0,0,'0px',25,25], [80,80,'50%',25,25],
+    [0,0,'0px',25,25], [40,40,'25%',45,45]
+  ], 'NoModificationAllowedError', 4, '4', '', '5 25', true, false]);
+  const pixels = colors(await page.screenshot(),160,80);
+  assert.equal(pixels.readUIntBE(3*(10*160+45),3),0xff0000);
+  assert.equal(pixels.readUIntBE(3*(10*160+6),3),0xffffff);
+  assert.deepEqual(await page.evaluate(() => {
+    const rect = document.querySelector('rect'), label = document.querySelector('text');
+    for (const anim of document.querySelectorAll('animate')) anim.remove();
+    return [rect.x.animVal.value, rect.getBBox().x, label.x.animVal[1].value, label.getStartPositionOfChar(1).x];
+  }),[4,4,25,25]);
+};
+
+T.svgAnimatedSeek = async ({page}) => {
+  await page.setContent(`<!doctype html><svg>
+    <rect x="2" width="10" height="10" style="opacity:.2">
+      <animate attributeName="x" to="10" dur="4s"/>
+      <animate attributeName="opacity" to="1" dur="4s"/>
+    </rect></svg>`);
+  const result = await page.evaluate(() => {
+    const svg = document.querySelector('svg'), r = svg.querySelector('rect');
+    svg.pauseAnimations();
+    const length = r.x.animVal;
+    let reads = 0;
+    Object.defineProperty(r, 'x', {get() { reads++; return null; }});
+    const states = [2,3,2,0].map(t => {
+      svg.setCurrentTime(t);
+      return [length.value, getComputedStyle(r).opacity];
+    });
+    return [states,reads];
+  });
+  assert.deepEqual(result, [[[6,'0.6'],[8,'0.8'],[6,'0.6'],[2,'0.2']],0]);
+};
+
+T.svgAnimatedClass = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    .on rect { fill: red } [class=on] { opacity: .5 }
+  </style><svg><g class="off"><animate attributeName="class" values="off;on;" dur="4s" fill="freeze"/>
+    <rect width="20" height="20"/></g></svg>`);
+  const result = await page.evaluate(() => {
+    const svg = document.querySelector('svg'), g = svg.querySelector('g'), rect = svg.querySelector('rect');
+    svg.pauseAnimations();
+    const changes = new MutationObserver(() => {});
+    changes.observe(g, {attributes:true});
+    const states = [0,2,4,0].map(t => {
+      svg.setCurrentTime(t);
+      return [g.className.animVal, g.matches('.on'), g.matches('[class=on]'), getComputedStyle(rect).fill];
+    });
+    return [states, g.className.baseVal, g.classList.value, g.getAttribute('class'), changes.takeRecords().length];
+  });
+  const off = ['off',false,false,'rgb(0, 0, 0)'], on = ['on',true,false,'rgb(255, 0, 0)'];
+  assert.deepEqual(result, [[off,on,on,off],'off','off','off',0]);
+};
+
 T.svgInterfaces = async ({page}) => {
   await page.setContent(`<!doctype html><svg width="200" height="120">
   <rect id="square" x="4" y="4" width="12" height="12"/><g systemLanguage="en, de">

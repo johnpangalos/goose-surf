@@ -938,6 +938,10 @@ fn gc_drain(es: Es&) {
             if img { gc_mark(es, es.imgs[img].owner); }
             let svg = es.node_svg.get(node);
             if svg { gc_node(es, svg); }
+            if es.svg_motion.count > 0 {
+                let lists = es.svg_motion.get(node);
+                if lists { gc_mark(es, lists); }
+            }
             gc_mark(es, d.wrap);
             gc_node(es, d.parent); gc_node(es, d.first); gc_node(es, d.next);
             if d.ext >= 0 { let ex = es.node_ext[d.ext]; gc_node(es, ex.content); gc_node(es, ex.shadow); gc_node(es, ex.host); }
@@ -1501,6 +1505,7 @@ fn gc_dom(es: Es&) {
     for i in es.nodes.len {
         if classes { es.nodes[i].csrc = -1; }
         if es.gc_nodes[i] { continue; }
+        if es.svg_motion.count > 0 { es.svg_motion.remove(i); }
         let d = es.nodes[i];
         if d.kind != NK_ELEMENT && d.kind != NK_TEXT && d.kind != NK_DOCUMENT && d.kind != NK_DOCTYPE { continue; }
         if d.style >= 0 || d.box >= 0 || nd_shadow(es, i) >= 0 || nd_content(es, i) >= 0 { continue; }

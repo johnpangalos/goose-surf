@@ -20,7 +20,15 @@ const effectBox = s => {
   const part = pseudoPart(s.pseudo);
   return part ? boxFor(s.target, part) : null;
 };
+// Declarative SVG animation shares the cascade override with CSS and
+// script effects. Preserve each layer when only the other one changes.
+const svgApplySample = target => applyMotion(target, painted.get(target) || held.get(target)?.[MOTION].declaration || null);
 const applyMotion = (box, text) => {
+  if (svgSamples.size) {
+    const svg = svgSamples.get(box);
+    if (svg?.text) text = svg.text + (text || '');
+    if (svg?.lists) return $.animate(box, text, svg.lists);
+  }
   if (Array.isArray(box)) $.animate(box[0], text, box[1]);
   else $.animate(box, text);
 };
@@ -3213,6 +3221,7 @@ K.motion = fresh => {
   if (moving || !G.document) return;
   moving = true;
   try {
+    svgSample();
     // Script effects also use the CSS override layer. Its presence alone
     // does not imply a CSS animation or transition needs reconciliation.
     let found = $.motion(fresh);
@@ -3324,4 +3333,4 @@ K.motion = fresh => {
 // Held effects keep the last sample until the DOM or an effect changes.
 // An infinite animation can advance even when it has no timer deadline.
 const resetTimeline = () => { motionAt = null; soonDirty = true; lastNowClock = NaN; if (clockDriven) sampledVersion = -1; };
-K.wake = () => { resetTimeline(); if (pendingEffects.size || painted.size) K.motion(); };
+K.wake = () => { resetTimeline(); if (pendingEffects.size || painted.size || svgTracks.size || svgSamples.size) K.motion(); };

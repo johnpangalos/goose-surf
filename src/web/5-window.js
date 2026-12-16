@@ -1707,7 +1707,8 @@ const settleParsed = () => {
     if (!$.connected(n)) continue;
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
-    if (name === 'link') K.link(n, true);
+    if ((name === 'animate' || name === 'set') && $.ns(n) === 1) svgMount(n);
+    else if (name === 'link') K.link(n, true);
     else if (name === 'img' || (name === 'embed' && !K.isEmbedFrame(n)) || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image')) K.image(n);
     else if (name === 'audio' || name === 'video') {
       K.media(n);
@@ -1989,6 +1990,8 @@ const finishLoad = () => {
   }
   initialHash = null;
   K.loaded = true;
+  K.svgEpoch = K.now();
+  if (svgTracks.size) svgSample();
   K.times.domComplete = K.now(); setReady('complete');
   K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();
   if (K.svgObject && K.contentType === 'image/svg+xml') K.sendIntrinsic();

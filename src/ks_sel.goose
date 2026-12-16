@@ -942,8 +942,22 @@ fn node_classes_v(es: Es&, n: i64, v: i64) -> i64, i64 {
     }
     return c0, cn;
 }
+// SMIL changes class selectors, but [class] and getAttribute still see
+// the authored text. Slot 5 is separate from the text positioning lists.
+fn svg_motion_class(es: const Es&, n: i64) -> i64 {
+    if es.svg_motion.count > 0 && es.nodes[n].ns == 1 {
+        let data = es.svg_motion.get(n);
+        if data {
+            let v = el_get(es, data, 5);
+            if v.k == VK_STR { return v.r; }
+        }
+    }
+    return -1;
+}
 fn node_classes(es: Es&, n: i64) -> i64, i64 {
     if es.nodes[n].csrc >= 0 { return es.nodes[n].c0, es.nodes[n].cn; }
+    let animated = svg_motion_class(es, n);
+    if animated >= 0 { return node_classes_v(es, n, animated); }
     if es.nodes[n].attr < 0 { return 0, 0; }
     return node_classes_v(es, n, attr_get(es, n, A_CLASS));
 }
@@ -1660,7 +1674,11 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
         SK_TAG => { if es.nodes[n].ns == 0 { return es.nodes[n].name == a; } return es.nodes[n].name == es.sel[at + 2]; },
         SK_ID => { let v = attr_get(es, n, A_ID); return v >= 0 && (v == a || str_eq(es, v, a) || (es.doc_quirks && es.strs[v].len == es.strs[a].len && units_at(es, v, 0, a, true))); },
         SK_CLASS => {
-            if es.doc_quirks { let v = attr_get(es, n, A_CLASS); return v >= 0 && (v == a || has_word(es, v, a, true)); }
+            if es.doc_quirks {
+                let animated = svg_motion_class(es, n);
+                let v = if animated >= 0 { animated } else { attr_get(es, n, A_CLASS) };
+                return v >= 0 && (v == a || has_word(es, v, a, true));
+            }
             let c0, cn = node_classes(es, n);
             for k in cn { if es.cls_pool[c0 + k] == a { return true; } }
             return false;
