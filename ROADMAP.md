@@ -125,9 +125,9 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `c98c98d` each passed all 295 Playwright
-feature checks, including [permission controls](#permission-controls)
-and [worker waits](#worker-waits).
+The native and Node hosts at `fb8ed92` each passed all 298 Playwright
+feature checks, including [permission controls](#permission-controls),
+[worker waits](#worker-waits) and [nested frames](#nested-frames-and-document-domains).
 All 28 rendering suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
@@ -625,7 +625,11 @@ The [113 selected URLs](docs/platform-gap-checks.tsv) all missed in
 alpha 2. At `abba8c7` the Node host passed 13 and Chromium 159 passed
 26. Six passed in both, seven only in Goose and 20 only in Chromium.
 Both missed the other 80. Eight of those 20 check permission elements.
-[All eight passed at `abdf146`](#permission-controls).
+[All eight passed at `abdf146`](#permission-controls). With one
+[worker wait](#worker-waits) and four [frame cases](#nested-frames-and-document-domains)
+now passing, **13 of the original 20** have passed on follow-up runs.
+The other seven cover shared memory, WebCodecs, sibling frames and
+which window runs event listeners or creates broadcast channels.
 Nine of the 113 also appear in the rendering suite.
 
 Twelve script tests declared only worker globals. Their window URLs
@@ -713,18 +717,64 @@ the page open, three during a long or indefinite wait and two after
 termination. Closing the page left one engine parent. The 26 worker
 script variants above still passed all 56 assertions on Node.
 
-### Repeating the permission and worker checks
+### Nested frames and document domains
+
+The [29 frame and domain tests](docs/frame-domain-checks.tsv) went
+from **13 to 21 passing files** on the Node host between `c98c98d` and
+`fb8ed92`. Passing assertions rose from 22 to 38. Chromium 159 passed
+27 files and 53 assertions. All 13 original passes held.
+
+- A [grandchild](https://github.com/mewhhaha/goose-surf/issues/11)
+  with the same origin as the top page can share its engine across a
+  middle frame on another origin. Two tests move nodes across those
+  documents and check that listeners still run.
+- [Domain checks](https://github.com/mewhhaha/goose-surf/issues/12)
+  now distinguish a page that assigned its own hostname from a frame
+  that never assigned it. This fixes two nested document tests. Three
+  more passes cover domain assignment, sandboxed documents and
+  origin-keyed pages. An empty HTML response to an XHR document request
+  now yields a document with an empty body.
+- Sending a WebAssembly module between two independently sandboxed
+  frames now fires `messageerror`. The next ordinary message arrives
+  normally.
+
+The three Playwright feature cases also passed in Chromium 159 and on
+both Goose hosts. They check window identity through navigation, sibling
+removal, event listeners after adoption, storage, message sources and
+domain changes.
+
+The broader frame, event, messaging and XHR check went from 596 to
+**601 of 628**. All earlier passes held.
+Four gains come from the frame changes. The fifth, `shadow-relatedTarget`,
+timed out once on the earlier build and passed twice in isolation on each
+build. We count it as a variable result. Both hosts passed **161 of 162**
+upstream Playwright cases selected for frames, navigation, init scripts
+and network requests and responses. The [file URL response](docs/loading-policy.md#local-html-files)
+case failed on both.
+
+Six files pass only in Chromium. Goose still separates sibling documents
+in different engines and cannot grant access between different origins
+through `document.domain`. Resolving those cases needs window identity
+and access checks that follow the caller across engines. The current
+parent-domain check uses a two-label approximation for public suffixes.
+Both browsers also fail two tests that expect a site-keyed default for
+a script navigation or a same-origin sandboxed frame. Both return
+`originAgentCluster === true` in those fixtures.
+
+### Repeating the permission, worker and frame checks
 
 Set `CHROMIUM` to the reference executable and run these commands against
-the pinned WPT checkout. The worker suite has two known Goose failures.
-Each host writes its results to a separate file.
+the pinned WPT checkout. The named hosts and HTTPS cases in the frame
+comparison require the Node runner.
+Each host writes its results to a separate file. Known misses can
+produce a nonzero exit status.
 
 ```sh
 (
 export ONCE=1 VERIFY_MANIFEST=1
-for set in permission-element worker-wait; do
+for set in permission-element worker-wait frame-domain; do
   case $set in
-    permission-element) export WORKERS=4 TIMEOUT=16000 ;;
+    permission-element|frame-domain) export WORKERS=4 TIMEOUT=16000 ;;
     worker-wait) export WORKERS=3 TIMEOUT=13000 ;;
   esac
   export TESTS="$PWD/out/$set-tests.json"
@@ -732,12 +782,28 @@ for set in permission-element worker-wait; do
 print(json.dumps([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")]))' \
     < "docs/$set-checks.tsv" > "$TESTS"
   KS_HOST= RESULTS="$PWD/out/$set-node.json" node test/wpt-suite.mjs --list
-  KS_HOST=out/ks-serve RESULTS="$PWD/out/$set-native.json" node test/wpt-suite.mjs --list
+  if [ "$set" != frame-domain ]; then
+    KS_HOST=out/ks-serve RESULTS="$PWD/out/$set-native.json" node test/wpt-suite.mjs --list
+  fi
   KS_HOST= RESULTS="$PWD/out/$set-chromium.json" node test/wpt-suite.mjs --list --chromium
 done
 )
 node test/worker-lifetime.mjs
 node test/worker-lifetime.mjs --node
+(
+  export ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+  KS_HOST= RESULTS="$PWD/out/frame-regressions.json" node test/wpt-suite.mjs --list \
+    /html/browsers/ /html/semantics/embedded-content/the-iframe-element/ \
+    /html/semantics/embedded-content/the-object-element/ \
+    /html/semantics/embedded-content/the-embed-element/ /webmessaging/ /dom/events/ /xhr/
+  for host in node native; do
+    export KS_HOST=
+    if [ "$host" = native ]; then KS_HOST=out/ks-serve; fi
+    WORKERS=3 TIMEOUT=30000 RESULTS="$PWD/out/frame-$host-pw.json" \
+      node test/playwright-suite.mjs --list frame page-post-message page-add-init-script \
+        page-navigation page-network-request page-network-response
+  done
+)
 ```
 
 ### Browser API checks after alpha 2
@@ -1481,12 +1547,32 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `c98c98d` the scripted 500-row page took **13.18 ms** and
-**25.88 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `fb8ed92` the scripted 500-row page took **20.04 ms** and
+**26.00 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
+
+#### Checking the frame changes on the 500-row page
+
+The separate benchmark runs measured 13.18 ms at `c98c98d` and 20.04 ms
+at `fb8ed92`. To check the difference, we [alternated the two packaged
+builds](docs/frame-script-trials.json) for 51 trials each, then reversed
+launch order. Times below are medians in milliseconds.
+
+| CPU placement | First build launched | `c98c98d` | `fb8ed92` |
+| --- | --- | ---: | ---: |
+| Default | `c98c98d` | 15.75 | 16.23 |
+| Default | `fb8ed92` | 17.00 | 18.05 |
+| CPU 6 | `c98c98d` | 15.96 | 15.73 |
+| CPU 6 | `fb8ed92` | 16.40 | 16.44 |
+
+The new build was 0.47 to 1.05 ms slower with default scheduling.
+On the same logical CPU, differences were smaller than the 0.39 ms gap
+between two copies of `c98c98d` (16.70 and 16.31 ms). The larger
+difference between the separate runs did not repeat. The README keeps
+the full-run measurement. The installed runtime grew by 4,096 bytes.
 
 #### Earlier page timings
 
@@ -1562,13 +1648,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `c98c98d` was measured on 2026-12-16.
+Goose Surf `fb8ed92` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 3.0 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 6.2 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.11 ms | 4.03 ms | 30.94 MiB |
+| Goose Surf | 179 | 60.08 | 18.24 ms | 3.93 ms | 30.88 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1604,7 +1690,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `c98c98d` includes the engine, native host,
+for each browser. Goose Surf `fb8ed92` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
