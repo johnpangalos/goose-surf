@@ -44,7 +44,9 @@ const SH_SCROLL_MARGIN: i64 = 58;
 const SH_SCROLL_BLOCK: i64 = 59;
 const SH_SCROLL_INLINE: i64 = 60;
 const SH_COLUMNS: i64 = 61;
-const CSS_SHORTS = "scroll-margin 58 scroll-margin-block 59 scroll-margin-inline 60 columns 61 -webkit-columns 61 margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 corner-top-shape 52 corner-right-shape 53 corner-bottom-shape 54 corner-left-shape 55 corner-block-start-shape 52 corner-inline-end-shape 53 corner-block-end-shape 54 corner-inline-start-shape 55 text-wrap 56 text-wrap-mode 56 white-space-collapse 57 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 container 51 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
+const SH_TEXT_WRAP: i64 = 62;
+const SH_LINE_CLAMP: i64 = 63;
+const CSS_SHORTS = "scroll-margin 58 scroll-margin-block 59 scroll-margin-inline 60 columns 61 -webkit-columns 61 margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 corner-top-shape 52 corner-right-shape 53 corner-bottom-shape 54 corner-left-shape 55 corner-block-start-shape 52 corner-inline-end-shape 53 corner-block-end-shape 54 corner-inline-start-shape 55 line-clamp 63 text-wrap 62 text-wrap-mode 56 white-space-collapse 57 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 container 51 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
 const SH_WRAP: i64 = 56; const SH_COLLAPSE: i64 = 57;
 const SH_CORNERS: i64 = 52; // corner-top-shape and so on around
 // Aliases: name and the longhand it stands for.
@@ -668,10 +670,10 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
 fn css_least(p: i64) -> f64 {
     if (p >= X_PADDING_TOP && p <= X_MAX_HEIGHT) || (p >= X_FLEX_GROW && p <= X_OPACITY) || (p >= X_BORDER_TOP_WIDTH && p <= X_BORDER_LEFT_WIDTH) || (p >= X_BORDER_TOP_LEFT_RADIUS && p <= X_BORDER_BOTTOM_LEFT_RADIUS) { return 0.0; }
     if p == X_HYPHENATE_LIMIT_LINES || p == X_FONT_SIZE || p == X_LINE_HEIGHT || p == X_OUTLINE_WIDTH || p == X_TAB_SIZE || p == X_BORDER_SPACING || p == X_BORDER_SPACING_Y { return 0.0; }
-    if p == X_FONT_WEIGHT || p == X_COLUMN_COUNT { return 1.0; }
+    if p == X_FONT_WEIGHT || p == X_COLUMN_COUNT || p == X_MAX_LINES || p == X_LINE_CLAMP { return 1.0; }
     return -1.0e300;
 }
-fn css_whole(p: i64) -> bool { return p == X_ORDER || p == X_Z_INDEX || p == X_COLUMN_COUNT || p == X_HYPHENATE_LIMIT_LINES; }
+fn css_whole(p: i64) -> bool { return p == X_ORDER || p == X_Z_INDEX || p == X_COLUMN_COUNT || p == X_HYPHENATE_LIMIT_LINES || p == X_MAX_LINES || p == X_LINE_CLAMP; }
 // May a property be this, if it's a keyword?
 fn css_takes(es: const Es&, prop: i64, v: CVal) -> bool {
     if v.k == CV_SIZE {
@@ -1049,7 +1051,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             es.quirks_color_prop = false;
             if code <= 0 && !scrollbar_decl(es, name, mark, n) { es.vt.resize(mark); return; }
             // what layout knows nothing of is kept for getComputedStyle
-            if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL || code == SH_LIST || code == SH_MASK || code == SH_BIMAGE || code == SH_WRAP || code == SH_COLLAPSE {
+            if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL || code == SH_LIST || code == SH_MASK || code == SH_BIMAGE || code == SH_LINE_CLAMP || code == SH_TEXT_WRAP || code == SH_WRAP || code == SH_COLLAPSE {
                 es.decls.push(CssDecl { prop: -4, name: name as i32, v: CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp: imp });
             }
         }
@@ -1610,6 +1612,17 @@ fn css_line(es: Es&, pw: i64, ps: i64, pc: i64, m: i64, n: i64, imp: bool) {
     css_push(es, pc, c, imp);
 }
 fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
+    if code == SH_LINE_CLAMP {
+        css_push(es, X_MAX_LINES, v, imp);
+        css_push(es, X_CONTINUE, v, imp);
+        css_push(es, X_BLOCK_ELLIPSIS, v, imp);
+        return;
+    }
+    if code == SH_TEXT_WRAP {
+        css_push(es, X_WRAP_STYLE, v, imp);
+        css_push(es, X_WRAP, if v.s == W_INITIAL { cv_kw(atom(es, "wrap")) } else { v }, imp);
+        return;
+    }
     if code == SH_WRAP { css_push(es, X_WRAP, if v.s == W_INITIAL { cv_kw(atom(es, "wrap")) } else { v }, imp); return; }
     if code == SH_COLLAPSE { css_push(es, X_COLLAPSE, if v.s == W_INITIAL { cv_kw(atom(es, "collapse")) } else { v }, imp); return; }
     if code == SH_COLUMNS {
@@ -1941,12 +1954,49 @@ fn css_border_image(es: Es&, m: i64, n: i64, imp: bool) {
 fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t0 = es.vt[m];
     if n == 1 && css_wide(es, t0) { css_wide_all(es, code, cv_kw(t0.s), imp); return; }
-    if code == SH_WRAP || code == SH_COLLAPSE {
-        for i in m..(m + n) {
-            let k = css_space_word(es, es.vt[i]);
-            if k == 1 && code == SH_WRAP { css_push(es, X_WRAP, cv_kw(es.vt[i].s), imp); }
-            if k == 2 && code == SH_COLLAPSE && n == 1 { css_push(es, X_COLLAPSE, cv_kw(es.vt[i].s), imp); }
+    if code == SH_LINE_CLAMP {
+        let off = n == 1 && t0.t == VT_IDENT && t0.s == W_NONE;
+        var count = cv_kw(W_AUTO);
+        var dots = cv_kw(if off { atom(es, "no-ellipsis") } else { W_ELLIPSIS });
+        var cont = if off { W_NORMAL } else { W_COLLAPSE };
+        var marker = false;
+        var auto = false;
+        if !off {
+            for j in m..m + n {
+                let t = es.vt[j];
+                if t.t == VT_NUM && t.a >= 1.0 && floor(t.a) == t.a && count.k != CV_NUM {
+                    count = CVal { k: CV_NUM, a: t.a };
+                } else if t.t == VT_IDENT && t.s == W_AUTO && !auto { auto = true; }
+                else if !marker && (t.t == VT_STR || t.t == VT_IDENT && (t.s == W_ELLIPSIS || str_eq_ascii(es, t.s, "no-ellipsis"))) {
+                    dots = if t.t == VT_STR { CVal { k: CV_STR, s: css_text(es, t.lo, t.hi) as i32 } } else { cv_kw(t.s) };
+                    marker = true;
+                } else if t.t == VT_IDENT && j > m && j + 1 == m + n && str_eq_ascii(es, t.s, "-webkit-legacy") { cont = t.s as i64; }
+                else { return; }
+            }
         }
+        css_push(es, X_MAX_LINES, count, imp);
+        css_push(es, X_BLOCK_ELLIPSIS, dots, imp);
+        css_push(es, X_CONTINUE, cv_kw(cont), imp);
+        return;
+    }
+    if code == SH_TEXT_WRAP {
+        var mode: i64 = -1;
+        var style: i64 = -1;
+        for i in m..(m + n) {
+            let t = es.vt[i];
+            if t.t != VT_IDENT || css_wide(es, t) { return; }
+            if mode < 0 && css_space_word(es, t) == 1 { mode = t.s; }
+            else if style < 0 && css_takes(es, X_WRAP_STYLE, cv_kw(t.s)) { style = t.s; }
+            else { return; }
+        }
+        css_push(es, X_WRAP, cv_kw(if mode < 0 { atom(es, "wrap") } else { mode }), imp);
+        css_push(es, X_WRAP_STYLE, cv_kw(if style < 0 { W_AUTO } else { style }), imp);
+        return;
+    }
+    if code == SH_WRAP || code == SH_COLLAPSE {
+        let k = css_space_word(es, t0);
+        if k == 1 && code == SH_WRAP && n == 1 { css_push(es, X_WRAP, cv_kw(t0.s), imp); }
+        if k == 2 && code == SH_COLLAPSE && n == 1 { css_push(es, X_COLLAPSE, cv_kw(t0.s), imp); }
         return;
     }
     if code == SH_COLUMNS {
@@ -8778,6 +8828,9 @@ fn style_fix(es: Es&, st: i64, n: i64) {
 fn box_vertical(es: const Es&, st: i64) -> bool { let o = s_kw(es, st, X_BOX_ORIENT); return o >= 0 && (str_eq_ascii(es, o, "vertical") || str_eq_ascii(es, o, "block-axis")); }
 // How many lines a box is cut to, or none.
 fn line_clamp(es: Es&, st: i64) -> i64 {
+    if s_kw(es, st, X_CONTINUE) != W_NORMAL && sv(es, st, X_MAX_LINES).k == CV_NUM {
+        return min(s_num(es, st, X_MAX_LINES, 0.0), 1.0e9) as! i64;
+    }
     let d = s_kw(es, st, X_DISPLAY);
     if d != W_WEBKIT_BOX && d != W_INLINE_WEBKIT_BOX || !box_vertical(es, st) { return 0; }
     return s_num(es, st, X_LINE_CLAMP, 0.0) as! i64;

@@ -682,6 +682,11 @@ struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
 struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
 struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, hyphen: bool = false, wrap: bool = true, emergency: bool = false, fallback_break: bool = false, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false }
+struct LineClamp {
+    left: i64 = -1, root: i64 = -1, box: i64 = -1, over: bool = false,
+    f0: i64 = 0, f1: i64 = 0, x: f64 = 0.0, y: f64 = 0.0,
+    collapse: bool = false, dots: i64 = 0
+}
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 // Print-only data, indexed by layout box while composing a PDF.
 // Sheet geometry is shared by the break pass and the vector PDF writer.
@@ -1309,7 +1314,7 @@ root struct Es {
     tops: i64[>..] = [], tops_shown: dictionary<i64, i64> = dictionary<i64, i64> {},
     inner_sel: bool = false,
     // the lines left before a box is cut short, and the last of those
-    clamp: i64 = -1, clamp_box: i64 = -1, clamp_over: bool = false, clamp_f0: i64 = 0, clamp_f1: i64 = 0, clamp_x: f64 = 0.0, clamp_y: f64 = 0.0,
+    clamp: LineClamp = LineClamp {},
     hi_at: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_spans: HighlightSpan[>..] = [],
     hi_measured: i64 = -1, hi_walk: i64[>..] = [], hi_pe: i64 = -1, hi_used: bool = false,
     hi_cached: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_styles: HighlightStyle[>..] = [],

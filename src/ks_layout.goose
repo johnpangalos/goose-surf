@@ -121,7 +121,8 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
     let d = if disp.k == CV_KW { disp.s } else { -1 };
     if d == W_TABLE_CELL { f = f | LF_IS_CELL | LF_IS_TABLE_PART; }
     else if d == W_TABLE_CAPTION { f = f | LF_IS_TABLE_PART; }
-    if d != W_WEBKIT_BOX && d != W_INLINE_WEBKIT_BOX { f = f | LF_NO_LINE_CLAMP; }
+    let clamp = es.cvals[v0 + X_MAX_LINES].k == CV_NUM && es.cvals[v0 + X_CONTINUE].s != W_NORMAL;
+    if !clamp && d != W_WEBKIT_BOX && d != W_INLINE_WEBKIT_BOX { f = f | LF_NO_LINE_CLAMP; }
     if !list_display(d) {
         let cr = es.cvals[v0 + X_COUNTER_RESET];
         let ci = es.cvals[v0 + X_COUNTER_INCREMENT];
@@ -161,7 +162,7 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
     if tav.k == CV_KW && tav.s == W_START { f = f | LF_TA_START; }
     let ctv = es.cvals[v0 + X_CONTAINER_TYPE];
     let cnv = es.cvals[v0 + X_CONTAIN];
-    if horiz && (oy == W_VISIBLE || oy == W_CLIP) && ac == W_NORMAL &&
+    if horiz && !clamp && (oy == W_VISIBLE || oy == W_CLIP) && ac == W_NORMAL &&
         es.cvals[v0 + X_COLUMN_COUNT].k != CV_NUM &&
         d != W_FLOW_ROOT && d != W_ROOT_LIST && d != W_INLINE_ROOT_LIST && d != W_WEBKIT_BOX && d != W_TABLE_CELL && d != W_TABLE_CAPTION &&
         (ctv.k != CV_KW || ctv.s == W_NORMAL) &&
@@ -2299,7 +2300,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
     if (fl & LF_NON_BFC_STYLE) != 0 && !es.styles[st].cols { return false; }
-    if vertical_context(es, b) { return true; }
+    if vertical_context(es, b) || (fl & LF_NO_LINE_CLAMP) == 0 && line_clamp(es, st) > 0 { return true; }
     let o = s_kw(es, st, X_OVERFLOW_Y);
     let body_prop = node >= 0 && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 && s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) == W_VISIBLE;
     if (!body_prop && o != W_VISIBLE && o != W_CLIP) || s_kw(es, st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
@@ -2373,7 +2374,7 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     }
     let misses = es.pct_miss;
     let cl = es.clamp;
-    if bfc { es.clamp = -1; }
+    if bfc { es.clamp = LineClamp {}; }
     let vc = !es.boxes[b].anon && (layout_flags(es, es.boxes[b].st) & LF_NON_BFC_STYLE) == 0 && vertical_context(es, b);
     if vc { let _w = vertical_size(es, b, bw, bh, cbh); }
     else if es.axis_box >= 0 && reverse_block_flow(es, b) { lay_reverse_block(es, b, bw, bh, cbh); }
@@ -2540,7 +2541,11 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.boxes[b].vertical_stack = false;
     var lines: i64 = 0;
     if kind == BX_BLOCK && !anon && (fl & LF_NO_LINE_CLAMP) == 0 { lines = line_clamp(es, st); }
-    if lines > 0 { es.clamp = lines; es.clamp_box = -1; es.clamp_over = false; }
+    if lines > 0 {
+        let explicit = s_kw(es, st, X_CONTINUE) != W_NORMAL && sv(es, st, X_MAX_LINES).k == CV_NUM;
+        es.clamp = LineClamp { left: lines, root: b, collapse: explicit,
+            dots: if explicit { block_mark(es, st) } else { 0 } };
+    }
     if es.boxes[b].ruby == 1 { content = lay_ruby(es, b, cw); }
     else if kind == BX_BLOCK && !anon && node_code(es, node) == HT_FRAMESET {
         content = max(0.0, ch);
@@ -2562,7 +2567,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
     es.ih = ih;
     if legend >= 0 { box_relink(es, b, legend, legend_at); }
-    if lines > 0 && es.clamp_over && es.clamp_box >= 0 { content = clamp_lines(es, b); }
+    if lines > 0 && es.clamp.over && es.clamp.box >= 0 { content = clamp_lines(es, b); }
     if content == 0.0 && !anon && kind == BX_BLOCK && es.boxes[b].node >= 0 && sel_editing_host(es, es.boxes[b].node) { content = line_height(es, st); }
     let sz_less = if !anon && (fl & LF_NON_BFC_STYLE) == 0 { sizeless(es, b) } else { 0 };
     if sz_less & 2 != 0 { content = 0.0; }
@@ -3360,7 +3365,7 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let h = break_lines(es, b, cw, mark);
     il_has_bidi = prev_bidi;
     es.items.resize(mark);
-    if reuse && es.clamp_box != b {
+    if reuse && es.clamp.box != b {
         let new_f0: i64 = es.boxes[b].f0;
         let new_fn: i64 = es.boxes[b].fn_;
         if !has_atom && old_s0 < old_s1 && old_s1 <= lt0 && old_s1 - old_s0 == old_chars {
@@ -3462,6 +3467,145 @@ fn text_trim(es: Es&, b: i64, st: i64) -> bool, bool {
     }
     return start, end;
 }
+// A soft break consumes the space after a word, but the space contributes
+// to neither line. Keep both positions so every trial uses measured widths.
+struct BalancePoint {
+    end: i64, ink: f64, next: f64, first_extra: f64,
+    mean: f64 = 0.0, cost: f64 = 1.0e30,
+    prev: i64[6] = [0,0,0,0,0,0]
+}
+
+// Plan one paragraph without touching its fragments. Keep the line count
+// from ordinary wrapping, then minimize variation in unused space.
+// Limit work on long paragraphs and keep the normal breaker for tabs,
+// discretionary hyphens and other widths that depend on the chosen breaks.
+fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64,
+                     indent: f64, soft: f64, spacing: f64, cuts: i64[>..]&) {
+    cuts.clear();
+    if cw <= 0.0 || es.clamp.left == 0 || es.clamp.left == 1 { return; }
+    var pts: BalancePoint[>..] = [];
+    pts.push(BalancePoint { end: p, ink: 0.0, next: 0.0, first_extra: 0.0, cost: 0.0 });
+    var x = 0.0;
+    var ink = 0.0;
+    var extra_spaces = 0.0;
+    var first_extra = 0.0;
+    var content = false;
+    var i = p;
+    var floats: i64[>..] = [];
+    while i < end {
+        let it = es.items[i];
+        if it.k == IT_BR { break; }
+        if pts.len > 256 || it.tab > 0.0 || it.hyphen || it.fallback_break { return; }
+        if it.k == IT_FLOAT { floats.push(i); }
+        if it.k == IT_WORD && it.n == 1 && es.ltext[it.s] == 32 { return; }
+        if it.k == IT_OPEN || it.k == IT_CLOSE {
+            if it.w != 0.0 { return; }
+        }
+        if it.k == IT_ATOM && it.wrap && (it.stuck & 1) == 0 && content {
+            var j = i;
+            while j > p && es.items[j - 1].k == IT_OPEN { j -= 1; }
+            pts.push(BalancePoint { end: j, ink: ink, next: x, first_extra: first_extra });
+            content = false;
+        }
+        if it.k == IT_WORD || it.k == IT_ATOM {
+            x += it.w;
+            ink = x;
+            first_extra = extra_spaces;
+            content = true;
+        } else if it.k == IT_SPACE && (content || pts.len > 1) { x += it.w; extra_spaces += spacing; }
+        i += 1;
+        if content && it.wrap && (it.k == IT_SPACE || it.k == IT_WBR || it.k == IT_WORD && it.brk ||
+                                   it.k == IT_ATOM && (it.stuck & 2) == 0) {
+            pts.push(BalancePoint { end: i, ink: ink, next: x, first_extra: first_extra });
+            content = false;
+        } else if !content && pts.len > 1 && (it.k == IT_CLOSE || it.k == IT_SPACE) {
+            pts[pts.len - 1].end = i;
+            pts[pts.len - 1].next = x;
+        }
+    }
+    if content { pts.push(BalancePoint { end: i, ink: ink, next: x, first_extra: first_extra }); }
+    if pts.len < 3 { return; }
+
+    // Float placement is provisional. The actual line walk positions
+    // them again as it reaches the chosen lines.
+    let mark = es.floats.len;
+    var widths: f64[6] = [0.0,0.0,0.0,0.0,0.0,0.0];
+    var start: i64 = 0;
+    var lines: i64 = 0;
+    var f: i64 = 0;
+    let last = pts.len - 1;
+    while start < last && lines < 6 && (es.clamp.left < 0 || lines < es.clamp.left) {
+        let top = y + lh * (lines as f64);
+        let inset = if lines == 0 { indent } else { soft };
+        let l, r = float_band(es, top, lh, cw);
+        var width = r - l - inset;
+        var j = start + 1;
+        while j <= last {
+            while f < floats.len && floats[f] < pts[j].end {
+                let box = es.items[floats[f]].box;
+                let fw = es.boxes[box].w + bx_ml(es, box) + bx_mr(es, box);
+                let before = pts[j - 1].next - pts[start].next;
+                float_place(es, b, box, if before > 0.0 && before + fw > width + 0.01 { top + lh } else { top }, cw);
+                let nl, nr = float_band(es, top, lh, cw);
+                width = nr - nl - inset;
+                f += 1;
+            }
+            let adjust = if lines == 0 { pts[j].first_extra } else { 0.0 };
+            if j > start + 1 && pts[j].ink - pts[start].next + adjust > width + 0.02 { break; }
+            j += 1;
+        }
+        widths[lines] = width;
+        start = j - 1;
+        lines += 1;
+    }
+    es.floats.resize(mark);
+    if lines < 2 || start < last && es.clamp.left != lines { return; }
+    var extra = 0.0;
+    if start < last || lines == es.clamp.left && (i < end || clamp_has_more(es, b)) {
+        let st = es.boxes[b].st;
+        extra = mark_width(es, es.clamp.dots, style_face(es, st), s_fs(es, st));
+        // A word that cannot fit on the clamped line leaves only the
+        // ellipsis there. The preceding text can spread onto this line.
+        if start < last && pts[start].ink - pts[start - 1].next > widths[lines - 1] + 0.02 { start -= 1; }
+    }
+    if start < lines { return; }
+    // Iterate backwards so all predecessor costs still belong to the
+    // preceding line. In a tie keep the earlier lines fuller.
+    for line in lines {
+        var j = start;
+        while j > line {
+            let room = widths[line] - (if j == start { extra } else { 0.0 });
+            var best = 1.0e30;
+            var prev: i64 = -1;
+            var k = j - 1;
+            while k >= line {
+                let used = pts[j].ink - pts[k].next + (if line == 0 { pts[j].first_extra } else { 0.0 });
+                let slack = room - used;
+                if slack < -0.02 && k != j - 1 { break; }
+                // First-line word spacing can change the total width as
+                // breaks move. Update the mean and squared deviations,
+                // using text widths only to break ties around floats.
+                let delta = slack - pts[k].mean;
+                let mean = pts[k].mean + delta / ((line + 1) as f64);
+                let cost = pts[k].cost + delta * (slack - mean) + 0.000001 * used * used;
+                if cost < best - 0.0001 { best = cost; prev = k; pts[j].mean = mean; }
+                k -= 1;
+            }
+            pts[j].cost = best;
+            pts[j].prev[line] = prev;
+            j -= 1;
+        }
+    }
+    if pts[start].cost >= 1.0e30 { return; }
+    cuts.resize(lines, 0);
+    var n = lines;
+    while n > 0 {
+        n -= 1;
+        cuts[n] = if start == last { end } else { pts[start].end };
+        start = pts[start].prev[n];
+    }
+}
+
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
 fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let end0 = es.items.len;
@@ -3518,8 +3662,21 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let fl_st = first_line_style(es, b);
     var fl_done = fl_st < 0;
     let st_vals = if st >= 0 { es.styles[st].values } else { -1 };
+    let balance = s_kw(es, st, X_WRAP_STYLE) == W_BALANCE;
+    var cuts: i64[>..] = [];
+    var cut: i64 = 0;
+    var paragraph = true;
     while p < end {
-        if es.clamp == 0 { es.clamp_over = true; }
+        let spacing = if fl_done { 0.0 } else { s_len(es, fl_st, X_WORD_SPACING, 0.0) - s_len(es, st, X_WORD_SPACING, 0.0) };
+        if balance && paragraph {
+            balance_paragraph(es, b, p, end, cw, y, lh, indent, soft_indent, spacing, cuts);
+            cut = 0;
+        }
+        let limit = if cut < cuts.len { cuts[cut] } else { end };
+        if es.clamp.left == 0 {
+            es.clamp.over = true;
+            if es.clamp.collapse { break; }
+        }
         let lf = es.frags.len;
         // -- find the end of this line
         let rtl = es.items[p].pl == 1;
@@ -3543,12 +3700,13 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var has_atom = false;
         var has_float = false;
         var has_space = false;
-        while i < end {
+        while i < limit {
             var it = es.items[i];
             if it.k == 0 { has_float = true; i += 1; continue; }
             if it.k == IT_SPACE {
                 has_space = true;
                 if !content { es.items[i].w = 0.0; i += 1; continue; }
+                it.w += spacing;
             }
             if it.k == IT_FLOAT {
                 has_float = true;
@@ -3648,9 +3806,24 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if it.fallback_break { fallback_bp = i; } else { bp = i; }
             }
         }
+        if cut < cuts.len {
+            if i == limit && i < end { wrapped = true; }
+            if i < limit { cuts.clear(); }
+            cut += 1;
+        }
+        paragraph = forced;
         var e = i;
         let rewound = e <= p;
         if rewound { e = p + 1; }
+        // Only commit first-line spacing after the final break is known.
+        if spacing != 0.0 && has_space {
+            var seen = false;
+            for j in p..e {
+                let k = es.items[j].k;
+                if k == IT_WORD || k == IT_ATOM { seen = true; }
+                if seen && k == IT_SPACE { es.items[j].w += spacing; }
+            }
+        }
         if first && e == end && !bidi && align == W_LEFT && !rtl && content && !forced &&
             x <= cw && fixed_run(es, b, p, e) { bx_set_line_fit(es, b, x + hedge(es, b) + 1.0); }
         var hyphenated = false;
@@ -3841,7 +4014,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         let base = y + a;
         es.line_blank = blank;
         let ln = LineAt { x0: x0, y0: y0, y: y, base: base, a: a, d: d, xh: xh, asc: asc, desc: desc };
-        let allow_merge = !es.feats_used && align != W_JUSTIFY && !es.boxes[b].vertical_stack && !es.axis_lr;
+        let allow_merge = spacing == 0.0 && !es.feats_used && align != W_JUSTIFY && !es.boxes[b].vertical_stack && !es.axis_lr;
         var cx = lx + indent;
         if bidi {
             if rtl { cx = lx - empty_indent - hanging; }
@@ -3997,9 +4170,16 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if rtl { bx_set_sux(es, it.box, x0 + r); } else { bx_set_sux(es, it.box, x0 + l); }
             }
         }
-        if es.clamp > 0 && !blank {
-            es.clamp -= 1;
-            if es.clamp == 0 { es.clamp_box = b; es.clamp_f0 = lf; es.clamp_f1 = es.frags.len; es.clamp_x = x0 + r; es.clamp_y = y0 + y; }
+        if es.clamp.left > 0 && !blank {
+            es.clamp.left -= 1;
+            if es.clamp.left == 0 {
+                es.clamp.box = b; es.clamp.f0 = lf; es.clamp.f1 = es.frags.len;
+                es.clamp.x = x0 + r; es.clamp.y = y0 + y;
+                // Reserve a fragment on this line. A following block can
+                // require an ellipsis even when this paragraph fits.
+                es.frags.push(Frag { k: 1, box: b as i32, x: x0 + l + indent, y: y0 + base - asc,
+                    base: y0 + base, w: 0.0, h: asc + desc });
+            }
         }
         first = false;
         if !blank { indent = if forced { hard_indent } else { soft_indent }; }
@@ -4139,46 +4319,75 @@ fn cut_line(es: Es&, b: i64, f0: i64, f1: i64, edge: f64, dots: i64, p0: i64, p1
     let ta = face_asc(es, bface, bfs);
     es.frags.push(Frag { k: 1, box: b as i32, x: if left { 0.0 - at - ew } else { at }, y: base - ta, w: ew, h: ta + face_desc(es, bface, bfs), base: base, s: s as i32, n: n as i32 });
 }
-// Drop what overflows `edge` on a line that's done and end it with an ellipsis.
-fn clamp_line(es: Es&, f0: i64, f1: i64, edge: f64) -> bool {
+fn block_mark(es: Es&, st: i64) -> i64 {
+    let v = sv(es, st, X_BLOCK_ELLIPSIS);
+    if v.k == CV_KW { return if v.s == W_ELLIPSIS { 0 } else { NO_MARK }; }
+    if v.k == CV_STR {
+        if str_eq_ascii(es, v.s, "ellipsis") { return 0; }
+        if str_eq_ascii(es, v.s, "no-ellipsis") { return NO_MARK; }
+        let m = es.vt.len;
+        let s = es.strs[v.s];
+        css_tokens(es, s.start, s.start + s.len);
+        let text = if es.vt.len == m + 1 && es.vt[m].t == VT_STR { es.vt[m].s as i64 } else { 0 };
+        es.vt.resize(m);
+        return text;
+    }
+    return 0;
+}
+fn clamp_has_more(es: const Es&, b: i64) -> bool {
+    var p = b;
+    while p >= 0 && p != es.clamp.root {
+        var c = es.boxes[p].next;
+        while c >= 0 {
+            if es.boxes[c].out == 0 && !blank_text(es, c) { return true; }
+            c = es.boxes[c].next;
+        }
+        p = es.boxes[p].parent;
+    }
+    return false;
+}
+// The block's marker has its own style and advance, even when the last
+// word is in a child with a different font. Leave DOM text offsets intact.
+fn clamp_lines(es: Es&, b: i64) -> f64 {
+    let c = es.clamp.box;
+    let st = es.boxes[c].st;
+    let mark = es.clamp.f1;
+    let dots = es.clamp.dots;
+    let width = mark_width(es, dots, style_face(es, st), s_fs(es, st));
+    let edge = es.clamp.x - width;
+    var pen = es.frags[mark].x;
     var done = false;
-    for i in f0..f1 {
+    for i in es.clamp.f0..mark {
         let f = es.frags[i];
         if f.k != 1 || f.n == 0 { continue; }
         if done { es.frags[i].n = 0; continue; }
+        if f.x + f.w <= edge + 0.02 { pen = f.x + f.w; continue; }
         let ts = es.boxes[f.box].st;
         let face = style_face(es, ts);
         let fs = s_fs(es, ts);
-        let ew = mark_width(es, 0, face, fs);
-        if f.x + f.w <= edge - ew { continue; }
         var n: i64 = 0;
         var w = 0.0;
-        while n < f.n { let cw = text_width(es, face, fs, 0.0, f.s + n, 1); if f.x + w + cw > edge - ew { break; } w += cw; n += 1; }
-        let at = es.ltext.len;
-        for k in n { let u = es.ltext[f.s + k]; es.ltext.push(u); }
-        mark_push(es, 0);
-        es.frags[i].s = at as i32;
-        es.frags[i].n = (n + 1) as i32;
+        if f.x + f.w <= es.clamp.x + 0.02 || !es.clamp.collapse {
+            while n < f.n {
+                let size = if inside_pair(es, f.s, n + 1, f.n) { 2 } else { 1 };
+                let part = text_width(es, face, fs, s_len(es, ts, X_LETTER_SPACING, 0.0), f.s + n, size);
+                if f.x + w + part > edge + 0.02 { break; }
+                w += part;
+                n += size;
+            }
+        }
+        es.frags[i].n = n as i32;
+        es.frags[i].w = w;
+        pen = f.x + w;
         done = true;
     }
-    return done;
-}
-// Ends box b's last line that may be with an ellipsis; the height down to there.
-fn clamp_lines(es: Es&, b: i64) -> f64 {
-    let c = es.clamp_box;
-    if !clamp_line(es, es.clamp_f0, es.clamp_f1, es.clamp_x) {
-        var last: i64 = -1;
-        for i in es.clamp_f0..es.clamp_f1 { if es.frags[i].k == 1 && es.frags[i].n > 0 { last = i; } }
-        if last >= 0 {
-            let f = es.frags[last];
-            let at = es.ltext.len;
-            for k in f.n { let u = es.ltext[f.s + k]; es.ltext.push(u); }
-            es.ltext.push(0x2026 as u16);
-            es.frags[last].s = at as i32;
-            es.frags[last].n = (f.n + 1) as i32;
-        }
-    }
-    var y = es.clamp_y;
+    let at = es.ltext.len;
+    mark_push(es, dots);
+    es.frags[mark].s = at as i32;
+    es.frags[mark].n = (es.ltext.len - at) as i32;
+    es.frags[mark].w = width;
+    es.frags[mark].x = pen;
+    var y = es.clamp.y;
     var p = c;
     while p >= 0 && p != b { y += es.boxes[p].y; p = es.boxes[p].parent; }
     return max(0.0, y - bx_bt(es, b) - bx_pt(es, b));
