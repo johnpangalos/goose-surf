@@ -1,6 +1,6 @@
 // Runs the web-platform-tests upstream Kitesurf curates, with upstream's own
 // runner, and compares the result with what upstream records for itself.
-//   node test/wpt-suite.mjs [--list] [--passing] [--groups] [--chromium] [path prefix or substring...]
+//   node test/wpt-suite.mjs [--list] [--passing] [--groups] [--chromium] [--fresh-context] [path prefix or substring...]
 // WPT_SRC is a web-platform-tests checkout at upstream's revision, KITESURF_SRC
 // an upstream Kitesurf checkout that can import puppeteer-core and pngjs.
 import { execFileSync, spawn } from 'node:child_process';
@@ -43,6 +43,8 @@ for (const name of ['wpt-shared.mjs', 'wpt-ref-cache.mjs'])
   symlinkSync(join(upstream, 'scripts', name), join(out, name));
 symlinkSync(join(upstream, 'node_modules'), join(out, 'node_modules'));
 execFileSync('git', ['apply', '--no-index', here('wpt-exec.patch'), here('wpt-testdriver.patch')], { cwd: out });
+if (flag('--fresh-context'))
+  execFileSync('git', ['apply', '--no-index', here('wpt-fresh-context.patch')], { cwd: out });
 if (reference) {
   // Keep the upstream liveness probe, using Chromium's discovery endpoint.
   const source = readFileSync(runner, 'utf8');
@@ -166,6 +168,7 @@ if (process.env.SUMMARY) {
     workers: lanes,
     timeoutMs: Number(process.env.TIMEOUT ?? 12000),
     once: Boolean(process.env.ONCE),
+    freshContext: flag('--fresh-context'),
     wptHost,
     ...(nativeHost ? {
       nativeLimitations: {

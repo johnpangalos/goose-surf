@@ -1,0 +1,21 @@
+--- a/wpt-exec.mjs
++++ b/wpt-exec.mjs
+@@ -808,2 +808,18 @@
+ async function runOne(page, testPath, expected, perTestTimeoutMs, bridge, profSession) {
++  // Isolate each file, including its whole testharness run.
++  // Keep the worker's browser process and the same hooks and assertions.
++  const context = await page.browser().createBrowserContext();
++  try {
++    const fresh = await context.newPage();
++    await fresh.evaluateOnNewDocument(HOOK_SOURCE);
++    const session = await fresh.createCDPSession();
++    const driver = createTestdriverBridge({ page: fresh, session });
++    await attachTestdriverBinding(session, driver);
++    return await runInPage(fresh, testPath, expected, perTestTimeoutMs, driver, PROFILE ? session : null);
++  } finally {
++    await context.close();
++  }
++}
++
++async function runInPage(page, testPath, expected, perTestTimeoutMs, bridge, profSession) {
+   if (expected === "SKIP") {
