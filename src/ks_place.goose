@@ -2631,7 +2631,10 @@ fn placed_rect_opt(es: Es&, n: i64, stroke: bool) -> Rect {
         let y = es.rect_out[i + 1];
         let w = es.rect_out[i + 2];
         let h = es.rect_out[i + 3];
-        if i == mark { r = Rect { x: x, y: y, w: w, h: h }; }
+        // CSSOM View keeps empty fragments in getClientRects(), but only
+        // returns the first one as the bounds if every fragment is empty.
+        if i != mark && (w == 0.0 || h == 0.0) { i += 4; continue; }
+        if i == mark || r.w == 0.0 || r.h == 0.0 { r = Rect { x: x, y: y, w: w, h: h }; }
         else {
             let x1 = max(r.x + r.w, x + w);
             let y1 = max(r.y + r.h, y + h);

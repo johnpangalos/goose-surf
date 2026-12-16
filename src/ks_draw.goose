@@ -845,12 +845,13 @@ fn set_choice(es: Es&, t: VTok) -> VTok {
     es.vt.resize(mark);
     return best;
 }
-fn pic_of(es: Es&, t0: VTok) -> Pic {
+fn pic_of(es: Es&, t0: VTok, for_layout: bool = false) -> Pic {
     var t = t0;
     if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set")) { t = set_choice(es, t); }
     if t.t == VT_FUNC && (is_gradient(es, t.s) || str_eq_ascii(es, t.s, "image")) { return Pic { k: 3 }; }
     if t.t != VT_STR && !(t.t == VT_FUNC && str_eq_ascii(es, t.s, "url")) { return Pic { k: 0 }; }
     let i = css_img(es, t.lo, t.hi);
+    if for_layout { es.cssi[i].affects_layout = true; }
     let c = es.cssi[i];
     if c.how != 2 { return Pic { k: 0 }; }
     if c.img >= 0 { return Pic { k: 1, img: c.img, w: es.imgs[c.img].w as f64, h: es.imgs[c.img].h as f64, r: (es.imgs[c.img].w as f64) / (es.imgs[c.img].h as f64) }; }

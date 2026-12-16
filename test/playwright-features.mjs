@@ -5520,6 +5520,67 @@ T.paintDamage = async ({page,context}) => {
   await c.detach();
 };
 
+T.inlineFragmentBounds = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin:0; font:16px/24px serif }
+    main { width:96px } div { width:80px; height:32px }
+  </style><main><span><div></div></span>tail</main>
+    <main>lead<span><br></span></main>`);
+  const result = await page.evaluate(() => Array.from(document.querySelectorAll('span'), el => {
+    const rect = r => [r.x, r.y, r.width, r.height];
+    return {parts:Array.from(el.getClientRects(), rect), bounds:rect(el.getBoundingClientRect())};
+  }));
+  const [split, empty] = result;
+  assert.equal(split.parts.length, 3);
+  assert.equal(split.parts[0][2], 0);
+  assert.equal(split.parts[2][2], 0);
+  assert.deepEqual(split.bounds, [0, 0, 96, 32]);
+  assert.ok(empty.parts.length > 0 && empty.parts.every(r => !r[2] || !r[3]));
+  assert.deepEqual(empty.bounds, empty.parts[0]);
+};
+
+T.listMarkerLayout = async ({page}) => {
+  await page.setViewportSize({width:200, height:180});
+  await page.setContent(`<!doctype html><style>
+    body { margin:0; font:16px/18px serif }
+    div { margin-left:40px; display:list-item; list-style:disc inside }
+    .outside { list-style-position:outside }
+  </style><div><span>x</span></div><div>   <span>x</span></div><div>&nbsp;<span>x</span></div>
+    <div id="inside"><span>x</span></div><div id="outside" class="outside"><span>x</span></div>`);
+  const offsets = await page.evaluate(() => {
+    const items = [...document.querySelectorAll('div')];
+    const x = e => e.firstElementChild.getBoundingClientRect().x;
+    const positions = items.slice(0, 3).map(x);
+    const canvas = document.createElement('canvas');
+    canvas.width = 16;
+    canvas.height = 24;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'lime';
+    ctx.fillRect(0, 0, 16, 24);
+    for (const e of items.slice(3)) {
+      e.style.listStyleType = 'none';
+      e.style.listStyleImage = 'url(' + canvas.toDataURL() + ')';
+      void e.offsetHeight;
+    }
+    return positions;
+  });
+  assert.equal(offsets[0], offsets[1]);
+  assert.ok(offsets[2] > offsets[0]);
+  await page.waitForFunction(() => document.getElementById('inside').offsetHeight > 18);
+  const rows = await page.evaluate(() => Array.from(document.querySelectorAll('div[id]'), el => {
+    const r = el.getBoundingClientRect();
+    return [el.firstElementChild.getBoundingClientRect().x - r.x, r.y, r.height];
+  }));
+  assert.deepEqual(rows, [[23, 54, 28], [0, 82, 28]]);
+  const rgb = colors(await page.screenshot(), 200, 180);
+  for (const [x, y] of [[40, 54], [17, 82]]) {
+    for (let j = y; j < y + 24; j++) for (let i = x; i < x + 16; i++) {
+      const start = (j * 200 + i) * 3;
+      assert.deepEqual([...rgb.subarray(start, start + 3)], [0, 255, 0]);
+    }
+  }
+};
+
 T.columnFragments = async ({page}) => {
   // Both positioned children use the outer span, even when the last
   // line is in another column and hasn't been placed yet.

@@ -772,7 +772,7 @@ struct FillMask { key: f64[31], at: i64, tag_at: i64 = -1 }
 // Keep fractional dimensions until layout. The DOM rounds only when
 // reporting naturalWidth and naturalHeight. Negative flags denote a raster.
 struct ImageSize { w: f64, h: f64, ratio: f64 = 0.0, flags: i64 = -1 }
-struct CssImg { used: bool = true, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
+struct CssImg { used: bool = true, affects_layout: bool = false, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: u8, box: i32, f: i32 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img {

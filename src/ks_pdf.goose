@@ -300,6 +300,7 @@ const PDF_BACKGROUND: i64 = 0;
 const PDF_REPLACED: i64 = 1;
 const PDF_CANVAS: i64 = 2;
 const PDF_SHEET: i64 = 3;
+const PDF_MARKER: i64 = 4;
 
 // The painter uses a device-space clip and a CSS-space positioning area.
 // Tile the visible part only, keeping the same origin for every tile.
@@ -318,7 +319,8 @@ fn pdf_art(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, kind: i6
         while x < x1 {
             let w = min(512, x1 - x);
             let v = layer_open(es, x, y, w, h);
-            if kind == PDF_REPLACED {
+            if kind == PDF_MARKER { draw_marker_image(es, b); }
+            else if kind == PDF_REPLACED {
                 let n = es.boxes[b].node;
                 let img = es.node_img.get(n);
                 let drawing = es.node_svg.get(n);
@@ -392,6 +394,11 @@ fn pdf_item(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, d: DIte
         return;
     }
     let q = es.boxes[d.box];
+    if lb_mkind(es, q) == MARK_IMAGE && !is_hidden(es, q.st) {
+        let r, _pic, _tok = marker_image_rect(es, d.box);
+        pdf_art(es, o, images, g, PDF_MARKER, d.box, r, [r; 3], q.st, lb_alpha(es, q));
+        if q.ctl == CT_MARK { return; }
+    }
     if q.kind == BX_REPL && q.ctl == CT_MARK && !is_hidden(es, q.st) {
         let u0 = es.units.len;
         es.units.push(0x2022 as u16);
@@ -451,7 +458,7 @@ fn pdf_item(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, d: DIte
         else if q.ctl == CT_SELECT { let op = select_shown(es, q.node); if op >= 0 { s = option_text(es, op); } }
         if s >= 0 { pdf_string(es, o, g, q.st, s, x, q.ay + lb_b0(es, q), s_color_own(es, q.st), lb_alpha(es, q)); }
     }
-    if lb_marker(es, q) >= 0 {
+    if lb_marker(es, q) >= 0 && lb_mkind(es, q) != MARK_IMAGE {
         var base = lb_b0(es, q);
         let fs = s_fs(es, q.st);
         let face = style_face(es, q.st);

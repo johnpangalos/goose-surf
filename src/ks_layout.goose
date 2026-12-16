@@ -1000,6 +1000,27 @@ recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
         c = es.nodes[c].next;
     }
 }
+const MARK_IMAGE: i64 = -1;
+const MARK_GAP: f64 = 7.0;
+// An image marker is baseline-aligned. Use the same intrinsic size in
+// the line box, the inside marker advance, and both painters.
+fn marker_picture(es: Es&, st: i64, ms: i64) -> Pic, VTok, f64, f64 {
+    let v = sv(es, st, X_LIST_STYLE_IMAGE);
+    let at = es.vt.len;
+    if v.k == CV_STR {
+        let s = es.strs[v.s];
+        css_tokens(es, s.start, s.start + s.len);
+    }
+    let tok = if es.vt.len > at { es.vt[at] } else { VTok { t: 0 } };
+    let pic = pic_of(es, tok, true);
+    es.vt.resize(at);
+    if pic.k == 0 { return pic, tok, 0.0, 0.0; }
+    let dot = floor(face_asc(es, style_face(es, ms), s_fs(es, ms)) / 2.0);
+    let z = st_zoom(es, st);
+    let w = if pic.w > 0.0 { pic.w * z } else { dot };
+    let h = if pic.h > 0.0 { pic.h * z } else { dot };
+    return pic, tok, w, h;
+}
 // The mark before list item n: a box of its own when it's inside.
 fn list_marker(es: Es&, n: i64, b: i64, st: i64, which: i64 = 0) {
     var ms: i64 = -1;
@@ -1016,11 +1037,18 @@ fn list_marker(es: Es&, n: i64, b: i64, st: i64, which: i64 = 0) {
         if c.k == CV_KW && c.s == W_NONE { return; }
         if c.k == CV_STR { s = css_content(es, ms, n); es.mark_kind = 0; }
     }
-    if s < 0 && sv(es, st, X_LIST_STYLE_IMAGE).k == CV_STR { s = A_EMPTY; }
+    if (ms == st || sv(es, ms, X_CONTENT).k != CV_STR) && sv(es, st, X_LIST_STYLE_IMAGE).k == CV_STR {
+        let pic, _tok, _w, _h = marker_picture(es, st, ms);
+        if pic.k != 0 { es.mark_kind = MARK_IMAGE; s = A_EMPTY; }
+    }
     if s < 0 { return; }
     // A non-atomic inline has no block edge for an outside marker.
     if es.boxes[b].kind == BX_INLINE || s_kw(es, st, X_LIST_STYLE_POSITION) == W_INSIDE {
-        if es.mark_kind > 0 && sv(es, st, X_LIST_STYLE_IMAGE).k != CV_STR { mark_box(es, b, ms, es.mark_kind); return; }
+        if es.mark_kind != 0 {
+            mark_box(es, b, ms, es.mark_kind);
+            if es.mark_kind == MARK_IMAGE { bx_set_mst(es, es.boxes[b].last, st); }
+            return;
+        }
         // The marker is an isolated inline. Keep the suffix in the same
         // run so whitespace and bidi processing cannot absorb item text.
         let m = box_new(es, b, -1, ms, BX_INLINE);
@@ -1669,6 +1697,10 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     let n = x.node;
     let fs = s_fs(es, x.st);
     if x.ctl == CT_MARK {
+        if lb_mkind(es, x) == MARK_IMAGE {
+            let _pic, _tok, w, h = marker_picture(es, lb_mst(es, x), x.st);
+            return w + MARK_GAP * st_zoom(es, x.st), h;
+        }
         if lb_mkind(es, x) > 3 { return floor(fs * 0.66 * 64.0) / 64.0 + floor(fs * 0.4 * 64.0) / 64.0, 0.0; }
         let asc = face_asc(es, style_face(es, x.st), fs);
         return floor((floor(asc * 2.0 / 3.0) + 1.0) / 2.0) + 1.0 + fs, 0.0;
@@ -2897,7 +2929,9 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
                 lay(es, c, bw, -1.0, ch);
                 es.items.push(LItem { k: IT_ATOM, box: c, w: bw + m, wrap: wraps });
             }
-            es.il_ws = false;
+            // A drawn bullet already supplies its trailing space. Image
+            // markers are replaced content and keep a following space.
+            es.il_ws = es.boxes[c].ctl == CT_MARK && lb_mkind(es, es.boxes[c]) > 0;
         }
         c = es.boxes[c].next;
     }
@@ -2942,7 +2976,8 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         let ow = s_kw(es, st, X_OVERFLOW_WRAP);
         any_break = wrap && (wb == W_BREAK_ALL || wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
     }
-    if es.boxes[b].anon && es.boxes[b].parent >= 0 && es.boxes[es.boxes[b].parent].anon && lb_mst(es, es.boxes[es.boxes[b].parent]) >= 0 {
+    let marker = es.boxes[b].anon && es.boxes[b].parent >= 0 && es.boxes[es.boxes[b].parent].anon && lb_mst(es, es.boxes[es.boxes[b].parent]) >= 0;
+    if marker {
         ws = W_PRE; collapse = false; keep_nl = true; wrap = false;
         any_break = false; tt = W_NONE;
     }
@@ -3091,6 +3126,9 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         else { es.items.push(item); }
         es.il_ws = false;
     }
+    // Preserve the marker's own suffix while collapsing whitespace
+    // immediately following it in the list item.
+    if marker && s.len > 0 && is_css_space(es.units[s.start + s.len - 1] as i64) { es.il_ws = true; }
 }
 fn split_word(es: Es&, it: LItem) {
     let st = es.boxes[it.box].st;
@@ -3205,7 +3243,10 @@ fn kern_items(es: Es&, mark: i64) {
             last = -1;
             if it.n > 0 && it.tab == 0.0 { last = j; }
         }
-        else if (it.k == IT_OPEN || it.k == IT_CLOSE) && it.w == 0.0 { continue; }
+        else if (it.k == IT_OPEN || it.k == IT_CLOSE) && it.w == 0.0 {
+            // Generated markers shape independently of the adjacent text.
+            if es.boxes[it.box].anon && lb_mst(es, es.boxes[it.box]) >= 0 { last = -1; }
+        }
         else { last = -1; }
     }
 }
@@ -3533,6 +3574,10 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         // in quirks mode a box only counts for the text it has itself
         let quirky = (es.quirks || es.doc_limited) && !list_display(s_kw(es, st, X_DISPLAY));
         if quirky { a = 0.0; d = 0.0; }
+        if first && !blank && lb_mkind(es, es.boxes[b]) == MARK_IMAGE {
+            let _pic, _tok, _w, h = marker_picture(es, st, lb_mst(es, es.boxes[b]));
+            a = max(a, h);
+        }
         var sp_a = 0.0;      // what the spaces so far have it be
         var sp_d = 0.0;
         var lone = true;     // nothing there but a break

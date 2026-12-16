@@ -1703,6 +1703,33 @@ fn attr_num(es: Es&, n: i64, name: i64, d: f64) -> f64 {
     if v == v { return v; }
     return d;
 }
+fn marker_image_rect(es: Es&, b: i64) -> Rect, Pic, VTok {
+    let q = es.boxes[b];
+    let inside = q.ctl == CT_MARK;
+    let st = if inside { lb_mst(es, q) } else { q.st };
+    let ms = if inside { q.st } else { lb_mst(es, q) };
+    let pic, tok, w, h = marker_picture(es, st, ms);
+    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
+    let gap = MARK_GAP * st_zoom(es, st);
+    var x = if rtl { q.ax + q.w - w } else { q.ax };
+    var base = q.h;
+    if !inside {
+        x = if rtl { q.ax + q.w + gap } else { q.ax - w - gap };
+        base = lb_b0(es, q);
+        if base < 0.0 { base = lb_bt(es, q) + lb_pt(es, q) + face_asc(es, style_face(es, ms), s_fs(es, ms)); }
+    }
+    return Rect { x: x, y: q.ay + base - h, w: w, h: h }, pic, tok;
+}
+fn draw_marker_image(es: Es&, b: i64) {
+    let r, pic, tok = marker_image_rect(es, b);
+    if pic.k == 0 { return; }
+    let x = r0(dev_x(es, r.x));
+    let y = r0(dev_y(es, r.y));
+    let w = r.w * es.p_s;
+    let h = r.h * es.p_s;
+    let sh = Shape { x0: x, y0: y, x1: x + w, y1: y + h };
+    draw_tiles(es, es.boxes[b].st, pic, tok, sh, x, y, w, h, w, h, false, false, 0);
+}
 fn draw_marker(es: Es&, b: i64) {
     let q = es.boxes[b];
     if lb_marker(es, q) < 0 { return; }
@@ -1716,32 +1743,7 @@ fn draw_marker(es: Es&, b: i64) {
     let y = q.ay + base;
     set_clip(es, q.clip);
     let rtl = s_kw(es, q.st, X_DIRECTION) == W_RTL;
-    let iv = sv(es, q.st, X_LIST_STYLE_IMAGE);
-    if iv.k == CV_STR {
-        let mark = es.vt.len;
-        let t = es.strs[iv.s];
-        css_tokens(es, t.start, t.start + t.len);
-        if es.vt.len > mark {
-            let tok = es.vt[mark];
-            let pic = pic_of(es, tok);
-            if pic.k != 0 {
-                var pw = pic.w * es.p_s;
-                var ph = pic.h * es.p_s;
-                let dot = floor(face_asc(es, face, fs) / 2.0) * es.p_s;
-                if pw <= 0.0 { pw = dot; }
-                if ph <= 0.0 { ph = dot; }
-                var px = dev_x(es, q.ax) - pw - 7.0 * es.p_s;
-                if rtl { px = dev_x(es, q.ax + q.w) + 7.0 * es.p_s; }
-                let py = r0(dev_y(es, y) - ph);
-                px = r0(px);
-                let sh = Shape { x0: px, y0: py, x1: px + pw, y1: py + ph };
-                es.vt.resize(mark);
-                draw_tiles(es, st, pic, tok, sh, px, py, pw, ph, pw, ph, false, false, 0);
-                return;
-            }
-        }
-        es.vt.resize(mark);
-    }
+    if lb_mkind(es, q) == MARK_IMAGE { draw_marker_image(es, b); return; }
     if lb_mkind(es, q) > 0 {
         var x = q.ax - floor(face_asc(es, face, fs) * 2.0 / 3.0) - 8.0;
         if lb_mkind(es, q) > 3 { x = q.ax - fs * 0.66 - 8.0; }
@@ -2212,6 +2214,7 @@ recursive fn paint_item(es: Es&, d: DItem) {
         let rtl = s_kw(es, q.st, X_DIRECTION) == W_RTL;
         var x = q.ax;
         if rtl { x += q.w; }
+        if lb_mkind(es, q) == MARK_IMAGE { draw_marker_image(es, d.box); return; }
         draw_mark(es, q.st, lb_mkind(es, q), x, q.ay + q.h, rtl);
         return;
     }
