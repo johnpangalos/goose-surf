@@ -1319,6 +1319,27 @@ fn grid_self_reverse(es: const Es&, c: i64, rows: bool) -> bool {
     }
     return rtl;
 }
+// Baseline content alignment can grow padding only when self alignment
+// puts the relevant margin edge against the same edge of the grid area.
+// Compare physical edges in the layout axis, including opposite block flows.
+fn grid_content_edge(es: const Es&, c: i64, rows: bool, vertical: bool, how: i64, last: bool) -> bool {
+    let parent = es.boxes[c].parent;
+    let reverse = grid_reverse(es, c, rows);
+    let end = last != reverse;
+    let before = margin_auto(es, c, if rows { X_MARGIN_TOP } else { X_MARGIN_LEFT });
+    let after = margin_auto(es, c, if rows { X_MARGIN_BOTTOM } else { X_MARGIN_RIGHT });
+    // Auto margins override self alignment. Only the opposite margin
+    // can absorb free space without moving the participating edge.
+    if before || after { return if end { !after } else { !before }; }
+    if how == W_NORMAL || how == W_STRETCH { return !last; }
+    if last {
+        let safe = if rows != vertical { self_safe(es, parent, c, X_ALIGN_SELF, X_ALIGN_ITEMS) }
+            else { self_safe(es, parent, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) };
+        if safe { return false; }
+    }
+    let share = align_share(how, !rows && is_rtl(es, parent), reverse);
+    return share == (if end { 1.0 } else { 0.0 });
+}
 // The parent keeps the subgrid's projected items in document order
 // during sizing. The subgrid can report its measured baselines there
 // and use the offsets from the parent's alignment groups at placement.
@@ -1353,6 +1374,7 @@ recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64) {
             if !x0_b.anon && x0_b.kind == BX_BLOCK && rows != vertical_context(es, c) {
                 let cal = s_kw(es, x0_b.st, X_ALIGN_CONTENT);
                 if cal == W_BASELINE || cal == W_LAST_BASELINE {
+                    if !grid_content_edge(es, c, rows, vertical, al, cal == W_LAST_BASELINE) { continue; }
                     al = cal;
                     cbase = true;
                     if rows { es.gi[i].cbase_row = true; } else { es.gi[i].cbase_col = true; }

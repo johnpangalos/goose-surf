@@ -37,7 +37,34 @@ function positionedGridItems() {
     '#grid>div{display:grid;position:relative;grid:3px 14px 3px/2px 20px 2px;width:30px;height:25px;padding:2px 1px;border:1px solid}'+
     'i{position:absolute;grid-area:2/2/3/3}');
 }
+// These pairs have unequal baselines, but at least one item cannot
+// share the required margin edge. Neither item should grow to align them.
+function gridContentFallback() {
+  const rows = [];
+  for (const mode of ['horizontal-tb', 'vertical-lr', 'vertical-rl']) {
+    const horizontal = mode === 'horizontal-tb';
+    const tracks = horizontal ? '100px / 50px 50px' : '50px 50px / 100px';
+    const self = horizontal ? 'align-self:' : 'justify-self:';
+    for (const last of [false, true]) {
+      const base = 'writing-mode:'+mode+';align-content:'+(last ? 'last baseline' : 'baseline')+';';
+      const peer = self+(last ? 'self-end' : 'self-start');
+      const fallback = [
+        self+'center', self+(last ? 'self-start' : 'self-end'),
+        self+'safe self-end',
+        self+((mode === 'vertical-rl') !== last ? 'start' : 'end'),
+        'margin-block:auto', 'margin-block-'+(last ? 'end' : 'start')+':auto',
+      ];
+      for (const rule of [...fallback, peer]) {
+        rows.push('<div style="grid:'+tracks+'"><i style="'+base+rule+'">A</i>'+
+          '<i style="'+base+(rule === peer ? self+'center' : rule)+'">A</i></div>');
+      }
+    }
+  }
+  return build('display:block', rows.join(''),
+    '#grid>div{display:grid;width:100px;height:100px}i{font:20px/1 Arial}i+i{font-size:40px}');
+}
 const cases = [
+  ['content baseline fallback with different self alignment and auto margins', gridContentFallback()],
   ['safe and unsafe alignment in a positioned grid area', positionedGridItems()],
   ['self-start and self-end across 200 writing mode and direction combinations', gridSelfAlignment()],
   ['track boundaries in a multi-column grid', `<!doctype html>
