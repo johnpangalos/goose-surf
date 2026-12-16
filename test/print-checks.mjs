@@ -22,8 +22,8 @@ async function print(browser, file, name) {
   const prefix = join(out, name);
   try {
     let html = await readFile(file, 'utf8');
-    // Set dimensions directly so a missing @page implementation cannot
-    // silently switch the test to a different paper size.
+    // Keep an explicit-paper control. Each fixture declaring a size must
+    // reproduce every sheet with no dimensions or margins passed by CDP.
     let width = '8.5in', height = '11in', margin = '0.5in';
     if (/@page\s*\{\s*size:\s*5in 3in;\s*margin:\s*0\.5in;\s*\}/.test(html)) {
       width = '5in';
@@ -41,11 +41,23 @@ async function print(browser, file, name) {
     await page.evaluate(() => document.fonts.ready.then(() => true));
     await page.pdf({ path: prefix + '.pdf', width, height, printBackground: true,
       margin: { left: margin, right: margin, top: margin, bottom: margin } });
+    const sheets = await raster(name);
+    if (html.includes('@page')) {
+      await page.pdf({ path: prefix + '-css.pdf', preferCSSPageSize: true, printBackground: true });
+      const css = await raster(name + '-css');
+      if (sheets.length !== css.length || sheets.some((image, i) => !image.equals(css[i])))
+        throw Error('CSS page output differs from explicit paper for ' + file);
+    }
+    return sheets;
   } finally { await page.close(); }
+}
+
+async function raster(name) {
+  const prefix = join(out, name);
   execFileSync('pdftoppm', ['-r', '96', prefix + '.pdf', prefix]);
-  const images = (await readdir(out)).filter(f => f.startsWith(name + '-') && f.endsWith('.ppm'))
+  const images = (await readdir(out)).filter(f => f.startsWith(name + '-') && /^\d+\.ppm$/.test(f.slice(name.length + 1)))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-  if (!images.length) throw Error('No pages rendered for ' + file);
+  if (!images.length) throw Error('No pages rendered for ' + name);
   return Promise.all(images.map(f => readFile(join(out, f))));
 }
 

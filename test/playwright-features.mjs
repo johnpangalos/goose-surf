@@ -7313,6 +7313,44 @@ T.pdf = async ({ page }) => {
     assert.equal(await top(), 250);
   }
 };
+T.cssPaper = async ({ page, context }) => {
+  const geometry = data => {
+    const pdf = data.toString('latin1');
+    const box = pdf.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/);
+    return [Number(box[1]), Number(box[2]), Number(pdf.match(/\/Count\s+(\d+)/)[1])];
+  };
+  const dimensions = async (preferCSSPageSize = true) => geometry(await page.pdf({preferCSSPageSize}));
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 }
+    @media print {
+      @page { size: 5in 3in; margin: 0.5in !important }
+      @page { margin: 0; size: 4in portrait }
+      @page appendix { size: 2in }
+    }
+    @media screen { @page { size: letter } }
+    @media print and (min-width: 10000px) { @page { size: 6in } }
+  </style><div style="height:380px;background:red"></div>`);
+  assert.deepEqual(await dimensions(), [360,216,2]);
+  // Fixed Letter paper should preserve the CSS breaks.
+  assert.deepEqual(await dimensions(false), [792,612,2]);
+  await page.evaluate(() => document.querySelector('style').textContent =
+    ':root { --paper:400px; --gap:10% } @page { size:var(--paper); margin:0; margin-block-end:var(--gap) } body {margin:0}');
+  assert.deepEqual(await dimensions(), [300,300,2]);
+  // Direct CDP delivery and Playwright's streamed PDF must agree.
+  const session = await context.newCDPSession(page);
+  try {
+    const {data} = await session.send('Page.printToPDF', {preferCSSPageSize:true});
+    assert.deepEqual(geometry(Buffer.from(data, 'base64')), [300,300,2]);
+  } finally { await session.detach(); }
+  await page.evaluate(() => document.querySelector('style').textContent =
+    '@page { size: landscape letter; margin: 0 } body { margin: 0 }');
+  assert.deepEqual(await dimensions(), [792,612,1]);
+  await page.evaluate(() => document.querySelector('style').textContent =
+    '@page { size:5in 3in; margin:1.75in }');
+  assert.deepEqual(await dimensions(), [612,792,1]);
+  await page.evaluate(() => document.querySelector('style').remove());
+  assert.deepEqual(await dimensions(), [612,792,1]);
+};
 T.contexts = async ({ browser }) => {
   const a = await browser.newContext({ userAgent: 'My UA', viewport: { width: 300, height: 200 } });
   const b = await browser.newContext();

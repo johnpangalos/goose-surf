@@ -2600,6 +2600,11 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         if key >= 0 { css_property(es, intern(es, key), b + 1, e, media, layer); }
     } else if str_eq_ascii(es, name, "function") && parent < 0 {
         css_function(es, sp.pos, b, b + 1, e, media, layer);
+    } else if str_eq_ascii(es, name, "page") && parent < 0 && css_skip(es, sp.pos, b) == b {
+        // Only unqualified rules apply to every sheet. Keep the body on
+        // the cached stylesheet so media and layers resolve at print time.
+        let body = css_text(es, b + 1, e);
+        es.named_rules.push(CssNamedRule { name: -1, body: body, media: media, layer: layer, page: true });
     } else if str_eq_ascii(es, name, "font-face") {
         es.css_fonts.push(CssFontRule { offset: p0, layer: layer, media: media });
     } else if str_eq_ascii(es, name, "counter-style") {
@@ -4446,6 +4451,7 @@ fn css_named_rules(es: Es&) {
     es.named_at.clear();
     for i in es.named_use.len {
         let f = es.named_rules[es.named_use[i]];
+        if f.page { continue; }
         let l = css_layer_at(es, f.layer);
         if f.try_rule {
             let troot = if i < es.named_roots.len { es.named_roots[i] } else { -1 };

@@ -543,7 +543,7 @@ struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false
 struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
 // A mention of a layer, under a media condition.
 struct CssLayerUse { layer: i64, media: i64 }
-struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false, try_rule: bool = false }
+struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false, try_rule: bool = false, page: bool = false }
 // A counter: its name and value, whether it counts down.
 struct Counter { name: i64, n: i64, rev: bool, local: bool = false }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
@@ -1187,7 +1187,7 @@ root struct Es {
     over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
     css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
     rule_cand: i64[>..] = [],
-    named_use: i64[>..] = [],      // active keyframes, counter styles and position-try rules
+    named_use: i64[>..] = [],      // active keyframes, counter styles, page and position-try rules
     named_roots: i64[>..] = [],    // tree root of each active named rule
     css_seq: i64 = 0,
     named_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of each active named rule

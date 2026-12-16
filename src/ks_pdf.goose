@@ -258,24 +258,185 @@ fn pdf_font(o: u8[>..]&, i: i64) {
     else if i < 8 { if v == 0 { o.append("Times-Roman"); } else if v == 1 { o.append("Times-Bold"); } else if v == 2 { o.append("Times-Italic"); } else { o.append("Times-BoldItalic"); } }
     else { if v == 0 { o.append("Courier"); } else if v == 1 { o.append("Courier-Bold"); } else if v == 2 { o.append("Courier-Oblique"); } else { o.append("Courier-BoldOblique"); } }
 }
+// The page box is in CSS px until fitting it to the output paper. Margin
+// percentages depend on the winning size, even if it was declared later.
+struct PdfStyle {
+    width: f64, height: f64, rotate: i64 = 0,
+    margins: CVal[4], priority: i64[6],
+}
+fn pdf_paper_name(es: const Es&, name: i64) -> f64, f64 {
+    let mm = 96.0 / 25.4;
+    if str_eq_ascii(es, name, "a5") { return 148.0 * mm, 210.0 * mm; }
+    if str_eq_ascii(es, name, "a4") { return 210.0 * mm, 297.0 * mm; }
+    if str_eq_ascii(es, name, "a3") { return 297.0 * mm, 420.0 * mm; }
+    if str_eq_ascii(es, name, "b5") { return 176.0 * mm, 250.0 * mm; }
+    if str_eq_ascii(es, name, "b4") { return 250.0 * mm, 353.0 * mm; }
+    if str_eq_ascii(es, name, "jis-b5") { return 182.0 * mm, 257.0 * mm; }
+    if str_eq_ascii(es, name, "jis-b4") { return 257.0 * mm, 364.0 * mm; }
+    if str_eq_ascii(es, name, "letter") { return 816.0, 1056.0; }
+    if str_eq_ascii(es, name, "legal") { return 816.0, 1344.0; }
+    if str_eq_ascii(es, name, "ledger") { return 1056.0, 1632.0; }
+    return 0.0, 0.0;
+}
+fn pdf_size(es: Es&, m: i64, n: i64, pw: f64, ph: f64) -> f64, f64 {
+    if n < 1 || n > 2 { return 0.0, 0.0; }
+    let a = es.vt[m];
+    if a.t != VT_IDENT {
+        let w, wok = css_media_num(es, m, 1, FK_LEN);
+        let h, hok = css_media_num(es, m + n - 1, 1, FK_LEN);
+        if wok && hok { return w, h; }
+        return 0.0, 0.0;
+    }
+    if n == 1 && (a.s == W_AUTO || a.s == W_INITIAL || a.s == W_UNSET) { return pw, ph; }
+    var direction: i64 = 0;
+    var sheet: i64 = -1;
+    for i in m..m + n {
+        let t = es.vt[i];
+        if t.t != VT_IDENT { return 0.0, 0.0; }
+        if str_eq_ascii(es, t.s, "portrait") || str_eq_ascii(es, t.s, "landscape") {
+            if direction != 0 { return 0.0, 0.0; }
+            direction = if str_eq_ascii(es, t.s, "landscape") { 1 } else { -1 };
+        } else {
+            if sheet >= 0 { return 0.0, 0.0; }
+            sheet = t.s;
+        }
+    }
+    if sheet < 0 {
+        if direction > 0 { return max(pw, ph), min(pw, ph); }
+        return min(pw, ph), max(pw, ph);
+    }
+    let w, h = pdf_paper_name(es, sheet);
+    if direction > 0 { return h, w; }
+    return w, h;
+}
+fn pdf_descriptor(es: Es&, page: PdfStyle&, key: i64, m: i64, n: i64, rank: i64, pw: f64, ph: f64) {
+    if n < 1 || n > 2 { return; }
+    if str_eq_ascii(es, key, "size") {
+        if rank < page.priority[4] { return; }
+        let w, h = pdf_size(es, m, n, pw, ph);
+        if w >= 1.0 && h >= 1.0 && w <= 1000000.0 && h <= 1000000.0 {
+            page.width = w; page.height = h; page.priority[4] = rank;
+        }
+        return;
+    }
+    if str_eq_ascii(es, key, "page-orientation") {
+        if n != 1 || es.vt[m].t != VT_IDENT || rank < page.priority[5] { return; }
+        let s = es.vt[m].s;
+        if str_eq_ascii(es, s, "rotate-left") { page.rotate = 270; }
+        else if str_eq_ascii(es, s, "rotate-right") { page.rotate = 90; }
+        else if str_eq_ascii(es, s, "upright") { page.rotate = 0; }
+        else { return; }
+        page.priority[5] = rank;
+        return;
+    }
+}
+// Reuse the normal cascade's margin expansion, including logical edges.
+// Size and orientation are retained as descriptors rather than longhands.
+fn pdf_apply(es: Es&, page: PdfStyle&, d: CssDecl, layer: i64, pw: f64, ph: f64) {
+    let rank = if d.imp { 10000 - layer } else { 1 + layer };
+    if d.prop == -4 && (str_eq_ascii(es, d.name, "size") || str_eq_ascii(es, d.name, "page-orientation")) {
+        let v = es.strs[d.v.s];
+        let m = es.vt.len;
+        css_tokens(es, v.start, v.start + v.len);
+        pdf_descriptor(es, page, d.name, m, es.vt.len - m, rank, pw, ph);
+        es.vt.resize(m);
+    } else if d.prop >= X_MARGIN_TOP && d.prop <= X_MARGIN_LEFT {
+        let edge = (if es.root_st >= 0 { decl_prop(es, es.root_st, d) } else { d.prop as i64 }) - X_MARGIN_TOP;
+        if rank >= page.priority[edge] {
+            page.margins[edge] = d.v;
+            page.priority[edge] = rank;
+        }
+    }
+}
+fn pdf_style(es: Es&, pw: f64, ph: f64) -> PdfStyle {
+    var page = PdfStyle { width: pw, height: ph, margins: [CVal {}; 4], priority: [0; 6] };
+    for i in es.named_use.len {
+        let rule = es.named_rules[es.named_use[i]];
+        if !rule.page || es.named_roots[i] != es.doc { continue; }
+        let layer = css_layer_at(es, rule.layer);
+        let range = css_inline(es, rule.body);
+        let start = range / 65536;
+        for j in start..start + range % 65536 {
+            let d = es.decls[j];
+            if d.prop != -3 { pdf_apply(es, page, d, layer, pw, ph); continue; }
+            if es.root_st < 0 { continue; }
+            let old = es.sub_node;
+            es.sub_node = es.styles[es.root_st].node;
+            let resolved = css_subst_decl(es, d, es.styles[es.root_st].vars);
+            es.sub_node = old;
+            if resolved < 0 { continue; }
+            let v = es.strs[resolved];
+            let mark = es.decls.len;
+            css_decl(es, d.name, v.start, v.start + v.len, d.imp);
+            for k in mark..es.decls.len { pdf_apply(es, page, es.decls[k], layer, pw, ph); }
+            es.decls.resize(mark);
+        }
+    }
+    return page;
+}
+fn pdf_margin(es: Es&, page: const PdfStyle&, side: i64, fallback: f64) -> f64 {
+    if page.priority[side] == 0 { return fallback; }
+    let v = page.margins[side];
+    let basis = if side % 2 == 0 { page.height } else { page.width };
+    if v.k == CV_DIM && v.s == U_PCT { return basis * v.a / 100.0; }
+    es.cx_st = -1; es.cx_node = -1; es.cx_lh = -1; es.cx_zoom = 1.0;
+    if v.k == CV_CALC { return css_calc(es, v.s, 16.0, basis); }
+    if v.k == CV_DIM { return css_abs_px(es, v.a, v.s, 16.0); }
+    return 0.0;
+}
+
 recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
-    var pw = param_num(es, p, "paperWidth", 8.5) * 72.0;
-    var ph = param_num(es, p, "paperHeight", 11.0) * 72.0;
-    let land = param(es, p, "landscape");
-    if truthy(es, land) { let t = pw; pw = ph; ph = t; }
-    let ml = param_num(es, p, "marginLeft", 0.4) * 72.0;
-    let mr = param_num(es, p, "marginRight", 0.4) * 72.0;
-    let mt = param_num(es, p, "marginTop", 0.4) * 72.0;
-    let mb = param_num(es, p, "marginBottom", 0.4) * 72.0;
-    let k = 0.75 * param_num(es, p, "scale", 1.0);
-    let bgv = param(es, p, "printBackground");
-    let bg = truthy(es, bgv);
-    let w = (pw - ml - mr) / k;
-    let h = (ph - mt - mb) / k;
-    if w < 1.0 || h < 1.0 { reply_error(es, id, "invalid print parameters: content area is empty"); return; }
+    var paper_w = param_num(es, p, "paperWidth", 8.5) * 96.0;
+    var paper_h = param_num(es, p, "paperHeight", 11.0) * 96.0;
+    if truthy(es, param(es, p, "landscape")) { let t = paper_w; paper_w = paper_h; paper_h = t; }
+    let scale = param_num(es, p, "scale", 1.0);
+    if scale <= 0.0 || paper_w <= 0.0 || paper_h <= 0.0 { reply_error(es, id, "invalid print dimensions"); return; }
+    let bg = truthy(es, param(es, p, "printBackground"));
+    let prefer = truthy(es, param(es, p, "preferCSSPageSize"));
     let vw = es.vw; let vh = es.vh; let sx = es.doc_sx; let sy = es.doc_sy; let pr = es.print;
-    es.vw = w; es.vh = h; es.doc_sx = 0.0; es.doc_sy = 0.0; es.print = true;
+    // Evaluate print-media rules against the requested paper before using
+    // the resulting page area as the containing block for pagination.
+    es.print = true; es.vw = paper_w; es.vh = paper_h;
     dom_touch(es);
+    style_update(es);
+    var page = pdf_style(es, paper_w, paper_h);
+    let default_l = param_num(es, p, "marginLeft", 0.4) * 96.0;
+    let default_r = param_num(es, p, "marginRight", 0.4) * 96.0;
+    let default_t = param_num(es, p, "marginTop", 0.4) * 96.0;
+    let default_b = param_num(es, p, "marginBottom", 0.4) * 96.0;
+    var left = pdf_margin(es, page, 3, default_l);
+    var right = pdf_margin(es, page, 1, default_r);
+    var top_margin = pdf_margin(es, page, 0, default_t);
+    var bottom = pdf_margin(es, page, 2, default_b);
+    // If CSS leaves no printable area, Chromium retries with the
+    // requested paper and margins. Reject unusable API settings below.
+    if page.width <= left + right || page.height <= top_margin + bottom {
+        page.width = paper_w; page.height = paper_h; page.rotate = 0;
+        left = default_l; right = default_r; top_margin = default_t; bottom = default_b;
+    }
+    let w = (page.width - left - right) / scale;
+    let h = (page.height - top_margin - bottom) / scale;
+    if w < 1.0 || h < 1.0 {
+        es.vw = vw; es.vh = vh; es.print = pr;
+        dom_touch(es);
+        reply_error(es, id, "invalid print parameters: content area is empty");
+        return;
+    }
+    // With fixed output paper, preserve CSS page breaks. Centre a smaller
+    // sheet or shrink an oversized one uniformly, matching print preview.
+    if prefer { paper_w = page.width; paper_h = page.height; }
+    else if (paper_w > paper_h) != (page.width > page.height) {
+        let t = paper_w; paper_w = paper_h; paper_h = t;
+    }
+    let fit = min(1.0, min(paper_w / page.width, paper_h / page.height));
+    let pw = paper_w * 0.75; let ph = paper_h * 0.75;
+    let k = 0.75 * scale * fit;
+    let ml = 0.75 * ((paper_w - page.width * fit) * 0.5 + left * fit);
+    let inset = (paper_h - page.height * fit) * 0.5;
+    let mt = 0.75 * (inset + top_margin * fit);
+    let mb = 0.75 * (inset + bottom * fit);
+    if es.vw != w || es.vh != h { es.vw = w; es.vh = h; dom_touch(es); }
+    es.doc_sx = 0.0; es.doc_sy = 0.0;
     es.page_min_h = 0.0;
     es.paginating = true;
     display_list(es);
@@ -301,7 +462,9 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
         o.append("<</Type/Page/Parent 2 0 R/Resources 3 0 R/MediaBox[0 0 ");
         pdf_num(es, o, pw);
         pdf_num(es, o, ph);
-        o.append("]/Contents ");
+        o.append("]");
+        if page.rotate != 0 { o.append("/Rotate "); push_int(o, page.rotate); }
+        o.append("/Contents ");
         push_int(o, 5 + i * 2);
         o.append(" 0 R>>\nendobj\n");
         var c: u8[>..] = [];
