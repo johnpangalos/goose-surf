@@ -25,9 +25,9 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `df71a01` passed **2,764 of 2,808** selected web
+The source build at `6080d40` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
-`5d0757a`. Four files started passing since `7795303` and none stopped
+`df71a01`. Four files started passing since `7795303` and none stopped
 passing. The [case list](docs/rendering-checks.tsv) maps each
 remaining case to its GitHub issue.
 
@@ -125,8 +125,12 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `df71a01` each passed all 299 Playwright
-feature checks, including [page selectors](#printed-pages),
+The native and Node hosts at `6080d40` each passed 298 of 299 Playwright
+feature checks on the first run. On both hosts, `compressionStreaming`
+exceeded 15 seconds. The native retry also timed out. Isolated retries
+on four less busy CPUs passed with the original timeout in 10.3 seconds
+on native and 10.7 seconds on Node. Both hosts passed
+[page selectors](#printed-pages),
 [permission controls](#permission-controls),
 [worker waits](#worker-waits) and [nested frames](#nested-frames-and-document-domains).
 All 28 rendering suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
@@ -488,6 +492,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `abdf146` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `5d0757a` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `df71a01` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `6080d40` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -504,9 +509,11 @@ half-inch margins, or 400 px square paper with zero margins.
 When a fixture declares its own paper size, the diagnostic prints it
 again with `preferCSSPageSize: true` and no API dimensions or margins.
 In both browsers, all 62 page images from 24 CSS-sized PDFs matched
-their own explicit-paper controls byte for byte. Goose also reproduced
-all 83 page images from its previous explicit-paper run. The `cssPaper`
-feature check covers direct and streamed output, CSS variables in
+their own explicit-paper controls byte for byte. Goose reproduced 75 of
+the 83 explicit-paper rasters from `a8b5ddf`. The eight changed rasters cover the two
+`not-at-page-edges` pairs. Each kept an exact match to its reference
+and reduced the sum of absolute grayscale differences against Chromium.
+The `cssPaper` feature check covers direct and streamed output, CSS variables in
 print rules, fixed paper and recovery after invalid margins.
 
 #### Named pages and paper sizes
@@ -551,54 +558,61 @@ This includes the 80 above. It serves the original files over loopback
 with their fonts, images and child documents. Four pairs require a
 pixel or page-count difference. The others require an exact match.
 
-| WPT paper, 96 dpi | Goose `5d0757a` | Goose `df71a01` | Chromium 159 |
-|---|---:|---:|---:|
-| All 180 pairs | 130 | 165 | 135 |
-| Fixed positioning | 0/14 | 13/14 | 13/14 |
-| Page boxes | 1/12 | 11/12 | 8/12 |
-| Margins and inherited values | 7/14 | 14/14 | 14/14 |
-| Monolithic overflow | 23/31 | 24/31 | 6/31 |
-| Independent content checks | 0/11 | 2/11 | 11/11 |
+| WPT paper, 96 dpi | Goose `5d0757a` | Goose `df71a01` | Goose `6080d40` | Chromium 159 |
+|---|---:|---:|---:|---:|
+| All 180 pairs | 130 | 165 | 169 | 135 |
+| Fixed positioning | 0/14 | 13/14 | 13/14 | 13/14 |
+| Page boxes | 1/12 | 11/12 | 11/12 | 8/12 |
+| Margins and inherited values | 7/14 | 14/14 | 14/14 | 14/14 |
+| Monolithic overflow | 23/31 | 24/31 | 26/31 | 6/31 |
+| Print media queries | 0/3 | 0/3 | 1/3 | 3/3 |
+| Independent content checks | 0/11 | 2/11 | 9/11 | 11/11 |
 
-All 130 previous passes held. Both paper setups kept every result in the
+All 165 previous passes held. Both paper setups kept every result in the
 original 80 pairs. All 337 Goose PDFs in the expanded run passed
 `qpdf --check`. The table compares each browser to its own references.
 The numbers do not measure pixel equality between browsers.
 
-Fixed content now repeats on each sheet unless a local ancestor establishes
+Fixed content repeats on each sheet unless a local ancestor establishes
 its containing block. Floats stop affecting later fragments at the break.
 The PDF writer paints page backgrounds, borders, padding and outlines,
 uses opacity for translucent colors and rotates sideways text runs.
 Axis-aligned canvas gradients use up to 1,024 bands per sheet.
 
-**15 pairs still fail**. Seven cover overflow, three cover media queries,
-two include frames, and the rest cover page images, a dotted border and
-the positioned block described above. For `page-box-005` only the first
-sheet differed, by at most one level per RGB channel in Goose and two in
-Chromium. It still counts as a failure.
+The [content checks](test/print-content.mjs) caught six pairs that matched
+because both PDFs omitted artwork. All six now show the artwork. The
+green PNG in `page-background-image-print.html` also matches its reference.
+A dash in the case list means there was no independent content check.
 
-Six pairs matched despite missing artwork. The
-[content checks](test/print-content.mjs) look directly at the rendered
-pixels and extracted text. They found the following differences.
+- Print-only URLs load before PDF generation. The screen painter draws
+  images and [masks](https://github.com/mewhhaha/goose-surf/issues/57)
+  in tiles up to 512 × 512 CSS pixels. The PDF stores transparency separately
+  and can reuse artwork across pages. The 98 px wide repeating background
+  in `page-background-003` matched all 49,000 source pixels across two sheets.
+- The [print checks](test/print-checks.mjs) also verify transparency, seams,
+  selectable text, background suppression and screen styles after printing.
+  At 1× and 2× scale, both browsers used the requested printable area for
+  media queries even when CSS selected a different paper size.
+- Oversized downloaded glyphs now paint on both sides of a page break.
+  Closing contours explicitly removed a one-pixel seam on the 96 dpi
+  rasters in `monolithic-overflow-024` and `025`.
 
-- Both halves of `page-background-001`, `002`, `003` and `005` omit the
-  cat image in Goose. The green rectangle in
-  `background-image-only-for-print.html` is also missing from both PDFs.
-- In `fixedpos-009`, the [mask](https://github.com/mewhhaha/goose-surf/issues/57)
-  leaves a solid 36 × 36 px square instead of a pencil.
-- Both frame cases omit the child's text. The green page background
-  image is missing in `page-background-image-print.html`. Those three
-  cases already fail the reference comparisons.
+**11 pairs still fail**. Five involve overflow, including three tables
+with repeated headers or footers. Four involve frames, including two
+media-query cases. Both independent frame checks still miss the child's
+text. A frame screenshot could restore visible pixels but would lose
+text selection. Composing the child's print commands in the parent
+would keep text selectable and requires sharing PDF resources across
+documents.
 
-The repeating footer and translucent red gradient over blue passed in
-both browsers. The case list records the content results separately.
-A dash means there was no independent content check for that pair.
+The other two failures are the positioned block described above and
+`page-box-005`. On the latter, only the first sheet differed, by at most
+one level per RGB channel in Goose and two in Chromium. Both differences
+still count as failures.
 
-Embedding decoded images in the PDF could address six of the nine
-content failures. This would add a second path for image placement and
-clipping. Sharing more of the screen painter would take a larger change
-but could also handle masks and frame contents. Any raster fallback
-should preserve selectable text elsewhere on the page.
+Chromium also missed six of the 11 pairs. The five that Chromium passed
+are `media-queries-002`, `media-queries-003`, `monolithic-overflow-023`,
+`monolithic-overflow-031` and `remote-origin-iframe`.
 
 Use the native build, pinned WPT checkout, Playwright and Poppler's
 `pdftoppm` and `pdftotext`. Omit `CHROMIUM` to check Goose alone. Each page rule run
@@ -1644,9 +1658,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `df71a01` the scripted 500-row page took **13.12 ms** and
-**25.86 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `6080d40` the scripted 500-row page took **15.31 ms** and
+**26.41 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -1745,13 +1759,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `df71a01` was measured on 2026-12-16.
+Goose Surf `6080d40` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 3.0 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 12.7 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.16 ms | 4.01 ms | 30.75 MiB |
+| Goose Surf | 179 | 60.05 | 18.98 ms | 5.46 ms | 31.11 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1787,16 +1801,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `df71a01` includes the engine, native host,
+for each browser. Goose Surf `6080d40` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.05 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.20 | 298.49 | 275.45 |
-| With service libraries too | 84.34 | 298.49 | 275.45 |
+| Browser runtime | 13.08 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.23 | 298.49 | 275.45 |
+| With service libraries too | 84.37 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
