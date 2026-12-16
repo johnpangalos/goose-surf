@@ -11,6 +11,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const deps = process.env.KITESURF_TEST_DEPS ?? join(process.env.HOME,'.cache/kitesurf-goose-deps');
 const {chromium} = createRequire(deps + '/')('playwright-core');
+const node = process.argv.includes('--node');
 const rounds = Number(process.env.ROUNDS ?? 40);
 assert(Number.isSafeInteger(rounds) && rounds > 0);
 const script = `
@@ -66,12 +67,35 @@ try {
   if (process.argv.includes('--chromium')) {
     browser = await chromium.launch({executablePath:process.env.CHROMIUM});
   } else {
-    host = spawn(process.env.KS_HOST || 'out/ks-serve',['--port','0'],{stdio:['ignore','pipe','inherit']});
+    const args = [...(node ? ['host/ks-serve.mjs'] : []),'--port','0'];
+    host = spawn(node ? process.execPath : process.env.KS_HOST || 'out/ks-serve',args,{stdio:['ignore','pipe','inherit']});
     const [data] = await once(host.stdout,'data',{signal:AbortSignal.timeout(10000)});
     browser = await chromium.connectOverCDP(/ws:\S+/.exec(String(data))[0]);
   }
   const ctx = await browser.newContext();
-  baseline = await checkpoint('empty');
+  // Node starts the persistent engine parent lazily on the first page.
+  if (node) await checkpoint('empty',0);
+  baseline = node ? 1 : await checkpoint('empty');
+  const owner = await ctx.newPage();
+  await owner.goto(origin);
+  await checkpoint('owner',baseline+1);
+  for (const timeout of ['Infinity','100000']) {
+    await owner.evaluate(timeout => new Promise((resolve,reject) => {
+      const source = `
+        const memory = new WebAssembly.Memory({shared:true, initial:1, maximum:1});
+        postMessage('ready');
+        postMessage(Atomics.wait(new Int32Array(memory.buffer),0,0,${timeout}));`;
+      const url = URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+      const worker = window.waiting = new Worker(url);
+      worker.onmessage = e => { window.lastReply = e.data; URL.revokeObjectURL(url); resolve(); };
+      worker.onerror = e => reject(new Error(e.message));
+    }),timeout);
+    await checkpoint('waiting '+timeout,baseline+2);
+    assert.equal(await owner.evaluate(() => { waiting.terminate(); return lastReply; }),'ready');
+    await checkpoint('terminated '+timeout,baseline+1);
+  }
+  await owner.close();
+  await checkpoint('owner closed',baseline);
   for (let i=0;i<rounds;i++) {
     const url = origin + '/page' + i + '/';
     const page = await ctx.newPage();

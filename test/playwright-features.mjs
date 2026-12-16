@@ -5025,6 +5025,41 @@ T.sharedWorkers = async ({page,context}) => {
     })),['team',2,2,8]);
   } finally { await tab.close(); }
 };
+T.workerAtomics = async ({page}) => {
+  await page.goto(base + '/local-worker/');
+  const result = await page.evaluate(async () => {
+    const buffer = new WebAssembly.Memory({shared:true, initial:1, maximum:1}).buffer;
+    let main;
+    try { Atomics.wait(new Int32Array(buffer), 0, 0, 0); } catch (e) { main = e.name; }
+    const src = URL.createObjectURL(new Blob([`
+      const memory = new WebAssembly.Memory({shared:true, initial:1, maximum:1});
+      const a = new Int32Array(memory.buffer, 4, 2);
+      let ran = false;
+      setTimeout(() => { ran = true; }, 0);
+      const mismatch = Atomics.wait(a, 0, 1, 1000);
+      const immediate = Atomics.wait(a, 0, 0, -1);
+      const start = performance.now();
+      const waited = Atomics.wait(a, 1, 2 ** 32, 30);
+      const elapsed = performance.now() - start;
+      const sync = !ran;
+      Object.defineProperty(a, 'byteOffset', {value:0});
+      const pending = Atomics.waitAsync(a, 1, 0, 500);
+      const sent = Atomics.notify(new Int32Array(memory.buffer), 2);
+      pending.value.then(reply => postMessage({mismatch, immediate, waited, elapsed, sync, sent, reply}));
+    `], {type:'text/javascript'}));
+    const worker = new Worker(src);
+    try {
+      return await new Promise((resolve,reject) => {
+        worker.onmessage = e => resolve({main, ...e.data});
+        worker.onerror = e => reject(new Error(e.message));
+      });
+    } finally { worker.terminate(); URL.revokeObjectURL(src); }
+  });
+  const {elapsed, ...values} = result;
+  assert.deepEqual(values, {main:'TypeError', mismatch:'not-equal', immediate:'timed-out',
+    waited:'timed-out', sync:true, sent:1, reply:'ok'});
+  assert.ok(elapsed >= 25, '30 ms worker wait ended after ' + elapsed + ' ms');
+};
 T.workerObjectURLs = async ({page}) => {
   await page.goto(base + '/local-worker/');
   const bytes = await page.evaluate(async () => {

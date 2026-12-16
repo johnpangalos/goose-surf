@@ -24,6 +24,7 @@ export class Worker {
   #waiting = new Set(); // sessions that have not let the script run yet
   #script = null;
   #closed = false;
+  #waitTimer;
   #sockets = new Sockets();
   #streams = new Map();
   #debuggers = new Set();
@@ -140,6 +141,23 @@ export class Worker {
     else if (m.dialog) this.#engine.answerDialog(false, '');
   }
   async #answer(o) {
+    if (o.what === 'atomicsWait') {
+      // Shared buffers are currently local to one engine. No other agent
+      // can notify this wait, so only timeout or termination can end it.
+      // Hold the worker's synchronous reply without blocking the host.
+      if (o.timeout === null) return;
+      const sleep = remaining => {
+        const delay = Math.min(remaining, 2 ** 31 - 1);
+        this.#waitTimer = setTimeout(() => {
+          if (this.#closed) return;
+          if (remaining > delay) return sleep(remaining - delay);
+          this.#waitTimer = undefined;
+          this.#engine.answerDialog(true, JSON.stringify('timed-out'));
+        }, delay);
+      };
+      sleep(Math.ceil(o.timeout));
+      return;
+    }
     const load = () => answer(this.#frame.page.network, this.#frame, o);
     const r = this.#service && o.what === 'load' && o.kind === 'worker'
       ? await this.#service.importScript(o.url,load) : await load();
@@ -159,6 +177,7 @@ export class Worker {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    clearTimeout(this.#waitTimer);
     if (this.#paused) this.#resumeDebugger();
     for (const child of [...this.workers.values()]) child.close();
     this.workers.clear();

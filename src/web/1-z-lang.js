@@ -273,7 +273,7 @@ adds(G.Math, {
 
 // -- Atomics, over memory that no one else has
 (() => {
-  const { Int32Array, BigInt64Array, RangeError } = G, Atomics = {};
+  const { BigInt64Array, RangeError } = G, Atomics = {};
   const KINDS = ['Int8Array', 'Uint8Array', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'BigInt64Array', 'BigUint64Array'].map(k => G[k]).filter(Boolean);
   const at = (a, i) => { if (!KINDS.some(K => a instanceof K)) throw new TypeError('[object Array] is not an integer typed array.'); const n = Number(i), k = n !== n ? 0 : Math.trunc(n); if (k < 0 || k >= a.length) throw new RangeError('Invalid atomic access index'); return k; };
   const big = a => /^Big/.test(a[Symbol.toStringTag]);
@@ -281,52 +281,64 @@ adds(G.Math, {
   const change = f => (a, i, v) => { const k = at(a, i), x = value(a, v), was = a[k]; a[k] = f(was, x); return was; };
   for (const [k, f] of [['add', (x, y) => x + y], ['sub', (x, y) => x - y], ['and', (x, y) => x & y], ['or', (x, y) => x | y], ['xor', (x, y) => x ^ y], ['exchange', (x, y) => y]]) { const g = change(f); hide(Atomics, k, { [k](a, i, v) { return g(a, i, v); } }[k]); }
   const waiters = new WeakMap();
-  const waitCheck = (a, i) => {
-    if (!(a instanceof Int32Array || (BigInt64Array && a instanceof BigInt64Array))) throw new TypeError('[object Array] is not an int32 or BigInt64 typed array.');
-    if (!(a.buffer instanceof G.SharedArrayBuffer)) throw new TypeError('Atomics.wait requires a SharedArrayBuffer');
-    return at(a, i);
+  // Key waits by the actual byte location, even when two views have
+  // different offsets or a subclass overrides the public accessors.
+  const waitLocation = (a, i, notify = false) => {
+    const kind = $.typedInfo(a, 0);
+    if ((kind !== 5 && kind !== 9) || $.typedInfo(a, 5)) throw new TypeError('Expected an Int32Array or BigInt64Array');
+    const buffer = $.typedInfo(a, 1);
+    if (!notify && !$.bufferInfo(buffer, 1)) throw new TypeError('Atomics.wait requires a SharedArrayBuffer');
+    const length = $.typedInfo(a, 3), k = Math.trunc(+i) || 0;
+    if (k < 0 || k >= length) throw new RangeError('Invalid atomic access index');
+    const size = kind === 5 ? 4 : 8;
+    return {buffer, k, size, byteOff: $.typedInfo(a, 2) + k * size};
   };
-  const waitTimeout = t => { if (t === undefined) return Infinity; const n = Number(t); return n !== n ? Infinity : Math.max(0, n); };
+  const waitTimeout = t => { const n = +t; return n !== n ? Infinity : Math.max(0, n); };
+  const waitValue = (size, v) => {
+    if (size === 4) return v | 0;
+    const word = new BigInt64Array(1);
+    word[0] = v;
+    return word[0];
+  };
   adds(Atomics, {
     compareExchange(a, i, was, v) { const k = at(a, i), t = new a.constructor(1); t[0] = value(a, was); const x = value(a, v), old = a[k]; if (old === t[0]) a[k] = x; return old; },
     isLockFree(n) { return [1, 2, 4, 8].includes(Math.trunc(Number(n))); },
     load(a, i) { return a[at(a, i)]; },
     store(a, i, v) { const k = at(a, i), x = value(a, v); a[k] = x; return x; },
     notify(a, i, count = Infinity) {
-      if (!(a instanceof Int32Array || (BigInt64Array && a instanceof BigInt64Array))) throw new TypeError('[object Array] is not an int32 or BigInt64 typed array.');
-      const k = at(a, i);
-      const c = count === undefined ? Infinity : Math.max(0, Math.trunc(Number(count)) || 0);
-      if (!(a.buffer instanceof G.SharedArrayBuffer) || c <= 0) return 0;
-      const byByte = waiters.get(a.buffer);
-      const byteOff = a.byteOffset + k * a.BYTES_PER_ELEMENT;
+      const {buffer, byteOff} = waitLocation(a, i, true);
+      const c = Math.max(0, Math.trunc(+count) || 0);
+      if (!$.bufferInfo(buffer, 1) || c <= 0) return 0;
+      const byByte = waiters.get(buffer);
       const q = byByte?.get(byteOff);
       if (!q || !q.length) return 0;
       let woken = 0;
       while (woken < c && q.length) {
         const w = q.shift();
-        if (w.timer) G.clearTimeout(w.timer);
+        if (w.timer !== null) G.clearTimeout(w.timer);
         w.resolve('ok');
         woken++;
       }
+      if (!q.length) byByte.delete(byteOff);
       return woken;
     },
     wait(a, i, expected, timeout) {
-      const k = waitCheck(a, i);
-      const exp = value(a, expected);
+      const {k, size} = waitLocation(a, i);
+      const exp = waitValue(size, expected);
       const t = waitTimeout(timeout);
-      if (!K.worker) throw new TypeError('Atomics.wait cannot be called in this context');
+      if (!K.WorkerGlobalScope || K.inServiceWorker) throw new TypeError('Atomics.wait cannot be called in this context');
       if (a[k] !== exp) return 'not-equal';
-      return 'timed-out';
+      if (t === 0) return 'timed-out';
+      return K.ask('atomicsWait', {timeout: t === Infinity ? null : t});
     },
     waitAsync(a, i, expected, timeout) {
-      const k = waitCheck(a, i);
-      const exp = value(a, expected);
+      const {buffer, byteOff, k, size} = waitLocation(a, i);
+      const exp = waitValue(size, expected);
       const t = waitTimeout(timeout);
       if (a[k] !== exp) return { async: false, value: 'not-equal' };
       if (t === 0) return { async: false, value: 'timed-out' };
-      let byByte = waiters.get(a.buffer);
-      if (!byByte) { byByte = new Map(); waiters.set(a.buffer, byByte); }
-      const byteOff = a.byteOffset + k * a.BYTES_PER_ELEMENT;
+      let byByte = waiters.get(buffer);
+      if (!byByte) { byByte = new Map(); waiters.set(buffer, byByte); }
       let q = byByte.get(byteOff);
       if (!q) { q = []; byByte.set(byteOff, q); }
       let entry;
@@ -335,7 +347,11 @@ adds(G.Math, {
         if (Number.isFinite(t)) {
           entry.timer = G.setTimeout(() => {
             const idx = q.indexOf(entry);
-            if (idx >= 0) { q.splice(idx, 1); resolve('timed-out'); }
+            if (idx >= 0) {
+              q.splice(idx, 1);
+              if (!q.length) byByte.delete(byteOff);
+              resolve('timed-out');
+            }
           }, t);
         }
         q.push(entry);
