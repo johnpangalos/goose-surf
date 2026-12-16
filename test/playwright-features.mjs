@@ -6619,6 +6619,31 @@ T.violationReports = async ({page,context}) => {
     assert.equal(received.length, 0);
   } finally { await first.detach(); await other.detach(); }
 };
+T.platformExceptionDiagnostics = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('Runtime.enable');
+    for (const [body, expected] of [
+      ['throw new DOMException({toString() { return "read " + ++window.reads; }})', 'DOMException: read 1'],
+      ['return Promise.reject(new DOMException("cancelled", "AbortError"))', 'AbortError: cancelled'],
+      ['const e = new DOMException("old", "Custom"); Object.defineProperty(e, "message", {value:"new"}); throw e', 'Custom: new'],
+      [`class Child extends DOMException { get message() { window.inheritedRead = true; } }
+        throw new Child("hidden", "Custom")`, 'Custom'],
+      [`const e = new DOMException("hidden", "Custom");
+        Object.defineProperty(e, "message", {get() { window.observed = true; }}); throw e`, 'Custom'],
+    ]) {
+      const {exceptionDetails} = await c.send('Runtime.evaluate', {
+        expression: `(() => { window.reads = 0; ${body} })()`, awaitPromise: true,
+      });
+      assert.equal(exceptionDetails.exception.subtype, 'error');
+      assert.equal(exceptionDetails.exception.description.split('\n')[0], expected);
+    }
+    assert.deepEqual(await page.evaluate(() => [!!window.observed, Object.hasOwn(new DOMException(), 'message')]), [false, false]);
+    // Chromium 159 evaluates the subclass getter. Goose inspection must
+    // leave inherited page accessors alone as well as own accessors.
+    if (!real) assert.equal(await page.evaluate(() => !!window.inheritedRead), false);
+  } finally { await c.detach(); }
+};
 T.consoleDiagnostics = async ({page,context}) => {
   const c = await context.newCDPSession(page);
   const logs = [], exceptions = [];

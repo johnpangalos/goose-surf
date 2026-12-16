@@ -1212,6 +1212,29 @@ fn own_text(es: Es&, o: i64, key: i64) -> i64 {
     if p < 0 || (es.props[p].flags & PF_ACCESSOR) != 0 || pv_k(es.props[p].v) != VK_STR { return -1; }
     return pv_r(es.props[p].v);
 }
+// DOMException exposes its text through Web IDL getters. Follow shadowing
+// descriptors, but only read the private record for a known built-in getter.
+fn error_text(es: Es&, o: i64, key: i64) -> i64 {
+    let slot = es.hidden_syms.get(atom(es, "exception"));
+    if !slot { return own_text(es, o, key); }
+    let record = own_prop(es, o, key_sym(slot));
+    if record < 0 || pv_k(es.props[record].v) != VK_OBJ { return own_text(es, o, key); }
+    var obj = o;
+    while obj >= 0 && es.objs[obj].cls != OC_PROXY {
+        let p = own_prop(es, obj, key);
+        if p >= 0 {
+            if (es.props[p].flags & PF_ACCESSOR) == 0 { return own_text(es, obj, key); }
+            let getter = es.accessors[prop_access(es.props[p])].getter;
+            let marker = es.hidden_syms.get(atom(es, "exception field"));
+            if getter < 0 || !marker { return -1; }
+            let field = own_text(es, getter, key_sym(marker));
+            if field < 0 { return -1; }
+            return own_text(es, pv_r(es.props[record].v), intern(es, field));
+        }
+        obj = es.objs[obj].proto;
+    }
+    return -1;
+}
 // Debugger frames come from the captured trace, never a user-supplied stack.
 fn debug_stack(es: Es&, o: i64) -> i64 {
     let trace = es.objs[o].pv;
@@ -1232,9 +1255,9 @@ recursive fn out_description(es: Es&, o: i64) {
     if c == OC_ERROR {
         // CDP formats the current name and message, then appends just the
         // frame lines. Never invoke a user-installed stack getter.
-        let name = own_text(es, o, A_NAME);
-        let nm = if name >= 0 && es.strs[name].len > 0 { name } else { ctor_name(es, o) };
-        let msg = own_text(es, o, A_MESSAGE);
+        let name = error_text(es, o, A_NAME);
+        let nm = if name >= 0 && es.strs[name].len > 0 && !str_eq_ascii(es, name, "Error") { name } else { ctor_name(es, o) };
+        let msg = error_text(es, o, A_MESSAGE);
         var stack: i64 = -1;
         if own_prop(es, o, A_STACK) >= 0 { stack = own_text(es, o, A_STACK); }
         else if es.objs[o].a != 1 { stack = debug_stack(es, o); }

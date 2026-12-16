@@ -74,17 +74,21 @@ const DOMEX = $.symbol('exception');
 const DOMException = (() => {
   const D = function DOMException(message = '', name = 'Error') {
     if (!new.target) throw new TypeError("Failed to construct 'DOMException': Please use the 'new' operator");
-    const e = new Error(str(message));
+    message = str(message);
+    const e = new Error(message);
     delete e.message;
     Object.setPrototypeOf(e, new.target.prototype);
-    hide(e, DOMEX, { message: str(message), name: str(name) });
+    hide(e, DOMEX, { message, name: str(name) });
     return e;
   };
   D.prototype = Object.create(Error.prototype, { constructor: { value: D, writable: true, configurable: true } });
   Object.defineProperty(D, 'prototype', { writable: false });
   Object.defineProperty(D, 'length', { value: 0, configurable: true });
   const of = t => { if (!t || !t[DOMEX]) throw new TypeError('Illegal invocation'); return t[DOMEX]; };
-  getters(D.prototype, { name() { return of(this).name; }, message() { return of(this).message; }, code() { return CODES[of(this).name] || 0; } });
+  const fields = { name() { return of(this).name; }, message() { return of(this).message; }, code() { return CODES[of(this).name] || 0; } };
+  // The inspector can read these two slots without calling a getter.
+  for (const k of ['name', 'message']) hide(fields[k], $.symbol('exception field'), k);
+  getters(D.prototype, fields);
   return D;
 })();
 tag(DOMException, 'DOMException');
