@@ -1,0 +1,8 @@
+path	Goose	Chromium 159	Goose reference	Chromium 159 reference
+/css/css-text/overflow-wrap/overflow-wrap-normal-keep-all-001.html	文文文文文文文文	文文文文文文文文	文|文|文|文|文|文|文|文	文|文|文|文|文|文|文|文
+/css/css-text/word-break/word-break-break-all-inline-007.tentative.html	aaaaaaa|bbbbbb|b|cccccc	aaaaaaab|bbbbbb|cccccc	aaaaaaa|bbbbbb|bcccccc	aaaaaaa|bbbbbb|bcccccc
+/css/css-text/word-break/word-break-keep-all-001.html	彼は、|「往復切符|（普通席）|は、|1,250円です。」|と言った。	彼は、|「往復切符|（普通席）|は、|1,250円です。」|と言った。	彼は、|「往復切符（普通席）は、|1,250円です。」と言った。	彼は、|「往復切符（普通席）は、|1,250円です。」と言った。
+/css/css-text/word-break/word-break-keep-all-002.html	그는|"|왕복|표|(일반석)|는|1,250원입니다."|라고|말했다.	그는|"왕복|표|(일반석)|는|1,250원입니다."라고|말했다.	그는|"왕복|표(일반석)는|1,250원입니다."라고|말했다.	그는|"왕복|표(일반석)는|1,250원입니다."라고|말했다.
+/css/css-text/word-break/word-break-normal-km-000.html	ភាសាខ្មែរ|ភាសាខ្មែរ|ភាសាខ្មែរ	ភាសាខ្មែរភាសាខ្មែរ|ភាសាខ្មែរ	ភាសាខ្មែរភាសាខ្មែរ|ភាសាខ្មែរ	ភាសាខ្មែរភាសាខ្មែរ|ភាសាខ្មែរ
+/css/css-text/word-break/word-break-normal-lo-000.html	ພາສາລາວພາສາ|ລາວພາສາລາວ	ພາສາລາວພາສາ|ລາວພາສາລາວ	ພາສາລາວພາສາລາວ|ພາສາ|ລາວ	ພາສາລາວພາສາລາວ|ພາສາ|ລາວ
+/css/css-text/word-break/word-break-normal-tdd-000.html	ᥖᥭᥰᥖᥬᥳᥑᥨᥒᥰ	ᥖᥭᥰᥖᥬᥳᥑᥨᥒᥰ	ᥖᥭᥰᥖᥬᥳ|ᥑᥨᥒᥰ	ᥖᥭᥰᥖᥬᥳ|ᥑᥨᥒᥰ
