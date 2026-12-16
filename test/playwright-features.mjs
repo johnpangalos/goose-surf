@@ -8890,6 +8890,41 @@ T.framesetLayout = async ({page}) => {
     [[397,297], [397,297], [800,297]]);
 };
 
+T.permissionControls = async ({page,context}) => {
+  await page.goto(base + '/two');
+  await page.setContent(`<!doctype html>
+    <style>geolocation,usermedia,install{font-size:16px}</style>
+    <geolocation><button id=fallback>Fallback</button></geolocation>
+    <usermedia type=camera></usermedia><install></install>`);
+  const ax = await context.newCDPSession(page);
+  try {
+    await page.waitForFunction(() => document.querySelector('geolocation').isValid);
+    const {nodes} = await ax.send('Accessibility.getFullAXTree');
+    assert.deepEqual(nodes.filter(n => n.role.value === 'button').map(n => n.name.value),
+      ['Use location','Use microphone and camera','Install']);
+    const result = await page.evaluate(async () => {
+      const geo = document.querySelector('geolocation'), media = document.querySelector('usermedia');
+      const box = geo.getBoundingClientRect();
+      const label = [geo.innerText, geo.textContent, geo.firstElementChild.getClientRects().length];
+      geo.style.cssText = 'background-image:linear-gradient(red, red)!important;letter-spacing:1em;font-size:20px;';
+      const css = getComputedStyle(geo);
+      const styled = [css.backgroundImage, css.letterSpacing, geo.getBoundingClientRect().width > box.width];
+      const invalid = new Promise(resolve => {
+        geo.onvalidationstatuschange = () => { if (!geo.isValid) resolve(geo.invalidReason); };
+      });
+      geo.style.display = 'inline';
+      let error;
+      try { media.setConstraints({audio:true}); } catch (e) { error = e.name; }
+      return {label,styled,invalid:await invalid,error,width:box.width,height:box.height};
+    });
+    assert.deepEqual(result.label, ['', 'Fallback', 0]);
+    assert.deepEqual(result.styled, ['none', '4px', true]);
+    assert.equal(result.invalid, 'style_invalid');
+    assert.equal(result.error, 'TypeError');
+    assert.ok(result.width > 100 && result.height > 30);
+  } finally { await ax.detach(); }
+};
+
 T.accessibleRelationships = async ({page, context}) => {
   await page.setContent(`<style>button::before{content:"Save "}button::after{content:"!"}</style>
     <div style="display:flex"><button style="order:2">report</button><button>copy</button></div>
@@ -9853,6 +9888,9 @@ T.optionalPlatformApis = async ({ page }) => {
     const perm = await navigator.permissions.query({ name: 'geolocation' });
     const workerUrl = URL.createObjectURL(new Blob([`postMessage({
       hasGeo: 'geolocation' in navigator,
+      hasGeoEl: 'HTMLGeolocationElement' in self,
+      hasUserMediaEl: 'HTMLUserMediaElement' in self,
+      hasInstallEl: 'HTMLInstallElement' in self,
       hasVendor: 'vendor' in navigator,
       hasPerms: 'permissions' in navigator,
       hasML: 'ml' in navigator,
@@ -9871,6 +9909,7 @@ T.optionalPlatformApis = async ({ page }) => {
       hasML: 'ml' in navigator,
       hasGeoEl: 'HTMLGeolocationElement' in window,
       hasUserMediaEl: 'HTMLUserMediaElement' in window,
+      hasInstallEl: 'HTMLInstallElement' in window,
       worker,
     };
   });
@@ -9878,13 +9917,15 @@ T.optionalPlatformApis = async ({ page }) => {
   assert.equal(res.worker.hasGeo, false);
   assert.equal(res.worker.hasVendor, false);
   assert.equal(res.worker.hasPerms, true);
+  for (const key of ['hasGeoEl', 'hasUserMediaEl', 'hasInstallEl']) {
+    assert.equal(res[key], true, key);
+    assert.equal(res.worker[key], false, key + ' in worker');
+  }
   if (!real) {
     assert.deepEqual(res.geoErr, { code: 1, denied: true });
     assert.equal(res.hasPayment, false);
     assert.equal(res.hasWebAuthn, false);
     assert.equal(res.hasML, false);
-    assert.equal(res.hasGeoEl, false);
-    assert.equal(res.hasUserMediaEl, false);
     assert.equal(res.worker.hasML, false);
     assert.equal(res.worker.hasPayment, false);
     assert.equal(res.worker.hasWebAuthn, false);

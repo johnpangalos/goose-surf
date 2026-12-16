@@ -293,7 +293,7 @@ K.defaultTabIndex = n => {
   const ns = $.ns(n), t = $.name(n);
   if (ns === 1 || ns === 2) return t === 'a' ? 0 : -1;
   if (ns !== 0) return -1;
-  if (['a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea'].includes(t) || isFirstSummary(n)) return 0;
+  if (['a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea'].includes(t) || isFirstSummary(n) || isPermissionTag(t)) return 0;
   return -1;
 };
 K.naturallyFocusable = n => {
@@ -303,7 +303,7 @@ K.naturallyFocusable = n => {
   if (t === 'input') return lc($.attr(n, 'type') || '') !== 'hidden';
   if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null;
   if (t === 'summary') return isFirstSummary(n);
-  return ['button', 'select', 'textarea', 'iframe'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false');
+  return isPermissionTag(t) || ['button', 'select', 'textarea', 'iframe'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false');
 };
 // Does it have a box, or, if its display is contents, does what it's in?
 const focusShown = n => {
@@ -471,7 +471,7 @@ const hasActivation = n => {
   if (t === 'input') return n.type === 'checkbox' || n.type === 'radio' || n.type === 'submit' || n.type === 'image' || n.type === 'reset' || n.type === 'file' || $.attr(n, 'popovertarget') !== null;
   if (t === 'button') return n.type === 'submit' || n.type === 'reset' || $.attr(n, 'popovertarget') !== null || $.attr(n, 'commandfor') !== null;
   if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null;
-  if (t === 'label') return true;
+  if (t === 'label' || isPermissionTag(t)) return true;
   if (t === 'summary') { const d = $.parent(n); return !!d && $.name(d) === 'details' && $.ns(d) === 0 && $.kids(d, true).find(c => $.name(c) === 'summary' && $.ns(c) === 0) === n; }
   return false;
 };
@@ -547,6 +547,9 @@ K.click = (target, ev, trusted) => {
   if (!send()) return false;
   t = $.name(a) === 'input' || $.name(a) === 'button' ? a.type : '';
   switch ($.name(a)) {
+    case 'geolocation': case 'usermedia':
+      if (trusted) K.requestFeature(a);
+      break;
     case 'a': case 'area': {
       if (richHost(a)) return true;
       const href = resolved($.attr(a, 'href') ?? $.attr(a, 'xlink:href'));

@@ -35,6 +35,7 @@ const BX_COL: i64 = 11;     // table column or group of them
 const CT_IMG: i64 = 1; const CT_TEXT: i64 = 2; const CT_CHECK: i64 = 3; const CT_RADIO: i64 = 4;
 const CT_SELECT: i64 = 5; const CT_AREA: i64 = 6; const CT_BUTTON: i64 = 7; const CT_PROGRESS: i64 = 8;
 const CT_RANGE: i64 = 9; const CT_OTHER: i64 = 10; const CT_FILE: i64 = 11; const CT_COLOR: i64 = 12; const CT_MARK: i64 = 13;
+const CT_PERMISSION: i64 = 14;
 
 const IT_WORD: i64 = 1; const IT_SPACE: i64 = 2; const IT_ATOM: i64 = 3; const IT_OPEN: i64 = 4;
 const IT_CLOSE: i64 = 5; const IT_BR: i64 = 6; const IT_FLOAT: i64 = 7; const IT_ABS: i64 = 8; const IT_WBR: i64 = 9;
@@ -809,7 +810,11 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
         // nothing is left of what isn't made of boxes
         if d.ns == 0 && (d.name == A_BR || d.name == A_IMG || control_kind(es, c) > 0) { return; }
     }
-    if disp == W_CONTENTS && pb >= 0 { build_children(es, c, pb, st); return; }
+    let permission = d.ns == 0 && permission_control(d.name);
+    if disp == W_CONTENTS && pb >= 0 {
+        if !permission { build_children(es, c, pb, st); }
+        return;
+    }
     if d.ns == 0 && d.name == A_BR {
         let b = box_new(es, pb, c, st, BX_BR);
         es.boxes[b].inl = true;
@@ -900,6 +905,7 @@ fn html_dimension(es: Es&, n: i64, attr: i64, fallback: i64) -> f64 {
 fn control_kind(es: Es&, n: i64) -> i64 {
     let d = es.nodes[n];
     if d.ns != 0 { return 0; }
+    if permission_control(d.name) { return CT_PERMISSION; }
     if d.name == A_IMG { return CT_IMG; }
     if d.name == A_INPUT_TAG {
         if input_type_is(es, n, "checkbox") { return CT_CHECK; }
@@ -1453,6 +1459,11 @@ recursive fn width_prop(es: Es&, b: i64, p: i64, cbw: f64) -> f64 {
     if es.boxes[b].anon { return -1.0; }
     let st = es.boxes[b].st;
     let v = sv(es, st, p);
+    if es.boxes[b].ctl == CT_PERMISSION && (p == X_MIN_WIDTH || p == X_MAX_WIDTH) {
+        let w = permission_width(es, es.boxes[b].node, st);
+        let limit = if v.k == CV_LEN { s_len(es, st, p, cbw) } else if p == X_MIN_WIDTH { w } else { 3.0 * w };
+        return hedge(es, b) + min(3.0 * w, max(w, limit));
+    }
     if v.k == CV_SIZE { return sized_width(es, b, p, v, cbw); }
     if s_auto(es, st, p) { return -1.0; }
     if s_pct(es, st, p) && cbw < 0.0 { return -1.0; }
@@ -1640,7 +1651,7 @@ fn physical_size(es: Es&, b: i64) -> f64, f64 {
     let z = st_zoom(es, es.boxes[b].st);
     let c = es.boxes[b].ctl;
     // what is measured by its text is as big as that already
-    if z == 1.0 || c == CT_MARK || c == CT_TEXT || c == CT_AREA || c == CT_BUTTON || c == CT_SELECT || c == CT_FILE { return w, h; }
+    if z == 1.0 || c == CT_MARK || c == CT_TEXT || c == CT_AREA || c == CT_BUTTON || c == CT_PERMISSION || c == CT_SELECT || c == CT_FILE { return w, h; }
     return w * z, h * z;
 }
 fn natural_own(es: Es&, b: i64) -> f64, f64 {
@@ -1687,6 +1698,7 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         return ceil_f(cols * average_char(es, face, fs)) + 15.0, rows * line_height(es, x.st);
     }
     if x.ctl == CT_CHECK || x.ctl == CT_RADIO { return 13.0, 13.0; }
+    if x.ctl == CT_PERMISSION { return permission_width(es, n, x.st), permission_icon_size(es, x.st); }
     if x.ctl == CT_BUTTON { return text_advance(es, x.st, button_label(es, n)), lh; }
     if x.ctl == CT_SELECT {
         let tall = face_asc(es, face, fs) + face_desc(es, face, fs);
@@ -1756,6 +1768,30 @@ fn svg_ratio(es: Es&, n: i64) -> f64 {
         if vr > 0.0 { return vr; }
     }
     return svg_ratio_of(es, n);
+}
+// Browser controls render their own label in place of the author's
+// children. Keep natural sizing, width limits and paint on the same metrics.
+fn permission_label(es: Es&, n: i64) -> i64 {
+    let name = es.nodes[n].name;
+    if name == A_GEOLOCATION { return atom(es, "Use location"); }
+    if name == A_USERMEDIA { return atom(es, "Use microphone and camera"); }
+    return atom(es, "Install");
+}
+fn permission_icon_size(es: const Es&, st: i64) -> f64 {
+    return floor(s_fs(es, st) * 1.3 * 64.0) / 64.0;
+}
+fn permission_width(es: Es&, n: i64, st: i64) -> f64 {
+    let text = text_advance(es, st, permission_label(es, n));
+    let spaces: f64 = if es.nodes[n].name == A_USERMEDIA { 3.0 } else if es.nodes[n].name == A_GEOLOCATION { 1.0 } else { 0.0 };
+    return text + spaces * s_len(es, st, X_WORD_SPACING, 0.0) + permission_icon_size(es, st) + 5.0 * st_zoom(es, st);
+}
+fn permission_offsets(es: Es&, b: i64, left: f64, available: f64) -> f64, f64 {
+    let q = es.boxes[b];
+    let size = permission_icon_size(es, q.st);
+    let width = permission_width(es, q.node, q.st);
+    let x = left + max(0.0, (available - width) / 2.0);
+    if is_rtl(es, b) { return x + width - size, x; }
+    return x, x + size + 5.0 * st_zoom(es, q.st);
 }
 fn button_label(es: Es&, n: i64) -> i64 {
     let v = attr_get(es, n, A_VALUE_ATTR);
@@ -2553,7 +2589,7 @@ fn replaced_baseline(es: Es&, b: i64) {
     if x.ctl == CT_CHECK || x.ctl == CT_RADIO { bx_set_b0(es, b, x.h); bx_set_b1(es, b, x.h); return; }
     if x.ctl == CT_RANGE { bx_set_b0(es, b, x.h); bx_set_b1(es, b, x.h); return; }
     if x.ctl == CT_COLOR { bx_set_b0(es, b, x.h - 6.0); bx_set_b1(es, b, x.h - 6.0); return; }
-    if x.ctl == CT_TEXT || x.ctl == CT_BUTTON || x.ctl == CT_SELECT || x.ctl == CT_FILE {
+    if x.ctl == CT_TEXT || x.ctl == CT_BUTTON || x.ctl == CT_PERMISSION || x.ctl == CT_SELECT || x.ctl == CT_FILE {
         let f = style_face(es, x.st);
         let fs = s_fs(es, x.st);
         let a = face_asc(es, f, fs);

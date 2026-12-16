@@ -7,6 +7,7 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
     $.style(n, 'display') === 'none' || $.style(n, 'visibility') === 'hidden';
   const children = n => {
     if ($.kind(n) === 1) {
+      if (isPermissionTag($.name(n)) && $.ns(n) === 0) return [];
       const shadow = $.shadow(n, false);
       if (shadow) return $.kids(shadow, false);
       if ($.name(n) === 'slot') return n.assignedNodes({flatten:true});
@@ -38,6 +39,7 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
   const roleOf = (n, tag) => {
     const explicit = clean(attr(n, 'role')).split(' ')[0];
     if (explicit) return explicit === 'presentation' ? 'none' : explicit;
+    if (isPermissionTag(tag) && $.ns(n) === 0) return 'button';
     if (tag === 'td') {
       for (let p = n.parentElement; p; p = p.parentElement) {
         const role = attr(p, 'role');
@@ -67,6 +69,8 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
   const nameOf = (n, tag, role) => {
     const label = refs(n, 'aria-labelledby') || clean(attr(n, 'aria-label'));
     if (label) return label;
+    if (isPermissionTag(tag) && $.ns(n) === 0)
+      return tag === 'geolocation' ? 'Use location' : tag === 'usermedia' ? 'Use microphone and camera' : 'Install';
     if (tag === 'g' || tag === 'svg') {
       const title = svgTitle(n);
       if (title) return clean(text(title, true));

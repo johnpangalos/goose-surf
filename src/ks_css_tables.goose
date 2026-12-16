@@ -238,6 +238,7 @@ var W_INLINE_GRID: i64 = -1;
 var W_GRID_LANES: i64 = -1;
 var W_INLINE_GRID_LANES: i64 = -1;
 var W_RUBY: i64 = -1;
+var W_BLOCK_RUBY: i64 = -1;
 var W_RUBY_TEXT: i64 = -1;
 var W_TABLE: i64 = -1;
 var W_INLINE_TABLE: i64 = -1;
@@ -410,6 +411,7 @@ fn css_keywords(es: Es&) {
     W_GRID_LANES = atom(es, "grid-lanes");
     W_INLINE_GRID_LANES = atom(es, "inline-grid-lanes");
     W_RUBY = atom(es, "ruby");
+    W_BLOCK_RUBY = atom(es, "block ruby");
     W_RUBY_TEXT = atom(es, "ruby-text");
     W_TABLE = atom(es, "table");
     W_INLINE_TABLE = atom(es, "inline-table");

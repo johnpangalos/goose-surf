@@ -17,7 +17,7 @@ K.settled = () => {
   try { settledFrames(); } finally { resetTimeline(); }
   if (scrollDirty) flushHistoryScroll();
   if (K.syncGL) K.syncGL();
-  if ((!K.lastMouse && !K.anchoring && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames())) || !G.document) return;
+  if ((!K.lastMouse && !K.anchoring && !permissionControls.size && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames())) || !G.document) return;
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.
   const version = $.renderVersion(true);
@@ -810,6 +810,7 @@ K.frame = () => {
   if (sizeWatchers.size && (inFrame || !K.rafOn)) tellSizes();
   if (sightWatchers.size) lookAtSight();
   K.syncFrameSights?.();
+  if (permissionControls.size) K.checkPermissionControls();
   K.snapCheck?.();
   if (K.lastMouse) K.rehit();
   if (K.anchoring) {

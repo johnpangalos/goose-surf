@@ -3436,7 +3436,7 @@ fn inner_flush(es: Es&, t: InnerT&) {
 fn inner_ignored(es: const Es&, n: i64) -> bool {
     let d = es.nodes[n];
     if d.kind != NK_ELEMENT || d.ns != 0 { return false; }
-    return d.name == A_TEXTAREA || d.name == A_INPUT_TAG || d.name == A_IFRAME || d.name == A_VIDEO || d.name == A_CANVAS || d.name == A_IMG || d.name == A_OBJECT || str_eq_ascii(es, d.name, "audio") || (es.hp_scripting && str_eq_ascii(es, d.name, "noscript"));
+    return permission_control(d.name) || d.name == A_TEXTAREA || d.name == A_INPUT_TAG || d.name == A_IFRAME || d.name == A_VIDEO || d.name == A_CANVAS || d.name == A_IMG || d.name == A_OBJECT || str_eq_ascii(es, d.name, "audio") || (es.hp_scripting && str_eq_ascii(es, d.name, "noscript"));
 }
 fn inner_is_turkic(es: const Es&, n: i64, a_lang: i64, a_xml: i64) -> bool {
     var cur = n;
@@ -3796,6 +3796,28 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
     }
     if (p == X_GRID_TEMPLATE_COLUMNS || p == X_GRID_TEMPLATE_ROWS) && b >= 0 && !pseudo && bx_grid(es, b) >= 0 { return grid_resolved(es, b, p == X_GRID_TEMPLATE_ROWS); }
     let v = sv(es, st, p);
+    if !pseudo && (p == X_MIN_HEIGHT || p == X_MAX_HEIGHT || p == X_MIN_WIDTH || p == X_MAX_WIDTH) &&
+       es.nodes[n].ns == 0 && permission_control(es.nodes[n].name) {
+        if (p == X_MIN_HEIGHT || p == X_MAX_HEIGHT) && v.k == CV_LEN && v.s == 2 {
+            let u = es.units.len;
+            units_ascii(es, "calc("); units_num(es, v.a / z); units_ascii(es, "px)");
+            return str_from_tail(es, u);
+        }
+        if p == X_MIN_WIDTH || p == X_MAX_WIDTH {
+            let u = es.units.len;
+            units_ascii(es, "calc-size(fit-content, ");
+            if v.k == CV_LEN {
+                if p == X_MIN_WIDTH { units_ascii(es, "clamp(1 * size, "); }
+                else { units_ascii(es, "min(3 * size, "); }
+                units_add(es, css_value_text(es, st, p));
+                if p == X_MIN_WIDTH { units_ascii(es, ", 3 * size)"); }
+                else { units_ascii(es, ")"); }
+            } else if p == X_MIN_WIDTH { units_ascii(es, "1 * size"); }
+            else { units_ascii(es, "3 * size"); }
+            units_ascii(es, ")");
+            return str_from_tail(es, u);
+        }
+    }
     if v.k == CV_ANCHOR && b >= 0 && !pseudo && (p == X_MIN_WIDTH || p == X_MAX_WIDTH || p == X_MIN_HEIGHT || p == X_MAX_HEIGHT) {
         let cb = anchor_box_cb(es, b);
         let rtl_cb = if cb >= 0 { is_rtl(es, cb) } else { false };

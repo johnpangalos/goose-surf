@@ -115,6 +115,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("th{text-align:center}\n");
     b.append("col{display:table-column}\n");
     b.append("colgroup{display:table-column-group}\n");
+    b.append("geolocation,usermedia,install{display:inline-block;vertical-align:middle;background-color:buttonface;color:buttontext;border:1px solid;border-radius:3px;padding:8px 16px;cursor:pointer}\n");
     b.append("input,textarea,select,button,meter,progress{appearance:auto}input[type=hidden i]{appearance:none}\n");
     b.append("input,textarea,select,button{font:13.3333px sans-serif;margin:0;display:inline-block;color:fieldtext;letter-spacing:normal;word-spacing:normal;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;cursor:default}\n");
     b.append("input,textarea{background-color:field;border:2px inset #767676;padding:1px 2px;cursor:text}\n");
@@ -1464,7 +1465,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
         if t.t != VT_IDENT { return -1; }
         if (t.s == W_BLOCK || t.s == W_INLINE) && out < 0 { out = t.s; }
         else if t.s == W_LIST_ITEM && !item { item = true; }
-        else if (t.s == W_FLEX || t.s == W_GRID || t.s == W_GRID_LANES || t.s == W_TABLE || t.s == W_FLOW_ROOT || str_eq_ascii(es, t.s, "flow") || str_eq_ascii(es, t.s, "math")) && ins < 0 { ins = t.s; }
+        else if (t.s == W_FLEX || t.s == W_GRID || t.s == W_GRID_LANES || t.s == W_TABLE || t.s == W_RUBY || t.s == W_FLOW_ROOT || str_eq_ascii(es, t.s, "flow") || str_eq_ascii(es, t.s, "math")) && ins < 0 { ins = t.s; }
         else { return -1; }
     }
     if item {
@@ -1472,6 +1473,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
         if out == W_INLINE { return if ins == W_FLOW_ROOT { W_INLINE_ROOT_LIST } else { W_INLINE_LIST }; }
         return if ins == W_FLOW_ROOT { W_ROOT_LIST } else { W_LIST_ITEM };
     }
+    if ins == W_RUBY { return if out == W_BLOCK { W_BLOCK_RUBY } else { W_RUBY }; }
     if out == W_INLINE {
         if ins == W_FLEX { return W_INLINE_FLEX; }
         if ins == W_GRID { return W_INLINE_GRID; }
@@ -8557,7 +8559,56 @@ fn style_spaces(es: Es&, st: i64) {
     es.cvals[es.styles[st].values + X_WRAP] = cv_kw(W_AUTO);
     es.cvals[es.styles[st].values + X_COLLAPSE] = cv_kw(W_AUTO);
 }
+// These controls display a browser-owned label. Apply the bounds after
+// resolving inherited values and relative units, before layout and paint.
+fn permission_style(es: Es&, st: i64) {
+    let at = es.styles[st].values;
+    let fs = s_fs(es, st);
+    if s_num(es, st, X_FONT_WEIGHT, 400.0) < 200.0 {
+        es.cvals[at + X_FONT_WEIGHT] = CVal { k: CV_NUM, a: 200.0 };
+    }
+    if s_kw(es, st, X_FONT_STYLE) != W_ITALIC { es.cvals[at + X_FONT_STYLE] = cv_kw(W_NORMAL); }
+    let letter = sv(es, st, X_LETTER_SPACING);
+    if letter.k == CV_LEN { es.cvals[at + X_LETTER_SPACING] = cv_px(min(0.2 * fs, max(-0.05 * fs, letter.a))); }
+    let word = s_len(es, st, X_WORD_SPACING, 0.0);
+    es.cvals[at + X_WORD_SPACING] = cv_px(min(0.5 * fs, max(0.0, word)));
+    let shadow = sv(es, st, X_BOX_SHADOW);
+    if shadow.k == CV_STR {
+        let q = es.strs[shadow.s];
+        let start = es.vt.len;
+        css_tokens(es, q.start, q.start + q.len);
+        for i in start..es.vt.len {
+            if es.vt[i].t == VT_IDENT && es.vt[i].s == W_INSET { es.cvals[at + X_BOX_SHADOW] = cv_kw(W_NONE); break; }
+        }
+        es.vt.resize(start);
+    }
+    for p in [X_BACKGROUND_IMAGE, X_FILTER, X_BACKDROP_FILTER, X_CLIP_PATH, X_TRANSFORM,
+              X_CONTENT_VISIBILITY, X_POINTER_EVENTS, X_OPACITY, X_CONTAIN, X_CONTAINER_NAME, X_CONTAINER_TYPE, X_CONTENT] {
+        es.cvals[at + p] = es.css_init[p];
+    }
+    for p in X_MASK_IMAGE..X_MASK_MODE + 1 { es.cvals[at + p] = es.css_init[p]; }
+    for p in X_CORNER_TOP_LEFT_SHAPE..X_CORNER_BOTTOM_LEFT_SHAPE + 1 { es.cvals[at + p] = es.css_init[p]; }
+    for p in X_BORDER_IMAGE_SOURCE..X_BORDER_IMAGE_REPEAT + 1 { es.cvals[at + p] = es.css_init[p]; }
+    es.cvals[at + X_CURSOR] = cv_kw(atom(es, "pointer"));
+    // Mirror padding from the start side. An explicit size replaces padding
+    // on that axis, so it cannot hide or displace the label.
+    let x = if s_auto(es, st, X_WIDTH) { min(fs * 5.0, s_len(es, st, X_PADDING_LEFT, 0.0)) } else { 0.0 };
+    let y = if s_auto(es, st, X_HEIGHT) { min(fs, s_len(es, st, X_PADDING_TOP, 0.0)) } else { 0.0 };
+    es.cvals[at + X_PADDING_LEFT] = cv_px(x);
+    es.cvals[at + X_PADDING_RIGHT] = cv_px(x);
+    es.cvals[at + X_PADDING_TOP] = cv_px(y);
+    es.cvals[at + X_PADDING_BOTTOM] = cv_px(y);
+    for p in [X_MIN_HEIGHT, X_MAX_HEIGHT] {
+        let v = sv(es, st, p);
+        let h = if v.k == CV_LEN { v.a } else if p == X_MIN_HEIGHT { fs } else { fs * 3.0 };
+        // Preserve the calculated form of an author-provided limit in CSSOM.
+        let limit = cv_px(min(3.0 * fs, max(fs, h)));
+        es.cvals[at + p] = limit;
+        if v.k == CV_LEN { es.cvals[at + p].s = 2; }
+    }
+}
 fn style_fix(es: Es&, st: i64, n: i64) {
+    if es.nodes[n].ns == 0 && permission_control(es.nodes[n].name) { permission_style(es, st); }
     let at = es.styles[st].values;
     // Only the two-keyword legacy value propagates through the initial
     // justify-items value. Ordinary alignment stays non-inherited.

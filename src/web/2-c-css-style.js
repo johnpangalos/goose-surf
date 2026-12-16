@@ -977,6 +977,7 @@ const get = (el, name, pe, plain) => {
   let p = CSSP.resolveName(name);
   if (!$.style(el, 'display', pe)) return name === 'content' && (pe === 'before' || pe === 'after') && $.style(el, 'display', '') ? 'none' : '';
   p = physical(p, el, pe);
+  if (!pe && p.startsWith('contain-intrinsic-') && isPermissionTag($.name(el)) && $.ns(el) === 0) return 'none';
   const sh = SHORTS.get(p);
   if (p === 'background-position') return position(el, pe);
   if (p === 'background-position-x' || p === 'background-position-y') { const own = $.cascaded(el, p + ' background-position', false, pe); if (!own || own[0] !== p) { const i = p.endsWith('x') ? 0 : 1; return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', '); } return kept(el, p, pe); }
@@ -1112,7 +1113,10 @@ const get = (el, name, pe, plain) => {
   // On a time-based timeline an automatic duration resolves to zero.
   if (!plain && p === 'animation-duration' && raw.includes('auto') && get(el, 'animation-timeline', pe) === 'auto') return raw.replace(/\bauto\b/g, '0s');
   if (plain && p === 'transform' && raw !== 'none') return compute(contextOf(el, pe), p, raw) || raw;
-  if (raw.startsWith('calc-size(')) return compute(contextOf(el, pe), p, raw) || raw;
+  if (raw.startsWith('calc-size(')) {
+    if (!pe && isPermissionTag($.name(el)) && $.ns(el) === 0) return raw;
+    return compute(contextOf(el, pe), p, raw) || raw;
+  }
   if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe)) && ($.style(el, '-webkit-line-clamp', pe) !== 'none' || /^(collapse|discard|-webkit-legacy)$/.test(get(el, 'continue', pe)))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || ((p === 'grid-template-columns' || p === 'grid-template-rows') && /\(|\d(?!px)[a-z]/.test(raw)) || (p.endsWith('color') && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;

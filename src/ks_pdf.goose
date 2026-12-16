@@ -150,8 +150,13 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
         }
     } else { pdf_decor(es, o, g, d.box, q.ax, q.ay, q.w, q.h, bg); }
     if q.kind == BX_REPL && q.node >= 0 {
-        let x = q.ax + lb_bl(es, q) + lb_pl(es, q);
+        var x = q.ax + lb_bl(es, q) + lb_pl(es, q);
         var s: i64 = -1;
+        if q.ctl == CT_PERMISSION {
+            let _icon, label = permission_offsets(es, d.box, x, q.w - hedge(es, d.box));
+            x = label;
+            s = permission_label(es, q.node);
+        }
         if q.ctl == CT_TEXT && !input_type_is(es, q.node, "password") { s = control_value(es, q.node); }
         else if q.ctl == CT_BUTTON { s = button_label(es, q.node); }
         else if q.ctl == CT_SELECT { let op = select_shown(es, q.node); if op >= 0 { s = option_text(es, op); } }

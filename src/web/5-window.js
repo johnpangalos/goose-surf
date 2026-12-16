@@ -1711,6 +1711,7 @@ const settleParsed = () => {
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if ((name === 'animate' || name === 'animateMotion' || name === 'animateTransform' || name === 'set') && $.ns(n) === 1) svgMount(n);
+    else if (isPermissionTag(name)) K.permissionAttached(n);
     else if (name === 'link') K.link(n, true);
     else if (name === 'img' || (name === 'embed' && !K.isEmbedFrame(n)) || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image')) K.image(n);
     else if (name === 'audio' || name === 'video') {

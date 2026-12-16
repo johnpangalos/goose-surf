@@ -1361,6 +1361,49 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
     highlight_lines(es, fi, x, parts[..], true);
     return true;
 }
+// A location pin, camera or download arrow, in a 24-unit square.
+fn permission_icon(es: Es&, tag: i64, x: f64, y: f64, size: f64, color: i64) {
+    if size <= 0.0 || size * es.p_s > 1024.0 { return; }
+    let u = size / 24.0;
+    let start = path_start(es);
+    if tag == A_GEOLOCATION {
+        path_move(es, x + 12.0*u, y + 22.0*u);
+        path_quad(es, x + 4.0*u, y + 14.0*u, x + 4.0*u, y + 10.0*u);
+        path_cube(es, x + 4.0*u, y - 0.67*u, x + 20.0*u, y - 0.67*u, x + 20.0*u, y + 10.0*u);
+        path_quad(es, x + 20.0*u, y + 14.0*u, x + 12.0*u, y + 22.0*u);
+        path_close(es);
+        // Reverse the inner contour to leave the background visible.
+        path_move(es, x + 12.0*u, y + 19.0*u);
+        path_quad(es, x + 18.0*u, y + 13.0*u, x + 18.0*u, y + 10.0*u);
+        path_cube(es, x + 18.0*u, y + 2.0*u, x + 6.0*u, y + 2.0*u, x + 6.0*u, y + 10.0*u);
+        path_quad(es, x + 6.0*u, y + 13.0*u, x + 12.0*u, y + 19.0*u);
+        path_close(es);
+        path_ellipse(es, x + 12.0*u, y + 10.0*u, 2.0*u, 2.0*u);
+    } else if tag == A_USERMEDIA {
+        path_rect(es, x + 2.0*u, y + 4.0*u, 15.0*u, 16.0*u);
+        path_rect(es, x + 15.0*u, y + 6.0*u, -11.0*u, 12.0*u);
+        path_move(es, x + 17.0*u, y + 10.0*u);
+        path_line(es, x + 22.0*u, y + 6.0*u);
+        path_line(es, x + 22.0*u, y + 18.0*u);
+        path_line(es, x + 17.0*u, y + 14.0*u);
+        path_close(es);
+    } else {
+        path_rect(es, x + 2.0*u, y + 4.0*u, 2.0*u, 16.0*u);
+        path_rect(es, x + 4.0*u, y + 4.0*u, 8.0*u, 2.0*u);
+        path_rect(es, x + 4.0*u, y + 18.0*u, 18.0*u, 2.0*u);
+        path_rect(es, x + 20.0*u, y + 15.0*u, 2.0*u, 3.0*u);
+        path_rect(es, x + 8.0*u, y + 20.0*u, 8.0*u, 2.0*u);
+        path_rect(es, x + 16.0*u, y + 2.0*u, 2.0*u, 9.0*u);
+        path_move(es, x + 11.5*u, y + 9.0*u);
+        path_line(es, x + 13.0*u, y + 7.5*u);
+        path_line(es, x + 17.0*u, y + 11.5*u);
+        path_line(es, x + 21.0*u, y + 7.5*u);
+        path_line(es, x + 22.5*u, y + 9.0*u);
+        path_line(es, x + 17.0*u, y + 14.5*u);
+        path_close(es);
+    }
+    fill_path(es, start, color, dev_x(es, x), dev_y(es, y), size * es.p_s);
+}
 fn draw_control(es: Es&, b: i64) {
     let q = es.boxes[b];
     let n = q.node;
@@ -1370,6 +1413,29 @@ fn draw_control(es: Es&, b: i64) {
     let x = q.ax + lb_bl(es, q) + lb_pl(es, q);
     let w = q.w - hedge(es, b);
     let bare = s_kw(es, st, X_APPEARANCE) == W_NONE;
+    if q.ctl == CT_PERMISSION {
+        let size = permission_icon_size(es, st);
+        let ix, tx = permission_offsets(es, b, x, w);
+        permission_icon(es, es.nodes[n].name, ix, q.ay + (q.h - size) / 2.0, size, color);
+        let label = permission_label(es, n);
+        let spacing = s_len(es, st, X_WORD_SPACING, 0.0);
+        let y = q.ay + lb_b0(es, q);
+        if spacing == 0.0 { draw_string(es, st, label, tx, y, color, 1.0); }
+        else {
+            let str = es.strs[label];
+            var start: i64 = 0;
+            var at = tx;
+            for i in str.len {
+                if es.units[str.start + i] == ' ' || i == str.len - 1 {
+                    let word = str_slice(es, label, start, i + 1);
+                    draw_string(es, st, word, at, y, color, 1.0);
+                    at += text_advance(es, st, word) + spacing;
+                    start = i + 1;
+                }
+            }
+        }
+        return;
+    }
     if bare && q.ctl != CT_TEXT && q.ctl != CT_AREA && q.ctl != CT_SELECT && q.ctl != CT_BUTTON && q.ctl != CT_FILE { return; }
     if q.ctl == CT_CHECK || q.ctl == CT_RADIO {
         let on = (es.nodes[n].state & NS_CHECKED) != 0;

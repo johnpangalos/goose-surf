@@ -942,7 +942,7 @@ fn can_append(es: Es&, parent: i64, child: i64) -> bool {
         while n >= 0 {
             if es.nodes[n].kind == NK_ELEMENT {
                 let tag = es.nodes[n].name;
-                if es.nodes[n].ns != 0 || tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK ||
+                if es.nodes[n].ns != 0 || permission_control(tag) || tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK ||
                     tag == A_IMG || tag == A_IFRAME || tag == A_FRAME || tag == A_OBJECT || tag == A_META || attr_has(es, n, es.hp_autofocus) { return false; }
             }
             n = node_next(es, n, child);

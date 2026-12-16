@@ -356,7 +356,14 @@ fn style_face_plain(es: Es&, st: i64) -> i64 {
     if italic { kind += 2; }
     let v = sv(es, st, X_FONT_FAMILY);
     var f: i64 = 0;
-    if v.s < 0 { face_load(es, 4 + kind); f = 4 + kind; }
+    // A permission control exposes the author's family to CSSOM but
+    // renders its own label with the browser's sans-serif face.
+    let node = es.styles[st].node;
+    if node >= 0 && es.nodes[node].ns == 0 && permission_control(es.nodes[node].name) {
+        face_load(es, kind);
+        f = kind;
+    }
+    else if v.s < 0 { face_load(es, 4 + kind); f = 4 + kind; }
     else {
         let key = (v.s * 4 + kind) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
         let hit = es.face_of.get(key);

@@ -7,6 +7,10 @@ var A_H1: i64 = -1; var A_H2: i64 = -1; var A_H3: i64 = -1; var A_H4: i64 = -1; 
 var A_DL: i64 = -1; var A_BLOCKQUOTE: i64 = -1;
 var A_P: i64 = -1; var A_LI: i64 = -1; var A_BR: i64 = -1; var A_INPUT_TAG: i64 = -1;
 var A_ID: i64 = -1; var A_CLASS: i64 = -1; var A_TYPE: i64 = -1; var A_OPTION: i64 = -1;
+var A_GEOLOCATION: i64 = -1; var A_USERMEDIA: i64 = -1; var A_INSTALL: i64 = -1;
+fn permission_control(name: i64) -> bool {
+    return name == A_GEOLOCATION || name == A_USERMEDIA || name == A_INSTALL;
+}
 var A_SELECT: i64 = -1; var A_BUTTON: i64 = -1; var A_A: i64 = -1; var A_HREF: i64 = -1;
 var A_SRC: i64 = -1; var A_IMG: i64 = -1; var A_SVG: i64 = -1; var A_TABLE: i64 = -1;
 var A_TBODY: i64 = -1; var A_TR: i64 = -1; var A_TD: i64 = -1; var A_TH: i64 = -1;
@@ -47,6 +51,7 @@ fn dom_init(es: Es&) {
     A_DL = atom(es, "dl"); A_BLOCKQUOTE = atom(es, "blockquote");
     A_P = atom(es, "p"); A_LI = atom(es, "li"); A_BR = atom(es, "br"); A_INPUT_TAG = atom(es, "input");
     A_ID = atom(es, "id"); A_CLASS = atom(es, "class"); A_TYPE = atom(es, "type"); A_OPTION = atom(es, "option");
+    A_GEOLOCATION = atom(es, "geolocation"); A_USERMEDIA = atom(es, "usermedia"); A_INSTALL = atom(es, "install");
     A_SELECT = atom(es, "select"); A_BUTTON = atom(es, "button"); A_A = atom(es, "a"); A_HREF = atom(es, "href");
     A_SRC = atom(es, "src"); A_IMG = atom(es, "img"); A_SVG = atom(es, "svg"); A_TABLE = atom(es, "table");
     A_TBODY = atom(es, "tbody"); A_TR = atom(es, "tr"); A_TD = atom(es, "td"); A_TH = atom(es, "th");

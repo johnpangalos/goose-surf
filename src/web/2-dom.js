@@ -219,7 +219,7 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,[autofocus],form[toolname]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
@@ -237,6 +237,7 @@ const inserted = (list,batch,moving) => {
 };
 const nowIn = (el, n) => {
     if ((n === 'animate' || n === 'animateMotion' || n === 'animateTransform' || n === 'set') && $.ns(el) === 1) svgMount(el);
+    else if (isPermissionTag(n)) K.permissionAttached(el);
     else if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
     else if (n === 'img' || (n === 'embed' && !K.isEmbedFrame(el)) || (n === 'image' && $.ns(el) === 1) || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
