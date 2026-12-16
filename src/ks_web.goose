@@ -10,6 +10,7 @@ import ks_sel;
 import es_wasm_run;
 import os;
 
+extern fn ks_video(id: i64, data: const u8[:], out: u8[:], w: i64, h: i64) -> i64;
 extern fn ks_clock_ticks() -> i64;
 fn page_ticks(es: const Es&) -> i64 {
     if !es.hosted { return 0; }
@@ -456,6 +457,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
+    web_fn(es, o, "video", 1641);
     web_fn(es, o, "decodeImage", 1474);
     web_fn(es, o, "showImage", 1475);
     web_fn(es, o, "module", 1473);
@@ -2008,6 +2010,29 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // the next queued reaction, even if only platform frames remain.
         run_microtasks(es);
         return v_undef(), true;
+    }
+    if id == 1641 { // video(buffer, decoder, width, height, image to update)
+        if argc == 0 { return v_bool(ks_video(-1, es.bytes[..0], es.ipix[..0], 0, 0) != 0), true; }
+        let handle = a1.n as! i64;
+        if a0.k == VK_NULL { return v_int(ks_video(handle, es.bytes[..0], es.ipix[..0], 0, 0)), true; }
+        if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_BUFFER { return v_null(), true; }
+        let input = es.objs[a0.r];
+        let w = a2.n as! i64; let h = arg(es, ab, argc, 3).n as! i64;
+        if w <= 0 || h <= 0 || w > 2048 || h > 2048 || input.b <= 0 || input.b > 4194304 { return v_null(), true; }
+        let key = arg(es, ab, argc, 4);
+        let present = key.k == VK_NUM;
+        let size = if present { w * h * 4 } else { 0 };
+        es.itmp.resize(size, 0);
+        let got = ks_video(handle, es.bytes[input.a..input.a + input.b], es.itmp[..], w, h);
+        if got <= 0 || !present { es.itmp.clear(); return v_int(got), true; }
+        let img = img_new(es, w, h, key.n as! i64);
+        let at = es.imgs[img].at;
+        for i in size { es.ipix[at + i] = es.itmp[i]; }
+        es.itmp.clear();
+        let l = array_new(es);
+        es.imgs[img].owner = l;
+        el_push(es, l, v_int(img)); el_push(es, l, v_int(got));
+        return v_obj(l), true;
     }
     if id == 1474 { // decodeImage(bytes, image to write over): [image, width, height] or null
         let t = web_str(es, a0);

@@ -156,7 +156,10 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
     if (batch) for (const el of customTree(c)) ceQueue(batch, el, 'adoptedCallback', [from, docOf(parent)]);
   }
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
-  if (name === 'video' || name === 'audio') K.syncTextTracks(parent);
+  if (name === 'video' || name === 'audio') {
+    K.syncTextTracks(parent);
+    if (list.some(c => $.kind(c) === 1 && $.name(c) === 'source')) K.media(parent);
+  }
   if (name === 'picture') {
     for (const c of list) {
       if ($.kind(c) !== 1) continue;
@@ -216,7 +219,7 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,[autofocus],form[toolname]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,[autofocus],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
@@ -1170,6 +1173,7 @@ const attrChanged = (el, n, old, v, ns) => {
       if (relevant) K.image(el, true);
     }
     else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
+    else if (t === 'source' && n === 'src' && $.parent(el) instanceof HTMLMediaElement) K.media($.parent(el));
     else if (t === 'track' && n === 'src' && el[TRACK_STATE]) loadTrackElement(el);
     else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);

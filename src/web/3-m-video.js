@@ -1,0 +1,391 @@
+// Local, non-fragmented baseline AVC in MP4. Keep one compressed copy and
+// index samples by decode time. This profile has no reordered pictures.
+const videoMP4 = bytes => {
+  const view = new DataView(bytes.buffer);
+  const u32 = at => view.getUint32(at), u16 = at => view.getUint16(at);
+  const check = valid => { if (!valid) throw new TypeError('Invalid or unsupported MP4'); };
+  const boxes = (parent, name, skip = 0) => {
+    const found = [];
+    let i = parent.at + skip;
+    for (let count = 0; i < parent.end; count++) {
+      check(count < 4096 && i + 8 <= parent.end);
+      let size = u32(i), at = i + 8;
+      if (size === 1) {
+        check(at + 8 <= parent.end && u32(at) === 0);
+        size = u32(at+4);
+        at += 8;
+      } else if (size === 0) size = parent.end-i;
+      const end = i + size;
+      check(end >= at && end <= parent.end);
+      if (String.fromCharCode(bytes[i+4],bytes[i+5],bytes[i+6],bytes[i+7]) === name)
+        found.push({at,end});
+      i = end;
+    }
+    return found;
+  };
+  const box = (parent,name,min = 0,skip = 0) => {
+    const b = boxes(parent,name,skip)[0];
+    check(b && b.at + min <= b.end);
+    return b;
+  };
+  const file = {at:0,end:bytes.length};
+  const media = boxes(file,'mdat');
+  check(media.length && media.length <= 64);
+  const tracks = boxes(box(file,'moov'),'trak');
+  const mdia = tracks.map(t => box(t,'mdia')).find(m => u32(box(m,'hdlr',12).at+8) === 0x76696465);
+  check(mdia);
+  const mdhd = box(mdia,'mdhd',20);
+  check(bytes[mdhd.at] === 0);
+  const scale = u32(mdhd.at+12);
+  const table = box(box(mdia,'minf'),'stbl');
+  check(scale && !boxes(table,'ctts').length);
+  const desc = box(table,'stsd',8);
+  check(u32(desc.at+4) === 1);
+  const sample = box(desc,'avc1',78,8);
+  const w = u16(sample.at+24), h = u16(sample.at+26);
+  check(w && h && w <= 2048 && h <= 2048);
+  const config = box(sample,'avcC',7,78);
+  check(bytes[config.at] === 1 && bytes[config.at+1] === 66);
+  const prefix = 1 + (bytes[config.at+4] & 3);
+  const headers = [];
+  let pos = config.at+5;
+  for (const mask of [31,255]) {
+    check(pos < config.end);
+    const count = bytes[pos++] & mask;
+    check(count);
+    for (let j = 0; j < count; j++) {
+      const n = u16(pos);
+      pos += 2;
+      check(n && pos+n <= config.end);
+      headers.push(bytes.subarray(pos,pos+n));
+      pos += n;
+    }
+  }
+
+  const sz = box(table,'stsz',12);
+  const fixed = u32(sz.at+4), count = u32(sz.at+8);
+  check(count && count <= 36000 && (fixed || sz.at+12+4*count <= sz.end));
+  const rows = (name, stride) => {
+    const b = box(table,name,8), n = u32(b.at+4);
+    check(n && n <= count && b.at+8+n*stride <= b.end);
+    return Array.from({length:n},(_,i) => b.at+8+stride*i);
+  };
+  const offsets = new Uint32Array(count), sizes = new Uint32Array(count);
+  const chunks = rows('stco',4), mapping = rows('stsc',12);
+  let frame = 0, row = 0;
+  check(u32(mapping[0]) === 1);
+  for (let i = 0; i < chunks.length; i++) {
+    if (row+1 < mapping.length && i+1 === u32(mapping[row+1])) row++;
+    const n = u32(mapping[row]+4);
+    check(n && frame+n <= count && u32(mapping[row]+8) === 1);
+    let at = u32(chunks[i]);
+    const data = media.find(b => b.at <= at && at < b.end);
+    check(data);
+    for (let j = 0; j < n; j++,frame++) {
+      const size = fixed || u32(sz.at+12+4*frame);
+      check(size > prefix && size <= 4194304 && at+size <= data.end);
+      offsets[frame] = at;
+      sizes[frame] = size;
+      at += size;
+    }
+  }
+  check(frame === count && row+1 === mapping.length);
+  const times = new Float64Array(count);
+  frame = 0;
+  let ticks = 0;
+  for (const at of rows('stts',8)) {
+    const n = u32(at), dt = u32(at+4);
+    check(n && dt && frame+n <= count);
+    for (let i = 0; i < n; i++,ticks+=dt) times[frame++] = ticks/scale;
+  }
+  check(frame === count);
+  const keys = new Uint8Array(count);
+  if (!boxes(table,'stss').length) keys.fill(1);
+  else for (const at of rows('stss',4)) {
+    const n = u32(at);
+    check(n && n <= count);
+    keys[n-1] = 1;
+  }
+  check(keys[0]);
+
+  // Convert the selected length-prefixed NAL units to Annex B. Supply
+  // parameter sets on every restart, including after a backward seek.
+  const packet = (i,restart) => {
+    const parts = restart ? headers.slice() : [];
+    let at = offsets[i], end = at + sizes[i];
+    while (at < end) {
+      check(parts.length < 4096 && at+prefix <= end);
+      let n = 0;
+      for (let j = 0; j < prefix; j++) n = n*256 + bytes[at++];
+      check(n && at+n <= end);
+      parts.push(bytes.subarray(at,at+n));
+      at += n;
+    }
+    const size = parts.reduce((n,p) => n+p.length+4,0);
+    check(size <= 4194304);
+    const data = new Uint8Array(size);
+    at = 0;
+    for (const part of parts) {
+      data[at+3] = 1;
+      data.set(part,at+4);
+      at += 4+part.length;
+    }
+    return data.buffer;
+  };
+  return {w,h,times,keys,duration:ticks/scale,packet};
+};
+
+const MOVIE = $.symbol('media state');
+const videoCanPlay = type => {
+  const mime = parseMime(type);
+  if (mime?.essence !== 'video/mp4' || !$.video()) return '';
+  const codecs = mime.params.get('codecs');
+  if (!codecs) return 'maybe';
+  return /^avc1\.42[0-9a-fA-F]{4}$/.test(codecs.trim()) ? 'probably' : '';
+};
+const mediaState = n => n[MOVIE] || hide(n,MOVIE,{time:0, pending:[], index:-1, decoder:0});
+const mediaTime = s => !s ? 0 : s.clock == null ? s.time :
+  Math.min(s.movie.duration, s.time + Math.max(0,K.now()-s.clock)/1000);
+const mediaCues = (n,tick = false) => {
+  if (n[TRACK]) for (const track of n[TRACK][TRACK]) updateActiveCues(track,tick);
+};
+const releaseDecoder = s => {
+  if (s.decoder) $.video(null,s.decoder);
+  s.decoder = 0;
+};
+const stopMovie = s => {
+  clearTimeout(s.timer);
+  s.time = mediaTime(s);
+  s.clock = null;
+  s.playing = false;
+  releaseDecoder(s);
+};
+const rejectPlays = (pending,name) => {
+  for (const p of pending.splice(0)) p.reject(new DOMException('Playback interrupted',name));
+};
+const failMedia = (n,s,code) => {
+  stopMovie(s);
+  s.error = {code, message:code === 3 ? 'Video decode failed' : 'Unsupported media source'};
+  rejectPlays(s.pending,'NotSupportedError');
+  fireSimple(n,'error');
+};
+const showVideoFrame = (n,s,time) => {
+  const {w,h,times,keys,packet} = s.movie;
+  let i = 0, end = times.length;
+  while (i+1 < end) {
+    const mid = (i+end) >> 1;
+    if (times[mid] <= time) i = mid;
+    else end = mid;
+  }
+  if (s.index === i) return true;
+  // Seek from a sync sample, decoding intervening pictures without painting.
+  // A paused or evicted decoder can be reconstructed from the same index.
+  let start = i;
+  while (!keys[start] && !(s.decoder && start === s.index+1)) {
+    if (i-start >= 600) return false;
+    start--;
+  }
+  if (keys[start]) releaseDecoder(s);
+  try {
+    for (let j = start; j <= i; j++) {
+      const result = $.video(packet(j,!s.decoder),s.decoder,w,h,j === i ? (s.pixels?.[0] ?? -1) : undefined);
+      if (result === -1 && s.decoder) { s.decoder = 0; return showVideoFrame(n,s,time); }
+      if (!result || result === -1) return false;
+      if (j === i) {
+        s.pixels = result;
+        s.index = i;
+        s.decoder = result[1];
+        $.showImage(n,result[0]);
+      } else s.decoder = result;
+    }
+  } catch { return false; }
+  return true;
+};
+const nextFrame = (n,s) => {
+  if (!s.playing || s.seeking || n[MOVIE] !== s) return;
+  const {times,duration} = s.movie;
+  const next = times[s.index+1] ?? duration;
+  s.timer = setTimeout(() => {
+    if (n[MOVIE] !== s || !s.playing || s.seeking) return;
+    if (s.attached && !$.connected(n)) { K.pauseMedia(n); return; }
+    const t = mediaTime(s);
+    if (!showVideoFrame(n,s,t)) { failMedia(n,s,3); return; }
+    mediaCues(n,true);
+    if (t >= duration) {
+      if (n.loop && s.playing) { seekMedia(n,0); return; }
+      stopMovie(s);
+      s.ended = true;
+      fireSimple(n,'timeupdate');
+      fireSimple(n,'pause');
+      fireSimple(n,'ended');
+      return;
+    }
+    if (K.now()-s.update >= 250) { s.update = K.now(); fireSimple(n,'timeupdate'); }
+    nextFrame(n,s);
+  },Math.max(1,Math.ceil((next-mediaTime(s))*1000)));
+};
+const startMovie = (n,s) => {
+  if (n[MOVIE] !== s || !s.playing || s.seeking || !s.ready || s.error) return;
+  const starting = s.clock == null;
+  const pending = s.pending.splice(0);
+  if (starting) {
+    s.started = true;
+    s.attached = $.connected(n);
+    s.update = s.clock = K.now();
+    mediaCues(n);
+    nextFrame(n,s);
+    fireSimple(n,'playing');
+  }
+  for (const p of pending) p.resolve();
+};
+const seekMedia = (n,time) => {
+  const s = mediaState(n);
+  s.time = Math.max(0,time);
+  if (!s.movie) return;
+  clearTimeout(s.timer);
+  s.clock = null;
+  s.ended = false;
+  s.time = Math.min(s.time,s.movie.duration);
+  if (s.seeking) return;
+  s.seeking = true;
+  queueTask(() => {
+    if (n[MOVIE] !== s) return;
+    fireSimple(n,'seeking');
+    if (n[MOVIE] !== s) return;
+    s.seeking = false;
+    if (!showVideoFrame(n,s,s.time)) { failMedia(n,s,3); return; }
+    if (!s.playing) releaseDecoder(s);
+    s.started = true;
+    mediaCues(n);
+    fireSimple(n,'timeupdate');
+    fireSimple(n,'seeked');
+    startMovie(n,s);
+  });
+};
+K.playMedia = n => {
+  K.media(n);
+  const s = mediaState(n);
+  if (s.error) return Promise.reject(new DOMException(s.error.message,'NotSupportedError'));
+  if (!s.playing) {
+    K.syncTextTracks(n);
+    if (s.ended) seekMedia(n,0);
+    s.playing = true;
+    queueTask(() => { if (n[MOVIE] === s) fireSimple(n,'play'); });
+    if (!s.ready) queueTask(() => { if (n[MOVIE] === s && !s.ready) fireSimple(n,'waiting'); });
+  }
+  if (s.ready) queueTask(() => startMovie(n,s));
+  return new Promise((resolve,reject) => s.pending.push({resolve,reject}));
+};
+K.pauseMedia = n => {
+  const s = n[MOVIE];
+  if (!s?.playing) return;
+  stopMovie(s);
+  const pending = s.pending.splice(0);
+  queueTask(() => {
+    if (n[MOVIE] === s) fireSimple(n,'pause');
+    rejectPlays(pending,'AbortError');
+  });
+};
+
+// Selection uses the same range request and cancellation path as other page
+// resources. A new selection invalidates callbacks from the prior one.
+const settleMedia = s => {
+  clearTimeout(s.deadline);
+  if (s.blocking) { s.blocking = false; K.settle(); }
+};
+const loadMovie = (n,s,choices) => {
+  const mode = $.attr(n,'crossorigin') === null ? 'no-cors' : 'cors';
+  const decode = $.name(n) === 'video' && $.video();
+  let index = 0;
+  const choose = () => {
+    if (n[MOVIE] !== s) return;
+    if (index >= choices.length) {
+      settleMedia(s);
+      failMedia(n,s,4);
+      return;
+    }
+    const [src,type,source] = choices[index++];
+    let done = false;
+    const skip = () => {
+      done = true;
+      cancelLoad(s.request);
+      if (source) fireSimple(source,'error');
+      queueTask(choose);
+    };
+    if (!src || (type && !videoCanPlay(type))) { skip(); return; }
+    try { s.url = new URL(src,K.baseURL()).href; } catch { skip(); return; }
+    if (!allowed(n,'media',s.url)) { skip(); return; }
+    const chunks = [];
+    let size = 0;
+    s.request = loadURL({kind:'media',url:s.url,method:'GET',headers:[['Range','bytes=0-']],body:null,mode,stream:true}, r => {
+      if (done || n[MOVIE] !== s) return;
+      if (r.error || r.status >= 400) { skip(); return; }
+      const chunk = r.chunk ?? r.body;
+      if (chunk !== undefined) {
+        size += chunk.length;
+        if (size > 16*1024*1024) { skip(); return; }
+        chunks.push(chunk);
+        if (chunks.length === 1) fireSimple(n,'progress');
+        if (n[MOVIE] !== s) return;
+        if (!decode) { skip(); return; }
+      }
+      if (!r.end && r.body === undefined) return;
+      done = true;
+      try { s.movie = videoMP4(unpack(chunks.join(''))); } catch { skip(); return; }
+      s.time = Math.min(s.time,s.movie.duration);
+      if (!showVideoFrame(n,s,s.time)) { releaseDecoder(s); s.movie = null; skip(); return; }
+      if (!s.playing) releaseDecoder(s);
+      $.natural(n,s.movie.w,s.movie.h);
+      s.ready = 1;
+      for (const event of ['durationchange','resize','loadedmetadata','loadeddata','canplay','canplaythrough']) {
+        if (n[MOVIE] !== s) return;
+        if (event === 'loadeddata') s.ready = 4;
+        fireSimple(n,event);
+      }
+      settleMedia(s);
+      if (n[MOVIE] !== s) return;
+      if (s.playing) queueTask(() => startMovie(n,s));
+      else if (n.autoplay && n.muted) K.playMedia(n).catch(() => {});
+    });
+  };
+  queueTask(() => {
+    if (n[MOVIE] !== s) return;
+    fireSimple(n,'loadstart');
+    choose();
+  });
+};
+K.media = (n,force = false) => {
+  if (docOf(n) !== document) return;
+  const src = $.attr(n,'src');
+  const choices = src !== null ? [[src,'',null]] : $.kids(n,true)
+    .filter(c => $.name(c) === 'source' && $.ns(c) === 0)
+    .map(c => [$.attr(c,'src'),$.attr(c,'type'),c]);
+  const key = JSON.stringify(choices.map(c => c.slice(0,2)));
+  let s = mediaState(n);
+  if ($.connected(n)) s.attached = true;
+  if (!force && (s.key === key || (s.movie && s.child && src === null))) return;
+  if (force || (s.key && s.key !== '[]')) {
+    stopMovie(s);
+    cancelLoad(s.request);
+    settleMedia(s);
+    rejectPlays(s.pending,'AbortError');
+    if (s.pixels) {
+      $.showImage(n,-1);
+      $.natural(n,0,0);
+      if ($.attr(n,'poster')) K.image(n,true);
+    }
+    n[MOVIE] = null;
+    s = mediaState(n);
+    mediaCues(n);
+  }
+  s.key = key;
+  s.child = src === null;
+  if (!choices.length) return;
+  if (!K.loaded && $.name(n) === 'video' && $.video()) {
+    s.blocking = true;
+    K.pending++;
+    // A server can keep a range open indefinitely. Stop delaying window.load.
+    s.deadline = setTimeout(() => settleMedia(s),5000);
+  }
+  loadMovie(n,s,choices);
+};

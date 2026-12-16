@@ -26,6 +26,12 @@ int64_t ks_has_brotli(void) { return 0; }
 int64_t ks_brotli(Bytes input, Bytes output) { (void)input; (void)output; return 0; }
 #endif
 
+static int64_t (*decode_avc)(int64_t, Bytes, Bytes, int64_t, int64_t);
+int64_t ks_video(int64_t id, Bytes input, Bytes output, int64_t w, int64_t h) {
+  if (id < 0) return decode_avc != NULL;
+  return decode_avc ? decode_avc(id, input, output, w, h) : 0;
+}
+
 /* Elapsed time in 100 microsecond ticks. Keep this independent of the
    wall clock used for Date, even across a system time adjustment. */
 int64_t ks_clock_ticks(void) {
@@ -441,7 +447,22 @@ static void listen_at(char *path) {
   if (write(1, "\n", 1) != 1) _exit(70);
 }
 
+/* Resolve only the installed sibling module, before file access is
+   restricted. No page data or decoding state exists at this point. */
+static void video_module(void) {
+  char path[PATH_MAX];
+  ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
+  if (n <= 0 || n >= (ssize_t)sizeof path - 1) return;
+  path[n] = 0;
+  char *end = strrchr(path, '/');
+  if (!end || (size_t)(end - path) + sizeof "/ks-modules/video.so" > sizeof path) return;
+  strcpy(end, "/ks-modules/video.so");
+  void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (lib) decode_avc = dlsym(lib, "ks_decode_avc");
+}
+
 __attribute__((constructor)) static void begin(int argc, char **argv) {
+  video_module();
   assets_dir = argc > 1 ? argv[argc - 1] : ".";
   if (argc == 4 && !strcmp(argv[1], "--from")) listen_at(argv[2]);
   else confine(assets_dir);

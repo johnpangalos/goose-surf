@@ -78,7 +78,7 @@ if args.runtime:
     if (args.src / "ks-modules").is_dir():
         modules = args.dest / "ks-modules"
         modules.mkdir()
-        for name in ("font.so", "crypto.so", "intl.so", "graphics.so"):
+        for name in ("font.so", "crypto.so", "intl.so", "graphics.so", "video.so"):
             service = args.src / "ks-modules" / name
             if service.is_file():
                 shutil.copy(service, modules / name)

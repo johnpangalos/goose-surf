@@ -96,6 +96,21 @@ embed_program ks-engine web --record-prelude --embed link_engine
 rm out/ks-sandbox.o
 cp src/editing/commands.js out/assets/editing.js
 
+# Decode local baseline AVC when the optional system library is installed.
+if [[ "${KS_VIDEO:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists openh264; then
+  mkdir -p out/ks-modules
+  read -r -a video_flags <<< "$(pkg-config --cflags --libs openh264)"
+  "$cc" -O2 -Wall -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now \
+    src/native/video.c -o out/ks-modules/video.so.new "${video_flags[@]}"
+  mv out/ks-modules/video.so.new out/ks-modules/video.so
+else
+  rm -f out/ks-modules/video.so
+  if [[ "${KS_VIDEO:-auto}" == 1 ]]; then
+    echo 'KS_VIDEO=1 requires OpenH264 development files' >&2
+    exit 1
+  fi
+fi
+
 # Both hosts use the same page engine. Neither links a graphics library.
 # Install the optional software renderer next to the executable that loads it.
 if [[ "${KS_WEBGL2:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists egl glesv2; then

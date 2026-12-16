@@ -71,7 +71,29 @@ class VTTCue extends TextTrackCue {
 }
 for (const k of Object.keys(CUE_WORDS)) Object.defineProperty(VTTCue.prototype, k, { get() { return cueOf(this)[k]; }, set(v) { const c = cueOf(this); v = str(v); if (CUE_WORDS[k].includes(v)) c[k] = v; }, enumerable: true, configurable: true });
 tag(VTTCue, 'VTTCue');
-const cuesSorted = t => t[TRACK].all.sort((a, b) => a.startTime - b.startTime || b.endTime - a.endTime);
+// Keep the list object live, including synchronous cue edits between frames.
+const updateActiveCues = (track, tick = false) => {
+  const t = track[TRACK], s = t.media?.[MOVIE];
+  const active = t.active[TRACK];
+  if (!s?.started && !active.length) return;
+  const time = mediaTime(s);
+  const next = s?.started && t.mode !== 'disabled' ? t.all.filter(c => c.startTime <= time && time < c.endTime) : [];
+  if (active.length === next.length && active.every((c,i) => next[i] === c)) return;
+  const exited = active.filter(c => !next.includes(c)), entered = next.filter(c => !active.includes(c));
+  active.length = 0;
+  for (const cue of next) active.push(cue);
+  if (tick && exited.some(c => c.pauseOnExit)) K.pauseMedia(t.media);
+  queueTask(() => {
+    for (const cue of exited) fireSimple(cue,'exit');
+    for (const cue of entered) fireSimple(cue,'enter');
+    fireSimple(track,'cuechange');
+    if (t.of) fireSimple(t.of,'cuechange');
+  });
+};
+const cuesSorted = t => {
+  t[TRACK].all.sort((a,b) => a.startTime - b.startTime || b.endTime - a.endTime);
+  updateActiveCues(t);
+};
 const parseVttTime = s => {
   const m = /^(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})$/.exec(s.trim());
   if (!m) return NaN;
@@ -120,6 +142,7 @@ const loadTrackElement = el => {
     const cues = el.track[TRACK].all;
     for (const cue of cues) cue[TRACK].track = null;
     cues.length = 0;
+    updateActiveCues(el.track);
   }
   st.loadedSrc = src;
   if (!src || el.track.mode === 'disabled') { st.readyState = 0; return; }
@@ -148,12 +171,13 @@ class TextTrack extends EventTarget {
     const t = this[TRACK];
     if (!['disabled', 'hidden', 'showing'].includes(v) || v === t.mode) return;
     t.mode = v;
+    updateActiveCues(this);
     if (t.of && v !== 'disabled') loadTrackElement(t.of);
     const l = t.media && t.media[TRACK];
     if (l) setTimeout(() => fireSimple(l, 'change'), 0);
   }
   addCue(cue) { need(1, arguments, "'addCue' on 'TextTrack'"); if (!(cue instanceof TextTrackCue)) throw new TypeError("Failed to execute 'addCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'."); const was = cue.track; if (was) { if (was === this) return; was.removeCue(cue); } cue[TRACK].track = this; this[TRACK].all.push(cue); cuesSorted(this); }
-  removeCue(cue) { need(1, arguments, "'removeCue' on 'TextTrack'"); if (!(cue instanceof TextTrackCue)) throw new TypeError("Failed to execute 'removeCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'."); if (cue.track !== this) fail('NotFoundError', "Failed to execute 'removeCue' on 'TextTrack': The specified cue is not listed in the TextTrack's list of cues."); const l = this[TRACK].all; l.splice(l.indexOf(cue), 1); cue[TRACK].track = null; }
+  removeCue(cue) { need(1, arguments, "'removeCue' on 'TextTrack'"); if (!(cue instanceof TextTrackCue)) throw new TypeError("Failed to execute 'removeCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'."); if (cue.track !== this) fail('NotFoundError', "Failed to execute 'removeCue' on 'TextTrack': The specified cue is not listed in the TextTrack's list of cues."); const l = this[TRACK].all; l.splice(l.indexOf(cue), 1); cue[TRACK].track = null; updateActiveCues(this); }
 }
 for (const k of ['kind', 'label', 'language', 'id']) Object.defineProperty(TextTrack.prototype, k, { get() { const t = this[TRACK]; return t.of ? (k === 'id' ? t.of.id : k === 'kind' ? t.of.kind : k === 'label' ? t.of.label : t.of.srclang) : t[k]; }, enumerable: true, configurable: true });
 onHandlers(TextTrack.prototype, ['cuechange']);
@@ -187,6 +211,7 @@ K.syncTextTracks = media => {
   const emit = (type, track) => queueTask(() => fire(target, new G.TrackEvent(type, {track})));
   for (const t of list) if (t[TRACK].of && !elements.includes(t)) {
     t[TRACK].media = null;
+    updateActiveCues(t);
     emit('removetrack',t);
   }
   const scripted = list.filter(t => !t[TRACK].of);
@@ -203,29 +228,6 @@ K.syncTextTracks = media => {
     });
   }
   return view;
-};
-// A source-less media element enters the waiting state. There is no
-// decoded frame to resolve play() with. Pausing aborts the pending calls.
-const MEDIA_WAIT = $.symbol('pending play');
-K.playMedia = media => {
-  if ($.attr(media,'src') !== null || $.kids(media,true).some(c => $.name(c) === 'source'))
-    return Promise.reject(new DOMException('media is not supported', 'NotSupportedError'));
-  if (!media[MEDIA_WAIT]) {
-    K.syncTextTracks(media);
-    hide(media,MEDIA_WAIT,[]);
-    queueTask(() => fireSimple(media,'play'));
-    queueTask(() => fireSimple(media,'waiting'));
-  }
-  return new Promise((_,reject) => media[MEDIA_WAIT].push(reject));
-};
-K.pauseMedia = media => {
-  const pending = media[MEDIA_WAIT];
-  if (!pending) return;
-  media[MEDIA_WAIT] = null;
-  queueTask(() => {
-    fireSimple(media,'pause');
-    for (const reject of pending) reject(new DOMException('Playback interrupted by pause','AbortError'));
-  });
 };
 Object.defineProperties(G.HTMLMediaElement.prototype, {
   textTracks: { get() { return K.syncTextTracks(this); }, enumerable: true, configurable: true },

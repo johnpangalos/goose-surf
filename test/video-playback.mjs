@@ -1,0 +1,135 @@
+// Exercise a real pinned movie over HTTP, including a failed first source,
+// live frame changes and the relationship between the media clock and cues.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { colors } from '../tools/reference-png.mjs';
+
+const deps = resolve(process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps'));
+const { chromium } = createRequire(deps + '/')('playwright-core');
+const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
+const mp4 = await readFile(join(root,'media/green-at-15.mp4'));
+const disabled = process.argv.includes('--no-video');
+const server = createServer((req,res) => {
+  if (req.url === '/') {
+    res.setHeader('content-type','text/html');
+    res.end('<!doctype html><body style="margin:0"><video muted><source src="/bad" type="video/mp4"><source src="/movie" type="video/mp4"></video>');
+  } else if (req.url === '/worker.js') {
+    res.setHeader('content-type','text/javascript');
+    res.end("importScripts('/tracks.js'); postMessage(trackURL);");
+  } else if (req.url === '/tracks.js') {
+    res.setHeader('content-type','text/javascript');
+    res.end("self.trackURL = '/cues.vtt';");
+  } else if (req.url === '/cues.vtt') {
+    res.setHeader('content-type','text/vtt');
+    res.end('WEBVTT\n\n00:00.000 --> 00:15.000\nfirst\n\n00:15.000 --> 00:30.000\nsecond\n');
+  } else if (req.url === '/movie' || req.url === '/bad') {
+    const data = req.url === '/movie' ? mp4 : mp4.subarray(0,100);
+    res.setHeader('content-type','video/mp4');
+    res.setHeader('accept-ranges','bytes');
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+    if (range) {
+      const first = Number(range[1]), last = Math.min(Number(range[2] || data.length-1),data.length-1);
+      res.writeHead(206,{'Content-Range':`bytes ${first}-${last}/${data.length}`,'Content-Length':last-first+1});
+      res.end(data.subarray(first,last+1));
+    } else res.end(data);
+  } else { res.writeHead(404); res.end(); }
+});
+await new Promise(r => server.listen(0,'127.0.0.1',r));
+
+async function check(browser, name, noVideo) {
+  try {
+    const page = await browser.newPage({viewport:{width:320,height:240}});
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', e => console.error(e.message));
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    const video = await page.$('video');
+    const support = await video.evaluate(v => [v.canPlayType('video/mp4'),v.canPlayType('video/mp4; codecs="avc1.42C01E"'),v.canPlayType('video/mp4; codecs="bogus"')]);
+    assert.deepEqual(support,noVideo ? ['','',''] : ['maybe','probably','']);
+    if (!noVideo) {
+      await page.waitForFunction(() => document.querySelector('video').readyState >= 2);
+      assert.deepEqual(await video.evaluate(v => [v.currentSrc.endsWith('/movie'),v.videoWidth,v.videoHeight,Math.round(v.duration)]),[true,320,240,30]);
+      const frame = async () => colors(await page.screenshot(),320,240);
+      const initial = await frame();
+      await video.evaluate(async v => {
+        const worker = new Worker('/worker.js');
+        const src = await new Promise((resolve,reject) => {
+          worker.onmessage = e => resolve(e.data);
+          worker.onerror = e => reject(new Error(e.message));
+        });
+        worker.terminate();
+        const el = document.createElement('track');
+        el.kind = 'metadata';
+        el.src = src;
+        const loaded = new Promise((resolve,reject) => {
+          el.onload = () => resolve();
+          el.onerror = () => reject(new Error('WebVTT did not load'));
+        });
+        v.appendChild(el);
+        const track = el.track;
+        track.mode = 'hidden';
+        await loaded;
+        const changes = [];
+        for (const cue of track.cues) {
+          for (const event of ['enter','exit']) cue.addEventListener(event,() => changes.push(cue.text+' '+event));
+        }
+        v.snapshot = () => [v.paused,Array.from(track.activeCues,c => c.text),changes.slice()];
+        await v.play();
+      });
+      await page.waitForFunction(() => document.querySelector('video').currentTime >= 0.12);
+      const first = await video.evaluate(v => { v.pause(); return v.snapshot(); });
+      assert.deepEqual(first.slice(0,2),[true,['first']]);
+      const seek = t => video.evaluate((v,t) => new Promise(resolve => {
+        v.addEventListener('seeked',() => resolve(),{once:true});
+        v.currentTime = t;
+      }),t);
+      await seek(15.01);
+      await page.waitForFunction(() => document.querySelector('video').snapshot()[2].includes('second enter'));
+      const second = await video.evaluate(v => v.snapshot());
+      assert.deepEqual(second.slice(0,2),[true,['second']]);
+      assert.ok(second[2].includes('first exit'));
+      const later = await frame();
+      // The fixture flashes green for one frame at 15s. Check the
+      // dominant channel so an arbitrary change in pixels cannot pass.
+      const dominant = (rgb,channel) => {
+        let count = 0;
+        for (let i=0; i<rgb.length; i+=3)
+          if (rgb[i+channel] > 100 && rgb[i+(channel+1)%3] < 30 && rgb[i+(channel+2)%3] < 30) count++;
+        return count > 320*240/2;
+      };
+      assert.ok(dominant(initial,2),'first frame should be blue');
+      assert.ok(dominant(later,1),'frame at 15 seconds should be green');
+      await seek(0);
+      assert.ok(initial.equals(await frame()),'backward seek should reproduce the first frame');
+      await seek(29.85);
+      await video.evaluate(v => new Promise((resolve,reject) => {
+        v.addEventListener('ended',() => resolve(),{once:true});
+        v.play().catch(reject);
+      }));
+      assert.deepEqual(await video.evaluate(v => [v.ended,v.paused,v.currentTime === v.duration]),[true,true,true]);
+    }
+    const error = await video.evaluate(async v => {
+      v.src = '/movie';
+      v.src = '/bad';
+      try { await v.play(); return 'played'; } catch (e) { return e.name; }
+    });
+    assert.equal(error,'NotSupportedError');
+    console.log(name,noVideo ? 'decoder disabled, unsupported resource rejected' : 'source fallback, worker import, WebVTT cue transitions, seeking, frame pixels, end and replacement passed');
+  } finally { await browser.close(); }
+}
+
+const bin = process.env.KS_HOST || 'out/ks-serve';
+const host = spawn(bin,['--port','0','--engine',resolve(bin,'../ks-engine'),'--assets',resolve(bin,'../assets')],{stdio:['ignore','pipe','inherit']});
+try {
+  const lines = createInterface({input:host.stdout});
+  const first = await lines[Symbol.asyncIterator]().next();
+  const endpoint = first.value?.match(/ws:\/\/\S+/)?.[0];
+  if (!endpoint) throw Error('No browser endpoint from host');
+  await check(await chromium.connectOverCDP(endpoint),'goose',disabled);
+  if (process.env.CHROMIUM) await check(await chromium.launch({executablePath:process.env.CHROMIUM}),'chromium',false);
+} finally { host.kill(); server.close(); }

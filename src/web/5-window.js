@@ -526,7 +526,7 @@ const ctorFor = (name, as, make) => {
 };
 expose('Image', ctorFor('HTMLImageElement', 'Image', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
 expose('Option', ctorFor('HTMLOptionElement', 'Option', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));
-expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) { a.setAttribute('src', str(s)); queueTask(() => fireSimple(a, 'loadstart')); } return a; }));
+expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) a.setAttribute('src', str(s)); return a; }));
 
 // ------------------------------------------------- storage and cookies
 const STORE_LOCAL = $.symbol('store local');
@@ -1419,7 +1419,7 @@ const runImageUpdate = (n, force) => {
   let frag = '';
   try { frag = decodeURIComponent(new URL(url).hash.slice(1)); } catch {}
   const show = r => {
-    if (n[imageInfo] !== info) return;
+    if (n[imageInfo] !== info || ($.name(n) === 'video' && n[MOVIE]?.pixels)) return;
     info.done = true;
     info.ok = !r.error && r.status < 400;
     info.cors = co !== null;
@@ -1486,34 +1486,6 @@ K.image = (n, force = false) => {
   imgPending.add(n);
   Promise.resolve().then(() => { imgPending.delete(n); runImageUpdate(n, true); });
 };
-const mediaSrc = new WeakMap();
-K.media = n => {
-  if (docOf(n) !== document) return;
-  const raw = $.attr(n, 'src');
-  if (raw === null) return;
-  let url;
-  try { url = new URL(raw, K.baseURL()).href; } catch { setTimeout(() => fireSimple(n, 'error'), 0); return; }
-  if (mediaSrc.get(n) === url) return;
-  mediaSrc.set(n, url);
-  const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors';
-  Promise.resolve().then(() => {
-    if (mediaSrc.get(n) !== url) return;
-    let progressed = false, done = false;
-    const id = loadURL({ kind: 'media', url, method: 'GET', headers: [['Range', 'bytes=0-']], body: null, mode, stream: true }, r => {
-      if (done) return;
-      if (r.error || (r.status >= 400 && r.chunk === undefined)) { done = true; fireSimple(n, 'error'); return; }
-      if (r.chunk !== undefined && !progressed) {
-        progressed = true;
-        fireSimple(n, 'progress');
-        done = true;
-        cancelLoad(id);
-        return;
-      }
-      if (r.end && !progressed) { done = true; fireSimple(n, 'error'); }
-    });
-  });
-};
-
 // ------------------------------------------ Content-Security-Policy
 let policies = [];
 const addPolicy = text => { for (const p of text.split(',')) { const d = new Map(); for (const part of p.split(';')) { const [n, ...v] = part.trim().split(/\s+/); if (n && !d.has(lc(n))) d.set(lc(n), v); } if (d.size) policies.push(d); } };

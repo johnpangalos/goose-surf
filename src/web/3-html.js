@@ -64,8 +64,27 @@ el('HTMLEmbedElement', 'embed', 'src:u type', {
 });
 el('HTMLMenuElement', 'menu');
 el('HTMLCanvasElement', 'canvas');
-const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', { play() { return K.playMedia(this); }, pause() { K.pauseMedia(this); }, load() { K.pauseMedia(this); }, canPlayType() { return ''; }, get paused() { return !this[MEDIA_WAIT]; }, get currentTime() { return 0; }, get duration() { return NaN; }, get readyState() { return 0; } });
-el('HTMLVideoElement', 'video', 'poster:u width:n height:n', null, HTMLMediaElement);
+const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', {
+  play() { return K.playMedia(this); },
+  pause() { K.pauseMedia(this); },
+  load() { K.media(this,true); },
+  canPlayType(type) { need(1,arguments,"'canPlayType' on 'HTMLMediaElement'"); return videoCanPlay(str(type)); },
+  get paused() { return !this[MOVIE]?.playing; },
+  get currentTime() { return mediaTime(this[MOVIE]); },
+  set currentTime(t) { seekMedia(this,asDouble(t,'HTMLMediaElement')); },
+  get duration() { return this[MOVIE]?.movie?.duration ?? NaN; },
+  get readyState() { return this[MOVIE]?.ready || 0; },
+  get currentSrc() { return this[MOVIE]?.url || ''; },
+  get ended() { return !!this[MOVIE]?.ended; },
+  get seeking() { return !!this[MOVIE]?.seeking; },
+  get error() { return this[MOVIE]?.error || null; },
+});
+for (const [v,k] of ['HAVE_NOTHING','HAVE_METADATA','HAVE_CURRENT_DATA','HAVE_FUTURE_DATA','HAVE_ENOUGH_DATA'].entries())
+  for (const o of [HTMLMediaElement,HTMLMediaElement.prototype]) Object.defineProperty(o,k,{value:v,enumerable:true});
+el('HTMLVideoElement', 'video', 'poster:u width:n height:n', {
+  get videoWidth() { return this[MOVIE]?.movie?.w || 0; },
+  get videoHeight() { return this[MOVIE]?.movie?.h || 0; },
+}, HTMLMediaElement);
 el('HTMLAudioElement', 'audio', '', null, HTMLMediaElement);
 // Live collections of an element, kept so that asking again gives the same one.
 const liveOf = (el, key, f) => cached(el, key, () => collection(f));
