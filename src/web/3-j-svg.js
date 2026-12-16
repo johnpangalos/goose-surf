@@ -14,7 +14,29 @@ const viewportOf = n => { for (let p = $.parent(n); p && $.kind(p) === 1; p = $.
 const svgSize = (n, k) => { const m = $.metrics(n); return (m && m[k === 'width' ? 0 : 1]) || (k === 'width' ? 300 : 150); };
 // What 100% is, along x, y or neither.
 const percentOf = (n, way) => { const [w, h] = viewportOf(n); return way === 'x' ? w : way === 'y' ? h : Math.sqrt((w * w + h * h) / 2); };
-const unitSize = (n, u, way) => { switch (u) { case '%': return percentOf(n, way) / 100; case 'em': return parseFloat($.style(n, 'font-size')) || 16; case 'ex': return (parseFloat($.style(n, 'font-size')) || 16) / 2; case 'cm': return 96 / 2.54; case 'mm': return 96 / 25.4; case 'in': return 96; case 'pt': return 96 / 72; case 'pc': return 16; } return 1; };
+const svgLengthUnit = u => u === '' || u === '%' || CSSV.UNITS[u]?.[0] === 'length';
+const unitSize = (n, u, way) => {
+  if (!u || u === 'px') return 1;
+  if (u === '%') return n ? percentOf(n, way) / 100 : 1;
+  const unit = CSSV.UNITS[u];
+  if (!unit || unit[0] !== 'length') return 1;
+  if (unit[1]) return unit[1];
+  if (!n || !$.connected(n)) {
+    if (u === 'em') return 16;
+    if (u === 'ex') return 8;
+    n = G.document.documentElement;
+    if (!n) return 1;
+  }
+  return COMPUTED.contextOf(n,'').unit(u) ?? 1;
+};
+// Six significant digits, including for very small values. Rounding
+// to six decimal places would turn a nonzero angle or length into zero.
+const svgNumberText = v => {
+  if (!v) return '0';
+  const rounded = Number(Math.fround(v).toPrecision(6));
+  if (Math.abs(rounded) >= 1e-4 && Math.abs(rounded) < 1e6) return String(rounded);
+  return rounded.toExponential().replace(/e([+-])(\d)$/, (_, sign, digit) => 'e' + sign + '0' + digit);
+};
 class SVGLength {
   constructor() { illegal(); }
   get unitType() { const i = LENGTH_UNITS.indexOf(lc(svgOf(this).get()[1] || ''), 1); return i < 0 ? 0 : i; }
@@ -22,9 +44,9 @@ class SVGLength {
   set value(v) { const s = svgOf(this), u = s.get()[1]; s.put([svg_finite(v, 'SVGLength.value') / unitSize(s.n, lc(u || ''), s.way), u]); }
   get valueInSpecifiedUnits() { return Math.fround(svgOf(this).get()[0]); }
   set valueInSpecifiedUnits(v) { const s = svgOf(this); s.put([svg_finite(v, 'SVGLength.valueInSpecifiedUnits'), s.get()[1]]); }
-  get valueAsString() { const [v, u] = svgOf(this).get(); return round(v, 6) + (u || ''); }
-  set valueAsString(t) { const s = svgOf(this), m = LENGTH.exec(str(t)); if (!m) fail('SyntaxError', `The value provided ('${t}') is invalid.`); s.put([+m[1], m[2] || '']); }
-  newValueSpecifiedUnits(u, v) { need(2, arguments, "newValueSpecifiedUnits"); const s = svgOf(this); if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot set value with unknown or invalid units.'); s.put([svg_finite(v, 'newValueSpecifiedUnits'), LENGTH_UNITS[u]]); }
+  get valueAsString() { const [v, u] = svgOf(this).get(); return svgNumberText(v) + (u || ''); }
+  set valueAsString(t) { const s = svgOf(this), m = LENGTH.exec(str(t)); if (!m || !svgLengthUnit(lc(m[2] || ''))) fail('SyntaxError', `The value provided ('${t}') is invalid.`); s.put([+m[1], lc(m[2] || '')]); }
+  newValueSpecifiedUnits(u, v) { need(2, arguments, "newValueSpecifiedUnits"); const s = svgOf(this); u = toUShort(u); v = svg_finite(v, 'newValueSpecifiedUnits'); if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot set value with unknown or invalid units.'); s.put([v, LENGTH_UNITS[u]]); }
   convertToSpecifiedUnits(u) { need(1, arguments, "convertToSpecifiedUnits"); const s = svgOf(this); if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot convert to unknown or invalid units.'); const px = this.value; s.put([px / unitSize(s.n, LENGTH_UNITS[u], s.way), LENGTH_UNITS[u]]); }
 }
 const constants = (C, names) => names.forEach((n, i) => { for (const o of [C, C.prototype]) Object.defineProperty(o, n, { value: i, enumerable: true }); });
@@ -33,13 +55,55 @@ svgPart(SVGLength, 'SVGLength');
 const ownLength = (n, way) => { let v = [0, '']; return newPart(SVGLength, { n, way, get: () => v, put: x => { v = x; } }); };
 class SVGNumber { constructor() { illegal(); } get value() { return svgOf(this).get(); } set value(v) { svgOf(this).put(Math.fround(svg_finite(v, 'SVGNumber.value'))); } }
 svgPart(SVGNumber, 'SVGNumber');
+// Keep the specified value and unit together. A marker also distinguishes
+// auto orientations from a literal angle of zero.
+const angleSuffix = ['turn', '', 'deg', 'rad', 'grad'];
+const angleScale = [360, 1, 1, 180 / Math.PI, 0.9];
+const angleFloat = v => Math.fround(Math.max(-3.4028234663852886e38, Math.min(3.4028234663852886e38, v)));
+const angleValue = (v, u = 1, type = 2) => ({v:angleFloat(v), u, type});
+const readAngle = text => {
+  if (text === 'auto' || text === 'auto-start-reverse') return angleValue(0,1,text === 'auto' ? 1 : 3);
+  const m = LENGTH.exec(text), unit = m && angleSuffix.indexOf(m[2] || '');
+  return m && unit >= 0 && Number.isFinite(+m[1]) ? angleValue(+m[1],unit) : null;
+};
+const angleDegrees = a => a.v * angleScale[a.u];
+const angleText = a => svgNumberText(a.v) + angleSuffix[a.u];
+const checkedAngleUnit = u => {
+  u = toUShort(u);
+  if (!u || u >= angleSuffix.length) fail('NotSupportedError', 'Invalid angle unit');
+  return u;
+};
 class SVGAngle {
   constructor() { illegal(); }
-  get unitType() { return svgOf(this).u; }
-  get value() { return svgOf(this).v; } set value(v) { svgOf(this).v = svg_finite(v, 'SVGAngle.value'); }
-  get valueInSpecifiedUnits() { return svgOf(this).v; } set valueInSpecifiedUnits(v) { svgOf(this).v = svg_finite(v, 'SVGAngle.value'); }
-  get valueAsString() { return String(svgOf(this).v); } set valueAsString(t) { svgOf(this).v = parseFloat(t) || 0; }
-  newValueSpecifiedUnits(u, v) { need(2, arguments, "newValueSpecifiedUnits"); const s = svgOf(this); s.u = u; s.v = u === 3 ? v * 180 / Math.PI : u === 4 ? v * 0.9 : +v; } convertToSpecifiedUnits(u) { need(1, arguments, "convertToSpecifiedUnits"); svgOf(this).u = u; }
+  get unitType() { return svgOf(this).get().u; }
+  get value() { return angleFloat(angleDegrees(svgOf(this).get())); }
+  set value(v) {
+    const s = svgOf(this), u = s.get().u;
+    s.put(angleValue(svg_finite(v, 'SVGAngle.value') / angleScale[u],u));
+  }
+  get valueInSpecifiedUnits() { return svgOf(this).get().v; }
+  set valueInSpecifiedUnits(v) {
+    const s = svgOf(this);
+    s.put(angleValue(svg_finite(v, 'SVGAngle.valueInSpecifiedUnits'),s.get().u));
+  }
+  get valueAsString() { return angleText(svgOf(this).get()); }
+  set valueAsString(t) {
+    const s = svgOf(this), a = readAngle(str(t).trim());
+    if (!a || !a.u) fail('SyntaxError', 'Invalid angle');
+    s.put(a);
+  }
+  newValueSpecifiedUnits(u, v) {
+    need(2, arguments, 'newValueSpecifiedUnits');
+    const s = svgOf(this);
+    u = toUShort(u);
+    v = svg_finite(v, 'newValueSpecifiedUnits');
+    s.put(angleValue(v,checkedAngleUnit(u)));
+  }
+  convertToSpecifiedUnits(u) {
+    need(1, arguments, 'convertToSpecifiedUnits');
+    const s = svgOf(this), unit = checkedAngleUnit(u);
+    s.put(angleValue(angleDegrees(s.get()) / angleScale[unit],unit));
+  }
 }
 constants(SVGAngle, ['SVG_ANGLETYPE_UNKNOWN', 'SVG_ANGLETYPE_UNSPECIFIED', 'SVG_ANGLETYPE_DEG', 'SVG_ANGLETYPE_RAD', 'SVG_ANGLETYPE_GRAD']);
 svgPart(SVGAngle, 'SVGAngle');
@@ -179,14 +243,18 @@ const svgLengthTypes = new Map(), svgElementTypes = new Map();
 // Lengths: name, or name=what it is without, with :x or :y for what % are of.
 const svgLengths = (C, t) => { for (const w of t.split(' ')) {
   const [, name, way, dflt] = /^(\w+)(?::(\w))?(?:=(.+))?$/.exec(w), base = LENGTH.exec(dflt || '0');
+  // Invalid dimensions retain the written attribute, but the live
+  // length falls back to this element's default (100% for <svg>).
+  const nonnegative = /^(?:width|height|markerWidth|markerHeight|textLength|r|rx|ry|fr)$/.test(name);
   const read = n => {
-    const m = LENGTH.exec($.attr(n, name) || '') || base;
-    return [+m[1], m[2] || ''];
+    const value = LENGTH.exec($.attr(n, name) || '');
+    const m = value && !(nonnegative && +value[1] < 0) && svgLengthUnit(lc(value[2] || '')) ? value : base;
+    return [+m[1], lc(m[2] || '')];
   };
   if (!svgLengthTypes.has(C)) svgLengthTypes.set(C, new Map());
   svgLengthTypes.get(C).set(name, {read,way});
   lazily(C, name, n => {
-    const lengthBase = { n, way, get: () => read(n), put: ([v,u]) => n.setAttribute(name, round(v,6) + (u || '')) };
+    const lengthBase = { n, way, get: () => read(n), put: ([v,u]) => n.setAttribute(name, svgNumberText(v) + (u || '')) };
     const l = newPart(SVGLength, lengthBase);
     const anim = newPart(SVGLength, { n, way, put: readonlyPart, get: () => {
       if (svgTracks.size || svgSamples.size) K.motionCheck();
@@ -334,8 +402,8 @@ svgEl('SVGSVGElement', 'svg', GRA, {
   checkIntersection(el, rect) { return svgIntersects(el, svgRegion(this, rect), false); },
   checkEnclosure(el, rect) { return svgIntersects(el, svgRegion(this, rect), true); },
   createSVGNumber() { svgRoot(this); return numberPart(0, () => {}); },
-  createSVGLength() { svgRoot(this); return ownLength(this); },
-  createSVGAngle() { svgRoot(this); return newPart(SVGAngle, { u: 1, v: 0 }); },
+  createSVGLength() { svgRoot(this); return ownLength(null); },
+  createSVGAngle() { svgRoot(this); let a = angleValue(0); return newPart(SVGAngle, { get: () => a, put: v => { a = v; } }); },
   createSVGPoint() { svgRoot(this); return new DOMPoint(); },
   createSVGMatrix() { svgRoot(this); return new DOMMatrix(); },
   createSVGRect() { svgRoot(this); return new DOMRect(); },
@@ -414,23 +482,59 @@ svgLengths(G.SVGMarkerElement, 'refX:x refY:y markerWidth:x=3 markerHeight:y=3')
 svgEnums(G.SVGMarkerElement, 'markerUnits', ['userSpaceOnUse', 'strokeWidth'], 2);
 constants(G.SVGMarkerElement, ['SVG_MARKERUNITS_UNKNOWN', 'SVG_MARKERUNITS_USERSPACEONUSE', 'SVG_MARKERUNITS_STROKEWIDTH']);
 constants(G.SVGMarkerElement, ['SVG_MARKER_ORIENT_UNKNOWN', 'SVG_MARKER_ORIENT_AUTO', 'SVG_MARKER_ORIENT_ANGLE', 'SVG_MARKER_ORIENT_AUTO_START_REVERSE']);
-lazily(G.SVGMarkerElement, 'orientType', n => newPart(SVGAnimatedEnumeration, { get: () => { const v = ($.attr(n, 'orient') || '').trim(); return v === 'auto-start-reverse' ? 3 : v === 'auto' ? 1 : 2; }, put: v => { v = toUShort(v); if (v === 1) n.setAttribute('orient', 'auto'); else if (v === 2) n.setAttribute('orient', '0'); else if (v === 3) n.setAttribute('orient', 'auto-start-reverse'); else throw new TypeError(`The enumeration value provided is ${v}.`); } }));
-lazily(G.SVGMarkerElement, 'orientAngle', n => { const a = newPart(SVGAngle, { u: 1, v: 0 }); return newPart(SVGAnimatedAngle, { get: () => a }); });
+const markerAngle = n => cached(n,'svg marker angle', () => {
+  let text, value;
+  const get = () => {
+    const raw = $.attr(n,'orient');
+    if (text !== raw) {
+      text = raw;
+      value = readAngle((raw || '').trim()) || angleValue(0);
+    }
+    return value;
+  };
+  const animated = () => {
+    if (svgTracks.size || svgSamples.size) K.motionCheck();
+    return svgSamples.get(n)?.props.get('orient') || get();
+  };
+  const put = a => {
+    value = a;
+    text = a.type === 1 ? 'auto' : a.type === 3 ? 'auto-start-reverse' : angleText(a);
+    n.setAttribute('orient',text);
+  };
+  return {get, animated, put};
+});
+lazily(G.SVGMarkerElement, 'orientType', n => {
+  const part = markerAngle(n);
+  return newPart(SVGAnimatedEnumeration, {
+    get: () => part.get().type, animated: () => part.animated().type,
+    put: v => {
+      v = toUShort(v);
+      if (v < 1 || v > 3) throw new TypeError('Invalid marker orientation');
+      part.put(angleValue(0,1,v));
+    }
+  });
+});
+lazily(G.SVGMarkerElement, 'orientAngle', n => {
+  const part = markerAngle(n);
+  const base = newPart(SVGAngle, part);
+  const anim = newPart(SVGAngle, {get: part.animated, put: readonlyPart});
+  return newPart(SVGAnimatedAngle, {get: () => base, anim});
+});
 fitsBox(G.SVGMarkerElement);
 svgEl('SVGPatternElement', 'pattern'); svgLengths(G.SVGPatternElement, 'x:x y:y width:x height:y'); svgStrings(G.SVGPatternElement, 'href'); svgEnums(G.SVGPatternElement, 'patternUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGPatternElement, 'patternContentUnits', ['userSpaceOnUse', 'objectBoundingBox'], 1); fitsBox(G.SVGPatternElement);
 lazily(G.SVGPatternElement, 'patternTransform', n => { const l = transformList(n, 'patternTransform'); return newPart(SVGAnimatedTransformList, { get: () => l }); });
 svgEl('SVGGradientElement', ''); svgStrings(G.SVGGradientElement, 'href'); svgEnums(G.SVGGradientElement, 'gradientUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGGradientElement, 'spreadMethod', ['pad', 'reflect', 'repeat'], 1);
 constants(G.SVGGradientElement, ['SVG_SPREADMETHOD_UNKNOWN', 'SVG_SPREADMETHOD_PAD', 'SVG_SPREADMETHOD_REFLECT', 'SVG_SPREADMETHOD_REPEAT']);
 lazily(G.SVGGradientElement, 'gradientTransform', n => { const l = transformList(n, 'gradientTransform'); return newPart(SVGAnimatedTransformList, { get: () => l }); });
-svgEl('SVGLinearGradientElement', 'linearGradient', G.SVGGradientElement); svgLengths(G.SVGLinearGradientElement, 'x1:x y1:y x2:x=100% y2:y');
-svgEl('SVGRadialGradientElement', 'radialGradient', G.SVGGradientElement); svgLengths(G.SVGRadialGradientElement, 'cx:x=50% cy:y=50% r=50% fx:x=50% fy:y=50% fr');
+svgEl('SVGLinearGradientElement', 'linearGradient', G.SVGGradientElement); svgLengths(G.SVGLinearGradientElement, 'x1:x=0% y1:y=0% x2:x=100% y2:y=0%');
+svgEl('SVGRadialGradientElement', 'radialGradient', G.SVGGradientElement); svgLengths(G.SVGRadialGradientElement, 'cx:x=50% cy:y=50% r=50% fx:x=50% fy:y=50% fr=0%');
 svgEl('SVGStopElement', 'stop'); svgNumbers(G.SVGStopElement, 'offset');
 svgEl('SVGViewElement', 'view'); fitsBox(G.SVGViewElement);
 svgEl('SVGStyleElement', 'style', SVGElement, { get sheet() { return Object.getOwnPropertyDescriptor(G.HTMLStyleElement.prototype, 'sheet').get.call(this); }, get disabled() { svgReceiver(this, ['style']); const s = this.sheet; return s ? s.disabled : false; }, set disabled(v) { svgReceiver(this, ['style']); const s = this.sheet; if (s) s.disabled = !!v; } }); reflect(G.SVGStyleElement, 'type media title');
 svgEl('SVGScriptElement', 'script'); reflect(G.SVGScriptElement, 'type'); svgStrings(G.SVGScriptElement, 'href');
 svgEl('SVGFilterElement', 'filter'); svgLengths(G.SVGFilterElement, 'x:x=-10% y:y=-10% width:x=120% height:y=120%'); svgStrings(G.SVGFilterElement, 'href'); svgEnums(G.SVGFilterElement, 'filterUnits', ['userSpaceOnUse', 'objectBoundingBox'], 2); svgEnums(G.SVGFilterElement, 'primitiveUnits', ['userSpaceOnUse', 'objectBoundingBox'], 1);
 svgEl('SVGComponentTransferFunctionElement', '', SVGElement);
-for (const t of ['Blend', 'ColorMatrix', 'ComponentTransfer', 'Composite', 'ConvolveMatrix', 'DiffuseLighting', 'DisplacementMap', 'DistantLight', 'DropShadow', 'Flood', 'GaussianBlur', 'Image', 'Merge', 'MergeNode', 'Morphology', 'Offset', 'PointLight', 'SpecularLighting', 'SpotLight', 'Tile', 'Turbulence']) { const C = svgEl(`SVGFE${t}Element`, 'fe' + t); svgStrings(C, 'in1 result'); svgLengths(C, 'x:x y:y width:x=100% height:y=100%'); }
+for (const t of ['Blend', 'ColorMatrix', 'ComponentTransfer', 'Composite', 'ConvolveMatrix', 'DiffuseLighting', 'DisplacementMap', 'DistantLight', 'DropShadow', 'Flood', 'GaussianBlur', 'Image', 'Merge', 'MergeNode', 'Morphology', 'Offset', 'PointLight', 'SpecularLighting', 'SpotLight', 'Tile', 'Turbulence']) { const C = svgEl(`SVGFE${t}Element`, 'fe' + t); svgStrings(C, 'in1 result'); svgLengths(C, 'x:x=0% y:y=0% width:x=100% height:y=100%'); }
 for (const t of ['FuncA', 'FuncB', 'FuncG', 'FuncR']) svgEl(`SVGFE${t}Element`, 'fe' + t, G.SVGComponentTransferFunctionElement);
 const svgConst = (C, pre, names) => names.forEach((n, i) => {
   const k = pre + n;
@@ -526,7 +630,7 @@ const svgParts = text => text.trim().replace(/;$/, '').split(';').map(s => s.tri
 const svgTrackPlan = el => {
   const name = $.attr(el, 'attributeName');
   const paint = svgPaintName.test(name);
-  if (!paint && name !== 'class' && !svgLengthName.test(name)) return null;
+  if (!paint && name !== 'class' && name !== 'orient' && !svgLengthName.test(name)) return null;
   const type = $.attr(el, 'attributeType');
   if (type && type !== 'XML' && type !== 'CSS' && type !== 'auto') return null;
   const set = $.name(el) === 'set', values = !set && $.attr(el, 'values');
@@ -590,7 +694,7 @@ const svgTrackLength = (target, way, text) => {
   const m = LENGTH.exec(text);
   if (m) {
     const u = lc(m[2] || '');
-    if (LENGTH_UNITS.includes(u)) return [+m[1] * unitSize(target, u, way), u];
+    if (svgLengthUnit(u)) return [+m[1] * unitSize(target, u, way), u];
   } else if (text.startsWith('calc(')) {
     const parsed = CSSV.computing(COMPUTED.contextOf(target, ''), () =>
       CSSV.matchAll(CSSV.compile('<length-percentage>'), CSSV.tokenize(text)));
@@ -646,6 +750,26 @@ const svgSamplePaint = (p, target, previous, time) => {
   });
   const css = channels.length === 1 ? String(Math.min(1,Math.max(0,channels[0]))) : CSSV.rgbText(...channels);
   return {css, channels};
+};
+const svgInterpolateAngle = (p, target, previous, time) => {
+  const parts = p.parts.map(readAngle);
+  if (parts.includes(null)) return null;
+  const base = previous || markerAngle(target).get();
+  if (p.underlying) parts[0] = base;
+  const [i,f] = svgSegment(p,time.progress);
+  const left = parts[i], right = parts[i+1];
+  if (left.type !== 2 || right && right.type !== 2) {
+    if (p.sum || p.delta) return null;
+    return f >= 0.5 ? right : left;
+  }
+  const degrees = parts.map(angleDegrees);
+  if (p.delta) degrees[1] += degrees[0];
+  let v = degrees[i];
+  if (f) v += (degrees[i+1] - v)*f;
+  if (p.accumulate) v += time.iteration*degrees[degrees.length-1];
+  if (p.sum) v += angleDegrees(base);
+  const u = f > 0.5 ? right.u : left.u;
+  return angleValue(v / angleScale[u],u);
 };
 const svgInterpolateLength = (p, target, way, base, progress, iteration, parts = p.parts) => {
   const values = parts.map(s => svgTrackLength(target, way, s));
@@ -764,6 +888,8 @@ const svgSample = seeking => {
     if (p.name === 'class') {
       const [i] = svgSegment(p,time.progress);
       sample = {className:p.underlying && !i ? $.attr(target,'class') || '' : p.parts[i]};
+    } else if (p.name === 'orient') {
+      if (tag === 'marker') sample = svgInterpolateAngle(p,target,props.get(p.name),time);
     } else if (p.paint) sample = svgSamplePaint(p,target,props.get(p.name),time);
     else if ((tag === 'text' || tag === 'tspan') && /^d?[xy]$/.test(p.name)) {
       sample = svgInterpolateList(p,target,p.name.slice(-1),props.get(p.name),time);
@@ -785,6 +911,7 @@ const svgSample = seeking => {
   for (const [target,props] of samples) {
     let text = '', lists = null;
     for (const [name,v] of props) {
+      if (name === 'orient') continue;
       if (v.css) text += name + ':' + v.css + ';';
       else if (name === 'class') {
         lists ||= [null,null,null,null,null,null];

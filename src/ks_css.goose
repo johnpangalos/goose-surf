@@ -6324,6 +6324,13 @@ fn svg_hint(es: Es&, n: i64, name: i64) {
     let id = dict_or(es.css_ids, name, -1);
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
+    // A negative radius is an invalid presentation attribute. Leave
+    // the initial auto value so the other radius can supply it.
+    if es.vt.len == mark + 1 && (es.vt[mark].t == VT_NUM || es.vt[mark].t == VT_DIM) &&
+        es.vt[mark].a < 0.0 && (str_eq_ascii(es, name, "r") || str_eq_ascii(es, name, "rx") || str_eq_ascii(es, name, "ry")) {
+        es.vt.resize(mark);
+        return;
+    }
     let plain = es.vt.len == mark + 1 && es.vt[mark].t == VT_NUM;
     var num = 0.0;
     if plain { num = es.vt[mark].a; }
