@@ -116,7 +116,8 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native build at `80f7807` passed 276 Playwright feature checks. All 28 rendering
+The native and Node hosts at `727131a` each passed all 276 Playwright
+feature checks. All 28 rendering
 suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
@@ -281,7 +282,27 @@ items join, the rest of the second item after a line break stays in
 its own item. Deleting an inline image now reports its position in
 the parent to `beforeinput` listeners.
 
-The two hosts matched Chromium on **1,174 of 1,174** direct
+[List and paragraph deletion](https://github.com/mewhhaha/goose-surf/issues/64)
+at `727131a` passed **1,697 of 1,916** input-event checks. The same
+eight files still failed. The 164 additional passes include 132 list
+checks, 21 forward deletion checks and 11 Backspace checks. No previous
+assertion stopped passing. The separate 305 editing, range and selection
+files kept all 231 passes and the same 179,408 passing assertions.
+
+A trailing break can hold a caret without adding another line to delete.
+Joining paragraphs now preserves a visible break and the width of leading
+spaces moved from preformatted text. The editor recomputes the operation
+if a `beforeinput` listener moves the caret.
+
+When a whole list has a protected first or last item, the pinned tests
+expect one writable item to remain. Chromium 159 sometimes leaves the
+list unchanged instead. Goose follows the fixture. Cancel, undo and redo
+passed 16 checks on each host, including restoration of the original
+protected node. The typing file expects `input` on an empty editor,
+where Chromium emits only `beforeinput`. Goose follows the typing fixture
+and still sends an extra `input` at two plain paragraph boundaries.
+
+Both hosts matched Chromium on **1,197 of 1,197** direct
 [editing comparisons](test/editing-keys.mjs). Two further checks compare
 Backspace and Delete to the pinned nested-list fixture. Both hosts
 kept the inner ordered list nested. Chromium moved its item into the
@@ -302,6 +323,8 @@ from the two CORS cookie redirect cases.
 | `60db233` shared | 745 | 42 | 1 | 27,223 | 1,663 |
 | `80f7807` shared | 749 | 38 | 1 | 27,240 | 1,646 |
 | `80f7807` fresh context per file | 752 | 35 | 1 | 27,244 | 1,642 |
+| `727131a` shared | 751 | 36 | 1 | 27,407 | 1,479 |
+| `727131a` fresh context per file | 752 | 35 | 1 | 27,408 | 1,478 |
 
 A fresh context gives each file its own cookies and storage. The shared
 run remains the default. With one worker, both Goose and Chromium passed
@@ -309,8 +332,12 @@ run remains the default. With one worker, both Goose and Chromium passed
 fresh contexts. The first XHR fixture set a nameless cookie. The next
 XHR test saw it and left `WK-test=1` for both CORS redirect tests.
 Scheduling changes which files inherit that state in the five-worker run.
-The fresh run recovered two XHR files and one CORS redirect file.
-Only the worker test for a missing MIME type still missed an upstream pass.
+At `80f7807` the fresh run recovered two XHR files and one CORS redirect file.
+At `727131a` the shared run gained one XHR and one CORS redirect file.
+Both already passed in isolation. Cookie order accounts for these two
+changes. The 164 additional subtests in isolation all cover editing.
+In both fresh runs, the worker test for a missing MIME type was the only
+upstream pass that Goose missed.
 
 - The two MIME parsing files account for 1,208 non-passing subtests.
   Chromium also missed all 1,208. For example, the fixture
@@ -1021,8 +1048,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `80f7807` the scripted 500-row page took **12.99 ms** and
-**24.95 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+At `727131a` the scripted 500-row page took **13.13 ms** and
+**24.86 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1098,13 +1125,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `80f7807` was measured on 2026-12-16.
+Goose Surf `727131a` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 1.9 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 2.7 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.05 | 18.22 ms | 3.96 ms | 29.83 MiB |
+| Goose Surf | 179 | 60.05 | 18.13 ms | 3.83 ms | 29.79 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -1140,7 +1167,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `80f7807` includes the engine, native host,
+for each browser. Goose Surf `727131a` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
