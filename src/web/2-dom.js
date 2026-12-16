@@ -1070,13 +1070,13 @@ class Element extends Node {
   get scrollWidth() { K.motionCheck(); return Math.round($.metrics(this)[4] / $.zoom(this)); }
   get scrollHeight() { K.motionCheck(); return Math.round($.metrics(this)[5] / $.zoom(this)); }
   get scrollTop() { return $.metrics(this)[6] / $.zoom(this); }
-  set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z); }
+  set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z, null, 'auto'); }
   get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
-  set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z); }
+  set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z, null, 'auto'); }
   scrollTo(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
   scroll(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
   scrollBy(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, true, this); }
-  scrollIntoView(opts = undefined) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); K.reveal(this, opts); return Promise.resolve(); }
+  scrollIntoView(opts = undefined) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.reveal(this, opts) || Promise.resolve({interrupted:false}); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
   checkVisibility(o = undefined) {
     if (!$.connected(this)) return false;
@@ -1464,18 +1464,20 @@ tag(CustomElementRegistry, 'CustomElementRegistry');
 
 // The scroll methods, of an element or (without one) the window.
 K.scrolls = (a, by, n) => {
-  let o = { left: a[0], top: a[1] };
+  let o = { left: a[0], top: a[1] }, behavior = 'auto';
   if (a.length < 2) {
     o = a[0] ?? {};
     if (typeof o !== 'object' && typeof o !== 'function') return Promise.reject(new TypeError('The options are not an object'));
-    if (o.behavior !== undefined && !['auto', 'instant', 'smooth'].includes('' + o.behavior)) return Promise.reject(new TypeError(`'${o.behavior}' is not a valid scroll behavior`));
+    const b = o.behavior;
+    if (b !== undefined) behavior = str(b);
+    if (!['auto', 'instant', 'smooth'].includes(behavior)) return Promise.reject(new TypeError(`'${behavior}' is not a valid scroll behavior`));
   }
   const px = v => { v = +v; return Number.isFinite(v) ? v : 0; };
   const x = n ? n.scrollLeft : G.scrollX, y = n ? n.scrollTop : G.scrollY;
   const left = o.left === undefined ? x : px(o.left) + (by ? x : 0), top = o.top === undefined ? y : px(o.top) + (by ? y : 0);
   const z = n ? $.zoom(n) : 1;
-  K.scroll(n || document, left * z, top * z);
-  return Promise.resolve();
+  const job = K.scroll(n || document, left * z, top * z, null, behavior);
+  return job ? job.promise : Promise.resolve({interrupted:false});
 };
 // Offsets in a body that isn't positioned are the document's.
 K.offsetBase = p => (p && $.name(p) === 'body' && $.style(p, 'position') === 'static' ? null : p);

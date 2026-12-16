@@ -7635,6 +7635,30 @@ T.scrollSnap = async ({page}) => {
     return scroller.scrollLeft;
   })),[283,500,283,0]);
 };
+T.smoothScrolling = async ({page}) => {
+  await page.setContent(`<style>
+    section {width:160px;height:80px;overflow:auto;scroll-behavior:smooth}
+    div {height:1400px}
+  </style><section><div></div></section><section><div></div></section>`);
+  assert.deepEqual(await page.evaluate(async () => {
+    const [a,b] = document.querySelectorAll('section');
+    const events = [];
+    const ended = new Promise(resolve => a.addEventListener('scrollend', () => {
+      events.push(a.scrollTop);
+      resolve();
+    }, {once:true}));
+    const first = a.scrollTo({top:900});
+    const other = b.scrollBy({top:1100, behavior:'smooth'});
+    const initial = a.scrollTop;
+    while (!a.scrollTop || !b.scrollTop) await new Promise(requestAnimationFrame);
+    const intermediate = a.scrollTop < 900 && b.scrollTop < 1100;
+    const repeated = a.scrollTo({top:900});
+    const instant = b.scrollTo({top:40, behavior:'instant'});
+    const results = await Promise.all([first,other,repeated,instant]);
+    await ended;
+    return [initial,intermediate,results.map(r => r.interrupted),events,a.scrollTop,b.scrollTop];
+  }),[0,true,[true,true,false,false],[900],900,40]);
+};
 T.scrolling = async ({ page }) => {
   await page.goto(base + '/tall');
   await page.click('#b');

@@ -201,6 +201,7 @@ const showFrame = () => {
   try {
     K.flushAutofocus();
     K.checkMedia();
+    K.advanceScrolls(t);
     for (const [id, f] of l) {
       if (rafOff.has(id)) continue;
       try { f(t); } catch (e) { report(e); }

@@ -151,6 +151,7 @@ K.leave = (destroy = false) => {
   // Release the outgoing document's observers without removing a parent
   // window's registrations on nodes adopted from this frame.
   for (const observer of ownObservers) stopObserving(observer);
+  K.cancelScrolls();
   K.dropCasts();
   K.left = true;
   if (focusOwner.current === K) {

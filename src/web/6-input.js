@@ -34,18 +34,84 @@ K.hitTest = (x, y, pseudo = false) => {
   return hit;
 };
 const scrollPending = new Set();
-K.scroll = (n, x, y, gesture) => {
+// One outstanding motion per scrolling box. The root element and window
+// share a viewport, including when a later scroll interrupts the first.
+const scrollMotions = new Map();
+const applyScroll = (t,x,y,gesture) => {
+  if (!$.scrollTo(t,x,y)) return false;
+  if (t === document) K.navigationScroll?.();
+  if (gesture) gesture.scrolled.add(t);
+  scrollNotice(t);
+  K.anchoring = true;
+  return true;
+};
+const finishScroll = (t,interrupted) => {
+  const job = scrollMotions.get(t);
+  if (!job) return;
+  scrollMotions.delete(t);
+  job.resolve({interrupted});
+};
+K.cancelScrolls = () => {
+  for (const t of scrollMotions.keys()) finishScroll(t,true);
+};
+let scrollCurve;
+K.advanceScrolls = time => {
+  if (!scrollMotions.size) return;
+  scrollCurve ||= bezier(0.4,0,0,1);
+  for (const [t,job] of scrollMotions) {
+    if (t !== document && (!$.connected(t) || docOf(t) !== document)) {
+      finishScroll(t,true);
+      continue;
+    }
+    const progress = (time - (job.start ??= time)) / job.duration;
+    if (progress <= 0) continue;
+    const k = scrollCurve(progress);
+    const x = progress >= 1 ? job.x : Math.round(job.left + job.dx * k);
+    const y = progress >= 1 ? job.y : Math.round(job.top + job.dy * k);
+    const moved = applyScroll(t,x,y);
+    if (progress >= 1 || (x === job.x && y === job.y)) {
+      finishScroll(t,false);
+      // Rounding can put the last change a frame before the deadline.
+      if (!moved && job.moved && !scrollPending.has(t)) fireSimple(t,'scrollend',t === document);
+    } else if (moved) job.moved = true;
+  }
+  if (scrollMotions.size) scheduleFrame();
+};
+K.scroll = (n, x, y, gesture, behavior = 'instant') => {
   const isDoc = $.kind(n) === 9 || n === document.scrollingElement;
   const t = isDoc ? document : n;
-  const el = isDoc ? document.scrollingElement : n;
-  if (!gesture && el && $.connected(el)) [x,y] = snapPosition(el,isDoc,+x || 0,+y || 0);
-  if ($.scrollTo(t, +x || 0, +y || 0)) {
-    if (isDoc) K.navigationScroll?.();
-    const ev = isDoc ? document : n;
-    if (gesture) gesture.scrolled.add(ev);
-    scrollNotice(ev);
-    K.anchoring = true;
+  const el = isDoc ? document.documentElement : n;
+  const active = scrollMotions.get(t);
+  x = +x || 0;
+  y = +y || 0;
+  if (!gesture && el && $.connected(el)) {
+    const css = getComputedStyle(el);
+    [x,y] = snapPosition(el,isDoc,x,y,css);
+    if (behavior === 'smooth' || (behavior === 'auto' && css.scrollBehavior === 'smooth')) {
+      // Resolve snapping and clamp the destination once. Snapping each
+      // intermediate offset would jump between snap points.
+      const m = $.metrics(el,'scrollport');
+      const left = m[7], top = m[6];
+      const minX = m[10] || 0, minY = m[11] || 0;
+      x = Math.max(minX,Math.min(x,minX + m[4]-m[0]));
+      y = Math.max(minY,Math.min(y,minY + m[5]-m[1]));
+      const dx = x-left, dy = y-top;
+      const distance = Math.max(Math.abs(dx),Math.abs(dy));
+      if (active) finishScroll(t,true);
+      if (!distance) return;
+      // Repeating the destination replaces the promise but keeps the
+      // animation clock running, even if requests arrive every frame.
+      // Measured at 60 Hz, a 1000px move takes about 32 frames.
+      const job = active && active.x === x && active.y === y ? active :
+        {left,top,x,y,dx,dy,duration:Math.min(1500,Math.sqrt(distance)*1000/60)};
+      job.promise = new Promise(resolve => { job.resolve = resolve; });
+      scrollMotions.set(t,job);
+      scheduleFrame();
+      return job;
+    }
   }
+  if (active) finishScroll(t,true);
+  applyScroll(t,x,y,gesture);
 };
 // Explicit scrolling and anchor adjustments share a single pending event.
 const scrollNotice = ev => {
@@ -56,7 +122,7 @@ const scrollNotice = ev => {
     scrollPending.delete(ev);
     const isDoc = ev === document;
     fireSimple(ev,'scroll',isDoc);
-    if (!K.touching?.scrolled.has(ev)) fireSimple(ev,'scrollend',isDoc);
+    if (!scrollMotions.has(ev) && !K.touching?.scrolled.has(ev)) fireSimple(ev,'scrollend',isDoc);
     K.frame();
   },0);
 };
@@ -79,8 +145,7 @@ const usedScrollPadding = (style, side, size) => {
 // Resolve physical snap positions in the scrollport's coordinate space.
 // Nested scrollers own their descendants. Oversized snap areas allow free
 // movement while the entire snapport remains inside the area.
-const snapPosition = (el, root, x, y) => {
-  const css = getComputedStyle(el);
+const snapPosition = (el, root, x, y, css = getComputedStyle(el)) => {
   const [axis,strictness] = (css.scrollSnapType || 'none').split(' ');
   if (!axis || axis === 'none') return [x,y];
   const m = $.metrics(el, 'scrollport'), bounds = root ? [m[3],m[2]] : $.rect(el);
@@ -134,6 +199,7 @@ K.snapCheck = () => {
       if (!$.rects(el).length) continue;
       const isRoot = el === document.documentElement;
       if (!isRoot && !/auto|scroll|hidden/.test($.style(el, 'overflow-y') + $.style(el, 'overflow-x'))) continue;
+      if (scrollMotions.has(isRoot ? document : el)) continue;
       const st = getComputedStyle(el).scrollSnapType || 'none';
       if (!st.includes('mandatory')) continue;
       const m = $.metrics(el, 'scrollport');
@@ -154,6 +220,9 @@ K.reveal = (n, o, area) => {
   // Leave the engine's focus/scrollIntoViewIfNeeded visibility heuristic alone.
   const margin = side => o.ifNeeded ? 0 : parseFloat($.style(n, 'scroll-margin-' + side)) || 0;
   const mt = margin('top'), mr = margin('right'), mb = margin('bottom'), ml = margin('left');
+  const behavior = o.behavior ?? (o.ifNeeded ? 'instant' : 'auto');
+  let shiftX = 0, shiftY = 0;
+  const pending = [];
   let p = area || n === document.scrollingElement ? n : $.parent(n);
   for (; p; p = $.kind(p) === 11 ? $.hostOf(p) : $.parent(p)) {
     const isRoot = p === document.documentElement;
@@ -161,7 +230,7 @@ K.reveal = (n, o, area) => {
     if (!isRoot && !(area && p === n && isEditable(p)) && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
     const m = $.metrics(p, 'scrollport'), r = area ? area() : $.rect(n), stuck = $.offset(n, isRoot ? null : p, true);
     if (!r) return;
-    r[0] -= stuck[0]; r[1] -= stuck[1];
+    r[0] -= stuck[0] + shiftX; r[1] -= stuck[1] + shiftY;
     if (o.focus && !area && n.isContentEditable) {
       // Focusing an editor reveals the insertion line, even when the
       // editable block spans many viewports.
@@ -190,10 +259,26 @@ K.reveal = (n, o, area) => {
       const scale = G.devicePixelRatio || 1;
       dy = Math.round(dy * scale) / scale;
     }
-    if (dx || dy) { if (isRoot) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(p, m[7] + dx, m[6] + dy); }
+    if (dx || dy) {
+      const job = K.scroll(isRoot ? document : p,m[7]+dx,m[6]+dy,null,behavior);
+      if (job) {
+        // Outer scrollports must see the final inner position, even
+        // though the inner box hasn't moved on screen yet.
+        shiftX += job.x - m[7];
+        shiftY += job.y - m[6];
+        pending.push(job.promise);
+      }
+    }
     // Nearest stops at the first scrollport even if alignment is already satisfied.
     if (o.container === 'nearest') break;
   }
+  if (pending.length === 1) return pending[0];
+  if (pending.length) return new Promise(resolve => {
+    let remaining = pending.length;
+    for (const promise of pending) promise.then(result => {
+      if (result.interrupted || !--remaining) resolve(result);
+    });
+  });
 };
 
 // ------------------------------------------------------------------ focus
