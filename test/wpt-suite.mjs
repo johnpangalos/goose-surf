@@ -6,6 +6,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -60,12 +62,25 @@ if (reference) {
 // Every result is measured, so what upstream fails must not shorten a test.
 writeFileSync(join(out, 'expectations.json'), '{}');
 
-const up = () => fetch('http://127.0.0.1:8000/resources/testharness.js').then(r => r.ok, () => false);
-let server;
-if (!(await up())) {
-  writeFileSync(join(out, 'config.json'), JSON.stringify({ check_subdomains: false, server_host: '127.0.0.1', bind_address: true, ports: { http: [8000, 8001], https: [8443, 8444], ws: [8002], wss: [8445] } }));
-  server = spawn('python3', ['wpt', 'serve', '--config', join(out, 'config.json'), '--no-h2'], { cwd: wpt, stdio: 'ignore', detached: true });
-  for (let i = 0; i < 300 && !(await up()); i++) await new Promise(f => setTimeout(f, 200));
+// Two runs can see the same server on port 8000. If the owner exits
+// first, the other run silently loses its fixtures. An abstract socket
+// shares the ports' network namespace and disappears on process exit.
+async function reserveServer() {
+  if (process.platform !== 'linux') return;
+  let waiting = false;
+  for (;;) {
+    const lock = createServer(socket => socket.destroy());
+    try {
+      lock.listen('\0goose-surf-wpt-8000');
+      await once(lock, 'listening');
+      return lock;
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
+      if (!waiting) console.error('Waiting for another Goose Surf WPT run to release port 8000');
+      waiting = true;
+      await delay(250);
+    }
+  }
 }
 const testId = r => r.testPath ?? r.test ?? r.path;
 const rows = [];
@@ -129,11 +144,26 @@ async function batch(base, list) {
   }
 }
 
+const lock = await reserveServer();
+let server;
 try {
+  const up = () => fetch('http://127.0.0.1:8000/resources/testharness.js').then(r => r.ok, () => false);
+  if (!(await up())) {
+    writeFileSync(join(out, 'config.json'), JSON.stringify({ check_subdomains: false, server_host: '127.0.0.1', bind_address: true, ports: { http: [8000, 8001], https: [8443, 8444], ws: [8002], wss: [8445] } }));
+    server = spawn('python3', ['wpt', 'serve', '--config', join(out, 'config.json'), '--no-h2'], { cwd: wpt, stdio: 'ignore', detached: true });
+    for (let i = 0; i < 300 && !(await up()); i++) await delay(200);
+  }
   await batch(`http://${wptHost}:8000`, spread.filter(t => !t.includes('.https.')));
   if (!nativeHost) await batch(`https://${wptHost}:8443`, spread.filter(t => t.includes('.https.')));
 } finally {
-  if (server && server.exitCode === null && server.signalCode === null) process.kill(-server.pid);
+  try {
+    if (server && server.exitCode === null && server.signalCode === null) {
+      process.kill(-server.pid);
+      await once(server, 'exit');
+    }
+  } finally {
+    lock?.close();
+  }
 }
 
 const results = {}, groups = {};
