@@ -493,7 +493,38 @@ async function check(browser) {
       }
       return rows;
     });
-    return results.concat(atoms, formatting, history, lists, typing);
+    const runs = await page.evaluate(() => {
+      const rows = [], main = document.querySelector('main'), sel = getSelection();
+      // Compare both CSS modes for highlights and semantic emphasis. The
+      // pinned sub/sup tests require tags even in CSS mode, where Chromium
+      // writes a styled span. Compare their markup in tag mode.
+      for (const [command, open, modes] of [
+        ['italic', '<em>', [false, true]], ['bold', '<strong>', [false, true]],
+        ['hiliteColor', '<font size="6">', [false, true]],
+        ['hiliteColor', '<span style="font-size:xx-large">', [false, true]],
+        ['subscript', '<span style="vertical-align: super;">', [false]],
+        ['subscript', '<span style="vertical-align: top;">', [false]],
+        ['superscript', '<span style="vertical-align: sub;">', [false]],
+        ['superscript', '<span style="vertical-align: bottom;">', [false]],
+      ]) {
+        const tag = open.split(/[ >]/)[0].slice(1);
+        for (const css of modes) for (const [start, end] of [[0, 3], [1, 2], [0, 2], [1, 3]]) {
+          main.innerHTML = '<div contenteditable>x' + open + 'abc</' + tag + '>y</div>';
+          const field = main.firstChild, text = field.firstElementChild.firstChild;
+          field.focus();
+          sel.setBaseAndExtent(text, start, text, end);
+          document.execCommand('styleWithCSS', false, String(css));
+          const ok = document.execCommand(command, false, '#00ffff');
+          const html = field.innerHTML, selected = sel.toString(), active = document.queryCommandState(command);
+          document.execCommand('undo');
+          const undo = field.innerHTML;
+          document.execCommand('redo');
+          rows.push({command, open, css, start, end, ok, html, selected, active, undo, redo: field.innerHTML});
+        }
+      }
+      return rows;
+    });
+    return results.concat(atoms, formatting, history, lists, typing, runs);
   } finally { await browser.close(); }
 }
 

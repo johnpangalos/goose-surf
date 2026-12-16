@@ -2906,6 +2906,15 @@ function forceValue(node, command, newValue, strikeTag) {
         return;
     }
 
+    // A highlight on one styled run should cover the glyphs at that
+    // run's size. An outer span would paint at the surrounding size.
+    if ((command == "hilitecolor" || command == "backcolor") && isHtmlElement(node, ["span", "font"])
+    && node.attributes.length && isEditable(node) && isInlineNode(node) && isModifiableElement(node)
+    && isAncestorContainer(node, getActiveRange().commonAncestorContainer)) {
+        node.style.backgroundColor = newValue;
+        return;
+    }
+
     // "Let new parent be null."
     var newParent = null;
 
@@ -3249,6 +3258,34 @@ function setSelectionValue(command, newValue, restoring) {
     // A partially selected run needs siblings for the old and new styles.
     // Isolate only participating children and preserve the original element
     // and its attributes on the unselected sides.
+    if ((command == "italic" || command == "bold") && newValue == "normal") {
+        var first = getActiveRange().startContainer;
+        if (first == getActiveRange().endContainer && first.nodeType == Node.TEXT_NODE
+        && isHtmlElement(first.parentNode, command == "italic" ? "em" : "strong")
+        && !first.parentNode.attributes.length && isEditable(first.parentNode)) {
+            isolateRun(first, first);
+        }
+    }
+
+    if ((command == "subscript" || command == "superscript") && newValue === null) {
+        // CSS vertical alignment is independent of the semantic command
+        // state, but it can cancel the shift applied by a new sub or sup.
+        var runs = getAllEffectivelyContainedNodes(getActiveRange(), isEditable);
+        for (var i = 0; i < runs.length; i++) {
+            var n = runs[i], parent = n.parentNode;
+            if (!isModifiableElement(parent) || !isEditable(parent) || !parent.style.verticalAlign
+            || !isInlineNode(parent)) continue;
+            var last = n;
+            while (last.nextSibling && isEffectivelyContained(last.nextSibling, getActiveRange())) {
+                last = last.nextSibling;
+            }
+            isolateRun(n, last);
+            parent.style.verticalAlign = "";
+            if (!parent.style.length) parent.removeAttribute("style");
+            if (isHtmlElement(parent, "span") && !parent.attributes.length) removePreservingDescendants(parent);
+        }
+    }
+
     if (command == "strikethrough" || command == "underline") {
         if (toggleDecoration(command, newValue)) return;
 
