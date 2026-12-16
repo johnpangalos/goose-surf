@@ -492,13 +492,28 @@ static gboolean local_target(GUri *uri, const char *plain, const char *secure) {
     g_autofree char *key = fixture_origin(uri, plain, secure);
     return key && (!fixture_origins || g_hash_table_contains(fixture_origins, key));
 }
+/* A browser URL can contain a literal percent, e.g. ?width=50%.
+   Keep the encoded request target intact. Only retry errors in the
+   target, never errors parsing the scheme or authority. Both callers
+   check the final message URI against the allowed origins. */
+static SoupMessage *browser_message(const char *method, const char *url) {
+    if (!method || !url) return NULL;
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GUri) uri = g_uri_parse(url, SOUP_HTTP_URI_FLAGS, &error);
+    if (!uri && (g_error_matches(error, G_URI_ERROR, G_URI_ERROR_BAD_PATH) ||
+                 g_error_matches(error, G_URI_ERROR, G_URI_ERROR_BAD_QUERY) ||
+                 g_error_matches(error, G_URI_ERROR, G_URI_ERROR_BAD_FRAGMENT)) &&
+        strchr(url, '%') && !strpbrk(url, " \t\n\r"))
+        uri = g_uri_parse(url, SOUP_HTTP_URI_FLAGS | G_URI_FLAGS_PARSE_RELAXED, NULL);
+    return uri ? soup_message_new_from_uri(method, uri) : NULL;
+}
 static int request(Slice data) {
     g_autofree char *input = g_strndup(data.data, data.len);
     json_object *j = json_tokener_parse(input);
     if (!j) return -1;
     const char *url = json_object_get_string(json_object_object_get(j, "url"));
     const char *method = json_object_get_string(json_object_object_get(j, "method"));
-    SoupMessage *msg = url && method ? soup_message_new(method, url) : NULL;
+    SoupMessage *msg = browser_message(method, url);
     if (!msg) { json_object_put(j); return -1; }
     if (!local_target(soup_message_get_uri(msg), "http", "https")) {
         g_object_unref(msg);
@@ -606,7 +621,7 @@ static int open_socket(Slice data) {
     json_object *j = json_tokener_parse(input);
     if (!j) return -1;
     const char *url = json_object_get_string(json_object_object_get(j, "url"));
-    SoupMessage *msg = url ? soup_message_new("GET", url) : NULL;
+    SoupMessage *msg = browser_message("GET", url);
     if (!msg || !local_target(soup_message_get_uri(msg), "ws", "wss")) {
         g_clear_object(&msg);
         json_object_put(j);

@@ -26,6 +26,7 @@ const app = createServer((req, res) => {
     res.writeHead(200, {'content-type':'text/html'});
     return res.end('<title>local</title>');
   }
+  if (req.url.startsWith('/echo')) return res.end(req.url);
   if (req.url === '/ok') return res.end('ok');
   if (req.url === '/worker.js') {
     res.writeHead(200, {'content-type':'text/javascript'});
@@ -45,6 +46,10 @@ try {
   const page = await browser.contexts()[0].newPage();
   await page.goto(allowed + '/app');
   assert.equal(await page.title(), 'local');
+  // Browser URLs preserve bare percentages alongside valid percent escapes.
+  for (const path of ['/echo?width=50%&radius=10%%2090%&unit=%25', '/echo%/a%2Fb?count=3']) {
+    assert.equal(await page.evaluate(url => fetch(url).then(r => r.text()), path), path);
+  }
   assert.deepEqual(await page.evaluate(async blocked => {
     const load = url => fetch(url).then(r => r.text(), () => 'blocked');
     const worker = new Worker('/worker.js');
