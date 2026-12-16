@@ -23,7 +23,7 @@ const extract = (ns, qn, element) => {
 };
 // The nodes in a same-origin frame can be edited, cloned and observed
 // through the DOM methods of any other window sharing its tree.
-const treeState = K.treeState = embedder?.treeState || {ranges: [], iterators: []};
+const treeState = K.treeState = embedder?.treeState || {ranges: [], iterators: [], editLog: null};
 const PREFIX = $.symbol('prefix');
 
 // -------------------------------------------------------------- documents
@@ -113,8 +113,12 @@ const mayInsert = (parent, node, child, replacing) => {
     if (replacing !== 'all' && ($.kids(parent, false).some(c => $.kind(c) === 10 && !(replacing && c === child)) || elementBefore(child) || (!child && els.length))) hierarchy('Only one doctype on document allowed.');
   }
 };
+// Only active during an editing transaction. A removed subtree can
+// still be changed by the command before it rejoins the document.
+const inEdit = node => $.contains(treeState.editLog.host, node) ||
+  (treeState.editLog.removed.size && treeState.editLog.removed.has($.root(node)));
 // Insert with DOM semantics: adoption, fragments, records and insertion steps.
-const simpleTree = () => !observers.length && !K.shadows && !K.docs && !K.realms && !K.scoped &&
+const simpleTree = () => !treeState.editLog && !observers.length && !K.shadows && !K.docs && !K.realms && !K.scoped &&
   !ranges.length && !iterators.length && !customs.size;
 const simpleAppend = (parent, node) => simpleTree() && $.name(node) !== 'audio' && $.name(node) !== 'video' && $.tryAppend(parent, node);
 const insertNode = (parent, node, before) => {
@@ -138,6 +142,12 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
   } else if ($.parent(node)) removeNode(node, false, batch, moving);
   if (ranges.length && before) rangesInsert(parent, indexOf(before), list.length);
   const prev = observers.length && !quiet ? (before ? $.prev(before) : $.last(parent)) : null;
+  if (treeState.editLog) {
+    const inside = inEdit(parent);
+    for (const child of list) if (inside || treeState.editLog.removed.has(child)) {
+      treeState.editLog.changes.push({ target: parent, child, add: true, next: before });
+    }
+  }
   for (const c of list) rawInsert(parent, c, before);
   if (observers.length && !quiet) record('childList', parent, { added: nodeList(list), prev, next: before });
   if (K.shadows) slotsAfterInsert(parent, list);
@@ -174,6 +184,10 @@ const removeNode = (node, quiet, batch, moving = false) => {
   if (K.wheelActive) K.wheelNodeRemoved(node);
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
+  if (treeState.editLog && inEdit(parent)) {
+    treeState.editLog.changes.push({ target: parent, child: node, add: false, next: $.next(node) });
+    treeState.editLog.removed.add(node);
+  }
   $.remove(node);
   if (nk === 1 && $.name(node) === 'track' && parent instanceof HTMLMediaElement) K.syncTextTracks(parent);
   if (pn === 'picture') {
@@ -417,10 +431,14 @@ const equalNodes = (a, b) => {
 };
 
 // -------------------------------------------------------- character data
-const replaceData = (n, o, c, s) => {
+const replaceData = (n, o, c, s, split = null) => {
   const d = $.data(n), len = d.length;
   if (o > len) fail('IndexSizeError', `The offset ${o} is greater than the node's length (${len}).`);
   if (o + c > len) c = len - o;
+  if (treeState.editLog && inEdit(n)) {
+    const old = d.slice(o, o + c);
+    if (old !== s) treeState.editLog.changes.push({ target: n, offset: o, old, value: s, split });
+  }
   if (observers.length) record('characterData', n, { old: d });
   $.setData(n, c === len ? s : d.slice(0, o) + s + d.slice(o + c));
   if (ranges.length) rangesReplace(n, o, c, s.length);
@@ -445,7 +463,7 @@ const splitText = (n, o) => {
   $.setData(t, $.data(n).slice(o));
   const p = $.parent(n);
   if (p) { insertInto(p, t, $.next(n), false); if (ranges.length) rangesSplit(n, t, o, p); }
-  replaceData(n, o, len - o, '');
+  replaceData(n, o, len - o, '', t);
   return t;
 };
 const isText = n => !!n && ($.kind(n) === 3 || $.kind(n) === 4);
@@ -908,7 +926,7 @@ const setStringAttribute = (el, n, v) => {
   v = str(v);
   // These names have no element-specific insertion steps. Preserve
   // attribute node identity, observer records and upgrade callbacks.
-  if ((n === 'class' || n === 'id' || n === 'style') && !observers.length && !el[ATTRS] && !el[UP]) {
+  if ((n === 'class' || n === 'id' || n === 'style') && !treeState.editLog && !observers.length && !el[ATTRS] && !el[UP]) {
     $.setAttr(el, n, v);
     return;
   }
@@ -1124,6 +1142,7 @@ unscopable(Element, ...CHILD, ...PARENT, 'slot');
 const attrChanged = (el, n, old, v, ns) => {
   if (!ns && n.startsWith('aria-') && el[ARIA_REFS]) delete el[ARIA_REFS][n];
   if (!ns && (n === 'popovertarget' || n === 'commandfor') && el[AIM]) delete el[AIM][n];
+  if (treeState.editLog && !ns && old !== v && inEdit(el)) treeState.editLog.changes.push({ target: el, name: n, old, value: v });
   if (observers.length) record('attributes', el, { name: n, ns, old });
   const t = $.name(el);
   if (t === 'image' && $.ns(el) === 1) {

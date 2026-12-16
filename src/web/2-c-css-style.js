@@ -539,7 +539,7 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
   // block. Its first write can occur after a change to the document base.
   load();
   const putResolved = (t, rt) => {
-    if (!observers.length && !el[ATTRS] && !el[UP]) {
+    if (!treeState.editLog && !observers.length && !el[ATTRS] && !el[UP]) {
       $.setAttr(el, 'style', t, rt);
     } else {
       const old = $.attr(el, 'style');
@@ -548,7 +548,7 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
     }
   };
   const putPlain = t => {
-    if (!observers.length && !el[ATTRS] && !el[UP] && el.setAttribute === Element.prototype.setAttribute) {
+    if (!treeState.editLog && !observers.length && !el[ATTRS] && !el[UP] && el.setAttribute === Element.prototype.setAttribute) {
       $.setAttr(el, 'style', t);
     } else {
       el.setAttribute('style', t);

@@ -4472,6 +4472,13 @@ function isBlockBoundaryPoint(node, offset) {
         || isBlockEndPoint(node, offset);
 }
 
+function listItemWithin(node, host) {
+    for (; node && node != host; node = node.parentNode) {
+        if (isHtmlElement(node, "li")) return node;
+    }
+    return null;
+}
+
 function blockExtend(range) {
     // "Let start node, start offset, end node, and end offset be the start
     // and end nodes and offsets of the range."
@@ -4479,16 +4486,18 @@ function blockExtend(range) {
     var startOffset = range.startOffset;
     var endNode = range.endContainer;
     var endOffset = range.endOffset;
+    // A block boundary can coincide with every enclosing wrapper. Do not
+    // extend into an outer list or split the editing host itself.
+    var host = getEditingHostOf(startNode);
+    if (host != getEditingHostOf(endNode)) host = null;
 
     // "If some ancestor container of start node is an li, set start offset to
     // the index of the last such li in tree order, and set start node to that
     // li's parent."
-    var liAncestors = getAncestors(startNode).concat(startNode)
-        .filter(function(ancestor) { return isHtmlElement(ancestor, "li") })
-        .slice(-1);
-    if (liAncestors.length) {
-        startOffset = getNodeIndex(liAncestors[0]);
-        startNode = liAncestors[0].parentNode;
+    var startItem = listItemWithin(startNode, host);
+    if (startItem) {
+        startOffset = getNodeIndex(startItem);
+        startNode = startItem.parentNode;
     }
 
     // "If (start node, start offset) is not a block start point, repeat the
@@ -4497,6 +4506,7 @@ function blockExtend(range) {
         // "If start offset is zero, set it to start node's index, then set
         // start node to its parent."
         if (startOffset == 0) {
+            if (startNode == host) break;
             startOffset = getNodeIndex(startNode);
             startNode = startNode.parentNode;
 
@@ -4512,7 +4522,7 @@ function blockExtend(range) {
     // "While start offset is zero and start node's parent is not null, set
     // start offset to start node's index, then set start node to its parent."
     while (startOffset == 0
-    && startNode.parentNode) {
+    && startNode != host && startNode.parentNode) {
         startOffset = getNodeIndex(startNode);
         startNode = startNode.parentNode;
     }
@@ -4520,12 +4530,10 @@ function blockExtend(range) {
     // "If some ancestor container of end node is an li, set end offset to one
     // plus the index of the last such li in tree order, and set end node to
     // that li's parent."
-    var liAncestors = getAncestors(endNode).concat(endNode)
-        .filter(function(ancestor) { return isHtmlElement(ancestor, "li") })
-        .slice(-1);
-    if (liAncestors.length) {
-        endOffset = 1 + getNodeIndex(liAncestors[0]);
-        endNode = liAncestors[0].parentNode;
+    var endItem = listItemWithin(endNode, host);
+    if (endItem) {
+        endOffset = 1 + getNodeIndex(endItem);
+        endNode = endItem.parentNode;
     }
 
     // "If (end node, end offset) is not a block end point, repeat the
@@ -4534,6 +4542,7 @@ function blockExtend(range) {
         // "If end offset is end node's length, set it to one plus end node's
         // index, then set end node to its parent."
         if (endOffset == getNodeLength(endNode)) {
+            if (endNode == host) break;
             endOffset = 1 + getNodeIndex(endNode);
             endNode = endNode.parentNode;
 
@@ -4550,7 +4559,7 @@ function blockExtend(range) {
     // null, set end offset to one plus end node's index, then set end node to
     // its parent."
     while (endOffset == getNodeLength(endNode)
-    && endNode.parentNode) {
+    && endNode != host && endNode.parentNode) {
         endOffset = 1 + getNodeIndex(endNode);
         endNode = endNode.parentNode;
     }
@@ -7510,12 +7519,13 @@ commands.inserthorizontalrule = {
         var startOffset = getActiveRange().startOffset;
         var endNode = getActiveRange().endContainer;
         var endOffset = getActiveRange().endOffset;
+        var host = getEditingHostOf(startNode);
 
         // "While start offset is 0 and start node's parent is not null, set
         // start offset to start node's index, then set start node to its
         // parent."
         while (startOffset == 0
-        && startNode.parentNode) {
+        && startNode != host && startNode.parentNode) {
             startOffset = getNodeIndex(startNode);
             startNode = startNode.parentNode;
         }
@@ -7524,7 +7534,7 @@ commands.inserthorizontalrule = {
         // null, set end offset to one plus end node's index, then set end node
         // to its parent."
         while (endOffset == getNodeLength(endNode)
-        && endNode.parentNode) {
+        && endNode != host && endNode.parentNode) {
             endOffset = 1 + getNodeIndex(endNode);
             endNode = endNode.parentNode;
         }

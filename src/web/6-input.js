@@ -687,45 +687,91 @@ K.clearControlUndo = el => {
   const h = undoStacks.get(el);
   if (h) { h.undo.length = 0; h.redo.length = 0; h.group = null; }
 };
-const nodePath = (root, node) => {
-  const path = [];
-  for (let n = node; n && n !== root; n = $.parent(n)) {
-    const p = $.parent(n);
-    if (!p) return null;
-    let i = 0;
-    for (let c = $.first(p); c && c !== n; c = $.next(c)) i++;
-    path.push(i);
-  }
-  return path.reverse();
-};
-const resolvePath = (root, path) => {
-  if (!path) return root;
-  let n = root;
-  for (const i of path) {
-    let c = $.first(n);
-    for (let k = 0; k < i && c; k++) c = $.next(c);
-    if (!c) return n;
-    n = c;
-  }
-  return n;
-};
-const snapRich = host => {
+// History holds the nodes and changed spans of an edit. Serializing the
+// host would lose listeners and overwrite later mutations by the page.
+const editSelection = host => {
   const r = selRange0();
-  return {
-    html: host.innerHTML,
-    path: r && $.contains(host, r.startContainer) ? nodePath(host, r.startContainer) : null,
-    off: r && $.contains(host, r.startContainer) ? r.startOffset : 0,
-  };
+  if (!r || !$.contains(host, r.startContainer) || !$.contains(host, r.endContainer)) return null;
+  return { sc: r.startContainer, so: r.startOffset, ec: r.endContainer, eo: r.endOffset, back: theSelection[SEL].back };
 };
-const restoreRich = (host, snap) => {
-  host.innerHTML = snap.html;
-  const node = resolvePath(host, snap.path);
-  const maxOff = $.kind(node) === 3 ? $.data(node).length : $.kids(node, false).length;
-  const off = Math.min(snap.off, maxOff);
-  const r = new Range();
-  r.setStart(node, off);
-  r.setEnd(node, off);
-  selected(theSelection, r);
+const restoreEditSelection = (host, point) => {
+  if (!point || !$.contains(host, point.sc) || !$.contains(host, point.ec)) return;
+  const {sc, ec, back} = point, so = Math.min(point.so, nodeLen(sc)), eo = Math.min(point.eo, nodeLen(ec));
+  if (cmpPoint(sc, so, ec, eo) <= 0) selected(theSelection, newRange(sc, so, ec, eo), back);
+};
+const recordEdit = (host, inputType, act) => {
+  if (!host || treeState.editLog) return act();
+  const h = historyOf(host), start = editSelection(host);
+  const changes = [];
+  treeState.editLog = { host, changes, removed: new Set() };
+  let result;
+  try { result = act(); } finally { treeState.editLog = null; }
+  if (!changes.length) return result;
+  const end = editSelection(host), prev = h.undo[h.undo.length - 1];
+  const typing = inputType === 'insertText';
+  if (typing && h.group === inputType && prev?.end && start &&
+      start.sc === start.ec && start.so === start.eo && start.sc === prev.end.sc && start.so === prev.end.so) {
+    // Bound the cost of joining a long typing run. Undo rewrites a
+    // span at a time instead of copying the entire text node per key.
+    for (const change of changes) {
+      const last = prev.changes[prev.changes.length - 1];
+      if (last.offset !== undefined && change.offset !== undefined && last.target === change.target &&
+          last.old === '' && change.old === '' && last.offset + last.value.length === change.offset &&
+          last.value.length + change.value.length <= 256) last.value += change.value;
+      else prev.changes.push(change);
+    }
+    prev.end = end;
+  } else {
+    h.undo.push({ start, end, changes });
+    if (h.undo.length > 100) h.undo.shift();
+  }
+  h.redo.length = 0;
+  h.group = typing ? inputType : null;
+  return result;
+};
+const replayEdit = (host, entry, redo) => {
+  const {changes} = entry;
+  // Wrapping and splitting can move content into temporarily detached
+  // nodes. Only follow those subtrees within the transaction.
+  const detached = new Set();
+  for (const change of changes) {
+    if (change.child && change.add === redo && !$.parent(change.child)) detached.add(change.child);
+  }
+  for (let i = redo ? 0 : changes.length - 1; i >= 0 && i < changes.length; i += redo ? 1 : -1) {
+    const change = changes[i], {target, child} = change;
+    if (!$.contains(host, target) && !detached.has($.root(target))) continue;
+    if (child) {
+      if (change.add === redo) {
+        if ($.parent(child) || $.contains(child, target)) continue;
+        const next = change.next;
+        insertNode(target, child, next && $.parent(next) === target ? next : null);
+      } else if ($.parent(child) === target) {
+        removeNode(child);
+        detached.add(child);
+      }
+      continue;
+    }
+    const from = redo ? change.old : change.value, to = redo ? change.value : change.old;
+    if (change.name) {
+      if ($.attr(target, change.name) !== from) continue;
+      if (to === null) dropAttr(target, findAttr(target, change.name));
+      else setStringAttribute(target, change.name, to);
+    } else {
+      const offset = change.offset, data = $.data(target);
+      if (offset > data.length || data.slice(offset, offset + from.length) !== from) continue;
+      // Re-split the live suffix, including text added after undo.
+      const suffix = change.split;
+      if (suffix && $.parent(suffix) === $.parent(target) && $.next(target) === suffix) {
+        if (redo) {
+          if ($.data(suffix) !== data.slice(offset)) replaceData(suffix, 0, $.data(suffix).length, data.slice(offset));
+          replaceData(target, offset, data.length - offset, '');
+        } else {
+          replaceData(target, offset, 0, $.data(suffix));
+        }
+      } else replaceData(target, offset, from.length, to);
+    }
+  }
+  restoreEditSelection(host, redo ? entry.end : entry.start);
 };
 const recordControlUndo = (n, inputType) => {
   const h = historyOf(n);
@@ -733,14 +779,6 @@ const recordControlUndo = (n, inputType) => {
   if (inputType === 'insertText' && h.group === 'insertText' && h.undo.length &&
       r.start === r.end && r.start === h.caret) return;
   h.undo.push({ value: n.value, start: r.start, end: r.end });
-  if (h.undo.length > 100) h.undo.shift();
-  h.redo.length = 0;
-  h.group = inputType === 'insertText' ? 'insertText' : null;
-};
-const recordRichUndo = (host, inputType) => {
-  const h = historyOf(host);
-  if (inputType === 'insertText' && h.group === 'insertText' && h.undo.length) return;
-  h.undo.push(snapRich(host));
   if (h.undo.length > 100) h.undo.shift();
   h.redo.length = 0;
   h.group = inputType === 'insertText' ? 'insertText' : null;
@@ -772,8 +810,9 @@ const runHistory = (n, redo, fromExec = false) => {
   if (!fromExec && !fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
   h.group = null;
   if (from.length) {
-    to.push(snapRich(host));
-    restoreRich(host, from.pop());
+    const entry = from.pop();
+    replayEdit(host, entry, redo);
+    to.push(entry);
     revealCaret(host);
   }
   fire(host, new InputEvent('input', { bubbles: true, composed: true, data: null, inputType }));
@@ -863,8 +902,7 @@ const editRich = (host, act, inputType, data, targetRanges = null, fromExec = fa
   if (!fromExec && typed !== null && !fire(host, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: typed }))) return;
   r = selRange0();
   if (!r || !$.contains(host, r.startContainer)) r = placeCaretStart(host);
-  recordRichUndo(host, inputType);
-  act(r);
+  recordEdit(host, inputType, () => act(r));
   revealCaret(host);
   fire(host, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
 };
@@ -1018,6 +1056,10 @@ K.editing = (ask, c, or) => {
       default: return false;
     }
   }
+  if (ask === 'Enabled' && (c === 'undo' || c === 'redo')) {
+    const host = n && richHost(n);
+    return !!host && !!undoStacks.get(host)?.[c].length;
+  }
   try { return commands()['queryCommand' + ask](c); } catch { return or; }
 };
 const COMMAND_INPUT = { inserttext: 'insertText', insertparagraph: 'insertParagraph', insertlinebreak: 'insertLineBreak', delete: 'deleteContentBackward', forwarddelete: 'deleteContentForward', bold: 'formatBold', italic: 'formatItalic', underline: 'formatUnderline', strikethrough: 'formatStrikeThrough', superscript: 'formatSuperscript', subscript: 'formatSubscript', insertorderedlist: 'insertOrderedList', insertunorderedlist: 'insertUnorderedList', inserthorizontalrule: 'insertHorizontalRule', indent: 'formatIndent', outdent: 'formatOutdent', justifyfull: 'formatJustifyFull', justifycenter: 'formatJustifyCenter', justifyleft: 'formatJustifyLeft', justifyright: 'formatJustifyRight', createlink: 'insertLink', unlink: 'formatRemove', removeformat: 'formatRemove', backcolor: 'formatBackColor', hilitecolor: 'formatBackColor', forecolor: 'formatFontColor', fontname: 'formatFontName', fontsize: 'formatFontSize', formatblock: 'formatBlock', inserthtml: 'insertText', insertimage: '' };
@@ -1064,8 +1106,7 @@ K.execCommand = (c, v) => {
   try {
     const was = theSelection.rangeCount ? theSelection.getRangeAt(0).startContainer : null;
     const host = was && $.kind(was) !== 1 ? richHost($.parent(was)) : was && richHost(was);
-    if (host && c !== 'stylewithcss' && c !== 'defaultparagraphseparator') recordRichUndo(host, COMMAND_INPUT[c] || c);
-    if (!editCommand(c, v)) return false;
+    if (!recordEdit(host, COMMAND_INPUT[c] || c, () => editCommand(c, v))) return false;
     if (host && COMMAND_INPUT[c] !== undefined) fire(host, new InputEvent('input', { bubbles: true, composed: true, inputType: COMMAND_INPUT[c], data: c === 'inserttext' ? v : null }));
     return true;
   } finally { executing = false; }

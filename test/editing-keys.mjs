@@ -401,7 +401,60 @@ async function check(browser) {
       }
       return rows;
     });
-    return results.concat(atoms, formatting);
+    // Keep references through edits. Serializing the editor can produce
+    // correct markup while breaking references, listeners and selection.
+    await page.setContent('<main></main>');
+    const history = await page.evaluate(() => {
+      const rows = [], main = document.querySelector('main'), sel = getSelection();
+      const exec = (command, value) => document.execCommand(command, false, value);
+      for (const command of ['insertLineBreak', 'insertText', 'bold', 'delete', 'insertParagraph', 'insertHTML', 'foreColor']) {
+        for (const action of ['none', 'removeBefore', 'appendBefore', 'remove', 'append', 'prepend', 'text', 'clear', 'moved', 'twice']) {
+          main.innerHTML = '<div contenteditable><i>A</i><p>abc</p><u>Z</u></div>';
+          const field = main.firstChild, para = field.querySelector('p'), text = para.firstChild, tail = field.lastChild;
+          let heard = false;
+          tail.addEventListener('probe', () => { heard = true; });
+          field.focus();
+          if (['bold', 'delete', 'foreColor'].includes(command)) sel.setBaseAndExtent(text, 2, text, 0);
+          else sel.collapse(text, 3);
+          const edited = exec(command, command === 'foreColor' ? 'red' : command === 'insertHTML' ? '<i>X</i>' : 'X');
+          const html = field.innerHTML;
+          if (action === 'removeBefore') field.firstChild.remove();
+          if (action === 'appendBefore') field.append('B');
+          const undone = exec('undo'), undo = field.innerHTML;
+          const identity = [para, text, tail].map(node => field.contains(node));
+          field.querySelector('u')?.dispatchEvent(new Event('probe'));
+          const selection = [sel.toString(), sel.anchorNode === text, sel.anchorOffset, sel.focusNode === text, sel.focusOffset];
+          const p = field.querySelector('p');
+          if (action === 'remove') field.firstChild.remove();
+          if (action === 'append') field.append('B');
+          if (action === 'prepend') field.prepend('B');
+          if (action === 'text') p.firstChild.appendData('B');
+          if (action === 'clear') p.remove();
+          if (action === 'moved') main.appendChild(p);
+          const redone = exec('redo'), redo = field.innerHTML;
+          if (action === 'twice') { exec('undo'); exec('redo'); }
+          rows.push({command, action, edited, html, undone, undo, identity, heard, selection, redone, redo, final: field.innerHTML});
+        }
+      }
+      // At either end of a block, equivalent boundary points can be
+      // outside the editing host. The wrapper must stay intact.
+      for (const command of ['insertParagraph', 'insertHorizontalRule']) {
+        for (const caret of [0, 1, 3]) {
+          main.innerHTML = '<div contenteditable>abc</div>';
+          const field = main.firstChild;
+          field.focus();
+          sel.collapse(field.firstChild, caret);
+          const ok = exec(command);
+          const intact = main.parentNode === document.body && main.childNodes.length === 1 && main.firstChild === field;
+          const active = field === document.activeElement;
+          const inserted = !!field.querySelector(command === 'insertParagraph' ? 'div' : 'hr');
+          const undo = exec('undo');
+          rows.push({command, caret, ok, intact, active, inserted, undo, html: field.innerHTML});
+        }
+      }
+      return rows;
+    });
+    return results.concat(atoms, formatting, history);
   } finally { await browser.close(); }
 }
 
@@ -427,7 +480,39 @@ async function timeArrows(browser, name) {
   } finally { await browser.close(); }
 }
 
-const compare = process.argv.includes('--timing') ? timeArrows : check;
+async function timeHistory(browser, name) {
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<main></main>');
+    const times = await page.evaluate(() => {
+      const main = document.querySelector('main'), sel = getSelection();
+      return [0, 500, 2000].map(rows => {
+        main.innerHTML = '<div contenteditable>' + '<p><b>Example</b> data 1234</p>'.repeat(rows) + '<p>abc</p></div>';
+        const field = main.firstChild;
+        field.focus();
+        const typing = [], undo = [];
+        for (let trial = 0; trial < 6; trial++) {
+          sel.collapse(field.lastChild.firstChild, 3);
+          const start = performance.now();
+          for (let i = 0; i < 24; i++) document.execCommand('insertText', false, 'x');
+          const mid = performance.now();
+          const restored = document.execCommand('undo');
+          const end = performance.now();
+          if (!restored || field.lastChild.textContent !== 'abc' || field.childNodes.length !== rows + 1)
+            throw Error('Undo did not restore the last paragraph');
+          if (trial) { typing.push(mid - start); undo.push(end - mid); }
+        }
+        const median = values => values.sort((a, b) => a - b)[2].toFixed(1);
+        return { rows, typing: median(typing), undo: median(undo) };
+      });
+    });
+    for (const {rows, typing, undo} of times)
+      console.log(name, rows, 'preceding paragraphs, 24 insertions', typing, 'ms, undo', undo, 'ms');
+  } finally { await browser.close(); }
+}
+
+const compare = process.argv.includes('--history-timing') ? timeHistory :
+  process.argv.includes('--timing') ? timeArrows : check;
 const expected = await compare(await chromium.launch({ executablePath: process.env.CHROMIUM }), 'Chromium');
 const host = spawn(process.env.KS_HOST || 'out/ks-serve', ['--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
 try {
