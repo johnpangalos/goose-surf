@@ -25,9 +25,9 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `c1786c1` passed **2,764 of 2,808** selected web
+The source build at `5162d03` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
-`1a05530`. Four files started passing since `7795303` and none stopped
+`c1786c1`. Four files started passing since `7795303` and none stopped
 passing. The [case list](docs/rendering-checks.tsv) maps each
 remaining case to its GitHub issue.
 
@@ -125,7 +125,7 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `c1786c1` each passed all 299 Playwright
+The native and Node hosts at `5162d03` each passed all 299 Playwright
 feature checks. The `compressionStreaming` test that timed out at
 `6080d40` finished within the same 15-second limit on both hosts.
 Both hosts passed
@@ -133,7 +133,7 @@ Both hosts passed
 [permission controls](#permission-controls),
 [worker waits](#worker-waits) and [nested frames](#nested-frames-and-document-domains).
 All 28 rendering suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
-all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
+all 43 fixtures at `5162d03`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
 
 The SVG interface check went from 1,423 to **1,685 of 1,685** assertions.
@@ -427,6 +427,46 @@ Goose failures and cannot estimate overall browser compatibility.
 ONCE=1 WORKERS=5 TIMEOUT=31000 CHROMIUM=/path/to/chrome-headless-shell \
   RESULTS="$PWD/out/rendering-chromium.json" node test/wpt-suite.mjs --chromium --list \
   $(tail -n +2 docs/rendering-checks.tsv | cut -f1)
+```
+
+### Absolutely positioned boxes
+
+In a [190-file positioning comparison](docs/abspos-checks.tsv) at
+`5162d03`, both Goose hosts passed **182 files**, up from **107** on
+the Node host at `c1786c1`. No file stopped passing. Chromium 159 passed
+181. Goose passed those 181 and `justify-self-static-position-htb-rtl-htb.html`.
+Of the 190 files, 80 come from the pinned upstream selection and 110 are
+additional cases from the same checkout. The 68 files shared with the
+2,808-file screen suite kept their previous results. All 75 gains came
+from outside the screen suite.
+
+- [Alignment](https://github.com/mewhhaha/goose-surf/issues/40) gained
+  65 passes. The containing block determines which way each axis runs.
+  With automatic insets, an inline parent supplies the line height, and
+  text in visual order determines which line contains the box.
+- [Flexbox](https://github.com/mewhhaha/goose-surf/issues/38) gained eight
+  passes, including vertical rows and columns. [Grid](https://github.com/mewhhaha/goose-surf/issues/37)
+  gained two when an ancestor outside the grid positioned the item.
+
+Eight files still failed in both browsers. Six reported the same 72
+failed assertions for safe alignment. The top-layer popover test differed
+from its reference by 10,000 pixels in each browser. In
+`grid-abspos-staticpos-align-self-safe-001.html`, the two browser images
+matched pixel for pixel at 800 × 600. Each differed from the reference
+by 1,386 pixels. The [Grid geometry test](test-engine-grid.mjs) also
+checks 24 positioned items with safe and unsafe alignment.
+
+To repeat the comparison, set `CHROMIUM` to the pinned browser and run
+
+```sh
+(
+export TESTS="$PWD/out/abspos.json" ONCE=1 WORKERS=4 TIMEOUT=31000 VERIFY_MANIFEST=1
+python3 -c 'import csv,json,sys; json.dump([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")], sys.stdout)' \
+  < docs/abspos-checks.tsv > "$TESTS"
+KS_HOST= RESULTS="$PWD/out/abspos-node.json" node test/wpt-suite.mjs --list
+KS_HOST=out/ks-serve RESULTS="$PWD/out/abspos-native.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/abspos-chromium.json" node test/wpt-suite.mjs --list --chromium
+)
 ```
 
 ### Smooth scrolling
@@ -1676,8 +1716,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `c1786c1` the scripted 500-row page took **21.05 ms** and
-**25.06 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `5162d03` the scripted 500-row page took **13.20 ms** and
+**25.53 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1777,13 +1817,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `c1786c1` was measured on 2026-12-16.
+Goose Surf `5162d03` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 23.3 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 8.3 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.37 ms | 4.31 ms | 30.61 MiB |
+| Goose Surf | 179 | 60.06 | 18.31 ms | 4.25 ms | 30.64 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1819,7 +1859,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `c1786c1` includes the engine, native host,
+for each browser. Goose Surf `5162d03` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
@@ -1828,7 +1868,7 @@ Chromium includes the full unpacked headless shell directory.
 | --- | ---: | ---: | ---: |
 | Browser runtime | 13.11 | 280.23 | 272.49 |
 | With libraries linked to the executables | 31.26 | 298.49 | 275.45 |
-| With service libraries too | 84.40 | 298.49 | 275.45 |
+| With service libraries too | 84.41 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
