@@ -116,7 +116,7 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native build passed 275 Playwright feature checks. All 28 rendering
+The native build at `80f7807` passed 276 Playwright feature checks. All 28 rendering
 suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
@@ -226,9 +226,9 @@ KITESURF_TEST_DEPS="$PWD/examples" CHROMIUM=/path/to/chromium node test/print-ch
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 269 local Playwright cases pass on both native packages and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 276 local Playwright cases pass on the Linux source build and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
-| Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
+| Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed. The native host decodes compressed streams through GIO filters. | [HTTP tests](test/playwright-features.mjs), [encoding comparisons](test/content-encoding.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | All 197 pinned commands have handlers or event subscriptions. Some support is partial. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
@@ -288,24 +288,32 @@ kept the inner ordered list nested. Chromium moved its item into the
 previous ordered list and left an empty outer item. All three restored
 the original markup on undo.
 
-Across the 788-file selection, the Node adapter passed **745 files**
-on the first attempt at `60db233`, up from 733 at `5606b23`. Fourteen
-URL files started passing. Two CORS files stopped passing in the
-combined run. Of the 43 remaining files, 42 failed and one timed out.
-The [browser API results](docs/browser-api-checks.tsv) map all 57 files
-that missed on either run to their trackers. A dash in a count column
-means the runner returned no subtests. Chromium ran the 55 initial
-misses separately and the two new CORS misses together.
+### Browser API checks after alpha 2
 
-- `/xhr/getallresponseheaders-cookies.htm` sets a nameless cookie.
-  Running it first in a single worker reproduced both subsequent
-  XHR failures on Goose and Chromium. Both XHR files passed when
-  run without the preceding fixture. The failed XHR cookie test
-  also left `WK-test=1` in the worker. Running the two CORS cookie
-  redirect files next reproduced all four unexpected assertions on
-  both browsers. Those two files passed all eight checks in isolation.
-- The two MIME parsing files account for 1,208 of 1,663 non-passing
-  subtests. Chromium also missed all 1,208. For example, the fixture
+The Node adapter ran the same **788 files** on each first attempt.
+The [browser API results](docs/browser-api-checks.tsv) map the 57 files
+that missed on at least one run to their trackers. A dash means no
+subtests were reported. Chromium 159 ran the original 55 misses separately
+from the two CORS cookie redirect cases.
+
+| Build and browser state | Passed files | Failed files | Timeouts | Passed subtests | Other subtests |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `5606b23` shared | 733 | 54 | 1 | 26,124 | 2,762 |
+| `60db233` shared | 745 | 42 | 1 | 27,223 | 1,663 |
+| `80f7807` shared | 749 | 38 | 1 | 27,240 | 1,646 |
+| `80f7807` fresh context per file | 752 | 35 | 1 | 27,244 | 1,642 |
+
+A fresh context gives each file its own cookies and storage. The shared
+run remains the default. With one worker, both Goose and Chromium passed
+**one of four** cookie files in a shared context and **four of four** in
+fresh contexts. The first XHR fixture set a nameless cookie. The next
+XHR test saw it and left `WK-test=1` for both CORS redirect tests.
+Scheduling changes which files inherit that state in the five-worker run.
+The fresh run recovered two XHR files and one CORS redirect file.
+Only the worker test for a missing MIME type still missed an upstream pass.
+
+- The two MIME parsing files account for 1,208 non-passing subtests.
+  Chromium also missed all 1,208. For example, the fixture
   expects a Blob type to retain an uppercase charset value. Both
   browsers returned lowercase. Both also serialized the closing
   boundary of an empty multipart form where four Fetch files expect
@@ -314,11 +322,30 @@ misses separately and the two new CORS misses together.
   fixtures do not establish HTTP/2 support. The missing MIME type
   ORB fixture requests `text.ttf`, which is absent from the pinned
   resources. Goose and Chromium handle the error response differently.
-- The two oversized Zstandard window cases pass in Chromium. The
-  Node adapter still accepts the response body. The limit needs to be
-  enforced while decoding the compressed stream.
+- The pinned [Streams tests](https://github.com/mewhhaha/goose-surf/issues/33)
+  expect `ReadableStream.from('abc')` to throw. The [release regression
+  check](test/release-regressions.mjs) expects it to yield the characters.
+  Goose preserves the release behavior and passes 49 of 50 checks in each
+  file. Chromium 159 lacks the method and passes 14 of 50.
 
-To reproduce the first-attempt selection on the Node adapter, run
+[Content decoding](https://github.com/mewhhaha/goose-surf/issues/31) now
+rejects oversized Zstandard windows while reading the stream. At `4acd03f`,
+the Node adapter passed **19 of 19** encoding files, up from 17. The native
+host passed all four HTTP files, up from two. The [48 direct checks](test/content-encoding.mjs)
+matched Chromium 159 on Linux, Ubuntu 24.04 and Node, including error
+phase, decoded lengths, checksums and response headers.
+
+[Fetch uploads](https://github.com/mewhhaha/goose-surf/issues/29) at
+`80f7807` pass **9 of 12** assertions in `request-upload.h2.any.html`,
+up from 6. A direct upload now receives the abort reason while a read
+is pending. Fetching a data URL no longer waits for the upload to finish.
+The last three cases received HTTP 500 from the HTTP/2 echo fixture.
+Goose buffers an HTTP/1.1 stream upload. Chromium rejected it in a
+separate loopback check. Cancellation through a copied Request also
+differs in the reason and lock state seen by the original stream.
+
+For the separate isolation run, add `--fresh-context` after `--list`
+and choose another results filename. To reproduce the shared run, use
 
 ```sh
 ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1 RESULTS=out/api.json \
@@ -531,6 +558,18 @@ CHROMIUM=/path/to/chrome-headless-shell node test/editing-keys.mjs --history-tim
 ```
 
 ### Playwright follow-up
+
+With the same engine at `e0bb4c7` (Node) and `06ea7c1` (native), each host passed **2,433 of 2,460**
+pinned tests with four workers and a 30-second timeout. Both passed
+all 1,884 upstream passes. Nine tests failed and 18 were skipped.
+The two recovered cases check error descriptions when the page deletes
+or overrides the stack. The debugger retains its own frames. The VM
+still passed 410 comparisons with Node and 2,384 selected Test262 scripts.
+
+Both full runs hit a 2 ms timeout inherited from the preceding test in
+the interrupted navigation case. In six trials per browser, Chromium
+159 and both Goose hosts all reported `net::ERR_ABORTED` with a clean
+timeout setting and timed out in all six trials with the inherited limit.
 
 A focused native run at `0443b9b` checked two entries in the
 [alpha 2 results](docs/releases/v0.1.0-alpha.2/playwright-remaining.tsv).
@@ -982,9 +1021,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `60db233` the scripted 500-row page took **12.97 ms** and
-**24.91 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `80f7807` the scripted 500-row page took **12.99 ms** and
+**24.95 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -1059,13 +1098,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `60db233` was measured on 2026-12-16.
+Goose Surf `80f7807` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 5.4 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 1.9 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.12 ms | 4.13 ms | 29.75 MiB |
+| Goose Surf | 179 | 60.05 | 18.22 ms | 3.96 ms | 29.83 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -1101,7 +1140,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `60db233` includes the engine, native host,
+for each browser. Goose Surf `80f7807` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
@@ -1109,7 +1148,7 @@ Chromium includes the full unpacked headless shell directory.
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
 | Browser runtime | 12.85 | 280.23 | 272.49 |
-| With libraries linked to the executables | 30.99 | 298.49 | 275.45 |
+| With libraries linked to the executables | 31.00 | 298.49 | 275.45 |
 | With service libraries too | 82.53 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
