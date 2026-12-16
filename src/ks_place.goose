@@ -3722,10 +3722,10 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         (svg_is(es, n, "rect") || svg_is(es, n, "image") || svg_is(es, n, "foreignObject")) {
         let m = es.pm; let w = es.svg_w; let h = es.svg_h;
         let owner = svg_place(es, n);
-        let base = if p == X_WIDTH { es.svg_w } else { es.svg_h };
+        let width, height = svg_graphic_size(es, n);
         es.pm = m; es.svg_w = w; es.svg_h = h;
         if owner >= 0 {
-            let used = if s_auto(es, st, p) { 0.0 } else { s_len_raw(es, st, p, base) };
+            let used = if p == X_WIDTH { width } else { height };
             return px_text(es, max(0.0, used) / z);
         }
     }

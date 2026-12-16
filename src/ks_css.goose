@@ -6334,6 +6334,14 @@ fn svg_hint(es: Es&, n: i64, name: i64) {
     let id = dict_or(es.css_ids, name, -1);
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
+    // SVG image dimensions are length attributes. An empty value or
+    // keyword resolves to zero, while a CSS declaration can still set auto.
+    if (id == X_WIDTH || id == X_HEIGHT) && svg_is(es, n, "image") &&
+        (es.vt.len == mark || es.vt[mark].t == VT_IDENT) {
+        es.vt.resize(mark);
+        style_hint(es, id, cv_px(0.0));
+        return;
+    }
     // A negative radius is an invalid presentation attribute. Leave
     // the initial auto value so the other radius can supply it.
     if es.vt.len == mark + 1 && (es.vt[mark].t == VT_NUM || es.vt[mark].t == VT_DIM) &&

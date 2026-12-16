@@ -1204,16 +1204,37 @@ fn svg_return(es: Es&, n: i64) {
         if c == n { return; }
     }
 }
-// Render embedded drawings in the parent's device space. Rasterizing first
-// would scale non-scaling strokes along with the rest of the picture.
-recursive fn svg_embedded(es: Es&, n: i64, root: i64, depth: i64) {
-    let iw, ih, ratio = svg_dimensions(es, root);
-    if iw == 0.0 || ih == 0.0 { return; }
+// A missing dimension can come from the image. An explicit zero
+// suppresses painting even when the image has a natural size.
+fn svg_image_used(es: Es&, n: i64, iw: f64, ih: f64, ratio: f64) -> f64, f64 {
     var w = svg_len(es, n, "width", es.svg_w, -1.0);
     var h = svg_len(es, n, "height", es.svg_h, -1.0);
     if w < 0.0 && h < 0.0 { w = iw; h = ih; }
     if w < 0.0 { w = if ratio > 0.0 && h > 0.0 { h * ratio } else if iw > 0.0 { iw } else { 300.0 }; }
     if h < 0.0 { h = if ratio > 0.0 { w / ratio } else if ih > 0.0 { ih } else { 150.0 }; }
+    return w, h;
+}
+fn svg_graphic_size(es: Es&, n: i64) -> f64, f64 {
+    if svg_is(es, n, "image") {
+        let img = es.node_img.get(n);
+        if img {
+            let w = es.imgs[img].w as f64; let h = es.imgs[img].h as f64;
+            if w > 0.0 && h > 0.0 { return svg_image_used(es, n, w, h, w / h); }
+        }
+        let root = es.node_svg.get(n);
+        if root {
+            let w, h, ratio = svg_dimensions(es, root);
+            if w != 0.0 && h != 0.0 { return svg_image_used(es, n, w, h, ratio); }
+        }
+    }
+    return svg_len(es, n, "width", es.svg_w, 0.0), svg_len(es, n, "height", es.svg_h, 0.0);
+}
+// Render embedded drawings in the parent's device space. Rasterizing first
+// would scale non-scaling strokes along with the rest of the picture.
+recursive fn svg_embedded(es: Es&, n: i64, root: i64, depth: i64) {
+    let iw, ih, ratio = svg_dimensions(es, root);
+    if iw == 0.0 || ih == 0.0 { return; }
+    let w, h = svg_image_used(es, n, iw, ih, ratio);
     if w <= 0.0 || h <= 0.0 { return; }
     let x = svg_len(es, n, "x", es.svg_w, 0.0);
     let y = svg_len(es, n, "y", es.svg_h, 0.0);
@@ -1271,9 +1292,7 @@ recursive fn svg_image(es: Es&, n: i64, depth: i64) {
     if img < 0 { return; }
     let m = es.imgs[img];
     let x = svg_len(es, n, "x", es.svg_w, 0.0); let y = svg_len(es, n, "y", es.svg_h, 0.0);
-    var w = svg_len(es, n, "width", es.svg_w, 0.0); var h = svg_len(es, n, "height", es.svg_h, 0.0);
-    if w <= 0.0 { w = m.w as f64; if h > 0.0 { w = h * (m.w as f64) / (m.h as f64); } }
-    if h <= 0.0 { h = w * (m.h as f64) / (m.w as f64); }
+    let w, h = svg_image_used(es, n, m.w as f64, m.h as f64, (m.w as f64) / (m.h as f64));
     if w <= 0.0 || h <= 0.0 { return; }
     let sx, sy, ox, oy = svg_fit(es, n, m.w as f64, m.h as f64, w, h);
     let p = es.pm;
@@ -1421,8 +1440,7 @@ recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool, stroke: bool) 
         }
     }
     else if svg_is(es, n, "image") || svg_is(es, n, "foreignObject") {
-        let w = svg_len(es, n, "width", es.svg_w, 0.0);
-        let h = svg_len(es, n, "height", es.svg_h, 0.0);
+        let w, h = svg_graphic_size(es, n);
         if w > 0.0 && h > 0.0 { path_rect(es, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0), w, h); }
     }
     else if svg_is(es, n, "use") {

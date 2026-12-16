@@ -1163,6 +1163,41 @@ T.svgEmbeddedDrawing = async ({page}) => {
   assert.deepEqual(await sample(), Array(10).fill(white));
 };
 
+T.svgImageSize = async ({page}) => {
+  await page.setViewportSize({width:100,height:30});
+  const raster = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 20;
+    canvas.height = 10;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'lime';
+    ctx.fillRect(0,0,20,10);
+    return canvas.toDataURL();
+  });
+  const drawing = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="lime"/></svg>');
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="100" height="30">
+      <image x="2" y="2" height="20" href="${raster}"/>
+      <image x="52" y="2" height="20" href="${drawing}"/>
+    </svg>`);
+  for (const width of [null,0,-10,'auto','css-auto',null]) {
+    const boxes = await page.evaluate(value => Array.from(document.querySelectorAll('image'), img => {
+      if (value === null) img.removeAttribute('width');
+      else img.setAttribute('width',value === 'css-auto' ? 'auto' : value);
+      img.style.width = value === 'css-auto' ? 'auto' : '';
+      const x = img.x.baseVal.value;
+      return [getComputedStyle(img).width, img.getBBox().width, img.getBoundingClientRect().width,
+        document.elementFromPoint(x+10,10) === img];
+    }),width);
+    const visible = width !== 0 && width !== 'auto';
+    const expected = visible ? ['40px',40,40,true] : ['0px',0,0,false];
+    assert.deepEqual(boxes,[expected,expected]);
+    const pixels = colors(await page.screenshot(),100,30);
+    for (const x of [12,62]) assert.equal(pixels.readUIntBE(3*(100*10+x),3),visible ? 0x00ff00 : 0xffffff);
+  }
+};
+
 T.svgImageSubresources = async ({page}) => {
   await page.setViewportSize({width:40,height:20});
   const requests = [];
