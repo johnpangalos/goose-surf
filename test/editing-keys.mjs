@@ -200,6 +200,42 @@ async function check(browser) {
           rows.push({ ws, command, ok, deleted, caret, html: field.innerHTML });
         }
       }
+      // A host can place a caret in itself or a child with a line box.
+      // An empty text node alone in a zero-height block has no line.
+      for (const markup of ['', '<div></div>', '<div style="height:20px"></div>', '<div><br></div>']) {
+        for (const command of ['insertText', 'insertLineBreak']) {
+          field.innerHTML = markup;
+          const parent = field.firstChild ?? field;
+          const empty = document.createTextNode('');
+          parent.insertBefore(empty, parent.firstChild);
+          sel.collapse(empty, 0);
+          const enabled = document.queryCommandEnabled(command);
+          const ok = document.execCommand(command, false, 'Z');
+          rows.push({ markup, command, enabled, ok, html: field.innerHTML });
+        }
+      }
+      // Compare the DOM and the next insertion, including text-node
+      // boundaries that are invisible in serialized HTML.
+      for (const ws of ['pre', 'pre-wrap', 'pre-line', 'break-spaces', 'normal', 'nowrap']) {
+        for (const display of ['block', 'inline', 'flex', 'inline-flex', 'grid', 'inline-grid']) {
+          for (const [markup, offset] of [
+            ['abc', 0], ['abc', 1], ['abc', 3], ['abc\n', 4], ['<span>abc</span>', 0],
+            ['<span>a b</span>', 1], ['<span>abc</span>', 3], ['<i><b>abc</b></i>', 1],
+            ['<span>a</span><em>b</em>', 1],
+          ]) {
+            field.innerHTML = '<div style="display:' + display + ';white-space:' + ws + '">' + markup + '</div>';
+            const text = document.createTreeWalker(field, NodeFilter.SHOW_TEXT).nextNode();
+            sel.collapse(text, offset);
+            const ok = document.execCommand('insertLineBreak');
+            const split = field.innerHTML;
+            const anchor = sel.anchorNode;
+            const caret = [anchor.nodeName, sel.anchorOffset,
+              Array.from(anchor.parentNode.childNodes, n => n.nodeValue ?? n.nodeName)];
+            document.execCommand('insertText', false, 'Z');
+            rows.push({ ws, display, markup, offset, ok, split, caret, html: field.innerHTML });
+          }
+        }
+      }
       for (const prefix of ['', '<img>']) {
         for (const command of ['delete', 'forwardDelete', 'insertParagraph', 'insertLineBreak', 'insertText']) {
           for (const length of [2, 3]) {

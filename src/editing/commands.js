@@ -597,6 +597,16 @@ function myQueryCommandEnabled(command, range) {
         || !getInclusiveAncestors(range.commonAncestorContainer).some(isEditingHost)) {
             return false;
         }
+        // An empty editor has a caret of its own. If its only child is
+        // a zero-height block without a line, there is no position in
+        // that block or next to it at which an insertion could start.
+        var node = range.startContainer;
+        if (range.collapsed && node.nodeType == Node.TEXT_NODE && !node.length
+        && !node.nextSibling && !node.previousSibling) {
+            var box = node.parentNode;
+            if (isEditingHost(box.parentNode) && !box.nextSibling && !box.previousSibling
+            && isBlockNode(box) && !box.offsetHeight) return false;
+        }
         if (isPlainTextOnlyEditingHost(range.commonAncestorContainer)
         && ["delete", "forwarddelete", "inserthtml", "insertlinebreak",
             "insertparagraph", "inserttext"].indexOf(command) == -1) {
@@ -838,7 +848,8 @@ function fastLineBreakState(br) {
     if (getComputedStyle(ref).display == "none" || getComputedStyle(br).display == "none") {
         return null;
     }
-    if (getComputedStyle(ref).whiteSpace != "normal") {
+    var spaces = getComputedStyle(ref).whiteSpace;
+    if (spaces != "normal" && spaces != "nowrap") {
         return null;
     }
     var seen = false;
@@ -4793,8 +4804,8 @@ function restoreStatesAndValues(overrides) {
 ///// Deleting the selection /////
 //@{
 
-function preservesNewlines(text) {
-    return ["pre", "pre-line", "pre-wrap", "break-spaces"].includes(getComputedStyle(text.parentNode).whiteSpace);
+function preservesNewlines(element) {
+    return ["pre", "pre-line", "pre-wrap", "break-spaces"].includes(getComputedStyle(element).whiteSpace);
 }
 
 // The flags argument is a dictionary that can have blockMerging,
@@ -5041,7 +5052,7 @@ function deleteSelection(flags) {
     // A terminal preserved newline needs a placeholder for the
     // empty line when deletion takes its last character.
     var placeholder = atTextEnd && editText.length && editText.data.endsWith("\n") && isEditable(editText)
-        && !editText.nextSibling && isBlockNode(editText.parentNode) && preservesNewlines(editText);
+        && !editText.nextSibling && isBlockNode(editText.parentNode) && preservesNewlines(editText.parentNode);
     if (placeholder) {
         editText.parentNode.appendChild(document.createElement("br"));
     }
@@ -7804,10 +7815,42 @@ commands.insertimage = {
 //@}
 ///// The insertLineBreak command /////
 //@{
+// Follow the new line through inline formatting but never out of the
+// current paragraph, or into a noneditable subtree.
+function firstRunAfterBreak(line, host) {
+    var block = isBlockNode(host) ? getBlockNodeOf(line.parentNode) : host;
+    for (var n = nextNode(line); n && isAncestor(block, n); n = nextNode(n)) {
+        if (isHtmlElement(n, "br") || isAtomicEditChild(n) || !isEditable(n)) return n;
+        if (isBlockNode(n)) return null;
+        if (n.nodeType == Node.TEXT_NODE && n.length) return n;
+    }
+    return null;
+}
+
+function finishLineBreak(line, next) {
+    if (next && next.nodeType == Node.TEXT_NODE && isEditable(next)) {
+        // The break turns a previously visible blank into a leading one.
+        if (/^[ \t\n]/.test(next.data)) {
+            var ws = getComputedStyle(next.parentNode).whiteSpace;
+            var blanks = ws == "normal" || ws == "nowrap" ? /^[ \t\n]+/ : ws == "pre-line" ? /^[ \t]+/ : null;
+            var run = blanks && next.data.match(blanks);
+            if (run) next.replaceData(0, run[0].length, "\xa0");
+        }
+        placeParagraphCaret(next);
+        return;
+    }
+    var parent = next ? next.parentNode : line.parentNode;
+    var offset = next ? getNodeIndex(next) : getNodeIndex(line) + 1;
+    getSelection().collapse(parent, offset);
+    getActiveRange().setStart(parent, offset);
+    getActiveRange().collapse(true);
+}
+
 commands.insertlinebreak = {
     preservesOverrides: true,
     action: function(value) {
         // "Delete the selection, with strip wrappers false."
+        var replacing = !getActiveRange().collapsed;
         deleteSelection({stripWrappers: false, breakLine: true});
 
         // "If the active range's start node is neither editable nor an editing
@@ -7859,77 +7902,35 @@ commands.insertlinebreak = {
             getActiveRange().setEnd(newNode, newOffset);
         }
 
-        // In plaintext-only or inline hosts with preformatted white-space, prefer a
-        // literal linefeed over <br> while preserving a trailing padding <br>
-        // when the newline ends an empty last line.
-        var hostEl = getEditingHostOf(getActiveRange().startContainer);
-        var styleEl = getActiveRange().startContainer.nodeType == Node.ELEMENT_NODE
-            ? getActiveRange().startContainer
-            : getActiveRange().startContainer.parentNode;
-        var wsStyle = styleEl ? getComputedStyle(styleEl).whiteSpace : "";
-        if (hostEl && (hostEl.contentEditable == "plaintext-only" || !isBlockNode(hostEl))
-        && (wsStyle == "pre" || wsStyle == "pre-wrap" || wsStyle == "pre-line" || wsStyle == "break-spaces")) {
-            var r0 = getActiveRange();
-            var c0 = r0.startContainer, o0 = r0.startOffset;
-            var tn, toff;
-            if (c0.nodeType == Node.TEXT_NODE) {
-                c0.insertData(o0, "\n");
-                tn = c0;
-                toff = o0 + 1;
-            } else {
-                var nl = document.createTextNode("\n");
-                r0.insertNode(nl);
-                tn = nl;
-                toff = 1;
+        // HTML preformatted blocks use br. CSS preserving newlines on
+        // ordinary content instead inserts a linefeed in its own text
+        // node, with the caret at the start of the following run.
+        var range = getActiveRange();
+        var container = range.startContainer;
+        var styleEl = container.nodeType == Node.ELEMENT_NODE ? container : container.parentNode;
+        var host = getEditingHostOf(container);
+        var literal = preservesNewlines(styleEl)
+            && !isHtmlElement(getBlockNodeOf(container), ["pre", "listing", "xmp"]);
+        var line = literal ? document.createTextNode("\n") : document.createElement("br");
+        range.insertNode(line);
+        var next = firstRunAfterBreak(line, host);
+        if (literal && !next) {
+            // Reuse a final preserved newline as padding. Plaintext-only
+            // editors keep a br after the linefeed instead.
+            var prev = line.previousSibling;
+            if (prev && prev.nodeType == Node.TEXT_NODE && prev.data.endsWith("\n") && isEditable(prev)) {
+                prev.deleteData(prev.length - 1, 1);
             }
-            var hasAfter = toff < tn.data.length;
-            if (!hasAfter) {
-                var blk = isBlockNode(hostEl) ? (getBlockNodeOf(tn) || hostEl) : hostEl;
-                for (var probe = nextNode(tn); probe && isDescendant(probe, blk); probe = nextNode(probe)) {
-                    if (isHtmlElement(probe, "br") || isHtmlElement(probe, "img") || isBlockNode(probe)) {
-                        hasAfter = true;
-                        break;
-                    }
-                    if (probe.nodeType == Node.TEXT_NODE && probe.data.length > 0 && !isCollapsedWhitespaceNode(probe)) {
-                        hasAfter = true;
-                        break;
-                    }
-                }
-            }
-            if (!hasAfter) {
-                tn.parentNode.insertBefore(document.createElement("br"), tn.nextSibling);
-            }
-            getSelection().collapse(tn, toff);
-            getActiveRange().setStart(tn, toff);
-            getActiveRange().setEnd(tn, toff);
-            return true;
+            next = host.contentEditable == "plaintext-only" ? document.createElement("br") : document.createTextNode("\n");
+            line.parentNode.insertBefore(next, line.nextSibling);
+        } else if (!literal && isCollapsedLineBreak(line)) {
+            next = document.createElement("br");
+            line.parentNode.insertBefore(next, line.nextSibling);
         }
-
-        // "Let br be the result of calling createElement("br") on the context
-        // object."
-        var br = document.createElement("br");
-
-        // "Call insertNode(br) on the active range."
-        getActiveRange().insertNode(br);
-
-        // "Call collapse() on the context object's Selection, with br's parent
-        // as the first argument and one plus br's index as the second
-        // argument."
-        getSelection().collapse(br.parentNode, 1 + getNodeIndex(br));
-        getActiveRange().setStart(br.parentNode, 1 + getNodeIndex(br));
-        getActiveRange().setEnd(br.parentNode, 1 + getNodeIndex(br));
-
-        // "If br is a collapsed line break, call createElement("br") on the
-        // context object and let extra br be the result, then call
-        // insertNode(extra br) on the active range."
-        if (isCollapsedLineBreak(br)) {
-            getActiveRange().insertNode(document.createElement("br"));
-
-            // Compensate for nonstandard implementations of insertNode
-            getSelection().collapse(br.parentNode, 1 + getNodeIndex(br));
-            getActiveRange().setStart(br.parentNode, 1 + getNodeIndex(br));
-            getActiveRange().setEnd(br.parentNode, 1 + getNodeIndex(br));
-        }
+        // Preserve the formatting carried by a replaced selection
+        // when the next run is outside its original wrappers.
+        if (replacing && next && !isAncestor(line.parentNode, next)) next = null;
+        finishLineBreak(line, next);
 
         // "Return true."
         return true;
@@ -8517,7 +8518,7 @@ commands.inserttext = {
             var next = br.nextSibling;
             while (next && isHtmlElement(next, "span") && isEditable(next)
             && !next.firstChild && !next.offsetWidth && isInlineNode(next)) next = next.nextSibling;
-            if (next && isBlockNode(next) && isEditable(next) && isAllowedChild("span", next)) {
+            if (next && isBlockNode(next) && !isHtmlElement(next, "br") && isEditable(next) && isAllowedChild("span", next)) {
                 node = next;
                 offset = 0;
             } else if (!next && isCollapsedLineBreak(br)) {
@@ -8548,9 +8549,10 @@ commands.inserttext = {
             offset = 0;
         }
 
-        if (node.nodeType == Node.TEXT_NODE && offset == node.length && node.data[offset - 1] == "\n"
+        if (node.nodeType == Node.TEXT_NODE && offset == node.length
         && isHtmlElement(node.nextSibling, "br") && isEditable(node.nextSibling) && !node.nextSibling.nextSibling
-        && preservesNewlines(node)) {
+        && ((!offset && isCollapsedBlockProp(node.nextSibling))
+            || (node.data[offset - 1] == "\n" && preservesNewlines(node.parentNode)))) {
             node.nextSibling.remove();
         }
         // Typing replaces a single preserved newline holding an empty
@@ -8560,9 +8562,11 @@ commands.inserttext = {
             if (spaces != offset) {
                 node.deleteData(spaces, offset - spaces);
                 offset = spaces;
-            } else if (!offset && node.length == 1 && !node.previousSibling && !node.nextSibling
-            && isBlockNode(node.parentNode)
-            && preservesNewlines(node)) {
+            } else if (!offset && node.length == 1
+            && ((!node.previousSibling && !node.nextSibling && isBlockNode(node.parentNode))
+                || (node.previousSibling && node.previousSibling.nodeType == Node.TEXT_NODE
+                    && node.previousSibling.data.endsWith("\n") && !firstRunAfterBreak(node, getEditingHostOf(node))))
+            && preservesNewlines(node.parentNode)) {
                 node.deleteData(0, 1);
             }
         }
