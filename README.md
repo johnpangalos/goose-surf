@@ -15,53 +15,53 @@ Independent review for public browsing is still pending.
 
 Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**.
-The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **13.50 MiB** on disk,
+The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **13.51 MiB** on disk,
 compared with 280.23 MiB for Chromium’s headless shell and 272.49 MiB for
-Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.12 MiB.
+Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.13 MiB.
 
-Goose Surf `fdce47e` was measured on 2026-12-16.
+Goose Surf `81c2f5b` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`c930beb`).
-The median one-minute system load before each task was 38.1 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 56.0 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
 Each chart shows the median of 12 trials in an open browser. Lower is better.
 
-### Render a 500-row page and capture a PNG in 45.93 ms
+### Render a 500-row page and capture a PNG in 55.28 ms
 
 JavaScript built the rows, changed the first row’s height 20 times and read
 the layout after each change. The timer stopped when Playwright received
 the 1280 × 800 PNG.
 
-![Page load, updates and PNG capture in milliseconds. Goose Surf 45.93, Chromium 175.10, Kitesurf 611.39.](docs/charts/page-time.svg)
+![Page load, updates and PNG capture in milliseconds. Goose Surf 55.28, Chromium 175.10, Kitesurf 611.39.](docs/charts/page-time.svg)
 
-The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **35.81 ms**, Chromium 115.03 ms and Kitesurf 500.83 ms. All three ran on the same busy machine, with 12 trials each.
+The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **25.21 ms**, Chromium 78.47 ms and Kitesurf 365.62 ms. All three ran on the same busy machine, with 12 trials each.
 
 [Starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser) and running the same task
-took **112.57 ms** in Goose Surf and 508.21 ms in Chromium.
+took **112.88 ms** in Goose Surf and 508.21 ms in Chromium.
 We excluded Kitesurf because its endpoint was already running.
 
-### 26.09 MiB of memory after the screenshot
+### 26.62 MiB of memory after the screenshot
 
 Goose Surf used **86% less memory than Chromium** on this page.
 We measured proportional set size (PSS) across browser processes, counting
 each process’s share of shared memory.
 
-![Browser process tree memory in MiB. Goose Surf 26.09, Chromium 188.40, Kitesurf 578.65.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 26.62, Chromium 188.40, Kitesurf 578.65.](docs/charts/page-memory.svg)
 
-### Update a canvas chart and capture the page in 3.00 ms
+### Update a canvas chart and capture the page in 5.26 ms
 
 We moved one bar on a 1000 × 640 canvas and captured the full 1280 × 800 viewport.
 Goose Surf reuses parts of the PNG where pixels haven’t changed.
 
-![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 3.00, Chromium 78.30, Kitesurf 26.29.](docs/charts/canvas.svg)
+![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 5.26, Chromium 78.30, Kitesurf 26.29.](docs/charts/canvas.svg)
 
-### Capture an animation at a chosen time in 14.37 ms
+### Capture an animation at a chosen time in 19.30 ms
 
 We paused 48 moving boxes. Each measurement starts when we set the animation
 time and ends when Playwright receives the PNG.
 
-![Animation seek and PNG capture in milliseconds. Goose Surf 14.37, Chromium 112.59, Kitesurf 33.88.](docs/charts/animation.svg)
+![Animation seek and PNG capture in milliseconds. Goose Surf 19.30, Chromium 112.59, Kitesurf 33.88.](docs/charts/animation.svg)
 
 In a separate [live capture test](ROADMAP.md#live-capture-during-animation), Goose Surf
-delivered **60.15 distinct images per second**, Chromium 59.60 and Kitesurf 62.57.
+delivered **56.44 distinct images per second**, Chromium 59.60 and Kitesurf 62.57.
 
 <!-- /benchmarks:highlights -->
 
@@ -72,9 +72,9 @@ and rotated which browser ran first. Goose Surf led all four on time and memory.
 
 **What are we comparing against?** Web Platform Tests (WPT) supply
 the expected results. Each file counts once. For a scripted test,
-the browser must pass the test's assertions. For a visual test, the
-runner compares the test page with a reference page drawn by the
-same browser. For example, both browsers matched the reference for
+the browser must pass the test's assertions. For a visual test, each
+browser draws the test and its reference. The test says whether the
+images should match or differ. For example, both browsers matched the reference for
 [the first line-break case](docs/line-break-references.tsv) exactly.
 Comparing their screenshots to each other showed 2,600 different pixels.
 
@@ -99,6 +99,14 @@ the two browsers agreed on which cells contained letters and how far
 the text could scroll. In [85 alignment checks](ROADMAP.md#last-line-alignment-and-justification),
 computed styles and character positions matched. Four text areas also
 matched at all 32 caret positions.
+
+For [line clamping](ROADMAP.md#line-clamping-and-ellipses), Goose passed
+353 of 382 WPT files and Chromium passed 94. The suite includes
+unprefixed `line-clamp`, which this Chromium build doesn't enable.
+With `-webkit-line-clamp`, both browsers agreed on visible and scrollable
+heights in all 11 states we checked. Chromium led on
+[first-line styling](ROADMAP.md#text-overflow-in-paragraphs-and-form-fields),
+passing 26 of 29 files to Goose's 16.
 
 For [JavaScript built-ins](ROADMAP.md#javascript-compatibility),
 Test262 supplies the expected results. We also [compare pixels and API results directly](ROADMAP.md#rendering-and-javascript-after-alpha-2)
