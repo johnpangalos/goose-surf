@@ -1125,8 +1125,11 @@ recursive fn delete_prop(es: Es&, obj: i64, key: i64) -> bool {
         if h { return false; }
     }
     let p = own(es, obj, key);
+    if p >= 0 && (es.props[p].flags & PF_CONF) == 0 { return false; }
+    // A caller can request a stackless diagnostic even on a fresh Error.
+    // Preserve the internal trace for the prototype getter and debugger.
+    if cls == OC_ERROR && key == A_STACK { es.objs[obj].a = 1; }
     if p < 0 { return true; }
-    if (es.props[p].flags & PF_CONF) == 0 { return false; }
     let storage = if isolated_node_key(es, obj, key) { node_properties(es, obj, false) } else { obj };
     remove_prop(es, storage, p);
     return true;

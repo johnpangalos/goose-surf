@@ -96,7 +96,7 @@ const WEAK_RECORDS: i64 = -2;
 const OC_FUNC: i64 = 2;      // a = template, b = env, c = home object, d = fields/class info
 const OC_NATIVE: i64 = 3;    // a = native id, b/c/d = data
 const OC_BOUND: i64 = 4;     // a = target, elements = [this, ...args]
-const OC_ERROR: i64 = 5;
+const OC_ERROR: i64 = 5;    // pv = captured stack, a = 1 after successful stack deletion
 const OC_BOOLEAN: i64 = 6;   // prim in pv
 const OC_NUMBER: i64 = 7;
 const OC_STRING: i64 = 8;

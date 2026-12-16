@@ -1212,9 +1212,8 @@ fn own_text(es: Es&, o: i64, key: i64) -> i64 {
     if p < 0 || (es.props[p].flags & PF_ACCESSOR) != 0 || pv_k(es.props[p].v) != VK_STR { return -1; }
     return pv_r(es.props[p].v);
 }
-// CDP previews must not invoke a user-installed getter.
+// Debugger frames come from the captured trace, never a user-supplied stack.
 fn debug_stack(es: Es&, o: i64) -> i64 {
-    if own_prop(es, o, A_STACK) >= 0 { return own_text(es, o, A_STACK); }
     let trace = es.objs[o].pv;
     return if pv_k(trace) == VK_STR { pv_r(trace) } else { -1 };
 }
@@ -1231,30 +1230,27 @@ recursive fn out_description(es: Es&, o: i64) {
     }
     if es.objs[o].callable { let s = function_source(es, o); out_q(es, s); return; }
     if c == OC_ERROR {
-        let stack = debug_stack(es, o);
+        // CDP formats the current name and message, then appends just the
+        // frame lines. Never invoke a user-installed stack getter.
         let name = own_text(es, o, A_NAME);
-        if stack >= 0 && name >= 0 && es.strs[name].len > 0 {
-            let text = es.strs[stack];
-            var end: i64 = 0;
-            while end < text.len && es.units[text.start + end] != 58 && es.units[text.start + end] != 10 { end += 1; }
-            // The VM captures a stack at construction. Keep user-supplied
-            // stacks intact when they have no generated constructor prefix.
-            if str_eq(es, str_slice(es, stack, 0, end), ctor_name(es, o)) {
-                let tail = str_slice(es, stack, end, text.len);
-                out_q(es, str_concat(es, name, tail));
-            } else { out_q(es, stack); }
-        } else if stack >= 0 && es.strs[stack].len > 0 { out_q(es, stack); }
-        else {
-            let nm = if name >= 0 && es.strs[name].len > 0 { name } else { ctor_name(es, o) };
-            let msg = own_text(es, o, A_MESSAGE);
-            if msg >= 0 && es.strs[msg].len > 0 {
-                let u0 = es.units.len;
-                units_add(es, nm);
-                push_ascii(es.units, ": ");
-                units_add(es, msg);
-                out_q(es, str_from_tail(es, u0));
-            } else { out_q(es, nm); }
+        let nm = if name >= 0 && es.strs[name].len > 0 { name } else { ctor_name(es, o) };
+        let msg = own_text(es, o, A_MESSAGE);
+        var stack: i64 = -1;
+        if own_prop(es, o, A_STACK) >= 0 { stack = own_text(es, o, A_STACK); }
+        else if es.objs[o].a != 1 { stack = debug_stack(es, o); }
+        var frames: i64 = -1;
+        if stack >= 0 {
+            let at = str_find(es, stack, atom(es, "\n    at "), 0);
+            if at >= 0 { frames = str_slice(es, stack, at, es.strs[stack].len); }
         }
+        let u0 = es.units.len;
+        units_add(es, nm);
+        if msg >= 0 && es.strs[msg].len > 0 {
+            push_ascii(es.units, ": ");
+            units_add(es, msg);
+        }
+        if frames >= 0 { units_add(es, frames); }
+        out_q(es, str_from_tail(es, u0));
         return;
     }
     if c == OC_NODE {

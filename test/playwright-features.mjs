@@ -6028,6 +6028,22 @@ T.consoleDiagnostics = async ({page,context}) => {
       assert.match(exception.description, /: test\n/);
       assert.ok(stackTrace.callFrames[0].columnNumber > 0);
     }
+    // A stackless description must not discard the debugger's trace.
+    // User-provided frame text belongs only in the description.
+    for (const [change, suffix] of [
+      ['delete error.stack', ''],
+      ['error.stack = "temporary"; delete error.stack', ''],
+      ['Object.defineProperty(error, "stack", { get() { window.observed = true; } })', ''],
+      ['error.stack = "different\\n    at custom (custom.js:3:4)"', '\n    at custom (custom.js:3:4)'],
+    ]) {
+      const { exceptionDetails } = await c.send('Runtime.evaluate', {
+        expression: `(() => { const error = new Error("test"); ${change}; throw error; })()`,
+      });
+      assert.equal(exceptionDetails.exception.description, 'Error: test' + suffix);
+      assert.ok(exceptionDetails.stackTrace.callFrames.length > 0);
+      assert.ok(exceptionDetails.stackTrace.callFrames.every(frame => frame.url !== 'custom.js'));
+    }
+    assert.equal(await page.evaluate(() => !!window.observed), false);
   } finally { await c.detach(); }
 };
 T.diagnosticReplay = async ({page,context}) => {
