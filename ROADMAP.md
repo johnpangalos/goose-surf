@@ -25,9 +25,9 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `5d0757a` passed **2,764 of 2,808** selected web
+The source build at `df71a01` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
-`abdf146`. Four files started passing since `7795303` and none stopped
+`5d0757a`. Four files started passing since `7795303` and none stopped
 passing. The [case list](docs/rendering-checks.tsv) maps each
 remaining case to its GitHub issue.
 
@@ -125,7 +125,7 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `5d0757a` each passed all 299 Playwright
+The native and Node hosts at `df71a01` each passed all 299 Playwright
 feature checks, including [page selectors](#printed-pages),
 [permission controls](#permission-controls),
 [worker waits](#worker-waits) and [nested frames](#nested-frames-and-document-domains).
@@ -487,6 +487,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `18d3aaa` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `abdf146` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `5d0757a` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `df71a01` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -542,16 +543,76 @@ Blank sheet insertion, margin boxes and general nested fragmentation
 remain open. Rounding can move scaled content by a pixel at 96 dpi.
 Selection of outlined font glyphs remains unverified.
 
+#### Page boxes and fixed content
+
+The [expanded print check](docs/print-page-checks.tsv) includes all 180
+top-level `*-print.html` files in the pinned `css/css-page` directory.
+This includes the 80 above. It serves the original files over loopback
+with their fonts, images and child documents. Four pairs require a
+pixel or page-count difference. The others require an exact match.
+
+| WPT paper, 96 dpi | Goose `5d0757a` | Goose `df71a01` | Chromium 159 |
+|---|---:|---:|---:|
+| All 180 pairs | 130 | 165 | 135 |
+| Fixed positioning | 0/14 | 13/14 | 13/14 |
+| Page boxes | 1/12 | 11/12 | 8/12 |
+| Margins and inherited values | 7/14 | 14/14 | 14/14 |
+| Monolithic overflow | 23/31 | 24/31 | 6/31 |
+| Independent content checks | 0/11 | 2/11 | 11/11 |
+
+All 130 previous passes held. Both paper setups kept every result in the
+original 80 pairs. All 337 Goose PDFs in the expanded run passed
+`qpdf --check`. The table compares each browser to its own references.
+The numbers do not measure pixel equality between browsers.
+
+Fixed content now repeats on each sheet unless a local ancestor establishes
+its containing block. Floats stop affecting later fragments at the break.
+The PDF writer paints page backgrounds, borders, padding and outlines,
+uses opacity for translucent colors and rotates sideways text runs.
+Axis-aligned canvas gradients use up to 1,024 bands per sheet.
+
+**15 pairs still fail**. Seven cover overflow, three cover media queries,
+two include frames, and the rest cover page images, a dotted border and
+the positioned block described above. For `page-box-005` only the first
+sheet differed, by at most one level per RGB channel in Goose and two in
+Chromium. It still counts as a failure.
+
+Six pairs matched despite missing artwork. The
+[content checks](test/print-content.mjs) look directly at the rendered
+pixels and extracted text. They found the following differences.
+
+- Both halves of `page-background-001`, `002`, `003` and `005` omit the
+  cat image in Goose. The green rectangle in
+  `background-image-only-for-print.html` is also missing from both PDFs.
+- In `fixedpos-009`, the [mask](https://github.com/mewhhaha/goose-surf/issues/57)
+  leaves a solid 36 × 36 px square instead of a pencil.
+- Both frame cases omit the child's text. The green page background
+  image is missing in `page-background-image-print.html`. Those three
+  cases already fail the reference comparisons.
+
+The repeating footer and translucent red gradient over blue passed in
+both browsers. The case list records the content results separately.
+A dash means there was no independent content check for that pair.
+
+Embedding decoded images in the PDF could address six of the nine
+content failures. This would add a second path for image placement and
+clipping. Sharing more of the screen painter would take a larger change
+but could also handle masks and frame contents. Any raster fallback
+should preserve selectable text elsewhere on the page.
+
 Use the native build, pinned WPT checkout, Playwright and Poppler's
-`pdftoppm`. Omit `CHROMIUM` to check Goose alone. Each page rule run
+`pdftoppm` and `pdftotext`. Omit `CHROMIUM` to check Goose alone. Each page rule run
 writes PDFs, rasters and JSON under `out/` before returning a nonzero
-status if Goose differs from any reference.
+status if Goose misses an expected comparison. Pass the directory printed
+by `--all` to the content checks.
 
 ```sh
 export KITESURF_TEST_DEPS="$PWD/examples" CHROMIUM=/path/to/chromium
 node test/print-checks.mjs
 VERIFY_MANIFEST=1 node test/page-rules.mjs
 VERIFY_MANIFEST=1 node test/page-rules.mjs --letter
+VERIFY_MANIFEST=1 node test/page-rules.mjs --all
+node test/print-content.mjs out/page-rules-REPLACE_WITH_RUN_ID
 ```
 
 ## Acceptance record
@@ -1583,8 +1644,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `5d0757a` the scripted 500-row page took **13.57 ms** and
-**25.17 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `df71a01` the scripted 500-row page took **13.12 ms** and
+**25.86 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1684,13 +1745,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `5d0757a` was measured on 2026-12-16.
+Goose Surf `df71a01` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 3.9 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 3.0 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.22 ms | 3.92 ms | 30.35 MiB |
+| Goose Surf | 179 | 60.06 | 18.16 ms | 4.01 ms | 30.75 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1726,16 +1787,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `5d0757a` includes the engine, native host,
+for each browser. Goose Surf `df71a01` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.03 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.18 | 298.49 | 275.45 |
-| With service libraries too | 84.32 | 298.49 | 275.45 |
+| Browser runtime | 13.05 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.20 | 298.49 | 275.45 |
+| With service libraries too | 84.34 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
