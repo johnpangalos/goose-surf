@@ -55,8 +55,15 @@ zero of five with WebGL unavailable and four of five with SwiftShader.
 
 ### Same rendering tests in both browsers
 
+The [Web Platform Tests](test/wpt-suite.mjs) supply the expected results.
+For a visual test, each browser renders the test and its reference page.
+The runner compares those two images within that browser. Other files
+check assertions in JavaScript. For a measure of how closely Goose
+matches Chromium, see the [direct comparison of screenshots and element
+positions](#css-lists-and-direct-pixel-comparisons).
+
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`5184f25` on the Node host passed **2,765**. The saved run of headless
+`ecadaf5` on the Node host passed **2,765**. The saved run of headless
 Chromium 159 passed **2,414**. These are selected CSS, canvas, SVG and related tests.
 They do not measure compatibility across the whole web.
 
@@ -84,7 +91,7 @@ settings. The Kitesurf column shows its recorded expectations. Of 1,983 expected
 passes, Goose matched 1,979 and Chromium matched 1,867. The [historical
 table](docs/rendering-checks.tsv) follows 131 cases selected because
 Goose had trouble with them. The full comparison includes the other
-2,677 cases too. All 2,764 previous passes held. The only change
+2,677 cases too. All 2,765 passes from `5184f25` held. The only change
 since [the paired run](https://github.com/mewhhaha/goose-surf/blob/2d984c7/docs/rendering-comparison.tsv)
 was a [cache-dependent canvas font](#canvas-text-and-the-font-cache).
 
@@ -502,17 +509,37 @@ and 15 with both. These counts describe the fixtures. Individual
 failures can also involve other features.
 
 The [direct comparison](docs/list-references.tsv) used native Goose
-`4b41635` and headless Chromium 159. Each browser drew all 158 tests
+`ecadaf5` and headless Chromium 159. Each browser drew all 158 tests
 and their references at 800 × 600. Within each browser, the results
 agreed with the [screen run](docs/rendering-comparison.tsv) on every
 file. Both passed 73 pairs and both missed `counter-list-item-2.html`
 ([#47](https://github.com/mewhhaha/goose-surf/issues/47)).
 
 Across browsers, all 158 test images and all 158 reference images
-differed. All measured element rectangles matched on 126 test pages
-and 140 reference pages. Of the 73 tests both browsers passed, 64
-matched on every measured test rectangle. The other nine are part of
-the 32 test pages to investigate under [#47](https://github.com/mewhhaha/goose-surf/issues/47).
+differed. On the [previous build](https://github.com/mewhhaha/goose-surf/blob/c777849/docs/list-references.tsv)
+all measured element rectangles matched on 126 test pages and 140
+references. They now match on **131 test pages and 145 references**.
+Of the 73 pairs both browsers passed, 69 now match on every measured
+test rectangle, up from 64. The 27 remaining differences stay under
+[#47](https://github.com/mewhhaha/goose-surf/issues/47).
+
+Three pages gained a match when empty inline fragments stopped enlarging
+element bounds. A fourth gained a match when the space after an inside
+bullet stopped adding 4 px. On the fifth, a 16 px marker image now
+raises the first line from 18 to 20 px. The layout and both screen and
+PDF painters use the image dimensions. A separate probe of nine marker
+styles with four whitespace variants matched Chromium on text offsets
+and line height in 36 of 36 cases, up from 16. The
+[feature checks](test/playwright-features.mjs) cover split inline bounds,
+nonbreaking spaces, image loading after layout and the marker pixels.
+
+We also tried rounding every inline boundary up to 1/64 px. The number
+of matching positions and widths rose from 96 to 206 of 256 elements
+in a monospace probe. Only one more of the 32 original problem pages
+matched on every rectangle. Four existing reference matches broke,
+including lower Greek markers and inline tables. We discarded that
+change. The next step is to compare rounding at text run boundaries
+and intrinsic table sizing separately.
 
 In [list-marker-alignment.html](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-lists/list-marker-alignment.html),
 each browser matched its own reference exactly at the comparison
@@ -536,6 +563,33 @@ Use the same pinned checkout and browser setup as the Grid check below.
 ```sh
 node test/rendering-references.mjs --lists > out/list-references.tsv
 diff -u docs/list-references.tsv out/list-references.tsv
+```
+
+### Client rectangles
+
+The [30 CSSOM View checks](docs/client-rects.tsv) use the pinned top-level
+testharness files for element and range rectangles. Native Goose passed
+28 on both builds, including all 12 on Kitesurf's list. Chromium 159
+passed 30. The two remaining cases are outside the 2,808 screen tests.
+
+- [Line breaking](https://github.com/mewhhaha/goose-surf/issues/45).
+  A soft hyphen at a line break contributes zero width to the range
+  where the fixture expects 10 px. Six assertions fail.
+- [Selection](https://github.com/mewhhaha/goose-surf/issues/63).
+  A range through nested `display: contents` wrappers measures 47 px.
+  The two 30 px blocks span 60 px. The test passes the measured height
+  as the second argument to `assert_equals`, reversing the labels in
+  the diagnostic.
+
+To repeat the selection, set `CHROMIUM` as for the Grid comparison.
+
+```sh
+tail -n +2 docs/client-rects.tsv | cut -f1 | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/client-rects.json
+(
+export TESTS="$PWD/out/client-rects.json" ONCE=1 WORKERS=3 TIMEOUT=31000
+KS_HOST=out/ks-serve RESULTS="$PWD/out/rects-goose.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/rects-chromium.json" node test/wpt-suite.mjs --chromium --list
+)
 ```
 
 ### Grid baseline alignment
@@ -1034,6 +1088,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `c1786c1` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `02e245b` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `5184f25` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `ecadaf5` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -1350,7 +1405,11 @@ value. Median round trips over three trials were
 These paths use different serializers. The original feature check still
 uses Playwright and its 15-second limit.
 
-At `4b41635` all **308 Playwright feature checks** reported a pass on the
+At `ecadaf5` all **310 Playwright feature checks** passed on native Linux,
+including both new [layout checks](#css-lists-and-direct-pixel-comparisons).
+Streaming compression took 13.57 seconds.
+
+At `4b41635` all 308 Playwright feature checks reported a pass on the
 native Linux build, including the four optional WebGL 2 and Brotli checks.
 Streaming compression completed in 16.95 seconds in the full run. The
 JavaScript timer did not enforce a hard deadline. In isolated trials
@@ -2413,9 +2472,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `4b41635` the scripted 500-row page took **50.57 ms** and
-**24.81 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `ecadaf5` the scripted 500-row page took **110.73 ms** and
+**24.76 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -2514,13 +2573,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `4b41635` was measured on 2026-12-16.
+Goose Surf `ecadaf5` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`c930beb`).
-The median one-minute system load before each task was 29.8 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 42.5 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 170 | 55.18 | 31.68 ms | 7.59 ms | 31.98 MiB |
+| Goose Surf | 165 | 39.02 | 66.60 ms | 8.19 ms | 32.09 MiB |
 | Chromium 159 | 177 | 59.60 | 28.89 ms | 5.99 ms | 183.08 MiB |
 | Kitesurf | 180 | 62.57 | 29.00 ms | 7.26 ms | 585.79 MiB |
 
@@ -2556,16 +2615,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `4b41635` includes the engine, native host,
+for each browser. Goose Surf `ecadaf5` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.21 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.36 | 298.49 | 275.45 |
-| With service libraries too | 103.83 | 298.49 | 275.45 |
+| Browser runtime | 13.22 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.37 | 298.49 | 275.45 |
+| With service libraries too | 103.84 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

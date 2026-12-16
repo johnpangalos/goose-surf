@@ -1,7 +1,7 @@
 path	gooseVsRefPx	chromiumVsRefPx	gooseVsChromiumPx	gooseRefVsChromiumRefPx	gooseVsChromiumBoxes	gooseRefVsChromiumRefBoxes
 /css/css-lists/add-inline-child-after-marker-001.html	0	0	4870	4870	8/8	7/7
 /css/css-lists/add-inline-child-after-marker-002.html	0	0	4044	4044	8/8	7/7
-/css/css-lists/change-list-style-position-001.html	0	0	4904	4904	7/8	6/7
+/css/css-lists/change-list-style-position-001.html	0	0	4862	4862	8/8	7/7
 /css/css-lists/change-list-style-position-002.html	0	0	443	443	5/5	4/4
 /css/css-lists/change-list-style-position-003.html	0	0	278	278	4/4	3/3
 /css/css-lists/change-list-style-type-001.html	0	0	12178	12178	23/23	21/21
@@ -75,8 +75,8 @@ path	gooseVsRefPx	chromiumVsRefPx	gooseVsChromiumPx	gooseRefVsChromiumRefPx	goos
 /css/css-lists/foo-counter-reversed-009a.html	0	2596	3745	3452	34/34	33/33
 /css/css-lists/foo-counter-reversed-009b.html	0	2642	3800	3452	60/63	33/33
 /css/css-lists/implicit-and-explicit-list-item-counters.html	0	0	3134	3134	8/8	7/7
-/css/css-lists/inline-block-list-marker.html	0	0	10809	10809	25/26	29/31
-/css/css-lists/inline-block-list.html	0	0	10539	10539	25/26	29/31
+/css/css-lists/inline-block-list-marker.html	0	0	10809	10809	26/26	31/31
+/css/css-lists/inline-block-list.html	0	0	10539	10539	26/26	31/31
 /css/css-lists/inline-list-marker.html	0	4420	13730	11787	5/26	19/26
 /css/css-lists/inline-list-with-table-child.html	0	0	3220	3220	5/21	6/25
 /css/css-lists/inline-list.html	0	138	9181	9236	22/26	57/63
@@ -146,8 +146,8 @@ path	gooseVsRefPx	chromiumVsRefPx	gooseVsChromiumPx	gooseRefVsChromiumRefPx	goos
 /css/css-lists/list-style-type-string-005b.html	0	0	11343	11343	25/25	25/25
 /css/css-lists/list-style-type-string-006.html	0	0	11331	11331	25/25	25/25
 /css/css-lists/list-style-type-string-007.html	0	32	2912	2912	22/22	11/11
-/css/css-lists/list-type-none-style-image.html	0	0	2273	2273	0/3	0/3
-/css/css-lists/list-with-image-display-changed-001.html	0	0	1076	1076	5/6	4/5
+/css/css-lists/list-type-none-style-image.html	0	0	1840	1840	3/3	3/3
+/css/css-lists/list-with-image-display-changed-001.html	0	0	1076	1076	6/6	5/5
 /css/css-lists/marker-counter.html	0	1676	4899	4770	10/10	10/10
 /css/css-lists/marker-quotes.html	0	0	969	969	5/5	5/5
 /css/css-lists/marker-webkit-text-fill-color.html	0	0	6967	6967	28/28	28/28
