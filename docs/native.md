@@ -413,6 +413,39 @@ timestamps after decoding them in the other. It also checks frame
 delivery between windows in the same and different agent clusters.
 For a build without the module, run `node test/video-codecs.mjs --no-video`.
 
+## Audio codecs
+
+Use `AudioEncoder` and `AudioDecoder` on loopback or HTTPS. They run in a
+window or a dedicated worker. Always query `isConfigSupported()` first.
+A build without external audio libraries can still decode interleaved
+PCM (u8, s16, s24, s32 and f32) and G.711 (A-law and µ-law).
+
+Install the Opus development files before building to enable the optional
+`audio.so` module. The build looks up each library with pkg-config.
+`KS_AUDIO=1` requires Opus and `KS_AUDIO=0` omits the module.
+
+| pkg-config name | Encode | Decode |
+| --- | --- | --- |
+| `opus` | Opus packets | Opus packets |
+| `fdk-aac` | AAC-LC, raw or ADTS | AAC-LC, raw or ADTS |
+| `libmpg123` | | MP3 |
+| `flac` | | FLAC frames with stream metadata |
+| `vorbis` | | Vorbis packets with Xiph headers |
+
+These APIs process individual packets. Applications supply codec
+descriptions and handle containers and sound output. Encoding supports
+mono and stereo. Opus input is resampled to 48 kHz with linear
+interpolation. The module keeps at most 16 sessions per engine and
+reclaims the least recently used session under pressure. Decoding or
+encoding on a reclaimed session can fail. The worker option keeps
+synchronous packet processing off the page's main thread.
+
+With Opus and FDK AAC available, set `CHROMIUM` to a Chromium executable
+with AAC decoding and run `node test/audio-codecs.mjs`. It checks stereo
+frequencies after exchanging Opus packets in both directions and AAC
+from Goose to Chromium. Run `node test/audio-codecs.mjs --no-audio` to
+check capability reporting on a build without the module.
+
 ## Software WebGL
 
 With the graphics module installed, WebGL 1 and 2 use the same

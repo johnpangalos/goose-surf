@@ -32,6 +32,15 @@ we also compare the browsers’ geometry, pixels and API results directly.
 For example, [one Grid test](#absolutely-positioned-boxes) produced
 identical pixels in both browsers, yet both failed against the reference.
 
+The [runner](test/wpt-suite.mjs) reports Kitesurf's recorded expectations
+only for files on its list. Additional files from the same WPT checkout
+are marked `UNLISTED` and still have to pass. In the [audio comparison](#audio-encoders-and-decoders),
+for example, both browsers ran 70 additional cases. The results say
+nothing about how Kitesurf would perform on those cases.
+Hardware support and browser flags can also change the result. In the
+[frame upload tests](#video-frames-and-webgl), headless Chromium passed
+zero of five with WebGL unavailable and four of five with SwiftShader.
+
 The source build at `5162d03` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
 `c1786c1`. Four files started passing since `7795303` and none stopped
@@ -573,6 +582,63 @@ for group in video-frame video-color; do
   KS_HOST=out/ks-serve RESULTS="$PWD/out/$group-native.json" node test/wpt-suite.mjs --list
   KS_HOST= RESULTS="$PWD/out/$group-chrome.json" node test/wpt-suite.mjs --list --chromium
 done
+)
+```
+
+### Audio encoders and decoders
+
+At `24711b2`, the Node host passed **70 of 70** [audio codec
+variants](docs/audio-codec-checks.tsv) and all **529 assertions**, up
+from zero files at `3b40ac7`. Chromium 159 passed 66 files and 523
+assertions. These are additional tests from the pinned WPT checkout.
+None is in Kitesurf's 12,862-file selection.
+
+| Result on these 70 variants | Goose Surf | Chromium 159 |
+| --- | ---: | ---: |
+| Passed | 70 | 66 |
+| Opus encoder file with failed assertions | 0 | 1 |
+| Files missing the AAC constant bitrate precondition | 0 | 1 |
+| Timed out reading 24-bit PCM samples | 0 | 2 |
+
+Chromium emitted a second 20 ms packet when the test expected the new
+60 ms duration, reported 24 kHz where the test expected 48 kHz, and
+called the error callback after a reset. Both PCM timeouts repeated in
+a separate run. A timeout gives no sample values to compare.
+A second full run of Goose during the reporting check passed 69 of 70.
+The AAC bitrate assertion timed out. It passed in isolation with the
+same deadline. The [case list](docs/audio-codec-checks.tsv) includes
+both full runs.
+
+A [separate check](test/audio-codecs.mjs) exchanged real packets on
+loopback. Goose and Chromium each recovered the 1 kHz left channel and
+2 kHz right channel from the other's Opus output. Chromium also
+recovered both channels from Goose's AAC packets. The packaged browser
+and Chromium passed all three AAC description checks on loopback.
+On plain HTTP at `web-platform.test`, Chromium did not expose the
+encoder, so the three checks failed there.
+
+The 64 video codec results held steady. In both the window and worker,
+the [WebCodecs interface tests](docs/webcodecs-checks.tsv) improved from
+101 to 129 passing assertions each, and the transfer tests improved
+from 10 to 11 of 14. All four files still fail. The remaining work
+includes image decoding and the enumerability of static codec methods
+([#73](https://github.com/mewhhaha/goose-surf/issues/73)).
+
+The installed runtime grew by 30,480 bytes. Including all linked
+libraries, it grew by 8.35 MiB. The optional module keeps the base
+build small. A future streaming resampler could preserve continuity
+between input blocks and improve quality over linear interpolation,
+at the cost of more processing and buffering.
+
+To repeat the 70 cases, build with the [audio libraries](docs/native.md#audio-codecs)
+and set `CHROMIUM` to the reference executable.
+
+```sh
+(
+export TESTS="$PWD/out/audio-urls.json" ONCE=1 WORKERS=3 TIMEOUT=31000 VERIFY_MANIFEST=1
+python3 -c 'import csv,json,sys; json.dump([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")],sys.stdout)' < docs/audio-codec-checks.tsv > "$TESTS"
+KS_HOST= RESULTS="$PWD/out/audio-goose.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/audio-chromium.json" node test/wpt-suite.mjs --chromium --list
 )
 ```
 
@@ -1909,8 +1975,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `3b40ac7` the scripted 500-row page took **15.62 ms** and
-**26.05 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `24711b2` the scripted 500-row page took **14.68 ms** and
+**26.91 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -2010,13 +2076,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `3b40ac7` was measured on 2026-12-16.
+Goose Surf `24711b2` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 6.1 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 7.0 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.62 ms | 4.79 ms | 30.99 MiB |
+| Goose Surf | 165 | 46.32 | 46.07 ms | 8.34 ms | 33.59 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -2052,16 +2118,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `3b40ac7` includes the engine, native host,
+for each browser. Goose Surf `24711b2` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.13 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.28 | 298.49 | 275.45 |
-| With service libraries too | 95.43 | 298.49 | 275.45 |
+| Browser runtime | 13.16 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.31 | 298.49 | 275.45 |
+| With service libraries too | 103.78 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

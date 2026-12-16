@@ -26,10 +26,15 @@ if (reference && (nativeHost || !process.env.CHROMIUM || !process.env.RESULTS))
   throw new Error('For --chromium set CHROMIUM and a separate RESULTS file and unset KS_HOST');
 const sample = +(process.env.SAMPLE ?? 1), lanes = +(process.env.WORKERS ?? 10);
 const expectations = json(join(upstream, 'tests/wpt-expectations.json'));
-const theirs = t => expectations[t]?.expected ?? 'PASS';
-const tests = json(process.env.TESTS ?? join(upstream, 'tests/wpt-tests.json'))
+const upstreamTests = json(join(upstream, 'tests/wpt-tests.json'));
+const listed = new Set(upstreamTests);
+// PASS is Kitesurf's default inside its selection. Extra WPT files have
+// no comparison result, but still have to pass when we run them.
+const theirs = t => listed.has(t) ? expectations[t]?.expected ?? 'PASS' : 'UNLISTED';
+const required = t => !listed.has(t) || theirs(t) === 'PASS';
+const tests = (process.env.TESTS ? json(process.env.TESTS) : upstreamTests)
   .filter(t => !words.length || words.some(w => (w.startsWith('/') ? t.startsWith(w) : t.includes(w))))
-  .filter(t => !flag('--passing') || theirs(t) === 'PASS')
+  .filter(t => !flag('--passing') || required(t))
   .filter((t, i) => i % sample === 0);
 // The order spreads slow neighbours over the lanes and is the same every time.
 const spread = tests.map((t, i) => [(i * 7919) % 10007, t]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
@@ -134,6 +139,7 @@ try {
 const results = {}, groups = {};
 const actualCounts = {}, seenIds = [];
 let both = 0, missing = [], extra = 0, neither = 0, lostContext = 0, retryCount = 0;
+let unlisted = 0, unlistedPass = 0;
 for (const r of rows) {
   const id = testId(r);
   seenIds.push(id);
@@ -144,8 +150,17 @@ for (const r of rows) {
   actualCounts[r.actual] = (actualCounts[r.actual] ?? 0) + 1;
   results[id] = { actual: r.actual, theirs: theirs(id), reason, pass: (r.subtests ?? []).length - failed.length, failed: failed.map(s => [s.name, s.status, s.message]) };
   const g = (groups[id.split('/').slice(1, id.startsWith('/css/') || id.startsWith('/html/') || id.startsWith('/dom/') ? 3 : 2).join('/')] ??= [0, 0]);
-  if (theirs(id) === 'PASS') { g[1]++; if (r.actual === 'PASS') { both++; g[0]++; } else missing.push(id); } else r.actual === 'PASS' ? extra++ : neither++;
+  if (required(id)) {
+    g[1]++;
+    if (!listed.has(id)) unlisted++;
+    if (r.actual === 'PASS') {
+      g[0]++;
+      if (listed.has(id)) both++;
+      else unlistedPass++;
+    } else missing.push(id);
+  } else r.actual === 'PASS' ? extra++ : neither++;
 }
+const upstreamMisses = missing.length - (unlisted - unlistedPass);
 const expectedRan = nativeHost ? spread.filter(t => !t.includes('.https.')) : spread;
 const coverage = detectCoverage(expectedRan, seenIds);
 missing.sort();
@@ -181,13 +196,20 @@ if (process.env.SUMMARY) {
     actual: actualCounts,
     lostContext,
     retries: retryCount,
-    upstreamPass: both + missing.length,
+    unlisted,
+    unlistedPass,
+    upstreamPass: both + upstreamMisses,
     bothPass: both,
-    remainingUpstreamPasses: missing.length,
+    remainingUpstreamPasses: upstreamMisses,
     additionalPasses: extra,
     neither,
     coverage,
   }, null, 2) + '\n');
 }
-console.log(`${both + missing.length} tests pass upstream: ${both} pass here too, ${missing.length} do not. ${extra} more pass only here; ${neither} fail in both.`);
+if (rows.length > unlisted) {
+  console.log(`Matched ${both}/${both + upstreamMisses} expected Kitesurf passes. Of the other listed tests, ${extra} passed and ${neither} did not.`);
+}
+if (unlisted) console.log(`${unlistedPass}/${unlisted} passed outside Kitesurf's selection.`);
+const browser = reference ? 'Chromium' : nativeHost ? 'Goose Surf (native)' : 'Goose Surf (Node)';
+console.log(`${browser} passed ${actualCounts.PASS ?? 0}/${rows.length} WPT files against their assertions or reference pages.`);
 process.exit(missing.length || !coverage.ok ? 1 : 0);
