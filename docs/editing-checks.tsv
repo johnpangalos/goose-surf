@@ -1,10 +1,10 @@
-path	5957372	5957372 missed	334ec33	334ec33 passed	334ec33 missed	Chromium 159	Chromium passed	Chromium missed	tracker
+path	5957372	5957372 missed	ed2dc3f	ed2dc3f passed	ed2dc3f missed	Chromium 159	Chromium passed	Chromium missed	tracker
 /editing/event.html	FAIL	8	FAIL	172	8	FAIL	173	7	#64
 /editing/other/cloning-attributes-at-splitting-element.tentative.html	PASS	0	PASS	60	0	FAIL	53	7	-
 /editing/other/exec-command-with-text-editor.tentative.html?type=password	FAIL	4	FAIL	694	4	FAIL	632	56	#64
 /editing/other/exec-command-with-text-editor.tentative.html?type=text	FAIL	4	FAIL	694	4	FAIL	642	46	#64
 /editing/other/exec-command-with-text-editor.tentative.html?type=textarea	FAIL	4	FAIL	694	4	FAIL	648	40	#64
-/editing/other/insert-paragraph-in-void-element.tentative.html	FAIL	5	FAIL	67	5	FAIL	40	32	#64
+/editing/other/insert-paragraph-in-void-element.tentative.html	FAIL	5	PASS	72	0	FAIL	40	32	-
 /editing/other/insertparagraph-with-white-space-style.tentative.html?white-space=nowrap&command=insertParagraph	PASS	0	PASS	138	0	FAIL	126	12	-
 /editing/other/insertparagraph-with-white-space-style.tentative.html?white-space=nowrap&command=insertText	PASS	0	PASS	138	0	FAIL	126	12	-
 /editing/other/insertparagraph-with-white-space-style.tentative.html?white-space=pre&command=insertParagraph	PASS	0	PASS	138	0	FAIL	126	12	-
@@ -39,8 +39,8 @@ path	5957372	5957372 missed	334ec33	334ec33 passed	334ec33 missed	Chromium 159	C
 /editing/run/delete.html?3001-4000	PASS	0	PASS	1000	0	FAIL	974	26	-
 /editing/run/delete.html?4001-5000	PASS	0	PASS	1000	0	FAIL	987	13	-
 /editing/run/delete.html?5001-6000	FAIL	2	FAIL	998	2	FAIL	989	11	#64
-/editing/run/delete.html?6001-7000	FAIL	13	FAIL	987	13	FAIL	972	28	#64
-/editing/run/delete.html?7001-last	FAIL	46	FAIL	796	46	FAIL	816	26	#64
+/editing/run/delete.html?6001-7000	FAIL	13	FAIL	995	5	FAIL	972	28	#64
+/editing/run/delete.html?7001-last	FAIL	46	FAIL	823	19	FAIL	816	26	#64
 /editing/run/fontname.html?1-1000	FAIL	1	FAIL	999	1	FAIL	977	23	#65
 /editing/run/fontname.html?1001-2000	FAIL	10	FAIL	990	10	FAIL	938	62	#65
 /editing/run/fontname.html?2001-last	FAIL	5	FAIL	220	5	FAIL	219	6	#65
@@ -57,13 +57,13 @@ path	5957372	5957372 missed	334ec33	334ec33 passed	334ec33 missed	Chromium 159	C
 /editing/run/formatblock.html?4001-5000	FAIL	43	FAIL	979	21	FAIL	939	61	#65
 /editing/run/formatblock.html?5001-last	FAIL	6	FAIL	45	1	FAIL	40	6	#65
 /editing/run/forwarddelete.html?1-1000	FAIL	1	FAIL	999	1	FAIL	996	4	#64
-/editing/run/forwarddelete.html?1001-2000	FAIL	7	FAIL	993	7	FAIL	997	3	#64
+/editing/run/forwarddelete.html?1001-2000	FAIL	7	FAIL	997	3	FAIL	997	3	#64
 /editing/run/forwarddelete.html?2001-3000	PASS	0	PASS	1000	0	FAIL	988	12	-
 /editing/run/forwarddelete.html?3001-4000	PASS	0	PASS	1000	0	FAIL	973	27	-
 /editing/run/forwarddelete.html?4001-5000	PASS	0	PASS	1000	0	FAIL	987	13	-
 /editing/run/forwarddelete.html?5001-6000	FAIL	2	FAIL	998	2	FAIL	984	16	#64
-/editing/run/forwarddelete.html?6001-7000	FAIL	40	FAIL	960	40	FAIL	978	22	#64
-/editing/run/forwarddelete.html?7001-last	FAIL	30	FAIL	461	30	FAIL	470	21	#64
+/editing/run/forwarddelete.html?6001-7000	FAIL	40	FAIL	980	20	FAIL	978	22	#64
+/editing/run/forwarddelete.html?7001-last	FAIL	30	FAIL	484	7	FAIL	470	21	#64
 /editing/run/hilitecolor.html	FAIL	5	FAIL	1213	5	FAIL	1022	196	#65
 /editing/run/indent.html	FAIL	6	FAIL	1323	6	FAIL	1258	71	#65
 /editing/run/insert-list-items-in-table-cell.html	FAIL	31	FAIL	81	31	FAIL	110	2	#64
@@ -121,7 +121,7 @@ path	5957372	5957372 missed	334ec33	334ec33 passed	334ec33 missed	Chromium 159	C
 /editing/run/multitest.html?6001-7000	FAIL	30	FAIL	970	30	FAIL	913	87	#65
 /editing/run/multitest.html?7001-8000	FAIL	10	FAIL	990	10	FAIL	883	117	#65
 /editing/run/multitest.html?8001-9000	FAIL	23	FAIL	977	23	FAIL	959	41	#65
-/editing/run/multitest.html?9001-last	TIMEOUT	-	FAIL	978	114	FAIL	1044	48	#65
+/editing/run/multitest.html?9001-last	TIMEOUT	-	FAIL	1000	92	FAIL	1044	48	#65
 /editing/run/outdent.html?1-1000	FAIL	1	FAIL	999	1	FAIL	948	52	#65
 /editing/run/outdent.html?1001-2000	PASS	0	PASS	1000	0	FAIL	941	59	-
 /editing/run/outdent.html?2001-last	PASS	0	PASS	550	0	FAIL	516	34	-
