@@ -2625,6 +2625,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     bx_set_flow_cw(es, b, cw);
     var any = false;
     var all_fit = true;
+    var break_after = false;
     var child_cnt: i64 = 0;
     var c = es.boxes[b].first;
     while c >= 0 {
@@ -2649,6 +2650,17 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             bx_set_suy(es, c, py + sy);
             c = es.boxes[c].next;
             continue;
+        }
+        // A float in the preceding fragment cannot narrow the lines
+        // or displace another float after a forced page break.
+        if es.paginating {
+            if break_after { es.floats.resize(es.fl_mark); }
+            break_after = out_ == 0 && force_page(es, es.boxes[c], false);
+            if es.floats.len > es.fl_mark && out_ == 0 {
+                while es.page_constraints.len <= c { es.page_constraints.push(PageConstraint {}); }
+                es.page_constraints[c].has_floats = true;
+                if es.page_constraints[c].clear_floats { es.floats.resize(es.fl_mark); }
+            }
         }
         // The same case in a run of auto-width siblings also avoids
         // measuring their fixed edges and collapsing their top margins.
@@ -2676,7 +2688,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             c = es.boxes[c].next;
             continue;
         }
-        let available = if es.paginating && c < es.page_widths.len { max(0.0, cw + es.page_widths[c]) } else { cw };
+        let available = if es.paginating && c < es.page_constraints.len { max(0.0, cw + es.page_constraints[c].width_delta) } else { cw };
         box_edges(es, c, available);
         if out_ > 0 {
             all_fit = false;

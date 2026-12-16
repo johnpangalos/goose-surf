@@ -23,11 +23,17 @@ fn push_int_rest(o: u8[>..]&, v: i64) {
     while d * 10 <= v { d *= 10; }
     while d > 0 { o.push((48 + (v / d) % 10) as! u8); d /= 10; }
 }
-fn pdf_color(es: Es&, o: u8[>..]&, c: i64, alpha: f64) {
-    // flattened over white
-    let a = ((c & 255) as f64) / 255.0 * alpha;
-    for s in 3 { let v = ((c >> (24 - s * 8)) & 255) as f64; pdf_frac(es, o, (255.0 + (v - 255.0) * a) / 255.0); }
-    o.append("rg\n");
+// The page, document canvas and boxes are separate layers. Leave
+// compositing to the PDF reader and share each used opacity across pages.
+fn pdf_color(es: Es&, o: u8[>..]&, c: i64, alpha: f64, stroke: bool) -> bool {
+    let a = clamp8(((c & 255) as f64) * alpha);
+    if a < 255 {
+        es.pdf_alpha[a] = true;
+        o.append("q /A"); push_int(o, a); o.append(" gs ");
+    }
+    for s in 3 { pdf_frac(es, o, ((c >> (24 - s * 8)) & 255) as f64 / 255.0); }
+    if stroke { o.append("RG\n"); } else { o.append("rg\n"); }
+    return a < 255;
 }
 fn pdf_frac(es: Es&, o: u8[>..]&, v: f64) { let r = floor(v * 1000.0 + 0.5) / 1000.0; var t = floor(r * 1000.0) as! i64; if t >= 1000 { o.append("1 "); return; } o.append("0."); o.push((48 + t / 100) as! u8); o.push((48 + t / 10 % 10) as! u8); o.push((48 + t % 10) as! u8); o.push(' '); let _e = es.vw; }
 fn pdf_rect(es: Es&, o: u8[>..]&, g: const PdfPage&, x0: f64, y0: f64, x1: f64, y1: f64, c: i64, alpha: f64) {
@@ -35,12 +41,13 @@ fn pdf_rect(es: Es&, o: u8[>..]&, g: const PdfPage&, x0: f64, y0: f64, x1: f64, 
     let a = max(y0, g.top);
     let b = min(y1, g.bottom);
     if b <= a { return; }
-    pdf_color(es, o, c, alpha);
+    let saved = pdf_color(es, o, c, alpha, false);
     pdf_num(es, o, g.x + x0 * g.k);
     pdf_num(es, o, g.y - (b - g.top) * g.k);
     pdf_num(es, o, (x1 - x0) * g.k);
     pdf_num(es, o, (b - a) * g.k);
     o.append("re f\n");
+    if saved { o.append("Q\n"); }
 }
 fn win_ansi(c: i64) -> i64 {
     if c < 0x80 || (c >= 0xA0 && c < 0x100) { return c; }
@@ -83,8 +90,12 @@ fn pdf_outlines(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, face: i64, lo:
 fn pdf_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, lo: i64, n: i64, x: f64, y: f64, c: i64, alpha: f64) {
     if n == 0 || y < g.top || y >= g.bottom || (c & 255) == 0 { return; }
     let face = style_face(es, st);
-    pdf_color(es, o, c, alpha);
-    if face >= BUILTIN_FACES { pdf_outlines(es, o, g, st, face, lo, n, x, y); return; }
+    let saved = pdf_color(es, o, c, alpha, false);
+    if face >= BUILTIN_FACES {
+        pdf_outlines(es, o, g, st, face, lo, n, x, y);
+        if saved { o.append("Q\n"); }
+        return;
+    }
     o.append("BT /F");
     push_int(o, face + 1);
     o.push(' ');
@@ -114,6 +125,7 @@ fn pdf_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, lo: i64, n: i64, x
         o.push(w as! u8);
     }
     o.append(") Tj ET\n");
+    if saved { o.append("Q\n"); }
 }
 fn pdf_string(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, s: i64, x: f64, y: f64, c: i64, alpha: f64) {
     let lo = es.ltext.len;
@@ -122,13 +134,37 @@ fn pdf_string(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, s: i64, x: f64, 
     pdf_text(es, o, g, st, lo, q.len, x, y, c, alpha);
     es.ltext.resize(lo);
 }
+// A zero-length dash with a round cap paints a circle. Distribute the
+// intervals along the edge so the first and last dots meet the corners.
+fn pdf_edge(es: Es&, o: u8[>..]&, g: const PdfPage&, x0: f64, y0: f64, x1: f64, y1: f64, c: i64, alpha: f64, dotted: bool) {
+    if !dotted { pdf_rect(es, o, g, x0, y0, x1, y1, c, alpha); return; }
+    let thickness = min(x1 - x0, y1 - y0);
+    if thickness <= 0.0 || (c & 255) == 0 || y0 >= g.bottom || y1 <= g.top { return; }
+    let length = max(x1 - x0, y1 - y0) - thickness;
+    if length <= 0.0 { pdf_rect(es, o, g, x0, y0, x1, y1, c, alpha); return; }
+    let count = max(1.0, floor(length / (2.0 * thickness) + 0.5));
+    o.append("q ");
+    let saved = pdf_color(es, o, c, alpha, true);
+    pdf_num(es, o, thickness * g.k);
+    o.append("w 1 J [0 ");
+    pdf_num(es, o, max(0.01, length * g.k / count));
+    o.append("] 0 d ");
+    let r = thickness * 0.5;
+    pdf_num(es, o, g.x + (x0 + r) * g.k);
+    pdf_num(es, o, g.y - (y0 + r - g.top) * g.k);
+    o.append("m ");
+    pdf_num(es, o, g.x + (x1 - r) * g.k);
+    pdf_num(es, o, g.y - (y1 - r - g.top) * g.k);
+    o.append("l S Q\n");
+    if saved { o.append("Q\n"); }
+}
 fn pdf_decor(es: Es&, o: u8[>..]&, g: const PdfPage&, b: i64, x: f64, y: f64, w: f64, h: f64, bg: bool) {
     let q = es.boxes[b];
     if bg && b != es.root_box && b != g.canvas { let c = s_color(es, q.st, X_BACKGROUND_COLOR); pdf_rect(es, o, g, x, y, x + w, y + h, c, lb_alpha(es, q)); }
-    pdf_rect(es, o, g, x, y, x + w, y + lb_bt(es, q), s_color(es, q.st, X_BORDER_TOP_COLOR), lb_alpha(es, q));
-    pdf_rect(es, o, g, x, y + h - lb_bb(es, q), x + w, y + h, s_color(es, q.st, X_BORDER_BOTTOM_COLOR), lb_alpha(es, q));
-    pdf_rect(es, o, g, x, y, x + lb_bl(es, q), y + h, s_color(es, q.st, X_BORDER_LEFT_COLOR), lb_alpha(es, q));
-    pdf_rect(es, o, g, x + w - lb_br(es, q), y, x + w, y + h, s_color(es, q.st, X_BORDER_RIGHT_COLOR), lb_alpha(es, q));
+    pdf_edge(es, o, g, x, y, x + w, y + lb_bt(es, q), s_color(es, q.st, X_BORDER_TOP_COLOR), lb_alpha(es, q), s_kw(es, q.st, X_BORDER_TOP_STYLE) == W_DOTTED);
+    pdf_edge(es, o, g, x, y + h - lb_bb(es, q), x + w, y + h, s_color(es, q.st, X_BORDER_BOTTOM_COLOR), lb_alpha(es, q), s_kw(es, q.st, X_BORDER_BOTTOM_STYLE) == W_DOTTED);
+    pdf_edge(es, o, g, x, y, x + lb_bl(es, q), y + h, s_color(es, q.st, X_BORDER_LEFT_COLOR), lb_alpha(es, q), s_kw(es, q.st, X_BORDER_LEFT_STYLE) == W_DOTTED);
+    pdf_edge(es, o, g, x + w - lb_br(es, q), y, x + w, y + h, s_color(es, q.st, X_BORDER_RIGHT_COLOR), lb_alpha(es, q), s_kw(es, q.st, X_BORDER_RIGHT_STYLE) == W_DOTTED);
 }
 fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
     if d.k >= 3 { return; }
@@ -137,6 +173,22 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
         let q = es.boxes[f.box];
         if is_hidden(es, q.st) { return; }
         if f.k == 2 { pdf_decor(es, o, g, f.box, q.ax + f.x, q.ay + f.y, f.w, f.h, bg); return; }
+        if q.vertical_stack {
+            // After transposition the baseline is an x coordinate. The
+            // line advances along y, reversed for sideways-lr.
+            let up = s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR;
+            let y = q.ay + f.y;
+            if y + f.h <= g.top || y >= g.bottom { return; }
+            if up { o.append("q 0 1 -1 0 "); }
+            else { o.append("q 0 -1 1 0 "); }
+            pdf_num(es, o, g.x + (q.ax + f.base) * g.k);
+            pdf_num(es, o, g.y - (y - g.top + (if up { f.h } else { 0.0 })) * g.k);
+            o.append("cm\n");
+            let run = PdfPage { x: 0.0, y: 0.0, top: 0.0, bottom: 1.0, k: g.k };
+            pdf_text(es, o, run, q.st, f.s, f.n, 0.0, 0.0, s_color_own(es, q.st), lb_alpha(es, q));
+            o.append("Q\n");
+            return;
+        }
         pdf_text(es, o, g, q.st, f.s, f.n, text_ink_x(es, f, q.st, q.ax + f.x), q.ay + f.base, s_color_own(es, q.st), lb_alpha(es, q));
         // underlines of links
         if (sv(es, q.st, X_TEXT_DECORATION_LINE).a as! i64) % 2 == 1 { let y = q.ay + f.base + s_fs(es, q.st) * 0.11; pdf_rect(es, o, g, q.ax + f.x, y, q.ax + f.x + f.w, y + 1.0, s_color_own(es, q.st), lb_alpha(es, q)); }
@@ -280,10 +332,10 @@ fn pdf_font(o: u8[>..]&, i: i64) {
 // percentages depend on the winning size, even if it was declared later.
 struct PdfStyle {
     width: f64, height: f64, rotate: i64 = 0,
-    // Physical margins in TRBL order, then height and width. The last
-    // two cascade priorities belong to size and page-orientation.
-    lengths: CVal[6], priority: i64[8],
+    values: CVal[NX], priority: i64[NX],
+    size_rank: i64 = 0, rotate_rank: i64 = 0, fs: f64 = 16.0,
 }
+struct PdfDecl { d: CssDecl, rank: i64 }
 fn pdf_paper_name(es: const Es&, name: i64) -> f64, f64 {
     let mm = 96.0 / 25.4;
     if str_eq_ascii(es, name, "a5") { return 148.0 * mm, 210.0 * mm; }
@@ -332,47 +384,62 @@ fn pdf_size(es: Es&, m: i64, n: i64, pw: f64, ph: f64) -> f64, f64 {
 fn pdf_descriptor(es: Es&, page: PdfStyle&, key: i64, m: i64, n: i64, rank: i64, pw: f64, ph: f64) {
     if n < 1 || n > 2 { return; }
     if str_eq_ascii(es, key, "size") {
-        if rank < page.priority[6] { return; }
+        if rank < page.size_rank { return; }
         let w, h = pdf_size(es, m, n, pw, ph);
         if w >= 1.0 && h >= 1.0 && w <= 1000000.0 && h <= 1000000.0 {
-            page.width = w; page.height = h; page.priority[6] = rank;
+            page.width = w; page.height = h; page.size_rank = rank;
         }
         return;
     }
     if str_eq_ascii(es, key, "page-orientation") {
-        if n != 1 || es.vt[m].t != VT_IDENT || rank < page.priority[7] { return; }
+        if n != 1 || es.vt[m].t != VT_IDENT || rank < page.rotate_rank { return; }
         let s = es.vt[m].s;
         if str_eq_ascii(es, s, "rotate-left") { page.rotate = 270; }
         else if str_eq_ascii(es, s, "rotate-right") { page.rotate = 90; }
         else if str_eq_ascii(es, s, "upright") { page.rotate = 0; }
         else { return; }
-        page.priority[7] = rank;
+        page.rotate_rank = rank;
         return;
     }
 }
-// Reuse the normal cascade's margin expansion, including logical edges.
-// Size and orientation are retained as descriptors rather than longhands.
-fn pdf_apply(es: Es&, page: PdfStyle&, d: CssDecl, layer: i64, specificity: i64, pw: f64, ph: f64) {
+// Use ordinary expanded CSS declarations, but keep the winners separate
+// from the document root. Page styles never cascade back to its children.
+fn pdf_collect(page: PdfStyle&, rules: PdfDecl[>..]&, d: CssDecl, layer: i64, specificity: i64) {
     let rank = (if d.imp { 10000 - layer } else { 1 + layer }) * 131072 + specificity;
-    if d.prop == -4 && (str_eq_ascii(es, d.name, "size") || str_eq_ascii(es, d.name, "page-orientation")) {
-        let v = es.strs[d.v.s];
-        let m = es.vt.len;
-        css_tokens(es, v.start, v.start + v.len);
-        pdf_descriptor(es, page, d.name, m, es.vt.len - m, rank, pw, ph);
-        es.vt.resize(m);
-    } else if d.prop == X_WIDTH || d.prop == X_HEIGHT {
-        let dim = if d.prop == X_WIDTH { 5 } else { 4 };
-        if rank >= page.priority[dim] {
-            page.lengths[dim] = d.v;
-            page.priority[dim] = rank;
+    if d.prop == X_WRITING_MODE || d.prop == X_DIRECTION || d.prop == X_FONT_SIZE {
+        if rank >= page.priority[d.prop] {
+            page.values[d.prop] = d.v;
+            page.priority[d.prop] = rank;
         }
-    } else if d.prop >= X_MARGIN_TOP && d.prop <= X_MARGIN_LEFT {
-        let edge = (if es.root_st >= 0 { decl_prop(es, es.root_st, d) } else { d.prop as i64 }) - X_MARGIN_TOP;
-        if rank >= page.priority[edge] {
-            page.lengths[edge] = d.v;
-            page.priority[edge] = rank;
-        }
-    }
+    } else { rules.push(PdfDecl { d: d, rank: rank }); }
+}
+fn pdf_value(es: const Es&, page: const PdfStyle&, p: i64) -> CVal {
+    let v = page.values[p];
+    if page.priority[p] != 0 && (v.k != CV_KW || (v.s != W_INITIAL && v.s != W_INHERIT && v.s != W_UNSET)) { return v; }
+    if es.root_st >= 0 && (v.s == W_INHERIT || v.s != W_INITIAL && es.css_inh[p]) { return sv(es, es.root_st, p); }
+    return es.css_init[p];
+}
+fn pdf_ink(es: Es&, page: const PdfStyle&, p: i64, current: i64) -> i64 {
+    let v = pdf_value(es, page, p);
+    if v.k == CV_COLOR { return cv_rgba(v); }
+    if v.k == CV_STR && es.root_st >= 0 { return col_text(es, v.s, current, es.root_st); }
+    if v.k == CV_KW && v.s == W_CURRENTCOLOR { return current; }
+    return 0;
+}
+fn pdf_length(es: Es&, page: const PdfStyle&, p: i64, basis: f64, fallback: f64) -> f64 {
+    if page.priority[p] == 0 { return fallback; }
+    let v = pdf_value(es, page, p);
+    if v.k == CV_LEN { return v.a; }
+    if v.k == CV_DIM && v.s == U_PCT { return basis * v.a / 100.0; }
+    es.cx_st = -1; es.cx_node = -1; es.cx_lh = -1; es.cx_zoom = 1.0;
+    if v.k == CV_CALC { return css_calc(es, v.s, page.fs, basis); }
+    if v.k == CV_DIM { return css_abs_px(es, v.a, v.s, page.fs); }
+    return if v.k == CV_KW && v.s == W_AUTO && p >= X_MARGIN_TOP && p <= X_MARGIN_LEFT { 0.0 } else { fallback };
+}
+fn pdf_line_width(es: Es&, page: const PdfStyle&, style: i64, width: i64) -> f64 {
+    let kind = pdf_value(es, page, style).s;
+    if kind == W_NONE || kind == W_HIDDEN || page.priority[style] == 0 { return 0.0; }
+    return max(0.0, pdf_length(es, page, width, 0.0, 3.0));
 }
 // A page selector list uses the strongest matching selector. The three
 // specificity components count page names, first/blank and left/right.
@@ -407,7 +474,8 @@ fn pdf_selector(es: Es&, selector: i64, name: i64, index: i64) -> i64 {
     }
 }
 fn pdf_style(es: Es&, pw: f64, ph: f64, name: i64, index: i64) -> PdfStyle {
-    var page = PdfStyle { width: pw, height: ph, lengths: [CVal {}; 6], priority: [0; 8] };
+    var page = PdfStyle { width: pw, height: ph, values: [CVal {}; NX], priority: [0; NX] };
+    var rules: PdfDecl[>..] = [];
     for i in es.named_use.len {
         let rule = es.named_rules[es.named_use[i]];
         if !rule.page || es.named_roots[i] != es.doc { continue; }
@@ -418,7 +486,7 @@ fn pdf_style(es: Es&, pw: f64, ph: f64, name: i64, index: i64) -> PdfStyle {
         let start = range / 65536;
         for j in start..start + range % 65536 {
             let d = es.decls[j];
-            if d.prop != -3 { pdf_apply(es, page, d, layer, specificity, pw, ph); continue; }
+            if d.prop != -3 { pdf_collect(page, rules, d, layer, specificity); continue; }
             if es.root_st < 0 { continue; }
             let old = es.sub_node;
             es.sub_node = es.styles[es.root_st].node;
@@ -428,21 +496,47 @@ fn pdf_style(es: Es&, pw: f64, ph: f64, name: i64, index: i64) -> PdfStyle {
             let v = es.strs[resolved];
             let mark = es.decls.len;
             css_decl(es, d.name, v.start, v.start + v.len, d.imp);
-            for k in mark..es.decls.len { pdf_apply(es, page, es.decls[k], layer, specificity, pw, ph); }
+            for k in mark..es.decls.len { pdf_collect(page, rules, es.decls[k], layer, specificity); }
             es.decls.resize(mark);
+        }
+    }
+    let mode = pdf_value(es, page, X_WRITING_MODE).s;
+    let rtl = pdf_value(es, page, X_DIRECTION).s == W_RTL;
+    if es.root_st >= 0 { page.fs = s_fs(es, es.root_st); }
+    page.fs = pdf_length(es, page, X_FONT_SIZE, page.fs, page.fs);
+    for rule in rules {
+        let d = rule.d;
+        if d.prop == -4 && (str_eq_ascii(es, d.name, "size") || str_eq_ascii(es, d.name, "page-orientation")) {
+            let v = es.strs[d.v.s];
+            let m = es.vt.len;
+            css_tokens(es, v.start, v.start + v.len);
+            pdf_descriptor(es, page, d.name, m, es.vt.len - m, rule.rank, pw, ph);
+            es.vt.resize(m);
+        } else if d.prop >= 0 && d.prop < NX {
+            let p = if d.flow { flow_prop_for(d.prop, mode, rtl) } else { d.prop as i64 };
+            if rule.rank >= page.priority[p] {
+                page.values[p] = d.v;
+                page.priority[p] = rule.rank;
+            }
         }
     }
     return page;
 }
-fn pdf_length(es: Es&, page: const PdfStyle&, side: i64, fallback: f64) -> f64 {
-    if page.priority[side] == 0 { return fallback; }
-    let v = page.lengths[side];
-    let basis = if side % 2 == 0 { page.height } else { page.width };
-    if v.k == CV_DIM && v.s == U_PCT { return basis * v.a / 100.0; }
-    es.cx_st = -1; es.cx_node = -1; es.cx_lh = -1; es.cx_zoom = 1.0;
-    if v.k == CV_CALC { return css_calc(es, v.s, 16.0, basis); }
-    if v.k == CV_DIM { return css_abs_px(es, v.a, v.s, 16.0); }
-    return if side >= 4 { fallback } else { 0.0 };
+
+// With a specified page area, auto margins absorb free space. If the
+// area is auto instead, each auto margin contributes zero.
+fn pdf_axis(es: Es&, page: const PdfStyle&, axis: i64, area: f64, edges: f64, m: f64[4]&) -> f64 {
+    let paper = if axis == 0 { page.height } else { page.width };
+    if area < 0.0 { return paper; }
+    let a = axis; let b = axis + 2;
+    let auto_a = page.priority[X_MARGIN_TOP + a] > 0 && pdf_value(es, page, X_MARGIN_TOP + a).s == W_AUTO;
+    let auto_b = page.priority[X_MARGIN_TOP + b] > 0 && pdf_value(es, page, X_MARGIN_TOP + b).s == W_AUTO;
+    let used = area + edges + m[a] + m[b];
+    let room = max(0.0, paper - used);
+    if auto_a && auto_b { m[a] = room * 0.5; m[b] = room * 0.5; }
+    else if auto_a { m[a] = room; }
+    else if auto_b { m[b] = room; }
+    return area + edges + m[a] + m[b];
 }
 
 fn pdf_sheet(es: Es&, name: i64, index: i64, top: f64) -> PrintSheet {
@@ -459,20 +553,33 @@ fn pdf_sheet(es: Es&, name: i64, index: i64, top: f64) -> PrintSheet {
     let scale = settings.scale;
     let prefer = settings.prefer;
     var page = pdf_style(es, paper_w, paper_h, name, index);
-    var left = pdf_length(es, page, 3, settings.left);
-    var right = pdf_length(es, page, 1, settings.right);
-    var top_margin = pdf_length(es, page, 0, settings.top);
-    var bottom = pdf_length(es, page, 2, settings.bottom);
-    // Width and height constrain the content area. Resolve all percentages
-    // against the specified sheet size before fitting the outer page box.
-    let width = pdf_length(es, page, 5, -1.0);
-    let height = pdf_length(es, page, 4, -1.0);
-    if width >= 0.0 { page.width = width + left + right; }
-    if height >= 0.0 { page.height = height + top_margin + bottom; }
+    var frame = PrintFrame {};
+    let current = pdf_ink(es, page, X_COLOR, 0x000000ff);
+    frame.background = pdf_ink(es, page, X_BACKGROUND_COLOR, current);
+    frame.outline = pdf_line_width(es, page, X_OUTLINE_STYLE, X_OUTLINE_WIDTH);
+    frame.offset = pdf_length(es, page, X_OUTLINE_OFFSET, 0.0, 0.0);
+    frame.ink = pdf_ink(es, page, X_OUTLINE_COLOR, current);
+    var m = [settings.top, settings.right, settings.bottom, settings.left];
+    var edge = [0.0; 4];
+    for i in 4 {
+        let basis = if i % 2 == 0 { page.height } else { page.width };
+        m[i] = pdf_length(es, page, X_MARGIN_TOP + i, basis, m[i]);
+        frame.padding[i] = max(0.0, pdf_length(es, page, X_PADDING_TOP + i, basis, 0.0));
+        frame.border[i] = pdf_line_width(es, page, X_BORDER_TOP_STYLE + i, X_BORDER_TOP_WIDTH + i);
+        frame.dotted[i] = pdf_value(es, page, X_BORDER_TOP_STYLE + i).s == W_DOTTED;
+        frame.color[i] = pdf_ink(es, page, X_BORDER_TOP_COLOR + i, current);
+        edge[i] = frame.padding[i] + frame.border[i];
+    }
+    let width = pdf_length(es, page, X_WIDTH, page.width, -1.0);
+    let height = pdf_length(es, page, X_HEIGHT, page.height, -1.0);
+    page.width = pdf_axis(es, page, 1, width, edge[1] + edge[3], m);
+    page.height = pdf_axis(es, page, 0, height, edge[0] + edge[2], m);
+    var left = m[3] + edge[3]; var right = m[1] + edge[1];
+    var top_margin = m[0] + edge[0]; var bottom = m[2] + edge[2];
     // If CSS leaves no printable area, Chromium retries with the
     // requested paper and margins. Reject unusable API settings below.
     if page.width <= left + right || page.height <= top_margin + bottom {
-        page.width = paper_w; page.height = paper_h; page.rotate = 0;
+        page.width = paper_w; page.height = paper_h; page.rotate = 0; frame = PrintFrame {};
         left = settings.left; right = settings.right; top_margin = settings.top; bottom = settings.bottom;
     }
     let w = (page.width - left - right) / scale;
@@ -491,8 +598,102 @@ fn pdf_sheet(es: Es&, name: i64, index: i64, top: f64) -> PrintSheet {
     let inset = (paper_h - page.height * fit) * 0.5;
     let mt = 0.75 * (inset + top_margin * fit);
     let mb = 0.75 * (inset + bottom * fit);
-    return PrintSheet { name: name, top: top, w: max(1.0, w), h: max(1.0, h),
+    // Visibility suppresses the page decorations but keeps their geometry.
+    // The document itself has an independent visibility cascade.
+    let visibility = pdf_value(es, page, X_VISIBILITY).s;
+    if visibility == W_HIDDEN || visibility == W_COLLAPSE {
+        frame.background = 0; frame.ink = 0; frame.color = [0; 4];
+    }
+    frame.inset_x = 0.375 * (paper_w - page.width * fit);
+    frame.inset_y = 0.375 * (paper_h - page.height * fit);
+    for i in 4 {
+        frame.border[i] *= 0.75 * fit;
+        frame.padding[i] *= 0.75 * fit;
+    }
+    frame.outline *= 0.75 * fit; frame.offset *= 0.75 * fit;
+    return PrintSheet { frame: frame, name: name, top: top, w: max(1.0, w), h: max(1.0, h),
         pw: pw, ph: ph, k: k, ml: ml, mt: mt, mb: mb, rotate: page.rotate };
+}
+
+// A propagated canvas gradient spans the strip of sheets before it
+// fragments. Sample axis-aligned gradients at CSS pixel centers and
+// coalesce equal colors into vector rectangles. Bound the number of
+// intervals on unusually large sheets.
+fn pdf_canvas_gradient(es: Es&, o: u8[>..]&, g: const PdfPage&, page: const PrintSheet&, st: i64,
+    strip_width: f64, strip_x: f64, left: f64, top: f64, right: f64, bottom: f64) {
+    let v = sv(es, st, X_BACKGROUND_IMAGE);
+    if v.k != CV_STR { return; }
+    let text = es.strs[v.s];
+    let mark = es.vt.len;
+    css_tokens(es, text.start, text.start + text.len);
+    if es.vt.len != mark + 1 { es.vt.resize(mark); return; }
+    let tok = es.vt[mark];
+    es.vt.resize(mark);
+    if tok.t != VT_FUNC || !is_gradient(es, tok.s) || tok.hi <= tok.lo { return; }
+    let vertical = es.boxes[es.root_box].vertical_stack;
+    let last = es.page_sheets[es.page_sheets.len - 1];
+    let width = if vertical { strip_width } else { page.w };
+    let height = if vertical { page.h } else { last.top + last.h };
+    let scale = es.p_s;
+    es.p_s = 1.0;
+    let gr = grad_parse(es, tok, width, height, st);
+    es.p_s = scale;
+    if gr.k != 0 || es.gstops.len == 0 { return; }
+    let across = abs_f(gr.dy * height) < 0.000001;
+    if !across && abs_f(gr.dx * width) >= 0.000001 { return; }
+    let x = if vertical { strip_x } else { 0.0 };
+    let y = if vertical { 0.0 } else { page.top };
+    let n = min(1024.0, ceil_f(if across { page.w } else { page.h })) as! i64;
+    var start = 0.0;
+    var color = -1;
+    for i in 0..n + 1 {
+        let t = (i as f64 + 0.5) / (n as f64);
+        let sample = if i == n { -1 } else { grad_at(es, gr, x + page.w * t, y + page.h * t) };
+        if sample == color { continue; }
+        let end = (i as f64) / (n as f64);
+        if i > 0 {
+            if across {
+                pdf_rect(es, o, g, left + start * (right - left), top, left + end * (right - left), bottom, color, 1.0);
+            } else {
+                pdf_rect(es, o, g, left, top + start * (bottom - top), right, top + end * (bottom - top), color, 1.0);
+            }
+        }
+        color = sample;
+        start = end;
+    }
+}
+
+// Paint in sheet coordinates before clipping the document to its page
+// area. The page background covers the margins. The document canvas
+// extends only through the padding.
+fn pdf_frame(es: Es&, o: u8[>..]&, page: const PrintSheet&, canvas: i64, bg: bool, strip_width: f64, strip_x: f64) {
+    let f = page.frame;
+    let g = PdfPage { x: 0.0, y: page.ph, top: 0.0, bottom: page.ph, k: 1.0 };
+    if bg {
+        pdf_rect(es, o, g, f.inset_x, f.inset_y, page.pw - f.inset_x, page.ph - f.inset_y, f.background, 1.0);
+    }
+    let left = page.ml - f.padding[3];
+    let right = page.ml + page.w * page.k + f.padding[1];
+    let top = page.mt - f.padding[0];
+    let bottom = page.ph - page.mb + f.padding[2];
+    if canvas >= 0 {
+        let color = s_color(es, es.boxes[canvas].st, X_BACKGROUND_COLOR);
+        pdf_rect(es, o, g, left, top, right, bottom, color, 1.0);
+        pdf_canvas_gradient(es, o, g, page, es.boxes[canvas].st, strip_width, strip_x, left, top, right, bottom);
+    }
+    let x0 = left - f.border[3]; let x1 = right + f.border[1];
+    let y0 = top - f.border[0]; let y1 = bottom + f.border[2];
+    pdf_edge(es, o, g, x0, y0, x1, top, f.color[0], 1.0, f.dotted[0]);
+    pdf_edge(es, o, g, right, y0, x1, y1, f.color[1], 1.0, f.dotted[1]);
+    pdf_edge(es, o, g, x0, bottom, x1, y1, f.color[2], 1.0, f.dotted[2]);
+    pdf_edge(es, o, g, x0, y0, left, y1, f.color[3], 1.0, f.dotted[3]);
+    if f.outline > 0.0 {
+        let d = f.offset + f.outline;
+        pdf_rect(es, o, g, x0 - d, y0 - d, x1 + d, y0 - f.offset, f.ink, 1.0);
+        pdf_rect(es, o, g, x0 - d, y1 + f.offset, x1 + d, y1 + d, f.ink, 1.0);
+        pdf_rect(es, o, g, x0 - d, y0 - d, x0 - f.offset, y1 + d, f.ink, 1.0);
+        pdf_rect(es, o, g, x1 + f.offset, y0 - d, x1 + d, y1 + d, f.ink, 1.0);
+    }
 }
 
 recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
@@ -539,7 +740,7 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
         first = es.page_sheets[0];
         if !es.page_settings.changed && es.vw == first.w && es.vh == first.h { break; }
     }
-    es.page_widths.clear();
+    es.page_constraints.clear();
     es.paginating = false;
     let pages = page_at(es, max(es.page_min_h, es.doc_h) - 0.5) + 1;
     if es.page_settings.invalid {
@@ -563,8 +764,15 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
     pdf_obj(o, at);
     o.append("<</Font<<");
     for i in 12 { o.append("/F"); push_int(o, i + 1); o.append("<</Type/Font/Subtype/Type1/Encoding/WinAnsiEncoding/BaseFont/"); pdf_font(o, i); o.append(">>"); }
-    o.append(">>>>\nendobj\n");
+    o.append(">>/ExtGState ");
+    push_int(o, 4 + 2 * pages);
+    o.append(" 0 R>>\nendobj\n");
+    for i in 256 { es.pdf_alpha[i] = false; }
     let canvas = if bg && es.root_box >= 0 { canvas_source(es) } else { -1 };
+    es.page_sheets.resize(pages);
+    var strip_width = 0.0;
+    for sheet in es.page_sheets { strip_width += sheet.w; }
+    var strip_x = 0.0;
     for i in pages {
         let page = es.page_sheets[i];
         let pw = page.pw; let ph = page.ph; let k = page.k;
@@ -582,10 +790,8 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
         var c: u8[>..] = [];
         let top = page.top;
         let g = PdfPage { canvas: canvas, x: ml, y: ph - mt, k: k, top: top, bottom: top + h };
-        if canvas >= 0 {
-            let color = s_color(es, es.boxes[canvas].st, X_BACKGROUND_COLOR);
-            pdf_rect(es, c, g, 0.0, top, w, top + h, color, 1.0);
-        }
+        if es.root_box >= 0 { pdf_frame(es, c, page, canvas, bg, strip_width, strip_x); }
+        strip_x += w;
         if es.tforms.len > 0 {
             pdf_origins(es, g);
             pdf_num(es, c, ml); pdf_num(es, c, mb);
@@ -593,8 +799,15 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
             c.append("re W n\n");
         }
         for item in es.dl {
-            if es.tforms.len > 0 { pdf_transformed(es, c, g, item, bg); }
-            else { pdf_fragment(es, c, g, item, bg); }
+            if item.k >= 3 { continue; }
+            let b = if item.k == 2 { es.frags[item.f].box as i64 } else { item.box as i64 };
+            var clip = g;
+            if b >= 0 && b < es.page_boxes.len && es.page_boxes[b].fixed {
+                clip.top = 0.0;
+                clip.bottom = h;
+            }
+            if es.tforms.len > 0 { pdf_transformed(es, c, clip, item, bg); }
+            else { pdf_fragment(es, c, clip, item, bg); }
         }
         pdf_obj(o, at);
         o.append("<</Length ");
@@ -606,6 +819,16 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
     es.page_boxes.clear();
     es.page_bands.clear();
     es.page_sheets.clear();
+    pdf_obj(o, at);
+    o.append("<<");
+    for i in 256 {
+        if !es.pdf_alpha[i] { continue; }
+        o.append("/A"); push_int(o, i); o.append("<</ca ");
+        pdf_frac(es, o, (i as f64) / 255.0);
+        o.append("/CA "); pdf_frac(es, o, (i as f64) / 255.0);
+        o.append(">>");
+    }
+    o.append(">>\nendobj\n");
     let xref = o.len;
     o.append("xref\n0 ");
     push_int(o, at.len + 1);

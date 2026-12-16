@@ -1725,7 +1725,10 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let mr, mb = place(es, c, nx, ny, kc, kc, kcb, alpha);
     es.stx = stx;
     es.sty = sty;
-    if fixed { return 0.0, 0.0; }
+    if fixed {
+        if es.paginating { page_fixed(es, c); }
+        return 0.0, 0.0;
+    }
     return mr, mb;
 }
 // Fragments are already in their painted columns. Resolve insets in a

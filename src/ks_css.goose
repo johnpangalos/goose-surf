@@ -729,8 +729,9 @@ const SCROLL_SIDES: i64[4] = [X_SCROLL_MARGIN_TOP, X_SCROLL_MARGIN_RIGHT, X_SCRO
 const FLOW_GROUPS: i64[6] = [X_MARGIN_TOP, X_PADDING_TOP, X_TOP, X_BORDER_TOP_WIDTH, X_BORDER_TOP_STYLE, X_BORDER_TOP_COLOR];
 // A longhand by its place when text goes right and down, as it is.
 fn flow_prop(es: const Es&, st: i64, p: i64) -> i64 {
-    let mode = s_kw(es, st, X_WRITING_MODE);
-    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
+    return flow_prop_for(p, s_kw(es, st, X_WRITING_MODE), s_kw(es, st, X_DIRECTION) == W_RTL);
+}
+fn flow_prop_for(p: i64, mode: i64, rtl: bool) -> i64 {
     let across = mode == W_HORIZONTAL_TB;
     if across && !rtl { return p; }
     // where the block's start and the line's are: 0 top to 3 left

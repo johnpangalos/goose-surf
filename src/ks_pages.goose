@@ -70,10 +70,10 @@ recursive fn page_names(es: Es&, b: i64, inherited: i64, key: i64, vertical: boo
 }
 
 fn page_inline_space(es: Es&, c: i64, delta: f64) {
-    if c >= es.page_widths.len && delta == 0.0 { return; }
-    while es.page_widths.len <= c { es.page_widths.push(0.0); }
-    if es.page_widths[c] == delta { return; }
-    es.page_widths[c] = delta;
+    if c >= es.page_constraints.len && delta == 0.0 { return; }
+    while es.page_constraints.len <= c { es.page_constraints.push(PageConstraint {}); }
+    if es.page_constraints[c].width_delta == delta { return; }
+    es.page_constraints[c].width_delta = delta;
     es.page_settings.changed = true;
 }
 
@@ -138,6 +138,20 @@ fn force_page(es: Es&, x: const LBox&, before: bool) -> bool {
 fn page_rest(top: f64, height: f64) -> f64 {
     return (floor(top / height) + 1.0) * height - top;
 }
+// Viewport-fixed content repeats as one unit, including text and
+// positioned descendants. A local fixed containing block scrolls with
+// its parent, so placement only calls this for a viewport attachment.
+recursive fn page_fixed(es: Es&, b: i64) {
+    while es.page_boxes.len <= b { es.page_boxes.push(PageBox {}); }
+    if es.page_boxes[b].fixed { return; }
+    es.page_boxes[b].fixed = true;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        page_fixed(es, c);
+        c = es.boxes[c].next;
+    }
+}
+
 // The source layout of a fragmented box stays continuous. Each subsequent
 // page consumes less of the source because its repeated edges take space.
 recursive fn mark_page_band(es: Es&, b: i64, band: i64, group: i64) {
@@ -240,6 +254,14 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
         }
         if !flex && has_previous && (forced || force_page(es, x, true) ||
             last_name != es.page_boxes[c].first_name) {
+            // Break-before and a change of page name cut off preceding
+            // floats here. A break-after cuts them off earlier, before
+            // any floats between the siblings enter the new fragment.
+            if !forced && c < es.page_constraints.len &&
+                es.page_constraints[c].has_floats && !es.page_constraints[c].clear_floats {
+                es.page_constraints[c].clear_floats = true;
+                es.page_settings.changed = true;
+            }
             // An absolutely positioned subtree may break internally but
             // cannot change the name selected by normal flow.
             let edge = if positioned {

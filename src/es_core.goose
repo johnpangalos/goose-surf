@@ -684,7 +684,14 @@ struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 // Print-only data, indexed by layout box while composing a PDF.
 // Sheet geometry is shared by the break pass and the vector PDF writer.
 // top, w and h are in layout pixels. The paper and offsets use PDF points.
+struct PrintFrame {
+    // All distances in output points. The canvas extends over the padding.
+    inset_x: f64 = 0.0, inset_y: f64 = 0.0, background: i64 = 0,
+    padding: f64[4] = [0.0; 4], border: f64[4] = [0.0; 4], color: i64[4] = [0; 4],
+    dotted: bool[4] = [false; 4], outline: f64 = 0.0, offset: f64 = 0.0, ink: i64 = 0,
+}
 struct PrintSheet {
+    frame: PrintFrame = PrintFrame {},
     name: i64, top: f64, w: f64, h: f64, pw: f64, ph: f64,
     ml: f64, mt: f64, mb: f64, k: f64, rotate: i64,
 }
@@ -693,7 +700,9 @@ struct PrintSettings {
     left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0,
     first_left: bool = false, invalid: bool = false, changed: bool = false,
 }
-struct PageBox { first_name: i64 = -1, last_name: i64 = -1, start: f64 = 0.0, end: f64 = 0.0, band: i64 = -1, group: i64 = -1 }
+// Information carried from break selection into the next layout pass.
+struct PageConstraint { width_delta: f64 = 0.0, has_floats: bool = false, clear_floats: bool = false }
+struct PageBox { fixed: bool = false, first_name: i64 = -1, last_name: i64 = -1, start: f64 = 0.0, end: f64 = 0.0, band: i64 = -1, group: i64 = -1 }
 struct PageBand { box: i64, clone: bool, head: i64 = -1, foot: i64 = -1, before: f64 = 0.0, after: f64 = 0.0 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
 // A grid track: its sizing functions, size and place. fit: the argument of
@@ -1134,9 +1143,10 @@ root struct Es {
     print: bool = false,
     paginating: bool = false,
     page_min_h: f64 = 0.0,
+    pdf_alpha: bool[256] = [false; 256],
     page_settings: PrintSettings = PrintSettings {},
     page_sheets: PrintSheet[>..] = [],
-    page_widths: f64[>..] = [],
+    page_constraints: PageConstraint[>..] = [],
     page_boxes: PageBox[>..] = [],
     page_bands: PageBand[>..] = [],
     dark: bool = false,
