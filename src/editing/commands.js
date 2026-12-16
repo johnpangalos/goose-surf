@@ -5504,6 +5504,10 @@ function canonicalSpaceSequence(n, nonBreakingStart, nonBreakingEnd) {
         return "\xa0";
     }
 
+    // Between visible characters, alternate nonbreaking and ordinary
+    // spaces so that every pair offers a line wrapping opportunity.
+    if (!nonBreakingStart && !nonBreakingEnd && n % 2 == 0) return "\xa0 ".repeat(n / 2);
+
     // "Let buffer be the empty string."
     var buffer = "";
 
@@ -7459,6 +7463,53 @@ commands.inserthorizontalrule = {
 //@}
 ///// The insertHTML command /////
 //@{
+// A list pasted into an empty item supplies siblings in the destination
+// list. Keep the destination list type and the pasted items' attributes.
+function replaceEmptyListItem(frag, range) {
+    var list = frag.firstChild;
+    if (list != frag.lastChild || !isHtmlElement(list, ["ol", "ul"]) || !list.firstElementChild
+    || !Array.prototype.every.call(list.childNodes, function(child) {
+        return isHtmlElement(child, "li") || (child.nodeType == Node.TEXT_NODE && !/\S/.test(child.data));
+    })) return false;
+
+    var item = range.startContainer;
+    while (isEditable(item) && isInlineNode(item)) item = item.parentNode;
+    if (!isHtmlElement(item, "li") || !isEditable(item) || !isHtmlElement(item.parentNode, ["ol", "ul"])
+    || !isEditable(item.parentNode) && !isEditingHost(item.parentNode)) return false;
+    var breaks = 0;
+    if (!getDescendants(item).every(function(child) {
+        if (child.nodeType == Node.TEXT_NODE) return !child.length;
+        if (isAtomicEditChild(child) || !isEditable(child)) return false;
+        return isHtmlElement(child, "br") ? ++breaks <= 1 : isModifiableElement(child) && isInlineNode(child);
+    })) return false;
+
+    var last = list.lastElementChild;
+    while (list.firstChild) item.parentNode.insertBefore(list.firstChild, item);
+    item.remove();
+    if (!isEditable(last)) {
+        range.setStartAfter(last);
+    } else {
+        while (last.lastChild && isEditable(last.lastChild)
+        && (last.lastChild.nodeType == Node.TEXT_NODE || isModifiableElement(last.lastChild))) {
+            last = last.lastChild;
+        }
+        range.setStart(last, getNodeLength(last));
+    }
+    range.collapse(true);
+    getSelection().collapse(range.startContainer, range.startOffset);
+    return true;
+}
+
+// The visual insertion point comes before collapsed spaces immediately
+// preceding a preserved line break.
+function beforeCollapsedSpaces(node, offset) {
+    if (node.nodeType == Node.TEXT_NODE && node.data[offset] == "\n"
+    && getComputedStyle(node.parentNode).whiteSpace == "pre-line") {
+        while (offset && /[ \t]/.test(node.data[offset - 1])) offset--;
+    }
+    return offset;
+}
+
 commands.inserthtml = {
     preservesOverrides: true,
     action: function(value) {
@@ -7484,42 +7535,57 @@ commands.inserthtml = {
             return true;
         }
 
-        // "Let descendants be all descendants of frag."
+        var range = getActiveRange();
+        if (replaceEmptyListItem(frag, range)) return true;
         var descendants = getDescendants(frag);
+        var hasElements = !!frag.firstElementChild;
 
-        // "If the active range's start node is a block node:"
-        if (isBlockNode(getActiveRange().startContainer)) {
-            // "Let collapsed block props be all editable collapsed block prop
-            // children of the active range's start node that have index
-            // greater than or equal to the active range's start offset."
-            //
-            // "For each node in collapsed block props, remove node from its
-            // parent."
-            [].filter.call(getActiveRange().startContainer.childNodes, function(node) {
-                return isEditable(node)
-                    && isCollapsedBlockProp(node)
-                    && getNodeIndex(node) >= getActiveRange().startOffset;
+        // A style wrapper left around an atomic object after replacement
+        // belongs to the object. Insert beside it without inheriting the
+        // style or moving the object across the caret.
+        var container = range.startContainer;
+        while (isModifiableElement(container) && !isHtmlElement(container, "a")
+        && isEditable(container) && isInlineNode(container)) {
+            if (!range.startOffset && isAtomicEditChild(container.firstChild)) range.setStartBefore(container);
+            else if (range.startOffset == container.childNodes.length && isAtomicEditChild(container.lastChild)) range.setStartAfter(container);
+            else break;
+            range.collapse(true);
+            container = range.startContainer;
+        }
+        var offset = beforeCollapsedSpaces(container, range.startOffset);
+        if (offset != range.startOffset) {
+            range.setStart(container, offset);
+            range.collapse(true);
+        }
+        if (isBlockNode(container)) {
+            // A caret after the final placeholder denotes the same
+            // insertion position as one immediately before it.
+            if (offset == container.childNodes.length && isEditable(container.lastChild)
+            && isHtmlElement(container.lastChild, "br") && isCollapsedLineBreak(container.lastChild)) {
+                container.removeChild(container.lastChild);
+            }
+            [].filter.call(container.childNodes, function(node, index) {
+                return index >= offset && isEditable(node) && isCollapsedBlockProp(node);
             }).forEach(function(node) {
                 node.parentNode.removeChild(node);
             });
         }
 
         // "Call insertNode(frag) on the active range."
-        getActiveRange().insertNode(frag);
+        range.insertNode(frag);
 
-        // "If the active range's start node is a block node with no visible
-        // children, call createElement("br") on the context object and append
-        // the result as the last child of the active range's start node."
-        if (isBlockNode(getActiveRange().startContainer)
-        && ![].some.call(getActiveRange().startContainer.childNodes, isVisible)) {
-            getActiveRange().startContainer.appendChild(document.createElement("br"));
+        // Comments and collapsed whitespace still need a caret placeholder.
+        if (!hasElements && isBlockNode(container)
+        && !Array.prototype.some.call(container.childNodes, isVisible)) {
+            container.appendChild(document.createElement("br"));
         }
 
-        // "Call collapse() on the context object's Selection, with last
-        // child's parent as the first argument and one plus its index as the
-        // second."
-        getActiveRange().setStart(lastChild.parentNode, 1 + getNodeIndex(lastChild));
-        getActiveRange().setEnd(lastChild.parentNode, 1 + getNodeIndex(lastChild));
+        // deleteSelection can install a different live selection from the
+        // range retained by the command. Advance both past the paste.
+        range.setStartAfter(lastChild);
+        range.collapse(true);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
 
         // "Fix disallowed ancestors of each member of descendants."
         for (var i = 0; i < descendants.length; i++) {
@@ -8270,7 +8336,16 @@ commands.insertparagraph = {
 //@{
 commands.inserttext = {
     action: function(value) {
-        // "Delete the selection, with strip wrappers false."
+        // Replacing a complete link together with text beyond it ends
+        // the link. A replacement wholly inside it keeps its destination.
+        var range = getActiveRange();
+        if (!range.startOffset && range.startContainer != range.endContainer) {
+            var edge = range.startContainer;
+            while (isEditable(edge) && !isHtmlElement(edge, "a") && !edge.previousSibling) edge = edge.parentNode;
+            if (isHtmlElement(edge, "a") && edge.hasAttribute("href") && !isAncestorContainer(edge, range.endContainer)) {
+                removeLink(edge);
+            }
+        }
         deleteSelection({stripWrappers: false, typeText: true});
 
         // "If the active range's start node is neither editable nor an editing
@@ -8308,6 +8383,25 @@ commands.inserttext = {
         var node = getActiveRange().startContainer;
         var offset = getActiveRange().startOffset;
 
+        // Follow a visually empty inline run to the next paragraph.
+        // An empty element with padding can itself hold the line open.
+        var br = node.nodeType == Node.ELEMENT_NODE && offset ? node.childNodes[offset - 1] : null;
+        if (isHtmlElement(br, "br") && isEditable(br)) {
+            var next = br.nextSibling;
+            while (next && isHtmlElement(next, "span") && isEditable(next)
+            && !next.firstChild && !next.offsetWidth && isInlineNode(next)) next = next.nextSibling;
+            if (next && isBlockNode(next) && isEditable(next) && isAllowedChild("span", next)) {
+                node = next;
+                offset = 0;
+            } else if (!next && isCollapsedLineBreak(br)) {
+                offset--;
+                if (isAtomicEditChild(br.previousSibling)) br.remove();
+            }
+        }
+        // Replace the placeholder on an empty final line.
+        if (node.nodeType == Node.ELEMENT_NODE && offset + 1 == node.childNodes.length && isHtmlElement(node.lastChild, "br")
+        && isEditable(node.lastChild) && isCollapsedBlockProp(node.lastChild)) node.lastChild.remove();
+
         // "If node has a child whose index is offset \u2212 1, and that child is a
         // Text node, set node to that child, then set offset to node's
         // length."
@@ -8325,6 +8419,20 @@ commands.inserttext = {
         && node.childNodes[offset].nodeType == Node.TEXT_NODE) {
             node = node.childNodes[offset];
             offset = 0;
+        }
+
+        // Typing replaces a single preserved newline holding an empty
+        // block open. A break following real text still ends the line.
+        if (node.nodeType == Node.TEXT_NODE && node.data[offset] == "\n") {
+            var spaces = beforeCollapsedSpaces(node, offset);
+            if (spaces != offset) {
+                node.deleteData(spaces, offset - spaces);
+                offset = spaces;
+            } else if (!offset && node.length == 1 && !node.previousSibling && !node.nextSibling
+            && isBlockNode(node.parentNode)
+            && ["pre", "pre-line", "pre-wrap", "break-spaces"].indexOf(getComputedStyle(node.parentNode).whiteSpace) != -1) {
+                node.deleteData(0, 1);
+            }
         }
 
         // "Record current overrides, and let overrides be the result."

@@ -257,6 +257,57 @@ async function check(browser) {
         const ok = document.execCommand(command);
         rows.push({ tag, command, ok, html: field.innerHTML, selected: sel.toString() });
       }
+      // The next insertion must use the live caret after the pasted
+      // fragment, even when the command split a text node.
+      for (const [markup, offset, first] of [
+        ['<div>abcd</div>', 2, 'X'],
+        ['<div>abcd</div>', 2, '<i>X</i>'],
+        ['<div style="white-space:pre">abc \n</div>', 4, 'X'],
+        ['<div style="white-space:pre-line">abc \n</div>', 4, 'X'],
+      ]) {
+        field.innerHTML = markup;
+        sel.collapse(field.firstChild.firstChild, offset);
+        const ok = document.execCommand('insertHTML', false, first);
+        const second = document.execCommand('insertHTML', false, 'Y');
+        rows.push({ markup, offset, first, ok, second, html: field.innerHTML, collapsed: sel.isCollapsed });
+      }
+      for (const destination of ['ol', 'ul']) {
+        for (const source of ['ol', 'ul']) {
+          field.innerHTML = '<' + destination + ' id="old"><li><br></li><li>next</li></' + destination + '>';
+          sel.collapse(field.firstChild.firstChild, 0);
+          run([destination, source], 'insertHTML', '<' + source + '><li id="one">a</li><li>b</li></' + source + '>');
+        }
+      }
+      for (const after of [true, false]) {
+        const atom = '<span contenteditable="false">stay</span>';
+        field.innerHTML = '<p><b>' + (after ? atom + 'x' : 'x' + atom) + '</b><i>tail</i></p>';
+        const bold = field.firstChild.firstChild;
+        const text = after ? bold.lastChild : bold.firstChild;
+        sel.setBaseAndExtent(text, 0, text, 1);
+        const ok = document.execCommand('insertHTML', false, '<i>Z</i>');
+        rows.push({ after, ok, html: field.innerHTML, collapsed: sel.isCollapsed });
+      }
+      for (const [markup, offset, value] of [
+        ['<div>abc<br><br></div>', 2, 'X'],
+        ['<div><span contenteditable="false">abc</span><br></div>', 2, 'X'],
+        ['<div>abc<br><span></span><p>tail</p></div>', 2, 'X'],
+        ['<div style="white-space:pre">\n</div>', 0, 'X'],
+        ['<div style="white-space:pre-line">abc \n</div>', 4, 'X'],
+        ['<div style="white-space:nowrap">abcdef</div>', 3, '    '],
+      ]) {
+        field.innerHTML = markup;
+        const block = field.firstChild;
+        sel.collapse(block.childNodes.length === 1 ? block.firstChild : block, offset);
+        const ok = document.execCommand('insertText', false, value);
+        rows.push({ markup, offset, ok, html: field.innerHTML, collapsed: sel.isCollapsed });
+      }
+      for (const outside of [true, false]) {
+        field.innerHTML = 'x<u><a href="/abc">abc</a></u>end';
+        const text = field.querySelector('a').firstChild;
+        sel.setBaseAndExtent(text, 0, outside ? field.lastChild : text, 3);
+        const ok = document.execCommand('insertText', false, 'Z');
+        rows.push({ outside, ok, html: field.innerHTML, collapsed: sel.isCollapsed });
+      }
       return rows;
     });
     return results.concat(atoms, formatting);
