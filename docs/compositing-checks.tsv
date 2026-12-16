@@ -1,176 +1,176 @@
-path	selection	263fab3	bf09309	53d234b	7c82fbd	Chromium 159	tracker
-/css/compositing/background-blending/background-blend-mode-gradient-image.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/background-blending/background-blend-mode-plus-lighter.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/isolation/isolation-establishes-stacking-context.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-animation.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-blended-element-interposed.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-blended-element-overflow-hidden-and-border-radius.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-blended-element-overflow-scroll.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-blended-element-with-transparent-pixels.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-blended-with-3D-transform.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-blended-with-transform-and-perspective.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-blending-with-sibling.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-border-image.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-both-parent-and-blended-with-3D-transform.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-canvas-parent.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-canvas-sibling.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-filter.html	blend	PASS	PASS	PASS	PASS	FAIL	#57
-/css/compositing/mix-blend-mode/mix-blend-mode-iframe-parent.html	blend	FAIL	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-iframe-sibling.html	blend	FAIL	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-intermediate-element-overflow-hidden-and-border-radius.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-mask.html	blend	PASS	PASS	PASS	PASS	FAIL	#57
-/css/compositing/mix-blend-mode/mix-blend-mode-overflowing-child-of-blended-element.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-overflowing-child.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-paragraph-background-image.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-paragraph.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-parent-element-overflow-hidden-and-border-radius-2.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-parent-element-overflow-hidden-and-border-radius.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-parent-element-overflow-scroll-blended-position-fixed.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-parent-element-overflow-scroll.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-parent-with-3D-transform.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-parent-with-border-radius.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-parent-with-text.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-plus-lighter-basic.html	blend	FAIL	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-plus-lighter-svg-basic.html	blend	FAIL	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-plus-lighter-svg.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-plus-lighter.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-root-element-group.html	blend	FAIL	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-rotated-clip.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-script.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-sibling-with-3D-transform.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-simple.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-stacking-context-001.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-stacking-context-002.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-stacking-context-creates-isolation.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-svg.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-with-transform-and-preserve-3D.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/root-element-blend-mode.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/svg/mix-blend-mode-in-svg-image.html	blend	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/svg/mix-blend-mode-svg-rectangle.html	blend	PASS	PASS	PASS	PASS	FAIL	#91
-/css/css-masking/clip-path/clip-path-blending-offset.html	blend	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path/clip-path-mix-blend-mode-1.html	blend	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-invalid-reference.svg	blend	PASS	PASS	PASS	PASS	PASS	#57
-/svg/painting/reftests/display-none-mask.html	blend	FAIL	FAIL	FAIL	FAIL	FAIL	#57
-/svg/render/reftests/blending-001.svg	blend	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/render/reftests/blending-002.svg	blend	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/render/reftests/blending-svg-2d-transform.html	blend	PASS	PASS	PASS	PASS	FAIL	#60
-/svg/render/reftests/blending-svg-3d-to-2d-transform-dynamic.html	blend	PASS	PASS	PASS	PASS	FAIL	#60
-/svg/render/reftests/blending-svg-foreign-object.html	blend	PASS	PASS	PASS	PASS	FAIL	#60
-/svg/render/reftests/blending-svg-root-contain-paint.html	blend	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/render/reftests/blending-svg-root-flex-item-z-index.html	blend	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/render/reftests/blending-svg-root-position-sticky.html	blend	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/render/reftests/blending-svg-root.html	blend	PASS	PASS	PASS	PASS	FAIL	#60
-/svg/render/reftests/blending-svg-stacking-context.html	blend	PASS	PASS	PASS	PASS	FAIL	#60
-/svg/render/reftests/blending-svg-will-change-opacity.html	blend	FAIL	PASS	PASS	PASS	PASS	#60
-/css/compositing/canvas-composite-modes.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	#91
-/css/compositing/inheritance.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/isolation/animation/isolation-no-interpolation.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-creates-stacking-context.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-image.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-parsing.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/mix-blend-mode/mix-blend-mode-video-sibling.html	related	PASS	PASS	PASS	PASS	PASS	#73
-/css/compositing/mix-blend-mode/mix-blend-mode-video.html	related	FAIL	FAIL	FAIL	FAIL	PASS	#73
-/css/compositing/parsing/background-blend-mode-computed-multiple.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/background-blend-mode-computed.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/background-blend-mode-invalid.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/background-blend-mode-valid.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/isolation-computed.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/isolation-invalid.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/isolation-valid.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/mix-blend-mode-computed.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/mix-blend-mode-invalid.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/parsing/mix-blend-mode-valid.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/root-element-background-image-transparency-001.html	related	FAIL	FAIL	PASS	PASS	PASS	#91
-/css/compositing/root-element-background-image-transparency-002.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/root-element-background-image-transparency-003.html	related	FAIL	FAIL	PASS	PASS	PASS	#91
-/css/compositing/root-element-background-image-transparency-004.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/root-element-background-margin-opacity.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/root-element-background-transparency.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/root-element-filter.html	related	FAIL	FAIL	PASS	PASS	PASS	#57
-/css/compositing/root-element-opacity-change.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/root-element-opacity.html	related	PASS	PASS	PASS	PASS	PASS	#91
-/css/compositing/test-plan/css-blending-test-plan-proposal.html	related	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	#91
-/css/compositing/test-plan/test-plan.html	related	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	#91
-/css/compositing/test-plan/test-plan.src.html	related	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	#91
-/css/css-masking/clip-path-svg-content/mask-and-nested-clip-path.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-001.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-002.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-003.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-004.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-005.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-006.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-007.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-008.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-009.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-010.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-001.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-002.svg	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-objectboundingbox-content-clip-transform.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-objectboundingbox-content-clip.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-userspaceonuse-content-clip-transform.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/clip-path-svg-content/mask-userspaceonuse-content-clip.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-composite-1c.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-composite-2c.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3a.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3b.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3c.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3d.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3e.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3f.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3g.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3h.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-3i.html	related	FAIL	FAIL	FAIL	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-on-themed-element.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-svg-foreignobject-zoomed.html	related	FAIL	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-svg-viewport-changed.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-url-local-mask-mutated.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-image-url-local-mask.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-mode-to-mask-type-svg.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-mode-to-mask-type.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-opacity-1b.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-image/mask-opacity-1d.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-ancestor-transform-scale-change.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-empty-container-with-filter.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-in-pattern-different-scales.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-negative-scale.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-on-thin-stroked-path-default.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-on-thin-stroked-path-userspaceonuse.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-target-bbox-change.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-text-001.svg	related	PASS	PASS	PASS	PASS	FAIL	#57
-/css/css-masking/mask-svg-content/mask-type-001.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-type-002.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-type-003.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-with-filter-clipped-to-region.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-with-filter.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/mask-svg-content/mask-with-rotation.svg	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/parsing/mask-computed.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/parsing/mask-invalid.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/parsing/mask-mode-invalid.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/parsing/mask-mode-valid.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/parsing/mask-repeat-invalid.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/parsing/mask-repeat-valid.html	related	PASS	PASS	PASS	PASS	PASS	#57
-/css/css-masking/parsing/mask-valid.sub.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	#57
-/svg/extensibility/foreignObject/containing-block.html	related	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/extensibility/foreignObject/getboundingclientrect.html	related	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/extensibility/foreignObject/properties.svg	related	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/extensibility/interfaces/foreignObject-graphics.svg	related	PASS	PASS	PASS	PASS	PASS	#60
-/svg/geometry/parsing/height-computed.svg	related	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/geometry/parsing/width-computed.svg	related	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/geometry/svg-geometry-apis-in-non-rendered-elements.html	related	PASS	PASS	PASS	PASS	PASS	#60
-/svg/interact/script-content.svg	related	PASS	PASS	PASS	PASS	PASS	#60
-/svg/interact/scripted/tabindex-focus-flag.svg	related	FAIL	FAIL	FAIL	FAIL	FAIL	#60
-/svg/render/foreignObject-in-non-rendered-getComputedStyle.html	related	PASS	PASS	PASS	PASS	PASS	#60
-/svg/struct/scripted/currentScale-outermost.html	related	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/struct/scripted/switch_reentrant_removal.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	#60
-/svg/struct/scripted/use-iframe-onload.html	related	PASS	PASS	PASS	PASS	PASS	#60
-/svg/struct/scripted/use-inline-event-handlers.tentative.html	related	PASS	PASS	PASS	PASS	FAIL	#60
-/svg/struct/scripted/use-script-not-executed.html	related	PASS	PASS	PASS	PASS	PASS	#60
-/svg/styling/css-selectors-case-sensitivity.html	related	PASS	PASS	PASS	PASS	FAIL	#60
-/svg/styling/presentation-attributes-special-cases.html	related	FAIL	FAIL	FAIL	PASS	PASS	#60
-/svg/types/SVGElement.ownerSVGElement-01.html	related	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/types/scripted/SVGGraphicsElement-padding.svg	related	FAIL	FAIL	FAIL	PASS	PASS	#60
-/svg/types/scripted/SVGGraphicsElement.getBBox-01.html	related	FAIL	PASS	PASS	PASS	PASS	#60
-/svg/types/scripted/SVGGraphicsElement.getBBox-03.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	#60
-/svg/types/scripted/SVGGraphicsElement.getBBox-05.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	#60
-/svg/types/scripted/SVGGraphicsElement.getBBox-08.html	related	FAIL	PASS	PASS	PASS	FAIL	#60
-/svg/types/scripted/SVGGraphicsElement.getBBox-10.html	related	PASS	PASS	PASS	PASS	PASS	#60
+path	selection	263fab3	bf09309	53d234b	7c82fbd	cbb87a4	Chromium 159	tracker
+/css/compositing/background-blending/background-blend-mode-gradient-image.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/background-blending/background-blend-mode-plus-lighter.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/isolation/isolation-establishes-stacking-context.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-animation.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-blended-element-interposed.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-blended-element-overflow-hidden-and-border-radius.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-blended-element-overflow-scroll.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-blended-element-with-transparent-pixels.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-blended-with-3D-transform.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-blended-with-transform-and-perspective.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-blending-with-sibling.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-border-image.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-both-parent-and-blended-with-3D-transform.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-canvas-parent.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-canvas-sibling.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-filter.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#57
+/css/compositing/mix-blend-mode/mix-blend-mode-iframe-parent.html	blend	FAIL	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-iframe-sibling.html	blend	FAIL	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-intermediate-element-overflow-hidden-and-border-radius.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-mask.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#57
+/css/compositing/mix-blend-mode/mix-blend-mode-overflowing-child-of-blended-element.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-overflowing-child.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-paragraph-background-image.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-paragraph.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-parent-element-overflow-hidden-and-border-radius-2.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-parent-element-overflow-hidden-and-border-radius.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-parent-element-overflow-scroll-blended-position-fixed.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-parent-element-overflow-scroll.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-parent-with-3D-transform.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-parent-with-border-radius.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-parent-with-text.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-plus-lighter-basic.html	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-plus-lighter-svg-basic.html	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-plus-lighter-svg.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-plus-lighter.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-root-element-group.html	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-rotated-clip.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-script.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-sibling-with-3D-transform.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-simple.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-stacking-context-001.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-stacking-context-002.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-stacking-context-creates-isolation.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-svg.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-with-transform-and-preserve-3D.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-blend-mode.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/svg/mix-blend-mode-in-svg-image.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/svg/mix-blend-mode-svg-rectangle.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#91
+/css/css-masking/clip-path/clip-path-blending-offset.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path/clip-path-mix-blend-mode-1.html	blend	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-invalid-reference.svg	blend	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/svg/painting/reftests/display-none-mask.html	blend	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	#57
+/svg/render/reftests/blending-001.svg	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/blending-002.svg	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/blending-svg-2d-transform.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#60
+/svg/render/reftests/blending-svg-3d-to-2d-transform-dynamic.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#60
+/svg/render/reftests/blending-svg-foreign-object.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#60
+/svg/render/reftests/blending-svg-root-contain-paint.html	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/blending-svg-root-flex-item-z-index.html	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/blending-svg-root-position-sticky.html	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/render/reftests/blending-svg-root.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#60
+/svg/render/reftests/blending-svg-stacking-context.html	blend	PASS	PASS	PASS	PASS	PASS	FAIL	#60
+/svg/render/reftests/blending-svg-will-change-opacity.html	blend	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/css/compositing/canvas-composite-modes.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	#91
+/css/compositing/inheritance.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/isolation/animation/isolation-no-interpolation.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-creates-stacking-context.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-image.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-parsing.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/mix-blend-mode/mix-blend-mode-video-sibling.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#73
+/css/compositing/mix-blend-mode/mix-blend-mode-video.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	#73
+/css/compositing/parsing/background-blend-mode-computed-multiple.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/background-blend-mode-computed.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/background-blend-mode-invalid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/background-blend-mode-valid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/isolation-computed.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/isolation-invalid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/isolation-valid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/mix-blend-mode-computed.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/mix-blend-mode-invalid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/parsing/mix-blend-mode-valid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-background-image-transparency-001.html	related	FAIL	FAIL	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-background-image-transparency-002.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-background-image-transparency-003.html	related	FAIL	FAIL	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-background-image-transparency-004.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-background-margin-opacity.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-background-transparency.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-filter.html	related	FAIL	FAIL	PASS	PASS	PASS	PASS	#57
+/css/compositing/root-element-opacity-change.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/root-element-opacity.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#91
+/css/compositing/test-plan/css-blending-test-plan-proposal.html	related	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	#91
+/css/compositing/test-plan/test-plan.html	related	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	#91
+/css/compositing/test-plan/test-plan.src.html	related	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	#91
+/css/css-masking/clip-path-svg-content/mask-and-nested-clip-path.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-001.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-002.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-003.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-004.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-005.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-006.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-007.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-008.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-009.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-010.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-001.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-nested-clip-path-panning-002.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-objectboundingbox-content-clip-transform.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-objectboundingbox-content-clip.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-userspaceonuse-content-clip-transform.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/clip-path-svg-content/mask-userspaceonuse-content-clip.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-composite-1c.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-composite-2c.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3a.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3b.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3c.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3d.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3e.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3f.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3g.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3h.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-3i.html	related	FAIL	FAIL	FAIL	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-on-themed-element.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-svg-foreignobject-zoomed.html	related	FAIL	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-svg-viewport-changed.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-url-local-mask-mutated.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-image-url-local-mask.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-mode-to-mask-type-svg.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-mode-to-mask-type.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-opacity-1b.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-image/mask-opacity-1d.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-ancestor-transform-scale-change.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-empty-container-with-filter.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-in-pattern-different-scales.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-negative-scale.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-on-thin-stroked-path-default.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-on-thin-stroked-path-userspaceonuse.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-target-bbox-change.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-text-001.svg	related	PASS	PASS	PASS	PASS	PASS	FAIL	#57
+/css/css-masking/mask-svg-content/mask-type-001.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-type-002.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-type-003.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-with-filter-clipped-to-region.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-with-filter.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/mask-svg-content/mask-with-rotation.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/parsing/mask-computed.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/parsing/mask-invalid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/parsing/mask-mode-invalid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/parsing/mask-mode-valid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/parsing/mask-repeat-invalid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/parsing/mask-repeat-valid.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#57
+/css/css-masking/parsing/mask-valid.sub.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	#57
+/svg/extensibility/foreignObject/containing-block.html	related	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/extensibility/foreignObject/getboundingclientrect.html	related	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/extensibility/foreignObject/properties.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/extensibility/interfaces/foreignObject-graphics.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#60
+/svg/geometry/parsing/height-computed.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/geometry/parsing/width-computed.svg	related	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/geometry/svg-geometry-apis-in-non-rendered-elements.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#60
+/svg/interact/script-content.svg	related	PASS	PASS	PASS	PASS	PASS	PASS	#60
+/svg/interact/scripted/tabindex-focus-flag.svg	related	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	#60
+/svg/render/foreignObject-in-non-rendered-getComputedStyle.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#60
+/svg/struct/scripted/currentScale-outermost.html	related	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/struct/scripted/switch_reentrant_removal.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	#60
+/svg/struct/scripted/use-iframe-onload.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#60
+/svg/struct/scripted/use-inline-event-handlers.tentative.html	related	PASS	PASS	PASS	PASS	PASS	FAIL	#60
+/svg/struct/scripted/use-script-not-executed.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#60
+/svg/styling/css-selectors-case-sensitivity.html	related	PASS	PASS	PASS	PASS	PASS	FAIL	#60
+/svg/styling/presentation-attributes-special-cases.html	related	FAIL	FAIL	FAIL	PASS	PASS	PASS	#60
+/svg/types/SVGElement.ownerSVGElement-01.html	related	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGGraphicsElement-padding.svg	related	FAIL	FAIL	FAIL	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGGraphicsElement.getBBox-01.html	related	FAIL	PASS	PASS	PASS	PASS	PASS	#60
+/svg/types/scripted/SVGGraphicsElement.getBBox-03.html	related	FAIL	FAIL	FAIL	FAIL	PASS	FAIL	#60
+/svg/types/scripted/SVGGraphicsElement.getBBox-05.html	related	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	#60
+/svg/types/scripted/SVGGraphicsElement.getBBox-08.html	related	FAIL	PASS	PASS	PASS	PASS	FAIL	#60
+/svg/types/scripted/SVGGraphicsElement.getBBox-10.html	related	PASS	PASS	PASS	PASS	PASS	PASS	#60

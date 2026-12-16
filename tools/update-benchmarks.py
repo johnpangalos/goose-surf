@@ -272,7 +272,8 @@ def render(samples, sizes):
     low_ram = sum(series(task, "pss")[0] < min(series(task, "pss")[1:]) for task in TASKS)
     count = len(TASKS)
     ram_count = f"all {count}" if low_ram == count else f"{low_ram} of {count}"
-    verdict = (f"Goose Surf was fastest on **{leads} of {count} local tasks** and used the least\n"
+    comparison_basis = "" if samples["sameRun"] else "Against saved Chromium and Kitesurf results, "
+    verdict = (f"{comparison_basis}Goose Surf was fastest on **{leads} of {count} local tasks** and used the least\n"
                f"memory on **{ram_count}**.")
     # Distinguish the record filter from the separate row replacement test.
     # Only name outright winners, and keep the summary short.
