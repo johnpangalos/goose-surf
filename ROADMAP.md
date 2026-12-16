@@ -29,6 +29,15 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 against the assertions or reference page supplied by the test. A higher
 count means more passes on that selection. To check Chromium parity,
 we also compare the browsers’ geometry, pixels and API results directly.
+
+For a typical rendering reference test, the same browser draws two
+pages. One exercises the feature and the other builds the expected
+picture another way. The runner compares those two screenshots. Both
+browsers use the same pixel tolerances. The pinned Kitesurf runner
+ignores a difference of one level per RGBA channel and honors larger
+tolerances specified by the test. A pass can still hide a difference
+between browsers if it affects both pages equally.
+
 For example, [one Grid test](#absolutely-positioned-boxes) produced
 identical pixels in both browsers, yet both failed against the reference.
 In the [image decoder tests](#image-decoding), the two browsers decoded
@@ -59,13 +68,19 @@ They do not measure compatibility across the whole web.
 | Neither passed | 42 |
 
 Of the 352 files only Goose passed, Chromium differed from a reference
-image in 208. The other 144 reported nonpassing subtests. Related tests
-can give one feature a lot of weight. For example, 90 files were in CSS
-Lists. In a separate check, Goose accepted `counter-reset: reversed(foo)`
-and Chromium discarded it. Both engines reproduced their respective
-results for three reversed counter tests in a smaller run.
+image in 208. It failed assertions in 143 more and timed out in one.
+Related tests can give a feature a lot of weight. CSS Lists alone
+accounted for 90 of those 352 files. [One test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-lists/counter-reset-reversed-display-none.html) asks a reversed CSS counter to number
+four rows. One row is hidden and another has no box. Its
+[reference page](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-lists/counter-reset-reversed-display-none-ref.html) prints **3** and **1** using fixed labels. Goose matched it byte for byte.
+Chromium differed on 218 of 480,000 pixels. A separate check showed that Goose
+accepted `counter-reset: reversed(foo)` and Chromium discarded it.
+Both browsers repeated their results on three reversed counter tests.
 
-The Kitesurf column shows its recorded expectations. Of 1,983 expected
+The [runner](test/wpt-suite.mjs) gives both browsers the same files,
+including tests Kitesurf expects to fail. It uses the Goose Node host
+with touch enabled and Chromium's headless shell with its default input
+settings. The Kitesurf column shows its recorded expectations. Of 1,983 expected
 passes, Goose matched 1,979 and Chromium matched 1,867. The [historical
 table](docs/rendering-checks.tsv) follows 131 cases selected because
 Goose had trouble with them. The full comparison includes the other
@@ -125,15 +140,10 @@ errors and one timeout. The largest groups are print
 [#37](https://github.com/mewhhaha/goose-surf/issues/37), 11) and CSSOM,
 syntax and Typed OM ([#52](https://github.com/mewhhaha/goose-surf/issues/52), 5).
 
-Chromium passed two of the 44 files in the full run. The canvas case
-`2d.text.draw.fontface.notinpage.html` failed in both browsers when
-run alone. It waits for `document.fonts.ready` before using a font for
-the first time. On loopback, both browsers missed the expected pixels
-on a cold load and matched all four after an explicit
-`await document.fonts.load('67px CanvasTest', 'AA')`. On a subsequent
-navigation without that explicit load, only Chromium matched all four.
-The [font issue](https://github.com/mewhhaha/goose-surf/issues/46)
-remains open in the case list.
+Chromium passed two of the 44 files in the full run. One depends on
+[whether the canvas font was cached](#canvas-text-and-the-font-cache).
+The new build at `02e245b` matched Chromium on a repeat visit.
+In the full run, all 2,808 Goose results stayed the same as at `d822f09`.
 
 In the other case, `tab-size-inheritance-001.html`, both engines put
 the square 50 px from the left edge of the text block. Puppeteer's Chromium used Liberation
@@ -473,6 +483,60 @@ RESULTS="$PWD/out/rendering-chromium.json" node test/wpt-suite.mjs --chromium --
 RESULTS="$PWD/out/rendering-checks.json" node test/wpt-suite.mjs --list "$@"
 )
 ```
+
+### Canvas text and the font cache
+
+The [canvas font case](https://github.com/mewhhaha/goose-surf/issues/46)
+waits for `document.fonts.ready` before using `CanvasTest` for the first
+time. That promise can resolve before this font has been requested.
+Both browsers start a load and draw fallback text on a cold visit.
+The fallback pixels differ slightly. Explicitly awaiting
+`document.fonts.load('67px CanvasTest', 'AA')` before drawing gave
+both browsers the expected color at all four points.
+
+With one worker, the same pinned `2d.text.draw.fontface.notinpage.html`
+produced these first attempts. The second row runs
+`2d.text.draw.fontface.html` first in the same browser.
+
+| Font state | Goose `d822f09` | Goose `02e245b` | Chromium 159 |
+| --- | --- | --- | --- |
+| Fresh browser | Fail | Fail | Fail |
+| Previous page loaded the font | Fail | Pass | Pass |
+
+Canvas can now use a fresh same-origin font response from the browser
+context's HTTP cache on the first draw. Cache misses load asynchronously.
+The [canvasFontCache check](test/playwright-features.mjs) compares text
+widths, loading events and repeat visits with and without `no-store`.
+Both the packaged browser and the Node host passed all 306 feature
+checks with WebGL 2 and Brotli enabled.
+
+To reproduce the two rows on the Node host, use the
+[pinned WPT setup](#web-platform-baseline) from the project root.
+The cold run reports a failure. Keep both result files.
+Repeat with `--chromium` after `--list`, setting `CHROMIUM` to the
+headless shell and using separate result paths.
+
+```sh
+(
+export KS_HOST= ONCE=1 WORKERS=1 TIMEOUT=31000 VERIFY_MANIFEST=1
+face=/html/canvas/element/text/2d.text.draw.fontface
+RESULTS=out/cold.json node test/wpt-suite.mjs --list "$face.notinpage.html"
+RESULTS=out/warm.json node test/wpt-suite.mjs --list "$face.html" "$face.notinpage.html"
+)
+```
+
+With five workers on the four directories below, Goose gained one
+pass. Worker assignment can change which fonts are already cached.
+The four [HTTP cache failures](https://github.com/mewhhaha/goose-surf/issues/30)
+were the partial response and POST/PATCH cases in windows and workers.
+
+| WPT directory | Goose `d822f09` | Goose `02e245b` | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| `/css/css-fonts/` | 127/127 | 127/127 | 112/127 |
+| `/css/css-font-loading/` | 5/5 | 5/5 | 4/5 |
+| `/html/canvas/element/text/` | 112/113 | 113/113 | 93/113 |
+| `/fetch/http-cache/` | 18/22 | 18/22 | 9/22 |
+| Total | 262/267 | 263/267 | 218/267 |
 
 ### WebCodecs data objects
 
@@ -867,6 +931,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `6080d40` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `1a05530` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `c1786c1` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `02e245b` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -2050,9 +2115,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `d822f09` the scripted 500-row page took **51.04 ms** and
-**26.22 MiB** of browser-tree PSS. Goose Surf was fastest on **20 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement, the record filter, and German collation. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
+At `02e245b` the scripted 500-row page took **69.75 ms** and
+**25.94 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on the record filter. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -2151,12 +2216,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-We tested Goose Surf `d822f09`, Chromium 159 and Kitesurf on one shared
-Linux machine on 2026-12-16, rotating browser order between trials.
+Goose Surf `02e245b` was measured on 2026-12-16.
+Chromium and Kitesurf use saved results from 2026-12-16 (`d822f09`).
+The median one-minute system load before each task was 41.4 for Goose Surf and 37.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 174 | 56.96 | 29.12 ms | 7.44 ms | 33.09 MiB |
+| Goose Surf | 149 | 31.45 | 80.85 ms | 8.59 ms | 32.78 MiB |
 | Chromium 159 | 178 | 59.94 | 23.94 ms | 5.75 ms | 182.54 MiB |
 | Kitesurf | 180 | 62.25 | 21.94 ms | 6.93 ms | 457.66 MiB |
 
@@ -2192,7 +2258,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `d822f09` includes the engine, native host,
+for each browser. Goose Surf `02e245b` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
