@@ -4266,12 +4266,31 @@ function listItemAt(node) {
 // the range covered the whole table. The table itself can be selected.
 function listTargets(newRange) {
     return getContainedNodes(newRange, function(node) {
+        // A protected inline box can move with the line that contains it.
+        // Never descend into it to edit its contents.
+        if (isHtmlElement(node) && node.contentEditable == "false" && isInlineNode(node)
+        && (isEditable(node.parentNode) || isEditingHost(node.parentNode))) return true;
+        if (isHtmlElement(node, "div") && node.firstChild == node.lastChild
+        && isHtmlElement(node.firstChild, ["ol", "ul"])) return false;
         return isEditable(node) && !isIndentationElement(node)
             && !(isHtmlElement(node, "table") && isAncestor(node, getActiveRange().commonAncestorContainer))
             && (isHtmlElement(node, ["ol", "ul"])
             || isHtmlElement(node.parentNode, ["ol", "ul"])
             || isAllowedChild(node, "li"));
     });
+}
+
+// A selection ending at the start of the next paragraph has no content
+// in that paragraph. Stop at its outer edge before extending to lines.
+function listRange(range) {
+    var extended = blockExtend(range);
+    if (!range.collapsed && !range.endOffset) {
+        var end = range.endContainer;
+        while (end && !end.previousSibling && isInlineNode(end) && isEditable(end)) end = end.parentNode;
+        if (isHtmlElement(end, ["div", "p"]) && isEditable(end) && isBlockNode(end)
+        && !isAncestorContainer(end, range.startContainer)) extended.setEndBefore(end);
+    }
+    return extended;
 }
 
 function getSelectionListState(forToggle) {
@@ -4289,7 +4308,12 @@ function getSelectionListState(forToggle) {
         }
     }
 
-    var newRange = blockExtend(getActiveRange());
+    var range = getActiveRange();
+    // Row boundaries select the cells themselves. Formatting each cell's
+    // contents does not put the selected row in a list.
+    if (!forToggle && isHtmlElement(range.startContainer, "tr")
+    && isHtmlElement(range.endContainer, "tr")) return "none";
+    var newRange = listRange(range);
 
     // "Let node list be a list of nodes, initially empty."
     //
@@ -6105,6 +6129,33 @@ function unwrapSimpleList(host, list, tagName, newRange) {
     return false;
 }
 
+// A list made from sibling divs stays inside the first block. The list
+// markers share that block's direction. Blocks with other attributes
+// still use the normal conversion so IDs and styles follow their items.
+function listFromBlocks(nodes, tagName) {
+    var first = nodes[0], last = nodes[nodes.length - 1];
+    if (!isHtmlElement(first, "div") || (nodes.length == 1 && !first.hasAttribute("dir"))
+    || isHtmlElement(first.previousSibling, tagName)
+    || isHtmlElement(last.nextSibling, tagName)
+    || !nodes.every(function(node, i) {
+        return isHtmlElement(node, "div") && isBlockNode(node)
+            && (!i || node.previousSibling == nodes[i-1])
+            && node.attributes.length == (node.hasAttribute("dir") ? 1 : 0)
+            && [].every.call(node.childNodes, isInlineNode);
+    })) return false;
+    var list = document.createElement(tagName);
+    var item = document.createElement("li");
+    list.appendChild(item);
+    first.appendChild(list);
+    while (first.firstChild != list) movePreservingRanges(first.firstChild, item, -1);
+    for (var i = 1; i < nodes.length; ++i) {
+        item = setTagName(nodes[i], "li");
+        item.removeAttribute("dir");
+        movePreservingRanges(item, list, -1);
+    }
+    return true;
+}
+
 function toggleLists(tagName) {
     // "Let mode be "disable" if the selection's list state is tag name, and
     // "enable" otherwise."
@@ -6179,7 +6230,7 @@ function toggleLists(tagName) {
         newRange.selectNode(parentItem);
     } else {
         items.forEach(normalizeSublists);
-        newRange = blockExtend(range);
+        newRange = listRange(range);
     }
 
     // "If mode is "enable", then let lists to convert consist of every
@@ -6256,6 +6307,7 @@ function toggleLists(tagName) {
             return !isHtmlElement(node, ["ol", "ul"])
                 || isHtmlElement(node.parentNode, ["ol", "ul"]);
         });
+        if (listFromBlocks(nodeList, tagName)) return;
     }
 
     // "If mode is "disable", then while node list is not empty:"

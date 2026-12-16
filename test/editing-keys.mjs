@@ -640,6 +640,34 @@ async function check(browser, name) {
           const disabled = document.execCommand(command);
           rows.push({command, markup, enabled, state, before, typed, disabled, after: field.innerHTML});
         }
+        // The first block determines marker direction. A selection ending
+        // at offset zero in the next block leaves that line outside the list.
+        for (const [markup, end] of [
+          ['<div dir="rtl">abc</div><div dir="ltr">def</div>', 2],
+          ['<div dir="ltr">abc</div><div dir="rtl">def</div>', 2],
+          ['<div>abc</div><div>def</div><div>ghi</div>', 0],
+          ['<div>abc</div><div>def</div><div><br></div>', 0],
+        ]) {
+          main.innerHTML = '<div contenteditable>' + markup + '</div>';
+          const field = main.firstChild;
+          field.focus();
+          const last = field.lastChild.firstChild;
+          sel.setBaseAndExtent(field.firstChild.firstChild, end ? 1 : 0,
+            last.nodeType === 3 ? last : field.lastChild, end);
+          const ok = document.execCommand(command);
+          const edited = field.innerHTML, selected = sel.toString(), state = document.queryCommandState(command);
+          const undo = document.execCommand('undo') && field.innerHTML === markup;
+          const redo = document.execCommand('redo') && field.innerHTML === edited;
+          rows.push({command, markup, ok, edited, selected, state, undo, redo});
+        }
+        // Selecting cells by their row boundaries creates separate lists.
+        main.innerHTML = '<div contenteditable><table><tr><td>foo</td><td>bar</td></tr></table></div>';
+        const field = main.firstChild;
+        field.focus();
+        const row = field.querySelector('tr');
+        sel.setBaseAndExtent(row, 0, row, 2);
+        const ok = document.execCommand(command);
+        rows.push({command, ok, html: field.innerHTML, state: document.queryCommandState(command)});
       }
       return rows;
     });
