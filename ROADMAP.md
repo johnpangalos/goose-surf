@@ -25,8 +25,8 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `5957372` passed **2,764 of 2,808** selected web
-platform tests. Four files started passing since `7795303` and none
+The source build at `bca225a` passed **2,764 of 2,808** selected web
+platform tests. Every file kept its result from `5957372`. Four files started passing since `7795303` and none
 stopped passing. The [case list](docs/rendering-checks.tsv) maps each
 remaining case to its GitHub issue.
 
@@ -92,6 +92,14 @@ Noto Sans Mono and matched on baseline, line height and tab advance at
 11 font sizes. All 44 files remain in the totals. A shared failure can
 have different causes in each browser.
 
+For example, the pinned `mask-valid.sub.html` omits `mask-border-mode`
+from the properties reset by `mask`. Goose resets it and fails two
+assertions about unrelated longhands. The separate
+`mask-shorthand-subproperties-reset.html` explicitly requires that reset
+and passed all 14 assertions. Chromium failed the first file on other
+mask border properties. Both files keep their measured results
+([#57](https://github.com/mewhhaha/goose-surf/issues/57)).
+
 - The three errors occur in the pinned tests. A missing comma joins two
   ranges in `non-ascii-codepoints.html`. The Typed OM helper rejects
   `<position>` for both background and object position.
@@ -116,20 +124,53 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `727131a` each passed all 276 Playwright
+The native and Node hosts at `bca225a` each passed all 279 Playwright
 feature checks. All 28 rendering
 suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
 show where the faster interpreter helped and how much memory it used.
 
 The SVG interface check went from 1,423 to **1,685 of 1,685** assertions.
-The `svgInterfaces` feature check also verifies live language lists,
-rectangular enclosure, selection across characters and timed opacity
-changes on a paused SVG clock in both Goose and Chromium 159. The timing
-code handles script-started presentation attributes. Automatic scheduling
-of declarative SVG animations, path motion and repeat playback remain
-open. Enclosure checks use bounding boxes. A shadow animation copies the
-source timing and effect when created and does not mirror later changes.
+The `svgInterfaces` feature check covers live language lists, rectangular
+enclosure, selection across characters and timed opacity changes on a
+paused SVG clock. Enclosure checks use bounding boxes. A shadow animation
+copies the source timing and effect when created and does not mirror later
+changes.
+
+**Declarative SVG animation** now passes **106 of 107** additional
+[files](docs/svg-animation-checks.tsv) at `bca225a`. Chromium 159 passed
+all 107. These files are outside the 2,808 above. The geometry group rose
+from 9 to 80 of 81 with no lost passes. All 27 paint and timing files
+passed. One file belongs to both groups. A dash in the earlier column
+means the geometry baseline did not include that file.
+
+The SVG clock drives lengths, text positions, class selectors and paint
+through repeats, pauses and backward seeks. The feature checks compare
+glyph positions, hit targets, captured pixels and underlying style with
+Chromium. A live check ran two 250 ms iterations. Both browsers
+delivered a repeat event followed by an end event and froze at x = 100.
+
+The remaining file, `additive-type-by-animation.html`, first diverges at
+the marker angle. Goose reported 0° where the test expects −22.5°.
+The same file checks filter parameters, points, view boxes and transforms
+([#60](https://github.com/mewhhaha/goose-surf/issues/60)). Path motion,
+transform animation and timing dependencies beyond direct begin and end
+references still need work
+([#58](https://github.com/mewhhaha/goose-surf/issues/58)).
+
+To reproduce the extra selection with the pinned WPT checkout, set
+`CHROMIUM` to the Chromium executable and run
+
+```sh
+python3 -c 'import csv,json
+with open("docs/svg-animation-checks.tsv") as f:
+    print(json.dumps([row["path"] for row in csv.DictReader(f, delimiter="\t")]))' > out/svg-tests.json
+(
+export TESTS=out/svg-tests.json ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+KS_HOST=out/ks-serve RESULTS=out/svg-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/svg-chromium.json node test/wpt-suite.mjs --list --chromium
+)
+```
 
 Canvas now computes glyph advances once for caret placement and selection.
 All 64 assertions in the two tentative TextMetrics tests passed. A focused
@@ -227,7 +268,7 @@ KITESURF_TEST_DEPS="$PWD/examples" CHROMIUM=/path/to/chromium node test/print-ch
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 276 local Playwright cases pass on the Linux source build and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 279 local Playwright cases pass on the Linux source build and the Node host, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, observables, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed. The native host decodes compressed streams through GIO filters. | [HTTP tests](test/playwright-features.mjs), [encoding comparisons](test/content-encoding.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -1048,8 +1089,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `727131a` the scripted 500-row page took **13.13 ms** and
-**24.86 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+At `bca225a` the scripted 500-row page took **13.46 ms** and
+**25.00 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1125,13 +1166,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `727131a` was measured on 2026-12-16.
+Goose Surf `bca225a` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 2.7 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 6.5 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.05 | 18.13 ms | 3.83 ms | 29.79 MiB |
+| Goose Surf | 179 | 60.06 | 18.15 ms | 3.94 ms | 29.73 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -1167,16 +1208,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `727131a` includes the engine, native host,
+for each browser. Goose Surf `bca225a` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.85 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.00 | 298.49 | 275.45 |
-| With service libraries too | 82.53 | 298.49 | 275.45 |
+| Browser runtime | 12.87 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.02 | 298.49 | 275.45 |
+| With service libraries too | 82.55 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
