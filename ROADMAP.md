@@ -25,9 +25,9 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `abdf146` passed **2,764 of 2,808** selected web
+The source build at `5d0757a` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
-`18d3aaa`. Four files started passing since `7795303` and none stopped
+`abdf146`. Four files started passing since `7795303` and none stopped
 passing. The [case list](docs/rendering-checks.tsv) maps each
 remaining case to its GitHub issue.
 
@@ -125,8 +125,9 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `fb8ed92` each passed all 298 Playwright
-feature checks, including [permission controls](#permission-controls),
+The native and Node hosts at `5d0757a` each passed all 299 Playwright
+feature checks, including [page selectors](#printed-pages),
+[permission controls](#permission-controls),
 [worker waits](#worker-waits) and [nested frames](#nested-frames-and-document-domains).
 All 28 rendering suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
@@ -485,6 +486,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `abba8c7` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `18d3aaa` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `abdf146` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `5d0757a` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -506,16 +508,50 @@ all 83 page images from its previous explicit-paper run. The `cssPaper`
 feature check covers direct and streamed output, CSS variables in
 print rules, fixed paper and recovery after invalid margins.
 
-The source build resolves unqualified `@page` rules. Named pages,
-page selectors such as `:first` and margin boxes remain open. Rounding
-can move scaled content by a pixel at 96 dpi. General nested fragmentation
-and selection of outlined font glyphs remain unverified.
+#### Named pages and paper sizes
 
-With the native build, the pinned WPT checkout, Playwright and Poppler's
-`pdftoppm` installed, run the following. Omit `CHROMIUM` to check Goose alone.
+The [page rule check](test/page-rules.mjs) prints 80 additional pairs from
+the pinned CSS Page suite. It compares 96 dpi rasters within each browser,
+honoring the test's `reftest-pages` selection when present. Both runs use
+`preferCSSPageSize` and print backgrounds. The [case list](docs/page-rule-checks.tsv)
+records each result for [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+
+| Paper supplied by the runner | Goose `fb8ed92` | Goose `5d0757a` | Chromium 159 |
+|---|---:|---:|---:|
+| WPT, 5 × 3 inches with half-inch margins | 25/80 | 79/80 | 73/80 |
+| Letter, zero margins | 25/80 | 77/80 | 71/80 |
+
+With WPT paper, 55 cases gained an exact match and one lost it.
+In `page-name-abspos-002-print.html`, Goose and Chromium both split
+two differently named children of an absolutely positioned block
+across two sheets. Its reference keeps them together. The similar
+`page-name-003-print.html` leaves the insets automatic and expects two
+sheets. Both browsers match that reference. On Letter, both also miss
+`page-rule-specificity-002` and `page-size-001`. Their references rely
+on landscape paper and half-inch margins respectively.
+
+In both runs Goose matched six references that Chromium missed, covering
+cascade layers, flex items, margins and zero-height blocks. Matching a
+reference alone does not establish that the browsers render identical pages.
+
+Goose resolves named pages and `:first`, `:left` and `:right` per sheet.
+The `pageSelectors` feature check covers nested blocks, direction changes,
+a horizontal positioned block in a vertical document and screen layout
+after printing. Width changes can trigger up to four layout passes.
+Blank sheet insertion, margin boxes and general nested fragmentation
+remain open. Rounding can move scaled content by a pixel at 96 dpi.
+Selection of outlined font glyphs remains unverified.
+
+Use the native build, pinned WPT checkout, Playwright and Poppler's
+`pdftoppm`. Omit `CHROMIUM` to check Goose alone. Each page rule run
+writes PDFs, rasters and JSON under `out/` before returning a nonzero
+status if Goose differs from any reference.
 
 ```sh
-KITESURF_TEST_DEPS="$PWD/examples" CHROMIUM=/path/to/chromium node test/print-checks.mjs
+export KITESURF_TEST_DEPS="$PWD/examples" CHROMIUM=/path/to/chromium
+node test/print-checks.mjs
+VERIFY_MANIFEST=1 node test/page-rules.mjs
+VERIFY_MANIFEST=1 node test/page-rules.mjs --letter
 ```
 
 ## Acceptance record
@@ -1547,8 +1583,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `fb8ed92` the scripted 500-row page took **20.04 ms** and
-**26.00 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `5d0757a` the scripted 500-row page took **13.57 ms** and
+**25.17 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1648,13 +1684,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `fb8ed92` was measured on 2026-12-16.
+Goose Surf `5d0757a` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 6.2 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 3.9 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.08 | 18.24 ms | 3.93 ms | 30.88 MiB |
+| Goose Surf | 179 | 60.06 | 18.22 ms | 3.92 ms | 30.35 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1690,16 +1726,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `fb8ed92` includes the engine, native host,
+for each browser. Goose Surf `5d0757a` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.00 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.15 | 298.49 | 275.45 |
-| With service libraries too | 84.30 | 298.49 | 275.45 |
+| Browser runtime | 13.03 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.18 | 298.49 | 275.45 |
+| With service libraries too | 84.32 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
