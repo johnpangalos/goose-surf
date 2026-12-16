@@ -8767,6 +8767,123 @@ T.frameIntrinsics = async ({page,context}) => {
     return [a[savedMarker], a.join(','), a instanceof Array];
   }), ['first','2,4',false]);
 };
+T.documentDomains = async ({page}) => {
+  const local = createServer((req,res) => {
+    res.setHeader('content-type','text/html');
+    res.setHeader('Origin-Agent-Cluster', req.url === '/outer' ? '?0' : '?1');
+    res.end(req.url === '/outer' ? '<iframe src="/inner"></iframe><iframe srcdoc="inline"></iframe>' : '');
+  });
+  await new Promise(resolve => local.listen(0,'127.0.0.1',resolve));
+  try {
+    await page.goto('http://127.0.0.1:' + local.address().port + '/outer');
+    const result = await page.evaluate(async () => {
+      const [frame, inline] = document.querySelectorAll('iframe');
+      const child = frame.contentDocument;
+      const before = [originAgentCluster, frame.contentWindow.originAgentCluster, new Document().domain];
+      let invalid, detached, blocked;
+      try { document.domain = 'invalid.test'; } catch (e) { invalid = e.name; }
+      try { new Document().domain = document.domain; } catch (e) { detached = e.name; }
+      document.domain = document.domain;
+      const separate = [frame.contentDocument === null, inline.contentDocument.domain];
+      try { frame.contentWindow.document; } catch (e) { blocked = e.name; }
+      child.domain = child.domain;
+      const xhr = new XMLHttpRequest();
+      const response = new Promise(resolve => xhr.onload = () => resolve(xhr.response));
+      xhr.open('GET','/empty');
+      xhr.responseType = 'document';
+      xhr.send();
+      const doc = await response;
+      return [before, invalid, detached, separate, blocked, frame.contentDocument === child,
+        doc.domain, doc.body.childNodes.length];
+    });
+    assert.deepEqual(result, [[false,false,'127.0.0.1'],'SecurityError','SecurityError',
+      [true,'127.0.0.1'],'SecurityError',true,'127.0.0.1',0]);
+  } finally { local.close(); }
+};
+T.frameModuleMessages = async ({page}) => {
+  await page.goto(base + '/two');
+  const result = await page.evaluate(async () => {
+    const module = new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0]));
+    const out = [];
+    for (const opaque of [false, true]) {
+      const frame = document.createElement('iframe');
+      if (opaque) frame.sandbox = 'allow-scripts';
+      frame.srcdoc = `<script>
+        onmessage = e => parent.postMessage(e.data.module instanceof WebAssembly.Module ? 'module' : e.data, '*');
+        onmessageerror = e => parent.postMessage(e.source === parent ? 'messageerror' : 'wrong source', '*');
+      </script>`;
+      const loaded = new Promise(resolve => frame.onload = () => resolve());
+      document.body.append(frame);
+      await loaded;
+      const send = async data => new Promise(resolve => {
+        window.addEventListener('message', e => resolve(e.data), {once:true});
+        frame.contentWindow.postMessage(data, '*');
+      });
+      out.push(await send({module}), await send('ok'));
+      frame.remove();
+    }
+    return out;
+  });
+  assert.deepEqual(result, ['module','ok','messageerror','ok']);
+};
+T.nestedFrameDocuments = async ({page}) => {
+  // A -> B -> [B, A]. The second grandchild shares the top document's
+  // origin even though the middle frame lives in a separate process.
+  const middle = createServer((req,res) => {
+    res.setHeader('content-type','text/html');
+    res.end(req.url === '/middle'
+      ? `<iframe src="/local"></iframe><iframe src="${base}/two"></iframe>
+        <script>onmessage = e => e.source.postMessage(e.source === frames[1], '*')</script>`
+      : '<title>Middle origin</title>');
+  });
+  await new Promise(resolve => middle.listen(0,'127.0.0.1',resolve));
+  const other = 'http://127.0.0.1:' + middle.address().port;
+  try {
+    await page.goto(base + '/two');
+    await page.setContent(`<iframe src="${other}/middle"></iframe>`);
+    const first = await page.evaluate(() => {
+      const bridge = frames[0], child = window.savedChild = bridge[1];
+      const button = child.document.createElement('button');
+      button.addEventListener('click', () => child.clicked = true);
+      document.body.appendChild(button);
+      button.click();
+      child.localStorage.setItem('grandchild', 'written');
+      let blocked;
+      try { bridge[0].document; } catch (e) { blocked = e.name; }
+      return [bridge.length, bridge[0].parent === bridge, bridge[0].top === window, blocked, child.document.title, child.top === window,
+        child.frameElement, child.parent === bridge, button.ownerDocument === document,
+        child.clicked, localStorage.getItem('grandchild')];
+    });
+    assert.deepEqual(first, [2,true,true,'SecurityError','Two',true,null,true,true,true,'written']);
+    const parent = page.frames().find(f => f.url() === other + '/middle');
+    assert.deepEqual(await parent.evaluate(() => [window.parent.length,window.parent[0] === window]),[1,true]);
+    const nested = page.frames().find(f => f.parentFrame() === parent && f.url() === base + '/two');
+    assert.deepEqual(await nested.evaluate(() => new Promise(resolve => {
+      onmessage = e => resolve([e.source === parent, e.data]);
+      parent.postMessage('source', '*');
+    })),[true,true]);
+    const go = url => parent.evaluate(src => new Promise(resolve => {
+      const frame = document.querySelectorAll('iframe')[1];
+      frame.onload = () => resolve(true);
+      frame.src = src;
+    }),url);
+    await go(other + '/local');
+    assert.deepEqual(await page.evaluate(() => {
+      const child = frames[0][1];
+      let blocked;
+      try { child.document; } catch (e) { blocked = e.name; }
+      return [child === savedChild,blocked];
+    }),[true,'SecurityError']);
+    await go(base + '/two');
+    assert.deepEqual(await page.evaluate(() => {
+      const child = frames[0][1];
+      return [child === savedChild,child.document.title,child.clicked === undefined];
+    }),[true,'Two',true]);
+    await parent.evaluate(() => document.querySelector('iframe').remove());
+    await page.waitForFunction(() => frames[0].length === 1);
+    assert.equal(await page.evaluate(() => frames[0][0] === savedChild),true);
+  } finally { middle.close(); }
+};
 T.frameIsolation = async ({page,context}) => {
   await page.goto(base + '/');
   const first = await page.evaluate(() => {

@@ -1,6 +1,7 @@
 // A frame of a page: one engine process, the document in it, and what that
 // document asks of the host. Frames inside it are engines of their own.
 import { Engine, Seat } from './engine.mjs';
+import { site } from './cookies.mjs';
 import { displayable } from './network.mjs';
 import { Worker, SharedWorkers } from './worker.mjs';
 import { ServiceWorkers } from './service-worker.mjs';
@@ -163,7 +164,20 @@ export class Frame {
   }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   // Same-origin seats share their parent’s in-memory Storage maps.
-  get storageOwner() { return this.parent && this.engine instanceof Seat ? this.parent.storageOwner : this; }
+  get storageOwner() {
+    if (this.#localRoot) return this.parent.parent.storageOwner;
+    return this.parent && this.engine instanceof Seat ? this.parent.storageOwner : this;
+  }
+
+  // A grandchild can share its grandparent's origin across an intervening
+  // remote frame. Keep the Window in the matching engine, while navigation
+  // and load events still belong to the actual parent.
+  #outerPlace = 0;
+  #reserveOuter;
+  #localRoot = false;
+  #outerWindow(action) {
+    return this.parent.parent.hook('outerWindow', { action, key:this.parent.key, number:this.number }).catch(() => 0);
+  }
   *tree() { yield this; for (const c of this.children.values()) yield* c.tree(); }
 
   // Gets the engine for the document about to come.
@@ -174,7 +188,12 @@ export class Frame {
     const localPopup = !!popup && owner?.engine === popup.engine && this.origin === popup.origin && !this.opaque &&
       (popup.origin !== 'null' || /^about:blank(?:#|$)/.test(this.url));
     const shared = localPopup || (!!this.place && this.#sharesOrigin());
-    if (this.engine && !this.engine.hasPopups && (this.engine instanceof Seat) === shared) return;
+    const localRoot = !!this.#outerPlace && !shared && this.origin !== 'null' &&
+      this.origin === this.parent.parent.origin && !!this.parent.parent.engine;
+    if (this.engine && !this.engine.hasPopups && this.#localRoot === localRoot &&
+        (this.engine instanceof Seat) === (shared || localRoot)) return;
+    if (this.#localRoot) this.#outerWindow('remote');
+    this.#localRoot = localRoot;
     if (popup && !localPopup) {
       if (owner?.engine === popup.engine) owner.windowEvent(this, {type:'remote', url:this.url});
       this.page.popup = null;
@@ -182,6 +201,7 @@ export class Frame {
     this.engine?.kill();
     if (!shared && this.place) this.parent.engine?.fetched(-1, { frameRemote: this.key });
     const engine = this.engine = localPopup ? popup.engine.seat(popup.place,true) :
+      localRoot ? this.parent.parent.engine.seat(this.#outerPlace) :
       shared ? this.parent.engine.seat(this.place) : new Engine(browser.program, browser.assets);
     engine.onevent = m => { if (engine === this.engine) this.#event(m); };
     engine.onexit = () => {
@@ -208,6 +228,7 @@ export class Frame {
   close(reason) {
     if (this.#closed) return;
     this.#closed = true;
+    if (this.#reserveOuter) this.#outerWindow('remove');
     // Both sides outlive individual documents. Only dropping the frame
     // severs the link to an auxiliary browsing context.
     if (this.main) this.page.openerFrame?.windowEvent(this, { type: 'closed' });
@@ -254,7 +275,7 @@ export class Frame {
     if (this.#closed) return;
     const tasks = [];
     for (const c of [...this.children.values()]) tasks.push(c.unloadTree(true));
-    if (this.engine && (!nested || !(this.engine instanceof Seat))) {
+    if (this.engine && (!nested || this.#localRoot || !(this.engine instanceof Seat))) {
       tasks.push(Promise.race([
         this.hook('leave', false).catch(() => {}),
         new Promise(r => setTimeout(r, 200)),
@@ -325,7 +346,7 @@ export class Frame {
       if (!this.#initialBlank && (!this.main || this.#doc > 1)) this.page.accessibilityLoaded(this);
       // The parent dispatches the initial empty document's load synchronously.
       // A replacement may commit before this document ever fires load.
-      if (!this.#initialBlank && (this.object || !(this.engine instanceof Seat)))
+      if (!this.#initialBlank && (this.object || this.#localRoot || !(this.engine instanceof Seat)))
         this.parent?.engine?.fetched(-1, { frameLoaded:this.key });
       this.#initialBlank = false;
       this.networkChanged();
@@ -474,6 +495,16 @@ export class Frame {
   }
   async #answer(o) {
     const { engine } = this;
+    if (o.what === 'parentFrameIndex') {
+      const parent = this.parent;
+      let value = parent?.children.size || 0;
+      if (o.index !== undefined) {
+        const child = parent && Array.from(parent.children.values())[o.index];
+        value = child === this ? 'self' : child ? this.#nameOf(child) : null;
+      }
+      engine?.answerDialog(true, JSON.stringify(value));
+      return;
+    }
     const r = await answer(this.page.network, this, o);
     if (engine === this.engine) engine?.answerDialog(true, JSON.stringify(r));
   }
@@ -512,6 +543,14 @@ export class Frame {
       case 'parent': return this.parent;
       case 'top': return this.page.main;
       case 'frame': return this.children.get(Number(n));
+      case 'sibling': {
+        const child = this.page.frameByNumber(Number(n));
+        return this.parent && child?.parent === this.parent ? child : null;
+      }
+      case 'nested': {
+        const child = this.page.frameByNumber(Number(n));
+        return child?.parent?.parent === this ? child : null;
+      }
       case 'popup': return this.#windows.get(Number(n))?.main;
       case 'popup-frame': return this.#windows.get(Number(n))?.frameByNumber(Number(sub));
       case 'opener': return this.page.openerFrame;
@@ -522,9 +561,19 @@ export class Frame {
     if (other === this.parent) return 'parent';
     if (other.parent === this) return `frame:${other.key}`;
     if (other === this.page.main) return 'top';
+    if (this.parent && other.parent === this.parent) return `sibling:${other.number}`;
+    if (other.parent?.parent === this) return `nested:${other.number}`;
     if (other.page.id === this.page.opener && other.number === this.page.openerNumber) return this.main ? 'opener' : 'top-opener';
     for (const [n, p] of this.#windows) if (p === other.page) return other.main ? `popup:${n}` : `popup-frame:${n}:${other.number}`;
     return null;
+  }
+  // Opaque documents each have their own cluster. For site-keyed pages
+  // use the same scheme and site approximation as BroadcastChannel.
+  get #agentCluster() {
+    const origin = this.origin;
+    if (origin === 'null') return this;
+    if (this.crossOriginIsolated || this.page.originClusters?.get(origin)) return origin;
+    return new URL(origin).protocol + site(origin);
   }
   // Another window did something this document can notice.
   windowEvent(other, event) {
@@ -552,7 +601,9 @@ export class Frame {
     });
     else if (type === 'reload') this.#soon(() => other.reload());
     else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => other.unloadTree().finally(() => this.page.browser.closePage(other.page))); }
-    else if (type === 'message') other.windowEvent(this, { type, ...data });
+    else if (type === 'message') other.windowEvent(this, {
+      type, ...data, differentCluster: this.#agentCluster !== other.#agentCluster,
+    });
   }
   // May this document navigate the other's window?
   #mayNavigate(other, userActivation = false) {
@@ -567,6 +618,9 @@ export class Frame {
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, place });
       this.children.set(key, child);
+      if (this.parent && (!(this.engine instanceof Seat) || this.#localRoot)) {
+        child.#reserveOuter = child.#outerWindow('reserve');
+      }
       this.page.emit('Page', 'Page.frameAttached', { frameId: child.id, parentFrameId: this.id });
     }
     if (object) child.object = true;
@@ -689,6 +743,10 @@ export class Frame {
     const { page } = this;
     const n = ++this.#navigation;
     const loaderId = newId();
+    if (this.#reserveOuter && !this.#outerPlace) {
+      this.#outerPlace = await this.#reserveOuter;
+      if (n !== this.#navigation || this.#closed) return {loaderId,errorText:'net::ERR_ABORTED'};
+    }
     if (this.main && page.startup) {
       await page.startup;
       if (n !== this.#navigation || this.#closed) return {loaderId,errorText:'net::ERR_ABORTED'};
@@ -705,14 +763,14 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false;
+    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false, originAgentCluster;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -744,6 +802,7 @@ export class Frame {
         const coep = (header('cross-origin-embedder-policy').pop() || '').split(';')[0].trim().toLowerCase();
         const secure = /^(https|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(final);
         crossOriginIsolated = secure && (this.main ? coop === 'same-origin' : !!this.parent?.crossOriginIsolated) && (coep === 'require-corp' || coep === 'credentialless');
+        originAgentCluster = secure && (crossOriginIsolated || header('origin-agent-cluster').join().trim() !== '?0');
         mime = r.mime || 'text/html';
         return true;
       };
@@ -861,7 +920,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster }) {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
@@ -891,6 +950,13 @@ export class Frame {
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '', crossOriginIsolated });
     // a frame's first document is in whatever sandbox its element says
     this.sandbox = sandbox;
+    // Keep an origin's first choice for subsequent documents in this page.
+    if (this.origin === 'null') originAgentCluster = true;
+    else if (originAgentCluster !== undefined) {
+      const clusters = page.originClusters ??= new Map();
+      if (!clusters.has(this.origin)) clusters.set(this.origin, originAgentCluster);
+      originAgentCluster = crossOriginIsolated || clusters.get(this.origin);
+    }
     this.#start();
     this.toolsAllowed = this.#evalToolsAllowed(permPolicy);
     this.fullscreenAllowed = this.#evalFullscreenAllowed(permPolicy);
@@ -927,7 +993,7 @@ export class Frame {
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed,
-        type: mime, charset,
+        type: mime, charset, originAgentCluster,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&
           this.origin !== 'null' && this.origin === this.parent.origin,
@@ -936,7 +1002,7 @@ export class Frame {
         hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
-        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, parentIsTop:this.parent === page.main, topHasOpener:!!page.openerFrame, object:this.object, localLoad:!keep && !this.object && this.engine instanceof Seat, sight: this.sight || null }, base: /^about:/.test(url) ? this.parent.site : null }),
+        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, parentIsTop:this.parent === page.main, topHasOpener:!!page.openerFrame, object:this.object, remoteParent:this.#localRoot ? this.parent.key : 0, localLoad:!keep && !this.object && !this.#localRoot && this.engine instanceof Seat, sight: this.sight || null }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });

@@ -229,6 +229,13 @@ tokens(G.HTMLAreaElement, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']
 
 // ------------------------------------------------------------- document
 const docInfo = d => d[DOC] || null;
+const documentHost = () => {
+  const origin = K.originHere();
+  return origin && origin !== 'null' ? new URL(origin).hostname : '';
+};
+// This comparison can only narrow access among already local frames.
+// Different origins retain separate engines regardless of domain strings.
+const sameDomain = other => K.domainRecord?.domain === other.domainRecord?.domain;
 const currentDoc = () => G.document;
 const namedChild = (d, t) => { const h = d.documentElement; if (!h || $.name(h) !== 'html' || $.ns(h) !== 0) return null; for (let c = $.first(h); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && ($.name(c) === t || (t === 'body' && $.name(c) === 'frameset'))) return c; return null; };
 const plainDoc = d => (d === G.document ? !K.mainXML : !isXML(d));
@@ -372,8 +379,19 @@ class Document extends Node {
   createTreeWalker(root, show = 0xffffffff, filter = null) { const w = peerRealm(this); if (w) return w.Document.prototype.createTreeWalker.apply(this, arguments); need(1, arguments, "'createTreeWalker' on 'Document'"); isNode(root, 'createTreeWalker'); return makeWalker(root, show, filter); }
   get location() { return docInfo(this) ? null : G.location; }
   set location(v) { if (!docInfo(this)) G.location.href = v; }
-  get domain() { const info = docInfo(this); return info ? (info.domain ?? '') : G.location.hostname; }
-  set domain(v) {}
+  get domain() { return docInfo(this)?.domain ?? K.domainRecord?.domain ?? documentHost(); }
+  set domain(v) {
+    const input = str(v);
+    if (this !== document || K.left || K.sandbox) fail('SecurityError', 'This document cannot set its domain');
+    const host = documentHost(), next = parseHost(input, false);
+    // As in the cookie jar, require at least two labels for a parent
+    // suffix. IP addresses can only be assigned their original value.
+    if (!host || !next || (next !== host && (!host.endsWith('.' + next) ||
+        /^[0-9.]+$/.test(host) || !next.replace(/\.$/, '').includes('.')))) {
+      fail('SecurityError', 'Invalid document domain');
+    }
+    if (!K.originAgentCluster) K.domainRecord.domain = next;
+  }
   get referrer() { return docInfo(this) ? '' : K.referrer || ''; }
   get cookie() { return docInfo(this) ? '' : K.cookieGet(); }
   set cookie(v) { if (!docInfo(this)) K.cookieSet(str(v)); }

@@ -21,6 +21,7 @@ const frameView = (n, win) => {
   if (!f || K.left) return null;
   if (!f.place || f.remote) return win ? windowFor(`frame:${K.frameKey(n)}`, n.src) : null;
   fillFrame(f);
+  if (f.inner && !sameDomain(f.inner)) return win ? windowFor(`frame:${K.frameKey(n)}`, n.src) : null;
   return win ? f.win : f.inner ? f.inner.document : null;
 };
 hide(Document.prototype, FRAME_VIEW, frameView);
@@ -45,10 +46,76 @@ const frameName = n => $.attr(n, 'name') || $.attr(n, 'id') || '';
 K.elementAt = place => { for (const f of frames.values()) if (f.place === place) return f.el; return null; };
 K.window = () => G;
 K.checkChildMedia = () => { for (const f of frames.values()) f.inner?.checkMedia?.(); };
-K.top = () => (K.frameParent ? K.frameParent.top() : K.inFrame ? windowFor('top', '') : G);
+K.top = () => (K.remoteParent ? embedder.top() : K.frameParent ? K.frameParent.top() : K.inFrame ? windowFor('top', '') : G);
+// Child windows below a remote frame, in browsing context creation order.
+// Only the host can commit a document to a reserved same-origin place.
+const outerPlaces = new Map(), nestedWindows = new Map();
+const remoteParentId = id => K.inFrame && !embedder && (id === 'parent' || (id === 'top' && K.frameParentIsTop));
+K.outerParent = id => {
+  const number = Number(id.slice(7));
+  for (const [parent, children] of nestedWindows) if (children.has(number)) return windowNamed(parent);
+  return null;
+};
+K.remoteLength = id => remoteParentId(id) ? K.ask('parentFrameIndex', {}) : nestedWindows.get(id)?.size || 0;
+K.remoteIndex = (id, index) => {
+  if (remoteParentId(id)) {
+    const name = K.ask('parentFrameIndex', {index});
+    return name === 'self' ? G : name ? windowFor(name, '') : undefined;
+  }
+  const children = nestedWindows.get(id);
+  if (!children || index >= children.size) return undefined;
+  const entry = Array.from(children.values())[index];
+  return entry.inner && sameDomain(entry.inner) ? entry.win : windowFor(entry.id, '');
+};
+// A grandchild sees the same parent window as the outer document. Send
+// the message from the calling realm so the parent can reply to its source.
+K.nestedSender = (id, caller) => {
+  const children = nestedWindows.get(id);
+  if (children) for (const entry of children.values()) {
+    if (entry.win === caller && entry.inner && !entry.inner.left) return entry.inner;
+  }
+};
+K.messageParent = payload => $.post('window', JSON.stringify({to:'parent', type:'message', ...payload}));
+const outerWindow = ({action,key,number}) => {
+  const id = 'frame:' + key;
+  let children = nestedWindows.get(id);
+  if (action === 'reserve') {
+    if (!frames.has(key) || K.left) return 0;
+    if (!children) nestedWindows.set(id, children = new Map());
+    const [place, win] = $.place(true);
+    const entry = { place, win, id:'nested:' + number, inner:null };
+    windowFor(entry.id, '', win);
+    outerPlaces.set(place, entry);
+    children.set(number, entry);
+    return place;
+  }
+  const entry = children?.get(number);
+  if (!entry) return;
+  const remove = action === 'remove';
+  entry.inner?.leave(true);
+  $.realmGone(entry.place, remove);
+  if (remove) {
+    outerPlaces.delete(entry.place);
+    children.delete(number);
+    if (!children.size) nestedWindows.delete(id);
+    K.gone.add(entry.id);
+    windows.delete(entry.id);
+  } else {
+    entry.inner = null;
+    $.wipe(entry.win);
+    windowFor(entry.id, '', entry.win);
+  }
+};
 K.frameRealm = (place, hooks) => {
+  const nested = outerPlaces.get(place);
+  if (nested) {
+    nested.inner = hooks;
+    windows.delete(nested.id);
+    return;
+  }
   for (const f of frames.values()) if (f.place === place) {
     if (!focusOwner.current && f.inner?.leftFocused) focusOwner.current = hooks;
+    if (f.remote) windows.delete('frame:' + K.frameKey(f.el));
     f.inner = hooks;
     f.remote = false;
   }
@@ -673,6 +740,7 @@ const forHost = {
     old?.blurWindow(remote);
     if (!focusOwner.current && frames.get(key) === f) focusOwner.current = remote;
   },
+  outerWindow,
   frameAt({ x, y }) {
     const n = K.hitTest(x, y), key = K.frameKey(n);
     const point = key && $.framePoints(n, [x,y], true);
@@ -707,10 +775,11 @@ K.frameIntrinsic = (key, size) => {
 // This document is in a frame.
 K.enterFrame = f => {
   K.inFrame = true;
+  K.remoteParent = !!f.remoteParent;
   K.svgObject = f.object;
   K.frameParentIsTop = !!f.parentIsTop;
   K.topHasOpener = !!f.topHasOpener;
-  if (embedder) {
+  if (embedder && !K.remoteParent) {
     // Bind the live focus state after restoring the reusable realm.
     // Capturing the parent's object during setup would tie the image
     // to the first tree that created a frame.
@@ -728,8 +797,21 @@ K.enterFrame = f => {
   // Removing an ancestor detaches every descendant, even while the old
   // document still contains the frame element.
   const detached = () => K.left && (embedder.left || !embedder.elementAt(K.framePlace));
-  getter('parent', () => (!embedder ? (f.parentIsTop ? windowFor('top', '') : windowFor('parent', '')) : detached() ? null : embedder.window()));
-  getter('top', () => (!embedder ? windowFor('top', '') : detached() ? null : embedder.top()));
+  getter('parent', () => {
+    if (K.remoteParent) {
+      const owner = embedder.frameElement(f.remoteParent);
+      return owner ? embedder.frameWindow(owner) : null;
+    }
+    if (embedder && detached()) return null;
+    if (embedder && sameDomain(embedder)) return embedder.window();
+    return windowFor(f.parentIsTop ? 'top' : 'parent', '');
+  });
+  getter('top', () => {
+    if (!embedder) return windowFor('top', '');
+    if (detached()) return null;
+    if (!embedder.inFrame && !sameDomain(embedder)) return windowFor('top', '');
+    return embedder.top();
+  });
 };
 
 // ------------------------------------------------------------- workers

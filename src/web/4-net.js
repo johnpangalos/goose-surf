@@ -1117,7 +1117,8 @@ const xhrDocument = s => {
   if (s.doc !== undefined) return s.doc;
   s.doc = null;
   const m = xhrMime(s), xml = /^(text|application)\/xml$|\+xml$/.test(m.essence);
-  if (s.failed || !G.document || (!xml && m.essence !== 'text/html') || (s.type === '' && m.essence === 'text/html') || s.body === '') return null;
+  if (s.failed || !G.document || (!xml && m.essence !== 'text/html') || (s.type === '' && m.essence === 'text/html') ||
+      s.method === 'HEAD' || [204, 205, 304].includes(s.status) || (xml && s.body === '')) return null;
   let name = m.params.has('charset') ? encodingNamed(m.params.get('charset')) : null;
   const mark = markOf(s.body);
   let body = s.body;

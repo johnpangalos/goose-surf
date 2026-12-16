@@ -111,7 +111,9 @@ getter('innerWidth', () => $.viewport(true)[0]); getter('innerHeight', () => $.v
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
 getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); roGetter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
-getter('origin', () => K.originHere()); roGetter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); roGetter('frameElement', () => (embedder && !K.left ? embedder.elementAt($.embedder()[1]) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
+getter('origin', () => K.originHere()); roGetter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url));
+roGetter('frameElement', () => (K.frameParent && !K.left && sameDomain(K.frameParent) ? K.frameParent.elementAt(K.framePlace) : null));
+getter('opener', () => K.opener && !K.gone.has('opener') ?
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
 let windowName = '', windowStatus = '';
 getter('name', () => windowName, v => { windowName = str(v); });
@@ -269,6 +271,7 @@ expose('close', function () {
 const CROSS_SAFE = new Set(['window', 'self', 'frames', 'parent', 'top', 'location', 'closed', 'opener', 'close', 'focus', 'blur', 'postMessage', 'length', 'then', Symbol.toStringTag, Symbol.hasInstance]);
 const otherWindow = (id, url, w) => {
   const existing = !!w;
+  const inside = id.startsWith('frame:'), nested = id.startsWith('nested:'), sibling = id.startsWith('sibling:');
   if (!w) w = {};
   Object.setPrototypeOf(w, Window.prototype);
   const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
@@ -287,7 +290,7 @@ const otherWindow = (id, url, w) => {
   };
   const loc = new Proxy({
     get href() {
-      if (inside) fail('SecurityError', 'Cannot read the location of a cross-origin frame');
+      if (inside || sibling || nested) fail('SecurityError', 'Cannot read the location of a cross-origin frame');
       return url;
     },
     set href(v) { go(v); }, assign(v) { go(v); }, replace(v) { go(v, true); },
@@ -303,21 +306,23 @@ const otherWindow = (id, url, w) => {
     },
   });
   Object.defineProperties(w, {
-    location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: id === 'top' && K.topHasOpener ? windowFor('top-opener', '') : /^(opener|parent|top|top-opener)$/.test(id) ? null : G, writable: true, configurable: true },
+    location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: id === 'top' && K.topHasOpener ? windowFor('top-opener', '') : inside || nested || sibling || /^(opener|parent|top|top-opener)$/.test(id) ? null : G, writable: true, configurable: true },
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
-    length: { get: () => 0, configurable: true },
+    length: { get: () => K.remoteLength(id), configurable: true },
     postMessage: { value(message, options) {
       const [target, transfer] = postArgs(arguments);
       const payload = { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: K.originHere(), targetOrigin: target };
-      if (K.leaving) tell('message', payload);
-      else queueTask(() => tell('message', payload), 'postMessage');
+      const sender = inside && K.nestedSender(id, $.incumbent());
+      const send = () => sender ? sender.messageParent(payload) : tell('message', payload);
+      if (K.leaving) send();
+      else queueTask(send, 'postMessage');
     } },
   });
-  const inside = id.startsWith('frame:');
   const deny = () => fail('SecurityError', `Blocked a frame with origin "${K.originHere()}" from accessing a cross-origin frame.`);
   const proxy = existing ? w : new Proxy(w, {
     get(t, k) {
-      if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return Reflect.get(t, k, t);
+      if (typeof k === 'string' && /^\d+$/.test(k)) return K.remoteIndex(id, Number(k));
+      if (CROSS_SAFE.has(k)) return Reflect.get(t, k, t);
       deny();
     },
     set(t, k, v) {
@@ -331,12 +336,22 @@ const otherWindow = (id, url, w) => {
     defineProperty: deny,
     deleteProperty: deny,
   });
-  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (n === 'window' || n === 'self' || n === 'frames' ? proxy : n === 'top' ? (inside ? K.top() : windowFor('top', '')) : inside ? G : id === 'parent' ? windowFor('top', '') : proxy), configurable: true });
+  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, {
+    configurable: true,
+    get() {
+      if (n === 'top') return inside || nested || sibling ? K.top() : windowFor('top', '');
+      if (n !== 'parent') return proxy;
+      if (nested) return K.outerParent(id);
+      if (sibling) return G.parent;
+      return inside ? G : id === 'parent' ? windowFor('top', '') : proxy;
+    },
+  });
   if (existing) {
     Object.defineProperty(w, Symbol.toStringTag, { value: 'Window', configurable: true });
     Object.setPrototypeOf(w, new Proxy(Object.create(null), {
       get(t, k) {
-        if (CROSS_SAFE.has(k) || (typeof k === 'string' && /^\d+$/.test(k))) return undefined;
+        if (typeof k === 'string' && /^\d+$/.test(k)) return K.remoteIndex(id, Number(k));
+        if (CROSS_SAFE.has(k)) return undefined;
         deny();
       },
       set: deny,
@@ -348,7 +363,11 @@ const otherWindow = (id, url, w) => {
 K.gone = new Set(); // windows that have closed
 const windows = new Map();
 const windowFor = (id, url, w) => { if (w || !windows.has(id)) windows.set(id, otherWindow(id, url, w)); return windows.get(id); };
-const windowNamed = id => { const f = id.startsWith('frame:') && K.frameElement(Number(id.slice(6))); return f ? K.frameWindow(f) : windowFor(id, ''); };
+const windowNamed = id => {
+  if (id === 'parent' && K.inFrame) return G.parent;
+  const f = id.startsWith('frame:') && K.frameElement(Number(id.slice(6)));
+  return f ? K.frameWindow(f) : windowFor(id, '');
+};
 const popupPlaces = new Map();
 K.popupPlace = slot => popupPlaces.has(slot);
 const localPopup = !!embedder && embedder.popupPlace($.embedder()[1]);
@@ -367,7 +386,13 @@ K.windowEvent = m => {
   else if (m.type === 'fragment' && m.url.split('#')[0] === K.url.split('#')[0]) hashTo(m.url,m.replace,null,false,true);
   else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) {
     const ev = { origin: m.origin, source: m.from ? windowNamed(m.from) : null };
-    queueTask(() => deliver(G, unwire(m.data), ev), 'postMessage');
+    queueTask(() => {
+      const record = unwire(m.data);
+      // A module is tied to its agent cluster, even inside another object.
+      if (m.differentCluster && record.list.some(e => e[0] === 'X' && e[1] === 'WasmModule')) {
+        fire(G, new MessageEvent('messageerror', ev));
+      } else deliver(G, record, ev);
+    }, 'postMessage');
   }
 };
 let windowSeq = 0;
@@ -2074,6 +2099,12 @@ K.start = (url, html, o) => {
   K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null;
   if (K.sandbox && embedder) (treeState.sandboxed ??= new WeakMap()).set(G, K);
   K.base = o.base || (o.worker && !/^https?:/.test(K.url) ? o.origin : undefined);
+  // Blank and srcdoc documents inherit the creator's live origin.
+  // Assigning document.domain must not change the network/storage origin.
+  const inherited = embedder && /^about:/.test(K.url) && K.may('same-origin');
+  K.domainRecord = inherited ? embedder.domainRecord : {domain:null};
+  K.originAgentCluster = inherited ? embedder.originAgentCluster :
+    !K.may('same-origin') || K.crossOriginIsolated || (o.originAgentCluster ?? G.isSecureContext);
   const secure = o.worker?.service ? true : G.isSecureContext; if (!secure) { K.insecure(); navInsecure(); } K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   K.localLoad = o.frame?.localLoad;
   K.isSubframe = !!o.frame;

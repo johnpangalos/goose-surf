@@ -414,7 +414,7 @@ class External { constructor() { illegal(); } AddSearchProvider() {} IsSearchPro
 tag(External, 'External');
 const external_ = navMade(External);
 getter('external', () => external_);
-getter('originAgentCluster', () => true);
+getter('originAgentCluster', () => K.originAgentCluster);
 getter('credentialless', () => false);
 expose('offscreenBuffering', true);
 exposeEnum('moveBy', function moveBy(x, y) { checkGlobal(this); need(2, arguments, "'moveBy' on 'Window'"); });
