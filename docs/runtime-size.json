@@ -1,5 +1,5 @@
 {
-  "revision": "24af73d",
+  "revision": "39d78c6",
   "measured": "2026-12-16",
   "system": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
   "chromium": "Google Chrome for Testing 159.0.8154.6",
@@ -7,15 +7,15 @@
   "method": "tools/footprint.py on the installed runtimes. Excludes external fonts, OS files and libraries loaded dynamically after startup except linked service dependencies.",
   "runtimes": {
     "goose": {
-      "installedBytes": 13458303,
-      "withLinkedLibrariesBytes": 32489223,
+      "installedBytes": 13462437,
+      "withLinkedLibrariesBytes": 32493357,
       "serviceLibraryIncrements": {
         "crypto.so": 8004272,
         "font.so": 2556768,
         "graphics.so": 591944,
         "intl.so": 42881520
       },
-      "withAllLibrariesBytes": 86523727,
+      "withAllLibrariesBytes": 86527861,
       "libraries": {
         "ld-linux-x86-64.so.2": 287736,
         "libEGL.so.1.1.0": 67536,

@@ -260,7 +260,7 @@ shared VM.
 
 ### Editing, ranges and selection
 
-At `24af73d`, Goose passed **230 of 305 files**, including all 146
+At `39d78c6`, Goose passed **231 of 305 files**, including all 146
 expected upstream passes. The [editing results](docs/editing-checks.tsv)
 show each of the 142 editing files alongside Chromium 159 and link the
 remaining work to its tracker. These are development builds. The alpha 2
@@ -268,18 +268,36 @@ release counts are unchanged.
 
 | Selection | Files passed | Assertions passed | Outstanding results |
 | --- | ---: | ---: | --- |
-| Editing | 76 / 142 | 100,947 / 101,383 | 66 failures |
+| Editing | 77 / 142 | 100,967 / 101,383 | 65 failures |
 | DOM ranges | 36 / 36 | 44,351 / 44,351 | None |
 | Selection | 118 / 127 | 34,064 passed | 6 failures, 2 errors and 1 timeout |
 
 Editing rose from 58 passing files at `5957372`. Across the 141 files
-that finished previously, 681 more assertions passed and none stopped
+that finished previously, 701 more assertions passed and none stopped
 passing. The last multi-command file had timed out. It now completes
 under the same 1 GiB limit with 1,075 passes and 17 failures. Those 17
-count in the 436 remaining editing failures. The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
-covers 163 failed assertions in 26 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
+count in the 416 remaining editing failures. The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
+covers 143 failed assertions in 25 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
 covers 273 in 40.
 
+- At `2270824`, all seven checks for redo after a page mutation started
+  passing. Undo now reverses the edited nodes and text spans, preserving
+  node identity, listeners, selection direction and unrelated page edits.
+  Enter and horizontal rules stay inside the editor. In a separate probe
+  of 80 command and mutation pairs, Goose matched Chromium on 70 complete
+  results, up from zero. The ten remaining differences involved where an
+  ordered list goes relative to a paragraph.
+- At `bfb9530`, 13 more assertions passed. Typing in a new list now
+  stays inside the first item. Selections across table rows produce
+  a list in each cell. Selecting the table itself keeps it together.
+  Of 28 additional empty-block and table cases, ten matched Chromium's
+  markup after typing. For example, Chromium left a completely empty
+  paragraph unchanged where the fixtures expected a list.
+- At `39d78c6`, ordinary typing within a text node skips repeated whitespace
+  and formatting checks. The optimization preserved all 364 outcomes in a
+  separate text insertion probe. Of these, 346 matched Chromium. The other
+  18 involved newlines, including differences in the first paragraph's
+  wrapper.
 - From `17bd517` to `24af73d`, 38 more assertions passed with no lost passes.
   Backspace and Delete recovered 28 checks. The browser now tells
   `beforeinput` listeners which blocks it would join across a protected
@@ -304,7 +322,9 @@ covers 273 in 40.
   changing a parent list's type recovered 20 checks. Deleting whitespace
   as it appears on screen recovered ten more.
 - The [editing comparison](test/editing-keys.mjs) matched Chromium 159
-  on the native and Node hosts for all 926 results. The 558 checks at
+  on the native and Node hosts for all 1,094 results. Since `24af73d`
+  the comparison added 76 history and editor boundary checks, 12 list
+  toggles and 80 typing checks. The 558 checks at
   `17bd517` expanded to 594 with 28 keyboard checks across blocks,
   including canceled events, and eight deletion and typing checks after
   preserved newlines. All 36 initially failed. With 332 more checks of line breaks,
@@ -365,13 +385,31 @@ covers 273 in 40.
   The remaining assertion in `insertparagraph.html?1001-2000` expects
   `styleWithCSS` to be off after the fixture explicitly enables it. Both
   browsers returned true. The failure remains in the totals.
-- Chromium also missed all 66 outstanding editing files and returned the
+- Chromium also missed all 65 outstanding editing files and returned the
   same file statuses on the nine outstanding selection cases. Comparing
-  failure names within each editing file, 136 of 436 failures were
+  failure names within each editing file, 122 of 416 failures were
   reported only by Goose, down from 462 of 809 at `ed2dc3f`. Both
-  browsers failed the other 300 assertions. The three text editor
+  browsers failed the other 294 assertions. The three text editor
   fixtures ran ten fewer assertions each in Chromium, so a missing
   failure there does not establish a pass.
+
+The history probe types 24 characters with `execCommand` in the final
+paragraph after 2,000 formatted paragraphs, reads the editor's height to
+include layout, then undoes the group. These are medians in milliseconds
+of five runs after one warmup, using the Node host for Goose.
+A zero means the timer could not resolve the duration.
+
+| Browser | Insert and lay out | Undo |
+| --- | ---: | ---: |
+| Goose `24af73d` | 200.0 | 2584.9 |
+| Goose `bfb9530` | 200.8 | 2.3 |
+| Goose `39d78c6` | 6.1 | 2.1 |
+| Chromium 159 | 23.2 | 0.0 |
+
+This measures commands in one script, without painting between keystrokes.
+With no preceding paragraphs the same typing took 3.8 ms in Goose and
+0.5 ms in Chromium. A caret beside whitespace or with pending formatting
+still goes through the full editing algorithm.
 
 The long-text timing probe sends 20 right-arrow keystrokes after one
 warmup in a 32,000-character textarea and checks the final offset.
@@ -406,6 +444,7 @@ ONCE=1 WORKERS=5 TIMEOUT=31000 CHROMIUM=/path/to/chrome-headless-shell \
   RESULTS="$PWD/out/editing-chromium.json" node test/wpt-suite.mjs --chromium --list /editing/
 CHROMIUM=/path/to/chrome-headless-shell node test/editing-keys.mjs
 CHROMIUM=/path/to/chrome-headless-shell node test/editing-keys.mjs --timing
+CHROMIUM=/path/to/chrome-headless-shell node test/editing-keys.mjs --history-timing
 ```
 
 ### Playwright follow-up
@@ -860,8 +899,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `24af73d` the scripted 500-row page took **13.23 ms** and
-**24.51 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+At `39d78c6` the scripted 500-row page took **13.09 ms** and
+**25.00 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -937,13 +976,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `24af73d` was measured on 2026-12-16.
+Goose Surf `39d78c6` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 4.3 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 3.4 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.08 ms | 3.78 ms | 30.02 MiB |
+| Goose Surf | 179 | 60.06 | 18.07 ms | 3.81 ms | 29.45 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -979,15 +1018,15 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `24af73d` includes the engine, native host,
+for each browser. Goose Surf `39d78c6` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.83 | 280.23 | 272.49 |
-| With libraries linked to the executables | 30.98 | 298.49 | 275.45 |
+| Browser runtime | 12.84 | 280.23 | 272.49 |
+| With libraries linked to the executables | 30.99 | 298.49 | 275.45 |
 | With service libraries too | 82.52 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->

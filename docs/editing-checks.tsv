@@ -1,4 +1,4 @@
-path	5957372	5957372 missed	24af73d	24af73d passed	24af73d missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
+path	5957372	5957372 missed	39d78c6	39d78c6 passed	39d78c6 missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
 /editing/event.html	FAIL	8	FAIL	172	8	FAIL	173	7	3	5	#64
 /editing/other/cloning-attributes-at-splitting-element.tentative.html	PASS	0	PASS	60	0	FAIL	53	7	0	0	-
 /editing/other/exec-command-with-text-editor.tentative.html?type=password	FAIL	4	FAIL	694	4	FAIL	632	56	2	2	#64
@@ -66,14 +66,14 @@ path	5957372	5957372 missed	24af73d	24af73d passed	24af73d missed	Chromium 159	C
 /editing/run/forwarddelete.html?7001-last	FAIL	30	FAIL	484	7	FAIL	470	21	6	1	#64
 /editing/run/hilitecolor.html	FAIL	5	FAIL	1213	5	FAIL	1022	196	4	1	#65
 /editing/run/indent.html	FAIL	6	FAIL	1323	6	FAIL	1258	71	3	3	#65
-/editing/run/insert-list-items-in-table-cell.html	FAIL	31	FAIL	81	31	FAIL	110	2	29	2	#64
+/editing/run/insert-list-items-in-table-cell.html	FAIL	31	FAIL	84	28	FAIL	110	2	26	2	#64
 /editing/run/inserthorizontalrule.html	FAIL	1	FAIL	1347	1	FAIL	1302	46	0	1	#64
 /editing/run/inserthtml.html	FAIL	23	FAIL	1556	9	FAIL	1504	61	0	9	#64
 /editing/run/insertimage.html	FAIL	20	FAIL	961	1	FAIL	945	17	0	1	#64
 /editing/run/insertlinebreak.html?1-1000	PASS	0	PASS	1000	0	FAIL	988	12	0	0	-
 /editing/run/insertlinebreak.html?1001-last	FAIL	14	FAIL	686	5	FAIL	677	14	0	5	#64
 /editing/run/insertorderedlist.html?1-1000	PASS	0	PASS	1000	0	FAIL	767	233	0	0	-
-/editing/run/insertorderedlist.html?1001-last	FAIL	40	FAIL	731	30	FAIL	600	161	24	6	#64
+/editing/run/insertorderedlist.html?1001-last	FAIL	40	FAIL	736	25	FAIL	600	161	21	4	#64
 /editing/run/insertparagraph.html?1-1000	PASS	0	PASS	1000	0	FAIL	962	38	0	0	-
 /editing/run/insertparagraph.html?1001-2000	FAIL	5	FAIL	999	1	FAIL	962	38	0	1	#64
 /editing/run/insertparagraph.html?2001-3000	PASS	0	PASS	1000	0	FAIL	974	26	0	0	-
@@ -86,8 +86,8 @@ path	5957372	5957372 missed	24af73d	24af73d passed	24af73d missed	Chromium 159	C
 /editing/run/inserttext.html?1001-2000	FAIL	5	FAIL	997	3	FAIL	986	14	0	3	#64
 /editing/run/inserttext.html?2001-last	FAIL	28	FAIL	1006	3	FAIL	990	19	0	3	#64
 /editing/run/insertunorderedlist.html?1-1000	FAIL	12	FAIL	998	2	FAIL	766	234	2	0	#64
-/editing/run/insertunorderedlist.html?1001-2000	FAIL	9	FAIL	991	9	FAIL	800	200	6	3	#64
-/editing/run/insertunorderedlist.html?2001-last	FAIL	14	FAIL	51	14	FAIL	55	10	11	3	#64
+/editing/run/insertunorderedlist.html?1001-2000	FAIL	9	FAIL	995	5	FAIL	800	200	3	2	#64
+/editing/run/insertunorderedlist.html?2001-last	FAIL	14	FAIL	52	13	FAIL	55	10	11	2	#64
 /editing/run/italic.html?1-1000	FAIL	3	FAIL	997	3	FAIL	840	160	2	1	#65
 /editing/run/italic.html?1001-2000	PASS	0	PASS	1000	0	FAIL	836	164	0	0	-
 /editing/run/italic.html?2001-last	PASS	0	PASS	73	0	FAIL	61	12	0	0	-
@@ -138,6 +138,6 @@ path	5957372	5957372 missed	24af73d	24af73d passed	24af73d missed	Chromium 159	C
 /editing/run/underline.html?1-1000	FAIL	14	FAIL	995	5	FAIL	831	169	0	5	#65
 /editing/run/underline.html?1001-2000	FAIL	11	FAIL	996	4	FAIL	827	173	1	3	#65
 /editing/run/underline.html?2001-last	FAIL	5	PASS	147	0	FAIL	125	22	0	0	-
-/editing/run/undo-redo-after-mutation.html	FAIL	7	FAIL	0	7	FAIL	5	2	5	2	#64
+/editing/run/undo-redo-after-mutation.html	FAIL	7	PASS	7	0	FAIL	5	2	0	0	-
 /editing/run/undo-redo.html	PASS	0	PASS	69	0	PASS	69	0	0	0	-
 /editing/run/unlink.html	FAIL	8	PASS	395	0	FAIL	372	23	0	0	-
