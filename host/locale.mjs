@@ -1,3 +1,9 @@
+// ICU 78 maps these legacy zone identifiers to geographic zones.
+// Older ICU loses the distinction between EST and a fixed UTC-05:00
+// offset during parsing, so normalize only the Unicode tz keyword here.
+const zoneAliases = {est:'papty', mst:'usphx', hst:'ushnl', cet:'bebru',
+  met:'bebru', wet:'ptlis', eet:'grath'};
+
 // Unicode locale identifiers are stricter than arbitrary BCP 47 tags.
 // Validate the language and any transformed language before ICU rewrites
 // aliases. Reject duplicate variants and extension singletons.
@@ -33,6 +39,10 @@ function canonicalTag(input, call) {
         if (!/^[a-z0-9][a-z]$/.test(key)) fail();
         const start = i;
         while (i < t.length && t[i].length > 2) i++;
+        if (key === 'tz' && i === start + 1 && Object.hasOwn(zoneAliases, t[start])) {
+          t[start] = zoneAliases[t[start]];
+          input = t.join('-');
+        }
         if (!seen.has(key) && i === start + 1 && t[start] === 'yes' && !/^k[bchkn]$/.test(key)) literalYes.add(key);
         seen.add(key);
       }

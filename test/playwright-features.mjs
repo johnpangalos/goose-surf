@@ -1,5 +1,6 @@
-// Drives a broad set of Playwright features. Every check is written against
-// Chromium's behaviour: run with --chromium to confirm the checks themselves.
+// Drives a broad set of Playwright features. Run with --chromium to
+// compare results. Some assertions use independent expectations, e.g.
+// mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium] [name...]
 import assert from 'node:assert/strict';
 import { constants as zlib, brotliCompressSync, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
@@ -4829,6 +4830,24 @@ T.aesModes = async ({page}) => {
   // Chromium rejects a counter cycle with DataError. Node uses OperationError.
   if (real || process.env.KS_HOST) expected[expected.length - 2] = 'DataError';
   assert.deepEqual(await page.evaluate(vectors), expected);
+};
+T.intlDecimalDigits = async ({page}) => {
+  const result = await page.evaluate(() => {
+    const nf = new Intl.NumberFormat('en-u-nu-mathbold', {notation:'scientific'});
+    const parts = nf.formatToParts(1e-123);
+    const compact = new Intl.NumberFormat('en-IN', {notation:'compact'});
+    return [
+      [1e12, 1e-123].map(nf.format),
+      parts.find(p => p.type === 'exponentInteger').value,
+      parts.map(p => p.value).join(''),
+      compact.formatToParts(1000).find(p => p.type === 'compact').value,
+      Intl.getCanonicalLocales(['en-u-tz-est', 'en-u-tz-utcw05', 'en-x-u-tz-est'])
+    ];
+  });
+  assert.deepEqual(result, [
+    ['𝟏E𝟏𝟐', '𝟏E-𝟏𝟐𝟑'], '𝟏𝟐𝟑', '𝟏E-𝟏𝟐𝟑', 'K',
+    ['en-u-tz-papty', 'en-u-tz-utcw05', 'en-x-u-tz-est']
+  ]);
 };
 T.intlUnits = async ({page}) => {
   await page.goto(base);

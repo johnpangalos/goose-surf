@@ -4,6 +4,7 @@
 #include <math.h>
 #include <json-c/json.h>
 #include <unicode/ubrk.h>
+#include <unicode/uchar.h>
 #include <unicode/uidna.h>
 #include <unicode/ucal.h>
 #include <unicode/uscript.h>
@@ -32,9 +33,38 @@ static const char *field(json_object *obj, const char *name) {
     return s ? s : "";
 }
 
+// ICU can emit a multi-digit scientific exponent with all the lead
+// surrogates first, followed by all the trails. Repair only that layout
+// of decimal digits, preserving the field offsets and all other text.
+static char *repair_exponent(const UChar *s, int32_t n) {
+    g_autofree UChar *copy = NULL;
+    for (int32_t i = 0; i < n;) {
+        if (!U16_IS_LEAD(s[i])) { i++; continue; }
+        int32_t start = i++;
+        while (i < n && s[i] == s[start]) i++;
+        int32_t count = i - start;
+        if (count < 2) continue;
+        if (count > n - i) return NULL;
+        if (!copy) {
+            copy = g_new(UChar, n);
+            memcpy(copy, s, n * sizeof(*s));
+        }
+        for (int32_t j = 0; j < count; ++j) {
+            UChar trail = s[i+j];
+            if (!U16_IS_TRAIL(trail) || u_charDigitValue(U16_GET_SUPPLEMENTARY(s[start], trail)) < 0)
+                return NULL;
+            copy[start+2*j] = s[start];
+            copy[start+2*j+1] = trail;
+        }
+        i += count;
+    }
+    return copy ? g_utf16_to_utf8(copy, n, NULL, NULL, NULL) : NULL;
+}
+
 static json_object *formatted(const UChar *s, int32_t n, UErrorCode status) {
     if (U_FAILURE(status) || n < 0) return NULL;
     g_autofree char *utf8 = g_utf16_to_utf8(s, n, NULL, NULL, NULL);
+    if (!utf8 && s) utf8 = repair_exponent(s, n);
     return utf8 ? json_object_new_string(utf8) : NULL;
 }
 

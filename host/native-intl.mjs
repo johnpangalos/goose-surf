@@ -5,14 +5,40 @@ import { durationText, durationUnits } from './duration.mjs';
 // the primitive operation to ICU. Report unsupported operations explicitly.
 const units = 'acre bit byte celsius centimeter day degree fahrenheit fluid-ounce foot gallon gigabit gigabyte gram hectare hour inch kilobit kilobyte kilogram kilometer liter megabit megabyte meter microsecond mile mile-scandinavian milliliter millimeter millisecond minute month nanosecond ounce percent petabyte pound second stone terabit terabyte week yard year'.split(' ');
 const valueLists = new Map();
+// Simple decimal systems added between ICU 74 and 78. Each alphabet
+// contains ten consecutive code points, starting at its zero digit.
+const decimalZeros = {gara:0x10d40, gukh:0x16130, krai:0x16d70, mymrepka:0x116da,
+  mymrpao:0x116d0, onao:0x1e5f1, outlined:0x1ccf0, sunu:0x11bf0, tols:0x11de0};
+const missingDigits = new Map();
 function availableValues(name, call) {
   if (name === 'unit') return units;
   if (!valueLists.has(name)) {
     if (!['calendar','collation','currency','numberingSystem','timeZone'].includes(name)) throw new RangeError('Invalid key');
     const entries = call('supportedValues', 'und', {}, name);
+    if (name === 'numberingSystem') {
+      for (const [id, zero] of Object.entries(decimalZeros)) {
+        if (entries.includes(id)) continue;
+        missingDigits.set(id, zero);
+        entries.push(id);
+      }
+    }
     valueLists.set(name,[...new Set(entries)].sort());
   }
   return valueLists.get(name);
+}
+
+// On older ICU, let the locale choose its own grouping, rounding and
+// range boundaries. Substitute digits only in the fields that own them.
+function localizeFields(parts, zero, compact, keepParts) {
+  for (const part of parts) {
+    if (compact && part.type === 'compact') {
+      // Indian English abbreviates thousand with K in newer CLDR data.
+      if (part.value === 'T' || part.value === 'TCr') part.value = 'K' + part.value.slice(1);
+    } else if (zero && part.type !== 'literal' && part.type !== 'timeZoneName') {
+      part.value = part.value.replace(/[0-9]/g, d => String.fromCodePoint(zero + Number(d)));
+    }
+  }
+  return keepParts ? parts : parts.map(p => p.value).join('');
 }
 
 // One precision plan drives both resolvedOptions and ICU. Combining
@@ -264,9 +290,22 @@ function datePlan(tag, options, call) {
 let lastNumberPlan;
 export function nativeIntl({cls, method, locales = [], options = {}, args = []}, request) {
   const call = (method, locale, options, a, b) => {
+    // Both numericLocale and datePlan place nu last in the formatter tag.
+    const system = missingDigits.size && locale?.split('-nu-')[1];
+    const zero = system && missingDigits.get(system);
+    if (zero && method === 'digits') return system;
+    const compact = (locale === 'en-IN' || locale?.startsWith('en-IN-u-')) &&
+      options?.skeleton?.includes('compact-short');
+    const adapt = (zero || compact) && /^(number|numbers|numberRange|relative|date|dateRange)$/.test(method);
+    const keepParts = options?.parts;
+    if (zero && (adapt || method === 'datePattern')) locale = locale.slice(0, -system.length) + 'latn';
+    if (adapt && !keepParts) options = {...options, parts:true};
     const json = request(JSON.stringify({method, locale, options, a, b}));
     if (!json) throw new RangeError('Invalid locale or unsupported Intl operation');
-    return JSON.parse(json);
+    const result = JSON.parse(json);
+    if (!adapt || result === false) return result;
+    const format = parts => localizeFields(parts, zero, compact, keepParts);
+    return method === 'numbers' ? result.map(format) : format(result);
   };
   const unsupported = {error:'Unsupported native Intl operation', name:'TypeError'};
   try {

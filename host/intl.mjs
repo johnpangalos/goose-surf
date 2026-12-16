@@ -58,6 +58,14 @@ const localeQuery = (method, tag) => {
   return l[method]?.() ?? l[method[3].toLowerCase() + method.slice(4)] ?? null;
 };
 
+// Node's ICU can group the UTF-16 halves of exponent digits separately,
+// just like the native adapter's ICU. Only repair runs of decimal digits.
+const repairExponent = text => text.replace(/([\uD800-\uDBFF])\1+([\uDC00-\uDFFF]{2,})/g,
+  (run, lead, trails) => {
+    if (run.length !== 2 * trails.length) return run;
+    const digits = trails.split('').map(t => lead + t).join('');
+    return /^\p{Decimal_Number}+$/u.test(digits) ? digits : run;
+  });
 const run = ({ cls, method, locales, options, args }) => {
   if (cls === 'Temporal') {
     const cal = options.calendar === 'islamicc' ? 'islamic-civil' : options.calendar === 'ethiopic-amete-alem' ? 'ethioaa' : options.calendar;
@@ -206,11 +214,19 @@ const run = ({ cls, method, locales, options, args }) => {
     if (!Array.isArray(items) || items.length > 8192 || items.some(v => typeof v !== 'string')) throw new TypeError('Invalid sort input');
     return items.map((_, i) => i).sort((a, b) => f.compare(items[a], items[b]));
   }
+  const exponent = cls === 'NumberFormat' && (options?.notation === 'scientific' || options?.notation === 'engineering');
   if (cls === 'NumberFormat' && method === 'formatMany') {
     const values = args[0];
     if (!Array.isArray(values) || values.length > 2048 || values.some(x => typeof x !== 'string' || x.length > 32))
       throw new TypeError('Invalid number input');
-    return values.map(x => f.format(Number(x)));
+    const result = values.map(x => f.format(Number(x)));
+    return exponent ? result.map(repairExponent) : result;
+  }
+  if (exponent && method.startsWith('format')) {
+    const result = f[method](...args);
+    if (typeof result === 'string') return repairExponent(result);
+    for (const part of result) if (part.type === 'exponentInteger') part.value = repairExponent(part.value);
+    return result;
   }
   if (cls === 'Segmenter' && method === 'segmentAt') {
     const part = f.segment(args[0]).containing(args[1]);
