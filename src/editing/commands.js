@@ -4793,6 +4793,10 @@ function restoreStatesAndValues(overrides) {
 ///// Deleting the selection /////
 //@{
 
+function preservesNewlines(text) {
+    return ["pre", "pre-line", "pre-wrap", "break-spaces"].includes(getComputedStyle(text.parentNode).whiteSpace);
+}
+
 // The flags argument is a dictionary that can have blockMerging,
 // stripWrappers, and/or direction as keys.
 function deleteSelection(flags) {
@@ -4855,6 +4859,10 @@ function deleteSelection(flags) {
         return;
     }
 
+    // Remember the edited run before converting its edges to parent offsets.
+    var editText = startNode == endNode && startNode.nodeType == Node.TEXT_NODE ? startNode : null;
+    var atTextEnd = editText && endOffset == editText.length;
+
     // "If start node is a Text node and start offset is 0, set start offset to
     // the index of start node, then set start node to its parent."
     if (startNode.nodeType == Node.TEXT_NODE
@@ -4879,6 +4887,11 @@ function deleteSelection(flags) {
     // "Call extend(end node, end offset) on the context object's Selection."
     getSelection().extend(endNode, endOffset);
     getActiveRange().setEnd(endNode, endOffset);
+
+    // Before changing the tree, distinguish removing only the separator
+    // between two list items from cutting text out of either endpoint.
+    var betweenItems = startOffset == startNode.childNodes.length && endOffset == 0
+        && separateLists(startNode, endNode);
 
     // "Let start block be the active range's start node."
     var startBlock = getActiveRange().startContainer;
@@ -4939,7 +4952,7 @@ function deleteSelection(flags) {
 
         // "Canonicalize whitespace at (start node, start offset), with fix
         // collapsed space false."
-        canonicalizeWhitespace(startNode, startOffset, false);
+        canonicalizeWhitespace(startNode, startOffset, false, editText);
 
         // "If direction is "forward", call collapseToStart() on the context
         // object's Selection."
@@ -5025,13 +5038,18 @@ function deleteSelection(flags) {
         endNode.deleteData(0, endOffset);
     }
 
-    // "Canonicalize whitespace at the active range's start, with fix collapsed
-    // space false."
-    canonicalizeWhitespace(getActiveRange().startContainer, getActiveRange().startOffset, false);
+    // A terminal preserved newline needs a placeholder for the
+    // empty line when deletion takes its last character.
+    var placeholder = atTextEnd && editText.length && editText.data.endsWith("\n") && isEditable(editText)
+        && !editText.nextSibling && isBlockNode(editText.parentNode) && preservesNewlines(editText);
+    if (placeholder) {
+        editText.parentNode.appendChild(document.createElement("br"));
+    }
+    canonicalizeWhitespace(getActiveRange().startContainer, getActiveRange().startOffset, false, editText);
 
     // "Canonicalize whitespace at the active range's end, with fix collapsed
     // space false."
-    canonicalizeWhitespace(getActiveRange().endContainer, getActiveRange().endOffset, false);
+    canonicalizeWhitespace(getActiveRange().endContainer, getActiveRange().endOffset, false, editText);
 
     // "If block merging is false, or start block or end block is null, or
     // start block is not in the same editing host as end block, or start block
@@ -5057,7 +5075,12 @@ function deleteSelection(flags) {
             getActiveRange().collapse(false);
         }
 
-        if (startBlock && startBlock == endBlock && upstream) {
+        if (placeholder) {
+            var lineStart = getNodeIndex(editText) + 1;
+            getSelection().collapse(editText.parentNode, lineStart);
+            getActiveRange().setStart(editText.parentNode, lineStart);
+            getActiveRange().collapse(true);
+        } else if (startBlock && startBlock == endBlock && upstream) {
             var edge = getFirstEquivalentPoint(getActiveRange().startContainer, getActiveRange().startOffset);
             if (inSameEditingHost(startBlock, edge[0])) {
                 getSelection().collapse(edge[0], edge[1]);
@@ -5238,30 +5261,23 @@ function deleteSelection(flags) {
         getActiveRange().setStart(startBlock, getNodeLength(startBlock));
         getActiveRange().collapse(true);
 
-        // "If end block's firstChild is an inline node and start block's
-        // lastChild is a br, remove start block's lastChild from it."
-        if (isInlineNode(endBlock.firstChild)
-        && isHtmlElement(startBlock.lastChild, "br")) {
-            startBlock.removeChild(startBlock.lastChild);
-        }
-
-        // "Record the values of end block's children, and let values be the
-        // result."
-        var values = recordValues([].slice.call(endBlock.childNodes));
-
-        // "While end block has children, append the first child of end block
-        // to start block, preserving ranges."
-        while (endBlock.hasChildNodes()) {
-            movePreservingRanges(endBlock.firstChild, startBlock, -1);
-        }
-
-        // "While end block has no children, let parent be the parent of end
-        // block, then remove end block from parent, then set end block to
-        // parent."
-        while (!endBlock.hasChildNodes()) {
-            var parent_ = endBlock.parentNode;
-            parent_.removeChild(endBlock);
-            endBlock = parent_;
+        var values = [];
+        if (betweenItems) {
+            // Join the lists and keep the two surviving items distinct.
+            var list = endBlock.parentNode;
+            while (list.firstChild) movePreservingRanges(list.firstChild, startBlock.parentNode, -1);
+            list.remove();
+        } else {
+            if (isInlineNode(endBlock.firstChild) && isHtmlElement(startBlock.lastChild, "br")) {
+                startBlock.removeChild(startBlock.lastChild);
+            }
+            values = recordValues([].slice.call(endBlock.childNodes));
+            while (endBlock.firstChild) movePreservingRanges(endBlock.firstChild, startBlock, -1);
+            while (!endBlock.hasChildNodes()) {
+                var parent_ = endBlock.parentNode;
+                parent_.removeChild(endBlock);
+                endBlock = parent_;
+            }
         }
     }
 
@@ -5552,7 +5568,7 @@ function canonicalSpaceSequence(n, nonBreakingStart, nonBreakingEnd) {
     return buffer;
 }
 
-function canonicalizeWhitespace(node, offset, fixCollapsedSpace) {
+function canonicalizeWhitespace(node, offset, fixCollapsedSpace, editText) {
     if (fixCollapsedSpace === undefined) {
         // "an optional boolean argument fix collapsed space that defaults to
         // true"
@@ -5721,9 +5737,11 @@ function canonicalizeWhitespace(node, offset, fixCollapsedSpace) {
     // node follows a line break, and false otherwise. non-breaking end is true
     // if end offset is end node's length and end node precedes a line break,
     // and false otherwise."
+    // Keep the space next to the cut visible across formatting runs.
+    // The other end of the sequence retains its normal wrapping rules.
     var replacementWhitespace = canonicalSpaceSequence(length,
-        startOffset == 0 && followsLineBreak(startNode),
-        endOffset == getNodeLength(endNode) && precedesLineBreak(endNode));
+        (startOffset == 0 && followsLineBreak(startNode)) || (startNode == editText && startOffset == editText.length),
+        (endOffset == getNodeLength(endNode) && precedesLineBreak(endNode)) || (endNode == editText && !endOffset));
 
     // "While (start node, start offset) is before (end node, end offset):"
     while (getPosition(startNode, startOffset, endNode, endOffset) == "before") {
@@ -6425,6 +6443,110 @@ function justifySelection(alignment) {
 //@}
 ///// The delete command /////
 //@{
+function separateLists(left, right) {
+    if (!isHtmlElement(left, "li") || !isHtmlElement(right, "li")) return false;
+    var a = left.parentNode, b = right.parentNode;
+    return a != b && isHtmlElement(a, ["ol", "ul"]) && isHtmlElement(b, a.localName)
+        && isEditable(a) && isEditable(b) && !isAncestor(a, b) && !isAncestor(b, a);
+}
+
+// A paragraph separator can span several DOM siblings. Resolve both ends
+// before editing so neither the selection nor a list placeholder is placed
+// inside a noneditable subtree. The keyboard's beforeinput uses this too.
+function blockDeleteRange(range, back) {
+    var node = range.startContainer, offset = range.startOffset;
+    if (!range.collapsed || offset != (back ? 0 : getNodeLength(node))) return null;
+    var block = getBlockNodeOf(node);
+    if (!isEditable(block) || !inSameEditingHost(block, node) || isHtmlElement(block, ["td", "th", "table"])) return null;
+    while (node != block) {
+        if (back ? node.previousSibling : node.nextSibling) return null;
+        node = node.parentNode;
+    }
+
+    var host = getEditingHostOf(block);
+    var skipped = false;
+    while (node != host) {
+        var next = back ? node.previousSibling : node.nextSibling;
+        if (!next) {
+            node = node.parentNode;
+            if (isHtmlElement(node, ["td", "th", "table"])) return null;
+            continue;
+        }
+        node = next;
+        while (true) {
+            if (isHtmlElement(node, ["table", "td", "th", "hr", "br"])) return null;
+            if (isHtmlElement(node) && node.contentEditable == "false") {
+                skipped = true;
+                break;
+            }
+            if (!isEditable(node)) return null;
+            if (node.nodeType == Node.COMMENT_NODE || isCollapsedWhitespaceNode(node)) break;
+            if (!isBlockNode(node) || isAtomicEditChild(node)) return null;
+            var child = back ? node.lastChild : node.firstChild;
+            while (child && (child.nodeType == Node.COMMENT_NODE || isCollapsedWhitespaceNode(child))) {
+                child = back ? child.previousSibling : child.nextSibling;
+            }
+            if (!child) {
+                if (isHtmlElement(node, ["p", "div"]) && !node.offsetHeight) {
+                    skipped = true;
+                    break;
+                }
+                return null;
+            }
+            if (isBlockNode(child)) {
+                node = child;
+                continue;
+            }
+
+            // The upstream point is at the end of the last text run.
+            // The downstream point is at the start of its paragraph,
+            // outside the text's formatting elements.
+            var left = back ? node : block, right = back ? block : node;
+            if (!skipped && !separateLists(left, right)) return null;
+            var text = left;
+            while (text.lastChild && isInlineNode(text.lastChild)
+            && !isAtomicEditChild(text.lastChild) && isEditable(text.lastChild)) text = text.lastChild;
+            if (text.nodeType != Node.TEXT_NODE) return null;
+            return { startContainer: text, startOffset: text.length, endContainer: right, endOffset: 0 };
+        }
+    }
+    if (skipped) return { startContainer: range.startContainer, startOffset: offset,
+        endContainer: range.startContainer, endOffset: offset };
+    return null;
+}
+
+// A caret in a run of invisible spaces at the outer edge of the
+// editing host has no character to delete on that side.
+function atCollapsedEdge(range, back) {
+    var node = range.startContainer, offset = range.startOffset;
+    if (node.nodeType != Node.TEXT_NODE || !range.collapsed) return false;
+    var text = node.data, i = back ? offset - 1 : offset;
+    if (i < 0 || i >= text.length || !/[ \t\n]/.test(text[i])) return false;
+    var ws = getComputedStyle(node.parentNode).whiteSpace;
+    if (ws != "normal" && ws != "nowrap" && ws != "pre-line") return false;
+    for (; i >= 0 && i < text.length; i += back ? -1 : 1) {
+        if (!/[ \t]/.test(text[i]) && (ws == "pre-line" || text[i] != "\n")) return false;
+    }
+    while (isEditable(node)) {
+        if (back ? node.previousSibling : node.nextSibling) return false;
+        node = node.parentNode;
+    }
+    return isEditingHost(node);
+}
+
+function deleteAcrossBlocks(back) {
+    var range = getActiveRange();
+    if (atCollapsedEdge(range, back)) return true;
+    var points = blockDeleteRange(range, back);
+    if (!points) return false;
+    if (points.startContainer != points.endContainer) {
+        range.setStart(points.startContainer, points.startOffset);
+        range.setEnd(points.endContainer, points.endOffset);
+        deleteSelection();
+    }
+    return true;
+}
+
 // A control or a noneditable subtree is one unit of its outer editor.
 // Selecting it first lets ordinary deletion preserve ranges and wrappers.
 function deleteAtomicChild(parent, index) {
@@ -6445,6 +6567,8 @@ commands["delete"] = {
             deleteSelection();
             return true;
         }
+
+        if (deleteAcrossBlocks(true)) return true;
 
         // "Canonicalize whitespace at the active range's start."
         canonicalizeWhitespace(getActiveRange().startContainer, getActiveRange().startOffset);
@@ -6723,7 +6847,7 @@ commands["delete"] = {
         // offset is not zero:"
         if (isHtmlElement(startNode.childNodes[startOffset], ["li", "dt", "dd"])
         && isInlineNode(startNode.childNodes[startOffset].firstChild)
-        && startOffset != 0) {
+        && startOffset != 0 && isEditable(startNode.childNodes[startOffset - 1])) {
             // "Let previous item be the child of start node with index start
             // offset minus one."
             var previousItem = startNode.childNodes[startOffset - 1];
@@ -6747,7 +6871,8 @@ commands["delete"] = {
         // "If start node's child with index start offset is an li or dt or dd,
         // and that child's previousSibling is also an li or dt or dd:"
         if (isHtmlElement(startNode.childNodes[startOffset], ["li", "dt", "dd"])
-        && isHtmlElement(startNode.childNodes[startOffset].previousSibling, ["li", "dt", "dd"])) {
+        && isHtmlElement(startNode.childNodes[startOffset].previousSibling, ["li", "dt", "dd"])
+        && isEditable(startNode.childNodes[startOffset - 1])) {
             // "Call cloneRange() on the active range, and let original range
             // be the result."
             //
@@ -7047,6 +7172,8 @@ commands.forwarddelete = {
             deleteSelection();
             return true;
         }
+
+        if (deleteAcrossBlocks(false)) return true;
 
         // "Canonicalize whitespace at the active range's start."
         canonicalizeWhitespace(getActiveRange().startContainer, getActiveRange().startOffset);
@@ -8421,6 +8548,11 @@ commands.inserttext = {
             offset = 0;
         }
 
+        if (node.nodeType == Node.TEXT_NODE && offset == node.length && node.data[offset - 1] == "\n"
+        && isHtmlElement(node.nextSibling, "br") && isEditable(node.nextSibling) && !node.nextSibling.nextSibling
+        && preservesNewlines(node)) {
+            node.nextSibling.remove();
+        }
         // Typing replaces a single preserved newline holding an empty
         // block open. A break following real text still ends the line.
         if (node.nodeType == Node.TEXT_NODE && node.data[offset] == "\n") {
@@ -8430,7 +8562,7 @@ commands.inserttext = {
                 offset = spaces;
             } else if (!offset && node.length == 1 && !node.previousSibling && !node.nextSibling
             && isBlockNode(node.parentNode)
-            && ["pre", "pre-line", "pre-wrap", "break-spaces"].indexOf(getComputedStyle(node.parentNode).whiteSpace) != -1) {
+            && preservesNewlines(node)) {
                 node.deleteData(0, 1);
             }
         }
@@ -9095,4 +9227,4 @@ commandNames.forEach(function(command) {
 //@}
 
 
-return { execCommand: myExecCommand, queryCommandEnabled: myQueryCommandEnabled, queryCommandIndeterm: myQueryCommandIndeterm, queryCommandState: myQueryCommandState, queryCommandSupported: myQueryCommandSupported, queryCommandValue: myQueryCommandValue };
+return { blockDeleteRange: blockDeleteRange, execCommand: myExecCommand, queryCommandEnabled: myQueryCommandEnabled, queryCommandIndeterm: myQueryCommandIndeterm, queryCommandState: myQueryCommandState, queryCommandSupported: myQueryCommandSupported, queryCommandValue: myQueryCommandValue };

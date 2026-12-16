@@ -816,6 +816,10 @@ const computeDeleteTargetRange = (host, r, back, word) => {
       return new G.StaticRange({ startContainer: c, startOffset, endContainer: c, endOffset });
     }
   }
+  if (!word) {
+    const join = commands().blockDeleteRange(r, back);
+    if (join) return new G.StaticRange(join);
+  }
   const saved = r.cloneRange();
   try {
     theSelection.modify('extend', back ? 'backward' : 'forward', word ? 'word' : 'character');

@@ -85,6 +85,50 @@ async function check(browser) {
         }
       }
     }
+    // A block boundary can span several siblings. Check what the editor
+    // sees before deletion and where the next character will be inserted.
+    for (const html of [
+      '<p>abc</p><ul contenteditable="false"><li>def</li></ul><p>ghi</p>',
+      '<p>abc</p><ul><li contenteditable="false">def</li><li>ghi</li></ul>',
+      '<ul><li>abc</li><li contenteditable="false">def</li><li>ghi</li></ul>',
+      '<ul><li>abc</li><li contenteditable="false">def</li></ul><p>ghi</p>',
+      '<ul><li>abc</li></ul><p contenteditable="false">def</p><ul><li>ghi</li></ul>',
+      '<div><div><p>abc</p></div></div><div></div><div><div>ghi</div></div>',
+      '<p><i>abc</i></p><ol contenteditable="false"><li>def</li></ol><p><b>ghi</b></p>',
+    ]) {
+      for (const key of ['Delete', 'Backspace']) {
+        for (const cancel of [true, false]) {
+          await page.evaluate(({ html, key, cancel }) => {
+            const field = document.querySelector('#editor');
+            field.innerHTML = html;
+            field.focus();
+            const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+            const back = key === 'Backspace';
+            while (walker.nextNode().data !== (back ? 'ghi' : 'abc')) {}
+            getSelection().collapse(walker.currentNode, back ? 0 : walker.currentNode.length);
+            window.before = null;
+            field.onbeforeinput = event => {
+              if (cancel) event.preventDefault();
+              const point = (node, offset) => [node.nodeName, node.textContent, offset];
+              window.before = [event.inputType, event.getTargetRanges().map(r => [
+                point(r.startContainer, r.startOffset), point(r.endContainer, r.endOffset),
+              ])];
+            };
+          }, { html, key, cancel });
+          await page.keyboard.press(key);
+          const state = await page.evaluate(() => {
+            const field = document.querySelector('#editor');
+            const sel = getSelection();
+            const result = [window.before, field.innerHTML, sel.anchorNode.parentNode.localName,
+              sel.anchorNode.nodeName, sel.anchorOffset];
+            field.onbeforeinput = null;
+            document.execCommand('insertText', false, 'Z');
+            return [...result, field.innerHTML];
+          });
+          results.push({ html, key, cancel, state });
+        }
+      }
+    }
     // Same-size replacement text, soft and hard breaks, width and type
     // changes must invalidate the wrapped rows used for caret placement.
     await page.setContent('<textarea style="padding:0;border:0;height:40px;font:16px/20px monospace"></textarea>');
@@ -144,6 +188,17 @@ async function check(browser) {
         const selected = sel.toString();
         const typed = document.execCommand('insertText', false, 'Z');
         rows.push({ label, command, ok, selected, typed, html: field.innerHTML });
+      }
+      for (const ws of ['pre', 'pre-wrap', 'pre-line', 'break-spaces']) {
+        for (const command of ['delete', 'forwardDelete']) {
+          field.innerHTML = '<div style="white-space:' + ws + '">foo\nb</div>';
+          sel.collapse(field.firstChild.firstChild, command === 'delete' ? 5 : 4);
+          const ok = document.execCommand(command);
+          const deleted = field.innerHTML;
+          const caret = [sel.anchorNode.nodeName, sel.anchorOffset];
+          document.execCommand('insertText', false, 'Z');
+          rows.push({ ws, command, ok, deleted, caret, html: field.innerHTML });
+        }
       }
       for (const prefix of ['', '<img>']) {
         for (const command of ['delete', 'forwardDelete', 'insertParagraph', 'insertLineBreak', 'insertText']) {
