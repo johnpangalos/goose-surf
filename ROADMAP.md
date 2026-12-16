@@ -1289,6 +1289,23 @@ longer diagnostic timeout it finished in 19.97 seconds on `d45d397` and
 21.75 seconds on `c930beb`. Those single trials do not establish a speed
 change. The timeout remains in the first-run result.
 
+In a separate run under heavy load, the three streaming compression
+calls took 26.42 seconds in total. Only 0.37 seconds elapsed inside the
+page callbacks, including compression, decompression and cancellation.
+To isolate the cost of transferring data, we sent a plain array of
+131,072 byte values to an identity function and checked every returned
+value. Median round trips over three trials were
+
+| Browser | Playwright `page.evaluate` | CDP `Runtime.callFunctionOn` by value |
+| --- | ---: | ---: |
+| Goose Surf `c930beb` | 4,912 ms | 401 ms |
+| Chromium 159 | 2,834 ms | 120 ms |
+
+These paths use different serializers. The next step is to profile
+numeric array serialization in the engine and the Playwright client
+separately. The original feature check still uses Playwright and its
+15-second limit.
+
 ### Follow-up on alpha 2 platform failures
 
 The [113 selected URLs](docs/platform-gap-checks.tsv) all missed in
