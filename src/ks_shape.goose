@@ -162,6 +162,20 @@ fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i6
             if e >= 0 { let eg, en = emoji_glyph(es, e, at, n); if eg > 0 { return e, eg, en, -1; } }
         }
     }
+    // Prefer a canonically composed glyph for a base and combining
+    // accents when the selected font has it. Keep the original text
+    // and its UTF-16 offsets, including when a second mark composes.
+    if at + used < end && es.ltext[at + used] >= 0x300 && es.ltext[at + used] <= 0x36F {
+        let base = face_for(es, face, c);
+        while at + used < end {
+            let mark = es.ltext[at + used] as i64;
+            if mark < 0x300 || mark > 0x36F { break; }
+            let pair = norm_pair(c, mark);
+            if pair < 0 || face_for(es, face, pair) != base || face_gid(es, base, pair) == 0 { break; }
+            c = pair;
+            used += 1;
+        }
+    }
     let shown = face_for(es, face, c);
     var g = face_gid(es, shown, c);
     if g == 0 && can_make_space(es, shown, c) { return shown, face_gid(es, shown, 32), used, c; }

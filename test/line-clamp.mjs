@@ -63,6 +63,47 @@ async function checkMarker(browser) {
   } finally { await page.close(); }
 }
 
+// Canonically equivalent strings should occupy the same space and paint
+// the same ink. Ranges must still count the author's original code units.
+async function checkAccents(browser) {
+  const page = await browser.newPage({viewport:{width:320,height:90}});
+  try {
+    await page.setContent(`<!doctype html><style>
+      body {margin:0}
+      div {font:28px/40px monospace; white-space:nowrap; padding:0 8px}
+    </style><div></div><div dir="rtl"></div>`);
+    const render = async value => {
+      const extents = await page.evaluate(value => {
+        return [...document.querySelectorAll('div')].map(box => {
+          box.textContent = value;
+          const range = document.createRange();
+          range.selectNodeContents(box.firstChild);
+          return [range.endOffset, range.getBoundingClientRect().width];
+        });
+      }, value);
+      return {extents, pixels:await page.screenshot()};
+    };
+    for (const letter of ['é','ä','ñ','Å','ỳ','ü','ê','ç']) {
+      const plain = await render(letter.repeat(4));
+      const split = await render(letter.normalize('NFD').repeat(4));
+      for (const i of [0,1]) {
+        assert.equal(plain.extents[i][0], 4);
+        assert.equal(split.extents[i][0], 8);
+        assert.equal(plain.extents[i][1], split.extents[i][1], letter);
+      }
+      assert(plain.pixels.equals(split.pixels), 'Accent placement for ' + letter);
+      const unaccented = await render(letter.normalize('NFD')[0].repeat(4));
+      assert(!split.pixels.equals(unaccented.pixels), 'Missing accent for ' + letter);
+    }
+    // At 4.5ch there is room for three characters and the ellipsis.
+    // Check both inline directions against a manually shortened line.
+    await page.addStyleTag({content:'div {width:4.5ch; padding:0; overflow:hidden; text-overflow:ellipsis}'});
+    const clipped = await render('e\u0301'.repeat(7));
+    const shortened = await render('ééé…');
+    assert(clipped.pixels.equals(shortened.pixels), 'Ellipsis must follow three complete characters');
+  } finally { await page.close(); }
+}
+
 const host = spawn(process.env.KS_HOST || 'out/ks-serve', ['--port','0'], {stdio:['ignore','pipe','inherit']});
 let goose, chrome;
 try {
@@ -79,6 +120,9 @@ try {
   assert.equal(expected[0][5], 80, 'The hidden fifth line must keep its position');
   assert.deepEqual(actual, expected);
   console.log('All 11 legacy clamp states match Chromium in style, visible height, scroll height, sibling position and text ranges');
+  await checkAccents(chrome);
+  await checkAccents(goose);
+  console.log('Both browsers preserve DOM offsets and match composed and decomposed ink for eight accents in both directions');
   await checkMarker(goose);
   console.log('The block ellipsis preserves a combining accent');
 } finally {

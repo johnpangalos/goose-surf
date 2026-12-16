@@ -688,7 +688,8 @@ struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64
 struct LineClamp {
     left: i64 = -1, root: i64 = -1, box: i64 = -1, over: bool = false,
     f0: i64 = 0, f1: i64 = 0, x: f64 = 0.0,
-    bottom: f64 = -1.0, dots: i64 = 0, shift: f64 = 0.0
+    bottom: f64 = -1.0, dots: i64 = 0, shift: f64 = 0.0,
+    rtl: bool = false, room: f64 = 0.0, overflow: i64 = -1
 }
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 // Print-only data, indexed by layout box while composing a PDF.
