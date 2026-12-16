@@ -25,7 +25,7 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `cbb87a4` passed **2,764 of 2,808** selected web
+The source build at `abba8c7` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
 `263fab3`. Four files started passing since `7795303` and none stopped
 passing. The [case list](docs/rendering-checks.tsv) maps each
@@ -125,7 +125,7 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `cbb87a4` each passed all 292 Playwright
+The native and Node hosts at `abba8c7` each passed all 292 Playwright
 feature checks. All 28 rendering
 suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
@@ -268,16 +268,16 @@ after changing `currentTranslate` and `currentScale`. Painting stops at
 16 nested HTML contexts. The layout belongs to the source element, so
 multiple uses of one SVG at different viewport sizes may still disagree.
 
-**Compositing and geometry** improved from **134 to 191 of 202** distinct
+**Compositing and geometry** improved from **134 to 192 of 202** distinct
 files across the 29 above and [two more selections](docs/compositing-checks.tsv).
 Two files occur in both the HTML and blend selections. Only
 `mask-valid.sub.html` also appears in the main rendering suite.
 
-| Selection | `263fab3` | `bf09309` | `53d234b` | `7c82fbd` | `cbb87a4` | Chromium 159 |
-|---|---:|---:|---:|---:|---:|---:|
-| HTML inside SVG | 10/29 | 28/29 | 28/29 | 28/29 | 28/29 | 25/29 |
-| Blending and isolation | 51/63 | 62/63 | 62/63 | 62/63 | 62/63 | 40/63 |
-| Related masks, compositing and SVG APIs | 74/112 | 95/112 | 98/112 | 101/112 | 102/112 | 98/112 |
+| Selection | `263fab3` | `bf09309` | `53d234b` | `7c82fbd` | `cbb87a4` | `abba8c7` | Chromium 159 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| HTML inside SVG | 10/29 | 28/29 | 28/29 | 28/29 | 28/29 | 28/29 | 25/29 |
+| Blending and isolation | 51/63 | 62/63 | 62/63 | 62/63 | 62/63 | 62/63 | 40/63 |
+| Related masks, compositing and SVG APIs | 74/112 | 95/112 | 98/112 | 101/112 | 102/112 | 103/112 | 98/112 |
 
 Goose clips each shape before combining it with its siblings. SVG lengths
 keep their fractional precision until they reach device coordinates.
@@ -296,11 +296,11 @@ combines SVG masks and CSS images on the same shape. CSS image tiles use
 nearest-neighbor sampling with a limit of 3,072 pixels on the longer side.
 
 - [Video blending](https://github.com/mewhhaha/goose-surf/issues/73)
-  is the only file that passes in Chromium alone. The fixture and its negative reference both
-  request an autoplaying MP4. In a separate loopback check after 500 ms,
-  Chromium was paused at time zero with a decoded 480 × 352 frame.
-  At (30, 90) the test was blue and the reference was white. Goose
-  reported ready state 0 and showed the yellow background in both.
+  passes with the optional OpenH264 module at `abba8c7`. Goose now
+  passes all 163 files that Chromium 159 passed in this selection.
+  Both browsers paused the autoplaying clip at time zero with a decoded
+  480 × 352 frame. At (30, 90) both showed blue in the blended case
+  and white in the reference. Goose previously showed yellow in both.
 - Seven files fail in both browsers. For `display-none-mask.html`,
   each browser differs from the reference at 80,000 pixels. Goose
   and Chromium produced identical 800 × 600 RGB images on the test
@@ -319,19 +319,34 @@ check covers PNG and SVG sources. Both browsers agree on those checks.
 Chromium still fails other assertions in `SVGGraphicsElement.getBBox-03.html`
 about shapes with negative sizes.
 
-The smallest useful step for video is to decode and paint the first
-frame of a local MP4. That could resolve one of the 202 files. The
-timed text fixture in `TextTrack/activeCues.html` needs a playback
-clock and cue updates as well. Both fixtures use H.264 Constrained
-Baseline. On the benchmark machine, OpenH264 would add 1.62 MiB of
-linked libraries beyond the current services, but would still require
-an MP4 reader and color conversion. The system FFmpeg libraries for
-MP4, decoding and scaling would add 131.83 MiB including dependencies.
-These estimates use file sizes from `ldd` on this machine. Neither
-option is included in the measured runtime.
+**Local video and timed text** passed **42 of 43** [media and WebVTT
+files](docs/media-checks.tsv), up from 41. Chromium 159 passed 38.
+These 43 files are separate from the video blend check. Goose now
+updates the same active cue list as playback advances and as scripts
+add cues. The remaining `canPlayType.html` file still counts as a
+failure. Goose passed 23 assertions and lacked 37 optional codec
+preconditions. Chromium passed 54, lacked five preconditions and
+failed one 3GPP assertion. Its active cue and cue list tests timed out.
+
+The [local playback check](test/video-playback.mjs) uses a worker import
+and a real WebVTT response. Both browsers fell back from a truncated
+source, advanced the clock, fired cue events, displayed the green frame
+at 15 seconds and reproduced the initial blue frame after seeking back.
+Both reached the end and rejected invalid data. The packed Goose runtime
+also reported no support after the optional module was removed.
+
+The [Baseline AVC reader](docs/native.md#local-video) grew the installed
+runtime by 22,216 bytes over `cbb87a4`. OpenH264 added 1.62 MiB of
+linked libraries. A streaming demuxer with audio and presentation
+timestamps could support longer clips and reordered frames. That
+requires buffering, synchronization and additional codecs. On this
+machine the system FFmpeg decoder, demuxer and scaling libraries would
+add an estimated 131.83 MiB including dependencies. They are outside the
+measured runtime. [Issue 73](https://github.com/mewhhaha/goose-surf/issues/73)
+tracks the remaining media work.
 
 **SVG path animation** passed all 30 [path files](docs/svg-path-checks.tsv)
-in Goose at `7c82fbd` and Chromium 159. The previous 29 passes at `53d234b`
+in Goose at `7c82fbd` and `abba8c7`, and in Chromium 159. The previous 29 passes at `53d234b`
 overstated coverage. The test helper compared two computed paths that
 could both read as `none`. Exposing path data before adding animation
 reduced that count to 9. The [animation engine](https://github.com/mewhhaha/goose-surf/issues/58)
@@ -341,9 +356,9 @@ switches between incompatible paths at the halfway point. The
 three times and after seeking back to zero. `svgPaintCascade` checks
 a gradient override, combined masks and a CSS rule that hides a path.
 
-The same list includes 12 related files. Goose went from 3 to 8 passes
-and Chromium passed 9. Both missed three `white-space` presentation
-attribute tests. Video accounts for the fourth Goose miss. Four path
+The same list includes 12 related files. Video blending brought Goose
+from 8 to 9 passes, matching Chromium. Both missed three `white-space`
+presentation attribute tests. Four path
 files overlap the 206 animation tests and four related files overlap
 the 202 compositing tests. None overlap the 2,808-file suite.
 
@@ -351,7 +366,7 @@ To reproduce a selection with the pinned WPT checkout, set `CHROMIUM`
 to the Chromium executable. The default runs the animation selection.
 For a different selection set `CASES` to `docs/svg-paint-checks.tsv`,
 `docs/svg-resource-checks.tsv`, `docs/svg-foreign-object-checks.tsv`,
-`docs/compositing-checks.tsv` or `docs/svg-path-checks.tsv`.
+`docs/compositing-checks.tsv`, `docs/media-checks.tsv` or `docs/svg-path-checks.tsv`.
 
 ```sh
 python3 -c 'import csv,json,sys
@@ -423,6 +438,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `7795303` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `53d234b` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `cbb87a4` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `abba8c7` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -923,7 +939,9 @@ lacked a playback worker script in both browsers.
 A separate run at `9610324` checked actual viewport changes. At
 1366 × 840, 1024 × 768 and 1366 × 840 again, the pages stayed complete
 and retained all 20 results and 90 categories. These checks cover
-recorded pages. Playback, sign-in and live browsing remain unverified.
+recorded pages. The [local playback check](test/video-playback.mjs)
+at `abba8c7` exercises a complete worker import with local test media.
+Site playback, sign-in and live browsing remain unverified.
 
 ### Resize notifications
 
@@ -1296,8 +1314,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `cbb87a4` the scripted 500-row page took **19.66 ms** and
-**25.06 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `abba8c7` the scripted 500-row page took **20.28 ms** and
+**25.82 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1373,13 +1391,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `cbb87a4` was measured on 2026-12-16.
+Goose Surf `abba8c7` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 14.4 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 14.6 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.05 | 19.31 ms | 5.82 ms | 30.15 MiB |
+| Goose Surf | 179 | 60.06 | 18.70 ms | 4.52 ms | 30.09 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1415,16 +1433,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `cbb87a4` includes the engine, native host,
+for each browser. Goose Surf `abba8c7` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 12.96 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.11 | 298.49 | 275.45 |
-| With service libraries too | 82.64 | 298.49 | 275.45 |
+| Browser runtime | 12.98 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.13 | 298.49 | 275.45 |
+| With service libraries too | 84.27 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

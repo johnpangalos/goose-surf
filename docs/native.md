@@ -16,6 +16,7 @@ fonts, with a 40 MB limit on expanded tables. `KS_BROTLI=0` disables
 WOFF2 decoding in the page process. The host still needs libbrotlidec
 for HTTP responses.
 
+Install the OpenH264 development files for [local video](#local-video).
 To build the optional [WebGL 2 renderer](#software-webgl), install EGL and GLES
 development files and Mesa's software driver. Run from the repository root.
 
@@ -337,6 +338,36 @@ intercept arbitrary cross-origin requests. A network response with
 `Clear-Site-Data: "storage"` on a trusted origin clears service workers and
 local storage. Other storage types are outside that implementation.
 The [loading policy](loading-policy.md) applies to workers as well as pages.
+
+## Local video
+
+The build looks for `openh264` via pkg-config. Set `KS_VIDEO=1` to
+require the development files or `KS_VIDEO=0` to omit the module.
+The engine resolves `ks-modules/video.so` beside its executable at startup.
+The module needs the matching system OpenH264 library. A missing module
+or library leaves `canPlayType('video/mp4')` empty. The page starts
+decoding only after process confinement. Both hosts use the same engine.
+
+[The media element](../src/web/3-m-video.js) chooses sources and reads a
+bounded response into memory. For non-fragmented MP4 with Baseline AVC,
+it indexes sample times, byte ranges and sync samples. It passes one
+access unit at a time to the [decoder](../src/native/video.c). The page
+clock drives frame selection and active WebVTT cues. A seek can replay
+up to 600 earlier samples without converting each one to RGB. Four
+decoder slots per process are shared across videos. Pausing releases
+a slot and the last image remains visible.
+
+Use short local clips up to 16 MiB, 36,000 frames, 2,048 pixels per
+axis and 4 MiB per access unit. The reader needs 32-bit chunk offsets
+and decode-order samples. Conversion assumes limited-range BT.601.
+Playback is silent. The media element does not implement audio
+decoding, streaming, reordered frames or visible caption layout.
+
+With the pinned WPT checkout and the test dependencies installed, run
+`node test/video-playback.mjs`. Set `CHROMIUM` to repeat the checks
+in Chromium. For builds without the module, run
+`node test/video-playback.mjs --no-video` to check unsupported sources.
+See the [media results](media-checks.tsv) for both browsers.
 
 ## Software WebGL
 
