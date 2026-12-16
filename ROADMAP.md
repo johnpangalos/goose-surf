@@ -25,9 +25,9 @@ KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-fea
 
 ## Rendering and JavaScript after alpha 2
 
-The source build at `abba8c7` passed **2,764 of 2,808** selected web
+The source build at `18d3aaa` passed **2,764 of 2,808** selected web
 platform tests on the Node host. Every file kept its result from
-`263fab3`. Four files started passing since `7795303` and none stopped
+`abba8c7`. Four files started passing since `7795303` and none stopped
 passing. The [case list](docs/rendering-checks.tsv) maps each
 remaining case to its GitHub issue.
 
@@ -125,7 +125,7 @@ The default style check went from 36 to 33 failed assertions. The
 315-file check of CSS variables, overflow, widgets, select elements
 and form controls kept all 312 previous passes.
 
-The native and Node hosts at `abba8c7` each passed all 292 Playwright
+The native and Node hosts at `18d3aaa` each passed all 293 Playwright
 feature checks. All 28 rendering
 suites passed against Chromium at `a4f3296`. The expanded Grid suite passed
 all 42 fixtures at `5957372`. The [paired JavaScript trials](docs/benchmarks.md#javascript-interpreter-comparison)
@@ -424,6 +424,49 @@ ONCE=1 WORKERS=5 TIMEOUT=31000 CHROMIUM=/path/to/chrome-headless-shell \
   $(tail -n +2 docs/rendering-checks.tsv | cut -f1)
 ```
 
+### Smooth scrolling
+
+On the [scroll selection](docs/smooth-scroll-checks.tsv) Goose went from
+**25 to 39 of 39** URLs on the Node host. Both hosts at `18d3aaa` passed
+**303 of 303** assertions. Chromium 159 passed 301. Its two misses were
+an unresolved promise after iframe removal and a Left key that failed
+to interrupt a vertical scroll at the horizontal boundary.
+
+[Scroll requests](https://github.com/mewhhaha/goose-surf/issues/42) now
+advance before animation frame callbacks. A new request resolves the
+previous promise with `interrupted: true`. Repeating a destination keeps
+the animation clock running. For [nested scrollIntoView](https://github.com/mewhhaha/goose-surf/issues/41),
+outer scrollports aim at the target's projected position once inner
+scrolls finish. The curve approximates Chromium at 60 Hz. A busy page
+can delay frames because scrolling shares the page's script thread.
+
+The selection covers 18 CSSOM View files and 21 declared `?include=`
+variants of three scrollend files. One of the 39 URLs also appears in
+the pinned 151-file scrolling selection. That run stayed at **142 passes,
+6 failures and 3 timeouts** on Node. Both browsers failed the three bare
+scrollend URLs when all their variants ran in a single document. These
+results remain in the pinned totals.
+
+The `smoothScrolling` Playwright check runs two scrollers concurrently
+and interrupts one while the other keeps moving. Playwright's own
+scroll and mouse wheel selection passed 19 cases on the native host
+and skipped one involving `display: contents`. The ten overflow fixtures
+matched Chromium in geometry and every viewport pixel.
+
+Use `CASES=docs/smooth-scroll-checks.tsv` in the selection script
+above with five workers. Add this Node run inside the same subshell
+for the third column. The second command repeats the pinned selection.
+
+```sh
+KS_HOST= RESULTS=out/scroll-node.json node test/wpt-suite.mjs --list
+(
+  unset TESTS
+  KS_HOST= RESULTS=out/scroll-pinned.json node test/wpt-suite.mjs --list \
+    /css/cssom-view/ /dom/events/scrolling/ /css/css-scroll-snap/ \
+    /css/css-scroll-anchoring/ /css/scroll-animations/
+)
+```
+
 ### Printed pages
 
 The screenshot runner switches to print media and captures one viewport.
@@ -439,6 +482,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `53d234b` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `cbb87a4` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `abba8c7` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `18d3aaa` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -572,6 +616,46 @@ Backspace and Delete to the pinned nested-list fixture. Both hosts
 kept the inner ordered list nested. Chromium moved its item into the
 previous ordered list and left an empty outer item. All three restored
 the original markup on undo.
+
+### Follow-up on alpha 2 platform failures
+
+The [113 selected URLs](docs/platform-gap-checks.tsv) all missed in
+alpha 2. At `abba8c7` the Node host passed 13 and Chromium 159 passed
+26. Six passed in both, seven only in Goose and 20 only in Chromium.
+Both missed the other 80. The largest group among those 20 is eight
+permission element tests, including six that check CSS restrictions.
+Nine of the 113 also appear in the rendering suite.
+
+Twelve script tests declared only worker globals. Their window URLs
+timed out in both browsers. The [26 declared worker variants](docs/worker-script-checks.tsv)
+passed all **56 assertions** in both browsers, covering classic and module
+workers, dynamic imports, microtask ordering and `import.meta`.
+We count those [module checks](https://github.com/mewhhaha/goose-surf/issues/77)
+separately and keep all 12 window timeouts in the original results.
+
+Use the pinned WPT checkout and set `CHROMIUM` to the reference executable.
+The four service worker variants use loopback and one worker.
+
+```sh
+(
+export KS_HOST= ONCE=1 VERIFY_MANIFEST=1 WPT_HOST=web-platform.test
+for set in platform-gap named loopback; do
+  case $set in
+    platform-gap) file=docs/platform-gap-checks.tsv; WORKERS=4; TIMEOUT=31000 ;;
+    named) file=docs/worker-script-checks.tsv; WORKERS=5; TIMEOUT=12500 ;;
+    loopback) file=docs/worker-script-checks.tsv; WPT_HOST=127.0.0.1; WORKERS=1; TIMEOUT=12500 ;;
+  esac
+  export WORKERS TIMEOUT WPT_HOST TESTS="out/$set-tests.json"
+  python3 -c 'import csv,json,sys
+with open(sys.argv[1]) as f:
+    rows = csv.DictReader(f, delimiter="\t")
+    print(json.dumps([r["path"] for r in rows if r.get("host", "platform-gap") == sys.argv[2]]))' \
+    "$file" "$set" > "$TESTS"
+  RESULTS="out/$set-node.json" node test/wpt-suite.mjs --list
+  RESULTS="out/$set-reference.json" node test/wpt-suite.mjs --list --chromium
+done
+)
+```
 
 ### Browser API checks after alpha 2
 
@@ -1314,8 +1398,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `abba8c7` the scripted 500-row page took **20.28 ms** and
-**25.82 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `18d3aaa` the scripted 500-row page took **20.07 ms** and
+**25.74 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -1391,13 +1475,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `abba8c7` was measured on 2026-12-16.
+Goose Surf `18d3aaa` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 14.6 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 12.9 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.70 ms | 4.52 ms | 30.09 MiB |
+| Goose Surf | 179 | 60.09 | 18.63 ms | 5.17 ms | 30.59 MiB |
 | Chromium 159 | 179 | 60.14 | 24.88 ms | 5.41 ms | 182.20 MiB |
 | Kitesurf | 180 | 62.48 | 21.72 ms | 6.55 ms | 638.14 MiB |
 
@@ -1433,7 +1517,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `abba8c7` includes the engine, native host,
+for each browser. Goose Surf `18d3aaa` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
