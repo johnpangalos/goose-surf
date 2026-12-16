@@ -218,10 +218,16 @@ const videoFrames = (() => {
           const cx = Math.floor(x/dx)*group, cy = Math.floor(y/dy);
           const ui = u.offset + cy*u.stride + cx;
           const vi = v ? v.offset + cy*v.stride + cx : ui+1;
-          const yy = (sample(row+x*unit)-black)*ys;
-          red = yy + 2*(1-kr)*(sample(vi)-mid)*cs;
-          blue = yy + 2*(1-kb)*(sample(ui)-mid)*cs;
-          green = (yy - kr*red - kb*blue)/(1-kr-kb);
+          if (s.identity) {
+            red = sample(vi)*ys;
+            green = sample(row+x*unit)*ys;
+            blue = sample(ui)*ys;
+          } else {
+            const yy = (sample(row+x*unit)-black)*ys;
+            red = yy + 2*(1-kr)*(sample(vi)-mid)*cs;
+            blue = yy + 2*(1-kb)*(sample(ui)-mid)*cs;
+            green = (yy - kr*red - kb*blue)/(1-kr-kb);
+          }
           if (src.alpha) a = sample(alpha.offset+y*alpha.stride+x*unit)*255/max;
         }
         if (outputColor) [red,green,blue] = outputColor(red,green,blue);
@@ -234,12 +240,29 @@ const videoFrames = (() => {
   };
   const displayW = s => s.rotation % 180 ? s.dh : s.dw;
   const displayH = s => s.rotation % 180 ? s.dw : s.dh;
-  const source = image => {
-    const s = open(image);
+  const source = (image,ignoreOrientation = false) => {
+    const original = open(image);
+    const s = ignoreOrientation && (original.rotation || original.flip) ?
+      {...original,rotation:0,flip:false,picture:null} : original;
     if (s.picture) return s.picture;
     const {width,height} = s.rect;
     const w = displayW(s), h = displayH(s);
     if (width*height > ROOM || w*h > ROOM) fail('InvalidStateError','Frame exceeds canvas limits');
+    const pixels = {}, id = $.bitmap(w,h,undefined,pixels);
+    // Packed frames can go straight to the display bitmap. Crops,
+    // rescaling, alpha planes and NV12 still use the general copy path.
+    const fmt = info(s.format);
+    if (width === s.w && height === s.h && width === s.dw && height === s.dh &&
+        (fmt.rgb || (!fmt.alpha && s.format !== 'NV12'))) {
+      const packed = layout(s.format,width,height);
+      const kind = fmt.rgb ? (fmt.blue ? 2 : 1) + (fmt.alpha ? 0 : 2) : 0;
+      const [dx,dy] = fmt.planes[1] || [1,1];
+      const m = s.color.matrix;
+      const matrix = s.identity ? 0 : m === 'bt2020-ncl' ? 9 : m === 'bt470bg' || m === 'smpte170m' ? 6 : 1;
+      if (s.slots.every((slot,i) => slot.offset === packed.slots[i].offset && slot.stride === packed.slots[i].stride) &&
+          $.frameDisplay(id,s.bytes,[width,height,s.rotation/90,+s.flip,kind,fmt.depth || 8,dx,dy,matrix,+s.color.fullRange]))
+        return s.picture = {id,w,h,pixels,clean:true,space:'srgb'};
+    }
     const rgba = new Uint32Array(width*height);
     copy(s,plan(s,{format:'RGBA'}),rgba.buffer,0);
     let shown = rgba;
@@ -252,7 +275,6 @@ const videoFrames = (() => {
         shown[y*w+x] = rgba[Math.floor(sy*height)*width+Math.floor(sx*width)];
       }
     }
-    const pixels = {}, id = $.bitmap(w,h,undefined,pixels);
     $.putPixels(id,shown.buffer,w,[0,0,0,0,w,h]);
     return s.picture = {id,w,h,pixels,clean:true,space:'srgb'};
   };

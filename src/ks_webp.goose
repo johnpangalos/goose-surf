@@ -773,7 +773,7 @@ fn vp_hue(es: const Es&, base: i64, stride: i64, x: i64, y: i64, cw: i64, ch: i6
 fn vp_level(v: i64) -> i64 { if v < 0 { return 0; } return min(255, v >> 6); }
 
 // ------------------------------------------------------------ the file
-fn webp_decode(es: Es&, reuse: i64) -> i64 {
+fn webp_decode(es: Es&, reuse: i64, planar: bool) -> i64 {
     let end = es.isrc.len;
     if end < 30 || !src_is(es, 8, "WEBP") { return -1; }
     var w: i64 = 0;
@@ -868,6 +868,21 @@ fn webp_decode(es: Es&, reuse: i64) -> i64 {
         let a = if ap >= 0 { es.wpix[ap + y * fw + x] } else { 255 };
         put_px(es, to, vp_level(l + ((v * 26149) >> 8) - 14234), vp_level(l - ((u * 6419) >> 8) - ((v * 13320) >> 8) + 8708), vp_level(l + ((u * 33050) >> 8) - 17685), a);
     } }
+    if planar {
+        es.itmp.clear();
+        if !lossless && ap < 0 && fw == w && fh == h && ox == 0 && oy == 0 {
+            for y in h {
+                let i = fr.y + y * fr.ys;
+                es.itmp.append(es.ypix[i..i + w]);
+            }
+            for start in [fr.u, fr.v] {
+                for y in ch {
+                    let i = start + y * fr.uvs;
+                    es.itmp.append(es.ypix[i..i + cw]);
+                }
+            }
+        }
+    }
     wl_begin(es);
     es.ypix.clear();
     return id;

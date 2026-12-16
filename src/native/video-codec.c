@@ -311,21 +311,44 @@ static int av1_decode(Session *s, int64_t *a, Bytes in, Bytes out) {
     aom_codec_iter_t iter = NULL;
     aom_image_t *img = aom_codec_get_frame(&s->av1,&iter);
     if (!img || aom_codec_get_frame(&s->av1,&iter)) return 0;
+    // ImageDecoder needs the original AV1 planes, including 10/12-bit
+    // samples and 4:2:2 or 4:4:4 chroma. Keep video output unchanged.
+    if (a[MODE] == 3 && (!a[PROFILE] || img->mc != AOM_CICP_MC_IDENTITY)) {
+        int w = img->d_w, h = img->d_h, depth = img->bit_depth;
+        int sx = img->x_chroma_shift, sy = img->y_chroma_shift;
+        if (!valid(w,h) || w != a[WIDTH] || h != a[HEIGHT] || img->monochrome ||
+            (depth != 8 && depth != 10 && depth != 12) || sx > 1 || sy > sx) return 0;
+        int unit = depth > 8 ? 2 : 1, total = 0;
+        if ((img->fmt & AOM_IMG_FMT_HIGHBITDEPTH) != (unit == 2 ? AOM_IMG_FMT_HIGHBITDEPTH : 0)) return 0;
+        for (int i=0; i<3; i++) {
+            int row = unit * (i && sx ? (w+1)/2 : w);
+            int rows = i && sy ? (h+1)/2 : h;
+            if (!img->planes[i] || img->stride[i] < row || total + rows*row > out.len) return 0;
+            for (int y=0; y<rows; y++,total+=row)
+                memcpy(out.data+total,img->planes[i]+y*img->stride[i],row);
+        }
+        // Low byte describes the storage, high bytes carry CICP codes.
+        a[KEY] = depth | (sx << 4) | (sy << 5) | (img->range << 6) |
+                 ((int64_t)img->cp << 8) | ((int64_t)img->tc << 16) | ((int64_t)img->mc << 24);
+        return total;
+    }
     if (a[MODE] && img->fmt == AOM_IMG_FMT_I444 && img->mc == AOM_CICP_MC_IDENTITY) {
         // AV1 identity matrix pictures store the original G, B and R planes.
         int w = img->d_w, h = img->d_h;
         if (!valid(w,h) || w != a[WIDTH] || h != a[HEIGHT]) return 0;
         if (a[MODE] == 2) return 1;
-        if (out.len != 4*w*h) return 0;
+        if (out.len < 4*w*h) return 0;
+        if (a[MODE] == 3) a[KEY] = 0;
         for (int i=0; i<3; i++) if (!img->planes[i] || img->stride[i] < w) return 0;
         uint8_t *dst = out.data;
         for (int y=0; y<h; y++) for (int x=0; x<w; x++) {
-            *dst++ = img->planes[2][y*img->stride[2]+x];
+            int r = a[MODE] == 3 ? 1 : 2, b = 3-r;
+            *dst++ = img->planes[r][y*img->stride[r]+x];
             *dst++ = img->planes[0][y*img->stride[0]+x];
-            *dst++ = img->planes[1][y*img->stride[1]+x];
+            *dst++ = img->planes[b][y*img->stride[b]+x];
             *dst++ = 255;
         }
-        return out.len;
+        return 4*w*h;
     }
     if (img->fmt != AOM_IMG_FMT_I420) return 0;
     return pack(out,a,img->d_w,img->d_h,img->planes,img->stride);

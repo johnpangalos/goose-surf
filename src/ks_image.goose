@@ -131,7 +131,7 @@ fn png_decode(es: Es&, reuse: i64) -> i64 {
 }
 
 // --------------------------------------------------------------------- GIF
-fn gif_decode(es: Es&, reuse: i64) -> i64 {
+fn gif_decode(es: Es&, reuse: i64, target: i64) -> i64 {
     let n = es.isrc.len;
     if n < 14 { return -1; }
     let w = le16(es, 6); let h = le16(es, 8);
@@ -141,13 +141,21 @@ fn gif_decode(es: Es&, reuse: i64) -> i64 {
     var pal: i64 = -1;
     var pal_n: i64 = 0;
     if (flags & 128) != 0 { pal = at; pal_n = 2 << (flags & 7); at += 3 * pal_n; }
+    let global_pal = pal; let global_n = pal_n;
     var clear_ix: i64 = -1;
+    var disposal = 0;
+    var frame = 0;
+    var saved: u8[>..] = [];
     let id = img_new(es, w, h, reuse);
     let out_ = es.imgs[id].at;
     while at < n {
         let k = es.isrc[at] as i64;
         if k == 0x21 && at + 2 < n {
-            if es.isrc[at + 1] == 0xF9 && at + 7 < n && (es.isrc[at + 3] & 1) != 0 { clear_ix = es.isrc[at + 6] as i64; }
+            if es.isrc[at + 1] == 0xF9 && at + 7 < n {
+                let mode = es.isrc[at + 3] as i64;
+                disposal = (mode >> 2) & 7;
+                if (mode & 1) != 0 { clear_ix = es.isrc[at + 6] as i64; }
+            }
             at += 2;
             while at < n && es.isrc[at] != 0 { at += (es.isrc[at] as i64) + 1; }
             at += 1;
@@ -157,6 +165,7 @@ fn gif_decode(es: Es&, reuse: i64) -> i64 {
         let fx = le16(es, at + 1); let fy = le16(es, at + 3); let fw = le16(es, at + 5); let fh = le16(es, at + 7);
         let ff = es.isrc[at + 9] as i64;
         at += 10;
+        pal = global_pal; pal_n = global_n;
         if (ff & 128) != 0 { pal = at; pal_n = 2 << (ff & 7); at += 3 * pal_n; }
         if at >= n { break; }
         let min_code = es.isrc[at] as i64;
@@ -205,6 +214,10 @@ fn gif_decode(es: Es&, reuse: i64) -> i64 {
             old = code;
         }
         var i: i64 = 0;
+        if frame < target && disposal == 3 {
+            saved.clear();
+            saved.append(es.ipix[out_..out_ + 4 * w * h]);
+        }
         let starts: i64[4] = [0, 4, 2, 1]; let steps: i64[4] = [8, 8, 4, 2];
         var passes: i64 = 1;
         if (ff & 64) != 0 { passes = 4; }
@@ -222,9 +235,22 @@ fn gif_decode(es: Es&, reuse: i64) -> i64 {
                 y += step;
             }
         }
-        return id; // the first frame is all that shows
+        if frame == target { return id; }
+        // Composite only up to the requested image. Disposal applies
+        // after showing this frame, before drawing the next one.
+        if disposal == 2 {
+            for y in max(0, min(fh, h - fy)) { for x in max(0, min(fw, w - fx)) {
+                put_px(es, out_ + ((fy + y) * w + fx + x) * 4, 0, 0, 0, 0);
+            } }
+        } else if disposal == 3 {
+            for j in saved.len { es.ipix[out_ + j] = saved[j]; }
+        }
+        at += 1;
+        frame += 1;
+        clear_ix = -1;
+        disposal = 0;
     }
-    return id;
+    return if target == 0 { id } else { -1 };
 }
 
 // -------------------------------------------------------------------- JPEG
@@ -352,7 +378,7 @@ fn cos_table(es: Es&) {
         es.icos.push(c * m_cos(((2 * x + 1) * u) as f64 * 3.14159265358979 / 16.0));
     } }
 }
-fn jpeg_decode(es: Es&, reuse: i64) -> i64 {
+fn jpeg_decode(es: Es&, reuse: i64, planar: bool) -> i64 {
     let n = es.isrc.len;
     huf_room(es);
     var at: i64 = 2;
@@ -497,6 +523,22 @@ fn jpeg_decode(es: Es&, reuse: i64) -> i64 {
         if nc == 4 { for k in 3 { v[k] = v[k] * v[3] / 255; } }
         put_px(es, to, v[0], v[1], v[2], 255);
     } }
+    // Keep the original samples for VideoFrame.copyTo. The RGBA image
+    // above remains available for canvas drawing.
+    if planar {
+        es.itmp.clear();
+        if nc == 3 && adobe != 0 && comps[0].h == hm && comps[0].v == vm &&
+           comps[1].h * 2 == hm && comps[1].v * 2 == vm && comps[2].h * 2 == hm && comps[2].v * 2 == vm {
+            for k in 3 {
+                let width = if k == 0 { w } else { (w + 1) / 2 };
+                let height = if k == 0 { h } else { (h + 1) / 2 };
+                for y in height {
+                    let row = planes[k] + y * comps[k].bw * 8;
+                    es.itmp.append(es.idat[row..row + width]);
+                }
+            }
+        }
+    }
     es.jcoef.clear();
     es.idat.clear();
     return id;
@@ -505,11 +547,83 @@ fn clamp8(v: f64) -> i64 { return max(0.0, min(255.0, v + 0.5)) as! i64; }
 
 // The image in es.isrc, or -1 when it is no kind known here.
 fn image_decode(es: Es&, reuse: i64) -> i64 {
+    return image_decode_frame(es, reuse, 0, false);
+}
+fn image_decode_frame(es: Es&, reuse: i64, index: i64, planar: bool) -> i64 {
     if src_is(es, 1, "PNG\r\n") { return png_decode(es, reuse); }
-    if src_is(es, 0, "GIF8") { return gif_decode(es, reuse); }
-    if es.isrc.len > 4 && es.isrc[0] == 0xFF && es.isrc[1] == 0xD8 { return jpeg_decode(es, reuse); }
-    if src_is(es, 0, "RIFF") { return webp_decode(es, reuse); }
+    if src_is(es, 0, "GIF8") { return gif_decode(es, reuse, index); }
+    if es.isrc.len > 4 && es.isrc[0] == 0xFF && es.isrc[1] == 0xD8 { return jpeg_decode(es, reuse, planar); }
+    if src_is(es, 0, "RIFF") { return webp_decode(es, reuse, planar); }
     return -1;
+}
+
+
+// Draw a packed, uncropped VideoFrame into a fresh bitmap. Do color
+// conversion, rotation and mirroring together, without staging RGBA rows.
+fn frame_sample(es: const Es&, at: i64, unit: i64) -> f64 {
+    let v = es.bytes[at] as i64;
+    if unit == 1 { return v as f64; }
+    return (v + (es.bytes[at + 1] as i64) * 256) as f64;
+}
+fn frame_byte(value: f64) -> i64 {
+    let v = max(0.0, min(255.0, value));
+    let n = v as! i64;
+    if v == (n as f64) + 0.5 { return n + (n & 1); }
+    return (v + 0.5) as! i64;
+}
+fn frame_display(es: Es&, img: i64, buf: i64, p: i64[10]) -> bool {
+    if img < 0 || img >= es.imgs.len || es.objs[buf].cls != OC_BUFFER { return false; }
+    let m = es.imgs[img];
+    let w = p[0]; let h = p[1]; let turn = p[2]; let flip = p[3] != 0;
+    let kind = p[4]; let depth = p[5]; let dx = p[6]; let dy = p[7];
+    let matrix = p[8]; let full = p[9] != 0;
+    if w <= 0 || h <= 0 || w > 32767 || h > 32767 || turn < 0 || turn > 3 { return false; }
+    if (turn & 1) != 0 {
+        if m.w != h || m.h != w { return false; }
+    } else if m.w != w || m.h != h { return false; }
+    if (depth != 8 && depth != 10 && depth != 12) || dx < 1 || dx > 2 || dy < 1 || dy > 2 { return false; }
+    let src = es.objs[buf].a; let size = es.objs[buf].b;
+    let unit = if depth > 8 { 2 } else { 1 };
+    let cw = (w + dx - 1) / dx; let ch = (h + dy - 1) / dy;
+    if kind == 0 {
+        if size < (w * h + 2 * cw * ch) * unit { return false; }
+    } else if size < w * h * 4 { return false; }
+    let scale = (1 << (depth - 8)) as f64;
+    let maximum = 256.0 * scale - 1.0;
+    let black = if full { 0.0 } else { 16.0 * scale };
+    let ys = if full { 255.0 / maximum } else { 255.0 / (219.0 * scale) };
+    let cs = if full { ys } else { 255.0 / (224.0 * scale) };
+    let mid = 128.0 * scale;
+    let kr = if matrix == 9 { 0.2627 } else if matrix == 6 { 0.299 } else { 0.2126 };
+    let kb = if matrix == 9 { 0.0593 } else if matrix == 6 { 0.114 } else { 0.0722 };
+    for y in h { for x in w {
+        var u = x; var v = y;
+        if turn == 1 { u = h - 1 - y; v = x; }
+        else if turn == 2 { u = w - 1 - x; v = h - 1 - y; }
+        else if turn == 3 { u = y; v = w - 1 - x; }
+        if flip { u = m.w - 1 - u; }
+        let to = m.at + (v * m.w + u) * 4;
+        if kind != 0 {
+            let at = src + (y * w + x) * 4;
+            let r = if kind == 2 || kind == 4 { 2 } else { 0 };
+            let a = if kind >= 3 { 255 } else { es.bytes[at + 3] as i64 };
+            if a != 0 { put_px(es, to, es.bytes[at + r] as i64, es.bytes[at + 1] as i64, es.bytes[at + 2 - r] as i64, a); }
+        } else {
+            let l = frame_sample(es, src + (y * w + x) * unit, unit);
+            let at = src + (w * h + y / dy * cw + x / dx) * unit;
+            let cb = frame_sample(es, at, unit); let cr = frame_sample(es, at + cw * ch * unit, unit);
+            if matrix == 0 {
+                put_px(es, to, frame_byte(cr * ys), frame_byte(l * ys), frame_byte(cb * ys), 255);
+            } else {
+                let yy = (l - black) * ys;
+                let red = yy + 2.0 * (1.0 - kr) * (cr - mid) * cs;
+                let blue = yy + 2.0 * (1.0 - kb) * (cb - mid) * cs;
+                let green = (yy - kr * red - kb * blue) / (1.0 - kr - kb);
+                put_px(es, to, frame_byte(red), frame_byte(green), frame_byte(blue), 255);
+            }
+        }
+    } }
+    return true;
 }
 
 // ------------------------------------------------------------ JPEG encoder

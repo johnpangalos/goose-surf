@@ -607,8 +607,11 @@ onHandlers(OffscreenCanvas.prototype, ['contextlost', 'contextrestored']);
 tag(OffscreenCanvas, 'OffscreenCanvas');
 
 // What an image source shows: {id, w, h, clean}; null when it is not there yet.
-const sourceOf = (image, what) => {
-  if (image?.[MEDIA_DATA]?.name === 'VideoFrame') return videoFrames.source(image);
+const sourceOf = (image, what, canvas) => {
+  if (image?.[MEDIA_DATA]?.name === 'VideoFrame') {
+    const ignore = canvas instanceof HTMLElement && G.getComputedStyle(canvas).imageOrientation === 'none';
+    return videoFrames.source(image,ignore);
+  }
   if (G.HTMLImageElement && image instanceof G.HTMLImageElement) {
     const i = image[imageInfo];
     if (!i) return null;
@@ -987,7 +990,7 @@ const methods = {
     const what = "Failed to execute 'drawImage' on 'CanvasRenderingContext2D'", c = ctxOf(this);
     need(3, arguments, "'drawImage' on 'CanvasRenderingContext2D'");
     if (l.length !== 2 && l.length !== 4 && l.length < 8) throw new TypeError(`${what}: Valid arities are: [3, 5, 9], but ${l.length + 1} arguments provided.`);
-    const s = sourceOf(image, what), n = l.map(Number);
+    const s = sourceOf(image, what, c.owner), n = l.map(Number);
     if (!s || !finite(n)) return;
     let [sx, sy, sw, sh, dx, dy, dw, dh] = l.length >= 8 ? n : l.length === 4 ? [0, 0, s.w, s.h, ...n] : [0, 0, s.w, s.h, ...n, s.w, s.h];
     if (sw < 0) { sx += sw; sw = -sw; }

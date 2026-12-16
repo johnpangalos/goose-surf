@@ -269,6 +269,7 @@
       reset() { cancel(active(this),false); }
       close() { cancel(active(this),true); }
     } }[name];
+    Object.defineProperty(C,'isConfigSupported',{enumerable:true});
     tag(C,name);
     onHandlers(C.prototype,['dequeue']);
   };

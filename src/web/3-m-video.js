@@ -1,6 +1,6 @@
 // Local, non-fragmented MP4 with AVC, VP9 or AV1. Keep one compressed copy and
 // index samples by decode time. Reordered pictures are unsupported.
-const videoMP4 = bytes => {
+const mediaBoxes = bytes => {
   const view = new DataView(bytes.buffer);
   const u32 = at => view.getUint32(at), u16 = at => view.getUint16(at);
   const check = valid => { if (!valid) throw new TypeError('Invalid or unsupported MP4'); };
@@ -29,10 +29,14 @@ const videoMP4 = bytes => {
     return b;
   };
   const file = {at:0,end:bytes.length};
+  return {file,boxes,box,u16,u32,check};
+};
+const videoMP4 = (bytes, picture = false) => {
+  const {file,boxes,box,u16,u32,check} = mediaBoxes(bytes);
   const media = boxes(file,'mdat');
   check(media.length && media.length <= 64);
   const tracks = boxes(box(file,'moov'),'trak');
-  const mdia = tracks.map(t => box(t,'mdia')).find(m => u32(box(m,'hdlr',12).at+8) === 0x76696465);
+  const mdia = tracks.map(t => box(t,'mdia')).find(m => u32(box(m,'hdlr',12).at+8) === (picture ? 0x70696374 : 0x76696465));
   check(mdia);
   const mdhd = box(mdia,'mdhd',20);
   check(bytes[mdhd.at] === 0);

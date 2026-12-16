@@ -463,6 +463,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "videoCodec", 1642);
     web_fn(es, o, "audioCodec", 1643);
     web_fn(es, o, "decodeImage", 1474);
+    web_fn(es, o, "imageFrame", 1644);
+    web_fn(es, o, "frameDisplay", 1645);
     web_fn(es, o, "showImage", 1475);
     web_fn(es, o, "module", 1473);
     web_fn(es, o, "disabled", 1442);
@@ -2030,7 +2032,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let input = es.objs[a1.r];
         if input.b <= 0 || input.b > 16777216 { return v_null(), true; }
         let area = min(2048, max(0, params[2])) * min(2048, max(0, params[3]));
-        let capacity = if id == 1643 { 262144 } else if params[0] < 0 { 6291456 } else { min(4194304, max(input.b, area) * 2 + 65536) };
+        let capacity = if id == 1643 { 262144 } else if params[0] == -4 && params[11] == 3 { max(64, area * 6) } else if params[0] < 0 { 6291456 } else { min(4194304, max(input.b, area) * 2 + 65536) };
         es.itmp.resize(capacity, 0);
         var got = 0;
         if id == 1643 {
@@ -2092,6 +2094,74 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.imgs[img].owner = l;
         el_push(es, l, v_int(img)); el_push(es, l, v_int(got));
         return v_obj(l), true;
+    }
+    if id == 1645 { // frameDisplay(bitmap, buffer, layout)
+        if a1.k != VK_OBJ || a2.k != VK_OBJ || es.objs[a2.r].cls != OC_ARRAY || es.objs[a2.r].el_len != 10 { return v_bool(false), true; }
+        var layout: i64[10] = [0; 10];
+        for i in 10 { layout[i] = el_get(es, a2.r, i).n as! i64; }
+        return v_bool(frame_display(es, a0.n as! i64, a1.r, layout)), true;
+    }
+    if id == 1644 { // imageFrame(buffer, index, ArrayBuffer.prototype, desiredWidth, desiredHeight)
+        if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_BUFFER || a2.k != VK_OBJ { return v_null(), true; }
+        let input = es.objs[a0.r];
+        if input.b <= 0 || input.b > 67108864 { return v_null(), true; }
+        es.isrc.clear();
+        es.isrc.append(es.bytes[input.a..input.a + input.b]);
+        let before = es.img_order.len;
+        let pixels = es.ipix.len;
+        let jpeg = es.isrc[0] == 0xFF;
+        let planar = jpeg || src_is(es, 0, "RIFF");
+        let img = image_decode_frame(es, -1, a1.n as! i64, true);
+        let reply = array_new(es);
+        if img >= 0 {
+            let frame = es.imgs[img];
+            let buf = buffer_new(es, 0, a2.r);
+            var w = frame.w; var h = frame.h;
+            if jpeg && argc >= 5 {
+                // JPEG decoders support downsampling in eighths. Select
+                // the largest output within the requested pixel budget.
+                let dw = arg(es, ab, argc, 3).n as! i64;
+                let dh = arg(es, ab, argc, 4).n as! i64;
+                if dw > 0 && dh > 0 && dw < 100000000 && dh < 100000000 {
+                    var scale = 8;
+                    while scale > 1 && w * h > dw * dh {
+                        scale -= 1;
+                        w = (frame.w * scale + 7) / 8;
+                        h = (frame.h * scale + 7) / 8;
+                    }
+                }
+            }
+            var format = 0;
+            if planar && es.itmp.len > 0 && w == frame.w && h == frame.h {
+                es.bytes.append(es.itmp[..]);
+                es.objs[buf].b = es.itmp.len;
+            } else {
+                format = 1;
+                let dest = es.bytes.len;
+                es.bytes.resize(dest + w * h * 4, 0);
+                es.objs[buf].b = w * h * 4;
+                for y in h { for x in w {
+                    let i = frame.at + ((2 * y + 1) * frame.h / (2 * h) * frame.w + (2 * x + 1) * frame.w / (2 * w)) * 4;
+                    let j = dest + (y * w + x) * 4;
+                    es.bytes[j] = es.ipix[i + 2]; es.bytes[j + 1] = es.ipix[i + 1];
+                    es.bytes[j + 2] = es.ipix[i]; es.bytes[j + 3] = es.ipix[i + 3];
+                    if es.ipix[i + 3] != 255 { format = 2; }
+                } }
+            }
+            el_push(es, reply, v_obj(buf));
+            el_push(es, reply, v_int(w)); el_push(es, reply, v_int(h));
+            el_push(es, reply, v_int(format));
+        }
+        es.isrc.clear(); es.idat.clear(); es.itmp.clear();
+        while es.img_order.len > before {
+            let slot = es.img_order[es.img_order.len - 1];
+            es.img_order.pop();
+            es.imgs[slot] = Img { w: 0, h: 0, at: 0, room: 0 };
+            es.img_free.push(slot);
+        }
+        es.ipix.resize(pixels);
+        if img < 0 { return v_null(), true; }
+        return v_obj(reply), true;
     }
     if id == 1474 { // decodeImage(bytes, image to write over): [image, width, height] or null
         let t = web_str(es, a0);
