@@ -845,8 +845,110 @@ const richDeleteRange = (node, offset, forward, target = false, text = $.data(no
   }
   return forward ? [offset, edge] : [edge, offset];
 };
+// Element offsets around selected blocks describe the same visible text as
+// the innermost editable endpoints. Keep the enclosing paragraph or list
+// item so deleting its contents leaves somewhere to type.
+const deletionEdge = (node, offset, end) => {
+  while ($.kind(node) === 1) {
+    const child = !end && !offset ? $.first(node)
+      : end && offset === nodeLen(node) ? $.last(node) : $.kids(node, false)[end ? offset - 1 : offset];
+    if (!child || isAtomicEditChild(child)) break;
+    // A following block puts its paragraph separator inside the selection.
+    if (end && $.next(child) && $.kind(child) === 1 && /^(block|list-item)$/.test($.style(child, 'display'))) break;
+    if ($.kind(child) === 3) {
+      const text = $.data(child);
+      let i = end ? text.length : 0;
+      if ((end ? !$.next(child) : !$.prev(child)) && /^(normal|nowrap)$/.test($.style(node, 'white-space'))) {
+        while (collapsibleBlank(text[end ? i - 1 : i])) i += end ? -1 : 1;
+      }
+      if (end ? !i : i === text.length) break;
+      return [child, i];
+    }
+    if ($.kind(child) !== 1 || !$.first(child) || /^(none|table)/.test($.style(child, 'display'))) break;
+    node = child;
+    offset = end ? nodeLen(node) : 0;
+  }
+  return [node, offset];
+};
+const deletionSelection = r => {
+  if ($.kind(r.startContainer) === 3 && $.kind(r.endContainer) === 3) return r;
+  const [sc, so] = deletionEdge(r.startContainer, r.startOffset, false);
+  const [ec, eo] = deletionEdge(r.endContainer, r.endOffset, true);
+  if ($.kind(sc) !== 3 || $.kind(ec) !== 3 || cmpPoint(sc, so, ec, eo) >= 0) return r;
+  return { startContainer: sc, startOffset: so, endContainer: ec, endOffset: eo };
+};
+// Joining a list item consumes the first line of the next item. Do not
+// pull subsequent lines or a nested list out of their own list container.
+const deleteListSpan = (host, sc, so, right, eo) => {
+  if (eo || $.kind(sc) !== 3 || $.kind(right) !== 1) return false;
+  const left = $.parent(sc);
+  const item = n => /^(li|dt|dd)$/.test($.name(n));
+  if (!item(left) || !item(right) || $.contains(left, right) || $.contains(right, left) ||
+      richHost(left) !== host || richHost(right) !== host) return false;
+  const a = $.parent(left), b = $.parent(right);
+  if (!/^(ul|ol|dl)$/.test($.name(a)) || !/^(ul|ol|dl)$/.test($.name(b))) return false;
+  // A definition term is flush with the containing block, whereas
+  // descriptions and ordered or unordered lists add an indentation level.
+  const indent = node => {
+    let level = 0;
+    for (; node && node !== host; node = $.parent(node))
+      if (/^(ol|ul|dd)$/.test($.name(node))) level++;
+    return level;
+  };
+  if (!so && !$.prev(sc) && a !== b && indent(right) > indent(left)) {
+    // All the text of the first item is selected. Keep the unselected
+    // item at its original nesting depth and prune any emptied lists.
+    const cut = newRange(a, indexOf(left), b, indexOf(right));
+    cut.deleteContents();
+    for (let n = a; n && n !== host && !$.first(n) && /^(li|ol|ul|dl)$/.test($.name(n));) {
+      const parent = $.parent(n);
+      removeNode(n);
+      n = parent;
+    }
+    theSelection.collapse(right, 0);
+    return true;
+  }
+  if (so !== nodeLen(sc) || $.next(sc)) return false;
+  let br = $.first(right);
+  while (br && $.kind(br) === 3) br = $.next(br);
+  if (!br || $.name(br) !== 'br' || !$.next(br) || !$.prev(br)) return false;
+  // Only a separator lies between the items.
+  let n = left;
+  while (n && n !== host && !$.next(n)) n = $.parent(n);
+  if (!n || n === host) return false;
+  n = $.next(n);
+  while (n && n !== right && /^(ul|ol|li|dl)$/.test($.name(n))) n = $.first(n);
+  if (n !== right) return false;
+  while ($.first(right) !== br) insertNode(left, $.first(right), null);
+  removeNode(br);
+  theSelection.collapse(sc, so);
+  return true;
+};
+const deleteRich = (host, cur, back, word) => {
+  // A beforeinput listener can replace the selection or mutate its nodes.
+  const edges = cur.collapsed ? !word && commands().blockDeleteRange(cur, back, true) : deletionSelection(cur);
+  let wrapper;
+  if (edges) {
+    const {startContainer: sc, startOffset: so, endContainer: ec, endOffset: eo} = edges;
+    if (deleteListSpan(host, sc, so, ec, eo)) return;
+    if (sc !== cur.startContainer || so !== cur.startOffset || ec !== cur.endContainer || eo !== cur.endOffset) {
+      if (cur.startContainer === cur.endContainer && !cur.startOffset &&
+          cur.endOffset === 1 && nodeLen(cur.startContainer) === 1) wrapper = cur.startContainer;
+      selected(theSelection, newRange(sc, so, ec, eo), theSelection[SEL].back);
+    }
+  }
+  if (!editCommand(back ? 'delete' : 'forwarddelete', '')) return;
+  // Remove a redundant, anonymous wrapper around the remaining paragraph.
+  if (wrapper && wrapper !== host && $.name(wrapper) === 'div' && $.parent(wrapper) === host &&
+      !$.attrNames(wrapper).length && nodeLen(wrapper) === 1 && /^(ol|ul|p)$/.test($.name($.first(wrapper)))) {
+    const point = editSelection(host);
+    insertNode(host, $.first(wrapper), wrapper);
+    removeNode(wrapper);
+    restoreEditSelection(host, point);
+  }
+};
 const computeDeleteTargetRange = (host, r, back, word) => {
-  if (!r.collapsed) return new G.StaticRange({ startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset });
+  if (!r.collapsed) return new G.StaticRange(deletionSelection(r));
   const c = r.startContainer, o = r.startOffset;
   if (!word && $.kind(c) === 3) {
     const s = $.data(c);
@@ -856,6 +958,21 @@ const computeDeleteTargetRange = (host, r, back, word) => {
     }
   }
   if (!word) {
+    // Deleting an inline object or a visible line break targets that
+    // child slot. Extending the selection by a character can instead
+    // reach across the object to text in the next run.
+    const text = $.kind(c) === 3;
+    const parent = text ? $.parent(c) : c;
+    const child = text ? (back ? $.prev(c) : $.next(c)) : $.kids(c, false)[back ? o - 1 : o];
+    if (child && $.kind(child) === 1 && $.style(child, 'display').startsWith('inline')) {
+      // A trailing br before another block is a placeholder for the join.
+      const next = $.name(child) === 'br' && $.next(child);
+      if (isAtomicEditChild(child) || (next && ($.kind(next) === 3 ||
+          ($.kind(next) === 1 && $.style(next, 'display').startsWith('inline'))))) {
+        const i = indexOf(child);
+        return new G.StaticRange({ startContainer: parent, startOffset: i, endContainer: parent, endOffset: i + 1 });
+      }
+    }
     const join = commands().blockDeleteRange(r, back);
     if (join) return new G.StaticRange(join);
   }
@@ -1000,7 +1117,7 @@ const deleteText = (n, back, word, fromExec = false) => {
   editRich(h, r => {
     if (word && r.collapsed) theSelection.modify('extend', back ? 'backward' : 'forward', 'word');
     const cur = selRange0() || r;
-    if (!plainHost(h)) { editCommand(back ? 'delete' : 'forwarddelete', ''); return; }
+    if (!plainHost(h)) return deleteRich(h, cur, back, word);
     if (!cur.collapsed) { cur.deleteContents(); return; }
     let c = cur.startContainer, o = cur.startOffset;
     if ($.kind(c) !== 3) { const k = $.kids(c, false)[back ? o - 1 : o]; if (!k) return; if ($.kind(k) !== 3) { removeNode(k); return; } c = k; o = back ? $.data(k).length : 0; }

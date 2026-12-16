@@ -6572,7 +6572,7 @@ function separateLists(left, right) {
 // A paragraph separator can span several DOM siblings. Resolve both ends
 // before editing so neither the selection nor a list placeholder is placed
 // inside a noneditable subtree. The keyboard's beforeinput uses this too.
-function blockDeleteRange(range, back) {
+function blockDeleteRange(range, back, joinItems) {
     var node = range.startContainer, offset = range.startOffset;
     if (!range.collapsed || offset != (back ? 0 : getNodeLength(node))) return null;
     var block = getBlockNodeOf(node);
@@ -6621,7 +6621,18 @@ function blockDeleteRange(range, back) {
             // The downstream point is at the start of its paragraph,
             // outside the text's formatting elements.
             var left = back ? node : block, right = back ? block : node;
-            if (!skipped && !separateLists(left, right)) return null;
+            // A key at a list boundary deletes the paragraph separator.
+            // Legacy execCommand also handles structural list operations.
+            if (joinItems) {
+                if (skipped || separateLists(left, right)) return null;
+                if (!isHtmlElement(left, ["li", "dt", "dd"]) && !isHtmlElement(right, ["li", "dt", "dd"])) return null;
+                // Empty items use the command's outdent and placeholder handling.
+                if (!right.firstChild || isHtmlElement(right.firstChild, "br") || isAtomicEditChild(right.firstChild)) return null;
+                if (isHtmlElement(left.lastChild, "br")) {
+                    // deleteSelection removes the final placeholder when merging.
+                    return { startContainer: left, startOffset: left.childNodes.length, endContainer: right, endOffset: 0 };
+                }
+            } else if (!skipped && !separateLists(left, right)) return null;
             var text = left;
             while (text.lastChild && isInlineNode(text.lastChild)
             && !isAtomicEditChild(text.lastChild) && isEditable(text.lastChild)) text = text.lastChild;

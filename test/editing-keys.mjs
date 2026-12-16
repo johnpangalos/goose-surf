@@ -17,7 +17,7 @@ const samples = [
   'क्ष', 'க்க', 'ක්ක', 'ക്ക', 'ಕ್\u200dಕ', 'က္က', '👁️‍🗨️', '한',
 ];
 
-async function check(browser) {
+async function check(browser, name) {
   const results = [];
   try {
     const page = await browser.newPage();
@@ -126,6 +126,86 @@ async function check(browser) {
             return [...result, field.innerHTML];
           });
           results.push({ html, key, cancel, state });
+        }
+      }
+    }
+    // Selecting a block by its parent offsets should leave an editable
+    // paragraph. Compare the range seen by the page before it can cancel,
+    // the surviving markup and where the next keystroke lands.
+    for (const [html, parent] of [
+      ['<p>abc</p>', '#editor'],
+      ['<ul><li>abc</li></ul>', 'ul'],
+      ['<ol><li>first</li><li>abc</li></ol>', 'ol'],
+      ['<div><ul><li>abc</li></ul></div>', '#editor > div'],
+      ['<div class="styled"><ul><li>abc</li></ul></div>', '#editor > div'],
+      ['<p><b>abc</b><i>def</i></p>', '#editor'],
+    ]) {
+      for (const key of ['Delete', 'Backspace']) {
+        for (const cancel of [true, false]) {
+          await page.evaluate(({ html, parent, cancel }) => {
+            const field = document.querySelector('#editor');
+            field.innerHTML = html;
+            field.focus();
+            const node = document.querySelector(parent), i = node.childNodes.length;
+            getSelection().setBaseAndExtent(node, i, node, i - 1);
+            window.before = null;
+            field.onbeforeinput = event => {
+              if (cancel) event.preventDefault();
+              const point = (n, offset) => [n.nodeName, n.textContent, offset];
+              window.before = event.getTargetRanges().map(r => [
+                point(r.startContainer, r.startOffset), point(r.endContainer, r.endOffset),
+              ]);
+            };
+          }, { html, parent, cancel });
+          await page.keyboard.press(key);
+          const state = await page.evaluate(() => {
+            const field = document.querySelector('#editor');
+            field.onbeforeinput = null;
+            const markup = field.innerHTML;
+            if (getSelection().isCollapsed) document.execCommand('insertText', false, 'Z');
+            return [window.before, markup, field.innerHTML];
+          });
+          results.push({ html, parent, key, cancel, state });
+        }
+      }
+    }
+    // Deleting toward a deeper list and joining two items with a line
+    // break preserve different subtrees. Undo must restore the original.
+    for (const [html, select, fixture] of [
+      ['<ul><li>abc</li><li>def<br>ghi</li></ul>', false],
+      ['<dl><dt>abc</dt><dd>def</dd></dl>', false],
+      ['<ol><li>abc</li></ol><ul><li><ul><li>def</li></ul></li></ul>', true],
+      // The pinned input-events list fixture and Chromium 159 disagree
+      // when the nested list has the same type as the deleted list.
+      ['<ol><li>abc</li></ol><ul><li><ol><li>def</li></ol></li></ul>', true,
+        '<ul><li><ol><li>def</li></ol></li></ul>'],
+      ['<dl><dt>term</dt><dt>abc</dt></dl><ul><li>def</li></ul>', true],
+    ]) {
+      for (const key of ['Delete', 'Backspace']) {
+        await page.evaluate(({ html, select, key }) => {
+          const field = document.querySelector('#editor');
+          field.innerHTML = html;
+          field.focus();
+          const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode().data !== 'abc') {}
+          const left = walker.currentNode, right = walker.nextNode();
+          if (select) getSelection().setBaseAndExtent(left, 0, right.parentNode, 0);
+          else if (key === 'Delete') getSelection().collapse(left, left.length);
+          else getSelection().collapse(right, 0);
+        }, { html, select, key });
+        await page.keyboard.press(key);
+        const state = await page.evaluate(() => {
+          const field = document.querySelector('#editor');
+          const markup = field.innerHTML;
+          const undone = document.execCommand('undo');
+          return [markup, undone, field.innerHTML];
+        });
+        if (fixture) {
+          const pass = isDeepStrictEqual(state, [fixture, true, html]);
+          console.log(name, key, 'nested list fixture', pass ? 'PASS' : 'FAIL', state[0]);
+          if (name === 'Goose' && !pass) process.exitCode = 1;
+        } else {
+          results.push({ html, select, key, state });
         }
       }
     }
