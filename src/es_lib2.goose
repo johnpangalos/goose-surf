@@ -1035,7 +1035,16 @@ fn is_neg_zero(x: f64) -> bool { return x == 0.0 && 1.0 / x < 0.0; }
 // ---------------------------------------------------------------------------
 // JSON
 
-struct JsonP { s: i64, pos: i64, len: i64 }
+struct JsonP {
+    s: i64, pos: i64, len: i64,
+    capture: bool = false,
+}
+
+fn json_record(es: Es&, obj: i64, key: i64, v: Val, start: i64, end: i64) {
+    let k = pkey(obj, key);
+    es.jkeys.push(k);
+    es.jsources.insert(k, JsonSource { value: val_pack(v), start: start as i32, end: end as i32 });
+}
 
 // A command line is transient. JSON strings decoded from it have their
 // own storage, so keep the input outside the VM's persistent text arena.
@@ -1088,9 +1097,12 @@ recursive fn json_value(es: Es&, p: JsonP&, depth: i64) -> Val, bool {
             json_ws(es, p);
             if p.pos >= p.len || json_unit(es, p.s, p.pos) != 58 { json_err(es, p); return v_undef(), false; }
             p.pos += 1;
+            if p.capture { json_ws(es, p); }
+            let start = p.pos;
             let v, ok2 = json_value(es, p, depth + 1);
             if !ok2 { return v_undef(), false; }
             let key = intern(es, k);
+            if p.capture { json_record(es, o, key, v, start, p.pos); }
             if es.objs[o].count == 0 { add_prop(es, o, key, v, PF_DEFAULT); }
             else { put_prop(es, o, key, v, PF_DEFAULT); }
             json_ws(es, p);
@@ -1111,8 +1123,14 @@ recursive fn json_value(es: Es&, p: JsonP&, depth: i64) -> Val, bool {
         json_ws(es, p);
         if p.pos < p.len && json_unit(es, p.s, p.pos) == 93 { p.pos += 1; return v_obj(a), true; }
         loop {
+            if p.capture { json_ws(es, p); }
+            let start = p.pos;
             let v, ok = json_value(es, p, depth + 1);
             if !ok { return v_undef(), false; }
+            if p.capture {
+                let key = index_atom(es, es.objs[a].el_len);
+                json_record(es, a, key, v, start, p.pos);
+            }
             el_push(es, a, v);
             json_ws(es, p);
             if p.pos >= p.len { json_err(es, p); return v_undef(), false; }
@@ -1318,32 +1336,62 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
     return A_EMPTY, false;
 }
 
-recursive fn json_revive(es: Es&, holder: Val, key: i64, reviver: Val) -> Val, bool {
+// A reviver can replace a sibling, install an accessor or substitute a
+// proxy. Ignore rejected writes and deletes, but propagate thrown errors.
+recursive fn json_update(es: Es&, p: JsonP&, obj: Val, key: i64, reviver: Val, matched: bool, depth: i64) -> bool {
+    let nv, ok = json_revive(es, p, obj, key, reviver, matched, depth + 1);
+    if !ok { return false; }
+    if nv.k == VK_UNDEF {
+        let deleted, done = delete_result(es, obj.r, key);
+        return done;
+    }
+    let yes = v_bool(true);
+    let defined, applied = apply_descriptor(es, obj.r, key, [yes,yes,nv,yes,v_hole(),v_hole()]);
+    return applied;
+}
+
+recursive fn json_revive(es: Es&, p: JsonP&, holder: Val, key: i64, reviver: Val, original: bool, depth: i64) -> Val, bool {
+    if depth > 5000 { return v_undef(), throw_range(es, "Maximum call stack size exceeded"); }
     let v, ok = get(es, holder, key);
     if !ok { return v_undef(), false; }
+    // Source belongs to this occurrence in the parse tree. A replacement
+    // object loses its subtree's source even if it has equal leaf values.
+    var matched = false;
+    var source: i64 = -1;
+    if original {
+        let entry = es.jsources.get(pkey(holder.r, key));
+        if entry {
+            matched = same_value(es, val_unpack(entry.value), v);
+            if matched && v.k != VK_OBJ { source = str_slice(es, p.s, entry.start, entry.end); }
+        }
+    }
     if v.k == VK_OBJ {
-        if is_array(es, v) {
+        let array, checked = array_receiver(es, v);
+        if !checked { return v_undef(), false; }
+        if array {
             let len, ok2 = len_of(es, v);
+            if !ok2 { return v_undef(), false; }
             for i in len {
                 let k = index_atom(es, i);
-                let nv, ok3 = json_revive(es, v, k, reviver);
-                if !ok3 { return v_undef(), false; }
-                if nv.k == VK_UNDEF { delete_prop(es, v.r, k); } else { define_own(es, v.r, k, nv, PF_DEFAULT); }
+                if !json_update(es, p, v, k, reviver, matched, depth) { return v_undef(), false; }
             }
         } else {
             let kmark = es.ktmp.len;
-            if !own_keys(es, v.r, true, false, true) { return v_undef(), false; }
-            let kend = es.ktmp.len;
-            for kix in kmark..kend {
-                let k = es.ktmp[kix];
-                let nv, ok3 = json_revive(es, v, k, reviver);
-                if !ok3 { return v_undef(), false; }
-                if nv.k == VK_UNDEF { delete_prop(es, v.r, k); } else { define_own(es, v.r, k, nv, PF_DEFAULT); }
+            var done = own_keys(es, v.r, true, false, true);
+            if done {
+                let kend = es.ktmp.len;
+                for kix in kmark..kend {
+                    let k = es.ktmp[kix];
+                    if !json_update(es, p, v, k, reviver, matched, depth) { done = false; break; }
+                }
             }
             es.ktmp.resize(kmark);
+            if !done { return v_undef(), false; }
         }
     }
-    return call2(es, reviver, holder, v_str(key), v);
+    let context = plain_obj(es);
+    if source >= 0 { add_prop(es, context, atom(es, "source"), v_str(source), PF_DEFAULT); }
+    return call3(es, reviver, holder, v_str(key), v, v_obj(context));
 }
 
 fn json_quote(es: Es&, s: i64) {
@@ -1381,11 +1429,21 @@ fn json_newline(es: Es&) {
     for i in es.jind.len { es.jout.push(es.jind[i]); }
 }
 
+fn json_number(es: Es&, n: f64) {
+    if !num_is_finite(n) { push_ascii(es.jout, "null"); }
+    else if n >= 0.0 && n < 9007199254740992.0 && n == floor(n) {
+        push_int(es.jout, n as! i64);
+    } else {
+        var sc: u8[>..] = [];
+        num_to_units(es.jout, n, sc);
+    }
+}
+
 // Serialize one property value into es.jout. Returns (wrote, ok).
 // replacer: function or undefined; allow: array of allowed keys or -1; gap: gap string id.
 recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val, key: i64, value: Val, protocol: bool) -> bool, bool {
     var v = value;
-    if !protocol && v.k == VK_OBJ {
+    if !protocol && (v.k == VK_OBJ || v.k == VK_BIG) {
         let tj, ok = get(es, v, A_TO_JSON);
         if !ok { return false, false; }
         if is_callable(es, tj) {
@@ -1401,6 +1459,11 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
     }
     if v.k == VK_OBJ {
         let cls = es.objs[v.r].cls;
+        if !protocol && cls == OC_RAW_JSON {
+            let raw = es.strs[pv_r(es.objs[v.r].pv)];
+            for i in raw.len { es.jout.push(es.units[raw.start + i]); }
+            return true, true;
+        }
         if cls == OC_NUMBER && pv_k(es.objs[v.r].pv) == VK_BIG { v = val_unpack(es.objs[v.r].pv); }
         else if cls == OC_NUMBER { let n, ok = to_number(es, v); if !ok { return false, false; } v = v_num(n); }
         else if cls == OC_STRING { let s, ok = to_string(es, v); if !ok { return false, false; } v = v_str(s); }
@@ -1410,11 +1473,7 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
     if v.k == VK_BOOL { if v.r != 0 { push_ascii(es.jout, "true"); } else { push_ascii(es.jout, "false"); } return true, true; }
     if v.k == VK_STR { json_quote(es, v.r); return true, true; }
     if v.k == VK_BIG { throw_type(es, "Do not know how to serialize a BigInt"); return false, false; }
-    if v.k == VK_NUM {
-        if num_is_finite(v.n) { var sc: u8[>..] = []; num_to_units(es.jout, v.n, sc); }
-        else { push_ascii(es.jout, "null"); }
-        return true, true;
-    }
+    if v.k == VK_NUM { json_number(es, v.n); return true, true; }
     if v.k != VK_OBJ || is_callable(es, v) { return false, true; }
     for x in es.jstk { if x == v.r { throw_type(es, "Converting circular structure to JSON"); return false, false; } }
     // Chromium's CDP response has three containers around the returned
@@ -1436,7 +1495,14 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
             if gl > 0 { json_newline(es); }
             let ev, ok2 = get_index(es, v, i as f64);
             if !ok2 { return false, false; }
-            let wrote, ok3 = json_ser(es, replacer, allow, gap, v, index_atom(es, i), ev, protocol);
+            // Only a replacer or toJSON can observe the string index.
+            // Keep the indexed Get above for holes and accessors.
+            if ev.k == VK_NUM && replacer.k != VK_OBJ {
+                json_number(es, ev.n);
+                continue;
+            }
+            let k = if replacer.k == VK_OBJ || (!protocol && (ev.k == VK_OBJ || ev.k == VK_BIG)) { index_atom(es, i) } else { A_EMPTY };
+            let wrote, ok3 = json_ser(es, replacer, allow, gap, v, k, ev, protocol);
             if !ok3 { return false, false; }
             if !wrote { push_ascii(es.jout, "null"); }
         }
@@ -1511,8 +1577,15 @@ recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val, proto
     }
     var sp = space;
     if sp.k == VK_OBJ {
-        if es.objs[sp.r].cls == OC_NUMBER { let n, ok = to_number(es, sp); sp = v_num(n); }
-        else if es.objs[sp.r].cls == OC_STRING { let s, ok = to_string(es, sp); sp = v_str(s); }
+        if es.objs[sp.r].cls == OC_NUMBER && pv_k(es.objs[sp.r].pv) != VK_BIG {
+            let n, ok = to_number(es, sp);
+            if !ok { return v_undef(), false; }
+            sp = v_num(n);
+        } else if es.objs[sp.r].cls == OC_STRING {
+            let s, ok = to_string(es, sp);
+            if !ok { return v_undef(), false; }
+            sp = v_str(s);
+        }
     }
     if sp.k == VK_NUM {
         var n = to_integer_f(sp.n);
@@ -1546,22 +1619,58 @@ recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val, proto
     return res, ok;
 }
 
+recursive fn json_parse(es: Es&, s: i64, rev: Val) -> Val, bool {
+    var p = JsonP { s: s, pos: 0, len: es.strs[s].len, capture: is_callable(es, rev) };
+    if p.capture { json_ws(es, p); }
+    let start = p.pos;
+    let v, ok2 = json_value(es, p, 0);
+    if !ok2 { return v_undef(), false; }
+    let end = p.pos;
+    json_ws(es, p);
+    if p.pos < p.len { json_err(es, p); return v_undef(), false; }
+    if p.capture {
+        let root = plain_obj(es);
+        add_prop(es, root, A_EMPTY, v, PF_DEFAULT);
+        json_record(es, root, A_EMPTY, v, start, end);
+        return json_revive(es, p, v_obj(root), A_EMPTY, rev, true, 0);
+    }
+    return v, true;
+}
+
 recursive fn native_json(es: Es&, id: i64, this: Val, ab: i64, argc: i64) -> Val, bool {
-    if id == 650 {
+    if id == 653 {
+        let value = arg(es, ab, argc, 0);
+        return v_bool(value.k == VK_OBJ && es.objs[value.r].cls == OC_RAW_JSON), true;
+    }
+    if id == 652 {
         let s, ok = to_string(es, arg(es, ab, argc, 0));
         if !ok { return v_undef(), false; }
         var p = JsonP { s: s, pos: 0, len: es.strs[s].len };
-        let v, ok2 = json_value(es, p, 0);
-        if !ok2 { return v_undef(), false; }
         json_ws(es, p);
-        if p.pos < p.len { json_err(es, p); return v_undef(), false; }
-        let rev = arg(es, ab, argc, 1);
-        if is_callable(es, rev) {
-            let root = plain_obj(es);
-            add_prop(es, root, A_EMPTY, v, PF_DEFAULT);
-            return json_revive(es, v_obj(root), A_EMPTY, rev);
+        if p.pos != 0 || p.len == 0 || unit_at(es, s, 0) == 123 || unit_at(es, s, 0) == 91 {
+            return v_undef(), throw_syntax(es, "Expected a JSON primitive without surrounding whitespace");
         }
-        return v, true;
+        let value, valid = json_value(es, p, 0);
+        if !valid { return v_undef(), false; }
+        if p.pos != p.len { return v_undef(), json_err(es, p); }
+        let raw = obj_new(es, -1, OC_RAW_JSON);
+        es.objs[raw].pv = val_pack(v_str(s));
+        add_prop(es, raw, atom(es, "rawJSON"), v_str(s), PF_ENUM);
+        es.objs[raw].extensible = false;
+        return v_obj(raw), true;
+    }
+    if id == 650 {
+        let s, ok = to_string(es, arg(es, ab, argc, 0));
+        if !ok { return v_undef(), false; }
+        let rev = arg(es, ab, argc, 1);
+        let mark = es.jkeys.len;
+        let result, parsed = json_parse(es, s, rev);
+        if es.jkeys.len > mark {
+            if mark == 0 { es.jsources.clear(); }
+            else { for i in mark..es.jkeys.len { es.jsources.remove(es.jkeys[i]); } }
+            es.jkeys.resize(mark);
+        }
+        return result, parsed;
     }
     return json_stringify(es, arg(es, ab, argc, 0), arg(es, ab, argc, 1), arg(es, ab, argc, 2), false);
 }

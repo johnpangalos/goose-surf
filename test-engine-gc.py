@@ -832,6 +832,17 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
                          params={'expression':expression, 'returnByValue':True})
         return reply['value']
 
+    # Keep one raw value while dropping the other. The survivor must still
+    # serialize the original digits after the text arena is compacted.
+    weak_eval("""
+      window.rawKeep = JSON.rawJSON('123456789012345678901234567890');
+      window.rawDrop = new WeakRef(JSON.rawJSON('1.000e2'));
+      true
+    """)
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+    assert weak_eval('[rawDrop.deref() === undefined, JSON.stringify(rawKeep)]') == [
+        True, '123456789012345678901234567890']
+
     weak_eval("""
       window.map = new WeakMap();
       window.seen = new WeakSet();

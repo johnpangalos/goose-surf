@@ -25,6 +25,7 @@ const VK_SEED: i32 = 10;   // deferred seed object ref (only inside es.env_vals)
 // A 16-byte value holds a tag, a checked arena index and a full JS Number.
 // The VM keeps logical lengths and arithmetic on offsets in i64.
 struct Val { k: i32 = 0, r: i32 = 0, n: f64 = 0.0 }
+struct JsonSource { value: u64, start: i32, end: i32 }
 
 fn v_undef() -> Val { return Val { k: VK_UNDEF, r: 0, n: 0.0 }; }
 fn v_null() -> Val { return Val { k: VK_NULL, r: 0, n: 0.0 }; }
@@ -116,6 +117,7 @@ const OC_PROXY: i64 = 21;
 const OC_WEAKREF: i64 = 23; // pv holds a weak target, cleared before slot reuse
 const OC_FINALIZATION: i64 = 24; // pv = callback, elements = triples of target, holdings and token
 const OC_WASM_OBJ: i64 = 25;     // exported WebAssembly GC struct/array object
+const OC_RAW_JSON: i64 = 26;    // pv = validated primitive JSON text
 const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
 
 struct Obj {
@@ -1010,6 +1012,9 @@ root struct Es {
     jout: u16[>..] = [],
     jind: u16[>..] = [],
     jstk: i64[>..] = [],
+    // Revivers can parse more JSON before the outer walk resumes.
+    jsources: dictionary<u64, JsonSource> = dictionary<u64, JsonSource> {},
+    jkeys: u64[>..] = [],
     seen: dictionary<i64, i64> = dictionary<i64, i64> {},
     seen_gen: i64 = 0,
     // host hooks

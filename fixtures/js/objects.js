@@ -46,6 +46,29 @@ T(() => { const m = new Map([[1, 1]]); const r = []; for (const [k] of m) { r.pu
 T(() => { const w = new WeakMap(), k = {}; w.set(k, 1); return [w.get(k), w.has({}), w.delete(k), w.has(k)]; });
 T(() => JSON.stringify({ a: [1, 'x', null, undefined, () => 1], b: undefined, c: new Date(0), d: NaN, e: { toJSON() { return 'J'; } }, f: String.fromCharCode(0x2028, 0xd800) + '"\n' }));
 T(() => JSON.stringify({ a: 1, b: [1, {}], c: {} }, null, 2));
+T(() => JSON.stringify([-0, 0, -1, 255, 0.125, NaN, Infinity, -Infinity,
+  Number.MAX_SAFE_INTEGER, 2 ** 53, 1e21, Number.MIN_VALUE]));
+T(() => {
+  const a = [0, , 2, 3];
+  Object.setPrototypeOf(a, { get 1() {
+    a[2] = { toJSON(key) { return 'item ' + key; } };
+    return 17;
+  } });
+  return JSON.stringify(a, null, 1);
+});
+T(() => {
+  const a = Array(12).fill(5);
+  return JSON.stringify(a, function (k, v) {
+    if (k === '1') this[10] = -0;
+    return this === a ? k + ':' + (Object.is(v, -0) ? '-0' : v) : v;
+  });
+});
+T(() => {
+  const same = Object.is;
+  const obj = { valueOf() { throw new Error('coerced'); } };
+  return [same(obj, obj), same(obj, 1), same(NaN, NaN), same(-0, 0),
+    same(-0, -0), same(0n, 0), same(undefined), same(1, 1, obj)];
+});
 T(() => [JSON.stringify({ a: 1, b: 2 }, ['b']), JSON.stringify([1, 2], (k, v) => typeof v === 'number' ? v * 2 : v), JSON.stringify(undefined), JSON.stringify('x')]);
 T(() => JSON.parse('{"a":[1,2.5e3,-0,true,null,"\\u0041\\n"],"__proto__":1}'));
 T(() => JSON.parse('[1,2,{"a":3}]', (k, v) => typeof v === 'number' ? v + 1 : v));

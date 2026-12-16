@@ -4989,6 +4989,13 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                         }
                     } else if cls == OC_NATIVE {
                         let nid = es.objs[f].a;
+                        // Object.is compares its arguments without coercion or realm state.
+                        if nid == 120 && argc == 2 {
+                            let equal = same_value(es, es.stack[argbase], es.stack[argbase + 1]);
+                            es.stack[argbase - 2] = v_bool(equal);
+                            es.sp = argbase - 1;
+                            continue;
+                        }
                         let recv = es.stack[argbase - 1];
                         if nid == 310 && argc == 1 && recv.k == VK_OBJ {
                             let ao: i64 = recv.r;

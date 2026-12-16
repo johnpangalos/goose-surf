@@ -7,6 +7,27 @@ import subprocess
 from pathlib import Path
 
 CASES = {
+    "json-array": """
+        const values = [];
+        for (let i = 0; i < 131072; i++) values.push(i & 255);
+        for (let i = 0; i < 4; i++) {
+            values[i] = 1000 + i;
+            const text = JSON.stringify(values);
+            console.log(text.length, text.slice(0, 30), text.slice(-24));
+        }
+    """,
+    "same-value": """
+        function classify(x) {
+            return Object.is(x, undefined) || Object.is(x, null) || Object.is(x, NaN)
+                || Object.is(x, Infinity) || Object.is(x, -Infinity) || Object.is(x, -0);
+        }
+        const values = [undefined, null, NaN, Infinity, -Infinity, -0];
+        for (let i = values.length; i < 131072; i++) values.push(i & 255);
+        let count = 0;
+        for (let run = 0; run < 2; run++)
+            for (const value of values) if (classify(value)) count++;
+        console.log(count);
+    """,
     "choose": """
         function cheaper(a, b) { return a.price < b.price ? a : b; }
         function cap(x, max) { if (x > max) return max; return x; }

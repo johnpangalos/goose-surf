@@ -531,6 +531,8 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     put_prop(es, json, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "JSON")), PF_CONF);
     def_fn(es, json, "parse", 650, 2);
     def_fn(es, json, "stringify", 651, 3);
+    def_fn(es, json, "rawJSON", 652, 1);
+    def_fn(es, json, "isRawJSON", 653, 1);
 
     // Globals
     let pi = def_fn(es, g, "parseInt", 700, 2);

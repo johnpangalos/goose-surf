@@ -47,7 +47,7 @@ def check(path):
     return path.relative_to(base).as_posix(), result
 
 
-files = sorted(path for group in ("String/prototype", "RegExp", "Error")
+files = sorted(path for group in ("String/prototype", "RegExp", "Error", "JSON", "Object/is")
                for path in (base / group).rglob("*.js") if "property-escapes" not in path.parts)
 if not files:
     parser.error("no built-in tests found")
