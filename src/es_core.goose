@@ -1399,6 +1399,10 @@ root struct Es {
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
     node_svg_frag: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_view_node: i64 = -1,
+    svg_patterns: i64[>..] = [],
+    svg_context: i64 = -1,
+    svg_image_zoom: f64 = 1.0,
+    svg_context_pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
     sheet_base: dictionary<i64, i64> = dictionary<i64, i64> {},
     cur_sheet_base: i64 = -1,
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this

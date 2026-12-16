@@ -2277,7 +2277,7 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     let y0 = max(es.cy0, r0(dev_y(es, y)) as! i64);
     let x1 = min(es.cx1, r0(dev_x(es, x + cw)) as! i64);
     let y1 = min(es.cy1, r0(dev_y(es, y + ch)) as! i64);
-    svg_tile(es, n, pw, ph, tw * es.p_s, th * es.p_s);
+    svg_tile(es, n, pw, ph, tw * es.p_s, th * es.p_s, st_zoom(es, q.st));
     es.svg_view_node = prev_view;
     es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1;
     layer_onto(es, r0(dev_x(es, x + dx)) as! i64, r0(dev_y(es, y + dy)) as! i64, pw, ph, 1.0, 0);

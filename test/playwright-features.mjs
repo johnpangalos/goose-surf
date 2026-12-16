@@ -1143,6 +1143,36 @@ T.svgAnimatedLists = async ({page}) => {
   }),[20,20,10]);
 };
 
+T.svgPatternPaint = async ({page}) => {
+  await page.setViewportSize({width:100,height:60});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="100" height="60">
+      <defs>
+        <pattern id="stripes" patternUnits="userSpaceOnUse" width="20" height="20">
+          <rect width="10" height="20" fill="red"/>
+          <animateTransform attributeName="patternTransform" type="translate" from="0" to="20" dur="2s"/>
+        </pattern>
+        <pattern id="moving" href="#stripes"/>
+        <linearGradient id="border"><stop stop-color="lime" offset=".25"/><stop stop-color="blue" offset=".75"/></linearGradient>
+      </defs>
+      <rect x="5" y="5" width="90" height="50" fill="url(#moving)" stroke="url(#border)" stroke-width="4"/>
+    </svg>`);
+  for (const t of [0,1,0]) {
+    const dx = await page.evaluate(t => {
+      const svg = document.querySelector('svg');
+      svg.pauseAnimations();
+      svg.setCurrentTime(t);
+      return document.querySelector('#stripes').patternTransform.animVal.getItem(0).matrix.e;
+    },t);
+    assert.equal(dx,10*t);
+    const pixels = colors(await page.screenshot(),100,60);
+    const rgb = (x,y) => pixels.readUIntBE(3*(100*y+x),3);
+    assert.deepEqual([15,25,35,45].map(x => rgb(x,15)), t ?
+      [0xff0000,0xffffff,0xff0000,0xffffff] : [0xffffff,0xff0000,0xffffff,0xff0000]);
+    assert.deepEqual([rgb(15,5),rgb(85,5),rgb(0,0)],[0x00ff00,0x0000ff,0xffffff]);
+  }
+};
+
 T.svgAnimatedViewBox = async ({page}) => {
   await page.setViewportSize({width:200,height:100});
   await page.setContent(`<!doctype html><style>body{margin:0}</style>

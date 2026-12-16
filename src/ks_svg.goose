@@ -3,8 +3,8 @@
 import ks_draw;
 import ks_svgtext;
 
-// What fills a shape: k 0 nothing, 1 a colour, 2 a gradient (through es.pmi).
-struct Paint { k: i64, c: i64 = 0, g: Grad = Grad { k: 0, rep: false, x: 0.0, y: 0.0, dx: 1.0, dy: 1.0 }, flip: bool = false }
+// What fills a shape: k 0 nothing, 1 a colour, 2 a gradient, 3 a tiled pattern.
+struct Paint { k: i64, c: i64 = 0, g: Grad = Grad { k: 0, rep: false, x: 0.0, y: 0.0, dx: 1.0, dy: 1.0 }, flip: bool = false, pattern: i64 = -1, tile_w: i64 = 0, tile_h: i64 = 0 }
 
 fn svg_is(es: Es&, n: i64, name: const u8[:]) -> bool { return str_eq_ascii(es, es.nodes[n].name, name); }
 // An attribute that is a length, or `other`.
@@ -407,10 +407,16 @@ fn segs_fill(es: Es&, evenodd: bool, p: Paint, alpha: f64) {
         let cov = es.cv_cov[at + y * w + x];
         if cov <= 0.0 { continue; }
         var c = p.c;
-        if p.k == 2 {
+        if p.k == 2 || p.k == 3 {
             let px = ((x + x0) as f64) + 0.5; let py = ((y + y0) as f64) + 0.5;
             let u = q[0] * px + q[2] * py + q[4]; let v = q[1] * px + q[3] * py + q[5];
-            c = grad_spread(es, p, u, v);
+            if p.k == 2 { c = grad_spread(es, p, u, v); }
+            else {
+                let col = ((floor(u) as! i64) % p.tile_w + p.tile_w) % p.tile_w;
+                let row = ((floor(v) as! i64) % p.tile_h + p.tile_h) % p.tile_h;
+                let i = (row * p.tile_w + col) * 4;
+                c = ((es.lay[i] as i64) << 24) | ((es.lay[i+1] as i64) << 16) | ((es.lay[i+2] as i64) << 8) | (es.lay[i+3] as i64);
+            }
         }
         blend(es, x + x0, y + y0, c, cov * alpha * ((c & 255) as f64) / 255.0);
     } }
@@ -425,11 +431,11 @@ fn grad_spread(es: const Es&, p: Paint, u: f64, v: f64) -> i64 {
     let g = Grad { k: 0, rep: false, x: 0.0, y: 0.0, dx: 1.0, dy: 0.0 };
     return grad_at(es, g, t, 0.0);
 }
-// A gradient's attribute, its own or of one it refers to.
+// An attribute of a paint server, following template references.
 fn grad_attr(es: Es&, n: i64, name: i64) -> i64 {
     var g = n;
     for i in 8 {
-        if es.svg_motion.count > 0 && str_eq_ascii(es, name, "gradientTransform") {
+        if es.svg_motion.count > 0 && (str_eq_ascii(es, name, "gradientTransform") || str_eq_ascii(es, name, "patternTransform")) {
             let samples = es.svg_motion.get(g);
             if samples {
                 let transform = el_get(es, samples, 8);
@@ -437,7 +443,12 @@ fn grad_attr(es: Es&, n: i64, name: i64) -> i64 {
             }
         }
         let a = attr_get(es, g, name);
-        if a >= 0 { return a; }
+        if a >= 0 {
+            if !str_eq_ascii(es, name, "patternTransform") { return a; }
+            // Empty and malformed transforms leave the template in effect.
+            let value = svg_transform_value(es, a);
+            if value >= 0 { return value; }
+        }
         g = svg_href(es, g);
         if g < 0 { return -1; }
         let _i = i;
@@ -530,18 +541,144 @@ fn svg_paint_of(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint {
         let t = es.vt[i];
         if t.t == VT_FUNC && str_eq_ascii(es, t.s, "url") {
             let g = svg_ref(es, n, t.lo, t.hi);
+            if g >= 0 && svg_is(es, g, "pattern") && svg_is_shape(es, n) {
+                r.pattern = g;
+                continue;
+            }
             if g >= 0 { r = svg_gradient(es, g, box); break; }
             continue;
         }
         if t.t == VT_IDENT && t.s == W_NONE { break; }
         let c = stop_color(es, st, t);
-        if c >= 0 { r = Paint { k: 1, c: c }; break; }
+        if c >= 0 { r.k = 1; r.c = c; break; }
     }
     es.vt.resize(mark);
     return r;
 }
-// Paints a shape element.
-fn svg_shape(es: Es&, n: i64, st: i64) {
+// A pattern paints its children once into a transparent tile. Sample the
+// tile in the inverse pattern transform while filling the shape's coverage.
+// Keep the pattern stack separate from href inheritance: a tile can itself
+// contain a shape painted with another pattern.
+fn pattern_contents(es: Es&, n: i64) -> i64 {
+    var p = n;
+    for i in 8 {
+        if p < 0 || !svg_is(es, p, "pattern") { return -1; }
+        let parent = es.nodes[p].parent;
+        if parent >= 0 && svg_is_text(es, parent) { return -1; }
+        var c = es.nodes[p].first;
+        while c >= 0 {
+            if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 1 && svg_drawn(es, c) { return p; }
+            c = es.nodes[c].next;
+        }
+        p = svg_href(es, p);
+        let _i = i;
+    }
+    return -1;
+}
+recursive fn svg_pattern(es: Es&, p: Paint, box: Rect) -> Paint {
+    let n = p.pattern;
+    var fallback = p;
+    fallback.pattern = -1;
+    if es.svg_patterns.len >= 8 { return fallback; }
+    for ancestor in es.svg_patterns { if ancestor == n { return fallback; } }
+    let source = pattern_contents(es, n);
+    if source < 0 { return fallback; }
+    let units = grad_attr(es, n, atom(es, "patternUnits"));
+    let user = units >= 0 && str_eq_ascii(es, units, "userSpaceOnUse");
+    let sw = es.svg_w; let sh = es.svg_h;
+    let bw = if user { sw } else { 1.0 };
+    let bh = if user { sh } else { 1.0 };
+    var x = grad_len(es, n, "x", bw, 0.0);
+    var y = grad_len(es, n, "y", bh, 0.0);
+    var tw = grad_len(es, n, "width", bw, 0.0);
+    var th = grad_len(es, n, "height", bh, 0.0);
+    if !user {
+        x = box.x + x * box.w; y = box.y + y * box.h;
+        tw *= box.w; th *= box.h;
+    }
+    if !(tw > 0.0 && th > 0.0) { return fallback; }
+    let was = es.pm;
+    let st = es.nodes[n].style;
+    if st >= 0 && sv(es, st, X_TRANSFORM).k == CV_STR { svg_transform(es, n, st); }
+    else {
+        let t = grad_attr(es, n, atom(es, "patternTransform"));
+        if t >= 0 { let s = es.strs[t]; pm_list(es, s.start, s.start + s.len, 16.0, sw, sh); }
+    }
+    pm_mul(es, 1.0, 0.0, 0.0, 1.0, x, y);
+    let m = es.pm;
+    es.pm = was;
+    let det = m[0] * m[3] - m[1] * m[2];
+    if !(abs_f(det) > 0.0) { return fallback; }
+    // Rasterize near device scale but bound temporary pixels even for
+    // gigantic object-relative widths or deeply nested paint servers.
+    let limit = if es.svg_patterns.len == 0 { 2048.0 } else { 1024.0 };
+    let w = min(limit, max(1.0, ceil_f(tw * sqrt(m[0]*m[0] + m[1]*m[1])))) as! i64;
+    let h = min(limit, max(1.0, ceil_f(th * sqrt(m[2]*m[2] + m[3]*m[3])))) as! i64;
+    if w <= 0 || h <= 0 { return fallback; }
+    let sx = (w as f64) / tw; let sy = (h as f64) / th;
+    let v = layer_open(es, 0, 0, w, h);
+    es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];
+    let view = es.svg_view_node;
+    es.svg_view_node = -1;
+    var visible = true;
+    var vb = n;
+    for i in 8 {
+        if vb < 0 || attr_get(es, vb, atom(es, "viewBox")) >= 0 || svg_sampled_list(es, vb, 9) >= 0 { break; }
+        vb = svg_href(es, vb);
+        let _i = i;
+    }
+    if vb >= 0 { visible = svg_view_in(es, vb, tw, th); }
+    else {
+        let content = grad_attr(es, n, atom(es, "patternContentUnits"));
+        if content >= 0 && str_eq_ascii(es, content, "objectBoundingBox") {
+            pm_mul(es, box.w, 0.0, 0.0, box.h, 0.0, 0.0);
+            es.svg_w = 1.0; es.svg_h = 1.0;
+        }
+    }
+    if visible {
+        let context = es.svg_context;
+        es.svg_context = -1;
+        es.svg_patterns.push(n);
+        svg_kids(es, source, 0);
+        es.svg_patterns.resize(es.svg_patterns.len - 1);
+        es.svg_context = context;
+    }
+    layer_back(es, v);
+    es.pm = was; es.svg_w = sw; es.svg_h = sh; es.svg_view_node = view;
+    es.pmi = [sx*m[3]/det, -sy*m[1]/det, -sx*m[2]/det, sy*m[0]/det,
+        sx*(m[2]*m[5]-m[3]*m[4])/det, sy*(m[1]*m[4]-m[0]*m[5])/det];
+    return Paint { k: 3, tile_w: w, tile_h: h };
+}
+recursive fn svg_shape_paint(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint {
+    let value = sv(es, st, prop);
+    let matrix = es.pm;
+    var bounds = box;
+    var owner = st;
+    var key = prop;
+    // In a use shadow tree, context paint is shared by all shapes.
+    // Resolve the server in the referencing element's coordinate space.
+    if es.svg_context >= 0 && (value.k == CV_KW || value.k == CV_STR) {
+        let fill = str_eq_ascii(es, value.s, "context-fill");
+        if fill || str_eq_ascii(es, value.s, "context-stroke") {
+            owner = es.nodes[es.svg_context].style;
+            key = if fill { X_FILL } else { X_STROKE };
+            let server = sv(es, owner, key);
+            if (server.k == CV_KW || server.k == CV_STR) && server.s == W_CURRENTCOLOR {
+                return Paint { k: 1, c: s_color_own(es, st) };
+            }
+            let root = svg_href(es, es.svg_context);
+            if root >= 0 { bounds = svg_bbox(es, root, 0); }
+            es.pm = es.svg_context_pm;
+        }
+    }
+    var p = svg_paint_of(es, n, owner, key, bounds);
+    if p.pattern >= 0 { p = svg_pattern(es, p, bounds); }
+    es.pm = matrix;
+    return p;
+}
+// Resolve each paint immediately before drawing. The two paint servers
+// may need different tiles, gradient stops or inverse matrices.
+recursive fn svg_shape(es: Es&, n: i64, st: i64) {
     let v = s_kw(es, st, X_VISIBILITY);
     if v == W_HIDDEN || v == W_COLLAPSE { return; }
     let m = es.pm;
@@ -552,17 +689,22 @@ fn svg_shape(es: Es&, n: i64, st: i64) {
     let end = es.cv_num.len;
     if end == from { return; }
     let box = path_bounds(es, from);
-    let fill = svg_paint_of(es, n, st, X_FILL, box);
-    let pen = svg_paint_of(es, n, st, X_STROKE, box);
     let order = svg_strokes_first(es, st);
-    if pen.k > 0 && order { svg_stroke(es, n, st, from, end, pen); }
+    if order {
+        let pen = svg_shape_paint(es, n, st, X_STROKE, box);
+        if pen.k > 0 { svg_stroke(es, n, st, from, end, pen); }
+    }
+    let fill = svg_shape_paint(es, n, st, X_FILL, box);
     if fill.k > 0 && !svg_is(es, n, "line") {
         path_through(es, from, end);
         cv_flatten(es, end, es.cv_num.len - end, true);
         es.cv_num.resize(end);
         segs_fill(es, s_says(es, st, X_FILL_RULE, "evenodd") || s_kw(es, st, X_FILL_RULE) == atom(es, "evenodd"), fill, max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0))));
     }
-    if pen.k > 0 && !order { svg_stroke(es, n, st, from, end, pen); }
+    if !order {
+        let pen = svg_shape_paint(es, n, st, X_STROKE, box);
+        if pen.k > 0 { svg_stroke(es, n, st, from, end, pen); }
+    }
     es.cv_num.resize(from);
 }
 // Does a style have lines drawn before what they go around is filled?
@@ -579,6 +721,14 @@ fn svg_strokes_first(es: Es&, st: i64) -> bool {
 fn svg_stroke(es: Es&, n: i64, st: i64, from: i64, end: i64, pen: Paint) {
     let q = es.cv_num.len;
     if svg_pen(es, st) {
+        // The outline and paint server follow the full transform. Only
+        // the pen remains in the outer viewport's CSS pixel coordinates.
+        let effect, _which = kept_of(es, st, "vector-effect", "vector-effect", "vector-effect", false);
+        if effect >= 0 && str_eq_ascii(es, effect, "non-scaling-stroke") {
+            let scale = es.p_s * es.svg_image_zoom;
+            es.cv_num[q+4] = scale; es.cv_num[q+5] = 0.0;
+            es.cv_num[q+6] = 0.0; es.cv_num[q+7] = scale;
+        }
         let dn = es.cv_num.len - q - 10;
         let o = es.cv_num.len;
         if dn > 0 {
@@ -710,18 +860,17 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
         if t < 0 { return; }
         let x = svg_len(es, n, "x", es.svg_w, 0.0); let y = svg_len(es, n, "y", es.svg_h, 0.0);
         pm_mul(es, 1.0, 0.0, 0.0, 1.0, x, y);
-        if svg_is(es, t, "symbol") || svg_is(es, t, "svg") {
-            let ts = es.nodes[t].style;
-            if ts < 0 { return; }
-            let w = svg_len(es, n, "width", es.svg_w, es.svg_w); let h = svg_len(es, n, "height", es.svg_h, es.svg_h);
-            svg_borrow(es, t, st, depth);
-            svg_view(es, t, w, h, depth + 1);
-            svg_return(es, t);
-            return;
-        }
+        let viewport = svg_is(es, t, "symbol") || svg_is(es, t, "svg");
+        if viewport && es.nodes[t].style < 0 { return; }
+        let context = es.svg_context; let matrix = es.svg_context_pm;
+        es.svg_context = n; es.svg_context_pm = es.pm;
         svg_borrow(es, t, st, depth);
-        svg_el(es, t, depth + 1);
+        if viewport {
+            let w = svg_len(es, n, "width", es.svg_w, es.svg_w); let h = svg_len(es, n, "height", es.svg_h, es.svg_h);
+            svg_view(es, t, w, h, depth + 1);
+        } else { svg_el(es, t, depth + 1); }
         svg_return(es, t);
+        es.svg_context = context; es.svg_context_pm = matrix;
         return;
     }
     if svg_is(es, n, "svg") {
@@ -1098,11 +1247,16 @@ fn svg_draw(es: Es&, n: i64, x: f64, y: f64, w: f64, h: f64, k: f64) {
 fn svg_box_draw(es: Es&, b: i64) {
     let q = es.boxes[b];
     let x = dev_x(es, q.ax + lb_bl(es, q) + lb_pl(es, q)); let y = dev_y(es, q.ay + lb_bt(es, q) + lb_pt(es, q));
+    let zoom = es.svg_image_zoom;
+    es.svg_image_zoom = st_zoom(es, q.st);
     svg_draw(es, q.node, x, y, (q.w - hedge(es, b)) * es.p_s, (q.h - vedge(es, b)) * es.p_s, es.p_s);
+    es.svg_image_zoom = zoom;
 }
 // An SVG image over w x h pixels of their own, into es.lay. (tw, th) is how
 // big it is to be, (ow, oh) its own size, if it has one.
-fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64) {
+fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64, zoom: f64) {
+    let old_zoom = es.svg_image_zoom;
+    es.svg_image_zoom = zoom;
     let v = layer_open(es, 0, 0, w, h);
     let iw, ih, r = svg_dimensions(es, node);
     svg_style(es, node);
@@ -1119,6 +1273,7 @@ fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64) {
     if r > 0.0 { let whole = th / sy * r; if abs_f(tw / sx - whole) < 1.0 && whole > 0.0 { sx = tw / whole; } }
     es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];
     svg_view(es, node, tw / sx, th / sy, 0);
+    es.svg_image_zoom = old_zoom;
     layer_back(es, v);
 }
 

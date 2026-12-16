@@ -1315,14 +1315,14 @@ fn draw_tiles(es: Es&, st: i64, pic: Pic, tok: VTok, s: const Shape&, ox: f64, o
         let gw = cut.iw * tw / cut.w / kx; let gh = cut.ih * th / cut.h / ky;
         lw = max(1, ceil_f(gw) as! i64);
         lh = max(1, ceil_f(gh) as! i64);
-        svg_tile(es, pic.node, lw, lh, gw, gh);
+        svg_tile(es, pic.node, lw, lh, gw, gh, st_zoom(es, st));
     }
     else if pic.k == 3 { gr = grad_parse(es, tok, tw, th, st); if es.gstops.len == 0 { return; } }
     else if pic.k == 1 { m = es.imgs[pic.img]; kx = (m.w as f64) / tw; ky = (m.h as f64) / th; }
     else {
         lw = min(4000, ceil_f(tw) as! i64);
         lh = min(4000, ceil_f(th) as! i64);
-        svg_tile(es, pic.node, lw, lh, tw, th);
+        svg_tile(es, pic.node, lw, lh, tw, th, st_zoom(es, st));
     }
     let near = s_says(es, st, X_IMAGE_RENDERING, "pixelated") || s_says(es, st, X_IMAGE_RENDERING, "crisp-edges");
     let round = is_round(s);

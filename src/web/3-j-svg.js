@@ -1249,13 +1249,13 @@ const svgSample = seeking => {
   for (const [target,props] of samples) {
     let text = '', lists = null;
     for (const [name,v] of props) {
-      if (name === 'orient' || name === 'patternTransform') continue;
+      if (name === 'orient') continue;
       if (v.css) text += name + ':' + v.css + ';';
       else if (v.numbers) {
         lists ||= [];
         if (name === 'viewBox') lists[9] = v.numbers;
         else (lists[10] ||= []).push(name,v.numbers);
-      } else if (name === 'class' || name === 'motion' || name === 'points' || name === 'gradientTransform') {
+      } else if (name === 'class' || name === 'motion' || name === 'points' || name === 'gradientTransform' || name === 'patternTransform') {
         lists ||= [];
         if (name === 'class') lists[5] = v.className;
         else if (name === 'motion') lists[6] = v;
