@@ -260,7 +260,7 @@ shared VM.
 
 ### Editing, ranges and selection
 
-At `ed2dc3f`, Goose passed **222 of 305 files**, including all 146
+At `ec8908d`, Goose passed **227 of 305 files**, including all 146
 expected upstream passes. The [editing results](docs/editing-checks.tsv)
 show each of the 142 editing files alongside Chromium 159 and link the
 remaining work to its tracker. These are development builds. The alpha 2
@@ -268,29 +268,39 @@ release counts are unchanged.
 
 | Selection | Files passed | Assertions passed | Outstanding results |
 | --- | ---: | ---: | --- |
-| Editing | 68 / 142 | 100,574 / 101,383 | 74 failures |
+| Editing | 73 / 142 | 100,762 / 101,383 | 69 failures |
 | DOM ranges | 36 / 36 | 44,351 / 44,351 | None |
 | Selection | 118 / 127 | 34,064 passed | 6 failures, 2 errors and 1 timeout |
 
-Editing rose from 58 passing files at `5957372`. Of the 141 files that
-finished previously, 383 more assertions passed and none stopped passing.
-The last multi-command file had timed out. It now completes under the
-same 1 GiB limit with 1,000 passes and 92 failures. Those 92 count in the
-809 remaining editing failures. The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
-covers 305 failed assertions in 27 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
-covers 504 in 47.
+Editing rose from 58 passing files at `5957372`. Across the 141 files
+that finished previously, 497 more assertions passed and none stopped
+passing. The last multi-command file had timed out. It now completes
+under the same 1 GiB limit with 1,074 passes and 18 failures. Those 18
+count in the 621 remaining editing failures. The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
+covers 262 failed assertions in 27 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
+covers 359 in 42.
 
-- Compared with `334ec33`, 109 more assertions passed. Deleting beside
-  controls, joining styled lines and respecting list and table boundaries
-  recovered 82 deletion checks and 22 multi-command checks. The five
-  remaining checks for Enter inside void elements also passed.
-- The [keyboard comparison](test/editing-keys.mjs) matched Chromium 159
-  on 320 keystrokes, ten embedded or noneditable content deletions and
-  one sequence of textarea height measurements. The original 160-key
-  sample improved from 49 matches to 160. In a separate comparison of
-  raw markup and formatting state, 37 of 58 results matched, up from 11.
-  Fourteen differences involved legacy font markup at joins. The other
-  seven involved objects, audio, hidden noneditable content or links.
+- Since `ed2dc3f`, 188 more editing assertions passed and none regressed.
+  Preserving inline styles at the caret and splitting font runs recovered
+  74 multi-command, 63 font and color, and 24 text insertion checks.
+  Image insertion now passes 961 of 962, up from 942. Both browsers
+  missed the initial `styleWithCSS` state check. Removing a link now
+  passes all 395 checks, up from 387.
+- The [editing comparison](test/editing-keys.mjs) matched Chromium 159
+  on both the native and Node hosts for 383 results. These cover 320
+  keystrokes, ten embedded or noneditable content deletions, a textarea
+  height sequence and 52 follow-up edits. The follow-up edits type
+  another character to check the caret position and inherited styles.
+- At `ed2dc3f`, the original 160-key sample improved from 49 matches to
+  160. In a separate comparison of raw markup and formatting state, 37 of
+  58 results matched, up from 11. Fourteen differences involved legacy
+  font markup at joins. Seven involved objects, audio, hidden noneditable
+  content or links.
+- In separate probes, three of 24 edits across formatted text differed
+  from Chromium in the placement of a line break or the removal of an
+  empty strike element. Unlink also preserves anchors with an ID as
+  required by the pinned tests, while Chromium removes them. Legacy
+  underline markup can differ after unlinking.
 - List fixtures disagree about `queryCommandValue`. Across ordered,
   unordered and table-cell lists, 50 assertions expected boolean strings
   where Goose returned an empty string. Chromium returned boolean strings
@@ -313,10 +323,13 @@ covers 504 in 47.
   The remaining assertion in `insertparagraph.html?1001-2000` expects
   `styleWithCSS` to be off after the fixture explicitly enables it. Both
   browsers returned true. The failure remains in the totals.
-- Chromium also missed all 74 outstanding editing files and returned the
-  same file statuses on the nine outstanding selection cases. Two browsers
-  can fail different assertions in one file. Compare individual outcomes
-  before treating a difference as a fixture problem.
+- Chromium also missed all 69 outstanding editing files and returned the
+  same file statuses on the nine outstanding selection cases. Comparing
+  failure names within each editing file, 278 of 621 failures were
+  reported only by Goose, down from 462 of 809 at `ed2dc3f`. Both
+  browsers failed the other 343 assertions. The three text editor
+  fixtures ran ten fewer assertions each in Chromium, so a missing
+  failure there does not establish a pass.
 
 The long-text timing probe sends 20 right-arrow keystrokes after one
 warmup in a 32,000-character textarea and checks the final offset.
@@ -335,7 +348,7 @@ textarea's row breaks. It still copies and compares the text on each
 move. Keeping the shaped rows with each control could avoid that work,
 at the cost of more memory and invalidation on edits and font changes.
 
-Avoiding temporary arrays during editing reduced peak engine RSS on
+At `ed2dc3f`, avoiding temporary arrays reduced peak engine RSS on
 `multitest.html?9001-last` from 867–868 MiB to 782–784 MiB, sampled
 every 100 ms in two single-worker runs per build. Elapsed time went
 from 6.53–6.58 s to 6.75–6.77 s. This measures a single engine process,
@@ -805,9 +818,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `ed2dc3f` the scripted 500-row page took **13.56 ms** and
-**23.93 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `ec8908d` the scripted 500-row page took **12.70 ms** and
+**23.95 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -882,13 +895,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `ed2dc3f` was measured on 2026-12-16.
+Goose Surf `ec8908d` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 6.0 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 1.8 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.08 | 18.39 ms | 4.15 ms | 28.80 MiB |
+| Goose Surf | 179 | 60.08 | 18.36 ms | 4.02 ms | 28.71 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -924,7 +937,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `ed2dc3f` includes the engine, native host,
+for each browser. Goose Surf `ec8908d` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
