@@ -182,6 +182,7 @@ export const sceneKey = png => createHash('sha256').update(Buffer.from(png,'base
 export const scriptHash = text => createHash('sha256').update(text).digest('hex');
 export const answer = async (network, frame, o) => {
   switch (o.what) {
+    case 'cachedFont': return network.loadForPage(frame, { ...o, freshFont:true }, { control() {} });
     case 'load': return network.loadForPage(frame, o, { control() {} });
     case 'compress': return { bytes: pack(o.format, Buffer.from(o.bytes, 'latin1')) };
     case 'decompress': return unpack(o.format, Buffer.from(o.bytes, 'latin1'), o.last);

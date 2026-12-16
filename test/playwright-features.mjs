@@ -142,6 +142,11 @@ const server = createServer(async (q, r) => {
   if (pathname === '/legacy') return send('text/html; charset=shift_jis',
     Buffer.from('<!doctype html><title>\x93\x8c\x8b\x9e</title><a href="?q=\x93\x8c">Search</a>' +
       '<form method=post action=/echo><input name=q value="\x93\x8c\x8b\x9e&#129311;"><button>Send</button></form>', 'latin1'));
+  if (pathname === '/canvas-face') {
+    const policy = searchParams.has('fresh') ? 'public, max-age=3600' : 'no-store';
+    return send('font/ttf', await readFile(new URL('../fonts/LiberationMono-Regular.ttf', import.meta.url)),
+      200, { 'cache-control': policy });
+  }
   if (pathname === '/cache-control') return send('text/plain', q.headers['cache-control'] || '');
   if (pathname === '/cache-picture') {
     const width = 8 + ++pictureRequests;
@@ -1640,6 +1645,39 @@ if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
   };
 }
 
+// A first canvas draw can use an available face without waiting for a task.
+// A cold draw must start the load but use fallback metrics for that draw.
+T.canvasFontCache = async ({page}) => {
+  const sample = async (policy, visit) => {
+    await page.goto(base + '/fixture.html?' + policy + visit);
+    return page.evaluate(async policy => {
+      const style = document.head.appendChild(document.createElement('style'));
+      style.textContent = '@font-face{font-family:CanvasFixture;src:url(/canvas-face?' + policy + ')}';
+      const ctx = document.createElement('canvas').getContext('2d');
+      const set = document.fonts;
+      await set.ready;
+      const events = [];
+      for (const type of ['loading','loadingdone','loadingerror'])
+        set.addEventListener(type, e => events.push([type,e.fontfaces.length,set.status]));
+      ctx.font = '32px CanvasFixture, serif';
+      const first = ctx.measureText('iiii').width;
+      const state = [[...set][0].status,set.status];
+      await set.ready;
+      const final = ctx.measureText('iiii').width;
+      return {first,final,state,events};
+    },policy);
+  };
+  for (const policy of ['fresh','uncached']) {
+    for (let visit=0;visit<2;visit++) {
+      const hit = policy === 'fresh' && visit === 1;
+      const {first,final,state,events} = await sample(policy,visit);
+      assert.deepEqual(state,[hit ? 'loaded' : 'loading','loading']);
+      assert.deepEqual(events,[['loading',0,'loading'],['loadingdone',1,'loaded']]);
+      assert.ok(final > 70 && final < 80);
+      assert.equal(first === final, hit);
+    }
+  }
+};
 T.fontRanges = async ({page}) => {
   await page.goto(base);
   await page.setContent(`<!doctype html><style>

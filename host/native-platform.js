@@ -67,6 +67,7 @@ function hashHex(data) {
 async function answer(network, frame, o) {
   switch (o.what) {
     case 'editing': return {text: bridge(10)};
+    case 'cachedFont': return network.loadForPage(frame, { ...o, freshFont:true }, { control() {} });
     case 'load': return network.loadForPage(frame, o, {control() {}});
     case 'domain': return nativeDomain(o.text);
     case 'font': return bridge(23, o.cp * 8 + (o.bold ? 1 : 0) + (o.emoji ? 2 : 0) + (o.mono ? 4 : 0)) || null;

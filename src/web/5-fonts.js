@@ -103,37 +103,50 @@ class FontFace {
   get palettes() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].palettes; }
   load() {
     if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation'));
-    const f = this[FACE];
-    if (f.status !== 'unloaded') return f.loaded;
-    f.status = 'loading';
-    for (const s of f.sets) fontsChanged(s);
-    const list = [...f.sources];
-    const checkFontCors = (s, r) => {
-      if (!s.crossOrigin) return true;
-      let uo = '';
-      try { uo = new URL(s.url).origin; } catch { return false; }
-      if (uo === location.origin || s.url.startsWith('data:')) return true;
-      const hdrs = r.headers || [];
-      const getH = k => { for (const [a, b] of hdrs) if (lc(a) === k) return String(b).trim(); return ''; };
-      const acao = getH('access-control-allow-origin');
-      if (s.crossOrigin === 'use-credentials') {
-        return acao === location.origin && getH('access-control-allow-credentials') === 'true';
-      }
-      return acao === '*' || acao === location.origin;
-    };
-    const next = () => {
-      const s = list.shift();
-      if (!s) { fontFailed(this, makeError('NetworkError', 'A network error occurred.')); return; }
-      loadURL({ kind: 'font', url: s.url, policy: s.policy, mode: 'cors', credentials: s.crossOrigin === 'use-credentials' ? 'include' : undefined, integrity: s.integrity || undefined, method: 'GET', headers: [], body: null }, r => {
-        if (r.error || r.status >= 400 || !checkFontCors(s, r)) { next(); return; }
-        f.data = r.body || '';
-        if (!takeFont(this, list.length > 0)) next();
-      });
-    };
-    next();
-    return f.loaded;
+    return loadFace(this, false);
   }
 }
+const loadFace = (face, canvas) => {
+  const f = face[FACE];
+  if (f.status !== 'unloaded') return f.loaded;
+  f.status = 'loading';
+  for (const s of f.sets) fontsChanged(s);
+  const list = [...f.sources];
+  const checkFontCors = (s, r) => {
+    if (!s.crossOrigin) return true;
+    let uo = '';
+    try { uo = new URL(s.url).origin; } catch { return false; }
+    if (uo === location.origin || s.url.startsWith('data:')) return true;
+    const hdrs = r.headers || [];
+    const getH = k => { for (const [a, b] of hdrs) if (lc(a) === k) return String(b).trim(); return ''; };
+    const acao = getH('access-control-allow-origin');
+    if (s.crossOrigin === 'use-credentials') {
+      return acao === location.origin && getH('access-control-allow-credentials') === 'true';
+    }
+    return acao === '*' || acao === location.origin;
+  };
+  const next = () => {
+    const s = list.shift();
+    if (!s) { fontFailed(face, makeError('NetworkError', 'A network error occurred.')); return; }
+    const request = {
+      kind: 'font', url: s.url, policy: s.policy, mode: 'cors',
+      credentials: s.crossOrigin === 'use-credentials' ? 'include' : undefined,
+      integrity: s.integrity || undefined, method: 'GET', headers: [], body: null
+    };
+    const finish = r => {
+      if (r.error || r.status >= 400 || !checkFontCors(s, r)) { next(); return; }
+      f.data = r.body || '';
+      if (!takeFont(face, list.length > 0)) next();
+    };
+    if (canvas && /^https?:/.test(s.url)) {
+      const r = K.ask('cachedFont', request);
+      if (!r.error) { K.timeResource('font',s.url,finish)(r); return; }
+    }
+    loadURL(request, finish);
+  };
+  next();
+  return f.loaded;
+};
 for (const k in FONT_DESCRIPTORS) Object.defineProperty(FontFace.prototype, k, { get() { return this[FACE][k]; }, set(v) { this[FACE][k] = str(v); }, configurable: true, enumerable: true });
 tag(FontFace, 'FontFace');
 const makeError = (name, message) => { try { fail(name, message); } catch (e) { return e; } };
@@ -202,7 +215,8 @@ const awaitFont = (face, owner, offset) => {
 };
 // Loads what fonts the text of the page has come to ask for. (`now`: going by
 // how it is laid out this moment.)
-K.fontsNow = now => {
+K.fontsNow = (now, canvas = false) => {
+  let available = false;
   if (!waitingFonts.size) return;
   for (const i of $.fontWants(!!now)) {
     const face = waitingFonts.get(i);
@@ -210,8 +224,10 @@ K.fontsNow = now => {
     if (!face || face[FACE].status !== 'unloaded') continue;
     K.pending++; K.cssPending++;
     const done = () => { K.cssPending--; K.settle(); };
-    face.load().then(done, done);
+    loadFace(face, canvas).then(done, done);
+    if (face[FACE].status === 'loaded') available = true;
   }
+  return available;
 };
 const takeFont = (face, more) => {
   const f = face[FACE], bytes = letOut(f.data), had = f.id;
@@ -227,7 +243,7 @@ const takeFont = (face, more) => {
 };
 const fontFailed = (face, e) => { const f = face[FACE]; f.status = 'error'; if (f.id !== null) { $.dropFont(f.id); waitingFonts.delete(f.id); f.id = null; } f.no(e); for (const s of f.sets) fontsChanged(s); };
 class FontFaceSet extends EventTarget {
-  constructor() { if (arguments[0] !== FONT_SET_OK) illegal(); super(); hide(this, FACE, { list: new Set(), ready: null, wake: null, busy: false, done: [] }); readySet(this[FACE], this, true); }
+  constructor() { if (arguments[0] !== FONT_SET_OK) illegal(); super(); hide(this, FACE, { list: new Set(), ready: null, wake: null, busy: false, pending: null, finishing: false }); readySet(this[FACE], this, true); }
   get size() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.size; }
   get status() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].busy ? 'loading' : 'loaded'; }
   get ready() { if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation')); if (!this[FACE].busy) K.fontsNow(true); return this[FACE].ready; }
@@ -299,15 +315,31 @@ const fontsFor = (set, font, text) => {
 };
 // Something about a set's fonts changed: it may be busy, or done.
 const fontsChanged = set => {
-  const s = set[FACE], busy = [...s.list].some(f => f.status === 'loading');
-  if (busy && !s.busy) { s.busy = true; if (s.was !== 'loading') readySet(s, set); s.before = new Set([...s.list].filter(f => f.status !== 'loading' && f.status !== 'unloaded')); setTimeout(() => fire(set, new FontFaceSetLoadEvent('loading', { fontfaces: [...s.list].filter(f => f.status === 'loading') })), 0); }
-  else if (!busy && s.busy) {
-    s.busy = false;
-    const ended = [...s.list].filter(f => !s.before.has(f)), bad = ended.filter(f => f.status === 'error');
+  const s = set[FACE];
+  const loading = [...s.list].filter(f => f.status === 'loading');
+  if (loading.length) {
+    if (!s.busy) {
+      s.busy = true;
+      s.pending = new Set();
+      readySet(s, set);
+      setTimeout(() => fire(set, new FontFaceSetLoadEvent('loading')), 0);
+    }
+    for (const f of loading) s.pending.add(f);
+  } else if (s.busy && !s.finishing) {
+    // A cached face can finish before the loading event is dispatched.
+    // Keep the set loading until the event task, including faces that
+    // start in the meantime, and settle the promise for this batch.
+    s.finishing = true;
     setTimeout(() => {
+      s.finishing = false;
+      if ([...s.list].some(f => f.status === 'loading')) return;
+      const ended = [...s.pending].filter(f => s.list.has(f));
+      const bad = ended.filter(f => f.status === 'error');
+      s.pending = null;
+      s.busy = false;
+      s.wake(set);
       fire(set, new FontFaceSetLoadEvent('loadingdone', { fontfaces: ended.filter(f => f.status === 'loaded') }));
       if (bad.length) fire(set, new FontFaceSetLoadEvent('loadingerror', { fontfaces: bad }));
-      s.wake(set);
     }, 0);
   }
 };

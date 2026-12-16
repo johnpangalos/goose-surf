@@ -621,7 +621,7 @@ export class PageNetwork {
   }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite, keepalive = false, bodySourceNull = false }) {
+  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite, keepalive = false, bodySourceNull = false, freshFont = false }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
     const critical = ['document','stylesheet','image','script','module','font'].includes(kind);
@@ -725,6 +725,22 @@ export class PageNetwork {
         if (login && cookies && !(script && tainted) && !h.has('authorization')) h.set('authorization', login);
         if (cookie) h.set('cookie', cookie);
         let request = { url: hop, method, headers: [...h], body };
+        // A canvas draw may use an already available face synchronously.
+        // Never wait on interception, revalidation or I/O on this path.
+        // Check the final request headers (including Vary) before emitting
+        // any events. On a miss the page starts a normal async request.
+        let fontHit = null;
+        if (freshFont) {
+          const store = page.context.httpCache;
+          if (kind !== 'font' || method !== 'GET' || cache !== 'default' || frame.opaque ||
+              frame.controller || target.origin !== origin || !/^https?:$/.test(target.protocol) ||
+              !store || this.offline || this.cacheDisabled || this.#intercepts.size ||
+              h.has('range') || h.has('cache-control') || h.has('pragma'))
+            return {error:'net::ERR_CACHE_MISS'};
+          fontHit = store.lookup(bare, request.headers, cookies);
+          if (!fontHit || fontHit.status !== 200 || !store.isFresh(fontHit))
+            return {error:'net::ERR_CACHE_MISS'};
+        }
         emitNet('Network.requestWillBeSent', {
           requestId: id, loaderId: loaderId ?? frame.loaderId, documentURL: kind === 'document' ? hop : frame.url,
           request: this.#describe(request), timestamp: performance.now() / 1000, wallTime: Date.now() / 1000,
@@ -746,7 +762,7 @@ export class PageNetwork {
           response = fromData(hop);
           if (!response) return fail('net::ERR_INVALID_URL');
         } else {
-          if (page.context.services && !this.bypass.size && !bypassWorkers &&
+          if (!fontHit && page.context.services && !this.bypass.size && !bypassWorkers &&
               !frame.serviceWorker && !tainted) {
             response = await page.context.services.intercept(frame,request,kind,control.signal,loaderId);
             if (response?.error) return fail(control.signal.aborted ? 'net::ERR_ABORTED' : 'net::ERR_FAILED');
@@ -784,7 +800,7 @@ export class PageNetwork {
           request.method === 'GET' && !this.cacheDisabled && !this.#intercepts.size && cache !== 'no-store' && cache !== 'reload' && !reqNoStore;
         const callerConditional = request.headers.some(([k]) => /^if-(modified-since|none-match|match|unmodified-since|range)$/i.test(k));
         if (canUseCache) {
-          const cached = httpCache.lookup(request.url === hop ? bare : request.url, request.headers, cookies);
+          const cached = fontHit || httpCache.lookup(request.url === hop ? bare : request.url, request.headers, cookies);
           const serveCached = entry => {
             if (reqRange) {
               const sliced = sliceForRange(entry, reqRange);
@@ -797,7 +813,8 @@ export class PageNetwork {
             emitNet('Network.requestServedFromCache', { requestId: id });
             return { status: entry.status, statusText: entry.statusText, headers: entry.headers, bytes: entry.bytes, fromDiskCache: true };
           };
-          if (cache === 'only-if-cached' || reqOnlyIfCached) {
+          if (fontHit) response = serveCached(fontHit);
+          else if (cache === 'only-if-cached' || reqOnlyIfCached) {
             const served = cached ? serveCached(cached) : null;
             if (!served) {
               if (reqOnlyIfCached && cache !== 'only-if-cached') {
@@ -825,6 +842,7 @@ export class PageNetwork {
             response = { status: 504, statusText: 'Gateway Timeout', headers: [], bytes: Buffer.alloc(0) };
           } else return fail('net::ERR_CACHE_MISS');
         }
+        if (freshFont && !response) return {error:'net::ERR_CACHE_MISS'};
         if (!response) {
           if (request.url !== hop && page.browser.blockRequest?.(request.url,type))
             return fail('net::ERR_BLOCKED_BY_CLIENT');
