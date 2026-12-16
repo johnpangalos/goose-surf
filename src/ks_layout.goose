@@ -1193,11 +1193,20 @@ fn box_fixup(es: Es&, b: i64) {
         wrap_parts(es, b);
         if es.any_letter { first_letter(es, b); }
         let fl_pe = atom(es, "first-line");
-        if dict_or(es.rule_pes, fl_pe, 0) != 0 && !es.boxes[b].anon && es.boxes[b].node >= 0 && es.boxes[b].st >= 0 {
-            let fst = style_pseudo(es, es.boxes[b].st, es.boxes[b].node, fl_pe, false);
+        if dict_or(es.rule_pes, fl_pe, 0) != 0 && !es.boxes[b].anon && es.boxes[b].node >= 0 && es.boxes[b].st >= 0 &&
+                es.nodes[es.boxes[b].node].style == es.boxes[b].st {
+            let fst = st_first_line(es, es.boxes[b].st);
             if fst >= 0 { es.b_ext[bx_ext_at(es, b)].fl_st = fst as i32; }
         }
         box_fixup_block(es, b);
+        let slot = es.boxes[b].ext;
+        if slot >= 0 && es.b_ext[slot].fl_st >= 0 {
+            let ps = es.b_ext[slot].fl_st;
+            let st = es.boxes[b].st;
+            if s_fs(es, ps) != s_fs(es, st) || style_face(es, ps) != style_face(es, st) {
+                first_line_children(es, b, ps);
+            }
+        }
         return;
     }
     if k == BX_FLEX && !es.boxes[b].anon {
@@ -3104,6 +3113,13 @@ fn discard_inner(es: Es&, first: i64, is_block: bool, prior: bool) {
     }
     es.items.resize(out);
 }
+fn inline_edges(es: Es&, c: i64, cw: f64) {
+    box_edges(es, c, max(cw, 0.0));
+    let open_l, open_r = split_edges(es, c);
+    if open_l { bx_set_ml(es,c,0.0); bx_set_bl(es,c,0.0); bx_set_pl(es,c,0.0); }
+    if open_r { bx_set_mr(es,c,0.0); bx_set_br(es,c,0.0); bx_set_pr(es,c,0.0); }
+}
+
 // Flatten the inline content below b into es.items. cw < 0 while measuring.
 recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark: i64) -> bool {
     var automatic = false;
@@ -3137,10 +3153,7 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
                 c = es.boxes[c].next;
                 continue;
             }
-            box_edges(es, c, max(cw, 0.0));
-            let open_l, open_r = split_edges(es, c);
-            if open_l { bx_set_ml(es,c,0.0); bx_set_bl(es,c,0.0); bx_set_pl(es,c,0.0); }
-            if open_r { bx_set_mr(es,c,0.0); bx_set_br(es,c,0.0); bx_set_pr(es,c,0.0); }
+            inline_edges(es, c, cw);
             var lead = bx_ml(es, c) + bx_bl(es, c) + bx_pl(es, c);
             var trail = bx_mr(es, c) + bx_br(es, c) + bx_pr(es, c);
             if is_rtl(es, c) { let t = lead; lead = trail; trail = t; il_has_bidi = true; }
@@ -3709,10 +3722,87 @@ fn first_line_style(es: const Es&, b: i64) -> i64 {
         let x = es.boxes[cur];
         if x.kind == BX_BLOCK && x.ext >= 0 && es.b_ext[x.ext].fl_st >= 0 { return es.b_ext[x.ext].fl_st as i64; }
         let p = x.parent;
-        if p < 0 || es.boxes[p].kind != BX_BLOCK || es.boxes[p].inl || es.boxes[p].first != cur { break; }
+        if p < 0 || x.inl || x.out != 0 || es.boxes[p].kind != BX_BLOCK { break; }
+        // Only earlier in-flow siblings consume the parent's first line.
+        var child = es.boxes[p].first;
+        while child >= 0 && es.boxes[child].out != 0 { child = es.boxes[child].next; }
+        if child != cur { break; }
         cur = p;
     }
     return -1;
+}
+// A spanning inline has two sets of computed lengths. Resolve its
+// declarations under the first-line style without replacing its DOM style.
+fn swap_line_inline(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    if q.ext < 0 || q.kind != BX_INLINE || es.b_ext[q.ext].fl_st < 0 { return; }
+    es.boxes[b].st = es.b_ext[q.ext].fl_st;
+    es.boxes[b].edges = es.b_ext[q.ext].fl_edges;
+    es.b_ext[q.ext].fl_st = q.st;
+    es.b_ext[q.ext].fl_edges = q.edges;
+}
+fn swap_line_inlines(es: Es&, start: i64, end: i64) {
+    for i in start..end { if es.items[i].k == IT_OPEN { swap_line_inline(es, es.items[i].box); } }
+}
+recursive fn first_line_children(es: Es&, root: i64, parent: i64) {
+    var b = es.boxes[root].first;
+    while b >= 0 {
+        let q = es.boxes[b];
+        let n = q.node;
+        if q.out == 0 && q.kind == BX_INLINE && !q.anon && n >= 0 && es.nodes[n].style == q.st {
+            es.mlist.clear(); es.mkeys.clear(); es.mroots.clear(); es.mhosts.clear();
+            css_match_rules(es, n, -1);
+            es.hints.clear();
+            style_hints(es, n);
+            let attr = attr_find(es, n, A_STYLE);
+            var inl: i64 = 0;
+            if attr >= 0 {
+                let v = es.attrs[attr];
+                let text = if v.resolved >= 0 { v.resolved } else { v.val };
+                inl = dict_or(es.inline_by_str, css_text_key(es, text), 0);
+            }
+            let ps = style_new(es, n, parent);
+            style_building = true;
+            style_apply(es, ps, inl);
+            style_building = false;
+            style_fix(es, ps, n);
+            es.b_ext[bx_ext_at(es, b)].fl_st = ps as i32;
+            first_line_children(es, b, ps);
+        } else if q.out == 0 && q.kind == BX_BLOCK && !q.inl {
+            if first_line_style(es, b) == parent { first_line_children(es, b, parent); }
+            break;
+        }
+        b = q.next;
+    }
+}
+fn first_line_edge(es: Es&, it: LItem, cw: f64) -> f64 {
+    let b = it.box;
+    let slot = es.boxes[b].ext;
+    if slot < 0 || es.b_ext[slot].fl_st < 0 { return it.w; }
+    if it.k == IT_OPEN {
+        swap_line_inline(es, b);
+        inline_edges(es, b, cw);
+        swap_line_inline(es, b);
+    }
+    let ix = es.b_ext[slot].fl_edges;
+    if ix < 0 { return 0.0; }
+    let edge = es.b_edges[ix];
+    if (it.k == IT_OPEN) != is_rtl(es, b) { return edge.ml + edge.bl + edge.pl; }
+    return edge.mr + edge.br + edge.pr;
+}
+// Use the first-line font while choosing a break, but leave the
+// uncommitted suffix measured in its ordinary font for the next line.
+fn first_line_width(es: Es&, it: LItem, st: i64, line: i64) -> f64 {
+    if it.tab > 0.0 || it.hyphen || it.n <= 0 { return it.w; }
+    let own = es.boxes[it.box].st;
+    if own != st && (s_fs(es, own) != s_fs(es, st) || style_face(es, own) != style_face(es, st)) { return it.w; }
+    let face = style_face(es, line);
+    let fs = s_fs(es, line);
+    let ls = s_len(es, line, X_LETTER_SPACING, 0.0);
+    if it.k == IT_SPACE {
+        return metric_advance(es, face, 32, font_size(fs)) + ls + s_len(es, line, X_WORD_SPACING, 0.0);
+    }
+    return text_width(es, face, fs, ls, it.s, it.n);
 }
 // Trim half-leading only at the outside edges of a block. Anonymous
 // runs on either side of block children share their parent's style.
@@ -3946,6 +4036,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var ruled = 0.0;
     let fl_st = first_line_style(es, b);
     var fl_done = fl_st < 0;
+    let fl_measure = fl_st >= 0 && (style_face(es, fl_st) != face || s_fs(es, fl_st) != fs ||
+        s_len(es, fl_st, X_LETTER_SPACING, 0.0) != s_len(es, st, X_LETTER_SPACING, 0.0));
     let st_vals = if st >= 0 { es.styles[st].values } else { -1 };
     let balance = s_kw(es, st, X_WRAP_STYLE) == W_BALANCE;
     var cuts: i64[>..] = [];
@@ -3953,7 +4045,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var paragraph = true;
     var visible_height = -1.0;
     while p < end {
-        let spacing = if fl_done { 0.0 } else { s_len(es, fl_st, X_WORD_SPACING, 0.0) - s_len(es, st, X_WORD_SPACING, 0.0) };
+        let measure = !fl_done && fl_measure;
+        let spacing = if fl_done || measure { 0.0 } else { s_len(es, fl_st, X_WORD_SPACING, 0.0) - s_len(es, st, X_WORD_SPACING, 0.0) };
         if balance && paragraph {
             balance_paragraph(es, b, p, end, cw, y, lh, indent, soft_indent, spacing, cuts);
             cut = 0;
@@ -3990,6 +4083,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if !content { es.items[i].w = 0.0; i += 1; continue; }
                 it.w += spacing;
             }
+            if measure && (it.k == IT_OPEN || it.k == IT_CLOSE) { it.w = first_line_edge(es, it, cw); }
+            if measure && (it.k == IT_WORD || it.k == IT_SPACE) { it.w = first_line_width(es, it, st, fl_st); }
             if it.k == IT_FLOAT {
                 has_float = true;
                 let fw = es.boxes[it.box].w + bx_ml(es, it.box) + bx_mr(es, it.box);
@@ -4108,7 +4203,13 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         let last_align = if last_line { last_alignment(es, st) } else { W_AUTO };
         if last_align != W_AUTO { align = physical_alignment(last_align, rtl); }
         // Only commit first-line spacing after the final break is known.
-        if spacing != 0.0 && has_space {
+        if measure {
+            for j in p..e {
+                let t = es.items[j];
+                if t.k == IT_OPEN || t.k == IT_CLOSE { let width = first_line_edge(es, t, cw); es.items[j].w = width; }
+                if t.k == IT_WORD || t.k == IT_SPACE && t.w != 0.0 { let width = first_line_width(es, t, st, fl_st); es.items[j].w = width; }
+            }
+        } else if spacing != 0.0 && has_space {
             var seen = false;
             for j in p..e {
                 let k = es.items[j].k;
@@ -4116,7 +4217,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if seen && k == IT_SPACE { es.items[j].w += spacing; }
             }
         }
-        if first && e == end && !bidi && align == W_LEFT && !rtl && content && !forced &&
+        if first && fl_done && e == end && !bidi && align == W_LEFT && !rtl && content && !forced &&
             x <= cw && fixed_run(es, b, p, e) { bx_set_line_fit(es, b, x + hedge(es, b) + 1.0); }
         var hyphenated = false;
         if wrapped {
@@ -4224,9 +4325,15 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 align = justify_fallback(es, st, rtl);
             }
         }
+        if measure && has_open { swap_line_inlines(es, p, e); }
         // -- vertical extent
         var a = strut_a;
         var d = strut_d;
+        if !fl_done && !blank {
+            let up, down = inl_extent(es, fl_st);
+            a = up;
+            d = down;
+        }
         if blank { a = 0.0; d = 0.0; }
         // in quirks mode a box only counts for the text it has itself
         let quirky = (es.quirks || es.doc_limited) && !list_display(s_kw(es, st, X_DISPLAY));
@@ -4312,7 +4419,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             // inline cannot enlarge it, even in quirks mode.
             a = strut_a;
             d = strut_d;
-        } else if !fl_done && !blank {
+        } else if !fl_done && !blank && quirky {
             // The first-line font contributes to the line box, while
             // the generated block ellipsis keeps the block's own font.
             let fa, fd = inl_extent(es, fl_st);
@@ -4362,6 +4469,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 es.b_ext[bx_ext_at(es, b)].visible_frags = (lf - es.boxes[b].f0) as i32;
             }
             if !legacy {
+                if measure && has_open { swap_line_inlines(es, p, e); }
                 // Atomic inlines paint independently of the text fragments.
                 for j in p..end {
                     let item = es.items[j];
@@ -4467,6 +4575,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     if es.axis_lr { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
                     if edge { ty = y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = y + a + d - full; } }
                     es.boxes[it.box].cut = false;
+                    es.boxes[it.box].parent_frag = es.frags.len as i32;
                     es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
                     es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
                     cx += it.w;
@@ -4507,27 +4616,31 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if !fl_done {
                 let fl_face = style_face(es, fl_st);
                 let fl_fs = s_fs(es, fl_st);
-                let fl_ls = s_len(es, fl_st, X_LETTER_SPACING, 0.0);
-                let remeasure = !bidi && !has_atom && (fl_face != face || fl_fs != fs);
-                let fl_a = if remeasure { face_asc(es, fl_face, fl_fs) } else { asc };
-                let fl_d = if remeasure { face_desc(es, fl_face, fl_fs) } else { desc };
-                var has_fx = false;
-                var fx = x0;
+                let fl_a = face_asc(es, fl_face, fl_fs);
+                let fl_d = face_desc(es, fl_face, fl_fs);
                 for fi in lf..es.frags.len {
-                    if es.frags[fi].k == 1 {
-                        es.frags[fi].st = fl_st as i32;
-                        if remeasure {
-                            if !has_fx { fx = es.frags[fi].x; has_fx = true; }
-                            let nw = text_width(es, fl_face, fl_fs, fl_ls, es.frags[fi].s as i64, es.frags[fi].n as i64);
-                            es.frags[fi].x = fx;
-                            es.frags[fi].w = nw;
-                            es.frags[fi].y = es.frags[fi].base - fl_a;
-                            es.frags[fi].h = fl_a + fl_d;
-                            fx += nw;
+                    if es.frags[fi].k == 2 && measure {
+                        let inline_box = es.boxes[es.frags[fi].box];
+                        if inline_box.kind == BX_INLINE && inline_box.ext >= 0 && es.b_ext[inline_box.ext].fl_st >= 0 {
+                            es.frags[fi].st = inline_box.st;
                         }
                     }
+                    if es.frags[fi].k != 1 { continue; }
+                    es.frags[fi].st = fl_st as i32;
+                    let own = es.boxes[es.frags[fi].box].st;
+                    if measure && (own == st || style_face(es, own) == face && s_fs(es, own) == fs) {
+                        es.frags[fi].y = es.frags[fi].base - fl_a;
+                        es.frags[fi].h = fl_a + fl_d;
+                    }
                 }
-                if has_fx { cx = fx - x0; }
+                // Draw the root inline behind descendant decorations, across
+                // the text and any inside marker, excluding outside markers.
+                if (s_color(es, fl_st, X_BACKGROUND_COLOR) & 255) != 0 {
+                    let start = up64(x0 + lx + indent);
+                    let stop = up64(x0 + lx + lw);
+                    es.frags.push(Frag { k: 2, box: b as i32, st: fl_st as i32, x: start,
+                        y: y0 + base - fl_a, w: max(0.0, stop - start), h: fl_a + fl_d, base: y0 + base });
+                }
                 fl_done = true;
             }
             let central = es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;
@@ -4535,6 +4648,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, baseline); }
             bx_set_b1(es, b, baseline);
         }
+        if measure && has_open { swap_line_inlines(es, p, e); }
         let line_top = y;
         y += a + d;
         // A clearing line break moves the next line past the relevant
@@ -4638,6 +4752,7 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
         if es.axis_lr { ty = ln.y + ln.d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
         if edge { ty = ln.y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = ln.y + ln.a + ln.d - full; } }
         es.boxes[it.box].cut = false;
+        es.boxes[it.box].parent_frag = es.frags.len as i32;
         es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
         es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
     }

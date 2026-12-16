@@ -376,7 +376,7 @@ fn change_text(es: Es&, n: i64, data: i64) {
 // so reinsertion can use its own @starting-style again.
 recursive fn motion_detach(es: Es&, root: i64) {
     var n = root;
-    let parts = if es.pseudo_motion { 4 } else { 1 };
+    let parts = if es.pseudo_motion { MOTION_PARTS } else { 1 };
     while n >= 0 {
         if es.nodes[n].kind == NK_ELEMENT {
             es.nodes[n].style = -1;

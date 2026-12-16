@@ -5,8 +5,8 @@ const MOTION = $.symbol('animation');
 // Only generated boxes need an extra identity. Keep their CSS owners
 // separate from an effect's mutable target and pseudoElement.
 const pseudoBoxes = new WeakMap();
-const pseudoNames = [null, '::before', '::after', '::marker'];
-const pseudoPart = pe => pe === '::before' ? 1 : pe === '::after' ? 2 : pe === '::marker' ? 3 : 0;
+const pseudoNames = [null, '::before', '::after', '::marker', '::first-line'];
+const pseudoPart = pe => pe === '::before' ? 1 : pe === '::after' ? 2 : pe === '::marker' ? 3 : pe === '::first-line' ? 4 : 0;
 const boxFor = (node, part) => {
   let boxes = pseudoBoxes.get(node);
   if (!boxes) pseudoBoxes.set(node, boxes = []);
@@ -153,7 +153,7 @@ const animationListOrder = (a, b) => {
       if (!(pos & 1)) return pos & 4 ? -1 : 1;
     } else if (x.box !== y.box) {
       // The element precedes ::marker, ::before, then ::after.
-      const order = [0, 2, 3, 1];
+      const order = [0, 2, 3, 1, 4];
       return order[boxPart(x.box)] - order[boxPart(y.box)];
     } else if (x.kind === 'transition') {
       return x.generation - y.generation || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);

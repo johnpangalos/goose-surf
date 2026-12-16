@@ -257,7 +257,7 @@ fn gc_text(es: Es&) {
         let animated = es.css_over.get(i);
         if animated { gc_keep_text(es, animated); }
         if es.pseudo_motion && es.css_over.count > 0 && node.kind == NK_ELEMENT {
-            for part in 1..4 {
+            for part in 1..MOTION_PARTS {
                 let text = es.css_over.get(motion_key(i, part));
                 if text { gc_keep_text(es, text); }
             }
@@ -1517,7 +1517,7 @@ fn gc_dom(es: Es&) {
             es.anim_watch.remove(i);
             es.css_over.remove(i);
             if es.pseudo_motion && d.kind == NK_ELEMENT {
-                for part in 1..4 {
+                for part in 1..MOTION_PARTS {
                     let key = motion_key(i, part);
                     let pslot = es.css_slot.get(key);
                     if pslot { es.css_held[pslot] = false; es.css_slot.remove(key); }
@@ -1529,7 +1529,7 @@ fn gc_dom(es: Es&) {
             if es.css_slot.contains(i) || es.anim_slot.contains(i) || es.anim_watch.contains(i) || es.css_over.contains(i) { continue; }
             if es.pseudo_motion && d.kind == NK_ELEMENT {
                 var held = false;
-                for part in 1..4 {
+                for part in 1..MOTION_PARTS {
                     let key = motion_key(i, part);
                     if es.css_slot.contains(key) || es.anim_slot.contains(key) || es.css_over.contains(key) { held = true; break; }
                 }

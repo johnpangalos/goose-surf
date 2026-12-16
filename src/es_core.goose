@@ -355,19 +355,20 @@ const NK_DOCTYPE: i64 = 10;
 const NK_FRAGMENT: i64 = 11;
 const OC_NODE: i64 = 40;     // a = DOM node id
 // Motion is keyed by the generated box. Real elements retain their node
-// id. Negative keys distinguish ::before, ::after and ::marker on one node
+// id. Negative keys distinguish pseudo-elements on one node
 // without inventing DOM nodes or exposing the private key to page script.
+const MOTION_PARTS: i64 = 5;
 fn motion_key(n: i64, part: i64) -> i64 {
     if part == 0 { return n; }
-    return -(n * 4 + part);
+    return -(n * 8 + part);
 }
 fn motion_node(key: i64) -> i64 {
     if key >= 0 { return key; }
-    return -key / 4;
+    return -key / 8;
 }
 fn motion_part(key: i64) -> i64 {
     if key >= 0 { return 0; }
-    return -key & 3;
+    return -key & 7;
 }
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
 struct DomMut { kind: i32, realm: i32, parent: i32, node: i32, prev: i32, name: i32, val: i32 }
@@ -552,8 +553,8 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
-struct StyleExtra { full: i32 = -1, underlying: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
-struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false }
+struct StyleExtra { full: i32 = -1, underlying: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
+struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
 // Fonts and layout (ks_font, ks_layout).
@@ -632,11 +633,13 @@ struct BoxExt {
     ostx: i32 = -1, osty: i32 = -1,   // what scrolls it along each axis
     stx: i32 = -1, sty: i32 = -1,     // what scrolls it along each axis
     fl_st: i32 = -1,                  // ::first-line style, or -1
+    fl_edges: i32 = -1,               // inline edges resolved with that font
 }
 struct LBox {
     node: i32 = -1, st: i32 = -1,
     parent: i32 = -1, first: i32 = -1, last: i32 = -1, next: i32 = -1,
     f0: i32 = 0, fn_: i32 = 0,
+    parent_frag: i32 = -1,    // atomic inline precedes this fragment in its parent line
     txt: i32 = -1,            // text of a text box
     clip: i32 = -1, iclip: i32 = -1,
     edges: i32 = -1,          // index into es.b_edges, -1 when all edges are zero
@@ -3935,6 +3938,7 @@ fn st_zoom(es: const Es&, st: i64) -> f64 { let x = es.styles[st].extra; if x < 
 fn st_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].before; }
 fn st_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].after; }
 fn st_marker(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].marker; }
+fn st_first_line(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].first_line; }
 fn st_bare_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_before; }
 fn st_bare_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_after; }
 fn st_set_full(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].full = v as i32; }
@@ -3942,6 +3946,7 @@ fn st_set_zoom(es: Es&, st: i64, v: f64) { if v == 1.0 && es.styles[st].extra < 
 fn st_set_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].before = v as i32; }
 fn st_set_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].after = v as i32; }
 fn st_set_marker(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].marker = v as i32; }
+fn st_set_first_line(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].first_line = v as i32; }
 fn st_set_bare_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_before = v as i32; }
 fn st_set_bare_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_after = v as i32; }
 

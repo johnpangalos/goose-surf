@@ -2225,16 +2225,41 @@ fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64) 
     } }
 }
 fn is_hidden(es: const Es&, st: i64) -> bool { let v = s_kw(es, st, X_VISIBILITY); return v == W_HIDDEN || v == W_COLLAPSE; }
+fn first_line_color(es: Es&, b: i64, line: i64) -> i64 {
+    var box = b;
+    while box >= 0 && es.boxes[box].kind != BX_BLOCK {
+        let st = es.boxes[box].st;
+        if st >= 0 && es.styles[st].own_color && es.boxes[box].kind == BX_INLINE { return s_color_own(es, st); }
+        box = es.boxes[box].parent;
+    }
+    if es.styles[line].own_color { return s_color_own(es, line); }
+    return s_color_own(es, es.boxes[b].st);
+}
 recursive fn paint_item(es: Es&, d: DItem) {
     if d.box >= 0 && es.boxes[d.box].st >= 0 { let x = es.boxes[d.box]; es.cx_st = x.st; es.cx_lh = x.st; es.cx_node = x.node; if x.node < 0 { es.cx_node = es.styles[x.st].node; } }
     if d.k == 2 {
         let f = es.frags[d.f];
         let q = es.boxes[f.box];
         if is_hidden(es, q.st) { return; }
-        set_clip(es, if q.kind == BX_BLOCK && f.k == 1 { q.iclip } else { q.clip });
+        set_clip(es, if q.kind == BX_BLOCK && (f.k == 1 || f.st >= 0) { q.iclip } else { q.clip });
         let x = q.ax + f.x;
         let y = q.ay + f.y;
         if dev_y(es, y) > es.ph as f64 || dev_y(es, y + f.h) < 0.0 { return; }
+        let alpha = if f.st >= 0 { s_num(es, f.st, X_OPACITY, 1.0) } else { 1.0 };
+        if alpha <= 0.0 { return; }
+        // Blending and the root inline background need the raster buffer.
+        if es.record_spans && f.st >= 0 && (alpha < 1.0 || f.k == 2) { es.span_failed = true; return; }
+        if f.k == 2 && f.st >= 0 && q.kind == BX_INLINE {
+            swap_line_inline(es, f.box);
+            draw_decor(es, f.box, x, y, f.w, f.h, f.lo, f.ro);
+            swap_line_inline(es, f.box);
+            return;
+        }
+        if f.k == 2 && f.st >= 0 {
+            fill_rect(es, dev_x(es, x), dev_y(es, y), dev_x(es, x + f.w), dev_y(es, y + f.h),
+                      s_color(es, f.st, X_BACKGROUND_COLOR), alpha);
+            return;
+        }
         if f.k == 2 { draw_decor(es, f.box, x, y, f.w, f.h, f.lo, f.ro); return; }
         if f.n == 0 { return; }
         let sa, sz = chosen_part(es, f, q.node);
@@ -2242,7 +2267,7 @@ recursive fn paint_item(es: Es&, d: DItem) {
         if (hi >= 0 || sz > sa) && draw_highlights(es, d.f, hi, x, y, sa, sz) { return; }
         if sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
         let text_st = if f.st >= 0 && style_face(es, q.st) == style_face(es, es.boxes[d.box].st) && s_fs(es, q.st) == s_fs(es, es.boxes[d.box].st) { f.st as i64 } else { q.st };
-        let text_col = if f.st >= 0 && s_color_own(es, q.st) == s_color_own(es, es.boxes[d.box].st) { s_color_own(es, f.st as i64) } else { s_color_own(es, text_st) };
+        let text_col = if f.st >= 0 { first_line_color(es, f.box, f.st) } else { s_color_own(es, text_st) };
         if q.vertical_stack {
             draw_text_shadows(es, f, q.ax + f.base, y);
             draw_oriented_run(es, text_st, f, q.ax + f.base, y, text_col);
@@ -2252,7 +2277,7 @@ recursive fn paint_item(es: Es&, d: DItem) {
         if es.record_spans && sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { es.span_failed = true; return; }
         draw_text_shadows(es, f, x, q.ay + f.base);
         draw_lines(es, d.f, x, false);
-        draw_text(es, text_st, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, 1.0, 0.0);
+        draw_text(es, text_st, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, 0.0);
         draw_lines(es, d.f, x, true);
         return;
     }

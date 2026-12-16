@@ -2334,13 +2334,12 @@ recursive fn paint_inline(es: Es&, b: i64) {
         if !dl_has_layer {
             var i: i64 = f1 - 1;
             while i >= f0 { if es.frags[i].k == 2 { es.dl.push(DItem { k: 2, box: b as i32, f: i as i32 }); } i -= 1; }
-            for j in f0..f1 { if es.frags[j].k == 1 { es.dl.push(DItem { k: 2, box: b as i32, f: j as i32 }); } }
         } else {
             var i: i64 = f1 - 1;
             while i >= f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, b) < 0 { es.dl.push(DItem { k: 2, box: b as i32, f: i as i32 }); } i -= 1; }
-            for j in f0..f1 { if es.frags[j].k == 1 && in_layer(es, es.frags[j].box, b) < 0 { es.dl.push(DItem { k: 2, box: b as i32, f: j as i32 }); } }
         }
-        paint_atoms(es, b);
+        let tail = paint_atoms(es, b, b, -1, f0, f1);
+        paint_inline_text(es, b, -1, tail, f1);
         return;
     }
     let items = paints_items(es, b);
@@ -2356,17 +2355,32 @@ recursive fn paint_inline(es: Es&, b: i64) {
         c = nx;
     }
 }
-recursive fn paint_atoms(es: Es&, b: i64) {
+fn paint_inline_text(es: Es&, root: i64, layer: i64, start: i64, end: i64) {
+    for j in start..end {
+        if es.frags[j].k == 1 && (!dl_has_layer || in_layer(es, es.frags[j].box, root) == layer) {
+            es.dl.push(DItem { k: 2, box: root as i32, f: j as i32 });
+        }
+    }
+}
+// Keep text and atomic inlines in the same foreground pass. Glyph ink
+// can extend beyond its advance and overlap the next inline.
+recursive fn paint_atoms(es: Es&, b: i64, root: i64, layer: i64, start: i64, end: i64) -> i64 {
+    var cursor = start;
     var c = es.boxes[b].first;
     while c >= 0 {
-        let kind = es.boxes[c].kind;
-        let nx = es.boxes[c].next;
-        if es.boxes[c].out == 0 && !es.boxes[c].cut && (!dl_has_layer || !is_layered(es, c)) {
-            if kind == BX_INLINE { paint_atoms(es, c); }
-            else if kind != BX_TEXT && kind != BX_BR { paint_context(es, c, false); }
+        let q = es.boxes[c];
+        if q.out == 0 && !q.cut && (!dl_has_layer || !is_layered(es, c)) {
+            if q.kind == BX_INLINE { cursor = paint_atoms(es, c, root, layer, cursor, end); }
+            else if q.kind != BX_TEXT && q.kind != BX_BR {
+                let stop = if q.parent_frag < 0 { end } else { max(cursor, min(end, q.parent_frag as i64)) };
+                paint_inline_text(es, root, layer, cursor, stop);
+                cursor = stop;
+                paint_context(es, c, false);
+            }
         }
-        c = nx;
+        c = q.next;
     }
+    return cursor;
 }
 // A positioned inline box: its own fragments and those inside it.
 recursive fn paint_inline_box(es: Es&, b: i64) {
@@ -2376,8 +2390,8 @@ recursive fn paint_inline_box(es: Es&, b: i64) {
     let f1 = f0 + paint_frag_count(es, root);
     var i: i64 = f1 - 1;
     while i >= f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, root) == b { es.dl.push(DItem { k: 2, box: root as i32, f: i as i32 }); } i -= 1; }
-    for j in f0..f1 { if es.frags[j].k == 1 && in_layer(es, es.frags[j].box, root) == b { es.dl.push(DItem { k: 2, box: root as i32, f: j as i32 }); } }
-    paint_atoms(es, b);
+    let tail = paint_atoms(es, b, root, b, f0, f1);
+    paint_inline_text(es, root, b, tail, f1);
 }
 fn display_list(es: Es&) {
     layout_update(es);
@@ -4245,7 +4259,7 @@ fn native_unit_px(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
     return v_num(r), true;
 }
 fn motion_arg(v: Val) -> i64 {
-    if v.k == VK_NUM && v.n >= 1.0 && v.n <= 3.0 { return v.n as! i64; }
+    if v.k == VK_NUM && v.n >= 1.0 && v.n < MOTION_PARTS as f64 { return v.n as! i64; }
     return 0;
 }
 fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
@@ -4352,6 +4366,7 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
         if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
         if (str_eq_ascii(es, pe, "::marker") || str_eq_ascii(es, pe, ":marker") || str_eq_ascii(es, pe, "marker")) && st_marker(es, st) >= 0 { return st_marker(es, st); }
+        if has_ascii_end(es, pe, "first-line") && st_first_line(es, st) >= 0 { return st_first_line(es, st); }
         if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") || has_ascii_end(es, pe, "placeholder") || has_ascii_end(es, pe, "file-selector-button") || has_ascii_end(es, pe, "details-content") || has_ascii_end(es, pe, "column") {
             let s = es.strs[pe];
             var at = s.start;
@@ -4398,6 +4413,7 @@ recursive fn native_cascaded(es: Es&, a0: Val, a1: Val, up: bool, a3: Val, mode:
             if pe == W_BEFORE || str_eq_ascii(es, pe, "::before") || str_eq_ascii(es, pe, ":before") { part = 1; }
             else if pe == W_AFTER || str_eq_ascii(es, pe, "::after") || str_eq_ascii(es, pe, ":after") { part = 2; }
             else if str_eq_ascii(es, pe, "::marker") || str_eq_ascii(es, pe, ":marker") || str_eq_ascii(es, pe, "marker") { part = 3; }
+            else if has_ascii_end(es, pe, "first-line") { part = 4; }
             if part > 0 { told = dict_or(es.told_pseudo, motion_key(n, part), -1); }
         }
         if told < 0 || told >= es.told_styles.len { return v_undef(), true; }

@@ -4073,7 +4073,7 @@ fn style_update(es: Es&) {
                 let st = es.nodes[i].style;
                 es.nodes[i].style_told = st;
                 if st >= 0 && es.styles[st].extra >= 0 {
-                    for part in 1..4 {
+                    for part in 1..MOTION_PARTS {
                         let ps = motion_style(es, i, part);
                         if ps >= 0 { es.told_pseudo.insert(motion_key(i, part), ps); }
                     }
@@ -4705,7 +4705,7 @@ fn style_partial(es: Es&) {
                 let st = es.nodes[i].style;
                 es.nodes[i].style_told = st;
                 if st >= 0 && es.styles[st].extra >= 0 {
-                    for part in 1..4 {
+                    for part in 1..MOTION_PARTS {
                         let ps = motion_style(es, i, part);
                         if ps >= 0 { es.told_pseudo.insert(motion_key(i, part), ps); }
                     }
@@ -4990,7 +4990,7 @@ fn freeze_values(es: Es&) {
     if es.pseudo_prev.count > 0 {
         for i in es.nodes.len {
             if es.nodes[i].kind != NK_ELEMENT { continue; }
-            for part in 1..4 {
+            for part in 1..MOTION_PARTS {
                 let key = motion_key(i, part);
                 let start = dict_or(es.pseudo_prev, key, -1);
                 if start < 0 { continue; }
@@ -5006,12 +5006,14 @@ fn motion_style(es: const Es&, n: i64, part: i64) -> i64 {
     if st < 0 || part == 0 { return st; }
     if part == 1 { return st_before(es, st); }
     if part == 2 { return st_after(es, st); }
+    if part == 4 { return st_first_line(es, st); }
     return st_marker(es, st);
 }
 fn motion_name(es: Es&, part: i64) -> i64 {
     if part == 1 { return W_BEFORE; }
     if part == 2 { return W_AFTER; }
     if part == 3 { return atom(es, "marker"); }
+    if part == 4 { return atom(es, "first-line"); }
     return -1;
 }
 fn remember_values(es: Es&) {
@@ -5024,7 +5026,7 @@ fn remember_values(es: Es&) {
         }
         es.nodes[i].values_prev = if st < 0 { -1 } else { es.styles[st].values };
         if st >= 0 && es.styles[st].extra >= 0 {
-            for part in 1..4 {
+            for part in 1..MOTION_PARTS {
                 let ps = motion_style(es, i, part);
                 if ps >= 0 { es.pseudo_prev.insert(motion_key(i, part), es.styles[ps].values); }
             }
@@ -5032,6 +5034,7 @@ fn remember_values(es: Es&) {
     }
 }
 fn style_reset(es: Es&, st: i64) {
+    es.styles[st].own_color = false;
     let parent = es.styles[st].parent;
     let at = es.styles[st].values;
     for p in NX {
@@ -5088,6 +5091,7 @@ fn style_grown(es: const Es&, st: i64) -> f64 {
     return st_zoom(es, st) / st_zoom(es, up);
 }
 var pe_el_mask: i64 = 0;
+var pe_line: i64 = -1;
 var pe_before_mask: i64 = 0;
 var pe_after_mask: i64 = 0;
 var pe_before_tag: i64 = -2;
@@ -5260,6 +5264,7 @@ fn css_index(es: Es&) {
     tag_rf_over = false;
     cls_rf_over = false;
     pe_el_mask = 0;
+    pe_line = -1;
     pe_before_mask = 0;
     pe_after_mask = 0;
     pe_before_tag = -2;
@@ -5348,6 +5353,7 @@ fn css_index(es: Es&) {
                 else if pe_before_tag != what { pe_before_tag = -1; }
             } else { pe_before_tag = -1; }
         }
+        else if str_eq_ascii(es, r.pe, "first-line") { pe_line = r.pe; }
         else if r.pe == W_AFTER {
             pe_after_mask = mask;
             if kind == 1 {
@@ -5807,6 +5813,10 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         var a: i64 = -1;
         if pe_after_mask != 0 && (pe_after_tag < 0 || nm == pe_after_tag) { a = style_pseudo(es, st, n, W_AFTER, false); }
         st_set_after(es, st, a);
+        if pe_line >= 0 {
+            let line = style_pseudo(es, st, n, pe_line, false);
+            st_set_first_line(es, st, line);
+        }
         if (es.any_marker || es.pseudo_motion && es.css_over.contains(motion_key(n, 3))) && list_display(s_kw(es, st, X_DISPLAY)) {
             let m = style_pseudo(es, st, n, atom(es, "marker"), false);
             st_set_marker(es, st, m);
@@ -5832,9 +5842,10 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     es.mroots.clear();
     es.mhosts.clear();
     let marker = str_eq_ascii(es, pe, "marker");
-    let part = if marker { 3 } else { if pe == W_BEFORE { 1 } else { 2 } };
+    let line = str_eq_ascii(es, pe, "first-line");
+    let part = if line { 4 } else if marker { 3 } else { if pe == W_BEFORE { 1 } else { 2 } };
     var starting: i64 = -1;
-    if !all && (marker || pe == W_BEFORE || pe == W_AFTER) {
+    if !all && (line || marker || pe == W_BEFORE || pe == W_AFTER) {
         motion_match(es, n, pe, motion_key(n, part));
         if es.matched_starting {
             es.hints.clear();
@@ -5851,8 +5862,8 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     style_apply(es, ps, 0);
     style_building = false;
     let c = sv(es, ps, X_CONTENT);
-    if str_eq_ascii(es, pe, "first-letter") || str_eq_ascii(es, pe, "first-line") { style_fix(es, ps, n); es.rand_pe = saved_pe; return ps; }
-    if !marker && c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) && !all {
+    if str_eq_ascii(es, pe, "first-letter") { style_fix(es, ps, n); es.rand_pe = saved_pe; return ps; }
+    if !marker && !line && c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) && !all {
         es.cvals.resize(es.styles[ps].values);
         es.styles.resize(ps);
         es.style_ext.resize(se_mark);
@@ -6217,7 +6228,7 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
     es.sub_node = n;
     es.reg_st = st;
     es.cvup = from.vars;
-    es.rand_pe = if part == 1 { W_BEFORE } else if part == 2 { W_AFTER } else if part == 3 { atom(es, "marker") } else { 0 };
+    es.rand_pe = if part == 1 { W_BEFORE } else if part == 2 { W_AFTER } else if part == 3 { atom(es, "marker") } else if part == 4 { atom(es, "first-line") } else { 0 };
     for i in saved_vars..es.cvars.len { css_var_resolve(es, i, head); }
     for i in m..es.decls.len {
         let d = es.decls[i];
@@ -8438,6 +8449,11 @@ recursive fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
     }
 }
 recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
+    // An inline's specified color can equal its parent's normal color
+    // and still override the first line's inherited color.
+    if p == X_COLOR {
+        es.styles[st].own_color = !(v.k == CV_KW && (v.s == W_INHERIT || v.s == W_UNSET || v.s == W_CURRENTCOLOR));
+    }
     let at = es.styles[st].values + p;
     let parent = es.styles[st].parent;
     if p == X_FONT_SIZE {

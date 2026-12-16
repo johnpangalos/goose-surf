@@ -760,7 +760,7 @@ const underlying = (el, p, pe = '') => p.startsWith('--') || native(p) ? $.style
 const longsOf = name => { const p = CSSP.resolveName(name), s = SHORTS.get(p); return s ? s.longs : [p]; };
 const turned = (box, moved, list, out) => {
   const el = Array.isArray(box) ? box[0] : box;
-  const pe = Array.isArray(box) ? (['', '::before', '::after', '::marker'][box[1]] || '') : '';
+  const pe = Array.isArray(box) ? (pseudoNames[box[1]] || '') : '';
   const seen = new Set(), wanted = list && new Set(list.flatMap(longsOf));
   for (const name of moved) {
     if (name.startsWith('--')) {
@@ -1011,7 +1011,11 @@ const get = (el, name, pe, plain) => {
     return sh.text(l => (l in v ? v[l] : (v[l] = get(el, l, pe))), true);
   }
   if (!PROPS.has(p)) return '';
-  if (pe && /first-l/.test(pe) && !OF_FIRST.test(p)) return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
+  if ((pe === 'first-line' && !OF_FIRST_LINE.test(p)) || (pe === 'first-letter' && !OF_FIRST_LETTER.test(p))) {
+    // With no applicable border style, even the initial medium width computes to zero.
+    if (/^border-(top|right|bottom|left|(?:block|inline)-(?:start|end))-width$/.test(p)) return '0px';
+    return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
+  }
   if (pe === 'marker' && !OF_MARKER.test(p)) return p === 'display' ? 'inline' : PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
   if (p in WHOLE && !plain) { const v = (p.endsWith('-width') || p.endsWith('-height')) && $.style(el, p, pe) !== 'fit-content' ? '' : kept(el, p, pe); if (WHOLE[p].test(v)) return v; }
   if (p === 'caret-color' && !plain) {
@@ -1124,7 +1128,8 @@ const motionProp = (el, p, rawVal) => {
   return v === null ? PROPS.get(p).initial : v;
 };
 // What ::first-letter and ::first-line take.
-const OF_FIRST = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;
+const OF_FIRST_LINE = /^(--|font|color$|background|text-(decoration|transform|shadow|emphasis|justify|underline)|letter-spacing|word-spacing|line-height|vertical-align|opacity|animation|display$)/;
+const OF_FIRST_LETTER = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;
 const OF_MARKER = /^(--|font|line-height$|white-space|text-wrap|color$|text-combine-upright$|unicode-bidi$|direction$|content$|quotes$|animation|transition|hyphens$|letter-spacing$|line-break$|overflow-wrap$|tab-size$|text-transform$|word-break$|word-spacing$|text-decoration-skip-ink$|text-emphasis|text-shadow$|cursor$)/;
 const position = (el, pe) => {
   const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe);
