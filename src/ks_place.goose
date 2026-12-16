@@ -3118,6 +3118,11 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
         if (f.d0 + f.dn == lo || f.d0 == hi) && lo != hi { continue; }
         var a = max(0, min(f.n as i64, lo - (f.d0 as i64)));
         var z = max(a, min(f.n as i64, hi - (f.d0 as i64)));
+        // A generated hyphen string belongs to the single selected U+00AD.
+        if f.dn == 1 && f.n > 1 {
+            if lo > f.d0 { a = f.n; }
+            if hi > f.d0 { z = f.n; }
+        }
         // Include the complete character even for a collapsed DOM range
         // between its two code units. Reversed runs store visual order.
         if inside_pair(es, f.s, if f.rev { f.n - a } else { a }, f.n) { a -= 1; }

@@ -325,8 +325,8 @@ fn arab_forms(u: i64) -> i64, i64 {
     for k in ARAB_MORE.len / 3 { if ARAB_MORE[k * 3] == u { return ARAB_MORE[k * 3 + 1], ARAB_MORE[k * 3 + 2]; } }
     return 0, 0;
 }
-// Marks, which letters join across.
-fn arab_mark(u: i64) -> bool { return u >= 0x64B && u <= 0x65F || u == 0x670 || u >= 0x6D6 && u <= 0x6ED && u != 0x6DD && u != 0x6E5 && u != 0x6E6; }
+// Letters join across marks and discretionary hyphens.
+fn arab_mark(u: i64) -> bool { return u == 0xAD || u >= 0x64B && u <= 0x65F || u == 0x670 || u >= 0x6D6 && u <= 0x6ED && u != 0x6DD && u != 0x6E5 && u != 0x6E6; }
 // Gives the Arabic letters of the n units of es.ltext at `at` their forms.
 fn arab_join(es: Es&, face: i64, at: i64, n: i64) {
     var before = false; // does what's before join on?

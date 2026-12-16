@@ -343,7 +343,7 @@ hanging-punctuation ~ <hanging-punc> ~ none ~ i
 height ~ auto | <lp0> | <size-word> ~ auto
 hyphenate-character ~ auto | <string> ~ auto ~ i
 hyphenate-limit-chars ~ [ auto | <integer [1,∞]> ]{1,3} ~ auto ~ i
-hyphenate-limit-lines ~ no-limit | <integer [1,∞]> ~ no-limit ~ i
+hyphenate-limit-lines ~ no-limit | <integer [0,∞]> ~ no-limit ~ i
 hyphens ~ none | manual | auto ~ manual ~ i
 image-orientation ~ from-image | none ~ from-image ~ i
 image-rendering ~ auto | smooth | high-quality | pixelated | crisp-edges | -webkit-optimize-contrast ~ auto ~ i

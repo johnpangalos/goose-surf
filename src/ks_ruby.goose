@@ -327,11 +327,12 @@ fn join_items(es: Es&, b: i64, mark: i64) -> bool {
         prev_attached = a >= 0;
         if a < 0 { continue; }
         let pr = es.items[a];
+        if pr.hyphen && pr.dn > 0 { join_hyphen_edges(es, mark, a, j); }
         if pr.box == it.box { continue; }
         let p = item_edge(es, pr, true);
         let q = item_edge(es, it, false);
         if p == 0 || q == 0 { continue; }
-        var may = pr.brk || (p == '-' || p == 0x2013 || p == 0x2014) && (pr.n > 1 || had_prev) && !is_digit_unit(q) && may_break(es, b, es.boxes[b].st, p, q);
+        var may = pr.brk || (p == '-' || p == 0x2010 || p == 0x2013 || p == 0x2014) && (pr.n > 1 || had_prev) && !is_digit_unit(q) && may_break(es, b, es.boxes[b].st, p, q);
         if is_cjk(p) || is_cjk(q) { may = may_break(es, b, es.boxes[b].st, p, q); }
         if pr.k == IT_WORD { es.items[a].brk = may; } else if !may { es.items[a].stuck |= 2; }
         if it.k == IT_ATOM && !may { es.items[j].stuck |= 1; }

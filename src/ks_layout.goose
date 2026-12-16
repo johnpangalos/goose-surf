@@ -15,6 +15,7 @@ import ks_table;
 import ks_ruby;
 import ks_letters;
 import ks_fallback;
+import ks_hyphen;
 import ks_fieldset;
 import ks_vertical;
 import ks_approx;
@@ -2157,7 +2158,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     if k == BX_BLOCK && es.boxes[b].ifc {
         let mark = es.items.len;
         es.il_ws = true;
-        inl_collect(es, b, -1.0, -1.0, true);
+        if inl_collect(es, b, -1.0, -1.0, true) { hyphenate_items(es, mark); }
         let _joined = join_items(es, b, mark);
         kern_items(es, mark);
         // A percentage depends on the eventual containing width. Use
@@ -2208,7 +2209,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 seg += it.w;
                 line += it.w;
             }
-            if it.brk && it.wrap { lo = max(lo, seg); seg = soft; }
+            if it.brk && it.wrap { lo = max(lo, seg + it.m); seg = soft; }
         }
         lo = max(lo, seg - tail);
         hi = max(lo, max(hi, line - hang));
@@ -2885,11 +2886,15 @@ fn may_break(es: Es&, b: i64, st: i64, p: i64, c: i64) -> bool {
     return true;
 }
 // Flatten the inline content below b into es.items. cw < 0 while measuring.
-recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
+recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) -> bool {
+    var automatic = false;
     var c = es.boxes[b].first;
     while c >= 0 {
         let k = es.boxes[c].kind;
-        if k == BX_TEXT { inl_text(es, c, cw); }
+        if k == BX_TEXT {
+            inl_text(es, c, cw);
+            if s_kw(es, es.boxes[c].st, X_HYPHENS) == W_AUTO { automatic = true; }
+        }
         else if k == BX_BR { es.items.push(LItem { k: IT_BR, box: c }); es.il_ws = true; }
         else if es.boxes[c].out >= 3 { es.items.push(LItem { k: IT_ABS, box: c }); }
         else if es.boxes[c].out > 0 {
@@ -2916,7 +2921,7 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
             var trail = bx_mr(es, c) + bx_br(es, c) + bx_pr(es, c);
             if is_rtl(es, c) { let t = lead; lead = trail; trail = t; il_has_bidi = true; }
             es.items.push(LItem { k: IT_OPEN, box: c, w: lead });
-            inl_collect(es, c, cw, ch, measure);
+            if inl_collect(es, c, cw, ch, measure) { automatic = true; }
             es.items.push(LItem { k: IT_CLOSE, box: c, w: trail });
         }
         else {
@@ -2935,6 +2940,7 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
         }
         c = es.boxes[c].next;
     }
+    return automatic;
 }
 fn inl_wraps(es: const Es&, b: i64) -> bool { let w = s_kw(es, es.boxes[b].st, X_WHITE_SPACE); return w != W_NOWRAP && w != W_PRE && w != W_BREAKS_NOWRAP && w != W_SPACES_NOWRAP; }
 // Intrinsic sizing and line layout must advance to the same stop.
@@ -3087,9 +3093,11 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         var cap = tt == W_CAPITALIZE && !(i > 0 && i == bx_t0(es, b) && !is_css_space(es.units[s.start + i - 1] as i64));
         var brk = false;
         var any_arab = false;
+        var shy = false;
         while i < s.len {
             let u = es.units[s.start + i] as i64;
             if is_css_space(u) { break; }
+            if u == 0xAD { shy = true; }
             if u >= 0x231A || ((u < 0x40 || u == 0xA9 || u == 0xAE) && i + 1 < s.len && (es.units[s.start + i + 1] as i64 == 0xFE0F || es.units[s.start + i + 1] as i64 == 0x20E3)) {
                 let ideo = ideo_span(es.units[s.start + i..s.start + s.len], 0);
                 if ideo > 0 {
@@ -3106,7 +3114,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
             }
             es.ltext.push(o as u16);
             i += 1;
-            if (u == '-' || u == 0x2013 || u == 0x2014) && i < s.len && i - st0 > 1 && !is_digit_unit(es.units[s.start + i] as i64) { brk = true; break; }
+            if (u == '-' || u == 0x2010 || u == 0x2013 || u == 0x2014) && i < s.len && i - st0 > 1 && !is_digit_unit(es.units[s.start + i] as i64) { brk = true; break; }
             if u == 0x200B { brk = true; break; }
         }
         if i < s.len && i > st0 {
@@ -3119,11 +3127,31 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         }
         let n = es.ltext.len - at;
         if any_arab { arab_join(es, face, at, n); }
-        let w = line_width(es, orient, face, fs, sp, at, n);
-        let item = LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: i - st0, w: w,
-            brk: brk, wrap: wrap, emergency: any_break && cw >= 0.0 };
-        if any_break && wb == W_BREAK_ALL && n > 1 { split_word(es, item); }
-        else { es.items.push(item); }
+        // Join letters across discretionary breaks before splitting the
+        // word. Keep one DOM offset for each soft hyphen, even if the
+        // string shown at the selected break has a different length.
+        var start = 0;
+        if shy && wrap && s_kw(es, st, X_HYPHENS) != W_NONE {
+            for j in n {
+                if es.ltext[at + j] != 0xAD { continue; }
+                if j > start {
+                    let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: st0 + start, dn: j - start,
+                        w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: any_break && cw >= 0.0 };
+                    if any_break && wb == W_BREAK_ALL { split_word(es, part); }
+                    else { es.items.push(part); }
+                }
+                hyphen_item(es, b, at + j, st0 + j, 1);
+                start = j + 1;
+            }
+        }
+        if start < n {
+            let len = n - start;
+            let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
+                w: line_width(es, orient, face, fs, sp, at + start, len),
+                brk: brk, wrap: wrap, emergency: any_break && cw >= 0.0 };
+            if any_break && wb == W_BREAK_ALL && len > 1 { split_word(es, item); }
+            else { es.items.push(item); }
+        }
         es.il_ws = false;
     }
     // Preserve the marker's own suffix while collapsing whitespace
@@ -3272,7 +3300,7 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let prev_bidi = il_has_bidi;
     il_has_bidi = false;
     es.il_ws = true;
-    inl_collect(es, b, cw, ch, false);
+    if inl_collect(es, b, cw, ch, false) { hyphenate_items(es, mark); }
     var has_atom = false;
     if reuse {
         for j in mark..es.items.len { if es.items[j].k == IT_ATOM { has_atom = true; break; } }
@@ -3431,6 +3459,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         let start, hard, soft = line_indents(es, b, cw);
         indent = start; hard_indent = hard; soft_indent = soft;
     }
+    var hyphen_lines = 0;
+    let hyphen_limit = s_num(es, st, X_HYPHENATE_LIMIT_LINES, 1.0e9);
     var lined = false;   // has there been a line, and how far down does what's in it reach, from where the next starts
     var ruled = 0.0;
     let fl_st = first_line_style(es, b);
@@ -3518,8 +3548,22 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             var over = x + it.w > r - l + 0.02;
             if it.k == IT_SPACE { over = false; }
+            // Preserved spaces hang together at the end of the line.
+            // If a preceding collapsible space already overflowed, the
+            // first ideographic space starts a new run on the next line.
+            if over && it.k == IT_WORD && it.wrap && it.n == 1 {
+                let c = es.ltext[it.s] as i64;
+                if c == 32 && s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) == W_PRE_WRAP { over = false; }
+                if c == 0x3000 && s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) != W_BREAK_SPACES &&
+                        (x <= r - l + 0.02 || i > p && item_edge(es, es.items[i - 1], true) == 0x3000) { over = false; }
+            }
             if it.k == IT_CLOSE || it.k == IT_OPEN { over = false; }
             if over && bp > p { i = bp; wrapped = true; break; }
+            // The first piece of a word may fit beside a float while
+            // the hyphen needed to end the line there does not.
+            if !over && !content && (l > 0.0 || r < cw) && it.k == IT_WORD && i + 1 < end && es.items[i + 1].hyphen {
+                over = x + it.w + es.items[i + 1].m > r - l + 0.02;
+            }
             if over && !content && (l > 0.0 || r < cw) && (it.k == IT_WORD || it.k == IT_ATOM) {
                 // does not fit beside floats: move the line below them
                 let ny = next_float_edge(es, y);
@@ -3532,13 +3576,34 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             // Keep closing edges with the content before a soft break.
             if it.k == IT_CLOSE && bp == i - 1 { bp = i; }
             if it.k == IT_ATOM && it.wrap && it.stuck & 2 == 0 { bp = i; }
-            if it.k == IT_WORD && it.brk && it.wrap { bp = i; }
+            // Prefer a previous break if the extra hyphen would overflow.
+            if it.k == IT_WORD && it.brk && it.wrap && (!it.hyphen ||
+                    (hyphen_lines as f64) < hyphen_limit && (bp <= p || x + it.m <= r - l + 0.02)) { bp = i; }
         }
         var e = i;
         let rewound = e <= p;
         if rewound { e = p + 1; }
         if first && e == end && !bidi && align == W_LEFT && !rtl && content && !forced &&
             x <= cw && fixed_run(es, b, p, e) { bx_set_line_fit(es, b, x + hedge(es, b) + 1.0); }
+        var hyphenated = false;
+        if wrapped {
+            var j = e - 1;
+            while j >= p && (es.items[j].k == IT_CLOSE || es.items[j].k == IT_ABS) { j -= 1; }
+            if j >= p {
+                let last = es.items[j];
+                if last.hyphen {
+                    hyphenated = true;
+                    let ts = es.boxes[last.box].st;
+                    let orient = if es.axis_box >= 0 && !es.axis_sideways { text_orientation(es, ts) } else { -1 };
+                    let at = es.ltext.len;
+                    let width = append_hyphen(es, ts, style_face(es, ts), orient, last.rev);
+                    es.items[j].s = at;
+                    es.items[j].n = es.ltext.len - at;
+                    es.items[j].w = width;
+                }
+            }
+        }
+        hyphen_lines = if hyphenated { hyphen_lines + 1 } else { 0 };
         // -- trailing collapsible spaces hang
         var trimmed = false;
         if has_space {
@@ -3562,6 +3627,20 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var blank = !content && !forced;
         // inline boxes with edges make a line even when empty
         if blank && has_open { for j in p..e { let k = es.items[j].k; if (k == IT_OPEN || k == IT_CLOSE) && es.items[j].w != 0.0 { blank = false; } } }
+        // A preserved space at a soft wrap stays selectable outside the
+        // aligned content. In an RTL paragraph it hangs on the left.
+        var hanging = 0.0;
+        if wrapped && (rtl || align != W_LEFT) {
+            var j = e - 1;
+            while j >= p {
+                let t = es.items[j];
+                if t.k == IT_WORD && t.n == 1 && es.ltext[t.s] == 32 && s_kw(es, es.boxes[t.box].st, X_WHITE_SPACE) == W_PRE_WRAP {
+                    hanging += t.w;
+                } else if t.k != IT_CLOSE && t.k != IT_OPEN && t.k != IT_SPACE && t.k != IT_ABS { break; }
+                j -= 1;
+            }
+            lw -= hanging;
+        }
         if align == W_JUSTIFY && e < end && !forced {
             var gaps: i64 = 0;
             for j in p..e { if es.items[j].k == IT_SPACE && es.items[j].w > 0.0 { gaps += 1; } }
@@ -3696,7 +3775,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         let allow_merge = !es.feats_used && align != W_JUSTIFY && !es.boxes[b].vertical_stack && !es.axis_lr;
         var cx = lx + indent;
         if bidi {
-            if rtl { cx = lx - empty_indent; }
+            if rtl { cx = lx - empty_indent - hanging; }
             es.opens.resize(om);
             bidi_line(es, p, e, cx, ln);
             restore_opens(es, om, mark, e);

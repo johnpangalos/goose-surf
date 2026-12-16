@@ -1491,8 +1491,8 @@ fn parse_lang_tag(es: Es&, id: i64, allow_comma: bool) -> i64 {
     for k in i..j { b.push(es.units[s.start + k]); }
     return atom_units(es, b[..]);
 }
-// The language of an element against a :lang() list.
-fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
+// The inherited content language used for :lang() and hyphenation.
+fn element_lang(es: Es&, n: i64) -> i64 {
     let a_lang = atom(es, "lang");
     var v: i64 = -1;
     var c = n;
@@ -1542,6 +1542,10 @@ fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
         }
         if v < 0 && doc == es.doc && es.doc_lang >= 0 { v = es.doc_lang; }
     }
+    return v;
+}
+fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
+    let v = element_lang(es, n);
     if v < 0 { return false; }
     for i in es.sel[l] { if lang_matches(es, v, es.sel[l + 1 + i]) { return true; } }
     return false;

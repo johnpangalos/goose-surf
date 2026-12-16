@@ -964,6 +964,9 @@ const rangeTexts = (r, whole) => {
         if (whole === 'highlights') {
           if (['img', 'canvas', 'video'].includes($.name(n))) out.push([n, 0, 1]);
         } else if (!out.held || !$.contains(out.held, n)) {
+          // A display:contents wrapper contributes no box of its own.
+          // Leave its first boxed descendants eligible for the range.
+          if ($.style(n, 'display') === 'contents') continue;
           out.push([n, 0, -1]);
           out.held = n;
         }

@@ -5520,6 +5520,32 @@ T.paintDamage = async ({page,context}) => {
   await c.detach();
 };
 
+T.discretionaryHyphens = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    main { font:20px/30px monospace; width:6.5ch; hyphenate-character:"++" }
+    span { display:inline-block; font:20px monospace; width:1ch }
+  </style><main>abcd&shy;efgh</main><span></span>`);
+  const result = await page.evaluate(() => {
+    const m = document.querySelector('main'), r = document.createRange();
+    const ch = document.querySelector('span').getBoundingClientRect().width;
+    r.setStart(m.firstChild, 4);
+    r.setEnd(m.firstChild, 5);
+    const measure = () => [m.offsetHeight, Math.round(r.getBoundingClientRect().width / ch)];
+    const wrapped = measure();
+    m.style.width = 'min-content';
+    const min = Math.round(m.getBoundingClientRect().width / ch);
+    m.style.width = '10ch';
+    const wide = measure();
+    m.style.width = '6.5ch';
+    m.style.hyphens = 'none';
+    const disabled = measure();
+    m.style.hyphens = 'manual';
+    m.style.hyphenateCharacter = '""';
+    return {wrapped, min, wide, disabled, empty:measure(), text:r.toString()};
+  });
+  assert.deepEqual(result, {wrapped:[60,2], min:6, wide:[30,0], disabled:[30,0], empty:[60,0], text:'\u00ad'});
+};
+
 T.inlineFragmentBounds = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     body { margin:0; font:16px/24px serif }

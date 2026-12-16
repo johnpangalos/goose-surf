@@ -199,6 +199,8 @@ fn css_init(es: Es&) {
         id += 1;
     }
     es.css_ids.insert(atom(es, "-webkit-text-orientation"), X_TEXT_ORIENTATION);
+    es.css_ids.insert(atom(es, "-webkit-hyphens"), X_HYPHENS);
+    es.css_ids.insert(atom(es, "-webkit-hyphenate-character"), X_HYPHENATE_CHARACTER);
     let ws = CSS_WORDS;
     i = 0;
     while i < ws.len {
@@ -665,11 +667,11 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
 // The least a property may be.
 fn css_least(p: i64) -> f64 {
     if (p >= X_PADDING_TOP && p <= X_MAX_HEIGHT) || (p >= X_FLEX_GROW && p <= X_OPACITY) || (p >= X_BORDER_TOP_WIDTH && p <= X_BORDER_LEFT_WIDTH) || (p >= X_BORDER_TOP_LEFT_RADIUS && p <= X_BORDER_BOTTOM_LEFT_RADIUS) { return 0.0; }
-    if p == X_FONT_SIZE || p == X_LINE_HEIGHT || p == X_OUTLINE_WIDTH || p == X_TAB_SIZE || p == X_BORDER_SPACING || p == X_BORDER_SPACING_Y { return 0.0; }
+    if p == X_HYPHENATE_LIMIT_LINES || p == X_FONT_SIZE || p == X_LINE_HEIGHT || p == X_OUTLINE_WIDTH || p == X_TAB_SIZE || p == X_BORDER_SPACING || p == X_BORDER_SPACING_Y { return 0.0; }
     if p == X_FONT_WEIGHT || p == X_COLUMN_COUNT { return 1.0; }
     return -1.0e300;
 }
-fn css_whole(p: i64) -> bool { return p == X_ORDER || p == X_Z_INDEX || p == X_COLUMN_COUNT; }
+fn css_whole(p: i64) -> bool { return p == X_ORDER || p == X_Z_INDEX || p == X_COLUMN_COUNT || p == X_HYPHENATE_LIMIT_LINES; }
 // May a property be this, if it's a keyword?
 fn css_takes(es: const Es&, prop: i64, v: CVal) -> bool {
     if v.k == CV_SIZE {
@@ -1287,6 +1289,18 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         css_push(es, id, css_deco(line), imp);
         return;
     }
+    if id == X_HYPHENATE_LIMIT_LINES {
+        if n != 1 || !(css_is_int_tok(es, t) && t.a >= 0.0 || t.t == VT_IDENT && str_eq_ascii(es, t.s, "no-limit") ||
+                t.t == VT_FUNC && css_is_math(es, t.s) && cq_dimension(es, t) == CQ_NUMBER) { return; }
+    }
+    if id == X_HYPHENATE_LIMIT_CHARS {
+        if n > 3 { return; }
+        for i in m..m + n {
+            let u = es.vt[i];
+            if !(css_is_int_tok(es, u) && u.a >= 1.0 || u.t == VT_IDENT && u.s == W_AUTO ||
+                    u.t == VT_FUNC && css_is_math(es, u.s) && cq_dimension(es, u) == CQ_NUMBER) { return; }
+        }
+    }
     if id == X_TEXT_INDENT && n == 1 && t.t == VT_IDENT && !css_wide(es,t) { return; }
     if id == X_TEXT_INDENT && n > 1 {
         var length = CVal {};
@@ -1313,6 +1327,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if id == X_ANIMATION_NAME || id == X_TRANSITION_DURATION { es.css_motion = true; }
     if n == 2 && id >= X_BORDER_TOP_LEFT_RADIUS && id <= X_BORDER_BOTTOM_LEFT_RADIUS { css_radii(es, id, m, m + 1, imp); return; }
     if ty == 's' {
+        if id == X_HYPHENATE_CHARACTER && !(n == 1 && (t.t == VT_STR || t.t == VT_IDENT && t.s == W_AUTO)) { return; }
         if id == X_TRANSFORM && !css_transform_ok(es, m, n) { return; }
         if id == X_BACKGROUND_POSITION {
             var convert = false;
@@ -8362,6 +8377,35 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     es.cx_lh = st;
     es.cx_node = es.styles[st].node;
     if p == X_FONT_SIZE { es.cx_st = parent; es.cx_lh = parent; } else { fs = s_fs(es, st); if p == X_LINE_HEIGHT { es.cx_lh = parent; } }
+    if p == X_HYPHENATE_LIMIT_CHARS && v.k == CV_STR {
+        // Resolve each integer in the list, retaining explicit auto values.
+        let q = es.strs[v.s];
+        let m = es.vt.len;
+        css_tokens(es, q.start, q.start + q.len);
+        var parts: i64[3] = [-1, -1, -1];
+        var n = min(3, es.vt.len - m);
+        for i in n {
+            let t = es.vt[m + i];
+            if t.t == VT_FUNC {
+                let x = css_calc(es, css_tok_str(es, t), fs, 1.0);
+                let u = es.units.len;
+                units_num(es, max(1.0, floor(x + 0.5)));
+                parts[i] = str_from_tail(es, u);
+            } else if t.t == VT_IDENT { parts[i] = W_AUTO; }
+            else { parts[i] = css_tok_str(es, t); }
+        }
+        es.vt.resize(m);
+        if n == 3 && str_eq(es, parts[1], parts[2]) { n = 2; }
+        if n == 2 && parts[1] == W_AUTO { n = 1; }
+        let start = es.units.len;
+        for i in n {
+            if i > 0 { es.units.push(32); }
+            units_add(es, parts[i]);
+        }
+        let value = str_from_tail(es, start);
+        es.cvals[at] = CVal { k: CV_STR, s: value as i32 };
+        return;
+    }
     if v.k == CV_DIM {
         if v.s == U_PCT {
             if p == X_FONT_SIZE { es.cvals[at] = cv_px(v.a * fs / 100.0); return; }
