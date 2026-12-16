@@ -1,4 +1,4 @@
-index 17ba520..7c4aabb 100644
+index 17ba520..e92c9b0 100644
 --- a/wpt-testdriver.mjs
 +++ b/wpt-testdriver.mjs
 @@ -219,10 +219,10 @@ export const TESTDRIVER_HOOK_SOURCE =
@@ -48,7 +48,7 @@ index 17ba520..7c4aabb 100644
      v.click = function (element, coords) {
        return request("click", {
          x: coords ? coords.x : 0,
-@@ -442,7 +469,8 @@ export function createTestdriverBridge({ page, session }) {
+@@ -442,10 +469,14 @@ export function createTestdriverBridge({ page, session }) {
    }
  
    async function keyDown(value) {
@@ -58,7 +58,13 @@ index 17ba520..7c4aabb 100644
      const bit = MODIFIER_BIT[k.key];
      const repeat = state.heldKeys.has(value);
      state.heldKeys.add(value);
-@@ -473,7 +501,8 @@ export function createTestdriverBridge({ page, session }) {
++    // Typing ends a series of clicks. Otherwise a second click at the
++    // same coordinates can select text the test just typed or replaced.
++    if (!bit) state.lastClickAt = 0;
+     if (bit) state.modifiers |= bit;
+     const mods = state.modifiers | (k.shifted ? MOD_SHIFT : 0);
+     await session.send("Input.dispatchKeyEvent", {
+@@ -473,7 +504,8 @@ export function createTestdriverBridge({ page, session }) {
    }
  
    async function keyUp(value) {
@@ -68,7 +74,7 @@ index 17ba520..7c4aabb 100644
      const bit = MODIFIER_BIT[k.key];
      state.heldKeys.delete(value);
      if (bit) {
-@@ -526,14 +555,41 @@ export function createTestdriverBridge({ page, session }) {
+@@ -526,14 +558,41 @@ export function createTestdriverBridge({ page, session }) {
      await pointerUp(0);
    }
  
@@ -110,7 +116,7 @@ index 17ba520..7c4aabb 100644
      }
    }
  
-@@ -562,9 +618,58 @@ export function createTestdriverBridge({ page, session }) {
+@@ -562,9 +621,58 @@ export function createTestdriverBridge({ page, session }) {
      }
    }
  
@@ -169,7 +175,7 @@ index 17ba520..7c4aabb 100644
        case "click":
          return click(args.x ?? 0, args.y ?? 0);
        case "send_keys":
-@@ -582,8 +687,8 @@ export function createTestdriverBridge({ page, session }) {
+@@ -582,8 +690,8 @@ export function createTestdriverBridge({ page, session }) {
      return JSON.stringify(t.queue.splice(0));
    })()`;
  
@@ -180,7 +186,7 @@ index 17ba520..7c4aabb 100644
      return `(() => {
        const t = globalThis.__ks_td;
        const p = t && t.pending[${id}];
-@@ -615,9 +720,9 @@ export function createTestdriverBridge({ page, session }) {
+@@ -615,9 +723,9 @@ export function createTestdriverBridge({ page, session }) {
            continue;
          }
          for (const item of items) {
@@ -192,7 +198,7 @@ index 17ba520..7c4aabb 100644
            } catch (err) {
              error = `testdriver ${item.action} failed: ${String((err && err.message) || err).slice(
                0,
-@@ -625,7 +730,7 @@ export function createTestdriverBridge({ page, session }) {
+@@ -625,7 +733,7 @@ export function createTestdriverBridge({ page, session }) {
              )}`;
            }
            try {
@@ -201,7 +207,7 @@ index 17ba520..7c4aabb 100644
            } catch {}
          }
        } while (pendingWake);
-@@ -635,6 +740,8 @@ export function createTestdriverBridge({ page, session }) {
+@@ -635,6 +743,8 @@ export function createTestdriverBridge({ page, session }) {
    }
  
    function reset() {
