@@ -88,7 +88,27 @@ async function check(browser, name, noVideo) {
         v.addEventListener('seeked',() => resolve(),{once:true});
         v.currentTime = t;
       }),t);
+      await video.evaluate(v => {
+        let cancelled = false;
+        const id = v.requestVideoFrameCallback(() => cancelled = true);
+        v.cancelVideoFrameCallback(id);
+        v.requestVideoFrameCallback(async (now,m) => {
+          try {
+            const frame = new VideoFrame(v);
+            const bytes = new Uint8Array(4);
+            await frame.copyTo(bytes,{rect:{x:0,y:0,width:1,height:1},format:'RGBA'});
+            const canvas = new OffscreenCanvas(1,1).getContext('2d');
+            canvas.drawImage(frame,0,0);
+            frame.close();
+            const rgba = canvas.getImageData(0,0,1,1).data;
+            v.presented = [cancelled, m.width, m.height, m.presentedFrames > 0, m.mediaTime,
+              now >= 0, bytes[1] > bytes[2], rgba[1] > rgba[2]];
+          } catch (error) { v.presented = String(error); }
+        });
+      });
       await seek(15.01);
+      await page.waitForFunction(() => document.querySelector('video').presented);
+      assert.deepEqual(await video.evaluate(v => v.presented), [false,320,240,true,15,true,true,true]);
       await page.waitForFunction(() => document.querySelector('video').snapshot()[2].includes('second enter'));
       const second = await video.evaluate(v => v.snapshot());
       assert.deepEqual(second.slice(0,2),[true,['second']]);

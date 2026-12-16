@@ -4,7 +4,7 @@ const closeAudioData = s => {
   s.bytes = s.from = null;
   s.channels = s.frames = s.sampleRate = 0;
 };
-(() => {
+const mediaTools = (() => {
   const state = (obj, name) => {
     const s = obj?.[MEDIA_DATA];
     if (!s || s.name !== name || !hasOwn(obj, MEDIA_DATA)) throw new TypeError('Illegal invocation');
@@ -30,7 +30,7 @@ const closeAudioData = s => {
     if (isBuffer(v)) return [living(v, 'copy'), 0, $.bufferLength(v)];
     throw new TypeError('Expected a buffer or view');
   };
-  const snapshot = (data, transfer, size) => {
+  const snapshot = (data, transfer, size, repack) => {
     const seen = new Set();
     for (const b of transfer) {
       if (!isBuffer(b, false)) throw new TypeError('Expected an ArrayBuffer');
@@ -43,8 +43,13 @@ const closeAudioData = s => {
     // Move the entire backing store when possible. A subview must never
     // expose bytes outside its range, including padding after PCM samples.
     const move = seen.has(buffer) && size === $.bufferLength(buffer);
-    const bytes = move ? $.transfer(buffer) : $.buffer(size, ArrayBuffer.prototype);
-    if (!move) $.bytesCopy(buffer, offset, bytes, 0, size);
+    let bytes;
+    if (move) bytes = $.transfer(buffer);
+    else if (repack && !seen.has(buffer)) bytes = repack(buffer, offset);
+    else {
+      bytes = $.buffer(size, ArrayBuffer.prototype);
+      $.bytesCopy(buffer, offset, bytes, 0, size);
+    }
     for (const b of seen) if (!move || b !== buffer) $.transfer(b);
     return bytes;
   };
@@ -192,4 +197,5 @@ const closeAudioData = s => {
     ([data, format, sampleRate, frames, channels, timestamp]) =>
       restore(AudioData, {name:'AudioData', bytes:unpack(data).buffer, from:formatOf(format), sampleRate, frames, channels, timestamp})
   );
+  return {state, integer, timestamp, span, snapshot, restore, mediaClone};
 })();

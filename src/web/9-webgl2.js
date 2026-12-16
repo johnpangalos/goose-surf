@@ -254,8 +254,8 @@
       getParameter(pname) {
         const s = this[STATE], k = +pname;
         switch (k) {
-          case C.VERSION: return 'WebGL 2.0 ('+string(s,'getString',[k])+')';
-          case C.SHADING_LANGUAGE_VERSION: return 'WebGL GLSL ES 3.00 ('+string(s,'getString',[k])+')';
+          case C.VERSION: return (s.webgl1 ? 'WebGL 1.0 (' : 'WebGL 2.0 (')+string(s,'getString',[k])+')';
+          case C.SHADING_LANGUAGE_VERSION: return (s.webgl1 ? 'WebGL GLSL ES 1.0 (' : 'WebGL GLSL ES 3.00 (')+string(s,'getString',[k])+')';
           case C.RENDERER: case C.VENDOR: return string(s,'getString',[k]);
           case C.UNPACK_FLIP_Y_WEBGL: return s.flip;
           case C.UNPACK_PREMULTIPLY_ALPHA_WEBGL: return s.premultiply;
@@ -280,7 +280,12 @@
       }
       shaderSource(shader, source) {
         const s = this[STATE], id = getId(s,'Shader',shader);
-        if (id >= 0) send(s,'shaderSource',[id],shader[STATE].source = str(source));
+        if (id < 0) return;
+        const text = shader[STATE].source = str(source);
+        // The shared driver also understands ES 3, but WebGL 1 only
+        // accepts GLSL ES 1.00. Preserve the source returned to callers.
+        const unsupported = s.webgl1 && /^\s*#\s*version\s+(?!100\b)\d+/m.test(text.replace(/\/\*[\s\S]*?\*\//g,''));
+        send(s,'shaderSource',[id],unsupported ? '#error WebGL 1 requires GLSL ES 1.00' : text);
       }
       getShaderSource(shader) {
         const s = this[STATE];
@@ -344,7 +349,10 @@
         else if (+name === C.UNPACK_COLORSPACE_CONVERSION_WEBGL) {
           if (+value !== C.NONE && +value !== C.BROWSER_DEFAULT_WEBGL) return error(s,C.INVALID_VALUE);
           s.colorspace = +value;
-        } else send(s,'pixelStorei',[+name,+value]);
+        } else {
+          if (+name === C.UNPACK_ALIGNMENT && [1,2,4,8].includes(+value)) s.alignment = +value;
+          send(s,'pixelStorei',[+name,+value]);
+        }
       }
       readPixels(x, y, w, h, format, type, data, offset) {
         const s = this[STATE], view = bytes(s,data,offset);
@@ -455,6 +463,7 @@
           view = bytes(s,data,args[pos+1]);
           if (!view) return;
         } else if (data != null && typeof data === 'object') {
+          if (data[MEDIA_DATA]?.name === 'VideoFrame' && !data[MEDIA_DATA].bytes) return error(s,C.INVALID_OPERATION);
           const imageData = data instanceof ImageData;
           const source = imageData ? {w:data.width,h:data.height,clean:true} : sourceOf(data,op);
           if (!source) return error(s,C.INVALID_VALUE);
@@ -464,8 +473,9 @@
             if (sub) args.splice(first,0,w,h);
             else args.splice(first,0,w,h,0);
           }
+          const rgb = +args[pos-2] === C.RGB;
           if (w !== +args[first] || h !== +args[first+1] || (three && +args[first+2] !== 1) ||
-              +args[pos-2] !== C.RGBA || +args[pos-1] !== C.UNSIGNED_BYTE) return error(s,C.INVALID_OPERATION);
+              (!rgb && +args[pos-2] !== C.RGBA) || +args[pos-1] !== C.UNSIGNED_BYTE) return error(s,C.INVALID_OPERATION);
           view = new G.Uint8Array(w*h*4);
           if (imageData) view.set(data.data);
           else $.getPixels(source.id,view.buffer,w,[0,0,0,0,w,h]);
@@ -477,6 +487,21 @@
             if (s.premultiply) for (let i=0;i<view.length;i+=4) {
               for (let j=i;j<i+3;j++) view[j] = Math.round(view[j]*view[i+3]/255);
             }
+          }
+          // Image sources have no row padding. Pack the GPU upload using
+          // its unpack alignment without touching the caller's pixel store.
+          const channels = rgb ? 3 : 4;
+          const alignment = s.alignment || 4, stride = Math.ceil(w*channels/alignment)*alignment;
+          if (rgb || stride !== w*4) {
+            const packed = new G.Uint8Array(h*stride);
+            for (let y=0;y<h;y++) {
+              let j = y*stride;
+              for (let i=y*w*4;i<(y+1)*w*4;i+=4) {
+                packed[j++] = view[i]; packed[j++] = view[i+1]; packed[j++] = view[i+2];
+                if (!rgb) packed[j++] = view[i+3];
+              }
+            }
+            view = packed;
           }
         } else if (data != null || sub || short) return error(s,C.INVALID_OPERATION);
         sendBytes(s,op,args.slice(0,pos).map(Number),view);
@@ -511,11 +536,30 @@
     Object.defineProperty(classes[n],'name',{value:n,configurable:true});
   }
   K.initWebGL2 = initialize;
+  // Keep the renderer's 16-context limit. Under pressure retire the
+  // oldest context in this realm, never one owned by another document.
+  const contexts = new Map(), Ref = G.WeakRef;
+  const deref = Ref.prototype.deref;
   K.createGL2 = (owner,canvas,options) => {
     const alpha = options?.alpha !== false, premultipliedAlpha = options?.premultipliedAlpha !== false;
     if (options?.failIfMajorPerformanceCaveat) return null;
     const flags = +alpha | (options?.depth !== false ? 2 : 0) | (options?.stencil ? 4 : 0);
-    const id = $.graphics(0,'create',[Math.max(1,canvas.w),Math.max(1,canvas.h),flags,+premultipliedAlpha],null,null,0,0,0,0,canvas);
+    const create = () => $.graphics(0,'create',[Math.max(1,canvas.w),Math.max(1,canvas.h),flags,+premultipliedAlpha],null,null,0,0,0,0,canvas);
+    let id = create();
+    if (!(id > 0) && contexts.size === 16 && canvas.w <= 8192 && canvas.h <= 8192 && canvas.w*canvas.h <= 16777216) {
+      const oldest = contexts.keys().next().value;
+      const previous = deref.call(contexts.get(oldest));
+      if (previous && !previous.lost) {
+        pending.delete(previous);
+        previous.lost = true;
+        previous.error = K.GL_C.CONTEXT_LOST_WEBGL;
+        surface(previous,'release',[]);
+        previous.id = 0;
+        contexts.delete(oldest);
+        queueTask(() => fire(previous.owner,new G.WebGLContextEvent('webglcontextlost',{cancelable:true})), 'canvas');
+        id = create();
+      }
+    }
     if (!(id > 0)) return null;
     if (!K.syncGL) K.syncGL = s => {
       if (s) return present(s);
@@ -525,6 +569,8 @@
       preserveDrawingBuffer:!!options?.preserveDrawingBuffer,failIfMajorPerformanceCaveat:false,powerPreference:'default',desynchronized:false};
     canvas.gl2 = {id,owner,canvas,attributes,objects:new Map(),error:0,program:null,fb:null,initial:true,
       flip:false,premultiply:false,colorspace:0x9244,colorSpace:'srgb',unpackColorSpace:'srgb',lost:false};
+    contexts.delete(id);
+    contexts.set(id,new Ref(canvas.gl2));
     return make(classes.WebGL2RenderingContext,canvas.gl2);
   };
 })();

@@ -82,6 +82,16 @@ const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b
 for (const [v,k] of ['HAVE_NOTHING','HAVE_METADATA','HAVE_CURRENT_DATA','HAVE_FUTURE_DATA','HAVE_ENOUGH_DATA'].entries())
   for (const o of [HTMLMediaElement,HTMLMediaElement.prototype]) Object.defineProperty(o,k,{value:v,enumerable:true});
 el('HTMLVideoElement', 'video', 'poster:u width:n height:n', {
+  requestVideoFrameCallback(callback) {
+    if (typeof callback !== 'function') throw new TypeError('Expected a callback');
+    const callbacks = this[VIDEO_CALLBACKS] || hide(this,VIDEO_CALLBACKS,new Map());
+    callbacks.set(++videoCallbackId,callback);
+    return videoCallbackId;
+  },
+  cancelVideoFrameCallback(handle) {
+    need(1,arguments,"'cancelVideoFrameCallback' on 'HTMLVideoElement'");
+    this[VIDEO_CALLBACKS]?.delete(toULong(handle));
+  },
   get videoWidth() { return this[MOVIE]?.movie?.w || 0; },
   get videoHeight() { return this[MOVIE]?.movie?.h || 0; },
 }, HTMLMediaElement);

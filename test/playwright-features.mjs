@@ -769,7 +769,7 @@ T.webgl = async ({page}) => {
   assert.equal(pixels.readUIntBE(0,3),0xff0000);
 };
 // The WebGL 2 module is optional. Its checks require a software EGL driver.
-if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'webglLifetime')) {
+if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'webglLifetime' || n === 'webglPressure')) {
   T.webgl2 = async ({page}) => {
     await page.setViewportSize({width:96,height:64});
     await page.setContent('<style>body{margin:0}</style><canvas width=96 height=64></canvas>');
@@ -838,6 +838,22 @@ if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'web
       gl.readPixels(20,40,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
       return [gl.drawingBufferWidth, ...gl.getParameter(gl.VIEWPORT),...pixels];
     }),[48,0,0,96,64,0,0,0,0]);
+  };
+  T.webglPressure = async ({page}) => {
+    const result = await page.evaluate(async () => {
+      const first = new OffscreenCanvas(2,2).getContext('webgl');
+      const lost = new Promise(resolve => first.canvas.addEventListener('webglcontextlost',() => resolve(true)));
+      const others = Array.from({length:16}, () => new OffscreenCanvas(2,2).getContext('webgl'));
+      const last = others.at(-1), bytes = new Uint8Array(4);
+      last.clearColor(0,1,0,1);
+      last.clear(last.COLOR_BUFFER_BIT);
+      // A stale context cannot paint into the replacement's drawing buffer.
+      first.clearColor(1,0,0,1);
+      first.clear(first.COLOR_BUFFER_BIT);
+      last.readPixels(0,0,1,1,last.RGBA,last.UNSIGNED_BYTE,bytes);
+      return [await lost,first.isContextLost(),others.every(gl => !gl.isContextLost()),...bytes];
+    });
+    assert.deepEqual(result,[true,true,true,0,255,0,255]);
   };
   T.webglLifetime = async ({page,context}) => {
     const c = await context.newCDPSession(page);
@@ -5102,6 +5118,38 @@ T.mediaData = async ({page}) => {
     closed:null, cloneError:'DataCloneError', samples:[255, 128, 0], size:12,
     frame:[true, -100, 62, 'u8-planar'], bytes:[17, 0, 0, 0, 0, 255, 127, 0, 128, 17],
     chunk:[true, 12, 23, 128, 255, 23]});
+};
+T.videoFrame = async ({page}) => {
+  await page.goto(base + '/local-worker/');
+  const result = await page.evaluate(async () => {
+    const data = new Uint8Array([99,255,0,0,255,0,255,0,255,99]);
+    const f = new VideoFrame(data.subarray(1,9),{format:'RGBA',codedWidth:2,codedHeight:1,
+      timestamp:-12, rotation:90, transfer:[data.buffer]});
+    const clone = f.clone();
+    const src = URL.createObjectURL(new Blob([`
+      onmessage = async ({data:f}) => {
+        const c = new OffscreenCanvas(f.displayWidth,f.displayHeight).getContext('2d');
+        c.drawImage(f,0,0);
+        const dst = new Uint8Array(12).fill(17);
+        await f.copyTo(new DataView(dst.buffer,2,8));
+        postMessage({size:[f.displayWidth,f.displayHeight],time:f.timestamp,
+          bottom:[...c.getImageData(0,1,1,1).data],dst:[...dst]});
+        f.close();
+      };`],{type:'text/javascript'}));
+    const worker = new Worker(src);
+    try {
+      const received = new Promise((resolve,reject) => {
+        worker.onmessage = e => resolve(e.data);
+        worker.onerror = worker.onmessageerror = reject;
+      });
+      worker.postMessage(f,[f]);
+      const size = clone.allocationSize();
+      clone.close();
+      return [data.byteLength,f.format,size,await received];
+    } finally { worker.terminate(); URL.revokeObjectURL(src); }
+  });
+  assert.deepEqual(result,[0,null,8,{size:[1,2],time:-12,bottom:[0,255,0,255],
+    dst:[17,17,255,0,0,255,0,255,0,255,17,17]}]);
 };
 T.workerObjectURLs = async ({page}) => {
   await page.goto(base + '/local-worker/');

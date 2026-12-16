@@ -204,6 +204,7 @@ const showFrame = () => {
     K.flushAutofocus();
     K.checkMedia();
     K.advanceScrolls(t);
+    if (videoPresentations.size) presentVideos();
     for (const [id, f] of l) {
       if (rafOff.has(id)) continue;
       try { f(t); } catch (e) { report(e); }
@@ -1280,7 +1281,11 @@ const pickCandidate = (candidates, img, sizesAttr, fallbackSrc) => {
 const SUPPORTED_IMG_MIME = /^image\/(png|jpeg|jpg|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|apng)(?:\s*;|$)/i;
 const imageSourceInfo = n => {
   const tag = $.name(n);
-  if ($.ns(n) === 1 && tag === 'image') return { url: $.attr(n, 'href') ?? $.attr(n, 'xlink:href') ?? '', d: 1 };
+  if ($.ns(n) === 1 && tag === 'image') {
+    // setAttributeNS may install a namespaced href without a prefix.
+    const url = findAttrNS(n, null, 'href')?.value ?? findAttrNS(n, NS[4], 'href')?.value ?? $.attr(n, 'xlink:href') ?? '';
+    return {url,d:1};
+  }
   if (tag === 'video') return { url: $.attr(n, 'poster') || '', d: 1 };
   if (tag === 'embed' || tag === 'input') return { url: $.attr(n, 'src') || '', d: 1 };
   const p = $.parent(n);

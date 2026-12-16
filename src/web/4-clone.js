@@ -26,7 +26,7 @@ for (const [name, cls] of CLONED) CLONES[name] = [v => { const s = v[SHAPE]; ret
   }];
 const ERR_CTORS = { Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
 const MEDIA_DATA = $.symbol('media data');
-const mediaTypes = new Set(['AudioData', 'EncodedAudioChunk', 'EncodedVideoChunk']);
+const mediaTypes = new Set(['AudioData', 'EncodedAudioChunk', 'EncodedVideoChunk', 'VideoFrame']);
 const clonesAs = v => (
   v[QUOTA_ERR] ? 'QuotaExceededError' : v[DOMEX] ? 'DOMException' :
   hasOwn(v, BLOB_BYTES) ? (hasOwn(v, FILE_META) ? 'File' : 'Blob') :
@@ -46,16 +46,16 @@ const serialize = (value, transfer = [], what = '', forStorage = false) => {
   for (const t of transfer) {
     const kind = $.classOf(t) === CLS.buffer && !$.bufferInfo(t, 1) ? 'Y' :
       t[PORT] ? 'P' : t[BITMAP] ? 'B' : t[OFFSCREEN] ? 'C' :
-      t[MEDIA_DATA]?.name === 'AudioData' ? 'AD' :
+      t[MEDIA_DATA]?.name === 'AudioData' ? 'AD' : t[MEDIA_DATA]?.name === 'VideoFrame' ? 'VF' :
       isA(t, 'readable') || isA(t, 'writable') || isA(t, 'transform') ? 'Z' : null;
     if (!kind) notCloned('Value at index 0 does not have a transferable type.');
     if (seen.has(t)) {
-      const type = { Y:'ArrayBuffer', P:'Message port', B:'ImageBitmap', C:'OffscreenCanvas', AD:'AudioData', Z:'Stream' }[kind];
+      const type = { Y:'ArrayBuffer', P:'Message port', B:'ImageBitmap', C:'OffscreenCanvas', AD:'AudioData', VF:'VideoFrame', Z:'Stream' }[kind];
       const earlier = kind === 'P' ? 'port' : kind === 'Z' ? 'stream' : type;
       notCloned(`${type} at index ${list.length} is a duplicate of an earlier ${earlier}.`);
     }
     if (kind === 'Y' && $.bufferInfo(t, 3)) throw new TypeError('An ArrayBuffer could not be transferred.');
-    if (kind === 'AD' && !t[MEDIA_DATA].bytes) notCloned('AudioData is closed.');
+    if ((kind === 'AD' || kind === 'VF') && !t[MEDIA_DATA].bytes) notCloned(t[MEDIA_DATA].name + ' is closed.');
     seen.set(t, list.length);
     moving.push([t, kind]);
     list.push(null);
@@ -148,9 +148,11 @@ const serialize = (value, transfer = [], what = '', forStorage = false) => {
       if (max >= 0 && $.bufferInfo(b, 2) < 0) $.bufferMark(b, max, 0);
       list[i] = ['Y', b];
     } else if (kind === 'P') { ports.push(i); list[i] = ['P', undock(t)]; }
-    else if (kind === 'AD') {
-      list[i] = ['X', 'AudioData', CLONES.AudioData[0](t)];
-      closeAudioData(t[MEDIA_DATA]);
+    else if (kind === 'AD' || kind === 'VF') {
+      const state = t[MEDIA_DATA];
+      list[i] = ['X', state.name, CLONES[state.name][0](t)];
+      if (kind === 'AD') closeAudioData(state);
+      else videoFrames.close(state);
     } else if (kind === 'B') {
       const data = CLONES.ImageBitmap[0](t, true);
       t.close();

@@ -903,6 +903,7 @@ K.enterWorker = o => {
     if (/^(HTML|SVG|MathML|CSSStyle|CSS[A-Z].*Rule$|TextTrack)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|XMLSerializer|Range|Selection)$/.test(k)) delete G[k];
   }
   if (o.worker.service || o.worker.shared) {
+    delete G.VideoColorSpace;
     for (const type of mediaTypes) {
       delete G[type];
       delete CLONES[type];

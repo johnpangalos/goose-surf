@@ -336,8 +336,19 @@
   }
   for (const cls of [WebGLRenderingContext,WebGLBuffer,WebGLProgram,WebGLShader,WebGLUniformLocation]) tag(cls,cls.name);
   K.GL1_STATE = STATE;
+  K.GL1_DRIVER = $.symbol('WebGL 1 driver');
   K.createGL=(owner,canvas,options)=>{
     const x=Object.create(WebGLRenderingContext.prototype);
+    // Use the same GLES service for texture uploads, shader compilation
+    // and drawing. Keep the in-process triangle renderer for lean builds.
+    const driver = K.createGL2(owner,canvas,options);
+    if (driver) {
+      canvas.gl = canvas.gl2;
+      canvas.gl.webgl1 = true;
+      hide(x,STATE,canvas.gl);
+      hide(x,K.GL1_DRIVER,driver);
+      return x;
+    }
     canvas.gl=hide(x,STATE,{owner,canvas,alpha:options?.alpha!==false,enabled:new Set(),pointers:new Map(),bound:new Map(),
       error:0,program:null,viewport:[0,0,canvas.w,canvas.h],clear:[0,0,0,0],colorSpace:'srgb',unpackColorSpace:'srgb'});
     return x;

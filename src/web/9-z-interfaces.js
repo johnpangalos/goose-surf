@@ -54,9 +54,11 @@
     for (const item of entries.split(' ')) {
       const [name, lenStr] = item.split(':'), req = +lenStr;
       const orig = proto[name];
+      const native = sym === K.GL1_STATE && gl2.prototype[name];
       const wrapped = { [name](...args) {
         check(this);
         if (args.length < req) throw new TypeError(`Failed to execute '${name}': ${req} arguments required, but only ${args.length} present.`);
+        if (native && this[K.GL1_DRIVER]) return native.apply(this[K.GL1_DRIVER], args);
         return orig ? orig.apply(this, args) : (name.startsWith('is') ? false : name.startsWith('get') || name.startsWith('create') || name === 'fenceSync' ? null : undefined);
       } }[name];
       Object.defineProperty(wrapped, 'length', { value: req, configurable: true });

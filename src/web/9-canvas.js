@@ -542,7 +542,10 @@ const contextOf = (owner, c, kind, options) => {
   kind = str(kind);
   const gl = kind === 'webgl' || kind === 'experimental-webgl';
   if (!gl && kind !== '2d' && kind !== 'webgl2') return null;
-  if (c.context) return c.gl2 ? (kind === 'webgl2' ? c.context : null) : !!c.gl === gl && kind !== 'webgl2' ? c.context : null;
+  if (c.context) {
+    if (c.gl) return gl ? c.context : null;
+    return kind === (c.gl2 ? 'webgl2' : '2d') ? c.context : null;
+  }
   if (kind === 'webgl2') {
     c.context = K.createGL2(owner, c, options);
     if (c.context) sizedCanvas(c, c.w, c.h);
@@ -605,6 +608,7 @@ tag(OffscreenCanvas, 'OffscreenCanvas');
 
 // What an image source shows: {id, w, h, clean}; null when it is not there yet.
 const sourceOf = (image, what) => {
+  if (image?.[MEDIA_DATA]?.name === 'VideoFrame') return videoFrames.source(image);
   if (G.HTMLImageElement && image instanceof G.HTMLImageElement) {
     const i = image[imageInfo];
     if (!i) return null;
@@ -632,7 +636,12 @@ const sourceOf = (image, what) => {
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
     return { id: i.image, pixels: i.pixels, w: i.w, h: i.h, clean };
   }
-  if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) return null;
+  if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) {
+    const s = image[MOVIE];
+    if (!s?.movie || !s.pixels || s.ready < 2) return null;
+    return {id:s.pixels[0], pixels:s.pixels, w:s.movie.w, h:s.movie.h, clean:s.clean,
+      timestamp:Math.round(s.movie.times[s.index]*1e6)};
+  }
   throw new TypeError(`${what}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`);
 };
 expose('createImageBitmap', async function createImageBitmap(image, ...l) {
@@ -647,9 +656,13 @@ expose('createImageBitmap', async function createImageBitmap(image, ...l) {
     s = { id: d[0], w: d[1], h: d[2], clean: true };
   } else if (image instanceof ImageData) {
     s = { id: $.bitmap(image.width, image.height, undefined, {}), w: image.width, h: image.height, clean: true, hdr: null, space: image.colorSpace };
-    if (image.pixelFormat === 'rgba-float16') {
-      s.hdr = new G.Float32Array(image.data.length);
-      for (let i = 0; i < image.data.length; i++) s.hdr[i] = image.data[i];
+    // Keep out-of-sRGB colors for float canvases. Converting the preview
+    // bitmap to bytes first would permanently clip saturated P3 colors.
+    if (image.pixelFormat === 'rgba-float16' || image.colorSpace !== 'srgb') {
+      const scale = image.pixelFormat === 'rgba-float16' ? 1 : 1/255;
+      const data = image.data;
+      s.hdr = new G.Float32Array(data.length);
+      for (let i = 0; i < data.length; i++) s.hdr[i] = data[i]*scale;
     }
     putPixels(s.id, image, 0, 0, 0, 0, s.w, s.h);
   } else { s = sourceOf(image, "Failed to execute 'createImageBitmap' on 'Window'"); if (!s) fail('InvalidStateError', 'The source image is not available.'); }
@@ -670,16 +683,32 @@ const convertSpace = (r, g, b, from, to) => {
   if (from === to || typeof CSSV === 'undefined') return [r, g, b];
   return CSSV.convert({ sp: from, c: [r, g, b] }, to);
 };
+// The byte surface stores sRGB. Reuse the last conversion for runs of
+// solid pixels when reading a canvas or a frame in another color space.
+const canvasColorBytes = space => {
+  let prev = -1, result;
+  const clamp = v => Math.max(0,Math.min(255,Math.round(v)));
+  return (red,green,blue) => {
+    const r = clamp(red), g = clamp(green), b = clamp(blue);
+    const key = r*65536 + g*256 + b;
+    if (key !== prev) {
+      result = convertSpace(r/255,g/255,b/255,'srgb',space).map(v => clamp(v*255));
+      prev = key;
+    }
+    return result;
+  };
+};
 const putPixels = (id, image, dx, dy, x, y, w, h) => {
   const d = image.data;
-  if (image.pixelFormat === 'rgba-float16') {
+  if (image.pixelFormat === 'rgba-float16' || image.colorSpace !== 'srgb') {
+    const scale = image.pixelFormat === 'rgba-float16' ? 1 : 1/255;
     const tmp = new G.Uint8ClampedArray(image.width * image.height * 4);
     for (let i = 0; i < d.length; i += 4) {
-      const [r, g, b] = convertSpace(d[i], d[i + 1], d[i + 2], image.colorSpace, 'srgb');
+      const [r, g, b] = convertSpace(d[i]*scale, d[i + 1]*scale, d[i + 2]*scale, image.colorSpace, 'srgb');
       tmp[i] = Math.round(Math.max(0, Math.min(1, r)) * 255);
       tmp[i + 1] = Math.round(Math.max(0, Math.min(1, g)) * 255);
       tmp[i + 2] = Math.round(Math.max(0, Math.min(1, b)) * 255);
-      tmp[i + 3] = Math.round(Math.max(0, Math.min(1, d[i + 3])) * 255);
+      tmp[i + 3] = Math.round(Math.max(0, Math.min(1, d[i + 3]*scale)) * 255);
     }
     $.putPixels(id, tmp.buffer, image.width, [dx, dy, x, y, w, h]);
     return;
@@ -993,10 +1022,13 @@ const methods = {
     const [w, h] = imageSize('getImageData', ...raw);
     if (raw[0] < 0) x += raw[0];
     if (raw[1] < 0) y += raw[1];
+    if (c.opts.colorSpace === 'display-p3' && settings?.colorSpace === undefined)
+      settings = {colorSpace:'display-p3',pixelFormat:settings?.pixelFormat};
     const d = new ImageData(w, h, settings);
-    if (d.pixelFormat === 'rgba-float16') {
+    if (d.pixelFormat === 'rgba-float16' || c.canvas.hdr) {
       if (c.canvas.hdr) {
         const srcSpace = c.opts.colorSpace, dstSpace = d.colorSpace;
+        const scale = d.pixelFormat === 'rgba-float16' ? 1 : 255;
         for (let py = 0; py < h; py++) {
           const cy = y + py;
           if (cy < 0 || cy >= c.canvas.h) continue;
@@ -1005,7 +1037,8 @@ const methods = {
             if (cx < 0 || cx >= c.canvas.w) continue;
             const si = (cy * c.canvas.w + cx) * 4, di = (py * w + px) * 4;
             const [r, g, b] = convertSpace(c.canvas.hdr[si], c.canvas.hdr[si + 1], c.canvas.hdr[si + 2], srcSpace, dstSpace);
-            d.data[di] = r; d.data[di + 1] = g; d.data[di + 2] = b; d.data[di + 3] = c.canvas.hdr[si + 3];
+            d.data[di] = r*scale; d.data[di + 1] = g*scale; d.data[di + 2] = b*scale;
+            d.data[di + 3] = c.canvas.hdr[si + 3]*scale;
           }
         }
       } else if (c.canvas.id >= 0) {
@@ -1018,7 +1051,17 @@ const methods = {
       }
       return d;
     }
-    if (c.canvas.id >= 0) $.getPixels(c.canvas.id, d.data.buffer, w, [x, y, 0, 0, w, h]);
+    if (c.canvas.id >= 0) {
+      const data = d.data;
+      $.getPixels(c.canvas.id, data.buffer, w, [x, y, 0, 0, w, h]);
+      if (d.colorSpace !== 'srgb') {
+        const convert = canvasColorBytes(d.colorSpace);
+        for (let i=0; i<data.length; i+=4) {
+          const rgb = convert(data[i],data[i+1],data[i+2]);
+          data[i] = rgb[0]; data[i+1] = rgb[1]; data[i+2] = rgb[2];
+        }
+      }
+    }
     return d;
   },
   putImageData(image, dx, dy, x, y, w, h) {

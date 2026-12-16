@@ -1153,7 +1153,7 @@ const attrChanged = (el, n, old, v, ns) => {
   if ((t === 'animate' || t === 'animateMotion' || t === 'animateTransform' || t === 'set') && $.ns(el) === 1 && $.connected(el)) svgMount(el);
   if ((t === 'image' || t === 'script') && $.ns(el) === 1) {
     const xlink = ns === NS[4] && n === 'href' || !ns && n === 'xlink:href';
-    if ((!ns && n === 'href') || (xlink && $.attr(el, 'href') === null)) {
+    if ((!ns && n === 'href') || (xlink && !findAttrNS(el, null, 'href'))) {
       if (t === 'image') K.image(el, true);
       else if (v !== null) K.script(el);
     }

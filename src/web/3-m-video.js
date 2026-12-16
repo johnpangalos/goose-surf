@@ -169,6 +169,27 @@ const failMedia = (n,s,code) => {
   rejectPlays(s.pending,'NotSupportedError');
   fireSimple(n,'error');
 };
+// Registrations belong to the element and survive resource selection.
+// Present only the most recent decoded picture before animation callbacks.
+const VIDEO_CALLBACKS = $.symbol('video callbacks');
+let videoCallbackId = 0;
+const videoPresentations = new Map();
+const presentVideos = () => {
+  const batch = [...videoPresentations];
+  videoPresentations.clear();
+  for (const [n,s] of batch) {
+    if (n[MOVIE] !== s || !s.movie || s.ready < 2) continue;
+    const callbacks = n[VIDEO_CALLBACKS], now = K.now();
+    const meta = {width:s.movie.w,height:s.movie.h,mediaTime:s.movie.times[s.index],
+      presentationTime:s.presentedAt,expectedDisplayTime:now,presentedFrames:s.presented,
+      processingDuration:s.processing};
+    for (const [id,callback] of [...callbacks]) {
+      if (!callbacks.delete(id)) continue;
+      try { callback(now,{...meta}); } catch (e) { report(e); }
+      $.checkpoint();
+    }
+  }
+};
 const showVideoFrame = (n,s,time) => {
   const {w,h,times,keys,packet} = s.movie;
   let i = 0, end = times.length;
@@ -178,6 +199,7 @@ const showVideoFrame = (n,s,time) => {
     else end = mid;
   }
   if (s.index === i) return true;
+  const started = K.now();
   // Seek from a sync sample, decoding intervening pictures without painting.
   // A paused or evicted decoder can be reconstructed from the same index.
   let start = i;
@@ -196,6 +218,13 @@ const showVideoFrame = (n,s,time) => {
         s.index = i;
         s.decoder = result[1];
         $.showImage(n,result[0]);
+        s.presented = (s.presented || 0)+1;
+        s.presentedAt = K.now();
+        s.processing = (s.presentedAt-started)/1000;
+        if (n[VIDEO_CALLBACKS]?.size) {
+          videoPresentations.set(n,s);
+          scheduleFrame();
+        }
       } else s.decoder = result;
     }
   } catch { return false; }
@@ -316,10 +345,12 @@ const loadMovie = (n,s,choices) => {
     try { s.url = new URL(src,K.baseURL()).href; } catch { skip(); return; }
     if (!allowed(n,'media',s.url)) { skip(); return; }
     const chunks = [];
+    s.clean = s.url.startsWith('data:') || (K.originHere() !== 'null' && new URL(s.url).origin === K.originHere());
     let size = 0;
     s.request = loadURL({kind:'media',url:s.url,method:'GET',headers:[['Range','bytes=0-']],body:null,mode,stream:true}, r => {
       if (done || n[MOVIE] !== s) return;
       if (r.error || r.status >= 400) { skip(); return; }
+      if (r.crossed || r.opaque) s.clean = false;
       const chunk = r.chunk ?? r.body;
       if (chunk !== undefined) {
         size += chunk.length;
