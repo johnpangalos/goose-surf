@@ -260,7 +260,7 @@ shared VM.
 
 ### Editing, ranges and selection
 
-At `4bd10e1`, Goose passed **227 of 305 files**, including all 146
+At `c59512b`, Goose passed **227 of 305 files**, including all 146
 expected upstream passes. The [editing results](docs/editing-checks.tsv)
 show each of the 142 editing files alongside Chromium 159 and link the
 remaining work to its tracker. These are development builds. The alpha 2
@@ -268,30 +268,37 @@ release counts are unchanged.
 
 | Selection | Files passed | Assertions passed | Outstanding results |
 | --- | ---: | ---: | --- |
-| Editing | 73 / 142 | 100,782 / 101,383 | 69 failures |
+| Editing | 73 / 142 | 100,792 / 101,383 | 69 failures |
 | DOM ranges | 36 / 36 | 44,351 / 44,351 | None |
 | Selection | 118 / 127 | 34,064 passed | 6 failures, 2 errors and 1 timeout |
 
 Editing rose from 58 passing files at `5957372`. Across the 141 files
-that finished previously, 517 more assertions passed and none stopped
+that finished previously, 527 more assertions passed and none stopped
 passing. The last multi-command file had timed out. It now completes
 under the same 1 GiB limit with 1,074 passes and 18 failures. Those 18
-count in the 601 remaining editing failures. The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
-covers 242 failed assertions in 27 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
+count in the 591 remaining editing failures. The [insertion and deletion tracker](https://github.com/mewhhaha/goose-surf/issues/64)
+covers 232 failed assertions in 27 files. The [formatting tracker](https://github.com/mewhhaha/goose-surf/issues/65)
 covers 359 in 42.
 
-- Since `ed2dc3f`, 208 more editing assertions passed and none regressed.
+- Since `ed2dc3f`, 218 more editing assertions passed and none regressed.
   Preserving inline styles at the caret and splitting font runs recovered
   74 multi-command, 63 font and color, and 24 text insertion checks.
   Image insertion now passes 961 of 962, up from 942. Both browsers
   missed the initial `styleWithCSS` state check. Removing a link now
   passes all 395 checks, up from 387. Keeping sublists attached when
-  changing a parent list's type recovered 20 checks.
+  changing a parent list's type recovered 20 checks. Deleting whitespace
+  as it appears on screen recovered ten more.
 - The [editing comparison](test/editing-keys.mjs) matched Chromium 159
-  on both the native and Node hosts for 395 results. These cover 320
+  on both the native and Node hosts for 515 results. These cover 440
   keystrokes, ten embedded or noneditable content deletions, a textarea
   height sequence, 12 nested list conversions and 52 follow-up edits.
   Typing another character checks the caret and inherited styles.
+- Backspace and Delete matched Chromium on 120 of 120 whitespace checks,
+  up from 62 at `4bd10e1`. The checks compare markup, caret offset and
+  the range announced to `beforeinput` across six CSS whitespace modes.
+  For example, two spaces under `white-space: normal` display as one.
+  The event targets the first space, and the edit removes both. Under
+  `break-spaces`, each space remains separately editable.
 - At `ed2dc3f`, the original 160-key sample improved from 49 matches to
   160. In a separate comparison of raw markup and formatting state, 37 of
   58 results matched, up from 11. Fourteen differences involved legacy
@@ -332,7 +339,7 @@ covers 359 in 42.
   browsers returned true. The failure remains in the totals.
 - Chromium also missed all 69 outstanding editing files and returned the
   same file statuses on the nine outstanding selection cases. Comparing
-  failure names within each editing file, 258 of 601 failures were
+  failure names within each editing file, 248 of 591 failures were
   reported only by Goose, down from 462 of 809 at `ed2dc3f`. Both
   browsers failed the other 343 assertions. The three text editor
   fixtures ran ten fewer assertions each in Chromium, so a missing
@@ -825,9 +832,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `4bd10e1` the scripted 500-row page took **17.54 ms** and
-**24.45 MiB** of browser-tree PSS. Goose Surf was fastest on **18 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `c59512b` the scripted 500-row page took **12.75 ms** and
+**24.96 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -902,13 +909,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `4bd10e1` was measured on 2026-12-16.
+Goose Surf `c59512b` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-15 (`3b59975`).
-The median one-minute system load before each task was 12.1 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 2.8 for Goose Surf and 9.7 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.32 ms | 4.06 ms | 29.39 MiB |
+| Goose Surf | 179 | 60.06 | 18.24 ms | 3.75 ms | 29.96 MiB |
 | Chromium 159 | 179 | 60.08 | 17.49 ms | 3.25 ms | 187.11 MiB |
 | Kitesurf | 180 | 62.52 | 17.77 ms | 4.11 ms | 702.75 MiB |
 
@@ -944,7 +951,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `4bd10e1` includes the engine, native host,
+for each browser. Goose Surf `c59512b` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.

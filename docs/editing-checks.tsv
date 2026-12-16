@@ -1,4 +1,4 @@
-path	5957372	5957372 missed	4bd10e1	4bd10e1 passed	4bd10e1 missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
+path	5957372	5957372 missed	c59512b	c59512b passed	c59512b missed	Chromium 159	Chromium passed	Chromium missed	Goose only missed	both missed	tracker
 /editing/event.html	FAIL	8	FAIL	172	8	FAIL	173	7	3	5	#64
 /editing/other/cloning-attributes-at-splitting-element.tentative.html	PASS	0	PASS	60	0	FAIL	53	7	0	0	-
 /editing/other/exec-command-with-text-editor.tentative.html?type=password	FAIL	4	FAIL	694	4	FAIL	632	56	2	2	#64
@@ -40,7 +40,7 @@ path	5957372	5957372 missed	4bd10e1	4bd10e1 passed	4bd10e1 missed	Chromium 159	C
 /editing/run/delete.html?4001-5000	PASS	0	PASS	1000	0	FAIL	987	13	0	0	-
 /editing/run/delete.html?5001-6000	FAIL	2	FAIL	998	2	FAIL	989	11	2	0	#64
 /editing/run/delete.html?6001-7000	FAIL	13	FAIL	995	5	FAIL	972	28	5	0	#64
-/editing/run/delete.html?7001-last	FAIL	46	FAIL	823	19	FAIL	816	26	19	0	#64
+/editing/run/delete.html?7001-last	FAIL	46	FAIL	828	14	FAIL	816	26	14	0	#64
 /editing/run/fontname.html?1-1000	FAIL	1	FAIL	999	1	FAIL	977	23	0	1	#65
 /editing/run/fontname.html?1001-2000	FAIL	10	PASS	1000	0	FAIL	938	62	0	0	-
 /editing/run/fontname.html?2001-last	FAIL	5	PASS	225	0	FAIL	219	6	0	0	-
@@ -62,7 +62,7 @@ path	5957372	5957372 missed	4bd10e1	4bd10e1 passed	4bd10e1 missed	Chromium 159	C
 /editing/run/forwarddelete.html?3001-4000	PASS	0	PASS	1000	0	FAIL	973	27	0	0	-
 /editing/run/forwarddelete.html?4001-5000	PASS	0	PASS	1000	0	FAIL	987	13	0	0	-
 /editing/run/forwarddelete.html?5001-6000	FAIL	2	FAIL	998	2	FAIL	984	16	0	2	#64
-/editing/run/forwarddelete.html?6001-7000	FAIL	40	FAIL	980	20	FAIL	978	22	17	3	#64
+/editing/run/forwarddelete.html?6001-7000	FAIL	40	FAIL	985	15	FAIL	978	22	12	3	#64
 /editing/run/forwarddelete.html?7001-last	FAIL	30	FAIL	484	7	FAIL	470	21	6	1	#64
 /editing/run/hilitecolor.html	FAIL	5	FAIL	1213	5	FAIL	1022	196	4	1	#65
 /editing/run/indent.html	FAIL	6	FAIL	1323	6	FAIL	1258	71	3	3	#65
