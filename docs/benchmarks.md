@@ -11,13 +11,13 @@ memory on **all 24**.
 The selection includes several related capture scenes,
 so the count depends on the mix of tests.
 
-Goose Surf `18d3aaa` was measured on 2026-12-16.
+Goose Surf `abdf146` was measured on 2026-12-16.
 Chromium and Kitesurf use saved results from 2026-12-16 (`7c82fbd`).
-The median one-minute system load before each task was 12.9 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 14.5 for Goose Surf and 27.2 for the saved trials. Differences in load can affect timing.
 
 Goose Surf ran on Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs.
 
-The one-minute system load average before each task ranged from 11.7 to 13.2 for Goose Surf and from 13.6 to 45.2 for the cached references. Different loads can affect elapsed time. Use `--bust-cache` to compare all three in one run.
+The one-minute system load average before each task ranged from 12.5 to 14.7 for Goose Surf and from 13.6 to 45.2 for the cached references. Different loads can affect elapsed time. Use `--bust-cache` to compare all three in one run.
 
 <!-- /benchmarks:summary -->
 
@@ -34,19 +34,19 @@ in an open browser.
 
 | Task | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Build 500 rows in JavaScript, update, capture (`script`) | **20.07** / 25.7 | 106.16 / 188.7 | 366.96 / 552.0 |
-| Parse 500 HTML rows, update, capture (`static`) | **21.78** / 26.0 | 65.13 / 189.7 | 250.25 / 542.9 |
-| Resize the list 20 times, including load and PNG (`resize`) | **22.40** / 26.1 | 110.91 / 212.7 | 322.47 / 495.4 |
-| Replace 500 DOM rows five times (`dom`) | **12.94** / 25.4 | 13.58 / 170.5 | 408.71 / 479.2 |
-| Filter and sort records, update DOM rows (`app`) | **8.71** / 22.8 | 11.59 / 172.7 | 278.10 / 468.1 |
-| Prime sieve and record scoring (`compute`) | **6.90** / 22.4 | 25.97 / 171.2 | 227.17 / 459.8 |
-| Sort 400 labels with German phonebook collation (`collation`) | **8.44** / 27.2 | 26.64 / 168.1 | 205.10 / 458.7 |
-| Write scattered indices in a ten-million-item array (`array`) | **3.44** / 22.3 | 14.53 / 199.6 | 195.22 / 496.9 |
-| Update and query keyed collections (`collections`) | **4.49** / 22.4 | 75.85 / 171.3 | 141.89 / 460.1 |
-| Map, filter and reduce 65,536 samples (`typedArrays`) | **5.31** / 22.4 | 9.39 / 170.4 | 171.01 / 459.5 |
-| Build five 16-bit views from a numeric array (`typedInputs`) | **3.85** / 23.2 | 10.89 / 170.1 | 176.99 / 457.7 |
-| Validate 96 inputs, compile and call (`wasmValidation`) | **4.79** / 26.6 | 6.28 / 179.2 | 9.07 / 459.2 |
-| Set up and decode 262,144 signed deltas (`wasmDecode`) | **5.33** / 24.4 | 7.44 / 172.6 | 193.00 / 461.2 |
+| Build 500 rows in JavaScript, update, capture (`script`) | **24.54** / 25.2 | 106.16 / 188.7 | 366.96 / 552.0 |
+| Parse 500 HTML rows, update, capture (`static`) | **23.34** / 25.5 | 65.13 / 189.7 | 250.25 / 542.9 |
+| Resize the list 20 times, including load and PNG (`resize`) | **16.75** / 25.7 | 110.91 / 212.7 | 322.47 / 495.4 |
+| Replace 500 DOM rows five times (`dom`) | **10.13** / 24.6 | 13.58 / 170.5 | 408.71 / 479.2 |
+| Filter and sort records, update DOM rows (`app`) | **5.65** / 22.2 | 11.59 / 172.7 | 278.10 / 468.1 |
+| Prime sieve and record scoring (`compute`) | **4.84** / 21.9 | 25.97 / 171.2 | 227.17 / 459.8 |
+| Sort 400 labels with German phonebook collation (`collation`) | **8.12** / 25.9 | 26.64 / 168.1 | 205.10 / 458.7 |
+| Write scattered indices in a ten-million-item array (`array`) | **2.71** / 21.5 | 14.53 / 199.6 | 195.22 / 496.9 |
+| Update and query keyed collections (`collections`) | **3.92** / 21.7 | 75.85 / 171.3 | 141.89 / 460.1 |
+| Map, filter and reduce 65,536 samples (`typedArrays`) | **4.00** / 21.9 | 9.39 / 170.4 | 171.01 / 459.5 |
+| Build five 16-bit views from a numeric array (`typedInputs`) | **2.70** / 22.5 | 10.89 / 170.1 | 176.99 / 457.7 |
+| Validate 96 inputs, compile and call (`wasmValidation`) | **3.96** / 25.9 | 6.28 / 179.2 | 9.07 / 459.2 |
+| Set up and decode 262,144 signed deltas (`wasmDecode`) | **4.62** / 23.6 | 7.44 / 172.6 | 193.00 / 461.2 |
 
 <!-- /benchmarks:pages -->
 
@@ -61,17 +61,17 @@ setup and execution. It verifies the output hash after the timer stops.
 
 | Task | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| 48 animated boxes (`paint`) | **6.33** / 33.8 | 88.58 / 186.4 | 26.36 / 482.8 |
-| 48 animated boxes with different sizes and radii (`mixed`) | **6.66** / 35.7 | 84.75 / 187.9 | 30.10 / 474.2 |
-| Two moving cards with nested layers (`layers`) | **4.84** / 39.2 | 144.36 / 196.0 | 53.79 / 499.6 |
-| Blended cards, drop shadows and backdrop filters (`effects`) | **7.96** / 40.3 | 169.18 / 207.5 | 180.81 / 459.9 |
-| 48 moving cards with labels (`cards`) | **8.70** / 40.1 | 57.11 / 189.7 | 21.02 / 447.5 |
-| Two neighboring labeled cards (`sparse`) | **3.41** / 37.9 | 55.00 / 187.2 | 22.04 / 449.9 |
-| Two labeled cards in opposite corners (`separated`) | **3.61** / 38.0 | 59.63 / 187.5 | 22.97 / 449.7 |
-| Animated cards with masks (`masks`) | **4.71** / 40.3 | 82.85 / 195.1 | 36.34 / 472.8 |
-| Moving cards with changing children (`children`) | **4.80** / 39.1 | 61.17 / 199.9 | 26.11 / 476.7 |
-| Moving cards with a backdrop filter (`backdrop`) | **4.87** / 39.2 | 62.43 / 206.6 | 31.19 / 478.6 |
-| Move one bar on a canvas (`canvas`) | **2.08** / 28.0 | 33.01 / 191.8 | 12.02 / 652.6 |
+| 48 animated boxes (`paint`) | **6.32** / 33.2 | 88.58 / 186.4 | 26.36 / 482.8 |
+| 48 animated boxes with different sizes and radii (`mixed`) | **7.14** / 35.3 | 84.75 / 187.9 | 30.10 / 474.2 |
+| Two moving cards with nested layers (`layers`) | **4.84** / 38.9 | 144.36 / 196.0 | 53.79 / 499.6 |
+| Blended cards, drop shadows and backdrop filters (`effects`) | **8.23** / 39.6 | 169.18 / 207.5 | 180.81 / 459.9 |
+| 48 moving cards with labels (`cards`) | **9.53** / 40.1 | 57.11 / 189.7 | 21.02 / 447.5 |
+| Two neighboring labeled cards (`sparse`) | **3.73** / 37.8 | 55.00 / 187.2 | 22.04 / 449.9 |
+| Two labeled cards in opposite corners (`separated`) | **3.41** / 37.6 | 59.63 / 187.5 | 22.97 / 449.7 |
+| Animated cards with masks (`masks`) | **3.89** / 40.0 | 82.85 / 195.1 | 36.34 / 472.8 |
+| Moving cards with changing children (`children`) | **4.93** / 38.9 | 61.17 / 199.9 | 26.11 / 476.7 |
+| Moving cards with a backdrop filter (`backdrop`) | **4.34** / 38.6 | 62.43 / 206.6 | 31.19 / 478.6 |
+| Move one bar on a canvas (`canvas`) | **2.00** / 27.7 | 33.01 / 191.8 | 12.02 / 652.6 |
 
 <!-- /benchmarks:capture -->
 
@@ -90,10 +90,10 @@ endpoint was already running, so it has no startup result.
 
 | Median | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Launch to first PNG (ms) | 43.16 | 169.86 | — |
-| Time between animation callbacks (ms) | 16.60 | 16.70 | 18.00 |
-| Distinct images per second | 60.09 | 60.14 | 62.48 |
-| 95th percentile gap between images (ms) | 18.63 | 24.88 | 21.72 |
+| Launch to first PNG (ms) | 33.06 | 169.86 | — |
+| Time between animation callbacks (ms) | 16.65 | 16.70 | 18.00 |
+| Distinct images per second | 60.06 | 60.14 | 62.48 |
+| 95th percentile gap between images (ms) | 18.49 | 24.88 | 21.72 |
 
 <!-- /benchmarks:extra -->
 
