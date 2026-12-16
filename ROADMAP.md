@@ -2308,9 +2308,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `d45d397` the scripted 500-row page took **13.84 ms** and
-**25.15 MiB** of browser-tree PSS. Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `c930beb` the scripted 500-row page took **73.94 ms** and
+**25.44 MiB** of browser-tree PSS. Goose Surf was fastest on **21 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. Kitesurf was fastest on WebAssembly validation and moving labels. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -2409,14 +2409,14 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-We tested Goose Surf `d45d397`, Chromium 159 and Kitesurf on one shared
+We tested Goose Surf `c930beb`, Chromium 159 and Kitesurf on one shared
 Linux machine on 2026-12-16, rotating browser order between trials.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 141 | 38.47 | 49.92 ms | 9.15 ms | 31.68 MiB |
-| Chromium 159 | 179 | 59.89 | 28.35 ms | 5.95 ms | 182.69 MiB |
-| Kitesurf | 180 | 62.35 | 22.49 ms | 7.28 ms | 707.67 MiB |
+| Goose Surf | 143 | 29.47 | 84.79 ms | 9.41 ms | 33.28 MiB |
+| Chromium 159 | 177 | 59.60 | 28.89 ms | 5.99 ms | 183.08 MiB |
+| Kitesurf | 180 | 62.57 | 29.00 ms | 7.26 ms | 585.79 MiB |
 
 <!-- /benchmarks:live -->
 
@@ -2450,7 +2450,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `d45d397` includes the engine, native host,
+for each browser. Goose Surf `c930beb` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
