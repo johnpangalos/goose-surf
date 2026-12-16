@@ -22,7 +22,23 @@ function gridSelfAlignment() {
   return build('display:block', rows.join(''),
     '#grid>div{display:grid;grid:100%/100%;width:80px;height:70px}i{width:12px;height:22px}');
 }
+// Compare the boxes directly. The safe-alignment WPT reference moves
+// oversized items out of their assigned area, unlike Chromium.
+function positionedGridItems() {
+  const rows = [];
+  for (const mode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
+    for (const direction of ['ltr', 'rtl']) {
+      const items = ['safe', 'unsafe'].flatMap(overflow => ['width:21px;height:21px', 'width:33px;height:35px'].map(size =>
+        '<i style="'+size+';justify-self:'+overflow+' end;align-self:'+overflow+' center"></i>'));
+      rows.push('<div style="writing-mode:'+mode+';direction:'+direction+'">'+items.join('')+'</div>');
+    }
+  }
+  return build('display:block', rows.join(''),
+    '#grid>div{display:grid;position:relative;grid:3px 14px 3px/2px 20px 2px;width:30px;height:25px;padding:2px 1px;border:1px solid}'+
+    'i{position:absolute;grid-area:2/2/3/3}');
+}
 const cases = [
+  ['safe and unsafe alignment in a positioned grid area', positionedGridItems()],
   ['self-start and self-end across 200 writing mode and direction combinations', gridSelfAlignment()],
   ['track boundaries in a multi-column grid', `<!doctype html>
     <style>body{margin:0;columns:3;column-gap:10px;column-fill:auto;height:80px}

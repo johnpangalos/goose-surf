@@ -973,6 +973,26 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
         let span = if col { es.vw } else { es.vh };
         return 0.0, span, if bs == end || is == end { 1.0 } else { 0.0 };
     }
+    if p.kind != BX_GRID && p.kind != BX_FLEX && p.st >= 0 {
+        let axis = abs_axis(es, x.st, p.st, col);
+        let line = p.kind == BX_INLINE;
+        let block_axis = col == (writing_axis(s_kw(es, p.st, X_WRITING_MODE)) != 0);
+        // Only justify-items applies to an in-flow block.
+        var how = axis.how;
+        if how == W_AUTO && !line && !block_axis { how = self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS); }
+        if how != W_AUTO && how != W_NORMAL && how != W_STRETCH && how != W_LEGACY {
+            if str_eq_ascii(es, how, "anchor-center") { how = W_CENTER; }
+            // A block's static rectangle spans the available inline size
+            // at its hypothetical block position. An inline parent instead
+            // supplies the line height at the hypothetical inline position.
+            var extent = 0.0;
+            if line && block_axis { extent = line_height(es, p.st); }
+            if !line && !block_axis {
+                extent = if col { p.w - hedge(es, b) } else { p.h - vedge(es, b) };
+            }
+            return if axis.back { at - extent } else { at }, extent, align_share(how, axis.back, axis.own_back);
+        }
+    }
     // The line box establishes the static position. An intermediate
     // inline may itself run in the opposite direction.
     if !col && p.kind != BX_GRID {
@@ -982,23 +1002,19 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if p.kind != BX_GRID && p.kind != BX_FLEX { if col && static_rtl(es, c) { return at, 0.0, 1.0; } return at, 0.0, 0.0; }
     var size = p.h - vedge(es, b);
     if col { size = p.w - hedge(es, b); }
-    let rtl = is_rtl(es, b);
-    let own = col && is_rtl(es, c);
+    let vertical = writing_axis(s_kw(es, p.st, X_WRITING_MODE)) != 0;
+    let block_axis = col == vertical;
+    let edge = if col { X_RIGHT } else { X_BOTTOM };
+    let back = flow_prop(es, p.st, if block_axis { X_TOP } else { X_LEFT }) == edge;
+    let own = flow_prop(es, x.st, X_LEFT) == edge || flow_prop(es, x.st, X_TOP) == edge;
+    // The logical block origin is mirrored when vertical lines stack right to left.
+    if vertical && col && back { at -= size; }
     if p.kind == BX_GRID {
-        if p.vertical_stack {
-            let reverse = writing_axis(s_kw(es, p.st, X_WRITING_MODE)) < 0;
-            if col {
-                let left = if reverse { at - size } else { at };
-                return left, size, align_share(self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS), reverse, writing_axis(s_kw(es, x.st, X_WRITING_MODE)) < 0);
-            }
-            return at, size, align_share(self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), rtl, is_rtl(es, c));
-        }
-        if col { return at, size, align_share(self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), rtl, own); }
-        return at, size, align_share(self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS), false, false);
+        let how = if block_axis { self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS) }
+                  else { self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) };
+        return at, size, align_share(how, back, own);
     }
-    let row = flex_is_row(es, b);
-    let back = col && rtl;
-    if row == col {
+    if flex_is_row(es, b) != block_axis {
         let dir = s_kw(es, p.st, X_FLEX_DIRECTION);
         let rev = dir == W_ROW_REVERSE || dir == W_COLUMN_REVERSE;
         let jc = s_kw(es, p.st, X_JUSTIFY_CONTENT);
@@ -1338,8 +1354,61 @@ fn find_position_try(es: const Es&, name: i64, start_root: i64) -> i64 {
     }
     return dict_or(es.try_rules, name, -1);
 }
-// Position one out-of-flow box (called at end of place_abs when trying fallbacks too).
-fn abs_coords(es: Es&, c: i64, st: i64, x0: f64, y0: f64, cw: f64, ch: f64, ox: f64, oy: f64, w: f64, h: f64, l: f64, r: f64, t: f64, d: f64, la: bool, ra: bool, ta: bool, ba: bool, acol: bool, arow: bool, rtl: bool, own_rtl: bool, js: i64, al: i64, j_fills: bool, a_fills: bool) -> f64, f64 {
+// Placement runs in physical coordinates. The containing block chooses
+// the alignment property and its start edge. Only self-start/self-end
+// use the corresponding physical edge of the positioned box itself.
+struct AbsAxis { how: i64, overflow: f64, block_axis: bool, scroll: bool, back: bool, own_back: bool }
+fn abs_axis(es: const Es&, st: i64, parent: i64, horizontal: bool) -> AbsAxis {
+    let vertical = parent >= 0 && writing_axis(s_kw(es, parent, X_WRITING_MODE)) != 0;
+    let prop = if horizontal == vertical { X_ALIGN_SELF } else { X_JUSTIFY_SELF };
+    let edge = if horizontal { X_RIGHT } else { X_BOTTOM };
+    let back = parent >= 0 && flow_prop(es, parent, if horizontal == vertical { X_TOP } else { X_LEFT }) == edge;
+    let how = s_kw(es, st, prop);
+    let own = (how == W_SELF_START || how == W_SELF_END) &&
+        (flow_prop(es, st, X_LEFT) == edge || flow_prop(es, st, X_TOP) == edge);
+    return AbsAxis { how: how, overflow: sv(es, st, prop).a, block_axis: horizontal == vertical,
+        scroll: parent >= 0 && scroll_axis(es, parent, if horizontal { X_OVERFLOW_X } else { X_OVERFLOW_Y }), back: back, own_back: own };
+}
+
+fn abs_aligned(axis: AbsAxis, room: f64, before: f64, after: f64) -> f64 {
+    let pos = room * align_share(axis.how, axis.back, axis.own_back);
+    if room >= 0.0 || axis.overflow == 2.0 { return pos; }
+    let start = if axis.back { room } else { 0.0 };
+    if axis.overflow == 1.0 { return start; }
+    // With no explicit overflow preference, use the union of the
+    // containing block and the inset-modified containing block as limits.
+    // A scroll container can expose overflow past its end edge.
+    if axis.scroll { return if axis.back { min(pos, room + max(0.0, after)) } else { max(pos, -max(0.0, before)) }; }
+    let lo = -max(0.0, before);
+    let hi = room + max(0.0, after);
+    if hi < lo { return if axis.back { hi } else { lo }; }
+    return max(lo, min(hi, pos));
+}
+
+// When both insets are auto, the static position chooses a point in
+// the containing block. A centered point leaves equal space on each side,
+// limited by the nearer edge. Safe alignment uses this interval's start.
+fn abs_static(es: const Es&, c: i64, axis: AbsAxis, point: f64, share: f64, size: f64, extent: f64) -> f64 {
+    let pos = point - share * size;
+    let b = es.boxes[c].parent;
+    if b < 0 { return pos; }
+    let p = es.boxes[b];
+    var safe = axis.overflow == 1.0;
+    if p.kind == BX_FLEX {
+        let cross = flex_is_row(es, b) == axis.block_axis;
+        safe = if cross { item_safe(es, b, c) } else { s_safe(es, p.st, X_JUSTIFY_CONTENT) };
+    }
+    if !safe { return pos; }
+    if share == 0.5 {
+        let half = max(0.0, min(point, extent - point));
+        if size > 2.0 * half { return if axis.back { point + half - size } else { point - half }; }
+    } else if axis.back && share == 0.0 { return min(pos, extent - size); }
+    else if !axis.back && share == 1.0 { return max(0.0, pos); }
+    return pos;
+}
+
+// Position one out-of-flow box, including anchor fallback attempts.
+fn abs_coords(es: Es&, c: i64, x0: f64, y0: f64, cw: f64, ch: f64, ox: f64, oy: f64, w: f64, h: f64, l: f64, r: f64, t: f64, d: f64, la: bool, ra: bool, ta: bool, ba: bool, acol: bool, arow: bool, ax: AbsAxis, ay: AbsAxis, j_fills: bool, a_fills: bool) -> f64, f64 {
     let x = es.boxes[c];
     let m = lb_ml(es, x) + lb_mr(es, x);
     var nx = 0.0;
@@ -1350,32 +1419,35 @@ fn abs_coords(es: Es&, c: i64, st: i64, x0: f64, y0: f64, cw: f64, ch: f64, ox: 
     let mba = margin_auto(es, c, X_MARGIN_BOTTOM);
     if !la && !ra {
         let room = cw - l - r - w - m;
-        if mla && mra { nx = x0 + l; if room >= 0.0 { nx += room / 2.0; } else if rtl { nx += room; } }
+        if mla && mra { nx = x0 + l; if room >= 0.0 { nx += room / 2.0; } else if ax.back { nx += room; } }
         else if mla { nx = x0 + cw - r - lb_mr(es, x) - w; }
         else if mra { nx = x0 + l + lb_ml(es, x); }
-        else if j_fills { nx = x0 + l + lb_ml(es, x); if rtl { nx += room; } }
-        else { var how = js; if room < 0.0 && s_safe(es, st, X_JUSTIFY_SELF) { how = W_START; } nx = x0 + l + lb_ml(es, x) + room * align_share(how, rtl, own_rtl); }
+        else if j_fills { nx = x0 + l + lb_ml(es, x); if ax.back { nx += room; } }
+        else { nx = x0 + l + lb_ml(es, x) + abs_aligned(ax, room, l, r); }
     }
     else if !la { nx = x0 + l + lb_ml(es, x); }
     else if !ra { nx = x0 + cw - r - lb_mr(es, x) - w; }
     else {
         let sx, sw, share = static_side(es, c, true);
-        if acol { nx = x0 + lb_ml(es, x) + (cw - w - m) * share; }
-        else { nx = ox + sx + lb_ml(es, x) + (sw - w - m) * share; }
+        let point = if acol { cw * share } else { ox + sx - x0 + sw * share };
+        nx = x0 + lb_ml(es, x) + abs_static(es, c, ax, point, share, w + m, cw);
     }
     if !ta && !ba {
         let room = ch - t - d - h - lb_mt(es, x) - lb_mb(es, x);
         ny = y0 + t + lb_mt(es, x);
         if mta && mba { ny += max(0.0, room / 2.0); }
         else if mta { ny += room; }
-        else if !mba && !a_fills && !(room < 0.0 && s_safe(es, st, X_ALIGN_SELF)) { ny += room * align_share(al, false, false); }
+        else if !mba {
+            if !a_fills { ny += abs_aligned(ay, room, t, d); }
+            else if ay.back { ny += room; }
+        }
     }
     else if !ta { ny = y0 + t + lb_mt(es, x); }
     else if !ba { ny = y0 + ch - d - lb_mb(es, x) - h; }
     else {
         let sy, sh, share = static_side(es, c, false);
-        if arow { ny = y0 + lb_mt(es, x) + (ch - h - lb_mt(es, x) - lb_mb(es, x)) * share; }
-        else { ny = oy + sy + lb_mt(es, x) + (sh - h - lb_mt(es, x) - lb_mb(es, x)) * share; }
+        let point = if arow { ch * share } else { oy + sy - y0 + sh * share };
+        ny = y0 + lb_mt(es, x) + abs_static(es, c, ay, point, share, h + lb_mt(es, x) + lb_mb(es, x), ch);
     }
     return nx, ny;
 }
@@ -1469,8 +1541,12 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     var r, ra = place_inset(es, c, kcb, st, X_RIGHT, x0, y0, cw, ch, rtl);
     var t, ta = place_inset(es, c, kcb, st, X_TOP, x0, y0, cw, ch, rtl);
     var d, ba = place_inset(es, c, kcb, st, X_BOTTOM, x0, y0, cw, ch, rtl);
-    let js = s_kw(es, st, X_JUSTIFY_SELF);
-    let al = s_kw(es, st, X_ALIGN_SELF);
+    let container = if kcb >= 0 { kcb } else { es.root_box };
+    let cst = if container >= 0 { es.boxes[container].st } else { -1 };
+    let ax = abs_axis(es, st, cst, true);
+    let ay = abs_axis(es, st, cst, false);
+    let js = ax.how;
+    let al = ay.how;
     let def_aname = anchor_default_name(es, st);
     let qroot_def = if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
     let def_ab = if def_aname >= 0 { anchor_find_box(es, c, def_aname, qroot_def, kcb) } else { -1 };
@@ -1482,7 +1558,6 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let m = lb_ml(es, x) + lb_mr(es, x);
     let j_fills = js == W_AUTO || js == W_NORMAL || js == W_STRETCH;
     let a_fills = al == W_AUTO || al == W_NORMAL || al == W_STRETCH;
-    let own_rtl = is_rtl(es, c);
     // an image keeps to its own size; what a form is made of doesn't
     let whole = x.kind == BX_REPL && (x.ctl == CT_IMG || x.ctl == CT_OTHER || x.ctl == CT_CHECK || x.ctl == CT_RADIO);
     let ratio = x.kind != BX_REPL && aspect_of(es, c) > 0.0;
@@ -1505,7 +1580,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     if sv(es, st, X_MIN_HEIGHT).k == CV_ANCHOR { let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_MIN_HEIGHT, sv(es, st, X_MIN_HEIGHT), ch, x0, y0, cw, ch, rtl); if !abad { amin_h = if border_sized(es, c) { av } else { av + vedge(es, c) }; } }
     if sv(es, st, X_MAX_HEIGHT).k == CV_ANCHOR { let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_MAX_HEIGHT, sv(es, st, X_MAX_HEIGHT), ch, x0, y0, cw, ch, rtl); if !abad { amax_h = if border_sized(es, c) { av } else { av + vedge(es, c) }; } }
     if !auto_h { h = clamp_h(es, c, h, ch); }
-    else if !ta && !ba && !whole && x.kind != BX_TABLE && a_fills && !fits_height(es, st) && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - lb_mt(es, x) - lb_mb(es, x), ch); }
+    else if !ta && !ba && !whole && (x.kind != BX_TABLE || al == W_STRETCH) && a_fills && !fits_height(es, st) && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - lb_mt(es, x) - lb_mb(es, x), ch); }
     if h >= 0.0 { if amax_h >= 0.0 { h = min(h, amax_h); } if amin_h >= 0.0 { h = max(h, amin_h); } }
     var lay_ch = ch;
     if ta && ba && !arow && vertical_context(es, c) {
@@ -1516,7 +1591,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         else if share == 1.0 && sh > 0.0 { lay_ch = max(0.0, at - y0 - mv); }
         else { lay_ch = max(0.0, y0 + ch - oy - lb_suy(es, x) - mv); }
     }
-    if auto_w && !la && !ra && !whole && x.kind != BX_TABLE && j_fills { w = clamp_w(es, c, cw - l - r - m, cw); }
+    if auto_w && !la && !ra && !whole && (x.kind != BX_TABLE || js == W_STRETCH) && j_fills { w = clamp_w(es, c, cw - l - r - m, cw); }
     else if auto_w && ratio && h >= 0.0 {
         let k = aspect_of(es, c);
         if border_sized(es, c) { w = h * k; } else { w = (h - vedge(es, c)) * k + hedge(es, c); }
@@ -1537,8 +1612,21 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         }
         if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
         else if h >= 0.0 && auto_w && vertical_context(es, c) { w = clamp_w(es, c, vertical_size(es, c, -1.0, h, lay_ch), cw); }
-        else { w = fit_width(es, c, cw, avail); }
+        else {
+            // A definite stretched height resolves descendant percentages
+            // during shrink-to-fit measurement, including aspect ratios.
+            let sb = es.stretch_box;
+            let sh = es.stretch_h;
+            if auto_h && h >= 0.0 { es.stretch_box = c; es.stretch_h = h; }
+            w = fit_width(es, c, cw, avail);
+            es.stretch_box = sb;
+            es.stretch_h = sh;
+        }
         es.ih = -1.0;
+    }
+    // A table's stretched size is still bounded by its intrinsic minimum.
+    if x.kind == BX_TABLE && auto_w && js == W_STRETCH && !la && !ra && !vertical_context(es, c) {
+        w = max(w, table_least(es, c));
     }
     if amax_w >= 0.0 { w = min(w, amax_w); }
     if amin_w >= 0.0 { w = max(w, amin_w); }
@@ -1546,11 +1634,12 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let min_hk = s_kw(es, st, X_MIN_HEIGHT);
     let fit_max_h = max_hk == W_FIT_CONTENT || max_hk == W_MIN_CONTENT || max_hk == W_MAX_CONTENT;
     let fit_min_h = min_hk == W_FIT_CONTENT || min_hk == W_MIN_CONTENT || min_hk == W_MAX_CONTENT;
-    if h >= 0.0 && (fit_max_h || fit_min_h) {
+    let table_stretch = x.kind == BX_TABLE && auto_h && al == W_STRETCH && vertical_context(es, c);
+    if h >= 0.0 && (fit_max_h || fit_min_h || table_stretch) {
         lay(es, c, w, -1.0, lay_ch);
         let nat_h = es.boxes[c].h;
         if fit_max_h { h = min(h, nat_h); }
-        if fit_min_h { h = max(h, nat_h); }
+        if fit_min_h || table_stretch { h = max(h, nat_h); }
         h = clamp_h(es, c, h, ch);
         if amax_h >= 0.0 { h = min(h, amax_h); }
         if amin_h >= 0.0 { h = max(h, amin_h); }
@@ -1565,7 +1654,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     if sv(es, st, X_MARGIN_BOTTOM).k == CV_ANCHOR { let mv, mbad, _s = anchor_eval_len(es, c, kcb, st, X_MARGIN_BOTTOM, sv(es, st, X_MARGIN_BOTTOM), cw, x0, y0, cw, ch, rtl); bx_set_mb(es, c, if mbad { 0.0 } else { mv }); }
     if sv(es, st, X_MARGIN_LEFT).k == CV_ANCHOR { let mv, mbad, _s = anchor_eval_len(es, c, kcb, st, X_MARGIN_LEFT, sv(es, st, X_MARGIN_LEFT), cw, x0, y0, cw, ch, rtl); bx_set_ml(es, c, if mbad { 0.0 } else { mv }); }
     x = es.boxes[c];
-    var nx, ny = abs_coords(es, c, st, x0, y0, cw, ch, ox, oy, w, h, l, r, t, d, la, ra, ta, ba, acol, arow, rtl, own_rtl, js, al, j_fills, a_fills);
+    var nx, ny = abs_coords(es, c, x0, y0, cw, ch, ox, oy, w, h, l, r, t, d, la, ra, ta, ba, acol, arow, ax, ay, j_fills, a_fills);
     var used_try = false;
     if !place_abs_check_fit(nx, ny, w, h, x0, y0, cw, ch) && es.try_rules.count > 0 && !es.boxes[c].anon && st >= 0 {
         let ptf = atom(es, "position-try-fallbacks");
@@ -1631,7 +1720,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
                     else if dp == X_HEIGHT { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); if !va { h2 = vv; resized = true; } }
                 }
                 es.decls.resize(dmark);
-                let nx2, ny2 = abs_coords(es, c, st, x0, y0, cw, ch, ox, oy, w2, h2, l2, r2, t2, d2, la2, ra2, ta2, ba2, acol, arow, rtl, own_rtl, js, al, j_fills, a_fills);
+                let nx2, ny2 = abs_coords(es, c, x0, y0, cw, ch, ox, oy, w2, h2, l2, r2, t2, d2, la2, ra2, ta2, ba2, acol, arow, ax, ay, j_fills, a_fills);
                 if place_abs_check_fit(nx2, ny2, w2, h2, x0, y0, cw, ch) {
                     if resized { lay(es, c, w2, h2, ch); h2 = es.boxes[c].h; }
                     l = l2; r = r2; t = t2; d = d2; la = la2; ra = ra2; ta = ta2; ba = ba2;
@@ -1658,7 +1747,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         let room_x = cw - l - r - w - orig_ml - orig_mr;
         if mla && mra {
             if room_x >= 0.0 { bx_set_ml(es, c, room_x / 2.0); bx_set_mr(es, c, room_x / 2.0); }
-            else if rtl { bx_set_ml(es, c, room_x); bx_set_mr(es, c, 0.0); }
+            else if ax.back { bx_set_ml(es, c, room_x); bx_set_mr(es, c, 0.0); }
             else { bx_set_ml(es, c, 0.0); bx_set_mr(es, c, room_x); }
         } else if mla { bx_set_ml(es, c, room_x); }
         else if mra { bx_set_mr(es, c, room_x); }

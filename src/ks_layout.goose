@@ -3790,10 +3790,13 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if side != W_NONE { y = max(y, floats_bottom(es, side)); }
             }
         }
-        // what is as a block goes under the line it comes in the midst of
+        // A block placeholder follows this line if content precedes
+        // it in visual order from the paragraph's inline-start edge.
         if has_abs {
             var begun = false;
-            for j in p..e {
+            let count = if bidi { es.bd_v.len } else { e - p };
+            for i_abs in count {
+                let j = if bidi { es.bd_v[if rtl { count - 1 - i_abs } else { i_abs }] } else { p + i_abs };
                 let it = es.items[j];
                 if it.k == IT_WORD || it.k == IT_ATOM { begun = true; }
                 if it.k != IT_ABS || !begun || es.styles[es.boxes[it.box].st].was_inline { continue; }

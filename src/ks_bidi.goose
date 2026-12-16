@@ -126,7 +126,7 @@ fn bidi_para(es: Es&, p: i64, e: i64, rtl: i64, plain: bool, over: i64) {
     for j in p..e {
         let it = es.items[j];
         if it.k == IT_WORD || it.k == IT_SPACE { for q in it.s..it.s + it.n { let t = unit_class(es, q); bidi_add(es, es.ltext[q] as i64, t, j); } }
-        else if it.k == IT_ATOM || abs_placeholder(es, it) { bidi_add(es, 0xFFFC, BT_ON, j); }
+        else if it.k == IT_ATOM || it.k == IT_ABS { bidi_add(es, 0xFFFC, BT_ON, j); }
         else if it.k == IT_OPEN { es.bd_open.push(it.box); bidi_enter(es, it.box, j); }
         else if it.k == IT_CLOSE {
             if es.bd_open.len > 0 { es.bd_open.resize(es.bd_open.len - 1); }
@@ -142,7 +142,7 @@ fn bidi_para(es: Es&, p: i64, e: i64, rtl: i64, plain: bool, over: i64) {
     var lv = pl;
     for j in p..e {
         let it = es.items[j];
-        if it.k != IT_WORD && it.k != IT_SPACE && it.k != IT_ATOM && !abs_placeholder(es, it) {
+        if it.k != IT_WORD && it.k != IT_SPACE && it.k != IT_ATOM && it.k != IT_ABS {
             var q = it;
             q.lv = lv;
             if it.k == IT_BR { q.lv = pl; }
@@ -468,7 +468,9 @@ fn bidi_order(es: Es&, p: i64, e: i64) {
     es.bd_k.clear();
     for j in p..e {
         let it = es.items[j];
-        var leaf = bidi_leaf(es, it);
+        // Keep block placeholders in visual order for the static line
+        // decision. They have no advance or inline fragments of their own.
+        var leaf = bidi_leaf(es, it) || it.k == IT_ABS;
         if it.k == IT_OPEN {
             // one with nothing in it stands for itself
             leaf = true;
@@ -563,7 +565,11 @@ fn bidi_text(es: Es&, lo: i64, n: i64, rtl: bool, plain: bool) -> bool {
     return pl == 1;
 }
 fn bidi_seen(es: const Es&, lo: i64, hi: i64, b: i64) -> bool {
-    for v in lo..hi { if bidi_in(es, es.items[es.bd_v[v]], b) { return true; } }
+    for v in lo..hi {
+        let it = es.items[es.bd_v[v]];
+        if it.k == IT_ABS && !abs_placeholder(es, it) { continue; }
+        if bidi_in(es, it, b) { return true; }
+    }
     return false;
 }
 fn line_has(es: const Es&, p: i64, e: i64, k: i64, b: i64) -> bool {
@@ -577,6 +583,10 @@ fn bidi_line(es: Es&, p: i64, e: i64, x: f64, ln: const LineAt&) {
     let n = es.bd_v.len;
     var cx = x;
     for v in n + 1 {
+        if v < n {
+            let item = es.items[es.bd_v[v]];
+            if item.k == IT_ABS && !abs_placeholder(es, item) { continue; }
+        }
         es.bd_p.clear();
         if v < n {
             var q = bidi_holder(es, es.items[es.bd_v[v]]);
