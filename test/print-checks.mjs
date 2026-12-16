@@ -61,9 +61,57 @@ async function raster(name) {
   return Promise.all(images.map(f => readFile(join(out, f))));
 }
 
+// A matched pair of blank pages cannot tell us whether artwork survived.
+// Print twice, checking foreground alpha, a print-only URL across a tile
+// boundary, selectable text and restoration of the screen presentation.
+async function artwork(browser, engine) {
+  const page = await browser.newPage();
+  try {
+    const url = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 4;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'rgba(255,0,0,0.5)';
+      ctx.fillRect(0,0,4,4);
+      return canvas.toDataURL();
+    });
+    await page.setContent(`<style>
+      @page {size: 640px 160px; margin: 0}
+      body {margin:0}
+      img {display:block; width:32px; height:32px}
+      div {height:48px}
+      @media print {div {background-image:url("${url}")}}
+    </style><img src="${url}"><div></div>Printed text`);
+    for (const printBackground of [true,false]) {
+      const name = engine + '-art-' + printBackground;
+      const file = join(out,name + '.pdf');
+      await page.pdf({path:file, preferCSSPageSize:true, printBackground});
+      const images = await raster(name);
+      if (images.length !== 1) throw Error('Unexpected page count in ' + name);
+      const [ppm] = images;
+      const header = /^P6\s+640\s+160\s+255\s/.exec(ppm.toString('ascii',0,64));
+      if (!header) throw Error('Unexpected artwork size in ' + name);
+      function pixel(x,y,pink) {
+        const at = header[0].length + 3 * (640*y + x);
+        const [r,g,b] = ppm.subarray(at,at+3);
+        if (r < 250 || [g,b].some(c => Math.abs(c - (pink ? 127 : 255)) > 3))
+          throw Error(`${name} at ${x},${y} has RGB ${r},${g},${b}`);
+      }
+      pixel(16,16,true);
+      for (const x of [0,511,512,639]) pixel(x,50,printBackground);
+      const text = execFileSync('pdftotext',[file,'-'],{encoding:'utf8'});
+      if (!text.includes('Printed text')) throw Error('Lost text in ' + name);
+      if (await page.evaluate(() => getComputedStyle(document.querySelector('div')).backgroundImage !== 'none'))
+        throw Error('Print styles leaked to screen in ' + name);
+    }
+    console.log(engine,'print artwork and text passed');
+  } finally { await page.close(); }
+}
+
 async function check(browser, engine) {
   let counts = 0, exact = 0, positives = 0, different = 0;
   try {
+    await artwork(browser, engine);
     for (const path of cases) {
       const file = join(root, path);
       const html = await readFile(file, 'utf8');

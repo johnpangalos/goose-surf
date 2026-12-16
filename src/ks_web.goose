@@ -1282,7 +1282,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     // A read of pending image URLs or motion state need not evict
     // another document's current styles. Mutations invalidate styled_ver.
-    if id == 1476 || id == 1515 {
+    if id == 1476 || (id == 1515 && a0.k != VK_OBJ) {
         let r = realm_now(es);
         // An explicit getAnimations() must take account of an iframe
         // resize even before the next host viewport notification.
@@ -1976,7 +1976,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return svg_info(es, n, mode, x.n, y.n), true;
     }
     if id == 1515 { // imageWants(): images the styles newly mention, [number, text]s
-        style_now(es);
+        if a0.k == VK_OBJ { pdf_wants(es, a0); }
+        else { style_now(es); }
         return pending_images(es, es.doc), true;
     }
     if id == 1516 { // imageGot(number, image or -1, root of an svg, width, height)

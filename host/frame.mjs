@@ -217,8 +217,8 @@ export class Frame {
   }
   // Calls a function the prelude offers the host.
   // Waits for the images its styles ask for, if not for long.
-  async imagesLoaded() {
-    for (let i = 0; i < 200 && (await this.hook('images').catch(() => 0)) > 0; i++) await new Promise(f => setTimeout(f, 5));
+  async imagesLoaded(print) {
+    for (let i = 0; i < 200 && (await this.hook('images', i === 0 ? print : undefined).catch(() => 0)) > 0; i++) await new Promise(f => setTimeout(f, 5));
   }
   async hook(name, argument) { return JSON.parse((await this.call('Host.call', { name, argument })).json ?? 'null'); }
   console(type, text) {

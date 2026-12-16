@@ -1403,9 +1403,9 @@ const drawingOf = (r, depth = 0) => {
 };
 // Fetches the images the styles ask for.
 K.cssPending = 0;
-K.cssImages = now => {
+K.cssImages = (now, print) => {
   K.fontsNow(now);
-  for (const [i, raw] of $.imageWants()) {
+  for (const [i, raw] of $.imageWants(print)) {
     const u = unquote(raw).replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, x, c) => (x ? String.fromCodePoint(parseInt(x, 16)) : c));
     let url;
     try { if (u && u[0] !== '#') url = new URL(u, K.baseURL()).href; } catch {}

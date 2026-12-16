@@ -1252,7 +1252,7 @@ recursive fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const S
     if pic.k == 0 { return; }
     // where it goes
     var area = if b < 0 { r } else { box_part(es, b, r, named_box(es, st, org_, k)) };
-    if !mask && list_is(es, st, X_BACKGROUND_ATTACHMENT, k, "fixed") && bx_tf(es, b) < 0 { area = Rect { x: es.doc_sx, y: es.doc_sy, w: es.vw, h: es.vh }; }
+    if !mask && list_is(es, st, X_BACKGROUND_ATTACHMENT, k, "fixed") && (b < 0 || bx_tf(es, b) < 0) { area = Rect { x: es.doc_sx, y: es.doc_sy, w: es.vw, h: es.vh }; }
     let ax = r0(dev_x(es, area.x)); let ay = r0(dev_y(es, area.y));
     let w = r0(dev_x(es, area.x + area.w)) - ax; let h = r0(dev_y(es, area.y + area.h)) - ay;
     // how big a piece is

@@ -2,7 +2,7 @@
 // share their metrics with the PDF base fonts, so none are embedded.
 import ks_paint;
 
-struct PdfPage { canvas: i64 = -1, x: f64, y: f64, k: f64, top: f64, bottom: f64 }
+struct PdfPage { width: f64 = 0.0, canvas: i64 = -1, x: f64, y: f64, k: f64, top: f64, bottom: f64 }
 
 fn pdf_num(es: Es&, o: u8[>..]&, v: f64) {
     var r = floor(v * 100.0 + 0.5) as! i64;
@@ -158,21 +158,176 @@ fn pdf_edge(es: Es&, o: u8[>..]&, g: const PdfPage&, x0: f64, y0: f64, x1: f64, 
     o.append("l S Q\n");
     if saved { o.append("Q\n"); }
 }
-fn pdf_decor(es: Es&, o: u8[>..]&, g: const PdfPage&, b: i64, x: f64, y: f64, w: f64, h: f64, bg: bool) {
+// Only the artwork is rasterized. Text, rules and simple fills remain vector
+// commands. RGB and its optional soft mask are separate PDF image streams.
+struct PdfImage { w: i64, h: i64, start: i64, alpha: i64, end: i64 }
+root struct PdfImages { items: PdfImage[>..] = [], bytes: u8[>..] = [] }
+
+fn pdf_image_objects(o: u8[>..]&, at: i64[>..]&, images: const PdfImages&) {
+    pdf_obj(o, at);
+    o.append("<<");
+    var id = at.len + 1;
+    for i in images.items.len {
+        o.append("/Im"); push_int(o, i); o.push(' '); push_int(o, id); o.append(" 0 R");
+        id += if images.items[i].alpha < images.items[i].end { 2 } else { 1 };
+    }
+    o.append(">>\nendobj\n");
+    for im in images.items {
+        for plane in 2 {
+            let start = if plane == 0 { im.start } else { im.alpha };
+            let end = if plane == 0 { im.alpha } else { im.end };
+            if start == end { continue; }
+            pdf_obj(o, at);
+            o.append("<</Type/XObject/Subtype/Image/Width "); push_int(o, im.w);
+            o.append("/Height "); push_int(o, im.h);
+            o.append("/BitsPerComponent 8/ColorSpace");
+            if plane == 1 { o.append("/DeviceGray"); }
+            else {
+                o.append("/DeviceRGB");
+                if im.alpha < im.end { o.append("/SMask "); push_int(o, at.len + 1); o.append(" 0 R"); }
+            }
+            o.append("/Filter/FlateDecode/Length "); push_int(o, end - start);
+            o.append(">>\nstream\n"); o.append(images.bytes[start..end]); o.append("\nendstream\nendobj\n");
+        }
+    }
+}
+
+// Trim empty rows and columns before compressing. A small non-repeating
+// background on a large sheet should occupy only its actual bounds.
+fn pdf_image_tile(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, opacity: f64) {
+    var left = es.pw; var right: i64 = 0;
+    var top = es.ph; var bottom: i64 = 0;
+    for y in es.ph {
+        let row = es.la_at + y * es.pw;
+        for x in es.pw {
+            if es.la[row + x] == 0 { continue; }
+            left = min(left, x); right = max(right, x + 1);
+            top = min(top, y); bottom = y + 1;
+        }
+    }
+    if bottom <= top { return; }
+    let w = right - left; let h = bottom - top;
+    let start = images.bytes.len;
+    var alpha = start;
+    for plane in 2 {
+        es.zin.clear();
+        var opaque = true;
+        for y in top..bottom {
+            let pos = y * es.pw + left;
+            if plane == 0 {
+                let i = es.fb_at + pos * 3;
+                es.zin.append(es.fb[i..i + w * 3]);
+            } else {
+                let i = es.la_at + pos;
+                es.zin.append(es.la[i..i + w]);
+                if opaque { for j in i..i + w { if es.la[j] != 255 { opaque = false; break; } } }
+            }
+        }
+        if plane == 1 && opaque { break; }
+        zlib(es);
+        images.bytes.append(es.zout[..]);
+        if plane == 0 { alpha = images.bytes.len; }
+    }
+    // Fixed artwork and repeated backgrounds often recur on consecutive
+    // sheets. Limit the search cost even for a document of unique photos.
+    var index = images.items.len;
+    for i in max(0, images.items.len - 16)..images.items.len {
+        let im = images.items[i];
+        if im.w == w && im.h == h && im.alpha - im.start == alpha - start &&
+            im.end - im.start == images.bytes.len - start && images.bytes[im.start..im.end] == images.bytes[start..] {
+            index = i; images.bytes.resize(start); break;
+        }
+    }
+    if index == images.items.len {
+        images.items.push(PdfImage { w: w, h: h, start: start, alpha: alpha, end: images.bytes.len });
+    }
+    o.append("q ");
+    let a = clamp8(255.0 * opacity);
+    if a < 255 { es.pdf_alpha[a] = true; o.append("/A"); push_int(o, a); o.append(" gs "); }
+    // PDF readers can sample both endpoints of a scaled image. Make
+    // the right and bottom edges exclusive by one output coordinate
+    // unit so adjacent tiles do not gain a row or column at a seam.
+    let inset = min(0.01, g.k * 0.1);
+    pdf_num(es, o, (w as f64) * g.k - inset); o.append("0 0 "); pdf_num(es, o, (h as f64) * g.k - inset);
+    pdf_num(es, o, g.x + (es.p_x + left as f64) * g.k);
+    pdf_num(es, o, g.y - (es.p_y + bottom as f64 - g.top) * g.k + inset);
+    o.append("cm /Im"); push_int(o, index); o.append(" Do Q\n");
+}
+
+const PDF_BACKGROUND: i64 = 0;
+const PDF_REPLACED: i64 = 1;
+const PDF_CANVAS: i64 = 2;
+const PDF_SHEET: i64 = 3;
+
+// The painter uses a device-space clip and a CSS-space positioning area.
+// Tile the visible part only, keeping the same origin for every tile.
+fn pdf_art(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, kind: i64, b: i64, r: Rect, areas: Rect[3], st: i64, opacity: f64) {
+    let x0 = r0(max(0.0, r.x)) as! i64;
+    let x1 = r0(min(g.width, r.x + r.w)) as! i64;
+    let y0 = r0(max(g.top, r.y)) as! i64;
+    let y1 = r0(min(g.bottom, r.y + r.h)) as! i64;
+    if x0 >= x1 || y0 >= y1 || opacity <= 0.0 { return; }
+    let sx = es.p_x; let sy = es.p_y; let scale = es.p_s; let zoom = es.cx_zoom;
+    es.p_x = 0.0; es.p_y = 0.0; es.p_s = 1.0;
+    var y = y0;
+    while y < y1 {
+        let h = min(512, y1 - y);
+        var x = x0;
+        while x < x1 {
+            let w = min(512, x1 - x);
+            let v = layer_open(es, x, y, w, h);
+            if kind == PDF_REPLACED {
+                let n = es.boxes[b].node;
+                let img = es.node_img.get(n);
+                let drawing = es.node_svg.get(n);
+                if img { draw_image(es, b, img); }
+                else if drawing { draw_drawing(es, b, drawing); }
+                else if es.nodes[n].ns == 1 { svg_box_draw(es, b); }
+            } else if kind == PDF_BACKGROUND {
+                let shape = box_shape(es, b, r.x, r.y, r.w, r.h);
+                draw_backgrounds(es, b, shape, r);
+            } else {
+                let shape = Shape { x0: 0.0, y0: 0.0, x1: w as f64, y1: h as f64 };
+                var i = list_len(es, st, X_BACKGROUND_IMAGE);
+                while i > 0 {
+                    i -= 1;
+                    let origin = if kind == PDF_SHEET { named_box(es, st, X_BACKGROUND_ORIGIN, i) } else { 0 };
+                    draw_layer(es, st, -1, false, i, shape, areas[min(2, origin)], list_mode(es, st, i));
+                }
+            }
+            if kind == PDF_BACKGROUND || kind == PDF_REPLACED { mask_layer(es, b, w, h); }
+            pdf_image_tile(es, o, images, g, opacity);
+            layer_restore(es, v);
+            if v.round { set_clip(es, v.clip); }
+            es.clip_now = v.clip;
+            es.cx0 = v.x0; es.cx1 = v.x1; es.cy0 = v.y0; es.cy1 = v.y1;
+            x += w;
+        }
+        y += h;
+    }
+    es.p_x = sx; es.p_y = sy; es.p_s = scale; es.cx_zoom = zoom;
+}
+
+fn pdf_decor(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, b: i64, x: f64, y: f64, w: f64, h: f64, bg: bool) {
     let q = es.boxes[b];
-    if bg && b != es.root_box && b != g.canvas { let c = s_color(es, q.st, X_BACKGROUND_COLOR); pdf_rect(es, o, g, x, y, x + w, y + h, c, lb_alpha(es, q)); }
+    if bg && b != es.root_box && b != g.canvas {
+        if sv(es, q.st, X_BACKGROUND_IMAGE).k == CV_STR || sv(es, q.st, X_MASK_IMAGE).k == CV_STR {
+            let r = Rect { x: x, y: y, w: w, h: h };
+            pdf_art(es, o, images, g, PDF_BACKGROUND, b, r, [r; 3], q.st, lb_alpha(es, q));
+        } else { pdf_rect(es, o, g, x, y, x + w, y + h, s_color(es, q.st, X_BACKGROUND_COLOR), lb_alpha(es, q)); }
+    }
     pdf_edge(es, o, g, x, y, x + w, y + lb_bt(es, q), s_color(es, q.st, X_BORDER_TOP_COLOR), lb_alpha(es, q), s_kw(es, q.st, X_BORDER_TOP_STYLE) == W_DOTTED);
     pdf_edge(es, o, g, x, y + h - lb_bb(es, q), x + w, y + h, s_color(es, q.st, X_BORDER_BOTTOM_COLOR), lb_alpha(es, q), s_kw(es, q.st, X_BORDER_BOTTOM_STYLE) == W_DOTTED);
     pdf_edge(es, o, g, x, y, x + lb_bl(es, q), y + h, s_color(es, q.st, X_BORDER_LEFT_COLOR), lb_alpha(es, q), s_kw(es, q.st, X_BORDER_LEFT_STYLE) == W_DOTTED);
     pdf_edge(es, o, g, x + w - lb_br(es, q), y, x + w, y + h, s_color(es, q.st, X_BORDER_RIGHT_COLOR), lb_alpha(es, q), s_kw(es, q.st, X_BORDER_RIGHT_STYLE) == W_DOTTED);
 }
-fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
+fn pdf_item(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, d: DItem, bg: bool) {
     if d.k >= 3 { return; }
     if d.k == 2 {
         let f = es.frags[d.f];
         let q = es.boxes[f.box];
         if is_hidden(es, q.st) { return; }
-        if f.k == 2 { pdf_decor(es, o, g, f.box, q.ax + f.x, q.ay + f.y, f.w, f.h, bg); return; }
+        if f.k == 2 { pdf_decor(es, o, images, g, f.box, q.ax + f.x, q.ay + f.y, f.w, f.h, bg); return; }
         if q.vertical_stack {
             // After transposition the baseline is an x coordinate. The
             // line advances along y, reversed for sideways-lr.
@@ -211,10 +366,14 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
             clip.bottom = min(g.bottom, y + slice.h);
             if clip.top >= clip.bottom { continue; }
             clip.y -= (clip.top - g.top) * g.k;
-            pdf_decor(es, o, clip, d.box, q.ax + slice.x, y - slice.off, slice.w, slice.all, bg);
+            pdf_decor(es, o, images, clip, d.box, q.ax + slice.x, y - slice.off, slice.w, slice.all, bg);
         }
-    } else { pdf_decor(es, o, g, d.box, q.ax, q.ay, q.w, q.h, bg); }
+    } else { pdf_decor(es, o, images, g, d.box, q.ax, q.ay, q.w, q.h, bg); }
     if q.kind == BX_REPL && q.node >= 0 {
+        if es.node_img.get(q.node) || es.node_svg.get(q.node) || es.nodes[q.node].ns == 1 {
+            let r = own_rect(es, d.box);
+            pdf_art(es, o, images, g, PDF_REPLACED, d.box, r, [r; 3], q.st, lb_alpha(es, q));
+        }
         var x = q.ax + lb_bl(es, q) + lb_pl(es, q);
         var s: i64 = -1;
         if q.ctl == CT_PERMISSION {
@@ -242,10 +401,10 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
 }
 // Map the page clip back to source coordinates. Repeated groups are
 // translated independently, so their cells, text and borders move together.
-fn pdf_fragment(es: Es&, o: u8[>..]&, page: const PdfPage&, d: DItem, bg: bool) {
+fn pdf_fragment(es: Es&, o: u8[>..]&, images: PdfImages&, page: const PdfPage&, d: DItem, bg: bool) {
     if d.k >= 3 { return; }
     let b = if d.k == 2 { es.frags[d.f].box as i64 } else { d.box as i64 };
-    if b < 0 || b >= es.page_boxes.len || es.page_boxes[b].band < 0 { pdf_item(es, o, page, d, bg); return; }
+    if b < 0 || b >= es.page_boxes.len || es.page_boxes[b].band < 0 { pdf_item(es, o, images, page, d, bg); return; }
     let info = es.page_boxes[b];
     let band = es.page_bands[info.band];
     let box = es.boxes[band.box];
@@ -253,8 +412,8 @@ fn pdf_fragment(es: Es&, o: u8[>..]&, page: const PdfPage&, d: DItem, bg: bool) 
     if b == band.box {
         if band.clone && d.k != 2 && !is_hidden(es, box.st) {
             let top = max(box.ay, page.top);
-            pdf_decor(es, o, page, b, box.ax, top, box.w, min(box.ay + box.h, page.bottom) - top, bg);
-        } else { pdf_item(es, o, page, d, bg); }
+            pdf_decor(es, o, images, page, b, box.ax, top, box.w, min(box.ay + box.h, page.bottom) - top, bg);
+        } else { pdf_item(es, o, images, page, d, bg); }
         return;
     }
     let first = box.ay >= page.top;
@@ -278,7 +437,7 @@ fn pdf_fragment(es: Es&, o: u8[>..]&, page: const PdfPage&, d: DItem, bg: bool) 
         if !first { g.top += band.before; g.y -= band.before * g.k; }
         if !last { g.bottom -= band.after; }
     }
-    pdf_item(es, o, g, d, bg);
+    pdf_item(es, o, images, g, d, bg);
 }
 // A transformed box can have a different transform origin on every
 // sheet. Descendants outside its last fragment still use that page's
@@ -300,11 +459,11 @@ fn pdf_origins(es: Es&, g: const PdfPage&) {
     }
 }
 // Conjugate the CSS matrix by the CSS-to-PDF change of coordinates.
-fn pdf_transformed(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
+fn pdf_transformed(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, d: DItem, bg: bool) {
     if d.k >= 3 { return; }
     let b = if d.k == 2 { es.frags[d.f].box as i64 } else { d.box as i64 };
     let i = bx_tf(es, b);
-    if i < 0 { pdf_fragment(es, o, g, d, bg); return; }
+    if i < 0 { pdf_fragment(es, o, images, g, d, bg); return; }
     let e, f = tf_out(es, i, 0.0, 0.0);
     let xx, xy = tf_out(es, i, 1.0, 0.0);
     let yx, yy = tf_out(es, i, 0.0, 1.0);
@@ -318,7 +477,7 @@ fn pdf_transformed(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) 
     pdf_num(es, o, (1.0 - w) * y + v * g.x - g.k * f);
     o.append("cm\n");
     let start = o.len;
-    pdf_fragment(es, o, g, d, bg);
+    pdf_fragment(es, o, images, g, d, bg);
     if o.len > start { o.append("Q\n"); } else { o.resize(mark); }
 }
 fn pdf_obj(o: u8[>..]&, at: i64[>..]&) { at.push(o.len); push_int(o, at.len); o.append(" 0 obj\n"); }
@@ -473,13 +632,40 @@ fn pdf_selector(es: Es&, selector: i64, name: i64, index: i64) -> i64 {
         sp.pos += 1;
     }
 }
-fn pdf_style(es: Es&, pw: f64, ph: f64, name: i64, index: i64) -> PdfStyle {
-    var page = PdfStyle { width: pw, height: ph, values: [CVal {}; NX], priority: [0; NX] };
-    var rules: PdfDecl[>..] = [];
+recursive fn pdf_paper(es: Es&, p: Val) -> f64, f64 {
+    var paper_w = param_num(es, p, "paperWidth", 8.5) * 96.0;
+    var paper_h = param_num(es, p, "paperHeight", 11.0) * 96.0;
+    if truthy(es, param(es, p, "landscape")) { let t = paper_w; paper_w = paper_h; paper_h = t; }
+    return paper_w, paper_h;
+}
+
+// Discover images before the synchronous PDF pass, using the same print
+// media dimensions. Named sheets do not have a DOM style of their own.
+recursive fn pdf_wants(es: Es&, p: Val) {
+    let w, h = pdf_paper(es, p);
+    if w <= 0.0 || h <= 0.0 { return; }
+    let old = es.print; let vw = es.vw; let vh = es.vh;
+    es.print = true; es.vw = w; es.vh = h;
+    dom_touch(es);
+    style_update(es);
+    if param_true(es, p, "printBackground") {
+        var page = PdfStyle { width: w, height: h, values: [CVal {}; NX], priority: [0; NX] };
+        var rules: PdfDecl[>..] = [];
+        pdf_declarations(es, page, rules, -1, -1);
+        for rule in rules {
+            let d = rule.d;
+            if d.prop == X_BACKGROUND_IMAGE && d.v.k == CV_STR { css_want(es, d.v.s); }
+        }
+    }
+    es.print = old; es.vw = vw; es.vh = vh;
+    dom_touch(es);
+}
+
+fn pdf_declarations(es: Es&, page: PdfStyle&, rules: PdfDecl[>..]&, name: i64, index: i64) {
     for i in es.named_use.len {
         let rule = es.named_rules[es.named_use[i]];
         if !rule.page || es.named_roots[i] != es.doc { continue; }
-        let specificity = pdf_selector(es, rule.name, name, index);
+        let specificity = if index < 0 { 0 } else { pdf_selector(es, rule.name, name, index) };
         if specificity < 0 { continue; }
         let layer = css_layer_at(es, rule.layer);
         let range = css_inline(es, rule.body);
@@ -500,6 +686,12 @@ fn pdf_style(es: Es&, pw: f64, ph: f64, name: i64, index: i64) -> PdfStyle {
             es.decls.resize(mark);
         }
     }
+}
+
+fn pdf_style(es: Es&, pw: f64, ph: f64, name: i64, index: i64) -> PdfStyle {
+    var page = PdfStyle { width: pw, height: ph, values: [CVal {}; NX], priority: [0; NX] };
+    var rules: PdfDecl[>..] = [];
+    pdf_declarations(es, page, rules, name, index);
     let mode = pdf_value(es, page, X_WRITING_MODE).s;
     let rtl = pdf_value(es, page, X_DIRECTION).s == W_RTL;
     if es.root_st >= 0 { page.fs = s_fs(es, es.root_st); }
@@ -539,6 +731,7 @@ fn pdf_axis(es: Es&, page: const PdfStyle&, axis: i64, area: f64, edges: f64, m:
     return area + edges + m[a] + m[b];
 }
 
+const PDF_BG_PROPS: i64[5] = [X_BACKGROUND_IMAGE, X_BACKGROUND_POSITION, X_BACKGROUND_SIZE, X_BACKGROUND_REPEAT, X_BACKGROUND_ORIGIN];
 fn pdf_sheet(es: Es&, name: i64, index: i64, top: f64) -> PrintSheet {
     // Beyond :first, equal names on the same side share a cascade.
     // Avoid parsing the same declarations for every sheet of a long job.
@@ -556,6 +749,7 @@ fn pdf_sheet(es: Es&, name: i64, index: i64, top: f64) -> PrintSheet {
     var frame = PrintFrame {};
     let current = pdf_ink(es, page, X_COLOR, 0x000000ff);
     frame.background = pdf_ink(es, page, X_BACKGROUND_COLOR, current);
+    for i in 5 { frame.layers[i] = pdf_value(es, page, PDF_BG_PROPS[i]); }
     frame.outline = pdf_line_width(es, page, X_OUTLINE_STYLE, X_OUTLINE_WIDTH);
     frame.offset = pdf_length(es, page, X_OUTLINE_OFFSET, 0.0, 0.0);
     frame.ink = pdf_ink(es, page, X_OUTLINE_COLOR, current);
@@ -602,7 +796,7 @@ fn pdf_sheet(es: Es&, name: i64, index: i64, top: f64) -> PrintSheet {
     // The document itself has an independent visibility cascade.
     let visibility = pdf_value(es, page, X_VISIBILITY).s;
     if visibility == W_HIDDEN || visibility == W_COLLAPSE {
-        frame.background = 0; frame.ink = 0; frame.color = [0; 4];
+        frame.layers[0] = CVal {}; frame.background = 0; frame.ink = 0; frame.color = [0; 4];
     }
     frame.inset_x = 0.375 * (paper_w - page.width * fit);
     frame.inset_y = 0.375 * (paper_h - page.height * fit);
@@ -666,7 +860,7 @@ fn pdf_canvas_gradient(es: Es&, o: u8[>..]&, g: const PdfPage&, page: const Prin
 // Paint in sheet coordinates before clipping the document to its page
 // area. The page background covers the margins. The document canvas
 // extends only through the padding.
-fn pdf_frame(es: Es&, o: u8[>..]&, page: const PrintSheet&, canvas: i64, bg: bool, strip_width: f64, strip_x: f64) {
+fn pdf_frame(es: Es&, o: u8[>..]&, images: PdfImages&, page: const PrintSheet&, canvas: i64, bg: bool, strip_width: f64, strip_x: f64) {
     let f = page.frame;
     let g = PdfPage { x: 0.0, y: page.ph, top: 0.0, bottom: page.ph, k: 1.0 };
     if bg {
@@ -676,10 +870,47 @@ fn pdf_frame(es: Es&, o: u8[>..]&, page: const PrintSheet&, canvas: i64, bg: boo
     let right = page.ml + page.w * page.k + f.padding[1];
     let top = page.mt - f.padding[0];
     let bottom = page.ph - page.mb + f.padding[2];
+    if bg && f.layers[0].k == CV_STR {
+        // The page box has no DOM node. Give it a temporary computed style
+        // so the normal layer painter can resolve its size and repeat lists.
+        let st = es.styles.len;
+        let at = es.cvals.len;
+        var style = es.styles[es.root_st]; style.values = at as i32;
+        es.styles.push(style);
+        for i in NX { es.cvals.push(es.css_init[i]); }
+        for i in 5 { es.cvals[at + PDF_BG_PROPS[i]] = f.layers[i]; }
+        es.cvals[at + X_FONT_SIZE] = sv(es, es.root_st, X_FONT_SIZE);
+        let k = page.k / es.page_settings.scale;
+        let sheet = PdfPage { width: page.pw / k, x: 0.0, y: page.ph, k: k, top: 0.0, bottom: page.ph / k };
+        let r = Rect { x: f.inset_x / k, y: f.inset_y / k, w: (page.pw - 2.0 * f.inset_x) / k, h: (page.ph - 2.0 * f.inset_y) / k };
+        let padding = Rect { x: left / k, y: top / k, w: (right - left) / k, h: (bottom - top) / k };
+        let border = Rect { x: (left - f.border[3]) / k, y: (top - f.border[0]) / k,
+            w: padding.w + (f.border[1] + f.border[3]) / k, h: padding.h + (f.border[0] + f.border[2]) / k };
+        let content = Rect { x: page.ml / k, y: page.mt / k, w: page.w * page.k / k, h: page.h * page.k / k };
+        pdf_art(es, o, images, sheet, PDF_SHEET, -1, r, [border, padding, content], st, 1.0);
+        es.cvals.resize(at); es.styles.resize(st);
+    }
     if canvas >= 0 {
         let color = s_color(es, es.boxes[canvas].st, X_BACKGROUND_COLOR);
         pdf_rect(es, o, g, left, top, right, bottom, color, 1.0);
-        pdf_canvas_gradient(es, o, g, page, es.boxes[canvas].st, strip_width, strip_x, left, top, right, bottom);
+        let st = es.boxes[canvas].st;
+        if sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR {
+            let mark = o.len;
+            pdf_canvas_gradient(es, o, g, page, st, strip_width, strip_x, left, top, right, bottom);
+            if o.len == mark {
+                let k = page.k;
+                let width = (right - left) / k;
+                let height = (bottom - top) / k;
+                let sheet = PdfPage { width: width, x: left, y: page.ph - top, k: k, top: 0.0, bottom: height };
+                let r = Rect { x: 0.0, y: 0.0, w: width, h: height };
+                let last = es.page_sheets[es.page_sheets.len - 1];
+                let vertical = es.boxes[es.root_box].vertical_stack;
+                var area = r;
+                if vertical { area.x = -strip_x; area.w = strip_width; }
+                else { area.y = -page.top; area.h = last.top + last.h; }
+                pdf_art(es, o, images, sheet, PDF_CANVAS, canvas, r, [area; 3], st, 1.0);
+            }
+        }
     }
     let x0 = left - f.border[3]; let x1 = right + f.border[1];
     let y0 = top - f.border[0]; let y1 = bottom + f.border[2];
@@ -697,9 +928,7 @@ fn pdf_frame(es: Es&, o: u8[>..]&, page: const PrintSheet&, canvas: i64, bg: boo
 }
 
 recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
-    var paper_w = param_num(es, p, "paperWidth", 8.5) * 96.0;
-    var paper_h = param_num(es, p, "paperHeight", 11.0) * 96.0;
-    if truthy(es, param(es, p, "landscape")) { let t = paper_w; paper_w = paper_h; paper_h = t; }
+    let paper_w, paper_h = pdf_paper(es, p);
     let scale = param_num(es, p, "scale", 1.0);
     if scale <= 0.0 || paper_w <= 0.0 || paper_h <= 0.0 { reply_error(es, id, "invalid print dimensions"); return; }
     let bg = truthy(es, param(es, p, "printBackground"));
@@ -766,7 +995,9 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
     for i in 12 { o.append("/F"); push_int(o, i + 1); o.append("<</Type/Font/Subtype/Type1/Encoding/WinAnsiEncoding/BaseFont/"); pdf_font(o, i); o.append(">>"); }
     o.append(">>/ExtGState ");
     push_int(o, 4 + 2 * pages);
+    o.append(" 0 R/XObject "); push_int(o, 5 + 2 * pages);
     o.append(" 0 R>>\nendobj\n");
+    var images = PdfImages {};
     for i in 256 { es.pdf_alpha[i] = false; }
     let canvas = if bg && es.root_box >= 0 { canvas_source(es) } else { -1 };
     es.page_sheets.resize(pages);
@@ -789,8 +1020,8 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
         o.append(" 0 R>>\nendobj\n");
         var c: u8[>..] = [];
         let top = page.top;
-        let g = PdfPage { canvas: canvas, x: ml, y: ph - mt, k: k, top: top, bottom: top + h };
-        if es.root_box >= 0 { pdf_frame(es, c, page, canvas, bg, strip_width, strip_x); }
+        let g = PdfPage { width: w, canvas: canvas, x: ml, y: ph - mt, k: k, top: top, bottom: top + h };
+        if es.root_box >= 0 { pdf_frame(es, c, images, page, canvas, bg, strip_width, strip_x); }
         strip_x += w;
         if es.tforms.len > 0 {
             pdf_origins(es, g);
@@ -806,8 +1037,8 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
                 clip.top = 0.0;
                 clip.bottom = h;
             }
-            if es.tforms.len > 0 { pdf_transformed(es, c, clip, item, bg); }
-            else { pdf_fragment(es, c, clip, item, bg); }
+            if es.tforms.len > 0 { pdf_transformed(es, c, images, clip, item, bg); }
+            else { pdf_fragment(es, c, images, clip, item, bg); }
         }
         pdf_obj(o, at);
         o.append("<</Length ");
@@ -829,6 +1060,7 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
         o.append(">>");
     }
     o.append(">>\nendobj\n");
+    pdf_image_objects(o, at, images);
     let xref = o.len;
     o.append("xref\n0 ");
     push_int(o, at.len + 1);

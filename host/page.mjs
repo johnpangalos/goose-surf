@@ -1915,6 +1915,7 @@ export class Page {
       case 'Page.setBypassCSP': this.bypassCSP = p.enabled; return {};
       case 'Page.close': this.browser.closePage(this); return {};
       case 'Page.printToPDF': {
+        await this.main.imagesLoaded(p);
         const { data } = await this.main.call(method, p);
         if (p.transferMode !== 'ReturnAsStream') return { data };
         const handle = newId();
