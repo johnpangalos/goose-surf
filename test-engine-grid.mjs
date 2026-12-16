@@ -10,7 +10,20 @@ const viewport = {width: 320, height: 240};
 const build = (grid, children = '<i></i><i></i><i></i><i></i>', more = '') =>
   '<!doctype html><style>body{margin:0}#grid{display:grid;width:220px;'+grid+
   '}i{display:block;background:#5185af}'+more+'</style><div id=grid>'+children+'</div>';
+// Orthogonal items use their own inline direction along the grid's
+// block axis. Parallel items may face opposite ways in sideways-lr.
+function gridSelfAlignment() {
+  const modes = ['horizontal-tb', 'vertical-lr', 'vertical-rl', 'sideways-lr', 'sideways-rl'];
+  const styles = modes.flatMap(mode => ['ltr', 'rtl'].map(dir => 'writing-mode:'+mode+';direction:'+dir));
+  const rows = [];
+  for (const grid of styles) for (const item of styles) for (const align of ['self-start', 'self-end']) {
+    rows.push('<div style="'+grid+'"><i style="'+item+';place-self:'+align+'"></i></div>');
+  }
+  return build('display:block', rows.join(''),
+    '#grid>div{display:grid;grid:100%/100%;width:80px;height:70px}i{width:12px;height:22px}');
+}
 const cases = [
+  ['self-start and self-end across 200 writing mode and direction combinations', gridSelfAlignment()],
   ['track boundaries in a multi-column grid', `<!doctype html>
     <style>body{margin:0;columns:3;column-gap:10px;column-fill:auto;height:80px}
       #grid{display:grid;grid:repeat(3,60px)/repeat(2,1fr);border:2px solid}

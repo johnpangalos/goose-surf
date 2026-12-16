@@ -1295,6 +1295,30 @@ fn grid_reverse(es: const Es&, c: i64, rows: bool) -> bool {
     let axis = writing_axis(es.axis_styles[(mode.a as! i64) - 1].mode.s);
     return axis != 0 && (axis > 0) != es.axis_lr;
 }
+// Self alignment follows the item's own start edge. A perpendicular
+// item has its inline direction along the grid's block axis. Its block
+// direction is still used for baseline grouping.
+fn grid_self_reverse(es: const Es&, c: i64, rows: bool) -> bool {
+    let item = es.boxes[c];
+    if item.anon { return false; }
+    if vertical_context(es, c) {
+        if !rows { return grid_reverse(es, c, false); }
+        let backward = if es.axis_box >= 0 { !es.axis_lr } else { s_kw(es, item.st, X_WRITING_MODE) == W_SIDEWAYS_LR };
+        return is_rtl(es, c) != backward;
+    }
+    if rows { return grid_reverse(es, c, true); }
+    // Sideways-lr advances up the page. A parallel item and grid can
+    // have opposite inline starts even with the same direction.
+    let rtl = is_rtl(es, c);
+    if es.axis_box >= 0 {
+        let mode = sv(es, item.st, X_WRITING_MODE);
+        if mode.a >= 1.0 {
+            let child_up = es.axis_styles[(mode.a as! i64) - 1].up;
+            if child_up != (es.axis_sideways && es.axis_lr) { return !rtl; }
+        }
+    }
+    return rtl;
+}
 // The parent keeps the subgrid's projected items in document order
 // during sizing. The subgrid can report its measured baselines there
 // and use the offsets from the parent's alignment groups at placement.
@@ -1655,13 +1679,16 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         else if la || ra { if rtl { cx += rx; } }
         else if js == W_BASELINE || js == W_LAST_BASELINE { cx += if from_right { rx - xshim } else { xshim }; }
         else {
-            let own_xback = if vertical_context(es, g.box) { grid_reverse(es, g.box, false) } else { !y.anon && is_rtl(es, g.box) };
+            let own_xback = (js == W_SELF_START || js == W_SELF_END) && grid_self_reverse(es, g.box, false);
             cx += rx * align_share(js, rtl, own_xback);
         }
         if (ta || ba) && ry > 0.0 { if ta && ba { cy += ry / 2.0; } else if ta { cy += ry; } }
         else if ta || ba { cy += 0.0; }
         else if al == W_BASELINE || al == W_LAST_BASELINE { cy += if from_end { ry - shim } else { shim }; }
-        else { cy += ry * align_share(al, false, grid_reverse(es, g.box, true)); }
+        else {
+            let own_yback = (al == W_SELF_START || al == W_SELF_END) && grid_self_reverse(es, g.box, true);
+            cy += ry * align_share(al, false, own_yback);
+        }
         es.boxes[g.box].x = px + cx;
         es.boxes[g.box].y = py + cy;
     }
