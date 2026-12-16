@@ -1143,6 +1143,73 @@ T.svgAnimatedLists = async ({page}) => {
   }),[20,20,10]);
 };
 
+T.svgEmbeddedDrawing = async ({page}) => {
+  await page.setViewportSize({width:120,height:60});
+  const source = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+    <rect width="20" height="40" fill="red"/><rect x="20" width="40" height="40" fill="blue"/>
+    <path d="M20 0V40" vector-effect="non-scaling-stroke" stroke="black" stroke-width="4"/>
+  </svg>`);
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="120" height="60"><image x="10" y="10" width="100" height="40" href="${source}"/></svg>`);
+  const sample = async () => {
+    const pixels = colors(await page.screenshot(),120,60);
+    return [5,15,45,57,59,61,63,75,105,115].map(x => pixels.readUIntBE(3*(120*30+x),3));
+  };
+  const white = 0xffffff, red = 0xff0000, blue = 0x0000ff;
+  assert.deepEqual(await sample(),[white,white,red,red,0,0,blue,blue,white,white]);
+  await page.evaluate(() => document.querySelector('image').setAttribute('preserveAspectRatio','none'));
+  assert.deepEqual(await sample(),[white,red,red,red,0,0,blue,blue,blue,white]);
+  await page.evaluate(() => document.querySelector('image').removeAttribute('href'));
+  assert.deepEqual(await sample(), Array(10).fill(white));
+};
+
+T.svgImageSubresources = async ({page}) => {
+  await page.setViewportSize({width:40,height:20});
+  const requests = [];
+  const nested = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="green"/></svg>');
+  await page.route(base+'/drawing/**', route => {
+    const file = route.request().url().split('/').pop();
+    requests.push(file);
+    if (file === 'index') return route.fulfill({contentType:'text/html',body:`<!doctype html><style>body{margin:0}</style>
+      <svg width="40" height="20"><image width="40" height="20" href="picture.svg"/></svg>`});
+    if (file === 'picture.svg') return route.fulfill({contentType:'image/svg+xml',body:`
+      <svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+        <image width="20" height="20" href="${nested}"/>
+        <image x="20" width="20" height="20" href="${base}/drawing/external.png"/>
+        <script href="${base}/drawing/external.js"/>
+      </svg>`});
+    return route.fulfill({status:404,body:'unexpected request'});
+  });
+  await page.goto(base+'/drawing/index');
+  const pixels = colors(await page.screenshot(),40,20);
+  // The blocked image may show a broken-image icon. Check the inline
+  // drawing's pixels and use the request log to verify isolation.
+  assert.equal(pixels.readUIntBE(3*(40*10+10),3),0x008000);
+  assert.deepEqual(requests,['index','picture.svg']);
+};
+
+T.svgMarkerPaint = async ({page}) => {
+  await page.setViewportSize({width:120,height:60});
+  await page.setContent(`<!doctype html><style>body{margin:0}</style>
+    <svg width="120" height="60">
+      <marker id="tip" markerWidth="12" markerHeight="10" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+        <rect width="12" height="10" fill="context-stroke"/>
+        <rect width="12" height="10" fill="red" requiredExtensions=""/>
+      </marker>
+      <svg id="inner" style="transform:scale(.5);transform-origin:center">
+        <path d="M10 10H100V40" marker-end="url(#tip)" stroke="blue" fill="none"/>
+      </svg>
+    </svg>`);
+  assert.equal(await page.evaluate(() => getComputedStyle(inner).transformOrigin),'60px 30px');
+  for (const [stroke, expected] of [['blue',0x0000ff],['green',0x008000]]) {
+    await page.evaluate(color => document.querySelector('path').setAttribute('stroke',color),stroke);
+    const pixels = colors(await page.screenshot(),120,60);
+    const rgb = (x,y) => pixels.readUIntBE(3*(120*y+x),3);
+    assert.deepEqual([rgb(80,38),rgb(84,36),rgb(80,44)],[expected,0xffffff,0xffffff]);
+  }
+};
+
 T.svgPatternPaint = async ({page}) => {
   await page.setViewportSize({width:100,height:60});
   await page.setContent(`<!doctype html><style>body{margin:0}</style>

@@ -1458,7 +1458,7 @@ fn path_arc(es: Es&, x0: f64, y0: f64, rx0: f64, ry0: f64, turn: f64, large: boo
     }
 }
 // A path's data, as SVG's d has it, from es.units[lo..hi].
-fn path_data(es: Es&, lo: i64, hi: i64) {
+fn path_data(es: Es&, lo: i64, hi: i64, track_arcs: bool = false) {
     var i = lo;
     var cmd: i64 = 0;
     var x = 0.0; var y = 0.0; var sx = 0.0; var sy = 0.0;
@@ -1531,7 +1531,14 @@ fn path_data(es: Es&, lo: i64, hi: i64) {
         }
         else {
             let ex = n[5] + dx; let ey = n[6] + dy;
+            let arc = es.cv_num.len;
             path_arc(es, x, y, n[0], n[1], n[2], n[3] != 0.0, n[4] != 0.0, ex, ey);
+            // Each cubic is seven numbers. Internal joins of a single
+            // elliptical arc are not vertices for marker placement.
+            if track_arcs {
+                var j = arc + 7;
+                while j < es.cv_num.len { es.svg_arc_joins.push(j); j += 7; }
+            }
             x = ex; y = ey;
         }
         last = up;

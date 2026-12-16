@@ -234,7 +234,7 @@ fn svg_transform(es: Es&, n: i64, st: i64) {
         let o = sv(es, st, X_TRANSFORM_ORIGIN);
         var ox = 0.0; var oy = 0.0;
         let fs = s_fs(es, st);
-        if o.k == CV_STR && !s_says(es, st, X_TRANSFORM_ORIGIN, "50% 50%") {
+        if o.k == CV_STR || o.k == CV_KW {
             let q = es.strs[o.s];
             let mark = es.vt.len;
             css_tokens(es, q.start, q.start + q.len);
@@ -291,7 +291,7 @@ fn svg_href(es: Es&, n: i64) -> i64 {
 
 // ------------------------------------------------------------------ shapes
 // Adds the outline of a shape element, in its own units.
-fn svg_outline(es: Es&, n: i64) {
+fn svg_outline(es: Es&, n: i64, track_arcs: bool = false) {
     let w = es.svg_w; let h = es.svg_h;
     if svg_is(es, n, "path") {
         let st = es.nodes[n].style;
@@ -304,11 +304,11 @@ fn svg_outline(es: Es&, n: i64) {
                 var hi = s.start + s.len;
                 while lo < hi && es.units[lo] as i64 != '"' && es.units[lo] as i64 != '\'' { lo += 1; }
                 while hi > lo && es.units[hi - 1] as i64 != '"' && es.units[hi - 1] as i64 != '\'' { hi -= 1; }
-                if lo + 1 < hi { path_data(es, lo + 1, hi - 1); return; }
+                if lo + 1 < hi { path_data(es, lo + 1, hi - 1, track_arcs); return; }
             }
         }
         let a = attr_get(es, n, atom(es, "d"));
-        if a >= 0 { let s = es.strs[a]; path_data(es, s.start, s.start + s.len); }
+        if a >= 0 { let s = es.strs[a]; path_data(es, s.start, s.start + s.len, track_arcs); }
     }
     else if svg_is(es, n, "rect") {
         let x = svg_len(es, n, "x", w, 0.0); let y = svg_len(es, n, "y", h, 0.0);
@@ -418,7 +418,10 @@ fn segs_fill(es: Es&, evenodd: bool, p: Paint, alpha: f64) {
                 c = ((es.lay[i] as i64) << 24) | ((es.lay[i+1] as i64) << 16) | ((es.lay[i+2] as i64) << 8) | (es.lay[i+3] as i64);
             }
         }
-        blend(es, x + x0, y + y0, c, cov * alpha * ((c & 255) as f64) / 255.0);
+        // Translating into a smaller layer can put an exact half-pixel
+        // just below the alpha rounding boundary.
+        let coverage = if abs_f(cov - 0.5) < 1.0e-12 { 0.5 } else { cov };
+        blend(es, x + x0, y + y0, c, coverage * alpha * ((c & 255) as f64) / 255.0);
     } }
     es.cv_cov.resize(at);
 }
@@ -526,7 +529,7 @@ fn svg_gradient(es: Es&, n: i64, box: Rect) -> Paint {
 }
 fn with_alpha(c: i64, a: f64) -> i64 { return (c & 0xFFFFFF00) | clamp8(((c & 255) as f64) * max(0.0, min(1.0, a))); }
 // What a fill or stroke property says.
-fn svg_paint_of(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint {
+fn svg_server(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint {
     let v = sv(es, st, prop);
     if v.k == CV_KW {
         if v.s == W_NONE { return Paint { k: 0 }; }
@@ -649,73 +652,306 @@ recursive fn svg_pattern(es: Es&, p: Paint, box: Rect) -> Paint {
         sx*(m[2]*m[5]-m[3]*m[4])/det, sy*(m[1]*m[4]-m[0]*m[5])/det];
     return Paint { k: 3, tile_w: w, tile_h: h };
 }
-recursive fn svg_shape_paint(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint {
-    let value = sv(es, st, prop);
-    let matrix = es.pm;
+fn svg_context_paint(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint, Rect {
     var bounds = box;
     var owner = st;
     var key = prop;
-    // In a use shadow tree, context paint is shared by all shapes.
-    // Resolve the server in the referencing element's coordinate space.
-    if es.svg_context >= 0 && (value.k == CV_KW || value.k == CV_STR) {
+    // A marker can itself contain a marked path. Follow context paint
+    // through each reference until we find the actual paint server.
+    var context = es.svg_context;
+    while context >= 0 {
+        let value = sv(es, owner, key);
+        if value.k != CV_KW && value.k != CV_STR { break; }
         let fill = str_eq_ascii(es, value.s, "context-fill");
-        if fill || str_eq_ascii(es, value.s, "context-stroke") {
-            owner = es.nodes[es.svg_context].style;
-            key = if fill { X_FILL } else { X_STROKE };
-            let server = sv(es, owner, key);
-            if (server.k == CV_KW || server.k == CV_STR) && server.s == W_CURRENTCOLOR {
-                return Paint { k: 1, c: s_color_own(es, st) };
-            }
-            let root = svg_href(es, es.svg_context);
-            if root >= 0 { bounds = svg_bbox(es, root, 0); }
-            es.pm = es.svg_context_pm;
+        if !fill && !str_eq_ascii(es, value.s, "context-stroke") { break; }
+        let frame = es.svg_contexts[context];
+        owner = es.nodes[frame.owner].style;
+        key = if fill { X_FILL } else { X_STROKE };
+        let server = sv(es, owner, key);
+        if (server.k == CV_KW || server.k == CV_STR) && server.s == W_CURRENTCOLOR {
+            return Paint { k: 1, c: s_color_own(es, st) }, bounds;
         }
+        bounds = if svg_is(es, frame.owner, "use") { svg_bbox(es, frame.resource, 0) } else { frame.bounds };
+        es.pm = frame.matrix;
+        context = frame.parent;
     }
-    var p = svg_paint_of(es, n, owner, key, bounds);
-    if p.pattern >= 0 { p = svg_pattern(es, p, bounds); }
+    return svg_server(es, n, owner, key, bounds), bounds;
+}
+fn svg_paint_of(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint {
+    let matrix = es.pm;
+    let p, _bounds = svg_context_paint(es, n, st, prop, box);
     es.pm = matrix;
     return p;
 }
+recursive fn svg_shape_paint(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint {
+    let matrix = es.pm;
+    let p, bounds = svg_context_paint(es, n, st, prop, box);
+    let paint = if p.pattern >= 0 { svg_pattern(es, p, bounds) } else { p };
+    es.pm = matrix;
+    return paint;
+}
 // Resolve each paint immediately before drawing. The two paint servers
 // may need different tiles, gradient stops or inverse matrices.
-recursive fn svg_shape(es: Es&, n: i64, st: i64) {
+recursive fn svg_shape(es: Es&, n: i64, st: i64, depth: i64) {
     let v = s_kw(es, st, X_VISIBILITY);
     if v == W_HIDDEN || v == W_COLLAPSE { return; }
     let m = es.pm;
     let from = es.cv_num.len;
     es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    svg_outline(es, n);
+    let joins = es.svg_arc_joins.len;
+    svg_outline(es, n, true);
     es.pm = m;
     let end = es.cv_num.len;
     if end == from { return; }
     let box = path_bounds(es, from);
-    let order = svg_strokes_first(es, st);
-    if order {
-        let pen = svg_shape_paint(es, n, st, X_STROKE, box);
-        if pen.k > 0 { svg_stroke(es, n, st, from, end, pen); }
+    let order = svg_paint_order(es, st);
+    for pass in order {
+        if pass == 0 {
+            let fill = svg_shape_paint(es, n, st, X_FILL, box);
+            if fill.k > 0 && !svg_is(es, n, "line") {
+                path_through(es, from, end);
+                cv_flatten(es, end, es.cv_num.len - end, true);
+                es.cv_num.resize(end);
+                segs_fill(es, s_says(es, st, X_FILL_RULE, "evenodd") || s_kw(es, st, X_FILL_RULE) == atom(es, "evenodd"), fill, max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0))));
+            }
+        } else if pass == 1 {
+            let pen = svg_shape_paint(es, n, st, X_STROKE, box);
+            if pen.k > 0 { svg_stroke(es, n, st, from, end, pen); }
+        } else if svg_is(es, n, "line") || svg_is(es, n, "path") || svg_is(es, n, "polyline") || svg_is(es, n, "polygon") {
+            svg_markers(es, n, st, from, end, box, depth, joins);
+        }
     }
-    let fill = svg_shape_paint(es, n, st, X_FILL, box);
-    if fill.k > 0 && !svg_is(es, n, "line") {
-        path_through(es, from, end);
-        cv_flatten(es, end, es.cv_num.len - end, true);
-        es.cv_num.resize(end);
-        segs_fill(es, s_says(es, st, X_FILL_RULE, "evenodd") || s_kw(es, st, X_FILL_RULE) == atom(es, "evenodd"), fill, max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0))));
-    }
-    if !order {
-        let pen = svg_shape_paint(es, n, st, X_STROKE, box);
-        if pen.k > 0 { svg_stroke(es, n, st, from, end, pen); }
-    }
+    es.svg_arc_joins.resize(joins);
     es.cv_num.resize(from);
 }
-// Does a style have lines drawn before what they go around is filled?
-fn svg_strokes_first(es: Es&, st: i64) -> bool {
+fn svg_marker_ref(es: Es&, n: i64, st: i64, name: const u8[:]) -> i64 {
+    let v, _which = kept_of(es, st, name, "marker", name, true);
+    if v < 0 { return -1; }
+    let marker = svg_url_text(es, n, v);
+    if marker < 0 || !svg_is(es, marker, "marker") || es.nodes[marker].style < 0 { return -1; }
+    for frame in es.svg_contexts { if frame.resource == marker { return -1; } }
+    return marker;
+}
+fn svg_marker_angle(es: Es&, marker: i64, direction: f64, start: bool) -> f64 {
+    let orient = attr_get(es, marker, atom(es, "orient"));
+    if orient < 0 { return 0.0; }
+    if str_eq_ascii(es, orient, "auto") { return direction; }
+    if str_eq_ascii(es, orient, "auto-start-reverse") {
+        return if start { direction + 3.141592653589793 } else { direction };
+    }
+    let s = es.strs[orient];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    let angle = if es.vt.len == mark + 1 { tm_angle(es, es.vt[mark]) } else { 0.0 };
+    es.vt.resize(mark);
+    return angle;
+}
+// The reference point is in marker content coordinates, after viewBox
+// fitting. Place that point on the vertex in the host's coordinate space.
+recursive fn svg_marker(es: Es&, n: i64, marker: i64, box: Rect, depth: i64, x: f64, y: f64, direction: f64, start: bool) {
+    let w = svg_len(es, marker, "markerWidth", es.svg_w, 3.0);
+    let h = svg_len(es, marker, "markerHeight", es.svg_h, 3.0);
+    if w <= 0.0 || h <= 0.0 { return; }
+    let units = attr_get(es, marker, atom(es, "markerUnits"));
+    var scale = 1.0;
+    if units < 0 || !str_eq_ascii(es, units, "userSpaceOnUse") {
+        let st = es.nodes[n].style;
+        scale = svg_value(es, st, X_STROKE_WIDTH, 1.0);
+        let effect, _which = kept_of(es, st, "vector-effect", "vector-effect", "vector-effect", false);
+        if effect >= 0 && str_eq_ascii(es, effect, "non-scaling-stroke") {
+            let k = sqrt(abs_f(es.pm[0]*es.pm[3] - es.pm[1]*es.pm[2]));
+            if k > 0.0 { scale *= es.p_s * es.svg_image_zoom / k; }
+        }
+        if scale <= 0.0 { return; }
+    }
+    let theta = svg_marker_angle(es, marker, direction, start);
+    let cosine, sine = turn_pair(theta * 180.0 / D_PI);
+    let c = cosine * scale; let s = sine * scale;
+    let m = es.pm; let view = es.svg_view_node;
+    let sw = es.svg_w; let sh = es.svg_h;
+    es.svg_view_node = -1;
+    es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    if svg_view_in(es, marker, w, h) {
+        let fit = es.pm;
+        let rx = svg_len(es, marker, "refX", es.svg_w, 0.0);
+        let ry = svg_len(es, marker, "refY", es.svg_h, 0.0);
+        es.pm = m;
+        pm_mul(es, c, s, -s, c, x, y);
+        pm_mul(es, 1.0, 0.0, 0.0, 1.0, -fit[0]*rx - fit[4], -fit[3]*ry - fit[5]);
+        let parent = es.svg_context;
+        es.svg_context = es.svg_contexts.len;
+        es.svg_contexts.push(SvgContext { parent: parent, owner: n, resource: marker, matrix: m, bounds: box });
+        svg_marker_content(es, marker, depth, w, h, fit);
+        es.svg_contexts.resize(es.svg_context); es.svg_context = parent;
+    }
+    es.pm = m; es.svg_w = sw; es.svg_h = sh; es.svg_view_node = view;
+}
+// Avoid applying fractional coverage twice when the marker's only
+// shape already lies inside the viewport. The control hull bounds
+// the whole curve, including its extrema between vertices.
+fn svg_marker_inside(es: Es&, marker: i64, w: f64, h: f64, fit: f64[6]) -> bool {
+    let n = next_el(es, es.nodes[marker].first);
+    if n < 0 || !svg_is_shape(es, n) || next_el(es, es.nodes[n].next) >= 0 { return false; }
+    let st = es.nodes[n].style;
+    if st < 0 || s_kw(es, st, X_STROKE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE ||
+        sv(es, st, X_TRANSFORM).k == CV_STR || es.styles[st].parts || es.svg_motion.contains(n) { return false; }
+    if svg_marker_ref(es, n, st, "marker-start") >= 0 || svg_marker_ref(es, n, st, "marker-mid") >= 0 ||
+        svg_marker_ref(es, n, st, "marker-end") >= 0 { return false; }
+    let m = es.pm;
+    let from = es.cv_num.len;
+    es.pm = fit;
+    svg_outline(es, n);
+    es.pm = m;
+    var inside = true;
+    var i = from;
+    while i < es.cv_num.len && inside {
+        let end = i + 1 + cv_args(es.cv_num[i]);
+        i += 1;
+        while i < end {
+            let x = es.cv_num[i]; let y = es.cv_num[i + 1];
+            if x < 0.0 || x > w || y < 0.0 || y > h { inside = false; break; }
+            i += 2;
+        }
+    }
+    es.cv_num.resize(from);
+    return inside;
+}
+// A rotated or fractional marker viewport needs the same antialiased
+// coverage as a clipPath. Only allocate the intersecting device pixels.
+recursive fn svg_marker_content(es: Es&, marker: i64, depth: i64, w: f64, h: f64, fit: f64[6]) {
+    let m = es.pm;
+    let overflow = s_kw(es, es.nodes[marker].style, X_OVERFLOW_X);
+    let clip = overflow != W_VISIBLE && overflow != W_AUTO;
+    let exact = m[1] == 0.0 && m[2] == 0.0 && m[4] == floor(m[4]) && m[5] == floor(m[5]) &&
+        m[0]*w == floor(m[0]*w) && m[3]*h == floor(m[3]*h);
+    if !clip || exact || svg_marker_inside(es, marker, w, h, fit) {
+        let x0 = es.cx0; let y0 = es.cy0; let x1 = es.cx1; let y1 = es.cy1;
+        if clip { svg_clip_to(es, 0.0, 0.0, w, h); }
+        pm_mul(es, fit[0], fit[1], fit[2], fit[3], fit[4], fit[5]);
+        svg_kids(es, marker, depth + 1);
+        es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1;
+        return;
+    }
+    let from = es.cv_num.len;
+    path_rect(es, 0.0, 0.0, w, h);
+    let b = path_bounds(es, from);
+    es.cv_num.resize(from);
+    // Keep an extra pixel for the antialiasing kernel at the edges.
+    let x = max(es.cx0, (floor(b.x) as! i64) - 1); let y = max(es.cy0, (floor(b.y) as! i64) - 1);
+    let width = min(es.cx1, (ceil_f(b.x + b.w) as! i64) + 1) - x;
+    let height = min(es.cy1, (ceil_f(b.y + b.h) as! i64) + 1) - y;
+    if width <= 0 || height <= 0 { return; }
+    let view = layer_open(es, x, y, width, height);
+    es.pm[4] -= x as f64; es.pm[5] -= y as f64;
+    let base = es.cv_cov.len;
+    path_rect(es, 0.0, 0.0, w, h);
+    clip_samples(es, from, false, ClipTarget { w: width, h: height });
+    pm_mul(es, fit[0], fit[1], fit[2], fit[3], fit[4], fit[5]);
+    for i in es.svg_contexts.len {
+        es.svg_contexts[i].matrix[4] -= x as f64; es.svg_contexts[i].matrix[5] -= y as f64;
+    }
+    svg_kids(es, marker, depth + 1);
+    for i in es.svg_contexts.len {
+        es.svg_contexts[i].matrix[4] += x as f64; es.svg_contexts[i].matrix[5] += y as f64;
+    }
+    cover_layer(es, base, width * height);
+    layer_back(es, view);
+    layer_onto(es, x, y, width, height, 1.0, 0);
+}
+// Iterate command vertices, not the extra points from curve flattening.
+// Use the first distinct control point at each end for the tangent.
+recursive fn svg_markers(es: Es&, n: i64, st: i64, from: i64, end: i64, box: Rect, depth: i64, joins: i64) {
+    if depth >= 40 || from + 3 > end || es.cv_num[from] != 0.0 { return; }
+    let first = svg_marker_ref(es, n, st, "marker-start");
+    let mid = svg_marker_ref(es, n, st, "marker-mid");
+    let last = svg_marker_ref(es, n, st, "marker-end");
+    if first < 0 && mid < 0 && last < 0 { return; }
+    var x = es.cv_num[from + 1]; var y = es.cv_num[from + 2];
+    var sx = x; var sy = y;
+    var incoming = 0.0;
+    var arc = joins;
+    var opening = true;
+    var first_angle = 0.0;
+    var i = from + 3;
+    while i < end {
+        let op = es.cv_num[i];
+        let next = i + cv_args(op) + 1;
+        let ex = if op == 4.0 { sx } else { es.cv_num[next - 2] };
+        let ey = if op == 4.0 { sy } else { es.cv_num[next - 1] };
+        var ax = ex - x; var ay = ey - y;
+        var bx = ax; var by = ay;
+        var j = i + 1;
+        while j < next - 2 {
+            let px = es.cv_num[j]; let py = es.cv_num[j + 1];
+            if px != ex || py != ey { bx = ex - px; by = ey - py; }
+            j += 2;
+        }
+        while j > i + 1 {
+            j -= 2;
+            let px = es.cv_num[j]; let py = es.cv_num[j + 1];
+            if px != x || py != y { ax = px - x; ay = py - y; }
+        }
+        let start = i == from + 3;
+        let marker = if start { first } else { mid };
+        let outgoing = if op == 4.0 && ax == 0.0 && ay == 0.0 { incoming } else { m_atan2(ay, ax) };
+        if opening {
+            first_angle = outgoing;
+            // Closing a subpath joins its last edge to its first.
+            var k = i;
+            var px = x; var py = y;
+            while k < end && es.cv_num[k] != 0.0 {
+                if es.cv_num[k] == 4.0 {
+                    if px != x || py != y { first_angle = svg_bisect(m_atan2(y - py, x - px), outgoing); }
+                    break;
+                }
+                k += cv_args(es.cv_num[k]) + 1;
+                px = es.cv_num[k - 2]; py = es.cv_num[k - 1];
+            }
+        }
+        if arc < es.svg_arc_joins.len && es.svg_arc_joins[arc] == i { arc += 1; }
+        else if marker >= 0 {
+            let angle = if opening { first_angle } else if op == 0.0 { incoming } else { svg_bisect(incoming, outgoing) };
+            svg_marker(es, n, marker, box, depth, x, y, angle, start);
+        }
+        incoming = if op == 4.0 { first_angle } else { m_atan2(by, bx) };
+        opening = op == 0.0;
+        x = ex; y = ey;
+        if op == 0.0 { sx = x; sy = y; }
+        i = next;
+    }
+    if last >= 0 { svg_marker(es, n, last, box, depth, x, y, incoming, false); }
+}
+fn svg_bisect(a: f64, b: f64) -> f64 {
+    let mid = (a + b) * 0.5;
+    if abs_f(a - b) == D_PI { return b + D_PI * 0.5; }
+    return if abs_f(a - b) > D_PI { mid + D_PI } else { mid };
+}
+// Keep the normal order of any operations omitted from paint-order.
+fn svg_paint_order(es: Es&, st: i64) -> i64[3] {
+    var order: i64[3] = [0, 1, 2];
     let v, _w = kept_of(es, st, "paint-order", "paint-order", "paint-order", true);
-    if v < 0 { return false; }
+    if v < 0 { return order; }
     let s = es.strs[v];
-    var i: i64 = 0;
-    while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
-    // the first of fill, stroke and markers
-    return i < s.len && (es.units[s.start + i] as i64 | 32) == 's';
+    var i = s.start; var count = 0;
+    while i < s.start + s.len && count < 2 {
+        let c = es.units[i] as i64;
+        if is_css_space(c) { i += 1; continue; }
+        let first = c | 32;
+        let pass = if first == 'f' { 0 } else if first == 's' { 1 } else if first == 'm' { 2 } else { -1 };
+        if pass < 0 { break; }
+        var k = count;
+        while k < 3 && order[k] != pass { k += 1; }
+        if k >= 3 { break; }
+        while k > count { order[k] = order[k - 1]; k -= 1; }
+        order[count] = pass;
+        count += 1;
+        while i < s.start + s.len && !is_css_space(es.units[i] as i64) { i += 1; }
+    }
+    return order;
+}
+fn svg_strokes_first(es: Es&, st: i64) -> bool {
+    let order = svg_paint_order(es, st);
+    return order[0] == 1 || order[2] == 0;
 }
 // Draws the line of element n, along the path from..end of es.cv_num.
 fn svg_stroke(es: Es&, n: i64, st: i64, from: i64, end: i64, pen: Paint) {
@@ -850,11 +1086,43 @@ recursive fn svg_el(es: Es&, n: i64, depth: i64) {
     layer_onto(es, x0, y0, w, h, op, blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE)));
     es.pm = m;
 }
+// Conditions govern graphics, including children of paint resources.
+// The resource elements themselves are never directly rendered.
+fn svg_conditions(es: Es&, n: i64) -> bool {
+    let ext = attr_get(es, n, atom(es, "requiredExtensions"));
+    if ext >= 0 && !str_eq_ascii(es, ext, "http://www.w3.org/1999/xhtml") { return false; }
+    let lang = attr_get(es, n, atom(es, "systemLanguage"));
+    if lang < 0 { return true; }
+    let s = es.strs[lang];
+    let end = s.start + s.len;
+    // Keep this in sync with navigator.languages.
+    let preferred = atom(es, "en-US");
+    var i = s.start;
+    while i < end {
+        while i < end && is_css_space(es.units[i] as i64) { i += 1; }
+        let start = i;
+        while i < end && es.units[i] as i64 != ',' { i += 1; }
+        var stop = i;
+        while stop > start && is_css_space(es.units[stop - 1] as i64) { stop -= 1; }
+        if stop > start && lang_matches(es, preferred, atom_units(es, es.units[start..stop])) { return true; }
+        i += 1;
+    }
+    return false;
+}
+fn svg_switch_child(es: Es&, n: i64) -> i64 {
+    var c = es.nodes[n].first;
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 1 && svg_conditions(es, c) { return c; }
+        c = es.nodes[c].next;
+    }
+    return -1;
+}
 fn svg_drawn(es: Es&, n: i64) -> bool {
+    if !svg_conditions(es, n) { return false; }
     return svg_is(es, n, "g") || svg_is_shape(es, n) || svg_is(es, n, "use") || svg_is(es, n, "text") || svg_is(es, n, "svg") || svg_is(es, n, "a") || svg_is(es, n, "image") || svg_is(es, n, "switch");
 }
 recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
-    if svg_is_shape(es, n) { svg_shape(es, n, st); return; }
+    if svg_is_shape(es, n) { svg_shape(es, n, st, depth); return; }
     if svg_is(es, n, "use") {
         let t = svg_href(es, n);
         if t < 0 { return; }
@@ -862,15 +1130,16 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
         pm_mul(es, 1.0, 0.0, 0.0, 1.0, x, y);
         let viewport = svg_is(es, t, "symbol") || svg_is(es, t, "svg");
         if viewport && es.nodes[t].style < 0 { return; }
-        let context = es.svg_context; let matrix = es.svg_context_pm;
-        es.svg_context = n; es.svg_context_pm = es.pm;
+        let context = es.svg_context;
+        es.svg_context = es.svg_contexts.len;
+        es.svg_contexts.push(SvgContext { parent: context, owner: n, resource: t, matrix: es.pm, bounds: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } });
         svg_borrow(es, t, st, depth);
         if viewport {
             let w = svg_len(es, n, "width", es.svg_w, es.svg_w); let h = svg_len(es, n, "height", es.svg_h, es.svg_h);
             svg_view(es, t, w, h, depth + 1);
         } else { svg_el(es, t, depth + 1); }
         svg_return(es, t);
-        es.svg_context = context; es.svg_context_pm = matrix;
+        es.svg_contexts.resize(es.svg_context); es.svg_context = context;
         return;
     }
     if svg_is(es, n, "svg") {
@@ -884,7 +1153,12 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
         svg_text(es, n);
         return;
     }
-    if svg_is(es, n, "image") { svg_image(es, n); return; }
+    if svg_is(es, n, "image") { svg_image(es, n, depth); return; }
+    if svg_is(es, n, "switch") {
+        let c = svg_switch_child(es, n);
+        if c >= 0 { svg_el(es, c, depth + 1); }
+        return;
+    }
     svg_kids(es, n, depth + 1);
 }
 // What <use> shows is styled as if it were inside it.
@@ -910,11 +1184,50 @@ fn svg_return(es: Es&, n: i64) {
         if c == n { return; }
     }
 }
-fn svg_image(es: Es&, n: i64) {
+// Render embedded drawings in the parent's device space. Rasterizing first
+// would scale non-scaling strokes along with the rest of the picture.
+recursive fn svg_embedded(es: Es&, n: i64, root: i64, depth: i64) {
+    let iw, ih, ratio = svg_dimensions(es, root);
+    if iw == 0.0 || ih == 0.0 { return; }
+    var w = svg_len(es, n, "width", es.svg_w, -1.0);
+    var h = svg_len(es, n, "height", es.svg_h, -1.0);
+    if w < 0.0 && h < 0.0 { w = iw; h = ih; }
+    if w < 0.0 { w = if ratio > 0.0 && h > 0.0 { h * ratio } else if iw > 0.0 { iw } else { 300.0 }; }
+    if h < 0.0 { h = if ratio > 0.0 { w / ratio } else if ih > 0.0 { ih } else { 150.0 }; }
+    if w <= 0.0 || h <= 0.0 { return; }
+    let x = svg_len(es, n, "x", es.svg_w, 0.0);
+    let y = svg_len(es, n, "y", es.svg_h, 0.0);
+    // Ordinarily the external root fits its own viewBox into this viewport.
+    // With "none" stretch the intrinsic picture independently on each axis.
+    var vw = w; var vh = h;
+    let fit = attr_get(es, n, atom(es, "preserveAspectRatio"));
+    if svg_ratio(es, root) <= 0.0 {
+        if iw > 0.0 { vw = iw; }
+        if ih > 0.0 { vh = ih; }
+    } else if ratio > 0.0 && fit >= 0 && has_word(es, fit, "none") {
+        vw = h * ratio;
+    }
+    let page_w = es.vw; let page_h = es.vh;
+    es.vw = vw; es.vh = vh;
+    svg_style(es, root);
+    es.vw = page_w; es.vh = page_h;
+    let m = es.pm; let context = es.svg_context;
+    let x0 = es.cx0; let y0 = es.cy0; let x1 = es.cx1; let y1 = es.cy1;
+    es.svg_context = -1;
+    svg_clip_to(es, x, y, w, h);
+    pm_mul(es, w / vw, 0.0, 0.0, h / vh, x, y);
+    svg_view(es, root, vw, vh, depth + 1);
+    es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1;
+    es.pm = m; es.svg_context = context;
+}
+recursive fn svg_image(es: Es&, n: i64, depth: i64) {
+    var drawing = -1;
     var img = -1;
     if (es.nodes[n].state & NS_DOM_IMAGE) != 0 {
         let shown = es.node_img.get(n);
         if shown { img = shown; }
+        let root = es.node_svg.get(n);
+        if root { drawing = root; }
     } else {
         // Drawings outside the DOM still resolve resources via the CSS cache.
         var a = attr_get(es, n, atom(es, "href"));
@@ -922,7 +1235,18 @@ fn svg_image(es: Es&, n: i64) {
         if a < 0 { return; }
         let s = es.strs[a];
         let i = css_img(es, s.start, s.start + s.len);
-        if es.cssi[i].how == 2 { img = es.cssi[i].img; }
+        if es.cssi[i].how == 2 { img = es.cssi[i].img; drawing = es.cssi[i].node; }
+    }
+    if drawing >= 0 {
+        for root in es.svg_images { if root == drawing { return; } }
+        es.svg_images.push(drawing);
+        let view = es.svg_view_node;
+        let frag = es.node_svg_frag.get(n);
+        es.svg_view_node = if frag { svg_view_el(es, drawing, frag) } else { -1 };
+        svg_embedded(es, n, drawing, depth);
+        es.svg_images.resize(es.svg_images.len - 1);
+        es.svg_view_node = view;
+        return;
     }
     if img < 0 { return; }
     let m = es.imgs[img];
@@ -1074,6 +1398,10 @@ recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool, stroke: bool) 
         pm_mul(es, 1.0, 0.0, 0.0, 1.0, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0));
         if t >= 0 { svg_bbox_add(es, t, depth + 1, false, stroke); }
     }
+    else if svg_is(es, n, "switch") {
+        let child = svg_switch_child(es, n);
+        if child >= 0 { svg_bbox_add(es, child, depth + 1, false, stroke); }
+    }
     else { var c = es.nodes[n].first; while c >= 0 { svg_bbox_add(es, c, depth + 1, false, stroke); c = es.nodes[c].next; } }
     es.pm = m;
 }
@@ -1093,7 +1421,7 @@ recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, dest: ClipTarget, depth
     while c >= 0 {
         var t: i64 = c;
         c = es.nodes[c].next;
-        if es.nodes[t].kind != NK_ELEMENT || es.nodes[t].style < 0 { continue; }
+        if es.nodes[t].kind != NK_ELEMENT || es.nodes[t].style < 0 || !svg_conditions(es, t) { continue; }
         let st = es.nodes[t].style;
         if s_kw(es, st, X_DISPLAY) == W_NONE || s_kw(es, st, X_VISIBILITY) == W_HIDDEN { continue; }
         svg_transform(es, t, st);
@@ -1137,7 +1465,10 @@ recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, dest: ClipTarget, depth
 fn svg_url(es: Es&, n: i64, st: i64, p: i64) -> i64 {
     let v = sv(es, st, p);
     if v.k != CV_STR { return -1; }
-    let s = es.strs[v.s];
+    return svg_url_text(es, n, v.s);
+}
+fn svg_url_text(es: Es&, n: i64, value: i64) -> i64 {
+    let s = es.strs[value];
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
     var r: i64 = -1;
@@ -1395,6 +1726,17 @@ fn svg_motion_path(es: Es&, n: i64, progress: f64, discrete: bool) -> Val {
 }
 fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
     if n < 0 { return v_null(); }
+    // Animation eligibility must be checked before layout samples effects.
+    if what == 8 {
+        var c = n;
+        while c >= 0 && es.nodes[c].ns == 1 {
+            if !svg_conditions(es, c) { return v_bool(false); }
+            let parent = es.nodes[c].parent;
+            if parent >= 0 && svg_is(es, parent, "switch") && svg_switch_child(es, parent) != c { return v_bool(false); }
+            c = parent;
+        }
+        return v_bool(true);
+    }
     if (what == 6 || what == 7) && svg_is(es, n, "animateMotion") {
         return svg_motion_path(es, n, a, what == 7);
     }
@@ -1524,6 +1866,10 @@ fn svg_hit(es: Es&, n: i64, b: i64, x: f64, y: f64) -> i64 {
     return hit;
 }
 recursive fn svg_hit_kids(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
+    if svg_is(es, n, "switch") {
+        let child = svg_switch_child(es, n);
+        return if child >= 0 { svg_hit_el(es, child, x, y, depth) } else { -1 };
+    }
     var c = es.nodes[n].last;
     while c >= 0 {
         let h = svg_hit_el(es, c, x, y, depth);

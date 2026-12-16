@@ -1332,14 +1332,45 @@ const loadImage = (url, cb, mode = 'no-cors') => {
     for (const f of waiting) f(r);
   });
 };
+// Fragments select a view after decoding and are not part of the payload.
+const inlineImage = url => {
+  const m = /^data:([^,]*?)(;base64)?,([^]*)$/i.exec(url.split('#',1)[0]);
+  if (!m) return null;
+  let body;
+  try { body = m[2] ? G.atob(decodeURIComponent(m[3]).replace(/\s+/g, '')) : decodeURIComponent(m[3]); } catch { return null; }
+  const image = $.decodeImage(body, -1);
+  return { status:200, mime:m[1] || '', width:image ? image[1] : 0, height:image ? image[2] : 0, image, body:image ? '' : body };
+};
 // The root of an SVG image.
-const drawingOf = r => {
+const drawingOf = (r, depth = 0) => {
   if (r.drawing !== undefined) return r.drawing;
   let root = null;
   if (/<svg\b/.test(r.body || '')) {
     let text = r.body;
     try { text = new TextDecoder().decode(Uint8Array.from(text, c => c.charCodeAt(0) & 255)); } catch {}
     try { const d = new DOMParser().parseFromString(text, 'image/svg+xml'); if ($.name(d.documentElement) === 'svg') root = d.documentElement; } catch {}
+  }
+  // An image document has no active page loader. Its subimages can
+  // contain inline data, but must not start external requests or scripts.
+  if (root && r.body.includes('<image')) {
+    for (const n of root.querySelectorAll('image')) {
+      if ($.ns(n) !== 1) continue;
+      $.setState(n, $.state(n) | 16384);
+      if (depth >= 8) continue;
+      const src = $.attr(n, 'href') ?? $.attr(n, 'xlink:href');
+      if (!src || !/^\s*data:/i.test(src)) continue;
+      let url;
+      try { url = new URL(src); } catch { continue; }
+      const sub = inlineImage(url.href);
+      if (!sub) continue;
+      if (sub.image) $.showImage(n, sub.image[0]);
+      else {
+        const child = drawingOf(sub, depth + 1);
+        let frag = '';
+        try { frag = decodeURIComponent(url.hash.slice(1)); } catch {}
+        if (child) $.showImage(n, child, frag);
+      }
+    }
   }
   r.drawing = root;
   return root;
@@ -1396,6 +1427,10 @@ const runImageUpdate = (n, force) => {
       const image = r.image;
       const svg = image ? null : drawingOf(r);
       if (svg) {
+        if (/<(?:animate|set)\b/.test(r.body)) {
+          info.drawing = svg;
+          svgImageTracks(svg,n);
+        }
         const style = svg.style;
         [info.w, info.h] = $.natural(n, svg, style.width, style.height, style.fontSize, frag, density);
       } else {
@@ -1414,18 +1449,12 @@ const runImageUpdate = (n, force) => {
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
   if (url.startsWith('data:')) {
-    const m = /^data:([^,]*?)(;base64)?,([^]*)$/i.exec(url);
-    if (m) {
-      let body = null;
-      try { body = m[2] ? G.atob(decodeURIComponent(m[3]).replace(/\s+/g, '')) : decodeURIComponent(m[3]); } catch {}
-      if (body !== null) {
-        const image = $.decodeImage(body, -1);
-        const r = { status: 200, mime: m[1] || '', width: image ? image[1] : 0, height: image ? image[2] : 0, image, body: image ? '' : body };
-        if (!K.cacheDisabled) imageLoads.set(mode + '\0' + url, { result: r, waiting: null });
-        show(r);
-        setTimeout(told, 0);
-        return;
-      }
+    const r = inlineImage(url);
+    if (r) {
+      if (!K.cacheDisabled) imageLoads.set(mode + '\0' + url, { result: r, waiting: null });
+      show(r);
+      setTimeout(told, 0);
+      return;
     }
   }
   K.pending++;
@@ -1570,9 +1599,10 @@ const isClassic = n => {
 };
 const isModule = n => lc($.attr(n, 'type') || '') === 'module';
 const isImportMap = n => lc($.attr(n, 'type') || '') === 'importmap';
+const scriptSource = n => $.ns(n) === 1 ? $.attr(n, 'href') ?? $.attr(n, 'xlink:href') : $.attr(n, 'src');
 const runScript = (n, text, quiet) => {
   if (K.scriptsDisabled) return;
-  const src = $.attr(n, 'src'), line = src ? 1 : n[LINE] || 1;
+  const src = scriptSource(n), line = src ? 1 : n[LINE] || 1;
   let url = K.url;
   if (src) try { url = new URL(src, K.baseURL()).href; } catch {}
   const prev = K.currentScript, q = K.quiet;
@@ -1591,7 +1621,7 @@ const scriptJob = (n, job) => {
 };
 // Loads a module script's graph; run() gets a function that evaluates it.
 const moduleScript = (n, run) => {
-  const src = $.attr(n, 'src');
+  const src = scriptSource(n);
   const owner = document;
   if (!allowed(n, 'script', src === null ? undefined : new URL(src, K.baseURL()).href)) { run(scriptJob(n, () => fireSimple(n, 'error'))); return; }
   K.pending++;
@@ -1610,7 +1640,7 @@ const moduleScript = (n, run) => {
     K.settle();
   })();
 };
-const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
+const fetchScript = (n, cb) => { let url; try { url = new URL(scriptSource(n), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
 // A script element became connected, or got its source, other than by the parser.
 K.script = n => {
   if (K.scriptsDisabled) return;
@@ -1618,7 +1648,7 @@ K.script = n => {
   if (st & 16 || !$.connected(n) || docOf(n) !== document) return;
   if (isImportMap(n)) { $.setState(n, st | 16); if (allowed(n, 'script')) K.importMap($.text(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
-  const src = $.attr(n, 'src');
+  const src = scriptSource(n);
   if (src === null && !$.text(n)) return;
   $.setState(n, st | 16);
   if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
@@ -1730,7 +1760,7 @@ const parsedScript = n => {
   if ($.state(n) & 16 || !$.connected(n)) return;
   if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (docOf(n) === document && allowed(n, 'script')) K.importMap($.text(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
-  const src = $.attr(n, 'src'), later = $.attr(n, 'async') !== null;
+  const src = scriptSource(n), later = $.attr(n, 'async') !== null;
   if (src === null && !$.text(n)) return;
   $.setState(n, $.state(n) | 16);
   // A parser can still have an open element that another document

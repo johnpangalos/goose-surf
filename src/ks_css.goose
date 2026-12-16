@@ -133,7 +133,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("input:not([type=range i],[type=checkbox i],[type=radio i]),select{overflow:clip!important}textarea{overflow:auto}:is(input,textarea,button):disabled{color:#545454}select:disabled,select:disabled option{color:graytext}\n");
     b.append(":is(input,textarea):disabled{border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}input:is([type=checkbox i],[type=radio i],[type=range i],[type=file i]):disabled{background-color:transparent}\n");
     b.append(":is(button,input[type=submit i],input[type=button i],input[type=reset i],input[type=color i]):disabled{color:rgba(16,16,16,.3);border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}\n");
-    b.append("img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
+    b.append("*|marker{overflow:hidden}img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
     b.append("progress,meter{display:inline-block;box-sizing:border-box;width:10em;height:1em;vertical-align:-.2em}meter{width:5em}\n");
     b.append("audio:not([controls]){display:none}\n");
     b.append("iframe{border:2px inset}\n");
@@ -6439,6 +6439,12 @@ fn svg_transform_value(es: Es&, source: i64) -> i64 {
     return traced_atom(es, out[..]);
 }
 fn svg_hints(es: Es&, n: i64) {
+    // Inside an SVG viewport the default origin is its top left. An
+    // authored center (including 50% 50%) still uses the viewport center.
+    let parent = es.nodes[n].parent;
+    if parent >= 0 && es.nodes[parent].ns == 1 && !str_eq_ascii(es, es.nodes[parent].name, "foreignObject") {
+        style_hint(es, X_TRANSFORM_ORIGIN, CVal { k: CV_STR, s: atom(es, "0 0") as i32 });
+    }
     if es.nodes[n].attr < 0 { return; }
     svg_hint_geometry(es, n);
     let attr = attr_get(es, n, atom(es, "transform"));

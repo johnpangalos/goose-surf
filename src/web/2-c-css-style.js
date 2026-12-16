@@ -946,7 +946,10 @@ const finish = (el, p, v, pe, keyframe = false) => {
       const m = CSSP.splitTop(v);
       const perspective = p === 'perspective-origin';
       if (m.length < 2 || !perspective && !v.includes('%') || pe) return v;
-      const zoom = $.zoom(el), box = $.metrics(el);
+      const zoom = $.zoom(el);
+      const parent = $.parent(el);
+      const svg = !perspective && $.ns(el) === 1 && parent && $.ns(parent) === 1 && $.name(parent) !== 'foreignObject';
+      const box = svg ? viewportOf(el).map(x => x * zoom) : $.metrics(el);
       return m.map((x, i) => {
         if (i > 1 || !x.includes('%') && (!perspective || !x.endsWith('px'))) return x;
         const c = /^calc\((-?[\d.]+)% ([-+]) ([\d.]+)px\)$/.exec(x);

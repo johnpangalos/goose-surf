@@ -814,6 +814,23 @@ const svgMount = el => {
   const prev = svgTracks.get(el);
   svgTracks.set(el, { el, plan, clock:svgClock(root), starts:prev?.starts || [], ends:prev?.ends || [], last:prev?.last });
 };
+// A decoded SVG is inert. Sample its vector animations on the image
+// timeline without dispatching script events into the image document.
+const svgImageTracks = (root, image) => {
+  for (const el of root.querySelectorAll('animate, set, animateTransform')) {
+    if ($.ns(el) !== 1) continue;
+    const plan = svgTrackPlan(el);
+    if (!plan?.vector || !plan.hasEffect) continue;
+    let track = svgTracks.get(el);
+    if (!track) {
+      const clock = svgClock(root);
+      clock.origin = svgElapsed();
+      track = {el, plan, clock, starts:[], ends:[], images:new Set(), root};
+      svgTracks.set(el,track);
+    }
+    track.images.add(image);
+  }
+};
 // All lengths in an interval are converted against the current viewport.
 // Retain the unit of the nearer endpoint for SVGLength.unitType.
 const svgTrackLength = (target, way, text) => {
@@ -1094,6 +1111,7 @@ const svgInterpolateList = (p, target, way, prior, time) => {
   return list.includes(null) ? null : {list};
 };
 const svgTrackEvent = (track, type, detail = 0) => {
+  if (track.images) return;
   setTimeout(() => {
     if (svgTracks.get(track.el) !== track) return;
     const event = new TimeEvent(SVG_TIME, type);
@@ -1201,11 +1219,16 @@ const svgSample = seeking => {
   const pending = [], samples = new Map(), sync = svgSyncTimes();
   let deadline = Infinity;
   for (const [el,track] of svgTracks) {
-    if (!$.connected(el)) { svgTracks.delete(el); continue; }
+    if (track.images) {
+      for (const image of track.images) {
+        if (!$.connected(image) || image[imageInfo]?.drawing !== track.root) track.images.delete(image);
+      }
+      if (!track.images.size) { svgTracks.delete(el); continue; }
+    } else if (!$.connected(el)) { svgTracks.delete(el); continue; }
     const clock = track.clock, now = svgTime(clock);
     const time = svgTrackTime(track, now, clock === seeking, sync.get(track));
     if (clock.paused === null && K.loaded) deadline = Math.min(deadline, track.last.next + clock.origin + (K.svgEpoch || 0)/1000);
-    if (time && track.plan.hasEffect) pending.push({ track, time });
+    if (time && track.plan.hasEffect && $.svgInfo(el, 8)) pending.push({ track, time });
   }
   // Later starts have higher priority. Ties follow document order.
   pending.sort((a,b) => a.time.start-b.time.start || (a.track.el.compareDocumentPosition(b.track.el) & 2 ? 1 : -1));

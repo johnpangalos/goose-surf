@@ -1147,9 +1147,12 @@ const attrChanged = (el, n, old, v, ns) => {
   if (observers.length) record('attributes', el, { name: n, ns, old });
   const t = $.name(el);
   if ((t === 'animate' || t === 'animateMotion' || t === 'animateTransform' || t === 'set') && $.ns(el) === 1 && $.connected(el)) svgMount(el);
-  if (t === 'image' && $.ns(el) === 1) {
+  if ((t === 'image' || t === 'script') && $.ns(el) === 1) {
     const xlink = ns === NS[4] && n === 'href' || !ns && n === 'xlink:href';
-    if ((!ns && n === 'href') || (xlink && $.attr(el, 'href') === null)) K.image(el, true);
+    if ((!ns && n === 'href') || (xlink && $.attr(el, 'href') === null)) {
+      if (t === 'image') K.image(el, true);
+      else if (v !== null) K.script(el);
+    }
   }
   if (!ns) {
     if (n !== 'class' && n !== 'id') {
@@ -1178,7 +1181,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'form' && (n === 'toolname' || n === 'tooldescription')) K.formToolTouched?.();
     else if (t === 'meta' && (n === 'content' || n === 'http-equiv' || n === 'name')) K.meta(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
-    else if (t === 'script' && n === 'src' && v !== null) K.script(el);
+    else if (t === 'script' && n === 'src' && v !== null && $.ns(el) === 0) K.script(el);
     else if (t === 'link' && (n === 'href' || n === 'rel' || n === 'disabled' || n === 'as')) K.link(el);
     else if (n === 'open') { if (t === 'dialog') { if ((old === null) !== (v === null)) K.dialogChanged(el, v); } else if (t === 'details' && (old === null) !== (v === null)) K.detailsToggled(el, v !== null); }
     if (n === 'inert' && v !== null) K.inertChanged();
