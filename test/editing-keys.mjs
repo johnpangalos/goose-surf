@@ -474,7 +474,26 @@ async function check(browser) {
       }
       return rows;
     });
-    return results.concat(atoms, formatting, history, lists);
+    // The simple text path must use UTF-16 offsets and leave pending
+    // formatting, whitespace normalization and undo to the right path.
+    const typing = await page.evaluate(() => {
+      const rows = [], main = document.querySelector('main'), sel = getSelection();
+      for (const markup of ['<p>abc</p>', '<div>abc</div>', '<p>ab c</p>', '<p><b>abc</b></p>']) {
+        for (const at of [1, 3]) for (const value of ['x', '汉字', '🤔', 'z B', 'a\u0301']) for (const bold of [false, true]) {
+          main.innerHTML = '<div contenteditable>' + markup + '</div>';
+          const field = main.firstChild;
+          field.focus();
+          sel.collapse(field.querySelector('b')?.firstChild || field.firstChild.firstChild, at);
+          if (bold) document.execCommand('bold');
+          const ok = document.execCommand('insertText', false, value);
+          const typed = field.innerHTML, caret = sel.anchorOffset, active = document.queryCommandState('bold');
+          const undo = document.execCommand('undo');
+          rows.push({markup, at, value, bold, ok, typed, caret, active, undo, restored: field.innerHTML});
+        }
+      }
+      return rows;
+    });
+    return results.concat(atoms, formatting, history, lists, typing);
   } finally { await browser.close(); }
 }
 
@@ -515,6 +534,7 @@ async function timeHistory(browser, name) {
           sel.collapse(field.lastChild.firstChild, 3);
           const start = performance.now();
           for (let i = 0; i < 24; i++) document.execCommand('insertText', false, 'x');
+          void field.offsetHeight; // Include any deferred layout in the typing time.
           const mid = performance.now();
           const restored = document.execCommand('undo');
           const end = performance.now();

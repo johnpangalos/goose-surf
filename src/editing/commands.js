@@ -1229,7 +1229,7 @@ function getActiveRange() {
 // so no one can access anything except via the provided functions, since
 // otherwise callers might mistakenly use outdated overrides (if the selection
 // has changed).
-var overrideStates, getStateOverride, setStateOverride, unsetStateOverride,
+var hasOverrides, overrideStates, getStateOverride, setStateOverride, unsetStateOverride,
     getValueOverride, setValueOverride, unsetValueOverride;
 (function() {
     var stateOverrides = {};
@@ -1248,6 +1248,12 @@ var overrideStates, getStateOverride, setStateOverride, unsetStateOverride,
             storedRange = active.cloneRange();
         }
     }
+
+    hasOverrides = function() {
+        if (!storedRange) return false;
+        resetOverrides();
+        return Object.keys(stateOverrides).length || Object.keys(valueOverrides).length;
+    };
 
     overrideStates = function() {
         resetOverrides();
@@ -8530,9 +8536,24 @@ commands.insertparagraph = {
 //@{
 commands.inserttext = {
     action: function(value) {
+        var range = getActiveRange();
+        // An ordinary run within editable text cannot affect adjacent
+        // whitespace. With no pending formatting, a single splice and
+        // caret move suffice, without rewriting the surrounding line.
+        var target = range.startContainer, at = range.startOffset;
+        if (range.collapsed && target.nodeType == Node.TEXT_NODE && at && value && !/\s/.test(value)
+        && !/\s/.test(target.data.slice(at - 1, at + 1))
+        && (at < target.length || (!target.nextSibling && isHtmlElement(target.parentNode, ["div", "p"])))
+        && !hasOverrides()) {
+            target.insertData(at, value);
+            getSelection().collapse(target, at + value.length);
+            range.setStart(target, at + value.length);
+            range.collapse(true);
+            return true;
+        }
+
         // Replacing a complete link together with text beyond it ends
         // the link. A replacement wholly inside it keeps its destination.
-        var range = getActiveRange();
         if (!range.startOffset && range.startContainer != range.endContainer) {
             var edge = range.startContainer;
             while (isEditable(edge) && !isHtmlElement(edge, "a") && !edge.previousSibling) edge = edge.parentNode;
