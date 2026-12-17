@@ -1695,6 +1695,47 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Locating a layout difference in a reftest
+
+[compare-reftests.mjs](../tools/compare-reftests.mjs) renders both the
+test and its reference at 800 × 600 in Goose and the pinned Chromium.
+Use it with trusted, self-contained HTML. The tool skips scripts,
+external resources and unsupported reference patterns. It reads local
+files without the WPT server. These exact pixel counts are diagnostics.
+Use the [suite runner](../test/wpt-suite.mjs) for the actual result,
+including any fuzzy matching and waits specified by the test.
+
+For example, the following command checks the 45 reversed layouts with
+Grid Lanes enabled in Chromium. Omit the flag for its default settings.
+Set `WPT_SRC` to override the checkout or `RUNTIME` to compare a previous
+build in place of `out/`. Set `BOX_SELECTOR` to inspect specific elements.
+
+```sh
+python3 - <<'PY' > out/reversed.json
+import json
+with open('docs/grid-lanes.tsv') as rows:
+    print(json.dumps([row.split('\t')[0] for row in rows
+                      if '/alignment/' in row and 'reverse' in row]))
+PY
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" out/reversed.json --chromium-experimental > out/reversed-report.json
+```
+
+Each entry in `results` compares the two browsers on the same document
+(`test`, `ref`) and each browser against its own reference (`goose`,
+`chromium`). The first two comparisons include rectangles in DOM order,
+the first exact box difference and the first difference after rounding
+the edges. Compare like documents because the reference can use a
+different element order or layout mode.
+
+At `c953166`, zero versus nonzero pixel differences within each browser
+agreed with its WPT outcome on all 45 files. The references themselves
+had pixel differences between browsers on all 45. In
+`row-fill-reverse-align-items-002.tentative.html`, the first width differed
+by 1/64 px, but the second item's left edge was off by 9.61 px. The
+reference placed that edge correctly in both browsers. This pointed to
+the spacing between items in different rows.
+
 ### Grid Lanes direction and Chromium feature flags
 
 [The 1,054-file comparison](grid-lanes.tsv) now keeps two Chromium 159

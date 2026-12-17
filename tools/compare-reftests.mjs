@@ -1,0 +1,92 @@
+// Diagnostic for self-contained, static HTML from a trusted WPT checkout.
+// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--chromium-experimental]
+// PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
+// Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { capturePairs, pixelDiff } from './compare-layout.mjs';
+
+const [file, flag, extra] = process.argv.slice(4);
+const experimental = flag === '--chromium-experimental';
+assert(file && (!flag || experimental) && !extra, 'Expected PATHS.json [--chromium-experimental]');
+const root = resolve(process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'));
+const paths = JSON.parse(await readFile(file, 'utf8'));
+assert(Array.isArray(paths) && paths.length);
+const viewport = {width:800, height:600};
+const selector = process.env.BOX_SELECTOR || 'body *';
+const expression = `Array.from(document.querySelectorAll(${JSON.stringify(selector)}), el => {
+  const r = el.getBoundingClientRect();
+  return {tag:el.localName,id:el.id,rect:[r.x,r.y,r.width,r.height]};
+})`;
+const results = {};
+const pages = [];
+const origin = 'https://fixture.invalid';
+async function load(url) {
+  const path = resolve(root, '.' + decodeURIComponent(url.pathname));
+  if (url.origin !== origin || !path.startsWith(root + sep) || url.search || url.hash ||
+      !/\.html?$/i.test(path)) return null;
+  const html = await readFile(path, 'utf8');
+  // Inline styles are fine. External dependencies need the actual WPT server.
+  if (/<(?:script|iframe|object|embed|img|base|canvas|video|audio)\b|<link\b[^>]*stylesheet|@import\b|url\s*\(/i.test(html)) return null;
+  return html;
+}
+for (const name of paths) {
+  assert(typeof name === 'string' && name.startsWith('/') && !Object.hasOwn(results,name));
+  const result = results[name] = {};
+  const url = new URL(name,origin);
+  const html = await load(url);
+  if (!html) { result.skip = 'requires harness or resources'; continue; }
+  const links = html.replace(/<!--[\s\S]*?-->/g,'').match(/<link\b[^>]*\brel\s*=\s*["']?(?:mis)?match\b[^>]*>/gi) ?? [];
+  const href = links[0]?.match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1];
+  if (!href || links.length !== 1 || /\brel\s*=\s*["']?mismatch/i.test(links[0])) {
+    result.skip = 'expected one match reference'; continue;
+  }
+  const ref = new URL(href,url);
+  const reference = await load(ref);
+  if (!reference) { result.skip = 'reference requires harness or resources'; continue; }
+  result.reference = ref.pathname;
+  pages.push([name,html],[name,reference]);
+}
+
+function compare(page) {
+  const {got,want} = page;
+  // Keep the exact first difference. Also locate the first change in
+  // rounded edges so a 1/64 px width change doesn't hide a shifted sibling.
+  const edges = ([x,y,w,h]) => [x,y,x+w,y+h].map(Math.round);
+  let firstBox = null, firstRoundedBox = null;
+  for (let i=0; i<Math.max(got.length,want.length); i++) {
+    const a=got[i], b=want[i];
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    const delta = {index:i,goose:a ?? null,chromium:b ?? null};
+    firstBox ??= delta;
+    if (!a || !b || a.tag !== b.tag || a.id !== b.id ||
+        JSON.stringify(edges(a.rect)) !== JSON.stringify(edges(b.rect))) {
+      firstRoundedBox = delta;
+      break;
+    }
+  }
+  return {
+    ...pixelDiff(page.actual,page.expected,viewport.width),
+    firstBox, firstRoundedBox,
+    goose:got, chromium:want,
+  };
+}
+let test;
+for await (const page of capturePairs(pages,viewport,expression,process.env.RUNTIME,{experimental})) {
+  if (!test) { test = page; continue; }
+  assert.equal(page.label,test.label);
+  Object.assign(results[test.label],{
+    test:compare(test), ref:compare(page),
+    goose:pixelDiff(test.actual,page.actual,viewport.width,'test','reference'),
+    chromium:pixelDiff(test.expected,page.expected,viewport.width,'test','reference'),
+  });
+  test = undefined;
+}
+assert(!test);
+const rows = Object.values(results);
+const ran = rows.filter(r=>!r.skip);
+console.error(`${ran.length} compared, ${rows.length-ran.length} skipped, ` +
+  `${ran.filter(r=>r.ref.differentPixels).length} references render differently across browsers`);
+console.log(JSON.stringify({experimental,viewport,selector,results}));

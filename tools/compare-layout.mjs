@@ -9,7 +9,7 @@ import { colors } from './reference-png.mjs';
 // Compare offline page geometry and every RGB pixel against the pinned shell.
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-export async function* capturePairs(cases, viewport, expression, runtime = join(root,'out')) {
+export async function* capturePairs(cases, viewport, expression, runtime = join(root,'out'), {experimental = false} = {}) {
   const [packageDir, chromePath] = process.argv.slice(2);
   assert(packageDir && chromePath, 'Pass pinned Playwright and Chrome paths');
   const pkg=resolve(packageDir), shell=resolve(chromePath);
@@ -18,7 +18,8 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
   const { chromium } = await import(pathToFileURL(join(pkg,'index.mjs')));
   const browser = await chromium.launch({executablePath:shell,
     chromiumSandbox:process.env.KITESURF_REFERENCE_NO_SANDBOX!=='1',
-    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND',
+      ...(experimental ? ['--enable-experimental-web-platform-features'] : [])]});
   try {
     const page=await browser.newPage({viewport});
     await page.route('**/*',r=>r.abort());
