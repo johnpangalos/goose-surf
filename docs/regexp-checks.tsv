@@ -1,0 +1,15 @@
+path	17583a5-es	be4b36d-es	be4b36d-es-opt-in	be4b36d-native	be4b36d-direct-opt-in	Node-24.19.0	Chromium-159
+RegExp/buffer-boundaries/slash-lower-case-z-matches-end-of-buffer-u-mode.js	FAIL	FAIL	PASS	FAIL	PASS	FAIL	FAIL
+RegExp/buffer-boundaries/slash-lower-case-z-matches-end-of-buffer-v-mode.js	FAIL	FAIL	PASS	FAIL	PASS	FAIL	FAIL
+RegExp/buffer-boundaries/slash-upper-case-a-matches-start-of-buffer-u-mode.js	FAIL	FAIL	PASS	FAIL	PASS	FAIL	FAIL
+RegExp/buffer-boundaries/slash-upper-case-a-matches-start-of-buffer-v-mode.js	FAIL	FAIL	PASS	FAIL	PASS	FAIL	FAIL
+RegExp/buffer-boundaries/slash-upper-case-z-matches-lineterminatorsequence-end-of-buffer-u-mode.js	FAIL	FAIL	PASS	FAIL	PASS	FAIL	FAIL
+RegExp/buffer-boundaries/slash-upper-case-z-matches-lineterminatorsequence-end-of-buffer-v-mode.js	FAIL	FAIL	PASS	FAIL	PASS	FAIL	FAIL
+RegExp/buffer-boundaries/syntax/quantifier-u-mode.js	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+RegExp/buffer-boundaries/syntax/quantifier-v-mode.js	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+RegExp/buffer-boundaries/syntax/u-mode.js	FAIL	FAIL	PASS	FAIL	PASS	FAIL	FAIL
+RegExp/buffer-boundaries/syntax/v-mode.js	FAIL	FAIL	PASS	FAIL	PASS	FAIL	FAIL
+RegExp/unicodeSets/character-class-complement-ignorecase.js	FAIL	PASS	PASS	PASS	PASS	FAIL	PASS
+RegExp/unicodeSets/class-string-disjunction-ignorecase.js	FAIL	PASS	PASS	PASS	PASS	FAIL	PASS
+RegExp/unicodeSets/property-escape-complement-ignorecase.js	FAIL	PASS	PASS	PASS	PASS	FAIL	PASS
+RegExp/unicodeSets/property-escape-ignorecase-simple-case-folding.js	FAIL	PASS	PASS	PASS	PASS	FAIL	PASS

@@ -15,17 +15,16 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 24 issues. Three issues were filed after the
-initial count. We closed #105 and opened [#106](https://github.com/mewhhaha/goose-surf/issues/106)
-for size containment and [#107](https://github.com/mewhhaha/goose-surf/issues/107)
-for newer RegExp cases. That left 57 open, including the roadmap.
+The review closed 25 issues. Of the three filed after the initial count,
+#105 and #107 are closed. [#106](https://github.com/mewhhaha/goose-surf/issues/106)
+tracks size containment. That left 56 open, including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
 - Border shapes and compositing · [#56](https://github.com/mewhhaha/goose-surf/issues/56#issuecomment-7800826240), [#57](https://github.com/mewhhaha/goose-surf/issues/57#issuecomment-7800827461)
 - SVG and canvas · [#60](https://github.com/mewhhaha/goose-surf/issues/60#issuecomment-7799973311), [#61](https://github.com/mewhhaha/goose-surf/issues/61#issuecomment-7799974094)
 - Storage, dialogs and Web IDL · [#34](https://github.com/mewhhaha/goose-surf/issues/34#issuecomment-7798108196), [#71](https://github.com/mewhhaha/goose-surf/issues/71#issuecomment-7797888116), [#79](https://github.com/mewhhaha/goose-surf/issues/79#issuecomment-7797888882)
-- JavaScript resource management · [#76](https://github.com/mewhhaha/goose-surf/issues/76#issuecomment-7803680949)
+- JavaScript · [#107](https://github.com/mewhhaha/goose-surf/issues/107#issuecomment-7803903689), [#76](https://github.com/mewhhaha/goose-surf/issues/76#issuecomment-7803680949)
 - WebAssembly and Intl · [#81](https://github.com/mewhhaha/goose-surf/issues/81#issuecomment-7797143995), [#84](https://github.com/mewhhaha/goose-surf/issues/84#issuecomment-7797145147), [#85](https://github.com/mewhhaha/goose-surf/issues/85#issuecomment-7796956404)
 - Workload performance · [#86](https://github.com/mewhhaha/goose-surf/issues/86#issuecomment-7798566526), [#87](https://github.com/mewhhaha/goose-surf/issues/87#issuecomment-7798567316), [#88](https://github.com/mewhhaha/goose-surf/issues/88#issuecomment-7797146123), [#89](https://github.com/mewhhaha/goose-surf/issues/89#issuecomment-7797146992)
 - Intersection observers · [#59](https://github.com/mewhhaha/goose-surf/issues/59#issuecomment-7801233806)
@@ -71,6 +70,35 @@ cannot be matched individually. In the [newer tree](https://github.com/mewhhaha/
 both the preceding engine and the updated one passed 2,575 of 2,587.
 Node 24.19.0 also failed the 12 RegExp scripts listed in
 [#107](https://github.com/mewhhaha/goose-surf/issues/107).
+
+### Unicode Sets and buffer assertions
+
+At [`be4b36d`](https://github.com/mewhhaha/goose-surf/commit/be4b36d6d2f4ed24d2d2afdac6344aef5f88fcf1),
+the standalone interpreter kept all **2,569 pinned passes**. Its newer
+selection improved from 2,575 to **2,579 of 2,587** by default. All four
+Unicode Sets files now pass. For example, the long s (`ſ`) folds to
+`s`, so `/[^\p{ASCII}]/iv.test("ſ")` returns false. The engine includes
+case equivalents before complementing, intersecting or subtracting sets.
+
+The [pinned grammar test](https://github.com/mewhhaha/scriptw/blob/feba3add9e5c6956027c5bf699adc8099688bf70/test262/vendor/test262/test/built-ins/RegExp/unicode_restricted_identity_escape_alpha.js)
+requires a syntax error for `\A`, `\z` and `\Z` in Unicode mode.
+The [newer test](https://github.com/mewhhaha/scriptw/blob/1f3cce9d55de0d0cc909190596214459f82c3b05/test262/vendor/test262/test/built-ins/RegExp/unicode_restricted_identity_escape_alpha.js)
+allows them. Eight files require these buffer assertions. Chromium 159
+and the default browser reject them. Both passed the same six of
+[14 focused files](regexp-checks.tsv), including the two quantifier
+checks. Both browser hosts passed all 327 feature checks.
+
+To run the newer selection with buffer assertions enabled, use
+
+```sh
+python3 tools/javascript-checks.py ../scriptw/test262/vendor/test262 --regexp-buffer-boundaries
+```
+
+This opt-in run passed **2,587 of 2,587**. The flag is available on
+`out/es` and on `out/ks-engine --regexp-buffer-boundaries out/assets`
+for direct page tests. The latter passed all 14 focused files. Legacy
+escapes outside Unicode mode still match their literal letters. Normal
+browser sessions use the pinned syntax.
 
 ## Rechecking 18 groups
 
