@@ -289,6 +289,55 @@ for (const pack of ['dense', 'normal']) for (const gap of [0, 4]) {
   </style><main><i></i><i style="grid-row:span 2"></i><aside></aside></main>`]);
 }
 
+// Independent stacks inherit the track sizes. A child tied to a line
+// affects that track only, while an automatic one can reach either edge.
+for (const axis of ['column', 'row']) {
+  const size = axis === 'column' ? 'width' : 'height';
+  const cross = axis === 'column' ? 'height' : 'width';
+  for (const gap of [0, 3]) {
+    for (const border of ['0', '2px', '2px 5px 5px 2px']) {
+      for (const start of ['auto', '1']) {
+        for (const tracks of ['30px 42px', 'min-content max-content', '1fr 2fr']) {
+          const label = ['inherited', axis, gap, border, start, tracks].join('/');
+          cases.push([label, `<!doctype html><style>
+            body {margin:0}
+            main, aside {display:grid-lanes; fit-tolerance:0; gap:${gap}px}
+            main {grid-template-${axis}s:${tracks}; width:max-content; background:#ccc}
+            aside {grid-template-${axis}s:subgrid; grid-${axis}:1/-1; border:solid; border-width:${border}; background:orange}
+            i {${size}:10px; ${cross}:10px; background:blue}
+            i:first-child {${size}:24px; ${cross}:26px; grid-${axis}:${start}; background:purple}
+            i:last-child {background:green}
+          </style><main><aside><i></i><i></i><i></i></aside></main>`]);
+        }
+      }
+    }
+  }
+}
+
+// A Grid Lanes container exposes resolved tracks on one axis only.
+// Compare empty and populated grids, including two competing templates.
+for (const axis of ['column', 'row']) {
+  const opposite = axis === 'column' ? 'row' : 'column';
+  for (const display of ['grid-lanes', 'inline-grid-lanes', 'grid']) {
+    for (const body of ['', '<i></i><i></i>']) {
+      for (const dir of ['', axis, opposite]) {
+        for (const template of ['', '22px 33px']) {
+          const label = [axis, display, body.length, dir, template].join('/');
+          cases.push([label, `<!doctype html><style>
+            body {margin:0}
+            main {
+              display:${display}; grid-lanes-direction:${dir};
+              grid-template-${axis}s:40px 50px; grid-template-${opposite}s:${template};
+              width:120px; height:120px
+            }
+            i {width:15px; height:15px; background:orange}
+          </style><main data-tracks="grid-template-${opposite}s">${body}</main>`]);
+        }
+      }
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   const r = el.getBoundingClientRect();
   const box = [r.x, r.y, r.width, r.height];

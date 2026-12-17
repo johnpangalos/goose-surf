@@ -672,7 +672,7 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
     else if fv.k == CV_STR { dense = true; by_col = es.strs[fv.s].len > 0 && es.units[es.strs[fv.s].start] as i64 == 'c'; }
     // Grid lanes fill across their track axis. With normal direction a
     // row template alone selects rows, which advance down each column.
-    var stack = lanes && sg.cs == 0 && sg.rs == 0;
+    var stack = false;
     var track_reverse = false;
     var fill_reverse = false;
     var natural_stack = true;
@@ -689,12 +689,17 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
             s.reverse_y = if by_col { track_reverse } else { fill_reverse };
         }
         let pack = style_kept_value(es, st, atom(es, "grid-lanes-pack"));
-        // A lane grid inheriting tracks needs the ordinary occupancy map.
-        // Its own subgrid children can still stack on independent lanes.
         dense = true;
         s.dense = pack.k == CV_STR && has_word(es, pack.s, W_DENSE, false);
-        for i in [X_GRID_TEMPLATE_ROWS, X_GRID_TEMPLATE_COLUMNS] {
-            if is_subgrid_kw(es, st, i) { stack = false; }
+        // A single inherited track cannot have competing stacks. Keep
+        // ordinary Grid occupancy there and under a two-axis Grid parent.
+        // Multiple inherited lanes share tracks but advance independently.
+        let inherited = sg.rs > 0 || sg.cs > 0;
+        if !inherited {
+            stack = !is_subgrid_kw(es, st, X_GRID_TEMPLATE_COLUMNS) && !is_subgrid_kw(es, st, X_GRID_TEMPLATE_ROWS);
+        } else if (by_col && sg.rs > 1 && sg.cs == 0) || (!by_col && sg.cs > 1 && sg.rs == 0) {
+            let outer = s_kw(es, es.boxes[es.boxes[b].parent].st, X_DISPLAY);
+            stack = outer == W_GRID_LANES || outer == W_INLINE_GRID_LANES;
         }
         var child = es.boxes[b].first;
         while child >= 0 {
@@ -709,8 +714,8 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
         }
         // Subgrids inherit spacing on the track axis only. The fill
         // axis has independent stacks, with no shared tracks to project.
-        s.fill_x = by_col && sg.cs == 0 && sg.rs == 0;
-        s.fill_y = !by_col && sg.cs == 0 && sg.rs == 0;
+        s.fill_x = by_col && (!inherited || stack);
+        s.fill_y = !by_col && (!inherited || stack);
         s.stack_cols = stack && (s.dense || natural_stack) && by_col;
         s.stack_rows = stack && (s.dense || natural_stack) && !by_col;
     }
@@ -975,26 +980,44 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, root_cga
                     kh = es.gt[qrt + o.r + o.rs - 1].pos + es.gt[qrt + o.r + o.rs - 1].base - es.gt[qrt + o.r].pos;
                 }
             }
-            if cross { o = GItem { box: o.box, c: o.r, r: o.c, cs: o.rs, rs: o.cs }; }
+            if cross { o = GItem { lane_axis: if o.lane_axis == 0 { 0 } else { 3 - o.lane_axis }, box: o.box, c: o.r, r: o.c, cs: o.rs, rs: o.cs }; }
             if cols && back_x { o.c = g.cs - o.c - o.cs; }
             if rows && back_y { o.r = g.rs - o.r - o.rs; }
             box_edges(es, o.box, 0.0);
             // Descendants follow the outer item's possible placements,
             // even when a grid line fixes their position within it.
-            var n = GItem { lane_axis: g.lane_axis, box: o.box, known_h: kh, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
+            // An automatic child may reach either edge, even if its
+            // subgrid is fixed. Include the inherited edge costs when
+            // sizing possible starts independently of the trial position.
+            let axis = if o.lane_axis == 1 && cols || o.lane_axis == 2 && rows { o.lane_axis } else { g.lane_axis };
+            var n = GItem { lane_axis: axis, box: o.box, known_h: kh, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
             n.ghost = 4 + (if cols { 0 } else { 2 }) + (if rows { 0 } else { 1 });
             // A horizontal island in a vertical flow keeps the boxes of
             // its descendants in screen axes until paint.
             if es.axis_box >= 0 && cross { n.ghost += 16; }
             if cols {
                 n.c = g.c + o.c; n.cs = o.cs;
-                n.xl = if o.c == 0 { g.xl + start } else { cg };
-                n.xr = if o.c + o.cs >= g.cs { g.xr + finish } else { cg };
+                n.xl = if o.c == 0 || o.lane_axis == 1 { g.xl + start } else { cg };
+                n.xr = if o.c + o.cs >= g.cs || o.lane_axis == 1 { g.xr + finish } else { cg };
             }
             if rows {
                 n.r = g.r + o.r; n.rs = o.rs;
-                n.yt = if o.r == 0 { g.yt + lb_mt(es, x) + lb_bt(es, x) + lb_pt(es, x) } else { rg };
-                n.yb = if o.r + o.rs >= g.rs { g.yb + lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x) } else { rg };
+                n.yt = if o.r == 0 || o.lane_axis == 2 { g.yt + lb_mt(es, x) + lb_bt(es, x) + lb_pt(es, x) } else { rg };
+                n.yb = if o.r + o.rs >= g.rs || o.lane_axis == 2 { g.yb + lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x) } else { rg };
+            }
+            // An automatic leaf can meet either outside edge, but
+            // cannot touch both at once unless it spans the subgrid.
+            // A nested subgrid instead passes both insets to its items.
+            if o.lane_axis != 0 {
+                let turn, _back_c, _back_r = sub_axes(es, o.box, s.owner);
+                if cols && o.lane_axis == 1 && o.cs < g.cs && !is_subgrid(es, o.box, turn) {
+                    n.xl = max(n.xl, n.xr);
+                    n.xr = cg;
+                }
+                if rows && o.lane_axis == 2 && o.rs < g.rs && !is_subgrid(es, o.box, !turn) {
+                    n.yt = max(n.yt, n.yb);
+                    n.yb = rg;
+                }
             }
             es.gi[j] = n;
         }
@@ -1799,6 +1822,11 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     let ge = es.gi.len;
     let nm = es.gn.len;
     grid_ghosts(es, s, s.gm, ge, nm, gap, rgap, gap, rgap);
+    // Row sizes can already be definite during intrinsic measurement.
+    // Orthogonal descendants use them to transfer an aspect ratio.
+    if s.sub.rs > 0 && s.sub.rt >= 0 {
+        let _height = sub_tracks(es, s.t0 + s.nc, s.nr, s.sub.rt);
+    }
     grid_measure(es, s, false, gap, rgap, ch);
     // In a definite-height grid the first estimate can miss percentage
     // heights in auto rows. Size those rows using the unconstrained columns
@@ -2088,10 +2116,15 @@ recursive fn grid_item_width(es: Es&, b: i64, c: i64, aw: f64, stacking: bool = 
 fn grid_fills(es: Es&, b: i64, c: i64) -> bool {
     return self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_LEFT) && !margin_auto(es, c, X_MARGIN_RIGHT);
 }
+// A nested subgrid that passes inherited rows on to its own children
+// needs the column measured with those rows, including ratio transfers.
+fn lane_wraps(s: GridS, g: GItem) -> bool {
+    return s.stack_cols && (s.sub.rs == 0 || g.hull & 2 == 0);
+}
 // Stretch uses the opening in the stack. For intrinsic wrapping
 // the whole inline size is available, independent of lane occupancy.
 fn grid_item_space(es: const Es&, s: GridS, g: GItem, cw: f64) -> f64 {
-    if s.stack_cols && cw >= 0.0 && !grid_fills(es, s.owner, g.box) { return cw; }
+    if lane_wraps(s, g) && cw >= 0.0 && !grid_fills(es, s.owner, g.box) { return cw; }
     return lane_width(es, s.t0, g.c, g.cs);
 }
 recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64, rgap: f64, cw: f64 = -1.0) {
@@ -2108,7 +2141,7 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
         let known = grid_known(es, s, g, rgap);
         let ih = es.ih;
         es.ih = known;
-        var w = grid_item_width(es, b, g.box, aw, s.stack_cols);
+        var w = grid_item_width(es, b, g.box, aw, lane_wraps(s, g));
         es.ih = ih;
         if g.cbase_col && g.xshim > 0.0 {
             let js = self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
@@ -2402,7 +2435,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             box_edges(es, g.box, aw);
             let ih = es.ih;
             es.ih = grid_known(es, s, g, rgap);
-            var w = grid_item_width(es, b, g.box, aw, s.stack_cols);
+            var w = grid_item_width(es, b, g.box, aw, lane_wraps(s, g));
             es.ih = ih;
             if g.cbase_col && g.xshim > 0.0 {
                 let js = self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
@@ -2825,6 +2858,9 @@ fn grid_abs_axis(es: Es&, st: i64, s: GridS, col: bool) -> f64, f64 {
 // with the names of the lines between them.
 fn grid_resolved(es: Es&, b: i64, rows: bool) -> i64 {
     let g = es.ginfo[bx_grid(es, b)];
+    // Stacking levels are internal placement information. Only the
+    // track axis exposes a resolved track list on a Grid Lanes box.
+    if (rows && g.fill_y) || (!rows && g.fill_x) { return A_EMPTY; }
     let st = es.boxes[b].st;
     let nm = es.gn.len;
     let t0 = es.gt.len;
