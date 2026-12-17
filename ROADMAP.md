@@ -2133,6 +2133,27 @@ and reduced the sum of absolute grayscale differences against Chromium.
 The `cssPaper` feature check covers direct and streamed output, CSS variables in
 print rules, fixed paper and recovery after invalid margins.
 
+#### Fragmentation across printed sheets
+
+At `d42676a`, Goose passed **70 of 70** pinned CSS Break print cases,
+up from 41 at `334f22f`. Chromium 159 passed 60. Each browser prints
+the fixture and its reference separately. The [case list](docs/fragmentation-print.tsv)
+records all 68 expected matches and both expected differences.
+Thirteen files also appear in the screen selection.
+
+The 29 gains cover 18 flex layouts, four tables, four vertical layouts,
+a grid, a float and a block inside an inline. Both Goose and Chromium
+passed [eight independent content checks](docs/issue-review.md#print-fragmentation).
+Goose kept all **177/180** passes in the separate CSS Page suite below.
+Chromium also missed the three remaining references.
+
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
+The [separate column tests](docs/column-fragmentation.tsv) include 91
+flex cases that Chromium passed and Goose missed at `3afb32a`. Reusing
+visual line order for column breaks is the next focused experiment.
+Spanning grid items and wrapped flex columns need a way to track
+where each item resumes across multiple fragments.
+
 #### Named pages and paper sizes
 
 The [page rule check](test/page-rules.mjs) prints 80 additional pairs from
@@ -3557,9 +3578,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `334f22f` the scripted 500-row page took **40.32 ms** and
-**24.29 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement. Kitesurf was fastest on mixed shapes. See the [complete table](docs/benchmarks.md#chart-data)
+At `d42676a` the scripted 500-row page took **15.89 ms** and
+**24.44 MiB** of browser-tree PSS. Goose Surf was fastest on **21 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on the record filter and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -3984,15 +4005,14 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `334f22f` was measured on 2026-12-17.
-Chromium and Kitesurf use saved results from 2026-12-17 (`776df40`).
-The median one-minute system load before each task was 26.6 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
+We tested Goose Surf `d42676a`, Chromium 159 and Kitesurf on one shared
+Linux machine on 2026-12-17, rotating browser order between trials.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.00 | 20.86 ms | 5.80 ms | 29.85 MiB |
-| Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
-| Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
+| Goose Surf | 179 | 60.04 | 18.41 ms | 4.18 ms | 29.32 MiB |
+| Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
+| Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
 <!-- /benchmarks:live -->
 
@@ -4026,16 +4046,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `334f22f` includes the engine, native host,
+for each browser. Goose Surf `d42676a` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.72 | 280.23 | 272.49 |
-| With libraries linked to the executables | 32.85 | 298.49 | 275.45 |
-| With service libraries too | 104.34 | 298.49 | 275.45 |
+| Browser runtime | 13.73 | 280.23 | 272.49 |
+| With libraries linked to the executables | 32.87 | 298.49 | 275.45 |
+| With service libraries too | 104.35 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

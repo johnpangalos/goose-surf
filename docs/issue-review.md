@@ -1420,6 +1420,62 @@ The medians differ by less than 0.1 ms in each pair of builds, and
 neither build was consistently faster. The difference between the
 two earlier runs was much larger than the effect we could measure here.
 
+### Print fragmentation
+
+The [70 print cases](fragmentation-print.tsv) for
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) cover every
+`*-print.html` file under the pinned `css/css-break` directory. The last
+three page-count columns give fixture sheets / reference sheets. We
+compare 96 dpi rasters within each browser, including both selected
+pages of the zero-height break case. A pass on a mismatch case means
+the output differed from the blank reference.
+
+| Check | Goose `334f22f` | Goose `d42676a` | Chromium 159 |
+|---|---:|---:|---:|
+| Exact matches | 39/68 | 68/68 | 58/68 |
+| Expected differences | 2/2 | 2/2 | 2/2 |
+| Independent text and color checks | 1/8 | 8/8 | 8/8 |
+
+The first 18 gains came from using the visual order of flex lines and
+items, including reversed layouts. A forced break on the last item can
+move the entire line. Grid rows, a float with a large bottom margin and
+three table cases brought the total to 64. Row breaks use the heights
+after the table has allocated space to cells that span rows.
+
+The remaining six cover a block inside an inline, a repeated footer
+and four vertical layouts. The footer check extracts all four sheets
+and verifies the row text, fixed text and footer on each. The vertical
+checks sample the starting border and the continuation on later sheets.
+Only explicitly sized oversized blocks are sliced across sheets.
+Auto-sized containers let their children choose breaks. Slicing those
+containers too lost six CSS Page passes in an intermediate build.
+
+All 41 previously passing fixtures kept identical page rasters. Two
+reference PDFs changed at the first page edge. Clipping the overflow
+of `block-002-wm-vlr` and `block-002-wm-vrl` changed 480 pixels each.
+The sums of absolute RGB channel differences against Chromium fell
+from 195,422 to 12,542 and from 193,828 to 10,948 respectively.
+Both later sheets stayed identical to their previous Goose output.
+
+The [CSS Page checks](print-page-checks.tsv) kept every outcome at
+177/180 and passed 11/11 independent checks. The [three remaining pairs](../ROADMAP.md#page-boxes-and-fixed-content)
+also failed in Chromium. All 121 CSS Break and 337 CSS Page PDFs passed
+`qpdf --check`. The [original print check](../test/print-checks.mjs)
+kept 15 exact matches and one expected difference. Its selection overlaps
+these checks. Both hosts passed 332 feature checks. The six Playwright
+and Puppeteer examples, 28 layout suites and 618 retained frames passed.
+
+With the test dependencies and pinned checkouts configured, set
+`CHROMIUM` to the Chromium 159 executable. Each run prints its own
+output directory. Use that directory in the following content check.
+
+```sh
+VERIFY_MANIFEST=1 KS_HOST=out/ks-serve node test/page-rules.mjs --breaks
+node test/print-content.mjs out/page-rules-BREAKS_RUN --breaks
+VERIFY_MANIFEST=1 KS_HOST=out/ks-serve node test/page-rules.mjs --all
+node test/print-content.mjs out/page-rules-PAGE_RUN
+```
+
 ### Regression checks for the Grid changes
 
 At `d5fb46e` the Node host passed 2,764 of 2,808 screen files.
