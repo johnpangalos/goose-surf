@@ -15,8 +15,8 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 39 issues, including six filed since the initial
-count (#105 through #110). There are 45 open including the roadmap.
+The review closed 40 issues, including six filed since the initial
+count (#105 through #110). There are 44 open including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -34,6 +34,7 @@ Each link below opens the issue comment with the evidence used to close it.
 - HTTP connection reuse · [#110](https://github.com/mewhhaha/goose-surf/issues/110#issuecomment-7811732645)
 - HTTP headers and status · [#25](https://github.com/mewhhaha/goose-surf/issues/25#issuecomment-7811231918), [#26](https://github.com/mewhhaha/goose-surf/issues/26#issuecomment-7811233055)
 - URLs and WebSockets · [#35](https://github.com/mewhhaha/goose-surf/issues/35#issuecomment-7811234296)
+- Uploads and cancellation · [#29](https://github.com/mewhhaha/goose-surf/issues/29#issuecomment-7812420976)
 - Worker requests · [#24](https://github.com/mewhhaha/goose-surf/issues/24#issuecomment-7810433375)
 - Cache API · [#109](https://github.com/mewhhaha/goose-surf/issues/109#issuecomment-7810432048)
 - HTTP cache · [#30](https://github.com/mewhhaha/goose-surf/issues/30#issuecomment-7809828887)
