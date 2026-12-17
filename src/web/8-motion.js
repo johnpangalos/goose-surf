@@ -1116,6 +1116,17 @@ const mixed = (prop, a, b, p) => {
     if (a === '-Infinitypx') return '-3.35544e+07px';
     return a;
   }
+  // Anchor distances depend on the current containing block and tree
+  // scope. Keep both queries live until layout resolves the length.
+  if ((a.includes('anchor(') || b.includes('anchor(') || a.includes('anchor-size(') || b.includes('anchor-size(')) &&
+      /^(?:top|right|bottom|left|inset-(?:block|inline)-(?:start|end)|(?:min-|max-)?(?:width|height|inline-size|block-size)|margin-(?:top|right|bottom|left))$/.test(prop)) {
+    const length = v => /^(?:anchor(?:-size)?|calc|min|max|clamp)\(/.test(v) || lengthParts(v);
+    if (length(a) && length(b)) {
+      if (p === 0) return a;
+      if (p === 1) return b;
+      return `calc(${1 - p} * ${a} + ${p} * ${b})`;
+    }
+  }
   if (prop === 'font-style') { const deg = t => (t === 'normal' ? 0 : t === 'oblique' ? 14 : /^oblique (-?[\d.]+)deg$/.test(t) ? parseFloat(t.slice(8)) : null), x = deg(a), y = deg(b); return x === null || y === null ? null : `oblique ${round(x + (y - x) * p, 6)}deg`; }
   if (prop === 'font-palette') {
     if (p <= 0) return a;

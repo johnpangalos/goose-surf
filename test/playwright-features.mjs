@@ -5955,6 +5955,64 @@ T.positionedInsets = async ({page}) => {
   ]);
 };
 
+T.anchorInvalidation = async ({page}) => {
+  // A shadow stylesheet positions both its host and the light DOM child.
+  // Compare CSSOM edits to the same rules in a newly parsed document.
+  const rule = left => `@position-try --fit { left: ${left}px }`;
+  const markup = (left, inner) => `<!doctype html><style>
+    body { margin: 0 }
+    #host { width: 200px; height: 100px }
+    #probe { position: absolute; left: anchor(--target right, 37px) }
+  </style><div id="host"><template shadowrootmode="open"><style>
+    :host, ::slotted(div) { position: absolute; left: 99999px; position-try-fallbacks: --fit }
+    i { display: block; width: 30px; anchor-name: --target }
+    ${left ? rule(left) : ''}
+  </style><slot></slot>${inner ? '<i></i>' : ''}</template><div></div></div><div id="probe"></div>`;
+  const read = () => page.evaluate(() => {
+    const host = document.querySelector('#host');
+    return [host.offsetLeft, host.firstElementChild.offsetLeft, document.querySelector('#probe').offsetLeft];
+  });
+  const states = [[0,false], [50,true], [90,false], [0,true]];
+  await page.setContent(markup(...states[0]));
+  const incremental = [await read()];
+  for (const [left, inner] of states.slice(1)) {
+    await page.evaluate(({css,inner}) => {
+      const root = document.querySelector('#host').shadowRoot;
+      const sheet = root.styleSheets[0];
+      if (sheet.cssRules.length > 2) sheet.deleteRule(2);
+      if (css) sheet.insertRule(css,2);
+      if (inner) root.append(document.createElement('i'));
+      else root.querySelector('i').remove();
+    }, {css:left ? rule(left) : '',inner});
+    incremental.push(await read());
+  }
+  for (const [index,[left,inner]] of states.entries()) {
+    await page.setContent(markup(left,inner));
+    const fresh = await read();
+    assert.deepEqual(fresh, [left || 99999, left || 99999, 37]);
+    assert.deepEqual(incremental[index], fresh);
+  }
+  // Sampling a paused effect must drop an unresolved anchor to auto
+  // even when an underlying rule sets a nonzero inset.
+  const scene = anchor => `<!doctype html><style>
+    body { margin: 0 }
+    #target { position: absolute; top: 60px; height: 20px; anchor-name:${anchor} }
+    #probe { position: absolute; top: 42px; animation: sample 1s linear paused both }
+    @keyframes sample { from {top: anchor(--target top)} to {top: anchor(--target bottom)} }
+  </style><div id="target"></div><div id="probe"></div>`;
+  const sample = time => page.evaluate(ms => {
+    const probe = document.querySelector('#probe');
+    probe.getAnimations()[0].currentTime = ms;
+    return probe.offsetTop;
+  }, time);
+  await page.setContent(scene('none'));
+  for (const name of ['none','--target','none']) {
+    await page.evaluate(n => { document.querySelector('#target').style.anchorName = n; }, name);
+    const positions = [await sample(0), await sample(500), await sample(1000)];
+    assert.deepEqual(positions, name === 'none' ? [0,0,0] : [60,70,80]);
+  }
+};
+
 T.cssConditions = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     section { --size: 2em; font-size: 15px }
@@ -7979,6 +8037,48 @@ T.smoothScrolling = async ({page}) => {
     return [initial,intermediate,results.map(r => r.interrupted),events,a.scrollTop,b.scrollTop];
   }),[0,true,[true,true,false,false],[900],900,40]);
 };
+T.stickyOffsets = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 }
+    #scroller { width:220px; height:180px; overflow:auto; scroll-padding: 7px 0 0 11px }
+    #stage { position:relative; width:900px; height:850px; padding: 41px 0 0 59px }
+    #bar { position:sticky; left:15px; top:12px; width:60px; height:35px }
+    #target { position:absolute; left:420px; top:490px; height:40px; width:60px }
+  </style><div id="scroller"><div id="stage">
+    <div id="bar"><button>Focus</button></div><div id="target"></div>
+  </div></div>`);
+  const result = await page.evaluate(() => {
+    const s = document.querySelector('#scroller');
+    const bar = document.querySelector('#bar');
+    const target = document.querySelector('#target');
+    const sample = () => {
+      const r = bar.getBoundingClientRect();
+      return [s.scrollLeft,s.scrollTop,r.left,r.top];
+    };
+    const seen = [sample()];
+    s.scrollTo(79,20);
+    seen.push(sample());
+    s.scrollTo(30,60);
+    seen.push(sample());
+    target.scrollIntoView({block:'start',inline:'start'});
+    seen.push(sample());
+    bar.querySelector('button').focus();
+    seen.push(sample());
+    target.scrollIntoView({block:'nearest',inline:'nearest'});
+    seen.push(sample());
+    s.scrollTo(0,0);
+    seen.push(sample());
+    return seen;
+  });
+  // The target starts at (420,490). Apply the padding once. Neither
+  // focusing the stuck button nor revealing the visible target moves it.
+  const aligned = [409,483,15,12];
+  assert.deepEqual(result, [
+    [0,0,59,41], [79,20,15,21], [30,60,29,12],
+    aligned, aligned, aligned, [0,0,59,41]
+  ]);
+};
+
 T.scrolling = async ({ page }) => {
   await page.goto(base + '/tall');
   await page.click('#b');

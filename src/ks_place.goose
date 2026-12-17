@@ -1089,23 +1089,28 @@ fn anchor_scope_matches(es: Es&, val: i64, name: i64) -> bool {
     es.vt.resize(mark);
     return hit;
 }
-fn anchor_scope_owner(es: Es&, node: i64, name: i64) -> i64 {
+// Scope names belong to the stylesheet tree, but boxes inherit through
+// slots. A scope from ::part or ::slotted can come from a different tree.
+fn anchor_scope_owner(es: Es&, node: i64, name: i64, root: i64) -> i64 {
     let as_atom = atom(es, "anchor-scope");
     var p = node;
     while p >= 0 {
         if es.nodes[p].kind == NK_ELEMENT && es.nodes[p].style >= 0 {
             let vi, _o = style_kept(es, es.cvars[..], es.styles[..], es.nodes[p].style, [as_atom], false, false);
-            if vi >= 0 && es.cvars[vi].val >= 0 && anchor_scope_matches(es, es.cvars[vi].val, name) { return p; }
+            if vi >= 0 && es.cvars[vi].val >= 0 {
+                let scope = if es.cvars[vi].scope >= 0 { es.cvars[vi].scope as i64 } else { node_root(es, p) };
+                if scope == root && anchor_scope_matches(es, es.cvars[vi].val, name) { return p; }
+            }
         }
-        p = es.nodes[p].parent;
+        p = flat_up(es, p);
     }
     return -1;
 }
-fn anchor_default_name(es: Es&, st: i64) -> i64 {
-    if st < 0 { return -1; }
+fn anchor_default_name(es: Es&, st: i64) -> i64, i64 {
+    if st < 0 { return -1, -1; }
     let pa = atom(es, "position-anchor");
     let vi, _o = style_kept(es, es.cvars[..], es.styles[..], st, [pa], false, false);
-    if vi < 0 || es.cvars[vi].val < 0 { return -1; }
+    if vi < 0 || es.cvars[vi].val < 0 { return -1, -1; }
     let s = es.strs[es.cvars[vi].val];
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
@@ -1114,7 +1119,7 @@ fn anchor_default_name(es: Es&, st: i64) -> i64 {
         res = es.vt[mark].s;
     }
     es.vt.resize(mark);
-    return res;
+    return res, es.cvars[vi].scope;
 }
 fn anchor_box_cb(es: const Es&, b: i64) -> i64 {
     let out_ = es.boxes[b].out;
@@ -1159,7 +1164,7 @@ fn anchor_acceptable(es: const Es&, i: i64, c: i64, cb: i64) -> bool {
 fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 {
     if name < 0 { return -1; }
     let aname = atom(es, "anchor-name");
-    let qscope = if es.boxes[c].node >= 0 { anchor_scope_owner(es, es.boxes[c].node, name) } else { -1 };
+    let qscope = if es.boxes[c].node >= 0 { anchor_scope_owner(es, es.boxes[c].node, name, query_root) } else { -1 };
     var best: i64 = -1;
     // Last acceptable anchor in tree order wins.
     for i in 0..es.boxes.len {
@@ -1170,7 +1175,7 @@ fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 
         if !anchor_has_name(es, es.cvars[vi].val, name) { continue; }
         let aroot = if es.cvars[vi].scope >= 0 { es.cvars[vi].scope as i64 } else { node_root(es, bx.node) };
         if !anchor_scope_visible(es, aroot, query_root) { continue; }
-        if anchor_scope_owner(es, bx.node, name) != qscope { continue; }
+        if anchor_scope_owner(es, bx.node, name, aroot) != qscope { continue; }
         if !anchor_acceptable(es, i, c, cb) { continue; }
         best = i;
     }
@@ -1256,7 +1261,12 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
             else { bad = true; }
         }
         es.vt.resize(mark);
-        if aname < 0 { aname = anchor_default_name(es, st); }
+        var declaration_root: i64 = -1;
+        if aname < 0 {
+            let def, root = anchor_default_name(es, st);
+            aname = def;
+            declaration_root = root;
+        }
         let is_inset = prop >= X_TOP && prop <= X_LEFT;
         let is_size = prop >= X_WIDTH && prop <= X_MAX_HEIGHT;
         let is_margin = prop >= X_MARGIN_TOP && prop <= X_MARGIN_LEFT;
@@ -1265,7 +1275,7 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
         if kind == 1 && !is_inset { return false; }
         if kind == 2 && !is_inset && !is_size && !is_margin { return false; }
         if !bad && aname >= 0 {
-            let qroot = if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
+            let qroot = if declaration_root >= 0 { declaration_root } else if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
             let ab = anchor_find_box(es, c, aname, qroot, cb);
             if ab >= 0 {
                 let ax = es.boxes[ab];
@@ -1565,8 +1575,8 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let ay = abs_axis(es, st, cst, false);
     let js = ax.how;
     let al = ay.how;
-    let def_aname = anchor_default_name(es, st);
-    let qroot_def = if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
+    let def_aname, def_root = anchor_default_name(es, st);
+    let qroot_def = if def_root >= 0 { def_root } else if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
     let def_ab = if def_aname >= 0 { anchor_find_box(es, c, def_aname, qroot_def, kcb) } else { -1 };
     let pa_vi, _pao = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "position-area")], false, false);
     let has_pa = pa_vi >= 0 && es.cvars[pa_vi].val >= 0 && !str_eq_ascii(es, es.cvars[pa_vi].val, "none");
