@@ -1,4 +1,4 @@
-path	7e7cb4f native	09a7f14 native	Chromium 159	tracker
+path	09a7f14 native	464591e native	Chromium 159	tracker
 /css/css-ruby/abs-in-ruby-base-container.html	PASS	PASS	PASS	-
 /css/css-ruby/abs-in-ruby-base.html	PASS	PASS	PASS	-
 /css/css-ruby/abs-in-ruby-container.html	PASS	PASS	PASS	-
@@ -49,7 +49,7 @@ path	7e7cb4f native	09a7f14 native	Chromium 159	tracker
 /css/css-ruby/ruby-align-002.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-align-002a.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-align-space-around.html	FAIL	FAIL	FAIL	#46
-/css/css-ruby/ruby-annotation-pairing-001.html	FAIL	PASS	FAIL	-
+/css/css-ruby/ruby-annotation-pairing-001.html	PASS	PASS	FAIL	-
 /css/css-ruby/ruby-annotation-with-margin.html	FAIL	FAIL	FAIL	#46
 /css/css-ruby/ruby-autohide-001.html	PASS	PASS	FAIL	-
 /css/css-ruby/ruby-autohide-002.html	PASS	PASS	FAIL	-
@@ -83,9 +83,9 @@ path	7e7cb4f native	09a7f14 native	Chromium 159	tracker
 /css/css-ruby/ruby-inlinize-blocks-004.html	PASS	PASS	FAIL	-
 /css/css-ruby/ruby-inlinize-blocks-005.html	PASS	PASS	FAIL	-
 /css/css-ruby/ruby-inlinize-recursive-simple.html	FAIL	FAIL	FAIL	#46
-/css/css-ruby/ruby-intra-level-whitespace-001.html	FAIL	PASS	FAIL	-
+/css/css-ruby/ruby-intra-level-whitespace-001.html	PASS	PASS	FAIL	-
 /css/css-ruby/ruby-intra-level-whitespace-002.html	PASS	PASS	PASS	-
-/css/css-ruby/ruby-intra-level-whitespace-003.html	FAIL	PASS	FAIL	-
+/css/css-ruby/ruby-intra-level-whitespace-003.html	PASS	PASS	FAIL	-
 /css/css-ruby/ruby-intrinsic-isize-001.html	FAIL	FAIL	FAIL	#46
 /css/css-ruby/ruby-intrinsic-isize-002.html	PASS	PASS	FAIL	-
 /css/css-ruby/ruby-intrinsic-isize-003.html	FAIL	FAIL	FAIL	#46
@@ -101,7 +101,7 @@ path	7e7cb4f native	09a7f14 native	Chromium 159	tracker
 /css/css-ruby/ruby-line-breaking-001.html	FAIL	FAIL	FAIL	#46
 /css/css-ruby/ruby-line-breaking-002.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-line-breaking-003.html	PASS	PASS	PASS	-
-/css/css-ruby/ruby-no-transform.html	FAIL	PASS	PASS	-
+/css/css-ruby/ruby-no-transform.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-overhang-dynamic.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-overhang-no-overlap.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-overhang-none.html	PASS	PASS	PASS	-
@@ -147,7 +147,7 @@ path	7e7cb4f native	09a7f14 native	Chromium 159	tracker
 /css/css-ruby/ruby-position.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-reflow-001-opaqueruby.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-reflow-001-transparentruby.html	PASS	PASS	PASS	-
-/css/css-ruby/ruby-span-001.html	FAIL	PASS	PASS	-
+/css/css-ruby/ruby-span-001.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-tab-in-base-001.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-tab-in-base-002.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-tab-in-base-003.html	PASS	PASS	PASS	-

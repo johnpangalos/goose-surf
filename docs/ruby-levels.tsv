@@ -1,0 +1,33 @@
+base	case	goose.blockY	goose.blockHeight	goose.outerY	goose.outerHeight	goose.innerY	goose.innerHeight	goose.innerTextY	goose.innerTextHeight	goose.outerTextY	goose.outerTextHeight	chromium.blockY	chromium.blockHeight	chromium.outerY	chromium.outerHeight	chromium.innerY	chromium.innerHeight	chromium.innerTextY	chromium.innerTextHeight	chromium.outerTextY	chromium.outerTextHeight
+over/over	initial	0	51	26	25	26	25	13	13	0	13	0	51	26	25	26	25	13	13	0	13
+over/over	margin-top:8px	8	43	18	25	18	25	5	13	-8	13	8	43	18	25	18	25	5	13	-8	13
+over/over	margin-top:30px	30	25	0	25	0	25	-13	13	-26	13	30	25	0	25	0	25	-13	13	-26	13
+over/over	padding-top:8px	0	51	26	25	26	25	13	13	0	13	0	51	26	25	26	25	13	13	0	13
+over/over	border-top:3px solid	0	54	29	25	29	25	16	13	3	13	0	54	29	25	29	25	16	13	3	13
+over/over	margin-top:30px;display:flow-root	30	51	26	25	26	25	13	13	0	13	30	51	26	25	26	25	13	13	0	13
+over/over	margin-top:30px;overflow:hidden;padding-top:8px	30	51	26	25	26	25	13	13	0	13	30	51	26	25	26	25	13	13	0	13
+over/over	second line	0	76	51	25	51	25	38	13	25	13	0	76	51	25	51	25	38	13	25	13
+over/under	initial	0	51	13	25	13	25	38	13	0	13	0	51	13	25	13	25	38	13	0	13
+over/under	margin-top:8px	8	43	5	25	5	25	30	13	-8	13	8	43	5	25	5	25	30	13	-8	13
+over/under	margin-top:30px	30	38	0	25	0	25	25	13	-13	13	30	38	0	25	0	25	25	13	-13	13
+over/under	padding-top:8px	0	51	13	25	13	25	38	13	0	13	0	51	13	25	13	25	38	13	0	13
+over/under	border-top:3px solid	0	54	16	25	16	25	41	13	3	13	0	54	16	25	16	25	41	13	3	13
+over/under	margin-top:30px;display:flow-root	30	51	13	25	13	25	38	13	0	13	30	51	13	25	13	25	38	13	0	13
+over/under	margin-top:30px;overflow:hidden;padding-top:8px	30	51	13	25	13	25	38	13	0	13	30	51	13	25	13	25	38	13	0	13
+over/under	second line	0	76	38	25	38	25	63	13	25	13	0	76	38	25	38	25	63	13	25	13
+under/over	initial	0	51	13	25	13	25	0	13	38	13	0	51	13	25	13	25	0	13	38	13
+under/over	margin-top:8px	8	43	5	25	5	25	-8	13	30	13	8	43	5	25	5	25	-8	13	30	13
+under/over	margin-top:30px	30	38	0	25	0	25	-13	13	25	13	30	38	0	25	0	25	-13	13	25	13
+under/over	padding-top:8px	0	51	13	25	13	25	0	13	38	13	0	51	13	25	13	25	0	13	38	13
+under/over	border-top:3px solid	0	54	16	25	16	25	3	13	41	13	0	54	16	25	16	25	3	13	41	13
+under/over	margin-top:30px;display:flow-root	30	51	13	25	13	25	0	13	38	13	30	51	13	25	13	25	0	13	38	13
+under/over	margin-top:30px;overflow:hidden;padding-top:8px	30	51	13	25	13	25	0	13	38	13	30	51	13	25	13	25	0	13	38	13
+under/over	second line	0	76	38	25	38	25	25	13	63	13	0	76	38	25	38	25	25	13	63	13
+under/under	initial	0	51	0	25	0	25	25	13	38	13	0	51	0	25	0	25	25	13	38	13
+under/under	margin-top:8px	8	51	0	25	0	25	25	13	38	13	8	51	0	25	0	25	25	13	38	13
+under/under	margin-top:30px	30	51	0	25	0	25	25	13	38	13	30	51	0	25	0	25	25	13	38	13
+under/under	padding-top:8px	0	59	8	25	8	25	33	13	46	13	0	59	8	25	8	25	33	13	46	13
+under/under	border-top:3px solid	0	54	3	25	3	25	28	13	41	13	0	54	3	25	3	25	28	13	41	13
+under/under	margin-top:30px;display:flow-root	30	51	0	25	0	25	25	13	38	13	30	51	0	25	0	25	25	13	38	13
+under/under	margin-top:30px;overflow:hidden;padding-top:8px	30	59	8	25	8	25	33	13	46	13	30	59	8	25	8	25	33	13	46	13
+under/under	second line	0	76	25	25	25	25	50	13	63	13	0	76	25	25	25	25	50	13	63	13
