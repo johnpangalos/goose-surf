@@ -16,6 +16,16 @@ const cases=[
   ['successful checkbox, radio, and select controls',
     '<form><input type="checkbox" name="opt" checked><input type="checkbox" name="ignored"><input type="radio" name="r" value="first"><input type="radio" name="r" value="second" checked><select name="s" multiple><option selected>A</option><optgroup disabled><option selected>B</option></optgroup><option value="c" selected>C</option></select></form>',
     read],
+  ['a focused list box keeps selection colors over important author styles',
+    '<style>option{color:blue!important;background:green!important}</style>'+
+    '<select multiple><option selected>A</option><option selected disabled>B</option></select>',
+    `(()=>{const s=document.querySelector('select');
+      const colors=()=>Array.from(s.options,o=>[getComputedStyle(o).color,getComputedStyle(o).backgroundColor]);
+      const before=colors();s.focus();return [before,colors()];})()`],
+  ['option group text becomes visible outside a list box',
+    '<select multiple><optgroup label="group">visible when detached</optgroup></select>',
+    `(()=>{const g=document.querySelector('optgroup');document.getElementById('box').appendChild(g);
+      g.style.width='max-content';return g.getBoundingClientRect().width>0;})()`],
   ['hidden charset and empty file',
     '<form><input type="hidden" name="_charset_" value="bad"><input type="file" name="attachment"></form>',read],
   ['direction of an auto-direction input',
@@ -112,5 +122,5 @@ try {
   }
   assert.deepEqual(mismatches,[]);
   assert.equal(page.url(),url,'Reference left the trusted fixture');
-  console.log(`Matched Chromium for ${cases.length} offline form-entry and submission cases`);
+  console.log(`Matched Chromium for ${cases.length} offline form control and submission cases`);
 } finally { await browser.close(); }

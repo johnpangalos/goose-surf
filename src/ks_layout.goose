@@ -799,7 +799,7 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     let d = es.nodes[c];
     if is_text(d.kind) {
         // List boxes render their options, not the intervening text.
-        if pb >= 0 && !is_el(es, d.parent, A_SELECT) && !is_el(es, d.parent, A_OPTGROUP) {
+        if pb >= 0 && !is_el(es, d.parent, A_SELECT) && !(is_el(es, d.parent, A_OPTGROUP) && in_select(es, d.parent)) {
             text_box(es, pb, c, pst, d.data);
         }
         return;

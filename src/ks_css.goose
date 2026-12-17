@@ -127,7 +127,16 @@ fn ua_css(b: u8[>..]&) {
     b.append("textarea[wrap=off i]{white-space:pre;overflow-wrap:normal}\n");
     b.append("select{box-sizing:border-box;border:1px solid #767676;background-color:buttonface;border-radius:0;white-space:pre}option,optgroup{white-space:nowrap}option{font-weight:normal;padding:0 2px 1px;min-height:1.2em}\n");
     b.append("select:disabled{border-color:rgba(118,118,118,.3)}option:disabled,optgroup:disabled{color:graytext}optgroup{font-weight:bolder}optgroup option{padding-left:20px}select hr{margin:.5em 0 0;border:0}\n");
-    b.append("select:is([size],[multiple]) option{min-height:calc(1.2em + 1px)}select:is([size],[multiple]) option:checked{background-color:#cecece;color:#101010}select:is([size],[multiple]):focus option:checked{background-color:#1967d2;color:#fff}select:disabled:is([size],[multiple]) option:checked{color:graytext}\n");
+    b.append("select:is([size],[multiple]) option{min-height:calc(1.2em + 1px)}\n");
+    // A focused list box keeps the selected foreground and background
+    // even when an author sets important colors on the option.
+    let list_box = "select:is([multiple],[size]:not([size='1'],[size='0'],[size='']))";
+    b.append(list_box); b.append(" option:checked{background-color:#cecece;color:#101010}\n");
+    b.append(list_box); b.append(" option:checked:disabled,");
+    b.append(list_box); b.append(":disabled option:checked{color:graytext}\n");
+    b.append(list_box); b.append(":focus option:checked{background-color:#1967d2!important;color:#fff!important}\n");
+    b.append(list_box); b.append(":focus option:checked:disabled,");
+    b.append(list_box); b.append(":focus:disabled option:checked{background-color:#c8c8c8!important}\n");
     b.append("button,input[type=submit i],input[type=button i],input[type=reset i]{padding:1px 6px;border:2px outset buttonborder;background-color:buttonface;color:buttontext;text-align:center;box-sizing:border-box;cursor:default}\n");
     b.append("input[type=checkbox i],input[type=radio i]{margin:3px 3px 3px 4px;padding:0;border:0;box-sizing:border-box;background-color:transparent;cursor:default}\n");
     b.append("input[type=radio i]{margin:3px 3px 0 5px}\n");
