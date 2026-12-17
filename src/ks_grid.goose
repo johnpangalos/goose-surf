@@ -297,7 +297,12 @@ recursive fn lane_contribution(es: Es&, b: i64, rows: bool, gap: f64, size: f64)
             if rows {
                 var h = height_prop(es, c, X_HEIGHT, -1.0);
                 if h < 0.0 {
+                    // A percentage image height depends on the eventual
+                    // row. The container height would size one full row.
+                    let ih = es.ih;
+                    es.ih = -1.0;
                     let w = fit_width(es, c, -1.0, GT_INF);
+                    es.ih = ih;
                     lay(es, c, w, -1.0, -1.0);
                     h = es.boxes[c].h;
                 }
@@ -2399,7 +2404,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     if sr { es.gt_total = sub_tracks(es, rt, s.nr, s.sub.rt); }
     else if room < 0.0 {
         var total = track_positions(es, rt, s.nr, -1.0, W_NORMAL, false);
-        let mh = min_content_height(es, b);
+        let mh = min_content_height(es, b, bx_lc(es, b));
         if mh > total { track_size(es, rt, s.nr, gm, true, mh, rgap, grid_stretches(ac), 0); room = mh; }
         // percentages and fractional flex rows count from the height there is now
         var has_fr = false;
@@ -2690,6 +2695,9 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     es.ginfo.push(GInfo { track_w: track_w, track_h: track_h, lane_breaks: planned, fill_x: s.fill_x, fill_y: s.fill_y, reverse_x: s.reverse_x, reverse_y: s.reverse_y, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
     bx_set_grid(es, b, es.ginfo.len - 1);
     grid_close(es, s);
+    // Empty row lanes still expose their tracks and scrollable overflow.
+    // Without an item they have no intrinsic block-size contribution.
+    if s.fill_x && gm == ge && ch < 0.0 && !sr { return 0.0; }
     return total;
 }
 // Are there percentages in a track list?

@@ -338,7 +338,32 @@ for (const axis of ['column', 'row']) {
   }
 }
 
+// Empty row lanes expose the same repeated tracks as populated lanes.
+// Their intrinsic height can be smaller, even after the parent resizes.
+for (const display of ['grid-lanes', 'inline-grid-lanes', 'grid']) {
+  for (const minimum of ['60%', '60px', '90%', '125px']) {
+    for (const initial of [0, 100]) {
+      for (const content of ['', '<i></i>']) {
+        const label = ['repeat', display, minimum, initial, content.length].join('/');
+        cases.push([label, `<!doctype html><style>
+          body {margin:0}
+          div {height:${initial}px}
+          main {
+            display:${display}; width:100px; min-height:${minimum};
+            grid-template-rows:repeat(auto-fill,50px); background:lime
+          }
+          i {height:5px; width:10px}
+        </style><div><main data-resize data-tracks="grid-template-rows">${content}</main></div>`]);
+      }
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
+  if (el.hasAttribute('data-resize')) {
+    void el.offsetHeight;
+    el.parentElement.style.height = '100px';
+  }
   const r = el.getBoundingClientRect();
   const box = [r.x, r.y, r.width, r.height];
   if (el.hasAttribute('data-scroll')) {

@@ -1743,13 +1743,30 @@ fn clamp_h(es: Es&, b: i64, h0: f64, cbh: f64) -> f64 {
     if mn >= 0.0 { h = max(h, mn); }
     return max(h, edges);
 }
+// A percentage min/max can set the auto-repeat count even for
+// intrinsic widths. Use the full containing block width. Keep measurements
+// with that basis out of the ordinary cache and restore any outer grid.
+recursive fn intrinsic_for_width(es: Es&, b: i64, cbw: f64) -> f64, f64 {
+    let x = es.boxes[b];
+    if x.kind != BX_GRID || cbw < 0.0 || (!s_pct(es, x.st, X_MIN_WIDTH) && !s_pct(es, x.st, X_MAX_WIDTH)) {
+        return intrinsic(es, b);
+    }
+    let prev = es.grid_of;
+    let basis = es.grid_in;
+    bx_set_imin(es, b, -1.0);
+    es.grid_of = b; es.grid_in = cbw;
+    let lo, hi = intrinsic(es, b);
+    es.grid_of = prev; es.grid_in = basis;
+    bx_set_imin(es, b, -1.0);
+    return lo, hi;
+}
 // Width by keyword (min-content and friends); -1 when not one.
-recursive fn width_keyword(es: Es&, b: i64, avail: f64) -> f64 {
+recursive fn width_keyword(es: Es&, b: i64, avail: f64, cbw: f64 = -1.0) -> f64 {
     if es.boxes[b].anon { return -1.0; }
     let k = s_kw(es, es.boxes[b].st, X_WIDTH);
     if fills_up(k) && avail >= 0.0 { return max(avail, hedge(es, b)); }
     if k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT { return -1.0; }
-    let lo, hi = intrinsic(es, b);
+    let lo, hi = intrinsic_for_width(es, b, cbw);
     if k == W_MIN_CONTENT { return lo; }
     if k == W_MAX_CONTENT { return hi; }
     return min(hi, max(lo, avail));
@@ -1773,7 +1790,7 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let mr = bx_mr(es, b);
     if kind == BX_BLOCK && (layout_flags(es, es.boxes[b].st) & LF_FIXED_BLOCK_OK) != 0 { return max(cbw - ml - mr, hedge(es, b)); }
     var w = width_prop(es, b, X_WIDTH, cbw);
-    if w < 0.0 { w = width_keyword(es, b, cbw - ml - mr); }
+    if w < 0.0 { w = width_keyword(es, b, cbw - ml - mr, cbw); }
     if w < 0.0 && kind == BX_REPL { w = replaced_width(es, b, cbw); }
     if w < 0.0 && is_el(es, es.boxes[b].node, A_SELECT) { w = fit_width(es, b, cbw, cbw - ml - mr); }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
@@ -1818,16 +1835,19 @@ fn transfer_width(es: const Es&, b: i64, h: f64, r: f64) -> f64 {
 // Border-box width for shrink-to-fit boxes.
 recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
     var w = width_prop(es, b, X_WIDTH, cbw);
-    if w < 0.0 { w = width_keyword(es, b, avail); }
+    if w < 0.0 { w = width_keyword(es, b, avail, cbw); }
     if w < 0.0 && es.boxes[b].kind == BX_REPL { w = replaced_width(es, b, cbw); }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
     if w < 0.0 {
-        // a grid repeats what it does by what its least and most width come to
-        let parts = es.boxes[b].kind == BX_GRID && (s_pct(es, es.boxes[b].st, X_MIN_WIDTH) || s_pct(es, es.boxes[b].st, X_MAX_WIDTH));
-        if parts { bx_set_imin(es, b, -1.0); es.grid_of = b; es.grid_in = cbw; }
-        let lo, hi = intrinsic(es, b);
-        if parts { bx_set_imin(es, b, -1.0); es.grid_of = -1; }
+        let lo, hi = intrinsic_for_width(es, b, cbw);
         w = min(hi, max(lo, avail));
+        if es.boxes[b].kind == BX_GRID && s_kw(es, es.boxes[b].st, X_WIDTH) == W_AUTO {
+            let ratio = aspect_of(es, b);
+            if ratio > 0.0 {
+                let floor = height_prop(es, b, X_MIN_HEIGHT, es.ih);
+                if floor >= 0.0 { w = max(w, transfer_width(es, b, floor, ratio)); }
+            }
+        }
         if endless_table(es, b) { w = max(lo, avail); }
     }
     w = clamp_w(es, b, w, cbw);
@@ -2308,8 +2328,12 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64, measure: bool = false) ->
         let fit, height = svg_auto_size(nw, r);
         if fit + hedge(es, b) == bw { return height + vedge(es, b); }
     }
-    // An explicit zero width does not suppress a ratio from the viewBox.
-    if r > 0.0 && (nw > 0.0 || image_size(es, b).flags >= 0 || sizeless(es, b) != 0) { return (bw - hedge(es, b)) / r + vedge(es, b); }
+    // An explicit ratio can size an image before its natural dimensions
+    // arrive. A viewBox can also supply a ratio at zero natural width.
+    if r > 0.0 && (nw > 0.0 || image_size(es, b).flags >= 0 || sizeless(es, b) != 0 ||
+        sv(es, es.boxes[b].st, X_ASPECT_RATIO).k == CV_STR) {
+        return (bw - hedge(es, b)) / r + vedge(es, b);
+    }
     return nh + vedge(es, b);
 }
 
@@ -6366,8 +6390,8 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     return extent;
 }
 // min-height of b as a content height, or 0.
-fn min_content_height(es: Es&, b: i64) -> f64 {
-    let h = height_prop(es, b, X_MIN_HEIGHT, -1.0);
+fn min_content_height(es: Es&, b: i64, cbh: f64 = -1.0) -> f64 {
+    let h = height_prop(es, b, X_MIN_HEIGHT, cbh);
     if h < 0.0 { return 0.0; }
     return max(0.0, h - vedge(es, b));
 }
