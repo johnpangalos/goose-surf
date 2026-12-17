@@ -6111,6 +6111,34 @@ T.anchorInvoker = async ({page}) => {
   assert.deepEqual(states, [[true,90,80,90],[true,115,80,115],[true,250,150,250]]);
 };
 
+T.anchorConstraints = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    section { position: relative; width: 140px; height: 100px }
+    i { position: absolute; left: 100px; height: 10px; width: 120px; position-try-fallbacks: --fit }
+    @position-try --fit { left: var(--start); max-width: 40px; min-height: 20px }
+  </style><section><i style="--start: 30px"></i><i style="--start: 60px"></i></section>`);
+  const states = await page.evaluate(async () => {
+    const [a, b] = document.querySelectorAll('i');
+    const map = a.computedStyleMap();
+    const read = () => [map.get('left').value, map.get('width').value, a.offsetWidth,
+      getComputedStyle(a).minHeight, a.offsetHeight, b.offsetLeft];
+    const seen = [read()];
+    a.style.setProperty('--start', '45px');
+    seen.push(read());
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await frame();
+    // Both positions fit now. Only the redisplayed box loses its previous choice.
+    a.hidden = true;
+    document.querySelector('section').style.width = '300px';
+    await frame();
+    a.hidden = false;
+    await frame();
+    seen.push(read());
+    return seen;
+  });
+  assert.deepEqual(states, [[30,120,40,'20px',20,60],[45,120,40,'20px',20,60],[100,120,120,'0px',10,60]]);
+};
+
 T.anchorFallback = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     section { position: relative; width: 320px; height: 300px }

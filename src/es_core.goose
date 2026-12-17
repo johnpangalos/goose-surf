@@ -474,7 +474,7 @@ struct Realm {
     timer_limit: f64 = -1.0,
     damage_mark: i64 = 0,
     layout_off: bool = false,
-    has_position_tries: bool = false,
+    has_position_tries: bool = false, try_frame: i64 = 0,
     retired: bool = false, // removed or replaced, kept by live references only
     marked: bool = false,  // reachable in this collection
     global: i64 = -1,      // bindings of this document
@@ -752,7 +752,7 @@ struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 struct GInfo { at: i64, rat: i64, row_pos: i64 = -1, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
 // A fallback is committed only at the rendering boundary, never by
 // reading geometry from an intermediate style in the same frame.
-struct TryResult { key: i64, doc: i64, list: i64, choice: i64, body: i64 }
+struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
 struct GAbs {
@@ -761,7 +761,7 @@ struct GAbs {
     col: bool = false, row: bool = false, box: i64 = -1,
     // Insets before transforms, resolved against the actual containing block.
     left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0,
-    tried: bool = false
+    tried: bool = false, trial: i32 = -1
 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
@@ -1149,6 +1149,7 @@ root struct Es {
     sub_node: i64 = -1, sub_taint: bool = false, sub_deep: i64 = 0,   // for attr()
     names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
+    try_values: CVal[>..] = [],
     try_last: dictionary<i64, TryResult> = dictionary<i64, TryResult> {},
     try_pending: TryResult[>..] = [],
     try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)

@@ -398,6 +398,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.ginfo.clear();
     es.gsz.clear();
     es.gabs.clear();
+    es.try_values.clear();
     es.pseudo_positions.clear();
     es.try_pending.clear();
     es.cur_tf = -1;

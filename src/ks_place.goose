@@ -1350,6 +1350,7 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
                         else { valid_kw = false; }
                     }
                     if valid_kw {
+                        if swap && kw >= 0 { use_w = !use_w; }
                         px = if use_w { ax.w } else { ax.h };
                         resolved_ok = true;
                     }
@@ -1395,7 +1396,7 @@ fn anchor_eval_len(es: Es&, c: i64, cb: i64, st: i64, prop: i64, v: CVal, base: 
 // A tactic permutes physical edges. Keep its inverse so an inset, its
 // anchor query, margins and the corresponding dimension move together.
 struct PositionOption {
-    body: i64 = -1, area: i64 = -1,
+    body: i64 = -1, area: i64 = -1, scope: i64 = -1,
     source: i64[4] = [X_TOP, X_RIGHT, X_BOTTOM, X_LEFT],
 }
 fn flip_area(side: i64, reverse: bool) -> i64 {
@@ -1414,7 +1415,11 @@ fn position_options(es: Es&, text: i64, root: i64, cst: i64, opts: PositionOptio
     var start = mark;
     for i in mark..end+1 {
         if i == end || es.vt[i].t == VT_CHAR && es.vt[i].s == ',' {
-            if name >= 0 { option.body = find_position_try(es, name, root); }
+            if name >= 0 {
+                let body, scope = find_position_try(es, name, root);
+                option.body = body;
+                option.scope = scope;
+            }
             if i > start && (name < 0 || option.body >= 0) { opts.push(option); }
             name = -1; start = i+1; option = PositionOption {};
             continue;
@@ -1443,7 +1448,15 @@ fn position_options(es: Es&, text: i64, root: i64, cst: i64, opts: PositionOptio
     es.vt.resize(mark);
 }
 struct PositionValues {
-    inset: CVal[4] = [CVal {};4], margin: CVal[4] = [CVal {};4], width: CVal = CVal {}, height: CVal = CVal {}, area: i64 = -1
+    inset: CVal[4] = [CVal {};4], margin: CVal[4] = [CVal {};4], sizes: CVal[6] = [CVal {};6], area: i64 = -1, anchor: i64 = -1
+}
+fn position_declaration(es: const Es&, st: i64, dl: CssDecl, values: PositionValues&) {
+    let prop = decl_prop(es, st, dl);
+    if prop >= X_TOP && prop <= X_LEFT { values.inset[prop - X_TOP] = dl.v; }
+    else if prop >= X_MARGIN_TOP && prop <= X_MARGIN_LEFT { values.margin[prop - X_MARGIN_TOP] = dl.v; }
+    else if prop >= X_WIDTH && prop <= X_MAX_HEIGHT { values.sizes[prop - X_WIDTH] = dl.v; }
+    else if dl.prop == -4 && str_eq_ascii(es, dl.name, "position-anchor") { values.anchor = dl.v.s; }
+    else if dl.prop == -4 && str_eq_ascii(es, dl.name, "position-area") { values.area = dl.v.s; }
 }
 fn position_values(es: Es&, st: i64, opt: PositionOption) -> PositionValues {
     var values = PositionValues { area: opt.area };
@@ -1453,12 +1466,29 @@ fn position_values(es: Es&, st: i64, opt: PositionOption) -> PositionValues {
     css_decl_list(es, s.start, s.start + s.len);
     for j in mark..es.decls.len {
         let dl = es.decls[j];
-        let prop = decl_prop(es, st, dl);
-        if prop >= X_TOP && prop <= X_LEFT { values.inset[prop - X_TOP] = dl.v; }
-        else if prop >= X_MARGIN_TOP && prop <= X_MARGIN_LEFT { values.margin[prop - X_MARGIN_TOP] = dl.v; }
-        else if prop == X_WIDTH { values.width = dl.v; }
-        else if prop == X_HEIGHT { values.height = dl.v; }
-        else if dl.prop == -4 && str_eq_ascii(es, dl.name, "position-area") { values.area = dl.v.s; }
+        if dl.prop != -3 {
+            position_declaration(es, st, dl, values);
+            continue;
+        }
+        // Substitute only the value of this declaration, then expand
+        // shorthands in source order using this candidate's element.
+        let prev_node = es.sub_node;
+        let prev_scope = es.fn_scope;
+        let prev_st = es.reg_st;
+        es.sub_node = es.styles[st].node;
+        es.fn_scope = if opt.scope >= 0 { opt.scope } else { node_root(es, es.sub_node) };
+        es.reg_st = st;
+        let text = css_subst_decl(es, dl, es.styles[st].vars);
+        es.sub_node = prev_node;
+        es.fn_scope = prev_scope;
+        es.reg_st = prev_st;
+        if text >= 0 {
+            let at = es.decls.len;
+            let v = es.strs[text];
+            css_decl(es, dl.name, v.start, v.start + v.len, dl.imp);
+            for k in at..es.decls.len { position_declaration(es, st, es.decls[k], values); }
+            es.decls.resize(at);
+        }
     }
     es.decls.resize(mark);
     return values;
@@ -1479,16 +1509,16 @@ fn place_inset(es: Es&, c: i64, cb: i64, st: i64, prop: i64, x0: f64, y0: f64, c
     let vv, va, _sub = anchor_eval_len(es, c, cb, st, prop, v, base, x0, y0, cw, ch, rtl, flip, swap);
     return vv, va;
 }
-fn find_position_try(es: const Es&, name: i64, start_root: i64) -> i64 {
+fn find_position_try(es: const Es&, name: i64, start_root: i64) -> i64, i64 {
     var r = start_root;
     while r >= 0 {
         let body = dict_or(es.try_rules, (r + 1) * 0x100000000 + name, -1);
-        if body >= 0 { return body; }
+        if body >= 0 { return body, r; }
         let host = nd_host(es, r);
         if host < 0 { break; }
         r = node_root(es, host);
     }
-    return dict_or(es.try_rules, name, -1);
+    return dict_or(es.try_rules, name, -1), es.doc;
 }
 // Placement runs in physical coordinates. The containing block chooses
 // the alignment property and its start edge. Only self-start/self-end
@@ -1831,7 +1861,8 @@ fn position_select(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, outer: Rect
         let prev = es.try_last.get(key);
         if prev {
             let item: TryResult = prev;
-            if list >= 0 && item.doc == es.doc && item.choice < options.len && str_eq(es, item.list, list) {
+            if list >= 0 && item.doc == es.doc && item.frame == es.realms[es.shown].try_frame &&
+                item.choice < options.len && str_eq(es, item.list, list) {
                 let body = options[item.choice].body;
                 if body == item.body || body >= 0 && item.body >= 0 && str_eq(es, body, item.body) { last = item.choice; }
             }
@@ -1892,7 +1923,7 @@ fn position_margins(es: Es&, c: i64, st: i64, kcb: i64, x0: f64, y0: f64, cw: f6
 }
 // Compute one candidate against its own containing block. Only the
 // selected candidate is placed into the display tree.
-recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, outer: Rect, ox: f64, oy: f64, acol: bool, arow: bool, opt: PositionOption, used_try: bool) -> Rect, bool, bool, bool {
+recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64, outer: Rect, ox: f64, oy: f64, acol: bool, arow: bool, opt: PositionOption, used_try: bool) -> Rect, bool, bool, bool {
     let own = es.boxes[c];
     let st = own.st;
     var x0 = outer.x; var y0 = outer.y;
@@ -1902,6 +1933,18 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
     let pa_vi, _pao = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "position-area")], false, false);
     let has_pa = pa_vi >= 0 && es.cvars[pa_vi].val >= 0 && !str_eq_ascii(es, es.cvars[pa_vi].val, "none");
     let values = position_values(es, st, opt);
+    // Keep an alternate default anchor local to this attempt. All anchor()
+    // and anchor-size() queries in the candidate use the same name.
+    let old_vars = es.styles[st].vars;
+    let mark = es.cvars.len;
+    var def_ab = base_anchor;
+    if values.anchor >= 0 {
+        let pa = atom(es, "position-anchor");
+        es.cvars.push(CssVar { name: pa as i32, val: values.anchor as i32, next: old_vars, scope: opt.scope as i32 });
+        es.styles[st].vars = mark as i32;
+        let name, scope = anchor_default_name(es, st);
+        def_ab = anchor_find_box(es, c, name, scope, kcb);
+    }
     let swap = opt.source[0] == X_LEFT || opt.source[0] == X_RIGHT;
     let flip_x = opt.source[3] == X_RIGHT || opt.source[3] == X_BOTTOM;
     let flip_y = opt.source[0] == X_RIGHT || opt.source[0] == X_BOTTOM;
@@ -1979,24 +2022,43 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
     // an image keeps to its own size; what a form is made of doesn't
     let whole = x.kind == BX_REPL && (x.ctl == CT_IMG || x.ctl == CT_OTHER || x.ctl == CT_CHECK || x.ctl == CT_RADIO);
     let ratio = x.kind != BX_REPL && aspect_of(es, c) > 0.0;
-    let width = if swap { values.height } else { values.width };
-    let height = if swap { values.width } else { values.height };
-    let vw_a = if width.k != 0 { width } else { sv(es, st, if swap { X_HEIGHT } else { X_WIDTH }) };
+    // Size constraints and intrinsic measurement read the same style row.
+    // Give them the candidate dimensions together, then restore the row
+    // before considering another candidate or returning to the cascade.
+    let at = es.styles[st].values;
+    let row = at / NX;
+    var saved = [CVal {};6];
+    if used_try {
+        for i in 6 { saved[i] = sv(es, st, X_WIDTH + i); }
+        for i in 6 {
+            let from = if swap { i ^ 1 } else { i };
+            var v = values.sizes[from];
+            if v.k == 0 { v = saved[from]; }
+            else if v.k == CV_DIM && v.s == U_PCT { v = CVal { k: CV_LEN, b: v.a }; }
+            else if v.k == CV_DIM || v.k == CV_CALC {
+                let px, auto = anchor_resolve_cval(es, st, v, if i % 2 == 0 { cw } else { ch });
+                if !auto { v = cv_px(px); }
+            }
+            // Keep the computed anchor size before min/max constraints apply.
+            if v.k == CV_ANCHOR {
+                let base = if i % 2 == 0 { cw } else { ch };
+                let px, invalid, _sub = anchor_eval_len(es, c, kcb, st, X_WIDTH + i, v, base, x0, y0, cw, ch, rtl, false, swap);
+                v = if invalid { cv_kw(if i >= 4 { W_NONE } else { W_AUTO }) } else { cv_px(px) };
+            }
+            es.cvals[at + X_WIDTH + i] = v;
+        }
+        if row < style_row_cache.len { style_row_cache[row].lgen = style_row_gen - 1; }
+    }
+    let vw_a = sv(es, st, X_WIDTH);
     var w = if vw_a.k == CV_ANCHOR {
         let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_WIDTH, vw_a, cw, x0, y0, cw, ch, rtl);
         if abad { -1.0 } else if border_sized(es, c) { av } else { av + hedge(es, c) }
-     } else if width.k != 0 || swap {
-        let size, auto = anchor_resolve_cval(es, st, vw_a, cw);
-        if auto { -1.0 } else if border_sized(es, c) { size } else { size + hedge(es, c) }
     } else { width_prop(es, c, X_WIDTH, cw) };
     let auto_w = w < 0.0 && width_keyword(es, c, cw) < 0.0;
-    let vh_a = if height.k != 0 { height } else { sv(es, st, if swap { X_WIDTH } else { X_HEIGHT }) };
+    let vh_a = sv(es, st, X_HEIGHT);
     var h = if vh_a.k == CV_ANCHOR {
         let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_HEIGHT, vh_a, ch, x0, y0, cw, ch, rtl);
         if abad { -1.0 } else if border_sized(es, c) { av } else { av + vedge(es, c) }
-     } else if height.k != 0 || swap {
-        let size, auto = anchor_resolve_cval(es, st, vh_a, ch);
-        if auto { -1.0 } else if border_sized(es, c) { size } else { size + vedge(es, c) }
     } else { height_prop(es, c, X_HEIGHT, ch) };
     let auto_h = h < 0.0;
     // Resolve anchor-size() min/max constraints if present.
@@ -2138,15 +2200,38 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
     }
     if own.node >= 0 && es.nodes[own.node].style != st { es.pseudo_positions.insert(st, area); }
     es.gabs[area].tried = used_try;
+    if used_try {
+        // Only boxes that actually try a fallback need a CSSOM snapshot.
+        // Reuse it across rejected trials and clear it with the box tree.
+        if es.gabs[area].trial < 0 {
+            es.gabs[area].trial = es.try_values.len as i32;
+            es.try_values.resize(es.try_values.len + X_LEFT - X_WIDTH + 1, CVal {});
+        }
+        let start = es.gabs[area].trial;
+        for i in 6 {
+            es.try_values[start + i] = sv(es, st, X_WIDTH + i);
+            es.cvals[at + X_WIDTH + i] = saved[i];
+        }
+        if row < style_row_cache.len { style_row_cache[row].lgen = style_row_gen - 1; }
+        for i in 4 {
+            let src = opt.source[i];
+            let v = values.inset[src - X_TOP];
+            es.try_values[start + X_TOP - X_WIDTH + i] = if v.k != 0 { v } else { sv(es, st, src) };
+        }
+    }
     es.gabs[area].left = if la { if zero_x { 0.0 } else { nx - x0 - lb_ml(es, x) } } else { l };
     es.gabs[area].right = if ra { if zero_x { 0.0 } else { x0 + cw - nx - w - lb_mr(es, x) } } else { r };
     es.gabs[area].top = if ta { if zero_y { 0.0 } else { ny - y0 - lb_mt(es, x) } } else { t };
     es.gabs[area].bottom = if ba { if zero_y { 0.0 } else { y0 + ch - ny - h - lb_mb(es, x) } } else { d };
     // Alignment safety can shift an overflowing box back into view.
     // The option still has to fit between the specified insets.
-    let fit = (!pa.active || w + lb_ml(es, x) + lb_mr(es, x) <= cw - l - r + 0.01 &&
-               h + lb_mt(es, x) + lb_mb(es, x) <= ch - t - d + 0.01) &&
+    let fit = (la || ra || w + lb_ml(es, x) + lb_mr(es, x) <= cw - l - r + 0.01) &&
+        (ta || ba || h + lb_mt(es, x) + lb_mb(es, x) <= ch - t - d + 0.01) &&
         place_abs_check_fit(nx - lb_ml(es, x), ny - lb_mt(es, x), w + lb_ml(es, x) + lb_mr(es, x), h + lb_mt(es, x) + lb_mb(es, x), x0, y0, cw, ch);
+    if values.anchor >= 0 {
+        es.styles[st].vars = old_vars;
+        if es.cvars.len == mark + 1 { es.cvars.resize(mark); }
+    }
     return Rect { x: nx, y: ny, w: w, h: h }, fit, !la || !ra, !ta || !ba;
 }
 // Fragments are already in their painted columns. Resolve insets in a
@@ -4290,6 +4375,17 @@ fn px_text(es: Es&, v: f64) -> i64 {
     units_ascii(es, "px");
     return js_tail(es, u0);
 }
+fn position_value(es: Es&, n: i64, st: i64, id: i64) -> i64 {
+    let b = es.nodes[n].box;
+    if b < 0 || es.boxes[b].out < 3 { return -1; }
+    let area = lb_garea(es, es.boxes[b]);
+    if area < 0 || !es.gabs[area].tried { return -1; }
+    let v = es.try_values[es.gabs[area].trial + id - X_WIDTH];
+    if v.k == CV_ANCHOR || v.k == CV_DIM && v.s != U_PCT {
+        return resolved(es, n, st, id, false);
+    }
+    return css_longhand_text(es, st, id, v);
+}
 // Resolved value of a longhand: used lengths where the box knows them.
 fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
     let b = es.nodes[n].box;
@@ -4322,6 +4418,12 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
     }
     if b >= 0 && !pseudo {
         let x = es.boxes[b];
+        if p >= X_MIN_WIDTH && p <= X_MAX_HEIGHT && x.out >= 3 {
+            let area = lb_garea(es, x);
+            if area >= 0 && es.gabs[area].tried {
+                return css_longhand_text(es, st, p, es.try_values[es.gabs[area].trial + p - X_WIDTH]);
+            }
+        }
         if x.kind != BX_INLINE {
             let inner = s_kw(es, st, X_BOX_SIZING) != W_BORDER_BOX;
             if p == X_WIDTH { if inner { return px_text(es, (snap(x.w - hedge(es, b))) / z); } return px_text(es, (snap(x.w)) / z); }
@@ -4331,7 +4433,8 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         // Percentages and automatic margins need the used layout value.
         if p >= X_MARGIN_TOP && p <= X_PADDING_LEFT {
             let length = sv(es, st, p);
-            if length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, css_finite(length.a / z)); }
+            let tried = p <= X_MARGIN_LEFT && x.out >= 3 && lb_garea(es, x) >= 0 && es.gabs[lb_garea(es, x)].tried;
+            if !tried && length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, css_finite(length.a / z)); }
         }
         if p == X_MARGIN_TOP { return px_text(es, (lb_mt(es, x)) / z); }
         if p == X_MARGIN_RIGHT { return px_text(es, (lb_mr(es, x)) / z); }
@@ -4588,7 +4691,7 @@ fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
     var pe: i64 = -1;
     if a2.k == VK_STR { pe = a2.r; }
     if a2.k == VK_NUM { pe = motion_name(es, motion_arg(a2)); }
-    let st = style_of(es, n, pe);
+    var st = style_of(es, n, pe);
     if st < 0 { return v_undef(), true; }
     let s = web_str(es, a1);
     let id = dict_or(es.css_ids, intern(es, s), -1);
@@ -4612,6 +4715,17 @@ fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
         return v_undef(), true;
     }
     if id < 0 { return v_undef(), true; }
+    if id >= X_WIDTH && id <= X_LEFT && es.realms[es.shown].has_position_tries &&
+       es.styles[st].vars >= 0 && es.nodes[n].style == st {
+        let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "position-try-fallbacks")], false, false);
+        if vi >= 0 {
+            layout_update(es);
+            st = es.nodes[n].style;
+            if st < 0 { return v_undef(), true; }
+            let value = position_value(es, n, st, id);
+            if value >= 0 { return v_str(value), true; }
+        }
+    }
     if id >= X_BORDER_TOP_WIDTH && id <= X_BORDER_LEFT_WIDTH {
         let line = sv(es, st, X_BORDER_TOP_STYLE + id - X_BORDER_TOP_WIDTH);
         if line.s == W_NONE || line.s == W_HIDDEN {
@@ -4918,10 +5032,17 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             if r > 0 { sync_frame_layout(es, r); }
             show_realm(es, r);
             layout_update(es);
+            // A box that disappears for a rendered frame loses its last
+            // successful fallback. Layout reads alone do not advance time.
+            es.realms[r].try_frame += 1;
             for item in es.try_pending {
                 if item.doc != es.doc { continue; }
                 if item.choice == 0 { es.try_last.remove(item.key); }
-                else { es.try_last.insert(item.key, item); }
+                else {
+                    var picked = item;
+                    picked.frame = es.realms[r].try_frame;
+                    es.try_last.insert(item.key, picked);
+                }
             }
         }
         show_realm(es, shown);
