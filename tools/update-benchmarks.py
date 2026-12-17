@@ -141,6 +141,37 @@ def validate(samples, sizes):
             verify_record(task, kind, records[kind])
 
 
+def trials(task, env, compare):
+    env["RUNS"] = str(STREAM_RUNS if task == "stream" else RUNS)
+    print(f"{task} ({env['RUNS']} trials)", flush=True)
+    load = round(os.getloadavg()[0], 2)
+    lines = output("node", "tools/bench-browser.mjs", "compare" if compare else "goose", task, env=env)
+    expected = BROWSERS[:2] if task == "startup" else BROWSERS
+    pending = set(expected if compare else ["goose"])
+    records = {}
+    for line in lines.splitlines():
+        row = json.loads(line)
+        kind = row.pop("kind")
+        require(kind in pending and row.pop("workload") == task, f"Unexpected result for {task}")
+        pending.remove(kind)
+        verify_record(task, kind, row)
+        records[kind] = row
+    require(not pending, f"Missing results for {task}")
+    return records, load
+
+
+def compare_script(samples, env):
+    # Keep the rotating trials separate from the cached chart values.
+    with references(env, samples["kitesurfImage"]) as (version, image):
+        require(version == samples["chromium"] and image == samples["kitesurfImage"].removeprefix("sha256:"),
+                "Reference browsers differ from the cache. Use --refresh-references to replace it.")
+        measured = datetime.now(timezone.utc).isoformat()
+        records, load = trials("script", env, True)
+        samples["scriptComparison"] = dict(revision=samples["revision"], measured=measured,
+                                           chromium=version, kitesurfImage=image, workload="script",
+                                           loadAverage1mBefore=load, browsers=records)
+
+
 def measure(samples, sizes, args):
     env = dict(os.environ, CPU_TIME="1", CAST_FRAMES="180", KS_COMPACT_HOST="1", KS_BROTLI="1", KS_WEBGL2="1")
     env.pop("BASE_ENGINE", None)
@@ -173,25 +204,14 @@ def measure(samples, sizes, args):
                 data.update(metadata)
             for task in TASKS + EXTRA:
                 group = samples["workloads"][task]
-                env["RUNS"] = str(STREAM_RUNS if task == "stream" else RUNS)
-                load = os.getloadavg()[0]
-                print(f"{task} ({env['RUNS']} trials)", flush=True)
-                lines = output("node", "tools/bench-browser.mjs", "compare" if refs else "goose", task, env=env)
-                expected = BROWSERS[:2] if task == "startup" else BROWSERS
-                pending = set(expected if refs else ["goose"])
-                for line in lines.splitlines():
-                    row = json.loads(line)
-                    kind = row.pop("kind")
-                    require(kind in pending and row.pop("workload") == task, f"Unexpected result for {task}")
-                    pending.remove(kind)
-                    verify_record(task, kind, row)
-                    group["browsers"][kind] = row
-                require(not pending, f"Missing results for {task}")
-                group["loadAverage1mBefore"] = round(load, 2)
+                records, load = trials(task, env, bool(refs))
+                group["browsers"].update(records)
+                group["loadAverage1mBefore"] = load
                 if refs:
-                    group["referenceLoadAverage1mBefore"] = round(load, 2)
-    # A separate, rotating script comparison belongs only to its original run.
-    samples.pop("scriptComparison", None)
+                    group["referenceLoadAverage1mBefore"] = load
+        samples.pop("scriptComparison", None)
+        if args.compare_script:
+            compare_script(samples, env)
     samples["sameRun"] = args.refresh_references
     samples["method"] = (
         f"tools/bench-browser.mjs with CPU_TIME=1 and one discarded warmup. {RUNS} trials per workload, "
@@ -318,6 +338,7 @@ def render(samples, sizes):
                 and extra["chromium"] == samples["chromium"]
                 and extra["kitesurfImage"] == samples["kitesurfImage"].removeprefix("sha256:"),
                 "The additional script comparison belongs to another build.")
+        require(set(extra["browsers"]) == set(BROWSERS), "Unexpected browsers in the rotating comparison")
         times = []
         for kind in BROWSERS:
             row = extra["browsers"][kind]
@@ -478,6 +499,8 @@ def main():
     mode.add_argument("--render", action="store_true", help="redraw from recorded data without running browsers")
     mode.add_argument("--refresh-references", "--bust-cache", action="store_true",
                       help="also measure CHROMIUM and a local Kitesurf Podman image")
+    mode.add_argument("--compare-script", action="store_true",
+                      help="also rotate all three browsers on the 500-row task, keeping cached chart references")
     parser.add_argument("--kitesurf-image", default="ghcr.io/cloudflare/kitesurf:latest")
     parser.add_argument("--use-build", action="store_true", help="reuse the current compact build in out/")
     args = parser.parse_args()

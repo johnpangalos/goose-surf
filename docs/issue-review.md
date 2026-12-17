@@ -1695,6 +1695,59 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Grid Lanes with unequal item sizes
+
+[Issue #37](https://github.com/mewhhaha/goose-surf/issues/37) remains
+open. At `622ebb9`, both hosts passed **650 of 1,054** [Grid Lanes files](grid-lanes.tsv),
+up from 617 at `c953166`. All 617 earlier passes held. Each of the 33 new
+passes also passes in experimental Chromium. They include 18 alignment,
+seven item placement, six baseline and two tentative tests.
+
+| Selection | Native at `c953166` | Native and Node at `622ebb9` | Chromium 159 default | Chromium 159 experimental |
+| --- | ---: | ---: | ---: | ---: |
+| Reversed alignment | 26/45 | 32/45 | 4/45 | 45/45 |
+| All alignment | 59/142 | 77/142 | 9/142 | 139/142 |
+| All Grid Lanes | 617/1,054 | 650/1,054 | 143/1,054 | 1,028/1,054 |
+
+The selections overlap. The Chromium columns reuse the runs described
+[below](#grid-lanes-direction-and-chromium-feature-flags). With experimental
+features enabled, 641 pass in both, 387 pass only in Chromium, nine pass
+only in Goose and 17 fail in both. All 404 Goose misses remain in the table.
+
+The [geometry comparison](#locating-a-layout-difference-in-a-reftest)
+showed how unequal widths in two rows affected each other. Goose now
+measures each lane's occupied distance after sizing fixed and intrinsic
+items. It then walks backward to find how much space each item can use
+before the next one in any lane it spans. Single-lane items use this
+calculation even with dense packing. A [live resize test](../test/playwright-features.mjs)
+shrinks the taller of two stacks and checks the item that spans both.
+The container measured 108 then 82 px before the change. It now measures
+84 then 72 px, matching experimental Chromium.
+
+Of the 13 remaining reversed layouts, seven involve dense packing across
+multiple lanes. Three vertical text cases have matching rounded box edges
+on the test page. In `column-fill-reverse-justify-items-003`, the
+Flexbox reference put 32 px wide items at x = 9 in Goose and x = 57 in
+experimental Chromium. All three still count as failures. The column
+path in `flex_position` skips the baseline offsets used for rows.
+Supporting column baselines could address these three cases. Handling
+dense packing requires tracking gaps left behind by spans and choosing
+a lane after item sizing. That
+could also address other placement failures, at the cost of more layout
+work for grids with many openings. The gain is unmeasured.
+
+Both hosts retained all 718 passes in the 729-file Grid selection
+and passed 351 feature checks. The 31 layout suites and 618 retained
+frames passed. The native print run matched all 15 page pairs exactly
+and kept the separate expected mismatch.
+
+The Node screen run passed 2,764 of 2,808 files. Its one change from
+`c953166` was a failure in `2d.text.draw.fontface.notinpage.html`.
+Both native builds, the new Node build and Chromium 159 failed that
+test on a cold visit and passed both files in the
+[font cache sequence](../ROADMAP.md#canvas-text-and-the-font-cache)
+with one worker. These checks leave the first attempt unchanged.
+
 ### Locating a layout difference in a reftest
 
 [compare-reftests.mjs](../tools/compare-reftests.mjs) renders both the
@@ -1765,7 +1818,7 @@ line numbers keep their meaning. The [live direction check](../test/playwright-f
 matched experimental Chromium on ten consecutive changes to the same grid.
 
 [Issue #37](https://github.com/mewhhaha/goose-surf/issues/37) stays open.
-Among the 420 files only experimental Chromium passes, 91 cover subgrids,
+At `c953166`, among the 420 files only experimental Chromium passed, 91 cover subgrids,
 79 are in the alignment directory and 70 cover item placement. A small
 next step is to compare the remaining 19 reversed layouts with their
 references for oversized and spanning items. A larger change would track
