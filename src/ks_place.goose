@@ -1798,8 +1798,17 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         // both axes instead resolve in the continuous containing block.
         let root = if p.kind == BX_INLINE { ifc_root(es, cb) } else { cb };
         if root >= 0 && lb_sl_n(es, es.boxes[root]) > 1 &&
-           (!s_auto(es, st, X_LEFT) || !s_auto(es, st, X_RIGHT)) &&
+           (!s_auto(es, st, X_LEFT) || !s_auto(es, st, X_RIGHT) ||
+            p.kind == BX_BLOCK && !p.vertical_stack && p.parent >= 0 &&
+            es.boxes[p.parent].kind == BX_GRID && bx_grid(es, p.parent) >= 0 && es.ginfo[bx_grid(es, p.parent)].lane_breaks) &&
            (!s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM)) { split = root; }
+        // Grid alignment uses the continuous area even when both
+        // insets are auto. Slice the aligned box into its columns.
+        if p.kind == BX_GRID && bx_grid(es, cb) >= 0 && es.ginfo[bx_grid(es, cb)].lane_breaks &&
+            lb_sl_n(es, p) > 1 && p.parent >= 0 && es.boxes[c].first < 0 && es.boxes[c].parent == cb && !column_monolith(es, c) {
+            columns = inline_column_span(es, es.boxes[p.parent], 0, lb_sl_n(es, p) - 1);
+            if columns.count > 1 { split = cb; }
+        }
         if p.kind == BX_INLINE {
             let first = if p.node >= 0 { es.nodes[p.node].box } else { -1 };
             if first >= 0 && bx_part(es, first) >= 0 {
@@ -1868,7 +1877,10 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     es.stx = -1;
     es.sty = -1;
     if kcb >= 0 { es.stx = bx_stx(es, kcb); es.sty = bx_sty(es, kcb); }
-    if split >= 0 {
+    if split >= 0 && columns.count > 1 && es.boxes[split].kind == BX_GRID {
+        let px, py = slice_positioned(es, c, columns, nx, ny);
+        nx = px; ny = py;
+    } else if split >= 0 {
         let q = es.boxes[split];
         let back = q.vertical_stack && writing_axis(s_kw(es, q.st, X_WRITING_MODE)) < 0;
         // Project the block-start edge into the matching physical slice.

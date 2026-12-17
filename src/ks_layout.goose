@@ -2950,7 +2950,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.ih = ih;
     if legend >= 0 { box_relink(es, b, legend, legend_at); }
     if lines != 0 && es.clamp.over && es.clamp.box >= 0 { clamp_lines(es); }
-    if content == 0.0 && !anon && kind == BX_BLOCK && es.boxes[b].node >= 0 && sel_editing_host(es, es.boxes[b].node) { content = line_height(es, st); }
+    if content == 0.0 && !anon && (kind == BX_BLOCK || kind == BX_GRID) &&
+        es.boxes[b].node >= 0 && sel_editing_host(es, es.boxes[b].node) { content = line_height(es, st); }
     let laid_out_content = content;
     if sz_less & 2 != 0 { content = max(0.0, fallback); }
     // a marker beside nothing still has its line

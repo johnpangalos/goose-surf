@@ -93,14 +93,15 @@ fn column_parallel(es: const Es&, b: i64) -> bool {
 fn column_grid_flow(es: const Es&, b: i64) -> bool {
     if b < 0 || es.boxes[b].kind != BX_GRID || bx_grid(es, b) < 0 { return false; }
     let g = es.ginfo[bx_grid(es, b)];
-    return (g.nc == 1 && g.nr == 1 && !vertical_context(es, b)) || column_parallel(es, b);
+    return g.lane_breaks || (g.nc == 1 && g.nr == 1 && !vertical_context(es, b)) || column_parallel(es, b);
 }
 // May a box be cut?
 fn may_cut(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
     if x.out != 0 || column_monolith(es, c) { return false; }
     let tbl_part = x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW || x.kind == BX_BLOCK && (is_cell(es, c) || (x.h > 0.0 && is_caption(es, c)));
-    let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && (es.ginfo[bx_grid(es, c)].row_pos >= 0 || es.ginfo[bx_grid(es, c)].lane_breaks || column_grid_flow(es, c));
+    let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && (es.ginfo[bx_grid(es, c)].row_pos >= 0 ||
+        column_grid_flow(es, c) || x.first < 0 && !x.anon && s_kw(es, x.st, X_DISPLAY) == W_GRID_LANES);
     // A fieldset establishes its own formatting context but can
     // still break between its in-flow children.
     let fieldset = !x.anon && is_el(es, x.node, A_FIELDSET) && !x.inl;
@@ -275,6 +276,24 @@ fn column_line_min(es: Es&, st: i64, name: const u8[:], n: i64) -> i64 {
 }
 recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
     let x = es.boxes[b];
+    // An empty editing host still has a caret line. Like a text line
+    // it stays with the start padding, and the end padding can advance
+    // as a separate unit when the line already fills the column.
+    if fixed && x.first < 0 && !x.anon && x.node >= 0 && s_auto(es, x.st, X_HEIGHT) &&
+        (x.kind == BX_BLOCK || x.kind == BX_GRID && s_kw(es, x.st, X_DISPLAY) == W_GRID_LANES) &&
+        sel_editing_host(es, x.node) {
+        let line = x.h - lb_pb(es, x) - lb_bb(es, x);
+        for side in 2 {
+            let y0 = if side == 0 { top } else { top + line };
+            let y1 = if side == 0 { top + line } else { top + x.h };
+            if y1 > y0 {
+                cut_unit(es, y0, y1, false);
+                es.cut_units[es.cut_units.len - 1].whole = true;
+                es.cut_units[es.cut_units.len - 1].monolith = true;
+            }
+        }
+        return;
+    }
     if fixed && column_parallel(es, b) && (x.kind == BX_ROW ||
             x.kind == BX_GRID && bx_grid(es, b) >= 0 && es.ginfo[bx_grid(es, b)].nr == 1) {
         cut_unit(es, top, top + x.h, true);
@@ -283,7 +302,19 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
     if x.kind == BX_GRID && bx_grid(es, b) >= 0 {
         let g = es.ginfo[bx_grid(es, b)];
         // A lane grid has already accounted for breaks in each stack.
-        if g.lane_breaks { cut_unit(es, top, top + x.h, true); return; }
+        if g.lane_breaks {
+            var end = x.h;
+            var child = x.first;
+            while child >= 0 {
+                let q = es.boxes[child];
+                if q.out == 0 && q.ext >= 0 && es.b_ext[q.ext].col_end > 0.0 {
+                    end = max(end, q.y + es.b_ext[q.ext].col_end as f64 + 0.03);
+                }
+                child = q.next;
+            }
+            cut_unit(es, top, top + end, true);
+            return;
+        }
         // Items in one track must move together, regardless of their
         // individual baselines, margins and alignment within the row.
         if g.row_pos >= 0 {
@@ -974,7 +1005,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     // Oversized blocks with break-inside:avoid may still need slices.
     // A size-contained box overflows as a unit even when it is taller
     // than a column. Keep its descendants in its own coordinates.
-    if x.h > 0.0 && (cut || (x.kind == BX_BLOCK || x.kind == BX_FLEX) && !column_monolith(es, c)) {
+    if x.h > 0.0 && (cut || (x.kind == BX_BLOCK || x.kind == BX_FLEX || x.kind == BX_GRID) && !column_monolith(es, c)) {
         z = max(k, cut_column(es, fy + x.h - 0.03));
     }
     // A final collapsed track may still carry content into the next
@@ -1099,6 +1130,52 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64) {
     es.cuts.resize(cm);
     es.cut_units.resize(um);
 }
+// For one uninterrupted stack of indivisible lane items, give the
+// balancer whole runs in place of synthetic grid rows. On success
+// the units replace cut_box for this grid. Return its height floor.
+fn balance_lane_stack(es: Es&, b: i64, n: i64) -> f64 {
+    let q = es.boxes[b];
+    if q.kind != BX_GRID || q.anon || q.first < 0 || q.next >= 0 || q.out != 0 ||
+        lb_mt(es, q) != 0.0 || lb_mb(es, q) != 0.0 || vedge(es, b) != 0.0 ||
+        !s_auto(es, q.st, X_HEIGHT) || !may_cut(es, b) || vertical_context(es, b) ||
+        s_kw(es, q.st, X_DISPLAY) != W_GRID_LANES { return -1.0; }
+    var end = 0.0;
+    var c = q.first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.anon || x.kind != BX_BLOCK || x.out != 0 || x.first >= 0 ||
+            abs_f(x.y - end) > 0.01 || !lane_avoid(es, x.st, "break-inside") { return -1.0; }
+        end = x.y + x.h;
+        c = x.next;
+    }
+    if abs_f(q.h - end) > 0.01 { return -1.0; }
+    var after = false;
+    var avoid = false;
+    var forced = 0;
+    var start = 0.0;
+    var longest = 0.0;
+    c = q.first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        let split = after || says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before");
+        if c != q.first && split {
+            longest = max(longest, x.y - start);
+            start = x.y;
+            forced += 1;
+            es.cut_next = true;
+        }
+        if c != q.first && !split && (avoid || lane_avoid(es, x.st, "break-before")) {
+            es.cut_units[es.cut_units.len - 1].y1 = q.y + x.y + x.h;
+        } else { cut_unit(es, q.y + x.y, q.y + x.y + x.h, false); }
+        after = says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after");
+        avoid = lane_avoid(es, x.st, "break-after");
+        c = x.next;
+    }
+    if forced == 0 { return 0.0; }
+    // A forced boundary consumes a column in the initial height
+    // estimate. Each uninterrupted section must also fit.
+    return max(max(longest, end - start), end / (max(1, n - forced) as f64));
+}
 // Lays out b's contents in columns, in a box cw wide and ch high inside, less
 // than 0 if that's not known. Returns their height.
 recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
@@ -1140,7 +1217,13 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let from = c;
         var prev: i64 = -1; // the last box before that
         if from == es.boxes[b].first && es.boxes[b].ifc { cut_inside(es, b, 0.0, full && ch >= 0.0); while c >= 0 { c = es.boxes[c].next; } }
-        while c >= 0 && !spans_columns(es, c) { cut_box(es, c, 0.0, full && ch >= 0.0); if es.boxes[c].out == 0 { prev = c; } c = es.boxes[c].next; }
+        let minimum = if !full && ch < 0.0 && c >= 0 && c == es.boxes[b].first &&
+            !spans_columns(es, c) { balance_lane_stack(es, c, n) } else { -1.0 };
+        while c >= 0 && !spans_columns(es, c) {
+            if minimum < 0.0 { cut_box(es, c, 0.0, full && ch >= 0.0); }
+            if es.boxes[c].out == 0 { prev = c; }
+            c = es.boxes[c].next;
+        }
         // Include visible in-flow overflow even without a following
         // spanner. Clipped content was bounded at its clipping ancestor.
         var s1 = if c >= 0 { s0 } else { py + tall };
@@ -1163,7 +1246,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 let _s = cut_at(es, um, s0, s1, h);
             }
             else {
-                h = (s1 - s0) / (n as f64);
+                h = max(minimum, (s1 - s0) / (n as f64));
                 for i in um..es.cut_units.len { let u = es.cut_units[i]; if !u.soft { h = max(h, u.y1 - u.y0); } }
                 for turn in 400 {
                     es.cuts.resize(cm);
