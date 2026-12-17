@@ -327,6 +327,8 @@ def render(samples, sizes):
                       f"(docs/local-workloads.json) of the same task, Goose Surf took **{times[0]:.2f} ms**, "
                       f"Chromium {times[1]:.2f} ms and Kitesurf {times[2]:.2f} ms. "
                       "All three ran on the same machine, with 12 trials each.")
+        if "loadAverage1mBefore" in extra:
+            comparison += f" The one-minute system load was {extra['loadAverage1mBefore']:.1f} before this comparison."
 
     readme = f"""
 {verdict}

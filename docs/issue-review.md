@@ -1449,6 +1449,99 @@ The print checks matched all 15 references, distinguished the expected
 mismatch and matched 177 of 180 page-rule pairs. The 11 content checks
 passed and qpdf validated 337 PDFs.
 
+### Embedded SVG documents and PNG orientation
+
+At `136b723`, both hosts passed all **71** object fitting cases, **four**
+SVG crop cases and **one** PNG orientation case in
+[#108](https://github.com/mewhhaha/goose-surf/issues/108). The table shows
+the first attempt on each build. Each browser was scored against the
+original WPT assertions or reference pages.
+
+| Selection | Native before | Native after | Node before | Node after | Chromium 159 before | Chromium 159 after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Object fit](object-fit.tsv) | 122/193 | 193/193 | 122/193 | 192/193 | 120/193 | 121/193 |
+| [Object view box](object-view-box.tsv) | 38/42 | 42/42 | 38/42 | 42/42 | 37/42 | 37/42 |
+| [Image orientation](image-orientation.tsv) | 38/39 | 39/39 | 38/39 | 39/39 | 36/39 | 36/39 |
+
+Use the [pinned WPT commands](#size-containment-and-remembered-dimensions)
+with each linked path column. Native used `WPT_LOOPBACK_SITES=1` for all
+three selections. Node and Chromium used the default WPT hosts. The
+before and after runs compare Goose `87a0733` and `136b723` with the same
+Chromium binary. Both runs used five workers, a 31-second timeout,
+`ONCE=1` and `VERIFY_MANIFEST=1`.
+
+The Node miss on `object-fit-stale-image-while-revalidating.html`
+remains under [#30](https://github.com/mewhhaha/goose-surf/issues/30).
+Its first attempt passed on the old build and failed on the new one.
+Chromium timed out before and passed after. In three single-worker
+replays on Node, `87a0733` passed three times and `136b723` passed twice.
+The failed screenshot was entirely white, including the area where the
+page text should be. A five-worker replay with ten distinct query strings
+per build produced the same blank capture and 11,955-pixel difference
+once on each build. The older build passed eight and timed out once.
+The newer build passed six and timed out three times. This suggests a
+navigation timing problem. The original results stand.
+
+In the first probe a 16 × 8 SVG with `object-fit:contain` sat inside a
+100 × 100 box. The old engine gave the document a 100 × 100 viewport,
+but the root still measured 16 × 8. Chromium measured 100 × 100 for both.
+WPT expects 100 × 50 for both with a 25 px top offset. Goose now computes
+the fitted rectangle before laying out the child. Painting, hit testing,
+scrolling and intersection reporting use that rectangle. Navigation to
+HTML clears the SVG size. A missing length can use the space available.
+The zero-height example uses the aspect ratio from its viewBox.
+
+The [geometry and input probe](../test/embedded-svg.mjs) loads the 61
+numbered pages and four crop pages directly. It measures the child
+window and root, clicks inside the visible image and checks an uncovered
+point when there is one. On [all 65 pages](embedded-svg.tsv), both hosts
+matched **1,279 of 1,279** viewport and root sizes and **2,152 of 2,152**
+click targets and coordinates. Chromium matched 261 sizes and 295 of
+2,153 clicks. Its layout left one more gap to probe in the fill crop
+case. The comparison command exits unsuccessfully on any mismatch.
+
+```sh
+KS_HOST="$PWD/out/ks-serve" node test/embedded-svg.mjs
+KS_HOST= node test/embedded-svg.mjs
+KS_HOST= node test/embedded-svg.mjs --chromium
+```
+
+The ten other shared fitting cases covered a zero height, two changes to
+aspect ratio, four changes involving compositing or placement, pointer
+events, scrolling and intersection reporting. The last test previously
+timed out because the expected size never arrived. It still times out
+in Chromium. Once the size was right in Goose, the test exposed three
+failed visibility assertions. Projecting the fitted offset and clipping
+to the content box fixed all three. A click at (25, 60) now reaches the
+SVG at (25, 35), and scrolling a descendant into view reaches y = 1050.
+
+The PNG with early compressed text stores an EXIF profile in `zTXt`.
+Its compressed pixel data matches the upright reference. Before the
+fix, both engines differed from the rotated reference by 21,223 pixels.
+Goose now reads that bounded profile before image data and gives
+standard `eXIf` priority. The early and late chunk tests still pass.
+[Additional checks](../test/playwright-features.mjs) cover conflicting
+metadata, a bad checksum and an oversized profile.
+
+The Node screen selection passed **2,765/2,808**, one more than before.
+Only the [font cache case](../ROADMAP.md#canvas-text-and-the-font-cache)
+changed. Both hosts passed the 336 feature checks and a subsequent PNG
+profile check. All 30 offline layout suites and 618 retained frames passed.
+The print reports matched the previous page hashes at 70/70 and 177/180.
+The smaller comparison kept 15 exact matches and its expected difference.
+All 19 content checks passed and `qpdf` verified 458 PDFs.
+
+The [paired trials](embedded-svg-trials.json) alternated the two native
+builds 12 times per task. The machine was heavily loaded, with one-minute
+load averages between 63.8 and 66.7 before the runs. CPU time changed
+less than elapsed time. These samples do not establish a speedup.
+
+| Workload | Previous elapsed | New elapsed | Previous CPU | New CPU |
+| --- | ---: | ---: | ---: | ---: |
+| 500-row page | 121.34 ms | 82.00 ms | 21.59 ms | 20.34 ms |
+| DOM | 57.55 ms | 75.67 ms | 13.77 ms | 14.41 ms |
+| Paint, elapsed per capture and CPU per run | 22.76 ms | 18.47 ms | 136.51 ms | 135.42 ms |
+
 ### Image selection and imported stylesheets
 
 At `8fa4b22`, both hosts passed **64 of 65** [image selection cases](image-selection.tsv).
