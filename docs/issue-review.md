@@ -1695,6 +1695,80 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Nested column breaks
+
+At [`6fb40f4`](https://github.com/mewhhaha/goose-surf/commit/6fb40f4), native and
+Node each passed **298 of 526** [column files](column-fragmentation.tsv).
+All 283 earlier passes held. Chromium 159 passed 479. Both passed 290,
+Goose alone passed eight, Chromium alone passed 189 and both missed 39.
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
+
+The sixth line of `multicol-breaking-001.html` jumped 204px from the
+first column instead of 102px. The outer layout moved lines that the
+inner layout had already placed. The engine now keeps the measured line
+positions and fits them into the inner columns available in each outer
+fragment. Each copy of a cloned border consumes space. With a 25px
+bottom border on three fragments, the last fragment grew from 75px
+to the expected 125px.
+
+All 13 `multicol-breaking-*` files and the first two
+`multicol-rule-nested-balancing-*` files now match their own references.
+The latter two also match Chromium pixel for pixel. Text rasterization
+still differs between browsers on the former 13, including on their
+reference pages. The [geometry test](../test-engine-nested-columns.mjs)
+checks fragment rectangles and text starts separately.
+
+The ten geometry cases rose from 1/10 to 10/10, with 175 of 175
+line starts matching Chromium, up from 63. A separate 22-case sweep
+varies line count and repeated padding. It rose from 1/22 to 14/22
+and from 121 to 601 matching line positions out of 630. The eight
+differences all involve 31–38 lines with 10px cloned padding in a
+fourth outer fragment. In the 33-line case, Chromium puts the last
+line in a third inner column even though the page requests two.
+Goose keeps two. The sweep still exits with a failure for these cases.
+
+The [reference diagnostic](../tools/compare-reftests.mjs) now loads
+XHTML as XML through the WPT client. This brought coverage from
+17 to 35 of the 36 nested files. All 70 comparisons with each browser's
+own reference agreed with the pinned runner. The runner also executes
+the scripted test `multicol-nested-006.html`. Use the pinned test
+dependencies and Chromium with a native build in `out`.
+
+```sh
+core="$KITESURF_TEST_DEPS/node_modules/playwright-core"
+node test-engine-nested-columns.mjs "$core" "$CHROMIUM"
+python3 - <<'PY' > out/nested.json
+import csv, json
+rows = csv.DictReader(open('docs/column-fragmentation.tsv'), delimiter='\t')
+names = ('multicol-breaking-', 'multicol-nested-', 'multicol-rule-nested-',
+         'multicol-fill-balance-nested')
+print(json.dumps([r['path'] for r in rows if any(n in r['path'] for n in names)]))
+PY
+node tools/compare-reftests.mjs "$core" "$CHROMIUM" out/nested.json \
+  --wpt-client --text-ranges > out/nested-results.json
+node test-engine-nested-columns.mjs "$core" "$CHROMIUM" --sweep
+```
+
+Reusing the existing line measurements fixed 15 files with a change
+localized to column layout. The next two rule tests, 003 and 004,
+contain tall blocks. Sharing a break plan across lines and block
+descendants would also support nested overflow. That is a larger
+change because painting and geometry must agree on each fragment.
+
+The [screen check](rendering-comparison.tsv) passed 2,765/2,808,
+one fewer than at `4532a7f`. The only change was
+`2d.text.draw.fontface.notinpage.html` in
+[#46](https://github.com/mewhhaha/goose-surf/issues/46). Both native
+revisions, the new Node host and Chromium 159 failed on a cold visit.
+All four passed after `2d.text.draw.fontface.html` loaded the font.
+The first result stands.
+
+All 33 layout suites, 618 retained comparisons and 356 feature checks
+on each host passed. Both hosts retained 155/163 inline files. Native
+print held at 70/70 for CSS Break and 177/180 for CSS Page, with all
+19 independent content checks passing. The [three remaining print
+differences](print-differences.tsv) also occur in Chromium 159.
+
 ### Button height and inline alignment
 
 At [`4532a7f`](https://github.com/mewhhaha/goose-surf/commit/4532a7f), both
