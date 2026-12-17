@@ -2534,6 +2534,10 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         dom_touch(es);
         reply_empty(es, id); return;
     }
+    if str_eq_ascii(es, m, "Page.setFontFamilies") {
+        set_font_families(es, param(es, p, "fontFamilies"));
+        reply_empty(es, id); return;
+    }
     if str_eq_ascii(es, m, "Emulation.setEmulatedMedia") { set_media(es, p); reply_empty(es, id); return; }
     if str_eq_ascii(es, m, "Emulation.setDefaultBackgroundColorOverride") {
         let c = param(es, p, "color");
@@ -2682,6 +2686,39 @@ recursive fn set_viewport(es: Es&, p: Val) {
     }
     es.mobile = param_true(es, p, "mobile");
     touch_shown(es);
+}
+// The shell uses the bundled Courier-compatible face by default.
+// A client requesting "Monospace" selects the system generic instead.
+recursive fn configured_family(es: Es&, p: Val, key: const u8[:], fallback: i64) -> i64 {
+    let name = param_str(es, p, key);
+    if name < 0 { return fallback; }
+    var text: u8[>..] = [];
+    str_utf8(es, str_lower_ascii(es, name), text);
+    if (text.len == 9 && has_sub(text[..], "monospace")) || (text.len == 0 && fallback == 2) { return FAMILY_SYSTEM_MONO; }
+    let family = family_word(text[..]);
+    return if family < 0 { fallback } else { family };
+}
+recursive fn set_font_families(es: Es&, p: Val) {
+    if p.k != VK_OBJ { return; }
+    let fixed = configured_family(es, p, "fixed", 2);
+    let serif = configured_family(es, p, "serif", 1);
+    let sans = configured_family(es, p, "sansSerif", 0);
+    let standard = configured_family(es, p, "standard", 1);
+    let cursive = configured_family(es, p, "cursive", 1);
+    let fantasy = configured_family(es, p, "fantasy", 1);
+    let math = configured_family(es, p, "math", 1);
+    if fixed == es.generic_fixed && serif == es.generic_serif && sans == es.generic_sans &&
+       standard == es.generic_standard && cursive == es.generic_cursive && fantasy == es.generic_fantasy &&
+       math == es.generic_math { return; }
+    es.generic_standard = standard;
+    es.generic_cursive = cursive;
+    es.generic_fantasy = fantasy;
+    es.generic_math = math;
+    es.generic_fixed = fixed;
+    es.generic_serif = serif;
+    es.generic_sans = sans;
+    fonts_changed(es);
+    dom_touch(es);
 }
 recursive fn set_media(es: Es&, p: Val) {
     let m = param_str(es, p, "media");

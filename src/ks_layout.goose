@@ -2510,6 +2510,12 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 else { seg += it.w; tail += it.w; }
                 continue;
             }
+            // Match line placement when measuring the isolated marker
+            // inside a shrink-to-fit list item.
+            if (it.k == IT_OPEN || it.k == IT_CLOSE) && lb_mst(es, es.boxes[it.box]) >= 0 {
+                seg = up64(seg);
+                line = up64(line);
+            }
             if it.k == IT_WORD || it.k == IT_ATOM { hang = 0.0; }
             if it.k == IT_ATOM {
                 var stuck = it.stuck;
@@ -4304,7 +4310,7 @@ fn text_trim(es: Es&, b: i64, st: i64) -> bool, bool {
 // to neither line. Keep both positions so every trial uses measured widths.
 struct BalancePoint {
     end: i64, ink: f64, next: f64, first_extra: f64,
-    mean: f64 = 0.0, cost: f64 = 1.0e30,
+    mean: f64 = 0.0, cost: f64 = 1.0e30, ink_cost: f64 = 0.0,
     prev: i64[6] = [0,0,0,0,0,0]
 }
 
@@ -4435,6 +4441,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
         while j > line {
             let room = widths[line] - (if j == start { extra } else { 0.0 });
             var best = 1.0e30;
+            var ink_cost = 1.0e30;
             var prev: i64 = -1;
             var k = j - 1;
             while k >= line {
@@ -4446,11 +4453,19 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
                 // using text widths only to break ties around floats.
                 let delta = slack - pts[k].mean;
                 let mean = pts[k].mean + delta / ((line + 1) as f64);
-                let cost = pts[k].cost + delta * (slack - mean) + 0.000001 * used * used;
-                if cost < best - 0.0001 { best = cost; prev = k; pts[j].mean = mean; }
+                let cost = pts[k].cost + delta * (slack - mean);
+                let ink = pts[k].ink_cost + used * used;
+                // Floats are rounded to layout units, glyph advances are
+                // fractional. Break ties within one unit of slack deviation
+                // by balancing the ink instead of the rounding error.
+                let tie = if floats.len > 0 { (sqrt(cost) + sqrt(best)) / 64.0 } else { 0.0001 };
+                if cost < best - tie || (abs_f(cost - best) <= tie && ink < ink_cost - 0.0001) {
+                    best = cost; ink_cost = ink; prev = k; pts[j].mean = mean;
+                }
                 k -= 1;
             }
             pts[j].cost = best;
+            pts[j].ink_cost = ink_cost;
             pts[j].prev[line] = prev;
             j -= 1;
         }
@@ -4634,7 +4649,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if it.k == IT_WBR { i += 1; if it.wrap && content { bp = i; } continue; }
             if it.k == IT_OPEN || it.k == IT_CLOSE {
                 has_open = true;
-                x = inline_edge_x(x, it.w);
+                x = inline_edge_x(es, it.box, x, it.w);
             }
             if it.k == IT_OPEN && it.w == 0.0 && bp == i {
                 var peek = i + 1;
@@ -4806,7 +4821,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             lw = indent;
             for j in p..e {
                 let k = es.items[j].k;
-                if k == IT_OPEN || k == IT_CLOSE { lw = inline_edge_x(lw, es.items[j].w); }
+                if k == IT_OPEN || k == IT_CLOSE { lw = inline_edge_x(es, es.items[j].box, lw, es.items[j].w); }
                 if k != IT_ABS && k != 0 && k != IT_FLOAT && k != IT_BR { lw += es.items[j].w; }
             }
         }
@@ -5142,14 +5157,14 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in p..e {
                 let it = es.items[j];
                 if it.k == IT_OPEN {
-                    cx = inline_edge_x(cx, it.w);
+                    cx = inline_edge_x(es, it.box, cx, it.w);
                     let s2 = inl_position(es, it.box, shift, line_a, line_d);
                     es.opens.push(OpenI { box: it.box, x: cx + bx_ml(es, it.box), shift: s2 });
                     shift = s2;
                     cx += it.w;
                 }
                 else if it.k == IT_CLOSE {
-                    cx = inline_edge_x(cx, it.w);
+                    cx = inline_edge_x(es, it.box, cx, it.w);
                     cx += it.w;
                     if es.opens.len > om {
                         let o = es.opens[es.opens.len - 1];
@@ -5842,8 +5857,13 @@ fn up64(x: f64) -> f64 { return ceil(x * 64.0 - 0.001) / 64.0; }
 // A nonzero edge ends a text run. Start the next one at the same
 // layout-unit boundary used for the inline fragment itself. Keep full
 // precision through unstyled spans, including those split by bidi.
-fn inline_edge_x(x: f64, edge: f64) -> f64 {
-    return if edge == 0.0 { x } else { up64(x) };
+fn inline_edge_x(es: const Es&, box: i64, x: f64, edge: f64) -> f64 {
+    if edge != 0.0 { return up64(x); }
+    // A non-atomic inline list item isolates its marker like an
+    // inline-block. A block list's inside marker shares the text origin.
+    let marker = es.boxes[box];
+    if marker.anon && lb_mst(es, marker) >= 0 && marker.parent >= 0 && es.boxes[marker.parent].kind == BX_INLINE { return up64(x); }
+    return x;
 }
 fn inline_frag(es: Es&, b: i64, xa0: f64, xb0: f64, base: f64, lo: bool, ro: bool) {
     let xa = up64(xa0);

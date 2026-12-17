@@ -168,6 +168,8 @@ recursive fn commit(es: Es&, msg: Val, keep: bool) {
     if met.k == VK_OBJ { set_viewport(es, met); }
     let media = param(es, msg, "media");
     if media.k == VK_OBJ { set_media(es, media); }
+    let families = param(es, msg, "fontFamilies");
+    if families.k == VK_OBJ { set_font_families(es, families); }
     let o = plain_obj(es);
     let opts = param(es, msg, "opts");
     var ov = v_obj(o);

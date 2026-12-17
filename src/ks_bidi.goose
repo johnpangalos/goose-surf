@@ -624,7 +624,7 @@ fn bidi_line(es: Es&, p: i64, e: i64, x: f64, ln: const LineAt&) {
             let ends = line_has(es, p, e, k, o.box) && !bidi_seen(es, v, n, o.box);
             if ends {
                 let edge = bx_br(es, o.box) + bx_pr(es, o.box);
-                cx = inline_edge_x(cx, edge + bx_mr(es, o.box));
+                cx = inline_edge_x(es, o.box, cx, edge + bx_mr(es, o.box));
                 cx += edge;
             }
             inline_frag(es, o.box, ln.x0 + o.x, ln.x0 + cx, ln.y0 + ln.base + o.shift, o.cont, !ends);
@@ -638,7 +638,7 @@ fn bidi_line(es: Es&, p: i64, e: i64, x: f64, ln: const LineAt&) {
             var sh = inl_shift(es, b);
             if es.opens.len > om { sh += es.opens[es.opens.len - 1].shift; }
             if starts {
-                cx = inline_edge_x(cx, bx_ml(es, b) + bx_bl(es, b) + bx_pl(es, b));
+                cx = inline_edge_x(es, b, cx, bx_ml(es, b) + bx_bl(es, b) + bx_pl(es, b));
                 cx += bx_ml(es, b);
             }
             es.opens.push(OpenI { box: b, x: cx, shift: sh, cont: !starts });

@@ -11,7 +11,8 @@ import { scriptHash } from './encoding.mjs';
 import { newId } from './common.mjs';
 import { DebugSupport } from './engine.mjs';
 
-export const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36';
+// Advertise the headless shell so clients can install their default fonts.
+export const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36';
 const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.pdf': 'application/pdf', '.csv': 'text/csv', '.svg': 'image/svg+xml' };
 async function inputFiles(paths, directory) {
   const files = [];
@@ -102,6 +103,17 @@ export class Page {
   #diagnostics = [];
   #diagnosticUnits = 0;
   #bindings = new Map(); // session -> name -> registration
+  #fontOverrides = new Map();
+  get #fontFamilies() {
+    if (!this.#fontOverrides.size) return undefined;
+    return Object.assign(Object.create(null), ...this.#fontOverrides.values());
+  }
+  async #applyFonts() {
+    if (this.#closed) return;
+    const fontFamilies = this.#fontFamilies ?? {};
+    await Promise.all([...this.main.tree()].filter(f => f.base).map(f =>
+      f.call('Page.setFontFamilies', {fontFamilies}).catch(() => {})));
+  }
   #mediaOverrides = new Map(); // sessionId -> Emulation.setEmulatedMedia params
   get #media() {
     let last = {};
@@ -358,7 +370,7 @@ export class Page {
     for (const entries of this.#bindings.values()) for (const list of entries.values()) for (const binding of list) {
       if (binding.contextId === undefined) bindings.push(binding);
     }
-    return { media: this.#media, traceNodes:this.#nodeTraces.size ? this.#traceEpoch : 0, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => ({ world: this.#worlds.indexOf(s.world) + 1, source: s.source })) };
+    return { media: this.#media, fontFamilies: this.#fontFamilies, traceNodes:this.#nodeTraces.size ? this.#traceEpoch : 0, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => ({ world: this.#worlds.indexOf(s.world) + 1, source: s.source })) };
   }
   // Every change of subscribers starts a new interval. A node stores
   // one number even if several inspectors were watching its creation.
@@ -1390,7 +1402,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); if (this.#mediaOverrides.delete(sessionId)) this.#applyMedia().catch(() => {}); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#interceptDrags.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.network.bypass.delete(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); if (this.#fontOverrides.delete(sessionId)) this.#applyFonts().catch(() => {}); if (this.#mediaOverrides.delete(sessionId)) this.#applyMedia().catch(() => {}); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#interceptDrags.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.network.bypass.delete(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -1944,6 +1956,13 @@ export class Page {
       case 'Page.resetNavigationHistory': this.tabHistory.reset(); return {};
       case 'Page.handleJavaScriptDialog': this.#closeDialog(p.accept, p.promptText ?? this.#dialog?.defaultPrompt ?? ''); return {};
       case 'Page.setInterceptFileChooserDialog': this.#chooser = p.enabled; return {};
+      case 'Page.setFontFamilies':
+        if (!p.fontFamilies || typeof p.fontFamilies !== 'object' || Array.isArray(p.fontFamilies))
+          throw new Error('Expected fontFamilies');
+        if (this.#fontOverrides.has(sessionId)) throw new Error('Font families can only be set once');
+        this.#fontOverrides.set(sessionId, p.fontFamilies);
+        await this.#applyFonts();
+        return {};
       case 'Page.setBypassCSP': this.bypassCSP = p.enabled; return {};
       case 'Page.close': this.browser.closePage(this); return {};
       case 'Host.print': throw new Error('Internal print command');
@@ -2343,7 +2362,7 @@ export class Page {
 
 // Methods accepted without effect.
 const STUBS = new Set([
-  'Page.setWebLifecycleState', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
+  'Page.setWebLifecycleState', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
   'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors',
   'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',

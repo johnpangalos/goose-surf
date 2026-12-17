@@ -2020,6 +2020,45 @@ T.canvasTextDirection = async ({page}) => {
   assert.ok(sameInk);
 };
 
+T.fontFamilyOverrides = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  const html = `<!doctype html><style>
+    main,aside{width:max-content;font:20px/1 monospace}
+    aside{font-family:"Courier New"}
+    div{width:max-content;font-size:20px}
+    </style><main>iiiiiiii</main><aside>iiiiiiii</aside>
+    <div>iiiiiiii</div><div style="font-family:serif">iiiiiiii</div>`;
+  const measure = frame => frame.evaluate(() => {
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.font='20px monospace';
+    return [document.querySelector('main').offsetWidth,document.querySelector('aside').offsetWidth,
+      Math.round(canvas.measureText('iiiiiiii').width), ...Array.from(document.querySelectorAll('div'), d=>d.offsetWidth)];
+  });
+  const url = 'data:text/html,' + encodeURIComponent(html);
+  await page.goto(url);
+  const initial = await measure(page);
+  await c.send('Page.setFontFamilies',{fontFamilies:{fixed:'Arial',standard:'Courier New',serif:'Arial'}});
+  const overridden = await measure(page);
+  assert.ok(overridden[0] < initial[0]*0.75, JSON.stringify([initial,overridden]));
+  assert.equal(overridden[0],overridden[2]);
+  assert.equal(overridden[1],initial[1]);
+  assert.equal(overridden[3],initial[1]);
+  assert.equal(overridden[4],overridden[0]);
+  await assert.rejects(c.send('Page.setFontFamilies',{fontFamilies:{fixed:'Courier New'}}),/only be set once/);
+  await page.goto(url+'%20');
+  assert.deepEqual(await measure(page),overridden);
+  await page.evaluate(html=>{
+    const f=document.createElement('iframe');
+    f.srcdoc=html;
+    const ready=new Promise(resolve=>f.onload=()=>resolve(true));
+    document.body.appendChild(f);
+    return ready;
+  },html);
+  assert.deepEqual(await measure(page.frames()[1]),overridden);
+  await c.detach();
+  assert.deepEqual(await measure(page),initial);
+};
+
 T.canvasFontCache = async ({page}) => {
   const sample = async (policy, visit) => {
     await page.goto(base + '/fixture.html?' + policy + visit);
@@ -11901,7 +11940,7 @@ T.wasmEsmAndJspi = async ({ page }) => {
   const origin = `http://127.0.0.1:${srv.address().port}`;
   try {
     await page.goto(origin + '/');
-    const out = await page.evaluate(async () => {
+    const out = await page.evaluate(async goose => {
       // JSPI suspend/resume + catch rejected promise + WebAssembly.Function + string builtins.
       const jspiBytes = new Uint8Array([
         0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
@@ -11916,7 +11955,7 @@ T.wasmEsmAndJspi = async ({ page }) => {
       });
       const promised = await WebAssembly.promising(inst.exports.run)();
       const res = { promised };
-      if (!navigator.userAgent.includes('HeadlessChrome')) {
+      if (goose) {
         const mod = await import('/add.wasm');
         const src = await eval('import.source("/add.wasm")');
         const fn = new WebAssembly.Function({ parameters: ['i32', 'i32'], results: ['i32'] }, (a, b) => a + b);
@@ -11927,7 +11966,7 @@ T.wasmEsmAndJspi = async ({ page }) => {
         res.fnType = fn.type();
       }
       return res;
-    });
+    }, !real);
     assert.equal(out.promised, 42);
     if (!real) {
       assert.equal(out.esmAdd, 42);

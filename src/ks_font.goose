@@ -377,6 +377,7 @@ fn style_face_plain(es: Es&, st: i64) -> i64 {
         face_load(es, kind);
         f = kind;
     }
+    else if v.a == 1.0 { f = configured_face(es, es.generic_standard, kind); face_load(es, f); }
     else if v.s < 0 { face_load(es, 4 + kind); f = 4 + kind; }
     else {
         let key = (v.s * 4 + kind) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
@@ -409,6 +410,15 @@ fn is_generic_family(w: const u8[:]) -> bool {
     if w.len > 9 && has_sub(w[0..8], "generic(") && w[w.len - 1] == ')' { return true; }
     return false;
 }
+const FAMILY_SYSTEM_MONO: i64 = 3;
+fn configured_face(es: Es&, family: i64, kind: i64) -> i64 {
+    if family != FAMILY_SYSTEM_MONO { return family * 4 + kind; }
+    if es.hosted {
+        let mono = system_mono(es, kind);
+        if mono >= 0 { return mono; }
+    }
+    return 8 + kind;
+}
 fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64 {
     var text: u8[>..] = [];
     str_utf8(es, list, text);
@@ -436,13 +446,14 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
             if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
             if !(quoted && is_gen) {
                 r = family_word(text[i..z]);
-                if generic && r < 0 { r = 1; }
-                if !quoted && r == 2 && es.hosted && z - i == 9 && has_sub(text[i..z], "monospace") {
-                    let mono = system_mono(es, kind);
-                    if mono >= 0 {
-                        if es.links.len == from { return mono; }
-                        return face_chain(es, from, mono);
-                    }
+                if generic {
+                    if r < 0 { r = 1; }
+                    if z - i == 9 && has_sub(text[i..z], "monospace") { r = es.generic_fixed; }
+                    else if z - i == 5 && has_sub(text[i..z], "serif") { r = es.generic_serif; }
+                    else if z - i == 10 && has_sub(text[i..z], "sans-serif") { r = es.generic_sans; }
+                    else if z - i == 7 && has_sub(text[i..z], "cursive") { r = es.generic_cursive; }
+                    else if z - i == 7 && has_sub(text[i..z], "fantasy") { r = es.generic_fantasy; }
+                    else if z - i == 4 && has_sub(text[i..z], "math") { r = es.generic_math; }
                 }
             }
         }
@@ -450,7 +461,7 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
         i = e + 1;
     }
     if r < 0 { r = 1; }
-    r = r * 4 + kind;
+    r = configured_face(es, r, kind);
     if es.links.len == from { face_load(es, r); return r; }
     return face_chain(es, from, r);
 }

@@ -1339,6 +1339,8 @@ root struct Es {
     gids: dictionary<i64, i64> = dictionary<i64, i64> {},
     advs: dictionary<i64, f64> = dictionary<i64, f64> {},
     kerns: dictionary<i64, i64> = dictionary<i64, i64> {},   // face, left, right glyph -> font units
+    generic_standard: i64 = 1, generic_cursive: i64 = 1, generic_fantasy: i64 = 1, generic_math: i64 = 1,
+    generic_fixed: i64 = 2, generic_serif: i64 = 1, generic_sans: i64 = 0,
     face_of: dictionary<i64, i64> = dictionary<i64, i64> {}, // of a font-family list, weight and style
     web_fonts: WebFont[>..] = [],
     links: FaceLink[>..] = [],

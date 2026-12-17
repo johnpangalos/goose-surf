@@ -212,6 +212,9 @@ fn css_init(es: Es&) {
         i += 1;
         id += 1;
     }
+    // Distinguish an inherited initial family from an authored serif.
+    // The inspector can override the standard and serif faces separately.
+    es.css_init[X_FONT_FAMILY].a = 1.0;
     es.css_ids.insert(atom(es, "-webkit-text-orientation"), X_TEXT_ORIENTATION);
     es.css_ids.insert(atom(es, "text-align-all"), X_TEXT_ALIGN);
     es.css_ids.insert(atom(es, "-webkit-hyphens"), X_HYPHENS);
