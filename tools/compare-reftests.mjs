@@ -1,5 +1,5 @@
 // Diagnostic for self-contained, static HTML or XHTML from a trusted WPT checkout.
-// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--fragments] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
+// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
 // PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
 // Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
 import assert from 'node:assert/strict';
@@ -11,12 +11,13 @@ import { capturePairs, pixelDiff } from './compare-layout.mjs';
 const [file, ...flags] = process.argv.slice(4);
 const ranges = flags.includes('--text-ranges');
 const fragments = flags.includes('--fragments');
+const reuse = flags.includes('--reuse-references');
 const experimental = flags.includes('--chromium-experimental');
 const wptClient = flags.includes('--wpt-client');
 const fixed = flags.find(f=>f.startsWith('--fixed-font='))?.slice('--fixed-font='.length);
 assert(file && (fixed === undefined || (fixed && wptClient)) &&
-  flags.length === Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
-  'Expected PATHS.json [--fragments] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
+  flags.length === Number(reuse)+Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
+  'Expected PATHS.json [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
 const root = resolve(process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'));
 const paths = JSON.parse(await readFile(file, 'utf8'));
 assert(Array.isArray(paths) && paths.length);
@@ -158,10 +159,37 @@ function compare(page) {
     goose:got, chromium:want,
   };
 }
+// Retain the four most frequent static references within this capture
+// only (two 800x600 RGB buffers per entry). Always capture each test.
+// Leave reuse opt-in so reload and document-transition issues stay visible.
+const counts = new Map();
+if (reuse) for (const {reference} of Object.values(results)) {
+  if (reference) counts.set(reference,(counts.get(reference) ?? 0)+1);
+}
+const popular = new Set([...counts].filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([ref])=>ref));
+const scheduled = new Set();
+const plan = pages.filter(([name],i)=>{
+  const ref = results[name].reference;
+  if (i%2 === 0 || !popular.has(ref)) return true;
+  if (scheduled.has(ref)) return false;
+  scheduled.add(ref);
+  return true;
+});
+const cache = new Map();
 let test;
-for await (const page of capturePairs(pages,viewport,expression,process.env.RUNTIME,{experimental,wptClient,fixed})) {
-  if (!test) { test = page; continue; }
-  assert.equal(page.label,test.label);
+for await (const captured of capturePairs(plan,viewport,expression,process.env.RUNTIME,{experimental,wptClient,fixed})) {
+  const ref = results[captured.label].reference;
+  let page;
+  if (!test) {
+    test = captured;
+    page = cache.get(ref);
+    if (!page) continue;
+  } else {
+    page = captured;
+    assert.equal(page.label,test.label);
+    if (popular.has(ref)) cache.set(ref,page);
+  }
+  assert.equal(results[page.label].reference,results[test.label].reference);
   Object.assign(results[test.label],{
     test:compare(test), ref:compare(page),
     goose:pixelDiff(test.actual,page.actual,viewport.width,'test','reference'),
@@ -170,6 +198,7 @@ for await (const page of capturePairs(pages,viewport,expression,process.env.RUNT
   test = undefined;
 }
 assert(!test);
+if (reuse) console.error(`${pages.length-plan.length} repeat reference captures avoided`);
 const rows = Object.values(results);
 const ran = rows.filter(r=>!r.skip);
 console.error(`${ran.length} compared, ${rows.length-ran.length} skipped, ` +
