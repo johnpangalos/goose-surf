@@ -1093,7 +1093,7 @@ K.link = (n, parsed) => {
       if (n[LINKED] !== h) { end(); return; }
       if (!ok) { giveText(n, ''); end(); return; }
       const kept = hide(n, IMPORTS, new Map());
-      withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t, r.url || url); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
+      withImports(r.body || '', r.url || url, [url], (t, chunks) => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t, r.url || url, chunks); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
     };
     const key = 'stylesheet\0' + url;
     const hit = preloaded.get(key);
@@ -1579,8 +1579,8 @@ K.style = (n, parsed) => {
   const turn = hide(n, IMPORTED, ++importSeq);
   if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
   if (parsed) K.sheets++;
-  withImports(text, K.baseURL(), [], t => {
-    if (n[IMPORTED] === turn) { giveText(n, t, text); readFonts(n, t, K.baseURL()); }
+  withImports(text, K.baseURL(), [], (t, chunks) => {
+    if (n[IMPORTED] === turn) { giveText(n, t, text, K.baseURL(), chunks); readFonts(n, t, K.baseURL()); }
     if (parsed) { K.sheets--; parse(); }
     loaded();
   }, hide(n, IMPORTS, new Map()));

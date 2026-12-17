@@ -544,6 +544,7 @@ struct CssFnLocal { name: i64, raw: i64, val: i64, syntax: i64, init_val: i64, s
 struct CssFnFrame { func_idx: i64, def_root: i64, loc0: i64, locn: i64, parent_frame: i64 = -1, cyclic: bool = false, hyp_node: i64 = 0 }
 struct CssDep { kind: u8, id: i64 }
 struct CssFontRule { offset: i64, layer: i64, media: i64 }
+struct CssSourceRange { lo: i64, hi: i64, base: i64 }
 struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0 }
 struct ActRule { rule: i32, origin: i32, root: i32 }
 // A custom property (or one only script asks for) of a style, linked to those
@@ -1491,7 +1492,8 @@ root struct Es {
     svg_arc_joins: i64[>..] = [],
     svg_images: i64[>..] = [],
     sheet_base: dictionary<i64, i64> = dictionary<i64, i64> {},
-    cur_sheet_base: i64 = -1,
+    sheet_sources: dictionary<i64, CssSourceRange> = dictionary<i64, CssSourceRange> {},
+    cur_sheet_start: i64 = 0, cur_sheet_base: i64 = -1,
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images
     imgs: Img[>..] = [], paint_serial: i64 = 0,
@@ -3950,6 +3952,15 @@ fn nd_slot_start(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x <
 fn nd_slot_len(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_len; }
 fn nd_slot_manual(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].slot_manual; }
 fn nd_shadow_closed(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].shadow_closed; }
+// Consecutive import ranges for a single stylesheet owner.
+fn clear_sheet_sources(es: Es&, n: i64) {
+    var key = n << 32;
+    while es.sheet_sources.contains(key) {
+        es.sheet_sources.remove(key);
+        key += 1;
+    }
+    es.sheet_base.remove(n);
+}
 fn nd_value(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].value; }
 fn nd_sx(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sx; }
 fn nd_sy(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sy; }

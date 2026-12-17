@@ -995,6 +995,23 @@ fn css_paint_ok(es: Es&, m: i64, n: i64) -> bool {
     es.quirks_color_prop = saved;
     return ok;
 }
+// Resolve a URL introduced by substitution relative to the sheet that
+// consumes the variable, even when imports share a single parsed string.
+fn css_decl_base(es: const Es&, pos: i64) -> i64 {
+    if es.cur_sheet_owner >= 0 && es.sheet_sources.count > 0 {
+        let offset = pos - es.cur_sheet_start;
+        var key = es.cur_sheet_owner << 32;
+        while true {
+            let range = es.sheet_sources.get(key);
+            if !range { break; }
+            let source: CssSourceRange = range;
+            if offset < source.lo { break; }
+            if offset < source.hi { return source.base; }
+            key += 1;
+        }
+    }
+    return es.cur_sheet_base;
+}
 // Parse `name: es.units[lo..hi]` into longhand declarations on es.decls.
 fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     var lo = lo0;
@@ -1030,7 +1047,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             let code = dict_or(es.css_short, name, 0);
             if code == SH_TRANSITION || code == SH_ANIMATION || code == SH_ALL { es.css_motion = true; }
         }
-        es.decls.push(CssDecl { prop: -3, name: name as i32, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) as i32 }, imp: imp, base: es.cur_sheet_base as i32 });
+        es.decls.push(CssDecl { prop: -3, name: name as i32, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) as i32 }, imp: imp, base: css_decl_base(es, lo) as i32 });
         return;
     }
     if css_span_has_random(es, lo, hi) {
@@ -2632,9 +2649,12 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     let fparams0 = es.css_fparams.len;
     let prev_base = es.cur_sheet_base;
     let prev_owner = es.cur_sheet_owner;
+    let prev_start = es.cur_sheet_start;
+    es.cur_sheet_start = st.start;
     es.cur_sheet_base = base_id;
     es.cur_sheet_owner = owner;
     css_rules(es, st.start, st.start + st.len, -1, -1, -1);
+    es.cur_sheet_start = prev_start;
     es.cur_sheet_base = prev_base;
     es.cur_sheet_owner = prev_owner;
     es.sel_ns.clear();

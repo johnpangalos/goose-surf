@@ -377,13 +377,48 @@ const readFonts = (owner, text, base) => {
 };
 // Puts together a stylesheet's text and what it imports.
 const IMPORT = /^((?:\s|\/\*[^]*?\*\/|<!--|-->|@charset[^;]*;|@layer[^{;]*;)*)@import\s+(?:url\(\s*("[^"]*"|'[^']*'|[^)\s]*)\s*\)|("[^"]*"|'[^']*'))\s*([^;]*)(?:;|$)/i;
-const absoluteURLs = (text, base) => (base === K.baseURL() ? text : text.replace(/\burl\(\s*("[^"]*"|'[^']*'|[^"')\s][^)\s]*)\s*\)/gi, (all, u) => { u = unquote(u); if (!u || /^(data:|#)/i.test(u)) return all; try { return `url("${new URL(u, base).href}")`; } catch { return all; } }));
+// Custom property values retain relative URLs until a declaration
+// substitutes them. Ordinary URLs are relative to this sheet immediately.
+const absoluteURLs = (text, base) => {
+  if (base === K.baseURL() || !/\burl\(/i.test(text)) return text;
+  const deferred = [];
+  if (/--[^:;{}\s]+\s*:[^;{}]*\burl\(/i.test(text)) {
+    const pending = [[0, text.length]];
+    while (pending.length) {
+      const [start, end] = pending.pop();
+      scanBodyOffsets(text, start, end, (i, colon, last) => {
+        if (text.startsWith('--', i)) deferred.push([colon, last]);
+      }, (i, head, body, last) => { if (body >= 0) pending.push([body, last]); });
+    }
+    deferred.sort((a,b) => a[0] - b[0]);
+  }
+  let next = 0;
+  return text.replace(/\burl\(\s*("[^"]*"|'[^']*'|[^"')\s][^\s)]*)\s*\)/gi, (all, u, offset) => {
+    while (next < deferred.length && deferred[next][1] <= offset) next++;
+    if (next < deferred.length && deferred[next][0] <= offset) return all;
+    u = unquote(u);
+    if (!u || /^(data:|#)/i.test(u)) return all;
+    try { return `url("${new URL(u, base).href}")`; } catch { return all; }
+  });
+};
 const IMPORTS = $.symbol('what a sheet imports'); // Map of URL to text
 const withImports = (text, base, seen, done, got) => {
   if (!/@import/i.test(text)) { done(absoluteURLs(text, base)); return; }
-  const parts = [];
+  // Keep the source of each imported fragment through flattening.
+  // A relative URL can appear later when a declaration substitutes var().
+  const parts = [], imports = new Map();
   let left = 1, m;
-  const part = () => { if (--left === 0) done(parts.join('\n')); };
+  const part = () => {
+    if (--left !== 0) return;
+    const chunks = [];
+    for (let i = 0; i < parts.length; i++) {
+      if (i) chunks.push(['\n', base]);
+      if (imports.has(i)) {
+        for (const chunk of imports.get(i)) chunks.push(chunk);
+      } else chunks.push([parts[i], base]);
+    }
+    done(chunks.map(x => x[0]).join(''), chunks);
+  };
   while ((m = IMPORT.exec(text))) {
     text = text.slice(m[0].length);
     parts.push(m[1]);
@@ -400,7 +435,14 @@ const withImports = (text, base, seen, done, got) => {
     loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
       if (r.error || r.status >= 400) { part(); return; }
       if (got) got.set(url, absoluteURLs(r.body || '', r.url || url));
-      withImports(r.body || '', r.url || url, [...seen, url], t => { parts[at] = open.map(o => o + ' {\n').join('') + t + '\n' + '}'.repeat(open.length); part(); }, got);
+      const source = r.url || url;
+      withImports(r.body || '', source, [...seen, url], (t, chunks) => {
+        const body = chunks || [[t, source]];
+        if (open.length) body.unshift([open.map(o => o + ' {\n').join(''), base]);
+        body.push(['\n' + '}'.repeat(open.length), base]);
+        imports.set(at, body);
+        part();
+      }, got);
     });
   }
   parts.push(absoluteURLs(text, base));

@@ -511,7 +511,7 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
     if (!text.includes('url(')) return;
     let resolved;
     for (const [name,e] of m) {
-      if (!e.v.includes('url(') || (e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) continue;
+      if (name.startsWith('--') || !e.v.includes('url(') || (e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) continue;
       if (e.absolute === undefined) e.absolute = resolveInlineURLs(e.v);
       if (e.absolute !== e.v) {
         if (!resolved) resolved = new Map(m);
@@ -526,7 +526,8 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
       src = a;
       map = DECLS.read(a,undefined,el);
       if (a.includes('url(')) {
-        for (const [, e] of map) {
+        for (const [name, e] of map) {
+          if (name.startsWith('--')) continue;
           if (e.absolute === undefined && e.v.includes('url(') && !(e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) {
             e.absolute = resolveInlineURLs(e.v);
           }
@@ -564,7 +565,7 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
       if (t.includes('url(')) {
         for (const [name, e] of m) {
           if (!e.exact && !e.from && !DECLS.oneLong.has(name)) {
-            if (e.v.includes('url(') && !(e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) {
+            if (!name.startsWith('--') && e.v.includes('url(') && !(e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) {
               if (e.absolute === undefined) e.absolute = resolveInlineURLs(e.v);
               if (e.absolute !== e.v) {
                 putResolved(specT, `${name.startsWith('--') ? CSSV.idText(name) : name}: ${e.absolute}${e.imp ? ' !important' : ''};`);
@@ -601,7 +602,7 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
     if (!t.includes('url(')) { putPlain(t); return; }
     let changed = null, allDirect = !m.has('all');
     for (const [name, e] of m) {
-      if (!e.v.includes('url(') || (e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) continue;
+      if (name.startsWith('--') || !e.v.includes('url(') || (e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) continue;
       if (e.absolute === undefined) e.absolute = resolveInlineURLs(e.v);
       if (e.absolute !== e.v) {
         if (!changed) changed = [];

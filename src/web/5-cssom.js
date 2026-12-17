@@ -3,7 +3,7 @@
 // first asks for them; when the page changes them, their text becomes the
 // sheet's text.
 
-const { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, lowered, inspectSheets } = (() => {
+const { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, lowered, inspectSheets, scanBodyOffsets } = (() => {
 // ---------------------------------------------------------- selectors
 const SELECT = (() => {
 const { tokenize, idText, strText, rawText, splitComma, low } = CSSV;
@@ -1017,7 +1017,24 @@ const lowered = text => {
   }
   return out + text.slice(at);
 };
-const giveText = (n, text, written = text, base = undefined) => { const l = lowered(text); $.setValue(n, l, base); hide(n, WRITTEN, [l, written]); };
+const giveText = (n, text, written = text, base = undefined, chunks = undefined) => {
+  let l = '', sources;
+  if (chunks && /var\s*\(/i.test(text)) {
+    // Measure UTF-16 offsets after lowering @supports to media queries.
+    sources = [];
+    const pieces = [];
+    let offset = 0;
+    for (const [part, url] of chunks) {
+      const css = lowered(part);
+      pieces.push(css);
+      if (url !== base && /var\s*\(/i.test(css)) sources.push(offset, offset + css.length, url);
+      offset += css.length;
+    }
+    l = pieces.join('');
+  } else l = lowered(text);
+  $.setValue(n, l, base, sources);
+  hide(n, WRITTEN, [l, written]);
+};
 const SH = $.symbol('sheet'); // {owner, text, src, rules, list, disabled, media}
 K.SH = SH;
 const shBrand = o => { if (!o || !o[SH]) throw new TypeError("Illegal invocation"); return o[SH]; };
@@ -1047,7 +1064,7 @@ const sheetRules = s => {
 const writeSheet = (s, text) => {
   const d = s[SH], n = d.owner;
   if (d.rule) return;
-  if (n) { const turn = hide(n, IMPORTED, ++importSeq); giveText(n, text); if (/@import/i.test(text)) withImports(text, K.baseURL(), [], t => { if (n[IMPORTED] === turn) giveText(n, t, text); }, hide(n, IMPORTS, new Map())); } else { d.text = text; syncAdopted(); }
+  if (n) { const turn = hide(n, IMPORTED, ++importSeq); giveText(n, text); if (/@import/i.test(text)) withImports(text, K.baseURL(), [], (t, chunks) => { if (n[IMPORTED] === turn) giveText(n, t, text, K.baseURL(), chunks); }, hide(n, IMPORTS, new Map())); } else { d.text = text; syncAdopted(); }
   readFonts(n || s, text, d.base || K.baseURL());
   $.touch();
 };
@@ -1786,5 +1803,5 @@ K.matchedStyles = (el, prefix) => {
   for (let parent = flatParent(el); parent; parent = flatParent(parent)) inherited.push(inspect(parent));
   return JSON.stringify({ ...inspect(el), inherited, ...(pseudoElements.length ? { pseudoElements } : {}) });
 };
-return { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, lowered, inspectSheets };
+return { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, lowered, inspectSheets, scanBodyOffsets };
 })();

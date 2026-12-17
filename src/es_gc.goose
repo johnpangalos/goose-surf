@@ -266,6 +266,18 @@ fn gc_text(es: Es&) {
             let ex = es.node_ext[node.ext];
             if ex.creation_trace >= 0 { gc_keep_text(es, ex.creation_trace); }
             gc_keep_text(es, ex.value);
+            let base = es.sheet_base.get(i);
+            if base {
+                gc_keep_text(es, base);
+                var key = i << 32;
+                while true {
+                    let range = es.sheet_sources.get(key);
+                    if !range { break; }
+                    let source: CssSourceRange = range;
+                    gc_keep_text(es, source.base);
+                    key += 1;
+                }
+            }
         }
         gc_keep_text(es, node.data); gc_keep_text(es, node.csrc);
         // Old spans remain in the class pool until it is cleared. Only a
@@ -281,7 +293,7 @@ fn gc_text(es: Es&) {
         // Layout can still hold the previous text after a DOM edit.
         for i in es.boxes.len { gc_keep_text(es, es.boxes[i].txt); }
         for c in es.cssi { gc_keep_text(es, c.url); }
-        for d in es.decls { if d.v.k != CV_COLOR { gc_keep_text(es, d.v.s); } }
+        for d in es.decls { gc_keep_text(es, d.base); if d.v.k != CV_COLOR { gc_keep_text(es, d.v.s); } }
         for v in es.cvals { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
         for v in es.css_base { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
         for v in es.css_base_was { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
@@ -1547,7 +1559,7 @@ fn gc_dom(es: Es&) {
             es.free_attr = a;
             a = next;
         }
-        es.node_img.remove(i); es.node_svg.remove(i); es.node_svg_frag.remove(i); es.svg_pan.remove(i); es.sheet_base.remove(i);
+        es.node_img.remove(i); es.node_svg.remove(i); es.node_svg_frag.remove(i); es.svg_pan.remove(i); if es.sheet_base.contains(i) { clear_sheet_sources(es, i); }
         es.img_size.remove(i); es.tops_shown.remove(i);
         if es.try_last.count > 0 {
             for part in 0..MOTION_PARTS { es.try_last.remove(motion_key(i, part)); }

@@ -2702,7 +2702,27 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1431 => { return v_str_or_null(nd_value(es, n)), true; },
         1432 => {
             if is_nullish(a1) { nd_set_value(es, n, -1); } else { let vs = web_str(es, a1); nd_set_value(es, n, vs); }
-            if argc >= 3 && a2.k == VK_STR && es.strs[a2.r].len > 0 { es.sheet_base.insert(n, a2.r); }
+            if es.sheet_base.contains(n) { clear_sheet_sources(es, n); }
+            if argc >= 3 && a2.k == VK_STR && es.strs[a2.r].len > 0 {
+                es.sheet_base.insert(n, a2.r);
+                // Equal text can come from different URLs on a later load.
+                let key = ((n + 1) << 32) | nd_value(es, n);
+                es.sheet_by_str.remove(key);
+                es.sheet_by_str.remove(key | (1 << 31));
+                let ranges = arg(es, ab, argc, 3);
+                if ranges.k == VK_OBJ && es.objs[ranges.r].cls == OC_ARRAY {
+                    let count: i64 = es.objs[ranges.r].el_len;
+                    var i: i64 = 0;
+                    while i + 2 < count {
+                        let lo = el_get(es, ranges.r, i);
+                        let hi = el_get(es, ranges.r, i + 1);
+                        let url = el_get(es, ranges.r, i + 2);
+                        if url.k != VK_STR { break; }
+                        es.sheet_sources.insert((n << 32) + i / 3, CssSourceRange { lo: lo.n as! i64, hi: hi.n as! i64, base: url.r });
+                        i += 3;
+                    }
+                }
+            }
             touch_document(es, n);
             return v_undef(), true;
         },

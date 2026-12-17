@@ -1879,6 +1879,68 @@ T.imageTextLifetime = async ({page,context}) => {
   if (c) await c.detach();
 };
 
+T.importedImageURLs = async ({page,context}) => {
+  const sheets = {
+    '/assets/outer.css': '@import "nested/inner.css" supports(display: block); @import "next/inner.css"; :root{--logo:url("external.svg")}#outer{background-image:var(--tile)}',
+    '/assets/nested/inner.css': '#logo{background-image:var(--logo)}#direct{background-image:url("one.svg")}#indirect{background-image:var(--tile)}',
+    '/assets/next/inner.css': '#next{background-image:var(--tile)}',
+  };
+  const seen = [];
+  await page.route('**/*.css', route => route.fulfill({contentType:'text/css',
+    body:sheets[new URL(route.request().url()).pathname]}));
+  await page.route('**/*.svg', route => {
+    seen.push(new URL(route.request().url()).pathname);
+    return route.fulfill({contentType:'image/svg+xml', body:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="green"/></svg>'});
+  });
+  await page.goto(base + '/');
+  await page.setContent(`<link rel="stylesheet" href="/assets/outer.css">
+    <style>:root{--tile:url("two.svg")}div{width:24px;height:24px}</style>
+    <div id="logo"></div><div id="direct"></div><div id="indirect"></div><div id="next"></div><div id="outer"></div>`);
+  const paths = ['/assets/nested/external.svg','/assets/nested/one.svg','/assets/nested/two.svg','/assets/next/two.svg','/assets/two.svg'];
+  const read = () => page.evaluate(() => Array.from(document.querySelectorAll('div'),
+    el => getComputedStyle(el).backgroundImage));
+  assert.deepEqual(await read(), paths.map(path => `url("${base}${path}")`));
+  assert.deepEqual(seen.sort(), paths);
+  if (!real) {
+    const client = await context.newCDPSession(page);
+    try {
+      const {targetInfo} = await client.send('Target.getTargetInfo');
+      await client.send('Kitesurf.boaForceCollect',{targetId:targetInfo.targetId});
+    } finally { await client.detach(); }
+  }
+  await page.evaluate(() => document.documentElement.style.setProperty('--tile','url("updated.svg")'));
+  assert.deepEqual(await read(), paths.map(path => `url("${base}${path.replace('two.svg','updated.svg')}")`));
+};
+T.imageSourceReplacement = async ({page}) => {
+  await page.goto(base + '/');
+  let hold;
+  const first = new Promise(resolve => { hold = resolve; });
+  const image = width => ({contentType:'image/svg+xml', body:
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}"/>`});
+  await page.route('**/first.svg', route => hold(route));
+  await page.route('**/second.svg', route => route.fulfill(image(80)));
+  await page.evaluate(() => {
+    window.loadedWidths = [];
+    const img = document.body.appendChild(new Image());
+    img.onload = () => window.loadedWidths.push(img.naturalWidth);
+    img.src = '/first.svg';
+  });
+  const pending = await first;
+  await page.evaluate(() => {
+    const img = document.images[0];
+    img.sizes = '40px';
+    img.srcset = '/second.svg 80w';
+  });
+  await page.waitForFunction(() => window.loadedWidths.length > 0);
+  await pending.fulfill(image(20));
+  const result = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const img = document.images[0];
+    return [new URL(img.currentSrc).pathname, img.naturalWidth, window.loadedWidths];
+  });
+  assert.deepEqual(result, ['/second.svg',40,[40]]);
+};
 T.imageSetCandidates = async ({page,context}) => {
   const requests = [];
   await page.route('**/choice-*.svg', route => {
