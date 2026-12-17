@@ -505,7 +505,7 @@ class TextEncoderStream {
 }
 transformMembers(TextEncoderStream);
 tag(TextEncoderStream, 'TextEncoderStream');
-// Reuse the page's image codecs with persistent streaming handles. Only Brotli needs the optional host.
+// Decoder-only builds can delegate Brotli to the Node host.
 const codec = (format, bytes, decode, last) => format === 'brotli'
   ? K.ask(decode ? 'decompress' : 'compress', { format, bytes, last })
   : $.codec(format, bytes, decode, last);
@@ -518,7 +518,7 @@ class CompressionStream {
   constructor(format) {
     need(1, arguments, "'CompressionStream'");
     format = formatOf(format, 'CompressionStream');
-    if (format === 'brotli') {
+    if (format === 'brotli' && !$.brotliStreams) {
       let all = '';
       hide(this, TS, makeTransform(chunk => { all += chunkBytes(chunk); }, put => { put(unpack(codec(format, all, false, true).bytes)); }));
       return;
@@ -552,7 +552,7 @@ class DecompressionStream {
   constructor(format) {
     need(1, arguments, "'DecompressionStream'");
     format = formatOf(format, 'DecompressionStream');
-    if (format === 'brotli') {
+    if (format === 'brotli' && !$.brotliStreams) {
       let all = '', given = 0, ended = false;
       const go = (put, last) => {
         const r = codec(format, all, true, last);

@@ -96,7 +96,7 @@ fn stream_codec(es: Es&, format: i64, data: i64, decode: bool, last: bool) -> Va
 // Stateful handles process each chunk once in O(n) time with bounded per-stream
 // 32 KiB sliding windows instead of replaying accumulated input.
 fn codec_open(es: Es&, format: i64, decode: bool) -> i64 {
-    let fmt: u8 = if str_eq_ascii(es, format, "gzip") { 2 } else if str_eq_ascii(es, format, "deflate-raw") { 1 } else { 0 };
+    let fmt: u8 = if str_eq_ascii(es, format, "brotli") { 3 } else if str_eq_ascii(es, format, "gzip") { 2 } else if str_eq_ascii(es, format, "deflate-raw") { 1 } else { 0 };
     var slot: i64 = -1;
     for i in es.codecs.len {
         if !es.codecs[i].live { slot = i; break; }
@@ -104,6 +104,12 @@ fn codec_open(es: Es&, format: i64, decode: bool) -> i64 {
     if slot < 0 {
         slot = es.codecs.len;
         es.codecs.push(CodecStream {});
+    }
+    if fmt == 3 {
+        es.codecs[slot] = CodecStream { live: true, decode: decode, fmt: fmt };
+        return slot;
+    }
+    if es.codec_win.len < (slot + 1) * CODEC_WIN {
         es.codec_win.resize((slot + 1) * CODEC_WIN, 0);
         es.codec_tail.resize((slot + 1) * CODEC_TAIL, 0);
         es.codec_huf.resize((slot + 1) * CODEC_HUF, 0);
@@ -123,6 +129,10 @@ fn codec_open(es: Es&, format: i64, decode: bool) -> i64 {
 }
 fn codec_close(es: Es&, slot: i64) {
     if slot >= 0 && slot < es.codecs.len {
+        if es.codecs[slot].br_handle != 0 {
+            ks_br_close(es.codecs[slot].br_handle, if es.codecs[slot].decode { 1 } else { 0 });
+            es.codecs[slot].br_handle = 0;
+        }
         es.codecs[slot].live = false;
         es.codecs[slot].win_len = 0;
         es.codecs[slot].tail_len = 0;
@@ -526,7 +536,48 @@ fn codec_dec_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
     put_named(es, obj, "extra", v_bool(extra));
     return v_obj(obj);
 }
+extern fn ks_has_br_stream() -> i64;
+extern fn ks_br_close(handle: i64, decode: i64);
+extern fn ks_br_step(state: i64[:], input: const u8[:], output: u8[:]) -> i64;
+
+// Process new input once. A pending output span does not require the caller
+// to resend input, even when the last write expands to several buffers.
+fn codec_br_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
+    let obj = plain_obj(es);
+    let stream = es.codecs[slot];
+    let s = es.strs[data];
+    es.zin.resize(s.len, 0);
+    for i in s.len { es.zin[i] = es.units[s.start + i] as! u8; }
+    es.zout.resize(65536, 0);
+    var args: i64[5] = [stream.br_handle, if stream.decode { 1 } else { 0 }, if last { 1 } else { 0 }, 0, 0];
+    let mark = es.units.len;
+    var at: i64 = 0;
+    loop {
+        // 0 needs more input, 1 finished, 2 needs more output space.
+        let rc = ks_br_step(args[..], es.zin[at..], es.zout[..]);
+        es.codecs[slot].br_handle = args[0];
+        if rc < 0 || rc == 0 && last || rc == 2 && args[3] + args[4] == 0 ||
+            es.codecs[slot].total_all + args[4] > 600000000 {
+            es.units.resize(mark);
+            codec_close(es, slot);
+            put_named(es, obj, "error", v_str(str_new(es, "Invalid or incomplete Brotli stream")));
+            return v_obj(obj);
+        }
+        at += args[3];
+        es.codecs[slot].total_all += args[4];
+        for i in args[4] { es.units.push(es.zout[i] as u16); }
+        if rc == 2 { continue; }
+        if rc == 1 { codec_close(es, slot); }
+        put_named(es, obj, "bytes", v_str(js_text(es, str_from_tail(es, mark))));
+        put_named(es, obj, "ended", v_bool(rc == 1));
+        put_named(es, obj, "extra", v_bool(at != s.len));
+        return v_obj(obj);
+    }
+}
 fn codec_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
+    if slot >= 0 && slot < es.codecs.len && es.codecs[slot].live && es.codecs[slot].fmt == 3 {
+        return codec_br_step(es, slot, data, last);
+    }
     if slot >= 0 && slot < es.codecs.len && es.codecs[slot].live && es.codecs[slot].decode {
         return codec_dec_step(es, slot, data, last);
     }

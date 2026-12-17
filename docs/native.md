@@ -12,9 +12,11 @@ development packages for libsoup 3, json-c, zlib, libbrotlidec and libzstd
 system font fallback and locale support. Install OpenSSL development
 files for AES and HMAC. The build detects these optional libraries
 through pkg-config. The page process also uses libbrotlidec for WOFF2
-fonts, with a 40 MB limit on expanded tables. `KS_BROTLI=0` disables
-WOFF2 decoding in the page process. The host still needs libbrotlidec
-for HTTP responses.
+fonts, with a 40 MB limit on expanded tables. Install libbrotlienc
+alongside libbrotlidec for Brotli compression and decompression streams
+in the page engine. On Ubuntu both come with `libbrotli-dev`.
+`KS_BROTLI=0` disables both WOFF2 decoding and Brotli streams in the
+page process. The host still needs libbrotlidec for HTTP responses.
 
 Install the OpenH264 development files for [local video](#local-video).
 Add libvpx and libaom development files for VP8, VP9 and AV1.
@@ -279,7 +281,16 @@ Character decoding is limited.
 Both hosts use the page engine’s stateful Goose codec for gzip, deflate
 and deflate-raw in CompressionStream and DecompressionStream, emitting
 output incrementally with a bounded 32 KiB sliding window per active
-stream so small chunks run in linear time without replaying prior input.
+stream. The [chunk measurements](compression-chunks.tsv) include first
+output, CPU and peak RSS. With both Brotli libraries the page engine keeps
+a separate Brotli encoder or decoder for each stream. It drains output
+in 64 KiB buffers and releases codec state on completion, cancellation
+or error. Without this support, the Node host can process Brotli by
+buffering input. The compact native host requires both libraries for
+Brotli streams. Run `KS_HOST=out/ks-serve KS_BROTLI=1 node
+test/playwright-features.mjs brotliStreams compressionCancellation`
+to check that build.
+
 The native host admits up to 128 simultaneous page engines by default.
 Set `KS_MAX_ENGINES` to change this. `KS_MAX_PAGE_BYTES` defaults to
 134217728 (128 MiB). It limits each reply line and the pending write

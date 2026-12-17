@@ -27,6 +27,60 @@ int64_t ks_brotli(Bytes input, Bytes output) { (void)input; (void)output; return
 #endif
 
 typedef struct { int64_t *data; int64_t len; } CodecArgs;
+/* Each handle belongs to a page-engine codec slot, never a JS value.
+   The caller drains one output buffer at a time and owns all byte spans. */
+#ifdef KS_BROTLI_STREAM
+#include <brotli/encode.h>
+int64_t ks_has_br_stream(void) { return 1; }
+void ks_br_close(int64_t handle, int64_t decode) {
+    if (!handle) return;
+    if (decode) BrotliDecoderDestroyInstance((BrotliDecoderState *)(intptr_t)handle);
+    else BrotliEncoderDestroyInstance((BrotliEncoderState *)(intptr_t)handle);
+}
+int64_t ks_br_step(CodecArgs state, Bytes input, Bytes output) {
+    int64_t *a = state.data;
+    const uint8_t *src = input.data;
+    uint8_t *dst = output.data;
+    size_t left = (size_t)input.len, room = (size_t)output.len;
+    if (state.len != 5 || !room) return -1;
+    int status;
+    if (a[1]) {
+        BrotliDecoderState *d = (BrotliDecoderState *)(intptr_t)a[0];
+        if (!d) {
+            d = BrotliDecoderCreateInstance(NULL, NULL, NULL);
+            if (!d) return -1;
+            a[0] = (intptr_t)d;
+        }
+        BrotliDecoderResult rc = BrotliDecoderDecompressStream(d, &left, &src, &room, &dst, NULL);
+        if (rc == BROTLI_DECODER_RESULT_ERROR) return -1;
+        status = rc == BROTLI_DECODER_RESULT_SUCCESS ? 1 :
+                 rc == BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT ? 2 : 0;
+    } else {
+        BrotliEncoderState *e = (BrotliEncoderState *)(intptr_t)a[0];
+        if (!e) {
+            e = BrotliEncoderCreateInstance(NULL, NULL, NULL);
+            if (!e) return -1;
+            a[0] = (intptr_t)e;
+            if (!BrotliEncoderSetParameter(e, BROTLI_PARAM_QUALITY, 4)) return -1;
+        }
+        BrotliEncoderOperation op = a[2] ? BROTLI_OPERATION_FINISH : BROTLI_OPERATION_PROCESS;
+        if (!BrotliEncoderCompressStream(e, op, &left, &src, &room, &dst, NULL)) return -1;
+        status = BrotliEncoderIsFinished(e) ? 1 :
+                 left || BrotliEncoderHasMoreOutput(e) || a[2] ? 2 : 0;
+    }
+    a[3] = input.len - (int64_t)left;
+    a[4] = output.len - (int64_t)room;
+    return status;
+}
+#else
+int64_t ks_has_br_stream(void) { return 0; }
+void ks_br_close(int64_t handle, int64_t decode) { (void)handle; (void)decode; }
+int64_t ks_br_step(CodecArgs state, Bytes input, Bytes output) {
+    (void)state; (void)input; (void)output;
+    return -1;
+}
+#endif
+
 static int64_t (*audio_codec)(CodecArgs, Bytes, Bytes, Bytes);
 int64_t ks_audio(CodecArgs args, Bytes input, Bytes desc, Bytes output) {
   return audio_codec ? audio_codec(args, input, desc, output) : (args.len ? -1 : 0);

@@ -1625,6 +1625,7 @@ const CODEC_TAIL: i64 = 65536;
 const CODEC_HUF: i64 = 912; // 3 * (16 + 288)
 const CODEC_HASH: i64 = 8192;
 struct CodecStream {
+    br_handle: i64 = 0,
     live: bool = false,
     decode: bool = false,
     fmt: u8 = 0,          // 0=deflate, 1=deflate-raw, 2=gzip

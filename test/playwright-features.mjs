@@ -3,7 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium] [name...]
 import assert from 'node:assert/strict';
-import { constants as zlib, brotliCompressSync, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { constants as zlib, brotliCompressSync, brotliDecompressSync, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
@@ -2817,10 +2817,73 @@ T.compression = async ({ page }) => {
     assert.ok(result.invalid && result.truncated && result.extra, format);
   }
 };
+if (!real && (process.env.KS_BROTLI === '1' || only.includes('brotliStreams'))) {
+  T.brotliStreams = async ({page}) => {
+    // Bridge only base64 strings. Exercise output larger than the native
+    // drain buffer and compare both directions with independent streams.
+    const input = Buffer.alloc(262181);
+    let seed = 63;
+    for (let i = 0; i < input.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      input[i] = seed >>> 24;
+    }
+    const packed = brotliCompressSync(input, {params: {[zlib.BROTLI_PARAM_QUALITY]: 3}});
+    const result = await page.evaluate(async ({plain, compressed}) => {
+      const decode = text => {
+        const s = atob(text), bytes = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+        return bytes;
+      };
+      const transform = async (Ctor, bytes, step) => {
+        const stream = new Ctor('brotli');
+        const writer = stream.writable.getWriter();
+        const result = new Response(stream.readable).arrayBuffer();
+        const send = async () => {
+          for (let i = 0; i < bytes.length; i += step) await writer.write(bytes.subarray(i, i + step));
+          await writer.close();
+        };
+        const [out] = await Promise.all([result, send()]);
+        const data = new Uint8Array(out);
+        let s = '';
+        for (let i = 0; i < data.length; i += 4096) s += String.fromCharCode(...data.subarray(i, i + 4096));
+        return btoa(s);
+      };
+      const a = decode(plain), b = decode(compressed);
+      // Also cancel a live codec after its first write has been consumed.
+      for (const [Ctor, data] of [[CompressionStream, a], [DecompressionStream, b]]) {
+        const stream = new Ctor('brotli');
+        const reader = stream.readable.getReader(), writer = stream.writable.getWriter();
+        const reason = new Error('Cancel active codec');
+        const closed = writer.closed.then(() => false, e => e === reason);
+        const first = reader.read();
+        await writer.write(data.subarray(0, 1000));
+        await reader.cancel(reason);
+        await first;
+        if (!await closed) throw new Error('Active writer lost cancellation reason');
+      }
+      const rejected = async bytes => {
+        try { await transform(DecompressionStream, bytes, 4093); return false; }
+        catch (e) { return e instanceof TypeError; }
+      };
+      const extra = new Uint8Array(b.length + 1);
+      extra.set(b);
+      return Promise.all([
+        transform(CompressionStream, a, 4093), transform(CompressionStream, a.subarray(0, 0), 1),
+        transform(DecompressionStream, b, 131071), rejected(b.subarray(0, -1)), rejected(extra)
+      ]);
+    }, {plain:input.toString('base64'), compressed:packed.toString('base64')});
+    assert.deepEqual(brotliDecompressSync(Buffer.from(result[0], 'base64')), input);
+    assert.equal(brotliDecompressSync(Buffer.from(result[1], 'base64')).length, 0);
+    assert.deepEqual(Buffer.from(result[2], 'base64'), input);
+    assert.deepEqual(result.slice(3), [true, true]);
+  };
+}
 T.compressionCancellation = async ({page}) => {
-  const result = await page.evaluate(async () => {
+  const formats = ['gzip', 'deflate', 'deflate-raw'];
+  if (!real && process.env.KS_BROTLI === '1') formats.push('brotli');
+  const result = await page.evaluate(async formats => {
     const seen = [];
-    for (const format of ['gzip', 'deflate', 'deflate-raw']) {
+    for (const format of formats) {
       for (const Ctor of [CompressionStream, DecompressionStream]) {
         const stream = new Ctor(format);
         const writer = stream.writable.getWriter();
@@ -2836,8 +2899,8 @@ T.compressionCancellation = async ({page}) => {
       }
     }
     return seen;
-  });
-  assert.deepEqual(result, Array(6).fill([true, true, true]));
+  }, formats);
+  assert.deepEqual(result, Array(formats.length * 2).fill([true, true, true]));
 };
 T.compressionHistory = async ({page}) => {
   // Repeat a non-power-of-two dictionary so matches cross both the history

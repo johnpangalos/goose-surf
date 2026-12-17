@@ -51,6 +51,12 @@ if [[ "${KS_BROTLI:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-co
   read -r -a font_cflags <<< "$(pkg-config --cflags libbrotlidec)"
   read -r -a font_libs <<< "$(pkg-config --libs libbrotlidec)"
   font_cflags+=(-DKS_BROTLI)
+  if pkg-config --exists libbrotlienc; then
+    read -r -a br_cflags <<< "$(pkg-config --cflags libbrotlienc)"
+    read -r -a br_libs <<< "$(pkg-config --libs libbrotlienc)"
+    font_cflags+=(-DKS_BROTLI_STREAM "${br_cflags[@]}")
+    font_libs+=("${br_libs[@]}")
+  fi
 elif [[ "${KS_BROTLI:-auto}" == 1 ]]; then
   echo 'KS_BROTLI=1 requires libbrotlidec development files' >&2
   exit 1
