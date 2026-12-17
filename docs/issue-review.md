@@ -2643,6 +2643,62 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid Lanes subgrid edges and negative margins
+
+Both hosts gained **41 passes** in the [1,054-file comparison](grid-lanes.tsv)
+without losing a pass. At [`848fc7c`](https://github.com/mewhhaha/goose-surf/commit/848fc7c)
+they gained 26 subgrid files and three baseline files. At
+[`9d6aadc`](https://github.com/mewhhaha/goose-surf/commit/9d6aadc) they gained
+ten reversed placement files and two dense layouts with negative margins.
+
+| Selection | `940fabd` | `848fc7c` | `9d6aadc` | Experimental Chromium 159 |
+| --- | ---: | ---: | ---: | ---: |
+| Subgrid | 248/312 | 274/312 | 274/312 | 299/312 |
+| Baseline directory | 42/58 | 45/58 | 45/58 | 58/58 |
+| Tentative item placement | 28/38 | 28/38 | 38/38 | 37/38 |
+| All Grid Lanes | 909/1,054 | 938/1,054 | 950/1,054 | 1,028/1,054 |
+
+The browsers share 936 passes. Goose alone passes 14, including
+`row-negative-margin-004.html`. Chromium alone passes 92 and both
+miss 12. The comparison uses the [experimental build settings](#grid-lanes-direction-and-chromium-feature-flags).
+Default Chromium passes 143 files.
+
+The [subgrid comparison](../test-engine-lane-subgrid.mjs) went from 32
+to 62 exact layouts out of 62, with 67,536 differing pixels down to zero.
+Nested subgrids now carry the lane axis, edge spacing and half the
+difference between parent and child gaps through to the parent tracks.
+Empty edges count too. Independent rows use the longest stack instead
+of summing widths from different rows.
+
+A negative margin can absorb the following gap. The next item can
+start at the same position, but cannot move backwards. For dense
+placement and reversed alignment, the space the item needs never
+falls below zero. The [20 new comparisons](../test-engine-lane-sizing.mjs)
+went from eight exact matches to 20, with 6,400 differing pixels down
+to zero. All 132 sizing and placement comparisons now match Chromium.
+
+Ordinary Grid held at 718/729 on each host. Native columns held at
+393/526. The Node screen run went from 2,766/2,808 to 2,765 and back
+to 2,766. Only [the canvas font cache case](../ROADMAP.md#canvas-text-and-the-font-cache)
+changed. It failed alone and passed after the font-loading case on
+both native builds, the Node host at `848fc7c` and Chromium 159.
+The counts above retain each run's original result.
+
+Both builds passed all 356 feature checks per host, 41 layout suites
+and 618 retained frames. Print held at 70/70 CSS Break, 177/180 CSS
+Page, 19/19 content checks, 15 exact pairs and one expected difference.
+All 458 PDFs passed structural checks.
+
+To review each changed path, run this from the repository root with a
+fresh output directory. Substitute `Node` for `native` to check the
+development host.
+
+```sh
+python3 tools/compare-wpt.py 'docs/grid-lanes.tsv::940fabd native' \
+  'docs/grid-lanes.tsv::9d6aadc native' --reference 'docs/grid-lanes.tsv::Chromium 159 experimental' \
+  --out out/lanes-subgrid-margins
+```
+
 ### Grid Lanes sizing and reversed positions
 
 At [`940fabd`](https://github.com/mewhhaha/goose-surf/commit/940fabd)
