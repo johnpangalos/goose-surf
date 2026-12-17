@@ -4822,6 +4822,78 @@ T.uploadBytes = async ({page}) => {
   } finally { server.close(); }
 };
 
+// Wait for the page to receive headers before aborting. The server
+// holds the response open, so a connection closed early is observable.
+T.abortTransfers = async ({page,context}) => {
+  const transfers = [];
+  const server = createServer((req,res) => {
+    res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'max-age=3600',
+      'X-Example':'private','Access-Control-Allow-Origin':'*'});
+    const closed = new Promise(resolve => res.once('close',resolve));
+    transfers.push({res,closed});
+    res.write('Streaming text.\n'.repeat(128));
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const other = 'http://127.0.0.1:'+server.address().port;
+  try {
+    await page.goto(base+'/two');
+    const client = await context.newCDPSession(page);
+    await client.send('Network.enable');
+    const ids = [];
+    client.on('Network.responseReceived', e => {
+      if (e.response.url.startsWith(other+'/')) ids.push(e.requestId);
+    });
+    const read = url => page.evaluate(async url => {
+      window.transfer = new AbortController();
+      const r = await fetch(url,{mode:'no-cors',signal:transfer.signal});
+      return [r.type,r.status,r.url,[...r.headers],r.body === null,await r.text()];
+    },url);
+    const empty = ['opaque',0,'',[],true,''];
+    const failed = page.waitForEvent('requestfailed', r => r.url() === other+'/fetch');
+    assert.deepEqual(await read(other+'/fetch'),empty);
+    assert.equal(transfers.length,1);
+    assert.equal(transfers[0].res.destroyed,false);
+    await page.evaluate(() => transfer.abort());
+    await Promise.all([failed,transfers[0].closed]);
+    const xhrFailed = page.waitForEvent('requestfailed', r => r.url() === other+'/xhr');
+    await page.evaluate(url => new Promise(resolve => {
+      const x = window.xhr = new XMLHttpRequest();
+      window.events = [];
+      x.open('GET',url);
+      x.onreadystatechange = () => { if (x.readyState === 2) resolve(); };
+      for (const name of ['abort','load','error','loadend'])
+        x.addEventListener(name,() => events.push([name,x.readyState,x.status]));
+      x.send();
+    }),other+'/xhr');
+    assert.equal(transfers.length,2);
+    assert.equal(transfers[1].res.destroyed,false);
+    assert.deepEqual(await page.evaluate(() => {
+      xhr.abort();
+      return [events,xhr.readyState];
+    }),[[['abort',4,0],['loadend',4,0]],0]);
+    await Promise.all([xhrFailed,transfers[1].closed]);
+
+    // A completed opaque stream must not leave a partial or empty
+    // representation for the next fetch or a CDP body reader.
+    for (let n=0; n<2; n++) {
+      const done = page.waitForEvent('requestfinished', r => r.url() === other+'/complete');
+      assert.deepEqual(await read(other+'/complete'),empty);
+      // Chromium caches a full response. Goose discards the body of
+      // this unclassified text stream, so the repeat must hit the wire.
+      assert.equal(transfers.length,real ? 3 : 3+n);
+      if (transfers[2+n]) transfers[2+n].res.end('last chunk');
+      await done;
+      if (transfers[2+n]) await transfers[2+n].closed;
+      if (!real) await assert.rejects(client.send('Network.getResponseBody',{requestId:ids.at(-1)}),/No resource/);
+    }
+    assert.equal(ids.length,4);
+    await client.detach();
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+};
+
 // The Chromium fixture skips the 204 and interrupted-fetch cases. Check
 // the status, body and exactly one terminal event per request directly.
 T.requestCompletion = async ({page}) => {

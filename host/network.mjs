@@ -579,6 +579,8 @@ const hasMediaMagic = b => {
     s.startsWith('OggS') || s.startsWith('\x1a\x45\xdf\xa3') || s.startsWith('ID3') || s.startsWith('fLaC') ||
     (s.length >= 8 && s.slice(4, 8) === 'ftyp') || (s.startsWith('RIFF') && s.slice(8, 12) === 'WAVE');
 };
+// A prefix that is neither recognizable data nor a complete script is
+// inconclusive (null). Only true permits use of the response bytes.
 const orbAllowsSniffedBody = (bytes, contentType) => {
   if (!bytes.length) return false;
   if (hasMediaMagic(bytes)) return true;
@@ -594,7 +596,10 @@ const orbAllowsSniffedBody = (bytes, contentType) => {
   if (!trimmed) return false;
   if (/^<(?:!doctype|html|head|script|iframe|h1|div|font|table|a|style|title|b|body|br|p|!--|\?xml)\b/i.test(trimmed)) return false;
   try { JSON.parse(trimmed); return false; } catch {}
-  try { new Function(text); return true; } catch { return false; }
+  try { new Function(text); return true; } catch {
+    // Keep incomplete markup and structured data blocked as well.
+    return /^[<{\[]/.test(trimmed) ? false : null;
+  }
 };
 
 export class PageNetwork {
@@ -1119,13 +1124,19 @@ export class PageNetwork {
         const streams = kind === 'eventsource' || stream;
         // The script engine only needs to know that the opaque response
         // arrived. Keep both its metadata and bytes on the host.
-        if (stream && kind === 'fetch' && last.opaque) {
-          const deliver = part;
-          part = packet => { if (packet.chunk === undefined) deliver({more:true, opaque:true}); };
-        }
-        const sendStreamHead = () => part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
-        if (streams && !bufferBeforeStream && !orbPending) sendStreamHead();
-        if (stream && !bufferBeforeStream && !orbPending && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });
+        const opaqueFetch = stream && kind === 'fetch' && last.opaque;
+        const beginResponse = first => {
+          emitReceived();
+          if (!streams) return;
+          if (opaqueFetch) return part({more:true, opaque:true});
+          part({ more:true, status:last.status, statusText:last.statusText,
+            headers:kind === 'eventsource' ? response.headers : last.headers, url:hop,
+            redirected:last.redirected, crossed, cors:last.cors, opaque:last.opaque,
+            cookies:page.context.cookies.forScript(frame.site) });
+          if (stream && first?.length) part({ more:true, chunk:first.toString('latin1') });
+        };
+        if (!bufferBeforeStream && !orbPending) beginResponse(bytes);
+        let discardBody = false;
         if (!bytes) {
           const parts = [];
           let size = 0;
@@ -1139,16 +1150,18 @@ export class PageNetwork {
                 orbSize += chunk.length;
                 if (orbSize >= 1024) {
                   const sniffBuf = Buffer.concat(orbChunks);
-                  if (!orbAllowsSniffedBody(sniffBuf, get('content-type'))) { orbBlocked = true; break; }
-                  orbPending = false;
-                  if (!bufferBeforeStream) {
-                    emitReceived();
-                    if (streams) {
-                      sendStreamHead();
-                      if (stream && sniffBuf.length) part({ more: true, chunk: sniffBuf.toString('latin1') });
-                    }
+                  const allowed = orbAllowsSniffedBody(sniffBuf, get('content-type'));
+                  // A text stream may never reach EOF. Resolve only the
+                  // opaque shell at the sniff limit and keep its abort
+                  // signal live. No bytes go to the renderer or caches.
+                  if (allowed === null && opaqueFetch && mime === 'text/plain') {
+                    const length = get('content-length');
+                    discardBody = !length || Number(length) > orbSize;
                   }
-                  parts.push(sniffBuf);
+                  if (!allowed && !discardBody) { orbBlocked = true; break; }
+                  orbPending = false;
+                  if (!bufferBeforeStream) beginResponse(sniffBuf);
+                  if (!discardBody) parts.push(sniffBuf);
                   size += sniffBuf.length;
                   orbChunks.length = 0;
                 }
@@ -1156,13 +1169,13 @@ export class PageNetwork {
               }
               if (streams && !bufferBeforeStream) {
                 emitNet('Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: chunk.length, encodedDataLength: 0 });
-                part({ more: true, chunk: Buffer.from(chunk).toString('latin1') });
+                if (!opaqueFetch) part({ more: true, chunk: Buffer.from(chunk).toString('latin1') });
                 if (kind === 'eventsource') continue;
               }
               size += chunk.length;
               if (size > MAX_BODY) { control.abort(); return fail('net::ERR_INSUFFICIENT_RESOURCES'); }
               if (partial) progress(last, chunk);
-              parts.push(chunk);
+              if (!discardBody) parts.push(chunk);
             }
           } catch (e) { return failed(e); }
           if (orbBlocked) return barred('ORB blocked opaque response body.');
@@ -1170,46 +1183,28 @@ export class PageNetwork {
             const sniffBuf = Buffer.concat(orbChunks);
             if (!orbAllowsSniffedBody(sniffBuf, get('content-type'))) return barred('ORB blocked opaque response body.');
             orbPending = false;
-            if (!bufferBeforeStream) {
-              emitReceived();
-              if (streams) {
-                sendStreamHead();
-                if (stream && sniffBuf.length) part({ more: true, chunk: sniffBuf.toString('latin1') });
-              }
-            }
+            if (!bufferBeforeStream) beginResponse(sniffBuf);
             if (sniffBuf.length) parts.push(sniffBuf);
           }
           bytes = Buffer.concat(parts);
         } else if (orbPending) {
           if (!orbAllowsSniffedBody(bytes, get('content-type'))) return barred('ORB blocked opaque response body.');
           orbPending = false;
-          if (!bufferBeforeStream) {
-            emitReceived();
-            if (streams) {
-              sendStreamHead();
-              if (stream && bytes.length) part({ more: true, chunk: bytes.toString('latin1') });
-            }
-          }
+          if (!bufferBeforeStream) beginResponse(bytes);
         }
         if (sri.length && !verifyIntegrity(sri, bytes)) {
           emitReceived();
           return fail('net::ERR_FAILED');
         }
-        if (bufferBeforeStream) {
-          emitReceived();
-          if (streams) {
-            sendStreamHead();
-            if (stream && bytes.length) part({ more: true, chunk: bytes.toString('latin1') });
-          }
-        }
-        if (!quietSW) this.#remember(id, bytes, mime);
+        if (bufferBeforeStream) beginResponse(bytes);
+        if (!quietSW && !discardBody) this.#remember(id, bytes, mime);
         const destUrl = request.url === hop ? bare : request.url;
         const canStorePost = (request.method === 'POST' || request.method === 'PATCH') && response.status < 400 && (() => {
           const cl = headerLookup(response.headers, 'content-location');
           if (!cl) return false;
           try { return new URL(cl, destUrl).href === destUrl; } catch { return false; }
         })();
-        if (httpCache && /^https?:$/.test(target.protocol) && (request.method === 'GET' || canStorePost) && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
+        if (!discardBody && httpCache && /^https?:$/.test(target.protocol) && (request.method === 'GET' || canStorePost) && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
           httpCache.store(destUrl, response.status, response.statusText, response.headers, request.headers, bytes, cookies, request.method, wire?.protocol);
         }
         // Streams already reported each decoded chunk. Report encoded
