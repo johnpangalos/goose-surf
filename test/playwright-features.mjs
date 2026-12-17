@@ -5561,6 +5561,30 @@ T.videoFrame = async ({page}) => {
   assert.deepEqual(result,[0,null,8,{size:[1,2],time:-12,bottom:[0,255,0,255],
     dst:[17,17,255,0,0,255,0,255,0,255,17,17]}]);
 };
+T.blobAcrossTabs = async ({page,context}) => {
+  const owner = await context.newPage();
+  const create = () => owner.evaluate(() => URL.createObjectURL(
+    new Blob([new Uint8Array([0,5,131,255])], {type:'APPLICATION/OCTET-STREAM'})));
+  const read = url => page.evaluate(async url => {
+    try {
+      const r = await fetch(url, {headers:{Range:'bytes=1-2'}});
+      return [r.status, r.headers.get('Content-Range'), r.headers.get('Content-Type'),
+        Array.from(new Uint8Array(await r.arrayBuffer()))];
+    } catch (e) { return e.name; }
+  }, url);
+  try {
+    await Promise.all([page.goto(base + '/'), owner.goto(base + '/')]);
+    const partial = [206,'bytes 1-2/4','application/octet-stream',[5,131]];
+    const first = await create();
+    assert.deepEqual(await read(first), partial);
+    await page.evaluate(url => URL.revokeObjectURL(url), first);
+    assert.equal(await read(first), 'TypeError');
+    const second = await create();
+    assert.deepEqual(await read(second), partial);
+    await owner.close();
+    assert.equal(await read(second), 'TypeError');
+  } finally { if (!owner.isClosed()) await owner.close(); }
+};
 T.workerObjectURLs = async ({page}) => {
   await page.goto(base + '/local-worker/');
   const bytes = await page.evaluate(async () => {

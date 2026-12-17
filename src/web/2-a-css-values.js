@@ -692,6 +692,8 @@ const numeric = (t, want, lo, hi, pctHint = null) => {
   if (t.t !== 'd') return null;
   const d = UNITS[t.u];
   if (!d || d[0] !== base || !inRange(t.n, lo, hi)) return null;
+  // CSS Values excludes negative resolutions even without an explicit range.
+  if (base === 'resolution' && t.n < 0) return null;
   if (C) {
     const [v, u] = canon(t.n, t.u);
     // Reify typed angles at their computed precision. Rounding happens

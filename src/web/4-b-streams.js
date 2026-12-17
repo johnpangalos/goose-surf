@@ -489,7 +489,8 @@ const streamIterator = Object.create(asyncIteratorProto, {
   } }.return, writable: true, configurable: true, enumerable: true },
 });
 const readableFrom = iterable => {
-  if (iterable == null) throw new TypeError('ReadableStream.from: the value is not iterable');
+  // Web IDL async_sequence requires an object before looking up either iterator.
+  if (iterable === null || (typeof iterable !== 'object' && typeof iterable !== 'function')) throw new TypeError('ReadableStream.from: expected an object');
   let f = iterable[Symbol.asyncIterator], sync = false;
   if (f === undefined || f === null) { f = iterable[Symbol.iterator]; sync = true; }
   if (typeof f !== 'function') throw new TypeError('ReadableStream.from: the value is not iterable');
