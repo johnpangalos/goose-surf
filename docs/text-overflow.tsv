@@ -1,4 +1,4 @@
-path	c8648ea native	20cb7bd native	Chromium 159	tracker
+path	20cb7bd native	4d250ad native	Chromium 159	tracker
 /css/css-overflow/parsing/text-overflow-computed.html	PASS	PASS	PASS	-
 /css/css-overflow/parsing/text-overflow-invalid.html	PASS	PASS	PASS	-
 /css/css-overflow/parsing/text-overflow-valid.html	PASS	PASS	PASS	-

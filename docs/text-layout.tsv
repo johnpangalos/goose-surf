@@ -1,4 +1,4 @@
-path	c8648ea native	20cb7bd native	Chromium 159	tracker
+path	20cb7bd native	4d250ad native	Chromium 159	tracker
 /css/css-text/hyphens/hyphenate-character-001.html	PASS	PASS	PASS	-
 /css/css-text/hyphens/hyphenate-character-002.html	PASS	PASS	FAIL	-
 /css/css-text/hyphens/hyphenate-character-003.html	PASS	PASS	PASS	-

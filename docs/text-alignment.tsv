@@ -1,4 +1,4 @@
-path	c8648ea native	20cb7bd native	Chromium 159	tracker
+path	20cb7bd native	4d250ad native	Chromium 159	tracker
 /css/css-text/parsing/text-align-all-invalid.html	PASS	PASS	PASS	-
 /css/css-text/parsing/text-align-all-valid.html	PASS	PASS	FAIL	-
 /css/css-text/parsing/text-align-computed.html	PASS	PASS	FAIL	-
