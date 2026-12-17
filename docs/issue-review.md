@@ -2643,6 +2643,58 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid Lanes with subgrid children
+
+At [`ec554a8`](https://github.com/mewhhaha/goose-surf/commit/ec554a8), both
+hosts passed **854/1,054** [Grid Lanes files](grid-lanes.tsv). They
+gained the same 44 with no losses. All 44 also passed in the pinned
+Chromium 159 run with experimental features enabled. Chromium passed
+143 by default and 1,028 with the feature enabled. The experimental
+run and Goose shared 841 passes. Goose alone passed 13, Chromium alone
+passed 187 and both missed 13. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
+remains open.
+
+| Selection | Previous Goose | Both hosts at `ec554a8` | Experimental Chromium |
+| --- | ---: | ---: | ---: |
+| Subgrid directory | 215/312 | 248/312 | 299/312 |
+| Grid placement directory | 3/14 | 10/14 | 14/14 |
+| Alignment directory | 133/142 | 134/142 | 139/142 |
+| Dense packing | 85/85 | 85/85 | 81/85 |
+
+A subgrid inherits tracks across the lanes. In the direction items
+stack, each lane has its own remaining space. Goose used to switch
+the entire container to ordinary Grid placement when it saw a subgrid.
+It now stacks items independently and measures a full inherited row
+span before resolving percentage heights and aspect ratios. In one
+example a square in a 60px row needs 60px of width. Its stack used
+to measure just 40px, the width of an item in another row.
+
+The [32 direct layouts](../test-engine-lane-subgrid.mjs) vary the axis,
+gap, direction and placement. Exact geometry and pixel matches rose
+from 20 to 32. Differing pixels fell from 16,960 to zero. On the
+unoptimized development build, two track interpolation tests timed
+out. Both passed on the first attempt at the original 31-second limit
+in each production run.
+
+Both hosts kept **718/729** on the separate [Grid selection](grid-alignment.tsv),
+including all 683 Chromium passes. All 2,808 Node screen outcomes and
+526 native column outcomes matched `7e63cc3` file by file. All 40 layout
+suites, 618 retained frames and 356 feature checks per host passed. The
+print run kept 70/70 CSS Break, 177/180 CSS Page, 19/19 content checks,
+15 exact matches and one expected difference. The three outstanding
+print files still count as failures.
+
+Use the [Grid Lanes setup](#grid-lanes-direction-and-chromium-feature-flags)
+for the file list and both Chromium modes. Then run
+
+```sh
+KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 RESULTS=out/lanes-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/lanes-node.json node test/wpt-suite.mjs --list
+python3 tools/compare-wpt.py 'docs/grid-lanes.tsv::263f373 native' out/lanes-native.json \
+  --reference out/lanes-experimental.json --out out/lanes-changes
+node test-engine-lane-subgrid.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
 ### Dense Grid Lanes placement
 
 At `6da2896`, native and Node passed the same **803 of 1,054**

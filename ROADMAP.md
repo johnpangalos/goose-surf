@@ -14,14 +14,14 @@ comparison with Chromium on the pinned Puppeteer selection. The
 [roadmap tracker](https://github.com/mewhhaha/goose-surf/issues/1) lists
 ongoing work. The [issue review](docs/issue-review.md) links the original
 reports to focused reruns, memory measurements and acceptance checks.
-At `263f373`, [Grid Lanes](docs/issue-review.md#browser-font-defaults-and-line-wrapping)
-reached **810 of 1,054** on both hosts, up from 650. This includes
-[all 85 dense packing files](docs/issue-review.md#dense-grid-lanes-placement)
-and all 45 reversed alignment files. Chromium 159 passed 143 by default
-and 1,028 with experimental features enabled. The default configuration
-treats Grid Lanes as block layout.
-[#37](https://github.com/mewhhaha/goose-surf/issues/37) tracks 244
-remaining files, including 231 that pass in experimental Chromium.
+At `ec554a8`, [Grid Lanes](docs/issue-review.md#grid-lanes-with-subgrid-children)
+reached **854 of 1,054** on both hosts, up from 810. Subgrid cases
+rose from 215 to 248 of 312. All [85 dense packing files](docs/issue-review.md#dense-grid-lanes-placement)
+and all 45 reversed alignment files still pass. Chromium 159 passed 143
+by default and 1,028 with experimental features enabled. The default
+configuration treats Grid Lanes as block layout.
+[#37](https://github.com/mewhhaha/goose-surf/issues/37) tracks 200
+remaining files, including 187 that pass in experimental Chromium.
 At `7e63cc3`, both hosts passed **367 of 367** [Flexbox files](docs/flex-baselines.tsv),
 up from 352. All 263 original files and 104 additional files passed.
 Chromium 159 passed 365. The [direct check](docs/issue-review.md#flexbox-row-baselines-and-wrapping)
@@ -3798,9 +3798,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `7e63cc3` the scripted 500-row page took **22.04 ms** and
-**24.60 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on the record filter and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `ec554a8` the scripted 500-row page took **15.64 ms** and
+**24.70 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4225,13 +4225,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `7e63cc3` was measured on 2026-12-17.
+Goose Surf `ec554a8` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 23.3 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 15.4 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 59.46 | 24.10 ms | 6.95 ms | 30.52 MiB |
+| Goose Surf | 179 | 60.07 | 18.46 ms | 4.62 ms | 29.78 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4267,7 +4267,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `7e63cc3` includes the engine, native host,
+for each browser. Goose Surf `ec554a8` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
