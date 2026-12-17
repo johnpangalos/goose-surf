@@ -513,3 +513,63 @@ Run `node test/playwright-features.mjs domRetention rowMutationOrder collectionC
 with `KS_HOST=out/ks-serve`, with the Node host and with `--chromium`.
 Only Goose reports its internal DOM node count. All three check that
 the original detached span is still readable through its debugger handle.
+
+## Streaming compression
+
+For [#94](https://github.com/mewhhaha/goose-surf/issues/94), we measured
+gzip, deflate and raw deflate on the same 262,181 bytes. At `f6b3f53`
+the codecs had persistent state but copied up to 32 KiB of history in
+and out on each write. At `cb31c69` the encoder appends partial blocks
+directly to the pending input. The decoder reads previous output from
+a ring and saves only the new bytes that later matches may reference.
+
+The [24 measurements](compression-chunks.tsv) show page CPU, first output,
+total elapsed time, peak RSS and byte counts. These are medians of five
+trials per row, alternating build order between rounds on Linux CPU 5.
+The summary below takes the median of the three format medians.
+
+| Write size | Encode CPU before | Encode CPU after | Decode CPU before | Decode CPU after |
+| --- | ---: | ---: | ---: | ---: |
+| One write | 3.19 ms | 2.44 ms | 7.75 ms | 6.29 ms |
+| 8,192 B | 5.73 ms | 3.60 ms | 7.20 ms | 7.22 ms |
+| 1,024 B | 17.54 ms | 7.63 ms | 14.24 ms | 10.56 ms |
+| 128 B | 80.68 ms | 33.46 ms | 65.03 ms | 37.75 ms |
+
+All six small-write cases used less CPU. Results for larger writes
+varied, including a gzip encode increase from 3.85 to 5.88 ms at 8 KiB.
+The smaller writes still require more promises and stream operations.
+Each reusable slot reserves 138,368 bytes of array storage for its
+window, pending input, hash and Huffman tables, unchanged by the fix.
+That excludes metadata, spare capacity, shared scratch space and JS objects.
+
+Run `ROUNDS=5 taskset -c 5 node tools/bench-compression.mjs` with
+`KS_HOST` set to the compact host, or choose an available CPU.
+The benchmark starts a fresh page for each row and samples its main
+thread via Linux `schedstat`. Peak RSS is the page process high-water
+mark through the end of the transform, including setup. Input bytes
+count bytes supplied to the stream. Decoding uses Node's compressed
+bytes. First output measures the first nonempty read, which can be a
+header. All rows emitted bytes before close. Node checked every decoded
+byte and independently decompressed every encoded result. A separate
+Chromium 159 run passed all 24 output checks.
+
+Both Goose hosts and Chromium passed `compression`, `compressionHistory`,
+`compressionCancellation` and `compressionStreaming` in
+[test/playwright-features.mjs](../test/playwright-features.mjs).
+These cover overlapping matches across writes, concurrent streams,
+partial final blocks, bad and truncated input, cancellation and writer
+backpressure. Both Goose hosts also passed the document, replacement,
+upload and HTTP streaming checks. All 48 network response bodies on
+each host matched Chromium in [content-encoding](../test/content-encoding.mjs).
+
+### Brotli on the native host
+
+The [pinned compression files](compression-wpt.tsv) include Brotli
+assertions alongside gzip and deflate. Both native builds passed 11/35
+with 16 failures and eight errors. The runner omits two HTTPS-only
+files on the native host. All 110 reported native subtest failures
+named Brotli. The Node host passed 37/37. Chromium 159 passed 10/37
+and rejected the Brotli stream format. Run
+`ONCE=1 VERIFY_MANIFEST=1 node test/wpt-suite.mjs --list /compression/`
+with and without `KS_HOST`. Use `--chromium` with `CHROMIUM` and
+`RESULTS` set and `KS_HOST` unset for the reference.
