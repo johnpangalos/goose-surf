@@ -1051,6 +1051,104 @@ editor and database still contained the same text and the database
 revision was still 2 in native Goose, Node-hosted Goose and Chromium.
 This external app is outside the bundled tests.
 
+## Computed colors and gradient pixels
+
+At [`5181eca`](https://github.com/mewhhaha/goose-surf/commit/5181ecac551bc909711639b1999df11f4ec4647a),
+both hosts passed **139 of 143** [color and gradient files](color-checks.tsv).
+Every previous native pass held. The Chromium column counts passes against
+the same WPT assertions and reference images. A direct pixel comparison
+with Chromium follows separately.
+
+| First attempts | Native at `8b95c8f` | Native | Node | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: |
+| [#53](https://github.com/mewhhaha/goose-surf/issues/53) original files | 9/10 | 9/10 | 9/10 | 4/10 |
+| Colors including the original ten | 46/52 | 48/52 | 48/52 | 38/52 |
+| Gradients including six image sets | 71/91 | 91/91 | 91/91 | 90/91 |
+
+The two original Kitesurf passes held. One test checked the computed
+contrast color but missed a stale background on screen. Changing container
+width from 10 to 100 and back to 10 pixels gave white, white, white.
+[The resize check](../test/playwright-features.mjs) now gets white, black,
+white in both computed style and the screenshot, even with two containers
+resizing in opposite directions.
+
+The two new color passes cover dark link colors and a relative color that
+depends on `currentColor`. Typed OM retains the relative expression while
+the renderer uses the resolved color. All 27 system color assertions, 678
+missing-component assertions and 1,187 relative-color assertions passed.
+Computed shadow, background, border and outline strings matched Chromium
+for six inputs in each color scheme, including transparent mixes.
+
+All 15 failing hue-direction files recovered. The renderer keeps the color
+space and missing channels until it knows the neighboring stops. It bounds
+calculated lengths before dividing by the gradient radius. This also fixes
+`gradient-infinity-003.html`, which Chromium fails.
+
+### Color reference disagreements
+
+- The powerless-color file passes 568 of 570 assertions. Two mixes compute
+  negative LCH or Oklch lightness. The first read matches. Reassigning the
+  serialized value clamps lightness to zero as required by the pinned
+  [literal color tests](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-color/parsing/color-computed-lab.html#L99-L139).
+  The round-trip assertions expect it to stay negative. Chromium fails the
+  file too, including other cases.
+- Two tentative files accept `opacity: auto`. The pinned
+  [invalid-value test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-color/parsing/opacity-invalid.html#L15)
+  rejects it. Both engines reject it.
+- Both engines return `rgba(0, 65, 198, 0.8)` for `Highlight` in light and
+  dark mode. The support test requires a change. Both change `SelectedItem`.
+- On the [direct comparison sheet](../tools/compare-gradients.mjs), 13 of
+  14 rows differ by at most one byte per channel. A red-to-blue HSL gradient
+  using the longer arc and a 25% hint has blue weight √0.5 at the center.
+  Goose paints `#00ffd3`. Chromium's equivalent `color-mix()` agrees, but its
+  gradient paints `#ffd300`. This remains visible in the Chromium run of
+  `gradientInterpolation`.
+- An extra probe with `linear-gradient(to right in srgb, rgb(none 255 none) 60%, yellow)`
+  also differs before the first stop. At the center Goose paints `#00ff00`
+  and Chromium paints `#d4ff00`. This probe is outside the 143 WPT files.
+
+### Measuring gradient rendering
+
+The [paint profiler](../tools/profile-paint.mjs) alternates builds ten times per
+fixture and checks every screenshot for stability and every RGB pixel for
+agreement. The times below are medians for a fresh process, 640 × 360 layout,
+paint, PNG encoding and the protocol reply. The baseline was an intermediate
+build with correct hue direction but without row and column reuse. Both
+builds produced identical pixels on all five inputs.
+
+| Gradient | Before reuse | Final build |
+| --- | ---: | ---: |
+| Horizontal HSL, longer arc | 69.68 ms | 26.73 ms |
+| Vertical Oklab | 74.60 ms | 30.39 ms |
+| Horizontal LCH | 82.38 ms | 37.53 ms |
+| Diagonal Oklab | 79.98 ms | 79.95 ms |
+| Horizontal legacy RGB | 33.32 ms | 31.90 ms |
+
+Reusing converted rows and columns needs at most one visible row of
+temporary storage. A longer-term option for diagonal gradients is to cache
+equal projected distances. This would require more bookkeeping and could
+change hard stops if distances were rounded. The potential gain is unmeasured.
+
+Both hosts passed 348 feature checks. The Node screen run passed 2,765 of
+2,808, keeping every prior pass. The only change was the order-sensitive
+canvas font cache test. All 31 layout suites and 618 retained frames passed.
+The native print run matched all 15 page pairs and the expected mismatch.
+
+Use the [pinned setup](../ROADMAP.md#animation-checks). The profiler accepts
+two runtime directories and optional local HTML files. It exits unsuccessfully
+on pixel changes. The Chromium comparison reports raw differences as JSON lines.
+
+```sh
+node tools/compare-gradients.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM" out
+node tools/profile-paint.mjs "$BASELINE_RUNTIME" out
+tail -n +2 docs/color-checks.tsv | cut -f1 | python3 -c \
+  'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/colors.json
+export ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1 TESTS="$PWD/out/colors.json"
+WPT_LOOPBACK_SITES=1 KS_HOST="$PWD/out/ks-serve" RESULTS=out/colors-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/colors-node.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/colors-chromium.json node test/wpt-suite.mjs --list --chromium
+```
+
 ## CSS style maps and identifiers
 
 On `8b95c8f`, the native and Node hosts each passed **68 of 72** [CSSOM and
