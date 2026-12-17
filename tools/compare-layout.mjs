@@ -43,14 +43,14 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
   } finally { await browser.close(); }
 }
 
-export function pixelDiff(actual, expected, width) {
+export function pixelDiff(actual, expected, width, actualName='goose', expectedName='chromium') {
   assert.equal(actual.length, expected.length);
   let differentPixels=0, maxDelta=0, first=null;
   for (let i=0; i<actual.length; i+=3) {
     if (actual.readUIntBE(i,3) === expected.readUIntBE(i,3)) continue;
     differentPixels++;
     first ??= {x:i/3 % width, y:Math.floor(i/3 / width),
-      goose:actual.toString('hex',i,i+3), chromium:expected.toString('hex',i,i+3)};
+      [actualName]:actual.toString('hex',i,i+3), [expectedName]:expected.toString('hex',i,i+3)};
     for (let c=i; c<i+3; c++) maxDelta=Math.max(maxDelta,Math.abs(actual[c]-expected[c]));
   }
   return {differentPixels,maxDelta,first};

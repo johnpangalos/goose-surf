@@ -974,7 +974,13 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
             for k in mark..e { if es.vt[k].t == VT_IDENT && str_eq_ascii(es, es.vt[k].s, "at") { at = k; } }
             var stop = e;
             for k in at..e { if es.vt[k].t == VT_IDENT && str_eq_ascii(es, es.vt[k].s, "in") { stop = k; } }
-            if at + 1 < stop { let px, py = place_at(es, at + 1, stop, fs, w / z, h / z); gr.x = px * z; gr.y = py * z; }
+            if at + 1 < stop {
+                // Bound CSS lengths before deriving radii or normalizing
+                // stop positions. Infinity / Infinity would lose the stop.
+                let px, py = place_at(es, at + 1, stop, fs, w / z, h / z);
+                gr.x = css_finite(px) * z;
+                gr.y = css_finite(py) * z;
+            }
             i = e + 1;
         } else { at = mark; }
         if gr.k == 2 {
@@ -998,7 +1004,7 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
                 }
                 var base = w / z;
                 if n > 0 { base = h / z; }
-                let d = css_calc_tok(es, q, fs, base) * z;
+                let d = css_finite(css_calc_tok(es, q, fs, base)) * z;
                 if n == 0 { r0_ = d; r1_ = d; } else { r1_ = d; }
                 n += 1;
                 size = 4;
@@ -1056,7 +1062,7 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
             else if gr.k == 2 {
                 if q.t == VT_DIM { p = tm_angle(es, q) / (2.0 * D_PI); } else if q.t == VT_NUM { p = 0.0; } else if q.t == VT_FUNC { p = css_calc_tok(es, q, fs, 360.0) / 360.0; }
             }
-            else if q.t == VT_DIM || q.t == VT_NUM || q.t == VT_FUNC { p = css_calc_tok(es, q, fs, len / z) * z / len; }
+            else if q.t == VT_DIM || q.t == VT_NUM || q.t == VT_FUNC { p = css_finite(css_calc_tok(es, q, fs, len / z)) * z / len; }
             if p == UNSET { continue; }
             if n == 0 { p0 = p; } else { p1 = p; }
             n += 1;
