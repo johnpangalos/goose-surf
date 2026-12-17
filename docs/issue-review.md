@@ -1695,6 +1695,94 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Trimming at column breaks
+
+The [inline selection](inline-edge-alignment.tsv) and the
+[column selection](column-fragmentation.tsv) answer different questions.
+The former checks text and alignment. The latter covers a larger range
+of fragmented content, including tables, grids and flex items.
+See [#112](https://github.com/mewhhaha/goose-surf/issues/112) and
+[#44](https://github.com/mewhhaha/goose-surf/issues/44).
+
+At [`747348f`](https://github.com/mewhhaha/goose-surf/commit/747348f)
+the native and Node hosts agreed on every file. Both kept every pass
+from `16aa82b`. Eleven inline files improved, all in multicolumn
+layout. Seven other files improved in the separate column selection,
+all testing widows and orphans. The Chromium column rerun reproduced
+every previous outcome.
+
+| Selection | Goose before | Goose now | Chromium 159 | Chromium alone passed | Both missed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Inline | 142/163 | 153/163 | 116/163 | 3 | 7 |
+| Columns | 276/526 | 283/526 | 479/526 | 204 | 39 |
+
+The line positions explained the first failure. In
+`text-box-trim-multicol-001.html`, four 80px lines would ordinarily
+take 320px. Trimming 20px from the first line and 20px from the last
+leaves 280px, which fits the 290px column. Goose had put the fourth
+line in the second column and placed it 20px too low. It now chooses
+the break using the trimmed height and positions the next column's
+lines from the trimmed start. A nested block with sliced decorations
+still trims once. Cloned decorations repeat at each fragment.
+
+In `widows-orphans-018.html` nine lines flow into columns that fit
+four lines each. Moving the final three lines as a group produces
+4/2/3. That leaves fewer than the required three lines in the middle
+column. Preserving that minimum gives 4/3/2 and matches the reference.
+The first experiment with automatic height also changed nested
+columns and forced breaks, losing six previous passes. The revised
+code treats only an unconstrained, standalone paragraph as having
+unlimited room for sequential fill.
+
+The [comparison tool](../tools/compare-reftests.mjs) accepts
+`--text-ranges` with either client. It appends each text fragment's
+rectangle to the element bounds using `Range.getClientRects()`.
+To repeat the check, add `--text-ranges` to the [12-file
+command](#nested-lines-and-text-trimming). Each browser matched its
+own reference on 11 of those files. In seven of the 11, the reference
+images themselves differed across browsers. In cases 009, 010 and 011,
+the images matched across browsers, but some zero-width `<br>` boxes
+had different reported positions. The spanner case, 014, failed in
+both browsers.
+
+
+Both hosts passed all 356 feature checks. All 31 layout suites and
+618 retained frames passed. The [screen run](rendering-comparison.tsv)
+passed 2,766/2,808, identical to `263f373`. The only new pass since
+`16aa82b` involved the cache-sensitive canvas font. It still fails
+on a cold visit. Print kept 15 exact matches, one expected difference,
+70/70 fragmentation cases and 8/8 content checks. The larger print
+run kept 177/180 and 11/11 content checks. The three misses were
+`fixedpos-with-iframe-print.html`, `page-box-005-print.html` and
+`page-name-abspos-002-print.html`. All 121 and 337 PDFs in the two
+runs passed structural validation.
+
+#### Text edges by writing direction
+
+The [variant comparison](../tools/compare-text-edges.mjs) reads the
+class queries declared in the start and end fixtures. It applies the
+same query to the test and its reference on loopback, waits for the
+fonts, then compares each browser's own images at 800 × 600. With the
+pinned WPT checkout, Playwright dependencies and `CHROMIUM` set to the
+159 headless shell, run
+
+```sh
+KS_HOST="$PWD/out/ks-serve" node tools/compare-text-edges.mjs > out/text-edge-variants.tsv
+```
+
+[Exact matches](text-edge-variants.tsv) rose from 12/33 at `263f373`
+to 18/33 at `747348f`. Chromium matched 21. The two base files still
+count as failures for both browsers in the unparameterized suite.
+
+Three variants only matched in Chromium. They all use `vertical-lr`,
+which puts the alphabetic edge at the start and cap or x-height at
+the end. Swapping the edge used for each trim in this writing mode
+could recover those three with a small layout change. Both browsers
+missed the other 12 variants, all ideographic. Reading both axes of
+the font's OpenType BASE table could address all 12. It needs a
+fallback for faces without the requested baseline and checks for
+fonts whose Roman baseline is offset.
+
 ### Nested lines and text trimming
 
 At [`16aa82b`](https://github.com/mewhhaha/goose-surf/commit/16aa82b),
@@ -1749,15 +1837,6 @@ PYTHON
 node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
   "$CHROMIUM" out/trim-columns.json --wpt-client > out/trim-columns-diff.json
 ```
-
-Eleven of the 12 remaining column files pass in Chromium. The first
-experiment is to measure the available space at a column break after
-trimming the first and last line in that column. Four tests explicitly
-vary the number of lines required on either side of a break. A larger
-change would carry unfinished lines into the next column, allowing
-wrapping and trim to respond to each column's space. It would also
-require retesting selection, painting and print. These are estimates
-of scope, not measured gains.
 
 Both hosts passed all 356 feature checks. The build passed 31 layout
 suites, 618 retained-frame comparisons, 15 exact print comparisons,

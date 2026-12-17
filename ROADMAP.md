@@ -25,11 +25,14 @@ remaining files, including 231 that pass in experimental Chromium.
 Both hosts passed **352 of 367** [Flexbox files](docs/flex-baselines.tsv),
 up from 325 on native. [#111](https://github.com/mewhhaha/goose-surf/issues/111)
 tracks the remaining 15. All 263 files in the original Flexbox selection passed.
-At `16aa82b`, the [inline alignment and trimming run](docs/issue-review.md#nested-lines-and-text-trimming)
-reached **142 of 163** on both hosts, up from 109. All 11
-[text-box parsing files](docs/inline-edge-alignment.tsv) now pass.
+At `747348f`, the [inline alignment and trimming run](docs/issue-review.md#trimming-at-column-breaks)
+reached **153 of 163** on both hosts, up from 142. All 11
+[text-box parsing files](docs/inline-edge-alignment.tsv) pass.
 [#112](https://github.com/mewhhaha/goose-surf/issues/112) tracks the
-remaining 21. Chromium 159 passes 14 of them, including 11 column cases.
+remaining ten. Chromium 159 passes three of them. The separate
+[column run](docs/column-fragmentation.tsv) rose from 276 to **283 of 526**
+on both hosts. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
+tracks fragmentation and print.
 
 At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
 passed all 386 original files from 18 groups. The print check now covers
@@ -131,7 +134,7 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`16aa82b` on the Node host passed **2,765**. We reused the pinned
+`747348f` on the Node host passed **2,766**. We reused the pinned
 Chromium 159 run with **2,414** passes. Each file gets one vote. WPT supplies
 the assertions or the reference page that each browser must match.
 The [direct comparisons](#comparing-line-breaks-directly) measure how
@@ -139,9 +142,9 @@ closely the browsers agree. Neither measure covers the whole web.
 
 | First attempt | Files |
 | --- | ---: |
-| Both passed | 2,413 |
+| Both passed | 2,414 |
 | Only Goose passed | 352 |
-| Only Chromium passed | 1 |
+| Only Chromium passed | 0 |
 | Neither passed | 42 |
 
 Of the 352 files only Goose passed, Chromium differed from a reference
@@ -266,6 +269,10 @@ are in this selection.
 At `5f596cd`, the first attempt repeated the `5c3abb9` result
 (2,764/2,808). The [separate canvas run](docs/issue-review.md#line-clamp-layout)
 passed all 113 text files, including the font case.
+
+At `747348f` the [screen check](docs/issue-review.md#trimming-at-column-breaks)
+had the same 42 misses as `263f373`. The only change since `16aa82b`
+was a pass on the cache-sensitive canvas font test.
 
 At `16aa82b` the screen run had **43 misses** with 39 failures,
 three errors and a timeout. The [canvas font case](docs/issue-review.md#nested-lines-and-text-trimming)

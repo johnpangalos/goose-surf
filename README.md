@@ -82,11 +82,11 @@ two images should match or differ.
 
 | [First attempt](ROADMAP.md#same-rendering-tests-in-both-browsers) | Goose Surf | Chromium 159 |
 | --- | ---: | ---: |
-| Files passed | 2,765 / 2,808 | 2,414 / 2,808 |
-| Files only this browser passed | 352 | 1 |
+| Files passed | 2,766 / 2,808 | 2,414 / 2,808 |
+| Files only this browser passed | 352 | 0 |
 
-Both passed 2,413 files and both missed 42. The one Chromium-only
-pass depends on the [font cache](docs/issue-review.md#nested-lines-and-text-trimming).
+Both passed 2,414 files and both missed 42. One shared pass depends on
+the [font cache](docs/issue-review.md#nested-lines-and-text-trimming).
 It failed in both browsers on a cold visit.
 Of the 352 files only Goose passed, Chromium differed from the reference image in 208,
 failed scripted assertions in 143 and timed out in one. CSS Lists
