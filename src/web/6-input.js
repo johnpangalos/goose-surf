@@ -213,6 +213,7 @@ K.snapCheck = () => {
 K.reveal = (n, o, area) => {
   if (o === false) o = { block: 'end' };
   o = typeof o === 'object' && o ? o : {};
+  $.revealContents(n);
   // A real zero-size box can scroll into view; an element without a box cannot.
   if (!o.ifNeeded && (!$.connected(n) || !$.rects(n).length)) return;
   const block = o.block || (o.ifNeeded ? 'nearest' : 'start'), inline = o.inline || 'nearest';

@@ -1053,6 +1053,10 @@ const get = (el, name, pe, plain) => {
     const value = CSSP.parse(p, $.style(el, p, pe))?.[p];
     return finish(el, p, value ? computeFor(el, pe, p, value) : initial(el, p, pe), pe);
   }
+  if ((p === 'contain-intrinsic-width' || p === 'contain-intrinsic-height') && $.style(el, 'content-visibility', pe) === 'auto') {
+    const value = finish(el, p, kept(el, p, pe, plain), pe);
+    return value.startsWith('auto ') ? value : 'auto ' + value;
+  }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }

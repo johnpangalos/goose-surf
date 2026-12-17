@@ -580,14 +580,14 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
 // names in es.gn: how many columns and rows, how many of them come before the
 // explicit ones and how many those are, and the repetitions in the template.
 struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {}, row_sizes: LaneSizes = LaneSizes {}, stack_rows: bool = false, stack_cols: bool = false }
-recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64) -> GridS {
+recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64, empty: bool = false) -> GridS {
     let st = es.boxes[b].st;
     var s = GridS { owner: b, t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
     let gm = s.gm;
     var sg = SubGrid {};
     if bx_sub(es, b) >= 0 { sg = es.subs[bx_sub(es, b)]; }
     let display = s_kw(es, st, X_DISPLAY);
-    let lanes = display == W_GRID_LANES || display == W_INLINE_GRID_LANES;
+    let lanes = !empty && (display == W_GRID_LANES || display == W_INLINE_GRID_LANES);
     var col_sizes = LaneSizes {};
     if lanes {
         col_sizes = lane_contribution(es, b, false, cgap, cw);
@@ -677,7 +677,7 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
         s.stack_cols = stack && definite && by_col;
         s.stack_rows = stack && definite && !by_col;
     }
-    var c = es.boxes[b].first;
+    var c = if empty { -1 } else { es.boxes[b].first };
     while c >= 0 {
         if es.boxes[c].out < 3 {
             var g = GItem { box: c, c: GRID_ANY, r: GRID_ANY, cs: 1, rs: 1 };
@@ -1404,6 +1404,27 @@ fn grid_fix_rows(es: Es&, s: GridS) {
         es.gt[k].mink = GK_PX; es.gt[k].maxk = GK_PX;
         es.gt[k].minv = h; es.gt[k].maxv = h;
     }
+}
+// Size containment suppresses item contributions, not the explicit
+// tracks and gaps of the container itself. Resolve the empty template
+// first so percentage tracks can use the resulting size in real layout.
+recursive fn empty_grid_size(es: Es&, b: i64, rows: bool, cbh: f64) -> f64, f64 {
+    let st = es.boxes[b].st;
+    let cg = s_len(es, st, X_COLUMN_GAP, 0.0);
+    let rg = s_len(es, st, X_ROW_GAP, 0.0);
+    let s = grid_setup(es, b, -1.0, -1.0, cg, rg, cbh, true);
+    let t = if rows { s.t0 + s.nc } else { s.t0 };
+    let n = if rows { s.nr } else { s.nc };
+    let gap = if rows { rg } else { cg };
+    var lo = 0.0;
+    if !rows {
+        track_size(es, t, n, s.gm, false, -1.0, gap, false, 1);
+        lo = track_positions(es, t, n, -1.0, W_NORMAL, false);
+    }
+    track_size(es, t, n, s.gm, rows, -1.0, gap, false, 2);
+    let hi = track_positions(es, t, n, -1.0, W_NORMAL, false);
+    grid_close(es, s);
+    return lo, hi;
 }
 recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     let st = es.boxes[b].st;

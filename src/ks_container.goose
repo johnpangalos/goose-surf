@@ -16,6 +16,17 @@ fn s_word(es: const Es&, st: i64, p: i64, w: i64) -> bool {
     if v.k == CV_KW { return v.s == w || str_eq(es, v.s, w); }
     return v.k == CV_STR && has_word(es, v.s, w, false);
 }
+fn remembered_index(es: const Es&, n: i64) -> i64 {
+    if n < 0 || es.nodes[n].ext < 0 { return -1; }
+    return es.node_ext[es.nodes[n].ext].remembered;
+}
+fn skips_size_contents(es: const Es&, st: i64, n: i64) -> bool {
+    let cv = s_kw(es, st, X_CONTENT_VISIBILITY);
+    if cv == W_HIDDEN { return true; }
+    if cv != W_AUTO { return false; }
+    let i = remembered_index(es, n);
+    return i >= 0 && es.remembered_sizes[i].offscreen;
+}
 // The directions in which a box's size takes no account of what is in it:
 // 1 across, 2 down.
 fn sizeless(es: Es&, b: i64) -> i64 {
@@ -28,7 +39,9 @@ fn sizeless(es: Es&, b: i64) -> i64 {
         if s_word(es, st, X_CONTAIN, W_STRICT) || s_word(es, st, X_CONTAIN, atom(es, "size")) { r = 3; }
         else if s_word(es, st, X_CONTAIN, atom(es, "inline-size")) { r |= 1; }
     }
+    if skips_size_contents(es, st, es.boxes[b].node) { r = 3; }
     if r == 0 { return 0; }
+    if r == 1 && kind == BX_REPL && s_kw(es, st, X_WRITING_MODE) != W_HORIZONTAL_TB { r = 2; }
     let d = s_kw(es, st, X_DISPLAY);
     if d == W_TABLE || d == W_INLINE_TABLE || kind == BX_ROW || kind == BX_GROUP || d == W_TABLE_CELL { return 0; }
     return r;

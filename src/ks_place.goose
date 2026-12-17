@@ -5018,6 +5018,78 @@ fn kept_moved(es: Es&, key: i64) -> i64 {
 }
 
 // ------------------------------------------------------------------ natives
+// A fragmented box has one content size, even though its border box
+// is displayed in multiple columns. Do not count the gaps between them.
+fn unfragmented_size(es: const Es&, q: const LBox&) -> f64, f64 {
+    if lb_sl_n(es, q) == 0 { return q.w, q.h; }
+    let first = es.slices[lb_sl(es, q)];
+    return first.w, first.all;
+}
+fn far_from_view(es: Es&, n: i64) -> bool {
+    let r = placed_rect(es, n);
+    return r.x + r.w < -es.vw || r.y + r.h < -es.vh || r.x > 2.0 * es.vw || r.y > 2.0 * es.vh;
+}
+// New auto boxes need a position before the engine can decide to skip
+// their contents. Only repeat layout for boxes initially far from view.
+fn initial_offscreen_sizes(es: Es&) -> bool {
+    var changed = false;
+    for i in es.remembered_sizes.len {
+        let entry = es.remembered_sizes[i];
+        if entry.placed || entry.doc != es.doc { continue; }
+        let n = entry.node;
+        if n >= es.nodes.len || remembered_index(es, n) != i { continue; }
+        let b = es.nodes[n].box;
+        if b < 0 || b >= es.boxes.len || es.boxes[b].node != n { continue; }
+        es.remembered_sizes[i].placed = true;
+        if s_kw(es, es.boxes[b].st, X_CONTENT_VISIBILITY) == W_AUTO && far_from_view(es, n) {
+            es.remembered_sizes[i].offscreen = true;
+            changed = true;
+        }
+    }
+    return changed;
+}
+// Update the last remembered sizes at a rendering opportunity, not
+// during synchronous geometry reads. Node indices are weak references.
+// A collected node loses its extension, including the back pointer.
+fn commit_intrinsic_sizes(es: Es&) {
+    var count = 0;
+    var dirty = false;
+    for i in es.remembered_sizes.len {
+        var entry = es.remembered_sizes[i];
+        let n = entry.node;
+        if n >= es.nodes.len || remembered_index(es, n) != i { continue; }
+        let ext = es.nodes[n].ext;
+        if entry.axes == 0 || (entry.doc == es.doc && !node_connected(es, n)) {
+            es.node_ext[ext].remembered = -1;
+            continue;
+        }
+        let b = es.nodes[n].box;
+        if entry.doc == es.doc && b >= 0 && b < es.boxes.len && es.boxes[b].node == n && es.boxes[b].kind != BX_INLINE {
+            let q = es.boxes[b];
+            let st = q.st;
+            let cv = s_kw(es, st, X_CONTENT_VISIBILITY);
+            let away = far_from_view(es, n);
+            let changed = cv == W_AUTO && entry.offscreen != away;
+            entry.offscreen = away;
+            if changed { dirty = true; }
+            else if cv == W_VISIBLE || (cv == W_AUTO && !away) {
+                let vertical = writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0;
+                let g = box_gutters(es, q);
+                let z = st_zoom(es, st);
+                let bw, bh = unfragmented_size(es, q);
+                let w = max(0.0, bw - hedge(es, b) - ((g.l + g.r) as f64)) / z;
+                let h = max(0.0, bh - vedge(es, b) + lb_leg(es, q) - ((g.t + g.b) as f64)) / z;
+                if entry.axes & 1 != 0 { entry.inline_size = if vertical { h } else { w }; }
+                if entry.axes & 2 != 0 { entry.block_size = if vertical { w } else { h }; }
+            }
+        }
+        es.node_ext[ext].remembered = count as i32;
+        es.remembered_sizes[count] = entry;
+        count += 1;
+    }
+    es.remembered_sizes.resize(count);
+    if dirty { touch_shown(es); }
+}
 // Read all ResizeObserver sizes from the same layout. CSS dimensions
 // exclude effective zoom. Device pixels span the two snapped content
 // edges relative to the box origin, before applying transforms.
@@ -5108,13 +5180,15 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             style_update(es);
         }
         for r in es.realms.len {
-            if !es.realms[r].has_position_tries || es.realms[r].gone || es.realms[r].retired || es.realms[r].layout_off { continue; }
+            if (!es.realms[r].has_position_tries && !es.realms[r].has_intrinsic_sizes) || es.realms[r].gone || es.realms[r].retired || es.realms[r].layout_off { continue; }
             var owner = r;
             while owner != root && owner > 0 && es.realms[owner].frame_owner >= 0 { owner = es.realms[owner].parent; }
             if owner != root { continue; }
             if r > 0 { sync_frame_layout(es, r); }
             show_realm(es, r);
             layout_update(es);
+            if es.realms[r].has_intrinsic_sizes { commit_intrinsic_sizes(es); }
+            if !es.realms[r].has_position_tries || !truthy(es, a0) { continue; }
             // A box that disappears for a rendered frame loses its last
             // successful fallback. Layout reads alone do not advance time.
             es.realms[r].try_frame += 1;
@@ -5294,6 +5368,26 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     let n = node_of(es, a0);
     if n < 0 { return v_undef(), true; }
+    if id == 1647 {
+        // Scrolling to a descendant needs its real position and the
+        // scroll range of the expanded subtree. Activate all its auto
+        // ancestors together, until proximity is checked next frame.
+        layout_update(es);
+        if es.remembered_sizes.len == 0 { return v_undef(), true; }
+        var b = es.nodes[n].box;
+        var changed = false;
+        while b >= 0 {
+            b = es.boxes[b].parent;
+            if b < 0 { break; }
+            let i = remembered_index(es, es.boxes[b].node);
+            if i >= 0 && es.remembered_sizes[i].offscreen {
+                es.remembered_sizes[i].offscreen = false;
+                changed = true;
+            }
+        }
+        if changed { touch_shown(es); }
+        return v_undef(), true;
+    }
     if id == 1622 {
         layout_update(es);
         let b = es.nodes[n].box;
@@ -5485,8 +5579,9 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let whole = x.kind == BX_TABLE;
         let g = box_gutters(es, x);
         let field = x.ctl == CT_TEXT && date_kind(es,n) == 0;
-        let cw = if field { max(0.0,x.w-hedge(es,b)) } else if whole { x.w } else { max(0.0, x.w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64)) };
-        let ch = if whole { x.h } else { max(0.0, x.h - lb_bt(es, x) + lb_leg(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64)) };
+        let client_w, client_h = unfragmented_size(es, x);
+        let cw = if field { max(0.0,client_w-hedge(es,b)) } else if whole { client_w } else { max(0.0, client_w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64)) };
+        let ch = if whole { client_h } else { max(0.0, client_h - lb_bt(es, x) + lb_leg(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64)) };
         // Observers need the effective clip, without changing client dimensions.
         if a2.k == VK_NUM && a2.n == 1.0 {
             let m = clip_margins(es, b);

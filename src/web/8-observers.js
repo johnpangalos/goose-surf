@@ -805,11 +805,12 @@ let sightTimer = false;
 K.frame = () => {
   if (!G.document) return;
   // Geometry reads during callbacks are provisional until this frame.
-  if (inFrame) $.commitPositionTries();
+  const deliverSizes = sizeWatchers.size && (inFrame || !K.rafOn);
+  if (inFrame || deliverSizes) $.commitFrameLayout(inFrame);
   // Resize observations come after outstanding animation callbacks. A
   // skipped target waits for the next frame, even if an error handler
   // changes layout again.
-  if (sizeWatchers.size && (inFrame || !K.rafOn)) tellSizes();
+  if (deliverSizes) tellSizes();
   if (sightWatchers.size) lookAtSight();
   K.syncFrameSights?.();
   if (permissionControls.size) K.checkPermissionControls();

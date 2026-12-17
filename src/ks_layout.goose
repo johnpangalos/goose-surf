@@ -167,7 +167,7 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
         es.cvals[v0 + X_COLUMN_COUNT].k != CV_NUM &&
         d != W_FLOW_ROOT && d != W_ROOT_LIST && d != W_INLINE_ROOT_LIST && d != W_WEBKIT_BOX && d != W_TABLE_CELL && d != W_TABLE_CAPTION &&
         (ctv.k != CV_KW || ctv.s == W_NORMAL) &&
-        cnv.k != CV_STR && !(cnv.k == CV_KW && cnv.s != W_NONE) {
+        s_kw(es, st, X_CONTENT_VISIBILITY) == W_VISIBLE && cnv.k != CV_STR && !(cnv.k == CV_KW && cnv.s != W_NONE) {
         f = f | LF_NON_BFC_STYLE;
     }
     style_row_cache[row].lflags = f;
@@ -219,6 +219,7 @@ fn layout_ensure(es: Es&, size_only: bool) {
     else {
         if es.anchors.len != 0 { anchor_check_flow(es); }
         layout_pass(es, size_only && !watching && es.anchors.len == 0);
+        if es.realms[es.shown].has_intrinsic_sizes && initial_offscreen_sizes(es) { layout_pass(es, false); }
         // Containers' sizes bear on styles, and those on sizes.
         if es.cq_used {
             for _k in 8 {
@@ -828,6 +829,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let disp = s_kw(es, st, X_DISPLAY);
     let _p = pst;
     if disp == W_NONE { return; }
+    if es.realms[es.shown].has_intrinsic_sizes { track_intrinsic_sizes(es, c, st); }
     if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) &&
         !(is_el(es, c, A_LEGEND) && pb >= 0 && is_el(es, es.boxes[pb].node, A_FIELDSET)) {
         if pb < 0 { return; }
@@ -1595,6 +1597,17 @@ fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         return sized_box(es, b, v, basis, e, cbh);
     }
     if s_auto(es, st, p) {
+        // The size attribute sets a list box's natural height. It is
+        // not an authored height overriding a contained content size.
+        if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && es.boxes[b].kind != BX_REPL {
+            let rows = list_rows(es, es.boxes[b].node);
+            if rows > 0 {
+                if sizeless(es, b) & 2 != 0 && contained_length(es, b, true) >= 0.0 { return -1.0; }
+                let z = st_zoom(es, st);
+                let h = (1.2 * s_fs(es, st) + z) * (rows as f64) + 2.0 * z;
+                return floor(h * 64.0) / 64.0;
+            }
+        }
         if p >= X_HEIGHT && fills_up(s_kw(es, st, p)) && (p == X_HEIGHT || p == X_MIN_HEIGHT || p == X_MAX_HEIGHT) {
             var pb = es.boxes[b].parent;
             while pb >= 0 && es.boxes[pb].anon { pb = es.boxes[pb].parent; }
@@ -1683,6 +1696,7 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     var w = width_prop(es, b, X_WIDTH, cbw);
     if w < 0.0 { w = width_keyword(es, b, cbw - ml - mr); }
     if w < 0.0 && kind == BX_REPL { w = replaced_width(es, b, cbw); }
+    if w < 0.0 && is_el(es, es.boxes[b].node, A_SELECT) { w = fit_width(es, b, cbw, cbw - ml - mr); }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
     if w < 0.0 && kind == BX_TABLE { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, cbw - ml - mr)); if endless_table(es, b) { w = max(lo, cbw - ml - mr); } }
     if w < 0.0 && vertical_context(es, b) { w = vertical_size(es, b, -1.0, -1.0, es.ih); }
@@ -1742,11 +1756,87 @@ recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
     return w;
 }
 
+// A size-contained axis takes an author-specified content size in
+// place of the contribution of its children. The shorthand is physical,
+// even when the box is laid out in a rotated coordinate system.
+fn intrinsic_override(es: Es&, st: i64, height: bool, is_block: bool) -> f64, bool {
+    let forced = s_kw(es, st, X_CONTENT_VISIBILITY) == W_AUTO;
+    let physical = if height { atom(es, "contain-intrinsic-height") } else { atom(es, "contain-intrinsic-width") };
+    let logical = if is_block { atom(es, "contain-intrinsic-block-size") } else { atom(es, "contain-intrinsic-inline-size") };
+    let shorthand = atom(es, "contain-intrinsic-size");
+    let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [physical, logical, shorthand], false, false);
+    if v < 0 || es.cvars[v].val < 0 { return -1.0, forced; }
+    let text = es.strs[es.cvars[v].val];
+    let mark = es.vt.len;
+    css_tokens(es, text.start, text.start + text.len);
+    let end = es.vt.len;
+    var at = mark;
+    var remember = at < end && es.vt[at].t == VT_IDENT && es.vt[at].s == W_AUTO;
+    if remember { at += 1; }
+    if es.cvars[v].name == shorthand && height && at + 1 < end {
+        at += 1;
+        remember = es.vt[at].t == VT_IDENT && es.vt[at].s == W_AUTO;
+        if remember { at += 1; }
+    }
+    var length = -1.0;
+    if at < end {
+        let t = es.vt[at];
+        if (t.t == VT_NUM && t.a == 0.0) || (t.t == VT_DIM && css_len_unit(t.s) && t.a >= 0.0) || (t.t == VT_FUNC && css_is_math(es, t.s)) {
+            es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node;
+            length = max(0.0, css_calc_tok(es, t, fs_for(es, st), 0.0));
+        }
+    }
+    es.vt.resize(mark);
+    return length, remember || forced;
+}
+// Keep logical dimensions across writing-mode changes and display:none.
+// Removing auto drops the corresponding remembered dimension immediately.
+fn track_intrinsic_sizes(es: Es&, n: i64, st: i64) {
+    var i = remembered_index(es, n);
+    let cv = s_kw(es, st, X_CONTENT_VISIBILITY);
+    if i < 0 && cv != W_AUTO && es.styles[st].vars < 0 { return; }
+    let vertical = writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0;
+    let _a, across = intrinsic_override(es, st, vertical, false);
+    let _b, down = intrinsic_override(es, st, !vertical, true);
+    if i < 0 {
+        if !across && !down { return; }
+        i = es.remembered_sizes.len;
+        es.remembered_sizes.push(RememberedSize { node: n, doc: es.doc, axes: 0 });
+        let ext = nd_ext_at(es, n);
+        es.node_ext[ext].remembered = i as i32;
+    }
+    es.remembered_sizes[i].doc = es.doc;
+    es.remembered_sizes[i].axes = (if across { 1 } else { 0 }) + (if down { 2 } else { 0 });
+    if !across { es.remembered_sizes[i].inline_size = -1.0; }
+    if !down { es.remembered_sizes[i].block_size = -1.0; }
+}
+fn contained_length(es: Es&, b: i64, down: bool) -> f64 {
+    let st = es.boxes[b].st;
+    let n = es.boxes[b].node;
+    let is_block = down != (writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0);
+    let i = remembered_index(es, n);
+    if i >= 0 && skips_size_contents(es, st, n) {
+        let saved = if is_block { es.remembered_sizes[i].block_size } else { es.remembered_sizes[i].inline_size };
+        if saved >= 0.0 { return saved * st_zoom(es, st); }
+    }
+    let length, _auto = intrinsic_override(es, st, down != (es.axis_box >= 0), is_block);
+    return length;
+}
 // Natural size of a replaced element or control (content box).
 fn natural_size(es: Es&, b: i64) -> f64, f64 {
     let w, h = physical_size(es, b);
-    if es.axis_box >= 0 { return h, w; }
-    return w, h;
+    let axes = sizeless(es, b);
+    var width = if es.axis_box >= 0 { h } else { w };
+    var height = if es.axis_box >= 0 { w } else { h };
+    if axes & 1 != 0 {
+        let value = contained_length(es, b, false);
+        if value >= 0.0 || es.boxes[b].ctl != CT_SELECT { width = max(0.0, value); }
+    }
+    if axes & 2 != 0 {
+        let value = contained_length(es, b, true);
+        if value >= 0.0 || es.boxes[b].ctl != CT_SELECT { height = max(0.0, value); }
+    }
+    return width, height;
 }
 fn physical_size(es: Es&, b: i64) -> f64, f64 {
     let w, h = natural_own(es, b);
@@ -1808,8 +1898,9 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     if x.ctl == CT_BUTTON { return text_advance(es, x.st, button_label(es, n)), lh; }
     if x.ctl == CT_SELECT {
         let tall = face_asc(es, face, fs) + face_desc(es, face, fs);
-        if s_kw(es, x.st, X_APPEARANCE) == W_NONE { let o = line_height(es, x.st); return select_width(es, n, x.st), if o == lh { tall } else { o }; }
-        return select_width(es, n, x.st) + 20.0, tall + 2.0;
+        let text = if sizeless(es, b) & 1 != 0 { 0.0 } else { select_width(es, n, x.st) };
+        if s_kw(es, x.st, X_APPEARANCE) == W_NONE { let o = line_height(es, x.st); return text, if o == lh { tall } else { o }; }
+        return text + 20.0, tall + 2.0;
     }
     if x.ctl == CT_FILE { return 253.0, max(lh + 6.0, line_height(es, x.st)); }
     if x.ctl == CT_PROGRESS { return 160.0, 16.0; }
@@ -1994,6 +2085,16 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
     }
     if es.boxes[b].kind == BX_REPL && (es.boxes[b].ctl == CT_IMG || es.boxes[b].ctl == CT_OTHER) {
         let n = es.boxes[b].node;
+        if sizeless(es, b) != 0 {
+            // Size containment removes a natural ratio. A ratio supplied
+            // by the HTML width and height attributes still applies.
+            if es.boxes[b].ctl == CT_IMG {
+                let w = html_dimension(es, n, A_WIDTH, 0);
+                let h = html_dimension(es, n, A_HEIGHT, 0);
+                if w > 0.0 && h > 0.0 { return w / h; }
+            }
+            return 0.0;
+        }
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].ns == 1 {
             let sw = svg_attr_px(es, b, n, A_WIDTH);
             let sh = svg_attr_px(es, b, n, A_HEIGHT);
@@ -2066,7 +2167,7 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64, measure: bool = false) ->
         if fit + hedge(es, b) == bw { return height + vedge(es, b); }
     }
     // An explicit zero width does not suppress a ratio from the viewBox.
-    if r > 0.0 && (nw > 0.0 || image_size(es, b).flags >= 0) { return (bw - hedge(es, b)) / r + vedge(es, b); }
+    if r > 0.0 && (nw > 0.0 || image_size(es, b).flags >= 0 || sizeless(es, b) != 0) { return (bw - hedge(es, b)) / r + vedge(es, b); }
     return nh + vedge(es, b);
 }
 
@@ -2110,7 +2211,23 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         }
         var a = 0.0;
         var z = 0.0;
-        if sizeless(es, b) & 1 == 0 {
+        if sizeless(es, b) & 1 != 0 {
+            let fallback = contained_length(es, b, false);
+            if fallback >= 0.0 { a = fallback; z = fallback; }
+            else if es.boxes[b].kind == BX_GRID {
+                let min_w, max_w = empty_grid_size(es, b, false, ih);
+                a = min_w; z = max_w;
+            }
+            else if in_columns(es, b) {
+                let min_w, max_w = columns_intrinsic(es, b, 0.0, 0.0);
+                a = min_w; z = max_w;
+            }
+            if scroll_axis(es, es.boxes[b].st, X_OVERFLOW_Y) && clips_content(es, b) {
+                let gutter, both = stable_gutter(es, es.boxes[b].st);
+                let width = if both { gutter * 2.0 } else { gutter };
+                a += width; z += width;
+            }
+        } else {
             let a1, z1 = intrinsic_content_in(es, b, ih);
             a = a1;
             z = z1;
@@ -2553,7 +2670,10 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     let legend = legend_of(es, b);
     var legend_at: i64 = -1;
-    if legend >= 0 { lay_legend(es, b, legend, bw); legend_at = box_unlink(es, b, legend); }
+    if legend >= 0 {
+        lay_legend(es, b, legend, bw);
+        legend_at = box_unlink(es, b, legend);
+    }
     else if leg > 0.0 { bx_set_bt(es, b, bx_bt(es, b) - (leg)); bx_set_leg(es, b, 0.0); bx_set_leg_off(es, b, 0.0); }
     if b == es.pad_shim_box && (es.pad_shim_top != 0.0 || es.pad_shim_bot != 0.0) {
         bx_set_pt(es, b, bx_pt(es, b) + es.pad_shim_top);
@@ -2595,6 +2715,16 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         if by_ratio && bh != MEASURE_CONTENT && vh.k == CV_SIZE && vh.b == W_AUTO as f64 {
             h = clamp_h(es, b, sized_box(es, b, vh, h, ve, cbh), cbh);
         }
+    }
+    let sz_less = if !anon && (fl & LF_NON_BFC_STYLE) == 0 { sizeless(es, b) } else { 0 };
+    let fallback = if sz_less & 2 != 0 { contained_length(es, b, true) } else { -1.0 };
+    if h < 0.0 && sz_less & 2 != 0 {
+        var size = fallback;
+        if fallback < 0.0 && kind == BX_GRID {
+            let _lo, hi = empty_grid_size(es, b, true, cbh);
+            size = hi;
+        }
+        if size >= 0.0 { h = clamp_h(es, b, size + ve, cbh); }
     }
     var ch = -1.0;
     es.boxes[b].quirk_h = false;
@@ -2663,8 +2793,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     if legend >= 0 { box_relink(es, b, legend, legend_at); }
     if lines != 0 && es.clamp.over && es.clamp.box >= 0 { clamp_lines(es); }
     if content == 0.0 && !anon && kind == BX_BLOCK && es.boxes[b].node >= 0 && sel_editing_host(es, es.boxes[b].node) { content = line_height(es, st); }
-    let sz_less = if !anon && (fl & LF_NON_BFC_STYLE) == 0 { sizeless(es, b) } else { 0 };
-    if sz_less & 2 != 0 { content = 0.0; }
+    if sz_less & 2 != 0 { content = max(0.0, fallback); }
     // a marker beside nothing still has its line
     if content == 0.0 && bx_marker(es, b) >= 0 && kind == BX_BLOCK { content = line_height(es, st); }
     if bfc {
@@ -2699,7 +2828,10 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         }
     }
     if h < 0.0 {
-        h = clamp_h(es, b, content + ve, cbh);
+        // A size-contained fieldset still lays out its caption and
+        // aligns its children, but the caption cannot grow auto height.
+        let inset = if legend >= 0 && sz_less & 2 != 0 { bx_leg(es, b) } else { 0.0 };
+        h = clamp_h(es, b, content + ve - inset, cbh);
         // A capped box ends before its overflowing last child. Their
         // bottom margins are no longer adjoining.
         if h < content + ve && bx_mbo(es, b) != bx_mb(es, b) {
@@ -2914,7 +3046,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             // even if its own contents overflow it. Keep collecting the
             // last visible line so a later sibling can trigger the marker.
             var limit = height_prop(es, c, X_HEIGHT, ch);
-            if limit < 0.0 && sizeless(es, c) & 2 != 0 { limit = vedge(es, c); }
+            if limit < 0.0 && sizeless(es, c) & 2 != 0 { limit = vedge(es, c) + max(0.0, contained_length(es, c, true)); }
             if limit < 0.0 { limit = height_prop(es, c, X_MAX_HEIGHT, ch); }
             // The parent has already reserved its own trailing margin.
             // At an open edge charge only the increase in the collapsed

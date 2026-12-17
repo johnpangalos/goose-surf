@@ -2,7 +2,7 @@
 import ks_css;
 
 // Which elements have any, and how they're read.
-const HINT_TAGS = "form:91 textarea:92 img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:23 marquee:27 select:28 frameset:20";
+const HINT_TAGS = "form:91 textarea:92 img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:23 marquee:27 select:28 frameset:20 canvas:29";
 
 var hint_kind_ready: bool = false;
 var hint_kind_arr: u8[512] = [0; 512];
@@ -231,6 +231,19 @@ fn hints_of(es: Es&, n: i64) {
     if no_hint_attr && !es.doc_quirks && (k < 11 || k > 14) && k != 1 { return; }
     es.hbuf.clear();
     if k == 1 { hint_replaced(es, n); hint_img_border(es, n); }
+    else if k == 29 {
+        // Canvas dimensions describe the bitmap. They also supply a
+        // preferred ratio, which author CSS can override with auto.
+        let w = at(es, n, "width"); let h = at(es, n, "height");
+        if w >= 0 && h >= 0 {
+            let width, wp, wok = hint_number(es, w);
+            let height, hp, hok = hint_number(es, h);
+            if wok && hok && !wp && !hp && width > 0.0 && height > 0.0 {
+                say(es, "aspect-ratio:auto "); say_num(es, width);
+                say(es, " / "); say_num(es, height); say(es, ";");
+            }
+        }
+    }
     else if k == 2 {
         hint_replaced(es, n);
         if at(es, n, "frameborder") >= 0 && (says(es, at(es, n, "frameborder"), "0") || says(es, at(es, n, "frameborder"), "no")) { say(es, "border-width:0;"); }
@@ -380,11 +393,7 @@ fn hints_of(es: Es&, n: i64) {
     else if k == 28 {
         let rows = list_rows(es, n);
         if rows > 0 {
-            say(es, "display:inline-block;overflow-x:hidden;overflow-y:scroll;vertical-align:text-bottom;background-color:field;height:calc((1.2em + 1px) * ");
-            var t: u8[>..] = [];
-            push_int(t, rows);
-            say(es, t[..]);
-            say(es, " + 2px);");
+            say(es, "display:inline-block;overflow-x:hidden;overflow-y:scroll;vertical-align:text-bottom;background-color:field;");
         }
     }
     else if k == 26 { if at(es, n, "wrap") >= 0 { say(es, "white-space:pre-wrap;"); } }

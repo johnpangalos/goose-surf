@@ -374,7 +374,13 @@ fn motion_part(key: i64) -> i64 {
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
 struct DomMut { kind: i32, realm: i32, parent: i32, node: i32, prev: i32, name: i32, val: i32 }
 struct BackendNode { node: i32, realm: i32 }
+struct RememberedSize {
+    node: i64, doc: i64, axes: i64,
+    inline_size: f64 = -1.0, block_size: f64 = -1.0,
+    offscreen: bool = false, placed: bool = false,
+}
 struct DNodeExt {
+    remembered: i32 = -1,
     creation_trace: i32 = -1,
     trace_epoch: i32 = 0,
     backend: u32 = 0, // CDP id within the process, never a reusable node index
@@ -474,6 +480,7 @@ struct Realm {
     timer_limit: f64 = -1.0,
     damage_mark: i64 = 0,
     layout_off: bool = false,
+    has_intrinsic_sizes: bool = false,
     has_position_tries: bool = false, try_frame: i64 = 0,
     retired: bool = false, // removed or replaced, kept by live references only
     marked: bool = false,  // reachable in this collection
@@ -1151,6 +1158,7 @@ root struct Es {
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
     try_values: CVal[>..] = [],
     try_last: dictionary<i64, TryResult> = dictionary<i64, TryResult> {},
+    remembered_sizes: RememberedSize[>..] = [],
     try_pending: TryResult[>..] = [],
     try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
     css_motion: bool = false,  // some style animates or transitions
