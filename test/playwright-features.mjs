@@ -429,6 +429,33 @@ T.gradientInterpolation = async ({page}) => {
   }
 };
 
+T.inlineEdgeBaselines = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body{font:16px/1 serif}
+    main{display:inline-block;font:10px/1 serif}
+    span{vertical-align:top}
+    </style>a<main>b<span>c</span></main>`);
+  const result=await page.evaluate(()=>{
+    const box=document.querySelector('main'), child=box.querySelector('span');
+    const capture=()=>[box.offsetTop,box.offsetHeight];
+    const small=capture();
+    child.style.fontSize='20px';
+    const top=capture();
+    child.style.display='inline-block';
+    const atomicTop=capture();
+    child.style.verticalAlign='bottom';
+    const atomicBottom=capture();
+    child.style.display='inline';
+    const bottom=capture();
+    return {small,top,atomicTop,bottom,atomicBottom};
+  });
+  assert.equal(result.top[0],result.small[0]);
+  assert.equal(result.top[1],20);
+  assert.deepEqual(result.top,result.atomicTop);
+  assert.deepEqual(result.bottom,result.atomicBottom);
+  assert.ok(result.bottom[0]<result.top[0]);
+};
+
 T.flexColumnBaselines = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     main{display:flex;flex-direction:column;width:80px;height:60px;align-items:baseline}
@@ -451,6 +478,31 @@ T.flexColumnBaselines = async ({page}) => {
     return [first,last,reversed,mixed,offsets()];
   });
   assert.deepEqual(positions,[[47,34,56],[13,0,22],[47,34,56],[50,0,8],[33,0,58]]);
+};
+
+T.gridTrackFontUnits = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    main{font:15px monospace}
+    section{display:inline-grid;grid-template-columns:repeat(4,calc(2ch + 1px))}
+    article{display:grid;width:9ch;grid-template-columns:repeat(auto-fill,2ch)}
+    article i{font:10px serif;height:5px}
+    aside{width:2ch}
+    </style><main><section></section><aside></aside>
+    <article><i></i><i></i><i></i><i></i><i></i></article></main>`);
+  const result=await page.evaluate(()=>{
+    const grid=document.querySelector('section'), rows=document.querySelector('article');
+    const capture=()=>{
+      const unit=document.querySelector('aside').getBoundingClientRect().width;
+      return [grid.getBoundingClientRect().width,4*(unit+1),rows.lastElementChild.offsetTop-rows.firstElementChild.offsetTop];
+    };
+    const mono=capture();
+    document.querySelector('main').style.fontFamily='serif';
+    rows.style.width='11ch';
+    return [mono,capture()];
+  });
+  for (const [actual,expected] of result) assert.equal(actual,expected);
+  assert.notEqual(result[0][0],result[1][0]);
+  assert.deepEqual(result.map(r=>r[2]),[5,0]);
 };
 
 // Chromium 159 needs --chromium-experimental for Grid Lanes.

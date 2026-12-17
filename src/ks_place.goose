@@ -242,7 +242,7 @@ fn transform_list(es: Es&, st: i64, width: f64, height: f64) {
                 if k == 2 || a.t == VT_IDENT { base = 0.0; }
                 if a.t == VT_IDENT { g[k] = -1.0; k += 1; continue; }
                 if a.t == VT_FUNC { g[k] = css_finite(css_calc_tok(es, a, fs, base)); }
-                else { let _k, n = track_breadth(es, a, fs, base); g[k] = css_finite(n); }
+                else { let _k, n = raw_breadth(es, a, fs, base); g[k] = css_finite(n); }
             }
             else if turn {
                 g[k] = tm_turn(es, a, fs);

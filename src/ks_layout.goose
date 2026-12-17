@@ -4007,6 +4007,18 @@ fn inl_shift(es: Es&, b: i64) -> f64 {
     if v.s == W_SUPER { return -floor(fs / 3.0) - 1.0; }
     return 0.0;
 }
+// A top or bottom aligned inline contributes its full line height to
+// the corresponding edge. Its font cannot move the line's baseline.
+fn inline_line_extent(es: Es&, b: i64, shift: f64, a: f64, d: f64, top: f64, bottom: f64) -> f64, f64, f64, f64 {
+    let st = es.boxes[b].st;
+    let ba, bd = inl_extent(es, st);
+    if !es.boxes[b].anon && (layout_flags(es, st) & LF_VA_BASELINE) == 0 {
+        let v = s_kw(es, st, X_VERTICAL_ALIGN);
+        if v == W_TOP { return a, d, max(top, ba + bd), bottom; }
+        if v == W_BOTTOM { return a, d, top, max(bottom, ba + bd); }
+    }
+    return max(a, ba - shift), max(d, bd + shift), top, bottom;
+}
 // Edge alignment depends on the completed line, including taller
 // atomic siblings. Recompute it for each continuation of an inline.
 fn inl_position(es: Es&, b: i64, parent: f64, a: f64, d: f64) -> f64 {
@@ -4903,7 +4915,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         for j in om..es.opens.len {
             shift += inl_shift(es, es.opens[j].box);
             es.opens[j].shift = shift;
-            if !blank && !quirky { let ba, bd = inl_extent(es, es.boxes[es.opens[j].box].st); a = max(a, ba - shift); d = max(d, bd + shift); }
+            if !blank && !quirky {
+                let up, down, t, bot = inline_line_extent(es, es.opens[j].box, shift, a, d, tall, bottom_extent);
+                a = up; d = down; tall = t; bottom_extent = bot;
+            }
         }
         var atom_cbox: i64 = -1;
         var atom_cup = 0.0;
@@ -4951,7 +4966,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     es.opens.push(OpenI { box: it.box, x: shift, shift: s2 });
                     shift = s2;
                     let ob = it.box;
-                    if !blank && (!quirky || (forced && es.items[e - 1].k == IT_BR && es.boxes[es.items[e - 1].box].kind == BX_TEXT) || bx_bl(es, ob) != 0.0 || bx_pl(es, ob) != 0.0 || bx_br(es, ob) != 0.0 || bx_pr(es, ob) != 0.0) { let ba, bd = inl_extent(es, es.boxes[ob].st); a = max(a, ba - shift); d = max(d, bd + shift); }
+                    if !blank && (!quirky || (forced && es.items[e - 1].k == IT_BR && es.boxes[es.items[e - 1].box].kind == BX_TEXT) || bx_bl(es, ob) != 0.0 || bx_pl(es, ob) != 0.0 || bx_br(es, ob) != 0.0 || bx_pr(es, ob) != 0.0) {
+                        let up, down, t, bot = inline_line_extent(es, ob, shift, a, d, tall, bottom_extent);
+                        a = up; d = down; tall = t; bottom_extent = bot;
+                    }
                 }
                 else if it.k == IT_CLOSE {
                     if es.opens.len > om { es.opens.resize(es.opens.len - 1); }
@@ -4967,7 +4985,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     let up, dn, full, edge = atom_extent(es, it.box, xh, asc, desc);
                     atom_cbox = it.box; atom_cup = up; atom_cfull = full; atom_edge = edge;
                     if edge {
-                        if es.axis_box >= 0 && s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM {
+                        if s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM {
                             bottom_extent = max(bottom_extent, full);
                         } else { tall = max(tall, full); }
                     }

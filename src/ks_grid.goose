@@ -7,7 +7,7 @@ const GRID_ANY: i64 = -100000;  // a place yet unknown
 
 // ------------------------------------------------------------------- tracks
 // One track breadth token as a kind and value. avail resolves percentages.
-fn track_breadth(es: Es&, t: VTok, fs: f64, avail: f64) -> i64, f64 {
+fn raw_breadth(es: Es&, t: VTok, fs: f64, avail: f64) -> i64, f64 {
     if t.t == VT_IDENT {
         if t.s == W_MIN_CONTENT { return GK_MIN, 0.0; }
         if t.s == W_MAX_CONTENT { return GK_MAX, 0.0; }
@@ -22,6 +22,13 @@ fn track_breadth(es: Es&, t: VTok, fs: f64, avail: f64) -> i64, f64 {
         return GK_PX, max(0.0, css_calc_tok(es, t, fs, max(avail, 0.0)));
     }
     return GK_AUTO, 0.0;
+}
+// Each fixed breadth contributes whole layout units before repetition.
+// Transform arguments share the parser but retain full precision.
+fn track_breadth(es: Es&, t: VTok, fs: f64, avail: f64) -> i64, f64 {
+    let k, v = raw_breadth(es, t, fs, avail);
+    if k == GK_PX && !(t.t == VT_DIM && t.s == U_PCT) { return k, floor(v * 64.0) / 64.0; }
+    return k, v;
 }
 fn track_fixed(t: GTrack) -> f64 {
     if t.maxk == GK_PX { return max(t.maxv, t.minv); }
@@ -189,11 +196,19 @@ fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f
     if fill { n = -floor(-(q - 0.0001)) as! i64; } else { n = floor(q + 0.0001) as! i64; }
     return min(max(n, 1), 1000);
 }
+// Grid track lists keep their tokens until layout. Resolve font-relative
+// lengths in the grid's style, even after measuring a descendant.
+fn track_font(es: Es&, st: i64) -> f64 {
+    es.cx_st = st;
+    es.cx_lh = st;
+    es.cx_node = es.styles[st].node;
+    return fs_for(es, st);
+}
 // Tracks of property p of style st; returns how many.
 fn track_prop(es: Es&, st: i64, p: i64, avail: f64, autos: i64) -> i64 {
     let v = sv(es, st, p);
     let g0 = es.gt.len;
-    if v.k == CV_STR { let s = es.strs[v.s]; es.gn_sub = -1; track_list(es, s.start, s.start + s.len, fs_for(es, st), avail, autos); es.gn_sub = -1; }
+    if v.k == CV_STR { let s = es.strs[v.s]; es.gn_sub = -1; track_list(es, s.start, s.start + s.len, track_font(es, st), avail, autos); es.gn_sub = -1; }
     else if v.k == CV_KW && v.s != W_NONE && !str_eq_ascii(es, v.s, "subgrid") { var k = GK_AUTO; if v.s == W_MIN_CONTENT { k = GK_MIN; } else if v.s == W_MAX_CONTENT { k = GK_MAX; } es.gt.push(track_new(k, 0.0)); }
     return es.gt.len - g0;
 }
@@ -337,7 +352,7 @@ fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64, sizes:
         if mx >= 0.0 { room = max(0.0, max(mx, mn) - e); }
         else if mn >= 0.0 { room = max(0.0, mn - e); fill = true; }
     }
-    return track_autos(es, s.start, s.start + s.len, fs_for(es, st), size, gap, room, fill, sizes);
+    return track_autos(es, s.start, s.start + s.len, track_font(es, st), size, gap, room, fill, sizes);
 }
 // All the tracks of an axis: `before` implicit ones, the template's, and as
 // many after them as it takes to make n.
