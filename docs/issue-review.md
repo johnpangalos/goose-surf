@@ -736,8 +736,8 @@ The other two files expect `invert` in outlines and gradients as cursors.
 Chromium failed those same 15 outline and three cursor assertions.
 [All 11 live line-clamp states](../test/line-clamp.mjs) matched Chromium.
 The [382-file clamp selection](line-clamp.tsv) repeated every result
-from `47938b7` on native, with 353 passes. The 29 outstanding cases
-keep this issue open.
+from `47938b7` on native, with 353 passes. The [next build](#line-clamp-layout)
+recovered 11 more files.
 
 To repeat these checks, set up the [pinned suites](../ROADMAP.md#animation-checks)
 and run the following for each TSV. Set `KS_HOST` to the packaged
@@ -753,6 +753,36 @@ for group in border-shapes mask-rechecks display-rechecks; do
     ONCE=1 WORKERS=5 TIMEOUT=31000 node test/wpt-suite.mjs --list
 done
 ```
+
+### Line clamp layout
+
+For [#55](https://github.com/mewhhaha/goose-surf/issues/55), [the same
+382 files](line-clamp.tsv) passed in **364 cases** on each host at
+`5f596cd`, up from 353 on native. The hosts agreed on every file.
+All 11 new matches were byte-identical to their WPT references.
+
+- Four nested margin cases now reserve the collapsed space once. A child
+  that overflows its parent's maximum height keeps its own bottom margin.
+- Two cases keep the last fitting block when a float pushes the next line
+  past the height limit.
+- Three cases account for ruby annotations below the last visible line.
+- Two cases hide children positioned against an inline that starts past
+  the clamp or gets displaced by the ellipsis. A separate opacity case
+  kept its visible child when the outer box supplied its position.
+
+[The live check](../test/line-clamp.mjs) matched Chromium 159 in all
+11 legacy states. Of the 18 outstanding files, 12 cover block ellipses.
+The [reference disagreements](../ROADMAP.md#line-clamping-and-ellipses)
+remain in those totals.
+
+The Node screen selection passed 2,764/2,808 on its first attempt.
+Only [the font cache case](../ROADMAP.md#canvas-text-and-the-font-cache)
+changed from `dca6ca4`. The separate canvas text run passed 113/113.
+All 28 layout suites and 326 existing feature checks passed. The
+[page comparisons](print-page-checks.tsv) repeated all 177 matches and
+three misses. All 337 PDFs passed `qpdf --check`, the 11 content checks
+passed and the separate pagination run matched 15 pairs and one expected
+difference.
 
 ## Network header views
 
@@ -809,6 +839,44 @@ and 80 visible pixels of an 80px target as the parent scrolled to
 0, 40, 120 and 0px. All four timestamps increased and root bounds
 stayed null. This check covers a single child. It leaves the original
 nested frame, transform and occlusion results unchanged.
+
+### Observer verification on loopback
+
+At `5f596cd`, we ran the [149 pinned files](observer-sites.tsv) once per
+configuration. The default results stand alongside the alternate-site
+results. The Chromium and Kitesurf columns retain the earlier comparison.
+
+| Host and WPT site configuration | Passed | Failed | Timed out | Passed from #59 |
+| --- | ---: | ---: | ---: | ---: |
+| Node with the WPT DNS mapping | 149 | 0 | 0 | 35/35 |
+| Native defaults | 136 | 5 | 8 | 23/35 |
+| Native with two loopback sites | 145 | 0 | 4 | 31/35 |
+
+The [test runner](../test/wpt-suite.mjs) can start WPT with `localhost`
+and `127.0.0.1` as distinct sites. It leaves the WPT files and native
+loading policy unchanged. Three remaining timeouts use numbered
+subdomains and one loads a grandchild over WPT's self-signed HTTPS.
+Those four original tests passed on Node.
+
+The [separate Playwright checks](../test/playwright-features.mjs)
+`crossOriginIntersection` and `nestedIntersectionVisibility` passed on
+native, Node and Chromium 159. The first tracks clipped heights, ratios
+and increasing timestamps during scroll. The second uses three local
+origins and a 100 ms visibility delay. Across nine states, opacity,
+skew and occlusion changed visibility while the target remained fully
+intersecting. Scrolling it out of view changed both. There were no
+extra callbacks at rest or after removing the frame. All eight
+[ResizeObserver cases](../test-engine-resize-observer.mjs) matched Chromium.
+
+To reproduce the additional native measurement with the pinned setup,
+start with port 8000 free so the runner owns its server.
+
+```sh
+KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 VERIFY_MANIFEST=1 ONCE=1 WORKERS=5 TIMEOUT=31000 \
+  RESULTS=out/observer-sites.json SUMMARY=out/observer-summary.json \
+  node test/wpt-suite.mjs --list /intersection-observer/
+KS_HOST=out/ks-serve node test/playwright-features.mjs crossOriginIntersection nestedIntersectionVisibility
+```
 
 ## SVG, geometry and MathML
 

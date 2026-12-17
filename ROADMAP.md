@@ -25,12 +25,14 @@ Both hosts passed 145 listed border files, all 64 shape files and
 [The #57 recheck](docs/issue-review.md#mask-and-backdrop-verification)
 verified the backdrop repaint and kept two reference disagreements
 visible. [#55](docs/issue-review.md#overflow-clip-margins) remains open
-for line clamping and the other display cases.
+for [18 line-clamp files](#line-clamping-and-ellipses) and the other display cases.
 [Cookie header views](docs/issue-review.md#network-header-views) now
 match Chromium on the server echo check. Two native response byte
 cases remain in #25. The [observer comparison](docs/issue-review.md#intersection-observers-across-origins)
-for #59 passed 149/149 on Node and 136/149 on native. The new
-two-port check passed on both and Chromium.
+for #59 passed 149/149 on Node and 136/149 on native. A separate
+[native run with two loopback sites](docs/issue-review.md#observer-verification-on-loopback)
+passed 145/149. The two-port and nested three-origin checks passed on
+both hosts and Chromium.
 The [SVG and canvas review](docs/issue-review.md#svg-geometry-and-mathml)
 passed 930/930 on both hosts at `7bcb5c0`. After the [canvas text fix](docs/issue-review.md#direction-and-joining-in-canvas-text)
 at `99ab977`, native passed 930/930 and Node passed 929/930. The
@@ -241,6 +243,9 @@ At `dca6ca4`, the Node host repeated the original pass list exactly
 (2,765/2,808). That includes the font test, which remains sensitive
 to the cache. None of the 60 newly passing border and overflow cases
 are in this selection.
+At `5f596cd`, the first attempt repeated the `5c3abb9` result
+(2,764/2,808). The [separate canvas run](docs/issue-review.md#line-clamp-layout)
+passed all 113 text files, including the font case.
 
 For the tab test, both engines put the square 50 px from the left edge of the text block.
 Puppeteer's Chromium used Liberation
@@ -901,18 +906,18 @@ of those cases.
 
 #### Line clamping and ellipses
 
-Native Goose `47938b7` passed **353 of 382** [CSS Overflow tests](docs/line-clamp.tsv).
-It retained all 353 passes from `c8648ea`. These files
+Goose `5f596cd` passed **364 of 382** [CSS Overflow tests](docs/line-clamp.tsv)
+on both hosts. It retained every pass from `47938b7`. These files
 are separate from the 2,808 screen tests and the 734 text tests.
 
-| First attempt | Goose `9f9b7c0` | Goose `fdce47e` | Goose `c8648ea` | Chromium 159 |
-| --- | ---: | ---: | ---: | ---: |
-| Parsing and computed style | 10/11 | 11/11 | 11/11 | 7/11 |
-| Line clamping | 172/371 | 313/371 | 342/371 | 87/371 |
-| Total | 182/382 | 324/382 | 353/382 | 94/382 |
+| First attempt | Goose `9f9b7c0` | Goose `fdce47e` | Goose `c8648ea` | Goose `5f596cd` | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Parsing and computed style | 10/11 | 11/11 | 11/11 | 11/11 | 7/11 |
+| Line clamping | 172/371 | 313/371 | 342/371 | 353/371 | 87/371 |
+| Total | 182/382 | 324/382 | 353/382 | 364/382 | 94/382 |
 
-Both browsers passed 94 files, Goose alone passed 259, and both
-missed 29. These tests include draft features. In Chromium 159,
+Both browsers passed 94 files, Goose alone passed 270, and both
+missed 18. These tests include draft features. In Chromium 159,
 `CSS.supports('-webkit-line-clamp: 2')` returned true, while
 `CSS.supports('line-clamp: 2')` and `CSS.supports('line-clamp: auto')`
 returned false. WPT grades each browser against the test's own
@@ -927,6 +932,12 @@ the difference between scroll height and visible height to decide
 whether to show an expand button. A separate Goose screenshot check
 verifies that trimming a line preserves a combining accent.
 
+The [11 new matches](docs/issue-review.md#line-clamp-layout) cover
+nested margins, float clearance, ruby below the text and positioned
+children beyond the last visible line. In `line-clamp-auto-068`, counting
+a shared margin twice hid the whole block. Goose now shows the first
+line with an ellipsis and matches the 128px reference height.
+
 All six failing mixed-direction `text-overflow` string tests now pass.
 Goose reserves space for the marker before aligning the line, shortens
 the text in reading order and then reorders the visible characters
@@ -935,7 +946,7 @@ the original lines before balancing the visible text. For a child
 with a height limit, the parent counts the height that child occupies.
 
 [Issue #55](https://github.com/mewhhaha/goose-surf/issues/55) tracks
-the 29 remaining files. They include two different kinds of disagreement.
+the 18 remaining files. They include two different kinds of disagreement.
 
 - [Test 030](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-overflow/line-clamp/block-ellipsis-030.html)
   sets the boxes to `5ch`. Its [reference](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-overflow/line-clamp/reference/block-ellipsis-029-ref.html)
@@ -3439,9 +3450,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `dca6ca4` the scripted 500-row page took **22.06 ms** and
-**24.62 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `5f596cd` the scripted 500-row page took **46.00 ms** and
+**24.54 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **20 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement, the record filter, and WebAssembly decoding. Kitesurf was fastest on mixed shapes. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -3866,13 +3877,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `dca6ca4` was measured on 2026-12-17.
+Goose Surf `5f596cd` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`776df40`).
-The median one-minute system load before each task was 14.8 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 39.5 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.00 | 20.81 ms | 6.53 ms | 29.99 MiB |
+| Goose Surf | 177 | 58.76 | 26.91 ms | 7.46 ms | 30.06 MiB |
 | Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
 | Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
 
@@ -3908,7 +3919,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `dca6ca4` includes the engine, native host,
+for each browser. Goose Surf `5f596cd` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
