@@ -2643,6 +2643,65 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Auto-repeat counts and image sizing
+
+At `db54237` both hosts passed **1,020 of 1,054** [Grid Lanes files](grid-lanes.tsv).
+They kept every pass from `b65e485`. The nine new passes bring the
+auto-repeat directory from 160 to **169 of 169**, and the wider selection
+including CSSOM from 168 to **177 of 177**. With [experimental features
+enabled](#grid-lanes-direction-and-chromium-feature-flags), Chromium 159
+and Goose Surf share 1,005 passes. Chromium alone passes 23 files,
+Goose Surf alone passes 15 and both miss 11. Those 34 Goose Surf misses
+stay under [#37](https://github.com/mewhhaha/goose-surf/issues/37).
+
+A percentage limit on a grid depends on the containing block. An image
+inside a row can depend on that row's size, which is still unknown when
+counting repeats. Using the full grid height for the image produced one
+400px row in `row-auto-repeat-auto-023.html`. With the two measurements
+separated, the first two rows measure 126.65625px and 126.671875px, as
+in Chromium. Empty lanes report their tracks without giving the grid
+an intrinsic height.
+
+The [direct check](../test-engine-lane-sizing.mjs) matched experimental
+Chromium in all **942** layouts, including 48 new checks before and after
+resizing. Exact agreement on the [static sample](grid-lanes-sizing.tsv)
+rose from 253 to 257 of 292 test pages. Reference pages held at 265.
+No pair lost a pixel match. For image diagnostics, supply a JSON array
+of WPT paths to [compare-reftests](../tools/compare-reftests.mjs) with
+`--chromium-experimental --wpt-client --fragments --embed-png`. Five of
+the nine new passes could run as static pairs, including three local PNG
+cases. Each matched its own reference in both browsers. The other four
+required the WPT harness. The scores above use the original WPT pages.
+
+Both hosts retained **720 of 729** ordinary Grid passes, **56 of 56**
+scrolling checks and **356 of 356** feature checks. All 41 layout suites
+passed. The screen run passed **2,767 of 2,808** files. Its one lost
+pass, `2d.text.draw.fontface.notinpage.html`, failed cold and passed warm
+in both hosts and Chromium. The [font cache comparison](../ROADMAP.md#canvas-text-and-the-font-cache)
+describes the difference. Columns held at 393 of 526. The print runs
+kept all 15 exact matches, the expected difference, 70 of 70 CSS Break
+passes, 177 of 180 CSS Page passes and 19 of 19 content checks. All 458
+PDFs passed structural validation.
+
+### Aspect ratios on grids and replaced elements
+
+The [additional sample](grid-aspect-ratio.tsv) covers 93 files under
+`css/css-sizing/aspect-ratio`. At `db54237` both hosts passed 71, the
+same files as the previous native build. Default Chromium 159 passed
+all 93. Seven misses involve [Grid](https://github.com/mewhhaha/goose-surf/issues/37).
+The other 15 involve [images, drawings and embedded content](https://github.com/mewhhaha/goose-surf/issues/113).
+To repeat the comparison, extract the first column as a JSON list,
+then run the pinned suite once per host.
+
+```sh
+python3 -c 'import csv,json,sys; print(json.dumps([r["path"] for r in csv.DictReader(sys.stdin, delimiter="\t")]))' < docs/grid-aspect-ratio.tsv > out/ratios.json
+export TESTS="$PWD/out/ratios.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+WPT_LOOPBACK_SITES=1 KS_HOST=out/ks-serve RESULTS=out/ratio-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/ratio-node.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/ratio-chrome.json node test/wpt-suite.mjs --list --chromium
+python3 tools/compare-wpt.py 'docs/grid-aspect-ratio.tsv::db54237 native' out/ratio-native.json --peer out/ratio-node.json --reference out/ratio-chrome.json
+```
+
 ### Inherited lanes and computed tracks
 
 At `b65e485`, the native and Node hosts both passed **294 of 312** subgrid
