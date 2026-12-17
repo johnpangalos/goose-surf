@@ -15,15 +15,16 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 25 issues. Of the four filed after the initial count,
+The review closed 27 issues. Of the four filed after the initial count,
 #105 and #107 are closed. [#106](https://github.com/mewhhaha/goose-surf/issues/106)
 tracks size containment and [#108](https://github.com/mewhhaha/goose-surf/issues/108)
-tracks embedded images. That left 57 open, including the roadmap.
+tracks embedded images. That left 55 open, including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
 - Border shapes and compositing · [#56](https://github.com/mewhhaha/goose-surf/issues/56#issuecomment-7800826240), [#57](https://github.com/mewhhaha/goose-surf/issues/57#issuecomment-7800827461)
 - SVG and canvas · [#60](https://github.com/mewhhaha/goose-surf/issues/60#issuecomment-7799973311), [#61](https://github.com/mewhhaha/goose-surf/issues/61#issuecomment-7799974094)
+- Blob URLs and streams · [#32](https://github.com/mewhhaha/goose-surf/issues/32#issuecomment-7805497168), [#33](https://github.com/mewhhaha/goose-surf/issues/33#issuecomment-7805498385)
 - Storage, dialogs and Web IDL · [#34](https://github.com/mewhhaha/goose-surf/issues/34#issuecomment-7798108196), [#71](https://github.com/mewhhaha/goose-surf/issues/71#issuecomment-7797888116), [#79](https://github.com/mewhhaha/goose-surf/issues/79#issuecomment-7797888882)
 - JavaScript · [#107](https://github.com/mewhhaha/goose-surf/issues/107#issuecomment-7803903689), [#76](https://github.com/mewhhaha/goose-surf/issues/76#issuecomment-7803680949)
 - WebAssembly and Intl · [#81](https://github.com/mewhhaha/goose-surf/issues/81#issuecomment-7797143995), [#84](https://github.com/mewhhaha/goose-surf/issues/84#issuecomment-7797145147), [#85](https://github.com/mewhhaha/goose-surf/issues/85#issuecomment-7796956404)
@@ -1259,16 +1260,6 @@ changes. Sharing the viewport transform across drawing, pointer events
 and scrolling could address several groups at once, but would need
 cross-frame tests. The number of cases that would benefit is still unknown.
 
-Both Goose hosts passed **26 of 27** [image selection and parsing cases](image-selection.tsv)
-for [#54](https://github.com/mewhhaha/goose-surf/issues/54), including the two Kitesurf passes. Chromium
-passed 20. The [pinned fixture](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-images/parsing/image-resolution-valid.html)
-expects `snap -8dpcm from-image` to round-trip unchanged. Goose accepts
-it and serializes `from-image -8dpcm snap`. Chromium rejects all 12
-declarations. [CSS Images 4](https://drafts.csswg.org/css-images-4/#propdef-image-resolution)
-specifies canonical order by grammar, and [CSS Values 4](https://drafts.csswg.org/css-values-4/#resolution)
-excludes negative resolutions. The pinned failure and the parser’s
-acceptance of negative input both need to be accounted for.
-
 The Node screen run passed **2,764 of 2,808** with 40 failures,
 3 errors and 1 timeout. In one-worker checks of the
 [canvas font case](../ROADMAP.md#canvas-text-and-the-font-cache), both
@@ -1278,6 +1269,85 @@ All 327 feature checks, 28 layout suites and 618 retained frames passed.
 The print checks matched all 15 references, distinguished the expected
 mismatch and matched 177 of 180 page-rule pairs. The 11 content checks
 passed and qpdf validated 337 PDFs.
+
+### Image selection and imported stylesheets
+
+At `8fa4b22`, both hosts passed **64 of 65** [image selection cases](image-selection.tsv).
+That includes both expected Kitesurf passes, **26 of 27** cases from
+[#54](https://github.com/mewhhaha/goose-surf/issues/54) and **38 of 38**
+additional cases from the pinned `css/css-images/image-set` directory.
+Chromium 159 passed 57 of the same 65. Every result below is a first attempt
+with the original assertions and reference pages. The two-site native run
+used `WPT_LOOPBACK_SITES=1`. Reproduce with the [WPT commands above](#size-containment-and-remembered-dimensions)
+using the path column of each table.
+
+| What changed | Native | Node | Failed assertions in image-set-parsing.html on native |
+| --- | ---: | ---: | ---: |
+| `b35341a` before the selection fixes | 46/65 | 46/65 | 62 |
+| `16f9f19` rejected negative resolution literals | 46/65 | 46/65 | 52 |
+| `7279c82` used the chosen candidate for loading, layout and painting | 64/65 | 64/65 | 0 |
+| `8fa4b22` retained each imported sheet’s base through substitution | 64/65 | 64/65 | 0 |
+
+Six gradient references had passed the entire set to the gradient parser.
+Three other fixtures used a half-density image whose intrinsic dimensions
+should double. The selection step now skips unsupported types, resolves
+density calculations and keeps the first option of equal density. The
+parser serializes the prefixed alias as `image-set()` and writes the
+default `1x` before a type hint.
+
+The [pinned image-resolution fixture](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-images/parsing/image-resolution-valid.html)
+still fails. It expects `snap -8dpcm from-image` to round-trip unchanged.
+Goose previously accepted it and returned `from-image -8dpcm snap`.
+[CSS Images 4](https://drafts.csswg.org/css-images-4/#propdef-image-resolution)
+specifies canonical order by grammar, and [CSS Values 4](https://drafts.csswg.org/css-values-4/#resolution)
+excludes negative resolutions. Goose now rejects the negative literal
+and passes the other 11 examples. Chromium 159 rejects all 12.
+
+The new [browser checks](../test/playwright-features.mjs) exercise real
+requests, including two cases the pinned list missed.
+
+- `imageSetCandidates` requests only the first supported image at each
+  density and checks screenshot pixels at 1× and 2× on fresh documents.
+- `imageSourceReplacement` holds a 20 px response until an 80 px source
+  with a 40 px display size has loaded. Only the replacement fires a
+  load event. Both checks passed on Goose and Chromium.
+- `importedImageURLs` tests separate imports, a conditional wrapper,
+  custom properties from the document and an external sheet, and a
+  change after garbage collection. At `7279c82` an imported rule asked
+  for `/assets/two.svg` instead of `/assets/nested/two.svg`. Goose now
+  tracks source ranges through stylesheet flattening and resolves
+  relative URLs where the variable is consumed, as described in
+  [CSS Variables](https://drafts.csswg.org/css-variables-1/#defining-variables).
+  Chromium agreed in a single-import comparison. In the multi-sheet
+  fixture it reused `/assets/nested/two.svg` for two other rules in
+  different directories. Its failure is separate from the WPT counts.
+
+```sh
+node test/playwright-features.mjs imageSetCandidates imageSourceReplacement importedImageURLs
+```
+
+The wider [CSS URL selection](css-url-checks.tsv) covers 68
+files, including URL modifiers, font loads and cross-origin requests.
+Native passed 31 before the import fix and 31 afterwards.
+Node passed 31 and Chromium passed 67.
+The two URL selections overlap. All 37 failures are outside Kitesurf’s
+pinned list. They include 22 referrer policy tests, 11 cross-origin tests
+and four integrity tests. Chromium passes 36 of those 37. These block
+closure of [#54](https://github.com/mewhhaha/goose-surf/issues/54) and
+overlap [#27](https://github.com/mewhhaha/goose-surf/issues/27) and
+[#31](https://github.com/mewhhaha/goose-surf/issues/31).
+
+At `8fa4b22`, the Node screen run passed **2,765 of 2,808**
+with 39 failures, 3 errors and 1 timeout.
+The one gain over `7279c82` was the cache-sensitive canvas font test.
+The stale image revalidation reference also passed on this native run.
+Both have varied in isolation, so neither counts as an image selection fix.
+Both hosts passed 331 feature checks and all 22 Blob and stream files.
+Size containment passed 188 of 193 on native and 188 on Node.
+All 418 standalone JS results matched Node. The GC checks, 28 layout
+suites and 618 retained frames passed. Print matched 15 references
+and distinguished the expected mismatch. Page rules passed 177 of
+180 comparisons, all 11 content checks passed and qpdf validated 337 PDFs.
 
 ### Regression checks for the Grid changes
 

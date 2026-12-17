@@ -1567,6 +1567,12 @@ reached **38 of 39** with both loopback sites, **30 of 39** with one.
 The [full results](docs/issue-review.md#image-orientation-crop-and-fit)
 keep both runs and the comparisons with Chromium 159.
 
+At `8fa4b22`, both hosts passed **64 of 65** [CSS image selection cases](docs/issue-review.md#image-selection-and-imported-stylesheets),
+up from 46. Chromium 159 passed 57. The one remaining Goose failure
+expects a negative resolution to be accepted. The linked report keeps
+the failing result and describes the separate multi-sheet disagreement
+with Chromium.
+
 The next small step for [#37](https://github.com/mewhhaha/goose-surf/issues/37)
 is to measure mixed fixed and intrinsic tracks at the start and end of
 an automatic repeat. That can improve repeat counts without changing
@@ -3436,6 +3442,12 @@ allow up to 2/64 CSS px for rounding across two separate text runs.
 
 ## Workers and object URLs
 
+Both Goose hosts passed [all 10 Blob and 12 stream cases](docs/issue-review.md#blob-urls-and-streams)
+at `16f9f19`. The two stream failures involved primitive strings passed
+to `ReadableStream.from()`. A cross-tab range check also verifies cleanup
+on revocation and tab close. Playwright’s WebKit-only Blob interception
+test remains skipped.
+
 The [worker selection](test/service-worker-tests.json) passed all 48 files
 and 256 individual checks, including all 45 files marked as passing by
 Kitesurf. It covers installation, activation, registration changes,
@@ -3538,7 +3550,7 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `b35341a` the scripted 500-row page took **18.43 ms** and
+At `8fa4b22` the scripted 500-row page took **15.40 ms** and
 **24.53 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
@@ -3965,13 +3977,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `b35341a` was measured on 2026-12-17.
+Goose Surf `8fa4b22` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`776df40`).
-The median one-minute system load before each task was 7.2 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 12.2 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.29 ms | 4.55 ms | 29.52 MiB |
+| Goose Surf | 179 | 60.07 | 18.18 ms | 4.21 ms | 29.76 MiB |
 | Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
 | Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
 
@@ -4007,16 +4019,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `b35341a` includes the engine, native host,
+for each browser. Goose Surf `8fa4b22` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.71 | 280.23 | 272.49 |
-| With libraries linked to the executables | 32.84 | 298.49 | 275.45 |
-| With service libraries too | 104.33 | 298.49 | 275.45 |
+| Browser runtime | 13.73 | 280.23 | 272.49 |
+| With libraries linked to the executables | 32.86 | 298.49 | 275.45 |
+| With service libraries too | 104.34 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
