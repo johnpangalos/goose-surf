@@ -22,14 +22,28 @@ def edges(rect):
     return [floor(v + 0.5) for v in (x, y, x + w, y + h)]
 
 
-def offset(page):
-    """Signed Goose minus Chromium changes at the first differing rounded box."""
-    box = page["firstRoundedBox"]
+def differences(page, exact):
+    if exact:
+        return page["firstBox"], page["firstFragment"]
+    return page["firstRoundedBox"], page["firstRoundedFragment"]
+
+
+def exact_offset(a, b):
+    return "_".join(f"{key}{x-y:+}" for key, x, y in zip("xywh", a, b) if x != y)
+
+
+def offset(page, exact=False):
+    """Signed Goose minus Chromium changes at the first differing box."""
+    box, fragment = differences(page, exact)
     if not box:
-        return "fragments" if page["firstRoundedFragment"] else "boxes-match"
+        if exact and fragment and fragment["goose"] and fragment["chromium"]:
+            return "fragment-" + exact_offset(fragment["goose"], fragment["chromium"])
+        return "fragments" if fragment else "boxes-match"
     a, b = box["goose"], box["chromium"]
     if not a or not b or (a["tag"], a["id"]) != (b["tag"], b["id"]):
         return "box-order"
+    if exact:
+        return exact_offset(a["rect"], b["rect"])
     # Subtract rounded edges, as a fractional translation alone can change
     # the number of pixel columns occupied by an otherwise identical box.
     x, y, right, bottom = edges(a["rect"])
@@ -72,38 +86,43 @@ def group(row):
     return "taller" if bottom > lower else "shorter"
 
 
-def agreement(row):
+def agreement(row, exact=False):
     """Distinguish a matching reference from matching the other engine."""
     # A reftest can pass in both engines when each engine makes the
     # same layout mistake on its test and reference pages. Also flag the
     # converse, when only the reference page differs across engines.
     matches = [engine for engine in ("goose", "chromium")
                if row[engine]["differentPixels"] == 0]
-    changed = [side for side in ("test", "ref")
-               if row[side]["firstRoundedBox"] or row[side]["firstRoundedFragment"]]
+    changed = [side for side in ("test", "ref") if any(differences(row[side], exact))]
     pixels = "both" if len(matches) == 2 else matches[0] if matches else "neither"
     geometry = "-".join(changed) + "-differ" if changed else "aligned"
     return f"{pixels}-exact__{geometry}"
 
 
-def write_agreement(path, rows):
+def write_agreement(path, rows, exact):
     with path.open("w", newline="") as output:
         table = csv.writer(output, delimiter="\t", lineterminator="\n")
-        table.writerow(["path", "comparison", "Goose differing pixels", "Chromium differing pixels",
+        table.writerow(["path", "exact geometry comparison" if exact else "comparison",
+                        "Goose differing pixels", "Chromium differing pixels",
                         "test offset", "reference offset"])
         for name, row in sorted(rows.items()):
             if row.get("skip"):
                 table.writerow([name, "skipped", "-", "-", "-", "-"])
             else:
-                table.writerow([name, agreement(row), row["goose"]["differentPixels"],
-                                row["chromium"]["differentPixels"], offset(row["test"]), offset(row["ref"])])
+                table.writerow([name, agreement(row, exact), row["goose"]["differentPixels"],
+                                row["chromium"]["differentPixels"], offset(row["test"], exact),
+                                offset(row["ref"], exact)])
 
 
-def losses(old, new):
+def losses(old, new, exact):
     for side in ("test", "ref"):
         for key in ("firstRoundedBox", "firstRoundedFragment"):
             if not old[side][key] and new[side][key]:
                 yield f"{side} lost {key.removeprefix('firstRounded').lower()} match"
+        if exact:
+            for key in ("firstBox", "firstFragment"):
+                if not old[side][key] and new[side][key]:
+                    yield f"{side} lost exact {key.removeprefix('first').lower()} match"
     for side in ("test", "ref", "goose", "chromium"):
         change = new[side]["differentPixels"] - old[side]["differentPixels"]
         if change > 0:
@@ -116,12 +135,16 @@ def main():
     parser.add_argument("--before", type=Path, help="check the entire run for losses before filtering")
     parser.add_argument("--wpt", type=Path, help="group only non-passes from the same WPT selection")
     parser.add_argument("--out", type=Path, help="write JSON groups and, with --agreement, a table of the full capture")
+    parser.add_argument("--exact", action="store_true",
+                        help="include subpixel differences in --agreement or --offsets and check exact matches in --before")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--offsets", action="store_true",
                        help="group by first rounded box changes on test and reference pages, in pixels")
     modes.add_argument("--agreement", action="store_true",
                        help="group by exact test/reference pixels within each browser and rounded geometry across browsers")
     args = parser.parse_args()
+    if args.exact and not (args.agreement or args.offsets):
+        parser.error("--exact needs --agreement or --offsets")
     settings, rows = load(args.run)
     wpt = json.loads(args.wpt.read_text()) if args.wpt else None
     if wpt is not None and rows.keys() != wpt.keys():
@@ -138,7 +161,7 @@ def main():
                 if old[path].get(field) != row.get(field):
                     parser.error(f"{path} changed {field}")
         for path in checked:
-            changes = list(losses(old[path], rows[path]))
+            changes = list(losses(old[path], rows[path], args.exact))
             if changes:
                 alerts.append(path)
                 print(path, ", ".join(changes))
@@ -147,16 +170,17 @@ def main():
     for path in checked:
         if wpt is None or wpt[path]["actual"] != "PASS":
             row = rows[path]
-            key = agreement(row) if args.agreement else group(row)
-            if args.offsets and (row["test"]["firstRoundedBox"] or row["ref"]["firstRoundedBox"]):
-                key = f'{offset(row["test"])}__ref-{offset(row["ref"])}'
+            key = agreement(row, args.exact) if args.agreement else group(row)
+            if args.offsets and any(row[side]["firstRoundedBox"] or
+                                    (args.exact and any(differences(row[side], True))) for side in ("test", "ref")):
+                key = f'{offset(row["test"], args.exact)}__ref-{offset(row["ref"], args.exact)}'
             groups[key].append(path)
     for key, paths in sorted(groups.items(), key=lambda item: (-len(item[1]), item[0])):
         print(f"{len(paths):4} {key:22} {paths[0]}")
     if args.out:
         args.out.mkdir(parents=True, exist_ok=False)
         if args.agreement:
-            write_agreement(args.out / "agreement.tsv", rows)
+            write_agreement(args.out / "agreement.tsv", rows, args.exact)
         groups["skipped"] = sorted(rows.keys() - set(checked))
         if args.before:
             groups["review"] = alerts

@@ -261,6 +261,9 @@ recursive fn lane_contribution(es: Es&, b: i64, rows: bool, gap: f64, size: f64)
     if flexible == 0 { es.gt.resize(first); return sizes; }
     let start = if rows { X_GRID_ROW_START } else { X_GRID_COLUMN_START };
     let end = if rows { X_GRID_ROW_END } else { X_GRID_COLUMN_END };
+    // Estimate over one repetition. Even an item pinned to a later
+    // line contributes here. Only the final pass knows its position.
+    let gm = es.gi.len;
     var item = es.boxes[b].first;
     while item >= 0 {
         let c = item;
@@ -269,29 +272,45 @@ recursive fn lane_contribution(es: Es&, b: i64, rows: bool, gap: f64, size: f64)
         if box.out >= 3 { continue; }
         var span = 1;
         if !box.anon {
-            let at, n = grid_span(es, box.st, start, end, 0, es.gn.len, !rows);
-            if at != GRID_ANY { continue; }
+            let _at, n = grid_span(es, box.st, start, end, count, es.gn.len, !rows);
             span = max(1, n);
         }
-        // Percentages depend on the eventual track size. Use the
-        // indefinite contribution here and resolve them on placement.
-        box_edges(es, c, 0.0);
+        es.gi.push(GItem { box: c, c: 0, r: 0, cs: if rows { 1 } else { span }, rs: if rows { span } else { 1 },
+            known_h: -1.0, lane_axis: if rows { 2 } else { 1 } });
+    }
+    // Use the same descendant spans, outer edges and gutter shares as
+    // final sizing. A subgrid's own preferred size is not a substitute.
+    let nm = es.gn.len;
+    let trial = GridS { owner: b, t0: first, gm: gm, nm: nm, fill_x: rows, fill_y: !rows };
+    grid_ghosts(es, trial, gm, es.gi.len, nm, gap, gap, gap, gap);
+    for i in gm..es.gi.len {
+        let g = es.gi[i];
+        if ghostly(g, rows) { continue; }
+        let c = g.box;
+        let span = if rows { g.rs } else { g.cs };
         var lo = 0.0;
         var hi = 0.0;
-        if rows {
-            var h = height_prop(es, c, X_HEIGHT, -1.0);
-            if h < 0.0 {
-                let w = fit_width(es, c, -1.0, GT_INF);
-                lay(es, c, w, -1.0, -1.0);
-                h = es.boxes[c].h;
+        // Edge projections have no content. Measure other items with
+        // percentages unresolved until their tracks acquire a size.
+        if g.ghost & 8 == 0 {
+            box_edges(es, c, 0.0);
+            if rows {
+                var h = height_prop(es, c, X_HEIGHT, -1.0);
+                if h < 0.0 {
+                    let w = fit_width(es, c, -1.0, GT_INF);
+                    lay(es, c, w, -1.0, -1.0);
+                    h = es.boxes[c].h;
+                }
+                lo = clamp_h(es, c, h, -1.0) + bx_mt(es, c) + bx_mb(es, c);
+                hi = lo;
+            } else {
+                let a, z = intrinsic(es, c);
+                lo = a + bx_ml(es, c) + bx_mr(es, c);
+                hi = z + bx_ml(es, c) + bx_mr(es, c);
             }
-            lo = clamp_h(es, c, h, -1.0) + bx_mt(es, c) + bx_mb(es, c);
-            hi = lo;
-        } else {
-            let a, z = intrinsic(es, c);
-            lo = a + bx_ml(es, c) + bx_mr(es, c);
-            hi = z + bx_ml(es, c) + bx_mr(es, c);
         }
+        let edges = if rows { g.yt + g.yb } else { g.xl + g.xr };
+        lo += edges; hi += edges;
         let gaps = gap * ((span - 1) as f64);
         if span > 1 && flexible < count {
             let required = lane_span(es, first, count, span, lo - gaps, hi - gaps);
@@ -302,7 +321,7 @@ recursive fn lane_contribution(es: Es&, b: i64, rows: bool, gap: f64, size: f64)
             sizes.hi = max(sizes.hi, (hi - gaps) / (span as f64));
         }
     }
-    es.gt.resize(first);
+    grid_close(es, trial);
     return sizes;
 }
 // The repetitions of grid b's template along an axis, `size` long or -1.
@@ -880,7 +899,9 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, root_cga
             cs: if cross { rs } else { cs }, rs: if cross { cs } else { rs },
             c: if cross { g.r - s.orw } else { g.c - s.oc },
             r: if cross { g.c - s.oc } else { g.r - s.orw },
-            n0: s.nm, n1: nm1,
+            // An auto-placed lane has no definite parent lines to
+            // inherit. The subgrid can still declare local names.
+            n0: s.nm, n1: if (s.fill_y || s.fill_x) && g.lane_axis != 0 { s.nm } else { nm1 },
             cgap: if cross { eff_r } else { eff_c },
             rgap: if cross { eff_c } else { eff_r }
         });
@@ -1434,7 +1455,17 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
         var free = avail - gaps;
         var autos: i64 = 0;
         for i in t0..t0 + n { free -= es.gt[i].base; if es.gt[i].maxk == GK_AUTO { autos += 1; } }
-        if free > 0.0 && autos > 0 { for i in t0..t0 + n { if es.gt[i].maxk == GK_AUTO { es.gt[i].base += free / (autos as f64); } } }
+        // Distribute in layout units. Dividing the remaining space
+        // puts indivisible units on the last tracks and keeps the total.
+        if free > 0.0 && autos > 0 {
+            for i in t0..t0 + n {
+                if es.gt[i].maxk != GK_AUTO { continue; }
+                let extra = if autos == 1 { free } else { floor(free * 64.0 / (autos as f64)) / 64.0 };
+                es.gt[i].base += extra;
+                free -= extra;
+                autos -= 1;
+            }
+        }
     }
     es.gi.resize(end);
 }

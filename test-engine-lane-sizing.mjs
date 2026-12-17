@@ -148,6 +148,41 @@ for (const axis of ['column', 'row']) {
   }
 }
 
+// Provisional placement cannot supply names to an automatic subgrid.
+// A definite start still exposes the parent's named lines.
+for (const axis of ['column', 'row']) {
+  const size = axis === 'column' ? 'width' : 'height';
+  const cross = axis === 'column' ? 'height' : 'width';
+  for (const pos of ['auto', '1']) {
+    cases.push([axis + '/names/' + pos, `<!doctype html><style>
+      body {margin:0}
+      main {display:grid-lanes; grid-template-${axis}s:repeat(4, [a] 30px) [a]}
+      aside {display:grid; grid-template-${axis}s:subgrid; grid-${axis}:${pos}/span 4; ${cross}:40px}
+      i {grid-${axis}:span a / a 3; background:orange}
+    </style><main><aside><i></i></aside></main>`]);
+  }
+  for (const pad of [0, 5]) {
+    cases.push([axis + '/repeat/subgrid/' + pad, `<!doctype html><style>
+      body {margin:0}
+      main {display:grid-lanes; grid-template-${axis}s:repeat(auto-fill, auto); ${size}:150px}
+      aside {display:grid; ${size}:25px; grid-template-${axis}s:subgrid; padding:${pad}px; background:green}
+      i {background:orange; ${size}:25px; ${cross}:25px}
+      aside i {${size}:50px}
+    </style><main><i></i><aside><i></i></aside><i></i><i></i><i></i></main>`]);
+  }
+  // The number of repetitions depends on definite contributions too.
+  // Some positions also leave indivisible units for track stretching.
+  for (const pos of ['1', '2', '3', '4', '-2', '-3', '-4']) {
+    const prefix = pos === '1' ? '30px ' : '';
+    cases.push([axis + '/repeat/' + pos, `<!doctype html><style>
+      body {margin:0}
+      main {display:grid-lanes; grid-template-${axis}s:${prefix}repeat(auto-fill, auto); ${size}:150px}
+      i {background:orange; ${size}:30px; ${cross}:25px}
+      aside {grid-${axis}:${pos}; ${size}:70px; ${cross}:15px; background:green}
+    </style><main><aside></aside><i></i><i></i><i></i><i></i><i></i></main>`]);
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   const r = el.getBoundingClientRect();
   return [r.x, r.y, r.width, r.height];
