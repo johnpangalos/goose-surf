@@ -1,142 +1,142 @@
-path	relation	gooseVsRefPx	chromiumVsRefPx	gooseVsChromiumPx	gooseRefVsChromiumRefPx	gooseVsChromiumBoxes
-/css/css-ruby/abs-in-ruby-base-container.html	match	5000	0	5000	0	2/5
-/css/css-ruby/abs-in-ruby-base.html	match	5000	0	5000	0	2/5
-/css/css-ruby/abs-in-ruby-container.html	match	0	0	0	0	3/5
-/css/css-ruby/block-ruby-001.html	match	64008	7478	38077	51993	0/31
-/css/css-ruby/block-ruby-002.html	match	65003	0	183863	141669	1/32
-/css/css-ruby/block-ruby-003.html	match	0	0	95467	95467	1/34
-/css/css-ruby/block-ruby-004.html	match	0	0	137867	137867	1/45
-/css/css-ruby/block-ruby-005.html	match	14389	0	21533	20423	14/48
-/css/css-ruby/break-within-bases/basic.html	match	67000	0	94120	92200	0/18
-/css/css-ruby/break-within-bases/no-break-opportunity-at-end.html	match	3303	0	3365	2940	0/4
-/css/css-ruby/break-within-bases/nowrap.html	match	2497	0	7539	7245	0/16
-/css/css-ruby/collapse-trailing-whitespace.html	match	6500	0	2390	6620	2/8
-/css/css-ruby/empty-ruby-base-container.html	match	906	1665	1714	482	0/4
-/css/css-ruby/empty-ruby-text-container-abs.html	match	0	0	1610	1610	3/7
-/css/css-ruby/empty-ruby-text-container-float.html	match	0	2907	2918	1610	0/7
-/css/css-ruby/empty-ruby-text-container.html	match	0	0	1610	1610	3/6
-/css/css-ruby/improperly-contained-annotation-001.html	match	1656	1950	2384	1108	1/4
-/css/css-ruby/interlinear-block-margin-box.html	mismatch	0	1523	1755	1779	0/10
-/css/css-ruby/intra-base-white-space-001.html	match	3511	3641	14673	11875	0/13
-/css/css-ruby/nested-ruby-pairing-001.html	match	4301	4360	7210	7728	1/15
-/css/css-ruby/pseudo-first-letter.html	match	76	0	683	683	0/4
-/css/css-ruby/pseudo-first-line.html	match	1288	0	1517	1144	0/7
-/css/css-ruby/rb-display-001.html	match	1690	1791	6306	6019	0/6
-/css/css-ruby/rbc-rtc-basic-001.html	match	49212	20122	60707	5759	0/12
-/css/css-ruby/rt-display-001.html	match	1690	1791	6306	6019	0/6
-/css/css-ruby/rt-text-indent-001.html	match	0	0	200	200	6/6
-/css/css-ruby/ruby-align-001.html	match	0	0	576	576	3/15
-/css/css-ruby/ruby-align-001a.html	match	2048	3488	3456	576	2/15
-/css/css-ruby/ruby-align-002.html	match	0	0	2736	2736	0/15
-/css/css-ruby/ruby-align-002a.html	match	0	0	2736	2736	0/15
-/css/css-ruby/ruby-align-space-around.html	match	4096	1792	5568	3648	10/20
-/css/css-ruby/ruby-annotation-pairing-001.html	match	3600	29160	32580	360	0/13
-/css/css-ruby/ruby-annotation-with-margin.html	match	4250	60	4540	1080	0/30
-/css/css-ruby/ruby-autohide-001.html	match	1104	170	1005	1221	0/10
-/css/css-ruby/ruby-autohide-002.html	match	2394	340	4502	4784	0/41
-/css/css-ruby/ruby-autohide-003.html	match	142	170	836	795	6/10
-/css/css-ruby/ruby-autohide-004.html	match	1110	338	993	1221	0/6
-/css/css-ruby/ruby-base-container-abs.html	match	906	1665	1714	482	0/5
-/css/css-ruby/ruby-base-container-float.html	match	0	1665	1683	482	0/5
-/css/css-ruby/ruby-base-different-size.html	match	8364	0	8532	242	0/7
-/css/css-ruby/ruby-bidi-001.html	match	144	0	1212	1212	0/5
-/css/css-ruby/ruby-bidi-002.html	match	9561	8424	10595	9910	2/45
-/css/css-ruby/ruby-bidi-003.html	match	1200	4408	4150	4374	0/3
-/css/css-ruby/ruby-bidi-004.html	match	0	0	8195	8195	1/14
-/css/css-ruby/ruby-box-generation-001.html	match	5513	11683	11929	9686	2/76
-/css/css-ruby/ruby-box-generation-002.html	match	4586	12030	11494	9178	0/76
-/css/css-ruby/ruby-box-generation-003.html	match	2985	11548	11062	9891	0/78
-/css/css-ruby/ruby-box-generation-004.html	match	5368	12519	11797	9453	0/78
-/css/css-ruby/ruby-box-generation-005.html	match	5906	11073	11614	9586	5/76
-/css/css-ruby/ruby-box-model-001.html	match	29826	87896	72751	83819	1/37
-/css/css-ruby/ruby-dynamic-insertion-001.html	match	0	0	3860	3860	1/42
-/css/css-ruby/ruby-dynamic-insertion-002.html	match	0	0	3724	3724	13/39
-/css/css-ruby/ruby-dynamic-insertion-003.html	match	0	0	2672	2672	10/22
-/css/css-ruby/ruby-dynamic-insertion-004.html	match	0	0	3213	3213	4/23
-/css/css-ruby/ruby-dynamic-insertion-005.html	match	0	0	18306	18306	14/56
-/css/css-ruby/ruby-dynamic-removal-001.html	match	0	0	3698	3698	7/35
-/css/css-ruby/ruby-dynamic-removal-002.html	match	0	0	2862	2862	7/17
-/css/css-ruby/ruby-dynamic-removal-003.html	match	0	0	9576	9576	17/51
-/css/css-ruby/ruby-float-handling-001.html	match	3344	7591	6665	6773	0/21
-/css/css-ruby/ruby-inlinize-blocks-001.html	match	5140	5118	891	1632	13/16
-/css/css-ruby/ruby-inlinize-blocks-002.html	match	29998	29806	2093	11335	25/28
-/css/css-ruby/ruby-inlinize-blocks-003.html	match	3751	0	5255	3249	6/21
-/css/css-ruby/ruby-inlinize-blocks-004.html	match	5140	5118	891	1632	15/21
-/css/css-ruby/ruby-inlinize-blocks-005.html	match	9375	9650	886	2100	11/11
-/css/css-ruby/ruby-inlinize-recursive-simple.html	match	743	402	2573	2380	10/17
-/css/css-ruby/ruby-intra-level-whitespace-001.html	match	776	140	870	841	0/19
-/css/css-ruby/ruby-intra-level-whitespace-002.html	match	0	0	5118	5118	1/22
-/css/css-ruby/ruby-intra-level-whitespace-003.html	match	255	1843	1727	1622	0/6
-/css/css-ruby/ruby-intrinsic-isize-001.html	match	4581	5074	6895	5172	10/37
-/css/css-ruby/ruby-intrinsic-isize-002.html	match	0	2318	6962	6648	3/19
-/css/css-ruby/ruby-intrinsic-isize-003.html	match	4495	6501	8777	6089	5/37
-/css/css-ruby/ruby-justification-001.html	match	194	0	222	222	2/7
-/css/css-ruby/ruby-justification-002.html	match	198	541	774	726	2/6
-/css/css-ruby/ruby-lang-specific-style-001.html	match	2692	4348	40768	40450	0/17
-/css/css-ruby/ruby-layout-internal-boxes.html	match	0	0	34514	34514	6/405
-/css/css-ruby/ruby-line-break-suppression-001.html	match	691	823	740	694	0/15
-/css/css-ruby/ruby-line-break-suppression-002.html	match	4881	9626	7944	6928	0/17
-/css/css-ruby/ruby-line-break-suppression-003.html	match	698	714	740	699	0/16
-/css/css-ruby/ruby-line-break-suppression-004.html	match	0	0	135	135	4/4
-/css/css-ruby/ruby-line-break-suppression-005.html	match	0	0	110	110	2/2
-/css/css-ruby/ruby-line-breaking-001.html	match	323	739	1430	1122	7/16
-/css/css-ruby/ruby-line-breaking-002.html	match	0	0	302	302	5/5
-/css/css-ruby/ruby-line-breaking-003.html	match	1455	0	2493	1728	11/23
-/css/css-ruby/ruby-no-transform.html	match	608	0	791	704	0/11
-/css/css-ruby/ruby-overhang-dynamic.html	match	0	0	128	128	5/5
-/css/css-ruby/ruby-overhang-none.html	match	0	0	384	384	10/10
-/css/css-ruby/ruby-overhang-spaces-001.html	match	0	0	5079	5079	1/6
-/css/css-ruby/ruby-overhang-spaces-002.html	match	0	0	32486	32486	1/48
-/css/css-ruby/ruby-overhang-spaces-003.html	match	0	0	5981	5981	1/9
-/css/css-ruby/ruby-overhang-spaces-004.html	match	0	0	5079	5079	1/6
-/css/css-ruby/ruby-overhang-spaces-005.html	match	0	0	4915	4915	1/6
-/css/css-ruby/ruby-overhang-spaces-006.html	match	0	0	12951	12951	1/15
-/css/css-ruby/ruby-overhang-spaces-007.html	match	0	0	12951	12951	1/15
-/css/css-ruby/ruby-overhang-spaces-008.html	match	0	0	4627	4627	1/6
-/css/css-ruby/ruby-overhang-spaces-009.html	match	0	0	6689	6689	1/9
-/css/css-ruby/ruby-overhang-spaces-010.html	match	0	0	3938	3938	1/6
-/css/css-ruby/ruby-overhang-spaces-011.html	match	0	0	10995	10995	2/21
-/css/css-ruby/ruby-overhang-spaces-012.html	match	0	0	14834	14834	1/21
-/css/css-ruby/ruby-overhang-spaces-013.html	match	0	0	3938	3938	1/6
-/css/css-ruby/ruby-overhang-spaces-014.html	match	0	0	9124	9124	1/15
-/css/css-ruby/ruby-overhang-spaces-015.html	match	0	0	24908	24908	2/48
-/css/css-ruby/ruby-overhang-spaces-016.html	match	0	0	7962	7962	1/9
-/css/css-ruby/ruby-overhang-spaces-017.html	match	0	0	6077	6077	1/6
-/css/css-ruby/ruby-overhang-spaces-018.html	match	0	0	5704	5704	1/6
-/css/css-ruby/ruby-overhang-spaces-019.html	match	0	0	4831	4831	1/6
-/css/css-ruby/ruby-overhang-spaces-020.html	match	0	0	35533	35533	1/78
-/css/css-ruby/ruby-overhang-spaces-021.html	match	0	0	5589	5589	1/8
-/css/css-ruby/ruby-overhang-spaces-022.html	match	0	0	5589	5589	1/8
-/css/css-ruby/ruby-overhang-spaces-align-001.html	match	0	0	4627	4627	1/6
-/css/css-ruby/ruby-overhang-spaces-align-002.html	match	0	0	4627	4627	1/6
-/css/css-ruby/ruby-overhang-spaces-align-003.html	match	0	0	4627	4627	1/6
-/css/css-ruby/ruby-overhang-spaces-align-004.html	match	0	0	4627	4627	1/6
-/css/css-ruby/ruby-overhang-spaces-align-005.html	match	0	0	4073	4073	1/6
-/css/css-ruby/ruby-overhang-spaces-non-bmp-001.html	match	0	0	5309	5309	1/6
-/css/css-ruby/ruby-overhang-spaces-non-bmp-002.html	match	0	0	5451	5451	1/6
-/css/css-ruby/ruby-overhang-spaces-text-spacing-trim-001.html	match	0	0	32486	32486	1/48
-/css/css-ruby/ruby-overhang-spaces-text-spacing-trim-002.html	match	0	0	37733	37733	1/48
-/css/css-ruby/ruby-overhang-spaces-vertical-001.html	match	0	0	4545	4545	3/7
-/css/css-ruby/ruby-overhang-spaces-vertical-002.html	match	0	0	4545	4545	3/7
-/css/css-ruby/ruby-overhang-spaces-vertical-003.html	match	0	0	4887	4887	8/10
-/css/css-ruby/ruby-overhang-spaces-vertical-004.html	match	0	0	36343	36343	3/49
-/css/css-ruby/ruby-overhang-spaces-vertical-005.html	match	0	0	4437	4437	3/7
-/css/css-ruby/ruby-overhang-spaces-vertical-006.html	match	0	0	30676	30676	4/79
-/css/css-ruby/ruby-reflow-001-opaqueruby.html	mismatch	189	632	1425	604	3/10
-/css/css-ruby/ruby-reflow-001-transparentruby.html	match	0	0	604	604	3/10
-/css/css-ruby/ruby-span-001.html	match	199	0	1565	1510	0/4
-/css/css-ruby/ruby-tab-in-base-001.html	match	0	0	1221	1221	0/4
-/css/css-ruby/ruby-tab-in-base-002.html	match	0	0	1646	1646	0/6
-/css/css-ruby/ruby-tab-in-base-003.html	match	0	0	1375	1375	0/6
-/css/css-ruby/ruby-text-collapse.html	match	140	154	2694	2694	11/24
-/css/css-ruby/ruby-text-combine-upright-001a.html	match	0	0	3721	3721	6/7
-/css/css-ruby/ruby-text-combine-upright-001b.html	match	0	0	3721	3721	6/8
-/css/css-ruby/ruby-text-combine-upright-002a.html	match	0	0	3019	3019	7/7
-/css/css-ruby/ruby-text-combine-upright-002b.html	match	0	0	3019	3019	7/8
-/css/css-ruby/ruby-text-dynamic-style.html	match	0	0	623	623	1/5
-/css/css-ruby/ruby-whitespace-001.html	match	1770	4224	8462	8081	2/33
-/css/css-ruby/ruby-whitespace-002.html	match	0	2487	3936	3398	0/10
-/css/css-ruby/ruby-with-floats-001.html	match	0	0	409	409	1/4
-/css/css-ruby/ruby-with-floats-002.html	match	0	0	669	669	2/5
-/css/css-ruby/ruby-with-floats-003.html	match	0	0	666	666	3/5
-/css/css-ruby/whitespace-ruby-beside-float.html	match	0	0	2473	2473	5/6
+path	relation	gooseVsRefPx	chromiumVsRefPx	gooseVsChromiumPx	gooseRefVsChromiumRefPx	gooseVsChromiumBoxes	exactGooseVsRef	exactChromiumVsRef	exactGooseVsChromium	exactGooseRefVsChromiumRef
+/css/css-ruby/abs-in-ruby-base-container.html	match	0	0	0	0	5/5	true	true	true	true
+/css/css-ruby/abs-in-ruby-base.html	match	0	0	0	0	5/5	true	true	true	true
+/css/css-ruby/abs-in-ruby-container.html	match	0	0	0	0	5/5	true	true	true	true
+/css/css-ruby/block-ruby-001.html	match	7215	7478	45765	45713	0/31	false	false	false	false
+/css/css-ruby/block-ruby-002.html	match	0	0	14607	14607	10/32	true	true	false	false
+/css/css-ruby/block-ruby-003.html	match	0	0	100941	100941	1/34	true	true	false	false
+/css/css-ruby/block-ruby-004.html	match	0	0	32600	32600	2/45	true	true	false	false
+/css/css-ruby/block-ruby-005.html	match	0	0	15651	15651	12/48	true	true	false	false
+/css/css-ruby/break-within-bases/basic.html	match	67000	0	94120	92200	0/18	false	true	false	false
+/css/css-ruby/break-within-bases/no-break-opportunity-at-end.html	match	3303	0	3365	2940	0/4	false	true	false	false
+/css/css-ruby/break-within-bases/nowrap.html	match	2497	0	7539	7245	0/16	false	true	false	false
+/css/css-ruby/collapse-trailing-whitespace.html	match	10880	0	4112	10636	0/8	false	true	false	false
+/css/css-ruby/empty-ruby-base-container.html	match	906	1665	1714	482	0/4	false	false	false	false
+/css/css-ruby/empty-ruby-text-container-abs.html	match	0	0	1610	1610	3/7	true	true	false	false
+/css/css-ruby/empty-ruby-text-container-float.html	match	0	2907	2918	1610	0/7	true	false	false	false
+/css/css-ruby/empty-ruby-text-container.html	match	0	0	1610	1610	3/6	true	true	false	false
+/css/css-ruby/improperly-contained-annotation-001.html	match	1592	1950	1118	1108	1/4	false	false	false	false
+/css/css-ruby/interlinear-block-margin-box.html	mismatch	0	1523	1755	1779	0/10	true	false	false	false
+/css/css-ruby/intra-base-white-space-001.html	match	3511	3641	14673	11875	0/13	false	false	false	false
+/css/css-ruby/nested-ruby-pairing-001.html	match	4201	4360	7280	8049	1/15	false	false	false	false
+/css/css-ruby/pseudo-first-letter.html	match	76	0	683	683	0/4	false	true	false	false
+/css/css-ruby/pseudo-first-line.html	match	1288	0	1517	1144	0/7	false	true	false	false
+/css/css-ruby/rb-display-001.html	match	0	1791	7322	6019	0/6	true	false	false	false
+/css/css-ruby/rbc-rtc-basic-001.html	match	29553	20122	42282	5759	0/12	false	false	false	false
+/css/css-ruby/rt-display-001.html	match	0	1791	7322	6019	0/6	true	false	false	false
+/css/css-ruby/rt-text-indent-001.html	match	0	0	200	200	6/6	true	true	false	false
+/css/css-ruby/ruby-align-001.html	match	0	0	576	576	3/15	true	true	false	false
+/css/css-ruby/ruby-align-001a.html	match	2048	3488	3456	576	2/15	false	false	false	false
+/css/css-ruby/ruby-align-002.html	match	0	0	2736	2736	0/15	true	true	false	false
+/css/css-ruby/ruby-align-002a.html	match	0	0	2736	2736	0/15	true	true	false	false
+/css/css-ruby/ruby-align-space-around.html	match	4096	1792	5568	3648	10/20	false	false	false	false
+/css/css-ruby/ruby-annotation-pairing-001.html	match	3600	29160	32580	360	0/13	false	false	false	false
+/css/css-ruby/ruby-annotation-with-margin.html	match	4250	60	4540	1080	0/30	false	false	false	false
+/css/css-ruby/ruby-autohide-001.html	match	0	170	1187	1147	0/10	true	false	false	false
+/css/css-ruby/ruby-autohide-002.html	match	0	340	4847	4767	0/41	true	false	false	false
+/css/css-ruby/ruby-autohide-003.html	match	0	170	949	909	5/10	true	false	false	false
+/css/css-ruby/ruby-autohide-004.html	match	0	338	1188	1147	0/6	true	false	false	false
+/css/css-ruby/ruby-base-container-abs.html	match	906	1665	1714	482	0/5	false	false	false	false
+/css/css-ruby/ruby-base-container-float.html	match	0	1665	1683	482	0/5	true	false	false	false
+/css/css-ruby/ruby-base-different-size.html	match	0	0	458	458	4/7	true	true	false	false
+/css/css-ruby/ruby-bidi-001.html	match	144	0	1212	1212	0/5	false	true	false	false
+/css/css-ruby/ruby-bidi-002.html	match	9076	8424	10803	9939	0/45	false	false	false	false
+/css/css-ruby/ruby-bidi-003.html	match	72	4408	4150	4065	0/3	false	false	false	false
+/css/css-ruby/ruby-bidi-004.html	match	0	0	8195	8195	1/14	true	true	false	false
+/css/css-ruby/ruby-box-generation-001.html	match	10998	11683	13546	12799	0/76	false	false	false	false
+/css/css-ruby/ruby-box-generation-002.html	match	10347	12030	13097	12235	0/76	false	false	false	false
+/css/css-ruby/ruby-box-generation-003.html	match	11302	11548	13614	12663	0/78	false	false	false	false
+/css/css-ruby/ruby-box-generation-004.html	match	10586	12519	13347	12326	0/78	false	false	false	false
+/css/css-ruby/ruby-box-generation-005.html	match	11055	11073	13526	12463	0/76	false	false	false	false
+/css/css-ruby/ruby-box-model-001.html	match	60629	87896	93657	82305	1/37	false	false	false	false
+/css/css-ruby/ruby-dynamic-insertion-001.html	match	0	0	3792	3792	15/42	true	true	false	false
+/css/css-ruby/ruby-dynamic-insertion-002.html	match	0	0	3902	3902	7/39	true	true	false	false
+/css/css-ruby/ruby-dynamic-insertion-003.html	match	0	0	2952	2952	1/22	true	true	false	false
+/css/css-ruby/ruby-dynamic-insertion-004.html	match	0	0	2889	2889	17/23	true	true	false	false
+/css/css-ruby/ruby-dynamic-insertion-005.html	match	0	0	18743	18743	1/56	true	true	false	false
+/css/css-ruby/ruby-dynamic-removal-001.html	match	0	0	3898	3898	7/35	true	true	false	false
+/css/css-ruby/ruby-dynamic-removal-002.html	match	0	0	2782	2782	10/17	true	true	false	false
+/css/css-ruby/ruby-dynamic-removal-003.html	match	0	0	11019	11019	1/51	true	true	false	false
+/css/css-ruby/ruby-float-handling-001.html	match	3344	7591	6665	6773	0/21	false	false	false	false
+/css/css-ruby/ruby-inlinize-blocks-001.html	match	0	5118	5456	1632	2/16	true	false	false	false
+/css/css-ruby/ruby-inlinize-blocks-002.html	match	0	29806	20188	14760	0/28	true	false	false	false
+/css/css-ruby/ruby-inlinize-blocks-003.html	match	562	0	3573	3249	6/21	false	true	false	false
+/css/css-ruby/ruby-inlinize-blocks-004.html	match	0	5118	5456	1632	3/21	true	false	false	false
+/css/css-ruby/ruby-inlinize-blocks-005.html	match	0	9650	9689	2100	2/11	true	false	false	false
+/css/css-ruby/ruby-inlinize-recursive-simple.html	match	144	402	2380	2380	8/17	false	false	false	false
+/css/css-ruby/ruby-intra-level-whitespace-001.html	match	771	140	870	832	0/19	false	false	false	false
+/css/css-ruby/ruby-intra-level-whitespace-002.html	match	0	0	5156	5156	1/22	true	true	false	false
+/css/css-ruby/ruby-intra-level-whitespace-003.html	match	277	1843	1608	1524	0/6	false	false	false	false
+/css/css-ruby/ruby-intrinsic-isize-001.html	match	4581	5074	6895	5172	10/37	false	false	false	false
+/css/css-ruby/ruby-intrinsic-isize-002.html	match	0	2318	6962	6648	3/19	true	false	false	false
+/css/css-ruby/ruby-intrinsic-isize-003.html	match	4495	6501	8777	6089	5/37	false	false	false	false
+/css/css-ruby/ruby-justification-001.html	match	0	0	222	222	2/7	true	true	false	false
+/css/css-ruby/ruby-justification-002.html	match	0	541	1215	1215	2/6	true	false	false	false
+/css/css-ruby/ruby-lang-specific-style-001.html	match	2692	4348	40768	40450	0/17	false	false	false	false
+/css/css-ruby/ruby-layout-internal-boxes.html	match	0	0	34336	34336	6/405	true	true	false	false
+/css/css-ruby/ruby-line-break-suppression-001.html	match	605	823	765	667	0/15	false	false	false	false
+/css/css-ruby/ruby-line-break-suppression-002.html	match	5512	9626	8134	6592	1/17	false	false	false	false
+/css/css-ruby/ruby-line-break-suppression-003.html	match	612	714	765	678	0/16	false	false	false	false
+/css/css-ruby/ruby-line-break-suppression-004.html	match	0	0	135	135	4/4	true	true	false	false
+/css/css-ruby/ruby-line-break-suppression-005.html	match	0	0	110	110	2/2	true	true	false	false
+/css/css-ruby/ruby-line-breaking-001.html	match	323	739	1430	1122	7/16	false	false	false	false
+/css/css-ruby/ruby-line-breaking-002.html	match	0	0	302	302	5/5	true	true	false	false
+/css/css-ruby/ruby-line-breaking-003.html	match	0	0	1728	1728	23/23	true	true	false	false
+/css/css-ruby/ruby-no-transform.html	match	208	0	790	712	0/11	false	true	false	false
+/css/css-ruby/ruby-overhang-dynamic.html	match	0	0	128	128	5/5	true	true	false	false
+/css/css-ruby/ruby-overhang-none.html	match	0	0	384	384	10/10	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-001.html	match	0	0	5079	5079	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-002.html	match	0	0	32486	32486	1/48	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-003.html	match	0	0	5981	5981	1/9	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-004.html	match	0	0	5079	5079	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-005.html	match	0	0	4915	4915	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-006.html	match	0	0	12951	12951	1/15	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-007.html	match	0	0	12951	12951	1/15	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-008.html	match	0	0	4627	4627	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-009.html	match	0	0	6689	6689	1/9	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-010.html	match	0	0	3938	3938	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-011.html	match	0	0	10995	10995	2/21	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-012.html	match	0	0	14834	14834	1/21	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-013.html	match	0	0	3938	3938	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-014.html	match	0	0	9124	9124	1/15	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-015.html	match	0	0	24908	24908	2/48	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-016.html	match	0	0	7962	7962	1/9	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-017.html	match	0	0	6077	6077	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-018.html	match	0	0	5704	5704	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-019.html	match	0	0	4831	4831	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-020.html	match	0	0	35533	35533	1/78	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-021.html	match	0	0	5589	5589	1/8	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-022.html	match	0	0	5589	5589	1/8	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-align-001.html	match	0	0	4627	4627	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-align-002.html	match	0	0	4627	4627	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-align-003.html	match	0	0	4627	4627	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-align-004.html	match	0	0	4627	4627	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-align-005.html	match	0	0	4073	4073	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-non-bmp-001.html	match	0	0	5309	5309	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-non-bmp-002.html	match	0	0	5451	5451	1/6	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-text-spacing-trim-001.html	match	0	0	32486	32486	1/48	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-text-spacing-trim-002.html	match	0	0	37733	37733	1/48	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-vertical-001.html	match	0	0	4545	4545	3/7	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-vertical-002.html	match	0	0	4545	4545	3/7	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-vertical-003.html	match	0	0	4887	4887	8/10	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-vertical-004.html	match	0	0	36343	36343	3/49	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-vertical-005.html	match	0	0	4437	4437	3/7	true	true	false	false
+/css/css-ruby/ruby-overhang-spaces-vertical-006.html	match	0	0	30676	30676	4/79	true	true	false	false
+/css/css-ruby/ruby-reflow-001-opaqueruby.html	mismatch	189	632	1425	604	5/10	false	false	false	false
+/css/css-ruby/ruby-reflow-001-transparentruby.html	match	0	0	604	604	5/10	true	true	false	false
+/css/css-ruby/ruby-span-001.html	match	199	0	1565	1510	0/4	false	true	false	false
+/css/css-ruby/ruby-tab-in-base-001.html	match	0	0	1221	1221	0/4	true	true	false	false
+/css/css-ruby/ruby-tab-in-base-002.html	match	0	0	1646	1646	0/6	true	true	false	false
+/css/css-ruby/ruby-tab-in-base-003.html	match	0	0	1375	1375	0/6	true	true	false	false
+/css/css-ruby/ruby-text-collapse.html	match	0	154	3563	3539	1/24	true	false	false	false
+/css/css-ruby/ruby-text-combine-upright-001a.html	match	0	0	3721	3721	6/7	true	true	false	false
+/css/css-ruby/ruby-text-combine-upright-001b.html	match	0	0	3721	3721	6/8	true	true	false	false
+/css/css-ruby/ruby-text-combine-upright-002a.html	match	0	0	3019	3019	7/7	true	true	false	false
+/css/css-ruby/ruby-text-combine-upright-002b.html	match	0	0	3019	3019	7/8	true	true	false	false
+/css/css-ruby/ruby-text-dynamic-style.html	match	0	0	623	623	1/5	true	true	false	false
+/css/css-ruby/ruby-whitespace-001.html	match	2571	4224	7112	7360	12/33	false	false	false	false
+/css/css-ruby/ruby-whitespace-002.html	match	0	2487	3959	3388	0/10	true	false	false	false
+/css/css-ruby/ruby-with-floats-001.html	match	0	0	409	409	1/4	true	true	false	false
+/css/css-ruby/ruby-with-floats-002.html	match	0	0	669	669	2/5	true	true	false	false
+/css/css-ruby/ruby-with-floats-003.html	match	0	0	666	666	3/5	true	true	false	false
+/css/css-ruby/whitespace-ruby-beside-float.html	match	0	0	2473	2473	5/6	true	true	false	false
