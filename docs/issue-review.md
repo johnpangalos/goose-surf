@@ -2643,6 +2643,61 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid Lanes sizing and reversed positions
+
+At [`940fabd`](https://github.com/mewhhaha/goose-surf/commit/940fabd)
+both hosts passed **909/1,054** [Grid Lanes files](grid-lanes.tsv).
+They gained the same 55 passes and lost none. Experimental Chromium 159
+passed all 55, including both track interpolation files that timed out
+on the unoptimized build. The two browsers shared 896 passes. Goose
+alone passed 13, Chromium alone passed 132 and both missed 13.
+
+| Selection | Previous Goose | Both hosts at `940fabd` | Experimental Chromium |
+| --- | ---: | ---: | ---: |
+| Intrinsic sizing, including tentative files | 52/77 | 70/77 | 77/77 |
+| Intrinsic automatic repeats | 90/111 | 101/111 | 111/111 |
+| Absolutely positioned items | 20/34 | 34/34 | 34/34 |
+| Animation | 4/5 | 5/5 | 5/5 |
+
+An automatically placed item can affect every run of tracks where it
+fits. Goose groups the measurements by span and excludes collapsed
+tracks. The estimated lane count no longer fixes the final size of each
+track. For positioned items, reversing the stack changes its origin.
+Reversing the tracks leaves logical start and end intact.
+
+The [112 direct comparisons](../test-engine-lane-sizing.mjs) cover
+sizing, declaration fallback and static positions in both directions.
+Exact layout and pixel matches rose from 46 to 112. Differing pixels
+fell from 31,556 to zero. The sizing fixtures use top alignment to
+isolate the track sizes. With default inline alignment, a separate
+2px baseline shift remained on the column examples.
+
+All 729 ordinary Grid results, 2,808 Node screen results and 526
+native column results were unchanged. Both hosts passed 356 feature
+checks. All 41 layout suites and 618 retained frames passed. Print
+results stayed at 70/70 CSS Break, 177/180 CSS Page, 19/19 content
+checks, 15 exact matches and one expected difference.
+
+The [fragment comparison](../tools/triage-fragments.py) can group
+the first differing rounded box by its offset in pixels. For example,
+`w+100__ref-boxes-match` means the first differing box on the test
+page was 100px wider in Goose and the reference page had matching
+rounded boxes. Use the [Grid Lanes setup](#grid-lanes-direction-and-chromium-feature-flags)
+and a new output directory for each run.
+
+```sh
+python3 tools/compare-wpt.py 'docs/grid-lanes.tsv::ec554a8 native' \
+  'docs/grid-lanes.tsv::940fabd native' --reference 'docs/grid-lanes.tsv::Chromium 159 experimental' \
+  --out out/lanes-changes
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM" \
+  out/lanes-changes/remaining.json --chromium-experimental --wpt-client --fragments --reuse-references >out/lanes-boxes.json
+python3 tools/triage-fragments.py out/lanes-boxes.json --offsets --out out/lanes-offsets
+```
+
+Of 145 remaining files, the static comparison could capture 107 pairs.
+It skipped 38 that needed other setup. These diagnostics leave the
+original WPT results and pixel thresholds intact.
+
 ### Grid Lanes with subgrid children
 
 At [`ec554a8`](https://github.com/mewhhaha/goose-surf/commit/ec554a8), both
