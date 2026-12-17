@@ -7,15 +7,12 @@ fn ruby_in(es: const Es&, b: i64) -> bool {
     let d = s_kw(es, es.boxes[b].st, X_DISPLAY);
     return d == W_RUBY || d == W_BLOCK_RUBY;
 }
-// A ruby base is an inline formatting context. Inlinification
-// continues through ordinary inline descendants but stops at an atom.
-fn inside_ruby_base(es: const Es&, parent: i64) -> bool {
-    var p = parent;
-    while p >= 0 && es.boxes[p].kind == BX_INLINE {
-        if ruby_in(es, p) { return true; }
-        p = es.boxes[p].parent;
-    }
-    return false;
+// Inlinification continues through inline descendants of a ruby base
+// or annotation and stops at an independent formatting context.
+fn inside_ruby_flow(es: const Es&, parent: i64) -> bool {
+    if parent < 0 { return false; }
+    let st = es.boxes[parent].st;
+    return st >= 0 && es.styles[st].ruby_flow;
 }
 fn ruby_rtc(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && es.boxes[b].st >= 0 && s_kw(es, es.boxes[b].st, X_DISPLAY) == W_RUBY_TEXT_CONTAINER; }
 fn ruby_text(es: const Es&, c: i64) -> bool {
@@ -95,7 +92,7 @@ fn ruby_base_part(es: const Es&, c: i64) -> bool {
 }
 // A plain-text annotation repeating its base is automatically collapsed.
 // Compare box spans so edits are reflected without changing the DOM.
-fn ruby_repeat(es: const Es&, base: i64, t: i64) -> bool {
+fn ruby_repeat(es: const Es&, base: i64, t: i64, trim: bool) -> bool {
     var a = es.boxes[base].first;
     while a >= 0 && blank_text(es, a) { a = es.boxes[a].next; }
     if a < 0 || es.boxes[a].next >= 0 { return false; }
@@ -105,9 +102,67 @@ fn ruby_repeat(es: const Es&, base: i64, t: i64) -> bool {
         es.boxes[a].kind != BX_TEXT || es.boxes[z].kind != BX_TEXT { return false; }
     let x = box_span(es, a);
     let y = box_span(es, z);
-    if x.len != y.len { return false; }
-    for i in x.len { if es.units[x.start + i] != es.units[y.start + i] { return false; } }
+    var end = x.len;
+    if trim { while end > 0 && is_text_space(es.units[x.start + end - 1] as i64) { end -= 1; } }
+    if end != y.len { return false; }
+    for i in y.len { if es.units[x.start + i] != es.units[y.start + i] { return false; } }
     return true;
+}
+// A base ends inside the outer paragraph. Let its line breaker decide
+// whether the last collapsible space advances or sits at the wrap.
+recursive fn ruby_tail_space(es: Es&, col: i64, wraps: bool) {
+    let base = es.boxes[col].first;
+    let c = es.boxes[base].last;
+    if c < 0 || es.boxes[c].kind != BX_TEXT || es.boxes[base].next < 0 { return; }
+    let st = es.boxes[c].st;
+    if !ws_collapses(es, st) || is_rtl(es, col) || es.axis_box >= 0 || ruby_tabbed(es, base) { return; }
+    let s = box_span(es, c);
+    var end = s.len;
+    while end > 0 && is_text_space(es.units[s.start + end - 1] as i64) { end -= 1; }
+    if end == 0 || end == s.len { return; }
+    // A wider annotation already reserves the space in the column.
+    let _lo, width = intrinsic(es, base);
+    if width + 0.02 < es.items[es.items.len - 1].w { return; }
+    let w = metric_advance(es, style_face(es, st), 32, font_size(s_fs(es, st))) +
+        s_len(es, st, X_LETTER_SPACING, 0.0) + s_len(es, st, X_WORD_SPACING, 0.0);
+    let at = es.ltext.len;
+    es.ltext.push(32);
+    es.items.push(LItem { k: IT_SPACE, box: col, s: at, n: 1, d0: bx_t0(es, c) + end, dn: s.len - end, w: w, wrap: wraps });
+}
+// The outer space is only a break opportunity. Transfer its final
+// advance to the base fragment so selections keep their DOM offsets.
+// Keep a zero-width fragment at the wrap. Invalidate the affected
+// layout widths since a later paragraph layout may break elsewhere.
+fn ruby_commit_space(es: Es&, j: i64) {
+    let it = es.items[j];
+    let col = it.box;
+    let base = es.boxes[col].first;
+    var t = es.boxes[base].next;
+    let at = es.boxes[base].f0 + es.boxes[base].fn_ - 1;
+    if at >= es.boxes[base].f0 && es.frags[at].box == es.boxes[base].last && es.frags[at].d0 == it.d0 {
+        es.frags[at].w = it.w;
+    }
+    es.items[j-1].w += it.w;
+    es.items[j].w = 0.0;
+    es.boxes[col].w += it.w;
+    es.boxes[base].w += it.w;
+    bx_set_lw(es, col, -1.0);
+    bx_set_lw(es, base, -1.0);
+    while t >= 0 {
+        bx_set_lw(es, t, -1.0);
+        if it.w == 0.0 && !ruby_rtc(es, t) && ruby_repeat(es, base, t, true) {
+            es.boxes[t].fn_ = 0;
+            es.boxes[t].h = 0.0;
+            bx_set_b0(es, t, -1.0);
+            bx_set_b1(es, t, -1.0);
+        } else {
+            es.boxes[t].w += it.w;
+            if ruby_centres(es, t) {
+                for k in es.boxes[t].f0..es.boxes[t].f0+es.boxes[t].fn_ { es.frags[k].x += it.w / 2.0; }
+            }
+        }
+        t = es.boxes[t].next;
+    }
 }
 fn ruby_column(es: Es&, b: i64, first: i32, stop: i32) -> i64 {
     let st = es.boxes[b].st;
@@ -130,7 +185,7 @@ fn ruby_annotate(es: Es&, col: i64, t: i64, implicit: bool) {
         es.boxes[t].kind = BX_BLOCK as u8;
         es.boxes[t].ifc = true;
     }
-    if !ruby_rtc(es, t) && (s_kw(es, es.boxes[t].st, X_VISIBILITY) == W_COLLAPSE || ruby_repeat(es, base, t)) {
+    if !ruby_rtc(es, t) && (s_kw(es, es.boxes[t].st, X_VISIBILITY) == W_COLLAPSE || ruby_repeat(es, base, t, false)) {
         es.boxes[t].first = -1;
         es.boxes[t].last = -1;
     }
@@ -537,9 +592,9 @@ fn ruby_has_word(es: const Es&, s: i64, w: const u8[:]) -> bool {
     }
     return false;
 }
-fn ruby_side(es: Es&, b: i64, t: i64, idx: i64, prev_under: bool) -> bool {
+fn ruby_side(es: Es&, host: i64, t: i64, idx: i64, prev_under: bool) -> bool {
     // ruby-position applies to ruby annotation containers (<rtc>), or <ruby> for bare <rt>.
-    let host_st = if ruby_rtc(es, t) { es.boxes[t].st } else { es.boxes[b].st };
+    let host_st = if ruby_rtc(es, t) { es.boxes[t].st } else { host };
     let p = kept_of(es, host_st, "ruby-position", "-webkit-ruby-position", "", true);
     let has_over = ruby_has_word(es, p, "over") || ruby_has_word(es, p, "before");
     let has_under = ruby_has_word(es, p, "under") || ruby_has_word(es, p, "after");
@@ -619,8 +674,16 @@ fn ruby_level(es: Es&, i: i64, end: i64, b: i64, central: bool) -> i64, f64, f64
     }
     return j, up, down;
 }
+// Distances outside the annotation's content on its two block edges.
+// These use the logical coordinates in effect during line layout.
+fn ruby_before(es: const Es&, t: const LBox&) -> f64 {
+    return lb_mt(es, t) + lb_bt(es, t) + lb_pt(es, t);
+}
+fn ruby_after(es: const Es&, t: const LBox&) -> f64 {
+    return lb_mb(es, t) + lb_bb(es, t) + lb_pb(es, t);
+}
 // Position the annotations after line breaking, once the level is known.
-fn ruby_position(es: Es&, b: i64, central: bool, up: f64, down: f64) {
+fn ruby_position(es: Es&, b: i64, host: i64, central: bool, up: f64, down: f64) {
     let base = es.boxes[b].first;
     let first = bx_b0(es, b);
     let last = bx_b1(es, b);
@@ -631,7 +694,7 @@ fn ruby_position(es: Es&, b: i64, central: bool, up: f64, down: f64) {
     var idx: i64 = 0;
     var t = es.boxes[base].next;
     while t >= 0 {
-        let under = ruby_side(es, b, t, idx, prev_under);
+        let under = ruby_side(es, host, t, idx, prev_under);
         prev_under = under;
         let tst = es.boxes[t].st;
         let tface = style_face(es, tst);
@@ -643,31 +706,47 @@ fn ruby_position(es: Es&, b: i64, central: bool, up: f64, down: f64) {
         if t0 < 0.0 { t0 = face_asc(es, tface, tf); t1 = t0; }
         es.boxes[t].x = bx_ml(es, t);
         let ta = ruby_empty_atom(es, t);
+        let before = ruby_before(es, es.boxes[t]);
+        let beyond = ruby_after(es, es.boxes[t]);
         if ba >= 0 && ta >= 0 && idx == 0 {
             let q = es.boxes[ba];
             let r = es.boxes[ta];
             es.boxes[t].y = if after { q.y + q.h + lb_mb(es, q) - r.y } else { q.y - (r.y + r.h + lb_mb(es, r)) };
         } else if central {
             if after {
-                es.boxes[t].y = under_bot - t0 + tup;
-                under_bot = es.boxes[t].y + t1 + tup;
+                es.boxes[t].y = under_bot - t0 + tup + before;
+                under_bot = es.boxes[t].y + t1 + tup + beyond;
             } else {
-                es.boxes[t].y = over_top - t1 - tup;
-                over_top = es.boxes[t].y + t0 - tup;
+                es.boxes[t].y = over_top - t1 - tup - beyond;
+                over_top = es.boxes[t].y + t0 - tup - before;
             }
         } else if under {
-            es.boxes[t].y = floor(under_bot - t0 + tup + 0.45);
-            under_bot = es.boxes[t].y + max(es.boxes[t].h, t1 + face_desc(es, tface, tf));
+            es.boxes[t].y = floor(under_bot - t0 + tup + 0.45) + before;
+            under_bot = es.boxes[t].y + max(es.boxes[t].h, t1 + face_desc(es, tface, tf) + bx_pb(es, t) + bx_bb(es, t)) + bx_mb(es, t);
         } else {
-            es.boxes[t].y = floor(over_top - t1 - face_desc(es, tface, tf) + 0.5);
-            over_top = es.boxes[t].y;
+            es.boxes[t].y = floor(over_top - t1 - face_desc(es, tface, tf) + 0.5) - beyond;
+            over_top = es.boxes[t].y - bx_mt(es, t);
         }
         idx += 1;
         t = es.boxes[t].next;
     }
 }
-fn ruby_under(es: Es&, b: i64) -> bool {
-    return ruby_side(es, b, es.boxes[b].last, 0, false);
+// Ruby glyphs live in the base and annotation fragment lists. Give
+// only the segments on the first formatted line its inherited color.
+fn ruby_line_color(es: Es&, it: LItem, line: i64) {
+    var c = es.boxes[it.box].first;
+    while c >= 0 {
+        let q = es.boxes[c];
+        var lo = q.f0;
+        var hi = lo + q.fn_;
+        if it.rline >= 0 {
+            let r = es.ruby_lines[it.rline];
+            if q.ruby == 2 { lo = r.f0; hi = r.end; }
+            else if r.rt_end > r.rt_start { lo = r.rt_start; hi = r.rt_end; }
+        }
+        for j in lo..hi { if es.frags[j].k == 1 { es.frags[j].st = line as i32; } }
+        c = q.next;
+    }
 }
 // A space can be used in full. At the outer edge a wide punctuation
 // mark has a half-em blank bearing, or a quarter-em for a middle dot.
@@ -784,7 +863,7 @@ fn ruby_slack(es: const Es&, mark: i64, i: i64, by: i64) -> f64 {
 }
 // How far from a line's top, its baseline `a` from there, what is over it
 // and under it reaches: 1e9 and -1 without any, plus content/emphasis bounds.
-fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f64, room: f64) -> f64, f64, f64, f64 {
+fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f64, room: f64, line: i64, swapped: bool) -> f64, f64, f64, f64 {
     var over = 1.0e9;
     var under = -1.0;
     var top_b = 1.0e9;
@@ -854,7 +933,15 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         // A whitespace column carries an advance, not annotation ink.
         // In particular, never count a lone base as its own annotation.
         if x.first == x.last || (es.boxes[x.first].next == x.last && es.boxes[x.first].h == 0.0 && es.boxes[x.last].h == 0.0) { continue; }
-        if !continuation { ruby_position(es, it.box, central, above, below); }
+        var host = x.st;
+        if line >= 0 {
+            let parent = es.boxes[x.parent];
+            if parent.kind == BX_INLINE && parent.ext >= 0 && es.b_ext[parent.ext].fl_st >= 0 {
+                host = if swapped { parent.st } else { es.b_ext[parent.ext].fl_st };
+            }
+            if es.styles[line].own_color { ruby_line_color(es, it, line); }
+        }
+        if !continuation { ruby_position(es, it.box, host, central, above, below); }
         // A partially paired segment has a separate annotation row
         // above its explicit bases. Keep the whole row in the line.
         // Paired columns share first-line space regardless of whether
@@ -870,7 +957,7 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         if ruby_empty_atom(es, x.first) >= 0 && ta >= 0 {
             let r = es.boxes[ta];
             let y = ty + t.y + r.y;
-            if ruby_under(es, it.box) != (central && es.axis_lr) { under = max(under, y + r.h + lb_mb(es, r)); }
+            if ruby_side(es, host, x.last, 0, false) != (central && es.axis_lr) { under = max(under, y + r.h + lb_mb(es, r)); }
             else { over = min(over, y - lb_mt(es, r) + allow); }
             continue;
         }
@@ -878,8 +965,8 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         let face = style_face(es, t.st);
         let fs = s_fs(es, t.st);
         let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
-        if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup + allow); }
-        else { under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup); }
+        if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup - ruby_before(es, t) + allow); }
+        else { under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup + ruby_after(es, t)); }
         top_b = min(top_b, ty + lb_b0(es, x) - above);
         bot_b = max(bot_b, ty + lb_b1(es, x) + below);
     }

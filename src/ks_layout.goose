@@ -778,10 +778,6 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
         let p = es.boxes[b].parent;
         if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { es.boxes[b].out = 0; }
     }
-    // Internal table parts keep their display. wrap_parts supplies
-    // the anonymous inline table around adjacent rows or cells.
-    if lay_has_ruby && es.boxes[b].out == 0 && (k == BX_ROW || k == BX_GROUP || d == W_TABLE_CELL) &&
-       inside_ruby_base(es, es.boxes[b].parent) { es.boxes[b].inl = true; }
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     let d = es.nodes[c];
@@ -848,15 +844,19 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     es.nodes[c].box = b as i32;
     box_kind(es, b, st, disp);
     if list_display(disp) { list_marker(es, c, b, st, 0); }
+    // A replaced element never receives an anonymous table wrapper.
+    // In a ruby run it still participates as one inline atom.
+    let ruby_part = lay_has_ruby && (es.boxes[b].kind == BX_ROW || es.boxes[b].kind == BX_GROUP ||
+        disp == W_TABLE_CELL) && es.boxes[b].out == 0 && inside_ruby_flow(es, pb);
     if content_is_image(es, st) {
-        if es.boxes[b].kind == BX_INLINE { es.boxes[b].inl = true; }
+        if es.boxes[b].kind == BX_INLINE || ruby_part { es.boxes[b].inl = true; }
         es.boxes[b].kind = BX_REPL as u8;
         es.boxes[b].ctl = CT_OTHER as u8;
         return;
     }
     let ctl = control_kind(es, c);
     if ctl > 0 {
-        if es.boxes[b].kind == BX_INLINE || disp == W_TABLE_CELL { es.boxes[b].inl = true; }
+        if es.boxes[b].kind == BX_INLINE || disp == W_TABLE_CELL || ruby_part { es.boxes[b].inl = true; }
         es.boxes[b].kind = BX_REPL as u8;
         es.boxes[b].ctl = ctl as u8;
         return;
@@ -1216,7 +1216,12 @@ fn box_fixup(es: Es&, b: i64) {
         if slot >= 0 && es.b_ext[slot].fl_st >= 0 {
             let ps = es.b_ext[slot].fl_st;
             let st = es.boxes[b].st;
-            if s_fs(es, ps) != s_fs(es, st) || style_face(es, ps) != style_face(es, st) {
+            var move_ruby = false;
+            if lay_has_ruby {
+                let position, _which = kept_of(es, ps, "ruby-position", "-webkit-ruby-position", "", false);
+                move_ruby = position >= 0;
+            }
+            if move_ruby || s_fs(es, ps) != s_fs(es, st) || style_face(es, ps) != style_face(es, st) {
                 first_line_children(es, b, ps);
             }
         }
@@ -1381,6 +1386,8 @@ recursive fn wrap_parts(es: Es&, b: i64) {
             if run < 0 {
                 run = box_new(es, b, -1, es.boxes[b].st, BX_TABLE);
                 es.boxes[run].anon = true;
+                // Only the wrapper participates in the inline flow,
+                // including inside ruby. Cells still paint as table parts.
                 es.boxes[run].inl = es.boxes[b].kind == BX_INLINE;
             }
             box_append(es, run, c);
@@ -1422,6 +1429,10 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
     let st = es.boxes[b].st;
     let k = es.boxes[b].kind;
     if k == BX_ROW || k == BX_GROUP || k == BX_COL { return; }
+    // Base and annotation containers group one level. The individual
+    // bases and annotations inside them supply its box edges.
+    if lay_has_ruby && (s_kw(es, st, X_DISPLAY) == W_RUBY_BASE_CONTAINER ||
+                         s_kw(es, st, X_DISPLAY) == W_RUBY_TEXT_CONTAINER) { return; }
     let fl = layout_flags(es, st);
     if (fl & LF_ZERO_EDGES) != 0 && k != BX_TABLE {
         let leg = bx_leg(es, b);
@@ -3183,7 +3194,12 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
             inl_text(es, c, cw, mark);
             if s_kw(es, es.boxes[c].st, X_HYPHENS) == W_AUTO { automatic = true; }
         }
-        else if k == BX_BR { es.items.push(LItem { k: IT_BR, box: c }); es.il_ws = true; }
+        else if k == BX_BR {
+            if !inside_ruby_flow(es, es.boxes[c].parent) {
+                es.items.push(LItem { k: IT_BR, box: c });
+                es.il_ws = true;
+            }
+        }
         else if es.boxes[c].out >= 3 { es.items.push(LItem { k: IT_ABS, box: c }); }
         else if es.boxes[c].out > 0 {
             box_edges(es, c, max(cw, 0.0));
@@ -3228,7 +3244,7 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
             // Do not split a base at an embedded atom. A completed
             // base/annotation column still allows breaks on either side.
             let wraps = inl_wraps(es, es.boxes[c].parent) &&
-                !(lay_has_ruby && es.boxes[c].ruby == 0 && inside_ruby_base(es, es.boxes[c].parent));
+                !(lay_has_ruby && es.boxes[c].ruby == 0 && inside_ruby_flow(es, es.boxes[c].parent));
             if measure { let lo, hi = intrinsic(es, c); es.items.push(LItem { k: IT_ATOM, box: c, w: hi + m, m: lo + m, wrap: wraps }); }
             else {
                 let bw = fit_width(es, c, cw, cw - m);
@@ -3247,6 +3263,7 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
             // A drawn bullet already supplies its trailing space. Image
             // markers are replaced content and keep a following space.
             es.il_ws = es.boxes[c].ctl == CT_MARK && lb_mkind(es, es.boxes[c]) > 0;
+            if es.boxes[c].ruby == 1 { ruby_tail_space(es, c, wraps); }
         }
         if (trim & 2) != 0 { es.il_ws = true; }
         c = es.boxes[c].next;
@@ -3325,6 +3342,9 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         emergency = wrap && (wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
         any_break = emergency || wrap && (anywhere || wb == W_BREAK_ALL);
     }
+    // A preserved segment break in a ruby run contributes a space.
+    // An inter-segment whitespace run still belongs to the outer line.
+    if keep_nl && es.styles[st].ruby_flow && !white_text(es, b) { keep_nl = false; }
     let marker = es.boxes[b].anon && es.boxes[b].parent >= 0 && es.boxes[es.boxes[b].parent].anon && lb_mst(es, es.boxes[es.boxes[b].parent]) >= 0;
     if marker {
         ws = W_PRE; collapse = false; keep_nl = true; wrap = false;
@@ -3782,6 +3802,9 @@ fn fixed_run(es: Es&, b: i64, first: i64, end: i64) -> bool {
     return true;
 }
 fn first_line_style(es: const Es&, b: i64) -> i64 {
+    // The internal base and annotation contexts are part of the outer
+    // line, even though each is laid out using a block box.
+    if es.boxes[b].ruby != 0 { return -1; }
     var cur = b;
     while cur >= 0 {
         let x = es.boxes[cur];
@@ -4163,6 +4186,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var has_atom = false;
         var has_float = false;
         var has_space = false;
+        var has_ruby_space = false;
         while i < limit {
             var it = es.items[i];
             if it.k == IT_RUBY_CONT {
@@ -4177,6 +4201,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if it.k == IT_WORD && it.n == 1 && es.ltext[it.s] == 0x1680 { has_space = true; }
             if it.k == IT_SPACE {
                 has_space = true;
+                if es.boxes[it.box].ruby == 1 { has_ruby_space = true; }
                 if !content || leading_annotation { es.items[i].w = 0.0; i += 1; continue; }
                 it.w += spacing;
             }
@@ -4252,6 +4277,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 it.w = w;
             }
             var over = x + it.w > r - l + 0.02;
+            // Fit the untrimmed ruby before deciding where the line ends.
+            if it.k == IT_ATOM && i + 1 < end && es.items[i + 1].k == IT_SPACE && es.items[i + 1].box == it.box {
+                over = x + it.w + es.items[i + 1].w > r - l + 0.02;
+            }
             if it.rline >= 0 { over = x + it.w - es.ruby_lines[it.rline].hang > r - l + 0.02; }
             if it.k == IT_SPACE { over = false; }
             // Preserved spaces hang together at the end of the line.
@@ -4358,6 +4387,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             while q >= p {
                 let k = es.items[q].k;
                 if k == IT_SPACE {
+                    // A space outside the column belongs to a different
+                    // formatting context and already supplied the break.
+                    if trimmed && es.boxes[es.items[q].box].ruby == 1 { break; }
                     if es.items[q].w != 0.0 { es.items[q].w = 0.0; trimmed = true; }
                 } else if k == IT_WORD && es.items[q].n == 1 && es.ltext[es.items[q].s] == 0x1680 &&
                         hanging_separator(es, b, es.items[q]) {
@@ -4366,6 +4398,12 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     trimmed = true;
                 } else if k == IT_WORD || k == IT_ATOM { break; }
                 q -= 1;
+            }
+        }
+        if has_ruby_space {
+            for j in p+1..e {
+                if es.items[j].k == IT_SPACE && es.boxes[es.items[j].box].ruby == 1 &&
+                   es.items[j-1].k == IT_ATOM && es.items[j-1].box == es.items[j].box { ruby_commit_space(es, j); }
             }
         }
         var lw = x;
@@ -4569,7 +4607,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         // what is written above and under it takes room between it and the lines around
         if lay_has_ruby {
             let room = if lined { 0.0 } else { es.ruby_clearance };
-            let over, under0, top_b, bot_b = ruby_room(es, p, e, a, d, xh, asc, desc, room);
+            let over, under0, top_b, bot_b = ruby_room(es, p, e, a, d, xh, asc, desc, room, line_st, measure);
             var under = under0;
             var da = 0.0;
             if over < 1.0e8 {
@@ -4651,7 +4689,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         } else if !has_open && !has_atom && !forced && !has_abs && !has_float && es.opens.len == om {
             for j in p..e {
                 let it = es.items[j];
-                if it.w > 0.0 || it.k == IT_WORD {
+                if it.w > 0.0 || it.k == IT_WORD || (it.k == IT_SPACE && es.boxes[b].ruby == 2 && j + 1 == end) {
                     var ts: i64 = es.boxes[it.box].st;
                     let tf_ = st_full(es, ts);
                     if tf_ >= 0 { ts = tf_; }
@@ -4667,7 +4705,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                             td = face_desc(es, tf, tfs);
                         }
                     }
-                    push_text_frag(es, lf, it, x0 + cx, y0 + base - ta, ta + td, y0 + base, allow_merge);
+                    push_text_frag(es, lf, it, x0 + cx, y0 + base - ta, ta + td, y0 + base, allow_merge && it.w != 0.0);
                 }
                 cx += it.w;
             }
@@ -4695,7 +4733,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     }
                 }
                 else if it.k == IT_WORD || it.k == IT_SPACE {
-                    if it.w > 0.0 || it.k == IT_WORD {
+                    if it.w > 0.0 || it.k == IT_WORD || (it.k == IT_SPACE && es.boxes[b].ruby == 2 && j + 1 == end) {
                         var ts: i64 = es.boxes[it.box].st;
                         let tf_ = st_full(es, ts);
                         if tf_ >= 0 { ts = tf_; }
@@ -4711,7 +4749,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                                 td = face_desc(es, tf, tfs);
                             }
                         }
-                        push_text_frag(es, lf, it, x0 + cx, y0 + base + shift - ta, ta + td, y0 + base + shift, allow_merge);
+                        push_text_frag(es, lf, it, x0 + cx, y0 + base + shift - ta, ta + td, y0 + base + shift, allow_merge && it.w != 0.0);
                     }
                     cx += it.w;
                 }
@@ -4888,7 +4926,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     if moved_tabs {
         for j in mark..end {
             let item = es.items[j];
-            if item.k == IT_ATOM && item.rline < 0 && es.boxes[item.box].ruby == 1 && bx_lw(es, item.box) < 0.0 {
+            if item.k == IT_ATOM && item.rline < 0 && es.boxes[item.box].ruby == 1 &&
+                    ruby_tabbed(es, es.boxes[item.box].first) && bx_lw(es, item.box) < 0.0 {
                 let w = item.w - bx_ml(es, item.box) - bx_mr(es, item.box);
                 lay(es, item.box, w, -1.0, -1.0);
             }

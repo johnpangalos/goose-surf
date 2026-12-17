@@ -291,6 +291,12 @@ recursive fn letter_text(es: const Es&, b: i64) -> i64 {
         if x.out == 0 {
             if x.kind == BX_TEXT { if !blank_text(es, c) { return c; } }
             else if x.lettered { return -2; }
+            else if x.ruby == 1 {
+                // A paired column is transparent to ::first-letter.
+                // Only base characters can supply the initial letter.
+                let r = letter_text(es, x.first);
+                if r != -1 { return r; }
+            }
             else if x.kind == BX_INLINE || x.kind == BX_BLOCK && !x.inl {
                 let r = letter_text(es, c);
                 if r != -1 { return r; }
@@ -320,7 +326,8 @@ fn first_letter(es: Es&, b: i64) {
     if t < 0 { return; }
     let p = es.boxes[t].parent;
     var under = y.st;
-    if es.boxes[p].st >= 0 && es.boxes[p].kind == BX_INLINE && !es.boxes[p].anon { under = es.boxes[p].st; }
+    if es.boxes[p].st >= 0 && (es.boxes[p].kind == BX_INLINE && !es.boxes[p].anon ||
+            es.boxes[p].ruby == 2) { under = es.boxes[p].st; }
     let st = style_pseudo(es, under, y.node, atom(es, "first-letter"), false);
     if st < 0 { return; }
     es.boxes[b].lettered = true;

@@ -2235,9 +2235,9 @@ fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64) 
 fn is_hidden(es: const Es&, st: i64) -> bool { let v = s_kw(es, st, X_VISIBILITY); return v == W_HIDDEN || v == W_COLLAPSE; }
 fn first_line_color(es: Es&, b: i64, line: i64) -> i64 {
     var box = b;
-    while box >= 0 && es.boxes[box].kind != BX_BLOCK {
+    while box >= 0 && (es.boxes[box].kind != BX_BLOCK || es.boxes[box].ruby != 0) {
         let st = es.boxes[box].st;
-        if st >= 0 && es.styles[st].own_color && es.boxes[box].kind == BX_INLINE { return s_color_own(es, st); }
+        if st >= 0 && es.styles[st].own_color && (es.boxes[box].kind == BX_INLINE || es.boxes[box].ruby == 3) { return s_color_own(es, st); }
         box = es.boxes[box].parent;
     }
     if es.styles[line].own_color { return s_color_own(es, line); }
@@ -2274,7 +2274,7 @@ recursive fn paint_item(es: Es&, d: DItem) {
         let hi = if es.hi_spans.len > 0 { dict_or(es.hi_at, q.node, -1) } else { -1 };
         if (hi >= 0 || sz > sa) && draw_highlights(es, d.f, hi, x, y, sa, sz) { return; }
         if sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
-        let text_st = if f.st >= 0 && q.kind != BX_BLOCK && style_face(es, q.st) == style_face(es, es.boxes[d.box].st) && s_fs(es, q.st) == s_fs(es, es.boxes[d.box].st) { f.st as i64 } else { q.st };
+        let text_st = if f.st >= 0 && q.kind != BX_BLOCK && es.boxes[d.box].ruby == 0 && style_face(es, q.st) == style_face(es, es.boxes[d.box].st) && s_fs(es, q.st) == s_fs(es, es.boxes[d.box].st) { f.st as i64 } else { q.st };
         let text_col = if f.st >= 0 { first_line_color(es, f.box, f.st) } else { s_color_own(es, text_st) };
         if q.vertical_stack {
             draw_text_shadows(es, f, q.ax + f.base, y);

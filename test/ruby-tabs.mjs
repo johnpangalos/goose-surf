@@ -9,11 +9,12 @@ import { gitRev, loadManifest } from './manifest.mjs';
 
 // Sweep both sides of the wrap thresholds, including the 140 px case.
 // The ordinary check still uses the original 18 live edits.
+const spaces = process.argv.includes('--spaces');
 const levels = process.argv.includes('--levels');
 const following = process.argv.includes('--following');
 const widths = following || process.argv.includes('--fragments')
   ? Array.from({length:71}, (_,i) => 50 + 5*i) : null;
-assert(!(levels && widths), 'Run --levels separately from width sweeps');
+assert([levels, spaces, widths].filter(Boolean).length <= 1, 'Run the ruby checks separately');
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 assert.equal(gitRev(root), loadManifest().revisions.wpt);
 const font = (await readFile(join(root, 'fonts/Ahem.ttf'))).toString('base64');
@@ -42,12 +43,39 @@ try {
         @font-face { font-family:Ahem; src:url(data:font/ttf;base64,${font}) }
         div { font:25px/1 Ahem; width:max-content; white-space:pre; tab-size:100px }
       </style><div></div>`);
-      return await page.evaluate(async ({widths, levels, following}) => {
+      return await page.evaluate(async ({widths, levels, following, spaces}) => {
         await document.fonts.load('25px Ahem');
         await document.fonts.ready;
         const box = document.querySelector('div');
         const range = document.createRange();
         const results = [];
+        if (spaces) {
+          // Compare the last character of each base as well as both boxes.
+          // A trimmed space still has a caret position at the wrap.
+          const rects = el => Array.from(el.getClientRects(), r => [r.x, r.y, r.width, r.height]);
+          box.style.cssText = 'font:20px/1 Ahem;white-space:normal';
+          for (const [name, html] of [
+            ['identical', 'nihongo | <ruby>n <rt>n</ruby><ruby>hon<rt>hon</ruby><ruby>go <rt>go</ruby>|'],
+            ['different', 'nihongo | <ruby>n <rt>ab</ruby><ruby>hon<rt>q</ruby><ruby>go <rt>ghi</ruby>|'],
+            ['ordinary', '<ruby>hello <rt>a</ruby>there'],
+            ['between', '<ruby>hello <rt>a</ruby> there'],
+            ['end', '<ruby>hello <rt>a</ruby>'],
+          ]) {
+            box.innerHTML = html;
+            for (const width of [210, 220, 230, 240, 260, 320, 380, 500]) {
+              box.style.width = width + 'px';
+              const parts = [];
+              for (const ruby of box.querySelectorAll('ruby')) {
+                const text = ruby.firstChild;
+                range.setStart(text, text.length - 1);
+                range.setEnd(text, text.length);
+                parts.push([rects(ruby), rects(ruby.lastChild), rects(range)]);
+              }
+              results.push([name, width, box.offsetHeight, parts]);
+            }
+          }
+          return results;
+        }
         if (levels) {
           // Keep the same elements while changing line clearance and
           // annotation sides. Compare both levels, even on opposite sides.
@@ -126,14 +154,14 @@ try {
           }
         }
         return results;
-      }, {widths, levels, following});
+      }, {widths, levels, following, spaces});
     } finally { await page.close(); }
   }
   const gooseRows = await measure(goose);
   const chromeRows = await measure(chrome);
-  assert.equal(gooseRows.length, levels ? 32 : following ? widths.length : widths ? widths.length * 2 : 18);
+  assert.equal(gooseRows.length, spaces ? 40 : levels ? 32 : following ? widths.length : widths ? widths.length * 2 : 18);
   assert.equal(chromeRows.length, gooseRows.length);
-  const columns = levels
+  const columns = spaces ? ['blockHeight', 'rubyAnnotationRangeXYWH'] : levels
     ? ['blockY', 'blockHeight', 'outerY', 'outerHeight', 'innerY', 'innerHeight', 'innerTextY', 'innerTextHeight', 'outerTextY', 'outerTextHeight']
     : ['containerWidth', 'rubyX', 'rubyWidth', 'letterX', 'letterWidth'];
   if (following) columns.push('blockHeight', 'dX', 'dY', 'dWidth', 'dHeight', 'fX', 'fY', 'fWidth', 'fHeight');
@@ -145,7 +173,12 @@ try {
     const ref = chromeRows[i];
     assert.deepEqual(row.slice(0,2), ref.slice(0,2));
     for (const result of [row, ref]) {
-      assert(result.slice(2).flat(2).every(Number.isFinite));
+      if (spaces) {
+        const parts = result.at(-1);
+        assert.equal(parts.length, ['identical', 'different'].includes(result[0]) ? 3 : 1);
+        assert(result.slice(2).flat(Infinity).every(Number.isFinite));
+        result[result.length - 1] = JSON.stringify(parts);
+      } else assert(result.slice(2).flat(2).every(Number.isFinite));
       if (widths) {
         const rects = result.at(-1);
         assert(rects.length && rects.every(r => r.length === 4));
@@ -155,7 +188,7 @@ try {
     if (row.every((value, j) => value === ref[j])) matched++;
     console.log([...row, ...ref.slice(2)].join('\t'));
   }
-  console.error(`${matched}/${gooseRows.length} ${levels ? "level" : widths ? "fragment" : "inline"} measurements matched Chromium`);
+  console.error(`${matched}/${gooseRows.length} ${spaces ? "space" : levels ? "level" : widths ? "fragment" : "inline"} measurements matched Chromium`);
   if (matched !== gooseRows.length) process.exitCode = 1;
 } finally {
   await Promise.allSettled([chrome?.close(), goose?.close()]);
