@@ -1146,6 +1146,91 @@ the block beside floats. That targets one file. Supporting image crops
 during painting would address two more and needs separate checks for
 orientation, scaling and clipping.
 
+### Image orientation, crop and fit
+
+[Size containment](size-containment.tsv) reached **188 of 193** on both
+hosts at `b35341a`. Both image crops now match. [#106](https://github.com/mewhhaha/goose-surf/issues/106)
+still covers the five remaining cases. Chromium passes two of them,
+a block beside floats and the natural dimensions of a video. The grid,
+flexbox and content visibility differences are described above.
+
+The three additional CSS Images selections use the original WPT reference
+pages and assertions. Two crop cases are also in the containment run.
+The two native columns use the default single-site setup.
+
+| Selection | Native at `3afb32a` | Native at `b35341a` | Node at `b35341a` | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: |
+| [Object view box](object-view-box.tsv) | 11/42 | 38/42 | 38/42 | 37/42 |
+| [Image orientation](image-orientation.tsv) | 9/39 | 30/39 | 38/39 | 36/39 |
+| [Object fit](object-fit.tsv) | 78/193 | 121/193 | 122/193 | 121/193 |
+
+With the [two loopback sites](../test/wpt-suite.mjs) available, native
+orientation went from **12 to 38 of 39**. All eight differences from
+the single-site result use the alternate origin. The native broker
+kept its normal loading restrictions. To reproduce, use the commands
+above with the corresponding TSV. For the second native run set
+`WPT_LOOPBACK_SITES=1` and leave `WPT_HOST` unset.
+
+At `1d25079` the decoder began placing pixels according to JPEG and
+early PNG orientation metadata. The test JPEG is stored as 100 × 50.
+Orientation 6 presents it as 50 × 100. Cropping the top 50 pixels
+leaves a 50 × 50 image for layout and fitting. Size containment can
+override layout dimensions while retaining the crop for painting.
+A canvas pattern can now use image ID zero. A clipped inline block
+in vertical text uses a central baseline even when it contains a line.
+
+Four crop failures involve embedded SVG objects. Both browsers fail
+those four and the legacy PNG metadata reference. The early PNG
+`eXIf` chunk and late metadata checks pass. Shared failures are
+included in the counts.
+
+At `b35341a`, SVGs with a viewBox and no intrinsic lengths use the content
+box as the default object size. A separate fix keeps the bottom margin
+of a replaced block. The second 20 px high image now starts at y = 38 px
+after an 8 px body margin, the first image and a 10 px gap. The
+[offline comparison](../test-engine-object-position.mjs) checks geometry
+and every viewport pixel against Chromium.
+
+The [stale image test](https://github.com/mewhhaha/goose-surf/issues/30)
+requests a screenshot while the browser revalidates a cached image.
+In two isolated runs at `1d25079`, native and Chromium each passed once
+and failed once. Node passed both times. The table keeps first attempts.
+
+The [image decoder comparison](../test/image-decoder.mjs) matched all
+23 metadata and plane samples. The same six HLG canvas colors differed
+on `3afb32a` and `1d25079`. Both video playback and codec comparisons
+passed on both builds.
+
+Of the 71 object fitting cases that all three runs missed, 61 are
+numbered `embed` and `object` tests. The other ten include dynamic
+aspect ratios, scrolling, hit testing and intersection reporting.
+Both Goose hosts passed `object-fit-none-svg-width-only.html`, which
+Chromium missed. An initial comparison of one SVG inside each of
+`img`, `embed` and `object` can isolate where the fitted rectangle
+changes. Sharing the viewport transform across drawing, pointer events
+and scrolling could address several groups at once, but would need
+cross-frame tests. The number of cases that would benefit is still unknown.
+
+Both Goose hosts passed **26 of 27** [image selection and parsing cases](image-selection.tsv)
+for [#54](https://github.com/mewhhaha/goose-surf/issues/54), including the two Kitesurf passes. Chromium
+passed 20. The [pinned fixture](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-images/parsing/image-resolution-valid.html)
+expects `snap -8dpcm from-image` to round-trip unchanged. Goose accepts
+it and serializes `from-image -8dpcm snap`. Chromium rejects all 12
+declarations. [CSS Images 4](https://drafts.csswg.org/css-images-4/#propdef-image-resolution)
+specifies canonical order by grammar, and [CSS Values 4](https://drafts.csswg.org/css-values-4/#resolution)
+excludes negative resolutions. The pinned failure and the parser’s
+acceptance of negative input both need to be accounted for.
+
+The Node screen run passed **2,764 of 2,808** with 40 failures,
+3 errors and 1 timeout. In one-worker checks of the
+[canvas font case](../ROADMAP.md#canvas-text-and-the-font-cache), both
+native builds (`3afb32a` and `1d25079`), Node at `1d25079` and Chromium 159
+failed on a cold visit and passed after the preceding page loaded the font.
+All 327 feature checks, 28 layout suites and 618 retained frames passed.
+The print checks matched all 15 references, distinguished the expected
+mismatch and matched 177 of 180 page-rule pairs. The 11 content checks
+passed and qpdf validated 337 PDFs.
+
 ### Regression checks for the Grid changes
 
 At `d5fb46e` the Node host passed 2,764 of 2,808 screen files.

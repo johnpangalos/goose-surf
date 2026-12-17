@@ -1559,6 +1559,14 @@ native rose from 186 to **210**. Chromium passed 479. These selections
 use the original WPT references. Twelve column files and two control
 files also appear in the 2,808-file screen run.
 
+At `b35341a`, [image orientation and crop](docs/issue-review.md#image-orientation-crop-and-fit)
+brought size containment to **188 of 193** on both hosts. Chromium passes
+two of the five remaining cases. The native host passed **38 of 42**
+crop tests and **121 of 193** object fitting tests. Image orientation
+reached **38 of 39** with both loopback sites, **30 of 39** with one.
+The [full results](docs/issue-review.md#image-orientation-crop-and-fit)
+keep both runs and the comparisons with Chromium 159.
+
 The next small step for [#37](https://github.com/mewhhaha/goose-surf/issues/37)
 is to measure mixed fixed and intrinsic tracks at the start and end of
 an automatic repeat. That can improve repeat counts without changing
@@ -3530,8 +3538,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `3afb32a` the scripted 500-row page took **18.28 ms** and
-**24.57 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `b35341a` the scripted 500-row page took **18.43 ms** and
+**24.53 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -3957,13 +3965,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `3afb32a` was measured on 2026-12-17.
+Goose Surf `b35341a` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`776df40`).
-The median one-minute system load before each task was 7.7 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 7.2 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.09 | 19.36 ms | 5.56 ms | 29.38 MiB |
+| Goose Surf | 179 | 60.07 | 18.29 ms | 4.55 ms | 29.52 MiB |
 | Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
 | Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
 
@@ -3999,16 +4007,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `3afb32a` includes the engine, native host,
+for each browser. Goose Surf `b35341a` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.70 | 280.23 | 272.49 |
-| With libraries linked to the executables | 32.83 | 298.49 | 275.45 |
-| With service libraries too | 104.31 | 298.49 | 275.45 |
+| Browser runtime | 13.71 | 280.23 | 272.49 |
+| With libraries linked to the executables | 32.84 | 298.49 | 275.45 |
+| With service libraries too | 104.33 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
@@ -6033,8 +6041,10 @@ keywords, percentages, lengths, edge offsets, and mixed `calc()`, across
 all five `object-fit` modes. Content is clipped to the content box for
 the rectangular cases tested, even with padding and borders. See
 [CSS Images Level 3](https://www.w3.org/TR/css-images-3/#the-object-position).
-The fixtures use solid-color images to isolate placement from resampling;
-rounded SVG clipping and device-pixel-ratio variants are not covered.
+The original 20 fixtures use solid colors to isolate placement from
+resampling. Nine more cover PNG orientation, crop validity, containment,
+SVGs without intrinsic lengths and margins between replaced blocks.
+Rounded SVG clipping and device-pixel-ratio variants remain untested.
 
 `node test-engine-overflow-scroll.mjs <playwright-package> <chrome-headless-shell>`
 compares local scroll state, computed overflow values, child geometry and
