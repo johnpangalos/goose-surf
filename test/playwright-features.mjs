@@ -427,6 +427,24 @@ T.gradientInterpolation = async ({page}) => {
   }
 };
 
+T.gradientEdges = async ({page}) => {
+  const missing = 'rgb(none 255 none)';
+  const cases = [
+    [`${missing} 75%, yellow`, 0xaaff00],
+    [`${missing}, ${missing} 75%, yellow`, 0x00ff00],
+    [`yellow, ${missing} 40%`, 0xffff00],
+    [`yellow, ${missing} 40%, ${missing}`, 0x00ff00],
+  ];
+  await page.setViewportSize({width:201,height:32});
+  await page.setContent('<!doctype html><style>body{margin:0}div{height:8px}</style>' +
+    cases.map(([css]) => `<div style="background:linear-gradient(to right in srgb, ${css})"></div>`).join(''));
+  const rgb = colors(await page.screenshot(),201,32);
+  for (const [row,[css,want]] of cases.entries()) {
+    const got = rgb.readUIntBE(3*((row*8+4)*201+100),3);
+    assert.equal(got,want,css);
+  }
+};
+
 T.systemColorPaint = async ({page}) => {
   await page.setViewportSize({width:80,height:40});
   await page.setContent(`<!doctype html><style>

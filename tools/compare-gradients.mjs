@@ -1,13 +1,33 @@
 // Diagnostic only. Report every RGB difference, including single-byte
 // rounding and dithering. Use the original reftests to decide conformance.
-// node tools/compare-gradients.mjs PLAYWRIGHT_CORE CHROMIUM [RUNTIME] [ROWS.json]
+// node tools/compare-gradients.mjs PLAYWRIGHT_CORE CHROMIUM [RUNTIME] [--edges | ROWS.json]
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { capturePairs, pixelDiff } from './compare-layout.mjs';
 
 const [, , , , runtime, file] = process.argv;
-const rows = file ? JSON.parse(await readFile(file,'utf8')) : [
+// Pair an omitted endpoint with the same color written explicitly.
+// Missing channels can borrow from a different neighbor in the two cases.
+function edgeCases() {
+  const cases = [];
+  for (const [space,a,b] of [
+    ['srgb','rgb(none 255 none)','yellow'],
+    ['oklab','oklab(0.5 none 0.1)','red'],
+    ['hsl','hsl(none 100% 50%)','blue'],
+    ['srgb','rgb(0 255 0 / none)','rgb(255 255 0 / 0.75)'],
+  ]) {
+    for (const position of ['60%', '40%', '100%']) {
+      const stop = a + ' ' + position;
+      for (const stops of [[stop,b],[a,stop,b],[b,stop],[b,stop,a]]) {
+        cases.push(`linear-gradient(to right in ${space}, ${stops.join(', ')})`);
+      }
+    }
+  }
+  return cases;
+}
+
+const rows = file === '--edges' ? edgeCases() : file ? JSON.parse(await readFile(file,'utf8')) : [
   'to right, red, blue',
   'to right in hsl longer hue, red, blue',
   'to right in hsl longer hue, red, red',

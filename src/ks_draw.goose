@@ -1084,7 +1084,39 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
         }
     }
     grad_fix(es, gr.space >= 0);
+    if gr.space >= 0 && !gr.rep { grad_edges(es, gr); }
     return gr;
+}
+// Carry missing components to the edges too. The byte color on the
+// authored stop predates interpolation, so it still has zeros there.
+fn grad_edges(es: Es&, gr: Grad) {
+    let n = es.gstops.len;
+    if n < 2 { return; }
+    let last = es.gstops[n - 1];
+    let prev = es.gstops[n - 2];
+    if last.color >= 0 && prev.color >= 0 && es.gcolors[last.color].none != 0 {
+        let c = col_interpolate(es.gcolors[prev.color], es.gcolors[last.color], gr.space, gr.hue, 0.0);
+        es.gstops[n - 1].c = col_bytes(c);
+    }
+    let first = es.gstops[0];
+    let next = es.gstops[1];
+    if first.color < 0 || next.color < 0 { return; }
+    var start = es.gcolors[first.color];
+    if start.none == 0 { return; }
+    let resolved = col_interpolate(start, es.gcolors[next.color], gr.space, gr.hue, 1.0);
+    es.gstops[0].c = col_bytes(resolved);
+    // Chromium pads the start of a normalized gradient with the
+    // unfilled color at zero. An extended range or a longer hue arc
+    // instead clamps to the first resolved stop.
+    if first.p <= 0.0 || last.p > 1.0 || gr.hue == 1 || start.none == resolved.none { return; }
+    if (start.none & 8) != 0 { start.al = 0.0; }
+    start.none = 0;
+    es.gstops[0].color = es.gcolors.len;
+    es.gcolors.push(resolved);
+    es.gstops.push(last);
+    for j in 1..n { es.gstops[n - j] = es.gstops[n - j - 1]; }
+    es.gstops[0] = GStop { p: 0.0, c: first.c, color: es.gcolors.len };
+    es.gcolors.push(start);
 }
 // Gives every stop a place, and turns the middles between stops into stops.
 fn grad_fix(es: Es&, typed: bool) {
