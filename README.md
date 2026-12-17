@@ -20,54 +20,54 @@ which browser ran first.
 <!-- benchmarks:highlights -->
 
 Against saved Chromium and Kitesurf results, Goose Surf was fastest on **21 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on typed array callbacks and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation.
+memory on **all 24**. Chromium was fastest on row replacement and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation.
 The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **13.84 MiB** on disk,
 compared with 280.23 MiB for Chromium’s headless shell and 272.49 MiB for
-Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.45 MiB.
+Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.46 MiB.
 
-Goose Surf `263f373` was measured on 2026-12-17.
+Goose Surf `16aa82b` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 9.2 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 13.7 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 Each chart shows the median of 12 trials in an open browser. Lower is better.
 
-### Render a 500-row page and capture a PNG in 16.37 ms
+### Render a 500-row page and capture a PNG in 21.67 ms
 
 JavaScript built the rows, changed the first row’s height 20 times and read
 the layout after each change. The timer stopped when Playwright received
 the 1280 × 800 PNG.
 
-![Page load, updates and PNG capture in milliseconds. Goose Surf 16.37, Chromium 48.95, Kitesurf 207.26.](docs/charts/page-time.svg)
+![Page load, updates and PNG capture in milliseconds. Goose Surf 21.67, Chromium 48.95, Kitesurf 207.26.](docs/charts/page-time.svg)
 
-The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **17.77 ms**, Chromium 55.23 ms and Kitesurf 232.87 ms. All three ran on the same machine, with 12 trials each. The one-minute system load was 10.6 before this comparison.
+The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **23.30 ms**, Chromium 64.18 ms and Kitesurf 286.04 ms. All three ran on the same machine, with 12 trials each. The one-minute system load was 15.7 before this comparison.
 
 [Starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser) and running the same task
-took **82.33 ms** in Goose Surf and 134.44 ms in Chromium.
+took **52.84 ms** in Goose Surf and 134.44 ms in Chromium.
 We excluded Kitesurf because its endpoint was already running.
 
-### 24.68 MiB of memory after the screenshot
+### 24.55 MiB of memory after the screenshot
 
 Goose Surf used **88% less memory than Chromium** on this page.
 We measured proportional set size (PSS) across browser processes, counting
 each process’s share of shared memory.
 
-![Browser process tree memory in MiB. Goose Surf 24.68, Chromium 200.16, Kitesurf 571.61.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 24.55, Chromium 200.16, Kitesurf 571.61.](docs/charts/page-memory.svg)
 
-### Update a canvas chart and capture the page in 3.01 ms
+### Update a canvas chart and capture the page in 2.04 ms
 
 We moved one bar on a 1000 × 640 canvas and captured the full 1280 × 800 viewport.
 Goose Surf reuses parts of the PNG where pixels haven’t changed.
 
-![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 3.01, Chromium 33.20, Kitesurf 8.25.](docs/charts/canvas.svg)
+![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 2.04, Chromium 33.20, Kitesurf 8.25.](docs/charts/canvas.svg)
 
-### Capture an animation at a chosen time in 6.34 ms
+### Capture an animation at a chosen time in 4.92 ms
 
 We paused 48 moving boxes. Each measurement starts when we set the animation
 time and ends when Playwright receives the PNG.
 
-![Animation seek and PNG capture in milliseconds. Goose Surf 6.34, Chromium 33.27, Kitesurf 9.07.](docs/charts/animation.svg)
+![Animation seek and PNG capture in milliseconds. Goose Surf 4.92, Chromium 33.27, Kitesurf 9.07.](docs/charts/animation.svg)
 
 In a separate [live capture test](ROADMAP.md#live-capture-during-animation), Goose Surf
-delivered **60.07 distinct images per second**, Chromium 60.06 and Kitesurf 62.53.
+delivered **60.01 distinct images per second**, Chromium 60.06 and Kitesurf 62.53.
 
 <!-- /benchmarks:highlights -->
 
@@ -82,11 +82,12 @@ two images should match or differ.
 
 | [First attempt](ROADMAP.md#same-rendering-tests-in-both-browsers) | Goose Surf | Chromium 159 |
 | --- | ---: | ---: |
-| Files passed | 2,766 / 2,808 | 2,414 / 2,808 |
-| Files only this browser passed | 352 | 0 |
+| Files passed | 2,765 / 2,808 | 2,414 / 2,808 |
+| Files only this browser passed | 352 | 1 |
 
-Both passed 2,414 files and both missed 42. The [font comparison](docs/issue-review.md#browser-font-defaults-and-line-wrapping)
-shows how the browser client and the font cache can affect this score.
+Both passed 2,413 files and both missed 42. The one Chromium-only
+pass depends on the [font cache](docs/issue-review.md#nested-lines-and-text-trimming).
+It failed in both browsers on a cold visit.
 Of the 352 files only Goose passed, Chromium differed from the reference image in 208,
 failed scripted assertions in 143 and timed out in one. CSS Lists
 alone accounts for 90 of those 352. A feature with many tests carries

@@ -1695,6 +1695,79 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Nested lines and text trimming
+
+At [`16aa82b`](https://github.com/mewhhaha/goose-surf/commit/16aa82b),
+Goose passed **142 of 163** [inline files](inline-edge-alignment.tsv)
+on each host, up from 109 with no losses. The pinned Chromium 159
+rerun passed 116. Both passed 102, only Goose passed 40, only Chromium
+passed 14 and both missed seven. [#112](https://github.com/mewhhaha/goose-surf/issues/112)
+remains open for 17 trimming files and four other inline cases.
+
+| Change tested in order | Native passes | New passes |
+| --- | ---: | ---: |
+| Previous engine `263f373` | 109 | — |
+| Accumulate trim requests from ancestors and read the line's own edge metrics | 123 | 14 |
+| Expand the `text-box` shorthand and use the first line's font | 126 | 3 |
+| Trim inline fragments and the last visible line across splits and clamps | 142 | 16 |
+
+In `text-box-trim-accumulation-002.html` both browsers reported
+`ex alphabetic` before the fix. Goose gave the inner block 100px of
+height, compared with Chromium's 25px. The outer block requests a
+trim at the start and the middle block requests a trim at the end.
+Applying both to the inner line gave the expected 25px. Border and
+padding stop propagation on their respective sides.
+
+The [comparison tool](../tools/compare-reftests.mjs) can now load
+local TrueType sheets under `/fonts/` with `--wpt-client`. It waits
+for the fonts and uses the selected build's engine and assets.
+It compared 32 of 37 files sampled after the shorthand change, up
+from one. Five still needed the full runner. The five block-in-inline
+pages had 39,200 to 46,700 pixels different from their references
+before the last change. All five now match both their references
+and Chromium pixel for pixel.
+
+In `text-box-trim-end-002.html` both browsers drew the same test and
+the same reference, with 6,840 pixels different between them. The file
+still counts as a failure. Five height-based clamp pages matched their
+references in Goose but missed in Chromium. The [full runner](../test/wpt-suite.mjs)
+determines pass counts. The diagnostic only locates differences.
+
+To reproduce the full run, follow the [inline instructions](#inline-alignment-and-text-trimming).
+To inspect a subset, use the [hosted comparison](#browser-font-defaults-and-line-wrapping)
+with the desired paths. For example, this selects the 12 remaining
+multicolumn files from the pinned list.
+
+```sh
+python3 - <<'PYTHON' > out/trim-columns.json
+import csv, json
+with open('docs/inline-edge-alignment.tsv') as f:
+    rows = csv.DictReader(f, delimiter='\t')
+    print(json.dumps([r['path'] for r in rows if 'trim-multicol-' in r['path']
+                      and r['16aa82b native'] != 'PASS']))
+PYTHON
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" out/trim-columns.json --wpt-client > out/trim-columns-diff.json
+```
+
+Eleven of the 12 remaining column files pass in Chromium. The first
+experiment is to measure the available space at a column break after
+trimming the first and last line in that column. Four tests explicitly
+vary the number of lines required on either side of a break. A larger
+change would carry unfinished lines into the next column, allowing
+wrapping and trim to respond to each column's space. It would also
+require retesting selection, painting and print. These are estimates
+of scope, not measured gains.
+
+Both hosts passed all 356 feature checks. The build passed 31 layout
+suites, 618 retained-frame comparisons, 15 exact print comparisons,
+one expected print difference and all 12 first-line references.
+None of the 12 first-line screenshots matched across browsers.
+The [Node screen run](rendering-comparison.tsv) passed 2,765 of 2,808.
+Only the [canvas font cache test](../ROADMAP.md#canvas-text-and-the-font-cache)
+changed from a pass to a failure. A cold visit failed on both the
+previous and new native builds, the new Node build and Chromium 159.
+
 ### Browser font defaults and line wrapping
 
 At [`263f373`](https://github.com/mewhhaha/goose-surf/commit/263f373)
@@ -1788,16 +1861,6 @@ The [inline selection](inline-edge-alignment.tsv) went from 104 to
 missed the five newly passing files. The 54 remaining cases under
 [#112](https://github.com/mewhhaha/goose-surf/issues/112) include
 50 text-box-trim files and four other inline cases.
-
-The next small change to investigate is passing trim requests through
-nested blocks while reading edge metrics from the line's own style.
-This could address up to four accumulation files. It requires a layout
-change and checks for where propagation must stop. A larger change
-would preserve unfinished line layout across column boundaries instead
-of cutting a completed layout into columns. Thirteen multicolumn files
-still fail here, including 12 that pass in Chromium. That approach would
-also affect painting, selection and print, so it needs broader checks.
-The gains from either change remain unmeasured.
 
 Both hosts passed 356 feature checks. The build passed 418 JavaScript
 comparisons, 31 layout suites, 618 retained-frame comparisons, 15
