@@ -99,6 +99,70 @@ returned white. Both browsers now return pink in both modes. Goose
 matched all 15 print references and the expected mismatch, with 177/180
 wider page checks, 11/11 content checks and 337 PDFs checked with qpdf.
 
+## Sticky offsets and scrolling
+
+For [#41](https://github.com/mewhhaha/goose-surf/issues/41), both Goose
+hosts at `19cfcdb` passed all 10 original files, including all three
+expected by Kitesurf. [All 100 first attempts](sticky-rechecks.tsv)
+passed on each host. Chromium 159 passed 91. Use the first column with
+the WPT command above. Each browser runs the original assertions or
+compares its own renderings of the test and reference pages.
+
+| Original Kitesurf pass | Goose Surf | Chromium 159 |
+| --- | --- | --- |
+| Fractional table edges | Matched reference | 44 pixels differed |
+| Reset after input | Scrolled to 0 px | Stayed at 210 px |
+| Reveal input inside stuck header | Preserved offset | Moved 100 px |
+
+The sticky table row, footer and three cell cases passed in all three
+runs. Ten [overflow fixtures](../test-engine-overflow-scroll.mjs) also
+matched Chromium in geometry and every RGB pixel.
+
+The [two-axis check](../test/playwright-features.mjs) starts the sticky
+box at (59, 41) and tests each axis separately before combining them.
+Both Goose hosts and Chromium scrolled to (409, 483) for a target at
+(420, 490) with 11 px left and 7 px top scroll padding. The sticky box
+stayed at (15, 12) through focus and a second request to reveal the
+visible target. Resetting the scroll restored its original position.
+Run `node test/playwright-features.mjs stickyOffsets` with and without
+`--chromium`. The native feature run also passed `scrolling`,
+`logicalScrollMargins` and `smoothScrolling`. See the [nested scroll
+comparison](smooth-scroll-checks.tsv) for the earlier independent checks.
+
+## Anchor positioning
+
+[#43](https://github.com/mewhhaha/goose-surf/issues/43) remains open.
+All 12 original WPT files passed, including three expected by Kitesurf.
+We added 15 files from the same WPT checkout to check animation,
+invalidation and shadow roots. On those 27 files, Goose improved from
+17 to **24** at `19cfcdb`. Chromium 159 passed 26. The [wider selection](anchor-rechecks.tsv)
+also includes CSS Animations, transitions and interpolation. It went
+from 189 to **196/200** on native Goose. The Node host also passed 196.
+All seven gains are additional WPT files outside Kitesurf's selection.
+The 184 passes among the 185 originally selected files held steady.
+Chromium passed 197. Use the first column with the WPT command above.
+
+Four animation tests gained a pass by resolving both endpoint lengths
+during layout. Three more passed after scope lookup followed slots and
+used the tree that declared each name. The [browser check](../test/playwright-features.mjs)
+compares stylesheet edits with fresh layouts. It also samples a paused
+animation as the anchor is added and removed. Run it with
+`node test/playwright-features.mjs anchorInvalidation` and add
+`--chromium` for the reference. Both Goose hosts and Chromium measured
+60, 70 and 80 px. The old build jumped from 60 to 80 at the midpoint.
+
+Four files still fail in Goose.
+
+- `base-style-invalidation.html` needs the fallback to switch axes when
+  the base style overflows. `last-successful-animation.html` needs the
+  browser to retain a successful flipped position during animation.
+- `anchor-name-in-shadow.html` expects the shadow child to use a fallback
+  instead of the host's anchor. `anchor-name-shadow-higher-tree.html`
+  expects a shadow child to use the host's anchor. Goose passed the
+  latter, Chromium the former. Both outcomes remain in the table.
+- Both browsers failed the Web Animations IDL check for the type of
+  `document.timeline.currentTime`. That file is outside the 27 anchor cases.
+
 ## WebAssembly imports
 
 For [#81](https://github.com/mewhhaha/goose-surf/issues/81) all 33 files
