@@ -7,9 +7,9 @@ path	relation	gooseVsRefPx	chromiumVsRefPx	gooseVsChromiumPx	gooseRefVsChromiumR
 /css/css-ruby/block-ruby-003.html	match	0	0	81023	81023	2/34	true	true	false	false
 /css/css-ruby/block-ruby-004.html	match	0	0	133653	133653	1/45	true	true	false	false
 /css/css-ruby/block-ruby-005.html	match	0	0	14615	14615	12/48	true	true	false	false
-/css/css-ruby/break-within-bases/basic.html	match	75300	0	94120	44755	0/18	false	true	false	false
-/css/css-ruby/break-within-bases/no-break-opportunity-at-end.html	match	2767	0	3365	2399	0/4	false	true	false	false
-/css/css-ruby/break-within-bases/nowrap.html	match	1268	0	5925	5697	9/16	false	true	false	false
+/css/css-ruby/break-within-bases/basic.html	match	0	0	22825	22825	14/18	true	true	false	false
+/css/css-ruby/break-within-bases/no-break-opportunity-at-end.html	match	0	0	2399	2399	0/4	true	true	false	false
+/css/css-ruby/break-within-bases/nowrap.html	match	0	0	5697	5697	8/16	true	true	false	false
 /css/css-ruby/collapse-trailing-whitespace.html	match	1100	0	4112	3252	0/8	false	true	false	false
 /css/css-ruby/empty-ruby-base-container.html	match	906	1665	1714	482	0/4	false	false	false	false
 /css/css-ruby/empty-ruby-text-container-abs.html	match	0	0	1610	1610	3/7	true	true	false	false
@@ -79,7 +79,7 @@ path	relation	gooseVsRefPx	chromiumVsRefPx	gooseVsChromiumPx	gooseRefVsChromiumR
 /css/css-ruby/ruby-line-break-suppression-003.html	match	539	714	746	681	0/16	false	false	false	false
 /css/css-ruby/ruby-line-break-suppression-004.html	match	0	0	135	135	4/4	true	true	false	false
 /css/css-ruby/ruby-line-break-suppression-005.html	match	0	0	110	110	2/2	true	true	false	false
-/css/css-ruby/ruby-line-breaking-001.html	match	323	739	1430	1122	7/16	false	false	false	false
+/css/css-ruby/ruby-line-breaking-001.html	match	320	739	1215	1122	12/16	false	false	false	false
 /css/css-ruby/ruby-line-breaking-002.html	match	0	0	302	302	5/5	true	true	false	false
 /css/css-ruby/ruby-line-breaking-003.html	match	0	0	1728	1728	23/23	true	true	false	false
 /css/css-ruby/ruby-no-transform.html	match	0	0	637	637	4/11	true	true	false	false
@@ -134,7 +134,7 @@ path	relation	gooseVsRefPx	chromiumVsRefPx	gooseVsChromiumPx	gooseRefVsChromiumR
 /css/css-ruby/ruby-text-combine-upright-002a.html	match	0	0	3019	3019	7/7	true	true	false	false
 /css/css-ruby/ruby-text-combine-upright-002b.html	match	0	0	3019	3019	7/8	true	true	false	false
 /css/css-ruby/ruby-text-dynamic-style.html	match	0	0	383	383	5/5	true	true	false	false
-/css/css-ruby/ruby-whitespace-001.html	match	2443	4221	7308	7357	10/33	false	false	false	false
+/css/css-ruby/ruby-whitespace-001.html	match	2443	4224	7308	7360	10/33	false	false	false	false
 /css/css-ruby/ruby-whitespace-002.html	match	0	2487	3736	3128	0/10	true	false	false	false
 /css/css-ruby/ruby-with-floats-001.html	match	0	0	409	409	1/4	true	true	false	false
 /css/css-ruby/ruby-with-floats-002.html	match	0	0	669	669	2/5	true	true	false	false
