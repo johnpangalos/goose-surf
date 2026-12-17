@@ -15,53 +15,53 @@ Independent review for public browsing is still pending.
 
 Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**.
-The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **13.55 MiB** on disk,
+The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **13.56 MiB** on disk,
 compared with 280.23 MiB for Chromium’s headless shell and 272.49 MiB for
-Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.17 MiB.
+Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.18 MiB.
 
-Goose Surf `5e07218` was measured on 2026-12-17.
+Goose Surf `f9543fa` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-16 (`c930beb`).
-The median one-minute system load before each task was 6.5 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 5.1 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
 Each chart shows the median of 12 trials in an open browser. Lower is better.
 
-### Render a 500-row page and capture a PNG in 16.52 ms
+### Render a 500-row page and capture a PNG in 15.68 ms
 
 JavaScript built the rows, changed the first row’s height 20 times and read
 the layout after each change. The timer stopped when Playwright received
 the 1280 × 800 PNG.
 
-![Page load, updates and PNG capture in milliseconds. Goose Surf 16.52, Chromium 175.10, Kitesurf 611.39.](docs/charts/page-time.svg)
+![Page load, updates and PNG capture in milliseconds. Goose Surf 15.68, Chromium 175.10, Kitesurf 611.39.](docs/charts/page-time.svg)
 
-The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **15.91 ms**, Chromium 45.94 ms and Kitesurf 212.74 ms. All three ran on the same busy machine, with 12 trials each.
+The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **16.19 ms**, Chromium 49.97 ms and Kitesurf 215.55 ms. All three ran on the same busy machine, with 12 trials each.
 
 [Starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser) and running the same task
-took **37.65 ms** in Goose Surf and 508.21 ms in Chromium.
+took **36.92 ms** in Goose Surf and 508.21 ms in Chromium.
 We excluded Kitesurf because its endpoint was already running.
 
-### 27.30 MiB of memory after the screenshot
+### 27.39 MiB of memory after the screenshot
 
-Goose Surf used **86% less memory than Chromium** on this page.
+Goose Surf used **85% less memory than Chromium** on this page.
 We measured proportional set size (PSS) across browser processes, counting
 each process’s share of shared memory.
 
-![Browser process tree memory in MiB. Goose Surf 27.30, Chromium 188.40, Kitesurf 578.65.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 27.39, Chromium 188.40, Kitesurf 578.65.](docs/charts/page-memory.svg)
 
-### Update a canvas chart and capture the page in 1.71 ms
+### Update a canvas chart and capture the page in 1.81 ms
 
 We moved one bar on a 1000 × 640 canvas and captured the full 1280 × 800 viewport.
 Goose Surf reuses parts of the PNG where pixels haven’t changed.
 
-![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 1.71, Chromium 78.30, Kitesurf 26.29.](docs/charts/canvas.svg)
+![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 1.81, Chromium 78.30, Kitesurf 26.29.](docs/charts/canvas.svg)
 
-### Capture an animation at a chosen time in 4.95 ms
+### Capture an animation at a chosen time in 4.90 ms
 
 We paused 48 moving boxes. Each measurement starts when we set the animation
 time and ends when Playwright receives the PNG.
 
-![Animation seek and PNG capture in milliseconds. Goose Surf 4.95, Chromium 112.59, Kitesurf 33.88.](docs/charts/animation.svg)
+![Animation seek and PNG capture in milliseconds. Goose Surf 4.90, Chromium 112.59, Kitesurf 33.88.](docs/charts/animation.svg)
 
 In a separate [live capture test](ROADMAP.md#live-capture-during-animation), Goose Surf
-delivered **60.08 distinct images per second**, Chromium 59.60 and Kitesurf 62.57.
+delivered **60.07 distinct images per second**, Chromium 59.60 and Kitesurf 62.57.
 
 <!-- /benchmarks:highlights -->
 
@@ -70,68 +70,52 @@ rankings, especially when timings are close. At `4b41635` we repeated
 [four tasks with all three browsers](docs/benchmarks.md#four-fresh-comparisons-at-4b41635)
 and rotated which browser ran first. Goose Surf led all four on time and memory.
 
-**What are we comparing against?** Web Platform Tests (WPT) supply
-the expected results. Chromium is a second browser taking the same tests.
-Each file counts once. A scripted test checks assertions. For a visual
-test, each browser draws both the test and the reference page. WPT says
-whether those two images should match or differ.
+### What does a higher rendering score mean?
 
-| [Selected rendering tests](ROADMAP.md#same-rendering-tests-in-both-browsers) | Goose Surf | Headless Chromium 159 |
+**Web Platform Tests (WPT) supply the expected results.** Goose Surf
+and headless Chromium 159 each ran the [same 2,808 selected CSS, SVG
+and canvas files](docs/rendering-comparison.tsv). Each file counts
+once. Scripted tests check assertions. In a visual test, each browser
+draws the test page and a reference page. WPT specifies whether the
+two images should match or differ.
+
+| [First attempt](ROADMAP.md#same-rendering-tests-in-both-browsers) | Goose Surf | Chromium 159 |
 | --- | ---: | ---: |
 | Files passed | 2,765 / 2,808 | 2,414 / 2,808 |
 | Files only this browser passed | 352 | 1 |
 
 Both passed 2,413 files and both missed 42. Of the 352 files only
 Goose passed, Chromium differed from the reference image in 208,
-failed scripted assertions in 143 and timed out in one.
+failed scripted assertions in 143 and timed out in one. CSS Lists
+alone accounts for 90 of those 352. A feature with many tests carries
+more weight. The score cannot predict how many websites will look
+the same in both browsers.
 
-**How close is Goose to Chromium?** We also compare screenshots and
-element positions directly. A shared pass can still look different. In [the first line-break case](docs/line-break-references.tsv),
-both browsers matched their own reference exactly, yet their screenshots
-differed at 2,600 pixels.
+**How closely does Goose match Chromium?** We also compare pixels
+and element positions directly. In [one line-break test](docs/line-break-references.tsv),
+each browser matched its reference exactly, yet the browsers differed
+at 2,600 pixels. In the only file Chromium alone passed,
+both placed a tab stop at 50 px. Different fonts shifted the square
+vertically by one pixel. With the same font, their geometry agreed
+at 11 font sizes. The [roadmap](ROADMAP.md#same-rendering-tests-in-both-browsers)
+keeps the original outcomes and explains how font caching also affects
+the results.
 
-The [per-file results](docs/rendering-comparison.tsv) cover selected CSS,
-SVG and canvas tests. The score tells you how many of those files passed.
-It cannot predict how many websites will look the same in both browsers.
-A feature with many tests carries more weight.
-CSS Lists accounts for 90 of the 352 files only Goose passed. Two
-examples show how the test environment matters.
+In a separate [ruby annotation suite](docs/ruby-references.tsv),
+both browsers passed 94 visual tests. On 92, they matched their
+own reference pixel for pixel. On **89 of those 92**, the two browsers
+still produced different screenshots.
 
-- Both browsers placed a tab stop at 50 px. Different fonts shifted a
-  square vertically by one pixel. With the same font, their geometry
-  agreed at 11 font sizes.
-- Both browsers failed a [canvas font test](ROADMAP.md#canvas-text-and-the-font-cache)
-  on a fresh visit and passed after a previous page loaded the font.
-  The totals keep the first attempt from the full run.
+| Feature | Goose WPT | Chromium WPT | Direct comparison |
+| --- | ---: | ---: | --- |
+| [Line breaking](ROADMAP.md#comparing-line-breaks-directly) | 42/42 | 14/42 | 267 of 330 character rectangles matched. All 42 screenshot pairs differed. |
+| [Line clamping](ROADMAP.md#line-clamping-and-ellipses) | 353/382 | 94/382 | Visible and scrollable heights matched in 11 of 11 states with `-webkit-line-clamp`. The Chromium build tested here had unprefixed `line-clamp` disabled. |
+| [Ruby annotations](ROADMAP.md#ruby-annotations) | 140/164 | 111/164 | [3 of 141 screenshots](docs/ruby-references.tsv) matched exactly. All [142 wrapping layouts](docs/ruby-fragments.tsv) agreed, as did [32 of 40 trailing-space layouts](docs/ruby-spaces.tsv). |
 
-**How closely does Goose match Chromium?** In the WPT run, Goose passed
-42 of [42 line-breaking tests](ROADMAP.md#comparing-line-breaks-directly)
-and Chromium passed 14. In a separate side-by-side check, 267 of 330
-characters had the same position and size in both browsers. All 42
-pairs of screenshots had pixel differences. In [48 right-to-left layouts](ROADMAP.md#spaces-tabs-and-text-direction),
-the two browsers agreed on which cells contained letters and how far
-the text could scroll. In [85 alignment checks](ROADMAP.md#last-line-alignment-and-justification),
+In [85 alignment checks](ROADMAP.md#last-line-alignment-and-justification),
 computed styles and character positions matched. Four text areas also
-matched at all 32 caret positions.
-
-For [line clamping](ROADMAP.md#line-clamping-and-ellipses), Goose passed
-353 of 382 WPT files and Chromium passed 94. The suite includes
-unprefixed `line-clamp`, which this Chromium build doesn't enable.
-With `-webkit-line-clamp`, both browsers agreed on visible and scrollable
-heights in all 11 states we checked.
-
-Two more groups illustrate the difference. Both are separate from the
-2,808 above. In [129 overflow and first-line tests](docs/text-overflow.tsv),
-Goose passed all 129 and Chromium passed 79. In [164 ruby annotation
-tests](docs/ruby-comparison.tsv), Goose passed 129 and Chromium passed 111.
-Only three of [141 ruby screenshots](docs/ruby-references.tsv) matched
-pixel for pixel across browsers. On [37 ruby spacing tests](docs/ruby-overhang-references.tsv),
-both browsers matched every reference exactly. None of their screenshots
-matched each other. They agreed on the inline position and size of
-376 of 474 boxes. The [roadmap](ROADMAP.md#ruby-annotations) explains
-the measurement and two fixtures with a missing script. In a separate
-[width sweep](docs/ruby-fragments.tsv), Goose matched Chromium on **all 142 layouts**, up from 102. With [a letter after the ruby](docs/ruby-following.tsv),
-the two browsers also agreed at all 71 widths on where the word continues.
+matched at all 32 caret positions. The [overflow and first-line results](docs/text-overflow.tsv)
+cover another 129 WPT files. Goose passed all 129 and Chromium passed 79.
 
 For [JavaScript built-ins](ROADMAP.md#javascript-compatibility),
 Test262 supplies the expected results. We also [compare pixels and API results directly](ROADMAP.md#rendering-and-javascript-after-alpha-2)
