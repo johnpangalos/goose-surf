@@ -15,11 +15,12 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 19 issues. One of them, #105, was filed after
-the initial count. That left 60 open, including the roadmap itself.
+The review closed 21 issues. One of them, #105, was filed after
+the initial count. That left 58 open, including the roadmap itself.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
+- Border shapes and compositing · [#56](https://github.com/mewhhaha/goose-surf/issues/56#issuecomment-7800826240), [#57](https://github.com/mewhhaha/goose-surf/issues/57#issuecomment-7800827461)
 - SVG and canvas · [#60](https://github.com/mewhhaha/goose-surf/issues/60#issuecomment-7799973311), [#61](https://github.com/mewhhaha/goose-surf/issues/61#issuecomment-7799974094)
 - Storage, dialogs and Web IDL · [#34](https://github.com/mewhhaha/goose-surf/issues/34#issuecomment-7798108196), [#71](https://github.com/mewhhaha/goose-surf/issues/71#issuecomment-7797888116), [#79](https://github.com/mewhhaha/goose-surf/issues/79#issuecomment-7797888882)
 - WebAssembly and Intl · [#81](https://github.com/mewhhaha/goose-surf/issues/81#issuecomment-7797143995), [#84](https://github.com/mewhhaha/goose-surf/issues/84#issuecomment-7797145147), [#85](https://github.com/mewhhaha/goose-surf/issues/85#issuecomment-7796956404)
