@@ -1770,18 +1770,33 @@ pinned WPT checkout, Playwright dependencies and `CHROMIUM` set to the
 KS_HOST="$PWD/out/ks-serve" node tools/compare-text-edges.mjs > out/text-edge-variants.tsv
 ```
 
-[Exact matches](text-edge-variants.tsv) rose from 12/33 at `263f373`
-to 18/33 at `747348f`. Chromium matched 21. The two base files still
+At [`f230114`](https://github.com/mewhhaha/goose-surf/commit/f230114),
+Goose matched **all 33** references. It had matched 12 at `263f373` and
+18 at `747348f`. Chromium 159 matched 21. The two base files still
 count as failures for both browsers in the unparameterized suite.
 
-Three variants only matched in Chromium. They all use `vertical-lr`,
-which puts the alphabetic edge at the start and cap or x-height at
-the end. Swapping the edge used for each trim in this writing mode
-could recover those three with a small layout change. Both browsers
-missed the other 12 variants, all ideographic. Reading both axes of
-the font's OpenType BASE table could address all 12. It needs a
-fallback for faces without the requested baseline and checks for
-fonts whose Roman baseline is offset.
+Three variants only matched in Chromium before the change. They use
+`vertical-lr`, which puts the alphabetic edge at the start and cap or
+x-height at the end. Both browsers missed the other 12 variants, all
+ideographic. For example, at 100px the test font places the top of
+the ideographic face 15px below the top of the em box. The expected
+height for start trim is 135px. Both browsers gave it 150px.
+
+Goose now selects the over and under edges independently, getting
+the signed coordinates from the horizontal or vertical OpenType BASE
+table relative to the Roman baseline. It falls back to the natural
+font edge if the requested metric is absent. In a separate check
+we shifted all the horizontal coordinates by 75 font units and the
+vertical coordinates by −100. The relative positions did not change.
+All 33 still matched. This checks both origins with the default
+script in the fixture. Script-specific selection remains unverified.
+
+The new columns in the [variant results](text-edge-variants.tsv) give
+the geometry and pixel counts for `f230114`. The [inline](inline-edge-alignment.tsv)
+and [column](column-fragmentation.tsv) outcomes on both hosts and the
+[screen](rendering-comparison.tsv) outcomes on Node matched `747348f`.
+Both hosts passed 356/356 feature checks. All 31 layout suites, 618
+retained frames, 15 print matches and the expected mismatch passed.
 
 ### Nested lines and text trimming
 
