@@ -1187,6 +1187,10 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'source' && n === 'src' && $.parent(el) instanceof HTMLMediaElement) K.media($.parent(el));
     else if (t === 'track' && n === 'src' && el[TRACK_STATE]) loadTrackElement(el);
     else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
+    else if (t === 'video' && n === 'poster' && !el[MOVIE]?.pixels) {
+      if (!v && !el[MOVIE]?.movie) $.natural(el, 0, 0);
+      K.image(el, true);
+    }
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'object' && (n === 'data' || n === 'type')) K.objectChanged(el);
     else if (t === 'embed' && (n === 'src' || n === 'type')) { if (K.isEmbedFrame(el)) K.frameChanged(el); else K.image(el, true); }

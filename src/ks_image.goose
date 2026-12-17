@@ -12,6 +12,8 @@ fn img_new(es: Es&, w: i64, h: i64, reuse: i64) -> i64 {
     if reuse >= 0 && reuse < es.imgs.len && es.imgs[reuse].room >= need {
         es.imgs[reuse].serial = es.paint_serial;
         es.imgs[reuse].dirty_end = 0;
+        es.imgs[reuse].orientation = 1;
+        es.imgs[reuse].raw = -1;
         es.imgs[reuse].w = w;
         es.imgs[reuse].h = h;
         let at = es.imgs[reuse].at;
@@ -33,7 +35,55 @@ fn img_new(es: Es&, w: i64, h: i64, reuse: i64) -> i64 {
 fn put_px(es: Es&, at: i64, r: i64, g: i64, b: i64, a: i64) {
     es.ipix[at] = r as! u8; es.ipix[at + 1] = g as! u8; es.ipix[at + 2] = b as! u8; es.ipix[at + 3] = a as! u8;
 }
-fn png_decode(es: Es&, reuse: i64) -> i64 {
+// The TIFF directory in a JPEG APP1 or PNG eXIf chunk. Only the
+// primary image's inline SHORT orientation is relevant here.
+fn exif_orientation(es: const Es&, base: i64, end: i64) -> i64 {
+    if base + 8 > end { return 1; }
+    let le = src_is(es, base, "II");
+    if !le && !src_is(es, base, "MM") { return 1; }
+    if (if le { le16(es, base + 2) } else { be16(es, base + 2) }) != 42 { return 1; }
+    let offset = if le { le16(es, base + 4) + le16(es, base + 6) * 65536 } else { be32(es, base + 4) };
+    let dir = base + offset;
+    if offset < 8 || dir + 2 > end { return 1; }
+    let count = if le { le16(es, dir) } else { be16(es, dir) };
+    for i in min(count, (end - dir - 2) / 12) {
+        let p = dir + 2 + i * 12;
+        if le {
+            if le16(es, p) != 274 || le16(es, p + 2) != 3 || be32(es, p + 4) != 0x01000000 { continue; }
+        } else if be16(es, p) != 274 || be16(es, p + 2) != 3 || be32(es, p + 4) != 1 { continue; }
+        let o = if le { le16(es, p + 8) } else { be16(es, p + 8) };
+        if o >= 1 && o <= 8 { return o; }
+    }
+    return 1;
+}
+fn oriented_pixel(o: i64, x: i64, y: i64, w: i64, h: i64) -> i64 {
+    if o == 1 { return y * w + x; }
+    let u = if o == 2 || o == 3 || o == 7 || o == 8 { w - 1 - x } else { x };
+    let v = if o == 3 || o == 4 || o == 6 || o == 7 { h - 1 - y } else { y };
+    return if o >= 5 { u * h + v } else { v * w + u };
+}
+// Only allocate a second raster when a style requests unrotated pixels.
+// Both descriptors follow the decoded image owner's GC lifetime.
+fn raw_image(es: Es&, id: i64) -> i64 {
+    let m = es.imgs[id];
+    let o = m.orientation;
+    if o == 1 { return id; }
+    if m.raw >= 0 { return m.raw; }
+    let w = if o >= 5 { m.h } else { m.w };
+    let h = if o >= 5 { m.w } else { m.h };
+    let raw = img_new(es, w, h, -1);
+    es.imgs[raw].owner = m.owner;
+    es.imgs[id].raw = raw;
+    let at = es.imgs[raw].at;
+    for y in h { for x in w {
+        let src = m.at + oriented_pixel(o, x, y, w, h) * 4;
+        let dst = at + (y * w + x) * 4;
+        for i in 4 { es.ipix[dst + i] = es.ipix[src + i]; }
+    } }
+    return raw;
+}
+fn png_decode(es: Es&, reuse: i64, orient: bool = false) -> i64 {
+    var orientation: i64 = 1;
     let n = es.isrc.len;
     var at: i64 = 8;
     var w: i64 = 0; var h: i64 = 0; var depth: i64 = 8; var kind: i64 = 0; var lace: i64 = 0;
@@ -44,6 +94,7 @@ fn png_decode(es: Es&, reuse: i64) -> i64 {
         let body = at + 8;
         if len < 0 || body + len > n { break; }
         if src_is(es, at + 4, "IHDR") && len >= 13 { w = be32(es, body); h = be32(es, body + 4); depth = es.isrc[body + 8] as i64; kind = es.isrc[body + 9] as i64; lace = es.isrc[body + 12] as i64; }
+        else if orient && es.itmp.len == 0 && src_is(es, at + 4, "eXIf") { orientation = exif_orientation(es, body, body + len); }
         else if src_is(es, at + 4, "PLTE") { pal = body; pal_n = len / 3; }
         else if src_is(es, at + 4, "tRNS") { trans = body; trans_n = len; }
         else if src_is(es, at + 4, "IDAT") { for i in len { es.itmp.push(es.isrc[body + i]); } }
@@ -71,7 +122,8 @@ fn png_decode(es: Es&, reuse: i64) -> i64 {
     for x in es.itmp { es.isrc.push(x); }
     es.idat.clear();
     let whole = inflate(es, 2, es.isrc.len);
-    let id = img_new(es, w, h, reuse);
+    let id = if orientation >= 5 { img_new(es, h, w, reuse) } else { img_new(es, w, h, reuse) };
+    es.imgs[id].orientation = orientation;
     let out_ = es.imgs[id].at;
     let px_bits = ch * depth;
     let bpp = max(1, px_bits / 8);
@@ -101,7 +153,7 @@ fn png_decode(es: Es&, reuse: i64) -> i64 {
                 es.idat[cur + i] = (v & 255) as! u8;
             }
             for x in pw {
-                let to = out_ + ((y0 + y * ys) * w + x0 + x * xs) * 4;
+                let to = out_ + oriented_pixel(orientation, x0 + x * xs, y0 + y * ys, w, h) * 4;
                 if depth < 8 {
                     let bit = x * depth;
                     let v = ((es.idat[cur + bit / 8] as i64) >> (8 - depth - bit % 8)) & ((1 << depth) - 1);
@@ -383,6 +435,7 @@ fn jpeg_decode(es: Es&, reuse: i64, planar: bool) -> i64 {
     huf_room(es);
     var at: i64 = 2;
     var w: i64 = 0; var h: i64 = 0; var nc: i64 = 0; var restart: i64 = 0; var adobe: i64 = -1;
+    var orientation: i64 = 1;
     var prog = false;
     var comps: JComp[4] = [JComp {}; 4];
     var quant: i64[256] = [1; 256];
@@ -398,7 +451,11 @@ fn jpeg_decode(es: Es&, reuse: i64, planar: bool) -> i64 {
         var p = at + 4;
         let end = min(n, at + 2 + len);
         at = end;
-        if m == 0xDB {
+        // VideoFrame preserves coded dimensions and carries the transform
+        // separately. An ordinary image is oriented as it is decoded.
+        if !planar && m == 0xE1 && p + 14 <= end && src_is(es, p, "Exif\0\0") {
+            orientation = exif_orientation(es, p + 6, end);
+        } else if m == 0xDB {
             while p < end {
                 let pq = (es.isrc[p] as i64) >> 4; let tq = (es.isrc[p] as i64) & 3;
                 p += 1;
@@ -509,12 +566,13 @@ fn jpeg_decode(es: Es&, reuse: i64, planar: bool) -> i64 {
             } }
         } }
     }
-    let id = img_new(es, w, h, reuse);
+    let id = if orientation >= 5 { img_new(es, h, w, reuse) } else { img_new(es, w, h, reuse) };
+    es.imgs[id].orientation = orientation;
     let out_ = es.imgs[id].at;
     for y in h { for x in w {
         var v: i64[4] = [0; 4];
         for k in nc { v[k] = es.idat[planes[k] + (y * comps[k].v / vm) * comps[k].bw * 8 + x * comps[k].h / hm] as i64; }
-        let to = out_ + (y * w + x) * 4;
+        let to = out_ + oriented_pixel(orientation, x, y, w, h) * 4;
         if nc == 1 { put_px(es, to, v[0], v[0], v[0], 255); continue; }
         if adobe != 0 || nc == 3 && adobe < 0 {
             let yy = v[0] as f64; let cb = (v[1] - 128) as f64; let cr = (v[2] - 128) as f64;
@@ -550,7 +608,7 @@ fn image_decode(es: Es&, reuse: i64) -> i64 {
     return image_decode_frame(es, reuse, 0, false);
 }
 fn image_decode_frame(es: Es&, reuse: i64, index: i64, planar: bool) -> i64 {
-    if src_is(es, 1, "PNG\r\n") { return png_decode(es, reuse); }
+    if src_is(es, 1, "PNG\r\n") { return png_decode(es, reuse, !planar); }
     if src_is(es, 0, "GIF8") { return gif_decode(es, reuse, index); }
     if es.isrc.len > 4 && es.isrc[0] == 0xFF && es.isrc[1] == 0xD8 { return jpeg_decode(es, reuse, planar); }
     if src_is(es, 0, "RIFF") { return webp_decode(es, reuse, planar); }

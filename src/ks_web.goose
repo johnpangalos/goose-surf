@@ -464,6 +464,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "videoCodec", 1642);
     web_fn(es, o, "audioCodec", 1643);
     web_fn(es, o, "decodeImage", 1474);
+    web_fn(es, o, "rawImage", 1648);
     web_fn(es, o, "imageFrame", 1644);
     web_fn(es, o, "frameDisplay", 1645);
     web_fn(es, o, "showImage", 1475);
@@ -2172,7 +2173,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if img < 0 { return v_null(), true; }
         return v_obj(reply), true;
     }
-    if id == 1474 { // decodeImage(bytes, image to write over): [image, width, height] or null
+    if id == 1648 {
+        let i = a0.n as! i64;
+        if i < 0 || i >= es.imgs.len { return v_null(), true; }
+        return v_int(raw_image(es, i)), true;
+    }
+    if id == 1474 { // decodeImage(bytes, reuse, base64, opaque): [id, width, height, orientation?]
         let t = web_str(es, a0);
         let s = es.strs[t];
         es.isrc.clear();
@@ -2199,8 +2205,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             return v_null(), true;
         }
         let l = array_new(es);
+        // Opaque images must always retain their embedded orientation.
+        if argc >= 4 && truthy(es, arg(es, ab, argc, 3)) { es.imgs[img].orientation = 1; }
         es.imgs[img].owner = l;
         el_push(es, l, v_int(img)); el_push(es, l, v_int(es.imgs[img].w)); el_push(es, l, v_int(es.imgs[img].h));
+        if es.imgs[img].orientation != 1 { el_push(es, l, v_int(es.imgs[img].orientation)); }
         return v_obj(l), true;
     }
     if id == 1475 { // showImage(element, image, frag?)

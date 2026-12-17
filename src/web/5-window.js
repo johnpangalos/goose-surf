@@ -1345,8 +1345,10 @@ const loadImage = (url, cb, mode = 'no-cors') => {
       if (current) imageLoads.delete(key);
     }
     else {
-      const image = r.image || $.decodeImage(r.body || '', -1);
-      r = load.result = { status: r.status, mime:r.mime, width: r.width, height: r.height, image, body: image ? '' : r.body };
+      const clean = u => u.startsWith('data:') || new URL(u).origin === K.originHere();
+      const opaque = mode === 'no-cors' && (!clean(url) || !clean(r.url || url));
+      const image = r.image || $.decodeImage(r.body || '', -1, false, opaque);
+      r = load.result = { opaque, status: r.status, mime:r.mime, width: r.width, height: r.height, image, body: image ? '' : r.body };
       if (current && K.cacheDisabled) imageLoads.delete(key);
       if (current && !K.cacheDisabled) {
         const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);

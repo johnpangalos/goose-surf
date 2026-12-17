@@ -1269,6 +1269,37 @@ fn indent_flags(v: CVal) -> i32 {
     if v.k == CV_CALC { return (v.b as! i32) & 6; }
     return 0;
 }
+// object-view-box accepts the three rectangular basic shapes. Reject
+// malformed declarations here so they cannot displace an earlier crop.
+fn css_view_box_ok(es: Es&, t: VTok) -> bool {
+    if t.t == VT_IDENT { return t.s == W_NONE; }
+    if t.t != VT_FUNC { return false; }
+    let rect = str_eq_ascii(es, t.s, "rect");
+    let xywh = str_eq_ascii(es, t.s, "xywh");
+    if !rect && !xywh && t.s != W_INSET { return false; }
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    var part: i64 = 0;
+    var count: i64 = 0;
+    var ok = true;
+    for i in mark..es.vt.len {
+        let v = es.vt[i];
+        if part == 0 && v.t == VT_IDENT && str_eq_ascii(es, v.s, "round") {
+            if count == 0 || count != 4 && (rect || xywh) { ok = false; break; }
+            part = 1; count = 0; continue;
+        }
+        if part == 1 && count > 0 && v.t == VT_CHAR && v.s == '/' { part = 2; count = 0; continue; }
+        count += 1;
+        if count > 4 { ok = false; break; }
+        if part == 0 && rect && v.t == VT_IDENT && v.s == W_AUTO { continue; }
+        if v.t == VT_NUM && v.a == 0.0 { continue; }
+        if v.t == VT_FUNC && css_is_math(es, v.s) && css_calc_dim_tok(es, v) == 1 { continue; }
+        if v.t != VT_DIM || !(v.s == U_PCT || css_len_unit(v.s)) ||
+           (part > 0 || xywh && count > 2) && v.a < 0.0 { ok = false; break; }
+    }
+    es.vt.resize(mark);
+    return ok && count > 0 && (part > 0 || count == 4 || t.s == W_INSET);
+}
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t = es.vt[m];
     if id == X_MAX_LINES && n == 2 {
@@ -1326,6 +1357,8 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         return;
     }
     if n == 1 && css_wide(es, t) { css_push(es, id, cv_kw(t.s), imp); return; }
+    if id == X_OBJECT_VIEW_BOX && (n != 1 || !css_view_box_ok(es, t)) { return; }
+    if id == X_IMAGE_ORIENTATION && (n != 1 || t.t != VT_IDENT || t.s != W_NONE && !str_eq_ascii(es, t.s, "from-image")) { return; }
     if id == X_OUTLINE_COLOR && n == 1 && t.t == VT_IDENT && t.s == W_AUTO { css_push(es, id, cv_kw(W_AUTO), imp); return; }
     let ty = es.css_types[id];
     if id == X_TEXT_DECORATION_LINE {

@@ -845,7 +845,7 @@ fn set_choice(es: Es&, t: VTok) -> VTok {
     es.vt.resize(mark);
     return best;
 }
-fn pic_of(es: Es&, t0: VTok, for_layout: bool = false) -> Pic {
+fn pic_of(es: Es&, t0: VTok, for_layout: bool = false, st: i64 = -1) -> Pic {
     var t = t0;
     if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set")) { t = set_choice(es, t); }
     if t.t == VT_FUNC && (is_gradient(es, t.s) || str_eq_ascii(es, t.s, "image")) { return Pic { k: 3 }; }
@@ -854,7 +854,11 @@ fn pic_of(es: Es&, t0: VTok, for_layout: bool = false) -> Pic {
     if for_layout { es.cssi[i].affects_layout = true; }
     let c = es.cssi[i];
     if c.how != 2 { return Pic { k: 0 }; }
-    if c.img >= 0 { return Pic { k: 1, img: c.img, w: es.imgs[c.img].w as f64, h: es.imgs[c.img].h as f64, r: (es.imgs[c.img].w as f64) / (es.imgs[c.img].h as f64) }; }
+    if c.img >= 0 {
+        let img = if st >= 0 && s_kw(es, st, X_IMAGE_ORIENTATION) == W_NONE { raw_image(es, c.img) } else { c.img };
+        let w = es.imgs[img].w as f64; let h = es.imgs[img].h as f64;
+        return Pic { k: 1, img: img, w: w, h: h, r: w / h };
+    }
     if c.node >= 0 { let w, h, r = svg_size(es, c.node); return Pic { k: 2, node: c.node, w: w, h: h, r: r }; }
     return Pic { k: 0 };
 }
@@ -1249,7 +1253,7 @@ recursive fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const S
     if es.vt.len == mark { return; }
     let tok = es.vt[mark];
     es.vt.resize(mark);
-    let pic = pic_of(es, tok);
+    let pic = pic_of(es, tok, false, st);
     if pic.k == 0 { return; }
     // where it goes
     var area = if b < 0 { r } else { box_part(es, b, r, named_box(es, st, org_, k)) };

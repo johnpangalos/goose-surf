@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { crc32, deflateSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -30,6 +31,44 @@ for (const [format,url] of [['PNG',png],['SVG',svg]]) {
     ['mixed calc offset','none','calc(50% + 6px) calc(25% - 2px)'],
   ]) cases.push([format+' '+label,fixture(url,fit,position,box)]);
 }
+// Distinct corners reveal a reflection, a wrong origin, or an accidental
+// second rotation even when the element's outer dimensions match.
+function quadrants(orientation) {
+  function chunk(name, data) {
+    const out = Buffer.alloc(data.length + 12);
+    out.writeUInt32BE(data.length);
+    out.write(name, 4);
+    data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, -4)), out.length - 4);
+    return out;
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(32, 0);
+  header.writeUInt32BE(16, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const exif = Buffer.from('4d4d002a00000008000101120003000000010000000000000000', 'hex');
+  exif.writeUInt16BE(orientation, 18);
+  const rows = Buffer.alloc(16 * 97);
+  const palette = [0x104080, 0xfc5430, 0x286a04, 0xffc248];
+  for (let y=0;y<16;y++) for (let x=0;x<32;x++) {
+    rows.writeUIntBE(palette[(y>=8 ? 2 : 0)+(x>=16 ? 1 : 0)], y*97+1+x*3, 3);
+  }
+  return 'data:image/png;base64,' + Buffer.concat([
+    Buffer.from('89504e470d0a1a0a','hex'), chunk('IHDR',header), chunk('eXIf',exif),
+    chunk('IDAT',deflateSync(rows)), chunk('IEND',Buffer.alloc(0)),
+  ]).toString('base64');
+}
+for (const o of [2, 5, 6, 8]) {
+  const box = 'width:auto;height:auto;object-view-box:inset(50% 0 0 0)';
+  cases.push(['crop after orientation '+o,fixture(quadrants(o),'fill','',box)]);
+}
+cases.push(['invalid crop keeps preceding declaration',fixture(quadrants(1),'fill','',
+  'width:auto;height:auto;object-view-box:xywh(16px 8px 16px 8px);object-view-box:circle(10px)')]);
+cases.push(['empty rect uses entire image',fixture(quadrants(1),'none','',
+  'width:auto;height:auto;object-view-box:rect(0 10px 0 auto)')]);
+cases.push(['view box with fixed size containment',fixture(quadrants(6),'fill','',
+  'width:auto;height:auto;contain:size;contain-intrinsic-size:16px 16px;object-view-box:inset(16px 0 0 0)')]);
 const expression = `(()=>{const e=document.getElementById('art'),r=e.getBoundingClientRect();
   return [r.x,r.y,r.width,r.height,e.naturalWidth,e.naturalHeight]})()`;
 const [packageDir, chromePath] = process.argv.slice(2);

@@ -19,6 +19,11 @@ const opaque = (prop, text) => make(CSSStyleValue, { text, prop });
 const image = (prop, text) => make(CSSImageValue, { text, prop });
 class CSSImageValue extends CSSStyleValue {}
 tag(CSSImageValue, 'CSSImageValue');
+K.cssImageURL = value => {
+  const d = ofKind(value, CSSImageValue);
+  if (!d || !/^url\(/i.test(d.text)) return;
+  try { return new URL(unquote(d.text.slice(4, -1).trim()), K.baseURL()).href; } catch {}
+};
 class CSSKeywordValue extends CSSStyleValue {
   constructor(v) { need(1, arguments, "'CSSKeywordValue'"); v = str(v); if (v === '') throw new TypeError("Failed to construct 'CSSKeywordValue': The input must not be empty."); return make(new.target, { v }); }
   get value() { return this[V].v; }

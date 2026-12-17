@@ -2447,7 +2447,10 @@ fn draw_replaced_image(es: Es&, b: i64) -> bool {
     let q = es.boxes[b];
     let shown = es.node_img.get(q.node);
     let drawing = es.node_svg.get(q.node);
-    if shown { draw_image(es, b, shown); }
+    if shown {
+        let img = if s_kw(es, q.st, X_IMAGE_ORIENTATION) == W_NONE { raw_image(es, shown) } else { shown };
+        draw_image(es, b, img);
+    }
     else if drawing { draw_drawing(es, b, drawing); }
     else if es.nodes[q.node].ns == 1 { svg_box_draw(es, b); }
     else if content_is_image(es, q.st) {
@@ -2457,6 +2460,27 @@ fn draw_replaced_image(es: Es&, b: i64) -> bool {
     } else { return false; }
     return true;
 }
+// Position the selected region, then map back to the full source. The
+// element's content box clips the result, so letterboxing can show pixels
+// outside the view box.
+fn object_area(es: Es&, st: i64, cw: f64, ch: f64, w: f64, h: f64, ratio: bool, sized: bool = true) -> Rect {
+    let view = if sized { object_view(es, st, w, h) } else { Rect { x: 0.0, y: 0.0, w: w, h: h } };
+    let fit = s_kw(es, st, X_OBJECT_FIT);
+    var tw = cw; var th = ch;
+    if fit == W_NONE { tw = view.w; th = view.h; }
+    else if ratio && (fit == W_CONTAIN || fit == W_COVER || fit == W_SCALE_DOWN) {
+        var k = min(cw / view.w, ch / view.h);
+        if fit == W_COVER { k = max(cw / view.w, ch / view.h); }
+        if fit == W_SCALE_DOWN { k = min(k, 1.0); }
+        tw = view.w * k; th = view.h * k;
+    }
+    let dx, dy = object_offset(es, st, cw - tw, ch - th);
+    if view.x == 0.0 && view.y == 0.0 && view.w == w && view.h == h {
+        return Rect { x: dx, y: dy, w: tw, h: th };
+    }
+    let sx = tw / view.w; let sy = th / view.h;
+    return Rect { x: dx - view.x * sx, y: dy - view.y * sy, w: w * sx, h: h * sy };
+}
 fn draw_image(es: Es&, b: i64, img: i64) {
     let q = es.boxes[b];
     let m = es.imgs[img];
@@ -2465,17 +2489,12 @@ fn draw_image(es: Es&, b: i64, img: i64) {
     let z = es.p_s;
     let outer = box_shape(es, b, q.ax, q.ay, q.w, q.h);
     let shape = shape_inset(outer, 0.0, r0((lb_bt(es, q) + lb_pt(es, q)) * z), r0((lb_br(es, q) + lb_pr(es, q)) * z), r0((lb_bb(es, q) + lb_pb(es, q)) * z), r0((lb_bl(es, q) + lb_pl(es, q)) * z));
-    var iw = m.w as f64; var ih = m.h as f64;
-    let fit = s_kw(es, q.st, X_OBJECT_FIT);
-    if fit == W_CONTAIN || fit == W_COVER || fit == W_SCALE_DOWN {
-        var k = min(cw / iw, ch / ih);
-        if fit == W_COVER { k = max(cw / iw, ch / ih); }
-        if fit == W_SCALE_DOWN { k = min(k, 1.0); }
-        iw = iw * k; ih = ih * k;
-    } else if fit != W_NONE { iw = cw; ih = ch; }
-    let dx, dy = object_offset(es, q.st, cw - iw, ch - ih);
-    let ox = q.ax + lb_bl(es, q) + lb_pl(es, q) + dx; let oy = q.ay + lb_bt(es, q) + lb_pt(es, q) + dy;
-    draw_pixels(es, img, shape, r0(dev_x(es, ox)), r0(dev_y(es, oy)), r0(dev_x(es, ox + iw)), r0(dev_y(es, oy + ih)), 1.0);
+    let area = object_area(es, q.st, cw, ch, m.w as f64, m.h as f64, true);
+    let ox = q.ax + lb_bl(es, q) + lb_pl(es, q) + area.x;
+    let oy = q.ay + lb_bt(es, q) + lb_pt(es, q) + area.y;
+    let iw = area.w; let ih = area.h;
+    let near = s_says(es, q.st, X_IMAGE_RENDERING, "pixelated") || s_says(es, q.st, X_IMAGE_RENDERING, "crisp-edges");
+    draw_pixels(es, img, shape, r0(dev_x(es, ox)), r0(dev_y(es, oy)), r0(dev_x(es, ox + iw)), r0(dev_y(es, oy + ih)), 1.0, near);
 }
 // Draw an SVG image in a replaced element's content box.
 fn draw_drawing(es: Es&, b: i64, n: i64) {
@@ -2489,19 +2508,12 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     var w = iw; var h = ih;
     if w <= 0.0 { w = 300.0; if r > 0.0 && h > 0.0 { w = h * r; } }
     if h <= 0.0 { h = 150.0; if r > 0.0 { h = w / r; } }
-    var tw = cw; var th = ch;
-    let fit = s_kw(es, q.st, X_OBJECT_FIT);
-    if fit == W_NONE { tw = w; th = h; }
-    else if r > 0.0 && (fit == W_CONTAIN || fit == W_COVER || fit == W_SCALE_DOWN) {
-        var k = min(cw / w, ch / h);
-        if fit == W_COVER { k = max(cw / w, ch / h); }
-        if fit == W_SCALE_DOWN { k = min(k, 1.0); }
-        tw = w * k; th = h * k;
-    }
+    let area = object_area(es, q.st, cw, ch, w, h, r > 0.0, iw > 0.0 && ih > 0.0);
+    let tw = area.w; let th = area.h;
     let pw = max(1, r0(tw * es.p_s) as! i64); let ph = max(1, r0(th * es.p_s) as! i64);
     if pw > 4000 || ph > 4000 { es.svg_view_node = prev_view; return; }
     set_clip(es, q.iclip);
-    let dx, dy = object_offset(es, q.st, cw - tw, ch - th);
+    let dx = area.x; let dy = area.y;
     let x = q.ax + lb_bl(es, q) + lb_pl(es, q); let y = q.ay + lb_bt(es, q) + lb_pt(es, q);
     let x0 = max(es.cx0, r0(dev_x(es, x)) as! i64);
     let y0 = max(es.cy0, r0(dev_y(es, y)) as! i64);
@@ -2514,7 +2526,7 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     set_clip(es, q.clip);
 }
 // Draw image m stretched over device pixels (x0, y0)..(x1, y1), inside a shape.
-fn draw_pixels(es: Es&, img: i64, shape: const Shape&, x0: f64, y0: f64, x1: f64, y1: f64, alpha: f64) {
+fn draw_pixels(es: Es&, img: i64, shape: const Shape&, x0: f64, y0: f64, x1: f64, y1: f64, alpha: f64, near: bool) {
     if x1 <= x0 || y1 <= y0 { return; }
     let m = es.imgs[img];
     let kx = (m.w as f64) / (x1 - x0); let ky = (m.h as f64) / (y1 - y0);
@@ -2522,7 +2534,7 @@ fn draw_pixels(es: Es&, img: i64, shape: const Shape&, x0: f64, y0: f64, x1: f64
     let px1 = min(es.cx1, ceil_f(min(shape.x1, x1)) as! i64); let py1 = min(es.cy1, ceil_f(min(shape.y1, y1)) as! i64);
     let round = is_round(shape);
     if es.record_spans {
-        if round || es.cm_on || alpha != 1.0 { es.span_failed = true; return; }
+        if round || es.cm_on || alpha != 1.0 || near && (kx != 1.0 || ky != 1.0) { es.span_failed = true; return; }
         span_image(es, InkRect { x: px0, y: py0, end: px1, bottom: py1 }, img, x0, y0, kx, ky);
         return;
     }
@@ -2603,6 +2615,14 @@ fn draw_pixels(es: Es&, img: i64, shape: const Shape&, x0: f64, y0: f64, x1: f64
             }
             return;
         }
+    }
+    if near && kx <= 1.0 && ky <= 1.0 {
+        for y in py0..py1 { for x in px0..px1 {
+            let px = (x as f64) + 0.5; let py = (y as f64) + 0.5;
+            let color, a = img_at(es, m, (px - x0) * kx, (py - y0) * ky, kx, ky, true);
+            if a > 0.0 { blend(es, x, y, color, alpha * a * (if round { shape_cov(shape, px, py) } else { 1.0 })); }
+        } }
+        return;
     }
     for y in py0..py1 { for x in px0..px1 {
         let color, a = pixel_sample(es, m, ((x as f64) - x0) * kx, ((y as f64) - y0) * ky, kx, ky);

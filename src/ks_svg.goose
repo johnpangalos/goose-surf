@@ -1214,10 +1214,16 @@ fn svg_image_used(es: Es&, n: i64, iw: f64, ih: f64, ratio: f64) -> f64, f64 {
     if h < 0.0 { h = if ratio > 0.0 { w / ratio } else if ih > 0.0 { ih } else { 150.0 }; }
     return w, h;
 }
+fn svg_oriented_image(es: Es&, n: i64, img: i64) -> i64 {
+    let st = es.nodes[n].style;
+    if st >= 0 && s_kw(es, st, X_IMAGE_ORIENTATION) == W_NONE { return raw_image(es, img); }
+    return img;
+}
 fn svg_graphic_size(es: Es&, n: i64) -> f64, f64 {
     if svg_is(es, n, "image") {
-        let img = es.node_img.get(n);
-        if img {
+        let shown = es.node_img.get(n);
+        if shown {
+            let img = svg_oriented_image(es, n, shown);
             let w = es.imgs[img].w as f64; let h = es.imgs[img].h as f64;
             if w > 0.0 && h > 0.0 { return svg_image_used(es, n, w, h, w / h); }
         }
@@ -1290,6 +1296,7 @@ recursive fn svg_image(es: Es&, n: i64, depth: i64) {
         return;
     }
     if img < 0 { return; }
+    img = svg_oriented_image(es, n, img);
     let m = es.imgs[img];
     let x = svg_len(es, n, "x", es.svg_w, 0.0); let y = svg_len(es, n, "y", es.svg_h, 0.0);
     let w, h = svg_image_used(es, n, m.w as f64, m.h as f64, (m.w as f64) / (m.h as f64));

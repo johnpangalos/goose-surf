@@ -606,6 +606,14 @@ class OffscreenCanvas extends EventTarget {
 onHandlers(OffscreenCanvas.prototype, ['contextlost', 'contextrestored']);
 tag(OffscreenCanvas, 'OffscreenCanvas');
 
+const rasterSource = (canvas, id, pixels, w, h, clean) => {
+  const o = pixels?.[3];
+  if (o && clean && canvas instanceof HTMLElement && G.getComputedStyle(canvas).imageOrientation === 'none') {
+    id = $.rawImage(id);
+    if (o >= 5) [w, h] = [h, w];
+  }
+  return { id, pixels, w, h, clean };
+};
 // What an image source shows: {id, w, h, clean}; null when it is not there yet.
 const sourceOf = (image, what, canvas) => {
   if (image?.[MEDIA_DATA]?.name === 'VideoFrame') {
@@ -620,7 +628,7 @@ const sourceOf = (image, what, canvas) => {
     if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     let clean = i.cors || /^data:/.test(i.url);
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
-    return { id: i.image, pixels: i.pixels, w: i.w, h: i.h, clean };
+    return rasterSource(canvas, i.image, i.pixels, i.w, i.h, clean);
   }
   if ((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || image instanceof OffscreenCanvas) {
     const c = image instanceof OffscreenCanvas ? image[CV] : canvasOf(image);
@@ -637,13 +645,20 @@ const sourceOf = (image, what, canvas) => {
     if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     let clean = i.cors || /^data:/.test(i.url);
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
-    return { id: i.image, pixels: i.pixels, w: i.w, h: i.h, clean };
+    return rasterSource(canvas, i.image, i.pixels, i.w, i.h, clean);
   }
   if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) {
     const s = image[MOVIE];
     if (!s?.movie || !s.pixels || s.ready < 2) return null;
     return {id:s.pixels[0], pixels:s.pixels, w:s.movie.w, h:s.movie.h, clean:s.clean,
       timestamp:Math.round(s.movie.times[s.index]*1e6)};
+  }
+  const url = K.cssImageURL?.(image);
+  if (url) {
+    const r = imageLoads.get('no-cors\0' + url)?.result;
+    if (!r?.image) return null;
+    const [id, w, h] = r.image;
+    return rasterSource(canvas, id, r.image, w, h, !r.opaque);
   }
   throw new TypeError(`${what}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`);
 };
@@ -731,7 +746,7 @@ const paintFor = (c, style, m = c.s.m) => {
   const s = c.s, head = kind => [kind, s.alpha, ops.indexOf(s.op), 0];
   if (Array.isArray(style)) return [[...head(0), ...UNIT, Math.min(1, style[0] / 255), Math.min(1, style[1] / 255), Math.min(1, style[2] / 255), style[3]], []];
   const p = style[PAINT];
-  if (p.source) {
+  if (p.source !== undefined) {
     const u = undo(times(m, p.m));
     return u && [[...head(4), ...u, p.source, p.x, p.y, s.smooth ? 1 : 0, 0, 0, 0, 0, 0], []];
   }
@@ -981,7 +996,7 @@ const methods = {
   createConicGradient(startAngle, x, y) { need(3, arguments, "'createConicGradient' on 'CanvasRenderingContext2D'"); return gradient(3, gradientNumbers('createConicGradient', [startAngle, x, y])); },
   createPattern(image, repetition) {
     need(2, arguments, "'createPattern' on 'CanvasRenderingContext2D'");
-    const what = "Failed to execute 'createPattern' on 'CanvasRenderingContext2D'", s = sourceOf(image, what);
+    const what = "Failed to execute 'createPattern' on 'CanvasRenderingContext2D'", s = sourceOf(image, what, ctxOf(this).owner);
     const r = repetition === null ? '' : str(repetition);
     if (!['', 'repeat', 'repeat-x', 'repeat-y', 'no-repeat'].includes(r)) fail('SyntaxError', `${what}: The provided type ('${r}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`);
     if (!s) return null;

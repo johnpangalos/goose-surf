@@ -813,6 +813,7 @@ struct CssImg { used: bool = true, affects_layout: bool = false, next: i64 = -1,
 struct DItem { k: u8, box: i32, f: i32 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img {
+    orientation: i64 = 1, raw: i64 = -1,
     w: i64, h: i64, at: i64, room: i64, owner: i64 = -1,
     serial: i64 = 0, written: i64 = 0, dirty_start: i64 = 0, dirty_end: i64 = 0,
 }

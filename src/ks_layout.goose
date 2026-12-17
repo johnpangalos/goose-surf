@@ -7,6 +7,7 @@ import ks_css;
 import ks_web;
 import ks_grid;
 import ks_place;
+import ks_draw;
 import ks_bidi;
 import ks_container;
 import ks_columns;
@@ -725,7 +726,7 @@ fn content_picture(es: Es&, st: i64) -> Pic {
     let s = es.strs[cv.s];
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
-    let pic = if es.vt.len > mark { pic_of(es, es.vt[mark]) } else { Pic { k: 0 } };
+    let pic = if es.vt.len > mark { pic_of(es, es.vt[mark], false, st) } else { Pic { k: 0 } };
     es.vt.resize(mark);
     return pic;
 }
@@ -1057,7 +1058,7 @@ fn marker_picture(es: Es&, st: i64, ms: i64) -> Pic, VTok, f64, f64 {
         css_tokens(es, s.start, s.start + s.len);
     }
     let tok = if es.vt.len > at { es.vt[at] } else { VTok { t: 0 } };
-    let pic = pic_of(es, tok, true);
+    let pic = pic_of(es, tok, true, ms);
     es.vt.resize(at);
     if pic.k == 0 { return pic, tok, 0.0, 0.0; }
     let dot = floor(face_asc(es, style_face(es, ms), s_fs(es, ms)) / 2.0);
@@ -1845,6 +1846,40 @@ fn contained_length(es: Es&, b: i64, down: bool) -> f64 {
     let length, _auto = intrinsic_override(es, st, down != (es.axis_box >= 0), is_block);
     return length;
 }
+// A view box changes intrinsic dimensions before object-fit. Resolve lengths
+// in the source coordinate system, independent of page zoom. Empty view
+// boxes leave the natural dimensions alone.
+fn object_view(es: Es&, st: i64, w: f64, h: f64) -> Rect {
+    let source = Rect { x: 0.0, y: 0.0, w: w, h: h };
+    let v = sv(es, st, X_OBJECT_VIEW_BOX);
+    if v.k != CV_STR || w <= 0.0 || h <= 0.0 { return source; }
+    let mark = es.vt.len;
+    let s = es.strs[v.s];
+    css_tokens(es, s.start, s.start + s.len);
+    if es.vt.len != mark + 1 || es.vt[mark].t != VT_FUNC { es.vt.resize(mark); return source; }
+    let t = es.vt[mark];
+    es.vt.resize(mark);
+    css_tokens(es, t.lo, t.hi);
+    let saved = es.cx_st; let lh = es.cx_lh; let zoom = es.cx_zoom;
+    es.cx_st = st; es.cx_lh = st; es.cx_zoom = 1.0;
+    let fs = s_fs(es, st) / st_zoom(es, st);
+    let edge, found = basic_contour(es, t, source, fs, mark, es.vt.len);
+    es.cx_st = saved; es.cx_lh = lh; es.cx_zoom = zoom;
+    es.vt.resize(mark);
+    if !found || edge.x1 - edge.x0 < 1.0e-9 || edge.y1 - edge.y0 < 1.0e-9 { return source; }
+    return Rect { x: edge.x0, y: edge.y0, w: edge.x1 - edge.x0, h: edge.y1 - edge.y0 };
+}
+fn natural_image(es: Es&, n: i64, st: i64, size: ImageSize) -> f64, f64 {
+    // An SVG with no intrinsic dimensions has no box to crop.
+    if size.flags == 0 { return size.w, size.h; }
+    var w = size.w; var h = size.h;
+    if s_kw(es, st, X_IMAGE_ORIENTATION) == W_NONE {
+        let img = es.node_img.get(n);
+        if img && es.imgs[img].orientation >= 5 { w = size.h; h = size.w; }
+    }
+    let view = object_view(es, st, w, h);
+    return view.w, view.h;
+}
 // Natural size of a replaced element or control (content box).
 fn natural_size(es: Es&, b: i64) -> f64, f64 {
     let w, h = physical_size(es, b);
@@ -1884,7 +1919,10 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     }
     if x.ctl == CT_IMG {
         let hit = es.img_size.get(n);
-        if hit { let size: ImageSize = hit; return size.w, size.h; }
+        if hit {
+            let size: ImageSize = hit;
+            return natural_image(es, n, x.st, size);
+        }
         let alt = attr_get(es, n, atom(es, "alt"));
         if es.nodes[n].name == A_INPUT_TAG {
             let face = style_face(es, x.st);
@@ -1939,11 +1977,15 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if r > 0.0 { return 300.0, 300.0 / r; }
     }
     if es.nodes[n].ns == 0 && es.nodes[n].name == A_CANVAS {
-        return html_dimension(es, n, A_WIDTH, 300), html_dimension(es, n, A_HEIGHT, 150);
+        let view = object_view(es, x.st, html_dimension(es, n, A_WIDTH, 300), html_dimension(es, n, A_HEIGHT, 150));
+        return view.w, view.h;
     }
     if es.nodes[n].ns == 0 && (es.nodes[n].name == A_EMBED || es.nodes[n].name == A_VIDEO) {
         let hit = es.img_size.get(n);
-        if hit { let size: ImageSize = hit; return size.w, size.h; }
+        if hit {
+            let size: ImageSize = hit;
+            return natural_image(es, n, x.st, size);
+        }
     }
     if content_is_image(es, es.boxes[b].st) {
         let pic = content_picture(es, es.boxes[b].st);
@@ -2091,6 +2133,7 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
         css_tokens(es, s.start, s.start + s.len);
         var a = 0.0;
         var d = 1.0;
+        var auto_ratio = false;
         var k: i64 = 0;
         // A ratio component can be any number-valued math expression.
         // Resolve numerator and denominator separately, including functions
@@ -2098,12 +2141,20 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
         let end = es.vt.len;
         for i in mark..end {
             let t = es.vt[i];
+            if t.t == VT_IDENT && t.s == W_AUTO { auto_ratio = true; }
             if t.t != VT_NUM && (t.t != VT_FUNC || !css_is_math(es, t.s)) { continue; }
             let number = if t.t == VT_NUM { t.a } else { css_calc_tok(es, t, s_fs(es, st), 0.0) };
             if k == 0 { a = number; } else if k == 1 { d = number; }
             k += 1;
         }
         es.vt.resize(mark);
+        // A canvas's width and height hint supplies an auto fallback.
+        // Its cropped bitmap still has a preferred ratio of its own.
+        if auto_ratio && sv(es, st, X_OBJECT_VIEW_BOX).k == CV_STR && es.boxes[b].kind == BX_REPL &&
+            es.nodes[es.boxes[b].node].name == A_CANVAS && sizeless(es, b) == 0 {
+            let w, h = physical_size(es, b);
+            if w > 0.0 && h > 0.0 { return w / h; }
+        }
         if a > 0.0 && d > 0.0 { return a / d; }
     }
     if es.boxes[b].kind == BX_REPL && (es.boxes[b].ctl == CT_IMG || es.boxes[b].ctl == CT_OTHER) {
@@ -2126,7 +2177,13 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
         }
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS { return 0.0; }
         let img = image_size(es, b);
-        if img.flags >= 0 { return img.ratio; }
+        if img.flags >= 0 {
+            if img.flags > 0 && sv(es, st, X_OBJECT_VIEW_BOX).k == CV_STR {
+                let view = object_view(es, st, img.w, img.h);
+                if view.h > 0.0 { return view.w / view.h; }
+            }
+            return img.ratio;
+        }
         let w, h = physical_size(es, b);
         if w > 0.0 && h > 0.0 { return w / h; }
     }
@@ -5651,7 +5708,9 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
         // A sideways line uses the alphabetic baseline. Without one,
         // align the atom at its under margin. Upright runs use a central
         // baseline. In vertical-lr a saved baseline starts at the left.
-        if b1 < 0.0 {
+        // An inline block with clipped overflow synthesizes its own
+        // baseline, even if its contents established a line baseline.
+        if b1 < 0.0 || scrolls && kind == BX_BLOCK {
             if !es.axis_sideways && text_orientation(es, st) >= 0 { up = full / 2.0 + (asc - desc) / 2.0; }
         }
         else {
