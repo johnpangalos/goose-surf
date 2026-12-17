@@ -183,9 +183,30 @@ for (const axis of ['column', 'row']) {
   }
 }
 
+// Some collapsed lanes don't move any visible box. Check the resolved
+// track list too, including when no item needs automatic placement.
+for (const axis of ['column', 'row']) {
+  const prop = 'grid-template-' + axis + 's';
+  for (const [display, direction] of [['grid', ''], ['grid-lanes', ''], ['grid-lanes', 'track-reverse']]) {
+    for (const pattern of ['10px', '10px 10px', '10px 10px 10px']) {
+      for (const pos of ['', '2', 'auto', 'span 2', '-2', 'auto,4']) {
+        const items = pos && pos.split(',').map(p => `<i style="grid-${axis}:${p}"></i>`).join('');
+        cases.push([`${display} ${axis} ${direction} auto-fit(${pattern}) ${pos || 'empty'}`, `<!doctype html><style>
+          main {display:${display}; width:120px; height:120px; grid-lanes-direction:${axis} ${direction};
+            ${prop}:repeat(auto-fit, ${pattern})}
+          i {display:block; width:8px; height:8px; background:green}
+        </style><main data-tracks="${prop}">${items}</main>`]);
+      }
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   const r = el.getBoundingClientRect();
-  return [r.x, r.y, r.width, r.height];
+  const box = [r.x, r.y, r.width, r.height];
+  const prop = el.getAttribute('data-tracks');
+  if (prop) box.push(getComputedStyle(el).getPropertyValue(prop));
+  return box;
 })`;
 const failures = [];
 let pixels = 0;

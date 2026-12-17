@@ -549,8 +549,8 @@ fn lane_fit(es: const Es&, first: i64, lanes: bool) -> i64, i64 {
 // Place lane items in document order. Record the next free stack
 // level for each lane so that a later span cannot backfill a hole
 // underneath a previous span. The normal Grid cursor scans whole rows.
-fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end: i64, reverse: bool) {
-    if count <= 0 { return; }
+fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end: i64, repeats: i64, reverse: bool) -> i64, i64 {
+    if count <= 0 { return 0, 0; }
     let mark = es.grid_lines.len;
     for k in count { es.grid_lines.push(0.0); }
     // Before placement auto-fit reserves the sum of automatic spans.
@@ -562,10 +562,12 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
         let span = if rows { g.rs } else { g.cs };
         if pos < 0 { budget += span; }
     }
-    for k in fit..fit_end {
-        let rank = if reverse { count - 1 - k } else { k };
-        if rank >= budget { es.grid_lines[mark + k] = -1.0; }
-    }
+    // With automatic items, the collapse window has one slot per
+    // repetition in template order. Track reversal changes the cursor
+    // only. Without automatic items, check every repeated track.
+    let first = max(fit, budget);
+    let end = if budget > 0 { min(fit_end, fit + repeats) } else { fit_end };
+    for k in first..end { es.grid_lines[mark + k] = -1.0; }
     for i in gm..es.gi.len {
         let g = es.gi[i];
         let pos = if rows { g.r } else { g.c };
@@ -602,6 +604,7 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
         if pos < 0 { cursor = if reverse { count - start } else { start + span }; }
     }
     es.grid_lines.resize(mark);
+    return first, end;
 }
 // A grid laid out on es.gt (columns, then rows) and es.gi, with the lines'
 // names in es.gn: how many columns and rows, how many of them come before the
@@ -749,12 +752,17 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
     if gm < es.gi.len {
         if by_col { nr = max(nr, 1); } else { nc = max(nc, 1); }
     }
+    var lane_first = 0;
+    var lane_end = 0;
     if stack {
         let before = if by_col { s.orw } else { s.oc };
         let count = if by_col { nr } else { nc };
         let fit = if by_col { row_fit } else { col_fit };
         let fit_end = if by_col { row_end } else { col_end };
-        grid_place_lanes(es, gm, by_col, count, min(count, before + fit), min(count, before + fit_end), track_reverse);
+        let first, end = grid_place_lanes(es, gm, by_col, count, min(count, before + fit),
+            min(count, before + fit_end), if by_col { s.ar } else { s.ac }, track_reverse);
+        lane_first = first;
+        lane_end = end;
     }
     // items locked to a major line
     for i in gm..es.gi.len {
@@ -819,9 +827,24 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
     s.nr = nr;
     grid_tracks(es, b, false, cw, s.ac, s.oc, nc);
     grid_tracks(es, b, true, ch, s.ar, s.orw, nr);
-    // auto-fit tracks with nothing in them collapse
-    for i in nc { if es.gt[s.t0 + i].afit { var used = false; for j in gm..es.gi.len { let g = es.gi[j]; if i >= g.c && i < g.c + g.cs { used = true; } } if !used { track_collapse(es, s.t0 + i); } } }
-    for i in nr { if es.gt[s.t0 + nc + i].afit { var used = false; for j in gm..es.gi.len { let g = es.gi[j]; if i >= g.r && i < g.r + g.rs { used = true; } } if !used { track_collapse(es, s.t0 + nc + i); } } }
+    // Use the same collapse window after sizing the track list.
+    for rows in [false, true] {
+        let lanes_axis = stack && rows == by_col;
+        let base = s.t0 + (if rows { nc } else { 0 });
+        let first = if lanes_axis { lane_first } else { 0 };
+        let end = if lanes_axis { lane_end } else if rows { nr } else { nc };
+        for i in first..end {
+            if !es.gt[base + i].afit { continue; }
+            var used = false;
+            for j in gm..es.gi.len {
+                let g = es.gi[j];
+                let pos = if rows { g.r } else { g.c };
+                let span = if rows { g.rs } else { g.cs };
+                if i >= pos && i < pos + span { used = true; break; }
+            }
+            if !used { track_collapse(es, base + i); }
+        }
+    }
     return s;
 }
 fn is_subgrid_kw(es: const Es&, st: i64, p: i64) -> bool {
