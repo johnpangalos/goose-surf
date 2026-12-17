@@ -1725,6 +1725,12 @@ pass. Worker assignment can change which fonts are already cached.
 The four [HTTP cache failures](https://github.com/mewhhaha/goose-surf/issues/30)
 were the partial response and POST/PATCH cases in windows and workers.
 
+The [HTTP cache follow-up](docs/issue-review.md#http-cache-and-reloads)
+at `b2c8b3b` cleared three native timeouts and verified 100 conditional
+reloads. Both hosts agree on all 32 HTTP files from #30. The same four
+files still fail. [#109](https://github.com/mewhhaha/goose-surf/issues/109)
+tracks sharing Cache API entries across documents and workers.
+
 | WPT directory | Goose `d822f09` | Goose `02e245b` | Chromium 159 |
 | --- | ---: | ---: | ---: |
 | `/css/css-fonts/` | 127/127 | 127/127 | 112/127 |
@@ -3633,8 +3639,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `136b723` the scripted 500-row page took **24.06 ms** and
-**24.47 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **19 of 24 local tasks** and used the least
+At `b2c8b3b` the scripted 500-row page took **13.75 ms** and
+**24.56 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -4060,13 +4066,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `136b723` was measured on 2026-12-17.
+Goose Surf `b2c8b3b` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 11.0 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 3.1 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 171 | 54.37 | 33.59 ms | 7.98 ms | 31.59 MiB |
+| Goose Surf | 179 | 60.06 | 18.32 ms | 3.95 ms | 29.57 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4102,7 +4108,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `136b723` includes the engine, native host,
+for each browser. Goose Surf `b2c8b3b` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.

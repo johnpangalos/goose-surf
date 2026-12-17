@@ -32,6 +32,66 @@ Each link below opens the issue comment with the evidence used to close it.
 - Embedded images · [#108](https://github.com/mewhhaha/goose-surf/issues/108#issuecomment-7809362064)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
 
+### HTTP cache and reloads
+
+For [#30](https://github.com/mewhhaha/goose-surf/issues/30), both Goose hosts
+passed all **29** Playwright `page-network-request.spec.ts` tests, including
+the original reload failure. The [wire and lifetime test](../test/cache-lifetime.mjs)
+also passed on both hosts and Chromium 159. Each sent 100 conditional
+requests after the first page load. Every 304 delivered an effective 200
+with the original title and body headers and the latest visit count.
+The fresh subresource took one server request across all reloads.
+
+| [Original WPT cases](http-cache.tsv) | Pass | Fail | Timeout | Unrun |
+| --- | ---: | ---: | ---: | ---: |
+| Native at `136b723` | 27 | 2 | 3 | 2 |
+| Native at `b2c8b3b` | 28 | 4 | 0 | 2 |
+| Node | 30 | 4 | 0 | 0 |
+| Chromium 159 | 21 | 13 | 0 | 0 |
+
+The three timeouts repeated with one worker. The native host delivered
+the first 206 body but stalled on the next range request. Its byte buffer
+lacked the slice operation for cached ranges and the allocation operation
+for empty 504 responses. With both implemented, native agrees with Node
+on all 32 HTTP files. Native omitted two HTTPS abort tests. Both passed
+on Node. The loopback test also checks that a stored request stays usable
+after abort, clearing leaves script-managed responses intact, bypass
+visits the server twice and closing the context discards its HTTP cache.
+
+The [separate Cache API check](https://github.com/mewhhaha/goose-surf/issues/109)
+found a lifetime gap. Only the original document read the value it wrote
+on Goose. Chromium also returned it after reload and in a second tab of
+the same origin. All three kept a new browser context empty.
+
+Four WPT files remain red on both hosts and Chromium. Each pair covers
+the same test in a document and a worker.
+
+- [POST and PATCH](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/fetch/http-cache/post-patch.any.js)
+  supply the cacheable body `abc`. On the following GET the
+  [helper](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/fetch/http-cache/http-cache.js#L193-L204)
+  requires the default UUID. Goose reused `abc`. In the loopback check
+  Goose made one request per method and Chromium made two.
+- The [partial response fixture](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/fetch/http-cache/partial.any.js#L187-L205)
+  asks for the last five bytes and returns the first five without
+  a validator. It expects a later full GET to request only `bytes=5-`.
+  Goose requests the whole representation. In a separate check the
+  resource changed between reads and all browsers returned the new
+  ten bytes intact. Goose also served a binary slice containing zero,
+  128 and 255 from a cached response with no second server visit.
+  Combining validated partial responses remains unsupported.
+
+| Browser tree PSS in KiB | Reload 20 | 40 | 60 | 80 | 100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 16,648 | 16,476 | 14,776 | 13,491 | 13,725 |
+| Node | 69,363 | 71,403 | 71,667 | 72,235 | 73,275 |
+
+These samples cover the whole process tree. Node grew by 3,912 KiB
+between the first and last samples. They do not isolate cache allocation.
+See [cache limits and lifetime](../CDP.md#screencast-behavior).
+Use column one of the TSV with the [WPT settings](#blob-urls-and-streams).
+Run `node test/cache-lifetime.mjs` with the same host selection or
+`--chromium` for the local server checks.
+
 ### Blob URLs and streams
 
 At [`16f9f19`](https://github.com/mewhhaha/goose-surf/commit/16f9f191d3df6ec2173b11aea5ee0c3dba174609),
