@@ -2804,6 +2804,62 @@ T.crossOriginIntersection = async ({page}) => {
   } finally { child.close(); }
 };
 
+// Three loopback origins exercise visibility propagation across two frame
+// boundaries without a test DNS server or a private certificate authority.
+T.nestedIntersectionVisibility = async ({page}) => {
+  const servers = [];
+  const serve = async html => {
+    const server = createServer((req, res) => {
+      res.setHeader('content-type', 'text/html');
+      res.end('<!doctype html><style>body{margin:0}iframe{display:block;border:0}</style>' + html);
+    });
+    await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    servers.push(server);
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  try {
+    const leaf = await serve(`<div style="width:60px;height:60px;background:green"></div>
+      <script>
+        new IntersectionObserver(entries => {
+          for (const e of entries) top.postMessage([e.rootBounds === null,
+            e.isIntersecting, e.isVisible, e.intersectionRect.height], '${base}');
+        }, {trackVisibility:true, delay:100}).observe(document.querySelector('div'));
+      </script>`);
+    const middle = await serve(`<iframe src="${leaf}/"></iframe>`);
+    await page.goto(base);
+    await page.setContent(`<!doctype html>
+      <style>body{margin:0;height:200vh}iframe{display:block;border:0}
+      aside{position:absolute;inset:0 auto auto 0;width:80px;height:80px;background:black}</style>
+      <script>window.samples = []; onmessage = e => { if (e.origin === '${leaf}') samples.push(e.data); };</script>
+      <iframe src="${middle}/"></iframe><aside hidden></aside>`);
+    for (const [i, state] of ['clear', 'opacity', 'clear', 'skew', 'clear', 'covered', 'clear', 'offscreen', 'clear'].entries()) {
+      await page.evaluate(state => {
+        const frame = document.querySelector('iframe');
+        frame.style.opacity = state === 'opacity' ? '0.9' : '';
+        frame.style.transform = state === 'skew' ? 'skewX(20deg)' : '';
+        document.querySelector('aside').hidden = state !== 'covered';
+        scrollTo(0, state === 'offscreen' ? 200 : 0);
+      }, state);
+      await page.waitForFunction(i => samples.length > i, i);
+      const onScreen = state !== 'offscreen';
+      assert.deepEqual(await page.evaluate(i => samples[i], i),
+        [true, onScreen, state === 'clear', onScreen ? 60 : 0], state);
+    }
+    // Let a full visibility delay elapse both at rest and after detach.
+    // Neither interval should produce a duplicate or a stale notification.
+    const counts = await page.evaluate(async () => {
+      const wait = () => new Promise(resolve => setTimeout(resolve, 150));
+      await wait();
+      const atRest = samples.length;
+      document.querySelector('iframe').remove();
+      scrollTo(0, 200);
+      await wait();
+      return [atRest, samples.length];
+    });
+    assert.deepEqual(counts, [9, 9]);
+  } finally { for (const server of servers) server.close(); }
+};
+
 T.observerRealms = async ({page}) => {
   const events = await page.evaluate(async () => {
     const frame = document.body.appendChild(document.createElement('iframe'));

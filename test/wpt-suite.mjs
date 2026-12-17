@@ -18,7 +18,13 @@ const wpt = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 const upstream = resolve(process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo');
 const manifestCheck = verifySuiteManifest('wpt', { upstream, checkout: wpt, strict: !!process.env.VERIFY_MANIFEST });
 const nativeHost = process.env.KS_HOST || null;
-const wptHost = process.env.WPT_HOST ?? (nativeHost ? '127.0.0.1' : 'web-platform.test');
+// Optional second measurement for fixtures using WPT's alternate site.
+// The native broker accepts both loopback names. Subdomains and HTTPS
+// still have the same restrictions as in the default run.
+const loopbackSites = process.env.WPT_LOOPBACK_SITES === '1';
+const wptHost = process.env.WPT_HOST ?? (loopbackSites ? 'localhost' : nativeHost ? '127.0.0.1' : 'web-platform.test');
+if (loopbackSites && (!nativeHost || wptHost !== 'localhost'))
+  throw new Error('WPT_LOOPBACK_SITES requires KS_HOST and WPT_HOST=localhost or unset');
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const here = name => fileURLToPath(new URL(name, import.meta.url));
 const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
@@ -148,8 +154,11 @@ const lock = await reserveServer();
 let server;
 try {
   const up = () => fetch('http://127.0.0.1:8000/resources/testharness.js').then(r => r.ok, () => false);
-  if (!(await up())) {
-    writeFileSync(join(out, 'config.json'), JSON.stringify({ check_subdomains: false, server_host: '127.0.0.1', bind_address: true, ports: { http: [8000, 8001], https: [8443, 8444], ws: [8002], wss: [8445] } }));
+  const running = await up();
+  if (running && loopbackSites) throw new Error('WPT_LOOPBACK_SITES needs its own WPT server on port 8000');
+  if (!running) {
+    const sites = loopbackSites ? { browser_host: wptHost, alternate_hosts: { alt: '127.0.0.1' } } : {};
+    writeFileSync(join(out, 'config.json'), JSON.stringify({ ...sites, check_subdomains: false, server_host: '127.0.0.1', bind_address: true, ports: { http: [8000, 8001], https: [8443, 8444], ws: [8002], wss: [8445] } }));
     server = spawn('python3', ['wpt', 'serve', '--config', join(out, 'config.json'), '--no-h2'], { cwd: wpt, stdio: 'ignore', detached: true });
     for (let i = 0; i < 300 && !(await up()); i++) await delay(200);
   }
@@ -215,6 +224,7 @@ if (process.env.SUMMARY) {
     once: Boolean(process.env.ONCE),
     freshContext: flag('--fresh-context'),
     wptHost,
+    ...(loopbackSites ? { alternateHost: '127.0.0.1' } : {}),
     ...(nativeHost ? {
       nativeLimitations: {
         skippedHttpsCount: spread.filter(t => t.includes('.https.')).length,
