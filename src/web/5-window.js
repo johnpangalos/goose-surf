@@ -1328,14 +1328,26 @@ K.clearImageCache = disabled => {
   imageLoads.clear();
   for (const cache of [imageCache, inlineCache]) cache.queue.length = cache.bytes = 0;
 };
-const loadImage = (url, cb, mode = 'no-cors') => {
-  const key = mode + '\0' + url;
+// Keep pending requests and completed images separate when their
+// credentials, referrer policy or integrity checks differ.
+const imageLoadKey = (url, opts) => opts
+  ? JSON.stringify([url, opts.mode, opts.credentials, opts.policy, opts.integrity])
+  : 'no-cors\0' + url;
+const imageOptions = n => {
+  const co = $.attr(n, 'crossorigin'), policy = $.attr(n, 'referrerpolicy');
+  if (co === null && !policy) return;
+  return {mode: co === null ? 'no-cors' : 'cors',
+    credentials: co === null || lc(co) === 'use-credentials' ? 'include' : 'same-origin',
+    policy: policy ? lc(policy) : undefined};
+};
+const loadImage = (url, cb, options) => {
+  const key = imageLoadKey(url, options);
   const l = imageLoads.get(key);
   if (l && l.result) { Promise.resolve().then(() => cb(l.result)); return; }
   if (l) { l.waiting.push(cb); return; }
   const load = { result: null, waiting: [cb] };
   imageLoads.set(key, load);
-  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null, mode }, r => {
+  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null, mode: 'no-cors', ...options }, r => {
     const waiting = load.waiting;
     load.waiting = null;
     // Clearing the cache during a request must neither silence its
@@ -1346,7 +1358,7 @@ const loadImage = (url, cb, mode = 'no-cors') => {
     }
     else {
       const clean = u => u.startsWith('data:') || new URL(u).origin === K.originHere();
-      const opaque = mode === 'no-cors' && (!clean(url) || !clean(r.url || url));
+      const opaque = options?.mode !== 'cors' && (!clean(url) || !clean(r.url || url));
       const image = r.image || $.decodeImage(r.body || '', -1, false, opaque);
       r = load.result = { opaque, status: r.status, mime:r.mime, width: r.width, height: r.height, image, body: image ? '' : r.body };
       if (current && K.cacheDisabled) imageLoads.delete(key);
@@ -1413,7 +1425,15 @@ K.cssPending = 0;
 K.cssImages = (now, print) => {
   K.fontsNow(now);
   for (const [i, raw] of $.imageWants(print)) {
-    const u = unquote(raw).replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, x, c) => (x ? String.fromCodePoint(parseInt(x, 16)) : c));
+    let u, options;
+    if (/["']\s*(?:cross-origin|integrity|referrer-policy)\(/i.test(raw)) {
+      const parsed = CSSV.parseUrlFn(CSSV.tokenize('url(' + raw + ')')[0]);
+      if (!parsed) { $.imageGot(i, -1); continue; }
+      u = parsed.url;
+      options = cssRequestOptions(parsed);
+    } else {
+      u = unquote(raw).replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, x, c) => (x ? String.fromCodePoint(parseInt(x, 16)) : c));
+    }
     let url;
     try { if (u && u[0] !== '#') url = new URL(u, K.baseURL()).href; } catch {}
     if (!url) { $.imageGot(i, -1); continue; }
@@ -1424,14 +1444,13 @@ K.cssImages = (now, print) => {
       $.imageGot(i, image ? image[0] : -1, drawing);
       K.cssPending--;
       K.settle();
-    });
+    }, options);
   }
 };
 const imgPending = new WeakSet();
 const runImageUpdate = (n, force) => {
   const { url: s, d: density } = imageSourceInfo(n);
-  const co = $.attr(n, 'crossorigin');
-  const mode = co === null ? 'no-cors' : 'cors';
+  const options = imageOptions(n);
   const prev = n[imageInfo];
   if (!s) {
     if (prev) { hide(n, imageInfo, null); $.showImage(n, -1); }
@@ -1442,20 +1461,21 @@ const runImageUpdate = (n, force) => {
   let url;
   try { url = new URL(s, K.baseURL()).href; } catch {
     if ($.ns(n) === 1) $.showImage(n, -1);
-    hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s, currentSrc: '', mode, density });
+    hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s, currentSrc: '', density });
     setTimeout(() => fireSimple(n, 'error'), 0);
     return;
   }
-  if (!force && prev && prev.url === url && prev.mode === mode && prev.density === density) return;
-  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s, currentSrc: url, mode, density });
-  const here = imageLoads.get(mode + '\0' + url)?.result;
+  const key = imageLoadKey(url, options);
+  if (!force && prev && prev.key === key && prev.density === density) return;
+  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s, currentSrc: url, key, density });
+  const here = imageLoads.get(key)?.result;
   let frag = '';
   try { frag = decodeURIComponent(new URL(url).hash.slice(1)); } catch {}
   const show = r => {
     if (n[imageInfo] !== info || ($.name(n) === 'video' && n[MOVIE]?.pixels)) return;
     info.done = true;
     info.ok = !r.error && r.status < 400;
-    info.cors = co !== null;
+    info.cors = options?.mode === 'cors';
     if (info.ok) {
       const image = r.image;
       const svg = image ? null : drawingOf(r);
@@ -1484,14 +1504,14 @@ const runImageUpdate = (n, force) => {
   if (url.startsWith('data:')) {
     const r = inlineImage(url);
     if (r) {
-      if (!K.cacheDisabled) imageLoads.set(mode + '\0' + url, { result: r, waiting: null });
+      if (!K.cacheDisabled) imageLoads.set(key, { result: r, waiting: null });
       show(r);
       setTimeout(told, 0);
       return;
     }
   }
   K.pending++;
-  loadImage(url, r => { K.settle(); show(r); told(); }, mode);
+  loadImage(url, r => { K.settle(); show(r); told(); }, options);
 };
 K.image = (n, force = false) => {
   // SVG images have a DOM load lifecycle. Don't also fetch them as CSS URLs.
@@ -1501,8 +1521,7 @@ K.image = (n, force = false) => {
   }
   if (!force) { runImageUpdate(n, false); return; }
   const s = imageSource(n);
-  const co = $.attr(n, 'crossorigin');
-  const mode = co === null ? 'no-cors' : 'cors';
+  const options = imageOptions(n);
   if (!s) {
     if (n[imageInfo]) { hide(n, imageInfo, null); $.showImage(n, -1); }
   } else {
@@ -1510,10 +1529,10 @@ K.image = (n, force = false) => {
     try { url = new URL(s, K.baseURL()).href; } catch {}
     const p = $.parent(n);
     const simple = $.attr(n, 'srcset') === null && !(p && $.kind(p) === 1 && $.name(p) === 'picture');
-    const here = simple && url ? imageLoads.get(mode + '\0' + url)?.result : null;
+    const here = simple && url ? imageLoads.get(imageLoadKey(url, options))?.result : null;
     if (here && here.status < 400) { runImageUpdate(n, true); return; }
     const prev = n[imageInfo];
-    hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url: '', src: '', currentSrc: prev?.currentSrc || '', mode });
+    hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url: '', src: '', currentSrc: prev?.currentSrc || '' });
   }
   if (imgPending.has(n)) return;
   imgPending.add(n);

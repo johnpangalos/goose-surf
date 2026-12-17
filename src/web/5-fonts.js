@@ -376,7 +376,13 @@ const readFonts = (owner, text, base) => {
   if (all.length) ruledOwners.add(owner);
 };
 // Puts together a stylesheet's text and what it imports.
-const IMPORT = /^((?:\s|\/\*[^]*?\*\/|<!--|-->|@charset[^;]*;|@layer[^{;]*;)*)@import\s+(?:url\(\s*("[^"]*"|'[^']*'|[^)\s]*)\s*\)|("[^"]*"|'[^']*'))\s*([^;]*)(?:;|$)/i;
+const IMPORT = /^((?:\s|\/\*[^]*?\*\/|<!--|-->|@charset[^;]*;|@layer[^{;]*;)*)@import\s+(?:url\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^)"'\s]+)((?:\s*[\w-]+\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[\w-]+)\s*\))*)\s*\)|("[^"]*"|'[^']*'))\s*([^;]*)(?:;|$)/i;
+const cssRequestOptions = parsed => ({
+  mode: parsed.crossOrigin ? 'cors' : 'no-cors',
+  credentials: parsed.crossOrigin === 'anonymous' ? 'same-origin' : 'include',
+  policy: parsed.referrerPolicy || undefined,
+  integrity: parsed.integrity || undefined,
+});
 // Custom property values retain relative URLs until a declaration
 // substitutes them. Ordinary URLs are relative to this sheet immediately.
 const absoluteURLs = (text, base) => {
@@ -423,8 +429,15 @@ const withImports = (text, base, seen, done, got) => {
     text = text.slice(m[0].length);
     parts.push(m[1]);
     const at = parts.push('') - 1;
-    let url, cond = m[4].trim();
-    try { url = new URL(unquote(m[2] || m[3]), base).href; } catch { continue; }
+    let url, options, cond = m[5].trim();
+    let raw = unquote(m[2] || m[4]);
+    if (m[3]) {
+      const parsed = CSSV.parseUrlFn(CSSV.tokenize('url(' + m[2] + m[3] + ')')[0]);
+      if (!parsed) continue;
+      raw = parsed.url;
+      options = cssRequestOptions(parsed);
+    }
+    try { url = new URL(raw, base).href; } catch { continue; }
     if (seen.includes(url) || seen.length > 20) continue;
     const open = [], layer = /^layer(?:\(\s*([^)]*?)\s*\))?(?=\s|$)/i.exec(cond);
     if (layer) { open.push(`@layer ${layer[1] || ''}`); cond = cond.slice(layer[0].length).trim(); }
@@ -432,7 +445,7 @@ const withImports = (text, base, seen, done, got) => {
     if (sup) { open.push(`@supports (${sup[1]})`); cond = cond.slice(sup[0].length).trim(); }
     if (cond) open.push(`@media ${cond}`);
     left++;
-    loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
+    loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null, ...options }, r => {
       if (r.error || r.status >= 400) { part(); return; }
       if (got) got.set(url, absoluteURLs(r.body || '', r.url || url));
       const source = r.url || url;

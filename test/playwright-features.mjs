@@ -1879,6 +1879,35 @@ T.imageTextLifetime = async ({page,context}) => {
   if (c) await c.detach();
 };
 
+T.imageCredentials = async ({page}) => {
+  const seen = [];
+  const other = createServer((req, res) => {
+    seen.push([req.headers.origin, (req.headers.cookie || '').includes('imgtest=yes')]);
+    res.writeHead(200, {
+      'Content-Type':'image/svg+xml', 'Cache-Control':'no-store',
+      'Access-Control-Allow-Origin':base, 'Access-Control-Allow-Credentials':'true',
+    });
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>');
+  });
+  await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
+  try {
+    await page.goto(base + '/');
+    const result = await page.evaluate(async url => {
+      document.cookie = 'imgtest=yes; Path=/';
+      const load = mode => new Promise(resolve => {
+        const img = new Image();
+        img.crossOrigin = mode;
+        img.onload = () => resolve(img.naturalWidth);
+        img.onerror = () => resolve(-1);
+        img.src = url;
+      });
+      return [await load('anonymous'), await load('use-credentials')];
+    }, 'http://127.0.0.1:' + other.address().port + '/same.svg');
+    assert.deepEqual(result, [4, 4]);
+    assert.deepEqual(seen, [[base, false], [base, true]]);
+  } finally { other.close(); }
+};
+
 T.importedImageURLs = async ({page,context}) => {
   const sheets = {
     '/assets/outer.css': '@import "nested/inner.css" supports(display: block); @import "next/inner.css"; :root{--logo:url("external.svg")}#outer{background-image:var(--tile)}',
