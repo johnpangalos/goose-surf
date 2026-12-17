@@ -360,6 +360,13 @@ fn ruby_level(es: Es&, i: i64, end: i64, b: i64, central: bool) -> i64, f64, f64
         let it = es.items[j];
         if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 || es.boxes[it.box].parent != es.boxes[b].parent { break; }
         let base = es.boxes[it.box].first;
+        // A nested ruby has already expanded the base on the side
+        // occupied by its annotation. Stack the next level outside it.
+        let ex = es.boxes[base].ext;
+        if ex >= 0 {
+            if es.b_ext[ex].ruby_rise > 0.0 { up = max(up, bx_b0(es, base)); }
+            if es.b_ext[ex].ruby_under { down = max(down, es.boxes[base].h - bx_b1(es, base)); }
+        }
         let part = es.boxes[base].first;
         if part >= 0 && ruby_base_part(es, part) {
             let bst = es.boxes[part].st;
@@ -538,7 +545,7 @@ fn ruby_slack(es: const Es&, mark: i64, i: i64, by: i64) -> f64 {
 }
 // How far from a line's top, its baseline `a` from there, what is over it
 // and under it reaches: 1e9 and -1 without any, plus content/emphasis bounds.
-fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, f64 {
+fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f64, room: f64) -> f64, f64, f64, f64 {
     var over = 1.0e9;
     var under = -1.0;
     var top_b = 1.0e9;
@@ -607,20 +614,30 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         // In particular, never count a lone base as its own annotation.
         if x.first == x.last || (es.boxes[x.first].next == x.last && es.boxes[x.first].h == 0.0 && es.boxes[x.last].h == 0.0) { continue; }
         ruby_position(es, it.box, central, above, below);
+        // A partially paired segment has a separate annotation row
+        // above its explicit bases. Keep the whole row in the line.
+        // Paired columns share first-line space regardless of whether
+        // their base boxes came from markup or anonymous box fixup.
+        let tail = es.boxes[x.parent].last;
+        let allow = if tail >= 0 && es.boxes[tail].ruby != 1 && ruby_in(es, x.parent) { 0.0 } else { room };
+        // Include the inner annotation even if the outer one is
+        // placed on the other side of the base.
+        let ex = es.boxes[x.first].ext;
+        if ex >= 0 && es.b_ext[ex].ruby_rise > 0.0 { over = min(over, ty + allow); }
         let t = es.boxes[x.last];
         let ta = ruby_empty_atom(es, x.last);
         if ruby_empty_atom(es, x.first) >= 0 && ta >= 0 {
             let r = es.boxes[ta];
             let y = ty + t.y + r.y;
             if ruby_under(es, it.box) != (central && es.axis_lr) { under = max(under, y + r.h + lb_mb(es, r)); }
-            else { over = min(over, y - lb_mt(es, r)); }
+            else { over = min(over, y - lb_mt(es, r) + allow); }
             continue;
         }
         // as far as its em
         let face = style_face(es, t.st);
         let fs = s_fs(es, t.st);
         let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
-        if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup); }
+        if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup + allow); }
         else { under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup); }
         top_b = min(top_b, ty + lb_b0(es, x) - above);
         bot_b = max(bot_b, ty + lb_b1(es, x) + below);
@@ -645,6 +662,27 @@ fn item_edge(es: const Es&, it: LItem, last: bool) -> i64 {
     if it.k == IT_WORD && it.n > 0 { return es.ltext[if last { it.s + it.n - 1 } else { it.s }] as i64; }
     if it.k == IT_ATOM && es.boxes[it.box].ruby == 1 { return box_edge(es, it.box, last); }
     return 0;
+}
+// A preserved whitespace run may continue into the base. If the word
+// itself already overflowed, the run hangs together: the boundary in
+// its middle is not an opportunity to break off the ruby.
+fn ruby_continues_space(es: const Es&, p: i64, i: i64, extra: f64) -> bool {
+    let col = es.items[i].box;
+    if s_kw(es, es.boxes[col].st, X_WHITE_SPACE) != W_PRE_WRAP { return false; }
+    let ch = box_edge(es, col, false);
+    if ch != 32 && ch != 9 { return false; }
+    var left = extra;
+    var j = i;
+    while j > p {
+        j -= 1;
+        let it = es.items[j];
+        if (it.k == IT_OPEN || it.k == IT_CLOSE) && it.w == 0.0 { continue; }
+        if it.k != IT_WORD || it.n != 1 || es.ltext[it.s] != 32 ||
+                s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) != W_PRE_WRAP { break; }
+        left -= it.w;
+        if left <= 0.02 { return false; }
+    }
+    return left < extra;
 }
 // Tells where a line may break between texts of different elements.
 fn join_items(es: Es&, b: i64, mark: i64, measure: bool) -> bool {

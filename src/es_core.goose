@@ -635,6 +635,8 @@ struct BoxExt {
     fl_st: i32 = -1,                  // ::first-line style, or -1
     fl_edges: i32 = -1,               // inline edges resolved with that font
     overflow_line: bool = false,      // scrolling can move an ellipsis
+    ruby_under: bool = false,         // annotation below a nested base
+    ruby_rise: f32 = 0.0,             // ascent already reserved for nested annotations
     ruby_tabs: bool = false,          // a preserved tab in this base or a nested base
     tab_origin: f32 = 0.0,            // inline distance from the outer line's start
 }
@@ -1361,6 +1363,7 @@ root struct Es {
     fl_mark: i64 = 0,
     bfc_x: f64 = 0.0,
     bfc_y: f64 = 0.0,
+    ruby_clearance: f64 = 0.0, // room above the first line within this formatting context
     fx: FlexI[>..] = [],
     gt: GTrack[>..] = [],
     gi: GItem[>..] = [],

@@ -9,8 +9,10 @@ import { gitRev, loadManifest } from './manifest.mjs';
 
 // Sweep both sides of the wrap thresholds, including the 140 px case.
 // The ordinary check still uses the original 18 live edits.
+const levels = process.argv.includes('--levels');
 const widths = process.argv.includes('--fragments')
   ? Array.from({length:71}, (_,i) => 50 + 5*i) : null;
+assert(!(levels && widths), 'Run --levels and --fragments separately');
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 assert.equal(gitRev(root), loadManifest().revisions.wpt);
 const font = (await readFile(join(root, 'fonts/Ahem.ttf'))).toString('base64');
@@ -39,12 +41,39 @@ try {
         @font-face { font-family:Ahem; src:url(data:font/ttf;base64,${font}) }
         div { font:25px/1 Ahem; width:max-content; white-space:pre; tab-size:100px }
       </style><div></div>`);
-      return await page.evaluate(async widths => {
+      return await page.evaluate(async ({widths, levels}) => {
         await document.fonts.load('25px Ahem');
         await document.fonts.ready;
         const box = document.querySelector('div');
         const range = document.createRange();
         const results = [];
+        if (levels) {
+          // Keep the same elements while changing line clearance and
+          // annotation sides. Compare both levels, even on opposite sides.
+          document.body.style.margin = '0';
+          box.innerHTML = '<span>A</span><ruby>B<ruby>X<rt>y</rt></ruby>D<rt>z</rt></ruby>';
+          const [outer, inner] = box.querySelectorAll('ruby');
+          const [near, far] = box.querySelectorAll('rt');
+          const before = box.firstChild;
+          for (const a of ['over', 'under']) for (const b of ['over', 'under']) {
+            outer.style.rubyPosition = a;
+            inner.style.rubyPosition = b;
+            for (const style of ['', 'margin-top:8px', 'margin-top:30px', 'padding-top:8px',
+              'border-top:3px solid', 'margin-top:30px;display:flow-root',
+              'margin-top:30px;overflow:hidden;padding-top:8px', 'second line']) {
+              box.style.cssText = style === 'second line' ? '' : style;
+              before.textContent = style === 'second line' ? 'A\nA' : 'A';
+              const line = box.getBoundingClientRect();
+              const row = [a + '/' + b, style || 'initial', line.y, line.height];
+              for (const el of [outer, inner, near, far]) {
+                const r = el.getBoundingClientRect();
+                row.push(r.y - line.y, r.height);
+              }
+              results.push(row);
+            }
+          }
+          return results;
+        }
         for (const nested of [false, true]) {
           const base = '<ruby>\tX<rt>y</rt></ruby>';
           box.innerHTML = '<span></span>' + (nested ? '<ruby>B' + base + '\tD<rt>z</rt></ruby>' : base);
@@ -81,14 +110,16 @@ try {
           }
         }
         return results;
-      }, widths);
+      }, {widths, levels});
     } finally { await page.close(); }
   }
   const gooseRows = await measure(goose);
   const chromeRows = await measure(chrome);
-  assert.equal(gooseRows.length, widths ? widths.length * 2 : 18);
+  assert.equal(gooseRows.length, levels ? 32 : widths ? widths.length * 2 : 18);
   assert.equal(chromeRows.length, gooseRows.length);
-  const columns = ['containerWidth', 'rubyX', 'rubyWidth', 'letterX', 'letterWidth'];
+  const columns = levels
+    ? ['blockY', 'blockHeight', 'outerY', 'outerHeight', 'innerY', 'innerHeight', 'innerTextY', 'innerTextHeight', 'outerTextY', 'outerTextHeight']
+    : ['containerWidth', 'rubyX', 'rubyWidth', 'letterX', 'letterWidth'];
   if (widths) columns.push('rubyY','rubyHeight','letterY','letterHeight','fragmentsXYWH');
   const header = ['base', 'case', ...['goose', 'chromium'].flatMap(name => columns.map(c => name + '.' + c))];
   console.log(header.join('\t'));
@@ -107,7 +138,7 @@ try {
     if (row.every((value, j) => value === ref[j])) matched++;
     console.log([...row, ...ref.slice(2)].join('\t'));
   }
-  console.error(`${matched}/${gooseRows.length} ${widths ? "fragment" : "inline"} measurements matched Chromium`);
+  console.error(`${matched}/${gooseRows.length} ${levels ? "level" : widths ? "fragment" : "inline"} measurements matched Chromium`);
   if (matched !== gooseRows.length) process.exitCode = 1;
 } finally {
   await Promise.allSettled([chrome?.close(), goose?.close()]);

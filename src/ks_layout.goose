@@ -2239,6 +2239,14 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 seg += it.m;
                 if it.wrap && stuck & 2 == 0 { lo = max(lo, seg); seg = soft; }
                 line += it.w; continue; }
+            // Breaking after initial preserved whitespace would leave
+            // a ruby annotation above an empty first line.
+            if at_start && it.k == IT_WORD && it.n == 1 && es.ltext[it.s] == 32 &&
+                    es.boxes[b].ruby == 2 && s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) == W_PRE_WRAP {
+                seg += if it.tab > 0.0 { tab_advance(es, it.box, ruby_tab_origin(es, b) + seg, it.tab) } else { it.w };
+                line += if it.tab > 0.0 { tab_advance(es, it.box, ruby_tab_origin(es, b) + line, it.tab) } else { it.w };
+                continue;
+            }
             if it.k == IT_WORD { tail = 0.0; at_start = false; }
             // In pre-wrap the preserved separator hangs at a soft break.
             // It still advances the unwrapped line for max-content.
@@ -2492,6 +2500,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     if es.boxes[b].ext >= 0 {
         let ex = es.boxes[b].ext;
         es.b_ext[ex].cdy = 0.0;
+        es.b_ext[ex].ruby_rise = 0.0;
+        es.b_ext[ex].ruby_under = false;
         es.b_ext[ex].visible_frags = -1;
         es.b_ext[ex].sl_n = 0;
         es.b_ext[ex].cr_n = 0;
@@ -2559,6 +2569,13 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     let fm = es.fl_mark;
     let ox = es.bfc_x;
     let oy = es.bfc_y;
+    let room = es.ruby_clearance;
+    if lay_has_ruby {
+        // An annotation can occupy padding, but cannot cross the
+        // block's border or escape a new formatting context.
+        if bfc || bx_bt(es, b) > 0.0 { es.ruby_clearance = 0.0; }
+        es.ruby_clearance += bx_pt(es, b);
+    }
     if bfc { es.fl_mark = es.floats.len; es.bfc_x = 0.0; es.bfc_y = 0.0; }
     bx_set_mbo(es, b, bx_mb(es, b));
     let ih = es.ih;
@@ -2614,6 +2631,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         es.bfc_x = ox;
         es.bfc_y = oy;
     }
+    es.ruby_clearance = room;
     let cpar = es.boxes[b].parent;
     if cpar >= 0 && es.boxes[cpar].kind == BX_ROW { bx_set_cont(es, b, content); }
     if !anon && bh < 0.0 && bh != MEASURE_CONTENT {
@@ -2841,7 +2859,14 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
                 es.clamp.bottom = max(0.0, before.bottom - bx_pb(es, c) - bx_bb(es, c) - bx_mb(es, c));
             }
         }
+        let room = es.ruby_clearance;
+        if lay_has_ruby {
+            // Use the collapsed gap after a previous line. Empty blocks
+            // without a baseline leave the preceding space available.
+            es.ruby_clearance = max(0.0, if bx_b1(es, b) >= 0.0 { cy - y } else { room + cy });
+        }
         lay(es, c, bw, -1.0, ch);
+        es.ruby_clearance = room;
         es.bfc_x = sx;
         es.bfc_y = sy;
         es.clamp.bottom = before.bottom;
@@ -4184,6 +4209,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 bp = i;
                 while bp > p && es.items[bp - 1].k == IT_OPEN { bp -= 1; }
             }
+            if it.k == IT_ATOM && es.boxes[it.box].ruby == 1 && bp > p && x > r - l + 0.02 &&
+                    ruby_continues_space(es, p, i, x - (r - l)) { bp = -1; }
             if it.k == IT_ATOM && es.boxes[it.box].ruby == 1 && ruby_tabbed(es, es.boxes[it.box].first) {
                 // A wrap or a float can change the origin after collection.
                 // Measure here so the next item sees the corrected advance.
@@ -4474,7 +4501,18 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 else if it.k == IT_ATOM {
                     let up, dn, full, edge = atom_extent(es, it.box, xh, asc, desc);
                     atom_cbox = it.box; atom_cup = up; atom_cfull = full; atom_edge = edge;
-                    if edge { tall = max(tall, full); } else { a = max(a, up - shift); d = max(d, dn + shift); }
+                    if edge { tall = max(tall, full); }
+                    else {
+                        // Only the base contributes to the line strut.
+                        // ruby_room measures the stacked annotation once.
+                        var rise = up;
+                        if es.boxes[it.box].ruby == 1 {
+                            let ex = es.boxes[es.boxes[it.box].first].ext;
+                            if ex >= 0 { rise -= es.b_ext[ex].ruby_rise as f64; }
+                        }
+                        a = max(a, rise - shift);
+                        d = max(d, dn + shift);
+                    }
                 }
             }
             // undo the open-box bookkeeping; positioning repeats it
@@ -4495,7 +4533,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         if tall > a + d { d = tall - a; }
         // what is written above and under it takes room between it and the lines around
         if lay_has_ruby {
-            let over, under0, top_b, bot_b = ruby_room(es, p, e, a, d, xh, asc, desc);
+            let room = if lined { 0.0 } else { es.ruby_clearance };
+            let over, under0, top_b, bot_b = ruby_room(es, p, e, a, d, xh, asc, desc, room);
             var under = under0;
             var da = 0.0;
             if over < 1.0e8 {
@@ -4506,6 +4545,11 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             // this base down. Ordinary lines may have negative leading.
             if lined && top_b < prior_under {
                 da = max(da, floor(prior_under - top_b + 0.5));
+            }
+            if es.boxes[b].ruby == 2 && (da > 0.0 || under0 >= 0.0) {
+                let ex = bx_ext_at(es, b);
+                if da > 0.0 { es.b_ext[ex].ruby_rise = da as f32; }
+                if under0 >= 0.0 { es.b_ext[ex].ruby_under = true; }
             }
             if da > 0.0 {
                 a += da;
