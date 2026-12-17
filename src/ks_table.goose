@@ -399,14 +399,29 @@ fn rows_grow(es: Es&, m: i64, e: i64, more: f64, span: bool) {
         else if r.mink == 0 { open += r.base; }
         else { fixed += r.base; }
     }
-    if open > 0.0 { for i in m..e { if es.gt[i].mink == 0 { es.gt[i].base += more * es.gt[i].base / open; } } return; }
+    if open > 0.0 { grow_proportionally(es, m, e, 0, more, open, span); return; }
     if empty_n > 0 && (span || fixed <= 0.0) {
         if span { es.gt[empty].base += more; return; }
         for i in m..e { if es.gt[i].mink == 0 && es.gt[i].base <= 0.0 { es.gt[i].base += more / (empty_n as f64); } }
         return;
     }
     if empty_n > 0 { for i in m..e { if es.gt[i].mink == 0 && es.gt[i].base <= 0.0 { es.gt[i].base += more / (empty_n as f64); } } return; }
-    if fixed > 0.0 { for i in m..e { if es.gt[i].mink == 1 { es.gt[i].base += more * es.gt[i].base / fixed; } } }
+    if fixed > 0.0 { grow_proportionally(es, m, e, 1, more, fixed, span); }
+}
+fn grow_proportionally(es: Es&, m: i64, e: i64, kind: i64, more: f64, total: f64, span: bool) {
+    // Allocate whole layout units to rows of a spanning cell. The
+    // last contributing row receives the remainder before collapse.
+    var last: i64 = -1;
+    var left = more;
+    for i in m..e {
+        if es.gt[i].mink != kind || es.gt[i].base <= 0.0 { continue; }
+        var share = more * es.gt[i].base / total;
+        if span { share = floor(share * 64.0) / 64.0; }
+        es.gt[i].base += share;
+        left -= share;
+        last = i;
+    }
+    if span && last >= 0 { es.gt[last].base += left; }
 }
 fn lay_captions(es: Es&, b: i64, y0: f64, bottom: bool) -> f64 {
     let bw = es.boxes[b].w;
@@ -492,10 +507,7 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         let row = es.trows[t.rows + r];
         var pct = 0.0;
         let rst = es.boxes[row].st;
-        let rpar = es.boxes[row].parent;
-        if s_kw(es, rst, X_VISIBILITY) == W_COLLAPSE || (rpar != b && rpar >= 0 && s_kw(es, es.boxes[rpar].st, X_VISIBILITY) == W_COLLAPSE) {
-            given = 2;
-        } else if !es.boxes[row].anon {
+        if !es.boxes[row].anon {
             if s_pct(es, rst, X_HEIGHT) { pct = sv(es, rst, X_HEIGHT).b; }
             else if !s_auto(es, rst, X_HEIGHT) { h = s_len(es, rst, X_HEIGHT, 0.0); given = 1; }
         }
@@ -513,24 +525,38 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         let k = rt + g.r;
         var any_vis_col = false;
         for col in g.c..g.c + g.cs { if !col_collapsed(es, t, col) { any_vis_col = true; } }
-        if g.rs == 1 && es.gt[k].mink != 2 && any_vis_col {
-            var h = q.h;
+        if g.rs == 1 && any_vis_col {
+            let h = q.h;
             if !q.anon {
                 if s_pct(es, q.st, X_HEIGHT) { es.gt[k].limit = max(es.gt[k].limit, sv(es, q.st, X_HEIGHT).b); }
                 else if !s_auto(es, q.st, X_HEIGHT) { es.gt[k].mink = 1; }
+            }
+            // Anonymous cells use the initial vertical-align (baseline).
+            if (q.anon || s_kw(es, q.st, X_VERTICAL_ALIGN) == W_BASELINE) && lb_b0(es, q) >= 0.0 {
                 let tall = lb_cont(es, q) + vedge(es, g.box);
-                if s_kw(es, q.st, X_VERTICAL_ALIGN) == W_BASELINE && lb_b0(es, q) >= 0.0 { es.gt[k].minv = max(es.gt[k].minv, lb_b0(es, q)); es.gt[k].maxv = max(es.gt[k].maxv, tall - lb_b0(es, q)); }
+                es.gt[k].minv = max(es.gt[k].minv, lb_b0(es, q));
+                es.gt[k].maxv = max(es.gt[k].maxv, tall - lb_b0(es, q));
             }
             es.gt[k].base = max(es.gt[k].base, h);
         }
     }
-    for k in rt..rt + t.nr { if es.gt[k].mink != 2 { es.gt[k].base = max(es.gt[k].base, es.gt[k].minv + es.gt[k].maxv); } }
+    for k in rt..rt + t.nr { es.gt[k].base = max(es.gt[k].base, es.gt[k].minv + es.gt[k].maxv); }
     for i in t.cells..t.cells + t.cells_n {
         let g = es.tcells[i];
         if g.rs < 2 { continue; }
         var sum = -vs;
-        for k in rt + g.r..rt + g.r + g.rs { if es.gt[k].mink != 2 { sum += es.gt[k].base + vs; } }
+        for k in rt + g.r..rt + g.r + g.rs { sum += es.gt[k].base + vs; }
         if es.boxes[g.box].h > sum + 0.001 { rows_grow(es, rt + g.r, rt + g.r + g.rs, es.boxes[g.box].h - sum, true); }
+    }
+    // Resolve row spans before removing collapsed rows. Redistributing
+    // their share of a spanning cell would enlarge the visible rows.
+    for r in t.nr {
+        let row = es.trows[t.rows + r];
+        let rpar = es.boxes[row].parent;
+        if s_kw(es, es.boxes[row].st, X_VISIBILITY) == W_COLLAPSE || (rpar != b && rpar >= 0 && s_kw(es, es.boxes[rpar].st, X_VISIBILITY) == W_COLLAPSE) {
+            es.gt[rt + r].mink = 2;
+            es.gt[rt + r].base = 0.0;
+        }
     }
     var total = vs;
     var shown: i64 = 0;
@@ -603,7 +629,9 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         let q = es.boxes[g.box];
         let tall = lb_cont(es, q) + vedge(es, g.box);
         var shift = 0.0;
-        if !q.anon {
+        if q.anon {
+            if lb_b0(es, q) >= 0.0 { shift = es.gt[k].minv - lb_b0(es, q); }
+        } else {
             let va = s_kw(es, q.st, X_VERTICAL_ALIGN);
             if va == W_MIDDLE { shift = (h - tall) / 2.0; }
             else if va == W_BOTTOM { shift = h - tall; }
@@ -613,7 +641,17 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         bx_set_cdy(es, g.box, shift);
         if lb_b0(es, q) >= 0.0 {
             bx_set_b0(es, g.box, lb_b0(es, q) + shift);
-            if bx_b0(es, b) < 0.0 && g.r == 0 { bx_set_b0(es, b, py + es.gt[rt].pos + bx_b0(es, g.box)); bx_set_b1(es, b, bx_b0(es, b)); }
+        }
+        // Both outer baselines come from row baselines, not from the
+        // last text line in a cell. In the absence of baseline-aligned
+        // cells use the lowest content edge in the row.
+        if g.r == 0 || g.r == t.nr - 1 {
+            let base = if es.gt[k].minv > 0.0 || es.gt[k].maxv > 0.0 { es.gt[k].minv }
+                else if es.gt[k].mink == 2 { 0.0 }
+                else { max(0.0, es.gt[k].base - lb_bb(es, q) - lb_pb(es, q)) };
+            let line = py + es.gt[k].pos + base;
+            if g.r == 0 { bx_set_b0(es, b, max(line, bx_b0(es, b))); }
+            if g.r == t.nr - 1 { bx_set_b1(es, b, max(line, bx_b1(es, b))); }
         }
         // Collapse columns intersecting this cell.
         var vis_w = 0.0;

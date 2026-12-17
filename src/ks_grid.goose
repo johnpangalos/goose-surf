@@ -1756,6 +1756,16 @@ fn track_relative(es: const Es&, st: i64, p: i64) -> bool {
     for i in s.len { if es.units[s.start + i] as i64 == '%' { return true; } }
     return false;
 }
+// Prefer a sharing group in the edge row, even when the row only has
+// a group aligned to the other baseline. Auto margins opt out.
+fn grid_base_rank(es: const Es&, b: i64, g: GItem, last: bool) -> i64 {
+    let c = g.box;
+    let a = self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS);
+    if a != W_BASELINE && a != W_LAST_BASELINE || margin_auto(es, c, X_MARGIN_TOP) || margin_auto(es, c, X_MARGIN_BOTTOM) { return 0; }
+    if (a == W_LAST_BASELINE) == last { return 2; }
+    // A spanning item joins the group only in the row at its aligned edge.
+    return if g.rs == 1 { 1 } else { 0 };
+}
 // The grid's own baselines: of the items in its first row and its last.
 fn grid_baseline(es: Es&, b: i64, s: GridS) {
     for side in 2 {
@@ -1770,17 +1780,16 @@ fn grid_baseline(es: Es&, b: i64, s: GridS) {
             if side == 1 { r = -(g.r + g.rs); q = -(o.r + o.rs); }
             if r > q { continue; }
             if r < q { best = i; continue; }
-            var kw = W_BASELINE;
-            if side == 1 { kw = W_LAST_BASELINE; }
-            let a = self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS) == kw && !margin_auto(es, g.box, X_MARGIN_TOP) && !margin_auto(es, g.box, X_MARGIN_BOTTOM);
-            let z = self_align(es, b, o.box, X_ALIGN_SELF, X_ALIGN_ITEMS) == kw && !margin_auto(es, o.box, X_MARGIN_TOP) && !margin_auto(es, o.box, X_MARGIN_BOTTOM);
-            if a && !z { best = i; }
+            let a = grid_base_rank(es, b, g, side == 1);
+            let z = grid_base_rank(es, b, o, side == 1);
+            if a > z { best = i; }
             else if a == z && (side == 0 && g.c < o.c || side == 1 && g.c > o.c) { best = i; }
         }
         if best < 0 { return; }
-        let x = es.boxes[es.gi[best].box];
+        let c = es.gi[best].box;
+        let x = es.boxes[c];
         var l = lb_b0(es, x);
-        if side == 1 { l = lb_b1(es, x); }
+        if (side == 1) != (grid_base_rank(es, b, es.gi[best], side == 1) == 1) { l = lb_b1(es, x); }
         if l < 0.0 { l = x.h; }
         if side == 0 { bx_set_b0(es, b, x.y + l); } else { bx_set_b1(es, b, x.y + l); }
     }

@@ -210,11 +210,30 @@ fn column_y(es: const Es&, k: i64) -> f64 {
     if es.cut_per_page <= 0 { return es.cut_top; }
     return es.cut_top + ((k / es.cut_per_page) as f64) * es.cut_h;
 }
+// Fragmentation changes the block offsets of lines. Export the outermost
+// baselines in their final positions, including any column spanners.
+fn column_baselines(es: Es&, b: i64) {
+    var top = -1.0;
+    var bottom = -1.0;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let q = es.boxes[c];
+        if q.out == 0 && lb_b0(es, q) >= 0.0 {
+            let at = q.y + lb_b0(es, q);
+            if top < 0.0 || at < top { top = at; }
+            bottom = max(bottom, q.y + lb_b1(es, q));
+        }
+        c = q.next;
+    }
+    if top >= 0.0 { bx_set_b0(es, b, top); bx_set_b1(es, b, bottom); }
+}
 // The contents of b, at (ox, oy) in one column, go to where they are in many;
 // b itself is at (nx, ny) now.
 recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     let x = es.boxes[b];
     if x.ifc {
+        var top = -1.0;
+        var bottom = -1.0;
         // A sliced block can start partway through the column set. Its
         // line indices refer to its own slices, starting at zero.
         let first = if lb_sl_n(es, x) > 0 { cut_column(es, oy) } else { 0 };
@@ -225,12 +244,19 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
             es.col_lines[i].slice = (k - first) as i32;
             let dx = ox + column_x(es, k) - nx;
             let dy = oy - cut_origin(es, k, oy + l.y0) + column_y(es, k) - ny;
+            if l.baseline >= 0.0 {
+                let at = l.baseline + dy;
+                if top < 0.0 || at < top { top = at; }
+                bottom = max(bottom, at);
+            }
             for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }
             for j in l.a0..l.a1 { let a = es.col_atoms[j]; es.boxes[a].x += dx; es.boxes[a].y += dy; }
         }
+        if top >= 0.0 { bx_set_b0(es, b, top); bx_set_b1(es, b, bottom); }
     }
     var c = x.first;
     while c >= 0 { cut_move(es, c, ox, oy, nx, ny); c = es.boxes[c].next; }
+    if !x.ifc && lb_sl_n(es, x) > 0 { column_baselines(es, b); }
 }
 recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     let x = es.boxes[c];
@@ -401,6 +427,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         if k < 0 { break; }
         s0 = es.boxes[k].y - collapsed_top(es, k, w);
     }
+    if !es.boxes[b].ifc { column_baselines(es, b); }
     return y;
 }
 // The lines between b's columns.

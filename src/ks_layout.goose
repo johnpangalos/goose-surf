@@ -1576,7 +1576,7 @@ recursive fn width_prop(es: Es&, b: i64, p: i64, cbw: f64) -> f64 {
 }
 fn fills_up(k: i64) -> bool { return k == W_STRETCH || k == W_FILL_AVAILABLE; }
 fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
-    if es.boxes[b].anon { return -1.0; }
+    if es.boxes[b].anon || p == X_MIN_HEIGHT && is_cell(es, b) { return -1.0; }
     let st = es.boxes[b].st;
     let v = sv(es, st, p);
     if v.k == CV_SIZE {
@@ -2444,7 +2444,18 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     let vc = !es.boxes[b].anon && (layout_flags(es, es.boxes[b].st) & LF_NON_BFC_STYLE) == 0 && vertical_context(es, b);
     if vc { let _w = vertical_size(es, b, bw, bh, cbh); }
     else if es.axis_box >= 0 && reverse_block_flow(es, b) { lay_reverse_block(es, b, bw, bh, cbh); }
-    else { lay_new(es, b, bw, bh, cbh, bfc); }
+    else {
+        lay_new(es, b, bw, bh, cbh, bfc);
+        // A scroll container exports baselines within its border box,
+        // even if the corresponding lines overflow the scrollport.
+        if bfc && !es.boxes[b].anon && (layout_flags(es, es.boxes[b].st) & LF_OVF_VISIBLE) == 0 && scrolls(es, b, X_OVERFLOW_Y) {
+            let h = es.boxes[b].h;
+            let first = bx_b0(es, b);
+            let last = bx_b1(es, b);
+            if first != -1.0 { bx_set_b0(es, b, min(h, max(0.0, first))); }
+            if last != -1.0 { bx_set_b1(es, b, min(h, max(0.0, last))); }
+        }
+    }
     if bfc { es.clamp = cl; }
     es.boxes[b].pct = es.pct_miss != misses;
 }
@@ -2759,6 +2770,22 @@ fn replaced_baseline(es: Es&, b: i64) {
         bx_set_b1(es, b, y);
     }
 }
+fn block_baselines(es: Es&, b: i64, c: i64) {
+    if bx_b0(es, c) < 0.0 { return; }
+    // A block table exports row baselines for alignment, but its cells
+    // are not line boxes of an enclosing inline-block. Keep the last
+    // preceding line in that case, or the inline-block's margin edge.
+    if es.boxes[c].kind == BX_TABLE {
+        var parent = b;
+        while parent >= 0 && es.boxes[parent].kind == BX_BLOCK {
+            if es.boxes[parent].inl { return; }
+            parent = es.boxes[parent].parent;
+        }
+    }
+    let y = es.boxes[c].y;
+    if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, y + bx_b0(es, c)); }
+    bx_set_b1(es, b, y + bx_b1(es, c));
+}
 // Block children. Returns the content height.
 recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 {
     let px = inline_origin(es, b);
@@ -2835,10 +2862,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             let cy = y + margin_join(pm, bx_mt(es, c));
             let ny = py + cy;
             es.boxes[c].y = ny;
-            if bx_b0(es, c) >= 0.0 {
-                if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, ny + bx_b0(es, c)); }
-                bx_set_b1(es, b, ny + bx_b1(es, c));
-            }
+            block_baselines(es, b, c);
             if es.boxes[c].pct { es.pct_miss += 1; }
             y = cy + es.boxes[c].h;
             pm = bx_mbo(es, c);
@@ -2937,10 +2961,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         }
         es.boxes[c].x = px + cx;
         es.boxes[c].y = py + cy;
-        if bx_b0(es, c) >= 0.0 {
-            if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, es.boxes[c].y + bx_b0(es, c)); }
-            bx_set_b1(es, b, es.boxes[c].y + bx_b1(es, c));
-        }
+        block_baselines(es, b, c);
         let mb = bx_mbo(es, c);
         if through {
             // margins collapse through an empty box
@@ -3687,6 +3708,19 @@ fn inl_shift(es: Es&, b: i64) -> f64 {
     if v.s == W_SUB { return floor(fs / 5.0) + 1.0; }
     if v.s == W_SUPER { return -floor(fs / 3.0) - 1.0; }
     return 0.0;
+}
+// Edge alignment depends on the completed line, including taller
+// atomic siblings. Recompute it for each continuation of an inline.
+fn inl_position(es: Es&, b: i64, parent: f64, a: f64, d: f64) -> f64 {
+    let st = es.boxes[b].st;
+    if st < 0 || es.boxes[b].anon || (layout_flags(es, st) & LF_VA_BASELINE) != 0 { return parent; }
+    let v = s_kw(es, st, X_VERTICAL_ALIGN);
+    if v == W_TOP || v == W_BOTTOM {
+        let ba, bd = inl_extent(es, st);
+        if (v == W_BOTTOM) != es.axis_lr { return d - bd; }
+        return ba - a;
+    }
+    return parent + inl_shift(es, b);
 }
 // Moves what follows a piece of text as the pair of characters there asks.
 fn kern_items(es: Es&, mark: i64) {
@@ -4568,10 +4602,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var tall = 0.0;
         var shift = 0.0;
         for j in om..es.opens.len {
-            shift = es.opens[j].shift;
+            shift += inl_shift(es, es.opens[j].box);
+            es.opens[j].shift = shift;
             if !blank && !quirky { let ba, bd = inl_extent(es, es.boxes[es.opens[j].box].st); a = max(a, ba - shift); d = max(d, bd + shift); }
         }
-        let shift0 = shift;
         var atom_cbox: i64 = -1;
         var atom_cup = 0.0;
         var atom_cfull = 0.0;
@@ -4771,13 +4805,18 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 cx += it.w;
             }
         } else {
-            for j in om..es.opens.len { es.opens[j].x = lx; es.opens[j].cont = true; }
-            shift = shift0;
+            shift = 0.0;
+            for j in om..es.opens.len {
+                shift = inl_position(es, es.opens[j].box, shift, a, d);
+                es.opens[j].shift = shift;
+                es.opens[j].x = lx;
+                es.opens[j].cont = true;
+            }
             for j in p..e {
                 let it = es.items[j];
                 if it.k == IT_OPEN {
                     cx = inline_edge_x(cx, it.w);
-                    let s2 = shift + inl_shift(es, it.box);
+                    let s2 = inl_position(es, it.box, shift, a, d);
                     es.opens.push(OpenI { box: it.box, x: cx + bx_ml(es, it.box), shift: s2 });
                     shift = s2;
                     cx += it.w;
@@ -4949,7 +4988,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in p..e { if es.items[j].k == IT_ATOM { let at = es.items[j].box; es.col_atoms.push(at); } }
             if bx_ln_n(es, b) == 0 { bx_set_ln(es, b, es.col_lines.len); }
             bx_set_ln_n(es, b, bx_ln_n(es, b) + (1));
-            es.col_lines.push(ColLine { y0: y0 + line_top, y1: y0 + line_top + a + d, f0: lf, f1: es.frags.len, a0: a0, a1: es.col_atoms.len });
+            es.col_lines.push(ColLine { baseline: if blank { -1.0 } else { bx_b1(es, b) }, y0: y0 + line_top, y1: y0 + line_top + a + d, f0: lf, f1: es.frags.len, a0: a0, a1: es.col_atoms.len });
         }
         if !blank && (es.clamp.left > 0 || es.clamp.bottom >= 0.0) {
             if es.clamp.left > 0 { es.clamp.left -= 1; }
@@ -5902,8 +5941,15 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
     }
     let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
-    var first_b0 = -1.0;
-    var base_b0 = -1.0;
+    // Export both edges of a single line. With wrapping, the first and
+    // last lines can belong to opposite ends of the placement order.
+    let last_line = es.fx[end - 1].line;
+    let first = l == (if way.wrap_rev { last_line } else { 0 });
+    let last = l == (if way.wrap_rev { 0 } else { last_line });
+    var first_item: i64 = -1;
+    var last_item: i64 = -1;
+    var first_group: i64 = -1;
+    var last_group: i64 = -1;
     for k in mark..end {
         let f = es.fx[k];
         if f.line != l { continue; }
@@ -5972,20 +6018,25 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         }
         if row { es.boxes[c].x = px + mp; es.boxes[c].y = py + cp; }
         else { es.boxes[c].x = px + cp; es.boxes[c].y = py + mp; }
-        if l == 0 && bx_b0(es, b) < 0.0 {
-            var line = bx_b0(es, c);
-            if line < 0.0 { line = es.boxes[c].h; }
-            let bl = es.boxes[c].y + line;
-            if first_b0 < 0.0 { first_b0 = bl; }
-            if base_b0 < 0.0 && row && al == W_BASELINE && !ca0 && !ca1 { base_b0 = bl; }
+        if first || last {
+            if first_item < 0 || way.rev { first_item = c; }
+            if last_item < 0 || !way.rev { last_item = c; }
+            if row && !ca0 && !ca1 {
+                if al == W_BASELINE { first_group = c; }
+                if al == W_LAST_BASELINE { last_group = c; }
+            }
         }
         pos += gap + step;
     }
-    if l == 0 && bx_b0(es, b) < 0.0 {
-        let bl = if base_b0 >= 0.0 { base_b0 } else { first_b0 };
-        if bl >= 0.0 {
-            bx_set_b0(es, b, bl);
-            bx_set_b1(es, b, bl);
-        }
+    // A shared baseline takes precedence over an edge item's baseline.
+    if first {
+        let c = if first_group >= 0 { first_group } else if last_group >= 0 { last_group } else { first_item };
+        let line = if first_group < 0 && last_group >= 0 { bx_b1(es, c) } else { bx_b0(es, c) };
+        bx_set_b0(es, b, es.boxes[c].y + (if line < 0.0 { es.boxes[c].h } else { line }));
+    }
+    if last {
+        let c = if last_group >= 0 { last_group } else if first_group >= 0 { first_group } else { last_item };
+        let line = if last_group < 0 && first_group >= 0 { bx_b0(es, c) } else { bx_b1(es, c) };
+        bx_set_b1(es, b, es.boxes[c].y + (if line < 0.0 { es.boxes[c].h } else { line }));
     }
 }

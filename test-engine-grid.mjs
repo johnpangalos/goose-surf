@@ -63,7 +63,30 @@ function gridContentFallback() {
   return build('display:block', rows.join(''),
     '#grid>div{display:grid;width:100px;height:100px}i{font:20px/1 Arial}i+i{font-size:40px}');
 }
+// The marker's vertical position exposes the baseline that the nested
+// formatting context contributes to its parent, including after breaks.
+function nestedBaselines() {
+  const rows = [];
+  for (const edge of ['first', 'last']) {
+    const row = content => rows.push('<div style="align-items:'+edge+' baseline"><i><span></span></i>'+content+'</div>');
+    for (const sizes of [[10,30,20], [30,10,20], [10,20,30]]) {
+      row('<div style="columns:3;column-fill:auto;height:160px">'+sizes.map(h =>
+        '<div style="break-before:column;break-after:column;break-inside:avoid">'+
+        ('<span style="height:'+h+'px"></span><br>').repeat(3)+'</div>').join('')+'</div>');
+    }
+    for (const span of ['', '<td rowspan="2" style="border:4px solid;padding:4px;height:80px"></td>']) {
+      for (const align of ['top', 'baseline']) for (const visibility of ['visible', 'collapse']) {
+        row('<table style="border-spacing:0"><tr style="visibility:'+visibility+'">'+span+'<td style="vertical-align:'+align+
+          ';padding:2px;height:30px"><span style="height:15px"></span></td></tr><tr><td style="vertical-align:'+
+          align+';padding:3px;height:40px"><span style="height:17px"></span></td></tr></table>');
+      }
+    }
+  }
+  return build('display:block', rows.join(''),
+    '#grid>div{display:grid;grid-template-columns:20px 180px;line-height:0}span{display:inline-block;width:2px;height:10px}');
+}
 const cases = [
+  ['multicolumn and table baselines after placement', nestedBaselines()],
   ['content baseline fallback with different self alignment and auto margins', gridContentFallback()],
   ['safe and unsafe alignment in a positioned grid area', positionedGridItems()],
   ['self-start and self-end across 200 writing mode and direction combinations', gridSelfAlignment()],
