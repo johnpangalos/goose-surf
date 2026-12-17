@@ -1725,6 +1725,11 @@ pass. Worker assignment can change which fonts are already cached.
 The four [HTTP cache failures](https://github.com/mewhhaha/goose-surf/issues/30)
 were the partial response and POST/PATCH cases in windows and workers.
 
+The [response status check for #26](docs/issue-review.md#response-status-and-navigation-events)
+passed 83 of 87 Playwright cases on both hosts after isolating test
+timeouts. Native still misses two HTTP/1 parsing files that Node passes.
+Two other files need an HTTP/2 server.
+
 The [HTTP cache follow-up](docs/issue-review.md#http-cache-and-reloads)
 at `b2c8b3b` cleared three native timeouts and verified 100 conditional
 reloads. Both hosts agree on all 32 HTTP files from #30. The same four

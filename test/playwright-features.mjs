@@ -4703,6 +4703,59 @@ T.localDocumentNavigation = async ({page}) => {
   assert.equal(page.mainFrame().childFrames()[0].url(), 'chrome-error://chromewebdata/');
   assert.equal((await page.goto(first)).status(), 200);
 };
+// The Chromium fixture skips the 204 and interrupted-fetch cases. Check
+// the status, body and exactly one terminal event per request directly.
+T.requestCompletion = async ({page}) => {
+  let started;
+  const waiting = new Promise(resolve => { started = resolve; });
+  const server = createServer((req,res) => {
+    res.setHeader('Cache-Control','no-store');
+    if (req.url === '/empty') return res.writeHead(204,'No Content').end();
+    if (req.url === '/redirect') return res.writeHead(302,{Location:'/final'}).end();
+    if (req.url === '/pending') return started(res);
+    res.writeHead(200,'Complete',{'Content-Type':'text/plain'}).end('ok');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const root = 'http://127.0.0.1:' + server.address().port;
+  const events = new Map();
+  for (const event of ['requestfailed','requestfinished']) page.on(event, req => {
+    const list = events.get(req.url()) ?? [];
+    list.push(event);
+    events.set(req.url(),list);
+  });
+  try {
+    await page.goto(root + '/start');
+    const read = path => page.evaluate(async path => {
+      const r = await fetch(path);
+      return [r.status,r.statusText,await r.text()];
+    },path);
+    assert.deepEqual(await read('/empty'), [204,'No Content','']);
+    assert.deepEqual(await read('/redirect'), [200,'Complete','ok']);
+
+    const request = page.waitForRequest(root + '/pending');
+    await page.evaluate(() => { fetch('/pending').catch(() => {}); });
+    const res = await waiting;
+    const response = (await request).response();
+    await page.goto(root + '/replacement');
+    res.end('too late');
+    assert.equal(await response,null);
+
+    await new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+    await assert.rejects(page.goto(root + '/refused'), /ERR_CONNECTION_REFUSED/);
+    if (!real) {
+      const url = 'file:///goose-surf-fixture/unsupported';
+      await assert.rejects(page.goto(url), /ERR_UNKNOWN_URL_SCHEME/);
+      assert.deepEqual(events.get(url),['requestfailed']);
+    }
+    for (const path of ['/empty','/redirect','/final'])
+      assert.deepEqual(events.get(root + path),['requestfinished'],path);
+    for (const path of ['/pending','/refused'])
+      assert.deepEqual(events.get(root + path),['requestfailed'],path);
+  } finally { server.close(); server.closeAllConnections(); }
+};
 T.badNavigation = async ({ page }) => {
   await assert.rejects(page.goto('http://127.0.0.1:1/'), /ERR_(CONNECTION_REFUSED|UNSAFE_PORT|FAILED)/);
   if (real) await page.waitForURL('chrome-error://**');

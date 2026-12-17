@@ -15,9 +15,8 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 30 issues, including #105 through #108. Of the five
-issues filed since the initial count, [#109](https://github.com/mewhhaha/goose-surf/issues/109)
-remains open. That left 53 open, including the roadmap.
+The review closed 32 issues, including all five filed since the initial
+count (#105 through #109). That left 51 open, including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -31,6 +30,8 @@ Each link below opens the issue comment with the evidence used to close it.
 - Intersection observers · [#59](https://github.com/mewhhaha/goose-surf/issues/59#issuecomment-7801233806)
 - Size containment · [#106](https://github.com/mewhhaha/goose-surf/issues/106#issuecomment-7808801678)
 - Embedded images · [#108](https://github.com/mewhhaha/goose-surf/issues/108#issuecomment-7809362064)
+- Worker requests · [#24](https://github.com/mewhhaha/goose-surf/issues/24#issuecomment-7810433375)
+- Cache API · [#109](https://github.com/mewhhaha/goose-surf/issues/109#issuecomment-7810432048)
 - HTTP cache · [#30](https://github.com/mewhhaha/goose-surf/issues/30#issuecomment-7809828887)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
 
@@ -110,6 +111,44 @@ Both Goose process trees went from two children to four with the workers
 and back to two on reload. Terminating a worker during either a finite
 or indefinite wait also returned to two. Closing the page left one
 engine parent.
+
+### Response status and navigation events
+
+For [#26](https://github.com/mewhhaha/goose-surf/issues/26), both hosts
+passed **83/87** [Playwright cases](navigation-events.tsv) on the compact
+`e69564d` engine. The three original failures passed, including bad
+certificates with and without a redirect. Two file URL navigations
+remain blocked by the [loading policy](loading-policy.md). Playwright
+marks two cases as Chromium `fixme`. Both remain skipped.
+
+The original grouped run passed 82/87 on each host. An earlier case set
+a 2 ms timeout on the shared browser context. The navigation replacement
+test then timed out on both hosts but passed on both in isolation. The
+[runner](../test/playwright-suite.mjs) now resets both context timeout
+defaults before creating each test page. This is a fixture change.
+All explicit timeout tests and all 82 prior passes held. Creating a fresh
+context per case could also isolate other state, but would change how the
+upstream CDP fixture shares its default context.
+
+The separate [requestCompletion check](../test/playwright-features.mjs)
+passed on both hosts and Chromium 159. It counted one completion for a
+204 fetch and for each redirect hop, and one failure for a refused
+connection and a fetch canceled by navigation. The canceled fetch resolved
+its pending response to null. Both Goose hosts also reported one failure
+for a file URL. The two skipped cases stay outside the pass count.
+
+The [eight original WPT files](response-status.tsv) passed 4/8 on native,
+6/8 on Node and 3/8 on Chromium. Both hosts passed the interim response
+and duplicate length files in a window and worker. The two HTTP/2 files
+ran against the pinned server with `--no-h2`. All three browsers saw
+the HTTP/1 reason phrase `OMG`. HTTP/2 remains unverified.
+
+Native still failed 14 of 36 length checks and 5 of 16 status checks.
+These include repeated comma-separated lengths and status codes below
+100. Node passed both files. A transport that exposes the response bytes
+before header parsing could also address the [header conversion gap](#network-header-views).
+It must preserve cancellation, decoding, origin checks and certificate
+validation without repeating requests.
 
 ### HTTP cache and reloads
 

@@ -59,7 +59,14 @@ const fixture = join(tests, 'kitesurf', 'kitesurfTest.ts');
 const original = readFileSync(fixture, 'utf8');
 const isolated = original.replace("storageTypes: 'local_storage'", "storageTypes: 'local_storage,service_workers'");
 if (isolated === original) throw new Error('Review storage cleanup in the pinned Kitesurf fixture');
-writeFileSync(fixture, isolated);
+// Some navigation cases set context timeouts as short as 2 ms. A later
+// page should start with the same defaults as the first page in the worker.
+const createPage = 'const page = await kitesurfContext.newPage();';
+const reset = isolated.replace(createPage, `kitesurfContext.setDefaultTimeout(undefined);
+    kitesurfContext.setDefaultNavigationTimeout(undefined);
+    ${createPage}`);
+if (reset === isolated) throw new Error('Review timeout cleanup in the pinned Kitesurf fixture');
+writeFileSync(fixture, reset);
 const config = join(out, 'config.ts');
 writeFileSync(config, `import base from ${JSON.stringify(join(tests, 'kitesurf/playwright.config.ts'))};
 export default { ...base, snapshotPathTemplate: '{testDir}/{testFilePath}-snapshots/{arg}-chromium{ext}', updateSnapshots: 'none' };

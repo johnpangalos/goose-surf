@@ -1,0 +1,88 @@
+case	native before	Node before	native reset	Node reset	Kitesurf expected
+page-event-network.spec.ts::Page.Events.Request @smoke	passed	passed	passed	passed	PASS
+page-event-network.spec.ts::Page.Events.RequestFailed @smoke	passed	passed	passed	passed	FAIL
+page-event-network.spec.ts::Page.Events.RequestFinished @smoke	passed	passed	passed	passed	PASS
+page-event-network.spec.ts::Page.Events.Response @smoke	passed	passed	passed	passed	PASS
+page-event-network.spec.ts::should fire events in proper order	passed	passed	passed	passed	PASS
+page-event-network.spec.ts::should resolve responses after a navigation	skipped	skipped	skipped	skipped	SKIP
+page-event-network.spec.ts::should support redirects	passed	passed	passed	passed	PASS
+page-event-request.spec.ts::<picture> resource should have type image	passed	passed	passed	passed	PASS
+page-event-request.spec.ts::main resource xhr should have type xhr	passed	passed	passed	passed	SKIP
+page-event-request.spec.ts::should finish 204 request	skipped	skipped	skipped	skipped	SKIP
+page-event-request.spec.ts::should fire for fetches	passed	passed	passed	passed	PASS
+page-event-request.spec.ts::should fire for fetches with keepalive: true	passed	passed	passed	passed	PASS
+page-event-request.spec.ts::should fire for iframes	passed	passed	passed	passed	FAIL
+page-event-request.spec.ts::should fire for navigation requests	passed	passed	passed	passed	PASS
+page-event-request.spec.ts::should fire requestfailed when intercepting race	passed	passed	passed	passed	SKIP
+page-event-request.spec.ts::should not expose preflight OPTIONS request	passed	passed	passed	passed	PASS
+page-event-request.spec.ts::should not expose preflight OPTIONS request with network interception	passed	passed	passed	passed	FAIL
+page-event-request.spec.ts::should report navigation requests and responses handled by service worker	passed	passed	passed	passed	FAIL
+page-event-request.spec.ts::should report navigation requests and responses handled by service worker with routing	passed	passed	passed	passed	FAIL
+page-event-request.spec.ts::should report requests and responses handled by service worker	passed	passed	passed	passed	FAIL
+page-event-request.spec.ts::should report requests and responses handled by service worker with routing	passed	passed	passed	passed	FAIL
+page-event-request.spec.ts::should return last requests	passed	passed	passed	passed	FAIL
+page-event-request.spec.ts::should return response body when Cross-Origin-Opener-Policy is set	passed	passed	passed	passed	PASS
+page-goto.spec.ts::js redirect overrides url bar navigation 	passed	passed	passed	passed	SKIP
+page-goto.spec.ts::should be able to navigate to a page controlled by service worker	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should capture cross-process iframe navigation request	passed	passed	passed	passed	FAIL
+page-goto.spec.ts::should capture iframe navigation request	passed	passed	passed	passed	SKIP
+page-goto.spec.ts::should disable timeout when its set to 0	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when canceled by another navigation	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when exceeding browser context navigation timeout	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when exceeding browser context timeout	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when exceeding default maximum navigation timeout	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when exceeding default maximum timeout	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when exceeding maximum navigation timeout	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when main resources failed to load	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when navigating and show the url at the error message	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when navigating to bad SSL	passed	passed	passed	passed	FAIL
+page-goto.spec.ts::should fail when navigating to bad SSL after redirects	passed	passed	passed	passed	FAIL
+page-goto.spec.ts::should fail when navigating to bad url	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should fail when replaced by another navigation	failed	failed	passed	passed	FAIL
+page-goto.spec.ts::should fail when server returns 204	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should navigate to URL with hash and fire requests without hash	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should navigate to about:blank	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should navigate to dataURL and not fire dataURL requests	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should navigate to empty page with domcontentloaded	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should not crash when RTCPeerConnection is used	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should not crash when navigating to bad SSL after a cross origin navigation	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should not leak listeners during 20 waitForNavigation	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should not leak listeners during bad navigation	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should not leak listeners during navigation	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should not resolve goto upon window.stop()	passed	passed	passed	passed	FAIL
+page-goto.spec.ts::should not throw if networkidle0 is passed as an option	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should not throw unhandled rejections on invalid url	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should override referrer-policy	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should prioritize default navigation timeout over default timeout	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should properly wait for load	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should reject referer option when setExtraHTTPHeaders provides referer	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should report raw buffer for main resource	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should return from goto if new navigation is started	passed	passed	passed	passed	SKIP
+page-goto.spec.ts::should return last response in redirect chain	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should return response when page changes its URL after load	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should return url with basic auth info	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should return when navigation is committed if commit is specified	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should send referer	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should send referer of cross-origin URL	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should succeed on url bar navigation when there is pending navigation	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should throw if networkidle2 is passed as an option	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should use http for no protocol	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should wait for load when iframe attaches and detaches	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work @smoke	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work cross-process	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work when navigating to 404	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work when navigating to data url	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work when navigating to valid url	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work when page calls history API in beforeunload	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with Cross-Origin-Opener-Policy	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with Cross-Origin-Opener-Policy after redirect	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with Cross-Origin-Opener-Policy and interception	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with anchor navigation	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with cross-process that fails before committing	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with file URL	failed	failed	failed	failed	FAIL
+page-goto.spec.ts::should work with file URL with subframes	failed	failed	failed	failed	FAIL
+page-goto.spec.ts::should work with lazy loading iframes	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with redirects	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with self requesting page	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with subframes return 204	passed	passed	passed	passed	PASS
+page-goto.spec.ts::should work with subframes return 204 with domcontentloaded	passed	passed	passed	passed	PASS

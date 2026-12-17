@@ -1,0 +1,9 @@
+path	e69564d native	e69564d Node	Chromium 159	native passes	Node passes	Chromium passes
+/fetch/api/basic/status.h2.any.html	FAIL	FAIL	FAIL	0	0	0
+/fetch/api/basic/status.h2.any.worker.html	FAIL	FAIL	FAIL	0	0	0
+/fetch/content-length/api-and-duplicate-headers.any.html	PASS	PASS	PASS	2	2	2
+/fetch/content-length/api-and-duplicate-headers.any.worker.html	PASS	PASS	PASS	2	2	2
+/fetch/content-length/parsing.window.html	FAIL	PASS	PASS	22	36	36
+/fetch/h1-parsing/status-code.window.html	FAIL	PASS	FAIL	11	16	7
+/fetch/security/1xx-response.any.html	PASS	PASS	FAIL	4	4	3
+/fetch/security/1xx-response.any.worker.html	PASS	PASS	FAIL	4	4	3
