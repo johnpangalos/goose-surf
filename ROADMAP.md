@@ -1623,12 +1623,12 @@ expects a negative resolution to be accepted. The linked report keeps
 the failing result and describes the separate multi-sheet disagreement
 with Chromium.
 
-At `334f22f`, both hosts passed **62 of 68** [CSS URL checks](docs/css-url-checks.tsv),
-up from 31, while retaining 64 of 65 image selection passes. Chromium
-159 passed 67 of the URL checks. [#54](https://github.com/mewhhaha/goose-surf/issues/54)
-still covers external SVG filters, stylesheet referrers and a font integrity
-case. The [network results](docs/issue-review.md#css-requests-and-image-credentials)
-separate native HTTPS skips, server limitations and MIME disagreements.
+At `0962493`, [external SVG filters and stylesheet referrers](docs/issue-review.md#external-svg-filters-and-stylesheet-referrers)
+raised both hosts from 62 to **67 of 68** [CSS URL checks](docs/css-url-checks.tsv).
+Both kept their 64 image selection passes. [#54](https://github.com/mewhhaha/goose-surf/issues/54)
+covers 26 passes in 27 original files. The two wider selections share eight
+files. Their two remaining failures concern negative resolution and a font
+whose response permits cross-origin loading. Chromium 159 fails both too.
 
 The next small step for [#37](https://github.com/mewhhaha/goose-surf/issues/37)
 is to measure mixed fixed and intrinsic tracks at the start and end of
@@ -3679,9 +3679,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `7e346ec` the scripted 500-row page took **14.32 ms** and
-**24.50 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `0962493` the scripted 500-row page took **34.34 ms** and
+**24.48 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **18 of 24 local tasks** and used the least
+memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4106,13 +4106,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `7e346ec` was measured on 2026-12-17.
+Goose Surf `0962493` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 6.6 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 24.8 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 58.67 | 21.33 ms | 7.03 ms | 30.82 MiB |
+| Goose Surf | 179 | 60.07 | 18.25 ms | 4.43 ms | 29.67 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4148,16 +4148,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `7e346ec` includes the engine, native host,
+for each browser. Goose Surf `0962493` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.77 | 280.23 | 272.49 |
+| Browser runtime | 13.78 | 280.23 | 272.49 |
 | With libraries linked to the executables | 32.91 | 298.49 | 275.45 |
-| With service libraries too | 104.39 | 298.49 | 275.45 |
+| With service libraries too | 104.40 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

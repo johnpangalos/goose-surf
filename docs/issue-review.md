@@ -2167,10 +2167,8 @@ Native passed 31 before the import fix and 31 at `8fa4b22`.
 Node passed 31 and Chromium passed 67.
 The two URL selections overlap. All 37 initial failures were outside Kitesurf’s
 pinned list. They include 22 referrer policy tests, 11 cross-origin tests
-and four integrity tests. Chromium passes 36 of those 37. The six remaining
-cases below still block closure of [#54](https://github.com/mewhhaha/goose-surf/issues/54) and
-overlap [#27](https://github.com/mewhhaha/goose-surf/issues/27) and
-[#31](https://github.com/mewhhaha/goose-surf/issues/31).
+and four integrity tests. Chromium passes 36 of those 37. The [follow-up on filter documents](#external-svg-filters-and-stylesheet-referrers)
+covers the remaining six cases.
 
 At `8fa4b22`, the Node screen run passed **2,765 of 2,808**
 with 39 failures, 3 errors and 1 timeout.
@@ -2199,15 +2197,8 @@ subresources when choosing cookies. The loader now sends the request
 options to the host and keeps image loads with different credentials,
 integrity checks or referrer policies separate.
 
-Six files still fail. Four use an external SVG filter. One expects the
-referrer to be the external stylesheet. The sixth tests integrity on a
-cross-origin font and also fails in Chromium. A focused change could
-carry stylesheet provenance into the image request and its cache key
-for the referrer case. Supporting the four filter cases requires more
-work to load an external SVG document once, look up individual fragments
-and redraw dependent images when it arrives. Sharing that document could
-save repeated downloads but would require tracking its lifetime and
-checking access for each use. Neither change has been measured.
+Six files still failed at that point. Four used an external SVG filter,
+one checked the stylesheet referrer and one expected a font to fall back.
 
 The [network comparison](network-resource-checks.tsv) covers all 37
 WPT files listed in [#27](https://github.com/mewhhaha/goose-surf/issues/27)
@@ -2254,6 +2245,66 @@ median in milliseconds. Mixed shapes measures time per captured frame.
 The medians differ by less than 0.1 ms in each pair of builds, and
 neither build was consistently faster. The difference between the
 two earlier runs was much larger than the effect we could measure here.
+
+### External SVG filters and stylesheet referrers
+
+At `0962493`, native and Node each passed **123 of 125 distinct files** for
+[#54](https://github.com/mewhhaha/goose-surf/issues/54), up from 118 at
+`7e346ec`. Neither host lost a pass. Chromium 159 passed 116.
+The first two rows overlap by eight files. The issue's original list
+is a subset of their union.
+
+| Selection | Native | Node | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| [CSS URL checks](css-url-checks.tsv) | 67/68 | 67/68 | 67/68 |
+| [Image selection](image-selection.tsv) | 64/65 | 64/65 | 57/65 |
+| Original #54 files | 26/27 | 26/27 | 20/27 |
+
+Goose previously made no request for an external SVG filter. Loading a
+document once and resolving its filter IDs separately fixed four files.
+Carrying the consuming stylesheet's URL from the declaration through the
+image cache fixed the fifth. The [two-origin check](../test/playwright-features.mjs#L1926)
+compares eight rendered colors and the requests for them. Both Goose hosts
+and Chromium fetched one SVG per pair of IDs, sent cookies only for the
+credentialed cross-origin filter, omitted the referrer on request and used
+`/css/sheet.css` as the referrer for its background. The unapproved
+cross-origin filter made no request. The 23 offline filter fixtures,
+including inline SVG fragments, still match Chromium.
+
+Two reference disagreements remain in the failure counts.
+
+- The [negative resolution example](#image-selection-and-imported-stylesheets)
+  is the only failure on the original issue list. Goose passes the other
+  eleven examples in that file.
+- The [font integrity test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-values/urls/integrity/url-font-integrity-no-cors-negative.sub.html)
+  expects fallback text. The [font response](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/fonts/Ahem.ttf.headers)
+  permits all origins and its SHA-384 matches. In a separate two-origin
+  check with this font and no explicit `cross-origin()`, Chromium and both
+  Goose hosts sent a CORS request and loaded it. Removing the permission
+  or changing the digest produced `NetworkError` on all three.
+
+Reproduce with the [WPT commands](#size-containment-and-remembered-dimensions)
+using the union of both path columns, `ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1`
+and `WPT_LOOPBACK_SITES=1` on native only. Run the direct comparison
+with `node test/playwright-features.mjs externalFilterDocuments` and add
+`--chromium` for the reference. All 343 feature checks passed on both
+Goose hosts. The [multi-sheet difference](#image-selection-and-imported-stylesheets)
+remains separate from these WPT results.
+
+Node passed 2,764 of 2,808 screen files, with the same status on every
+path as the [5c3abb9 run](rendering-comparison.tsv). Only the
+[canvas font cache test](../ROADMAP.md#canvas-text-and-the-font-cache)
+differs from the 2,765-pass run. All 31 layout suites and 618 retained
+frames passed. Print matched 15 pairs and distinguished the expected
+difference. The standalone JS run matched Node on 418 results.
+The garbage collection, origin policy and loopback CORS checks passed.
+
+The [benchmark refresh](benchmarks.md) ran at a median system load of
+24.8, compared with 7.5 for the saved references. To check for a change
+in the browser itself, we alternated the previous and new packages on the
+500-row page for 36 trials each. Their median times were 22.73 and 22.96 ms.
+Median CPU time was 19.75 and 19.97 ms. The new build was faster in 12
+pairs. These results do not establish a speed improvement.
 
 ### Flex layouts in columns
 
