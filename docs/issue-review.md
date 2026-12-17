@@ -1051,6 +1051,71 @@ editor and database still contained the same text and the database
 revision was still 2 in native Goose, Node-hosted Goose and Chromium.
 This external app is outside the bundled tests.
 
+## CSS style maps and identifiers
+
+On `8b95c8f`, the native and Node hosts each passed **68 of 72** [CSSOM and
+syntax files](css-style-maps.tsv), up from 67 at `0962493`. Chromium 159
+passed 57. All 67 previous passes held. Both Goose hosts also passed
+345 feature checks, 15 print comparisons and the expected print mismatch.
+All 23 offline filter comparisons with Chromium passed.
+
+[Issue #52](https://github.com/mewhhaha/goose-surf/issues/52) originally
+listed ten files. Goose passes six and Chromium passes one. Of the four
+files Kitesurf expected to pass, Goose passes the color file. The other
+three stop in the fixtures on all three runs. We kept each error in the
+results and exercised the underlying operations separately.
+
+| Original checks on both Goose hosts | Passed assertions | File result |
+| --- | ---: | --- |
+| Color, including `currentcolor` | 37/37 | PASS |
+| Position visibility | 39/39 | PASS |
+| Numeric conversions in a worker | 19/19 | PASS |
+| Interleaved logical and physical declarations | 11/11 | PASS |
+| CSSOM interfaces | 497/497 | PASS |
+| Same-origin stylesheet access | 7/7 | PASS |
+| Background and object position | 5 each before the exception | ERROR in each |
+| Non-ASCII identifiers | 15 before the exception | ERROR |
+| Property serialization | 696/697 | FAIL |
+
+The broader run found that `StylePropertyMap.append()` rejected filter
+functions before parsing them. Goose now joins the functions with spaces
+and validates the combined declaration before writing it. The [append
+fixture](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-typed-om/the-stylepropertymap/append-space-separated.tentative.html)
+rose from four to eight passing assertions. Chromium passed four.
+In direct inline and rule checks on both `filter` and `backdrop-filter`,
+Goose preserved the existing chain after attempts to append a comma list,
+`none`, `inherit` or a variable. Both browsers threw `TypeError` on
+unrelated receivers for `get`, `set` and `append`.
+
+### CSSOM reference disagreements
+
+- The pinned [property helper](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-typed-om/the-stylepropertymap/properties/resources/testsuite.js#L480-L485)
+  lacks a `<position>` entry. A direct comparison covered ten inputs per
+  property, including invalid values, offsets and lists. Goose and Chromium
+  agreed on all 20 computed strings. Specified map strings agreed on all
+  ten background cases and five object cases, counting matching rejections.
+  Chromium normalized object keywords and offsets to percentages and
+  calculations. Goose retains the specified keywords. The [historical
+  interface check](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-typed-om/historical.html)
+  requires `CSSPositionValue` to be absent. Chromium exposes it.
+- A missing comma joins the [two identifier ranges](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-syntax/non-ascii-codepoints.html)
+  starting at U+203F and U+2070. In a separate diagnostic with the comma
+  restored, Goose passed 57 of 58 checks and Chromium passed 35. Both
+  stored the replacement character U+FFFD for the lone surrogate U+D800.
+  The fixture expects the previous name to remain. Chromium also accepted
+  characters in gaps between the ranges.
+- The serialization test expects `outline-color: invert`. Both browsers
+  reject it and pass both pinned invalid-outline files that require
+  rejection. We retained the serialization failure.
+
+Run `node test/playwright-features.mjs typedPositions identifierBoundaries`
+on each host for the [direct checks](../test/playwright-features.mjs#L337).
+Both pass on Goose. Running with `--chromium` shows the specified object
+position and identifier differences. For WPT use the [path column](css-style-maps.tsv)
+with the [suite commands](#size-containment-and-remembered-dimensions),
+`ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1` and
+`WPT_LOOPBACK_SITES=1` on native only.
+
 ## CSS random values
 
 For [#49](https://github.com/mewhhaha/goose-surf/issues/49), both Goose
