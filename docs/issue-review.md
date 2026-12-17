@@ -1695,6 +1695,118 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Grid Lanes across columns
+
+At [`62ff383`](https://github.com/mewhhaha/goose-surf/commit/62ff383), the native
+and Node hosts reached **355 of 526** on the
+[column selection](column-fragmentation.tsv). Both kept all 346
+previous passes. Nine more files passed in the
+[41-file Grid Lanes subset](column-lanes.tsv). The table records the
+two Chromium configurations separately. Chromium 159 passed 6/41
+by default and 27/41 with experimental features. This subset lives
+under `css/css-break` and is separate from the
+[1,054 Grid Lanes files](grid-lanes.tsv) under `css/css-grid`.
+
+Consider a 100px column. In one lane a 20px item precedes two items
+40px and 60px tall that should stay together. The pair belongs in
+the second column. In the adjoining lane, a 150px item can use 100px
+of the first column and 50px of the second. Treating the two lanes
+as ordinary grid rows split the pair and left the second column too
+short.
+
+Goose now looks backward through each lane to measure the items
+that should stay together, then places them in order. A spanning item
+waits until all of its lanes are ready. The first version only looked
+one item ahead. It failed both three-item chains in the
+[direct comparison](../test-engine-lane-breaks.mjs). The final version
+matches all 20 layouts on fragment rectangles and pixels, including
+the sibling after the grid. The previous build matched none and
+differed by 181,520 pixels.
+
+This change covers contiguous stacks of empty block items in a leading
+grid with a known column height and sequential fill. For a nested
+block, the best break can fall between its children. The next local
+improvement would consider those internal breaks in
+`column-early-breaks-003.html` and `008.html`. Letting every lane
+resume inside a child could also handle denser layouts, but would
+require preserving those positions through grid placement and column
+balancing. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
+remains open.
+
+Goose now passes 16 of the 41 Grid Lanes files, up from seven.
+All nine gains passed with experimental Chromium and failed with
+default Chromium. On all nine, Goose matched the WPT reference
+exactly. Compared with experimental Chromium, the 3,521 differing
+pixels on each page were all within the first 34 rows, where the
+instructions appear. Across the 37 static files in this group,
+rounded fragment matches rose from three to 12. The remaining four
+files ran in the WPT harness.
+
+One difference grew against default Chromium. On
+`column-early-breaks-011.tentative.html`, with reversed fill order,
+the pixel difference increased from 8,721 to 9,521. Against the WPT
+reference the difference fell from 2,400 to zero. Default Chromium
+differs from that reference by 6,000 pixels. Both Goose and
+experimental Chromium now place a 100px fragment in column two.
+Default Chromium places a 20px fragment there.
+
+Across all 526 files, Goose and default Chromium passed 338 in
+common. Goose alone passed 17, Chromium alone passed 141 and both
+missed 30. The separate native Grid Lanes suite held at 810/1,054.
+
+The [Node screen run](rendering-comparison.tsv) passed 2,765/2,808.
+The only change was a failure in
+[`2d.text.draw.fontface.notinpage.html`](../ROADMAP.md#canvas-text-and-the-font-cache).
+In separate one-worker runs, the previous native build, both current
+hosts and Chromium 159 all failed on a fresh visit and passed after
+`2d.text.draw.fontface.html` loaded the font. The first-run failure
+remains in the table.
+
+Both hosts kept 155/163 inline passes and passed 356/356 feature
+checks. All 36 layout suites and 618 retained comparisons passed.
+Native print kept 70/70 CSS Break files, 177/180 CSS Page files,
+all 19 content checks, 15 exact comparisons and one expected
+difference. All 458 PDFs passed `qpdf --check`.
+
+The [benchmark report](benchmarks.md) uses saved Chromium and
+Kitesurf trials. Goose led on 19 of 24 tasks, down from 23 on the
+previous build. We checked the five slower tasks and the scripted
+page separately on this busy machine. An initial alternating run
+gave 19.88 ms versus 37.87 ms for DOM work as the system load rose
+above 20 on 16 logical CPUs. To share the same load, we then ran
+both packaged builds concurrently on separate CPU pairs.
+
+| Task | `7be8cac` median ms | `62ff383` median ms |
+| --- | ---: | ---: |
+| Scripted page | 19.83 | 20.17 |
+| DOM | 12.58 | 13.31 |
+| App | 9.40 | 10.24 |
+| Compute | 8.19 | 7.95 |
+| Wasm validation | 4.16 | 2.84 |
+| Wasm decoding | 5.14 | 5.52 |
+
+Each median covers four groups of eight trials of
+[`bench-browser.mjs`](../tools/bench-browser.mjs) with `CPU_TIME=1`.
+The previous build ran on logical CPUs 2–3, then 4–5 twice, then
+2–3 again. The new build used the other pair each time. The large
+DOM gap shrank to 0.74 ms. Four tasks still measured slower, and
+two measured faster. These timings do not establish the cause of
+the changes. The chart data retains the original benchmark runs.
+
+Run the direct comparison with the pinned shell. The script enables
+Grid Lanes in Chromium. To compare WPT configurations, run the final
+command once with `--chromium` and once with `--chromium-experimental`.
+
+```sh
+node test-engine-lane-breaks.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+python3 - <<'PY' > out/column-lanes.json
+import csv, json
+rows = csv.DictReader(open('docs/column-lanes.tsv'), delimiter='\t')
+print(json.dumps([r['path'] for r in rows]))
+PY
+TESTS="$PWD/out/column-lanes.json" ONCE=1 VERIFY_MANIFEST=1 node test/wpt-suite.mjs --list --chromium
+```
+
 ### Positioned children in columns
 
 At [`7be8cac`](https://github.com/mewhhaha/goose-surf/commit/7be8cac), both
