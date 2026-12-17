@@ -15,18 +15,62 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 23 issues. One of them, #105, was filed after
-the initial count. That left 56 open, including the roadmap itself.
+The review closed 24 issues. Three issues were filed after the
+initial count. We closed #105 and opened [#106](https://github.com/mewhhaha/goose-surf/issues/106)
+for size containment and [#107](https://github.com/mewhhaha/goose-surf/issues/107)
+for newer RegExp cases. That left 57 open, including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
 - Border shapes and compositing · [#56](https://github.com/mewhhaha/goose-surf/issues/56#issuecomment-7800826240), [#57](https://github.com/mewhhaha/goose-surf/issues/57#issuecomment-7800827461)
 - SVG and canvas · [#60](https://github.com/mewhhaha/goose-surf/issues/60#issuecomment-7799973311), [#61](https://github.com/mewhhaha/goose-surf/issues/61#issuecomment-7799974094)
 - Storage, dialogs and Web IDL · [#34](https://github.com/mewhhaha/goose-surf/issues/34#issuecomment-7798108196), [#71](https://github.com/mewhhaha/goose-surf/issues/71#issuecomment-7797888116), [#79](https://github.com/mewhhaha/goose-surf/issues/79#issuecomment-7797888882)
+- JavaScript resource management · [#76](https://github.com/mewhhaha/goose-surf/issues/76#issuecomment-7803680949)
 - WebAssembly and Intl · [#81](https://github.com/mewhhaha/goose-surf/issues/81#issuecomment-7797143995), [#84](https://github.com/mewhhaha/goose-surf/issues/84#issuecomment-7797145147), [#85](https://github.com/mewhhaha/goose-surf/issues/85#issuecomment-7796956404)
 - Workload performance · [#86](https://github.com/mewhhaha/goose-surf/issues/86#issuecomment-7798566526), [#87](https://github.com/mewhhaha/goose-surf/issues/87#issuecomment-7798567316), [#88](https://github.com/mewhhaha/goose-surf/issues/88#issuecomment-7797146123), [#89](https://github.com/mewhhaha/goose-surf/issues/89#issuecomment-7797146992)
 - Intersection observers · [#59](https://github.com/mewhhaha/goose-surf/issues/59#issuecomment-7801233806)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
+
+### JavaScript resource management
+
+At [`17583a5`](https://github.com/mewhhaha/goose-surf/commit/17583a54752aa64b07cd36f18e39644b7d7e0fe7)
+the interpreter rejects reads and assignments before a resource is initialized.
+A closure created in the iterable expression keeps its original binding.
+The parser also rejects invalid patterns, redeclarations and declarations
+directly inside switch clauses.
+
+| Pinned Test262 selection | Before | After |
+| --- | ---: | ---: |
+| 178 standalone scripts, with strict and non-strict variants as applicable | 280/350 | 350/350 |
+| 12 browser modules on native | 11/12 | 12/12 |
+
+The Node host also passed all 12 modules. The [runner](../test/resource-management.mjs)
+checks negative cases for the specified exception and waits for async
+completion. The standalone VM matched 418 Node results, including the
+[disposal fixtures](../fixtures/js/using.js). Both hosts passed all
+98 Playwright page evaluations, including the original `using` case,
+and 327 feature checks. The [collection check](../test-engine-gc.py)
+confirmed all 128 resource objects became unreachable after disposal,
+half on return and half on exceptions.
+
+Use a full build and the [pinned Test262 tree](https://github.com/mewhhaha/scriptw/tree/feba3add9e5c6956027c5bf699adc8099688bf70/test262/vendor/test262).
+For each host, repeat the last two commands with `KS_HOST=out/ks-serve`
+and with `KS_HOST` unset.
+
+```sh
+python3 test-js-engine.py
+python3 test-engine-gc.py
+python3 tools/javascript-checks.py ../scriptw/test262/vendor/test262
+node test/resource-management.mjs ../scriptw/test262/vendor/test262
+WORKERS=4 TIMEOUT=30000 node test/playwright-suite.mjs --list page-evaluate.spec.ts
+```
+
+All 2,569 selected synchronous built-in scripts passed at the pinned
+revision. The original 1,727-file list was never saved, so its 61 misses
+cannot be matched individually. In the [newer tree](https://github.com/mewhhaha/scriptw/tree/1f3cce9d55de0d0cc909190596214459f82c3b05/test262/vendor/test262),
+both the preceding engine and the updated one passed 2,575 of 2,587.
+Node 24.19.0 also failed the 12 RegExp scripts listed in
+[#107](https://github.com/mewhhaha/goose-surf/issues/107).
 
 ## Rechecking 18 groups
 

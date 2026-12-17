@@ -3165,12 +3165,23 @@ The [frame checks](test/playwright-features.mjs) also cover constructors
 borrowed from another document and a method retained after removing its
 iframe.
 
+### Explicit resource management
+
+At `17583a5`, [resource management checks](docs/issue-review.md#javascript-resource-management)
+improved from 280 to **350 of 350** standalone runs and from 11 to
+**12 of 12** browser modules. The native and Node hosts each passed all
+98 Playwright page evaluations. [#76](https://github.com/mewhhaha/goose-surf/issues/76#issuecomment-7803680949)
+is closed. The pinned built-in selection passed 2,569 of 2,569.
+[#107](https://github.com/mewhhaha/goose-surf/issues/107) tracks 12
+RegExp failures in a newer selection, eight for buffer boundaries and
+four for Unicode Sets case folding.
+
 ### Regular expressions, strings and errors
 
 At `bf8a36d`, the standalone interpreter passed **2,384 of 2,384** selected
 Test262 scripts, up from 2,249 at `86fe910`. The [135 changed results](docs/javascript-checks.tsv)
-include the Node 24.19.0 result for each previous miss. These are the
-current checks for [issue #76](https://github.com/mewhhaha/goose-surf/issues/76).
+include the Node 24.19.0 result for each previous miss. The [resource management review](docs/issue-review.md#javascript-resource-management)
+reports the later, expanded selection.
 
 | Built-in | Before | After |
 |---|---:|---:|
@@ -3207,7 +3218,7 @@ python3 test-js-engine.py
 
 The diagnostic runs each positive synchronous script once. It excludes
 property-escape sweeps, negative tests, modules, raw scripts and tests
-requiring host hooks. The separate differential fixtures compare 417
+requiring host hooks. The separate differential fixtures compare 418
 results with Node. The historical 1,727-file sample reached 1,666 passes
 at `f978952`. Its exact file list is unavailable, so the two totals cover
 different selections.
@@ -3502,8 +3513,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `1ca8b2a` the scripted 500-row page took **17.89 ms** and
-**24.39 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `17583a5` the scripted 500-row page took **24.61 ms** and
+**24.44 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -3929,13 +3940,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `1ca8b2a` was measured on 2026-12-17.
+Goose Surf `17583a5` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`776df40`).
-The median one-minute system load before each task was 19.4 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 14.7 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.05 | 18.38 ms | 4.39 ms | 29.37 MiB |
+| Goose Surf | 179 | 59.97 | 20.76 ms | 6.71 ms | 29.84 MiB |
 | Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
 | Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
 
@@ -3971,16 +3982,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `1ca8b2a` includes the engine, native host,
+for each browser. Goose Surf `17583a5` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.66 | 280.23 | 272.49 |
-| With libraries linked to the executables | 32.80 | 298.49 | 275.45 |
-| With service libraries too | 104.28 | 298.49 | 275.45 |
+| Browser runtime | 13.68 | 280.23 | 272.49 |
+| With libraries linked to the executables | 32.82 | 298.49 | 275.45 |
+| With service libraries too | 104.30 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
