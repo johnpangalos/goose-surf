@@ -30,8 +30,11 @@ reached **155 of 163** on both hosts, up from 104. All 11
 [text-box parsing files](docs/inline-edge-alignment.tsv) and all
 [33 text-edge variants](docs/issue-review.md#text-edges-by-writing-direction)
 pass. The variants are a separate comparison.
-[#112](https://github.com/mewhhaha/goose-surf/issues/112) tracks the
-remaining eight inline files. Chromium 159 passes two of them.
+At `8c79751`, [inline groups and text edges](docs/issue-review.md#inline-groups-and-text-edges)
+reached **161 of 163** on both hosts. All 116 Chromium passes and all
+33 declared variants passed. The two bare URLs still fail in both
+browsers. [#112](https://github.com/mewhhaha/goose-surf/issues/112)
+records the distinction.
 At `6fb40f4`, [nested column breaks](docs/issue-review.md#nested-column-breaks)
 took both hosts from 283 to **298 of 526** on the separate
 [column selection](docs/column-fragmentation.tsv). Chromium 159 passed 479.
@@ -163,7 +166,7 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`81c89b1` on the Node host passed **2,766**. We reused the pinned
+`8c79751` on the Node host passed **2,766**. We reused the pinned
 Chromium 159 run with **2,414** passes. Each file gets one vote. WPT supplies
 the assertions or the reference page that each browser must match.
 The [direct comparisons](#comparing-line-breaks-directly) measure how

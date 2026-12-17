@@ -2214,6 +2214,58 @@ print held at 70/70 for CSS Break and 177/180 for CSS Page, with all
 19 independent content checks passing. The [three remaining print
 differences](print-differences.tsv) also occur in Chromium 159.
 
+### Inline groups and text edges
+
+At [`8c79751`](https://github.com/mewhhaha/goose-surf/commit/8c79751),
+both hosts passed **161/163** [inline files](inline-edge-alignment.tsv).
+They retained all 155 previous passes. Chromium 159 passed 116 of the
+same files. Both passed 116, Goose alone passed 45 and both missed two.
+The [33 declared variants](text-edge-variants.tsv) are counted separately.
+
+| Newly passing case | What changed | Earlier differing pixels against the Goose reference |
+| --- | --- | ---: |
+| `anonymous-inline-inherit-001` | Measure the entire aligned group on each line and use its baseline for visual runs. | 1,474 |
+| `alignment-baseline-inline-box-003` | Apply a length shift to the selected text edge and let a later vertical alignment reset that edge. | 8,000 |
+| `out-of-flow-002` | Move the float and its exclusion area by the first line's 30px trim. | 400 |
+| `text-box-trim-end-002` | Read the font's nonzero alphabetic coordinate. The expected height is 125px. | 6,840 |
+| `text-box-trim-half-leading-block-box-005` | Paint the parent outline after the child's white border. | 396 |
+| `text-box-trim-multicol-014` | Keep interior column rows between spanners away from the multicol's outer trim. | 30,000 |
+
+All six now have zero differing pixels against their references.
+The two remaining files, `text-box-trim-start-001.html` and
+`text-box-trim-end-001.html`, declare class queries. Without a query,
+the reference has no class selecting a block size. Both browsers
+measured a 150px test box and a 200px reference box. Both differed by
+123,400 pixels for start trim and 78,400 for end trim. These failures
+stay in the table. With the declared classes on both URLs, Goose
+matched 33/33 references and Chromium matched 21/33.
+
+The [direct check](../test-engine-inline-groups.mjs) went from 7/34 to
+34/34. It checks vertical coordinates and heights on each fragment,
+including wrapped and bidirectional runs, and every pixel in six
+outline cases. The separate pixel count across text pages fell from
+38,229 to 14,735. To include the two bare URLs in the diagnostic, run
+
+```sh
+KS_HOST="$PWD/out/ks-serve" node tools/compare-text-edges.mjs --include-base
+node test-engine-inline-groups.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+All 859 native text results, 526 column results on each host and
+2,808 Node screen results held file for file. The 431 static column
+comparisons kept all rounded fragment matches. Two pixel changes
+need tracking under #44. In `multicol-span-all-004`, the test and its
+reference each differed from Chromium by 308 more pixels and still
+matched each other. In `multicol-span-all-011`, a nested spanner
+already failed. Its difference against the Goose reference rose from
+2,618 to 2,787 pixels. Resolving nested spanners will require splitting
+the surrounding block into runs before column balancing.
+
+Both hosts passed 356/356 feature checks. All 38 layout suites and
+618 retained frames passed. Print kept 15 exact comparisons, one
+expected difference, 70/70 CSS Break, 177/180 CSS Page and all 19
+content checks. All 458 PDFs passed structural checks.
+
 ### Button height and inline alignment
 
 At [`4532a7f`](https://github.com/mewhhaha/goose-surf/commit/4532a7f), both
@@ -2221,7 +2273,7 @@ hosts passed **155 of 163** [inline files](inline-edge-alignment.tsv).
 They retained all 153 previous passes. Chromium 159 passed 116.
 Both passed 114, only Goose passed 41, only Chromium passed two and
 both missed six. [#112](https://github.com/mewhhaha/goose-surf/issues/112)
-remains open for those eight.
+tracked those eight. See the [later check](#inline-groups-and-text-edges).
 
 In `empty-span-size-001.html` both browsers reported the same span
 positions and the same 100px scroll offset. Five extra pixels came
