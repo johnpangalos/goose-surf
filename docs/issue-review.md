@@ -1457,13 +1457,48 @@ The [2,808-file screen run](rendering-comparison.tsv) kept the same
 hashes. All 332 feature checks passed on both hosts. The 29 layout
 suites and 618 retained frames passed.
 
-Of the 269 column files still failing, 42 also failed in Chromium.
+Of the 269 column files failing at `1afcb28`, 42 also failed in Chromium.
 The other 227 include 47 flex, 41 table and 14 grid cases. A focused
 next step is to check forced breaks against visual row order in the 17
 remaining multiline row cases that Chromium passes. Independent
 progress through parallel flows would also help wrapped columns and
 spanning items, but requires tracking each item's remaining content
 through layout, painting and geometry queries.
+
+#### Visible overflow and alignment in columns
+
+At `9ffd869`, native and Node passed the same **273 of 526**
+[column files](column-fragmentation.tsv). All 257 previous passes held.
+Flexbox rose from 51 to **65 of 99**. Nine gains were in multiline rows,
+two in multiline columns, two in single columns and one in a single
+row. The other gains were `fixed-size-child-with-overflow.html` and
+`fieldset-007.html`.
+
+Goose now follows visible descendants beyond the bottom of their
+parent. Counting all overflow lost 11 previous passes during development.
+Stopping at the first clipping ancestor kept those passes. When a child
+starts exactly at its parent's bottom edge in the next column, that
+column also contains a zero-height rectangle for the parent. The
+[direct checks](../test-engine-flex-columns.mjs) compare every rectangle
+and viewport RGB pixel with Chromium 159. The expanded set went from
+20/28 on `1afcb28` to **28/28**, including distributed space and
+end alignment.
+
+The [screen run](rendering-comparison.tsv) kept the same 2,765 passes
+on Node out of 2,808. Both print reports kept identical page counts
+and raster hashes. All 19 print content checks passed and qpdf verified
+458 files. Both hosts passed 332 feature checks. All 29 layout suites
+and 618 retained frames passed.
+
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
+Of 253 misses, 42 also failed in Chromium. The other 211 include 33
+flex cases. In `multi-line-row-flex-fragmentation-020`, the positioned
+child stays at (0, 180) instead of moving to (25, 80). Mapping its
+position to the correct column could fix that case locally. In
+`multi-line-row-flex-fragmentation-010`, two neighboring items break
+at different heights. Tracking the remaining content of each item
+separately could handle more parallel flows, but would require layout,
+painting and geometry queries to agree on where each item resumes.
 
 ### Print fragmentation
 
