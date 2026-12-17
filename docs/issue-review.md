@@ -1695,6 +1695,40 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Keeping neighboring fragments together
+
+At [`81c89b1`](https://github.com/mewhhaha/goose-surf/commit/81c89b1),
+native and Node both passed **393 of 526** [column files](column-fragmentation.tsv),
+up 21 with no losses. Seven block cases, eight table cases, three flex
+cases, two Grid Lanes cases and one balancing case gained passes.
+Goose and default Chromium passed 363 in common. Goose alone passed
+30, Chromium alone passed 116 and both missed 17.
+
+An avoided break can come from the last child on one side or the
+first child on the other. The column planner now considers both when
+it chooses a cut. Forced breaks still take precedence. A table row
+group ends at the last row when a break falls between rows. A break
+inside a cell can still fill the available space. This distinction
+changed three row group rectangles without changing their screenshots.
+
+The [direct checks](../test-engine-column-keeps.mjs) went from 8/44
+matches and 291,200 differing pixels to 44/44 and zero. Among the 431
+static comparisons, exact rounded fragment matches with default
+Chromium rose from 205 to 221. Differing pixels fell from 2,374,711
+to 2,294,711. [Grid Lanes](column-lanes.tsv) reached 33/41, including
+all 27 experimental Chromium passes. In both `row-early-breaks-001`
+and `002`, Goose went from 9,600 differing pixels against its own
+reference to zero. Experimental Chromium missed each by 11,200.
+That explains why the direct difference against experimental Chromium
+grew by 16,000 across those two files.
+
+The [screen run](rendering-comparison.tsv) kept 2,766/2,808 passes.
+Both hosts retained all 356 feature checks and 155/163 inline passes.
+All 37 layout suites and 618 retained frames passed. Print held at
+70/70 CSS Break, 177/180 CSS Page, 19/19 content checks, 15 exact
+comparisons and one expected difference. #44 remains open for the
+remaining column and print cases.
+
 ### Nested items in Grid Lanes
 
 At [`89a31d5`](https://github.com/mewhhaha/goose-surf/commit/89a31d5),

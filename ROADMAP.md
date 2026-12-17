@@ -55,8 +55,12 @@ records default and experimental Chromium separately.
 At `89a31d5`, [nested items and balanced columns](docs/issue-review.md#nested-items-in-grid-lanes)
 brought the total to **372 of 526**. The expanded comparison matched
 Chromium on all 61 layouts, including the 20 above.
+At `81c89b1`, [keeping neighboring fragments together](docs/issue-review.md#keeping-neighboring-fragments-together)
+raised both hosts to **393 of 526**. The 44 direct checks went from
+eight matches to 44. Goose matched the WPT reference on two Grid Lanes
+files where experimental Chromium still differed.
 [#44](https://github.com/mewhhaha/goose-surf/issues/44) tracks the
-remaining 135 default Chromium-only passes, 19 shared misses, the six
+remaining 116 default Chromium-only passes, 17 shared misses, the six
 sequential differences and pagination.
 
 At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
@@ -159,7 +163,7 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`89a31d5` on the Node host passed **2,766**. We reused the pinned
+`81c89b1` on the Node host passed **2,766**. We reused the pinned
 Chromium 159 run with **2,414** passes. Each file gets one vote. WPT supplies
 the assertions or the reference page that each browser must match.
 The [direct comparisons](#comparing-line-breaks-directly) measure how
@@ -3789,9 +3793,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `62ff383` the scripted 500-row page took **18.34 ms** and
-**24.54 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **19 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `81c89b1` the scripted 500-row page took **18.37 ms** and
+**24.57 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **20 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement, the record filter, and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4216,13 +4220,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `62ff383` was measured on 2026-12-17.
+Goose Surf `81c89b1` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 10.6 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 12.4 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.10 | 19.44 ms | 6.33 ms | 29.80 MiB |
+| Goose Surf | 179 | 59.17 | 21.71 ms | 5.53 ms | 30.02 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4258,16 +4262,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `62ff383` includes the engine, native host,
+for each browser. Goose Surf `81c89b1` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.89 | 280.23 | 272.49 |
-| With libraries linked to the executables | 33.02 | 298.49 | 275.45 |
-| With service libraries too | 104.50 | 298.49 | 275.45 |
+| Browser runtime | 13.90 | 280.23 | 272.49 |
+| With libraries linked to the executables | 33.03 | 298.49 | 275.45 |
+| With service libraries too | 104.52 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
