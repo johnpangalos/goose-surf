@@ -698,7 +698,7 @@ nested frame, transform and occlusion results unchanged.
 
 ## SVG, geometry and MathML
 
-Both hosts at `7bcb5c0` passed **75/75** files for
+Both hosts at `7bcb5c0` passed **78/78** files for
 [#60](https://github.com/mewhhaha/goose-surf/issues/60), including
 all 15 original cases. Chromium 159 passed 67. The [file list](svg-canvas-rechecks.tsv)
 also includes canvas. For each issue filter the first column and pass
@@ -720,9 +720,9 @@ on screen coordinates still applies.
 
 ## Canvas pixels and paths
 
-Both hosts passed **746/746** non-text canvas files at `7bcb5c0`,
+Both hosts passed **739/739** non-text canvas files at `7bcb5c0`,
 including all 33 from [#61](https://github.com/mewhhaha/goose-surf/issues/61).
-Chromium passed 740. The [results](svg-canvas-rechecks.tsv) include
+Chromium passed 733. The [results](svg-canvas-rechecks.tsv) include
 clear operations across sources, gradient and relative colors, round
 joins, scaled dashes, path hits, invalid arguments, allocation limits,
 ImageData formats and float16 conversion. `canvasSize` and `canvasCodec`
@@ -739,8 +739,8 @@ and 48 nested frame updates.
 ## Canvas text
 
 For [#62](https://github.com/mewhhaha/goose-surf/issues/62) both
-hosts passed all 109 text files including 28 original cases. Chromium
-passed 89. The Chromium build lacked the tentative text cluster and
+hosts passed all 113 text files including 28 original cases. Chromium
+passed 93. The Chromium build lacked the tentative text cluster and
 offset lookup methods in a direct check. All three passed `canvasFontCache`.
 
 A separate DOM and canvas comparison found a gap outside the pinned
