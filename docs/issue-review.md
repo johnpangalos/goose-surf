@@ -1420,6 +1420,51 @@ The medians differ by less than 0.1 ms in each pair of builds, and
 neither build was consistently faster. The difference between the
 two earlier runs was much larger than the effect we could measure here.
 
+### Flex layouts in columns
+
+At `1afcb28`, both hosts passed the same **257 of 526**
+[column and fragmentation files](column-fragmentation.tsv) for
+[#44](https://github.com/mewhhaha/goose-surf/issues/44). All 210 native
+passes at `d42676a` held. Of the 47 gains, 44 were in the flexbox
+directory. A table inside a flexbox, overflow clipping and a trailing
+margin in a parallel flow account for the other three.
+
+| Selection | Goose `d42676a` native | Goose `1afcb28` native and Node | Chromium 159 |
+|---|---:|---:|---:|
+| Flexbox | 7/99 | 51/99 | 98/99 |
+| All column files | 210/526 | 257/526 | 479/526 |
+
+Goose used to move the entire flex container as one box. For example,
+a 160 px tall item stayed in one 80 px column. It now produces two
+80 px rectangles. The column layout can break inside ordinary flex
+containers and their items. Size containment and scrollable boxes
+still keep their contents together. An item with a constrained flex
+basis can overflow without shifting later items into another column.
+
+The [17 direct comparisons](../test-engine-flex-columns.mjs) check
+every client rectangle of the container, items and inner boxes, plus
+every viewport RGB pixel. Goose matched Chromium on 2 before the
+change and all 17 after it. An intermediate build split a scrollable
+container and lost `single-line-column-flex-fragmentation-053`. The
+final build passed both. Run the comparisons with the pinned clients.
+
+```sh
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+The [2,808-file screen run](rendering-comparison.tsv) kept the same
+2,765 passes on Node. Both print reports below kept identical page
+hashes. All 332 feature checks passed on both hosts. The 29 layout
+suites and 618 retained frames passed.
+
+Of the 269 column files still failing, 42 also failed in Chromium.
+The other 227 include 47 flex, 41 table and 14 grid cases. A focused
+next step is to check forced breaks against visual row order in the 17
+remaining multiline row cases that Chromium passes. Independent
+progress through parallel flows would also help wrapped columns and
+spanning items, but requires tracking each item's remaining content
+through layout, painting and geometry queries.
+
 ### Print fragmentation
 
 The [70 print cases](fragmentation-print.tsv) for
