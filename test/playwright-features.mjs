@@ -2130,6 +2130,12 @@ T.domRetention = async ({page,context}) => {
   const {root} = await client.send('DOM.getDocument');
   const {nodeId} = await client.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#keep'});
   const {node} = await client.send('DOM.describeNode',{nodeId});
+  const targetId = real ? null : (await client.send('Target.getTargetInfo')).targetInfo.targetId;
+  const liveNodes = async () => {
+    await client.send('HeapProfiler.collectGarbage');
+    return (await client.send('Kitesurf.getMemoryStats', {targetId})).domNodes;
+  };
+  const counts = [];
   for (let i=0; i<24; i++) {
     const row = await page.evaluate(i => {
       const root = document.querySelector('main');
@@ -2143,7 +2149,19 @@ T.domRetention = async ({page,context}) => {
       return root.querySelectorAll('.row')[239].textContent;
     },i);
     assert.equal(row,i+'/239');
+    if (!real && (i === 1 || i === 23)) {
+      // The last layout can still own one batch of 240 spans and their
+      // text nodes. Compare equivalent layout states across collections.
+      const before = await liveNodes();
+      await page.evaluate(() => document.querySelector('main').offsetWidth);
+      const after = await liveNodes();
+      assert.ok(before <= after + 480, JSON.stringify({before,after}));
+      counts.push(after);
+    }
   }
+  // One 240-row batch has 480 nodes. A retained CDP handle to the
+  // original span must not retain all subsequent batches.
+  if (!real) assert.ok(counts[1] <= counts[0] + 24, JSON.stringify(counts));
   const {object} = await client.send('DOM.resolveNode',{backendNodeId:node.backendNodeId});
   const {result} = await client.send('Runtime.callFunctionOn',{
     objectId:object.objectId, functionDeclaration:'function(){return [this.id,this.textContent,this.isConnected]}',
@@ -2860,6 +2878,44 @@ T.compressionStreaming = async ({ page }) => {
     assert.ok(res.dec.emittedBeforeClose > 0, format + ' dec emitted before close');
   }
 };
+T.rowMutationOrder = async ({page}) => {
+  await page.setContent('<main><i>A</i><i>B</i><i>C</i><i>D</i></main>');
+  const states = await page.evaluate(async () => {
+    const root = document.querySelector('main');
+    const live = root.childNodes;
+    const saved = live[0];
+    const records = [];
+    const text = nodes => Array.from(nodes, n => n.textContent).join('');
+    const observer = new MutationObserver(batch => {
+      for (const r of batch) records.push([text(r.removedNodes),text(r.addedNodes)]);
+    });
+    observer.observe(root, {childList:true});
+    const rows = Array.from(live, (node,i) => ({node,score:[2,1,2,3][i]}));
+    const reads = [];
+    let moved = false;
+    const sorted = rows.filter(({score},i) => {
+      if (i === 0) root.append('E');
+      reads.push(live.length);
+      return score >= 2;
+    }).sort((a,b) => {
+      if (!moved) {
+        moved = true;
+        saved.remove();
+        reads.push(live.length, live[0].textContent);
+      }
+      return b.score - a.score;
+    });
+    const detached = [saved.isConnected, saved.textContent, records.length];
+    root.textContent = '';
+    for (const row of sorted) root.appendChild(row.node);
+    await Promise.resolve();
+    observer.disconnect();
+    return [reads,detached,records,text(live),live[1] === saved];
+  });
+  assert.deepEqual(states, [[5,5,5,5,4,'B'],[false,'A',0],
+    [['','E'],['A',''],['BCDE',''],['','D'],['','A'],['','C']],'DAC',true]);
+};
+
 T.collectionChanges = async ({page}) => {
   await page.setContent('<main>' + '<b></b>'.repeat(80) + '</main>');
   const result = await page.evaluate(() => {

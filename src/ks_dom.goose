@@ -371,12 +371,12 @@ fn change_text(es: Es&, n: i64, data: i64) {
     }
 }
 
-// A partial restyle only visits connected nodes. Forget the old
-// transition destinations when taking a styled subtree out of the tree,
-// so reinsertion can use its own @starting-style again.
-recursive fn motion_detach(es: Es&, root: i64) {
+// Partial restyles skip detached subtrees. Clear their style indices
+// now so stale indices cannot pin unreachable nodes until a full restyle.
+// Keep any live layout boxes until the next layout pass.
+recursive fn detach_styles(es: Es&, root: i64, motion: bool) {
     var n = root;
-    let parts = if es.pseudo_motion { MOTION_PARTS } else { 1 };
+    let parts = if !motion { 0 } else if es.pseudo_motion { MOTION_PARTS } else { 1 };
     while n >= 0 {
         if es.nodes[n].kind == NK_ELEMENT {
             es.nodes[n].style = -1;
@@ -386,7 +386,7 @@ recursive fn motion_detach(es: Es&, root: i64) {
                 if slot { es.css_held[slot] = false; }
             }
             let shadow = nd_shadow(es, n);
-            if shadow >= 0 { motion_detach(es, shadow); }
+            if shadow >= 0 { detach_styles(es, shadow, motion); }
         }
         n = node_next(es, n, root);
     }
@@ -402,8 +402,8 @@ fn node_detach(es: Es&, n: i64) {
         if r >= 0 { dom_mut_push(es, r, 2, d.parent, n, -1, -1, -1); }
     }
     touch_tree(es, d.parent, n, true);
-    if d.style >= 0 && es.css_motion && (es.starting_rules.count > 0 || es.css_slot.count > 0) {
-        motion_detach(es, n);
+    if d.style >= 0 {
+        detach_styles(es, n, es.css_motion && es.css_slot.count > 0);
     }
     if d.prev >= 0 { es.nodes[d.prev].next = d.next; } else { es.nodes[d.parent].first = d.next; }
     if d.next >= 0 { es.nodes[d.next].prev = d.prev; } else { es.nodes[d.parent].last = d.prev; }

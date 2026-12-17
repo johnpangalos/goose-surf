@@ -532,7 +532,17 @@ const ParentNode = {
     if (simpleTree() && $.tryAppendMany(this, a)) return;
     insertNode(this, toFragment(this, a), null);
   },
-  replaceChildren(...a) { const f = toFragment(this, a); mayInsert(this, f, null, 'all'); replaceAll(this, f); },
+  replaceChildren(...a) {
+    // Removing all children requires no temporary DocumentFragment.
+    if (!a.length) {
+      const k = $.kind(this);
+      if (k !== 1 && k !== 9 && k !== 11) throw new TypeError('Illegal invocation');
+      return replaceAll(this, null);
+    }
+    const f = toFragment(this, a);
+    mayInsert(this, f, null, 'all');
+    replaceAll(this, f);
+  },
   moveBefore(n, ref) {
     isNode(n, 'moveBefore'); ref = isNodeOrNull(ref, 'moveBefore', 2);
     const k = $.kind(n);
