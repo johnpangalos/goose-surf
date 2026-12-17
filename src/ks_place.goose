@@ -1083,7 +1083,7 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     }
     // The line box establishes the static position. An intermediate
     // inline may itself run in the opposite direction.
-    if !col && p.kind != BX_GRID {
+    if !col && p.kind != BX_GRID && p.kind != BX_FLEX {
         let root = ifc_root(es, c);
         if root >= 0 && es.boxes[root].vertical_stack && inline_from_end(es, c, root) { return at, 0.0, 1.0; }
     }

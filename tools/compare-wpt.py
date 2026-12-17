@@ -1,12 +1,33 @@
 """Compare complete WPT runs and produce path lists for focused reftest probes."""
 
 import argparse
+import csv
 import json
 from collections import Counter
 from pathlib import Path
 
 
 def load(path):
+    # Historical per-file results are committed as TSVs. Require a named
+    # column so that adding a new run never changes a previous comparison.
+    table, sep, column = str(path).partition("::")
+    if sep:
+        with Path(table).open(newline="") as f:
+            reader = csv.DictReader(f, delimiter="\t")
+            fields = reader.fieldnames or []
+            if fields.count("path") != 1 or fields.count(column) != 1 or column == "path":
+                raise ValueError(f"{table} needs unique path and {column!r} columns")
+            results = {}
+            for row in reader:
+                name, status = row["path"], row[column]
+                if not name or not name.startswith("/") or name in results:
+                    raise ValueError(f"{table} has an invalid or repeated path on line {reader.line_num}")
+                if status not in {"PASS", "FAIL", "TIMEOUT", "ERROR", "CRASH", "SKIP", "NOTRUN"}:
+                    raise ValueError(f"{path} has an invalid WPT result for {name}: {status!r}")
+                results[name] = status
+        if not results:
+            raise ValueError(f"{table} has no WPT results")
+        return results
     with path.open() as f:
         rows = json.load(f)
     if not isinstance(rows, dict) or not rows:
@@ -18,7 +39,9 @@ def load(path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        'Each run can be a JSON file or a table with a named result column, '
+        'e.g. "docs/flex-baselines.tsv::Chromium 159".'))
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--reference", type=Path, help="Chromium run on the same files")

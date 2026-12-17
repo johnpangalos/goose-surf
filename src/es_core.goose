@@ -771,7 +771,7 @@ struct PageBand {
     // Source edge and sheet range for a continuous vertical block.
     strip: f64 = 0.0, first_top: f64 = -1.0, last_top: f64 = -1.0
 }
-struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, column_group: bool = false, column_end: bool = false, column_line: f64 = 0.0, mm: f64, line: i64, order: f64 }
+struct FlexI { box: i64, strut: f64 = 0.0, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, column_group: bool = false, column_end: bool = false, column_line: f64 = 0.0, mm: f64, line: i64, order: f64 }
 struct LaneSlot { start: f64 = 0.0, end: f64, previous: i64 = -1, next: i64 = -1 }
 struct LaneTrack { tail: i64, candidate: f64 = 0.0 }
 // A grid track: its sizing functions, size and place. fit: the argument of
