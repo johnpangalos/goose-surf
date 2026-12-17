@@ -473,6 +473,7 @@ struct Realm {
     timer_limit: f64 = -1.0,
     damage_mark: i64 = 0,
     layout_off: bool = false,
+    has_position_tries: bool = false,
     retired: bool = false, // removed or replaced, kept by live references only
     marked: bool = false,  // reachable in this collection
     global: i64 = -1,      // bindings of this document
@@ -748,6 +749,9 @@ struct GName { col: bool, line: i64, name: i64, area: bool = false }
 struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 // A laid out grid's tracks: their sizes in es.gsz from `at` (rows from `rat`).
 struct GInfo { at: i64, rat: i64, row_pos: i64 = -1, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
+// A fallback is committed only at the rendering boundary, never by
+// reading geometry from an intermediate style in the same frame.
+struct TryResult { key: i64, doc: i64, list: i64, choice: i64, body: i64 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
 struct GAbs {
@@ -1144,6 +1148,8 @@ root struct Es {
     sub_node: i64 = -1, sub_taint: bool = false, sub_deep: i64 = 0,   // for attr()
     names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
+    try_last: dictionary<i64, TryResult> = dictionary<i64, TryResult> {},
+    try_pending: TryResult[>..] = [],
     try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
     css_motion: bool = false,  // some style animates or transitions
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // motion key -> declarations of its running animations

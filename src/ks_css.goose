@@ -993,6 +993,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     let nm = es.strs[name];
+    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") { es.realms[es.shown].has_position_tries = true; }
     es.css_flow = css_flows(es, name);
     if nm.len == 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return; }
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';

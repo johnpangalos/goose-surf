@@ -804,6 +804,8 @@ K.lookAtSight = () => { if (sightWatchers.size) lookAtSight(); K.syncFrameSights
 let sightTimer = false;
 K.frame = () => {
   if (!G.document) return;
+  // Geometry reads during callbacks are provisional until this frame.
+  if (inFrame) $.commitPositionTries();
   // Resize observations come after outstanding animation callbacks. A
   // skipped target waits for the next frame, even if an error handler
   // changes layout again.

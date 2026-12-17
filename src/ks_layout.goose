@@ -398,6 +398,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.ginfo.clear();
     es.gsz.clear();
     es.gabs.clear();
+    es.try_pending.clear();
     es.cur_tf = -1;
     es.fl_mark = 0;
     es.bfc_x = 0.0;
@@ -515,6 +516,7 @@ fn reposition_scroll(es: Es&, doc: bool) -> bool {
     return true;
 }
 fn layout_place(es: Es&) {
+    es.try_pending.clear();
     es.placement_pending = false;
     let r = es.root_box;
     var b = es.boxes[r];
@@ -572,8 +574,9 @@ fn layout_place(es: Es&) {
     if es.saw_sticky || es.anchor_redo {
         es.anchor_redo = false;
         es.anchor_pass = 1;
+        es.try_pending.clear();
         let _r, _d = place(es, r, left, mt, 0, 0, -1, 1.0);
-        if es.anchor_redo { es.anchor_redo = false; es.anchor_pass = 2; let _r2, _d2 = place(es, r, left, mt, 0, 0, -1, 1.0); }
+        if es.anchor_redo { es.anchor_redo = false; es.anchor_pass = 2; es.try_pending.clear(); let _r2, _d2 = place(es, r, left, mt, 0, 0, -1, 1.0); }
     }
     es.anchor_pass = 0;
     if es.svg_has_foreign { svg_layout_foreign(es); }

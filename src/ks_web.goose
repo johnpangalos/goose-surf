@@ -512,6 +512,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "metrics", 1453);
     web_fn(es, o, "scrollTo", 1454);
     web_fn(es, o, "scrollUpdates", 1609);
+    web_fn(es, o, "commitPositionTries", 1646);
     web_fn(es, o, "scrollAnchor", 1618);
     web_fn(es, o, "rects", 1455);
     web_fn(es, o, "viewport", 1456);

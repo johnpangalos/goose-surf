@@ -1545,6 +1545,9 @@ fn gc_dom(es: Es&) {
         }
         es.node_img.remove(i); es.node_svg.remove(i); es.node_svg_frag.remove(i); es.svg_pan.remove(i); es.sheet_base.remove(i);
         es.img_size.remove(i); es.tops_shown.remove(i);
+        if es.try_last.count > 0 {
+            for part in 0..MOTION_PARTS { es.try_last.remove(motion_key(i, part)); }
+        }
         if d.ext >= 0 { nd_ext_free(es, d.ext); }
         es.nodes[i] = DNode { kind: 0, next: es.free_node as i32 };
         es.free_node = i;

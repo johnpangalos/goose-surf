@@ -5988,6 +5988,79 @@ T.positionedInsets = async ({page}) => {
   ]);
 };
 
+T.randomAnimation = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    div {
+      position: relative; --base: 10px;
+      margin-left: random(--shared, 10px, 30px);
+      margin-top: random(--shared, var(--base), calc(var(--base) + 20px));
+      animation: slide 2000ms linear both paused;
+    }
+    @keyframes slide {
+      from { left: random(10px, 20px) }
+      to { left: random(90px, 100px) }
+    }
+  </style><div></div><div></div>`);
+  const result = await page.evaluate(async () => {
+    const [el, sibling] = document.querySelectorAll('div');
+    const style = getComputedStyle(el);
+    const read = () => [style.marginLeft, style.marginTop, getComputedStyle(sibling).marginLeft].map(parseFloat);
+    const before = read();
+    el.style.setProperty('--base','60px');
+    const after = read();
+    const animation = el.getAnimations()[0];
+    const sample = t => { animation.currentTime = t; return parseFloat(style.left); };
+    const start = sample(0), end = sample(2000), mid = sample(1000), repeat = sample(0);
+    animation.play();
+    await animation.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return {before,after,start,end,mid,repeat,time:animation.currentTime,running:parseFloat(style.left)};
+  });
+  const {before,after,start,end,mid,repeat,time,running} = result;
+  assert.ok(before[0] >= 10 && before[0] <= 30);
+  assert.deepEqual(before, [before[0],before[0],before[0]]);
+  assert.ok(Math.abs(after[1] - before[1] - 50) < .02);
+  assert.equal(after[0],before[0]);
+  assert.equal(after[2],before[2]);
+  assert.ok(start >= 10 && start <= 20 && end >= 90 && end <= 100);
+  assert.equal(start,repeat);
+  assert.ok(Math.abs(end - start - 80) < .02);
+  assert.ok(Math.abs(mid - (start + end)/2) < .02);
+  assert.ok(time > 0 && Math.abs(running - (start + (end - start) * time / 2000)) < .1);
+};
+
+T.anchorFallback = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    section { position: relative; width: 320px; height: 300px }
+    button { position: absolute; top: 60px; left: 80px; width: 80px; height: 60px; anchor-name: --button }
+    aside { position: absolute; position-anchor: --button; width: 60px; height: 160px;
+            position-area: top center; position-try-fallbacks: flip-block }
+  </style><section><button></button><aside></aside></section>`);
+  const states = await page.evaluate(async () => {
+    const button = document.querySelector('button'), panel = document.querySelector('aside');
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const read = () => [panel.offsetLeft, panel.offsetTop, panel.offsetWidth, panel.offsetHeight];
+    await frame();
+    const seen = [read()];
+    // A synchronous read in the middle of a frame mustn't replace the
+    // last displayed fallback when neither side has enough space.
+    button.style.top = '175px';
+    seen.push(read());
+    button.style.top = '115px';
+    await frame();
+    seen.push(read());
+    button.style.top = '175px';
+    await frame();
+    seen.push(read());
+    // An oversized panel is still centered on the anchor if it fits
+    // within the outer container.
+    panel.style.width = '120px';
+    seen.push(read());
+    return seen;
+  });
+  assert.deepEqual(states, [[90,120,60,160],[90,15,60,160],[90,140,60,160],[90,15,60,160],[60,15,120,160]]);
+};
+
 T.anchorInvalidation = async ({page}) => {
   // A shadow stylesheet positions both its host and the light DOM child.
   // Compare CSSOM edits to the same rules in a newly parsed document.
@@ -7072,6 +7145,35 @@ T.inspect = async ({page, context}) => {
     assert.deepEqual(nodes.map(n=>n.nodeName),['html','HEAD','#text','DIV','SECTION','BODY','HTML','#document']);
   } finally { await client.detach(); }
 };
+T.clearIndexedStorage = async ({page,context,browser}) => {
+  const isolated = await browser.newContext();
+  const tab = await context.newPage(), other = await context.newPage();
+  const client = await context.newCDPSession(page);
+  try {
+    const separate = await isolated.newPage();
+    await Promise.all([page.goto(base+'/'),tab.goto(base+'/two'),
+      other.goto(base.replace('127.0.0.1','localhost')+'/'),separate.goto(base+'/')]);
+    const seed = p => p.evaluate(() => new Promise((resolve,reject) => {
+      sessionStorage.marker = 'keep';
+      const r = indexedDB.open('drafts', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('records').put('draft', 1);
+      r.onsuccess = () => { r.result.close(); resolve(); };
+      r.onerror = () => reject(r.error);
+    }));
+    const list = p => p.evaluate(async () => (await indexedDB.databases()).map(x => x.name));
+    await Promise.all([seed(page),seed(other),seed(separate)]);
+    await page.reload();
+    assert.deepEqual(await list(tab),['drafts']);
+    for (const [command,key] of [['clearDataForOrigin',{origin:base}], ['clearDataForStorageKey',{storageKey:base+'/'}]]) {
+      if (key.storageKey) await seed(tab);
+      assert.deepEqual(await list(page),['drafts']);
+      await client.send('Storage.'+command,{...key,storageTypes:'indexeddb'});
+      assert.deepEqual(await Promise.all([page,tab,other,separate].map(list)),[[],[],['drafts'],['drafts']]);
+      assert.equal(await page.evaluate(() => sessionStorage.marker),'keep');
+    }
+  } finally { await client.detach(); await tab.close(); await other.close(); await isolated.close(); }
+};
+
 T.indexedStorage = async ({page,context,browser}) => {
   const name = 'notes';
   const open = p => p.evaluate(name => new Promise((resolve,reject) => {
