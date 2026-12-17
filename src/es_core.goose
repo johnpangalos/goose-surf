@@ -569,6 +569,13 @@ struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_v
 struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
 // Fonts and layout (ks_font, ks_layout).
+// OpenType BASE coordinates are signed 16-bit values. Zero is a
+// meaningful baseline, so reserve a value outside that range.
+const NO_BASE: i32 = 32768;
+struct BaseAxis {
+    roman: i32 = 0, hang: i32 = NO_BASE, ideo: i32 = NO_BASE,
+    idtp: i32 = NO_BASE, icfb: i32 = NO_BASE, icft: i32 = NO_BASE
+}
 struct Face {
     names: i64 = 0, names_len: i64 = 0,  // OpenType name table, including collection faces
     em: f64 = 0.0,                    // how much of an em is above the baseline
@@ -584,7 +591,7 @@ struct Face {
     whole: bool = false,              // takes the text on by whole pixels
     nokern: bool = false, varied: bool = false, subs_at: i64 = 0, subs_n: i64 = 0, // as the features a style asks for have it
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
-    base_hang: f64 = 0.0, base_ideo: f64 = 0.0, has_hang: bool = false, has_ideo: bool = false,
+    horizontal: BaseAxis = BaseAxis {}, vertical: BaseAxis = BaseAxis {},
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
 struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }

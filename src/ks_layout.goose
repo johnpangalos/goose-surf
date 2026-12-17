@@ -4324,10 +4324,47 @@ fn trim_edge_value(es: Es&, st: i64) -> i64 {
     let edge, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "text-box-edge")], true, false);
     return if edge >= 0 { es.cvars[edge].val } else { -1 };
 }
-fn trim_ascent(es: Es&, st: i64, edge: i64, asc: f64) -> f64 {
-    if css_has_keyword(es, edge, "ex") { return unit_tall(es, st, s_fs(es, st), false); }
-    if css_has_keyword(es, edge, "cap") { return unit_tall(es, st, s_fs(es, st), true); }
-    return asc;
+// The two keywords select the over and under edges, respectively.
+// A single ideographic keyword applies on both sides. Vertical-lr
+// advances toward the over edge, so its first line trims under.
+fn trim_extent(es: Es&, st: i64, edge: i64, start: bool, natural: f64) -> f64 {
+    if edge < 0 { return natural; }
+    let x = es.strs[edge];
+    var lo = x.start;
+    var hi = lo + x.len;
+    while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
+    while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
+    let over = start != (es.axis_lr && !es.axis_sideways);
+    if over {
+        var i = lo;
+        while i < hi && !is_css_space(es.units[i] as i64) { i += 1; }
+        hi = i;
+    } else {
+        var i = hi;
+        while i > lo && !is_css_space(es.units[i - 1] as i64) { i -= 1; }
+        lo = i;
+    }
+    let fs = s_fs(es, st);
+    var amount = 0.0;
+    if over && units_eq_ci(es, lo, hi, "ex") { amount = unit_tall(es, st, fs, false); }
+    else if over && units_eq_ci(es, lo, hi, "cap") { amount = unit_tall(es, st, fs, true); }
+    else if !over && units_eq_ci(es, lo, hi, "alphabetic") { amount = 0.0; }
+    else {
+        let ink = units_eq_ci(es, lo, hi, "ideographic-ink");
+        if !ink && !units_eq_ci(es, lo, hi, "ideographic") { return natural; }
+        let index = style_face(es, st);
+        let face = es.faces[index];
+        let axis = if es.axis_box >= 0 && !es.axis_sideways { face.vertical } else { face.horizontal };
+        let coord = if over { if ink { axis.icft } else { axis.idtp } } else { if ink { axis.icfb } else { axis.ideo } };
+        if coord == NO_BASE { return natural; }
+        amount = ((coord - axis.roman) as f64) * fs / face.upem;
+        if !over { amount = -amount; }
+    }
+    if start == over { return amount; }
+    // Line coordinates still use the original ascent and descent.
+    // Apply just the change in extent from the opposite font edge.
+    let f = style_face(es, st);
+    return natural + amount - (if over { face_asc(es, f, fs) } else { face_desc(es, f, fs) });
 }
 // A block can request trimming of the first or last formatted line
 // independently. Follow in-flow block edges, including anonymous runs.
@@ -5141,7 +5178,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             let root = if line_st >= 0 { line_st } else { st };
             if trim_start && p == mark {
                 let top = if line_st >= 0 { face_asc(es, style_face(es, root), s_fs(es, root)) } else { asc };
-                a = trim_ascent(es, root, trim_edge, top);
+                a = trim_extent(es, root, trim_edge, true, top);
             }
             // Only the last visible line can use the reduced descent.
             // If fitting requires the trim, commit to this clamp point.
@@ -5154,8 +5191,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 edge = clipped_edge;
             }
             if at_end {
-                d = if css_has_keyword(es, edge, "alphabetic") { 0.0 }
-                    else if line_st >= 0 { face_desc(es, style_face(es, root), s_fs(es, root)) } else { desc };
+                let bottom = if line_st >= 0 { face_desc(es, style_face(es, root), s_fs(es, root)) } else { desc };
+                d = trim_extent(es, root, edge, false, bottom);
                 if over && es.clamp.left != 0 && es.bfc_y + y + a + d <= es.clamp.bottom + 0.01 { es.clamp.left = 1; }
             }
         }
@@ -5970,8 +6007,8 @@ fn inline_frag(es: Es&, b: i64, xa0: f64, xb0: f64, base: f64, lo: bool, ro: boo
         let start, end = trim_sides(es, st);
         if start || end {
             let edge = trim_edge_value(es, st);
-            if start { a = trim_ascent(es, st, edge, a); }
-            if end && css_has_keyword(es, edge, "alphabetic") { d = 0.0; }
+            if start { a = trim_extent(es, st, edge, true, a); }
+            if end { d = trim_extent(es, st, edge, false, d); }
         }
     }
     let pt = bx_pt(es, b);

@@ -912,8 +912,8 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
     if measure || mn == 6 { return l; }
     if x1 < x0 { x0 = 0.0; y0 = 0.0; x1 = 0.0; y1 = 0.0; }
     let f = es.faces[face];
-    let hang = if f.has_hang { f.base_hang * size / f.upem } else { f.asc * 0.8 * size / f.upem };
-    let ideo = if f.has_ideo { f.base_ideo * size / f.upem } else { -f.desc * size / f.upem };
+    let hang = if f.horizontal.hang != NO_BASE { (f.horizontal.hang as f64) * size / f.upem } else { f.asc * 0.8 * size / f.upem };
+    let ideo = if f.horizontal.ideo != NO_BASE { (f.horizontal.ideo as f64) * size / f.upem } else { -f.desc * size / f.upem };
     let nums: f64[10] = [pen, f.asc * size / f.upem, f.desc * size / f.upem, x0, y0, x1, y1, f.xh * size / f.upem, hang, ideo];
     for v in nums { el_push(es, l, v_num(v)); }
     return l;

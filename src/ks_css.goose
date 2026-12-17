@@ -1028,6 +1028,11 @@ fn css_image_sources(es: Es&, first: i64, pos: i64, base: i64) {
         }
     }
 }
+fn units_eq_ci(es: const Es&, lo: i64, hi: i64, w: const u8[:]) -> bool {
+    if hi - lo != w.len { return false; }
+    for i in w.len { if ascii_lower(es.units[lo + i] as i64) != (w[i] as i64) { return false; } }
+    return true;
+}
 fn css_has_keyword(es: const Es&, s: i64, w: const u8[:]) -> bool {
     if s < 0 { return false; }
     let x = es.strs[s];
@@ -1037,11 +1042,7 @@ fn css_has_keyword(es: const Es&, s: i64, w: const u8[:]) -> bool {
         while i < end && is_css_space(es.units[i] as i64) { i += 1; }
         let lo = i;
         while i < end && !is_css_space(es.units[i] as i64) { i += 1; }
-        if i - lo == w.len {
-            var ok = true;
-            for k in w.len { if ascii_lower(es.units[lo + k] as i64) != w[k] as i64 { ok = false; break; } }
-            if ok { return true; }
-        }
+        if units_eq_ci(es, lo, i, w) { return true; }
     }
     return false;
 }

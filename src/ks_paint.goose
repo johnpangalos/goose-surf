@@ -2730,11 +2730,6 @@ fn filter_has_spread(es: Es&, st: i64, prop: i64) -> bool {
     return filter_scan(es, st, prop, true);
 }
 inline fn ascii_lc(c: i64) -> i64 { if c >= 'A' && c <= 'Z' { return c + 32; } return c; }
-fn units_eq_ci(es: const Es&, lo: i64, hi: i64, w: const u8[:]) -> bool {
-    if hi - lo != w.len { return false; }
-    for i in w.len { if ascii_lc(es.units[lo + i] as i64) != (w[i] as i64) { return false; } }
-    return true;
-}
 fn units_ends_ci(es: const Es&, lo: i64, hi: i64, w: const u8[:]) -> bool {
     if hi - lo < w.len { return false; }
     let at = hi - w.len;

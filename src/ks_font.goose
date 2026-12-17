@@ -34,6 +34,48 @@ fn face_load(es: Es&, i: i64) {
     if !read_asset(path[..], es.fdata) { write_stderr("cannot read font "); write_stderr(path[..]); write_stderr("\n"); es.faces[i] = Face { ok: true, at: at }; return; }
     face_parse(es, i, at, at);
 }
+// Match baseline tags to coordinates for the default script, falling
+// back to Latin and then to the first script as for canvas metrics.
+fn base_axis(es: const Es&, off: i64, end: i64, axis: i64) -> BaseAxis {
+    var out = BaseAxis {};
+    let start = off + axis;
+    if axis == 0 || start + 4 > end { return out; }
+    let tags = start + fu16(es, start);
+    let list = start + fu16(es, start + 2);
+    if tags == start || list == start || tags + 2 > end || list + 2 > end { return out; }
+    let n = fu16(es, tags);
+    let count = fu16(es, list);
+    if tags + 2 + n * 4 > end || list + 2 + count * 6 > end { return out; }
+    var pick = list;
+    for i in count {
+        let rec = list + 2 + i * 6;
+        let script = fu32(es, rec);
+        if pick == list || script == 0x44464c54 || script == 0x6c61746e {
+            pick = list + fu16(es, rec + 4);
+            if script == 0x44464c54 { break; }
+        }
+    }
+    if pick == list || pick + 6 > end { return out; }
+    let values = pick + fu16(es, pick);
+    if values == pick || values + 4 > end { return out; }
+    let m = fu16(es, values + 2);
+    if values + 4 + m * 2 > end { return out; }
+    for i in min(n, m) {
+        let pos = values + fu16(es, values + 4 + i * 2);
+        if pos == values || pos + 4 > end { continue; }
+        let format = fu16(es, pos);
+        if format < 1 || format > 3 { continue; }
+        let tag = fu32(es, tags + 2 + i * 4);
+        let coord = fi16(es, pos + 2) as i32;
+        if tag == 0x726f6d6e { out.roman = coord; }
+        else if tag == 0x68616e67 { out.hang = coord; }
+        else if tag == 0x6964656f { out.ideo = coord; }
+        else if tag == 0x69647470 { out.idtp = coord; }
+        else if tag == 0x69636662 { out.icfb = coord; }
+        else if tag == 0x69636674 { out.icft = coord; }
+    }
+    return out;
+}
 // Finds the tables of the font at es.fdata[at..], by the list of them at dir,
 // which becomes face i.
 fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
@@ -74,52 +116,8 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         else if tag == 0x42415345 {  // BASE
             let tlen = fu32(es, e + 12);
             if tlen >= 8 && off + tlen <= es.fdata.len {
-                let horiz = fu16(es, off + 4);
-                if horiz > 0 && horiz + 4 <= tlen {
-                    let h = off + horiz;
-                    let bt = fu16(es, h);
-                    let bs = fu16(es, h + 2);
-                    var hang_idx: i64 = -1;
-                    var ideo_idx: i64 = -1;
-                    if bt > 0 && horiz + bt + 2 <= tlen {
-                        let cnt = fu16(es, h + bt);
-                        if horiz + bt + 2 + cnt * 4 <= tlen {
-                            for bti in cnt {
-                                let btag = fu32(es, h + bt + 2 + bti * 4);
-                                if btag == 0x68616e67 { hang_idx = bti; }
-                                else if btag == 0x6964656f { ideo_idx = bti; }
-                            }
-                        }
-                    }
-                    if bs > 0 && horiz + bs + 2 <= tlen && (hang_idx >= 0 || ideo_idx >= 0) {
-                        let scnt = fu16(es, h + bs);
-                        var pick: i64 = -1;
-                        if horiz + bs + 2 + scnt * 6 <= tlen {
-                            for si in scnt {
-                                let stag = fu32(es, h + bs + 2 + si * 6);
-                                let soff = fu16(es, h + bs + 6 + si * 6);
-                                if pick < 0 || stag == 0x44464c54 || stag == 0x6c61746e { pick = h + bs + soff; if stag == 0x44464c54 { break; } }
-                            }
-                        }
-                        if pick >= off && pick + 6 <= off + tlen {
-                            let bv = fu16(es, pick);
-                            if bv > 0 && pick + bv + 4 <= off + tlen {
-                                let vp = pick + bv;
-                                let vcnt = fu16(es, vp + 2);
-                                if vp + 4 + vcnt * 2 <= off + tlen {
-                                    if hang_idx >= 0 && hang_idx < vcnt {
-                                        let coff = fu16(es, vp + 4 + hang_idx * 2);
-                                        if vp + coff + 4 <= off + tlen { f.base_hang = fi16(es, vp + coff + 2) as f64; f.has_hang = true; }
-                                    }
-                                    if ideo_idx >= 0 && ideo_idx < vcnt {
-                                        let coff = fu16(es, vp + 4 + ideo_idx * 2);
-                                        if vp + coff + 4 <= off + tlen { f.base_ideo = fi16(es, vp + coff + 2) as f64; f.has_ideo = true; }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                f.horizontal = base_axis(es, off, off + tlen, fu16(es, off + 4));
+                f.vertical = base_axis(es, off, off + tlen, fu16(es, off + 6));
             }
         }
         else if tag == 0x4f532f32 {  // OS/2

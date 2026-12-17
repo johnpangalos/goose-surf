@@ -253,8 +253,8 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
         if trim_top || trim_bottom {
             let face = style_face(es, x.st);
             let fs = s_fs(es, x.st);
-            above = trim_ascent(es, x.st, edge, face_asc(es, face, fs));
-            if !css_has_keyword(es, edge, "alphabetic") { below = face_desc(es, face, fs); }
+            above = trim_extent(es, x.st, edge, true, face_asc(es, face, fs));
+            below = trim_extent(es, x.st, edge, false, face_desc(es, face, fs));
         }
         let orphans = column_line_min(es, x.st, "orphans", n);
         let widows = column_line_min(es, x.st, "widows", n);
