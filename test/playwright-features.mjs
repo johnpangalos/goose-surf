@@ -458,6 +458,30 @@ T.gridLaneReversal = async ({page}) => {
   assert.deepEqual(positions,[...columns,...rows]);
 };
 
+T.gridLaneDistances = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    main{display:grid-lanes;grid-template-columns:40px 40px;gap:4px}
+    i{display:block;height:20px;grid-column:2}
+    i:first-child{grid-column:1;height:56px}
+    i:nth-child(4){grid-column:span 2;height:10px}
+    i:last-child{grid-column:1;height:10px}
+    </style><main><i></i><i></i><i></i><i></i><i></i></main>`);
+  const sizes = await page.evaluate(() => {
+    const box=document.querySelector('main');
+    const measure=() => {
+      const r=box.getBoundingClientRect();
+      return [r.height,...Array.from(box.children,el=>el.getBoundingClientRect().top-r.top)];
+    };
+    const forward=measure();
+    box.style.gridLanesDirection='column fill-reverse';
+    const reversed=measure();
+    box.firstElementChild.style.height='30px';
+    return [forward,reversed,measure()];
+  });
+  // The spanning child must follow the taller stack, even after it changes.
+  assert.deepEqual(sizes,[[84,0,0,24,60,74],[84,28,64,40,14,0],[72,42,52,28,14,0]]);
+};
+
 T.gradientEdges = async ({page}) => {
   const missing = 'rgb(none 255 none)';
   const cases = [

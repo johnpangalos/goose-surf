@@ -671,7 +671,7 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
         // Dense packing needs earlier holes. A subgrid also needs the
         // ordinary occupancy map to project spans onto the parent.
         dense = true;
-        if pack.k == CV_STR && has_word(es, pack.s, W_DENSE, false) { stack = false; }
+        let pack_dense = pack.k == CV_STR && has_word(es, pack.s, W_DENSE, false);
         for i in [X_GRID_TEMPLATE_ROWS, X_GRID_TEMPLATE_COLUMNS] {
             if is_subgrid_kw(es, st, i) { stack = false; }
         }
@@ -681,6 +681,13 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
             if item.out < 3 {
                 if item.kind == BX_GRID && !item.anon && (is_subgrid_kw(es, item.st, X_GRID_TEMPLATE_ROWS) ||
                     is_subgrid_kw(es, item.st, X_GRID_TEMPLATE_COLUMNS)) { stack = false; }
+                // Single-track items leave no holes for dense placement.
+                if pack_dense && stack && !item.anon {
+                    let p0 = if by_col { X_GRID_ROW_START } else { X_GRID_COLUMN_START };
+                    let p1 = if by_col { X_GRID_ROW_END } else { X_GRID_COLUMN_END };
+                    let _pos, span = grid_span(es, item.st, p0, p1, if by_col { s.er } else { s.ec }, s.nm, !by_col);
+                    if span > 1 { stack = false; }
+                }
                 let p = if by_col { X_WIDTH } else { X_HEIGHT };
                 let size = s_kw(es, item.st, p);
                 if item.anon || (size != W_MIN_CONTENT && size != W_MAX_CONTENT &&
@@ -1411,6 +1418,54 @@ fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool, 
     }
     return sum;
 }
+// Implicit levels give the sizing pass an initial placement. Once the
+// natural sizes are known, each track advances by the margin boxes it
+// actually contains. A span starts at the furthest edge of its tracks.
+// Accumulate distances in the fill direction and reflect them once the
+// extent of an auto-sized container is known.
+fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64) -> f64 {
+    let horiz = s.stack_cols;
+    let count = if horiz { s.nr } else { s.nc };
+    let mark = es.grid_lines.len;
+    for k in count { es.grid_lines.push(0.0); }
+    var extent = 0.0;
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        let first = mark + (if horiz { g.r } else { g.c });
+        let last = first + (if horiz { g.rs } else { g.cs });
+        var start = 0.0;
+        for k in first..last { start = max(start, es.grid_lines[k]); }
+        let x = es.boxes[g.box];
+        let pos = start + (if horiz { lb_ml(es, x) } else { lb_mt(es, x) });
+        let end = pos + (if horiz { x.w + lb_mr(es, x) } else { x.h + lb_mb(es, x) });
+        es.grid_lines.push(start);
+        es.grid_lines.push(end);
+        extent = max(extent, end);
+        for k in first..last { es.grid_lines[k] = max(start, end + gap); }
+    }
+    // Looking back, the next item in any covered lane bounds the
+    // alignment space. Do not propagate its own alignment offset.
+    let limit = if space >= 0.0 { space } else { extent };
+    let reverse = if horiz { s.reverse_x } else { s.reverse_y };
+    for k in count { es.grid_lines[mark + k] = limit; }
+    for j in ge - s.gm {
+        let i = ge - j - 1;
+        let g = es.gi[i];
+        let first = mark + (if horiz { g.r } else { g.c });
+        let last = first + (if horiz { g.rs } else { g.cs });
+        let at = mark + count + 2 * (i - s.gm);
+        let start = es.grid_lines[at];
+        var bound = GT_INF;
+        for k in first..last {
+            bound = min(bound, es.grid_lines[k]);
+            es.grid_lines[k] = start - gap;
+        }
+        let end = max(es.grid_lines[at + 1], bound);
+        es.grid_lines[at] = if reverse { limit - end } else { start };
+        es.grid_lines[at + 1] = max(0.0, end - start);
+    }
+    return extent;
+}
 // Only flow-relative alignment follows lane reversal. The CSS parser
 // normalizes flow-start/end to their flex-start/end aliases.
 fn lane_align(how: i64, reversed: bool) -> i64 {
@@ -1848,7 +1903,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         }
     }
     else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.reverse_y); }
-    let total = es.gt_total;
+    var total = es.gt_total;
     if !sc && grid_width_depends_on_rows(es, b, s, ge, rgap) {
         grid_fix_rows(es, s);
         grid_measure(es, s, false, cgap, rgap, ch);
@@ -1886,20 +1941,28 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         }
         if realign { grid_shims(es, s, true, rgap); }
     }
+    let stack_mark = es.grid_lines.len;
+    let stack_x = s.stack_cols && s.nc > 1 && s_kw(es, st, X_JUSTIFY_CONTENT) == W_NORMAL;
+    let stack_y = s.stack_rows && s.nr > 1 && s_kw(es, st, X_ALIGN_CONTENT) == W_NORMAL;
+    if stack_x { let _extent = lane_stack(es, s, ge, cgap, cw); }
+    else if stack_y { total = lane_stack(es, s, ge, rgap, room); }
     for i in gm..ge {
         let g = es.gi[i];
         let ac_ = t0 + g.c + g.cs - 1;
         let ar_ = rt + g.r + g.rs - 1;
-        let x0 = es.gt[t0 + g.c].pos;
-        let y0 = es.gt[rt + g.r].pos;
-        let aw = es.gt[ac_].pos + es.gt[ac_].base - x0;
-        let ah = es.gt[ar_].pos + es.gt[ar_].base - y0;
+        let lane = stack_mark + (if stack_x { s.nr } else { s.nc }) + 2 * (i - gm);
+        let x0 = if stack_x { es.grid_lines[lane] } else { es.gt[t0 + g.c].pos };
+        let y0 = if stack_y { es.grid_lines[lane] } else { es.gt[rt + g.r].pos };
+        let aw = if stack_x { es.grid_lines[lane + 1] } else { es.gt[ac_].pos + es.gt[ac_].base - x0 };
+        let ah = if stack_y { es.grid_lines[lane + 1] } else { es.gt[ar_].pos + es.gt[ar_].base - y0 };
         if g.hull & 2 != 0 { sub_sizes(es, g, rt, true, rgap); }
         let x = es.boxes[g.box];
         let ta = margin_auto(es, g.box, X_MARGIN_TOP);
         let ba = margin_auto(es, g.box, X_MARGIN_BOTTOM);
         var al = lane_align(self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS), s.reverse_y);
         var js = lane_align(self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), s.reverse_x);
+        if stack_x && s.reverse_x && (js == W_NORMAL || js == W_STRETCH) { js = W_END; }
+        if stack_y && s.reverse_y && (al == W_NORMAL || al == W_STRETCH) { al = W_END; }
         let keeps = grid_keeps(es, g.box);
         var auto_h = x.anon || s_kw(es, x.st, X_HEIGHT) == W_AUTO;
         if !auto_h { let k = s_kw(es, x.st, X_HEIGHT); auto_h = k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT && height_prop(es, g.box, X_HEIGHT, ah) < 0.0; }
@@ -1996,6 +2059,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         es.boxes[g.box].x = px + cx;
         es.boxes[g.box].y = py + cy;
     }
+    if stack_x || stack_y { es.grid_lines.resize(stack_mark); }
     grid_baseline(es, b, s);
     grid_abs(es, b, s, cw);
     if es.paginating {
