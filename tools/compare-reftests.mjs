@@ -1,5 +1,5 @@
 // Diagnostic for self-contained, static HTML from a trusted WPT checkout.
-// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
+// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
 // PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
 // Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
 import assert from 'node:assert/strict';
@@ -9,21 +9,40 @@ import { join, resolve, sep } from 'node:path';
 import { capturePairs, pixelDiff } from './compare-layout.mjs';
 
 const [file, ...flags] = process.argv.slice(4);
+const ranges = flags.includes('--text-ranges');
 const experimental = flags.includes('--chromium-experimental');
 const wptClient = flags.includes('--wpt-client');
 const fixed = flags.find(f=>f.startsWith('--fixed-font='))?.slice('--fixed-font='.length);
 assert(file && (fixed === undefined || (fixed && wptClient)) &&
-  flags.length === Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
-  'Expected PATHS.json [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
+  flags.length === Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
+  'Expected PATHS.json [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
 const root = resolve(process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'));
 const paths = JSON.parse(await readFile(file, 'utf8'));
 assert(Array.isArray(paths) && paths.length);
 const viewport = {width:800, height:600};
 const selector = process.env.BOX_SELECTOR || 'body *';
-const expression = `Array.from(document.querySelectorAll(${JSON.stringify(selector)}), el => {
+const boxes = `Array.from(document.querySelectorAll(${JSON.stringify(selector)}), el => {
   const r = el.getBoundingClientRect();
   return {tag:el.localName,id:el.id,rect:[r.x,r.y,r.width,r.height]};
 })`;
+// Element bounds alone can hide a line that moved to another column.
+// Append text fragments in document order without wrapping the text or
+// disturbing the line breaks under investigation.
+const expression = !ranges ? boxes : `(() => {
+  const result = ${boxes};
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let i = 0;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    range.selectNodeContents(node);
+    const id = String(i++);
+    for (const r of range.getClientRects()) {
+      result.push({tag:'#text',id,rect:[r.x,r.y,r.width,r.height]});
+    }
+  }
+  return result;
+})()`;
 const results = {};
 const pages = [];
 const origin = 'https://fixture.invalid';
@@ -130,4 +149,4 @@ const rows = Object.values(results);
 const ran = rows.filter(r=>!r.skip);
 console.error(`${ran.length} compared, ${rows.length-ran.length} skipped, ` +
   `${ran.filter(r=>r.ref.differentPixels).length} references render differently across browsers`);
-console.log(JSON.stringify({experimental,fixed,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
+console.log(JSON.stringify({experimental,fixed,ranges,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
