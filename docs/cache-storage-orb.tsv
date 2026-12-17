@@ -1,0 +1,21 @@
+path	b2c8b3b Node	e69564d Node	Chromium 159	b2c8b3b passes	e69564d passes	Chromium passes
+/fetch/orb/tentative/compressed-image-sniffing.sub.html	PASS	PASS	PASS	1	1	1
+/fetch/orb/tentative/content-range.sub.any.html	PASS	PASS	FAIL	2	2	1
+/fetch/orb/tentative/content-range.sub.any.worker.html	PASS	PASS	FAIL	2	2	1
+/fetch/orb/tentative/hls.html	ERROR	ERROR	FAIL	0	0	4
+/fetch/orb/tentative/img-mime-types-coverage.tentative.sub.html	FAIL	FAIL	FAIL	34	34	60
+/fetch/orb/tentative/img-png-mislabeled-as-html.sub.html	PASS	PASS	PASS	0	0	0
+/fetch/orb/tentative/img-png-unlabeled.sub.html	PASS	PASS	PASS	0	0	0
+/fetch/orb/tentative/known-mime-type.sub.any.html	PASS	PASS	ERROR	39	39	30
+/fetch/orb/tentative/known-mime-type.sub.any.worker.html	PASS	PASS	FAIL	12	12	7
+/fetch/orb/tentative/nosniff.sub.any.html	PASS	PASS	FAIL	17	17	14
+/fetch/orb/tentative/nosniff.sub.any.worker.html	PASS	PASS	FAIL	4	4	1
+/fetch/orb/tentative/ping.optional.html	TIMEOUT	TIMEOUT	PASS	0	0	4
+/fetch/orb/tentative/script-js-unlabeled-gzipped.sub.html	PASS	PASS	PASS	1	1	1
+/fetch/orb/tentative/script-unlabeled.sub.html	PASS	PASS	PASS	1	1	1
+/fetch/orb/tentative/script-utf16-without-bom-hint-charset.sub.html	FAIL	FAIL	PASS	0	0	1
+/fetch/orb/tentative/status.sub.any.html	PASS	PASS	FAIL	10	10	8
+/fetch/orb/tentative/status.sub.any.worker.html	PASS	PASS	FAIL	2	2	0
+/fetch/orb/tentative/status.sub.html	PASS	PASS	PASS	1	1	1
+/fetch/orb/tentative/unknown-mime-type.sub.any.html	FAIL	FAIL	PASS	6	6	7
+/fetch/orb/tentative/unknown-mime-type.sub.any.worker.html	FAIL	FAIL	PASS	4	4	5

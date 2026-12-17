@@ -34,6 +34,83 @@ Each link below opens the issue comment with the evidence used to close it.
 - HTTP cache · [#30](https://github.com/mewhhaha/goose-surf/issues/30#issuecomment-7809828887)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
 
+### Cache API across documents and workers
+
+For [#109](https://github.com/mewhhaha/goose-surf/issues/109), the
+[Cache API selection](cache-storage.tsv) rose from **7/26 to 26/26 files**
+and from 170 to 311 passing assertions on Node at `e69564d`. Chromium 159
+passed 19 files and 299 assertions on the same fixtures. Its partition test
+timed out. The other six failures cover a nested worker, sandboxed frames
+and Vary matching. These are first attempts on the pinned WPT checkout
+with five workers and a 31 s timeout. Only two abort files belong to the
+usual scorecard. The other 24 are supplemental. We used the Node host
+for HTTPS and checked both hosts over loopback.
+
+The [lifetime test](../test/cache-lifetime.mjs) passed on native, Node
+and Chromium. A second tab and a reloaded page read the original binary
+body, custom headers and status. A worker copied it to another key.
+Other origins and contexts stayed separate. Aborting the original request
+left the stored key usable. Clearing by origin and by storage key left
+the HTTP cache warm. Clearing the HTTP cache preserved Cache API data.
+
+Each checkpoint below follows repeated writes of distinct 64 KiB bodies
+to one key. Another tab checked the entry count, length and final two
+bytes every 20 writes. These runs used ordinary garbage collection.
+
+| Browser tree PSS in KiB | Write 100 | 200 | 300 | 400 | Context closed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 32,345 | 32,482 | 32,145 | 32,027 | 14,923 |
+| Node | 78,532 | 80,529 | 83,470 | 83,483 | 66,683 |
+
+During development even constructing a response from bytes without storing
+it retained temporary strings. The byte bindings now return collectable
+strings and keep the collector's list of candidates intact. In a separate
+diagnostic with forced collection at writes 100 and 200, page heap use grew
+from 51,773,025 to 96,068,171 bytes before the fix. On the compact build it
+was 5,443,278 bytes at both checkpoints and again at writes 300 and 400.
+This covers one workload in [#93](https://github.com/mewhhaha/goose-surf/issues/93).
+
+The [quota check](../test/cache-quota.mjs) covers atomic failure of an
+oversized batch and reclamation after the last owner releases a deleted
+cache. [Storage limits](../CDP.md) include a 32 MiB logical budget per
+context, in-memory persistence and an approximation of the top-level site.
+A future host-side body store could avoid base64 copies and preserve opaque
+bodies for offline replay. It would also need lifetime and access checks
+for each response handle. No such replay is claimed here.
+
+The [20 response-blocking checks](cache-storage-orb.tsv) kept the same
+status and passing assertion count for every file. Goose passed 14 files
+and Chromium 10. Goose still has failures for image types, an encoded
+script and two missing-type cases, a ping timeout and an HLS prerequisite
+error. The missing-type fixture references `text.ttf`, absent from this
+checkout. All six remain visible in the results.
+
+### Nested workers and script requests
+
+For [#24](https://github.com/mewhhaha/goose-surf/issues/24), both Goose hosts
+at `e69564d` passed **23/24 worker cases** and **15/16 request-event cases**
+in [pinned Playwright](worker-requests.tsv). Four alpha failures and two
+of the three alpha skips now pass. The iframe attribution and iframe
+header checks require Chromium protocol versions 149 and 151 respectively.
+The remaining worker skip is Playwright's Chromium redirect `fixme`.
+The unrelated 204 request case also stays skipped.
+
+The [worker lifetime check](../test/worker-lifetime.mjs) ran the redirect
+independently. All three browsers executed the final script. Native and
+Node exposed the original request, linked redirect, final header and
+response body. Chromium 159 exposed only the first URL. The pinned skip
+remains a skip. The [nested worker check](../test/playwright-features.mjs)
+also intercepted a relative fetch after a redirect, attributed it to the
+owning iframe and verified teardown on navigation.
+
+Both hosts and Chromium passed the 40-registration lifecycle run. A worker
+created offline could read a sibling's object URL. Both workers rejected
+HTTP while offline, and the reader fetched successfully after reconnection.
+Both Goose process trees went from two children to four with the workers
+and back to two on reload. Terminating a worker during either a finite
+or indefinite wait also returned to two. Closing the page left one
+engine parent.
+
 ### HTTP cache and reloads
 
 For [#30](https://github.com/mewhhaha/goose-surf/issues/30), both Goose hosts
@@ -61,8 +138,8 @@ after abort, clearing leaves script-managed responses intact, bypass
 visits the server twice and closing the context discards its HTTP cache.
 
 The [separate Cache API check](https://github.com/mewhhaha/goose-surf/issues/109)
-found a lifetime gap. Only the original document read the value it wrote
-on Goose. Chromium also returned it after reload and in a second tab of
+found a lifetime gap at `b2c8b3b`. Only the original document read the
+value it wrote on that build. Chromium also returned it after reload and in a second tab of
 the same origin. All three kept a new browser context empty.
 
 Four WPT files remain red on both hosts and Chromium. Each pair covers

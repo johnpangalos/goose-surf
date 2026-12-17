@@ -1,0 +1,27 @@
+path	b2c8b3b Node	e69564d Node	Chromium 159	b2c8b3b passes	e69564d passes	Chromium passes
+/fetch/api/abort/cache.https.any.html	PASS	PASS	PASS	2	2	2
+/fetch/api/abort/cache.https.any.worker.html	PASS	PASS	PASS	2	2	2
+/service-workers/cache-storage/cache-abort.https.any.html	PASS	PASS	PASS	9	9	9
+/service-workers/cache-storage/cache-abort.https.any.worker.html	PASS	PASS	PASS	9	9	9
+/service-workers/cache-storage/cache-add.https.any.html	FAIL	PASS	PASS	19	24	24
+/service-workers/cache-storage/cache-add.https.any.worker.html	FAIL	PASS	PASS	19	24	24
+/service-workers/cache-storage/cache-api-nested-worker.https.html	PASS	PASS	FAIL	1	1	0
+/service-workers/cache-storage/cache-delete.https.any.html	FAIL	PASS	PASS	3	9	9
+/service-workers/cache-storage/cache-delete.https.any.worker.html	FAIL	PASS	PASS	3	9	9
+/service-workers/cache-storage/cache-keys-attributes-for-service-worker.https.html	FAIL	PASS	PASS	0	2	2
+/service-workers/cache-storage/cache-keys.https.any.html	FAIL	PASS	FAIL	2	17	16
+/service-workers/cache-storage/cache-keys.https.any.worker.html	FAIL	PASS	FAIL	2	17	16
+/service-workers/cache-storage/cache-match.https.any.html	FAIL	PASS	PASS	9	25	25
+/service-workers/cache-storage/cache-match.https.any.worker.html	FAIL	PASS	PASS	9	25	25
+/service-workers/cache-storage/cache-matchAll.https.any.html	FAIL	PASS	FAIL	1	16	14
+/service-workers/cache-storage/cache-matchAll.https.any.worker.html	FAIL	PASS	FAIL	1	16	14
+/service-workers/cache-storage/cache-put.https.any.html	FAIL	PASS	PASS	21	27	27
+/service-workers/cache-storage/cache-put.https.any.worker.html	FAIL	PASS	PASS	21	27	27
+/service-workers/cache-storage/cache-storage-keys.https.any.html	PASS	PASS	PASS	1	1	1
+/service-workers/cache-storage/cache-storage-keys.https.any.worker.html	PASS	PASS	PASS	1	1	1
+/service-workers/cache-storage/cache-storage-match.https.any.html	FAIL	PASS	PASS	9	11	11
+/service-workers/cache-storage/cache-storage-match.https.any.worker.html	FAIL	PASS	PASS	9	11	11
+/service-workers/cache-storage/cache-storage.https.any.html	FAIL	PASS	PASS	8	10	10
+/service-workers/cache-storage/cache-storage.https.any.worker.html	FAIL	PASS	PASS	8	10	10
+/service-workers/cache-storage/cross-partition.https.tentative.html	FAIL	PASS	TIMEOUT	0	4	0
+/service-workers/cache-storage/sandboxed-iframes.https.html	FAIL	PASS	FAIL	1	2	1

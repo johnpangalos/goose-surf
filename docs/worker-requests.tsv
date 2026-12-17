@@ -1,0 +1,41 @@
+case	e69564d native	e69564d Node	Kitesurf expected
+page-event-request.spec.ts::<picture> resource should have type image	passed	passed	PASS
+page-event-request.spec.ts::main resource xhr should have type xhr	passed	passed	SKIP
+page-event-request.spec.ts::should finish 204 request	skipped	skipped	SKIP
+page-event-request.spec.ts::should fire for fetches	passed	passed	PASS
+page-event-request.spec.ts::should fire for fetches with keepalive: true	passed	passed	PASS
+page-event-request.spec.ts::should fire for iframes	passed	passed	FAIL
+page-event-request.spec.ts::should fire for navigation requests	passed	passed	PASS
+page-event-request.spec.ts::should fire requestfailed when intercepting race	passed	passed	SKIP
+page-event-request.spec.ts::should not expose preflight OPTIONS request	passed	passed	PASS
+page-event-request.spec.ts::should not expose preflight OPTIONS request with network interception	passed	passed	FAIL
+page-event-request.spec.ts::should report navigation requests and responses handled by service worker	passed	passed	FAIL
+page-event-request.spec.ts::should report navigation requests and responses handled by service worker with routing	passed	passed	FAIL
+page-event-request.spec.ts::should report requests and responses handled by service worker	passed	passed	FAIL
+page-event-request.spec.ts::should report requests and responses handled by service worker with routing	passed	passed	FAIL
+page-event-request.spec.ts::should return last requests	passed	passed	FAIL
+page-event-request.spec.ts::should return response body when Cross-Origin-Opener-Policy is set	passed	passed	PASS
+workers.spec.ts::Page.workers @smoke	passed	passed	SKIP
+workers.spec.ts::should attribute network activity for worker inside iframe to the iframe	passed	passed	SKIP
+workers.spec.ts::should clear upon cross-process navigation	passed	passed	SKIP
+workers.spec.ts::should clear upon navigation	passed	passed	SKIP
+workers.spec.ts::should dispatch console messages when page has workers	passed	passed	SKIP
+workers.spec.ts::should emit created and destroyed events	passed	passed	SKIP
+workers.spec.ts::should evaluate	passed	passed	SKIP
+workers.spec.ts::should have JSHandles for console logs	passed	passed	SKIP
+workers.spec.ts::should have timestamp on worker console messages	passed	passed	SKIP
+workers.spec.ts::should not report console logs from workers twice	passed	passed	SKIP
+workers.spec.ts::should report and intercept network from nested worker	passed	passed	SKIP
+workers.spec.ts::should report console event on the worker	passed	passed	SKIP
+workers.spec.ts::should report console event on the worker when not listening on page or context	passed	passed	SKIP
+workers.spec.ts::should report console logs	passed	passed	SKIP
+workers.spec.ts::should report errors	passed	passed	SKIP
+workers.spec.ts::should report network activity	passed	passed	SKIP
+workers.spec.ts::should report network activity on worker creation	passed	passed	PASS
+workers.spec.ts::should report worker script as network request	passed	passed	PASS
+workers.spec.ts::should report worker script as network request after redirect	skipped	skipped	SKIP
+workers.spec.ts::should resolve worker script allHeaders in iframe	passed	passed	SKIP
+workers.spec.ts::should resolve worker script allHeaders in main frame	passed	passed	FAIL
+workers.spec.ts::should resolve worker script allHeaders in nested worker inside iframe	passed	passed	SKIP
+workers.spec.ts::should support extra http headers	passed	passed	SKIP
+workers.spec.ts::should support offline	passed	passed	SKIP

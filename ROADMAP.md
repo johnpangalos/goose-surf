@@ -1728,8 +1728,10 @@ were the partial response and POST/PATCH cases in windows and workers.
 The [HTTP cache follow-up](docs/issue-review.md#http-cache-and-reloads)
 at `b2c8b3b` cleared three native timeouts and verified 100 conditional
 reloads. Both hosts agree on all 32 HTTP files from #30. The same four
-files still fail. [#109](https://github.com/mewhhaha/goose-surf/issues/109)
-tracks sharing Cache API entries across documents and workers.
+files still fail. The [Cache API follow-up for #109](docs/issue-review.md#cache-api-across-documents-and-workers)
+at `e69564d` raised the Node selection from 7 to 26 of 26 files. The
+native browser tree used 32,345 KiB after 100 replacements and 32,027
+KiB after 400. Cached entries survive reloads in the same context.
 
 | WPT directory | Goose `d822f09` | Goose `02e245b` | Chromium 159 |
 | --- | ---: | ---: | ---: |
@@ -2647,6 +2649,12 @@ Goose hosts the worker lifetime check counted two child processes with
 the page open, three during a long or indefinite wait and two after
 termination. Closing the page left one engine parent. The 26 worker
 script variants above still passed all 56 assertions on Node.
+
+[Nested workers and requests for #24](docs/issue-review.md#nested-workers-and-script-requests)
+passed 23 of 24 pinned worker cases on both hosts at `e69564d`. The
+redirect case remains skipped in Playwright. A separate lifecycle check
+verified the linked requests and final response, offline worker startup,
+cross-worker object URLs and cleanup across 40 registrations.
 
 ### Nested frames and document domains
 
@@ -3639,9 +3647,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `b2c8b3b` the scripted 500-row page took **13.75 ms** and
-**24.56 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `e69564d` the scripted 500-row page took **20.50 ms** and
+**24.46 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **20 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on the record filter, typed array callbacks, and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4066,13 +4074,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `b2c8b3b` was measured on 2026-12-17.
+Goose Surf `e69564d` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 3.1 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 24.5 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.06 | 18.32 ms | 3.95 ms | 29.57 MiB |
+| Goose Surf | 179 | 60.04 | 18.24 ms | 4.41 ms | 29.16 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4108,7 +4116,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `b2c8b3b` includes the engine, native host,
+for each browser. Goose Surf `e69564d` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
