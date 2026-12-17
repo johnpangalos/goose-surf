@@ -697,7 +697,7 @@ struct Frag { k: u8, box: i32, st: i32 = -1, hang: f32 = 0.0, x: f64, y: f64, w:
 // and -2 minus the corresponding cut index for a generated marker.
 struct TextCut { n: i32, left: bool, w: f64, node: i32, pos: i32 }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
-struct ColLine { baseline: f64, column: i32 = 0, slice: i32 = 0, y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
+struct ColLine { baseline: f64, placed_y: f64 = 0.0, column: i32 = 0, slice: i32 = 0, y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
 struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
 // A border between cells; shut: it is inside of one.
 struct TEdge { w: f64 = 0.0, kind: i64 = -1, color: i64 = 0, rank: i64 = 0, shut: bool = false }
@@ -718,7 +718,7 @@ struct ColUnit {
 struct ColCut { at: f64, start: f64, trim: f64 = 0.0 }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
-struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
+struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1 }
 struct RubyLine {
     f0: i32, end: i32, base: f64, a: f64, d: f64, w: f64, hang: f64,
     atom0: i32, atom_end: i32, rt_start: i32 = 0, rt_end: i32 = 0,

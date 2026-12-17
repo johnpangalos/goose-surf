@@ -129,6 +129,14 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool) {
     if !may_cut(es, c) {
         cut_unit(es, top, top + x.h, false);
         es.cut_units[m].whole = column_monolith(es, c);
+        // A nested column set establishes a formatting context, but
+        // its whole height is not a minimum for the enclosing columns.
+        if x.ifc && lb_cr_n(es, x) == 1 && !es.cut_units[m].whole {
+            let avoid, _w = kept_of(es, x.st, "break-inside", "-webkit-column-break-inside", "page-break-inside", false);
+            if avoid < 0 || !(str_eq_ascii(es, avoid, "avoid") || str_eq_ascii(es, avoid, "avoid-column")) {
+                es.cut_units[m].soft = true;
+            }
+        }
         // A fixed flex container can break through free space beside
         // a whole item. cut_move carries that item to the next column.
         if fixed && es.cut_units[m].whole && x.parent >= 0 {
@@ -283,7 +291,7 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
 }
 // Where columns h tall begin, of contents from s0 to s1: onto es.cuts. How
 // much taller they would have to be for anything more to fit in one of them.
-fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
+fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64 {
     let eps = 0.01;
     var short = 1.0e18;
     var s = s0;
@@ -355,6 +363,7 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
         }
         s += trim;
         es.cuts.push(ColCut { at: next, start: s, trim: trim });
+        if limit_at >= 0 && es.cuts.len >= limit_at { break; }
     }
     return short;
 }
@@ -441,6 +450,10 @@ fn cut_flex_stack(es: Es&, b: i64, oy: f64) {
         c = item.next;
     }
 }
+fn shift_column_line(es: Es&, l: ColLine, dx: f64, dy: f64) {
+    for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }
+    for j in l.a0..l.a1 { let a = es.col_atoms[j]; es.boxes[a].x += dx; es.boxes[a].y += dy; }
+}
 // The contents of b, at (ox, oy) in one column, go to where they are in many;
 // b itself is at (nx, ny) now.
 recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
@@ -458,13 +471,13 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
             es.col_lines[i].slice = (k - first) as i32;
             let dx = ox + column_x(es, k) - nx;
             let dy = oy - cut_origin(es, k, oy + l.y0) + column_y(es, k) - ny;
+            es.col_lines[i].placed_y = dy;
             if l.baseline >= 0.0 {
                 let at = l.baseline + dy;
                 if top < 0.0 || at < top { top = at; }
                 bottom = max(bottom, at);
             }
-            for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }
-            for j in l.a0..l.a1 { let a = es.col_atoms[j]; es.boxes[a].x += dx; es.boxes[a].y += dy; }
+            shift_column_line(es, l, dx, dy);
         }
         if top >= 0.0 { bx_set_b0(es, b, top); bx_set_b1(es, b, bottom); }
     }
@@ -474,6 +487,133 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     var c = x.first;
     while c >= 0 { cut_move(es, c, ox, oy, nx, ny); c = es.boxes[c].next; }
     if !x.ifc && lb_sl_n(es, x) > 0 { column_baselines(es, b); }
+}
+fn column_clone(es: Es&, st: i64) -> bool {
+    let split = style_kept_value(es, st, atom(es, "box-decoration-break"));
+    return split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
+}
+// A cloned border and padding consume space in each fragment. Reserve
+// the repeated edges before cutting a fixed-height sequential flow, so
+// the next sibling starts after the last copy, including partial columns.
+fn reserve_column_edges(es: Es&, b: i64, py: f64, height: f64) -> f64 {
+    var extra = 0.0;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let q = es.boxes[c];
+        if q.out == 0 {
+            es.boxes[c].y += extra;
+            if q.ifc && !q.vertical_stack && lb_cr_n(es, q) == 1 && lb_ln_n(es, q) > 0 &&
+                    !column_monolith(es, c) && column_clone(es, q.st) {
+                let edge = vedge(es, c);
+                if edge > 0.0 && height > edge + 0.01 {
+                    let start = max(0.0, q.y + extra - py);
+                    let offset = start - floor(start / height) * height;
+                    let content = q.h - edge;
+                    let copies = floor((content + offset - 0.01) / (height - edge));
+                    let growth = min(2000.0, max(0.0, copies)) * edge;
+                    es.boxes[c].h += growth;
+                    extra += growth;
+                }
+            }
+        }
+        c = q.next;
+    }
+    return extra;
+}
+// The inner flow has already measured and placed its lines. The
+// enclosing column breaks determine how many fit in each fragment.
+// Fill complete fragments first and balance only the final group.
+fn nested_lines(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    let run = es.col_runs[lb_cr(es, q)];
+    let first = lb_sl(es, q);
+    let count = lb_sl_n(es, q);
+    let cw = es.slices[first].w - hedge(es, b);
+    let n, _width = columns_used(es, q.st, cw);
+    let fill, _f = kept_of(es, q.st, "column-fill", "-webkit-column-fill", "column-fill", false);
+    let balance = fill < 0 || !str_eq_ascii(es, fill, "auto");
+    let clone = column_clone(es, q.st);
+    let bottom = lb_pb(es, q) + lb_bb(es, q);
+    let start = lb_ln(es, q);
+    let end = start + lb_ln_n(es, q);
+    let until = es.col_lines[end - 1].y1;
+    let orphans = column_line_min(es, q.st, "orphans", end - start);
+    let cm = es.cuts.len;
+    let um = es.cut_units.len;
+    let forced = es.cut_next;
+    es.cut_next = false;
+    cut_inside(es, b, 0.0, true);
+    es.cut_next = forced;
+    var at = start;
+    var top = -1.0;
+    var low = -1.0;
+    var unit = um;
+    var used: i64 = 0;
+    for part in count {
+        let i = first + part;
+        if clone {
+            es.slices[i].off = 0.0;
+            es.slices[i].all = es.slices[i].h;
+        }
+        let piece = es.slices[i];
+        es.slices[i].columns = 0;
+        if at >= end { continue; }
+        let leading_edge = if part == 0 || clone { run.y } else { 0.0 };
+        let room = piece.h - leading_edge - (if part + 1 == count || clone { bottom } else { 0.0 });
+        if room <= 0.0 && part + 1 < count { continue; }
+        let from = es.col_lines[at].y0;
+        while unit < es.cut_units.len && es.cut_units[unit].y1 <= from { unit += 1; }
+        es.cuts.resize(cm);
+        var h = max(0.0, room);
+        if balance && unit < es.cut_units.len {
+            // Starting inside the first orphan or widow group would
+            // split a line when the average height is fractional.
+            let last = min(end, at + orphans) - 1;
+            let minimum = max(es.cut_units[unit].y1, es.col_lines[last].y1) - from;
+            let available = h;
+            h = min(available, max(minimum, (until - from) / (n as f64)));
+            for turn in 400 {
+                if h >= available { break; }
+                es.cuts.resize(cm);
+                let short = cut_at(es, unit, from, until, h, cm + n + 1);
+                if es.cuts.len <= cm + n { break; }
+                h = min(available, h + short);
+            }
+        }
+        // Keep overflow columns only in the final fragment.
+        if es.cuts.len == cm || es.cuts.len > cm + n {
+            es.cuts.resize(cm);
+            let stop = if part + 1 == count { -1 } else { cm + n + 1 };
+            let _short = cut_at(es, unit, from, until, h, stop);
+        }
+        let cols = if part + 1 == count { es.cuts.len - cm } else { min(n, es.cuts.len - cm) };
+        es.slices[i].columns = cols as i32;
+        for col in cols {
+            let origin = es.cuts[cm + col].start;
+            let more = cm + col + 1 < es.cuts.len;
+            while at < end {
+                let line = es.col_lines[at];
+                if more && line.y0 >= es.cuts[cm + col + 1].at - 0.01 { break; }
+                let dx = piece.x + ((col - line.column) as f64) * run.pitch;
+                let offset = piece.y + leading_edge - origin;
+                let dy = offset - line.placed_y;
+                es.col_lines[at].placed_y = offset;
+                es.col_lines[at].column = (used + col) as i32;
+                es.col_lines[at].slice = part as i32;
+                if line.baseline >= 0.0 {
+                    let v = line.baseline + offset;
+                    if top < 0.0 || v < top { top = v; }
+                    low = max(low, v);
+                }
+                shift_column_line(es, line, dx, dy);
+                at += 1;
+            }
+        }
+        used += cols;
+    }
+    if top >= 0.0 { bx_set_b0(es, b, top); bx_set_b1(es, b, low); }
+    es.cuts.resize(cm);
+    es.cut_units.resize(um);
 }
 recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     let x = es.boxes[c];
@@ -571,7 +711,9 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     }
     es.boxes[c].x = mx - nx;
     es.boxes[c].y = my - ny;
-    if cut || z > k { cut_shift(es, c, fx, fy, mx, my); }
+    if z > k && x.ifc && lb_cr_n(es, x) == 1 && lb_ln_n(es, x) > 0 && !x.vertical_stack {
+        nested_lines(es, c);
+    } else if cut || z > k { cut_shift(es, c, fx, fy, mx, my); }
 }
 // Lays out b's contents in columns, in a box cw wide and ch high inside, less
 // than 0 if that's not known. Returns their height.
@@ -593,6 +735,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let px = inline_origin(es, b);
     let fill, _f = kept_of(es, st, "column-fill", "-webkit-column-fill", "column-fill", false);
     let full = fill >= 0 && str_eq_ascii(es, fill, "auto");
+    if full && ch > 0.0 && !es.boxes[b].ifc { tall += reserve_column_edges(es, b, py, ch); }
     bx_set_cr(es, b, es.col_runs.len);
     bx_set_cr_n(es, b, 0);
     var y = 0.0;       // how far down the columns are
@@ -720,17 +863,34 @@ fn draw_rules(es: Es&, b: i64) {
     if style == W_NONE || style == W_HIDDEN || width <= 0.0 { return; }
     let t = max(1.0, floor(width * es.p_s));
     for i in lb_cr(es, q)..lb_cr(es, q) + lb_cr_n(es, q) {
-        let r = es.col_runs[i];
-        for k in 1..r.n {
-            let mid = r.x + (k as f64) * r.pitch + (if r.pitch < 0.0 { r.w - (r.pitch + r.w) / 2.0 } else { 0.0 - (r.pitch - r.w) / 2.0 });
-            if q.vertical_stack {
-                let left = if writing_axis(s_kw(es, q.st, X_WRITING_MODE)) < 0 { q.w - r.y - r.h } else { r.y };
-                let y = r0(dev_y(es, q.ay + mid - width / 2.0));
-                draw_side(es, r0(dev_x(es, q.ax + left)), y, r0(dev_x(es, q.ax + left + r.h)), y + t, style, color, 1.0, true);
-                continue;
+        let run = es.col_runs[i];
+        let parts = lb_sl_n(es, q);
+        let nested = parts > 0 && es.slices[lb_sl(es, q)].columns >= 0;
+        let count = if nested { parts } else { 1 };
+        for part in count {
+            var r = run;
+            if nested {
+                let piece = es.slices[lb_sl(es, q) + part];
+                r.n = piece.columns;
+                r.x += piece.x;
+                r.y = piece.y + (if piece.off == 0.0 { run.y } else { 0.0 });
+                r.h = piece.h - (r.y - piece.y);
+                if piece.off + piece.h >= piece.all - 0.01 { r.h -= lb_pb(es, q) + lb_bb(es, q); }
+            } else if lb_cr_n(es, q) == 1 && !q.vertical_stack && !s_auto(es, st, X_HEIGHT) {
+                r.h = max(r.h, q.h - r.y - lb_pb(es, q) - lb_bb(es, q));
             }
-            let x0 = r0(dev_x(es, q.ax + mid - width / 2.0));
-            draw_side(es, x0, r0(dev_y(es, q.ay + r.y)), x0 + t, r0(dev_y(es, q.ay + r.y + r.h)), style, color, 1.0, false);
+            if r.h <= 0.0 { continue; }
+            for k in 1..r.n {
+                let mid = r.x + (k as f64) * r.pitch + (if r.pitch < 0.0 { r.w - (r.pitch + r.w) / 2.0 } else { 0.0 - (r.pitch - r.w) / 2.0 });
+                if q.vertical_stack {
+                    let left = if writing_axis(s_kw(es, q.st, X_WRITING_MODE)) < 0 { q.w - r.y - r.h } else { r.y };
+                    let y = r0(dev_y(es, q.ay + mid - width / 2.0));
+                    draw_side(es, r0(dev_x(es, q.ax + left)), y, r0(dev_x(es, q.ax + left + r.h)), y + t, style, color, 1.0, true);
+                    continue;
+                }
+                let x0 = r0(dev_x(es, q.ax + mid - width / 2.0));
+                draw_side(es, x0, r0(dev_y(es, q.ay + r.y)), x0 + t, r0(dev_y(es, q.ay + r.y + r.h)), style, color, 1.0, false);
+            }
         }
     }
 }

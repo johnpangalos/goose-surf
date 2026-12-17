@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { capturePairs } from './tools/compare-layout.mjs';
+
+// The same text can occupy different inner columns at each outer break.
+// Check the rectangles exposed to script, including empty continuations.
+const sweep = process.argv.includes('--sweep');
+const labels = [
+  ['short balanced group', 5],
+  ['partially filled second group', 17],
+  ['three full groups', 30],
+  ['sequential inner columns', 17, '', 'column-fill:auto'],
+  ['cloned bottom border', 17, 'height:125px', 'border-bottom:25px solid;box-decoration-break:clone'],
+  ['balanced outer columns', 30, 'height:200px;column-count:3;column-fill:balance'],
+  ['sliced bottom border', 17, '', 'height:auto;border-bottom:20px solid'],
+  ['two lines left', 12],
+  ['three lines left', 13],
+  ['reversed column progression', 17, 'direction:rtl', 'text-align:left'],
+];
+if (sweep) {
+  // Probe either side of the final outer break. Compare the next sibling
+  // as well, so extra cloned padding cannot silently shift later content.
+  labels.length = 0;
+  for (const n of [3, 13, 23, 31, 32, 33, 34, 35, 36, 37, 38]) {
+    labels.push([`plain ${n}`, n, '', 'height:380px']);
+    labels.push([`cloned padding ${n}`, n, 'height:120px',
+      'height:380px;padding:10px 0;box-decoration-break:clone']);
+  }
+}
+const cases = labels.map(([label, lines, outer = '', inner = '']) => [label, `<!doctype html>
+  <style>
+    main {width:800px;height:100px;column-count:4;column-gap:16px;column-fill:auto;${outer}}
+    section {height:300px;column-count:2;column-gap:16px;font:16px/20px Arial;${inner}}
+  </style>
+  <main><section>${Array(lines).fill('ABC').join('<br>')}</section>${sweep ? '<aside style="height:5px"></aside>' : ''}</main>`]);
+
+const geometry = `(() => {
+  const box = document.querySelector('section');
+  const range = document.createRange();
+  const lines = [];
+  for (const node of box.childNodes) {
+    if (node.nodeType !== Node.TEXT_NODE) continue;
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects()) lines.push([r.left, r.top]);
+  }
+  const after = document.querySelector('aside')?.getBoundingClientRect();
+  return { after: after ? [after.x, after.y] : null, fragments: Array.from(box.getClientRects(), r => [r.x, r.y, r.width, r.height]), lines };
+})()`;
+const failures = [];
+let matched = 0, count = 0;
+for await (const { label, got, want } of capturePairs(cases, { width: 840, height: 400 }, geometry, process.env.RUNTIME)) {
+  count += want.lines.length;
+  matched += want.lines.filter(([x, y], i) => got.lines[i]?.[0] === x && got.lines[i]?.[1] === y).length;
+  try { assert.deepEqual(got, want, label); }
+  catch (error) { failures.push(error); }
+}
+assert.equal(count, labels.reduce((sum, [, n]) => sum + n, 0));
+console.log(`${cases.length - failures.length}/${cases.length} nested column layouts and ${matched}/${count} line positions match Chromium`);
+if (failures.length) throw new AggregateError(failures, 'Nested columns differ from Chromium');
