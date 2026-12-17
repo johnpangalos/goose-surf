@@ -89,7 +89,7 @@ fn column_monolith(es: Es&, c: i64) -> bool {
 fn may_cut(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
     if x.out != 0 || column_monolith(es, c) { return false; }
-    let tbl_part = x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW || x.kind == BX_BLOCK && is_cell(es, c);
+    let tbl_part = x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW || x.kind == BX_BLOCK && (is_cell(es, c) || (x.h > 0.0 && is_caption(es, c)));
     let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && es.ginfo[bx_grid(es, c)].row_pos >= 0;
     // A fieldset establishes its own formatting context but can
     // still break between its in-flow children.
@@ -165,7 +165,10 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool) {
             for k in m..es.cut_units.len {
                 var u = es.cut_units[k];
                 if clipped && u.y0 >= end { continue; }
-                if clipped { u.y1 = min(u.y1, end); }
+                if clipped {
+                    u.y1 = min(u.y1, end);
+                    if u.table >= 0 && (u.clip_end < 0.0 || u.clip_end > end) { u.clip_end = end as f32; }
+                }
                 // A monolithic child can overflow the flex item's own
                 // border. Its ink past that edge does not move the item.
                 if u.whole && u.y0 < end && u.y1 - u.y0 > x.h &&
@@ -189,6 +192,25 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool) {
                 es.cut_units.push(ColUnit { y0: top, y1: end, forced: false, soft: true });
             } else if end > max_y + 0.01 { cut_unit(es, max_y, end, true); }
         }
+    }
+    if fixed && x.kind == BX_GROUP && x.parent >= 0 && es.cut_units.len > m {
+        // A table's top border follows the caption onto the fragment
+        // with the first row when the group does not fit.
+        let table = es.boxes[x.parent];
+        if lb_cap_t(es, table) > 0.0 && x.y == lb_cap_t(es, table) + lb_bt(es, table) {
+            es.cut_units[m].y0 -= lb_bt(es, table);
+        }
+    }
+    if fixed && broken && m > 0 && es.cut_units.len > m && x.kind == BX_BLOCK && is_caption(es, c) {
+        let v, _alias = kept_of(es, x.st, "break-before", "-webkit-column-break-before", "", false);
+        if v >= 0 && (str_eq_ascii(es, v, "avoid") || str_eq_ascii(es, v, "avoid-column")) {
+            let prev = es.cut_units[m - 1];
+            if abs_f(prev.y1 - top) < 0.01 { es.cut_units[m].y0 = prev.y0; }
+        }
+    }
+    if fixed && x.kind == BX_ROW && es.cut_units.len > m { es.cut_units[m].row_start = true; }
+    if fixed && x.kind == BX_TABLE && es.cut_units.len > m && may_cut(es, c) {
+        es.cut_units[m].table = c as i32;
     }
     if broken && says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after") { es.cut_next = true; }
 }
@@ -295,11 +317,69 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64
     let eps = 0.01;
     var short = 1.0e18;
     var s = s0;
+    let base = es.cuts.len;
     es.cuts.push(ColCut { at: s0, start: s0 });
     for turn in 2000 {
-        var brk = s + h;
+        let current = es.cuts.len - 1;
+        var brk = s + h - es.cuts[current].head;
         var forced = false;
-        for i in um..es.cut_units.len { let u = es.cut_units[i]; if u.forced && u.y0 > s + eps && u.y0 <= brk + eps { if !forced || u.y0 < brk { brk = u.y0; } forced = true; } }
+        var row_start = false;
+        var tables = es.cut_units.len;
+        for i in um..es.cut_units.len {
+            let u = es.cut_units[i];
+            if u.table >= 0 { tables = min(tables, i); }
+            if u.forced && u.y0 > s + eps && u.y0 <= brk + eps && (!forced || u.y0 < brk) {
+                brk = u.y0;
+                forced = true;
+                row_start = u.row_start;
+            }
+        }
+        // Source coordinates contain each section once. A continuation
+        // needs a header above the next row and a footer below this one.
+        var table_top = -1.0;
+        var table_end = -1.0;
+        var band = PageBand { box: -1, clone: false };
+        for i in tables..es.cut_units.len {
+            let u = es.cut_units[i];
+            if u.table < 0 || brk <= u.y0 + eps || brk >= u.y0 + es.boxes[u.table].h - eps { continue; }
+            let table = es.boxes[u.table];
+            let top = u.y0 + lb_cap_t(es, table) + lb_bt(es, table);
+            let end = u.y0 + table.h - lb_cap_b(es, table) - lb_bb(es, table);
+            if brk <= top + eps || brk >= end - eps { continue; }
+            let candidate = page_band(es, u.table, h, true);
+            if candidate.before + candidate.after <= 0.0 || candidate.before + candidate.after >= h - eps { continue; }
+            // Clip the last physical fragment even when repeated
+            // sections left more source material than it can hold.
+            if u.clip_end >= 0.0 && brk < u.clip_end && !forced &&
+                    s0 + ((current - base + 1) as f64) * h >= u.clip_end - eps {
+                brk = u.clip_end;
+                break;
+            }
+            // Trailing border spacing cannot create a column by itself.
+            if brk >= end - table_rowspacing(es, u.table) - eps && !forced {
+                brk = end;
+                break;
+            }
+            table_top = top;
+            table_end = end;
+            band = candidate;
+            let limit = s + h - es.cuts[current].head - band.after;
+            if brk > limit { brk = limit; forced = false; }
+            // A whole first item taller than the available body area
+            // overflows below this column. Pushing it past the header
+            // in every continuation never gives it any more room.
+            if !forced {
+                let body = max(s, top + band.before);
+                for j in i..es.cut_units.len {
+                    let child = es.cut_units[j];
+                    if child.whole && abs_f(child.y0 - body) < eps && child.y1 > brk + eps {
+                        brk = child.y1;
+                        break;
+                    }
+                }
+            }
+            break;
+        }
         if !forced {
             // Only the last line of the fragment may give up its
             // trailing half-leading. Keep the untrimmed coordinates
@@ -362,7 +442,16 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64
             }
         }
         s += trim;
-        es.cuts.push(ColCut { at: next, start: s, trim: trim });
+        var head = 0.0;
+        if band.box >= 0 && next >= table_top + band.before - eps && next < table_end - eps {
+            // A forced break between rows closes the footer against the
+            // preceding row. A break inside a cell reserves its whole row.
+            es.cuts[current].foot = if forced && row_start && band.foot >= 0 {
+                max(band.after, h - es.cuts[current].head - (next - es.cuts[current].start))
+            } else { band.after };
+            head = band.before;
+        }
+        es.cuts.push(ColCut { at: next, start: s, trim: trim, head: head });
         if limit_at >= 0 && es.cuts.len >= limit_at { break; }
     }
     return short;
@@ -385,8 +474,9 @@ fn column_x(es: const Es&, k: i64) -> f64 {
     return (i as f64) * es.cut_pitch;
 }
 fn column_y(es: const Es&, k: i64) -> f64 {
-    if es.cut_per_page <= 0 { return es.cut_top; }
-    return es.cut_top + ((k / es.cut_per_page) as f64) * es.cut_h;
+    let y = es.cut_top + es.cuts[es.cut_m + k].head;
+    if es.cut_per_page <= 0 { return y; }
+    return y + ((k / es.cut_per_page) as f64) * es.cut_h;
 }
 // Fragmentation changes the block offsets of lines. Export the outermost
 // baselines in their final positions, including any column spanners.
@@ -615,6 +705,47 @@ fn nested_lines(es: Es&, b: i64) {
     es.cuts.resize(cm);
     es.cut_units.resize(um);
 }
+// The same section subtree appears at several physical offsets. Share
+// one list across its boxes, preserving node identity and relative offsets.
+recursive fn mark_column_copies(es: Es&, b: i64, start: i64, count: i64) {
+    let ext = bx_ext_at(es, b);
+    es.b_ext[ext].copies = start as i32;
+    es.b_ext[ext].copies_n = count as i32;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        // An out-of-flow descendant follows its containing block
+        // once that block is known during placement.
+        if es.boxes[c].out < 3 { mark_column_copies(es, c, start, count); }
+        c = es.boxes[c].next;
+    }
+}
+fn column_sections(es: Es&, b: i64, first: i64, header: i64, footer: i64) {
+    let q = es.boxes[b];
+    let band = page_band(es, b, es.cut_h, true);
+    for side in 2 {
+        let g = if side == 0 { band.head } else { band.foot };
+        if g < 0 { continue; }
+        let base = es.slices.len;
+        let origin = if side == 0 { header } else { footer };
+        let original = es.slices[lb_sl(es, q) + origin - first];
+        let group = es.boxes[g];
+        for j in header..footer + 1 {
+            let piece = es.slices[lb_sl(es, q) + j - first];
+            let point = es.cuts[es.cut_m + j];
+            var y = group.y;
+            if side == 0 && j > header {
+                if point.head <= 0.0 { continue; }
+                y = piece.y;
+            }
+            if side == 1 && j < footer {
+                if point.foot <= 0.0 { continue; }
+                y = piece.y + piece.h - point.foot;
+            }
+            es.slices.push(Slice { x: piece.x - original.x, y: y - group.y, w: group.w, h: group.h, off: 0.0, all: group.h });
+        }
+        if es.slices.len - base > 1 { mark_column_copies(es, g, base, es.slices.len - base); }
+    }
+}
 recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     let x = es.boxes[c];
     if x.kind == BX_INLINE {
@@ -690,16 +821,34 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
             var ya = column_y(es, j);
             var from = min(fy + x.h, es.cuts[es.cut_m + j].start);
             if j == k { ya = my; from = fy; }
-            var tall = column_y(es, j) + es.cut_h - ya;
+            let point = es.cuts[es.cut_m + j];
+            var tall = column_y(es, j) + es.cut_h - point.head - point.foot - ya;
             if j > last { tall = 0.0; }
             else if j == last {
                 let remaining = fy + x.h - from;
-                tall = if clips_content(es, c) { min(tall, remaining) } else { remaining };
+                let spacing = x.kind == BX_TABLE && remaining - tall <= table_rowspacing(es, c) + 0.01;
+                tall = if clips_content(es, c) || spacing { min(tall, remaining) } else { remaining };
             }
             if x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT) && j > k {
                 tall = min(tall, x.h + my - column_y(es, k) - ((j - k) as f64) * es.cut_h);
             }
+            if x.kind == BX_TABLE || clips_content(es, c) {
+                if j > k { ya -= point.head; tall += point.head; }
+                if j < z { tall += point.foot; }
+            }
             tall = max(tall, 0.0);
+            if x.kind == BX_TABLE && j < z {
+                let edge = es.cuts[es.cut_m + j + 1].at;
+                let natural = edge - from + (if j > k { point.head } else { 0.0 });
+                let caption_end = fy + lb_cap_t(es, x);
+                let body_start = caption_end + lb_bt(es, x);
+                if lb_cap_t(es, x) > 0.0 && edge >= caption_end - 0.01 && edge <= body_start + 0.01 {
+                    // The preceding fragment accounts for the border even
+                    // when the first row and its border paint together later.
+                    tall = body_start - from;
+                }
+                else if point.head > 0.0 || es.cuts[es.cut_m + j + 1].head > 0.0 { tall = max(tall, natural); }
+            }
             let extent = if x.kind == BX_GRID && j < z { max(x.h, from - fy + tall + lb_bb(es, x)) } else { x.h };
             es.slices.push(Slice { x: fx + column_x(es, j) - x0, y: ya - y0, w: x.w, h: tall, off: from - fy, all: extent });
             deep = max(deep, ya + tall - y0);
@@ -714,6 +863,11 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     if z > k && x.ifc && lb_cr_n(es, x) == 1 && lb_ln_n(es, x) > 0 && !x.vertical_stack {
         nested_lines(es, c);
     } else if cut || z > k { cut_shift(es, c, fx, fy, mx, my); }
+    if z > k && x.kind == BX_TABLE {
+        let header = cut_column(es, fy + lb_cap_t(es, x) + lb_bt(es, x));
+        let footer = cut_column(es, fy + x.h - lb_cap_b(es, x) - lb_bb(es, x) - 0.03);
+        if k <= header && header < footer && footer <= z { column_sections(es, c, k, header, footer); }
+    }
 }
 // Lays out b's contents in columns, in a box cw wide and ch high inside, less
 // than 0 if that's not known. Returns their height.

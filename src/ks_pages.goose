@@ -294,22 +294,22 @@ recursive fn page_first_kept(es: Es&, b: i64, room: f64) -> bool {
     return page_keep(es, c) || page_first_kept(es, c, room - first.y);
 }
 
-fn page_band(es: Es&, b: i64, height: f64) -> PageBand {
+fn page_band(es: Es&, b: i64, height: f64, columns: bool = false) -> PageBand {
     let box = es.boxes[b];
     let split = if box.anon { cv_kw(W_NONE) } else { style_kept_value(es, box.st, atom(es, "box-decoration-break")) };
-    let clone = split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
+    let clone = !columns && split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
     var band = PageBand { box: b, clone: clone };
     if clone {
         band.before = lb_bt(es, box) + lb_pt(es, box);
         band.after = lb_bb(es, box) + lb_pb(es, box);
     }
     if box.kind == BX_TABLE {
-        if lb_cap_t(es, box) > 0.0 || lb_cap_b(es, box) > 0.0 { return PageBand { box: b, clone: false }; }
+        if !columns && (lb_cap_t(es, box) > 0.0 || lb_cap_b(es, box) > 0.0) { return PageBand { box: b, clone: false }; }
         let gap = table_rowspacing(es, b);
         var c = box.first;
         while c >= 0 {
             let x = es.boxes[c];
-            if x.kind == BX_GROUP && !x.anon && !x.hid && x.h > 0.0 && x.h <= height / 4.0 {
+            if x.kind == BX_GROUP && !x.anon && !x.hid && x.h > 0.0 && x.h <= height / 4.0 && (!columns || !may_cut(es, c)) {
                 let d = s_kw(es, x.st, X_DISPLAY);
                 if d == W_TABLE_HEADER_GROUP && band.head < 0 {
                     band.head = c;

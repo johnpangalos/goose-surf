@@ -2327,6 +2327,27 @@ fn first_line_color(es: Es&, b: i64, line: i64) -> i64 {
     return s_color_own(es, es.boxes[b].st);
 }
 recursive fn paint_item(es: Es&, d: DItem) {
+    let b = if d.k == 2 { es.frags[d.f].box } else { d.box };
+    if b >= 0 && es.boxes[b].ext >= 0 {
+        let ext = es.boxes[b].ext;
+        let n = es.b_ext[ext].copies_n;
+        if n > 0 {
+            let start = es.b_ext[ext].copies;
+            let x = es.boxes[b].ax;
+            let y = es.boxes[b].ay;
+            for i in start..start + n {
+                es.boxes[b].ax = x + es.slices[i].x;
+                es.boxes[b].ay = y + es.slices[i].y;
+                paint_single_item(es, d);
+            }
+            es.boxes[b].ax = x;
+            es.boxes[b].ay = y;
+            return;
+        }
+    }
+    paint_single_item(es, d);
+}
+recursive fn paint_single_item(es: Es&, d: DItem) {
     if d.box >= 0 && es.boxes[d.box].st >= 0 { let x = es.boxes[d.box]; es.cx_st = x.st; es.cx_lh = x.st; es.cx_node = x.node; if x.node < 0 { es.cx_node = es.styles[x.st].node; } }
     if d.k == 2 {
         let f = visible_fragment(es, d.f);
@@ -2402,7 +2423,12 @@ recursive fn paint_item(es: Es&, d: DItem) {
             let a = r0(dev_y(es, q.ay + s.y)) as! i64; let z = r0(dev_y(es, q.ay + s.y + s.h)) as! i64;
             if s.off > 0.0 { es.cy0 = max(es.cy0, a); }
             if s.off + s.h < s.all - 0.01 { es.cy1 = min(es.cy1, z); }
-            draw_decor(es, d.box, q.ax + s.x, q.ay + s.y - s.off, s.w, s.all, false, false);
+            let top = lb_cap_t(es, q);
+            let end = s.all - lb_cap_b(es, q);
+            if top > 0.0 && s.off + s.h <= top + lb_bt(es, q) + 0.01 { continue; }
+            if s.off >= end { continue; }
+            let start = if top > 0.0 && s.off > top && s.off <= top + lb_bt(es, q) + 0.01 { s.off } else { top };
+            draw_decor(es, d.box, q.ax + s.x, q.ay + s.y - s.off + start, s.w, end - start, false, false);
         }
         set_clip(es, q.clip);
     }

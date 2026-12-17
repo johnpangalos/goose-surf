@@ -501,6 +501,20 @@ fn tf_bounds(es: const Es&, i: i64, x: f64, y: f64, w: f64, h: f64) -> Rect {
 // Rectangles pushed to es.rect_out since mark belong to box b: show them
 // where its transforms put them.
 fn rects_out(es: Es&, b: i64, mark: i64) {
+    // Repeated sections have one CSSOM rectangle per occurrence,
+    // all expressed at the principal fragment's position.
+    let ext = es.boxes[b].ext;
+    if ext >= 0 && es.b_ext[ext].copies_n > 0 {
+        let first = es.slices[es.b_ext[ext].copies];
+        let end = es.rect_out.len;
+        for i in mark..end {
+            if (i - mark) % 4 == 0 { es.rect_out[i] += first.x; }
+            if (i - mark) % 4 == 1 { es.rect_out[i] += first.y; }
+        }
+        for j in 1..es.b_ext[ext].copies_n {
+            for i in mark..end { let value = es.rect_out[i]; es.rect_out.push(value); }
+        }
+    }
     if es.rect_flat { return; }
     let i = bx_tf(es, b);
     if i < 0 { return; }
@@ -1882,6 +1896,12 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         // oversized box at the sheet edge without moving its children.
         if (sizeless(es, c) & 2) == 0 { let _growth = page_flow(es, c, ny, es.vh, 0.0, true); }
     }
+    if cb >= 0 && es.boxes[cb].ext >= 0 {
+        let ext = es.boxes[cb].ext;
+        if es.b_ext[ext].copies_n > 0 {
+            mark_column_copies(es, c, es.b_ext[ext].copies, es.b_ext[ext].copies_n);
+        }
+    }
     let mr, mb = place(es, c, nx, ny, kc, kc, kcb, alpha);
     es.stx = stx;
     es.sty = sty;
@@ -2973,6 +2993,18 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             w = f.w;
             h = f.h;
             clip = es.boxes[b].clip;
+        }
+        let ext = es.boxes[b].ext;
+        if ext >= 0 && es.b_ext[ext].copies_n > 0 {
+            let first = es.b_ext[ext].copies;
+            for j in first..first + es.b_ext[ext].copies_n {
+                let piece = es.slices[j];
+                if x >= bx + piece.x && y >= by + piece.y && x < bx + piece.x + w && y < by + piece.y + h {
+                    bx += piece.x;
+                    by += piece.y;
+                    break;
+                }
+            }
         }
         var inside = x >= bx && y >= by && x < bx + w && y < by + h;
         if d.k != 2 && !es.boxes[b].anon && sv(es, es.boxes[b].st, X_BORDER_SHAPE).k == CV_STR {
