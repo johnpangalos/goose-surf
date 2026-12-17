@@ -1260,6 +1260,47 @@ Twitch's playback worker import was absent in both replays. The local
 worker check uses a complete fixture. These counts establish neither
 site playback nor support for live browsing.
 
+### Compiling large scripts during replay
+
+At [`ebe0242`](https://github.com/mewhhaha/goose-surf/commit/ebe02425e54831f54fb64bef7c844ccef9c48479),
+Goose matched Chromium's listing counts on the same recordings under
+the same 1 GiB limit. The YouTube search finished twice. Each run served
+38 responses, including 16 scripts, and reported no page errors.
+
+| Offline replay | Listings at 6 s | Listings at 8 s | Peak container memory |
+|---|---:|---:|---:|
+| YouTube search | 20 | 20 | 861.3 MiB |
+| Twitch directory | 90 | 90 | 695.7 MiB |
+
+The peak includes the replay harness and the browser. The second YouTube
+run checked the counts only. Requests outside the recording stayed blocked.
+The Twitch run reported no page errors, but the recording still lacks the
+playback worker. No playback result follows from these counts.
+
+Before the largest YouTube script began compiling, the debugger already
+held 509 MiB of binding descriptions. Every nested function copied the
+same list of outer variables. Functions now share one list until a
+declaration changes. Each call still has its own live values.
+
+The [2,000-closure test](../test-engine-gc.py) measured an increase in
+renderer RSS of **2,440 KiB**, down from **66,904 KiB** at `3a1678e`.
+All closures returned the right values after garbage collection.
+In [`debuggerSiblingClosures`](../test/playwright-features.mjs), editing a
+paused variable affected its sibling but left a second call untouched.
+Native, Node and Chromium agreed. Both Goose hosts passed all 333 feature
+checks and the target startup checks. All 418 standalone JavaScript
+results matched Node.
+
+The [screen run](rendering-comparison.tsv) passed **2,764/2,808** on the
+first attempt. The only change from `3a1678e` was the
+[canvas font test](../ROADMAP.md#canvas-text-and-the-font-cache).
+Both native builds, the new Node host and Chromium 159 failed it alone
+and passed both files when the preceding test loaded the font.
+The 193 containment, 43 media and 526 column results were unchanged
+on each host. The print reports matched the previous raster hashes
+at 70/70 and 177/180. All 19 content checks passed and `qpdf` verified
+458 PDFs.
+
 ### Image orientation, crop and fit
 
 [Size containment](size-containment.tsv) reached **188 of 193** on both

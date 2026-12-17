@@ -3097,11 +3097,21 @@ toward zero to a multiple of 1/64 CSS px.
 
 ### Recorded site checks
 
-The [December 17 replay](docs/issue-review.md#local-video-and-recorded-pages)
-at `3a1678e` kept all 90 Twitch categories. The new YouTube recording
-exhausted the 1 GiB container before the first count. The previous
-build also crashed with that recording. The older results below used
-different captures.
+In the [December 17 replay](docs/issue-review.md#compiling-large-scripts-during-replay),
+`ebe0242` kept all **20 YouTube results** and **90 Twitch categories**
+at both counts. With the same recording and 1 GiB container, `3a1678e`
+ran out of memory before the first YouTube count. Sharing debugger
+binding descriptions brought that replay's peak to 861.3 MiB.
+
+The largest script still builds about 1.85 million syntax tree nodes.
+Compiling nested function bodies on demand could reduce peak memory
+further. This would require preserving early syntax errors and source
+positions for breakpoints. The benefit is unmeasured. Long sessions
+and debugging across clients remain under
+[#93](https://github.com/mewhhaha/goose-surf/issues/93) and
+[#97](https://github.com/mewhhaha/goose-surf/issues/97).
+
+The older results below used different captures.
 
 Two checks replayed signed-out Chromium recordings inside a Linux
 container with external networking disabled. Both ran the sites’ own
@@ -3607,9 +3617,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `3a1678e` the scripted 500-row page took **14.74 ms** and
-**24.21 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
+At `ebe0242` the scripted 500-row page took **14.88 ms** and
+**24.44 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4034,13 +4044,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `3a1678e` was measured on 2026-12-17.
+Goose Surf `ebe0242` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 10.7 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 12.3 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.08 | 18.43 ms | 4.50 ms | 29.29 MiB |
+| Goose Surf | 179 | 60.07 | 18.51 ms | 4.18 ms | 29.67 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4076,7 +4086,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `3a1678e` includes the engine, native host,
+for each browser. Goose Surf `ebe0242` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
