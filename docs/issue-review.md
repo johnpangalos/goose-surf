@@ -1695,6 +1695,70 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Button height and inline alignment
+
+At [`4532a7f`](https://github.com/mewhhaha/goose-surf/commit/4532a7f), both
+hosts passed **155 of 163** [inline files](inline-edge-alignment.tsv).
+They retained all 153 previous passes. Chromium 159 passed 116.
+Both passed 114, only Goose passed 41, only Chromium passed two and
+both missed six. [#112](https://github.com/mewhhaha/goose-surf/issues/112)
+remains open for those eight.
+
+In `empty-span-size-001.html` both browsers reported the same span
+positions and the same 100px scroll offset. Five extra pixels came
+from the outline of the final empty button. Chromium honored the
+10px line height when the page supplied its own background and
+border. Goose used the native 15px height. The engine now uses
+the same styling decision for sizing and painting the button.
+
+In `vertical-align-negative-leading-001.html` a 30px font sits in
+a 10px line. The second row measured 10px in Goose and 30px in
+Chromium. Aligning the children's line boxes with the parent's
+font edges gives the row the required height. In a separate
+comparison using embedded Ahem, the difference from the reference
+fell from 95,880 to zero pixels in Goose. Chromium differed by 1,200.
+
+[The new geometry check](../test-engine-inline-metrics.mjs) compares
+button types, empty and filled labels, six vertical alignments and
+fractional font sizes against Chromium 159. The first run exposed
+a 1/64px error. For unitless line height, the engine now rounds the
+font size to the nearest 1/64px before multiplying. For example, at
+13⅓px and 1.75, the line height went from 23.328125px to 23.3125px.
+All 14 groups matched exactly, up from one at `f230114`.
+
+```sh
+node test-engine-inline-metrics.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+All [33 text-edge variants](text-edge-variants.tsv) kept their exact
+matches. The base files remain separate. The other six misses break
+down as follows.
+
+| File | First difference or disagreement |
+| --- | --- |
+| `anonymous-inline-inherit-001` | With a large child, the outer span starts at y=8 in Goose and y=66 in Chromium. |
+| `text-box-trim-half-leading-block-box-005` | Both browsers agree on the boxes. Goose covers 396 orange outline pixels with the child's white border. |
+| `out-of-flow-002` | The first float starts 30px too low in Goose. Chromium also fails the reference, with a different pixel pattern. |
+| `text-box-trim-multicol-014` | The column spanner example is 650px tall in Goose and 600px in Chromium. Both miss the same reference. |
+| `alignment-baseline-inline-box-003` | Both browsers draw identical tests and identical references. Within each browser, the two images differ by 8,000 pixels. |
+| `text-box-trim-end-002` | The same comparison gives 6,840 pixels in both browsers. |
+
+The next small change to test is positioning a leading float after
+trimming the first line. That could address the 30px gap in one case.
+A larger change would calculate the ascent and descent of an entire
+aligned subtree before positioning it. That could also help nested
+inlines and mixed baselines. It adds per-line work and needs checks
+for continuations and bidirectional text.
+
+The 2,808 screen results matched `747348f` file for file, including the
+cache-sensitive font pass. Both hosts kept all 283 column passes.
+Native repeated all 836/859 wrapping and alignment, 352/367 Flexbox and
+718/729 Grid results from `263f373`. Both hosts passed 356/356 feature
+checks. All 32 layout suites and 618 retained frames passed. Print kept
+all 15 reference matches and the expected mismatch. The larger checks
+repeated the [same results](#trimming-at-column-breaks), including the
+three outstanding print files.
+
 ### Trimming at column breaks
 
 The [inline selection](inline-edge-alignment.tsv) and the
