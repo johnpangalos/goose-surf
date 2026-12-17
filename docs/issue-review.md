@@ -2643,6 +2643,84 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Inherited lanes and computed tracks
+
+At `b65e485`, the native and Node hosts both passed **294 of 312** subgrid
+files, up from 285. All nine gains also passed in
+[experimental Chromium 159](#grid-lanes-direction-and-chromium-feature-flags).
+Both hosts kept the previous 1,002 passes across all
+[1,054 Grid Lanes files](grid-lanes.tsv). The two browsers share 996
+passes. Experimental Chromium alone passes 32, Goose alone passes 15
+and both miss 11. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
+remains open.
+
+An inherited row or column supplies a track size. Items can still
+stack independently along the other axis. The first experiment enabled
+stacking for every subgrid and gained six files while losing twelve.
+The final change keeps ordinary Grid placement for a two-axis Grid
+parent and for a single inherited track. It also measures nested
+children against the rows they inherit. A vertical grid with a square
+descendant now measures 210px high instead of 20px. The whole layout
+measures 258px instead of 68px, matching Chromium.
+
+The [direct comparisons](../test-engine-lane-sizing.mjs) cover gaps,
+fixed and intrinsic tracks, flexible tracks, and unequal borders.
+An automatically placed item can reach either outside border, but
+only a full span can touch both at once. All **72** new placement
+checks matched in geometry and pixels, up from zero. Another **72**
+checks compare empty and populated grids with different directions
+and competing templates. Before the fix, pixels agreed in all 72
+but scripts read the wrong track list in 28. The engine now keeps
+internal stacking levels out of the computed track list. All 894
+direct comparisons passed.
+
+The [subgrid comparison](grid-lanes-subgrid.tsv) records the 27
+original misses and the twelve losses from the first experiment.
+Of those 39 files, 36 had a static test and reference pair. The
+other three ran through WPT only. Across the 72 captured pages,
+differences in `display`, `grid-template-columns` and
+`grid-template-rows` fell from **254 to 128** individual property
+values. Test page pixel differences fell from 1,270,122 to 1,161,613.
+Reference page differences stayed at 727,617. No element lost a
+previously matching property. The larger [geometry sample](grid-lanes-sizing.tsv)
+went from 248 to 253 exact matches out of 292 test pages.
+These measurements compare each page across browsers. WPT compares
+the test with its reference within each browser.
+
+To reproduce the smaller comparison with the pinned clients, run
+
+```sh
+python3 -c 'import csv,json; print(json.dumps([r["path"] for r in csv.DictReader(open("docs/grid-lanes-subgrid.tsv"), delimiter="\t")]))' > out/subgrid-paths.json
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM" \
+  out/subgrid-paths.json --chromium-experimental --wpt-client --fragments \
+  --reuse-references --styles=display,grid-template-columns,grid-template-rows > out/subgrid.json
+```
+
+The optional `--styles` flag adds each box's values and the first
+property difference in document order (`firstStyle`). All geometry,
+fragment and pixel fields were identical with and without the flag.
+The first mismatching value need not be the cause of the layout error.
+
+A small next step is to distinguish the track axis from the placement
+mode when reading a single inherited lane. That could address some of
+the 45 remaining differences where Chromium returns an empty value.
+A larger change would carry resolved constraints through each nested
+grid before measuring children. It could also help orthogonal grids
+and aspect ratios but would affect both Grid and Grid Lanes, with
+extra invalidation work when the parent changes size. These are
+estimates. Neither improvement is counted above.
+
+Both hosts kept **720/729** in [Grid](grid-alignment.tsv) and
+**56/56** in [scrolling](grid-scroll.tsv). All 2,808 screen results
+and all 526 column and fragmentation results matched `fb6dd36`.
+The [canvas font check](../ROADMAP.md#canvas-text-and-the-font-cache)
+failed cold and passed warm on both hosts and Chromium during
+development. The full screen run on the final build passed it.
+All 41 layout suites, 618 retained frames and 356 feature checks
+per host passed. The print runs kept 15 exact pairs and one expected
+difference, 70/70 CSS Break, 177/180 CSS Page, 19/19 content
+checks and 458 files accepted by qpdf.
+
 ### Sizing items in independent lanes
 
 At `fb6dd36`, both hosts passed **14 of 14** explicit placement files, up
@@ -2675,18 +2753,6 @@ as well. It lost 13 alignment files. Stretched items now use the
 available opening in their stack. Four additional comparisons cover
 dense and normal packing, with and without a gap. All four failed
 in that trial and matched Chromium after the correction.
-
-The largest remaining group is subgrids. Of the 52 outstanding
-files, 27 involve a subgrid. A focused next step is to compare
-inherited and standalone track sizes before and after placement.
-This is a small diagnostic change that could isolate the seven
-standalone and intrinsic sizing differences among the files only
-experimental Chromium passed. It would leave the sizing algorithm
-unchanged. A larger option is to keep separate records for inherited
-tracks and provisional stack levels across both sizing passes.
-That could help several subgrid groups, at the cost of more state
-and a wider regression risk for ordinary Grid. Neither estimate
-represents a measured gain.
 
 Both hosts passed **1,002/1,054** [Grid Lanes files](grid-lanes.tsv)
 at `fb6dd36`. Alongside the four placement gains, two intrinsic sizing
