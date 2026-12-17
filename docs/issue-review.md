@@ -1744,6 +1744,59 @@ reference differences in both browsers. They still count as failures.
 | `contain-size-grid-003.html` | Passed 37 assertions. Two expected 115 px including scrollbar space. Both measured 100 px with overlay scrollbars. |
 | `contain-size-flexbox-002.html` | Differed from the reference by eight pixels. The first row is 2 px high against a 16 px reference line. The second 2 × 2 square starts at y = 52 instead of 66. The 2,212 pixels differing between browsers were all in the introductory text on both the test and reference pages. |
 
+### Option groups and form controls
+
+At `7e346ec`, [42 option group pages](../test-engine-optgroups.mjs)
+matched Chromium 159 in geometry and every viewport RGB pixel, up from
+zero. The label inside an option group now has its own row, including
+when the label is empty or missing. A group with a 16 px font, line
+height of one and one option is now 40.375 px tall, up from 38.1875 px.
+List boxes with square corners now paint all four corner pixels. The
+drop-down control keeps its native appearance.
+
+```sh
+node test-engine-optgroups.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+KS_HOST=out/ks-serve node test/playwright-features.mjs overflowAndListbox userValidity forms
+node test/playwright-features.mjs --chromium overflowAndListbox userValidity forms
+```
+
+In five runs per build, a page with 60 groups changed a sibling's height
+and read layout 180 times. Median peak engine RSS was 20,736 KiB at
+`2071a66`, 41,436 KiB when each layout created new caption styles, and
+21,424 KiB after reusing styles until the group changes. This leaves
+688 KiB of extra memory in this check. Changing the group's font size
+still updates its caption immediately.
+
+Both hosts kept **94/128** [control results](control-layout.tsv) and
+**17/19** passes on screen tests containing the words select, option or
+optgroup. The [82-page comparison](#list-box-dimensions-and-paint)
+still reports 3,536 different pixels on 41 pages with rounded corners.
+The [19 original #70 files](form-controls.tsv) also kept their results,
+with 11 native, 12 Node and 9 Chromium passes. We ran once with five
+workers and 31 seconds per file.
+
+- Required-value checks passed 78/78, disabled propagation 256/256 and
+  input and change event properties 11/11 on all three. Local checks
+  covered feedback before editing, on blur, after submission and after
+  reset, plus the destination and exact form data received by the server.
+- The pinned text selection URL omits the variant and tests an empty
+  input type. All three failed eight assertions there. The two declared
+  variants, `?default` and `?week,month`, passed 183/183 and 79/79
+  separately on all three.
+- The manual direction test needs user input. In a separate loopback
+  run we set both controls to `dir=rtl`, filled each with مرحبا and
+  clicked Post Comment. All three sent `user.dir=rtl` and
+  `comment.dir=rtl`, and the page reported PASS. This checks submission
+  with an explicit direction. It does not exercise a keyboard shortcut
+  to change direction. The standalone iframe document is a helper
+  without a test harness. Both files still time out in the pinned run.
+  The parent label test passed on Node. Native's frame URL used a
+  different origin, and Chromium disagreed on label counts.
+- All three failed the customizable combobox focus check, tentative
+  list box defaults, textarea overflow reset and a button type check
+  that assigns the lowercase JavaScript property `commandfor`.
+  [#70](https://github.com/mewhhaha/goose-surf/issues/70) remains open.
+
 ### List box dimensions and paint
 
 At `87a0733`, **240 of 240** list box heights matched Chromium, up
@@ -1765,7 +1818,8 @@ Geometry, including baseline markers and client dimensions, matched on
 because it also checks every RGB pixel. All 41 square-corner pages matched.
 The 41 pages with default rounded corners differed by 3,536 pixels in total.
 An option group with one option also measured 38.1875 px high against
-40.375 px inside the same 82.75 px list box. These remain under
+40.375 px inside the same 82.75 px list box. The [follow-up](#option-groups-and-form-controls)
+fixed the group height. Rounded corners remain under
 [#70](https://github.com/mewhhaha/goose-surf/issues/70).
 
 Separate button, fieldset and float probes matched in geometry and
