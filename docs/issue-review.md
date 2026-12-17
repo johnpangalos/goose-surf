@@ -15,8 +15,8 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 36 issues, including six filed since the initial
-count (#105 through #110). There are 48 open including the roadmap.
+The review closed 39 issues, including six filed since the initial
+count (#105 through #110). There are 45 open including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -30,6 +30,7 @@ Each link below opens the issue comment with the evidence used to close it.
 - Intersection observers · [#59](https://github.com/mewhhaha/goose-surf/issues/59#issuecomment-7801233806)
 - Size containment · [#106](https://github.com/mewhhaha/goose-surf/issues/106#issuecomment-7808801678)
 - Embedded images · [#108](https://github.com/mewhhaha/goose-surf/issues/108#issuecomment-7809362064)
+- CORS, redirects and MIME handling · [#27](https://github.com/mewhhaha/goose-surf/issues/27#issuecomment-7812054259), [#28](https://github.com/mewhhaha/goose-surf/issues/28#issuecomment-7812052874), [#31](https://github.com/mewhhaha/goose-surf/issues/31#issuecomment-7812055733)
 - HTTP connection reuse · [#110](https://github.com/mewhhaha/goose-surf/issues/110#issuecomment-7811732645)
 - HTTP headers and status · [#25](https://github.com/mewhhaha/goose-surf/issues/25#issuecomment-7811231918), [#26](https://github.com/mewhhaha/goose-surf/issues/26#issuecomment-7811233055)
 - URLs and WebSockets · [#35](https://github.com/mewhhaha/goose-surf/issues/35#issuecomment-7811234296)
