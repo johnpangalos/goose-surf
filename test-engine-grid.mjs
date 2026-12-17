@@ -85,7 +85,24 @@ function nestedBaselines() {
   return build('display:block', rows.join(''),
     '#grid>div{display:grid;grid-template-columns:20px 180px;line-height:0}span{display:inline-block;width:2px;height:10px}');
 }
+// Orthogonal intrinsic measurements must survive a cold layout. A later
+// layout after resize used to fix the split between the two tracks.
+function orthogonalTracks() {
+  const rows = [];
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    for (const width of [250, 100]) {
+      rows.push('<div style="width:'+width+'px;writing-mode:'+mode+'">'+
+        '<i><span></span><span></span></i>'.repeat(4)+'</div>');
+    }
+  }
+  return build('display:block', rows.join(''),
+    '#grid>div{display:inline-grid;height:250px;line-height:0}'+
+    'i{writing-mode:horizontal-tb}span{display:inline-block;width:40px;height:20px}'+
+    'i:nth-child(odd){align-self:start}i:nth-child(even){grid-column:2}'+
+    'i:nth-child(n+3){grid-row:2}i:nth-child(2),i:nth-child(3){justify-self:start}');
+}
 const cases = [
+  ['auto tracks with orthogonal items on first layout', orthogonalTracks()],
   ['multicolumn and table baselines after placement', nestedBaselines()],
   ['content baseline fallback with different self alignment and auto margins', gridContentFallback()],
   ['safe and unsafe alignment in a positioned grid area', positionedGridItems()],

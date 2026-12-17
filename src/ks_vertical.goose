@@ -526,6 +526,9 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     bx_set_mt(es, b, xmt); bx_set_mr(es, b, xmr); bx_set_mb(es, b, xmb); bx_set_ml(es, b, xml);
     bx_set_mbo(es, b, xmb);
     bx_set_b0(es, b, -1.0); bx_set_b1(es, b, -1.0);
+    // fit_width may have cached the child's inline size under the
+    // parent's height constraint. The parent measures the other axis.
+    bx_set_imin(es, b, -1.0);
     bx_set_lw(es, b, bw); bx_set_lh(es, b, bh); bx_set_lc(es, b, cbh);
     return natural, first, last;
 }

@@ -517,7 +517,9 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
         }
         c = es.boxes[c].next;
     }
-    var nc = max(s.ec + s.oc, 1);
+    // Only in-flow items can require implicit tracks. An empty axis
+    // still has a grid line, but no track for an abspos child to span.
+    var nc = s.ec + s.oc;
     var nr = s.er + s.orw;
     for i in gm..es.gi.len {
         if es.gi[i].c != GRID_ANY { es.gi[i].c += s.oc; }
@@ -526,7 +528,9 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
         if g.c >= 0 { nc = max(nc, g.c + g.cs); } else if !by_col || g.r < 0 { nc = max(nc, g.cs); }
         if g.r >= 0 { nr = max(nr, g.r + g.rs); } else if by_col { nr = max(nr, g.rs); }
     }
-    if by_col { nr = max(nr, 1); }
+    if gm < es.gi.len {
+        if by_col { nr = max(nr, 1); } else { nc = max(nc, 1); }
+    }
     // items locked to a major line
     for i in gm..es.gi.len {
         let g = es.gi[i];
@@ -844,7 +848,7 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, c
         var hi = 0.0;
         if rows {
             if g.ghost & 16 != 0 { lo = es.boxes[b].w; hi = lo; }
-            else if vertical_context(es, b) && lb_sub(es, es.boxes[b]) < 0 { let a, z = orthogonal_intrinsic_height(es, b); lo = a; hi = z; }
+            else if !g.fit_baseline && vertical_context(es, b) && lb_sub(es, es.boxes[b]) < 0 { let a, z = orthogonal_intrinsic_height(es, b); lo = a; hi = z; }
             else { lo = es.boxes[b].h; hi = lo; }
         }
         else {
@@ -1279,6 +1283,14 @@ fn align_share(how: i64, back: bool, own_back: bool) -> f64 {
     if back { x = 1.0 - x; }
     return x;
 }
+// A vertical grid with mixed or upright text aligns to the central
+// baseline. Alphabetic baselines use the under edge in logical axes.
+fn grid_baseline_fraction(es: const Es&, parent: i64, rows: bool) -> f64 {
+    if es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, es.boxes[parent].st) >= 0 { return 0.5; }
+    let low = if rows { es.axis_box >= 0 && es.axis_lr && !es.axis_sideways }
+        else { es.axis_box < 0 || es.axis_sideways && es.axis_lr };
+    return if low { 0.0 } else { 1.0 };
+}
 // Row baselines follow the block axis. Column baselines use the
 // perpendicular writing mode. Opposite block flows align from opposite
 // edges, even when their logical styles have been turned for layout.
@@ -1391,18 +1403,23 @@ recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64) {
         let start = if rows { g.r } else { g.c };
         let span = if rows { g.rs } else { g.cs };
         let x = es.boxes[c];
-        if !x.anon && s_pct(es, x.st, if rows { X_HEIGHT } else { X_WIDTH }) {
-            // Exclude cyclic contributions before setting the group maximum.
-            var hangs = false;
-            for k in start..start + span {
-                let t = es.gt[t0 + k];
-                if t.mink != GK_PX || t.maxk != GK_PX { hangs = true; break; }
-            }
-            if hangs { continue; }
+        var fixed = true;
+        for k in start..start + span {
+            let t = es.gt[t0 + k];
+            if t.mink != GK_PX || t.maxk != GK_PX { fixed = false; break; }
         }
+        let cyclic = !fixed && !x.anon && s_pct(es, x.st, if rows { X_HEIGHT } else { X_WIDTH });
         let before = if rows { lb_mt(es, x) } else { lb_ml(es, x) };
         let after = if rows { lb_mb(es, x) } else { lb_mr(es, x) };
-        let size = if rows { x.h } else { g.hi - before - after };
+        var size = if rows { x.h } else { g.hi - before - after };
+        // The item fits the available space before its baseline is
+        // synthesized. Fixed columns already have a definite span here.
+        if !rows && fixed && g.ghost == 0 {
+            let ih = es.ih;
+            es.ih = grid_known(es, s, g, gap);
+            size = grid_item_width(es, parent, c, g.cap);
+            es.ih = ih;
+        }
         var line = -1.0;
         if rows {
             line = if g.projected_line >= 0.0 { g.projected_line }
@@ -1412,13 +1429,13 @@ recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64) {
             let _w, first, final_line = orthogonal_metrics(es, c, size, -1.0, grid_known(es, s, g, gap));
             line = if last { final_line } else { first };
         }
-        if line < 0.0 {
-            // Synthesise at the under edge (bottom for horizontal text,
-            // left for vertical text) in the grid's logical coordinates.
-            let low = if rows { es.axis_box >= 0 && es.axis_lr && !es.axis_sideways }
-                else { es.axis_box < 0 || es.axis_sideways && es.axis_lr };
-            line = if low { 0.0 } else { size };
+        // A percentage cannot synthesize a baseline from the size of
+        // its own intrinsic track. The fallback uses the grid's edge.
+        if cyclic && (cbase || line < 0.0) {
+            if rows { es.gi[i].from_end = last; } else { es.gi[i].from_right = last; }
+            continue;
         }
+        if line < 0.0 { line = size * grid_baseline_fraction(es, parent, rows); }
         if g.ghost == 0 && rows != s.sub.cross {
             let j = grid_projection(es, s, i);
             if j >= 0 {
@@ -1430,7 +1447,7 @@ recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64) {
         let end_edge = if rows { g.yb } else { g.xr };
         let distance = if end { size - line + after + end_edge } else { line + before + start_edge };
         if es.grid_lines.len == at { for j in 0..2 * tracks { es.grid_lines.push(-GT_INF); } }
-        let track = if last { start + span - 1 } else { start };
+        let track = if end { start + span - 1 } else { start };
         let group = at + 2 * track + (if end { 1 } else { 0 });
         es.grid_lines[group] = max(es.grid_lines[group], distance);
         es.gi[i].group = group as! i32;
@@ -1491,7 +1508,17 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
         }
         if g.hull & 1 != 0 { w = max(0.0, aw - bx_ml(es, g.box) - bx_mr(es, g.box)); sub_sizes(es, g, t0, false, cgap); }
         if !grid_fills(es, b, g.box) { let by = grid_ratio_width(es, g.box, known); if by >= 0.0 { w = clamp_w(es, g.box, by, aw); } }
-        if g.cbase_col && g.xshim > 0.0 {
+        // The under edge of an orthogonal item depends on the very
+        // row being sized. Measure its minimum contribution first and
+        // align again once the row is definite.
+        if known < 0.0 && vertical_context(es, g.box) && lb_sub(es, es.boxes[g.box]) < 0 &&
+            s_kw(es, es.boxes[g.box].st, X_HEIGHT) == W_AUTO && item_align(es, b, g.box) == W_BASELINE &&
+            grid_baseline_fraction(es, b, true) == 1.0 &&
+            !margin_auto(es, g.box, X_MARGIN_TOP) && !margin_auto(es, g.box, X_MARGIN_BOTTOM) {
+            let lo, _hi = orthogonal_intrinsic_height(es, g.box);
+            es.gi[i].fit_baseline = true;
+            lay(es, g.box, w, lo, known);
+        } else if g.cbase_col && g.xshim > 0.0 {
             let cal = s_kw(es, es.boxes[g.box].st, X_ALIGN_CONTENT);
             let old_pb = es.pad_shim_box; let old_pt = es.pad_shim_top; let old_pbot = es.pad_shim_bot;
             es.pad_shim_box = g.box;
@@ -1576,6 +1603,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         grid_measure(es, s, false, cgap, rgap, ch);
         track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
         let _w2 = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT));
+        var realign = false;
         for i in gm..ge {
             let g = es.gi[i];
             let aw = es.gt[t0 + g.c + g.cs - 1].pos + es.gt[t0 + g.c + g.cs - 1].base - es.gt[t0 + g.c].pos;
@@ -1590,7 +1618,8 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 let fills = js == W_STRETCH || js == W_NORMAL && !grid_keeps(es, g.box);
                 if !fills || autos { w = clamp_w(es, g.box, w + g.xshim, aw); }
             }
-            if abs_f(w - es.boxes[g.box].w) > 0.001 || (g.cbase_col && g.xshim > 0.0) {
+            if g.fit_baseline { realign = true; }
+            if g.fit_baseline || abs_f(w - es.boxes[g.box].w) > 0.001 || (g.cbase_col && g.xshim > 0.0) {
                 if g.cbase_col && g.xshim > 0.0 {
                     let cal = s_kw(es, es.boxes[g.box].st, X_ALIGN_CONTENT);
                     let old_pb = es.pad_shim_box; let old_pt = es.pad_shim_top; let old_pbot = es.pad_shim_bot;
@@ -1604,6 +1633,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 }
             }
         }
+        if realign { grid_shims(es, s, true, rgap); }
     }
     for i in gm..ge {
         let g = es.gi[i];
@@ -1790,7 +1820,7 @@ fn grid_baseline(es: Es&, b: i64, s: GridS) {
         let x = es.boxes[c];
         var l = lb_b0(es, x);
         if (side == 1) != (grid_base_rank(es, b, es.gi[best], side == 1) == 1) { l = lb_b1(es, x); }
-        if l < 0.0 { l = x.h; }
+        if l < 0.0 { l = x.h * grid_baseline_fraction(es, b, true); }
         if side == 0 { bx_set_b0(es, b, x.y + l); } else { bx_set_b1(es, b, x.y + l); }
     }
 }

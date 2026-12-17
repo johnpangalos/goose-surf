@@ -4600,6 +4600,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var sp_d = 0.0;
         var lone = true;     // nothing there but a break
         var tall = 0.0;
+        var bottom_extent = 0.0;
         var shift = 0.0;
         for j in om..es.opens.len {
             shift += inl_shift(es, es.opens[j].box);
@@ -4667,7 +4668,11 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 else if it.k == IT_ATOM {
                     let up, dn, full, edge = atom_extent(es, it.box, xh, asc, desc);
                     atom_cbox = it.box; atom_cup = up; atom_cfull = full; atom_edge = edge;
-                    if edge { tall = max(tall, full); }
+                    if edge {
+                        if es.axis_box >= 0 && s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM {
+                            bottom_extent = max(bottom_extent, full);
+                        } else { tall = max(tall, full); }
+                    }
                     else {
                         // Only the base contributes to the line strut.
                         // ruby_room measures the stacked annotation once.
@@ -4697,6 +4702,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             d = max(d, fd);
         }
         if tall > a + d { d = tall - a; }
+        if bottom_extent > a + d { a = bottom_extent - d; }
         // what is written above and under it takes room between it and the lines around
         if lay_has_ruby {
             let room = if lined { 0.0 } else { es.ruby_clearance };
@@ -4938,6 +4944,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             // A ruby column aligns to the center of the text beside it,
             // even if font fallback adds unequal leading on its two sides.
             let baseline = if central && es.boxes[b].ruby >= 2 { y0 + base - (asc - desc) / 2.0 }
+                // A tall edge- or middle-aligned atom grows the line
+                // asymmetrically. Keep the baseline on the font's axis.
+                else if central && has_atom { y0 + y + (if es.axis_lr { d + (asc - desc) / 2.0 } else { a - (asc - desc) / 2.0 }) }
                 else if central { y0 + y + (a + d) / 2.0 } else if es.axis_lr { y0 + y + d } else { y0 + base };
             if es.boxes[b].ruby == 2 { ruby_record_line(es, b, p, e, lf, baseline, a, d, lw, hanging, wrapped); }
             if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, baseline); }
@@ -5492,7 +5501,10 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
         let v = sv(es, st, X_VERTICAL_ALIGN);
         if v.k == CV_LEN { up += v.a; if v.b != 0.0 { up += v.b * line_height(es, st) / 100.0; } }
         else if v.k == CV_KW {
-            if v.s == W_MIDDLE { up = full / 2.0 + xh / 2.0; }
+            if v.s == W_MIDDLE {
+                up = full / 2.0 + xh / 2.0;
+                if es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0 { up += (asc - desc) / 2.0; }
+            }
             else if v.s == W_TOP || v.s == W_BOTTOM { return 0.0, 0.0, full, true; }
             else if v.s == W_TEXT_TOP { up = asc; }
             else if v.s == W_TEXT_BOTTOM { up = full - desc; }
