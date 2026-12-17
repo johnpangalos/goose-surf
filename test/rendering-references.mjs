@@ -2,11 +2,11 @@
 // results separate. Every test and reference loads unchanged over HTTP.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { extname, join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { colors } from '../tools/reference-png.mjs';
 import { gitRev, loadManifest } from './manifest.mjs';
@@ -73,6 +73,12 @@ for (const [path] of cases) {
   pairs.push([path, ref, mismatch ? 'mismatch' : 'match']);
 }
 assert.equal(pairs.length, allRuby ? 141 : ruby ? 37 : lineBreak ? 42 : lists ? 158 : 8, 'Check reference selection');
+// Save the four original screenshots of one pair without filtering the
+// run or taking another frame. Keep the report on stdout reproducible.
+const save = process.argv.find(arg => arg.startsWith('--save='))?.slice(7);
+if (save !== undefined) {
+  assert.equal(pairs.filter(([test]) => basename(test) === save).length, 1, 'Expected one test filename in this selection');
+}
 const types = {
   '.js':'text/javascript', '.woff':'font/woff', '.otf':'font/otf', '.png':'image/png', '.gif':'image/gif',
   '.html':'text/html', '.xht':'application/xhtml+xml', '.css':'text/css', '.ttf':'font/ttf'
@@ -154,8 +160,8 @@ async function capture(browser, path) {
       }
       return {boxes, words};
     }, {lists, lineBreak, ruby, allRuby});
-    const rgb = colors(await page.screenshot(), viewport.width, viewport.height);
-    return {...geometry, rgb};
+    const png = await page.screenshot();
+    return {...geometry, png, rgb: colors(png, viewport.width, viewport.height)};
   } finally { await page.close(); }
 }
 
@@ -212,7 +218,16 @@ try {
     const b = await capture(chrome, test), br = await capture(chrome, ref);
     const diff = pixels(a, ar);
     const chromeDiff = pixels(b, br).count;
-    const direct = pixels(a, b).count;
+    const comparison = pixels(a, b);
+    const direct = comparison.count;
+    if (save === basename(test)) {
+      const output = join('out', 'rendering-examples', basename(test, extname(test)));
+      await mkdir(output, {recursive:true});
+      for (const [file, image] of [['goose', a], ['goose-ref', ar], ['chromium', b], ['chromium-ref', br]]) {
+        await writeFile(join(output, file + '.png'), image.png);
+      }
+      console.error(output, 'cross-browser difference bounds (left, top, right, bottom)', comparison.bounds);
+    }
     if (allRuby) {
       // Keep the WPT tolerance counts above separate from byte equality
       // of the decoded RGB data. A one-level change matters for the latter.

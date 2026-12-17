@@ -63,7 +63,7 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`f9543fa` on the Node host passed **2,765**. The paired run of headless
+`98cc14a` on the Node host passed **2,765**. The paired run of headless
 Chromium 159 passed **2,414**. Each file gets one vote. WPT supplies
 the assertions or the reference page that each browser must match.
 The [direct comparisons](#comparing-line-breaks-directly) measure how
@@ -86,6 +86,40 @@ Chromium differed on 218 of 480,000 pixels. A separate check showed that Goose
 accepted `counter-reset: reversed(foo)` and Chromium discarded it.
 Both browsers repeated their results on three reversed counter tests.
 
+#### How a rendering test earns a pass
+
+The links below open the original 800 × 600 screenshots. Compare
+across a row to check a WPT result. Compare down the test column
+to see whether the browsers drew the same page.
+
+| Test | Browser | Test screenshot | Reference screenshot | Differing pixels within this browser |
+| --- | --- | --- | --- | ---: |
+| Reversed list | Goose | [3 and 1](docs/rendering-examples/counter-reset-reversed-display-none/goose.png) | [3 and 1](docs/rendering-examples/counter-reset-reversed-display-none/goose-ref.png) | 0 |
+| Reversed list | Chromium | [−1 and −3](docs/rendering-examples/counter-reset-reversed-display-none/chromium.png) | [3 and 1](docs/rendering-examples/counter-reset-reversed-display-none/chromium-ref.png) | 218 |
+| Line breaking | Goose | [Test](docs/rendering-examples/line-break-anywhere-001/goose.png) | [Reference](docs/rendering-examples/line-break-anywhere-001/goose-ref.png) | 0 |
+| Line breaking | Chromium | [Test](docs/rendering-examples/line-break-anywhere-001/chromium.png) | [Reference](docs/rendering-examples/line-break-anywhere-001/chromium-ref.png) | 0 |
+
+In the [line-break check](docs/line-break-references.tsv), all 2,600
+pixels that differed between browsers were in the instructions, in
+rows 18 through 33 counting from zero. The green rectangle begins
+at row 50. It matched exactly, even though only one of 22 character
+rectangles behind it matched. The test checks whether any red ink
+escapes the green cover.
+
+To save the same screenshots in `out/rendering-examples/`, use the
+pinned WPT checkout and set `CHROMIUM` to the headless shell.
+
+```sh
+KS_HOST=out/ks-serve node test/rendering-references.mjs --lists --save=counter-reset-reversed-display-none.html
+KS_HOST=out/ks-serve node test/rendering-references.mjs --line-break --save=line-break-anywhere-001.html
+```
+
+The runner still checks the full selection. It writes the table to
+standard output and reports the bounds of the between-browser pixel
+differences on standard error.
+
+#### Test selection and settings
+
 The [runner](test/wpt-suite.mjs) gives both browsers the same files,
 including tests Kitesurf expects to fail. It uses the Goose Node host
 with touch enabled and Chromium's headless shell with its default input
@@ -94,7 +128,7 @@ passes, Goose matched 1,979 and Chromium matched 1,867. The [historical
 table](docs/rendering-checks.tsv) follows 131 cases selected because
 Goose had trouble with them. The full comparison includes the other
 2,677 cases too. All file outcomes matched
-[the previous run](https://github.com/mewhhaha/goose-surf/blob/431d924/docs/rendering-comparison.tsv).
+[the previous run](https://github.com/mewhhaha/goose-surf/blob/48f9ede/docs/rendering-comparison.tsv).
 The [ruby layout checks](#live-ruby-layout-checks) are separate from this set.
 
 - [Positioning](https://github.com/mewhhaha/goose-surf/issues/40) passed
@@ -569,7 +603,7 @@ diff -u docs/list-references.tsv out/list-references.tsv
 
 ### Last-line alignment and justification
 
-Native Goose reached **102 of [103 files](docs/text-alignment.tsv)** at `fdce47e`, up from 64. Builds `c8648ea`, `20cb7bd`, `4d250ad`, `7e7cb4f`, `09a7f14`, `464591e`, `5e07218` and `f9543fa` kept the same passes.
+Native Goose reached **102 of [103 files](docs/text-alignment.tsv)** at `fdce47e`, up from 64. Builds `c8648ea`, `20cb7bd`, `4d250ad`, `7e7cb4f`, `09a7f14`, `464591e`, `5e07218`, `f9543fa` and `98cc14a` kept the same passes.
 Chromium 159 passed 80. The browsers both passed 79, only Goose passed 23
 and only Chromium passed one. All 64 earlier passes held. The gain includes
 27 of the 28 cases where only Chromium had passed. Nine files overlap the
@@ -630,7 +664,7 @@ and 12 hyphenation parsing files. The wrapping group covers 89 `word-break` and 
 | Word and overflow wrapping | 112/147 | 112/147 | 112/147 | 140/147 | 140/147 | 140/147 | 140/147 | 96/147 |
 | Total | 553/734 | 614/734 | 634/734 | 662/734 | 685/734 | 710/734 | 712/734 | 384/734 |
 
-Builds `c8648ea`, `20cb7bd`, `4d250ad`, `7e7cb4f`, `09a7f14`, `464591e`, `5e07218` and `f9543fa` retained all 712 passes from `fdce47e`. Both browsers passed 381 files,
+Builds `c8648ea`, `20cb7bd`, `4d250ad`, `7e7cb4f`, `09a7f14`, `464591e`, `5e07218`, `f9543fa` and `98cc14a` retained all 712 passes from `fdce47e`. Both browsers passed 381 files,
 Goose alone passed 331, Chromium alone passed three and both missed 19.
 The [alignment changes](#last-line-alignment-and-justification) fixed
 `textarea-pre-wrap-014.html` and `white-space-pre-wrap-justify-004.html` in
@@ -816,7 +850,7 @@ of those cases.
 
 #### Line clamping and ellipses
 
-Native Goose `f9543fa` passed **353 of 382** [CSS Overflow tests](docs/line-clamp.tsv).
+Native Goose `98cc14a` passed **353 of 382** [CSS Overflow tests](docs/line-clamp.tsv).
 It retained all 353 passes from `c8648ea`. These files
 are separate from the 2,808 screen tests and the 734 text tests.
 
@@ -878,7 +912,7 @@ KS_HOST= RESULTS=out/line-clamp-chrome.json node test/wpt-suite.mjs --chromium -
 
 #### Text overflow in paragraphs and form fields
 
-Native Goose `f9543fa` retained all [129 additional passes](docs/text-overflow.tsv),
+Native Goose `98cc14a` retained all [129 additional passes](docs/text-overflow.tsv),
 up from 109 at `5f88739`. Chromium 159 passed 79. These runs use the same WPT checkout
 and settings as line clamping. To repeat them, use `docs/text-overflow.tsv`
 as the list in the commands above and give each browser a separate output file.
@@ -986,12 +1020,12 @@ or mismatch reference. It excludes crash tests. Repeat the line-clamp
 commands with this TSV and four workers. These files are separate
 from the 2,808 primary rendering checks.
 
-| First attempt | Goose `c8648ea` | Goose `20cb7bd` | Goose `4d250ad` | Goose `7e7cb4f` | Goose `09a7f14` | Goose `5e07218` | Goose `f9543fa` | Chromium 159 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ruby | 58/164 | 95/164 | 100/164 | 119/164 | 124/164 | 129/164 | 140/164 | 111/164 |
+| First attempt | Goose `c8648ea` | Goose `20cb7bd` | Goose `4d250ad` | Goose `7e7cb4f` | Goose `09a7f14` | Goose `5e07218` | Goose `f9543fa` | Goose `98cc14a` | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ruby | 58/164 | 95/164 | 100/164 | 119/164 | 124/164 | 129/164 | 140/164 | 151/164 | 111/164 |
 
-Both browsers passed 111 files. Goose alone passed 29. Both missed
-the [24 remaining files](docs/ruby-comparison.tsv) tracked under
+Both browsers passed 111 files. Goose alone passed 40. Both missed
+the [13 remaining files](docs/ruby-comparison.tsv) tracked under
 [issue #46](https://github.com/mewhhaha/goose-surf/issues/46).
 
 At `20cb7bd`, Goose retained its 58 passes and gained 36 files for `ruby-overhang: spaces`
@@ -1089,6 +1123,15 @@ to 771.78 px, matching the test page and eliminating a 144-pixel
 difference. Chromium renders the same elements inline. Both browsers
 pass, yet their test screenshots differ at 1,028 pixels.
 
+At `98cc14a`, eleven more files passed. Five check the same layout
+with different combinations of explicit and implied ruby boxes.
+Goose now groups adjacent bases and annotations into rows, then pairs
+the cells. Text directly inside an annotation container can still
+span several bases. In the Japanese example, the second annotation
+gets its own column and the reading for two characters spreads over
+both bases. The other five cover two alignments, two empty
+or out-of-flow bases and an annotation outside its usual container.
+
 #### Comparing ruby layout with Chromium
 
 Run `node test/rendering-references.mjs --ruby-all` with the same
@@ -1096,28 +1139,34 @@ settings as above. The [141 visual cases](docs/ruby-references.tsv)
 include 139 positive and two negative references. The other 23 files
 use assertions. The WPT scores break down as follows.
 
-| WPT files | Goose `f9543fa` | Chromium 159 |
+| WPT files | Goose `98cc14a` | Chromium 159 |
 | --- | ---: | ---: |
-| Visual | 118/141 | 94/141 |
+| Visual | 129/141 | 94/141 |
 | Assertions | 22/23 | 17/23 |
 
 **Three of 141 screenshots matched across browsers** at 800 × 600.
-In 18 cases, the browsers agreed on every measured rectangle, up from
-17. The reference pages themselves produced identical screenshots
+In 18 cases, the browsers agreed on every measured rectangle. Across
+the full set, they agreed on 814 of 2,989 rectangles, up from 779.
+The reference pages themselves produced identical screenshots
 in only three cases. Both browsers matched their own reference exactly
 on 92 positive tests. On 89 of those, the two browsers still produced
 different screenshots.
 
 The last four TSV columns compare decoded RGB values exactly. The
 pixel counts ignore channel differences of one, as in the pinned runner.
-Against [the previous capture](https://github.com/mewhhaha/goose-surf/blob/08c3d20/docs/ruby-references.tsv),
-8 pages moved closer to Chromium, 4 moved further away and 129
-kept the same count. The total rose from 1,216,271 to 1,220,715
-differing pixels. In `block-ruby-005.html` both browsers still matched
-their own references exactly, but the difference between browsers
-grew from 14,615 to 26,047 pixels. In `ruby-annotation-with-margin.html`,
-agreement rose from zero to all 30 rectangles. The pixel difference
-fell from 4,540 to 1,140.
+Against [the previous capture](https://github.com/mewhhaha/goose-surf/blob/48f9ede/docs/ruby-references.tsv),
+20 pages moved closer to Chromium, 21 moved further away and 100
+kept the same count. The total fell from 1,220,715 to 1,191,440
+differing pixels. In `block-ruby-003.html` the difference fell from
+81,023 to 65,776. In `ruby-dynamic-insertion-002.html` it grew from
+3,246 to 3,639 and agreement fell from 25 to 15 of 39 rectangles.
+Both browsers still matched their own reference in both cases.
+
+In `rbc-rtc-basic-001.html` Goose now matches its own reference
+exactly, but the browsers still differ by 27,332 pixels. The
+language-specific style test still fails in both. Goose differs from
+its reference by 5,732 pixels, up from 1,348, while the comparison
+with Chromium stayed at 11,072.
 
 Run `node test/ruby-tabs.mjs --spaces` for the
 [direct trailing-space check](docs/ruby-spaces.tsv). It measures
@@ -1346,7 +1395,7 @@ done
 
 ### Client rectangles
 
-Native Goose `f9543fa` and Chromium 159 passed all [30 CSSOM View
+Native Goose `98cc14a` and Chromium 159 passed all [30 CSSOM View
 checks](docs/client-rects.tsv) for element and range rectangles. Goose
 passed 28 at `ecadaf5`, including all 12 on Kitesurf's list. The two
 additional passes are outside the 2,808 screen tests.
@@ -1447,7 +1496,7 @@ produced these first attempts. The second row runs
 | Fresh browser | Fail | Fail | Fail | Fail | Fail |
 | Previous page loaded the font | Fail | Pass | Pass | Pass | Pass |
 
-At `f9543fa`, `5e07218`, `464591e`, `09a7f14`, `7e7cb4f`, `4d250ad` and `20cb7bd`, the native and Node hosts and Chromium 159 all failed on
+At `98cc14a`, `f9543fa`, `5e07218`, `464591e`, `09a7f14`, `7e7cb4f`, `4d250ad` and `20cb7bd`, the native and Node hosts and Chromium 159 all failed on
 a fresh visit and passed when the preceding page had loaded the font.
 The previous native package at `c8648ea` gave the same results in a
 side-by-side run with one worker. This repeats the result at `82aefdc`.
@@ -1903,6 +1952,7 @@ These measurements are separate from the 2,808-file score above.
 | Goose Surf `464591e` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `5e07218` | 15/15 | 15/15 | 1/1 |
 | Goose Surf `f9543fa` | 15/15 | 15/15 | 1/1 |
+| Goose Surf `98cc14a` | 15/15 | 15/15 | 1/1 |
 | Chromium 159 | 15/15 | 10/15 | 0/1 |
 
 The last fixture compares a table containing a frameset with a blank
@@ -1978,7 +2028,7 @@ pixel or page-count difference. The others require an exact match.
 | Print media queries | 0/3 | 0/3 | 1/3 | 3/3 | 3/3 | 3/3 |
 | Independent content checks | 0/11 | 2/11 | 9/11 | 11/11 | 11/11 | 11/11 |
 
-The `f9543fa`, `5e07218`, `464591e`, `09a7f14`, `7e7cb4f`, `4d250ad` and `20cb7bd` runs matched `c8648ea` on every pair, including the three
+The `98cc14a`, `f9543fa`, `5e07218`, `464591e`, `09a7f14`, `7e7cb4f`, `4d250ad` and `20cb7bd` runs matched `c8648ea` on every pair, including the three
 misses. All 11 independent content checks passed. All 337 PDFs passed
 `qpdf --check`.
 
@@ -2225,7 +2275,7 @@ value. Median round trips over three trials were
 These paths use different serializers. The original feature check still
 uses Playwright and its 15-second limit.
 
-At `f9543fa`, `5e07218`, `464591e`, `09a7f14`, `7e7cb4f`, `4d250ad`, `20cb7bd`, `c8648ea`, `5f88739`, `81c2f5b`, `fdce47e`, `82aefdc` and `a46dfdc`, all 311 native Playwright feature checks
+At `98cc14a`, `f9543fa`, `5e07218`, `464591e`, `09a7f14`, `7e7cb4f`, `4d250ad`, `20cb7bd`, `c8648ea`, `5f88739`, `81c2f5b`, `fdce47e`, `82aefdc` and `a46dfdc`, all 311 native Playwright feature checks
 and all 28 layout suites passed.
 
 At `1931238`, **all 311 Playwright feature checks passed** on native
@@ -3325,12 +3375,38 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `f9543fa` the scripted 500-row page took **15.68 ms** and
-**27.39 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `98cc14a` the scripted 500-row page took **14.12 ms** and
+**24.36 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
+
+#### Checking ruby containers on the 500-row page
+
+The headline chart compares three browsers. To isolate changes in
+Goose, we alternated the previous and current native packages for
+[48 pairs of trials](docs/ruby-containers-script-trials.json) on the scripted page.
+
+| Packaged native build | Median time | Middle half of trials | Median CPU time |
+| --- | ---: | ---: | ---: |
+| `f9543fa` | 13.34 ms | 12.94–13.78 ms | 11.93 ms |
+| `98cc14a` | 13.34 ms | 12.82–13.77 ms | 11.86 ms |
+
+The median change within pairs was -0.09 ms (current minus previous).
+The current build took longer in 22 of 48 pairs. The median change
+in CPU time within pairs was -0.05 ms. This page measures general
+layout cost. It has no ruby annotations.
+
+The dashboard uses a fresh run of all three browsers. We refreshed
+the cached references after [two 12-trial comparisons](docs/ruby-containers-repeats.json)
+of this page gave very different Chromium medians. Goose measured
+14.55 and 14.04 ms, Chromium 427.60 and 45.11 ms, and Kitesurf
+184.92 and 186.36 ms. Several trials took about 200 ms longer than
+adjacent trials. The cause is unknown. The file also includes the
+first 48 pairs, where the previous build’s upper quartile reached
+219.11 ms. The more stable repeat above shows little change in the
+cost of this page between the two Goose builds.
 
 #### Checking ruby styling on the 500-row page
 
@@ -3699,15 +3775,14 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `f9543fa` was measured on 2026-12-17.
-Chromium and Kitesurf use saved results from 2026-12-16 (`c930beb`).
-The median one-minute system load before each task was 5.1 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
+We tested Goose Surf `98cc14a`, Chromium 159 and Kitesurf on one shared
+Linux machine on 2026-12-17, rotating browser order between trials.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.40 ms | 4.68 ms | 32.22 MiB |
-| Chromium 159 | 177 | 59.60 | 28.89 ms | 5.99 ms | 183.08 MiB |
-| Kitesurf | 180 | 62.57 | 29.00 ms | 7.26 ms | 585.79 MiB |
+| Goose Surf | 179 | 60.07 | 18.46 ms | 4.34 ms | 29.21 MiB |
+| Chromium 159 | 179 | 60.06 | 17.55 ms | 3.57 ms | 193.65 MiB |
+| Kitesurf | 180 | 62.51 | 17.25 ms | 3.98 ms | 741.67 MiB |
 
 <!-- /benchmarks:live -->
 
@@ -3741,16 +3816,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `f9543fa` includes the engine, native host,
+for each browser. Goose Surf `98cc14a` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.56 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.71 | 298.49 | 275.45 |
-| With service libraries too | 104.18 | 298.49 | 275.45 |
+| Browser runtime | 13.58 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.73 | 298.49 | 275.45 |
+| With service libraries too | 104.19 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

@@ -13,55 +13,52 @@ Independent review for public browsing is still pending.
 
 <!-- benchmarks:highlights -->
 
-Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**.
-The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **13.56 MiB** on disk,
+Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement.
+The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **13.58 MiB** on disk,
 compared with 280.23 MiB for Chromium’s headless shell and 272.49 MiB for
-Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.18 MiB.
+Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.19 MiB.
 
-Goose Surf `f9543fa` was measured on 2026-12-17.
-Chromium and Kitesurf use saved results from 2026-12-16 (`c930beb`).
-The median one-minute system load before each task was 5.1 for Goose Surf and 50.6 for the saved trials. Differences in load can affect timing.
+We tested Goose Surf `98cc14a`, Chromium 159 and Kitesurf on one shared
+Linux machine on 2026-12-17, rotating browser order between trials.
 Each chart shows the median of 12 trials in an open browser. Lower is better.
 
-### Render a 500-row page and capture a PNG in 15.68 ms
+### Render a 500-row page and capture a PNG in 14.12 ms
 
 JavaScript built the rows, changed the first row’s height 20 times and read
 the layout after each change. The timer stopped when Playwright received
 the 1280 × 800 PNG.
 
-![Page load, updates and PNG capture in milliseconds. Goose Surf 15.68, Chromium 175.10, Kitesurf 611.39.](docs/charts/page-time.svg)
-
-The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **16.19 ms**, Chromium 49.97 ms and Kitesurf 215.55 ms. All three ran on the same busy machine, with 12 trials each.
+![Page load, updates and PNG capture in milliseconds. Goose Surf 14.12, Chromium 41.07, Kitesurf 185.29.](docs/charts/page-time.svg)
 
 [Starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser) and running the same task
-took **36.92 ms** in Goose Surf and 508.21 ms in Chromium.
+took **32.44 ms** in Goose Surf and 135.24 ms in Chromium.
 We excluded Kitesurf because its endpoint was already running.
 
-### 27.39 MiB of memory after the screenshot
+### 24.36 MiB of memory after the screenshot
 
-Goose Surf used **85% less memory than Chromium** on this page.
+Goose Surf used **88% less memory than Chromium** on this page.
 We measured proportional set size (PSS) across browser processes, counting
 each process’s share of shared memory.
 
-![Browser process tree memory in MiB. Goose Surf 27.39, Chromium 188.40, Kitesurf 578.65.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 24.36, Chromium 199.01, Kitesurf 578.81.](docs/charts/page-memory.svg)
 
-### Update a canvas chart and capture the page in 1.81 ms
+### Update a canvas chart and capture the page in 1.45 ms
 
 We moved one bar on a 1000 × 640 canvas and captured the full 1280 × 800 viewport.
 Goose Surf reuses parts of the PNG where pixels haven’t changed.
 
-![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 1.81, Chromium 78.30, Kitesurf 26.29.](docs/charts/canvas.svg)
+![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 1.45, Chromium 33.17, Kitesurf 8.94.](docs/charts/canvas.svg)
 
-### Capture an animation at a chosen time in 4.90 ms
+### Capture an animation at a chosen time in 6.53 ms
 
 We paused 48 moving boxes. Each measurement starts when we set the animation
 time and ends when Playwright receives the PNG.
 
-![Animation seek and PNG capture in milliseconds. Goose Surf 4.90, Chromium 112.59, Kitesurf 33.88.](docs/charts/animation.svg)
+![Animation seek and PNG capture in milliseconds. Goose Surf 6.53, Chromium 37.58, Kitesurf 13.04.](docs/charts/animation.svg)
 
 In a separate [live capture test](ROADMAP.md#live-capture-during-animation), Goose Surf
-delivered **60.07 distinct images per second**, Chromium 59.60 and Kitesurf 62.57.
+delivered **60.07 distinct images per second**, Chromium 60.06 and Kitesurf 62.51.
 
 <!-- /benchmarks:highlights -->
 
@@ -91,10 +88,17 @@ alone accounts for 90 of those 352. A feature with many tests carries
 more weight. The score cannot predict how many websites will look
 the same in both browsers.
 
+[See the original screenshots](ROADMAP.md#how-a-rendering-test-earns-a-pass)
+for one reversed list. Its reference shows **3 and 1**. Goose drew
+**3 and 1**. Chromium drew **−1 and −3**.
+
 **How closely does Goose match Chromium?** We also compare pixels
 and element positions directly. In [one line-break test](docs/line-break-references.tsv),
 each browser matched its reference exactly, yet the browsers differed
-at 2,600 pixels. In the only file Chromium alone passed,
+at 2,600 pixels. All of those differences were in the instructions.
+The green rectangle used to check line breaks was identical.
+
+In the only file Chromium alone passed,
 both placed a tab stop at 50 px. Different fonts shifted the square
 vertically by one pixel. With the same font, their geometry agreed
 at 11 font sizes. The [roadmap](ROADMAP.md#same-rendering-tests-in-both-browsers)
@@ -110,7 +114,7 @@ still produced different screenshots.
 | --- | ---: | ---: | --- |
 | [Line breaking](ROADMAP.md#comparing-line-breaks-directly) | 42/42 | 14/42 | 267 of 330 character rectangles matched. All 42 screenshot pairs differed. |
 | [Line clamping](ROADMAP.md#line-clamping-and-ellipses) | 353/382 | 94/382 | Visible and scrollable heights matched in 11 of 11 states with `-webkit-line-clamp`. The Chromium build tested here had unprefixed `line-clamp` disabled. |
-| [Ruby annotations](ROADMAP.md#ruby-annotations) | 140/164 | 111/164 | [3 of 141 screenshots](docs/ruby-references.tsv) matched exactly. All [142 wrapping layouts](docs/ruby-fragments.tsv) agreed, as did [32 of 40 trailing-space layouts](docs/ruby-spaces.tsv). |
+| [Ruby annotations](ROADMAP.md#ruby-annotations) | 151/164 | 111/164 | [3 of 141 screenshots](docs/ruby-references.tsv) matched exactly. All [142 wrapping layouts](docs/ruby-fragments.tsv) agreed, as did [32 of 40 trailing-space layouts](docs/ruby-spaces.tsv). |
 
 In [85 alignment checks](ROADMAP.md#last-line-alignment-and-justification),
 computed styles and character positions matched. Four text areas also

@@ -1,5 +1,5 @@
 {
-  "revision": "f9543fa",
+  "revision": "98cc14a",
   "measured": "2026-12-17",
   "system": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
   "chromium": "Google Chrome for Testing 159.0.8154.6",
@@ -7,8 +7,8 @@
   "method": "tools/footprint.py on the installed runtimes. Excludes external fonts, OS files and libraries loaded dynamically after startup except linked service dependencies.",
   "runtimes": {
     "goose": {
-      "installedBytes": 14217154,
-      "withLinkedLibrariesBytes": 33248074,
+      "installedBytes": 14237634,
+      "withLinkedLibrariesBytes": 33268554,
       "serviceLibraryIncrements": {
         "audio.so": 8723120,
         "crypto.so": 8004272,
@@ -17,7 +17,7 @@
         "intl.so": 42881520,
         "video.so": 13229968
       },
-      "withAllLibrariesBytes": 109235666,
+      "withAllLibrariesBytes": 109256146,
       "libraries": {
         "ld-linux-x86-64.so.2": 287736,
         "libEGL.so.1.1.0": 67536,
@@ -145,8 +145,8 @@
     }
   },
   "references": {
-    "revision": "c930beb",
-    "measured": "2026-12-16",
+    "revision": "98cc14a",
+    "measured": "2026-12-17",
     "system": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
     "benchmarkSha256": "d2034921e36d77da28667ffb19f3951e161cd4d08006aacbb695dbcb5dd68830"
   }
