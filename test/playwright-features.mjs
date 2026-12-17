@@ -2817,6 +2817,56 @@ T.compression = async ({ page }) => {
     assert.ok(result.invalid && result.truncated && result.extra, format);
   }
 };
+T.compressionCancellation = async ({page}) => {
+  const result = await page.evaluate(async () => {
+    const seen = [];
+    for (const format of ['gzip', 'deflate', 'deflate-raw']) {
+      for (const Ctor of [CompressionStream, DecompressionStream]) {
+        const stream = new Ctor(format);
+        const writer = stream.writable.getWriter();
+        const reason = new Error('Stopped reading');
+        let settled = false;
+        const write = writer.write(new Uint8Array([0])).then(() => false, e => e === reason)
+          .finally(() => { settled = true; });
+        const closed = writer.closed.then(() => false, e => e === reason);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const blocked = !settled;
+        await stream.readable.cancel(reason);
+        seen.push([blocked, await write, await closed]);
+      }
+    }
+    return seen;
+  });
+  assert.deepEqual(result, Array(6).fill([true, true, true]));
+};
+T.compressionHistory = async ({page}) => {
+  // Repeat a non-power-of-two dictionary so matches cross both the history
+  // window and write boundaries, including overlaps with newly decoded bytes.
+  const inputs = [17011, 30701].map(length => {
+    const pattern = Buffer.alloc(length);
+    let seed = length;
+    for (let i = 0; i < length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      pattern[i] = seed >>> 24;
+    }
+    pattern.fill(65, length - 800);
+    return Buffer.concat(Array(6).fill(pattern));
+  });
+  const result = await page.evaluate(async data => Promise.all(data.map(async text => {
+    const bin = atob(text), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const ds = new DecompressionStream('gzip');
+    const writer = ds.writable.getWriter();
+    const out = new Response(ds.readable).arrayBuffer();
+    for (let i = 0; i < bytes.length; i += 97) await writer.write(bytes.subarray(i, i + 97));
+    await writer.close();
+    const decoded = new Uint8Array(await out);
+    let s = '';
+    for (let i = 0; i < decoded.length; i += 4096) s += String.fromCharCode(...decoded.subarray(i, i + 4096));
+    return btoa(s);
+  })), inputs.map(raw => gzipSync(raw).toString('base64')));
+  assert.deepEqual(result.map(text => Buffer.from(text, 'base64')), inputs);
+};
 T.compressionStreaming = async ({ page }) => {
   // Mix repeating and high-entropy spans so compressed output exceeds zlib's
   // internal block buffer before close() in both Goose and Chromium.

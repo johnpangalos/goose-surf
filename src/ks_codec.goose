@@ -194,6 +194,18 @@ fn codec_enc_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
         }
         es.codecs[slot].header_sent = true;
     }
+    // No block can be emitted yet. Append only the new bytes and
+    // checksum them once instead of restoring the dictionary on every write.
+    if !last && tlen + s.len < 8192 {
+        let start = tb + tlen;
+        for i in s.len { es.codec_tail[start + i] = es.units[s.start + i] as! u8; }
+        let bytes = es.codec_tail[start..start + s.len];
+        if fmt == 2 { es.codecs[slot].check = crc_update(es.codecs[slot].check, bytes); }
+        else if fmt == 0 { es.codecs[slot].check = adler_update(bytes, es.codecs[slot].check); }
+        es.codecs[slot].total = (es.codecs[slot].total + s.len) & 0xFFFFFFFF;
+        es.codecs[slot].tail_len = tlen + s.len;
+        return codec_enc_result(es, obj, false);
+    }
     es.zin.clear();
     if wlen > 0 { es.zin.append(es.codec_win[wb..wb + wlen]); }
     if tlen > 0 { es.zin.append(es.codec_tail[tb..tb + tlen]); }
@@ -260,6 +272,9 @@ fn codec_enc_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
         es.codecs[slot].acc = b.acc;
         es.codecs[slot].nbits = b.n;
     }
+    return codec_enc_result(es, obj, last);
+}
+fn codec_enc_result(es: Es&, obj: i64, last: bool) -> Val {
     let mark = es.units.len;
     for x in es.zout { es.units.push(x as u16); }
     put_named(es, obj, "bytes", v_str(js_text(es, str_from_tail(es, mark))));
@@ -282,16 +297,13 @@ fn codec_dec_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
     let wb = slot * CODEC_WIN;
     let tb = slot * CODEC_TAIL;
     let fb = slot * CODEC_HUF;
-    let wlen = es.codecs[slot].win_len;
     let tlen = es.codecs[slot].tail_len;
     let s = es.strs[data];
     es.isrc.clear();
     if tlen > 0 { es.isrc.append(es.codec_tail[tb..tb + tlen]); }
     for i in s.len { es.isrc.push(es.units[s.start + i] as! u8); }
     es.idat.clear();
-    if wlen > 0 { es.idat.append(es.codec_win[wb..wb + wlen]); }
-    let out_start = es.idat.len;
-    var checked = out_start;
+    var checked: i64 = 0;
     for i in CODEC_HUF { es.huf[i] = es.codec_huf[fb + i]; }
     var phase = es.codecs[slot].phase;
     var bfinal = es.codecs[slot].bfinal;
@@ -420,9 +432,17 @@ fn codec_dec_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
                 if ds > 29 || b.bad { phase = 8; break; }
                 let d = dist_base[ds] + bi_bits(es, b, max(0, ds / 2 - 1));
                 if b.short { b.pos = sp; b.acc = sa; b.n = sn; b.bad = false; b.short = false; need_more = true; break; }
-                if d > es.idat.len || total_all + n > cap { phase = 8; break; }
+                if d > total_all || total_all + n > cap { phase = 8; break; }
                 let at = es.idat.len;
-                if n < 12 {
+                if d > at {
+                    // A match can begin in a previous write, wrap around
+                    // the history ring and overlap its own new output.
+                    for i in n {
+                        let from = at + i - d;
+                        let v = if from < 0 { es.codec_win[wb + ((total_all + i - d) % CODEC_WIN)] } else { es.idat[from] };
+                        es.idat.push(v);
+                    }
+                } else if n < 12 {
                     for i in n { let v = es.idat[at - d + i]; es.idat.push(v); }
                 } else if d == 1 {
                     let v = es.idat[at - 1];
@@ -485,9 +505,10 @@ fn codec_dec_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
         for i in rem_in { es.codec_tail[tb + i] = es.isrc[b.pos + i]; }
         es.codecs[slot].tail_len = rem_in;
         let keep = min(es.idat.len, CODEC_WIN);
-        let drop = es.idat.len - keep;
-        for i in keep { es.codec_win[wb + i] = es.idat[drop + i]; }
-        es.codecs[slot].win_len = keep;
+        // Preserve only new output that can be referenced by later writes.
+        for i in keep {
+            es.codec_win[wb + ((total_all - keep + i) % CODEC_WIN)] = es.idat[es.idat.len - keep + i];
+        }
         for i in CODEC_HUF { es.codec_huf[fb + i] = es.huf[i]; }
         es.codecs[slot].phase = phase;
         es.codecs[slot].bfinal = bfinal;
@@ -499,7 +520,7 @@ fn codec_dec_step(es: Es&, slot: i64, data: i64, last: bool) -> Val {
         es.codecs[slot].nbits = b.n;
     }
     let mark = es.units.len;
-    for i in out_start..es.idat.len { es.units.push(es.idat[i] as u16); }
+    for i in es.idat.len { es.units.push(es.idat[i] as u16); }
     put_named(es, obj, "bytes", v_str(js_text(es, str_from_tail(es, mark))));
     put_named(es, obj, "ended", v_bool(ended));
     put_named(es, obj, "extra", v_bool(extra));
