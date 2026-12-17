@@ -566,8 +566,19 @@ queries without rewriting page color declarations.
 `Network.setCacheDisabled` bypasses completed image entries and asks for
 fresh responses on default HTTP requests while the session has Network
 enabled. Disabling Network or detaching clears that session’s override.
-`Network.clearBrowserCache` evicts decoded URL entries across the context.
-The browser has no persistent HTTP disk cache. Live images keep their pixels.
+`Network.clearBrowserCache` evicts HTTP responses and decoded URL entries
+across the context. Live images keep their pixels. Each browser context
+has its own in-memory [HTTP cache](host/network.mjs). Tabs and reloads
+can reuse entries until eviction, clearing or context teardown. The cache
+holds up to 256 entries and 32 MiB of response bodies, with a 4 MiB limit
+per body. These limits exclude headers, decoded images and other overhead.
+There is no persistent HTTP disk cache.
+
+The [Cache API](src/web/5-z-navigator.js) stores its own copies of
+requests and responses. A stored request has an independent abort signal.
+This store currently lives in the document or worker that created it.
+It does not persist across reloads or share entries with other realms.
+Clearing the HTTP cache leaves these script-managed entries intact.
 
 The Kitesurf diagnostics report a connection ID, screencast status and
 pending document, script, stylesheet, image or font requests. The pending

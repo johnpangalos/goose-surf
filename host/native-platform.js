@@ -115,11 +115,14 @@ class Buffer {
     for (let i = 0; i < Math.min(bytes.length, 32); i++) this[i] = bytes.charCodeAt(i);
   }
   static byteLength(text) { return $.utf8(text).length; }
+  static alloc(size) { return new Buffer('\0'.repeat(size)); }
   static from(text, encoding) {
     if (text instanceof Buffer) return text;
     return new Buffer(encoding === 'base64' ? atob(text) : encoding === 'latin1' ? text : $.utf8(text));
   }
   static concat(parts) { return new Buffer(parts.map(b => b.bytes).join('')); }
+  // The host stores immutable bytes as Latin-1, one code unit per byte.
+  subarray(start, end) { return new Buffer(this.bytes.slice(start, end)); }
   toString(encoding, start, end) {
     const bytes = this.bytes.slice(start, end);
     // CDP previews arbitrary request bytes as text. Use replacement
