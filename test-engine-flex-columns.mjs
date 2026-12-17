@@ -1,13 +1,28 @@
 import { compareLayout } from './tools/compare-layout.mjs';
 
 const viewport = {width: 320, height: 240};
-const build=(css,body) => '<!doctype html><style>body{margin:0}'+
+const build=(css,body,wrapper) => '<!doctype html><style>body{margin:0}'+
   'main{width:256px;height:80px;columns:3;column-gap:8px;column-fill:auto;background:#fab}'+
   'section{display:flex;background:#fbc;}div{flex:none;background:#347;width:80px}'+
-  'div:nth-child(even){background:#6b6}aside{contain:size;background:#345}'+css+'</style><main><section>'+body+'</section></main>';
+  'div:nth-child(even){background:#6b6}aside{contain:size;background:#345}'+css+'</style><main>'+
+  (wrapper ? '<article style="'+wrapper+'">' : '')+'<section>'+body+'</section>'+
+  (wrapper ? '</article>' : '')+'</main>';
 const blocks=(...sizes)=>sizes.map(h=>'<div style="height:'+h+'px"></div>').join('');
 const inner='<div><aside style="height:40px"></aside><aside style="height:70px"></aside></div>';
 const cases=[
+  ['short wrapper around a flexbox',build('section{flex-wrap:wrap}',blocks(40,40,80),'height:10px')],
+  ['clipped wrapper around a flexbox',build('section{flex-wrap:wrap}',blocks(40,40,80),'height:80px;overflow:clip')],
+  ['short flex container',build('section{height:80px;flex-wrap:wrap}',blocks(40,40,80))],
+  ['item starting at container end',build('section{height:80px;flex-wrap:wrap}div{contain:size}',blocks(80,40))],
+  ['short item with two unbreakable children',build('section{flex-wrap:wrap}div:last-child{height:20px}',
+    blocks(60)+'<div><aside style="height:40px"></aside><aside style="height:90px"></aside></div>')],
+  ['short flexbox and overflowing children',build('section{height:20px;flex-wrap:wrap;margin-top:60px}div{contain:size}',blocks(40,90))],
+  ['column with distributed space',build('section{height:240px;flex-direction:column;justify-content:space-between}div{contain:size}',blocks(40,40))],
+  ['row with distributed space',build('section{height:240px;flex-wrap:wrap;align-content:space-between}div{contain:size}',blocks(40,40))],
+  ['end alignment in a row',build('section{height:240px}div{contain:size;width:40px}div:last-child{align-self:end}',blocks(40,40))],
+  ['end alignment in a column',build('section{height:240px;flex-direction:column;justify-content:end}div{contain:size}',blocks(40,40))],
+  ['overflowing monolith',build('section{height:160px}div{contain:size}',blocks(160))],
+
   ['tall row',build('',blocks(160))],
   ['tall column',build('section{flex-direction:column}',blocks(40,120))],
   ['two lines',build('section{flex-wrap:wrap}',blocks(40,120))],
@@ -26,6 +41,6 @@ const cases=[
   ['scrollable flex container',build('section{overflow:auto}',blocks(160))],
   ['scrollable flex item',build('section{flex-wrap:wrap}div:last-child{overflow:auto}',blocks(40,70))]
 ];
-const expression = `[...document.querySelectorAll('section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
+const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');

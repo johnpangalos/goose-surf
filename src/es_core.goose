@@ -633,6 +633,7 @@ struct BoxExt {
     ln: i32 = 0, ln_n: i32 = 0,       // its lines on es.col_lines, in columns
     sl: i32 = 0, sl_n: i32 = 0,       // what it's cut into, on es.slices
     cr: i32 = 0, cr_n: i32 = 0,       // its columns, on es.col_runs
+    col_end: f32 = 0.0,          // last visible content beyond the box in column layout
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i32 = -1,                     // its transform, in es.form3
