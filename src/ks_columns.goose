@@ -184,6 +184,43 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool) {
     }
     if broken && says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after") { es.cut_next = true; }
 }
+// A multicolumn container trims each column. A nested block with
+// its own trim consumes that side at the original block edge unless
+// its decorations are cloned at each break.
+fn column_trim(es: Es&, b: i64) -> bool, bool {
+    if !es.has_text_trim { return false, false; }
+    var start = false;
+    var end = false;
+    var saw_start = false;
+    var saw_end = false;
+    var c = b;
+    while c >= 0 {
+        let q = es.boxes[c];
+        if q.kind != BX_BLOCK || q.out != 0 || q.inl { break; }
+        if !q.anon && q.st >= 0 {
+            let columns = in_columns(es, c);
+            let top, bottom = trim_sides(es, q.st);
+            if top || bottom {
+                let split = style_kept_value(es, q.st, atom(es, "box-decoration-break"));
+                let repeat = columns || split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
+                if top && !saw_start { start = repeat; saw_start = true; }
+                if bottom && !saw_end { end = repeat; saw_end = true; }
+            }
+            if columns || saw_start && saw_end { break; }
+        }
+        c = q.parent;
+    }
+    return start, end;
+}
+fn column_line_min(es: Es&, st: i64, name: const u8[:], n: i64) -> i64 {
+    let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, name)], true, false);
+    if v >= 0 && es.cvars[v].val >= 0 {
+        let x = es.strs[es.cvars[v].val];
+        let value, end = svg_number(es, x.start, x.start + x.len);
+        if end == x.start + x.len && value >= 1.0 && floor(value) == value { return min(value, n as f64) as! i64; }
+    }
+    return 2;
+}
 recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
     let x = es.boxes[b];
     if x.kind == BX_GRID && bx_grid(es, b) >= 0 {
@@ -209,13 +246,35 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
             es.nodes[es.boxes[head].node].box
         } else { -1 };
         let resumes = first >= 0 && first != head && bx_part(es, first) >= 0;
+        let trim_top, trim_bottom = column_trim(es, b);
+        let edge = if trim_top || trim_bottom { trim_edge_value(es, x.st) } else { -1 };
+        var above = 0.0;
+        var below = 0.0;
+        if trim_top || trim_bottom {
+            let face = style_face(es, x.st);
+            let fs = s_fs(es, x.st);
+            above = trim_ascent(es, x.st, edge, face_asc(es, face, fs));
+            if !css_has_keyword(es, edge, "alphabetic") { below = face_desc(es, face, fs); }
+        }
+        let orphans = column_line_min(es, x.st, "orphans", n);
+        let widows = column_line_min(es, x.st, "widows", n);
         var i: i64 = 0;
         while i < n {
             var e = i + 1;
-            if i == 0 && !resumes { e = min(n, 2); }
-            if n - e == 1 && (i > 0 || resumes) { e = n; }
-            cut_unit(es, top + es.col_lines[lb_ln(es, x) + i].y0, top + es.col_lines[lb_ln(es, x) + e - 1].y1, false);
-            es.cut_units[es.cut_units.len - 1].whole = e == i + 1;
+            if i == 0 && !resumes { e = min(n, orphans); }
+            if n - e < widows && (i > 0 || resumes) { e = n; }
+            let a = es.col_lines[lb_ln(es, x) + i];
+            let z = es.col_lines[lb_ln(es, x) + e - 1];
+            cut_unit(es, top + a.y0, top + z.y1, false);
+            let k = es.cut_units.len - 1;
+            es.cut_units[k].whole = e == i + 1;
+            if e == n && i > 0 && e - i > 1 && orphans > 1 {
+                es.cut_units[k].widow_line = (lb_ln(es, x) + i) as i32;
+                es.cut_units[k].before = min(i, orphans) as i32;
+                es.cut_units[k].after = (e - i) as i32;
+            }
+            if trim_top && a.baseline >= 0.0 { es.cut_units[k].trim_start = (a.baseline - a.y0 - above) as f32; }
+            if trim_bottom && z.baseline >= 0.0 { es.cut_units[k].trim_end = (z.y1 - z.baseline - below) as f32; }
             i = e;
         }
     }
@@ -234,6 +293,17 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
         var forced = false;
         for i in um..es.cut_units.len { let u = es.cut_units[i]; if u.forced && u.y0 > s + eps && u.y0 <= brk + eps { if !forced || u.y0 < brk { brk = u.y0; } forced = true; } }
         if !forced {
+            // Only the last line of the fragment may give up its
+            // trailing half-leading. Keep the untrimmed coordinates
+            // for deciding which lines belong to the next column.
+            if es.has_text_trim {
+                let limit = brk;
+                for i in um..es.cut_units.len {
+                    let u = es.cut_units[i];
+                    if u.trim_end > 0.0 && u.y0 < limit - eps && u.y1 > limit + eps &&
+                            u.y1 - (u.trim_end as f64) <= limit + eps { brk = max(brk, u.y1); }
+                }
+            }
             if brk >= s1 - eps { break; }
             var moved = true;
             for i in um..es.cut_units.len { let u = es.cut_units[i]; if u.y1 > brk + eps { short = min(short, u.y1 - brk); } }
@@ -242,7 +312,22 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
                 for i in um..es.cut_units.len {
                     let u = es.cut_units[i];
                     if u.soft || u.y0 >= brk - eps || u.y1 <= brk + eps { continue; }
-                    if u.y0 > s + eps { brk = u.y0; moved = true; }
+                    if u.y0 <= s + eps { continue; }
+                    var target = u.y0;
+                    if u.widow_line >= 0 {
+                        // Pull lines to the last column only while the
+                        // current fragment keeps its minimum line count.
+                        let line = u.widow_line;
+                        let offset = u.y0 - es.col_lines[line].y0;
+                        var missing: i64 = 0;
+                        while missing < u.before && offset + es.col_lines[line - u.before + missing].y0 < s - eps {
+                            missing += 1;
+                        }
+                        if missing > 0 {
+                            target = offset + es.col_lines[line + min(missing, u.after - 1)].y0;
+                        }
+                    }
+                    if target < brk - eps { brk = target; moved = true; }
                 }
             }
         }
@@ -261,7 +346,15 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
         // A collapsed track belongs to the new column, but takes no
         // space. Discard the leading margin of the next block as usual.
         s = if !forced && content < 1.0e17 { content } else { next };
-        es.cuts.push(ColCut { at: next, start: s });
+        var trim = 0.0;
+        if es.has_text_trim {
+            for i in um..es.cut_units.len {
+                let u = es.cut_units[i];
+                if u.trim_start != 0.0 && abs_f(u.y0 - s) < eps { trim = u.trim_start as f64; break; }
+            }
+        }
+        s += trim;
+        es.cuts.push(ColCut { at: next, start: s, trim: trim });
     }
     return short;
 }
@@ -274,7 +367,7 @@ fn cut_column(es: const Es&, y: f64) -> i64 {
 // content starts after the discarded margin, including inline fragments.
 fn cut_origin(es: const Es&, k: i64, y: f64) -> f64 {
     let point = es.cuts[es.cut_m + k];
-    if y < point.start && point.at < point.start { return point.at; }
+    if y < point.start - point.trim && point.at < point.start - point.trim { return point.at; }
     return point.start;
 }
 // In paged media the column progression wraps at the page edge.
@@ -525,7 +618,15 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         if s1 > s0 + 0.01 {
             let room = if ch >= 0.0 { max(0.0, ch - y) } else { -1.0 };
             let cm = es.cuts.len;
-            if full && room >= 0.0 { h = room; let _s = cut_at(es, um, s0, s1, h); }
+            // A standalone paragraph with sequential fill and auto
+            // height has no soft break pressure. Nested column sets
+            // and block children can impose other breaks and limits.
+            let unbounded_lines = es.boxes[b].ifc && es.col_deep == 0 &&
+                !es.paginating && s_auto(es, st, X_MAX_HEIGHT);
+            if full && (room >= 0.0 || unbounded_lines) {
+                h = if room >= 0.0 { room } else { s1 - s0 };
+                let _s = cut_at(es, um, s0, s1, h);
+            }
             else {
                 h = (s1 - s0) / (n as f64);
                 for i in um..es.cut_units.len { let u = es.cut_units[i]; if !u.soft { h = max(h, u.y1 - u.y0); } }

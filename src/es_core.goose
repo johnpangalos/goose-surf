@@ -702,9 +702,13 @@ struct Cut { on: bool = false, x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 
 struct Flt { n: i64 = -1, kx: f64 = 1.0, ky: f64 = 1.0, tx: f64 = 0.0, ty: f64 = 0.0, bx: f64 = 0.0, by: f64 = 0.0, bw: f64 = 0.0, bh: f64 = 0.0, vw: f64 = 0.0, vh: f64 = 0.0, hot: bool = false }
 // A picture in a filter: in es.fx from at, in linear colours or not, and where it shows.
 struct FxR { name: i64, at: i64, lin: bool, hot: bool = false, x0: i64, y0: i64, x1: i64, y1: i64 }
-struct ColUnit { y0: f64, y1: f64, forced: bool, soft: bool, collapsed: bool = false, whole: bool = false }
+struct ColUnit {
+    y0: f64, y1: f64, trim_start: f32 = 0.0, trim_end: f32 = 0.0,
+    forced: bool, soft: bool, collapsed: bool = false, whole: bool = false,
+    widow_line: i32 = -1, before: i32 = 0, after: i32 = 0
+}
 // The break point and the start of content after discarding leading margins.
-struct ColCut { at: f64, start: f64 }
+struct ColCut { at: f64, start: f64, trim: f64 = 0.0 }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
 struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
