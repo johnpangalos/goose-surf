@@ -378,3 +378,73 @@ the paused midpoint and interpolation at the running animation's
 reported time. It passed on both Goose hosts and Chromium with
 `node test/playwright-features.mjs randomAnimation` and the
 `--chromium` option for the reference.
+
+## Row filtering and replacement
+
+We compared the [published alpha 1 Linux runtime](releases/v0.1.0-alpha.1/metrics.json)
+with the compact native build at `4b60983`. The [first run](row-trials.json)
+and [repeat](row-repeat.json) each used fresh pages and rotating browser
+order. Each column gives the median of 12 trials. CPU time and browser
+process tree PSS come from the first run.
+
+| Task | Browser | Time (ms) | Repeat (ms) | CPU (ms) | PSS (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| app | Alpha 1 | 13.87 | 14.03 | 12.96 | 25.52 |
+| app | Goose 4b60983 | 5.42 | 5.51 | 4.55 | 20.92 |
+| app | Chromium 159 | 6.04 | 5.63 | 6.49 | 176.67 |
+| app | Kitesurf | 139.74 | 135.46 | 195.65 | 441.50 |
+| dom | Alpha 1 | 10.27 | 10.07 | 9.39 | 21.36 |
+| dom | Goose 4b60983 | 8.40 | 8.32 | 7.64 | 23.66 |
+| dom | Chromium 159 | 7.77 | 7.53 | 8.03 | 179.30 |
+| dom | Kitesurf | 189.43 | 189.44 | 254.87 | 459.44 |
+| collections | Alpha 1 | 2.41 | 2.50 | 4.33 | 16.55 |
+| collections | Goose 4b60983 | 2.56 | 3.12 | 4.60 | 20.78 |
+| collections | Chromium 159 | 25.51 | 27.94 | 33.93 | 183.47 |
+| collections | Kitesurf | 53.07 | 58.73 | 174.68 | 467.72 |
+
+Filtering took 8.45 and 8.52 ms less than in alpha 1. Goose led Chromium
+by 0.62 and 0.12 ms. Replacing rows took 1.87 and 1.75 ms less than in
+alpha 1, but still trailed Chromium by **0.63 and 0.79 ms**.
+
+Compared with alpha 1, collections took 0.15 and 0.62 ms longer. The
+installed runtime grew from 12,172,046 to 14,258,114 bytes. PSS fell for
+filtering and rose for replacement and collections. These releases differ
+in many features. To isolate the cost of the new memory fix, we ran
+[40 alternating trials](row-detach.json) per build on the same machine.
+Between `776df40` and `4b60983`, filtering went from 5.30 to 5.25 ms,
+replacement from 8.02 to 8.05 ms and collections from 2.58 to 2.55 ms.
+We saw no clear speed change from the memory fix alone.
+
+The [earlier full benchmark](https://github.com/mewhhaha/goose-surf/blob/d897fca/docs/benchmarks.md)
+at `776df40` used fresh Chromium and Kitesurf trials under higher load.
+Chromium led by 4.05 ms on filtering and Goose led by 3.53 ms on replacement.
+Use the paired runs above to judge the change from alpha 1.
+
+- [#86](https://github.com/mewhhaha/goose-surf/issues/86) checks 500 rows,
+  checksum 400495, class `row active` and labels `Row 363:503` and
+  `Row 100:304`. The additional test mutates the tree from filter and
+  comparator callbacks. It checks the live list, stable ordering of ties,
+  object identity and the order of observer records.
+- [#87](https://github.com/mewhhaha/goose-surf/issues/87) checks 2,500
+  children counted over five rounds and final text `Item 499Details`.
+  Earlier changes [reused live lists and batched removals](https://github.com/mewhhaha/goose-surf/commit/5e465f9).
+  The new change clears obsolete style indices on detachment and skips
+  creating a temporary fragment when clearing all children.
+
+On the old build (`776df40`), collecting after layout with a debugger
+handle retained gave 729 nodes after two batches of 240 spans and 1,951
+after 24 batches. On `4b60983` those counts were **487 and 487**. In the
+64-batch follow-up, all 22 samples taken with fresh layout had 487 nodes.
+When layout lagged, the previous frame could still hold one batch of
+480 nodes. That count levelled off at 967. Without the debugger handle
+the same two counts were 485 and 965.
+
+Goose passed all ten DOM removal, replacement, append, prepend and
+child-list observer files in this check. Chromium 159 passed nine.
+It rejected replacing an existing doctype and element in
+`/dom/nodes/ParentNode-replaceChildren.html`. We kept the WPT expectation.
+
+Run `node test/playwright-features.mjs domRetention rowMutationOrder collectionChanges`
+with `KS_HOST=out/ks-serve`, with the Node host and with `--chromium`.
+Only Goose reports its internal DOM node count. All three check that
+the original detached span is still readable through its debugger handle.
