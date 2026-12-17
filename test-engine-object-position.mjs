@@ -69,6 +69,13 @@ cases.push(['empty rect uses entire image',fixture(quadrants(1),'none','',
   'width:auto;height:auto;object-view-box:rect(0 10px 0 auto)')]);
 cases.push(['view box with fixed size containment',fixture(quadrants(6),'fill','',
   'width:auto;height:auto;contain:size;contain-intrinsic-size:16px 16px;object-view-box:inset(16px 0 0 0)')]);
+const unsized = markup => 'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" '+markup+'</svg>');
+const ratioOnly = unsized('viewBox="0 0 16 8"><rect width="8" height="8" fill="green"/>');
+cases.push(['SVG viewBox alone fits the content box', fixture(ratioOnly,'none','right bottom')]);
+const noSize = unsized('><rect width="40" height="20" fill="green"/>');
+cases.push(['unsized SVG siblings keep the first image margin',
+  '<!doctype html><style>img{display:block;width:40px;height:20px;margin-bottom:10px}</style>'+
+  '<img style="object-fit:none" src="'+noSize+'"><img id=art style="object-fit:scale-down" src="'+noSize+'">']);
 const expression = `(()=>{const e=document.getElementById('art'),r=e.getBoundingClientRect();
   return [r.x,r.y,r.width,r.height,e.naturalWidth,e.naturalHeight]})()`;
 const [packageDir, chromePath] = process.argv.slice(2);

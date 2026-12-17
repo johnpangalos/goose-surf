@@ -2505,9 +2505,16 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     let frag = es.node_svg_frag.get(q.node);
     es.svg_view_node = if frag { svg_view_el(es, n, frag) } else { -1 };
     let iw, ih, r = svg_size(es, n);
+    // With no natural lengths, use the content box as the default object
+    // size. A viewBox alone contributes a ratio under a contain constraint.
+    // svg_tile still needs to draw an explicitly sized element when its
+    // source has a zero dimension and provides no intrinsic scale.
     var w = iw; var h = ih;
-    if w <= 0.0 { w = 300.0; if r > 0.0 && h > 0.0 { w = h * r; } }
-    if h <= 0.0 { h = 150.0; if r > 0.0 { h = w / r; } }
+    if w <= 0.0 && h <= 0.0 {
+        w = cw; h = ch;
+        if r > 0.0 { w = min(cw, ch * r); h = w / r; }
+    } else if w <= 0.0 { w = if r > 0.0 { h * r } else { cw }; }
+    else if h <= 0.0 { h = if r > 0.0 { w / r } else { ch }; }
     let area = object_area(es, q.st, cw, ch, w, h, r > 0.0, iw > 0.0 && ih > 0.0);
     let tw = area.w; let th = area.h;
     let pw = max(1, r0(tw * es.p_s) as! i64); let ph = max(1, r0(th * es.p_s) as! i64);

@@ -2764,6 +2764,9 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         bx_set_pt(es, b, bx_pt(es, b) + es.pad_shim_top);
         bx_set_pb(es, b, bx_pb(es, b) + es.pad_shim_bot);
     }
+    // Replaced boxes return before child layout. Their own bottom
+    // margin must still participate in the following sibling's gap.
+    bx_set_mbo(es, b, bx_mb(es, b));
     let ve = vedge(es, b);
     var cw = max(0.0, bw - hedge(es, b));
     if kind == BX_REPL {
@@ -2837,7 +2840,6 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         es.ruby_clearance += bx_pt(es, b);
     }
     if bfc { es.fl_mark = es.floats.len; es.bfc_x = 0.0; es.bfc_y = 0.0; }
-    bx_set_mbo(es, b, bx_mb(es, b));
     let ih = es.ih;
     es.ih = ch;
     var content = 0.0;
