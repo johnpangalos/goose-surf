@@ -5052,9 +5052,14 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             prior_under = if under >= 0.0 { under - a - d } else { -1.0e9 };
             ruled = max(under, base_bot) - a - d;
         }
+        // Trimming changes the block edges, not the alignment of the
+        // children inside the line. A taller child may overflow the
+        // trimmed block while keeping its distance from the baseline.
+        let line_a = a;
+        let line_d = d;
         if !blank {
-            if trim_start && p == mark { a -= strut_a - asc; }
-            if trim_end && e == end { d -= strut_d - desc; }
+            if trim_start && p == mark { a = asc; }
+            if trim_end && e == end { d = desc; }
         }
         // Test each candidate as a final line. Under-ruby needs room at
         // the block edge, but can share leading with a following line.
@@ -5094,7 +5099,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         else if rtl { lx = l + room; }
         let base = y + a;
         es.line_blank = blank;
-        let ln = LineAt { x0: x0, y0: y0, y: y, base: base, a: a, d: d, xh: xh, asc: asc, desc: desc };
+        let ln = LineAt { x0: x0, y0: y0, y: base - line_a, base: base, a: line_a, d: line_d, xh: xh, asc: asc, desc: desc };
         let allow_merge = spacing == 0.0 && !es.feats_used && align != W_JUSTIFY && !between && !es.boxes[b].vertical_stack && !es.axis_lr;
         var cx = lx + indent;
         if bidi {
@@ -5129,7 +5134,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         } else {
             shift = 0.0;
             for j in om..es.opens.len {
-                shift = inl_position(es, es.opens[j].box, shift, a, d);
+                shift = inl_position(es, es.opens[j].box, shift, line_a, line_d);
                 es.opens[j].shift = shift;
                 es.opens[j].x = lx;
                 es.opens[j].cont = true;
@@ -5138,7 +5143,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 let it = es.items[j];
                 if it.k == IT_OPEN {
                     cx = inline_edge_x(cx, it.w);
-                    let s2 = inl_position(es, it.box, shift, a, d);
+                    let s2 = inl_position(es, it.box, shift, line_a, line_d);
                     es.opens.push(OpenI { box: it.box, x: cx + bx_ml(es, it.box), shift: s2 });
                     shift = s2;
                     cx += it.w;
@@ -5181,7 +5186,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     if it.box != atom_cbox { let u2, _d2, f2, e2 = atom_extent(es, it.box, xh, asc, desc); up = u2; full = f2; edge = e2; }
                     var ty = y + a + shift - up;
                     if es.axis_lr && !ruby_central(es, it.box) { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
-                    if edge { ty = y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = y + a + d - full; } }
+                    if edge { ty = base - line_a; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = base + line_d - full; } }
                     es.boxes[it.box].cut = false;
                     es.boxes[it.box].parent_frag = es.frags.len as i32;
                     es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
