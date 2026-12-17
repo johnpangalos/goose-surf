@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { createInterface } from 'node:readline';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -9,17 +11,21 @@ import { colors } from './reference-png.mjs';
 // Compare offline page geometry and every RGB pixel against the pinned shell.
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-export async function* capturePairs(cases, viewport, expression, runtime = join(root,'out'), {experimental = false} = {}) {
+export async function* capturePairs(cases, viewport, expression, runtime = join(root,'out'), {experimental = false, wptClient = false, fixed} = {}) {
   const [packageDir, chromePath] = process.argv.slice(2);
   assert(packageDir && chromePath, 'Pass pinned Playwright and Chrome paths');
   const pkg=resolve(packageDir), shell=resolve(chromePath);
   assert.equal(JSON.parse(await readFile(join(pkg,'package.json'),'utf8')).version,'1.65.1');
   assert.match(execFileSync(shell,['--version'],{encoding:'utf8'}),/159\.0\.8154\.6/);
+  const args=['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND',
+    ...(experimental ? ['--enable-experimental-web-platform-features'] : [])];
+  if (wptClient) {
+    yield* hostedPairs(cases, viewport, expression, runtime, shell, args, fixed);
+    return;
+  }
   const { chromium } = await import(pathToFileURL(join(pkg,'index.mjs')));
   const browser = await chromium.launch({executablePath:shell,
-    chromiumSandbox:process.env.KITESURF_REFERENCE_NO_SANDBOX!=='1',
-    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND',
-      ...(experimental ? ['--enable-experimental-web-platform-features'] : [])]});
+    chromiumSandbox:process.env.KITESURF_REFERENCE_NO_SANDBOX!=='1',args});
   try {
     const page=await browser.newPage({viewport});
     await page.route('**/*',r=>r.abort());
@@ -42,6 +48,48 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
       yield {label, got, want, actual, expected};
     }
   } finally { await browser.close(); }
+}
+
+// Playwright sets Page.setFontFamilies on Linux. Use the WPT client
+// on both sides to isolate browser defaults. The live Goose host can
+// also resolve system fonts that the standalone engine cannot load.
+async function* hostedPairs(cases, viewport, expression, runtime, shell, args, fixed) {
+  const upstream=resolve(process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo');
+  const puppeteer=createRequire(join(upstream,'package.json'))('puppeteer-core');
+  const host=spawn(join(runtime,'ks-serve'),['--port','0'],{stdio:['ignore','pipe','inherit']});
+  let goose, chrome;
+  try {
+    const lines=createInterface({input:host.stdout});
+    const first=await lines[Symbol.asyncIterator]().next();
+    const browserWSEndpoint=first.value?.match(/ws:\/\/\S+/)?.[0];
+    assert(browserWSEndpoint,'No Goose browser endpoint');
+    goose=await puppeteer.connect({browserWSEndpoint});
+    chrome=await puppeteer.launch({executablePath:shell,headless:'shell',args});
+    const open=async browser=>{
+      const page=await browser.newPage();
+      await page.setViewport(viewport);
+      await page.setRequestInterception(true);
+      page.on('request',r=>r.abort());
+      if (fixed !== undefined) {
+        const session=await page.createCDPSession();
+        await session.send('Page.setFontFamilies',{fontFamilies:{fixed}});
+      }
+      return page;
+    };
+    const pages=await Promise.all([open(goose),open(chrome)]);
+    for (const [label,html] of cases) {
+      const [[got,actual],[want,expected]]=await Promise.all(pages.map(async page=>{
+        await page.setContent(html);
+        const boxes=await page.evaluate(expression);
+        const pixels=colors(Buffer.from(await page.screenshot()),viewport.width,viewport.height);
+        return [boxes,pixels];
+      }));
+      yield {label,got,want,actual,expected};
+    }
+  } finally {
+    await Promise.allSettled([chrome?.close(),goose?.close()]);
+    host.kill();
+  }
 }
 
 export function pixelDiff(actual, expected, width, actualName='goose', expectedName='chromium') {

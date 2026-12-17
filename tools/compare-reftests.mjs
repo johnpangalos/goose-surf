@@ -1,5 +1,5 @@
 // Diagnostic for self-contained, static HTML from a trusted WPT checkout.
-// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--chromium-experimental]
+// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
 // PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
 // Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
 import assert from 'node:assert/strict';
@@ -8,9 +8,13 @@ import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { capturePairs, pixelDiff } from './compare-layout.mjs';
 
-const [file, flag, extra] = process.argv.slice(4);
-const experimental = flag === '--chromium-experimental';
-assert(file && (!flag || experimental) && !extra, 'Expected PATHS.json [--chromium-experimental]');
+const [file, ...flags] = process.argv.slice(4);
+const experimental = flags.includes('--chromium-experimental');
+const wptClient = flags.includes('--wpt-client');
+const fixed = flags.find(f=>f.startsWith('--fixed-font='))?.slice('--fixed-font='.length);
+assert(file && (fixed === undefined || (fixed && wptClient)) &&
+  flags.length === Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
+  'Expected PATHS.json [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
 const root = resolve(process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'));
 const paths = JSON.parse(await readFile(file, 'utf8'));
 assert(Array.isArray(paths) && paths.length);
@@ -86,7 +90,7 @@ function compare(page) {
   };
 }
 let test;
-for await (const page of capturePairs(pages,viewport,expression,process.env.RUNTIME,{experimental})) {
+for await (const page of capturePairs(pages,viewport,expression,process.env.RUNTIME,{experimental,wptClient,fixed})) {
   if (!test) { test = page; continue; }
   assert.equal(page.label,test.label);
   Object.assign(results[test.label],{
@@ -101,4 +105,4 @@ const rows = Object.values(results);
 const ran = rows.filter(r=>!r.skip);
 console.error(`${ran.length} compared, ${rows.length-ran.length} skipped, ` +
   `${ran.filter(r=>r.ref.differentPixels).length} references render differently across browsers`);
-console.log(JSON.stringify({experimental,viewport,selector,results}));
+console.log(JSON.stringify({experimental,fixed,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
