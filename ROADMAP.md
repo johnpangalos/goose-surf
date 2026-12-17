@@ -14,13 +14,21 @@ comparison with Chromium on the pinned Puppeteer selection. The
 [roadmap tracker](https://github.com/mewhhaha/goose-surf/issues/1) lists
 ongoing work. The [issue review](docs/issue-review.md) links the original
 reports to focused reruns, memory measurements and acceptance checks.
-At `622ebb9`, [Grid Lanes with unequal item sizes](docs/issue-review.md#grid-lanes-with-unequal-item-sizes)
-reached **650 of 1,054** on both hosts, up 33 after
-[direction checks](docs/issue-review.md#grid-lanes-direction-and-chromium-feature-flags)
-added 40. Chromium 159 passed 143 by default and 1,028 with experimental
-features enabled. The default configuration treats Grid Lanes as block
-layout. [#37](https://github.com/mewhhaha/goose-surf/issues/37) tracks
-404 remaining files, including 387 that pass in experimental Chromium.
+At `43e9516`, [Grid Lanes](docs/issue-review.md#grid-track-font-units)
+reached **809 of 1,054** on both hosts, up from 650. This includes
+[84 of 85 dense packing files](docs/issue-review.md#dense-grid-lanes-placement)
+and all 45 reversed alignment files. Chromium 159 passed 143 by default
+and 1,028 with experimental features enabled. The default configuration
+treats Grid Lanes as block layout.
+[#37](https://github.com/mewhhaha/goose-surf/issues/37) tracks 245
+remaining files, including 232 that pass in experimental Chromium.
+Both hosts passed **352 of 367** [Flexbox files](docs/flex-baselines.tsv),
+up from 325 on native. [#111](https://github.com/mewhhaha/goose-surf/issues/111)
+tracks the remaining 15. All 263 files in the original Flexbox selection passed.
+The [inline alignment and trimming run](docs/issue-review.md#inline-alignment-and-text-trimming)
+reached **104 of 163** on both hosts, up from 99 on native.
+[#112](https://github.com/mewhhaha/goose-surf/issues/112) tracks the
+remaining 59. Chromium 159 passes 41 of them.
 
 At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
 passed all 386 original files from 18 groups. The print check now covers
@@ -3702,8 +3710,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `622ebb9` the scripted 500-row page took **35.05 ms** and
-**24.56 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **12 of 24 local tasks** and used the least
+At `43e9516` the scripted 500-row page took **14.12 ms** and
+**24.38 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -4129,13 +4137,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `622ebb9` was measured on 2026-12-17.
+Goose Surf `43e9516` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 29.1 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 12.3 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 159 | 47.78 | 41.38 ms | 8.05 ms | 31.95 MiB |
+| Goose Surf | 179 | 60.08 | 19.92 ms | 5.81 ms | 30.05 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4171,16 +4179,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `622ebb9` includes the engine, native host,
+for each browser. Goose Surf `43e9516` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.81 | 280.23 | 272.49 |
-| With libraries linked to the executables | 32.94 | 298.49 | 275.45 |
-| With service libraries too | 104.43 | 298.49 | 275.45 |
+| Browser runtime | 13.82 | 280.23 | 272.49 |
+| With libraries linked to the executables | 32.95 | 298.49 | 275.45 |
+| With service libraries too | 104.44 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

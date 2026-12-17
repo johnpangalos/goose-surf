@@ -1782,6 +1782,14 @@ pixel equality between browsers. For the 113 trimming files, Goose
 passed 58 and Chromium passed 84. Of the 55 Goose misses, Chromium
 passes 39.
 
+[#112](https://github.com/mewhhaha/goose-surf/issues/112) tracks the
+remaining trimming and inline alignment cases. The narrower change
+recovered the three trimming files above. Another 39 trimming files pass
+in Chromium alone. Comparing their computed text edges before changing
+line layout can separate parsing differences from placement bugs.
+Sharing line metrics across writing directions and fragment boundaries
+would cover more cases but would also affect wrapping and pagination.
+
 To reproduce, use the commands in the [Flexbox section](#flexbox-column-baselines)
 with `docs/inline-edge-alignment.tsv` as the input file and distinct
 output paths.
