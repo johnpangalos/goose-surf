@@ -4167,7 +4167,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         // -- find the end of this line
         let rtl = es.items[p].pl == 1;
         var align = if (bfl & LF_TA_START) != 0 { W_START } else { text_alignment(es, st) };
-        if lay_has_ruby && align == W_START && ruby_centres(es, b) { align = W_CENTER; }
+        // A text container aligns its annotation level to the base.
+        // Inherited paragraph alignment positions the whole ruby.
+        if lay_has_ruby && ruby_centres(es, b) && (align == W_START || ruby_rtc(es, b)) { align = W_CENTER; }
         align = physical_alignment(align, rtl);
         var l = 0.0;
         var r = cw;
