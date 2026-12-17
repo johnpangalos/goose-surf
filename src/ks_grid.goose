@@ -156,7 +156,7 @@ recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i
 }
 // How many times the automatic repetition in a track list fits in `room`, or
 // is needed to fill it.
-fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f64, fill: bool, intrinsic: f64) -> i64 {
+fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f64, fill: bool, sizes: LaneSizes) -> i64 {
     let mark = es.vt.len;
     css_tokens(es, lo, hi);
     var rep = VTok { t: 0 };
@@ -168,7 +168,7 @@ fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f
     let g0 = es.gt.len;
     track_list(es, lo, hi, fs, avail, 0);
     var rest = 0.0;
-    for i in g0..es.gt.len { rest += track_fixed(es.gt[i]); }
+    for i in g0..es.gt.len { rest += lane_breadth(es.gt[i], sizes); }
     let nrest = es.gt.len - g0;
     es.gt.resize(g0);
     var p = rep.lo;
@@ -177,7 +177,7 @@ fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f
     var each = 0.0;
     for i in g0..es.gt.len {
         let t = es.gt[i];
-        let w = if t.mink != GK_PX && t.maxk != GK_PX && t.maxk != GK_FR { intrinsic } else { track_fixed(t) };
+        let w = lane_breadth(t, sizes);
         each += max(1.0, w);
     }
     let neach = es.gt.len - g0;
@@ -197,32 +197,108 @@ fn track_prop(es: Es&, st: i64, p: i64, avail: f64, autos: i64) -> i64 {
     else if v.k == CV_KW && v.s != W_NONE && !str_eq_ascii(es, v.s, "subgrid") { var k = GK_AUTO; if v.s == W_MIN_CONTENT { k = GK_MIN; } else if v.s == W_MAX_CONTENT { k = GK_MAX; } es.gt.push(track_new(k, 0.0)); }
     return es.gt.len - g0;
 }
-// In grid lanes the repeat count can depend on the items themselves.
-// Measure definite contributions before placement, while the auto-placed
-// items are candidates for every lane. Keep the 1px floor for empty grids.
-fn lane_contribution(es: Es&, b: i64, rows: bool, size: f64) -> f64 {
-    let d = s_kw(es, es.boxes[b].st, X_DISPLAY);
-    if d != W_GRID_LANES && d != W_INLINE_GRID_LANES { return 0.0; }
-    var item = es.boxes[b].first;
-    var largest = 0.0;
-    while item >= 0 {
-        let box = es.boxes[item];
-        let start = if rows { X_GRID_ROW_START } else { X_GRID_COLUMN_START };
-        let end = if rows { X_GRID_ROW_END } else { X_GRID_COLUMN_END };
-        if box.out < 3 && !box.anon && s_kw(es, box.st, start) == W_AUTO && s_kw(es, box.st, end) == W_AUTO {
-            let p = if rows { X_HEIGHT } else { X_WIDTH };
-            let v = sv(es, box.st, p);
-            if v.k == CV_LEN && (size >= 0.0 || !s_pct(es, box.st, p)) {
-                let w = if rows { height_prop(es, item, p, size) } else { width_prop(es, item, p, size) };
-                largest = max(largest, w);
-            }
-        }
-        item = box.next;
+// Before the lane count is known an auto-placed item can land in
+// any lane. Keep both intrinsic sizes so min-content, max-content and
+// fit-content tracks can use the same measurement.
+struct LaneSizes { lo: f64 = 0.0, hi: f64 = 0.0 }
+fn lane_breadth(t: GTrack, sizes: LaneSizes) -> f64 {
+    if t.maxk == GK_PX || t.mink == GK_PX || t.maxk == GK_FR { return track_fixed(t); }
+    if t.maxk == GK_MIN { return sizes.lo; }
+    if t.fit > 0.0 { return max(sizes.lo, min(t.fit, sizes.hi)); }
+    return sizes.hi;
+}
+// A spanning item can start at any offset in the repeating pattern.
+// Each possible run pays for its fixed tracks before the intrinsic
+// tracks share the rest. Slide a window to cover long spans in one pass.
+fn lane_span(es: const Es&, first: i64, count: i64, span: i64, lo: f64, hi: f64) -> LaneSizes {
+    var sizes = LaneSizes {};
+    var fixed = 0.0;
+    var flexible = 0;
+    for i in 0..count {
+        let t = es.gt[first + i];
+        let copies = span / count + (if i < span % count { 1 } else { 0 });
+        if t.mink == GK_PX || t.maxk == GK_PX { fixed += track_fixed(t) * (copies as f64); }
+        else { flexible += copies; }
     }
-    return largest;
+    for i in 0..count {
+        if flexible > 0 {
+            sizes.lo = max(sizes.lo, (lo - fixed) / (flexible as f64));
+            sizes.hi = max(sizes.hi, (hi - fixed) / (flexible as f64));
+        }
+        if span % count == 0 { break; }
+        let prev = es.gt[first + i];
+        let next = es.gt[first + (i + span) % count];
+        if prev.mink == GK_PX || prev.maxk == GK_PX { fixed -= track_fixed(prev); } else { flexible -= 1; }
+        if next.mink == GK_PX || next.maxk == GK_PX { fixed += track_fixed(next); } else { flexible += 1; }
+    }
+    return sizes;
+}
+recursive fn lane_contribution(es: Es&, b: i64, rows: bool, gap: f64, size: f64) -> LaneSizes {
+    var sizes = LaneSizes {};
+    let prop = if rows { X_GRID_TEMPLATE_ROWS } else { X_GRID_TEMPLATE_COLUMNS };
+    // Only repeated patterns need a contribution shared across lanes.
+    // A standalone track already gets the item's actual min/max sizes
+    // during normal sizing, including the container's width constraint.
+    let v = sv(es, es.boxes[b].st, prop);
+    if v.k != CV_STR || !s_says(es, es.boxes[b].st, prop, "repeat(") { return sizes; }
+    let first = es.gt.len;
+    // A percentage is still a fixed track when the available size is
+    // initially indefinite. Do not turn it into a content-sized lane.
+    let count = track_prop(es, es.boxes[b].st, prop, max(0.0, size), 1);
+    var flexible = 0;
+    for i in first..es.gt.len {
+        let t = es.gt[i];
+        if t.mink != GK_PX && t.maxk != GK_PX && t.maxk != GK_FR { flexible += 1; }
+    }
+    if flexible == 0 { es.gt.resize(first); return sizes; }
+    let start = if rows { X_GRID_ROW_START } else { X_GRID_COLUMN_START };
+    let end = if rows { X_GRID_ROW_END } else { X_GRID_COLUMN_END };
+    var item = es.boxes[b].first;
+    while item >= 0 {
+        let c = item;
+        let box = es.boxes[c];
+        item = box.next;
+        if box.out >= 3 { continue; }
+        var span = 1;
+        if !box.anon {
+            let at, n = grid_span(es, box.st, start, end, 0, es.gn.len, !rows);
+            if at != GRID_ANY { continue; }
+            span = max(1, n);
+        }
+        // Percentages depend on the eventual track size. Use the
+        // indefinite contribution here and resolve them on placement.
+        box_edges(es, c, 0.0);
+        var lo = 0.0;
+        var hi = 0.0;
+        if rows {
+            var h = height_prop(es, c, X_HEIGHT, -1.0);
+            if h < 0.0 {
+                let w = fit_width(es, c, -1.0, GT_INF);
+                lay(es, c, w, -1.0, -1.0);
+                h = es.boxes[c].h;
+            }
+            lo = clamp_h(es, c, h, -1.0) + bx_mt(es, c) + bx_mb(es, c);
+            hi = lo;
+        } else {
+            let a, z = intrinsic(es, c);
+            lo = a + bx_ml(es, c) + bx_mr(es, c);
+            hi = z + bx_ml(es, c) + bx_mr(es, c);
+        }
+        let gaps = gap * ((span - 1) as f64);
+        if span > 1 && flexible < count {
+            let required = lane_span(es, first, count, span, lo - gaps, hi - gaps);
+            sizes.lo = max(sizes.lo, required.lo);
+            sizes.hi = max(sizes.hi, required.hi);
+        } else {
+            sizes.lo = max(sizes.lo, (lo - gaps) / (span as f64));
+            sizes.hi = max(sizes.hi, (hi - gaps) / (span as f64));
+        }
+    }
+    es.gt.resize(first);
+    return sizes;
 }
 // The repetitions of grid b's template along an axis, `size` long or -1.
-fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64) -> i64 {
+fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64, sizes: LaneSizes) -> i64 {
     let st = es.boxes[b].st;
     var p = X_GRID_TEMPLATE_COLUMNS;
     if rows { p = X_GRID_TEMPLATE_ROWS; }
@@ -261,12 +337,11 @@ fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64) -> i64
         if mx >= 0.0 { room = max(0.0, max(mx, mn) - e); }
         else if mn >= 0.0 { room = max(0.0, mn - e); fill = true; }
     }
-    let intrinsic = lane_contribution(es, b, rows, size);
-    return track_autos(es, s.start, s.start + s.len, fs_for(es, st), size, gap, room, fill, intrinsic);
+    return track_autos(es, s.start, s.start + s.len, fs_for(es, st), size, gap, room, fill, sizes);
 }
 // All the tracks of an axis: `before` implicit ones, the template's, and as
 // many after them as it takes to make n.
-fn grid_tracks(es: Es&, b: i64, rows: bool, size: f64, autos: i64, before: i64, n: i64) {
+fn grid_tracks(es: Es&, b: i64, rows: bool, size: f64, autos: i64, before: i64, n: i64, sizes: LaneSizes) {
     let st = es.boxes[b].st;
     var p = X_GRID_TEMPLATE_COLUMNS;
     var q = X_GRID_AUTO_COLUMNS;
@@ -278,13 +353,12 @@ fn grid_tracks(es: Es&, b: i64, rows: bool, size: f64, autos: i64, before: i64, 
     for i in before { let g = es.gt[g0 + (m - 1 - (before - 1 - i) % m)]; es.gt.push(g); }
     let first = es.gt.len;
     let _t = track_prop(es, st, p, size, autos);
-    let contribution = lane_contribution(es, b, rows, size);
-    if contribution > 0.0 {
+    if sizes.hi > 0.0 {
         for i in first..es.gt.len {
             let t = es.gt[i];
             if t.mink != GK_PX && t.maxk != GK_PX && t.maxk != GK_FR {
                 es.gt[i].mink = GK_PX;
-                es.gt[i].minv = contribution;
+                es.gt[i].minv = lane_breadth(t, sizes);
             }
         }
     }
@@ -438,18 +512,89 @@ fn grid_free(es: const Es&, gm: i64, c: i64, r: i64, cs: i64, rs: i64) -> bool {
     }
     return true;
 }
+// Save the auto-fit range before discarding the trial tracks.
+fn lane_fit(es: const Es&, first: i64, lanes: bool) -> i64, i64 {
+    if !lanes { return 0, 0; }
+    var start = 0;
+    var end = 0;
+    for k in first..es.gt.len {
+        if es.gt[k].afit {
+            if end == 0 { start = k - first; }
+            end = k - first + 1;
+        }
+    }
+    return start, end;
+}
+// Place lane items in document order. Record the next free stack
+// level for each lane so that a later span cannot backfill a hole
+// underneath a previous span. The normal Grid cursor scans whole rows.
+fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end: i64) {
+    if count <= 0 { return; }
+    let mark = es.grid_lines.len;
+    for k in count { es.grid_lines.push(0.0); }
+    // Before placement auto-fit reserves the sum of automatic spans.
+    // Definite positions can also keep a lane open beyond that prefix.
+    var budget = 0;
+    for i in gm..es.gi.len {
+        let g = es.gi[i];
+        let pos = if rows { g.r } else { g.c };
+        let span = if rows { g.rs } else { g.cs };
+        if pos < 0 { budget += span; }
+    }
+    for k in max(budget, fit)..fit_end { es.grid_lines[mark + k] = -1.0; }
+    for i in gm..es.gi.len {
+        let g = es.gi[i];
+        let pos = if rows { g.r } else { g.c };
+        let span = if rows { g.rs } else { g.cs };
+        if pos < 0 { continue; }
+        for k in pos..pos + span { es.grid_lines[mark + k] = 0.0; }
+    }
+    var cursor = 0;
+    for i in gm..es.gi.len {
+        let g = es.gi[i];
+        let pos = if rows { g.r } else { g.c };
+        let span = if rows { g.rs } else { g.cs };
+        var best = GT_INF;
+        var start = 0;
+        for offset in (if pos >= 0 { 1 } else { count }) {
+            let at = if pos >= 0 { pos } else { (cursor + offset) % count };
+            if at + span > count { continue; }
+            var level = 0.0;
+            for k in at..at + span {
+                let h = es.grid_lines[mark + k];
+                if h < 0.0 { level = GT_INF; break; }
+                level = max(level, h);
+            }
+            if level < best { start = at; best = level; }
+            if best == 0.0 { break; }
+        }
+        if best == GT_INF { continue; }
+        if rows { es.gi[i].r = start; es.gi[i].c = best as! i64; }
+        else { es.gi[i].c = start; es.gi[i].r = best as! i64; }
+        for k in start..start + span { es.grid_lines[mark + k] = best + 1.0; }
+        cursor = start + span;
+    }
+    es.grid_lines.resize(mark);
+}
 // A grid laid out on es.gt (columns, then rows) and es.gi, with the lines'
 // names in es.gn: how many columns and rows, how many of them come before the
 // explicit ones and how many those are, and the repetitions in the template.
-struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {} }
-fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64) -> GridS {
+struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {}, row_sizes: LaneSizes = LaneSizes {}, stack_rows: bool = false, stack_cols: bool = false }
+recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64) -> GridS {
     let st = es.boxes[b].st;
     var s = GridS { owner: b, t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
     let gm = s.gm;
     var sg = SubGrid {};
     if bx_sub(es, b) >= 0 { sg = es.subs[bx_sub(es, b)]; }
-    s.ac = if sg.cs > 0 { sg.cs + 1 } else { grid_autos(es, b, false, cw, cgap, cbh) };
-    s.ar = if sg.rs > 0 { sg.rs + 1 } else { grid_autos(es, b, true, ch, rgap, cbh) };
+    let display = s_kw(es, st, X_DISPLAY);
+    let lanes = display == W_GRID_LANES || display == W_INLINE_GRID_LANES;
+    var col_sizes = LaneSizes {};
+    if lanes {
+        col_sizes = lane_contribution(es, b, false, cgap, cw);
+        s.row_sizes = lane_contribution(es, b, true, rgap, ch);
+    }
+    s.ac = if sg.cs > 0 { sg.cs + 1 } else { grid_autos(es, b, false, cw, cgap, cbh, col_sizes) };
+    s.ar = if sg.rs > 0 { sg.rs + 1 } else { grid_autos(es, b, true, ch, rgap, cbh, s.row_sizes) };
     s.sub = sg;
     // the parent's lines have the names it gives them here too
     let gn_end = min(sg.n1, es.gn.len);
@@ -479,13 +624,16 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
         }
         gi_n += 1;
     }
+
     let acols, arows = grid_areas(es, st, sg.cs, sg.rs);
     es.gn_at = s.t0;
     es.gn_col = true;
     let tcols = if sg.cs > 0 || !is_subgrid_kw(es, st, X_GRID_TEMPLATE_COLUMNS) { track_prop(es, st, X_GRID_TEMPLATE_COLUMNS, cw, s.ac) } else { 0 };
+    let col_fit, col_end = lane_fit(es, s.t0, lanes);
     es.gt.resize(s.t0);
     es.gn_col = false;
     let trows = if sg.rs > 0 || !is_subgrid_kw(es, st, X_GRID_TEMPLATE_ROWS) { track_prop(es, st, X_GRID_TEMPLATE_ROWS, ch, s.ar) } else { 0 };
+    let row_fit, row_end = lane_fit(es, s.t0, lanes);
     es.gt.resize(s.t0);
     es.gn_at = -1;
     s.ec = max(tcols, acols);
@@ -497,6 +645,38 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
     let fv = sv(es, st, X_GRID_AUTO_FLOW);
     if fv.k == CV_KW { by_col = fv.s == W_COLUMN; dense = fv.s == W_DENSE; }
     else if fv.k == CV_STR { dense = true; by_col = es.strs[fv.s].len > 0 && es.units[es.strs[fv.s].start] as i64 == 'c'; }
+    // Grid lanes fill across their track axis. With normal direction a
+    // row template alone selects rows, which advance down each column.
+    var stack = lanes && sg.cs == 0 && sg.rs == 0;
+    var definite = true;
+    if lanes {
+        let direction, _owner = style_kept(es, es.cvars[..], es.styles[..], st,
+            [atom(es, "grid-lanes-direction"), atom(es, "grid-lanes")], false, false);
+        let dir = if direction >= 0 { es.cvars[direction].val } else { -1 };
+        by_col = if dir >= 0 && has_word(es, dir, W_ROW, false) { true }
+            else { !(dir >= 0 && has_word(es, dir, W_COLUMN, false)) && s.er > 0 && s.ec == 0 };
+        let pack = style_kept_value(es, st, atom(es, "grid-lanes-pack"));
+        // Dense packing needs earlier holes. A subgrid also needs the
+        // ordinary occupancy map to project spans onto the parent.
+        dense = true;
+        if pack.k == CV_STR && has_word(es, pack.s, W_DENSE, false) { stack = false; }
+        for i in [X_GRID_TEMPLATE_ROWS, X_GRID_TEMPLATE_COLUMNS] {
+            if is_subgrid_kw(es, st, i) { stack = false; }
+        }
+        var child = es.boxes[b].first;
+        while child >= 0 {
+            let item = es.boxes[child];
+            if item.out < 3 {
+                if item.kind == BX_GRID && !item.anon && (is_subgrid_kw(es, item.st, X_GRID_TEMPLATE_ROWS) ||
+                    is_subgrid_kw(es, item.st, X_GRID_TEMPLATE_COLUMNS)) { stack = false; }
+                let p = if by_col { X_WIDTH } else { X_HEIGHT };
+                if item.anon || sv(es, item.st, p).k != CV_LEN || s_pct(es, item.st, p) { definite = false; }
+            }
+            child = item.next;
+        }
+        s.stack_cols = stack && definite && by_col;
+        s.stack_rows = stack && definite && !by_col;
+    }
     var c = es.boxes[b].first;
     while c >= 0 {
         if es.boxes[c].out < 3 {
@@ -507,6 +687,10 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
                 g.c = a; g.cs = n;
                 let a2, n2 = grid_span(es, cst, X_GRID_ROW_START, X_GRID_ROW_END, s.er, s.nm, false);
                 g.r = a2; g.rs = n2;
+                if stack {
+                    if by_col { g.c = GRID_ANY; g.cs = 1; }
+                    else { g.r = GRID_ANY; g.rs = 1; }
+                }
                 // there is nothing past a subgrid's lines
                 if sg.cs > 0 { if g.c == GRID_ANY { g.cs = min(g.cs, sg.cs); } else { let z = max(1, min(sg.cs, g.c + g.cs)); g.c = max(0, min(g.c, sg.cs - 1)); g.cs = max(1, z - g.c); } }
                 if sg.rs > 0 { if g.r == GRID_ANY { g.rs = min(g.rs, sg.rs); } else { let z = max(1, min(sg.rs, g.r + g.rs)); g.r = max(0, min(g.r, sg.rs - 1)); g.rs = max(1, z - g.r); } }
@@ -530,6 +714,13 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
     }
     if gm < es.gi.len {
         if by_col { nr = max(nr, 1); } else { nc = max(nc, 1); }
+    }
+    if stack {
+        let before = if by_col { s.orw } else { s.oc };
+        let count = if by_col { nr } else { nc };
+        let fit = if by_col { row_fit } else { col_fit };
+        let fit_end = if by_col { row_end } else { col_end };
+        grid_place_lanes(es, gm, by_col, count, min(count, before + fit), min(count, before + fit_end));
     }
     // items locked to a major line
     for i in gm..es.gi.len {
@@ -583,8 +774,8 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
     for i in gm..es.gi.len { let g = es.gi[i]; nc = max(nc, g.c + g.cs); nr = max(nr, g.r + g.rs); }
     s.nc = nc;
     s.nr = nr;
-    grid_tracks(es, b, false, cw, s.ac, s.oc, nc);
-    grid_tracks(es, b, true, ch, s.ar, s.orw, nr);
+    grid_tracks(es, b, false, cw, s.ac, s.oc, nc, col_sizes);
+    grid_tracks(es, b, true, ch, s.ar, s.orw, nr, s.row_sizes);
     // auto-fit tracks with nothing in them collapse
     for i in nc { if es.gt[s.t0 + i].afit { var used = false; for j in gm..es.gi.len { let g = es.gi[j]; if i >= g.c && i < g.c + g.cs { used = true; } } if !used { track_collapse(es, s.t0 + i); } } }
     for i in nr { if es.gt[s.t0 + nc + i].afit { var used = false; for j in gm..es.gi.len { let g = es.gi[j]; if i >= g.r && i < g.r + g.rs { used = true; } } if !used { track_collapse(es, s.t0 + nc + i); } } }
@@ -1557,7 +1748,12 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let sr = s.sub.rs > 0 && s.sub.rt >= 0;
     var jc = s_kw(es, st, X_JUSTIFY_CONTENT);
     if jc == W_LEFT && rtl || jc == W_RIGHT && !rtl { jc = W_END; }
-    let ac = s_kw(es, st, X_ALIGN_CONTENT);
+    var ac = s_kw(es, st, X_ALIGN_CONTENT);
+    // Definite stack sizes keep their natural spacing. An automatic
+    // or percentage item still needs the containing block's size.
+    // Keep the alignment space for a single level of items.
+    if s.stack_cols && s.nc > 1 && jc == W_NORMAL { jc = W_START; }
+    if s.stack_rows && s.nr > 1 && ac == W_NORMAL { ac = W_START; }
     if sc { let _e = sub_tracks(es, t0, s.nc, s.sub.ct); }
     else {
         grid_measure(es, s, false, cgap, rgap, ch);
@@ -1584,7 +1780,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             room = max(total, mh);
             rgap = s_len(es, st, X_ROW_GAP, room);
             es.gt.resize(rt);
-            grid_tracks(es, b, true, room, s.ar, s.orw, s.nr);
+            grid_tracks(es, b, true, room, s.ar, s.orw, s.nr, s.row_sizes);
             track_size(es, rt, s.nr, gm, true, room, rgap, grid_stretches(ac), 0);
             let _t = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT));
             es.gt_total = total;
