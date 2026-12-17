@@ -7,6 +7,7 @@ import ks_css;
 import ks_web;
 import ks_grid;
 import ks_place;
+import ks_paint;
 import ks_draw;
 import ks_bidi;
 import ks_container;
@@ -2010,7 +2011,12 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     }
     if x.ctl == CT_CHECK || x.ctl == CT_RADIO { return 13.0, 13.0; }
     if x.ctl == CT_PERMISSION { return permission_width(es, n, x.st), permission_icon_size(es, x.st); }
-    if x.ctl == CT_BUTTON { return text_advance(es, x.st, button_label(es, n)), lh; }
+    if x.ctl == CT_BUTTON {
+        // A themed button uses the native single-line height. Once
+        // styled, its label (even an empty one) uses the CSS strut.
+        let h = if native_look(es, b) { lh } else { line_height(es, x.st) };
+        return text_advance(es, x.st, button_label(es, n)), h;
+    }
     if x.ctl == CT_SELECT {
         let tall = face_asc(es, face, fs) + face_desc(es, face, fs);
         let text = if sizeless(es, b) & 1 != 0 { 0.0 } else { select_width(es, n, x.st) };
@@ -2160,7 +2166,9 @@ fn text_advance(es: Es&, st: i64, s: i64) -> f64 {
 fn line_height(es: Es&, st: i64) -> f64 {
     let v = sv(es, st, X_LINE_HEIGHT);
     let fs = s_fs(es, st);
-    if v.k == CV_NUM { return floor(v.a * fs * 64.0 + 0.0001) / 64.0; }
+    // Unitless line heights multiply the nearest layout-unit font
+    // size. The computed CSS value retains the original precision.
+    if v.k == CV_NUM { return floor(v.a * floor(fs * 64.0 + 0.5) + 0.0001) / 64.0; }
     if v.k == CV_LEN { return floor(v.a * 64.0 + 0.0001) / 64.0; }
     let f = style_face(es, st);
     if s_kw(es, st, X_DISPLAY) == W_RUBY_TEXT { return face_asc(es, f, fs) + face_desc(es, f, fs); }
@@ -4009,6 +4017,18 @@ fn inl_shift(es: Es&, b: i64) -> f64 {
     if es.boxes[b].parent >= 0 { fs = s_fs(es, es.boxes[es.boxes[b].parent].st); }
     if v.k == CV_LEN { return -(v.a + v.b * line_height(es, st) / 100.0); }
     if v.k != CV_KW { return 0.0; }
+    // Inline text aligns its line-height box against the parent's
+    // font. Half-leading can be negative on either side.
+    if v.s == W_TEXT_TOP || v.s == W_TEXT_BOTTOM || v.s == W_MIDDLE {
+        let p = es.boxes[b].parent;
+        let parent = if p >= 0 { es.boxes[p].st } else { st };
+        let face = style_face(es, parent);
+        let a, d = inl_extent(es, st);
+        if v.s == W_TEXT_TOP { return a - face_asc(es, face, fs); }
+        if v.s == W_TEXT_BOTTOM { return face_desc(es, face, fs) - d; }
+        let xh = es.faces[face].xh * fs / es.faces[face].upem;
+        return (a - d) / 2.0 - floor(xh * 32.0) / 64.0;
+    }
     if v.s == W_SUB { return floor(fs / 5.0) + 1.0; }
     if v.s == W_SUPER { return -floor(fs / 3.0) - 1.0; }
     return 0.0;
