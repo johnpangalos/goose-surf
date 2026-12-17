@@ -357,7 +357,8 @@ const OC_NODE: i64 = 40;     // a = DOM node id
 // Motion is keyed by the generated box. Real elements retain their node
 // id. Negative keys distinguish pseudo-elements on one node
 // without inventing DOM nodes or exposing the private key to page script.
-const MOTION_PARTS: i64 = 5;
+const MOTION_BACKDROP: i64 = 5;
+const MOTION_PARTS: i64 = 6;
 fn motion_key(n: i64, part: i64) -> i64 {
     if part == 0 { return n; }
     return -(n * 8 + part);
@@ -554,7 +555,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
-struct StyleExtra { full: i32 = -1, underlying: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
+struct StyleExtra { full: i32 = -1, underlying: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
 struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
@@ -1287,6 +1288,8 @@ root struct Es {
     root_var_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     told_vars: CssVar[>..] = [], told_styles: Style[>..] = [], told_pseudo: dictionary<i64, i64> = dictionary<i64, i64> {}, css_told: bool = true, kept_seen: i64[>..] = [], css_easing: i64[>..] = [],  // the styles when motion() was last asked; elements with transitions
     // styles of pseudo-elements only script asks for, by 65536 * style + name
+    // Generated boxes share their DOM node but have independent used insets.
+    pseudo_positions: dictionary<i64, i64> = dictionary<i64, i64> {},
     style_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
     // registered custom properties: those read, the places of those in effect,
     // those script registers, and what counts
@@ -1337,6 +1340,7 @@ root struct Es {
     // What's selected, to be painted as that: which of a text's or a text
     // control's units, by node.
     // what is in the top layer, the lowest first; those of it that would show
+    top_sources: dictionary<i64, i64> = dictionary<i64, i64> {},
     tops: i64[>..] = [], tops_shown: dictionary<i64, i64> = dictionary<i64, i64> {},
     inner_sel: bool = false,
     // the lines left before a box is cut short, and the last of those
@@ -3962,6 +3966,7 @@ fn st_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x 
 fn st_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].after; }
 fn st_marker(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].marker; }
 fn st_first_line(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].first_line; }
+fn st_backdrop(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].backdrop; }
 fn st_bare_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_before; }
 fn st_bare_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_after; }
 fn st_set_full(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].full = v as i32; }

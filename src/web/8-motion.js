@@ -5,8 +5,8 @@ const MOTION = $.symbol('animation');
 // Only generated boxes need an extra identity. Keep their CSS owners
 // separate from an effect's mutable target and pseudoElement.
 const pseudoBoxes = new WeakMap();
-const pseudoNames = [null, '::before', '::after', '::marker', '::first-line'];
-const pseudoPart = pe => pe === '::before' ? 1 : pe === '::after' ? 2 : pe === '::marker' ? 3 : pe === '::first-line' ? 4 : 0;
+const pseudoNames = [null, '::before', '::after', '::marker', '::first-line', '::backdrop'];
+const pseudoPart = pe => pe === '::before' ? 1 : pe === '::after' ? 2 : pe === '::marker' ? 3 : pe === '::first-line' ? 4 : pe === '::backdrop' ? 5 : 0;
 const boxFor = (node, part) => {
   let boxes = pseudoBoxes.get(node);
   if (!boxes) pseudoBoxes.set(node, boxes = []);
@@ -2958,7 +2958,7 @@ const syncOverlay = n => {
     sampleInto(a, sample);
     if (sample.has('overlay')) shown = sample.get('overlay') === 'auto';
   }
-  if (shown !== overlayState.get(n)) $.top(n, shown);
+  if (shown !== overlayState.get(n)) $.top(n, shown, shown && popShows(n) ? popOf(n).source : null);
   if (a) overlayState.set(n, shown);
   else {
     overlayState.delete(n);
@@ -2973,7 +2973,7 @@ K.changeOverlay = (n, show) => {
     startTransition(n, 'overlay', show ? 'none' : 'auto', show ? 'auto' : 'none', null, {});
     overlayState.set(n, old);
     syncOverlay(n);
-  } else $.top(n, show);
+  } else $.top(n, show, show && popShows(n) ? popOf(n).source : null);
 };
 K.dropOverlay = n => {
   overlayState.delete(n);

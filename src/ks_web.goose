@@ -2372,14 +2372,19 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         return v_obj(l), true;
     }
-    if id == 1572 { // top(node, on): puts an element on top of the top layer, or takes it out
+    if id == 1572 { // top(node, on, source): update the top layer and optional popover invoker
         let n = node_of(es, a0);
         // Query the previously rendered box without forcing a layout.
         if argc == 1 { return v_bool(n >= 0 && es.nodes[n].box >= 0), true; }
         var w: i64 = 0;
         for i in es.tops.len { let t = es.tops[i]; if t != n { es.tops[w] = t; w += 1; } }
         es.tops.resize(w);
-        if truthy(es, a1) { es.tops.push(n); }
+        es.top_sources.remove(n);
+        if truthy(es, a1) {
+            es.tops.push(n);
+            let source = node_of(es, a2);
+            if source >= 0 { es.top_sources.insert(n, source); }
+        }
         touch_shown(es);
         return v_undef(), true;
     }

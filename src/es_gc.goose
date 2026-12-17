@@ -823,7 +823,11 @@ fn gc_trace(es: Es&, request: Val) {
             if m.val >= 0 { gc_keep_text(es, m.val); }
         }
     }
-    for n in es.tops { gc_node(es, n); }
+    for n in es.tops {
+        gc_node(es, n);
+        let source = dict_or(es.top_sources, n, -1);
+        if source >= 0 { gc_node(es, source); }
+    }
     gc_roots(es);
     if es.fp > 0 {
         gc_val(es, request);

@@ -1577,6 +1577,8 @@ class HTMLElement extends Element {
   }
   get offsetParent() {
     if (!$.rects(this).length || $.name(this) === 'body') return null;
+    // A top-layer box is positioned independently of its DOM ancestors.
+    if (K.overlayState?.get(this) ?? !!($.state(this) & (256 | 512))) return null;
     const selfPos = $.style(this, 'position');
     const isFixedCB = e => {
       if ($.ns(e) === 1 && $.name(e) === 'foreignObject') return true;

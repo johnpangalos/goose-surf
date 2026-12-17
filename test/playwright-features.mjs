@@ -6085,6 +6085,32 @@ T.randomAnimation = async ({page}) => {
   assert.ok(time > 0 && Math.abs(running - (start + (end - start) * time / 2000)) < .1);
 };
 
+T.anchorInvoker = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 }
+    section { position: relative; left: 30px; top: 20px }
+    button { position: absolute; width: 80px; height: 40px; left: 50px; top: 20px }
+    #second { left: 210px; top: 90px }
+    [popover] { position: absolute; inset: auto; margin: 0; padding: 0; border: 0;
+      width: 60px; height: 30px; position-area: bottom center }
+  </style><section><button></button><button id="second"></button><aside popover></aside></section>`);
+  const states = await page.evaluate(() => {
+    const [first, second] = document.querySelectorAll('button');
+    const panel = document.querySelector('aside');
+    const read = () => [panel.offsetParent === null, panel.offsetLeft, panel.offsetTop,
+                        panel.getBoundingClientRect().left];
+    panel.showPopover({source:first});
+    const seen = [read()];
+    first.style.left = '75px';
+    seen.push(read());
+    panel.hidePopover();
+    panel.showPopover({source:second});
+    seen.push(read());
+    return seen;
+  });
+  assert.deepEqual(states, [[true,90,80,90],[true,115,80,115],[true,250,150,250]]);
+};
+
 T.anchorFallback = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     section { position: relative; width: 320px; height: 300px }

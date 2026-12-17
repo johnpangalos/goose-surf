@@ -1251,6 +1251,7 @@ fn self_align(es: const Es&, b: i64, c: i64, own: i64, all: i64) -> i64 {
     if !es.boxes[c].anon { a = s_kw(es, es.boxes[c].st, own); }
     if a == W_AUTO || a < 0 { a = s_kw(es, es.boxes[b].st, all); if own == X_JUSTIFY_SELF && a == W_LEGACY { a = W_NORMAL; } }
     if a < 0 { a = W_NORMAL; }
+    if str_eq_ascii(es, a, "anchor-center") { return W_CENTER; }
     return a;
 }
 fn self_safe(es: const Es&, b: i64, c: i64, own: i64, all: i64) -> bool {

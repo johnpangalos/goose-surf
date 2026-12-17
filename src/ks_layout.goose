@@ -398,6 +398,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.ginfo.clear();
     es.gsz.clear();
     es.gabs.clear();
+    es.pseudo_positions.clear();
     es.try_pending.clear();
     es.cur_tf = -1;
     es.fl_mark = 0;
@@ -595,7 +596,7 @@ fn build_tops(es: Es&, r: i64) {
             es.tops_shown.insert(n, -1);
             again = true;
             let s = es.nodes[n].style;
-            let bs = style_pseudo(es, s, n, atom(es, "backdrop"), true);
+            let bs = cached_pseudo_style(es, s, n, atom(es, "backdrop"));
             if s_kw(es, bs, X_DISPLAY) != W_NONE {
                 let b = box_new(es, r, n, bs, BX_BLOCK);
                 box_kind(es, b, bs, s_kw(es, bs, X_DISPLAY));
@@ -5462,6 +5463,7 @@ fn item_align(es: const Es&, b: i64, c: i64) -> i64 {
     if !es.boxes[c].anon { a = s_kw(es, es.boxes[c].st, X_ALIGN_SELF); }
     if a == W_AUTO { a = s_kw(es, es.boxes[b].st, X_ALIGN_ITEMS); }
     if a == W_NORMAL { a = W_STRETCH; }
+    if a >= 0 && str_eq_ascii(es, a, "anchor-center") { return W_CENTER; }
     return a;
 }
 // Is the box a scroll container, going by an overflow property?

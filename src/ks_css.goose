@@ -5009,6 +5009,7 @@ fn motion_style(es: const Es&, n: i64, part: i64) -> i64 {
     if part == 1 { return st_before(es, st); }
     if part == 2 { return st_after(es, st); }
     if part == 4 { return st_first_line(es, st); }
+    if part == MOTION_BACKDROP { return st_backdrop(es, st); }
     return st_marker(es, st);
 }
 fn motion_name(es: Es&, part: i64) -> i64 {
@@ -5016,6 +5017,7 @@ fn motion_name(es: Es&, part: i64) -> i64 {
     if part == 2 { return W_AFTER; }
     if part == 3 { return atom(es, "marker"); }
     if part == 4 { return atom(es, "first-line"); }
+    if part == MOTION_BACKDROP { return atom(es, "backdrop"); }
     return -1;
 }
 fn remember_values(es: Es&) {
@@ -5819,6 +5821,18 @@ fn style_under(es: Es&, n: i64, parent: i64) {
             let line = style_pseudo(es, st, n, pe_line, false);
             st_set_first_line(es, st, line);
         }
+        // An open top-layer element generates a backdrop without content.
+        // Sample it with the other pseudos, before layout and CSSOM reads.
+        for top in es.tops {
+            if n == top {
+                let bs = style_pseudo(es, st, n, atom(es, "backdrop"), false);
+                if bs >= 0 {
+                    let x = st_ext_at(es, st);
+                    es.style_ext[x].backdrop = bs as i32;
+                }
+                break;
+            }
+        }
         if (es.any_marker || es.pseudo_motion && es.css_over.contains(motion_key(n, 3))) && list_display(s_kw(es, st, X_DISPLAY)) {
             let m = style_pseudo(es, st, n, atom(es, "marker"), false);
             st_set_marker(es, st, m);
@@ -5845,9 +5859,10 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     es.mhosts.clear();
     let marker = str_eq_ascii(es, pe, "marker");
     let line = str_eq_ascii(es, pe, "first-line");
-    let part = if line { 4 } else if marker { 3 } else { if pe == W_BEFORE { 1 } else { 2 } };
+    let back = str_eq_ascii(es, pe, "backdrop");
+    let part = if back { MOTION_BACKDROP } else if line { 4 } else if marker { 3 } else { if pe == W_BEFORE { 1 } else { 2 } };
     var starting: i64 = -1;
-    if !all && (line || marker || pe == W_BEFORE || pe == W_AFTER) {
+    if !all && (back || line || marker || pe == W_BEFORE || pe == W_AFTER) {
         motion_match(es, n, pe, motion_key(n, part));
         if es.matched_starting {
             es.hints.clear();
@@ -5865,7 +5880,7 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     style_building = false;
     let c = sv(es, ps, X_CONTENT);
     if str_eq_ascii(es, pe, "first-letter") { style_fix(es, ps, n); es.rand_pe = saved_pe; return ps; }
-    if !marker && !line && c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) && !all {
+    if !back && !marker && !line && c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) && !all {
         es.cvals.resize(es.styles[ps].values);
         es.styles.resize(ps);
         es.style_ext.resize(se_mark);
@@ -6230,7 +6245,7 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
     es.sub_node = n;
     es.reg_st = st;
     es.cvup = from.vars;
-    es.rand_pe = if part == 1 { W_BEFORE } else if part == 2 { W_AFTER } else if part == 3 { atom(es, "marker") } else if part == 4 { atom(es, "first-line") } else { 0 };
+    es.rand_pe = if pe >= 0 { pe } else { 0 };
     for i in saved_vars..es.cvars.len { css_var_resolve(es, i, head); }
     for i in m..es.decls.len {
         let d = es.decls[i];

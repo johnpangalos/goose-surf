@@ -1110,13 +1110,14 @@ fn anchor_default_name(es: Es&, st: i64) -> i64, i64 {
     if st < 0 { return -1, -1; }
     let pa = atom(es, "position-anchor");
     let vi, _o = style_kept(es, es.cvars[..], es.styles[..], st, [pa], false, false);
-    if vi < 0 || es.cvars[vi].val < 0 { return -1, -1; }
+    if vi < 0 || es.cvars[vi].val < 0 { return W_NORMAL, -1; }
     let s = es.strs[es.cvars[vi].val];
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
     var res: i64 = -1;
-    if es.vt.len == mark + 1 && es.vt[mark].t == VT_IDENT && str_starts_ascii(es, es.vt[mark].s, "--") {
-        res = es.vt[mark].s;
+    if es.vt.len == mark + 1 && es.vt[mark].t == VT_IDENT {
+        let name = es.vt[mark].s;
+        if name == W_AUTO || name == W_NORMAL || str_starts_ascii(es, name, "--") { res = name; }
     }
     es.vt.resize(mark);
     return res, es.cvars[vi].scope;
@@ -1163,6 +1164,27 @@ fn anchor_acceptable(es: const Es&, i: i64, c: i64, cb: i64) -> bool {
 }
 fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 {
     if name < 0 { return -1; }
+    if name == W_AUTO || name == W_NORMAL {
+        // The originating element is an implicit anchor for its generated
+        // children. With normal this requires a non-none position-area.
+        let q = es.boxes[c];
+        if q.node < 0 { return -1; }
+        let base = es.nodes[q.node].style;
+        var source: i64 = q.node;
+        if base == q.st {
+            if es.top_sources.count == 0 { return -1; }
+            source = dict_or(es.top_sources, q.node, -1);
+            if source < 0 { return -1; }
+        } else if base < 0 || (st_before(es, base) != q.st && st_after(es, base) != q.st) { return -1; }
+        if name == W_NORMAL {
+            let vi, _o = style_kept(es, es.cvars[..], es.styles[..], q.st, [atom(es, "position-area")], false, false);
+            if vi < 0 || es.cvars[vi].val < 0 || str_eq_ascii(es, es.cvars[vi].val, "none") { return -1; }
+        }
+        let b = es.nodes[source].box;
+        if b < 0 || b >= es.boxes.len || es.boxes[b].node != source || !anchor_acceptable(es, b, c, cb) { return -1; }
+        if es.boxes[b].out >= 3 && es.anchor_pass == 0 { es.anchor_redo = true; }
+        return b;
+    }
     let aname = atom(es, "anchor-name");
     let qscope = if es.boxes[c].node >= 0 { anchor_scope_owner(es, es.boxes[c].node, name, query_root) } else { -1 };
     var best: i64 = -1;
@@ -1530,6 +1552,21 @@ fn area_interval(side: i64, origin: f64, size: f64, anchor: f64, extent: f64) ->
     let hi = if side > 0 { max(origin + size, anchor + extent) } else if side == -2 { anchor } else { anchor + extent };
     return lo, hi - lo;
 }
+// Center the margin box on the anchor, shifting it only as far as
+// necessary to fit. An oversized box can use the space outside the
+// insets, up to the edges of the original containing block.
+fn anchor_center_pos(axis: AbsAxis, center: f64, start: f64, extent: f64, size: f64, before: f64, after: f64, m1: f64, m2: f64) -> f64 {
+    let pos = center - (size + m1 + m2) / 2.0;
+    let end = start + extent - size - m1 - m2;
+    let lo = start + before;
+    let hi = end - after;
+    if axis.overflow == 2.0 { return pos + m1; }
+    if lo <= hi { return max(lo, min(pos, hi)) + m1; }
+    if axis.overflow == 1.0 { return (if axis.back { hi } else { lo }) + m1; }
+    let left = min(start, lo);
+    let right = max(end, hi);
+    return (if axis.back { min(right, max(pos, left)) } else { max(left, min(pos, right)) }) + m1;
+}
 fn area_safe(pos: f64, axis: AbsAxis, lo: f64, hi: f64) -> f64 {
     if axis.overflow == 2.0 { return pos; }
     if axis.overflow == 0.0 && axis.scroll { return if axis.back { min(pos, hi) } else { max(pos, lo) }; }
@@ -1872,6 +1909,12 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
         let how = ax.how;
         ax.how = ay.how; ay.how = how;
     }
+    let normal_x = ax.how == W_AUTO || ax.how == W_NORMAL;
+    let normal_y = ay.how == W_AUTO || ay.how == W_NORMAL;
+    if def_ab < 0 {
+        if ax.how >= 0 && str_eq_ascii(es, ax.how, "anchor-center") { ax.how = W_CENTER; }
+        if ay.how >= 0 && str_eq_ascii(es, ay.how, "anchor-center") { ay.how = W_CENTER; }
+    }
     let value = if values.area >= 0 { values.area } else if has_pa { es.cvars[pa_vi].val as i64 } else { -1 };
     var pa = if def_ab >= 0 && value >= 0 { anchor_area(es, value, st, cst) } else { AnchorArea {} };
     if pa.active {
@@ -1897,11 +1940,18 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
     var t, ta = place_inset(es, c, kcb, st, X_TOP, x0, y0, cw, ch, rtl, opt, values);
     var d, ba = place_inset(es, c, kcb, st, X_BOTTOM, x0, y0, cw, ch, rtl, opt, values);
     if pa.active {
-        // With only one specified inset it alone determines the edge.
-        if la && ra { l = 0.0; r = 0.0; la = false; ra = false; }
-        else if la || ra { ax.overflow = 2.0; }
-        if ta && ba { t = 0.0; d = 0.0; ta = false; ba = false; }
-        else if ta || ba { ay.overflow = 2.0; }
+        // With normal alignment a single specified inset pins that
+        // edge. Explicit alignment uses the whole remaining interval.
+        if normal_x && la != ra { ax.overflow = 2.0; }
+        else {
+            if la { l = 0.0; la = false; }
+            if ra { r = 0.0; ra = false; }
+        }
+        if normal_y && ta != ba { ay.overflow = 2.0; }
+        else {
+            if ta { t = 0.0; ta = false; }
+            if ba { d = 0.0; ba = false; }
+        }
         if kcb < 0 && es.root_box >= 0 {
             let root = es.boxes[es.root_box];
             ax.scroll = own.out != 4 || root.w > outer.w;
@@ -1910,8 +1960,18 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
     }
     let js = ax.how;
     let al = ay.how;
-    let zero_x = def_ab >= 0 && (pa.active || str_eq_ascii(es, js, "anchor-center"));
-    let zero_y = def_ab >= 0 && (pa.active || str_eq_ascii(es, al, "anchor-center"));
+    let center_x = def_ab >= 0 && str_eq_ascii(es, js, "anchor-center");
+    let center_y = def_ab >= 0 && str_eq_ascii(es, al, "anchor-center");
+    let zero_x = pa.active || center_x;
+    let zero_y = pa.active || center_y;
+    if center_x {
+        if la { l = 0.0; la = false; }
+        if ra { r = 0.0; ra = false; }
+    }
+    if center_y {
+        if ta { t = 0.0; ta = false; }
+        if ba { d = 0.0; ba = false; }
+    }
     var x = es.boxes[c];
     let m = lb_ml(es, x) + lb_mr(es, x);
     let j_fills = js == W_AUTO || js == W_NORMAL || js == W_STRETCH;
@@ -1949,7 +2009,9 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
     else if !ta && !ba && !whole && (x.kind != BX_TABLE || al == W_STRETCH) && a_fills && !fits_height(es, st) && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - lb_mt(es, x) - lb_mb(es, x), ch); }
     if h >= 0.0 { if amax_h >= 0.0 { h = min(h, amax_h); } if amin_h >= 0.0 { h = max(h, amin_h); } }
     var lay_ch = ch;
-    if ta && ba && !arow && vertical_context(es, c) {
+    if center_y && auto_h && vertical_context(es, c) {
+        lay_ch = max(0.0, ch - t - d);
+    } else if ta && ba && !arow && vertical_context(es, c) {
         let mv = lb_mt(es, x) + lb_mb(es, x);
         let sy, sh, share = static_side(es, c, false);
         let at = oy + sy + sh * share;
@@ -2029,6 +2091,11 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
         nx = area_safe(nx, ax, min(outer.x, ab.ax) + lb_ml(es, x), max(outer.x + outer.w, ab.ax + ab.w) - w - lb_mr(es, x));
         ny = area_safe(ny, ay, min(outer.y, ab.ay) + lb_mt(es, x), max(outer.y + outer.h, ab.ay + ab.h) - h - lb_mb(es, x));
     }
+    if center_x || center_y {
+        let ab = es.boxes[def_ab];
+        if center_x { nx = anchor_center_pos(ax, ab.ax + ab.w / 2.0, x0, cw, w, l, r, lb_ml(es, x), lb_mr(es, x)); }
+        if center_y { ny = anchor_center_pos(ay, ab.ay + ab.h / 2.0, y0, ch, h, t, d, lb_mt(es, x), lb_mb(es, x)); }
+    }
     // Persist used auto margins after abs_coords and @position-try resolution
     // so abs_coords sees unmodified auto margins while getComputedStyle sees used values.
     let mla = ma[3];
@@ -2069,6 +2136,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, oute
         es.gabs.push(GAbs {});
         bx_set_garea(es, c, area);
     }
+    if own.node >= 0 && es.nodes[own.node].style != st { es.pseudo_positions.insert(st, area); }
     es.gabs[area].tried = used_try;
     es.gabs[area].left = if la { if zero_x { 0.0 } else { nx - x0 - lb_ml(es, x) } } else { l };
     es.gabs[area].right = if ra { if zero_x { 0.0 } else { x0 + cw - nx - w - lb_mr(es, x) } } else { r };
@@ -4226,6 +4294,19 @@ fn px_text(es: Es&, v: f64) -> i64 {
 fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
     let b = es.nodes[n].box;
     let z = st_zoom(es, st);
+    if p >= X_TOP && p <= X_LEFT {
+        let area = if pseudo { dict_or(es.pseudo_positions, st, -1) }
+            else if b >= 0 && es.boxes[b].out >= 3 { lb_garea(es, es.boxes[b]) } else { -1 };
+        if area >= 0 {
+            let a = es.gabs[area];
+            let length = sv(es, st, p);
+            if !a.tried && length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, css_finite(length.a / z)); }
+            if p == X_TOP { return px_text(es, a.top / z); }
+            if p == X_RIGHT { return px_text(es, a.right / z); }
+            if p == X_BOTTOM { return px_text(es, a.bottom / z); }
+            return px_text(es, a.left / z);
+        }
+    }
     // Geometry properties on displayed SVG graphics resolve against
     // their viewport even though they have no independent CSS box.
     if b < 0 && !pseudo && (p == X_WIDTH || p == X_HEIGHT) && es.nodes[n].ns == 1 &&
@@ -4260,15 +4341,6 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         if p == X_PADDING_RIGHT { return px_text(es, (snap(lb_pr(es, x))) / z); }
         if p == X_PADDING_BOTTOM { return px_text(es, (snap(lb_pb(es, x))) / z); }
         if p == X_PADDING_LEFT { return px_text(es, (snap(lb_pl(es, x))) / z); }
-        if p >= X_TOP && p <= X_LEFT && x.out >= 3 && lb_garea(es, x) >= 0 {
-            let a = es.gabs[lb_garea(es, x)];
-            let length = sv(es, st, p);
-            if !a.tried && length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, css_finite(length.a / z)); }
-            if p == X_TOP { return px_text(es, a.top / z); }
-            if p == X_RIGHT { return px_text(es, a.right / z); }
-            if p == X_BOTTOM { return px_text(es, a.bottom / z); }
-            return px_text(es, a.left / z);
-        }
         if p >= X_TOP && p <= X_LEFT && s_kw(es, st, X_POSITION) == W_STICKY && s_pct(es, st, p) {
             let col = p == X_TOP || p == X_BOTTOM;
             var span = es.vw;
@@ -4572,6 +4644,15 @@ fn native_customs(es: Es&, a0: Val) -> Val, bool {
     return v_obj(o), true;
 }
 // The style of element n or its pseudo-element, or -1.
+fn cached_pseudo_style(es: Es&, st: i64, n: i64, name: i64) -> i64 {
+    if str_eq_ascii(es, name, "backdrop") && st_backdrop(es, st) >= 0 { return st_backdrop(es, st); }
+    let key = st * 65536 + name;
+    let had = dict_or(es.style_pes, key, -1);
+    if had >= 0 { return had; }
+    let ps = style_pseudo(es, st, n, name, true);
+    es.style_pes.insert(key, ps);
+    return ps;
+}
 fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     style_now(es);
     if n < 0 { return -1; }
@@ -4621,12 +4702,7 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
             var at = s.start;
             while es.units[at] as i64 == ':' { at += 1; }
             let name = atom_units(es, es.units[at..s.start + s.len]);
-            let key = st * 65536 + name;
-            let had = dict_or(es.style_pes, key, -1);
-            if had >= 0 { return had; }
-            let ps = style_pseudo(es, st, n, name, true);
-            es.style_pes.insert(key, ps);
-            return ps;
+            return cached_pseudo_style(es, st, n, name);
         }
     }
     return st;
