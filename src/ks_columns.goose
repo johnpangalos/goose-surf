@@ -77,6 +77,11 @@ fn spans_columns(es: Es&, c: i64) -> bool {
 // entirely by its leading decoration has no internal break point.
 fn column_monolith(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
+    // A scrollable flex container or item keeps its own viewport.
+    if !x.anon && (x.kind == BX_FLEX || x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX) {
+        let overflow = s_kw(es, x.st, X_OVERFLOW_Y);
+        if overflow == W_AUTO || overflow == W_SCROLL { return true; }
+    }
     return x.kind == BX_REPL || sizeless(es, c) & 2 != 0 ||
         x.h > 0.0 && lb_pt(es, x) + lb_bt(es, x) >= x.h;
 }
@@ -89,7 +94,21 @@ fn may_cut(es: Es&, c: i64) -> bool {
     // A fieldset establishes its own formatting context but can
     // still break between its in-flow children.
     let fieldset = !x.anon && is_el(es, x.node, A_FIELDSET) && !x.inl;
-    if !tbl_part && !grid && (x.kind != BX_BLOCK || is_bfc(es, c) && !fieldset) { return false; }
+    let item = x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX;
+    // A definite column with a definite basis and explicit minimum
+    // can shrink this item below its content. Its overflowing children
+    // must not move the following flex items to a later column.
+    if item && !x.anon && !x.ifc && !flex_is_row(es, x.parent) && !s_auto(es, es.boxes[x.parent].st, X_HEIGHT) &&
+        !s_auto(es, x.st, X_FLEX_BASIS) && !s_auto(es, x.st, X_MIN_HEIGHT) {
+        var child = x.first;
+        while child >= 0 {
+            let inner = es.boxes[child];
+            if inner.out == 0 && inner.y + inner.h > x.h + 0.01 { return false; }
+            child = inner.next;
+        }
+    }
+    let can_split_block = x.kind == BX_BLOCK && (fieldset || item || !is_bfc(es, c));
+    if !tbl_part && !grid && x.kind != BX_FLEX && !can_split_block { return false; }
     if x.anon || !es.styles[x.st].broken { return true; }
     let s, _w = kept_of(es, x.st, "break-inside", "-webkit-column-break-inside", "page-break-inside", false);
     return s < 0 || !(str_eq_ascii(es, s, "avoid") || str_eq_ascii(es, s, "avoid-column"));
@@ -311,7 +330,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     // Oversized blocks with break-inside:avoid may still need slices.
     // A size-contained box overflows as a unit even when it is taller
     // than a column. Keep its descendants in its own coordinates.
-    if x.h > 0.0 && (cut || x.kind == BX_BLOCK && !column_monolith(es, c)) {
+    if x.h > 0.0 && (cut || (x.kind == BX_BLOCK || x.kind == BX_FLEX) && !column_monolith(es, c)) {
         z = max(k, cut_column(es, fy + x.h - 0.03));
     }
     // A final collapsed track may still carry content into the next
