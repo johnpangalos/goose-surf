@@ -63,7 +63,7 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`7e7cb4f` on the Node host passed **2,764**. The saved run of headless
+`7e7cb4f` on the Node host passed **2,764**. The paired run of headless
 Chromium 159 passed **2,414**. Each file gets one vote. WPT supplies
 the assertions or the reference page that each browser must match.
 The [direct comparisons](#comparing-line-breaks-directly) measure how
@@ -95,7 +95,7 @@ table](docs/rendering-checks.tsv) follows 131 cases selected because
 Goose had trouble with them. The full comparison includes the other
 2,677 cases too. All but the [canvas font case](#canvas-text-and-the-font-cache) matched
 [the previous run](https://github.com/mewhhaha/goose-surf/blob/628fa01/docs/rendering-comparison.tsv).
-The 18 new [ruby passes](#ruby-annotations)
+The 18 engine gains and one shared runner correction in [ruby](#ruby-annotations)
 are outside this set.
 
 - [Positioning](https://github.com/mewhhaha/goose-surf/issues/40) passed
@@ -989,11 +989,11 @@ from the 2,808 primary rendering checks.
 
 | First attempt | Goose `c8648ea` | Goose `20cb7bd` | Goose `4d250ad` | Goose `7e7cb4f` | Chromium 159 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Ruby | 58/164 | 95/164 | 100/164 | 118/164 | 110/164 |
+| Ruby | 58/164 | 95/164 | 100/164 | 119/164 | 111/164 |
 
-Both browsers passed 98 files. Goose alone passed 20, Chromium alone
-passed 12 and both missed 34. [Issue #46](https://github.com/mewhhaha/goose-surf/issues/46)
-tracks the remaining 46 Goose cases.
+Both browsers passed 99 files. Goose alone passed 20, Chromium alone
+passed 12 and both missed 33. [Issue #46](https://github.com/mewhhaha/goose-surf/issues/46)
+tracks the remaining 45 Goose cases.
 
 At `20cb7bd`, Goose retained its 58 passes and gained 36 files for `ruby-overhang: spaces`
 and one for `ruby-align: space-between`. [One case](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-ruby/ruby-overhang-spaces-001.html)
@@ -1051,7 +1051,7 @@ use assertions. The WPT scores break down as follows.
 
 | WPT files | Goose `7e7cb4f` | Chromium 159 |
 | --- | ---: | ---: |
-| Visual | 98/141 | 93/141 |
+| Visual | 99/141 | 94/141 |
 | Assertions | 20/23 | 17/23 |
 
 **Three of 141 screenshots matched across browsers** at 800 × 600,
@@ -1065,14 +1065,26 @@ pixel counts ignore channel differences of one, as in the pinned runner.
 Across all 141 test pages, the number of pixels differing by more than
 that threshold fell from 1,579,080 to 1,344,496.
 
-One file changed result when loaded directly. In `ruby-line-breaking-003.html`
-the page uses `test.style.width` to resize the element with `id="test"`.
-The runner installs its own `window.test` before navigation, hiding
-that element. Injecting the same helper reproduced the runner's 4,757
-differing pixels in Goose and 5,389 in Chromium. Without it, the paragraph
-shrank from 782 to 40 px and each browser matched its reference exactly.
-The browsers still differed from each other at 1,728 pixels. The WPT
-counts keep the original two failures.
+#### Runner interference with named elements
+
+The [earlier run](https://github.com/mewhhaha/goose-surf/blob/f3f8a66/docs/ruby-comparison.tsv)
+on the same engine scored 118/164 in Goose and 110/164 in Chromium.
+In `ruby-line-breaking-003.html`, the page uses `test.style.width` to resize
+the element with `id="test"`. The old runner installed its own `window.test`
+before navigation and hid that element. Injecting that helper reproduced
+the 4,757 differing pixels in Goose and 5,389 in Chromium. Without it, the
+paragraph shrank from 782 to 40 px and both browsers matched their own
+references exactly. The browsers still differed at 1,728 pixels.
+
+The [runner patch](test/wpt-exec.patch) now waits for the harness to
+expose its completion API before watching test functions. The fixtures
+and comparison thresholds are unchanged. Of 199 files checked before and
+after in both browsers, only the file above changed result. Every file
+kept its assertion count, including 10,920 passes in `Range-set.html` in
+Goose. All 2,808 primary and 1,400 additional text file outcomes held
+in both browsers. The table counts this as one shared runner correction.
+
+#### Live ruby layout checks
 
 Run `node test/ruby-display.mjs` to [compare live display changes](docs/ruby-display.tsv)
 with Chromium. The test applies 17 edits twice, first with empty content

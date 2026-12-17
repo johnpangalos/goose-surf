@@ -119,7 +119,7 @@ heights in all 11 states we checked.
 Two more groups illustrate the difference. Both are separate from the
 2,808 above. In [129 overflow and first-line tests](docs/text-overflow.tsv),
 Goose passed all 129 and Chromium passed 79. In [164 ruby annotation
-tests](docs/ruby-comparison.tsv), Goose passed 118 and Chromium passed 110.
+tests](docs/ruby-comparison.tsv), Goose passed 119 and Chromium passed 111.
 Only three of [141 ruby screenshots](docs/ruby-references.tsv) matched
 pixel for pixel across browsers. On [37 ruby spacing tests](docs/ruby-overhang-references.tsv),
 both browsers matched every reference exactly. None of their screenshots

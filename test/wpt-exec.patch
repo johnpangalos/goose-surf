@@ -7,30 +7,97 @@
 +  if (window !== top) return;
 +  const initialPath = location.pathname;
    globalThis.__ks_wpt_result = null;
-@@ -290,2 +294,3 @@
+@@ -219,30 +223,29 @@
+     installHook();
+   };
+-  try {
+-    Object.defineProperty(globalThis, "setup", {
+-      get() { installHook(); return _setup; },
+-      set(fn) { _setup = fn; },
+-      configurable: true,
+-    });
+-  } catch {}
+-  // Same trick for test, async_test, promise_test, generate_tests and
+-  // done. The first call to any of these triggers
+-  // tests.push -> tests.start -> add_start_callback -> Output.init,
+-  // moving Output's phase to STARTED. We slip a setup() call in
+-  // before that path. The getter intercepts the lookup; the setter
+-  // captures testharness's assignment.
+-  for (const name of ["test", "async_test", "promise_test", "generate_tests", "done"]) {
+-    let _impl;
+-    const propName = name;
+-    try {
+-      Object.defineProperty(globalThis, propName, {
+-        get() {
+-          if (_impl) harnessTouched();
+-          return _impl;
+-        },
+-        set(fn) { _impl = fn; },
+-        configurable: true,
+-      });
+-    } catch {}
++  // Until testharness registers its completion API, leave names such
++  // as window.test available to the page (including named elements).
++  // The pinned harness exposes these functions before the callback,
++  // but does not initialize its tests object until later. Save the
++  // functions now and register on first use, just as on the poll path.
++  function watchHarness() {
++    _setup = globalThis.setup;
++    for (const name of ["setup", "test", "async_test", "promise_test", "generate_tests", "done"]) {
++      let impl = globalThis[name];
++      if (typeof impl !== "function") continue;
++      try {
++        Object.defineProperty(globalThis, name, {
++          get() {
++            if (name === "setup") installHook();
++            else if (impl) harnessTouched();
++            return impl;
++          },
++          set(fn) {
++            impl = fn;
++            if (name === "setup") _setup = fn;
++          },
++          configurable: true,
++        });
++      } catch {}
++    }
+   }
+
+@@ -265,5 +268,9 @@
+     Object.defineProperty(globalThis, "add_completion_callback", {
+       get() { return _acc; },
+-      set(fn) { _acc = fn; },
++      set(fn) {
++        const first = typeof _acc !== "function" && typeof fn === "function";
++        _acc = fn;
++        if (first) watchHarness();
++      },
+       configurable: true,
+     });
+@@ -290,2 +297,3 @@
        globalThis.__ks_wpt_result = {
 +        initialPath,
          harness: {
-@@ -473,3 +478,4 @@
+@@ -473,3 +481,4 @@
 
 -// This executor follows only the first reference link; nested reftest chains are not traversed.
 +// A match can have multiple acceptable renderings. Compare all alternatives
 +// against the same captured test page. Nested chains are not traversed.
  async function detectReftest(page) {
-@@ -498,2 +504,6 @@
+@@ -498,2 +507,6 @@
        href,
 +      location: location.pathname + location.search,
 +      alternatives: Array.from(links).slice(1)
 +        .filter(el => el.getAttribute('rel') === 'match')
 +        .map(el => new URL(el.getAttribute('href'), document.baseURI).href),
        fuzzy: fuzzyEl ? fuzzyEl.getAttribute('content') : null,
-@@ -505,2 +515,5 @@
+@@ -505,2 +518,5 @@
  async function waitForReftestReady(page, deadline) {
 +  // Match WPT's test-wait.js. Some tests start their mutation only once
 +  // the harness reports the initial render. Signal once per navigation.
 +  let first = true;
    while (Date.now() < deadline) {
-@@ -508,3 +521,21 @@
+@@ -508,3 +524,21 @@
      try {
 -      waiting = await page.evaluate(`document.documentElement.classList.contains("reftest-wait")`);
 +      waiting = await page.evaluate(async (first) => {
@@ -53,13 +120,13 @@
 +      }, first);
 +      first = false;
      } catch {
-@@ -643,5 +674,2 @@
+@@ -643,5 +677,2 @@
    const isMismatch = testInfo.rel === "mismatch";
 -  // Print and screen references differ, so media belongs in the reference-cache key.
 -  const cacheKey = `${testInfo.media ?? ""}\n${testInfo.href}`;
 -
    if (testInfo.waiting) await waitForReftestReady(page, deadline);
-@@ -657,5 +685,5 @@
+@@ -657,5 +688,5 @@
 
 -  const renderRef = async () => {
 +  const renderRef = async (href) => {
@@ -67,7 +134,7 @@
 -      await page.goto(testInfo.href, { timeout: timeoutMs });
 +      await page.goto(href, { timeout: timeoutMs });
      } catch (e) {
-@@ -679,21 +707,22 @@
+@@ -679,21 +710,22 @@
    };
 -  let refPng;
 -  let refCached;
@@ -108,22 +175,22 @@
 -  const cmp = comparePngs(testPng, refPng, fuzzy, isMismatch);
 -  lap("refCompareMs");
    if (!cmp.match && argv.saveDiff && cmp.diffData) {
-@@ -717,3 +746,3 @@
+@@ -717,3 +749,3 @@
        rel: testInfo.rel,
 -      href: testInfo.href,
 +      href,
        fuzzy,
-@@ -726,3 +755,3 @@
+@@ -726,3 +758,3 @@
 
 -async function runCrashTest(page, testPath, deadline) {
 +async function runCrashTest(page, testPath, deadline, departed) {
    const probe = `(() => {
-@@ -730,3 +759,3 @@
+@@ -730,3 +762,3 @@
      return { waiting: !!de && de.classList.contains("test-wait"),
 -             path: location.pathname };
 +             path: location.pathname, url: location.href, ready: document.readyState };
    })()`;
-@@ -738,2 +767,8 @@
+@@ -738,2 +770,8 @@
      } catch (e) {
 +      // The old context can disappear between goto and the first probe.
 +      // Only a successful probe in a live document can finish the test.
@@ -132,7 +199,7 @@
 +        continue;
 +      }
        return {
-@@ -745,2 +780,10 @@
+@@ -745,2 +783,10 @@
      }
 +    if (departed() && last?.url === "about:blank" && last.ready === "complete" && !last.waiting) {
 +      return {
@@ -143,7 +210,7 @@
 +      };
 +    }
      if (last && last.path === testUrlPath && !last.waiting) {
-@@ -822,2 +865,7 @@
+@@ -822,2 +868,7 @@
    page.on("pageerror", onPageError);
 +  const marker = isCrashTest ? crypto.randomUUID() : null;
 +  let departed = false;
@@ -151,7 +218,7 @@
 +    if (msg.type() === "debug" && msg.text() === marker) departed = true;
 +  };
    let outcome;
-@@ -837,3 +885,19 @@
+@@ -837,3 +888,19 @@
        } catch {}
 -      await page.goto(url, { timeout: timeoutMs }).catch(() => {});
 +      // A crashtest may finish by navigating away. Record readiness in the
@@ -172,12 +239,12 @@
 +      await page.goto(url, { timeout: timeoutMs }).catch(() => { navigated = false; });
 +      if (hook) await page.removeScriptToEvaluateOnNewDocument(hook.identifier);
        lap("gotoMs");
-@@ -849,3 +913,3 @@
+@@ -849,3 +916,3 @@
        if (isCrashTest) {
 -        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs);
 +        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs, () => navigated && departed);
          lap("crashPollMs");
-@@ -860,2 +924,11 @@
+@@ -860,2 +927,11 @@
        if (reftest) {
 +        // A failed navigation can leave the preceding test or its
 +        // reference in this worker's page. Never score its screenshot.
@@ -189,7 +256,7 @@
 +          } };
 +        }
          reftest.testPath = testPath;
-@@ -882,4 +955,5 @@
+@@ -882,4 +958,5 @@
            lap("pathCheckMs");
 -          // Reused pages may retain an old #log; reject readable pathname mismatches only.
 -          if (livePath && livePath !== testUrlPath) {
@@ -197,7 +264,7 @@
 +          // installed on this test's original path can attest to that.
 +          if (livePath && livePath !== testUrlPath && scraped.value.initialPath !== testUrlPath) {
            } else {
-@@ -902,2 +976,3 @@
+@@ -902,2 +979,3 @@
    } finally {
 +    if (isCrashTest) page.off("console", onConsole);
      page.off("pageerror", onPageError);

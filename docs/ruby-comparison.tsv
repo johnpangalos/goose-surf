@@ -100,7 +100,7 @@ path	4d250ad native	7e7cb4f native	Chromium 159	tracker
 /css/css-ruby/ruby-line-break-suppression-005.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-line-breaking-001.html	FAIL	FAIL	FAIL	#46
 /css/css-ruby/ruby-line-breaking-002.html	PASS	PASS	PASS	-
-/css/css-ruby/ruby-line-breaking-003.html	FAIL	FAIL	FAIL	#46
+/css/css-ruby/ruby-line-breaking-003.html	FAIL	PASS	PASS	-
 /css/css-ruby/ruby-no-transform.html	FAIL	FAIL	PASS	#46
 /css/css-ruby/ruby-overhang-dynamic.html	PASS	PASS	PASS	-
 /css/css-ruby/ruby-overhang-no-overlap.html	PASS	PASS	PASS	-
