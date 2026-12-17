@@ -234,6 +234,9 @@ struct Scope {
     first_bind: i64 = -1,
     last_bind: i64 = -1,
     next_fscope: i64 = -1,
+    debug_start: i32 = -1,
+    debug_count: i32 = 0,
+    debug_catch: bool = false,
 }
 struct Target {
     label: i64,       // atom or -1
@@ -412,6 +415,7 @@ fn add_bind(c: Cs&, s: i64, b: Binding) -> i64 {
     c.binds.push(b);
     let prev = c.scopes[s].last_bind;
     if prev >= 0 { c.binds[prev].next_bind = id; } else { c.scopes[s].first_bind = id; }
+    c.scopes[s].debug_start = -1;
     c.scopes[s].last_bind = id;
     c.scopes[s].nbind += 1;
     return id;
@@ -420,7 +424,29 @@ fn pop_scope(c: Cs&) {
     if c.cur_scope >= 0 && c.fctx.len > 0 { c.scopes[c.cur_scope].pc_end = here(c) as i32; }
     c.cur_scope = c.scopes[c.cur_scope].parent;
 }
-fn record_debug_scopes(c: const Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
+// Every nested function sees the same binding descriptors for a given
+// enclosing scope. Only the environment hops vary. A later declaration
+// starts a new snapshot without changing any already compiled function.
+fn debug_bindings(c: Cs&, es: Es&, si: i64) -> i32, i32, bool {
+    let sc = c.scopes[si];
+    if sc.debug_start >= 0 { return sc.debug_start, sc.debug_count, sc.debug_catch; }
+    let start = es.debug_binds.len;
+    var has_catch = false;
+    var bi = sc.first_bind;
+    while bi >= 0 {
+        let b = c.binds[bi];
+        bi = b.next_bind;
+        if b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO { continue; }
+        if b.kind == BK_CATCH { has_catch = true; }
+        es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
+    }
+    let count = es.debug_binds.len - start;
+    c.scopes[si].debug_start = start as i32;
+    c.scopes[si].debug_count = count as i32;
+    c.scopes[si].debug_catch = has_catch;
+    return start as i32, count as i32, has_catch;
+}
+fn record_debug_scopes(c: Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
     if es.loading_prelude || fn_scope < 0 { return; }
     let s0 = es.debug_scopes.len;
     let my_fctx = c.scopes[fn_scope].fctx;
@@ -430,23 +456,13 @@ fn record_debug_scopes(c: const Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
         let sc = c.scopes[si];
         let next_si = sc.next_fscope;
         if si < fn_scope || (si != fn_scope && sc.is_fn) { si = next_si; continue; }
-        let b0 = es.debug_binds.len;
-        var has_catch = false;
-        var bi = sc.first_bind;
-        while bi >= 0 {
-            let b = c.binds[bi];
-            bi = b.next_bind;
-            if b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO { continue; }
-            if b.kind == BK_CATCH { has_catch = true; }
-            es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
-        }
-        let bn = es.debug_binds.len - b0;
+        let b0, bn, has_catch = debug_bindings(c, es, si);
         let kind = if si == fn_scope { if sc.script { 4 } else { 0 } } else if sc.over { 3 } else if has_catch { 2 } else { 1 };
         let par = dict_or(local_map, sc.parent, -1);
         let idx = es.debug_scopes.len;
         local_map.insert(si, idx);
         let pe = if sc.pc_end < 0 { here(c) as i32 } else { sc.pc_end };
-        es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: par as i32, kind: kind as i32, pc_start: sc.pc_start, pc_end: pe, b0: b0 as i32, bn: bn as i32, hops: 0, materialized: sc.materialized });
+        es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: par as i32, kind: kind as i32, pc_start: sc.pc_start, pc_end: pe, b0: b0, bn: bn, hops: 0, materialized: sc.materialized });
         si = next_si;
     }
     // Capture enclosing function/block scopes as closure scopes above fn_scope.
@@ -454,18 +470,10 @@ fn record_debug_scopes(c: const Cs&, es: Es&, tmpl: i64, fn_scope: i64) {
     var up = c.scopes[fn_scope].parent;
     var hops: i64 = 0;
     while up >= 0 && !c.scopes[up].script {
-        let b0 = es.debug_binds.len;
-        var bi = c.scopes[up].first_bind;
-        while bi >= 0 {
-            let b = c.binds[bi];
-            bi = b.next_bind;
-            if b.kind == BK_PSEUDO && b.name != A_THIS_PSEUDO { continue; }
-            es.debug_binds.push(DebugBind { name: b.name as i32, slot: b.slot as i32, kind: b.kind as i32, imported: b.imported as i32 });
-        }
-        let bn = es.debug_binds.len - b0;
+        let b0, bn, _catch = debug_bindings(c, es, up);
         if bn > 0 || c.scopes[up].over {
             let k = if c.scopes[up].over { 3 } else { 5 };
-            es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: -1, kind: k as i32, pc_start: 0, pc_end: 0x7fffffff, b0: b0 as i32, bn: bn as i32, hops: hops as i32, materialized: c.scopes[up].materialized });
+            es.debug_scopes.push(DebugScope { tmpl: tmpl as i32, parent: -1, kind: k as i32, pc_start: 0, pc_end: 0x7fffffff, b0: b0, bn: bn, hops: hops as i32, materialized: c.scopes[up].materialized });
         }
         if c.scopes[up].materialized { hops += 1; }
         up = c.scopes[up].parent;
@@ -484,7 +492,10 @@ fn declare(c: Cs&, s: i64, name: i64, kind: i64) -> i64 {
     let ex = scope_find(c, s, name);
     if ex >= 0 {
         if c.binds[ex].resource { cs_error(c, "Identifier has already been declared"); }
-        if kind == BK_FUNC && c.binds[ex].kind != BK_PSEUDO { c.binds[ex].kind = BK_FUNC; }
+        if kind == BK_FUNC && c.binds[ex].kind != BK_PSEUDO && c.binds[ex].kind != BK_FUNC {
+            c.binds[ex].kind = BK_FUNC;
+            c.scopes[s].debug_start = -1;
+        }
         return ex;
     }
     let host = if c.scopes[s].slot_host >= 0 { c.scopes[s].slot_host } else { s };

@@ -127,6 +127,31 @@ def rss_kib(page):
     return int(status.split('VmRSS:')[1].split()[0])
 
 
+# Bundled scripts put many sibling closures under one large scope. A
+# separate copy of the outer bindings for every closure cost over 60 MiB
+# here, even though the entire input fits in 60 KiB.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html><body>', metrics={'width': 640, 'height': 480})
+    count = 2000
+    values = ','.join(f'x{i}={i}' for i in range(count))
+    readers = ','.join(f'()=>x{i}' for i in range(count))
+    source = f'window.readers=(()=>{{let {values};return [{readers}]}})();readers.length'
+    start = rss_kib(page)
+    result = exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={'expression':source})
+    assert result['value'] == count, result
+    growth = rss_kib(page) - start
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage', params={})
+    result = exchange(page, t='cdp', id=3, method='Runtime.evaluate',
+                      params={'expression':'readers.every((f,i)=>f()===i)'})
+    assert result['value'] is True, result
+    print('2,000 sibling closures, RSS growth (KiB)', growth)
+    assert growth < 24 * 1024, growth
+    page.stdin.close()
+    assert page.wait(timeout=5) == 0
+
+
 # A script can touch many empty documents before yielding to the host.
 # Setting up all browser interfaces from scratch for each one used to
 # exhaust the default page limit during the URL parser suite.

@@ -11582,6 +11582,39 @@ T.debuggerBreakpointsAndStepping = async ({ page, context }) => {
   }
 };
 
+// Two sibling functions share binding names and slots. Each call to
+// makePair must still get an independent environment in the debugger.
+T.debuggerSiblingClosures = async ({page,context}) => {
+  const dbg = await context.newCDPSession(page);
+  try {
+    await dbg.send('Debugger.enable');
+    await page.evaluate(() => {
+      function makePair(value) {
+        return [function read() { debugger; return value; },
+                function double() { debugger; return value*2; }];
+      }
+      window.pairs = [makePair(5),makePair(11)];
+    });
+    for (const [pair,fn,expected] of [[0,0,5],[1,1,11],[0,1,7],[1,0,11]]) {
+      const pause = new Promise(resolve => dbg.once('Debugger.paused',resolve));
+      const result = page.evaluate(([i,j])=>window.pairs[i][j](),[pair,fn]);
+      const {callFrames:[frame]} = await pause;
+      const scopeNumber = frame.scopeChain.findIndex(s=>s.type==='closure');
+      try {
+        assert.ok(scopeNumber >= 0);
+        const {result:props} = await dbg.send('Runtime.getProperties',{
+          objectId:frame.scopeChain[scopeNumber].object.objectId,ownProperties:true
+        });
+        assert.equal(props.find(p=>p.name==='value')?.value?.value,expected);
+        if (!pair && !fn) await dbg.send('Debugger.setVariableValue',{
+          callFrameId:frame.callFrameId,scopeNumber,variableName:'value',newValue:{value:7}
+        });
+      } finally { await dbg.send('Debugger.resume'); }
+      assert.equal(await result,(pair ? 11 : 7)*(fn ? 2 : 1));
+    }
+  } finally { await dbg.detach(); }
+};
+
 T.debuggerScopesAndEval = async ({ page, context }) => {
   const dbg = await context.newCDPSession(page);
   const dbg2 = await context.newCDPSession(page);
