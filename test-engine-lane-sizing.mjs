@@ -60,6 +60,28 @@ for (const axis of ['column', 'row']) {
   }
 }
 
+// Negative margins may absorb some or all of the gap after an item.
+// The next item must never move behind the start of its predecessor.
+for (const axis of ['column', 'row']) {
+  const size = axis === 'column' ? 'height' : 'width';
+  const after = axis === 'column' ? 'bottom' : 'right';
+  for (const reverse of ['', 'fill-reverse']) {
+    for (const margin of [-8, -16, -20, -24, -32]) {
+      cases.push([`${axis}/${reverse || 'forward'}/${margin}`, `<!doctype html><style>
+        body {margin:0}
+        main {
+          display:grid-lanes; grid-template-${axis}s:40px;
+          grid-lanes-direction:${axis} ${reverse}; gap:8px;
+          width:120px; height:120px; background:#ccc
+        }
+        i {background:blue; ${size}:28px}
+        aside {background:orange; ${size}:16px; margin-${after}:${margin}px}
+        i:last-child {background:green}
+      </style><main><i></i><aside></aside><i></i></main>`]);
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   const r = el.getBoundingClientRect();
   return [r.x, r.y, r.width, r.height];

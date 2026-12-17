@@ -1591,7 +1591,10 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
             lay(es, g.box, width, -1.0, -1.0);
         }
         let x = es.boxes[g.box];
-        let size = max(0.0, if intrinsic_mode == 1 { g.lo } else if intrinsic_mode == 2 { g.hi }
+        // A negative margin can absorb the following gap, but cannot
+        // move the next start backwards. Test openings and align the
+        // border box with a nonnegative extent even in a reversed lane.
+        let size = max(-gap, if intrinsic_mode == 1 { g.lo } else if intrinsic_mode == 2 { g.hi }
             else if horiz { x.w + lb_ml(es, x) + lb_mr(es, x) } else { x.h + lb_mt(es, x) + lb_mb(es, x) });
         var packed = false;
         if s.dense && es.lane_slots.len > base + count {
@@ -1604,7 +1607,7 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
                 let k = if g.locked { pos } else if back { count - span - rank } else { rank };
                 es.lane_tracks[tm + rank].candidate = GT_INF;
                 if lane_width(es, tracks, k, span) != breadth { continue; }
-                let y = lane_opening(es.lane_slots[..], base + k, span, size, start);
+                let y = lane_opening(es.lane_slots[..], base + k, span, max(0.0, size), start);
                 if y < start || (y == start && (if back { k > first } else { k < first })) {
                     es.lane_tracks[tm + rank].candidate = y;
                     best = min(best, y);
@@ -1659,7 +1662,7 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
         let bound = es.grid_lines[at + 1];
         let x = es.boxes[es.gi[i].box];
         let size = if horiz { x.w + lb_ml(es, x) + lb_mr(es, x) } else { x.h + lb_mt(es, x) + lb_mb(es, x) };
-        let end = max(start + size, if bound == GT_INF { limit } else { bound });
+        let end = max(start + max(0.0, size), if bound == GT_INF { limit } else { bound });
         es.grid_lines[at] = if reverse { limit - end } else { start };
         es.grid_lines[at + 1] = max(0.0, end - start);
     }
