@@ -43,6 +43,9 @@ fn sizeless(es: Es&, b: i64) -> i64 {
     if r == 0 { return 0; }
     if r == 1 && kind == BX_REPL && s_kw(es, st, X_WRITING_MODE) != W_HORIZONTAL_TB { r = 2; }
     let d = s_kw(es, st, X_DISPLAY);
+    // Ruby internals are measured as part of the surrounding ruby
+    // column even when layout uses a block box for an annotation.
+    if d == W_RUBY_BASE || d == W_RUBY_BASE_CONTAINER || d == W_RUBY_TEXT || d == W_RUBY_TEXT_CONTAINER { return 0; }
     if d == W_TABLE || d == W_INLINE_TABLE || kind == BX_ROW || kind == BX_GROUP || d == W_TABLE_CELL { return 0; }
     return r;
 }

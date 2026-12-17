@@ -797,7 +797,13 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     let d = es.nodes[c];
-    if is_text(d.kind) { if pb >= 0 { text_box(es, pb, c, pst, d.data); } return; }
+    if is_text(d.kind) {
+        // List boxes render their options, not the intervening text.
+        if pb >= 0 && !is_el(es, d.parent, A_SELECT) && !is_el(es, d.parent, A_OPTGROUP) {
+            text_box(es, pb, c, pst, d.data);
+        }
+        return;
+    }
     if d.kind != NK_ELEMENT || d.style < 0 { return; }
     let disp = s_kw(es, d.style, X_DISPLAY);
     if disp == W_NONE { return; }
@@ -910,6 +916,15 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
         return;
     }
     build_children(es, c, b, st);
+    // The rendered legend sits outside the fieldset's anonymous
+    // content box. It must not split an inline run in the middle.
+    if d.name == A_FIELDSET && d.ns == 0 {
+        let caption = legend_of(es, b);
+        if caption >= 0 && caption != es.boxes[b].first {
+            let _prev = box_unlink(es, b, caption);
+            box_relink(es, b, caption, -1);
+        }
+    }
     box_fixup(es, b);
 }
 fn attr_int(es: Es&, n: i64, a: i64, d: i64) -> i64 {
@@ -1577,13 +1592,18 @@ recursive fn width_prop(es: Es&, b: i64, p: i64, cbw: f64) -> f64 {
     return max(w, 0.0) + e;
 }
 fn fills_up(k: i64) -> bool { return k == W_STRETCH || k == W_FILL_AVAILABLE; }
+// A legend displaces the content origin, but is not part of the
+// authored border. Its space comes out of a definite content height.
+fn sizing_vedge(es: const Es&, b: i64) -> f64 {
+    return vedge(es, b) - bx_leg(es, b);
+}
 fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
     if es.boxes[b].anon || p == X_MIN_HEIGHT && is_cell(es, b) { return -1.0; }
     let st = es.boxes[b].st;
     let v = sv(es, st, p);
     if v.k == CV_SIZE {
         let k = v.b as i64;
-        let e = vedge(es, b);
+        let e = sizing_vedge(es, b);
         if k == SIZE_PERCENT && cbh < 0.0 { es.pct_miss += 1; return -1.0; }
         var basis = 0.0;
         if k == W_STRETCH {
@@ -1612,7 +1632,7 @@ fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
             var pb = es.boxes[b].parent;
             while pb >= 0 && es.boxes[pb].anon { pb = es.boxes[pb].parent; }
             if cbh < 0.0 || pb >= 0 && es.boxes[pb].quirk_h { es.pct_miss += 1; return -1.0; }
-            return max(cbh - bx_mt(es, b) - bx_mb(es, b), vedge(es, b));
+            return max(cbh - bx_mt(es, b) - bx_mb(es, b), sizing_vedge(es, b));
         }
         return -1.0;
     }
@@ -1624,7 +1644,7 @@ fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         if cbh < 0.0 || (es.boxes[b].out == 0 && !pure_pct && pb >= 0 && es.boxes[pb].quirk_h) { es.pct_miss += 1; return -1.0; }
     }
     var h = s_len(es, st, p, cbh);
-    let e = vedge(es, b);
+    let e = sizing_vedge(es, b);
     if border_sized(es, b) { return max(h, e); }
     return max(h, 0.0) + e;
 }
@@ -1656,13 +1676,16 @@ recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     return max(w, hedge(es, b));
 }
 fn clamp_h(es: Es&, b: i64, h0: f64, cbh: f64) -> f64 {
-    if es.boxes[b].anon || (layout_flags(es, es.boxes[b].st) & LF_NO_CLAMP_H) != 0 { return max(h0, vedge(es, b)); }
+    var edges = vedge(es, b);
+    let leg = bx_leg(es, b);
+    if leg > 0.0 && sizeless(es, b) & 2 != 0 { edges -= leg; }
+    if es.boxes[b].anon || (layout_flags(es, es.boxes[b].st) & LF_NO_CLAMP_H) != 0 { return max(h0, edges); }
     var h = h0;
     let mx = height_prop(es, b, X_MAX_HEIGHT, cbh);
     if mx >= 0.0 { h = min(h, mx); }
     let mn = height_prop(es, b, X_MIN_HEIGHT, cbh);
     if mn >= 0.0 { h = max(h, mn); }
-    return max(h, vedge(es, b));
+    return max(h, edges);
 }
 // Width by keyword (min-content and friends); -1 when not one.
 recursive fn width_keyword(es: Es&, b: i64, avail: f64) -> f64 {
@@ -2671,7 +2694,12 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     let legend = legend_of(es, b);
     var legend_at: i64 = -1;
     if legend >= 0 {
-        lay_legend(es, b, legend, bw);
+        // A percentage on the legend uses the full content height,
+        // before the legend displaces the other children.
+        var basis = bh;
+        if basis < 0.0 && bh != MEASURE_CONTENT { basis = height_prop(es, b, X_HEIGHT, cbh); }
+        if basis >= 0.0 { basis = max(0.0, basis - sizing_vedge(es, b)); }
+        lay_legend(es, b, legend, bw, basis);
         legend_at = box_unlink(es, b, legend);
     }
     else if leg > 0.0 { bx_set_bt(es, b, bx_bt(es, b) - (leg)); bx_set_leg(es, b, 0.0); bx_set_leg_off(es, b, 0.0); }
@@ -2724,7 +2752,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
             let _lo, hi = empty_grid_size(es, b, true, cbh);
             size = hi;
         }
-        if size >= 0.0 { h = clamp_h(es, b, size + ve, cbh); }
+        if size >= 0.0 { h = clamp_h(es, b, size + sizing_vedge(es, b), cbh); }
     }
     var ch = -1.0;
     es.boxes[b].quirk_h = false;
@@ -2793,6 +2821,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     if legend >= 0 { box_relink(es, b, legend, legend_at); }
     if lines != 0 && es.clamp.over && es.clamp.box >= 0 { clamp_lines(es); }
     if content == 0.0 && !anon && kind == BX_BLOCK && es.boxes[b].node >= 0 && sel_editing_host(es, es.boxes[b].node) { content = line_height(es, st); }
+    let laid_out_content = content;
     if sz_less & 2 != 0 { content = max(0.0, fallback); }
     // a marker beside nothing still has its line
     if content == 0.0 && bx_marker(es, b) >= 0 && kind == BX_BLOCK { content = line_height(es, st); }
@@ -2860,7 +2889,9 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.boxes[b].h = h;
     // a button centres its content
     if !anon && node >= 0 && es.nodes[node].name == A_BUTTON && es.nodes[node].ns == 0 && kind == BX_BLOCK {
-        bx_set_cdy(es, b, max(0.0, (h - ve - content) / 2.0));
+        // Containment changes the outer size, not the content to center.
+        let inner = if sz_less & 2 != 0 { laid_out_content } else { content };
+        bx_set_cdy(es, b, max(0.0, (h - ve - inner) / 2.0));
         if bx_b0(es, b) >= 0.0 { bx_set_b0(es, b, bx_b0(es, b) + (bx_cdy(es, b))); bx_set_b1(es, b, bx_b1(es, b) + (bx_cdy(es, b))); }
     }
     else if !anon && kind == BX_BLOCK && (fl & LF_NO_ALIGN_CONTENT) == 0 && s_kw(es, st, X_DISPLAY) != W_TABLE_CELL {

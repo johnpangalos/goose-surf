@@ -23,6 +23,12 @@ const cases=[
   ['legend shorter than the border',build('fieldset{border-top-width:12px}legend{height:8px}')],
   ['only the first eligible legend goes on the border',build('',legend+legend+child)],
   ['explicit legend after a regular child still moves to the border',build('',child+legend)],
+  ['percentage legend displaces the remaining content',build(
+    'fieldset{height:100px}legend{height:60%}.child{height:100%}')],
+  ['size containment keeps the legend out of the automatic height',build(
+    'fieldset{contain:size}')],
+  ['size containment preserves a specified intrinsic height',build(
+    'fieldset{contain:size;contain-intrinsic-size:100px 80px}')],
 ];
 const expression = `[...document.querySelectorAll('fieldset,legend,.child')].map(e=>{
   const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height];

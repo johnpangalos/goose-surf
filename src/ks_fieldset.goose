@@ -37,11 +37,11 @@ fn box_relink(es: Es&, b: i64, c: i64, before: i64) {
 }
 // Lays out the legend of fieldset b, bw wide, and puts it on the border, which
 // gets as thick as that takes.
-recursive fn lay_legend(es: Es&, b: i64, c: i64, bw: f64) {
+recursive fn lay_legend(es: Es&, b: i64, c: i64, bw: f64, cbh: f64) {
     let room = max(0.0, bw - hedge(es, b));
     box_edges(es, c, room);
     let w = fit_width(es, c, room, max(0.0, room - bx_ml(es, c) - bx_mr(es, c)));
-    lay(es, c, w, -1.0, -1.0);
+    lay(es, c, w, -1.0, cbh);
     let k = es.boxes[c];
     let own = s_px(es, es.boxes[b].st, X_BORDER_TOP_WIDTH);
     var y = 0.0;
