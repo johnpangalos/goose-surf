@@ -639,3 +639,59 @@ their existing tolerance with 526 pixels differing from Chromium
 by more than 100 in any channel. The separate `boxShadows` test passed
 at blur radii 2, 10, 24 and 48 on both hosts and Chromium. Those
 checks do not cover the three remaining shape failures.
+
+## Network header views
+
+For [#25](https://github.com/mewhhaha/goose-surf/issues/25), all six
+original Playwright cases passed on the native and Node hosts. The
+[new feature check](../test/playwright-features.mjs) `cookieHeaderViews`
+found that both exposed cookie fields too early. At `7bcb5c0` both
+matched Chromium 159. The immediate request and response headers omit
+cookie fields. The complete request headers match what the server
+received, and the complete response headers retain both cookies.
+The raw array preserves their order. Fetch in a document and a worker
+sees neither response cookie.
+
+On each host the two network specs passed 54/55 both before and after
+the change. The remaining navigation requests a [file URL](loading-policy.md).
+The two interception specs passed 63/63 after the change. To repeat,
+run with and without `KS_HOST` set to the compact host.
+
+```sh
+node test/playwright-features.mjs cookieHeaderViews network cookies routes requestFilters serviceWorkerRouting
+WORKERS=3 TIMEOUT=30000 RESULTS=out/headers.json node test/playwright-suite.mjs --list \
+  page-network-request.spec.ts page-network-response.spec.ts \
+  page-request-continue.spec.ts page-request-fulfill.spec.ts
+```
+
+The [ten original header files](headers-observers.tsv) still pass 8/10
+on native and 10/10 on Node. Chromium passed 10/10. The two native
+failures are the document and worker versions of `header-values.any`.
+A loopback byte echo received `78 80 78` intact. The response reached
+Goose as `78 ef bf bd 78`. The [libsoup 3.8.1 parser](https://github.com/GNOME/libsoup/blob/3.8.1/libsoup/soup-headers.c#L145)
+[converts invalid UTF-8](https://github.com/GNOME/libsoup/blob/3.8.1/libsoup/soup-message-headers.c#L402-L403)
+before the native callback. A byte-preserving response path is still
+needed. The cookie change leaves these failures visible.
+
+## Intersection observers across origins
+
+For [#59](https://github.com/mewhhaha/goose-surf/issues/59), the
+[per-file results](headers-observers.tsv) at `75e0532` include all
+149 pinned Intersection Observer files. Node passed 149/149, native
+136/149 and Chromium 159 131/149. Among the original 35 files the
+counts were 35, 23 and 23 respectively. The native run had five
+failures and eight timeouts overall. All 13 load frames on alternate
+WPT domains. Only the Node host uses the [test DNS mapping](../test/wpt-hosts.mjs).
+The native [loading policy](loading-policy.md) still applies.
+Run `node test/wpt-suite.mjs --list /intersection-observer/` under
+the pinned setup above. In the TSV a dash means the file was outside
+the later header run. The separate [ResizeObserver comparison](../test-engine-resize-observer.mjs)
+matched Chromium on eight delivery, geometry, visibility and cleanup cases.
+
+The [two-origin check](../test/playwright-features.mjs)
+`crossOriginIntersection` runs on two loopback ports without DNS
+changes. At `7bcb5c0` both hosts and Chromium reported 80, 40, 0
+and 80 visible pixels of an 80px target as the parent scrolled to
+0, 40, 120 and 0px. All four timestamps increased and root bounds
+stayed null. This check covers a single child. It leaves the original
+nested frame, transform and occlusion results unchanged.

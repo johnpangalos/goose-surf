@@ -2734,6 +2734,43 @@ T.resizeBoxes = async ({page}) => {
   assert.deepEqual(values[1], [[40,60,40],[30,10,30]]);
 };
 
+// Use a second loopback port so the native host can exercise cross-origin
+// clipping without the *.web-platform.test DNS aliases used by WPT.
+T.crossOriginIntersection = async ({page}) => {
+  const child = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html');
+    res.end(`<!doctype html><style>body{margin:0}div{width:80px;height:80px}</style>
+      <div></div><script>
+        new IntersectionObserver(([e]) => {
+          parent.postMessage([e.rootBounds === null, e.isIntersecting,
+            e.boundingClientRect.height, e.intersectionRect.height,
+            e.intersectionRatio, e.time], '${base}');
+        }, {threshold:[0, .25, .75, 1]}).observe(document.querySelector('div'));
+      </script>`);
+  });
+  await new Promise(resolve => child.listen(0, '127.0.0.1', resolve));
+  try {
+    const origin = 'http://127.0.0.1:' + child.address().port;
+    await page.goto(base);
+    await page.setContent(`<!doctype html>
+      <style>body{margin:0;height:200vh}iframe{display:block;width:100px;height:100px;border:0}</style>
+      <script>window.samples = []; onmessage = e => { if (e.origin === '${origin}') samples.push(e.data); };</script>
+      <iframe src="${origin}/"></iframe>`);
+    const offsets = [0, 40, 120, 0];
+    let previous = -1;
+    for (const [i, offset] of offsets.entries()) {
+      await page.evaluate(y => scrollTo(0, y), offset);
+      await page.waitForFunction(i => samples.length > i, i);
+      const sample = await page.evaluate(i => samples[i], i);
+      const time = sample.pop();
+      assert.ok(time > previous);
+      previous = time;
+      const visible = [80, 40, 0, 80][i];
+      assert.deepEqual(sample, [true, visible > 0, 80, visible, visible / 80]);
+    }
+  } finally { child.close(); }
+};
+
 T.observerRealms = async ({page}) => {
   const events = await page.evaluate(async () => {
     const frame = document.body.appendChild(document.createElement('iframe'));
