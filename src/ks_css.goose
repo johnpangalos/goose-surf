@@ -156,6 +156,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("slot{display:contents}\n");
     b.append("marquee{display:inline-block;width:-webkit-fill-available;overflow:hidden;white-space:nowrap;text-align:initial}\n");
     b.append("ruby{display:ruby}rb{display:ruby-base}rtc{display:ruby-text-container;font-size:50%}rtc>rt{font-size:inherit}rt{display:ruby-text;font-size:50%;line-height:normal;text-align:start;text-emphasis:none}ruby,rt{text-indent:0}\n");
+    b.append("rt:lang(zh){ruby-align:center}rt:lang(zh-TW){font-size:30%}\n");
     b.append("br[clear=left i]{clear:left}br[clear=right i]{clear:right}br[clear=all i],br[clear=both i]{clear:both}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
     b.append("math|math{display:inline;math-style:compact;math-depth:0}math|math[display=block i]{display:block;math-style:normal}math|mi{text-transform:math-auto}math|mi[mathvariant=normal i]{text-transform:none}math|*[displaystyle=true i]{math-style:normal}math|*[displaystyle=false i]{math-style:compact}math|mmultiscripts>math|*:not(:first-child){math-depth:add(1)}\n");

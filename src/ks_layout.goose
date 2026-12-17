@@ -3276,7 +3276,11 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
     }
     return automatic;
 }
-fn inl_wraps(es: const Es&, b: i64) -> bool { let w = s_kw(es, es.boxes[b].st, X_WHITE_SPACE); return w != W_NOWRAP && w != W_PRE && w != W_BREAKS_NOWRAP && w != W_SPACES_NOWRAP; }
+fn inl_wraps(es: const Es&, b: i64) -> bool {
+    let w = s_kw(es, es.boxes[b].st, X_WHITE_SPACE);
+    return w != W_NOWRAP && w != W_PRE && w != W_BREAKS_NOWRAP && w != W_SPACES_NOWRAP &&
+        !(lay_has_ruby && ruby_in_base(es, b));
+}
 // Intrinsic sizing and line layout must advance to the same stop.
 fn tab_advance(es: Es&, box: i64, x: f64, step: f64) -> f64 {
     var w = step - (x - floor(x / step) * step);
@@ -3347,6 +3351,9 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
     // A preserved segment break in a ruby run contributes a space.
     // An inter-segment whitespace run still belongs to the outer line.
     if keep_nl && es.styles[st].ruby_flow && !white_text(es, b) { keep_nl = false; }
+    if wrap && es.styles[st].ruby_flow && ruby_in_base(es, es.boxes[b].parent) {
+        wrap = false; anywhere = false; any_break = false; emergency = false;
+    }
     let marker = es.boxes[b].anon && es.boxes[b].parent >= 0 && es.boxes[es.boxes[b].parent].anon && lb_mst(es, es.boxes[es.boxes[b].parent]) >= 0;
     if marker {
         ws = W_PRE; collapse = false; keep_nl = true; wrap = false;
@@ -4477,11 +4484,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var around = false;
         if lay_has_ruby && es.boxes[b].ruby >= 2 && r - l > lw + reserved {
             let ra = ruby_alignment(es, b);
-            around = ra >= 0 && str_eq_ascii(es, ra, "space-around");
-            // Distribute a spanning CJK reading over its base by default.
-            if ra < 0 && ruby_rtc(es, b) && es.boxes[b].first >= 0 {
-                around = is_cjk(box_edge(es, es.boxes[b].first, false));
-            }
+            around = if ra < 0 { es.boxes[b].ruby == 3 } else { str_eq_ascii(es, ra, "space-around") };
             between = around || (ra >= 0 && str_eq_ascii(es, ra, "space-between"));
         }
         if between || (align == W_JUSTIFY && (!last_line || last_align == W_JUSTIFY) && r - l > lw + reserved) {

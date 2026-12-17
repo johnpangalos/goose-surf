@@ -90,6 +90,17 @@ fn ruby_base_part(es: const Es&, c: i64) -> bool {
     let d = s_kw(es, x.st, X_DISPLAY);
     return d == W_RUBY_BASE || d == W_RUBY_BASE_CONTAINER;
 }
+// Keep an explicit base together, including nested inline spans. The
+// wrapping policy between sibling bases belongs to their common parent.
+fn ruby_in_base(es: const Es&, b: i64) -> bool {
+    var c = b;
+    while c >= 0 && es.boxes[c].kind == BX_INLINE {
+        if ruby_base_part(es, c) { return s_kw(es, es.boxes[c].st, X_DISPLAY) == W_RUBY_BASE; }
+        if es.boxes[c].ruby != 0 { break; }
+        c = es.boxes[c].parent;
+    }
+    return false;
+}
 // A plain-text annotation repeating its base is automatically collapsed.
 // Compare box spans so edits are reflected without changing the DOM.
 fn ruby_repeat(es: const Es&, base: i64, t: i64, trim: bool) -> bool {
