@@ -26,9 +26,11 @@ Goose passes 179/191 and Chromium passes 183/191. Issue #43 stays open
 for the [12 remaining Goose failures](docs/issue-review.md#fallback-sizing-and-redisplay).
 [Gzip and deflate](docs/issue-review.md#streaming-compression) now
 avoid full window copies on each small write. The verified checks closed
-[#94](https://github.com/mewhhaha/goose-surf/issues/94). The native
-[Brotli stream failures](docs/issue-review.md#brotli-on-the-native-host)
-are tracked in [#105](https://github.com/mewhhaha/goose-surf/issues/105).
+[#94](https://github.com/mewhhaha/goose-surf/issues/94). At `75e0532`,
+the [Brotli stream fix](docs/issue-review.md#brotli-on-the-native-host)
+for [#105](https://github.com/mewhhaha/goose-surf/issues/105) raised
+the native result from 11/35 to 35/35. Node passed all 37 files,
+including two HTTPS files outside the native run.
 The [dialog and binding checks](docs/issue-review.md#dialogs-and-web-idl)
 cover #71 and #79. The [storage](docs/issue-review.md#indexeddb-and-cookie-store)
 and [random value](docs/issue-review.md#css-random-values) checks cover

@@ -565,7 +565,8 @@ each host matched Chromium in [content-encoding](../test/content-encoding.mjs).
 ### Brotli on the native host
 
 The [pinned compression files](compression-wpt.tsv) include Brotli
-assertions alongside gzip and deflate. Both native builds passed 11/35
+assertions alongside gzip and deflate. At both `f6b3f53` and `cb31c69`
+the native host passed 11/35
 with 16 failures and eight errors. The runner omits two HTTPS-only
 files on the native host. All 110 reported native subtest failures
 named Brotli. The Node host passed 37/37. Chromium 159 passed 10/37
@@ -573,3 +574,25 @@ and rejected the Brotli stream format. Run
 `ONCE=1 VERIFY_MANIFEST=1 node test/wpt-suite.mjs --list /compression/`
 with and without `KS_HOST`. Use `--chromium` with `CHROMIUM` and
 `RESULTS` set and `KS_HOST` unset for the reference.
+
+At `75e0532`, the native host passed **35/35** runnable files on the
+first attempt, including all 32 Kitesurf expected passes. The Node host
+passed **37/37**, including the two HTTPS files above. All 24 previously
+failing native files passed. The [comparison](compression-wpt.tsv)
+keeps the previous outcomes and the Chromium results.
+
+The native host had no handler for the page's Brotli requests. With
+libbrotlienc and libbrotlidec installed, both hosts now use a persistent
+codec in the page process. Run the [native build](native.md#build-requirements)
+and set `KS_BROTLI=1` for the `brotliStreams` and
+`compressionCancellation` checks. Both hosts passed. They exercised
+concurrent streams, empty input, 262,181 bytes of split input, truncated
+and trailing data, cancellation before and after the first write, and
+byte comparisons with Node's Brotli API. All 48 HTTP response fixtures
+still matched Chromium on each host.
+
+The [compact package](../tools/footprint.py) grew from 14,274,498 to
+14,278,594 bytes. Including direct and transitive linked libraries,
+it grew from 33,305,418 to 34,340,138 bytes. With all optional services
+loaded, the disk footprint grew from 109,293,010 to 109,297,106 bytes.
+These are installed file sizes, not memory measurements.
