@@ -935,7 +935,9 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, root_cga
             if cols && back_x { o.c = g.cs - o.c - o.cs; }
             if rows && back_y { o.r = g.rs - o.r - o.rs; }
             box_edges(es, o.box, 0.0);
-            var n = GItem { box: o.box, known_h: kh, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
+            // Descendants follow the outer item's possible placements,
+            // even when a grid line fixes their position within it.
+            var n = GItem { lane_axis: g.lane_axis, box: o.box, known_h: kh, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
             n.ghost = 4 + (if cols { 0 } else { 2 }) + (if rows { 0 } else { 1 });
             // A horizontal island in a vertical flow keeps the boxes of
             // its descendants in screen axes until paint.
@@ -956,7 +958,7 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, root_cga
         // and the edges of the subgrid
         for k in 2 {
             if k == 0 && cols || k == 1 && rows {
-                var n = GItem { box: b, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
+                var n = GItem { lane_axis: g.lane_axis, box: b, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
                 n.ghost = 12 + (if k == 0 { 1 } else { 2 });
                 var z = n;
                 if k == 0 {
@@ -969,6 +971,19 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, root_cga
                     z.yb = g.yb + lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x);
                 }
                 if k == 0 && g.cs == 1 || k == 1 && g.rs == 1 { n.xr = z.xr; n.yb = z.yb; }
+                // Even an empty inherited track needs room for its share
+                // of a larger inner gutter. All interior tracks have the
+                // same contribution, so project just one representative.
+                else if g.lane_axis == k + 1 {
+                    if k == 0 { n.xr = cg; z.xl = cg; }
+                    else { n.yb = rg; z.yt = rg; }
+                    if k == 0 && g.cs > 2 || k == 1 && g.rs > 2 {
+                        var middle = n;
+                        if k == 0 { middle.c += 1; middle.xl = cg; }
+                        else { middle.r += 1; middle.yt = rg; }
+                        es.gi.push(middle);
+                    }
+                }
                 es.gi.push(n);
                 es.gi.push(z);
             }
@@ -1308,7 +1323,7 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
     // every possible position. Explicit placements stay local.
     for i in gm..end {
         let g = es.gi[i];
-        if n <= 1 || g.lane_axis != (if rows { 2 } else { 1 }) || g.ghost != 0 || ghostly(g, rows) { continue; }
+        if n <= 1 || g.lane_axis != (if rows { 2 } else { 1 }) || ghostly(g, rows) { continue; }
         let sp = if rows { g.rs } else { g.cs };
         if sp < 1 || sp >= n { continue; }
         let k = end + sp - 1;
@@ -1721,8 +1736,9 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         grid_measure(es, s, false, gap, rgap, ch);
     }
     // A row-oriented lane grid grows as wide as its longest stack.
-    // With fixed tracks the same placement pass can run on intrinsic
-    // contributions without committing any positions to the items.
+    // Use intrinsic contributions without committing positions. Only
+    // dense placement compares row sizes when looking for earlier gaps.
+    // Ordinary stacking can measure widths before row heights are known.
     if s.stack_cols && s.nr > 0 && ge > s.gm && s_kw(es, st, X_JUSTIFY_CONTENT) == W_NORMAL {
         let start = s.t0 + s.nc;
         var fixed = true;
@@ -1730,7 +1746,7 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
             let t = es.gt[i];
             if t.mink != GK_PX || t.maxk != GK_PX { fixed = false; break; }
         }
-        if fixed {
+        if fixed || !s.dense {
             var height = 0.0;
             for i in start..start + s.nr {
                 if i > start { height += rgap; }
