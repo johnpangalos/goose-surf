@@ -108,6 +108,49 @@ a space after it. Native and Node matched all 48 Chromium decoding
 results each in [content-encoding.mjs](../test/content-encoding.mjs).
 The offline XHR abort and recovery checks also passed.
 
+### Aborting open transfers
+
+At `2071a66`, both Goose hosts passed **61/61** assertions in
+`/fetch/api/abort/general.any.html`, up from 60. The server sends an
+open text stream. Goose used to reject the request when the first
+kilobyte failed to parse as a script. Now an inconclusive prefix on an
+open, opaque text Fetch can resolve with status zero and no readable
+headers or body. The caller can still abort the transfer. Chromium
+159 passed this case and missed a different assertion about synchronous
+cancellation before reading, for 60/61.
+
+The [loopback checks](../test/playwright-features.mjs) hold Fetch and
+XHR connections open until the page cancels. All three browsers closed
+both connections after cancellation and fired the expected XHR events.
+Chromium cached the completed text stream. Goose discarded its bytes,
+returned no debugger body and requested it again on the next load.
+
+```sh
+KS_HOST=out/ks-serve node test/playwright-features.mjs abortTransfers uploadBytes
+node test/playwright-features.mjs abortTransfers uploadBytes
+node test/playwright-features.mjs --chromium abortTransfers uploadBytes
+test/http2-status.sh --wpt out
+```
+
+Both hosts passed 342/342 features and retained all 205 passes across
+the [eight Playwright network specs](#routed-redirects-and-uploads).
+All six enabled #29 cases passed. The direct multipart upload check
+covers the Firefox-only skip separately.
+
+The [pinned WPT results](abort-transfers.tsv) include every file from
+#28 and #29 plus related abort and opaque response blocking tests.
+With five workers, one attempt and 31 seconds per file, native went
+from 23 to 24 of 41 on two loopback sites. It omitted five HTTPS files.
+Node went from 34 to 35 of 46. Chromium passed 23/46. Only the abort
+file changed on either Goose host. The remaining opaque response
+differences, including the unknown MIME type cases, still count.
+
+On the original #29 list native passed 5/10, Node 7/12 and Chromium
+6/12. All three still fail four empty FormData files because they send
+a multipart terminator, and the HTTP/2 file on the ordinary HTTP/1
+runner. On a real HTTP/2 server the native build passed all 12 upload
+checks and [43/43 overall](#http2-uploads-and-response-status).
+
 ### Routed redirects and uploads
 
 At `f160160` the [server checks](../test/playwright-features.mjs)
@@ -162,7 +205,7 @@ HTTPS files. Chromium and Node used the WPT hostnames.
   serialize a multipart terminator. The abort file passes 60/61 on all
   three, with different misses. Goose rejects a cross-origin opaque
   text response before the test can abort it. Chromium fails a different
-  check for cancellation before reading. This discrepancy remains open.
+  check for cancellation before reading. See the [subsequent fix](#aborting-open-transfers).
 
 ### HTTP connection reuse
 
