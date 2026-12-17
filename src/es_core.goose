@@ -714,7 +714,7 @@ struct FxR { name: i64, at: i64, lin: bool, hot: bool = false, x0: i64, y0: i64,
 struct ColUnit {
     y0: f64, y1: f64, trim_start: f32 = 0.0, trim_end: f32 = 0.0,
     forced: bool, row_start: bool = false, soft: bool, collapsed: bool = false, whole: bool = false,
-    monolith: bool = false, table: i32 = -1, clip_end: f32 = -1.0, widow_line: i32 = -1, before: i32 = 0, after: i32 = 0
+    monolith: bool = false, fit_end: f32 = 0.0, table: i32 = -1, clip_end: f32 = -1.0, widow_line: i32 = -1, before: i32 = 0, after: i32 = 0
 }
 // The break point and the start of content after discarding leading margins.
 struct ColCut {

@@ -128,15 +128,15 @@ fn cut_unit(es: Es&, y0: f64, y1: f64, soft: bool) {
     es.cut_next = false;
 }
 // What of c, whose parent is at oy, has to be kept whole.
-recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool) {
+recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = false) {
     let x = es.boxes[c];
-    if x.kind == BX_TEXT || x.kind == BX_INLINE || x.kind == BX_BR || x.out >= 3 || x.inl && x.out == 0 { return; }
+    if x.kind == BX_TEXT || x.kind == BX_INLINE || x.kind == BX_BR || x.out >= 3 && !positioned || x.inl && x.out == 0 { return; }
     if x.ext >= 0 { es.b_ext[x.ext].col_end = 0.0; }
     let top = oy + x.y;
     let broken = !x.anon && es.styles[x.st].broken;
     if broken && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") { es.cut_next = true; }
     let m = es.cut_units.len;
-    if !may_cut(es, c) {
+    if !positioned && !may_cut(es, c) {
         cut_unit(es, top, top + x.h, false);
         es.cut_units[m].whole = column_monolith(es, c);
         es.cut_units[m].monolith = es.cut_units[m].whole;
@@ -189,6 +189,11 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool) {
                 // Overflow beyond the end of a block runs in parallel
                 // with following siblings. It cannot consume their room.
                 if u.monolith && u.y0 >= end { u.monolith = false; }
+                // A definite block that fits can stay in this column.
+                // Its indivisible child still paints at full height.
+                if u.monolith && (x.kind == BX_BLOCK || x.kind == BX_GRID) && u.y1 > end && !s_auto(es, x.st, X_HEIGHT) {
+                    if u.fit_end == 0.0 || end < u.fit_end { u.fit_end = end as f32; }
+                }
                 if u.monolith && x.kind == BX_ROW && x.first >= 0 && es.boxes[x.first].next >= 0 {
                     u.monolith = false;
                 }
@@ -339,12 +344,12 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
 }
 // Where columns h tall begin, of contents from s0 to s1: onto es.cuts. How
 // much taller they would have to be for anything more to fit in one of them.
-fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64 {
+fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1, inset: f64 = 0.0) -> f64 {
     let eps = 0.01;
     var short = 1.0e18;
     var s = s0;
     let base = es.cuts.len;
-    es.cuts.push(ColCut { at: s0, start: s0 });
+    es.cuts.push(ColCut { at: s0, start: s0, head: inset });
     for turn in 2000 {
         let current = es.cuts.len - 1;
         var brk = s + h - es.cuts[current].head;
@@ -352,9 +357,16 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64
         var row_start = false;
         var tables = es.cut_units.len;
         var whole_end = s;
+        var parallel = 1.0e18;
         for i in um..es.cut_units.len {
             let u = es.cut_units[i];
-            if u.monolith && u.whole && abs_f(u.y0 - s) < eps { whole_end = max(whole_end, u.y1); }
+            if u.monolith && u.whole && (abs_f(u.y0 - s) < eps ||
+                u.y0 > s && u.fit_end > 0.0 && u.fit_end <= brk + eps) {
+                if u.fit_end > 0.0 && u.y1 > brk + eps {
+                    parallel = min(parallel, u.fit_end as f64);
+                }
+                whole_end = max(whole_end, u.y1);
+            }
             if u.table >= 0 { tables = min(tables, i); }
             if u.forced && u.y0 > s + eps && u.y0 <= brk + eps && (!forced || u.y0 < brk) {
                 brk = u.y0;
@@ -455,10 +467,16 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64
                 }
             }
         }
+        // A sibling after the exhausted parent can begin in the next
+        // column alongside the continuation of its overflowing children.
         var next = 1.0e18;
         var content = 1.0e18;
         for i in um..es.cut_units.len {
             let u = es.cut_units[i];
+            if u.y0 >= parallel - eps && u.y0 < brk - eps && !forced {
+                next = min(next, u.y0);
+                continue;
+            }
             // Overflow from a single line or monolithic box does not
             // create empty columns (and column rules) after it.
             if u.y0 < brk - eps && (u.whole && u.y1 - u.y0 > h + eps || u.y1 <= brk + eps) { continue; }
@@ -912,7 +930,7 @@ fn column_sections(es: Es&, b: i64, first: i64, header: i64, footer: i64) {
         if es.slices.len - base > 1 { mark_column_copies(es, g, base, es.slices.len - base); }
     }
 }
-recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
+recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, positioned: bool = false) {
     let x = es.boxes[c];
     if x.kind == BX_INLINE {
         var ch = x.first;
@@ -920,7 +938,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         return;
     }
     if x.kind == BX_TEXT || x.kind == BX_BR || x.inl && x.out == 0 { return; }
-    if x.out >= 3 {
+    if x.out >= 3 && !positioned {
         let xsux = lb_sux(es, x);
         let xsuy = lb_suy(es, x);
         let anchor = oy + xsuy;
@@ -949,7 +967,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     }
     var mx = fx + column_x(es, k);
     var my = column_y(es, k) + (if moved { 0.0 } else { fy - cut_origin(es, k, fy) });
-    let cut = may_cut(es, c);
+    let cut = positioned || may_cut(es, c);
     var z = k;
     // Oversized blocks with break-inside:avoid may still need slices.
     // A size-contained box overflows as a unit even when it is taller
@@ -1043,6 +1061,41 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         let footer = cut_column(es, fy + x.h - lb_cap_b(es, x) - lb_bb(es, x) - 0.03);
         if k <= header && header < footer && footer <= z { column_sections(es, c, k, header, footer); }
     }
+}
+// A positioned subtree has its own breaks. Its first column starts at
+// the resolved position, and later columns get the full available height.
+recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64) {
+    let x = es.boxes[c];
+    if x.kind != BX_BLOCK || x.ifc || x.first < 0 || column_monolith(es, c) || lb_cr_n(es, x) > 0 { return; }
+    var b = es.boxes[cb].parent;
+    while b >= 0 && bx_cr_n(es, b) == 0 { b = es.boxes[b].parent; }
+    if b < 0 { return; }
+    let p = es.boxes[b];
+    // If the column set is itself fragmented, its run is in the
+    // unfragmented coordinate space. Keep the enclosing slices.
+    if p.vertical_stack || lb_cr_n(es, p) != 1 || lb_sl_n(es, p) > 1 { return; }
+    let run = es.col_runs[lb_cr(es, p)];
+    let inset = y - p.ay - run.y;
+    if inset < 0.0 || inset >= run.h { return; }
+    let um = es.cut_units.len;
+    let cm = es.cuts.len;
+    es.cut_next = false;
+    cut_box(es, c, 0.0, true, true);
+    var end = x.h;
+    for i in um..es.cut_units.len { end = max(end, es.cut_units[i].y1); }
+    if end > run.h - inset {
+        let _short = cut_at(es, um, 0.0, end, run.h, -1, inset);
+        if es.cuts.len > cm + 1 {
+            es.cut_m = cm;
+            es.cut_n = es.cuts.len - cm;
+            es.cut_pitch = run.pitch;
+            es.cut_top = -inset;
+            es.cut_h = run.h;
+            cut_move(es, c, 0.0, 0.0, 0.0, 0.0, true);
+        }
+    }
+    es.cuts.resize(cm);
+    es.cut_units.resize(um);
 }
 // Lays out b's contents in columns, in a box cw wide and ch high inside, less
 // than 0 if that's not known. Returns their height.

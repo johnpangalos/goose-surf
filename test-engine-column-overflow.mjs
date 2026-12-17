@@ -30,6 +30,20 @@ if (!sweep) {
         `<div id="p"><div>${blocks}</div><div><div style="height:${height}px;background:#cdf"></div></div></div>`);
     }
   }
+  // Vary the space left in the first column and the containing block.
+  // The fragment list distinguishes an empty continuation from a missing one.
+  for (const mode of ['static', 'absolute', 'fixed']) {
+    for (const lead of [30, 60]) {
+      for (const nested of [false, true]) {
+        const height = 80 - lead;
+        const anchor = mode === 'fixed' ? 'transform:translateX(0)' : 'position:relative';
+        const content = [70, 90].map(h => `<div style="contain:size;height:${h}px;background:#8ac"></div>`).join('');
+        fixture(`${mode} lead=${lead} nested=${nested}`, 240, 80,
+          `#p {position:${mode};height:${height}px;background:#c52}`,
+          `<div style="height:${lead}px"></div><div style="${anchor}"><div id="p">${nested ? '<div>' + content + '</div>' : content}</div></div>`);
+      }
+    }
+  }
 } else {
   // A separate sweep exercises sequential flow with constrained heights,
   // partial columns, margins and flex shrink. Report every disagreement.
