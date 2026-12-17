@@ -13,6 +13,19 @@ That comparison is historical. Check the acceptance criteria and later
 reports before closing an issue. For instance, #46 passed all 18 original
 tests but still has [nine ruby failures](ruby-comparison.tsv).
 
+## Verified closures on December 17
+
+The review closed 19 issues. One of them, #105, was filed after
+the initial count. That left 60 open, including the roadmap itself.
+Each link below opens the issue comment with the evidence used to close it.
+
+- Layout and CSS · [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
+- SVG and canvas · [#60](https://github.com/mewhhaha/goose-surf/issues/60#issuecomment-7799973311), [#61](https://github.com/mewhhaha/goose-surf/issues/61#issuecomment-7799974094)
+- Storage, dialogs and Web IDL · [#34](https://github.com/mewhhaha/goose-surf/issues/34#issuecomment-7798108196), [#71](https://github.com/mewhhaha/goose-surf/issues/71#issuecomment-7797888116), [#79](https://github.com/mewhhaha/goose-surf/issues/79#issuecomment-7797888882)
+- WebAssembly and Intl · [#81](https://github.com/mewhhaha/goose-surf/issues/81#issuecomment-7797143995), [#84](https://github.com/mewhhaha/goose-surf/issues/84#issuecomment-7797145147), [#85](https://github.com/mewhhaha/goose-surf/issues/85#issuecomment-7796956404)
+- Workload performance · [#86](https://github.com/mewhhaha/goose-surf/issues/86#issuecomment-7798566526), [#87](https://github.com/mewhhaha/goose-surf/issues/87#issuecomment-7798567316), [#88](https://github.com/mewhhaha/goose-surf/issues/88#issuecomment-7797146123), [#89](https://github.com/mewhhaha/goose-surf/issues/89#issuecomment-7797146992)
+- Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
+
 ## Rechecking 18 groups
 
 We selected issues whose original WPT cases passed in alpha 2 or the later
@@ -750,3 +763,46 @@ selection. With 32px Arial and system fallback, the widths agreed for
 canvas also measured 75px. Both Goose canvases measured 95px.
 The emoji string `A😀B` had a matching 82.6875px advance but different
 ink bounds. Matching advances alone do not verify glyph placement.
+
+### Direction and joining in canvas text
+
+At `99ab977` the canvas shaper uses the same Arabic joining rules as
+DOM layout. It keeps UTF-16 offsets in logical order for position
+queries and draws glyphs in visual order. Applying kerning across
+runs initially narrowed `ABC אבג 12` by 1.765625px in RTL. Disabling
+kerning removed the difference. Keeping kerning within runs restored
+the 171.9375px width with kerning enabled.
+
+The [24 samples](canvas-directions.tsv) use 12 strings in both
+directions. Canvas advances matched Chromium in **22/24**, up from
+**6/24**. Both hosts matched the DOM in **24/24**, including the
+75px Arabic example. For each string, draw black text at (2, 40)
+on a fresh transparent 420 × 60 canvas with `font = "32px Arial"`,
+`textAlign = "left"` and the indicated direction. Compare each
+8-bit alpha sample with Chromium's at the same coordinate, then sum
+the absolute differences. The error fell on 20 rows and stayed
+unchanged on four. Both hosts produced identical samples.
+The vowel-marked word measured 68px in Goose and 66px in Chromium
+in both directions. Emoji ink also differs. These remain under
+[#62](https://github.com/mewhhaha/goose-surf/issues/62).
+
+The [feature check](../test/playwright-features.mjs)
+`canvasTextDirection` compares widths against the DOM and checks
+that two differently ordered strings with opposite base directions
+produce the same nonempty image. It failed on the old build and
+passed on both new hosts and Chromium. All 618 retained comparisons
+passed.
+
+| First attempt at `99ab977` | Native | Node | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| [SVG, geometry, MathML and canvas](svg-canvas-rechecks.tsv) | 930/930 | 929/930 | 893/930 |
+| [Canvas text alone](canvas-text-rechecks.tsv) | 112/113 | 113/113 | 93/113 |
+| Font unused elsewhere, first visit | 0/1 | 0/1 | 0/1 |
+| Font loaded by the preceding test | 2/2 | 2/2 | 2/2 |
+
+The one Goose failure in each selection was
+`2d.text.draw.fontface.notinpage.html`. The old native build also
+failed the first visit and passed the two-file sequence. The
+[font cache checks](../ROADMAP.md#canvas-text-and-the-font-cache) describe the
+order dependency tracked in #46. The cold and warm runs do not
+replace either first attempt.
