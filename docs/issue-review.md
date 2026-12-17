@@ -596,3 +596,46 @@ The [compact package](../tools/footprint.py) grew from 14,274,498 to
 it grew from 33,305,418 to 34,340,138 bytes. With all optional services
 loaded, the disk footprint grew from 109,293,010 to 109,297,106 bytes.
 These are installed file sizes, not memory measurements.
+
+## CSS functions and scope
+
+For [#51](https://github.com/mewhhaha/goose-surf/issues/51), both hosts
+at `75e0532` passed **251/251** on the first attempt. Chromium 159 passed
+236/251. The [file list](css-scope-borders.tsv) includes all 23 issue
+cases, 223 additional cascade, conditional, mixin and scoping files and
+five checks for sibling functions across mutations and shadow trees.
+Filter the first column by issue number and use the third column as
+paths with the command above. Each browser runs the original assertions
+or compares the page with its own rendering of the reference.
+
+In a shadow root we adopted a constructed sheet with a typed function
+that doubled a length. It received 3px on the first child and 7px
+otherwise through a style conditional. Adding a sibling before the
+target changed its padding from 6px to 14px, its width from 10px to
+20px using sibling count, and its height from 5px to 10px using sibling
+index. Removing that sibling restored all three. A cyclic function
+kept the 11px fallback throughout. Removing the sheet reset padding
+to zero. Both Goose hosts and Chromium agreed in all four states.
+
+The same three passed `styleSheetLifetime`, `fontLayerOrder` and
+`shadowParts` in [the feature suite](../test/playwright-features.mjs).
+These cover changes to adopted sheets, layer order, font selection
+and shadow parts. All five [container query states](../test-engine-container.mjs)
+matched Chromium, including every screenshot pixel.
+
+## Border shapes and shadows
+
+For [#56](https://github.com/mewhhaha/goose-surf/issues/56), the same
+build passed all 31 original files and 114 other listed border files
+on both hosts. Chromium passed 114/145. The original `border-shape`
+test checks computed values. Seven extra [paint comparisons](css-scope-borders.tsv)
+outside the upstream selection gave a different result. Both Goose
+hosts passed four, Chromium passed all seven. Native Goose differed
+from its own reference by 9,724 pixels on `ignore-radius`, 3,780 on
+`shadow-blur` and 7,072 on `shadow-circle` at 800 × 600.
+
+The [60 corner contours](../test-engine-corners.mjs) stayed inside
+their existing tolerance with 526 pixels differing from Chromium
+by more than 100 in any channel. The separate `boxShadows` test passed
+at blur radii 2, 10, 24 and 48 on both hosts and Chromium. Those
+checks do not cover the three remaining shape failures.

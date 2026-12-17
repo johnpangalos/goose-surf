@@ -17,6 +17,10 @@ reports to focused reruns, memory measurements and acceptance checks.
 At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
 passed all 386 original files from 18 groups. The print check now covers
 foreground images supplied by CSS `content`.
+The [CSS scope checks](docs/issue-review.md#css-functions-and-scope)
+for #51 passed 251/251 on both hosts. For #56, all 145 listed border
+files passed, but three extra [shape comparisons](docs/issue-review.md#border-shapes-and-shadows)
+still differ from the reference images.
 The [anchor positioning checks](docs/issue-review.md#anchor-positioning)
 now pass 26/27 focused files and 198/200 with animations. The original 142
 [positioning files](docs/position-area.tsv) improved from 54 passes
