@@ -1223,6 +1223,79 @@ visibility reacts to focus and selection. The column selection stayed
 at 273/526 on both hosts. The screen run kept the same 2,765/2,808 passes
 and both print reports kept identical raster hashes.
 
+### Offscreen focus and selection
+
+At `87a0733`, the native and Node hosts each passed **190 of 193**
+[size containment files](size-containment.tsv). Both kept all 177 passes
+from the start of [#106](https://github.com/mewhhaha/goose-surf/issues/106)
+and gained 13. Chromium 159 passed 181. All 181 passed on both hosts.
+The nine extra passes include eight Grid Lanes tests and
+`contain-size-breaks-001.html`, where [the column check](#fieldsets-controls-and-column-breaks)
+keeps the size-contained block in one column. These are first attempts
+with five workers, a 31-second timeout and manifest verification.
+
+At `12bdafd`, an offscreen box with `content-visibility:auto` started
+participating in layout when focused through a slot or selected across
+empty or replaced elements. Previously Goose could report zero width
+while Chromium reported 50 px. The visibility query now follows the same
+decision as layout. Repeating focus or scrolling to the current position
+no longer commits an intermediate size. The ten states in
+[`offscreenRelevance`](../test/playwright-features.mjs) passed on both
+hosts and Chromium. Native gained `content-visibility-070.html` and
+`content-visibility-071.html`, moving from 419 to **421 of 803** in the
+[wider run](containment-regressions.tsv). The two HTTPS exclusions are
+listed separately. All 421 passes held at `87a0733`.
+
+The three remaining failures now have the same failed assertions or
+reference differences in both browsers. They still count as failures.
+
+| File | What both browsers did |
+| --- | --- |
+| `content-visibility-size-containment-001.html` | Passed 10 assertions. Both kept a remembered width of 50 px where the test expects zero after scrolling back, after losing focus and at the initial unselected check. |
+| `contain-size-grid-003.html` | Passed 37 assertions. Two expected 115 px including scrollbar space. Both measured 100 px with overlay scrollbars. |
+| `contain-size-flexbox-002.html` | Differed from the reference by eight pixels. The first row is 2 px high against a 16 px reference line. The second 2 × 2 square starts at y = 52 instead of 66. The 2,212 pixels differing between browsers were all in the introductory text on both the test and reference pages. |
+
+### List box dimensions and paint
+
+At `87a0733`, **240 of 240** list box heights matched Chromium, up
+from 12. Each visible row reserves the tallest option's height, including
+options inside wrappers. Empty and size-contained lists use font metrics
+and a row separator. Padding and borders count once. The sample covers
+eight font sizes, five styles, two containment settings and three option
+counts. Both hosts retained **94 of 128** [control passes](control-layout.tsv).
+
+Run the [direct comparison](../test/listbox-comparison.mjs) with the
+same Chromium executable used for the pinned comparisons.
+
+```sh
+node test/listbox-comparison.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+Geometry, including baseline markers and client dimensions, matched on
+**82 of 82** pages, up from zero. The command still exits with a failure
+because it also checks every RGB pixel. All 41 square-corner pages matched.
+The 41 pages with default rounded corners differed by 3,536 pixels in total.
+An option group with one option also measured 38.1875 px high against
+40.375 px inside the same 82.75 px list box. These remain under
+[#70](https://github.com/mewhhaha/goose-surf/issues/70).
+
+Separate button, fieldset and float probes matched in geometry and
+paint, including baseline markers and visible overflow. Both original
+ruby files and all 11 offline ruby checks passed. A separate 42 × 20 px
+inline block inside `ruby > rtc` produced a 17 px line against Chromium's
+23 px, with 1,598 pixels differing even without containment. At zero font
+size, an `rt` measured 42 × 20 px against 42 × 0 px despite identical
+paint. [#46](https://github.com/mewhhaha/goose-surf/issues/46) stays open.
+
+Both hosts passed **335 of 335** feature checks. All 30 layout suites and
+618 retained frames passed. The Node screen run matched `ebe0242` file
+for file at **2,764 of 2,808**. The [font cache case](../ROADMAP.md#canvas-text-and-the-font-cache)
+passed at `12bdafd` and failed again at `87a0733`. Print rasters stayed
+unchanged at 70/70 break tests and 177/180 page tests. The three page
+failures also fail in Chromium. All 19 content checks passed, and
+`qpdf --check` accepted all 458 PDFs. The smaller print selection kept
+15 exact matches and its one expected difference.
+
 ### Local video and recorded pages
 
 At `3a1678e`, both hosts passed **42 of 43** [media files](media-checks.tsv)

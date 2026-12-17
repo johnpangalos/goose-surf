@@ -326,7 +326,7 @@ def render(samples, sizes):
         comparison = (f"\n\nThe chart uses saved reference trials. In a separate [rotating comparison]"
                       f"(docs/local-workloads.json) of the same task, Goose Surf took **{times[0]:.2f} ms**, "
                       f"Chromium {times[1]:.2f} ms and Kitesurf {times[2]:.2f} ms. "
-                      "All three ran on the same busy machine, with 12 trials each.")
+                      "All three ran on the same machine, with 12 trials each.")
 
     readme = f"""
 {verdict}
