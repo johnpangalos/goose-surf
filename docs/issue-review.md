@@ -243,3 +243,42 @@ KS_HOST=out/ks-serve node test/playwright-features.mjs typedInputs temporalIntl 
 KS_HOST= node test/playwright-features.mjs typedInputs temporalIntl wasmCalls wasmValidation
 node test/playwright-features.mjs --chromium typedInputs temporalIntl wasmCalls wasmValidation
 ```
+
+## Dialogs and Web IDL
+
+Both Goose hosts at `19cfcdb` passed every original file for
+[#71](https://github.com/mewhhaha/goose-surf/issues/71) and
+[#79](https://github.com/mewhhaha/goose-surf/issues/79).
+[First attempts by file](dialog-idl-rechecks.tsv) include the seven
+additional IDL samples. Use the first column with the WPT command above.
+
+| Group | Native | Node host | Chromium 159 | Passing subtests per Goose host |
+| --- | ---: | ---: | ---: | ---: |
+| Dialog, popover and interest target | 8/8 | 8/8 | 6/8 | 1,480 |
+| Web IDL bindings | 22/22 | 22/22 | 15/22 | 483 |
+
+The [feature checks](../test/playwright-features.mjs) run with
+`node test/playwright-features.mjs nestedTopLayer popoverOverlay receiverConversionOrder`.
+Both Goose hosts and Chromium agreed on these checks.
+
+- Closing a modal inside a frame returned focus to the child button.
+  Closing its parent returned focus to the outer launcher. Activating a
+  second popover dismissed the first. The overlay check also covers
+  removal during transition. Chromium failed two of the three iframe
+  Escape sequences in WPT. Both tentative interest target files passed
+  in all three runs.
+- The input setter and two inherited methods rejected incompatible
+  receivers before converting arguments. The cross-realm call threw
+  the other window's TypeError. The valid call converted namespace,
+  name and value in order. The checks include prototype ownership and
+  preservation of an ordinary object's getter. Sequence conversion
+  finished, and all legacy property and observable array files passed.
+
+[DOM issue #67](https://github.com/mewhhaha/goose-surf/issues/67) stays
+open. The window IDL file reported 162 failing assertions on both Goose
+hosts, including a missing receiver check for `NodeList.item`. Chromium
+reported 31. The `/dom/idlharness.any.html` entry timed out on all three
+runs without reporting assertions. The pinned source targets workers
+only. Its worker entry passed, as did both IndexedDB files and the
+File API worker. The native runner excludes HTTPS, so only Node-hosted
+Goose and Chromium ran the Cookie Store worker sample. Both passed.

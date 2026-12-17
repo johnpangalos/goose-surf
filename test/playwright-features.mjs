@@ -514,6 +514,39 @@ T.motionDepth = async ({ page }) => {
   });
   assert.deepEqual(frames, [[.7071,.7071,-.7071,.7071,15], 80, 80, 0]);
 };
+T.nestedTopLayer = async ({page}) => {
+  await page.setContent(`<!doctype html><button id="open">Open</button>
+    <dialog><button autofocus id="outer">Outer</button><iframe></iframe></dialog>
+    <button id="first" popovertarget="one"></button><div popover id="one"></div>
+    <button id="second" popovertarget="two"></button><div popover id="two"></div>`);
+  const states = await page.evaluate(() => {
+    const frame = document.querySelector('iframe');
+    const doc = frame.contentDocument;
+    doc.body.innerHTML = '<button id="start"></button><dialog><button autofocus id="inner"></button></dialog>';
+    const outer = document.querySelector('dialog'), inner = doc.querySelector('dialog');
+    const read = () => [outer.matches(':modal'), inner.matches(':modal'),
+      document.activeElement === frame ? doc.activeElement.id : document.activeElement.id];
+    document.querySelector('#open').focus();
+    outer.showModal();
+    const seen = [read()];
+    doc.querySelector('#start').focus();
+    inner.showModal();
+    seen.push(read());
+    inner.close();
+    seen.push(read());
+    outer.close();
+    seen.push(read());
+    for (const id of ['first', 'second', 'second']) {
+      const button = document.getElementById(id);
+      button.click();
+      seen.push([button.popoverTargetElement.id, ...Array.from(document.querySelectorAll(':popover-open'), el => el.id)]);
+    }
+    return seen;
+  });
+  assert.deepEqual(states, [[true,false,'outer'],[true,true,'inner'],[true,false,'start'],
+    [false,false,'open'],['one','one'],['two','two'],['two']]);
+};
+
 T.popoverOverlay = async ({ page }) => {
   await page.setContent('<div popover="manual" style="display:block;transition:overlay 60s step-end allow-discrete"></div>');
   const states = await page.evaluate(() => {
@@ -10117,6 +10150,14 @@ T.receiverConversionOrder = async ({page}) => {
     const other = frame.contentWindow;
     const input = document.createElement('input');
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const proto = Object.getPrototypeOf(input);
+    const inherits = [proto === HTMLInputElement.prototype, Object.hasOwn(proto, 'value'),
+      !Object.hasOwn(input, 'value'), Object.hasOwn(other.Element.prototype, 'setAttributeNS')];
+    const plain = {get value() { return 7; }};
+    const getter = Object.getOwnPropertyDescriptor(plain, 'value').get;
+    Object.defineProperty(plain, 'value', {enumerable:false});
+    const ordinary = [plain.value, getter === Object.getOwnPropertyDescriptor(plain, 'value').get,
+      ...Reflect.ownKeys(plain), Object.keys(plain).length];
     const trace = [];
     const arg = name => ({ toString() { trace.push(name); return name; } });
     const check = (ctor, fn) => {
@@ -10131,9 +10172,10 @@ T.receiverConversionOrder = async ({page}) => {
     other.Element.prototype.setAttributeNS.call(input, arg('urn:test'), arg('name'), arg('value'));
     const invalid = check(DOMException, () => input.setAttribute('bad name', arg('before validation')));
     set.call(input, { toString() { input.type = 'number'; return 'invalid'; } });
-    return { rejected, trace, invalid, value:input.value, attr:input.getAttributeNS('urn:test', 'name') };
+    return { inherits, ordinary, rejected, trace, invalid, value:input.value, attr:input.getAttributeNS('urn:test', 'name') };
   });
-  assert.deepEqual(values, { rejected:[true,true,true], trace:['urn:test','name','value','before validation'], invalid:true, value:'', attr:'value' });
+  assert.deepEqual(values, { inherits:[true,true,true,true], ordinary:[7,true,'value',0],
+    rejected:[true,true,true], trace:['urn:test','name','value','before validation'], invalid:true, value:'', attr:'value' });
 };
 
 T.adoptedAttributeCase = async ({page}) => {
