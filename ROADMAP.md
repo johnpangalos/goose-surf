@@ -1623,10 +1623,11 @@ expects a negative resolution to be accepted. The linked report keeps
 the failing result and describes the separate multi-sheet disagreement
 with Chromium.
 
-At `5181eca`, [computed colors and gradient pixels](docs/issue-review.md#computed-colors-and-gradient-pixels)
+At `6c300d3`, [computed colors and gradient pixels](docs/issue-review.md#computed-colors-and-gradient-pixels)
 for [#53](https://github.com/mewhhaha/goose-surf/issues/53) rose from 117 to
 **139 of 143** on native. Node passed the same files, including all 91
-gradients. The [pixel comparison and paint profiler](docs/issue-review.md#measuring-gradient-rendering)
+gradients. All 48 [gradient edge comparisons](docs/issue-review.md#missing-channels-at-gradient-edges)
+matched Chromium within one byte per channel. The [pixel comparison and paint profiler](docs/issue-review.md#measuring-gradient-rendering)
 report browser differences and check for changed pixels between builds.
 The four remaining color files also fail in Chromium 159.
 
@@ -3693,9 +3694,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `5181eca` the scripted 500-row page took **17.62 ms** and
-**24.54 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
+At `6c300d3` the scripted 500-row page took **21.45 ms** and
+**24.63 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **20 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement, the record filter, and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4120,13 +4121,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `5181eca` was measured on 2026-12-17.
+Goose Surf `6c300d3` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 9.2 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 16.4 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.10 | 19.72 ms | 6.76 ms | 29.80 MiB |
+| Goose Surf | 179 | 60.07 | 18.49 ms | 4.43 ms | 29.79 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4162,16 +4163,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `5181eca` includes the engine, native host,
+for each browser. Goose Surf `6c300d3` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.79 | 280.23 | 272.49 |
+| Browser runtime | 13.80 | 280.23 | 272.49 |
 | With libraries linked to the executables | 32.93 | 298.49 | 275.45 |
-| With service libraries too | 104.41 | 298.49 | 275.45 |
+| With service libraries too | 104.42 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

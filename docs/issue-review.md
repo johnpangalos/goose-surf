@@ -1053,7 +1053,7 @@ This external app is outside the bundled tests.
 
 ## Computed colors and gradient pixels
 
-At [`5181eca`](https://github.com/mewhhaha/goose-surf/commit/5181ecac551bc909711639b1999df11f4ec4647a),
+At [`6c300d3`](https://github.com/mewhhaha/goose-surf/commit/6c300d3246217e46ed349ace875c5a60425d67a6),
 both hosts passed **139 of 143** [color and gradient files](color-checks.tsv).
 Every previous native pass held. The Chromium column counts passes against
 the same WPT assertions and reference images. A direct pixel comparison
@@ -1103,9 +1103,21 @@ calculated lengths before dividing by the gradient radius. This also fixes
   Goose paints `#00ffd3`. Chromium's equivalent `color-mix()` agrees, but its
   gradient paints `#ffd300`. This remains visible in the Chromium run of
   `gradientInterpolation`.
-- An extra probe with `linear-gradient(to right in srgb, rgb(none 255 none) 60%, yellow)`
-  also differs before the first stop. At the center Goose paints `#00ff00`
-  and Chromium paints `#d4ff00`. This probe is outside the 143 WPT files.
+
+### Missing channels at gradient edges
+
+The [edge comparison](../tools/compare-gradients.mjs) draws **48 rows**.
+It pairs an implied endpoint with the same color explicitly repeated.
+The inputs cover RGB channels, Oklab, HSL hue and alpha at three positions
+on both ends of a gradient. At `5181eca`, 28 rows matched Chromium within
+one byte per channel. At `6c300d3`, **all 48** did. The tool reports raw
+channel differences, including rounding.
+
+For example, with `linear-gradient(to right in srgb, rgb(none 255 none) 60%, yellow)`
+the old build painted green until the 60% stop. Chromium blends in the
+missing red channel before reaching that stop. At the center Goose now
+paints `#d5ff00` and Chromium paints `#d4ff00`. Explicitly repeating the
+first color keeps that area green in both browsers.
 
 ### Measuring gradient rendering
 
@@ -1116,7 +1128,7 @@ paint, PNG encoding and the protocol reply. The baseline was an intermediate
 build with correct hue direction but without row and column reuse. Both
 builds produced identical pixels on all five inputs.
 
-| Gradient | Before reuse | Final build |
+| Gradient | Before reuse | `5181eca` |
 | --- | ---: | ---: |
 | Horizontal HSL, longer arc | 69.68 ms | 26.73 ms |
 | Vertical Oklab | 74.60 ms | 30.39 ms |
@@ -1129,10 +1141,16 @@ temporary storage. A longer-term option for diagonal gradients is to cache
 equal projected distances. This would require more bookkeeping and could
 change hard stops if distances were rounded. The potential gain is unmeasured.
 
-Both hosts passed 348 feature checks. The Node screen run passed 2,765 of
-2,808, keeping every prior pass. The only change was the order-sensitive
-canvas font cache test. All 31 layout suites and 618 retained frames passed.
-The native print run matched all 15 page pairs and the expected mismatch.
+Both hosts passed 349 feature checks. All 31 layout suites and 618
+retained frames passed. Native print matched 15 page pairs and the
+expected mismatch.
+
+Node passed 2,764 of 2,808 screen files, exactly matching `0962493`.
+The previous run at `5181eca` passed 2,765. The only difference was
+[the font cache case](../ROADMAP.md#canvas-text-and-the-font-cache).
+On cold runs, both native builds, the latest Node host and Chromium
+failed it. Loading the font on the preceding page made it pass in all
+four configurations. We kept the cold failure in the screen count.
 
 Use the [pinned setup](../ROADMAP.md#animation-checks). The profiler accepts
 two runtime directories and optional local HTML files. It exits unsuccessfully
@@ -1140,6 +1158,7 @@ on pixel changes. The Chromium comparison reports raw differences as JSON lines.
 
 ```sh
 node tools/compare-gradients.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM" out
+node tools/compare-gradients.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM" out --edges
 node tools/profile-paint.mjs "$BASELINE_RUNTIME" out
 tail -n +2 docs/color-checks.tsv | cut -f1 | python3 -c \
   'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/colors.json
