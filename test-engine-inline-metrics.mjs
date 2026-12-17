@@ -32,8 +32,29 @@ for (const size of [13.33333, 13.51, 16.7]) {
   cases.push([`fractional font size ${size}px`, `<!doctype html>
     <style>input, div {display:block; font-size:${size}px; border:0; padding:0}</style>${rows.join('')}`]);
 }
+// Moving an inline edge by one layout unit can change the next span's
+// width without changing any painted pixels. Compare every adjacent pair
+// with the same fonts in both engines, including unstyled boundaries.
+for (const font of ['serif', 'Arial', '"Liberation Mono"']) {
+  const page = rows => `<!doctype html><style>
+    body {margin:0; font:16px/22px ${font}}
+    div {width:max-content}
+  </style>${rows.join('')}`;
+  for (const style of ['font-weight:bold', 'font-style:italic', 'color:red', 'font-family:Arial', 'font-size:17px']) {
+    const prefixes = ['Test passes if there is a filled green square and ', 'A ', 'A', 'To',
+      'Then ', 'mg ', '...', 'W ', 'four ', 'test ', 'xx ', 'ff', 'ii'];
+    cases.push([`text runs ${font} ${style}`, page(prefixes.map(text =>
+      `<div data-run>${text}<span style="${style}">no red</span><span>!</span></div>`))]);
+  }
+  for (const style of ['', 'color:red', 'font-weight:bold', 'font-style:italic']) {
+    const parts = ['I', 'A', 'T', 'lo', 'x', 'ii', 'xy', 'ri', 'fi', 'V', 'o', 'iii', 'ff'];
+    cases.push([`adjacent runs ${font} ${style}`, page(parts.map(text =>
+      `<div data-run>${text}<span style="${style}">${text}</span><span>${text}</span><span>!</span></div>`))]);
+  }
+}
 const measure = `Array.from(document.querySelectorAll('input,div,span'), el => {
   const box = el.getBoundingClientRect();
+  if (el.closest('[data-run]')) return [box.x,box.width,box.top,box.height];
   return [box.top,box.height];
 })`;
 const failures = [];

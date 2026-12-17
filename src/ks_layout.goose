@@ -2518,9 +2518,9 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 else { seg += it.w; tail += it.w; }
                 continue;
             }
-            // Match line placement at isolated markers and changes in font size.
             if (it.k == IT_OPEN || it.k == IT_CLOSE) &&
-                    (lb_mst(es, es.boxes[it.box]) >= 0 || font_size_boundary(es, it.box)) {
+                    (lb_mst(es, es.boxes[it.box]) >= 0 || font_size_boundary(es, it.box) ||
+                     text_edge(es, i, mark, es.items.len)) {
                 seg = up64(seg);
                 line = up64(line);
             }
@@ -4855,7 +4855,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if it.k == IT_WBR { i += 1; if it.wrap && content { bp = i; } continue; }
             if it.k == IT_OPEN || it.k == IT_CLOSE {
                 has_open = true;
-                x = inline_edge_x(es, it.box, x, it.w);
+                x = inline_box_x(es, i, p, end, x);
             }
             if it.k == IT_OPEN && it.w == 0.0 && bp == i {
                 var peek = i + 1;
@@ -5027,7 +5027,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             lw = indent;
             for j in p..e {
                 let k = es.items[j].k;
-                if k == IT_OPEN || k == IT_CLOSE { lw = inline_edge_x(es, es.items[j].box, lw, es.items[j].w); }
+                if k == IT_OPEN || k == IT_CLOSE { lw = inline_box_x(es, j, p, e, lw); }
                 if k != IT_ABS && k != 0 && k != IT_FLOAT && k != IT_BR { lw += es.items[j].w; }
             }
         }
@@ -5382,22 +5382,29 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 es.opens[j].x = lx;
                 es.opens[j].cont = true;
             }
+            // Adjacent inline boxes take whole layout units. Keep the
+            // fractional glyph origin across transparent boundaries so
+            // splitting the same text into spans does not move its ink.
+            var rounding = 0.0;
             for j in p..e {
                 let it = es.items[j];
-                if it.k == IT_OPEN {
+                if it.k == IT_OPEN || it.k == IT_CLOSE {
+                    let logical = inline_box_x(es, j, p, e, cx + rounding);
                     cx = inline_edge_x(es, it.box, cx, it.w);
+                    rounding = logical - cx;
+                }
+                if it.k == IT_OPEN {
                     let s2 = inl_position(es, it.box, shift, line_a, line_d, groups[..], group_cursor);
-                    es.opens.push(OpenI { box: it.box, x: cx + bx_ml(es, it.box), shift: s2 });
+                    es.opens.push(OpenI { box: it.box, x: cx + rounding + bx_ml(es, it.box), shift: s2 });
                     shift = s2;
                     cx += it.w;
                 }
                 else if it.k == IT_CLOSE {
-                    cx = inline_edge_x(es, it.box, cx, it.w);
                     cx += it.w;
                     if es.opens.len > om {
                         let o = es.opens[es.opens.len - 1];
                         es.opens.resize(es.opens.len - 1);
-                        inline_frag(es, o.box, x0 + o.x, x0 + cx - bx_mr(es, it.box), y0 + base + o.shift, o.cont, false);
+                        inline_frag(es, o.box, x0 + o.x, x0 + cx + rounding - bx_mr(es, it.box), y0 + base + o.shift, o.cont, false);
                         shift = 0.0;
                         if es.opens.len > om { shift = es.opens[es.opens.len - 1].shift; }
                     }
@@ -5445,7 +5452,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     place_leaf(es, it, cx, shift, ln);
                 }
             }
-            for j in om..es.opens.len { let o = es.opens[j]; inline_frag(es, o.box, x0 + o.x, x0 + cx, y0 + base + o.shift, o.cont, true); }
+            for j in om..es.opens.len { let o = es.opens[j]; inline_frag(es, o.box, x0 + o.x, x0 + cx + rounding, y0 + base + o.shift, o.cont, true); }
         }
         // Preserve the fragment width for ranges, inline backgrounds
         // and selection. Only the part beyond the aligned line hangs.
@@ -6082,6 +6089,18 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
 }
 // Text takes whole 64ths of a pixel.
 fn up64(x: f64) -> f64 { return ceil(x * 64.0 - 0.001) / 64.0; }
+// Only a text run contributes a fractional glyph advance. An
+// otherwise empty wrapper around an atomic inline adds no advance.
+fn text_edge(es: const Es&, i: i64, first: i64, end: i64) -> bool {
+    let child = if es.items[i].k == IT_OPEN { i + 1 } else { i - 1 };
+    if child < first || child >= end { return false; }
+    let kind = es.items[child].k;
+    return kind == IT_WORD || kind == IT_SPACE;
+}
+fn inline_box_x(es: const Es&, i: i64, first: i64, end: i64, x: f64) -> f64 {
+    if text_edge(es, i, first, end) { return up64(x); }
+    return inline_edge_x(es, es.items[i].box, x, es.items[i].w);
+}
 fn font_size_boundary(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     return !x.anon && x.parent >= 0 && s_fs(es, x.st) != s_fs(es, es.boxes[x.parent].st);
