@@ -1544,6 +1544,13 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         if id == X_GRID_TEMPLATE_COLUMNS || id == X_GRID_TEMPLATE_ROWS {
             var ok = true;
             var tracks: i64 = 0;
+            var auto_repeat = -1;
+            for k in m..m + n {
+                if track_is_auto_repeat(es, es.vt[k]) {
+                    if auto_repeat >= 0 { return; }
+                    auto_repeat = k;
+                }
+            }
             var sub = false;
             var j = m;
             while j < m + n {
@@ -1561,8 +1568,13 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
                         if j != m { ok = false; break; }
                         sub = true; j += 1; continue;
                     }
-                    if sub || !(tj.s == W_AUTO || tj.s == W_MIN_CONTENT || tj.s == W_MAX_CONTENT) { ok = false; break; }
+                    if sub || auto_repeat >= 0 || !(tj.s == W_AUTO || tj.s == W_MIN_CONTENT || tj.s == W_MAX_CONTENT) { ok = false; break; }
                     tracks += 1; j += 1; continue;
+                }
+                if auto_repeat >= 0 && j != auto_repeat && !sub {
+                    if tj.t == VT_FUNC && str_eq_ascii(es, tj.s, "repeat") {
+                        if !grid_fixed_repeat(es, tj) { return; }
+                    } else if !grid_fixed_track(es, tj) { return; }
                 }
                 if tj.t == VT_DIM {
                     if sub || tj.a < 0.0 { ok = false; break; }
@@ -1680,6 +1692,45 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
     if ins == W_FLEX || ins == W_GRID || ins == W_GRID_LANES || ins == W_TABLE || ins == W_FLOW_ROOT { return ins; }
     return W_BLOCK;
 }
+fn track_is_auto_repeat(es: const Es&, t: VTok) -> bool {
+    if t.t != VT_FUNC || !str_eq_ascii(es, t.s, "repeat") { return false; }
+    var p = t.lo;
+    while p < t.hi && is_css_space(es.units[p] as i64) { p += 1; }
+    return p < t.hi && (es.units[p] as i64 == 'a' || es.units[p] as i64 == 'A');
+}
+fn grid_fraction(es: const Es&, t: VTok) -> bool {
+    return t.t == VT_DIM && t.hi - t.lo > 2 && (es.units[t.hi - 2] as i64 | 32) == 'f' && (es.units[t.hi - 1] as i64 | 32) == 'r';
+}
+// Outside an auto-repeat the other tracks must be fixed sizes. A
+// minmax() track is fixed if either of its bounds is a length or percent.
+fn grid_fixed_bound(es: const Es&, t: VTok) -> bool {
+    if t.t == VT_NUM { return t.a == 0.0; }
+    if t.t == VT_FUNC { return css_is_math(es, t.s); }
+    return t.t == VT_DIM && !grid_fraction(es, t);
+}
+fn grid_fixed_track(es: Es&, t: VTok) -> bool {
+    if t.t != VT_FUNC || !str_eq_ascii(es, t.s, "minmax") { return grid_fixed_bound(es, t); }
+    let at = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let ok = es.vt.len == at + 3 && (grid_fixed_bound(es, es.vt[at]) || grid_fixed_bound(es, es.vt[at+2]));
+    es.vt.resize(at);
+    return ok;
+}
+fn grid_fixed_repeat(es: Es&, t: VTok) -> bool {
+    let at = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    var ok = true;
+    var names = false;
+    for i in at+2..es.vt.len {
+        let v = es.vt[i];
+        if v.t == VT_CHAR && v.s == '[' { names = true; }
+        else if v.t == VT_CHAR && v.s == ']' { names = false; }
+        else if !names && !grid_fixed_track(es, v) { ok = false; break; }
+    }
+    es.vt.resize(at);
+    return ok;
+}
+
 fn css_display_ok(es: const Es&, t: VTok) -> bool {
     if t.t != VT_IDENT { return false; }
     let s = t.s;

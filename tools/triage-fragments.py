@@ -21,6 +21,22 @@ def edges(rect):
     return [floor(v + 0.5) for v in (x, y, x + w, y + h)]
 
 
+def offset(page):
+    """Signed Goose minus Chromium changes at the first differing rounded box."""
+    box = page["firstRoundedBox"]
+    if not box:
+        return "fragments" if page["firstRoundedFragment"] else "boxes-match"
+    a, b = box["goose"], box["chromium"]
+    if not a or not b or (a["tag"], a["id"]) != (b["tag"], b["id"]):
+        return "box-order"
+    # Subtract rounded edges, as a fractional translation alone can change
+    # the number of pixel columns occupied by an otherwise identical box.
+    x, y, right, bottom = edges(a["rect"])
+    u, v, end, lower = edges(b["rect"])
+    changes = x - u, y - v, (right - x) - (end - u), (bottom - y) - (lower - v)
+    return "_".join(f"{name}{value:+d}" for name, value in zip("xywh", changes) if value)
+
+
 def group(row):
     # A missing box shifts every later index. Stop before comparing two
     # unrelated elements, even if they happen to have the same size.
@@ -72,6 +88,8 @@ def main():
     parser.add_argument("--before", type=Path, help="check the entire run for losses before filtering")
     parser.add_argument("--wpt", type=Path, help="group only non-passes from the same WPT selection")
     parser.add_argument("--out", type=Path, help="write each group as a JSON list for compare-reftests.mjs")
+    parser.add_argument("--offsets", action="store_true",
+                        help="group by first rounded box changes on test and reference pages, in pixels")
     args = parser.parse_args()
     settings, rows = load(args.run)
     wpt = json.loads(args.wpt.read_text()) if args.wpt else None
@@ -97,7 +115,11 @@ def main():
     groups = defaultdict(list)
     for path in checked:
         if wpt is None or wpt[path]["actual"] != "PASS":
-            groups[group(rows[path])].append(path)
+            row = rows[path]
+            key = group(row)
+            if args.offsets and (row["test"]["firstRoundedBox"] or row["ref"]["firstRoundedBox"]):
+                key = f'{offset(row["test"])}__ref-{offset(row["ref"])}'
+            groups[key].append(path)
     for key, paths in sorted(groups.items(), key=lambda item: (-len(item[1]), item[0])):
         print(f"{len(paths):4} {key:22} {paths[0]}")
     if args.out:

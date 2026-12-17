@@ -1116,6 +1116,7 @@ const mixed = (prop, a, b, p) => {
     if (a === '-Infinitypx') return '-3.35544e+07px';
     return a;
   }
+  if (prop === 'fit-tolerance') return mixUnitToken(a, b, p, true);
   // Anchor distances depend on the current containing block and tree
   // scope. Keep both queries live until layout resolves the length.
   if ((a.includes('anchor(') || b.includes('anchor(') || a.includes('anchor-size(') || b.includes('anchor-size(')) &&

@@ -781,14 +781,14 @@ struct GTrack {
     mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0,
     fit: f64 = -1.0, gb: f64 = 0.0, afit: bool = false, gone: bool = false, grow: bool = false, on: bool = false, plan: f64 = 0.0, inc: f64 = 0.0,
 }
-struct GItem { projected_line: f64 = -1.0, known_h: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, fit_baseline: bool = false, cbase_row: bool = false, cbase_col: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
+struct GItem { projected_line: f64 = -1.0, known_h: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lane_axis: u8 = 0, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, fit_baseline: bool = false, cbase_row: bool = false, cbase_col: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
 // A grid with its parent's tracks: how many columns and rows of it (0: its own), where they
 // start, the parent's names of them (es.gn from n0 up to n1), and the sizes, in es.sub_at, or -1.
 struct SubGrid { projected: i64 = -1, cross: bool = false, back_c: bool = false, back_r: bool = false, cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1, cgap: f64 = 0.0, rgap: f64 = 0.0 }
 struct GName { col: bool, line: i64, name: i64, area: bool = false }
 struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 // A laid out grid's tracks: their sizes in es.gsz from `at` (rows from `rat`).
-struct GInfo { lane_breaks: bool = false, at: i64, rat: i64, row_pos: i64 = -1, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
+struct GInfo { lane_breaks: bool = false, fill_x: bool = false, fill_y: bool = false, reverse_x: bool = false, reverse_y: bool = false, at: i64, rat: i64, row_pos: i64 = -1, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
 // A fallback is committed only at the rendering boundary, never by
 // reading geometry from an intermediate style in the same frame.
 struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64 }

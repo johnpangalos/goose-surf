@@ -1100,6 +1100,18 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if p.kind == BX_GRID {
         let how = if block_axis { self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS) }
                   else { self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) };
+        // A reversed stack starts at the far edge. Across tracks only
+        // normal and flow-relative alignment follow the reversed origin.
+        let grid = bx_grid(es, b);
+        if grid >= 0 {
+            let info = es.ginfo[grid];
+            let reversed = if block_axis { info.reverse_y } else { info.reverse_x };
+            if reversed {
+                let fill = if block_axis { info.fill_y } else { info.fill_x };
+                let aligned = if fill || how == W_NORMAL { W_END } else { lane_align(how, true) };
+                return at, size, align_share(aligned, back, own);
+            }
+        }
         return at, size, align_share(how, back, own);
     }
     if flex_is_row(es, b) != block_axis {

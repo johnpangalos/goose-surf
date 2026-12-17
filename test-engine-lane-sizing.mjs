@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { capturePairs, pixelDiff } from './tools/compare-layout.mjs';
+
+// A wide automatic item contributes to every possible run of tracks.
+// An item tied to a line contributes only at that position.
+const cases = [];
+for (const axis of ['column', 'row']) {
+  const size = axis === 'column' ? 'width' : 'height';
+  const cross = axis === 'column' ? 'height' : 'width';
+  for (const gap of [0, 3]) {
+    for (const span of [1, 2, 3]) {
+      for (const start of ['auto', '2']) {
+        const label = [axis, gap, span, start].join('/');
+        cases.push([label, `<!doctype html><style>
+          body {margin:0}
+          main {
+            display:inline-grid-lanes; vertical-align:top; grid-template-${axis}s:repeat(4, auto);
+            ${size}:min-content; gap:${gap}px; fit-tolerance:0; background:#ccc
+          }
+          i {background:blue; ${size}:12px; ${cross}:12px}
+          aside {
+            grid-${axis}:${start} / span ${span}; background:orange;
+            ${size}:${24 * span + gap * (span - 1)}px; ${cross}:12px
+          }
+        </style><main><i></i><i></i><i></i><i></i><aside></aside></main>`]);
+      }
+    }
+  }
+  for (const invalid of ['auto repeat(auto-fill, auto)', 'repeat(auto-fit, 12px) repeat(2, 1fr)']) {
+    cases.push([axis + '/' + invalid, `<!doctype html><style>
+      body {margin:0}
+      main {
+        display:grid-lanes; grid-template-${axis}s:24px 48px;
+        grid-template-${axis}s:${invalid}; width:120px; height:120px
+      }
+      i {background:green; ${cross}:12px}
+    </style><main><i></i><i></i></main>`]);
+  }
+}
+
+// Static positions follow the reversed stack edge. Across tracks,
+// logical start and flex-start can select opposite sides of the box.
+for (const axis of ['column', 'row']) {
+  for (const dir of ['ltr', 'rtl']) {
+    for (const reverse of ['track-reverse', 'fill-reverse', 'track-reverse fill-reverse']) {
+      for (const align of ['normal', 'start', 'end', 'center', 'flex-start', 'flex-end', 'stretch']) {
+        const label = [axis, dir, reverse, align].join('/');
+        cases.push([label, `<!doctype html><style>
+          body {margin:0}
+          main {
+            display:grid-lanes; position:relative; width:150px; height:120px;
+            grid-lanes-direction:${axis} ${reverse}; grid-template-${axis}s:40px 60px;
+            direction:${dir}; gap:10px; background:#ccc
+          }
+          i {background:blue; width:20px; height:20px}
+          aside {position:absolute; place-self:${align}; background:orange; width:14px; height:16px}
+        </style><main><i></i><i></i><aside></aside></main>`]);
+      }
+    }
+  }
+}
+
+const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
+  const r = el.getBoundingClientRect();
+  return [r.x, r.y, r.width, r.height];
+})`;
+const failures = [];
+let pixels = 0;
+for await (const {label, got, want, actual, expected} of
+    capturePairs(cases, {width:180, height:180}, geometry, process.env.RUNTIME, {experimental:true})) {
+  const diff = pixelDiff(actual, expected, 180);
+  pixels += diff.differentPixels;
+  try {
+    assert.deepEqual(got, want, label);
+    assert.equal(diff.differentPixels, 0, label + ' ' + JSON.stringify(diff));
+  } catch (error) { failures.push(error); }
+}
+console.log(`${cases.length - failures.length}/${cases.length} lane layouts match experimental Chromium, ${pixels} pixels differ`);
+if (failures.length) throw new AggregateError(failures, 'Grid Lanes layouts differ from Chromium');

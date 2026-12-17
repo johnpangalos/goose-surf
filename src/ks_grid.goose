@@ -13,7 +13,7 @@ fn raw_breadth(es: Es&, t: VTok, fs: f64, avail: f64) -> i64, f64 {
         if t.s == W_MAX_CONTENT { return GK_MAX, 0.0; }
         return GK_AUTO, 0.0;
     }
-    if t.t == VT_DIM && t.hi - t.lo > 2 && es.units[t.hi - 2] as i64 == 'f' && es.units[t.hi - 1] as i64 == 'r' { return GK_FR, t.a; }
+    if grid_fraction(es, t) { return GK_FR, t.a; }
     if t.t == VT_DIM && t.s == U_PCT { if avail < 0.0 { return GK_AUTO, 0.0; } return GK_PX, t.a * avail / 100.0; }
     if t.t == VT_DIM { return GK_PX, css_abs_px(es, t.a, t.s, fs); }
     if t.t == VT_NUM { return GK_PX, t.a; }
@@ -39,12 +39,6 @@ fn track_new(k: i64, v: f64) -> GTrack {
     var g = GTrack { mink: k, minv: v, maxk: k, maxv: v };
     if k == GK_FR { g.mink = GK_AUTO; g.minv = 0.0; }
     return g;
-}
-fn track_is_auto_repeat(es: const Es&, t: VTok) -> bool {
-    if t.t != VT_FUNC || !str_eq_ascii(es, t.s, "repeat") { return false; }
-    var p = t.lo;
-    while p < t.hi && is_css_space(es.units[p] as i64) { p += 1; }
-    return p < t.hi && (es.units[p] as i64 == 'a' || es.units[p] as i64 == 'A');
 }
 // A name repeat in a subgrid fills the available *lines*, including
 // the two outside edges. Fixed name lists on either side take priority.
@@ -251,9 +245,8 @@ fn lane_span(es: const Es&, first: i64, count: i64, span: i64, lo: f64, hi: f64)
 recursive fn lane_contribution(es: Es&, b: i64, rows: bool, gap: f64, size: f64) -> LaneSizes {
     var sizes = LaneSizes {};
     let prop = if rows { X_GRID_TEMPLATE_ROWS } else { X_GRID_TEMPLATE_COLUMNS };
-    // Only repeated patterns need a contribution shared across lanes.
-    // A standalone track already gets the item's actual min/max sizes
-    // during normal sizing, including the container's width constraint.
+    // Estimate a repetition count first. The final track sizes will
+    // use each span's contributions at the available positions.
     let v = sv(es, es.boxes[b].st, prop);
     if v.k != CV_STR || !s_says(es, es.boxes[b].st, prop, "repeat(") { return sizes; }
     let first = es.gt.len;
@@ -313,7 +306,7 @@ recursive fn lane_contribution(es: Es&, b: i64, rows: bool, gap: f64, size: f64)
     return sizes;
 }
 // The repetitions of grid b's template along an axis, `size` long or -1.
-fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64, sizes: LaneSizes) -> i64 {
+recursive fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64, lanes: bool) -> i64 {
     let st = es.boxes[b].st;
     var p = X_GRID_TEMPLATE_COLUMNS;
     if rows { p = X_GRID_TEMPLATE_ROWS; }
@@ -352,11 +345,15 @@ fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64, sizes:
         if mx >= 0.0 { room = max(0.0, max(mx, mn) - e); }
         else if mn >= 0.0 { room = max(0.0, mn - e); fill = true; }
     }
-    return track_autos(es, s.start, s.start + s.len, track_font(es, st), size, gap, room, fill, sizes);
+    var sizes = LaneSizes {};
+    if lanes { sizes = lane_contribution(es, b, rows, gap, size); }
+    // Resolve percentage tracks against the minimum used for filling.
+    let basis = if lanes && fill { room } else { size };
+    return track_autos(es, s.start, s.start + s.len, track_font(es, st), basis, gap, room, fill, sizes);
 }
 // All the tracks of an axis: `before` implicit ones, the template's, and as
 // many after them as it takes to make n.
-fn grid_tracks(es: Es&, b: i64, rows: bool, size: f64, autos: i64, before: i64, n: i64, sizes: LaneSizes) {
+fn grid_tracks(es: Es&, b: i64, rows: bool, size: f64, autos: i64, before: i64, n: i64) {
     let st = es.boxes[b].st;
     var p = X_GRID_TEMPLATE_COLUMNS;
     var q = X_GRID_AUTO_COLUMNS;
@@ -366,17 +363,7 @@ fn grid_tracks(es: Es&, b: i64, rows: bool, size: f64, autos: i64, before: i64, 
     if m == 0 { es.gt.push(track_new(GK_AUTO, 0.0)); m = 1; }
     // the pattern is kept at the start for now
     for i in before { let g = es.gt[g0 + (m - 1 - (before - 1 - i) % m)]; es.gt.push(g); }
-    let first = es.gt.len;
     let _t = track_prop(es, st, p, size, autos);
-    if sizes.hi > 0.0 {
-        for i in first..es.gt.len {
-            let t = es.gt[i];
-            if t.mink != GK_PX && t.maxk != GK_PX && t.maxk != GK_FR {
-                es.gt[i].mink = GK_PX;
-                es.gt[i].minv = lane_breadth(t, sizes);
-            }
-        }
-    }
     var k: i64 = 0;
     while es.gt.len - g0 - m < n { let g = es.gt[g0 + k % m]; es.gt.push(g); k += 1; }
     for i in n { es.gt[g0 + i] = es.gt[g0 + m + i]; }
@@ -588,6 +575,7 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
             if best == 0.0 { break; }
         }
         es.gi[i].locked = pos >= 0;
+        if pos < 0 { es.gi[i].lane_axis = if rows { 2 } else { 1 }; }
         if best == GT_INF { continue; }
         if rows { es.gi[i].r = start; es.gi[i].c = best as! i64; }
         else { es.gi[i].c = start; es.gi[i].r = best as! i64; }
@@ -599,7 +587,7 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
 // A grid laid out on es.gt (columns, then rows) and es.gi, with the lines'
 // names in es.gn: how many columns and rows, how many of them come before the
 // explicit ones and how many those are, and the repetitions in the template.
-struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {}, row_sizes: LaneSizes = LaneSizes {}, dense: bool = false, fill_x: bool = false, fill_y: bool = false, stack_rows: bool = false, stack_cols: bool = false, reverse_x: bool = false, reverse_y: bool = false }
+struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {}, dense: bool = false, fill_x: bool = false, fill_y: bool = false, stack_rows: bool = false, stack_cols: bool = false, reverse_x: bool = false, reverse_y: bool = false }
 recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64, empty: bool = false) -> GridS {
     let st = es.boxes[b].st;
     var s = GridS { owner: b, t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
@@ -608,13 +596,8 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
     if bx_sub(es, b) >= 0 { sg = es.subs[bx_sub(es, b)]; }
     let display = s_kw(es, st, X_DISPLAY);
     let lanes = !empty && (display == W_GRID_LANES || display == W_INLINE_GRID_LANES);
-    var col_sizes = LaneSizes {};
-    if lanes {
-        col_sizes = lane_contribution(es, b, false, cgap, cw);
-        s.row_sizes = lane_contribution(es, b, true, rgap, ch);
-    }
-    s.ac = if sg.cs > 0 { sg.cs + 1 } else { grid_autos(es, b, false, cw, cgap, cbh, col_sizes) };
-    s.ar = if sg.rs > 0 { sg.rs + 1 } else { grid_autos(es, b, true, ch, rgap, cbh, s.row_sizes) };
+    s.ac = if sg.cs > 0 { sg.cs + 1 } else { grid_autos(es, b, false, cw, cgap, cbh, lanes) };
+    s.ar = if sg.rs > 0 { sg.rs + 1 } else { grid_autos(es, b, true, ch, rgap, cbh, lanes) };
     s.sub = sg;
     // the parent's lines have the names it gives them here too
     let gn_end = min(sg.n1, es.gn.len);
@@ -815,8 +798,8 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
     }
     s.nc = nc;
     s.nr = nr;
-    grid_tracks(es, b, false, cw, s.ac, s.oc, nc, col_sizes);
-    grid_tracks(es, b, true, ch, s.ar, s.orw, nr, s.row_sizes);
+    grid_tracks(es, b, false, cw, s.ac, s.oc, nc);
+    grid_tracks(es, b, true, ch, s.ar, s.orw, nr);
     // auto-fit tracks with nothing in them collapse
     for i in nc { if es.gt[s.t0 + i].afit { var used = false; for j in gm..es.gi.len { let g = es.gi[j]; if i >= g.c && i < g.c + g.cs { used = true; } } if !used { track_collapse(es, s.t0 + i); } } }
     for i in nr { if es.gt[s.t0 + nc + i].afit { var used = false; for j in gm..es.gi.len { let g = es.gi[j]; if i >= g.r && i < g.r + g.rs { used = true; } } if !used { track_collapse(es, s.t0 + nc + i); } } }
@@ -1184,7 +1167,7 @@ fn track_takes(t: GTrack, step: i64, mode: i64) -> bool {
 }
 // One step of making room for the items of a span (0: any that cross a
 // flexible track, which alone grow).
-fn track_spread(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, gap: f64, span: i64, step: i64, mode: i64) {
+fn track_spread(es: Es&, t0: i64, n: i64, gm: i64, end: i64, rows: bool, gap: f64, span: i64, step: i64, mode: i64) {
     for k in t0..t0 + n { es.gt[k].plan = -1.0; }
     for i in gm..es.gi.len {
         let g = es.gi[i];
@@ -1192,97 +1175,18 @@ fn track_spread(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, gap: f64, span: i
         var at = t0 + g.c;
         var sp = g.cs;
         if rows { at = t0 + g.r; sp = g.rs; }
-        var flexes = false;
-        for k in at..at + sp { if es.gt[k].maxk == GK_FR { flexes = true; } }
-        if span > 0 { if sp != span || flexes { continue; } }
-        else if !flexes { continue; }
-        var want = g.hi;
-        if step == 1 { want = g.mn; if mode != 0 { want = max(g.mn, min(g.lo, g.cap)); } }
-        else if step == 2 || step == 4 { want = g.lo; }
-        else if step == 3 && mode == 2 { want = max(g.mn, min(g.hi, g.cap)); }
-        var space = want - gap * ((sp - 1) as f64);
-        var live: i64 = 0;
-        var flex = 0.0;
-        for k in at..at + sp {
-            let t = es.gt[k];
-            if step < 4 || t.limit >= GT_INF { space -= t.base; } else { space -= t.limit; }
-            es.gt[k].inc = 0.0;
-            let on = track_takes(t, step, mode) && (span > 0 || t.maxk == GK_FR);
-            es.gt[k].on = on;
-            if on { live += 1; es.gt[k].plan = max(t.plan, 0.0); flex += t.maxv; }
+        if span > 0 && sp != span { continue; }
+        let last = if i < end { at + 1 } else { t0 + n - sp + 1 };
+        for pos in at..last {
+            var flexes = false;
+            var gone = false;
+            for k in pos..pos + sp {
+                if es.gt[k].maxk == GK_FR { flexes = true; }
+                if es.gt[k].gone { gone = true; }
+            }
+            if (i >= end && gone) || (span == 0) != flexes { continue; }
+            track_spread_at(es, g, pos, sp, gap, span, step, mode);
         }
-        if live == 0 || space <= 0.0 { continue; }
-        if span == 0 {
-            for k in at..at + sp {
-                if !es.gt[k].on { continue; }
-                var share = space / (live as f64);
-                if flex > 0.0 { share = space * es.gt[k].maxv / flex; }
-                es.gt[k].inc = share;
-            }
-        }
-        else if step < 4 {
-            // up to the limits, then beyond them
-            for round in sp + 1 {
-                var open: i64 = 0;
-                for k in at..at + sp { let t = es.gt[k]; if t.on && t.base + t.inc < t.limit - 0.0001 { open += 1; } }
-                if open == 0 || space <= 0.0001 { break; }
-                let each = space / (open as f64);
-                for k in at..at + sp {
-                    let t = es.gt[k];
-                    if !t.on || t.base + t.inc >= t.limit - 0.0001 { continue; }
-                    let d = min(each, t.limit - t.base - t.inc);
-                    es.gt[k].inc += d;
-                    space -= d;
-                }
-            }
-            // CSS Grid 2 §12.5.1: distribute remaining space up to limits on non-affected tracks.
-            if space > 0.0001 {
-                for round in sp + 1 {
-                    var open: i64 = 0;
-                    for k in at..at + sp {
-                        let t = es.gt[k];
-                        if !t.on && t.mink == GK_PX && t.fit < 0.0 && track_beyond(t, step) && t.base + t.inc < t.limit - 0.0001 { open += 1; }
-                    }
-                    if open == 0 || space <= 0.0001 { break; }
-                    let each = space / (open as f64);
-                    for k in at..at + sp {
-                        let t = es.gt[k];
-                        if t.on || t.mink != GK_PX || t.fit >= 0.0 || !track_beyond(t, step) || t.base + t.inc >= t.limit - 0.0001 { continue; }
-                        let d = min(each, t.limit - t.base - t.inc);
-                        es.gt[k].inc += d;
-                        space -= d;
-                    }
-                }
-            }
-            if space > 0.0001 {
-                var over: i64 = 0;
-                for k in at..at + sp { let t = es.gt[k]; if t.on && track_beyond(t, step) { over += 1; } }
-                let all = over == 0;
-                if all { over = live; }
-                for k in at..at + sp { let t = es.gt[k]; if t.on && (all || track_beyond(t, step)) { es.gt[k].inc += space / (over as f64); } }
-            }
-        }
-        else {
-            for round in sp + 1 {
-                var open: i64 = 0;
-                for k in at..at + sp { let t = es.gt[k]; if t.on && track_room(t) > t.inc + 0.0001 { open += 1; } }
-                if open == 0 || space <= 0.0001 { break; }
-                let each = space / (open as f64);
-                for k in at..at + sp {
-                    let t = es.gt[k];
-                    if !t.on || track_room(t) <= t.inc + 0.0001 { continue; }
-                    let d = min(each, track_room(t) - t.inc);
-                    es.gt[k].inc += d;
-                    space -= d;
-                }
-            }
-            if space > 0.0001 {
-                var over: i64 = 0;
-                for k in at..at + sp { let t = es.gt[k]; if t.on && t.fit < 0.0 { over += 1; } }
-                if over > 0 { for k in at..at + sp { let t = es.gt[k]; if t.on && t.fit < 0.0 { es.gt[k].inc += space / (over as f64); } } }
-            }
-        }
-        for k in at..at + sp { let t = es.gt[k]; if t.on || t.inc > 0.0 { es.gt[k].plan = max(t.plan, t.inc); } }
     }
     for k in t0..t0 + n {
         let t = es.gt[k];
@@ -1291,6 +1195,95 @@ fn track_spread(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, gap: f64, span: i
         else if t.limit >= GT_INF { es.gt[k].limit = t.base + t.plan; es.gt[k].grow = step == 4; }
         else { es.gt[k].limit = t.limit + t.plan; }
     }
+}
+fn track_spread_at(es: Es&, g: GItem, at: i64, sp: i64, gap: f64, span: i64, step: i64, mode: i64) {
+    var want = g.hi;
+    if step == 1 { want = g.mn; if mode != 0 { want = max(g.mn, min(g.lo, g.cap)); } }
+    else if step == 2 || step == 4 { want = g.lo; }
+    else if step == 3 && mode == 2 { want = max(g.mn, min(g.hi, g.cap)); }
+    var space = want - gap * ((sp - 1) as f64);
+    var live: i64 = 0;
+    var flex = 0.0;
+    for k in at..at + sp {
+        let t = es.gt[k];
+        if step < 4 || t.limit >= GT_INF { space -= t.base; } else { space -= t.limit; }
+        es.gt[k].inc = 0.0;
+        let on = track_takes(t, step, mode) && (span > 0 || t.maxk == GK_FR);
+        es.gt[k].on = on;
+        if on { live += 1; es.gt[k].plan = max(t.plan, 0.0); flex += t.maxv; }
+    }
+    if live == 0 || space <= 0.0 { return; }
+    if span == 0 {
+        for k in at..at + sp {
+            if !es.gt[k].on { continue; }
+            var share = space / (live as f64);
+            if flex > 0.0 { share = space * es.gt[k].maxv / flex; }
+            es.gt[k].inc = share;
+        }
+    }
+    else if step < 4 {
+        // up to the limits, then beyond them
+        for round in sp + 1 {
+            var open: i64 = 0;
+            for k in at..at + sp { let t = es.gt[k]; if t.on && t.base + t.inc < t.limit - 0.0001 { open += 1; } }
+            if open == 0 || space <= 0.0001 { break; }
+            let each = space / (open as f64);
+            for k in at..at + sp {
+                let t = es.gt[k];
+                if !t.on || t.base + t.inc >= t.limit - 0.0001 { continue; }
+                let d = min(each, t.limit - t.base - t.inc);
+                es.gt[k].inc += d;
+                space -= d;
+            }
+        }
+        // CSS Grid 2 §12.5.1: distribute remaining space up to limits on non-affected tracks.
+        if space > 0.0001 {
+            for round in sp + 1 {
+                var open: i64 = 0;
+                for k in at..at + sp {
+                    let t = es.gt[k];
+                    if !t.on && t.mink == GK_PX && t.fit < 0.0 && track_beyond(t, step) && t.base + t.inc < t.limit - 0.0001 { open += 1; }
+                }
+                if open == 0 || space <= 0.0001 { break; }
+                let each = space / (open as f64);
+                for k in at..at + sp {
+                    let t = es.gt[k];
+                    if t.on || t.mink != GK_PX || t.fit >= 0.0 || !track_beyond(t, step) || t.base + t.inc >= t.limit - 0.0001 { continue; }
+                    let d = min(each, t.limit - t.base - t.inc);
+                    es.gt[k].inc += d;
+                    space -= d;
+                }
+            }
+        }
+        if space > 0.0001 {
+            var over: i64 = 0;
+            for k in at..at + sp { let t = es.gt[k]; if t.on && track_beyond(t, step) { over += 1; } }
+            let all = over == 0;
+            if all { over = live; }
+            for k in at..at + sp { let t = es.gt[k]; if t.on && (all || track_beyond(t, step)) { es.gt[k].inc += space / (over as f64); } }
+        }
+    }
+    else {
+        for round in sp + 1 {
+            var open: i64 = 0;
+            for k in at..at + sp { let t = es.gt[k]; if t.on && track_room(t) > t.inc + 0.0001 { open += 1; } }
+            if open == 0 || space <= 0.0001 { break; }
+            let each = space / (open as f64);
+            for k in at..at + sp {
+                let t = es.gt[k];
+                if !t.on || track_room(t) <= t.inc + 0.0001 { continue; }
+                let d = min(each, track_room(t) - t.inc);
+                es.gt[k].inc += d;
+                space -= d;
+            }
+        }
+        if space > 0.0001 {
+            var over: i64 = 0;
+            for k in at..at + sp { let t = es.gt[k]; if t.on && t.fit < 0.0 { over += 1; } }
+            if over > 0 { for k in at..at + sp { let t = es.gt[k]; if t.on && t.fit < 0.0 { es.gt[k].inc += space / (over as f64); } } }
+        }
+    }
+    for k in at..at + sp { let t = es.gt[k]; if t.on || t.inc > 0.0 { es.gt[k].plan = max(t.plan, t.inc); } }
 }
 fn track_beyond(t: GTrack, step: i64) -> bool {
     if step == 3 { return t.maxk == GK_MAX || t.maxk == GK_AUTO; }
@@ -1309,6 +1302,26 @@ fn track_room(t: GTrack) -> f64 {
 // Size n tracks from t0. avail: the space, or -1 when indefinite; mode 0: in
 // layout, 1: the least they take, 2: the most.
 fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f64, stretch: bool, mode: i64) {
+    let end = es.gi.len;
+    // Automatic lane items can land at any start. Collect the largest
+    // contributions for each span once, without cloning every item at
+    // every possible position. Explicit placements stay local.
+    for i in gm..end {
+        let g = es.gi[i];
+        if n <= 1 || g.lane_axis != (if rows { 2 } else { 1 }) || g.ghost != 0 || ghostly(g, rows) { continue; }
+        let sp = if rows { g.rs } else { g.cs };
+        if sp < 1 || sp >= n { continue; }
+        let k = end + sp - 1;
+        while es.gi.len <= k {
+            es.gi.push(GItem { box: -1, c: 0, cs: 1, r: 0, rs: 1, cap: GT_INF, ghost: 3 });
+        }
+        es.gi[k].ghost = 0;
+        es.gi[k].cs = sp;
+        es.gi[k].rs = sp;
+        es.gi[k].lo = max(es.gi[k].lo, g.lo);
+        es.gi[k].hi = max(es.gi[k].hi, g.hi);
+        es.gi[k].mn = max(es.gi[k].mn, g.mn);
+    }
     let ge = es.gi.len;
     var seen = false;
     var gaps = 0.0;
@@ -1332,13 +1345,20 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
         var at = g.c;
         var sp = g.cs;
         if rows { at = g.r; sp = g.rs; }
-        if sp != 1 { most = max(most, sp); for k in at..at + sp { if es.gt[t0 + k].maxk == GK_FR { crosses = true; } } continue; }
-        let t = es.gt[t0 + at];
-        if t.mink == GK_AUTO { var w = g.mn; if mode != 0 { w = max(g.mn, min(g.lo, g.cap)); } es.gt[t0 + at].base = max(t.base, w); }
-        else if t.mink == GK_MIN { es.gt[t0 + at].base = max(t.base, g.lo); }
-        else if t.mink == GK_MAX { es.gt[t0 + at].base = max(t.base, g.hi); }
-        if t.maxk == GK_MIN { if t.limit >= GT_INF { es.gt[t0 + at].limit = g.lo; } else { es.gt[t0 + at].limit = max(t.limit, g.lo); } }
-        else if t.maxk == GK_AUTO || t.maxk == GK_MAX { if t.limit >= GT_INF { es.gt[t0 + at].limit = g.hi; } else { es.gt[t0 + at].limit = max(t.limit, g.hi); } }
+        let last = if i < end { at + 1 } else { n - sp + 1 };
+        if sp != 1 {
+            most = max(most, sp);
+            for k in at..last + sp - 1 { if es.gt[t0 + k].maxk == GK_FR { crosses = true; break; } }
+            continue;
+        }
+        for pos in at..last {
+            let t = es.gt[t0 + pos];
+            if t.mink == GK_AUTO { var w = g.mn; if mode != 0 { w = max(g.mn, min(g.lo, g.cap)); } es.gt[t0 + pos].base = max(t.base, w); }
+            else if t.mink == GK_MIN { es.gt[t0 + pos].base = max(t.base, g.lo); }
+            else if t.mink == GK_MAX { es.gt[t0 + pos].base = max(t.base, g.hi); }
+            if t.maxk == GK_MIN { if t.limit >= GT_INF { es.gt[t0 + pos].limit = g.lo; } else { es.gt[t0 + pos].limit = max(t.limit, g.lo); } }
+            else if t.maxk == GK_AUTO || t.maxk == GK_MAX { if t.limit >= GT_INF { es.gt[t0 + pos].limit = g.hi; } else { es.gt[t0 + pos].limit = max(t.limit, g.hi); } }
+        }
     }
     for i in t0..t0 + n {
         let t = es.gt[i];
@@ -1349,10 +1369,10 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
         var any = false;
         for i in gm..ge { let g = es.gi[i]; if !ghostly(g, rows) && (rows && g.rs == sp || !rows && g.cs == sp) { any = true; } }
         if !any { continue; }
-        for step in 1..6 { track_spread(es, t0, n, gm, rows, gap, sp, step, mode); }
+        for step in 1..6 { track_spread(es, t0, n, gm, end, rows, gap, sp, step, mode); }
         for i in t0..t0 + n { es.gt[i].grow = false; }
     }
-    if crosses { for step in 1..4 { track_spread(es, t0, n, gm, rows, gap, 0, step, mode); } }
+    if crosses { for step in 1..4 { track_spread(es, t0, n, gm, end, rows, gap, 0, step, mode); } }
     for i in t0..t0 + n { let t = es.gt[i]; if t.limit >= GT_INF || t.maxk == GK_FR { es.gt[i].limit = t.base; } }
     // grow to the limits
     if mode == 2 || (mode == 0 && avail < 0.0) { for i in t0..t0 + n { let t = es.gt[i]; es.gt[i].base = max(t.base, t.limit); } }
@@ -1380,9 +1400,16 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
                 var at = g.c;
                 var sp = g.cs;
                 if rows { at = g.r; sp = g.rs; }
-                var on = false;
-                for k in at..at + sp { if es.gt[t0 + k].maxk == GK_FR { on = true; } }
-                if on { fr = max(fr, fr_size(es, t0 + at, sp, g.hi - gap * ((sp - 1) as f64))); }
+                let last = if i < end { at + 1 } else { n - sp + 1 };
+                for pos in at..last {
+                    var on = false;
+                    var gone = false;
+                    for k in pos..pos + sp {
+                        if es.gt[t0 + k].maxk == GK_FR { on = true; }
+                        if es.gt[t0 + k].gone { gone = true; }
+                    }
+                    if on && (i < end || !gone) { fr = max(fr, fr_size(es, t0 + pos, sp, g.hi - gap * ((sp - 1) as f64))); }
+                }
             }
         }
         for i in t0..t0 + n { let t = es.gt[i]; if t.maxk == GK_FR { es.gt[i].base = max(t.base, fr * t.maxv); } }
@@ -1394,6 +1421,7 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
         for i in t0..t0 + n { free -= es.gt[i].base; if es.gt[i].maxk == GK_AUTO { autos += 1; } }
         if free > 0.0 && autos > 0 { for i in t0..t0 + n { if es.gt[i].maxk == GK_AUTO { es.gt[i].base += free / (autos as f64); } } }
     }
+    es.gi.resize(end);
 }
 // The size of a fr that makes n tracks fill the space.
 fn fr_size(es: Es&, t0: i64, n: i64, space: f64) -> f64 {
@@ -2243,7 +2271,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             room = max(total, mh);
             rgap = s_len(es, st, X_ROW_GAP, room);
             es.gt.resize(rt);
-            grid_tracks(es, b, true, room, s.ar, s.orw, s.nr, s.row_sizes);
+            grid_tracks(es, b, true, room, s.ar, s.orw, s.nr);
             track_size(es, rt, s.nr, gm, true, room, rgap, grid_stretches(ac), 0);
             let _t = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.reverse_y);
             es.gt_total = total;
@@ -2502,7 +2530,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     var shown = s.nc;
     if s.ec == 0 && ge == gm { shown = 0; }
-    es.ginfo.push(GInfo { lane_breaks: planned, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
+    es.ginfo.push(GInfo { lane_breaks: planned, fill_x: s.fill_x, fill_y: s.fill_y, reverse_x: s.reverse_x, reverse_y: s.reverse_y, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
     bx_set_grid(es, b, es.ginfo.len - 1);
     grid_close(es, s);
     return total;
