@@ -1695,6 +1695,27 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Grid track font units
+
+At `43e9516`, native and Node each passed **809 of 1,054**
+[Grid Lanes files](grid-lanes.tsv). The six gains over `6da2896` were
+four intrinsic sizing files, one alignment file and a baseline case. All earlier passes
+held. The experimental Chromium 159 run and Goose share 796 passes.
+Of 245 remaining Goose failures, Chromium passes 232 and fails 13.
+Another 13 pass only in Goose. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
+remains open.
+
+Four repeated `2ch` tracks measured 66.734375px across three fonts.
+An ordinary `2ch` box on the same page already followed the selected
+font. Grid used the fallback advance for the digit zero when it
+resolved the track list during layout. It now resolves the list with
+the grid's own font and rounds each fixed breadth to a layout unit
+before summing. The total measured 72px in monospace, 60px in serif
+and 66.6875px in sans-serif, exactly matching Chromium 159. The same
+three checks with `calc(2ch + 1px)` matched too. The
+[gridTrackFontUnits check](../test/playwright-features.mjs) changes the
+font and the width available for auto-fill on a live page.
+
 ### Dense Grid Lanes placement
 
 At `6da2896`, native and Node passed the same **803 of 1,054**
@@ -1728,6 +1749,54 @@ Chromium's experimental run passed that file, though a separate HTTP
 capture differed by six pixels there. Making the text transparent in a
 diagnostic copy eliminated both differences. The original failure counts.
 
+### Inline alignment and text trimming
+
+At `43e9516`, the native and Node hosts passed the same **352 of 367**
+[Flexbox files](flex-baselines.tsv), including all 263 pinned files.
+[#111](https://github.com/mewhhaha/goose-surf/issues/111) tracks the
+remaining 15. Chromium 159 passes 14 of those. Both miss the collapsed
+item case. Two horizontal Flexbox files started passing at `fb3b006`
+after a change to inline layout. The [geometry comparison](#locating-a-layout-difference-in-a-reftest)
+found the first shifted boxes on their shared reference page.
+
+A top-aligned 20px inline inside a 10px line raised the parent by 5px.
+A bottom-aligned inline block left the parent 5px too low. Edge-aligned
+children now contribute their height separately from baseline-aligned
+text. The [live check](../test/playwright-features.mjs) switches between
+inline and inline-block and between top and bottom alignment.
+
+The [163-file comparison](inline-edge-alignment.tsv) combines 51 files
+with explicit top or bottom alignment and 113 text-box-trim files, with
+one in common. Both hosts reached **104 of 163**, up from 99 on native at `6da2896`. Two line-box files
+improved with edge alignment. Trimming then recovered three more files
+covering a tall line, a bottom-aligned box and ruby. Trimming now sets
+the outer block edges while retaining the original line dimensions for
+positioning children. This matched all 12 Chromium probes combining
+top, bottom or baseline alignment with all four trim settings.
+
+Chromium 159 passed 116 of 163. Across the two browsers, 75 pass in
+both, 41 only in Chromium, 29 only in Goose and 18 in neither. Thirteen
+of the Goose-only passes differ by 80 pixels in Chromium. Each browser
+compared its own test page and reference. These counts do not measure
+pixel equality between browsers. For the 113 trimming files, Goose
+passed 58 and Chromium passed 84. Of the 55 Goose misses, Chromium
+passes 39.
+
+To reproduce, use the commands in the [Flexbox section](#flexbox-column-baselines)
+with `docs/inline-edge-alignment.tsv` as the input file and distinct
+output paths.
+
+The `43e9516` run also passed 355 feature checks on both hosts, 31 layout
+suites, 618 retained-frame comparisons and 418 JavaScript checks. The print
+comparison matched all 15 page pairs and detected the expected difference.
+The [2,808-file screen run](rendering-comparison.tsv) passed 2,764 files on
+Node, matching both the `5c3abb9` column and `622ebb9` file for file. The previous run at `fb3b006`
+passed 2,765. The only change was
+`2d.text.draw.fontface.notinpage.html` in [#46](https://github.com/mewhhaha/goose-surf/issues/46).
+It failed in isolation on both hosts at `43e9516` and on native at
+`fb3b006` and `6da2896`. The canvas pixel stayed red instead of turning
+green. These separate checks leave the first-attempt counts unchanged.
+
 ### Flexbox column baselines
 
 The [Flexbox comparison](flex-baselines.tsv) covers all 263 pinned
@@ -1736,7 +1805,7 @@ Flexbox files and 104 additional files that exercise baselines. At
 up from 325 on the previous native build. No earlier pass was lost.
 Chromium 159 passed 365. The two browsers pass 349 in common, leaving
 16 that pass only in Chromium, one that passes only in Goose and one
-that fails in both. The 17 Goose failures remain visible in the table.
+that fails in both. The table preserves all 17 Goose failures from this run.
 
 Column flex layout used to discard line positions when returning from
 a child's perpendicular writing mode. It now groups items by baseline
