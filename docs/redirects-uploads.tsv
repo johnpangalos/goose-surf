@@ -1,0 +1,33 @@
+issue	path	native	node	chromium159	kitesurfExpected
+28	/fetch/api/basic/keepalive.any.html	PASS	PASS	FAIL	FAIL
+28	/fetch/api/basic/referrer.any.worker.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/basic/request-referrer.any.worker.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-empty-location.any.html	PASS	PASS	FAIL	FAIL
+28	/fetch/api/redirect/redirect-empty-location.any.worker.html	PASS	PASS	FAIL	FAIL
+28	/fetch/api/redirect/redirect-keepalive.any.html	PASS	PASS	TIMEOUT	TIMEOUT
+28	/fetch/api/redirect/redirect-keepalive.https.any.html	not run	PASS	TIMEOUT	TIMEOUT
+28	/fetch/api/redirect/redirect-location.any.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-location.any.worker.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-method.any.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-method.any.worker.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-mode.any.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-mode.any.worker.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-origin.any.html	FAIL	FAIL	FAIL	FAIL
+28	/fetch/api/redirect/redirect-origin.any.worker.html	FAIL	FAIL	FAIL	FAIL
+28	/fetch/api/redirect/redirect-referrer-override.any.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-referrer.any.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-referrer.any.worker.html	PASS	PASS	PASS	FAIL
+28	/fetch/api/redirect/redirect-upload.h2.any.html	FAIL	FAIL	FAIL	FAIL
+28	/fetch/api/redirect/redirect-upload.h2.any.worker.html	FAIL	FAIL	FAIL	FAIL
+29	/fetch/api/abort/general.any.html	FAIL	FAIL	FAIL	TIMEOUT
+29	/fetch/api/basic/request-upload.h2.any.html	FAIL	FAIL	FAIL	TIMEOUT
+29	/fetch/api/idlharness.https.any.html	not run	PASS	PASS	FAIL
+29	/fetch/api/idlharness.https.any.worker.html	not run	PASS	PASS	FAIL
+29	/fetch/api/request/request-consume-empty.any.html	FAIL	FAIL	FAIL	FAIL
+29	/fetch/api/request/request-consume-empty.any.worker.html	FAIL	FAIL	FAIL	FAIL
+29	/fetch/api/response/response-blob-realm.any.html	PASS	PASS	PASS	FAIL
+29	/fetch/api/response/response-consume-empty.any.html	FAIL	FAIL	FAIL	FAIL
+29	/fetch/api/response/response-consume-empty.any.worker.html	FAIL	FAIL	FAIL	FAIL
+29	/xhr/idlharness.any.html	PASS	PASS	PASS	FAIL
+29	/xhr/idlharness.any.worker.html	PASS	PASS	PASS	FAIL
+29	/xhr/responsexml-document-properties.htm	PASS	PASS	PASS	FAIL

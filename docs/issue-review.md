@@ -15,10 +15,8 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 35 issues, including five filed since the initial
-count (#105 through #109). With the new connection reuse issue
-[#110](https://github.com/mewhhaha/goose-surf/issues/110), 49 remain
-open including the roadmap.
+The review closed 36 issues, including six filed since the initial
+count (#105 through #110). There are 48 open including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -32,12 +30,138 @@ Each link below opens the issue comment with the evidence used to close it.
 - Intersection observers · [#59](https://github.com/mewhhaha/goose-surf/issues/59#issuecomment-7801233806)
 - Size containment · [#106](https://github.com/mewhhaha/goose-surf/issues/106#issuecomment-7808801678)
 - Embedded images · [#108](https://github.com/mewhhaha/goose-surf/issues/108#issuecomment-7809362064)
+- HTTP connection reuse · [#110](https://github.com/mewhhaha/goose-surf/issues/110#issuecomment-7811732645)
 - HTTP headers and status · [#25](https://github.com/mewhhaha/goose-surf/issues/25#issuecomment-7811231918), [#26](https://github.com/mewhhaha/goose-surf/issues/26#issuecomment-7811233055)
 - URLs and WebSockets · [#35](https://github.com/mewhhaha/goose-surf/issues/35#issuecomment-7811234296)
 - Worker requests · [#24](https://github.com/mewhhaha/goose-surf/issues/24#issuecomment-7810433375)
 - Cache API · [#109](https://github.com/mewhhaha/goose-surf/issues/109#issuecomment-7810432048)
 - HTTP cache · [#30](https://github.com/mewhhaha/goose-surf/issues/30#issuecomment-7809828887)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
+
+### CORS and MIME checks on loopback
+
+At `f160160` all 37 [file outcomes](network-resource-checks.tsv) matched
+the previous run at `334f22f`, including the Chromium 159 comparison.
+We ran the pinned manifest once with five workers and a 31 s timeout.
+Native used two loopback sites. Node and Chromium used WPT hostnames.
+The native runner omits eight HTTPS cases and cannot resolve the
+custom WPT subdomains. The native origin checks still pass.
+
+| Original list | Native | Node | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| [#27 CORS and metadata](https://github.com/mewhhaha/goose-surf/issues/27) | 5/11 | 16/17 | 8/17 |
+| [#31 MIME and resources](https://github.com/mewhhaha/goose-surf/issues/31) | 7/18 | 17/20 | 7/20 |
+
+#### Header exposure and preflights
+
+Node and Chromium retained all three expected passes for #27. Native
+retained both preflight passes. The third file needs an IDN subdomain.
+The [two-port fixture](../test/cors-loopback.mjs) exercises the same 15
+exposure inputs without a DNS override. It also checks the actual
+OPTIONS requests, referrer, Fetch Metadata, exposed fields, denied
+headers and preflight cache in a window and a worker.
+
+```sh
+KS_HOST=out/ks-serve node test/cors-loopback.mjs
+node test/cors-loopback.mjs
+node test/cors-loopback.mjs --chromium
+```
+
+All three passed in both globals. Each sent three PUTs. A keepalive PUT
+reused the first preflight after a header changed case. A different
+header triggered a fresh preflight. A third preflight denied another
+header and the server received no fourth PUT.
+
+The [Playwright fixture](../test/playwright-suite.mjs) supplies the
+checkout's iconfont.woff2 for the removed iconfont2.woff if the font
+route is reached. The pinned assertions are unchanged. Both hosts
+passed 29/29 network request cases, including the failed mixed-content
+font request with an Origin header and the expected failure reason.
+
+The CORS keepalive file still times out on all three. In a separate
+trace on localhost, native and Chromium both loaded and removed the
+first iframe. Neither sent its unload request. The parent waits for a
+message sent by that same unload listener. The pinned
+[iframe removal test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.js)
+requires no synchronous pagehide or unload during destruction.
+Goose passed 4/4 there. Chromium passed 1/4 and fired pagehide.
+We kept both outcomes and left the unload timeout in the totals.
+
+#### MIME and response bodies
+
+All three delivered identical bytes and header strings in both globals
+for empty and repeated Content-Type, a mixed-case charset and a quoted
+comma. Goose's response Blob selected the last valid type of two and
+preserved GBK. Chromium lowercased the combined header instead.
+Separately, direct Blob and File constructors lowercase type strings in
+both browsers. That accounts for **602 of 604** Goose failures in each
+MIME parsing file. Two Request and Response cases contain unquoted
+commas that split the header list. Chromium also fails both, with
+different strings. Each Goose global passed 1,294/1,898. Chromium
+passed 712/1,898.
+
+Node passed the integrity, script, nosniff, range, opaque response and
+Zstandard files. Its other miss was the [combined Content-Type fixture](#css-requests-and-image-credentials).
+A single header joins values with a bare comma but the assertion expects
+a space after it. Native and Node matched all 48 Chromium decoding
+results each in [content-encoding.mjs](../test/content-encoding.mjs).
+The offline XHR abort and recovery checks also passed.
+
+### Routed redirects and uploads
+
+At `f160160` the [server checks](../test/playwright-features.mjs)
+record each hop of a redirect across two local ports. With a debugger
+changing POST to PUT and replacing the body, Goose previously sent
+the original POST to the second URL. It now sends the PUT with the
+four replacement bytes after either 302 or 307. The final 303 becomes
+GET without body headers. The server sees a fresh cookie on every hop.
+A one-off header stays on the first request. The referrer follows the
+debugger's override and a later no-referrer policy clears it.
+
+```sh
+KS_HOST=out/ks-serve node test/playwright-features.mjs routedRedirects uploadBytes
+node test/playwright-features.mjs routedRedirects uploadBytes
+node test/playwright-features.mjs --chromium routedRedirects uploadBytes
+```
+
+All six redirect scenarios and four uploads passed on native, Node
+and Chromium 159. The upload checks compare the binary echo, request
+and response events and a single completion. Routed Fetch, XHR and
+multipart requests also expose the transmitted bytes in Playwright.
+The original multipart case remains Firefox-only. Both Goose hosts
+passed 341/341 feature checks, including response buffer eviction,
+navigation, and cancellation.
+
+In eight Playwright network specs both hosts passed 205/211 tests,
+including all 133 expected passes. Four were skipped. One failure
+involves a file URL outside the loading policy. The other test expects
+the custom Referer twice in a route handler. With the pinned Playwright
+1.62 client connected over CDP, Chromium 159 and both Goose hosts all
+reported it once to the handler and once on the wire.
+
+The [32 WPT files](redirects-uploads.tsv) ran once with five workers and
+a 31 s timeout. The native run used two loopback sites and omitted three
+HTTPS files. Chromium and Node used the WPT hostnames.
+
+| Original list | Native | Node | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| [#28 redirects](https://github.com/mewhhaha/goose-surf/issues/28) | 15/19 | 16/20 | 11/20 |
+| [#29 uploads and bodies](https://github.com/mewhhaha/goose-surf/issues/29) | 4/10 | 6/12 | 6/12 |
+
+- For #28 both redirect-mode files completed, including the worker.
+  Two redirect-origin files expect no Origin for same-origin POSTs
+  after 307 and 308. Both hosts and Chromium send it. The two HTTP/2
+  files fail on HTTP/1 and pass all ten checks on the [HTTP/2 server](#http2-uploads-and-response-status).
+  Seven of the nine original Playwright cases pass. The duplicate
+  Referer expectation remains recorded and the negative fulfillment
+  test runs only on WebKit. Continued and fulfilled redirects pass.
+- For #29 all six enabled Playwright cases pass. The HTTP/2 upload
+  file passed all 12 checks separately. Four WPT files expect an empty
+  FormData body to have zero bytes, but Chromium and both Goose hosts
+  serialize a multipart terminator. The abort file passes 60/61 on all
+  three, with different misses. Goose rejects a cross-origin opaque
+  text response before the test can abort it. Chromium fails a different
+  check for cancellation before reading. This discrepancy remains open.
 
 ### HTTP connection reuse
 
