@@ -1,6 +1,6 @@
 /* Linux I/O for the Goose CDP host. No callbacks enter the VM. The driver
    dequeues one message at a time and drains JS microtasks between messages. */
-#include <libsoup/soup.h>
+#include "http1.h"
 #include <glib-unix.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -343,12 +343,13 @@ typedef struct {
     SoupMessage *msg;
     GCancellable *cancel;
     GInputStream *stream;
+    Http1 *plain;
     gsize received;
     gboolean busy, switching;
     const char *error_code;
 } Request;
 static GHashTable *requests;
-static char *latin1_to_utf8(const char *s) {
+char *latin1_to_utf8(const char *s) {
     GString *out = g_string_sized_new(strlen(s));
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
         if (*p < 0x80) g_string_append_c(out, (char)*p);
@@ -401,7 +402,10 @@ static void emit_response_head(Request *r, gboolean no_body) {
     json_object_object_add(response, "headerBytes", json_object_new_int64(
         soup_message_metrics_get_response_header_bytes_received(metrics)));
     json_object_object_add(response, "status", json_object_new_int(soup_message_get_status(r->msg)));
-    const char *reason = soup_message_get_reason_phrase(r->msg);
+    // libsoup synthesizes a reason phrase from the status code on HTTP/2.
+    gboolean h2 = soup_message_get_http_version(r->msg) == SOUP_HTTP_2_0;
+    if (h2) json_object_object_add(response, "protocol", json_object_new_string("h2"));
+    const char *reason = h2 ? "" : soup_message_get_reason_phrase(r->msg);
     json_object_object_add(response, "statusText", json_object_new_string(reason ? reason : ""));
     if (no_body) json_object_object_add(response, "noBody", json_object_new_boolean(TRUE));
     const char *text = json_object_to_json_string_ext(response, JSON_C_TO_STRING_PLAIN);
@@ -427,8 +431,8 @@ static void finish_request(Request *r, gboolean ok) {
     } else if (ok) {
         // GInputStream yields decoded chunks. The completed message also
         // knows the encoded body length, including HTTP chunk framing.
-        SoupMessageMetrics *metrics = soup_message_get_metrics(r->msg);
-        guint64 wire = soup_message_metrics_get_response_body_bytes_received(metrics);
+        guint64 wire = r->plain ? http1_received(r->plain) :
+            soup_message_metrics_get_response_body_bytes_received(soup_message_get_metrics(r->msg));
         char *length = g_strdup_printf("%" G_GUINT64_FORMAT, wire);
         post(15, r->id, g_bytes_new_take(length, strlen(length)));
     } else {
@@ -436,6 +440,7 @@ static void finish_request(Request *r, gboolean ok) {
         post(7, r->id, code ? g_bytes_new_static(code, strlen(code)) : NULL);
     }
     g_hash_table_remove(requests, KEY(r->id));
+    http1_free(r->plain);
     g_clear_object(&r->msg);
     g_clear_object(&r->stream);
     g_object_unref(r->cancel);
@@ -472,6 +477,18 @@ static void read_body(GObject *stream, GAsyncResult *result, gpointer data) {
     r->busy = FALSE;
     char *encoded = g_base64_encode(chunk, n);
     post(14, r->id, g_bytes_new_take(encoded, strlen(encoded)));
+}
+static void plain_response(void *owner, json_object *head, GInputStream *stream, GError *error) {
+    Request *r = owner;
+    r->stream = stream;
+    if (!stream || g_cancellable_is_cancelled(r->cancel)) {
+        r->error_code = map_error(error, TRUE);
+        finish_request(r, FALSE);
+        return;
+    }
+    r->busy = FALSE;
+    const char *text = json_object_to_json_string_ext(head, JSON_C_TO_STRING_PLAIN);
+    post(6, r->id, g_bytes_new(text, strlen(text)));
 }
 static void response(GObject *session, GAsyncResult *result, gpointer data) {
     Request *r = data;
@@ -521,12 +538,14 @@ static int request(Slice data) {
         return -1;
     }
     soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT | SOUP_MESSAGE_COLLECT_METRICS);
+    gboolean plain = !strcmp(g_uri_get_scheme(soup_message_get_uri(msg)), "http");
+    g_autoptr(GBytes) payload = NULL;
     const char *body = json_object_get_string(json_object_object_get(j, "body"));
     if (body) {
         gsize n;
         guchar *s = g_base64_decode(body, &n);
-        g_autoptr(GBytes) bytes = g_bytes_new_take(s, n);
-        soup_message_set_request_body_from_bytes(msg, NULL, bytes);
+        payload = g_bytes_new_take(s, n);
+        if (!plain) soup_message_set_request_body_from_bytes(msg, NULL, payload);
     }
     json_object *pairs = json_object_object_get(j, "headers");
     SoupMessageHeaders *h = soup_message_get_request_headers(msg);
@@ -552,7 +571,8 @@ static int request(Slice data) {
     g_signal_connect(msg, "got-informational", G_CALLBACK(got_informational), r);
     if (!requests) requests = g_hash_table_new(NULL, NULL);
     g_hash_table_insert(requests, KEY(r->id), r);
-    soup_session_send_async(ensure_http(), msg, 0, r->cancel, response, r);
+    if (plain) r->plain = http1_send(msg, payload, r->cancel, plain_response, r);
+    else soup_session_send_async(ensure_http(), msg, 0, r->cancel, response, r);
     return r->id;
 }
 
@@ -797,7 +817,7 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         if (!r) return -1;
         if (op == 9) {
             g_cancellable_cancel(r->cancel);
-            if (!r->busy) finish_request(r, FALSE);
+            if (!r->busy || http1_queued(r->plain)) finish_request(r, FALSE);
         } else {
             if (r->busy || !r->stream) return -1;
             r->busy = TRUE;

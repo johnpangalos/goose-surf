@@ -985,7 +985,7 @@ export class PageNetwork {
           emitNet('Network.responseReceivedExtraInfo', {
             requestId: id, blockedCookies: [],
             headers: rawHeaderObject(wire?.rawResponseHeaders ?? response.headers),
-            headersText: wire?.headersText ?? (`HTTP/1.1 ${response.status} ${response.statusText}\r\n` + response.headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n'),
+            headersText: wire?.protocol === 'h2' ? undefined : wire?.headersText ?? (`HTTP/1.1 ${response.status} ${response.statusText}\r\n` + response.headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n'),
             resourceIPAddressSpace: 'Local', statusCode: response.status,
           });
         }
@@ -995,7 +995,7 @@ export class PageNetwork {
           mimeType: mime, charset: extracted?.params.get('charset') ?? '',
           connectionReused: false, connectionId: 0, fromDiskCache: !!response.fromDiskCache, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
           timing: { requestTime: started, proxyStart: -1, proxyEnd: -1, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1, workerStart: -1, workerReady: -1, workerFetchStart: -1, workerRespondWithSettled: -1, sendStart: 0, sendEnd: 0, pushStart: 0, pushEnd: 0, receiveHeadersStart: 0, receiveHeadersEnd: (performance.now() / 1000 - started) * 1000 },
-          responseTime: Date.now(), protocol: 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
+          responseTime: Date.now(), protocol: wire?.protocol ?? 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
         };
         // Checks of a response from another origin, for the redirects too.
         const barred = async why => {

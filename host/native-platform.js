@@ -174,9 +174,9 @@ function fetched(kind, id, text) {
     pending.wire.bytes = Number(text);
     return resolve({done:true});
   }
-  const {headers, requestHeaders, status, statusText, noBody} = JSON.parse(text);
-  const headersText = `HTTP/1.1 ${status} ${statusText}\r\n` + headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
-  const wire = {headerBytes:headersText.length, headersText, rawRequestHeaders:requestHeaders, rawResponseHeaders:headers, bytes:0, framing:0};
+  const {headers, requestHeaders, status, statusText, noBody, protocol, headerBytes} = JSON.parse(text);
+  const headersText = protocol === 'h2' ? undefined : `${protocol?.toUpperCase() ?? 'HTTP/1.1'} ${status} ${statusText}\r\n` + headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
+  const wire = {protocol, headerBytes:headerBytes ?? headersText?.length ?? 0, headersText, rawRequestHeaders:requestHeaders, rawResponseHeaders:headers, bytes:0, framing:0};
   headers.get = k => { const low = k.toLowerCase(); const found = headers.filter(([key]) => key.toLowerCase() === low).map(([, v]) => v); return found.length ? found.join(', ') : null; };
   headers.getSetCookie = () => headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v);
   const body = noBody ? {

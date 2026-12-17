@@ -97,7 +97,9 @@ try {
     await read(() => new Intl.DateTimeFormat('en-u-ca-islamic-civil').resolvedOptions().calendar);
     await read(() => { const a = new Uint8Array(4); return Crypto.prototype.getRandomValues.call(frames[0].crypto, a) === a; });
     await read(() => { let i = 0; try { new Blob({[Symbol.iterator]() { return {next() { return i++ ? {done:true} : 42; }}; }}); } catch (e) { return e.name; } });
-    await read(async () => { const out = []; for await (const x of ReadableStream.from('abc')) out.push(x); return out.join(''); });
+    // Async sequence conversion requires an object, even for an iterable string.
+    await read(() => { try { ReadableStream.from('abc'); } catch (e) { return e.name; } });
+    await read(async () => { const out = []; for await (const x of ReadableStream.from(Object('abc'))) out.push(x); return out.join(''); });
     await read(async () => {
       const mod = text => URL.createObjectURL(new Blob([text], {type:'text/javascript'}));
       const a = mod('export const x = 1;');
@@ -125,7 +127,7 @@ try {
     return results;
   });
   assert.deepEqual(values, ['1970-01-01T02:00:00+02:00[+02:00]', '1969-12-31T19:00:00-05:00[America/New_York]',
-    '2025-01-01T12:34:56.123456789+00:00[+00:00]', 'RangeError', 'islamic-civil', true, 'TypeError', 'abc', 2, 1, [30,10]]);
+    '2025-01-01T12:34:56.123456789+00:00[+00:00]', 'RangeError', 'islamic-civil', true, 'TypeError', 'TypeError', 'abc', 2, 1, [30,10]]);
   console.log('Temporal, cross-frame receivers, iterators, modules and IDB passed');
   const extra = await page.evaluate(async () => {
     const mod = text => URL.createObjectURL(new Blob([text], {type:'text/javascript'}));

@@ -230,7 +230,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     compile_native ks_host ks-serve "${host_cc[@]}"
     link_host() {
       "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
-        out/ks-serve.o src/native/host.c src/native/http-decoder.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
+        out/ks-serve.o src/native/host.c src/native/http1.c src/native/http-decoder.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
     }
     link_host
     mv out/ks-serve.new out/ks-serve
