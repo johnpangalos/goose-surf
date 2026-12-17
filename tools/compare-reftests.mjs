@@ -1,4 +1,4 @@
-// Diagnostic for self-contained, static HTML from a trusted WPT checkout.
+// Diagnostic for self-contained, static HTML or XHTML from a trusted WPT checkout.
 // node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
 // PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
 // Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
@@ -76,8 +76,10 @@ async function withFontSheets(html, url) {
   }
   return html;
 }
+const isXML = url => /\.xht(ml)?$/i.test(url.pathname);
 async function load(url) {
-  let html = await localSource(url, /\.html?$/i);
+  const xml = wptClient && isXML(url);
+  let html = await localSource(url, xml ? /\.xht(ml)?$/i : /\.html?$/i);
   if (!html) return null;
   // Flatten a leading, unconditional import from the same checkout only
   // if the stylesheet is self-contained. Leave all other imports to WPT.
@@ -107,7 +109,7 @@ for (const name of paths) {
   const reference = await load(ref);
   if (!reference) { result.skip = 'reference requires harness or resources'; continue; }
   result.reference = ref.pathname;
-  pages.push([name,html],[name,reference]);
+  pages.push([name,html,isXML(url)],[name,reference,isXML(ref)]);
 }
 
 function compare(page) {

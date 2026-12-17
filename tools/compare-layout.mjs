@@ -77,9 +77,21 @@ async function* hostedPairs(cases, viewport, expression, runtime, shell, args, f
       return page;
     };
     const pages=await Promise.all([open(goose),open(chrome)]);
-    for (const [label,html] of cases) {
+    let wasXML=false;
+    for (const [label,html,xml=false] of cases) {
+      // setContent writes to the current document. XHTML needs a real
+      // XML document for CDATA, and HTML needs a fresh document after it.
+      const url=xml ? 'data:application/xhtml+xml;charset=utf-8;base64,'+Buffer.from(html).toString('base64') : null;
       const [[got,actual],[want,expected]]=await Promise.all(pages.map(async page=>{
-        await page.setContent(html);
+        if (xml) {
+          await page.goto(url);
+          const valid=await page.evaluate(()=>document.contentType==='application/xhtml+xml' &&
+            document.documentElement.localName==='html' && !document.querySelector('parsererror'));
+          assert(valid,`Invalid XHTML document for ${label}`);
+        } else {
+          if (wasXML) await page.goto('about:blank');
+          await page.setContent(html);
+        }
         if (html.includes('data:font/ttf;base64,')) {
           const failed=await page.evaluate(async () => {
             await document.fonts.ready;
@@ -91,6 +103,7 @@ async function* hostedPairs(cases, viewport, expression, runtime, shell, args, f
         const pixels=colors(Buffer.from(await page.screenshot()),viewport.width,viewport.height);
         return [boxes,pixels];
       }));
+      wasXML=xml;
       yield {label,got,want,actual,expected};
     }
   } finally {
