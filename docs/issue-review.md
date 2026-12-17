@@ -15,9 +15,8 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 28 issues. Of the four filed after the initial count,
-#105, #106 and #107 are closed. [#108](https://github.com/mewhhaha/goose-surf/issues/108)
-tracks embedded images. That left 54 open, including the roadmap.
+The review closed 29 issues, including all four filed after the initial
+count (#105 through #108). That left 53 open, including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -30,6 +29,7 @@ Each link below opens the issue comment with the evidence used to close it.
 - Workload performance · [#86](https://github.com/mewhhaha/goose-surf/issues/86#issuecomment-7798566526), [#87](https://github.com/mewhhaha/goose-surf/issues/87#issuecomment-7798567316), [#88](https://github.com/mewhhaha/goose-surf/issues/88#issuecomment-7797146123), [#89](https://github.com/mewhhaha/goose-surf/issues/89#issuecomment-7797146992)
 - Intersection observers · [#59](https://github.com/mewhhaha/goose-surf/issues/59#issuecomment-7801233806)
 - Size containment · [#106](https://github.com/mewhhaha/goose-surf/issues/106#issuecomment-7808801678)
+- Embedded images · [#108](https://github.com/mewhhaha/goose-surf/issues/108#issuecomment-7809362064)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
 
 ### Blob URLs and streams
