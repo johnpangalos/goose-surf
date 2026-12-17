@@ -133,6 +133,10 @@ fn col_polar(a: f64, b: f64, e: f64) -> f64, f64 {
 // A colour in another space, its missing components 0.
 fn col_to(q: Col, sp: i64) -> Col {
     if q.sp == sp { return Col { ok: true, sp: sp, a: q.a, b: q.b, c: q.c, al: q.al }; }
+    if sp == CS_SRGB && q.sp == CS_HSL {
+        let r, g, b = hsl_rgb(q.a, q.b / 100.0, q.c / 100.0);
+        return Col { ok: true, sp: sp, a: r, b: g, c: b, al: q.al };
+    }
     let x, y, z = col_xyz(q.sp, q.a, q.b, q.c);
     var a = x; var b = y; var c = z;
     if sp <= CS_REC2020 || sp >= CS_HSL {
@@ -201,7 +205,11 @@ fn col_in(q: Col, sp: i64) -> Col {
 // p of x to 1 - p of y. how: 0 the shorter way around, 1 longer, 2
 // increasing, 3 decreasing.
 fn col_mix(x0: Col, y0: Col, sp: i64, how: i64, p: f64) -> Col {
-    let x = col_in(x0, sp); let y = col_in(y0, sp);
+    return col_interpolate(col_in(x0, sp), col_in(y0, sp), sp, how, p);
+}
+// Gradients convert each stop just once. Missing components still depend
+// on the adjacent stop, which can differ on either side.
+fn col_interpolate(x: Col, y: Col, sp: i64, how: i64, p: f64) -> Col {
     var a: f64[3] = [x.a, x.b, x.c];
     var b: f64[3] = [y.a, y.b, y.c];
     var none = x.none & y.none;
@@ -229,6 +237,13 @@ fn col_mix(x0: Col, y0: Col, sp: i64, how: i64, p: f64) -> Col {
         else { r[i] = (a[i] * al * p + b[i] * bl * q) / o; }
     }
     return Col { ok: true, sp: sp, a: r[0], b: r[1], c: r[2], al: o, none: none };
+}
+fn col_hue_mode(es: const Es&, s: i64) -> i64 {
+    if str_eq_ascii(es, s, "shorter") { return 0; }
+    if str_eq_ascii(es, s, "longer") { return 1; }
+    if str_eq_ascii(es, s, "increasing") { return 2; }
+    if str_eq_ascii(es, s, "decreasing") { return 3; }
+    return -1;
 }
 fn col_space(es: const Es&, s: i64) -> i64 {
     if str_eq_ascii(es, s, "srgb") || str_eq_ascii(es, s, "rgb") || str_eq_ascii(es, s, "rgba") { return CS_SRGB; }
@@ -393,7 +408,7 @@ recursive fn col_parts(es: Es&, name: i64, m: i64, end: i64) -> Col {
     if bad || n < 3 || (slash && n < 4) { return Col { ok: false }; }
     v[3] = max(0.0, min(1.0, v[3]));
     if bytes {
-        for j in 3 { if !origin.ok { v[j] = max(0.0, min(255.0, v[j])); none = none & 8; } v[j] = v[j] / 255.0; }
+        for j in 3 { if !origin.ok { v[j] = max(0.0, min(255.0, v[j])); } v[j] = v[j] / 255.0; }
     }
     if (sp == CS_HSL || sp == CS_HWB) && !same {
         if sp == CS_HSL { v[1] = max(0.0, v[1]); }
@@ -421,8 +436,8 @@ recursive fn col_mixed(es: Es&, t: VTok) -> Col {
         if i < end && es.vt[i].t == VT_IDENT { sp = col_space(es, es.vt[i].s); i += 1; } else { bad = true; }
         if sp < 0 { bad = true; }
         if i < end && es.vt[i].t == VT_IDENT {
-            if str_eq_ascii(es, es.vt[i].s, "longer") { how = 1; } else if str_eq_ascii(es, es.vt[i].s, "increasing") { how = 2; } else if str_eq_ascii(es, es.vt[i].s, "decreasing") { how = 3; }
-            else if !str_eq_ascii(es, es.vt[i].s, "shorter") { bad = true; }
+            how = col_hue_mode(es, es.vt[i].s);
+            if how < 0 { bad = true; }
             i += 2;
         }
         if i < end && es.vt[i].t == VT_CHAR && es.vt[i].s == ',' { i += 1; } else { bad = true; }

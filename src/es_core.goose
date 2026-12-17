@@ -831,7 +831,7 @@ struct Img {
     serial: i64 = 0, written: i64 = 0, dirty_start: i64 = 0, dirty_end: i64 = 0,
 }
 struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
-struct GStop { p: f64, c: i64 }
+struct GStop { p: f64, c: i64, color: i64 = -1, power: f64 = 1.0 }
 struct OpenI { box: i64, x: f64, shift: f64, cont: bool = false }
 // Where a line is: its box's content edges, its baseline and extent.
 struct LineAt { x0: f64, y0: f64, y: f64, base: f64, a: f64, d: f64, xh: f64, asc: f64, desc: f64 }
@@ -1434,6 +1434,7 @@ root struct Es {
     sh_tmp: f64[>..] = [],
     gaps: f64[>..] = [],   // where an underline makes room for letters, in pairs
     gstops: GStop[>..] = [],
+    gcolors: Col[>..] = [],
     capture_peak: i64 = 0, // RGB bytes since the last screenshot trim
     fb: u8[>..] = [],
     fb_at: i64 = 0,    // start of the active layer in the RGB stack

@@ -546,7 +546,7 @@ fn svg_gradient(es: Es&, n: i64, box: Rect) -> Paint {
     }
     if es.gstops.len == 0 { return Paint { k: 0 }; }
     if es.gstops.len == 1 || (!radial && p.g.dx == 0.0 && p.g.dy == 0.0) { let l = es.gstops[es.gstops.len - 1]; return Paint { k: 1, c: l.c }; }
-    grad_fix(es);
+    grad_fix(es, false);
     return p;
 }
 fn with_alpha(c: i64, a: f64) -> i64 { return (c & 0xFFFFFF00) | clamp8(((c & 255) as f64) * max(0.0, min(1.0, a))); }

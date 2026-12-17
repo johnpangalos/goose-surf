@@ -401,6 +401,32 @@ T.containerContrast = async ({page}) => {
   }
 };
 
+T.gradientInterpolation = async ({page}) => {
+  // At x=100 in a 201px image the center of the pixel is exactly halfway.
+  const cases = [
+    ['in hsl longer hue, red, blue', 0x00ff00],
+    ['in hsl longer hue, red, red', 0x00ffff],
+    ['in hsl increasing hue, blue, red', 0xff00ff],
+    ['in hsl decreasing hue, blue, red', 0x00ff00],
+    ['in srgb, rgb(none 255 none), yellow', 0xffff00],
+    ['in srgb-linear, black, white', 0xbcbcbc],
+    // A 25% midpoint gives the second stop sqrt(0.5) weight at x=50%.
+    // Chromium 159 agrees in color-mix(), but reverses this gradient's arc.
+    ['in hsl longer hue, red, 25%, blue', 0x00ffd3],
+  ];
+  const height = 8*cases.length;
+  await page.setViewportSize({width:201,height});
+  await page.setContent('<!doctype html><style>body{margin:0}div{height:8px}</style>' +
+    cases.map(([css]) => `<div style="background:linear-gradient(to right ${css})"></div>`).join(''));
+  const rgb = colors(await page.screenshot(),201,height);
+  for (const [row,[css,want]] of cases.entries()) {
+    const got = rgb.readUIntBE(3*((row*8+4)*201+100),3);
+    for (const shift of [0,8,16]) {
+      assert.ok(Math.abs((got >> shift & 255) - (want >> shift & 255)) <= 1, css + ' gave #' + got.toString(16));
+    }
+  }
+};
+
 T.systemColorPaint = async ({page}) => {
   await page.setViewportSize({width:80,height:40});
   await page.setContent(`<!doctype html><style>

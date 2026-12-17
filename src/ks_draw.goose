@@ -8,7 +8,7 @@ import ks_filter;
 // A gradient: k 0 linear, 1 radial, 2 conic. A linear one is at
 // (u - x) * dx + (v - y) * dy; a radial one has radii dx and dy, a conic one
 // starts at the angle dx. Its stops are es.gstops.
-struct Grad { k: i64, rep: bool, x: f64, y: f64, dx: f64, dy: f64 }
+struct Grad { k: i64, rep: bool, x: f64, y: f64, dx: f64, dy: f64, space: i64 = -1, hue: i64 = 0 }
 // A picture: k 0 nothing, 1 pixels, 2 an SVG, 3 a gradient.
 // Its own size and the ratio of them are 0 where it has none.
 struct Pic { k: i64, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0, r: f64 = 0.0 }
@@ -918,6 +918,7 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
     if has_word(es, t.s, "radial") { gr.k = 1; } else if has_word(es, t.s, "conic") { gr.k = 2; }
     let old = has_word(es, t.s, "-webkit-");
     es.gstops.clear();
+    es.gcolors.clear();
     let mark = es.vt.len;
     css_tokens(es, t.lo, t.hi);
     let end = es.vt.len;
@@ -928,6 +929,14 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
     var i = mark;
     let f = es.vt[mark];
     let coloured = e > mark && stop_color(es, st, f) >= 0;
+    if !coloured {
+        for j in mark..e {
+            if es.vt[j].t != VT_IDENT || !str_eq_ascii(es, es.vt[j].s, "in") { continue; }
+            if j + 1 < e && es.vt[j + 1].t == VT_IDENT { gr.space = col_space(es, es.vt[j + 1].s); }
+            if j + 2 < e && es.vt[j + 2].t == VT_IDENT { gr.hue = max(0, col_hue_mode(es, es.vt[j + 2].s)); }
+            break;
+        }
+    }
     var len = 1.0;
     if gr.k == 0 {
         var ang = D_PI;
@@ -1011,8 +1020,12 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
             len = gr.dx;
         }
     }
-    // the stops
+    // Keep functional colors until we know the interpolation space. A
+    // modern color anywhere in the list changes the default to Oklab.
+    let prev_node = es.cx_node; let prev_st = es.cx_st; let prev_lh = es.cx_lh;
+    es.cx_node = es.styles[st].node; es.cx_st = st; es.cx_lh = st;
     while i < end {
+        var color: i64 = -1;
         var c: i64 = -1;
         var n: i64 = 0;
         var p0 = UNSET;
@@ -1020,8 +1033,24 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
         while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
             let q = es.vt[i];
             i += 1;
-            let d = stop_color(es, st, q);
-            if d >= 0 { c = d; continue; }
+            if q.t == VT_FUNC && col_is(es, q.s) {
+                es.col_cur = s_color_own(es, st);
+                es.col_night = s_night(es, st);
+                let raw = col_token(es, q);
+                if raw.ok {
+                    let legacy = raw.sp == CS_SRGB || raw.sp == CS_HSL || raw.sp == CS_HWB;
+                    if gr.space < 0 && (!legacy || raw.none != 0 || str_eq_ascii(es, q.s, "color")) {
+                        gr.space = CS_OKLAB;
+                    }
+                    color = es.gcolors.len;
+                    es.gcolors.push(raw);
+                    c = col_bytes(raw);
+                    continue;
+                }
+            } else {
+                let d = stop_color(es, st, q);
+                if d >= 0 { c = d; continue; }
+            }
             var p = UNSET;
             if q.t == VT_DIM && q.s == U_PCT { p = q.a / 100.0; }
             else if gr.k == 2 {
@@ -1033,15 +1062,26 @@ fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
             n += 1;
         }
         i += 1;
-        es.gstops.push(GStop { p: p0, c: c });
-        if n > 1 { es.gstops.push(GStop { p: p1, c: c }); }
+        es.gstops.push(GStop { p: p0, c: c, color: color });
+        if n > 1 { es.gstops.push(GStop { p: p1, c: c, color: color }); }
     }
+    es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
     es.vt.resize(mark);
-    grad_fix(es);
+    if gr.space >= 0 {
+        for j in es.gcolors.len { es.gcolors[j] = col_in(es.gcolors[j], gr.space); }
+        for j in es.gstops.len {
+            let stop = es.gstops[j];
+            if stop.c >= 0 && stop.color < 0 {
+                es.gstops[j].color = es.gcolors.len;
+                es.gcolors.push(col_in(col_of_bytes(stop.c), gr.space));
+            }
+        }
+    }
+    grad_fix(es, gr.space >= 0);
     return gr;
 }
 // Gives every stop a place, and turns the middles between stops into stops.
-fn grad_fix(es: Es&) {
+fn grad_fix(es: Es&, typed: bool) {
     let n = es.gstops.len;
     if n == 0 { return; }
     if es.gstops[0].p == UNSET { es.gstops[0].p = 0.0; }
@@ -1068,6 +1108,12 @@ fn grad_fix(es: Es&) {
         if mid <= 0.0 { es.gstops.push(GStop { p: s.p, c: b.c }); continue; }
         if mid >= 1.0 { es.gstops.push(GStop { p: s.p, c: a.c }); continue; }
         let pow_ = -0.6931471805599453 / m_log(mid);
+        // Subdividing a polar segment would choose a new hue arc at
+        // every subdivision. Apply the hint to the original segment.
+        if typed {
+            es.gstops[es.gstops.len - 1].power = pow_;
+            continue;
+        }
         for k in 1..32 {
             let t = (k as f64) / 32.0;
             es.gstops.push(GStop { p: a.p + (b.p - a.p) * t, c: mix_color(a.c, b.c, m_pow(t, pow_)) });
@@ -1113,6 +1159,11 @@ fn grad_at(es: const Es&, g: Grad, u: f64, v: f64) -> i64 {
         let b = es.gstops[i];
         if t < b.p {
             let a = es.gstops[i - 1];
+            if g.space >= 0 && a.color >= 0 && b.color >= 0 {
+                var f = (t - a.p) / (b.p - a.p);
+                if a.power != 1.0 { f = m_pow(f, a.power); }
+                return col_bytes(col_interpolate(es.gcolors[a.color], es.gcolors[b.color], g.space, g.hue, 1.0 - f));
+            }
             if a.c == b.c { return a.c; }
             return mix_color(a.c, b.c, (t - a.p) / (b.p - a.p));
         }
@@ -1364,10 +1415,24 @@ fn draw_tiles(es: Es&, st: i64, pic: Pic, tok: VTok, s: const Shape&, ox: f64, o
     }
     let near = s_says(es, st, X_IMAGE_RENDERING, "pixelated") || s_says(es, st, X_IMAGE_RENDERING, "crisp-edges");
     let round = is_round(s);
+    // Axis-aligned gradients need only one color conversion per visible
+    // column or row. Keep coverage and blending per pixel.
+    let linear = pic.k == 3 && !cut.on && gr.k == 0 && gr.space >= 0;
+    let vertical = linear && abs_f(gr.dx) <= abs_f(gr.dy) * 1.0e-15;
+    var ramp: i64[>..] = [];
+    if linear && !vertical && abs_f(gr.dy) <= abs_f(gr.dx) * 1.0e-15 {
+        for x in x0..x1 {
+            let fx = (x as f64) + 0.5;
+            let u = fx - ox - floor((fx - ox) / stepx) * stepx;
+            ramp.push(grad_at(es, gr, u, gr.y));
+        }
+    }
     for y in y0..y1 {
         let fy = (y as f64) + 0.5;
         let v = fy - oy - floor((fy - oy) / stepy) * stepy;
         if v >= th { continue; }
+        var row_color: i64 = 0;
+        if vertical { row_color = grad_at(es, gr, gr.x, v); }
         for x in x0..x1 {
             let fx = (x as f64) + 0.5;
             let u = fx - ox - floor((fx - ox) / stepx) * stepx;
@@ -1390,7 +1455,12 @@ fn draw_tiles(es: Es&, st: i64, pic: Pic, tok: VTok, s: const Shape&, ox: f64, o
                 c = ((es.lay[at] as i64) << 24) | ((es.lay[at + 1] as i64) << 16) | ((es.lay[at + 2] as i64) << 8) | 255;
                 cov = cov * (es.lay[at + 3] as f64) / 255.0;
             }
-            else if pic.k == 3 { c = grad_at(es, gr, u, v); cov = cov * ((c & 255) as f64) / 255.0; }
+            else if pic.k == 3 {
+                if vertical { c = row_color; }
+                else if ramp.len > 0 { c = ramp[x - x0]; }
+                else { c = grad_at(es, gr, u, v); }
+                cov = cov * ((c & 255) as f64) / 255.0;
+            }
             else if pic.k == 1 { let q, a = img_at(es, m, u * kx, v * ky, kx, ky, near && kx <= 1.0 && ky <= 1.0); c = q; cov = cov * a; }
             else {
                 let at = (min(lh - 1, floor(v) as! i64) * lw + min(lw - 1, floor(u) as! i64)) * 4;
