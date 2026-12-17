@@ -1507,7 +1507,7 @@ fn fr_size(es: Es&, t0: i64, n: i64, space: f64) -> f64 {
     return 0.0;
 }
 // Track positions from the sizes; returns the total.
-fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool, reversed: bool = false) -> f64 {
+fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool, reverse_fill: bool = false, shift: bool = false) -> f64 {
     var how = how0;
     var sum = 0.0;
     var live: i64 = 0;
@@ -1515,7 +1515,7 @@ fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool, 
     var pos = 0.0;
     var step = 0.0;
     let free = avail - sum;
-    if safe && free < 0.0 { how = if reversed { W_END } else { W_START }; }
+    if safe && free < 0.0 { how = if reverse_fill { W_END } else { W_START }; }
     if avail >= 0.0 && live > 0 {
         if how == W_CENTER { pos = free / 2.0; }
         else if how == W_END || how == W_FLEX_END { pos = free; }
@@ -1523,6 +1523,9 @@ fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool, 
         else if how == W_SPACE_AROUND && free > 0.0 { step = free / (live as f64); pos = step / 2.0; }
         else if how == W_SPACE_EVENLY && free > 0.0 { step = free / ((live + 1) as f64); pos = step; }
     }
+    // In a track-reversed scroller the overflow extends before the
+    // first track. Preserve alignment within the translated track list.
+    if shift && avail >= 0.0 && free < 0.0 { pos += free; }
     var first = true;
     for i in t0..t0 + n {
         let t = es.gt[i];
@@ -2330,11 +2333,16 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     if s.fill_y && ac == W_NORMAL && (s.nr > 1 || s.reverse_y) { ac = W_FLEX_START; }
     jc = lane_align(jc, s.reverse_x);
     ac = lane_align(ac, s.reverse_y);
+    // A scroll container has a reversed origin even when the track
+    // axis itself is clipped and only the other axis can scroll.
+    let scroller = (s.reverse_x || s.reverse_y) && (scroll_axis(es, st, X_OVERFLOW_X) || scroll_axis(es, st, X_OVERFLOW_Y));
+    let shift_x = s.fill_y && s.reverse_x && scroller;
+    let shift_y = s.fill_x && s.reverse_y && scroller;
     if sc { let _e = sub_tracks(es, t0, s.nc, s.sub.ct); }
     else {
         grid_measure(es, s, false, cgap, rgap, ch);
         track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
-        let _w = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.reverse_x);
+        let _w = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.fill_x && s.reverse_x, shift_x);
     }
     if sr { let _e = sub_tracks(es, rt, s.nr, s.sub.rt); }
     grid_natural_heights(es, b, s, ge, cgap, rgap);
@@ -2358,23 +2366,23 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             es.gt.resize(rt);
             grid_tracks(es, b, true, room, s.ar, s.orw, s.nr);
             track_size(es, rt, s.nr, gm, true, room, rgap, grid_stretches(ac), 0);
-            let _t = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.reverse_y);
+            let _t = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.fill_y && s.reverse_y, shift_y);
             es.gt_total = total;
         }
         else {
             // lined up in no more than its greatest height
             let mx = height_prop(es, b, X_MAX_HEIGHT, bx_lc(es, b));
             if room < 0.0 && mx >= 0.0 && mx - vedge(es, b) < total { room = max(0.0, mx - vedge(es, b)); }
-            es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.reverse_y);
+            es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.fill_y && s.reverse_y, shift_y);
         }
     }
-    else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.reverse_y); }
+    else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.fill_y && s.reverse_y, shift_y); }
     var total = es.gt_total;
     if !sc && grid_width_depends_on_rows(es, b, s, ge, rgap) {
         grid_fix_rows(es, s);
         grid_measure(es, s, false, cgap, rgap, ch);
         track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
-        let _w2 = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.reverse_x);
+        let _w2 = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.fill_x && s.reverse_x, shift_x);
         var realign = false;
         for i in gm..ge {
             let g = es.gi[i];
@@ -2622,7 +2630,19 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     var shown = s.nc;
     if s.ec == 0 && ge == gm { shown = 0; }
-    es.ginfo.push(GInfo { lane_breaks: planned, fill_x: s.fill_x, fill_y: s.fill_y, reverse_x: s.reverse_x, reverse_y: s.reverse_y, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
+    // The full grid area contributes to scrollable overflow, even if
+    // the outermost track is empty or its item is smaller than the track.
+    var track_w = 0.0;
+    var track_h = 0.0;
+    if !s.fill_x && s.nc > 0 {
+        let last = es.gt[t0 + s.nc - 1];
+        track_w = if shift_x { cw - es.gt[t0].pos } else { last.pos + last.base };
+    }
+    if !s.fill_y && s.nr > 0 {
+        let last = es.gt[rt + s.nr - 1];
+        track_h = if shift_y { room - es.gt[rt].pos } else { last.pos + last.base };
+    }
+    es.ginfo.push(GInfo { track_w: track_w, track_h: track_h, lane_breaks: planned, fill_x: s.fill_x, fill_y: s.fill_y, reverse_x: s.reverse_x, reverse_y: s.reverse_y, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
     bx_set_grid(es, b, es.ginfo.len - 1);
     grid_close(es, s);
     return total;

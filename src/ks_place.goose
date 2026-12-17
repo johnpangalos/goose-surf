@@ -932,7 +932,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var mb = ay + bh_;
     let saw = es.saw_sticky;
     let ext_l = es.ext_l; let ext_t = es.ext_t; let ext_tf = es.ext_tf;
-    let back = if clips || es.boxes[b].vertical_stack { scrolls_back(es, b) } else { 0 };
+    let back = if clips || es.boxes[b].vertical_stack { scrolls_back(es, b, scroll_x || scroll_y) } else { 0 };
     es.boxes[b].back = back as u8;
     if clips { es.ext_tf = es.cur_tf; }
     // what is on the border doesn't scroll
@@ -1007,8 +1007,15 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         if !clips { break; }
         let cwid = bw_ - bbl - bbr;
         let chei = bh_ - bbt - bbb;
-        let sw = max(cwid, if (back & 1) != 0 { bx + bbl + cwid - es.ext_l } else { mr - bx - bbl });
-        let sh = max(chei, if (back & 2) != 0 { ay - sy + bbt + chei - es.ext_t } else { mb - (ay - sy) - bbt });
+        var sw = max(cwid, if (back & 1) != 0 { bx + bbl + cwid - es.ext_l } else { mr - bx - bbl });
+        var sh = max(chei, if (back & 2) != 0 { ay - sy + bbt + chei - es.ext_t } else { mb - (ay - sy) - bbt });
+        if (scroll_x || scroll_y) && es.boxes[b].kind == BX_GRID && !es.boxes[b].vertical_stack {
+            let grid = bx_grid(es, b);
+            if grid >= 0 {
+                sw = max(sw, bpl + es.ginfo[grid].track_w + bpr);
+                sh = max(sh, bpt + es.ginfo[grid].track_h + bpb);
+            }
+        }
         if round == 0 { bx_set_sw(es, b, sw); bx_set_sh(es, b, sh); }
         let again = round == 0 && es.unstuck == 1 && es.saw_sticky;
         if round == 0 { es.unstuck -= 1; es.saw_sticky = es.saw_sticky || saw; }
@@ -3276,12 +3283,19 @@ fn doc_runs_left(es: Es&, r: i64) -> bool {
 }
 // Which ways a scroller's contents overflow before their start: where they
 // run to the left (1), or up (2).
-fn scrolls_back(es: Es&, b: i64) -> i64 {
+fn scrolls_back(es: Es&, b: i64, scroller: bool) -> i64 {
     let x = es.boxes[b];
     let rtl = is_rtl(es, b);
     if x.vertical_stack {
         let axis = writing_axis(s_kw(es, x.st, X_WRITING_MODE));
         return (if axis < 0 { 1 } else { 0 }) | (if rtl != (axis == 2) { 2 } else { 0 });
+    }
+    if scroller && x.kind == BX_GRID {
+        let grid = bx_grid(es, b);
+        if grid >= 0 {
+            let g = es.ginfo[grid];
+            return (if g.reverse_x != rtl { 1 } else { 0 }) | (if g.reverse_y { 2 } else { 0 });
+        }
     }
     if x.kind != BX_FLEX { return if rtl { 1 } else { 0 }; }
     let row = flex_is_row(es, b);
@@ -5758,6 +5772,9 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             let mr, mb = visible_extent(es, b);
             sw = max(cw, mr - x.ax - lb_bl(es, x));
             sh = max(ch, mb - x.ay - lb_bt(es, x));
+            if x.kind == BX_GRID && !x.vertical_stack && is_rtl(es, b) {
+                sw = max(cw, x.ax + x.w - lb_br(es, x) - reverse_edge(es, b, true));
+            }
             if x.vertical_stack {
                 if x.back & 1 != 0 { sw = max(cw, x.ax + x.w - lb_br(es, x) - reverse_edge(es, b, true)); }
                 if x.back & 2 != 0 { sh = max(ch, x.ay + x.h - lb_bb(es, x) - reverse_edge(es, b, false)); }

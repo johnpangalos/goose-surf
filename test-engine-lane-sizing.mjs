@@ -201,9 +201,48 @@ for (const axis of ['column', 'row']) {
   }
 }
 
+// Compare the starting edge and both ends of the scroll range, including
+// the case where only the axis perpendicular to the tracks can scroll.
+for (const axis of ['column', 'row']) {
+  const prop = 'grid-template-' + axis + 's';
+  const align = axis === 'column' ? 'justify-content' : 'align-content';
+  for (const dir of ['ltr', 'rtl']) for (const overflow of ['visible', 'clip', 'auto', 'hidden']) {
+    for (const size of [80,140]) for (const how of ['normal', 'center', 'end', 'safe start']) {
+      cases.push([`${axis} ${dir} ${overflow} ${size} ${how}`, `<!doctype html><style>
+        main {display:grid-lanes; width:${size}px; height:${size}px; grid-lanes-direction:${axis} track-reverse;
+          direction:${dir}; overflow:${overflow}; ${align}:${how}; ${prop}:repeat(3,40px)}
+        i {display:block; width:40px; height:40px; background:green}
+        i:first-child {background:red}
+      </style><main data-scroll><i></i><i></i><i></i></main>`]);
+    }
+  }
+}
+
+for (const axis of ['row', 'column']) {
+  for (const display of ['grid', 'grid-lanes']) for (const dir of ['ltr', 'rtl']) {
+    for (const overflow of ['auto clip', 'clip auto', 'visible', 'clip']) for (const items of [0, 1, 3]) {
+      cases.push([`${display} ${axis} ${dir} ${overflow} ${items} short items`, `<!doctype html><style>
+        main {display:${display}; width:100px; height:100px; direction:${dir}; overflow:${overflow};
+          grid-template-${axis}s:repeat(3,40px); grid-lanes-direction:${axis} track-reverse;
+          grid-auto-flow:${axis === 'row' ? 'column' : 'row'}}
+        i {display:block; width:30px; height:30px; background:green}
+      </style><main data-scroll>${'<i></i>'.repeat(items)}</main>`]);
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   const r = el.getBoundingClientRect();
   const box = [r.x, r.y, r.width, r.height];
+  if (el.hasAttribute('data-scroll')) {
+    const style = getComputedStyle(el);
+    box.push(style.overflowX, style.overflowY);
+    box.push(el.scrollWidth, el.scrollHeight);
+    for (const delta of [-200, 200, 0]) {
+      el.scrollLeft = el.scrollTop = delta;
+      box.push(el.scrollLeft, el.scrollTop);
+    }
+  }
   const prop = el.getAttribute('data-tracks');
   if (prop) box.push(getComputedStyle(el).getPropertyValue(prop));
   return box;
