@@ -2643,6 +2643,86 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid Lanes repeat counts and line names
+
+At [`20e0f78`](https://github.com/mewhhaha/goose-surf/commit/20e0f78), both hosts
+passed **988 of 1,054** [Grid Lanes files](grid-lanes.tsv), up from 972.
+All 16 gains also passed in [experimental Chromium 159](#grid-lanes-direction-and-chromium-feature-flags).
+The browsers passed 974 in common. Of the 66 remaining files, 54
+passed in experimental Chromium and 12 failed in both. Goose alone
+passed 14. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
+remains open.
+
+| Change | Files recovered |
+| --- | ---: |
+| Project subgrid children into the repeat estimate | 7 |
+| Include items assigned to explicit lines | 5 |
+| Keep provisional line names out of automatic subgrids | 4 |
+
+A 600px grid with 100px items and a 150px grandchild inside a subgrid
+had six 150px tracks. Goose counted tracks using the 100px items and
+only discovered the larger child during final layout. It now estimates
+one repetition using the same descendant spans, outer edges and gutter
+adjustments as final layout. That grid gets four 150px tracks. Definite
+items also contribute before the number of repetitions is known.
+
+An automatically placed subgrid keeps its own line names. It no longer
+inherits names from the provisional placement. A subgrid with a definite
+start can still use the parent's line names.
+
+The [22 additional layouts](../test-engine-lane-sizing.mjs) went from
+2 exact matches at `450651a` to 22, from 82,470 differing pixels to zero.
+Four probes still differed by 1/64px after the repeat count was fixed.
+Chromium splits the remaining layout units among the last stretchable
+tracks. Both ordinary Grid and Grid Lanes now do the same.
+
+All 270 direct layouts matched in geometry and pixels. Ordinary Grid
+held at 718/729 on each host. The Node screen run kept 2,766/2,808,
+and native columns kept 393/526. Both hosts passed 356/356 feature
+checks. All 41 layout suites and 618 retained frames passed. Print
+matched all 15 pairs and the expected difference. CSS Break passed
+70/70, CSS Page 177/180 and content checks 19/19. All 458 PDFs passed
+structural checks.
+
+#### Subpixel differences
+
+The [geometry table](grid-lanes-sizing.tsv) covers the 381 files selected
+for placement, line names, sizing and repeats. It includes 89 files the
+reference capture skipped. The WPT run counts all 381.
+The selection went from 334 to 350 passes. The separate capture
+requires both pages to work without additional test harness support
+or resources. It compared 292 pairs.
+
+| Geometry matches with experimental Chromium | `450651a` | `20e0f78` |
+| --- | ---: | ---: |
+| Rounded test pages | 254 | 260 |
+| Rounded reference pages | 278 | 278 |
+| Exact test pages | 208 | 220 |
+| Exact reference pages | 228 | 236 |
+
+No geometry matches were lost. In 55 pairs the test image matched its
+own reference in each browser but some coordinates differed between
+browsers. For 29 pairs the first difference on both pages was the
+`<strong>` box around “no red” in the test instructions. It was 1/64px
+narrower in Goose. These 29 pairs share a text measurement discrepancy.
+The first difference alone cannot establish whether the grids agree.
+
+Run the [reference capture](#checking-both-sides-of-a-reference-test)
+with `docs/grid-lanes-sizing.tsv` as the path list. Use a fresh output
+directory. To check for lost matches, add `--before out/previous.json`
+using a capture with the same settings and paths.
+
+```sh
+python3 tools/triage-fragments.py out/lane-boxes.json --agreement --exact --out out/exact
+python3 tools/triage-fragments.py out/lane-boxes.json --offsets --exact --out out/offsets
+```
+
+The default comparison rounds edges to whole pixels. With `--exact`,
+`w-0.015625` means the first differing box is 1/64px narrower in Goose.
+The tool checks for lost exact matches as well as lost rounded matches
+and increases in differing pixels. These diagnostics leave the WPT
+pass criteria unchanged.
+
 ### Grid Lanes baselines and packed groups
 
 At [`450651a`](https://github.com/mewhhaha/goose-surf/commit/450651a), both hosts
