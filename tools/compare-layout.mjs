@@ -56,7 +56,7 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
 async function* hostedPairs(cases, viewport, expression, runtime, shell, args, fixed) {
   const upstream=resolve(process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo');
   const puppeteer=createRequire(join(upstream,'package.json'))('puppeteer-core');
-  const host=spawn(join(runtime,'ks-serve'),['--port','0'],{stdio:['ignore','pipe','inherit']});
+  const host=spawn(join(runtime,'ks-serve'),['--port','0','--engine',resolve(runtime,'ks-engine'),'--assets',resolve(runtime,'assets')],{stdio:['ignore','pipe','inherit']});
   let goose, chrome;
   try {
     const lines=createInterface({input:host.stdout});
@@ -80,6 +80,13 @@ async function* hostedPairs(cases, viewport, expression, runtime, shell, args, f
     for (const [label,html] of cases) {
       const [[got,actual],[want,expected]]=await Promise.all(pages.map(async page=>{
         await page.setContent(html);
+        if (html.includes('data:font/ttf;base64,')) {
+          const failed=await page.evaluate(async () => {
+            await document.fonts.ready;
+            return Array.from(document.fonts).filter(face=>face.status==='error').map(face=>face.family);
+          });
+          assert.deepEqual(failed,[],`Font load failed on ${label}: ${failed.join(', ')}`);
+        }
         const boxes=await page.evaluate(expression);
         const pixels=colors(Buffer.from(await page.screenshot()),viewport.width,viewport.height);
         return [boxes,pixels];

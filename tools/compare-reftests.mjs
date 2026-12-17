@@ -27,12 +27,35 @@ const expression = `Array.from(document.querySelectorAll(${JSON.stringify(select
 const results = {};
 const pages = [];
 const origin = 'https://fixture.invalid';
-async function localSource(url, extension) {
+async function localSource(url, extension, encoding = 'utf8') {
   const path = resolve(root, '.' + decodeURIComponent(url.pathname));
   if (url.origin !== origin || !path.startsWith(root + sep) || url.search || url.hash ||
       !extension.test(path)) return null;
-  try { return await readFile(path, 'utf8'); }
+  try { return await readFile(path, encoding); }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+// The hosted pair can wait for web fonts. Inline only unconditional WPT
+// font sheets and their local TrueType files. Relative URLs in the sheet
+// resolve against the sheet itself. Other resources still require WPT.
+async function withFontSheets(html, url) {
+  const links = /<link\b(?=[^>]*\brel=["']stylesheet["'])(?=[^>]*\bhref=["']([^"']+)["'])(?:\s+(?:rel|href|type)=["'][^"']*["'])+\s*\/?>/gi;
+  for (const [link, href] of html.matchAll(links)) {
+    const sheet = new URL(href, url);
+    if (!sheet.pathname.startsWith('/fonts/')) continue;
+    const css = await localSource(sheet, /\.css$/i);
+    if (!css || /<\/style|@(?:charset|namespace|import)\b/i.test(css)) continue;
+    let embedded = css;
+    for (const [src, , path] of css.matchAll(/url\(\s*(["']?)([^"'()\s]+)\1\s*\)/gi)) {
+      const font = new URL(path, sheet);
+      if (!font.pathname.startsWith('/fonts/')) return null;
+      const data = await localSource(font, /\.ttf$/i, 'base64');
+      if (!data) return null;
+      embedded = embedded.replace(src, () => `url("data:font/ttf;base64,${data}")`);
+    }
+    if (/url\s*\((?!"data:font\/ttf;base64,)/i.test(embedded)) return null;
+    html = html.replace(link, () => '<style>' + embedded + '</style>');
+  }
+  return html;
 }
 async function load(url) {
   let html = await localSource(url, /\.html?$/i);
@@ -45,7 +68,9 @@ async function load(url) {
     if (!css || /<\/style|@(?:charset|namespace|import)\b|url\s*\(/i.test(css)) return null;
     html = html.replace(statement, () => start + css + '\n');
   }
-  if (/<(?:script|iframe|object|embed|img|base|canvas|video|audio)\b|<link\b[^>]*stylesheet|@import\b|url\s*\(/i.test(html)) return null;
+  if (/<(?:script|iframe|object|embed|img|base|canvas|video|audio)\b|@import\b|url\s*\(/i.test(html)) return null;
+  if (wptClient) html = await withFontSheets(html,url);
+  if (!html || /<link\b[^>]*stylesheet/i.test(html)) return null;
   return html;
 }
 for (const name of paths) {
