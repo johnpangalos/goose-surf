@@ -572,18 +572,19 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
             if level < best { start = at; best = level; }
             if best == 0.0 { break; }
         }
+        es.gi[i].locked = pos >= 0;
         if best == GT_INF { continue; }
         if rows { es.gi[i].r = start; es.gi[i].c = best as! i64; }
         else { es.gi[i].c = start; es.gi[i].r = best as! i64; }
         for k in start..start + span { es.grid_lines[mark + k] = best + 1.0; }
-        cursor = if reverse { count - start } else { start + span };
+        if pos < 0 { cursor = if reverse { count - start } else { start + span }; }
     }
     es.grid_lines.resize(mark);
 }
 // A grid laid out on es.gt (columns, then rows) and es.gi, with the lines'
 // names in es.gn: how many columns and rows, how many of them come before the
 // explicit ones and how many those are, and the repetitions in the template.
-struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {}, row_sizes: LaneSizes = LaneSizes {}, stack_rows: bool = false, stack_cols: bool = false, reverse_x: bool = false, reverse_y: bool = false }
+struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {}, row_sizes: LaneSizes = LaneSizes {}, dense: bool = false, fill_x: bool = false, fill_y: bool = false, stack_rows: bool = false, stack_cols: bool = false, reverse_x: bool = false, reverse_y: bool = false }
 recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64, empty: bool = false) -> GridS {
     let st = es.boxes[b].st;
     var s = GridS { owner: b, t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
@@ -668,10 +669,9 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
             s.reverse_y = if by_col { track_reverse } else { fill_reverse };
         }
         let pack = style_kept_value(es, st, atom(es, "grid-lanes-pack"));
-        // Dense packing needs earlier holes. A subgrid also needs the
-        // ordinary occupancy map to project spans onto the parent.
+        // A subgrid needs the ordinary occupancy map for projected spans.
         dense = true;
-        let pack_dense = pack.k == CV_STR && has_word(es, pack.s, W_DENSE, false);
+        s.dense = pack.k == CV_STR && has_word(es, pack.s, W_DENSE, false);
         for i in [X_GRID_TEMPLATE_ROWS, X_GRID_TEMPLATE_COLUMNS] {
             if is_subgrid_kw(es, st, i) { stack = false; }
         }
@@ -681,22 +681,20 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
             if item.out < 3 {
                 if item.kind == BX_GRID && !item.anon && (is_subgrid_kw(es, item.st, X_GRID_TEMPLATE_ROWS) ||
                     is_subgrid_kw(es, item.st, X_GRID_TEMPLATE_COLUMNS)) { stack = false; }
-                // Single-track items leave no holes for dense placement.
-                if pack_dense && stack && !item.anon {
-                    let p0 = if by_col { X_GRID_ROW_START } else { X_GRID_COLUMN_START };
-                    let p1 = if by_col { X_GRID_ROW_END } else { X_GRID_COLUMN_END };
-                    let _pos, span = grid_span(es, item.st, p0, p1, if by_col { s.er } else { s.ec }, s.nm, !by_col);
-                    if span > 1 { stack = false; }
-                }
                 let p = if by_col { X_WIDTH } else { X_HEIGHT };
                 let size = s_kw(es, item.st, p);
-                if item.anon || (size != W_MIN_CONTENT && size != W_MAX_CONTENT &&
+                if item.anon || (size != W_AUTO && size != W_MIN_CONTENT && size != W_MAX_CONTENT &&
                     (sv(es, item.st, p).k != CV_LEN || s_pct(es, item.st, p))) { natural_stack = false; }
             }
             child = item.next;
         }
-        s.stack_cols = stack && natural_stack && by_col;
-        s.stack_rows = stack && natural_stack && !by_col;
+        // A subgrid inherits the parent track spacing. In an independent
+        // lane grid the fill axis keeps its natural spacing even when
+        // a child subgrid requires the ordinary occupancy map.
+        s.fill_x = by_col && sg.cs == 0 && sg.rs == 0;
+        s.fill_y = !by_col && sg.cs == 0 && sg.rs == 0;
+        s.stack_cols = stack && (s.dense || natural_stack) && by_col;
+        s.stack_rows = stack && (s.dense || natural_stack) && !by_col;
     }
     var c = if empty { -1 } else { es.boxes[b].first };
     while c >= 0 {
@@ -1418,49 +1416,188 @@ fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool, 
     }
     return sum;
 }
-// Implicit levels give the sizing pass an initial placement. Once the
-// natural sizes are known, each track advances by the margin boxes it
-// actually contains. A span starts at the furthest edge of its tracks.
-// Accumulate distances in the fill direction and reflect them once the
-// extent of an auto-sized container is known.
-fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64) -> f64 {
+fn lane_fit_tolerance(es: Es&, st: i64, space: f64) -> f64 {
+    let v = style_kept_value(es, st, atom(es, "fit-tolerance"));
+    let fs = s_fs(es, st);
+    if v.k != CV_STR || str_eq_ascii(es, v.s, "normal") || str_eq_ascii(es, v.s, "initial") ||
+        str_eq_ascii(es, v.s, "unset") { return fs; }
+    if str_eq_ascii(es, v.s, "infinite") { return GT_INF; }
+    return max(0.0, css_calc(es, v.s, fs, max(0.0, space)));
+}
+
+fn lane_width(es: const Es&, t0: i64, first: i64, span: i64) -> f64 {
+    let last = es.gt[t0 + first + span - 1];
+    return last.pos + last.base - es.gt[t0 + first].pos;
+}
+
+// Look for the first intersection of free intervals across a span.
+// Whenever a track moves the candidate forward, recheck earlier tracks.
+fn lane_opening(slots: const LaneSlot[:], first: i64, span: i64, size: f64, bound: f64) -> f64 {
+    var start = 0.0;
+    var k = first;
+    var bounded = false;
+    while k < first + span {
+        var index = k;
+        while index >= 0 && slots[index].end < start + size { index = slots[index].next; }
+        if index < 0 { return GT_INF; }
+        if slots[index].start > start {
+            start = slots[index].start;
+            if start > bound { return GT_INF; }
+            bounded = false;
+            k = first;
+        } else {
+            if slots[index].next >= 0 { bounded = true; }
+            k += 1;
+        }
+    }
+    // The open tails by themselves are never a dense opening.
+    return if bounded { start } else { GT_INF };
+}
+
+// For each valid span record its running position. Of those within
+// tolerance of the shortest, choose the first from the current cursor.
+fn lane_choose(es: const Es&, tracks: i64, pos: i64, span: i64, reverse: bool, cursor: i64, tolerance: f64,
+    slots: const LaneSlot[:], lanes: LaneTrack[:]) -> i64, f64 {
+    let count = lanes.len;
+    if pos >= 0 {
+        var top = 0.0;
+        for k in pos..pos + span { top = max(top, slots[lanes[k].tail].start); }
+        return pos, top;
+    }
+    var best = GT_INF;
+    var chosen = 0;
+    for offset in count {
+        let rank = (cursor + offset) % count;
+        let first = if reverse { count - rank - span } else { rank };
+        lanes[offset].candidate = GT_INF;
+        if first < 0 || first + span > count { continue; }
+        var top = 0.0;
+        for k in first..first + span {
+            if es.gt[tracks + k].gone { top = GT_INF; break; }
+            top = max(top, slots[lanes[k].tail].start);
+        }
+        lanes[offset].candidate = top;
+        if top < best { best = top; chosen = offset; }
+        if top == 0.0 { break; }
+    }
+    for offset in chosen {
+        if lanes[offset].candidate < GT_INF && lanes[offset].candidate <= best + tolerance { chosen = offset; break; }
+    }
+    let rank = (cursor + chosen) % count;
+    return (if reverse { count - rank - span } else { rank }), lanes[chosen].candidate;
+}
+
+// Unoccupied intervals in one track, measured in the fill direction.
+// Every track begins with one open tail. A spanning item can turn
+// part of that tail into a bounded gap for a later dense placement.
+// Initial track sizing uses implicit levels. Resolve placement again
+// with actual margin boxes. Store each item's start and alignment limit
+// until the next occupant is known, including items inserted into gaps.
+recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis: f64, intrinsic_mode: i64 = 0) -> f64 {
     let horiz = s.stack_cols;
     let count = if horiz { s.nr } else { s.nc };
+    let tracks = if horiz { s.t0 + s.nc } else { s.t0 };
+    let reverse = if horiz { s.reverse_x } else { s.reverse_y };
+    let back = if horiz { s.reverse_y } else { s.reverse_x };
+    // Percentage tolerance resolves against the grid axis, not the fill axis.
+    let tolerance = lane_fit_tolerance(es, es.boxes[s.owner].st, basis);
     let mark = es.grid_lines.len;
-    for k in count { es.grid_lines.push(0.0); }
+    let base = es.lane_slots.len;
+    let tm = es.lane_tracks.len;
+    for k in count {
+        es.lane_slots.push(LaneSlot { end: GT_INF });
+        es.lane_tracks.push(LaneTrack { tail: base + k });
+    }
     var extent = 0.0;
+    var cursor = 0;
     for i in s.gm..ge {
         let g = es.gi[i];
-        let first = mark + (if horiz { g.r } else { g.c });
-        let last = first + (if horiz { g.rs } else { g.cs });
-        var start = 0.0;
-        for k in first..last { start = max(start, es.grid_lines[k]); }
-        let x = es.boxes[g.box];
-        let pos = start + (if horiz { lb_ml(es, x) } else { lb_mt(es, x) });
-        let end = pos + (if horiz { x.w + lb_mr(es, x) } else { x.h + lb_mb(es, x) });
-        es.grid_lines.push(start);
-        es.grid_lines.push(end);
-        extent = max(extent, end);
-        for k in first..last { es.grid_lines[k] = max(start, end + gap); }
-    }
-    // Looking back, the next item in any covered lane bounds the
-    // alignment space. Do not propagate its own alignment offset.
-    let limit = if space >= 0.0 { space } else { extent };
-    let reverse = if horiz { s.reverse_x } else { s.reverse_y };
-    for k in count { es.grid_lines[mark + k] = limit; }
-    for j in ge - s.gm {
-        let i = ge - j - 1;
-        let g = es.gi[i];
-        let first = mark + (if horiz { g.r } else { g.c });
-        let last = first + (if horiz { g.rs } else { g.cs });
-        let at = mark + count + 2 * (i - s.gm);
-        let start = es.grid_lines[at];
-        var bound = GT_INF;
-        for k in first..last {
-            bound = min(bound, es.grid_lines[k]);
-            es.grid_lines[k] = start - gap;
+        let pos = if horiz { g.r } else { g.c };
+        let span = if horiz { g.rs } else { g.cs };
+        let next, top = lane_choose(es, tracks, if g.locked { pos } else { -1 }, span,
+            back, cursor, tolerance, es.lane_slots[..], es.lane_tracks[tm..]);
+        var first = if top >= GT_INF { pos } else { next };
+        var start = top;
+        if top >= GT_INF {
+            start = 0.0;
+            for k in pos..pos + span { start = max(start, es.lane_slots[es.lane_tracks[tm + k].tail].start); }
         }
-        let end = max(es.grid_lines[at + 1], bound);
+        let breadth = lane_width(es, tracks, first, span);
+        if !horiz && first != pos && breadth != lane_width(es, tracks, pos, span) {
+            box_edges(es, g.box, breadth);
+            let width = grid_item_width(es, s.owner, g.box, breadth);
+            lay(es, g.box, width, -1.0, -1.0);
+        }
+        let x = es.boxes[g.box];
+        let size = max(0.0, if intrinsic_mode == 1 { g.lo } else if intrinsic_mode == 2 { g.hi }
+            else if horiz { x.w + lb_ml(es, x) + lb_mr(es, x) } else { x.h + lb_mt(es, x) + lb_mb(es, x) });
+        var packed = false;
+        if s.dense && es.lane_slots.len > base + count {
+            // Dense placement keeps the ordinary breadth and leaves the
+            // cursor alone. Break ties in track order, including for the
+            // ordinary placement itself.
+            var best = GT_INF;
+            let choices = if g.locked { 1 } else { count - span + 1 };
+            for rank in choices {
+                let k = if g.locked { pos } else if back { count - span - rank } else { rank };
+                es.lane_tracks[tm + rank].candidate = GT_INF;
+                if lane_width(es, tracks, k, span) != breadth { continue; }
+                let y = lane_opening(es.lane_slots[..], base + k, span, size, start);
+                if y < start || (y == start && (if back { k > first } else { k < first })) {
+                    es.lane_tracks[tm + rank].candidate = y;
+                    best = min(best, y);
+                }
+            }
+            for rank in choices {
+                if es.lane_tracks[tm + rank].candidate < GT_INF && es.lane_tracks[tm + rank].candidate <= best + tolerance {
+                    first = if g.locked { pos } else if back { count - span - rank } else { rank };
+                    start = es.lane_tracks[tm + rank].candidate; packed = true;
+                    break;
+                }
+            }
+        }
+        if !packed && !g.locked { cursor = if back { count - first } else { first + span }; }
+        if intrinsic_mode == 0 {
+            if horiz { es.gi[i].r = first; } else { es.gi[i].c = first; }
+        }
+        let end = start + size;
+        extent = max(extent, end);
+        let at = es.grid_lines.len;
+        es.grid_lines.push(start);
+        es.grid_lines.push(GT_INF);
+        for k in first..first + span {
+            var j = es.lane_tracks[tm + k].tail;
+            if packed {
+                j = base + k;
+                while es.lane_slots[j].next >= 0 && es.lane_slots[j].end < end { j = es.lane_slots[j].next; }
+            }
+            let old = es.lane_slots[j];
+            if old.previous >= 0 {
+                es.grid_lines[old.previous + 1] = min(es.grid_lines[old.previous + 1], start - gap);
+            }
+            es.grid_lines[at + 1] = min(es.grid_lines[at + 1], old.end);
+            if s.dense && old.start < start - gap {
+                es.lane_slots[j].next = es.lane_slots.len;
+                es.lane_slots[j].end = start - gap;
+                if es.lane_tracks[tm + k].tail == j { es.lane_tracks[tm + k].tail = es.lane_slots.len; }
+                j = es.lane_slots.len;
+                es.lane_slots.push(old);
+            }
+            es.lane_slots[j].start = end + gap;
+            es.lane_slots[j].previous = at;
+        }
+    }
+    es.lane_tracks.resize(tm);
+    es.lane_slots.resize(base);
+    if intrinsic_mode != 0 { es.grid_lines.resize(mark); return extent; }
+    let limit = if space >= 0.0 { space } else { extent };
+    for i in s.gm..ge {
+        let at = mark + 2 * (i - s.gm);
+        let start = es.grid_lines[at];
+        let bound = es.grid_lines[at + 1];
+        let x = es.boxes[es.gi[i].box];
+        let size = if horiz { x.w + lb_ml(es, x) + lb_mr(es, x) } else { x.h + lb_mt(es, x) + lb_mb(es, x) };
+        let end = max(start + size, if bound == GT_INF { limit } else { bound });
         es.grid_lines[at] = if reverse { limit - end } else { start };
         es.grid_lines[at + 1] = max(0.0, end - start);
     }
@@ -1535,6 +1672,31 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         track_size(es, s.t0 + s.nc, s.nr, s.gm, true, ch, rgap, grid_stretches(s_kw(es, st, X_ALIGN_CONTENT)), 0);
         grid_fix_rows(es, s);
         grid_measure(es, s, false, gap, rgap, ch);
+    }
+    // A row-oriented lane grid grows as wide as its longest stack.
+    // With fixed tracks the same placement pass can run on intrinsic
+    // contributions without committing any positions to the items.
+    if s.stack_cols && s.nr > 0 && ge > s.gm && s_kw(es, st, X_JUSTIFY_CONTENT) == W_NORMAL {
+        let start = s.t0 + s.nc;
+        var fixed = true;
+        for i in start..start + s.nr {
+            let t = es.gt[i];
+            if t.mink != GK_PX || t.maxk != GK_PX { fixed = false; break; }
+        }
+        if fixed {
+            var height = 0.0;
+            for i in start..start + s.nr {
+                if i > start { height += rgap; }
+                es.gt[i].pos = height;
+                es.gt[i].base = track_fixed(es.gt[i]);
+                height += es.gt[i].base;
+            }
+            let basis = if ch >= 0.0 { ch } else { height };
+            let low = lane_stack(es, s, ge, gap, -1.0, basis, 1);
+            let high = lane_stack(es, s, ge, gap, -1.0, basis, 2);
+            grid_close(es, s);
+            return low, max(low, high);
+        }
     }
     track_size(es, s.t0, s.nc, s.gm, false, -1.0, gap, false, 1);
     let lo = track_positions(es, s.t0, s.nc, -1.0, W_NORMAL, false);
@@ -1860,8 +2022,8 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     // Fixed and intrinsic stack sizes keep their natural spacing. An automatic
     // or percentage item still needs the containing block's size.
     // Keep the alignment space for a single level of items.
-    if s.stack_cols && jc == W_NORMAL && (s.nc > 1 || s.reverse_x) { jc = W_FLEX_START; }
-    if s.stack_rows && ac == W_NORMAL && (s.nr > 1 || s.reverse_y) { ac = W_FLEX_START; }
+    if s.fill_x && jc == W_NORMAL && (s.nc > 1 || s.reverse_x) { jc = W_FLEX_START; }
+    if s.fill_y && ac == W_NORMAL && (s.nr > 1 || s.reverse_y) { ac = W_FLEX_START; }
     jc = lane_align(jc, s.reverse_x);
     ac = lane_align(ac, s.reverse_y);
     if sc { let _e = sub_tracks(es, t0, s.nc, s.sub.ct); }
@@ -1944,25 +2106,31 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let stack_mark = es.grid_lines.len;
     let stack_x = s.stack_cols && s.nc > 1 && s_kw(es, st, X_JUSTIFY_CONTENT) == W_NORMAL;
     let stack_y = s.stack_rows && s.nr > 1 && s_kw(es, st, X_ALIGN_CONTENT) == W_NORMAL;
-    if stack_x { let _extent = lane_stack(es, s, ge, cgap, cw); }
-    else if stack_y { total = lane_stack(es, s, ge, rgap, room); }
+    if stack_x { let _extent = lane_stack(es, s, ge, cgap, cw, if room >= 0.0 { room } else { total }); }
+    else if stack_y { total = lane_stack(es, s, ge, rgap, room, cw); }
     for i in gm..ge {
         let g = es.gi[i];
         let ac_ = t0 + g.c + g.cs - 1;
         let ar_ = rt + g.r + g.rs - 1;
-        let lane = stack_mark + (if stack_x { s.nr } else { s.nc }) + 2 * (i - gm);
+        let lane = stack_mark + 2 * (i - gm);
         let x0 = if stack_x { es.grid_lines[lane] } else { es.gt[t0 + g.c].pos };
         let y0 = if stack_y { es.grid_lines[lane] } else { es.gt[rt + g.r].pos };
         let aw = if stack_x { es.grid_lines[lane + 1] } else { es.gt[ac_].pos + es.gt[ac_].base - x0 };
         let ah = if stack_y { es.grid_lines[lane + 1] } else { es.gt[ar_].pos + es.gt[ar_].base - y0 };
         if g.hull & 2 != 0 { sub_sizes(es, g, rt, true, rgap); }
-        let x = es.boxes[g.box];
         let ta = margin_auto(es, g.box, X_MARGIN_TOP);
         let ba = margin_auto(es, g.box, X_MARGIN_BOTTOM);
         var al = lane_align(self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS), s.reverse_y);
         var js = lane_align(self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), s.reverse_x);
-        if stack_x && s.reverse_x && (js == W_NORMAL || js == W_STRETCH) { js = W_END; }
-        if stack_y && s.reverse_y && (al == W_NORMAL || al == W_STRETCH) { al = W_END; }
+        // Normal items keep their natural size in the fill direction.
+        // Explicit stretch waits for the final opening, including backfills.
+        if stack_x && js == W_STRETCH {
+            let width = grid_item_width(es, b, g.box, aw);
+            if width != es.boxes[g.box].w { lay(es, g.box, width, -1.0, ah); }
+        }
+        let x = es.boxes[g.box];
+        if stack_x && (js == W_NORMAL || js == W_STRETCH) { js = if s.reverse_x { W_END } else { W_START }; }
+        if stack_y && al == W_NORMAL { al = if s.reverse_y { W_END } else { W_START }; }
         let keeps = grid_keeps(es, g.box);
         var auto_h = x.anon || s_kw(es, x.st, X_HEIGHT) == W_AUTO;
         if !auto_h { let k = s_kw(es, x.st, X_HEIGHT); auto_h = k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT && height_prop(es, g.box, X_HEIGHT, ah) < 0.0; }
@@ -2031,6 +2199,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             lay(es, g.box, x.w, -1.0, ah);
         }
         es.pad_shim_box = old_pb; es.pad_shim_top = old_pt; es.pad_shim_bot = old_pbot;
+        if stack_y && al == W_STRETCH && s.reverse_y { al = W_END; }
         let y = es.boxes[g.box];
         var cell = x0;
         if rtl { cell = cw - x0 - aw; }

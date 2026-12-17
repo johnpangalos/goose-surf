@@ -755,6 +755,8 @@ struct PageBand {
     strip: f64 = 0.0, first_top: f64 = -1.0, last_top: f64 = -1.0
 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, column_group: bool = false, column_end: bool = false, column_line: f64 = 0.0, mm: f64, line: i64, order: f64 }
+struct LaneSlot { start: f64 = 0.0, end: f64, previous: i64 = -1, next: i64 = -1 }
+struct LaneTrack { tail: i64, candidate: f64 = 0.0 }
 // A grid track: its sizing functions, size and place. fit: the argument of
 // fit-content(), or -1; gb: the gap before it; afit, gone: from an auto-fit
 // repetition, and collapsed. The rest is for sizing.
@@ -1385,6 +1387,7 @@ root struct Es {
     flt: Flt = Flt {}, fpx: f32[>..] = [], fx_hot: bool = false, fxr: FxR[>..] = [], fxn: f64[>..] = [], fx_lin: f64[>..] = [], fx_gam: f64[>..] = [], fx_perm: i64[>..] = [], fx_grid: f64[>..] = [],
     tile_cut: Cut = Cut {},
     grid_lines: f64[>..] = [],
+    lane_slots: LaneSlot[>..] = [], lane_tracks: LaneTrack[>..] = [],
     subs: SubGrid[>..] = [], sub_at: f64[>..] = [], gn_sub: i64 = -1,
     tinfo: TInfo[>..] = [], tcells: GItem[>..] = [], trows: i64[>..] = [], tcols: i64[>..] = [], tedge: TEdge[>..] = [], tlines: f64[>..] = [], tc: TCol[>..] = [],
     col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],

@@ -482,6 +482,37 @@ T.gridLaneReversal = async ({page}) => {
   assert.deepEqual(positions,[...columns,...rows]);
 };
 
+T.gridLaneOpenings = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    main{display:grid-lanes;grid-lanes-pack:dense;grid-template-columns:repeat(3,50px);fit-tolerance:0;gap:4px}
+    i{display:block;height:20px}
+    i:nth-child(2){height:60px}
+    i:nth-child(4){grid-column:span 3;height:10px}
+    i:nth-child(5){height:36px}
+    </style><main><i></i><i></i><i></i><i></i><i></i><i></i></main>`);
+  const positions=await page.evaluate(()=>{
+    const box=document.querySelector('main');
+    const capture=()=>{
+      const origin=box.getBoundingClientRect();
+      return Array.from(box.children,el=>{
+        const r=el.getBoundingClientRect();
+        return [r.left-origin.left,r.top-origin.top];
+      }).slice(-3);
+    };
+    const exact=capture();
+    box.children[4].style.height='37px';
+    const overflow=capture();
+    box.style.gridLanesDirection='column track-reverse';
+    return [exact,overflow,capture()];
+  });
+  // Backfilling must reserve both gutters and leave the normal cursor alone.
+  assert.deepEqual(positions,[
+    [[0,64],[0,24],[108,24]],
+    [[0,64],[0,78],[0,24]],
+    [[0,64],[108,78],[108,24]],
+  ]);
+};
+
 T.gridLaneDistances = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     main{display:grid-lanes;grid-template-columns:40px 40px;gap:4px}
