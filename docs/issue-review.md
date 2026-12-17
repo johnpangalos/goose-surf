@@ -19,7 +19,10 @@ The review closed 42 issues, including six filed since the initial
 count (#105 through #110). That left 42 open including the roadmap.
 The expanded Flexbox and inline checks added #111 and #112. We closed
 [#112](https://github.com/mewhhaha/goose-surf/issues/112#issuecomment-7821476681)
-after checking all declared text-edge variants.
+after checking all declared text-edge variants. Closing
+[#111](https://github.com/mewhhaha/goose-surf/issues/111#issuecomment-7821853123)
+after both hosts passed the expanded Flexbox selection brought the
+total back to 42 open issues, including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)

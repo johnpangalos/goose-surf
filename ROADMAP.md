@@ -22,9 +22,11 @@ and 1,028 with experimental features enabled. The default configuration
 treats Grid Lanes as block layout.
 [#37](https://github.com/mewhhaha/goose-surf/issues/37) tracks 244
 remaining files, including 231 that pass in experimental Chromium.
-Both hosts passed **352 of 367** [Flexbox files](docs/flex-baselines.tsv),
-up from 325 on native. [#111](https://github.com/mewhhaha/goose-surf/issues/111)
-tracks the remaining 15. All 263 files in the original Flexbox selection passed.
+At `7e63cc3`, both hosts passed **367 of 367** [Flexbox files](docs/flex-baselines.tsv),
+up from 352. All 263 original files and 104 additional files passed.
+Chromium 159 passed 365. The [direct check](docs/issue-review.md#flexbox-row-baselines-and-wrapping)
+for [#111](https://github.com/mewhhaha/goose-surf/issues/111) matched
+Chromium on all 60 layouts, up from 14.
 At `4532a7f`, [inline alignment and trimming](docs/issue-review.md#button-height-and-inline-alignment)
 reached **155 of 163** on both hosts, up from 104. All 11
 [text-box parsing files](docs/inline-edge-alignment.tsv) and all
@@ -3796,9 +3798,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `81c89b1` the scripted 500-row page took **18.37 ms** and
-**24.57 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **20 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement, the record filter, and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
+At `7e63cc3` the scripted 500-row page took **22.04 ms** and
+**24.60 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on the record filter and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4223,13 +4225,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `81c89b1` was measured on 2026-12-17.
+Goose Surf `7e63cc3` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 12.4 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 23.3 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 59.17 | 21.71 ms | 5.53 ms | 30.02 MiB |
+| Goose Surf | 179 | 59.46 | 24.10 ms | 6.95 ms | 30.52 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4265,16 +4267,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `81c89b1` includes the engine, native host,
+for each browser. Goose Surf `7e63cc3` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.90 | 280.23 | 272.49 |
-| With libraries linked to the executables | 33.03 | 298.49 | 275.45 |
-| With service libraries too | 104.52 | 298.49 | 275.45 |
+| Browser runtime | 13.91 | 280.23 | 272.49 |
+| With libraries linked to the executables | 33.04 | 298.49 | 275.45 |
+| With service libraries too | 104.53 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
