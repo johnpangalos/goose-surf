@@ -27,26 +27,27 @@ const expires = result => {
 
 export class ServiceWorkers {
   #context;
-  #registrations = new Map(); // full scope URL -> registration
+  #registrations = new Map(); // top-level site and scope URL -> registration
   #versions = new Map();
   #jobs = new Map();
   #closed = false;
   constructor(context) { this.#context = context; }
-  *#clients(origin) {
+  #site(frame) { return frame.storageSite ?? this.#context.storageSite(frame.page); }
+  *#clients({origin,storageSite}) {
     for (const w of this.#context.windows) for (const page of w.pages) for (const f of page.main.tree()) {
-      if (f.engine && f.base && !f.closed && f.origin === origin) yield f;
+      if (f.engine && f.base && !f.closed && f.origin === origin && this.#site(f) === storageSite) yield f;
     }
   }
-  #match(url) {
+  #match(url,storageSite) {
     let best;
     for (const r of this.#registrations.values()) {
-      if (url.startsWith(r.scope) && (!best || r.scope.length > best.scope.length)) best = r;
+      if (r.storageSite === storageSite && url.startsWith(r.scope) && (!best || r.scope.length > best.scope.length)) best = r;
     }
     return best;
   }
-  controllerFor(url) { return this.#match(url)?.active; }
+  controllerFor(url,storageSite) { return this.#match(url,storageSite)?.active; }
   commit(frame) {
-    const r = this.#match(frame.url);
+    const r = this.#match(frame.url,this.#site(frame));
     if (r?.active && r.origin === frame.origin) {
       frame.controller = r.active;
       this.#touch(r.active);
@@ -65,18 +66,20 @@ export class ServiceWorkers {
     let {action,url,scope,registrationId,module,updateViaCache} = request;
     if (frame.opaque || this.#closed) return failure('No access to service workers','SecurityError');
     const {origin,base} = frame;
-    if (action === 'list') return [...this.#registrations.values()].filter(r => r.origin === origin).map(describe);
+    const storageSite = this.#site(frame);
+    const key = JSON.stringify([storageSite,scope]);
+    if (action === 'list') return [...this.#registrations.values()].filter(r => r.origin === origin && r.storageSite === storageSite).map(describe);
     if (action === 'get') {
       if (new URL(url).origin !== origin) return failure('Client URL must be same-origin','SecurityError');
-      const r = this.#match(url);
+      const r = this.#match(url,storageSite);
       return r ? describe(r) : null;
     }
     if (action === 'unregister' || action === 'update') {
-      const r = this.#registrations.get(scope);
+      const r = this.#registrations.get(key);
       if (!r || r.origin !== origin || r.id !== registrationId)
         return action === 'unregister' ? false : failure('Registration is gone','InvalidStateError');
       if (action === 'unregister') {
-        this.#registrations.delete(scope);
+        this.#registrations.delete(key);
         r.removed = true;
         this.#stop(r.installing);
         this.#stop(r.waiting);
@@ -97,22 +100,22 @@ export class ServiceWorkers {
         script.username || script.password)
       return failure('Service workers require a secure same-origin script and scope','SecurityError');
     if (/%2f|%5c/i.test(script.pathname + root.pathname)) return failure('Invalid service worker path');
-    while (this.#jobs.has(scope)) {
-      const job = this.#jobs.get(scope);
+    while (this.#jobs.has(key)) {
+      const job = this.#jobs.get(key);
       await job.done;
       if (job.reg.cleared) return failure('Registration cleared','AbortError');
     }
     if (this.#closed || frame.base !== base || frame.closed) return failure('Registration interrupted');
-    const existing = this.#registrations.get(scope);
+    const existing = this.#registrations.get(key);
     const latest = existing?.waiting || existing?.active;
     if (action === 'register' && latest && latest.url === url && latest.module === module &&
         existing.updateViaCache === updateViaCache) return describe(existing);
-    const r = existing || {id:newId(),scope,origin,imports:new Map()};
+    const r = existing || {id:newId(),key,storageSite,scope,origin,imports:new Map()};
     const job = {reg:r};
     job.done = new Promise(resolve=>{job.resolve=resolve;});
-    this.#jobs.set(scope,job);
+    this.#jobs.set(key,job);
     const release = () => {
-      if (this.#jobs.get(scope) === job) this.#jobs.delete(scope);
+      if (this.#jobs.get(key) === job) this.#jobs.delete(key);
       job.resolve();
     };
     try { return await this.#register(frame,r,{url,module,updateViaCache},release); }
@@ -154,7 +157,7 @@ export class ServiceWorkers {
     }
     r.installing = v;
     r.updateViaCache = updateViaCache;
-    this.#registrations.set(r.scope,r);
+    this.#registrations.set(r.key,r);
     this.#notify(r);
     this.#send(v,{type:'install'});
     return describe(r);
@@ -169,7 +172,7 @@ export class ServiceWorkers {
     }
     const r = v.reg;
     const {url,module,text} = v;
-    v.source = {page:frame.page,origin:r.origin,site:url,url,charset:'UTF-8',id:frame.id,
+    v.source = {page:frame.page,origin:r.origin,storageSite:r.storageSite,site:url,url,charset:'UTF-8',id:frame.id,
       loaderId:frame.loaderId,serviceWorker:true,networkChanged() {},console(...args) { this.page.main.console(...args); }};
     const started = new Promise(resolve=>{ v.start = resolve; });
     const timer = setTimeout(()=>this.#failed(v),15000);
@@ -194,7 +197,7 @@ export class ServiceWorkers {
   }
   pageClosed(page) {
     for (const v of this.#versions.values()) if (v.worker) {
-      const replacement = this.#clients(v.reg.origin).next().value;
+      const replacement = this.#clients(v.reg).next().value;
       if (replacement) {
         if (v.source.page === page) v.source.page = replacement.page;
       } else { this.#touch(v); this.#idle(v); }
@@ -203,11 +206,11 @@ export class ServiceWorkers {
   #idle(v) {
     if (v.idle || !v.worker || v.state !== 'activated' || v.requests.size || v.streams.size || v.starting || v.busy) return;
     if (this.#context.shared?.hasClient(v)) return;
-    const client = this.#clients(v.reg.origin).next().value;
+    const client = this.#clients(v.reg).next().value;
     if (client) {
       // A caller can hold a registration for a scope outside its own URL.
       // Let out-of-scope clients finish their initial message exchange.
-      for (const f of this.#clients(v.reg.origin)) if (f.controller === v) return;
+      for (const f of this.#clients(v.reg)) if (f.controller === v) return;
       v.idle = setTimeout(()=>this.#suspend(v),15000);
       return;
     }
@@ -216,7 +219,7 @@ export class ServiceWorkers {
   #suspend(v) {
     this.#touch(v);
     if (!v.worker || v.requests.size || v.streams.size || v.starting || v.busy || this.#context.shared?.hasClient(v)) return;
-    for (const f of this.#clients(v.reg.origin)) if (f.controller === v) return;
+    for (const f of this.#clients(v.reg)) if (f.controller === v) return;
     const worker = v.worker;
     v.worker = v.running = v.source = null;
     worker.close();
@@ -225,9 +228,9 @@ export class ServiceWorkers {
   #send(v,service) { v.worker?.engine.fetched(-1,{service}); }
   #notify(r) {
     const registration = describe(r);
-    for (const frame of this.#clients(r.origin)) {
+    for (const frame of this.#clients(r)) {
       let control = false;
-      if (r.active && (frame.controller?.reg === r || r.active.claim && this.#match(frame.url) === r)) {
+      if (r.active && (frame.controller?.reg === r || r.active.claim && this.#match(frame.url,this.#site(frame)) === r)) {
         control = frame.controller !== r.active;
         frame.controller = r.active;
       } else if (!r.active && frame.controller?.reg === r) {
@@ -240,7 +243,7 @@ export class ServiceWorkers {
   #activate(r) {
     if (!r.waiting && !r.removed) return;
     if (r.active && !r.waiting?.skip) {
-      for (const f of this.#clients(r.origin)) if (f.controller === r.active) return;
+      for (const f of this.#clients(r)) if (f.controller === r.active) return;
       if (this.#context.shared?.hasClient(r.active)) return;
     }
     this.#stop(r.active);
@@ -280,7 +283,7 @@ export class ServiceWorkers {
       case 'clients': {
         const clients = [];
         if (m.kind !== 'sharedworker')
-          for (const f of this.#clients(r.origin)) if (m.all || f.controller === v) clients.push(info(f));
+          for (const f of this.#clients(r)) if (m.all || f.controller === v) clients.push(info(f));
         if (m.kind !== 'window' && this.#context.shared)
           for (const client of this.#context.shared.clients(r.origin,v,m.all)) clients.push(client);
         clients.sort((a,b)=>Number(b.focused)-Number(a.focused));
@@ -288,7 +291,7 @@ export class ServiceWorkers {
         break;
       }
       case 'message':
-        for (const f of this.#clients(r.origin)) if (clientId(f) === m.id)
+        for (const f of this.#clients(r)) if (clientId(f) === m.id)
           tell(f,{type:'message',registration:describe(r),source:version(v),data:m.data});
         break;
       case 'response':
@@ -299,7 +302,7 @@ export class ServiceWorkers {
   }
   async message(frame,{scope,id,data}) {
     const v = this.#versions.get(id);
-    if (!v || v.reg.scope !== scope || v.reg.origin !== frame.origin) return;
+    if (!v || v.reg.scope !== scope || v.reg.origin !== frame.origin || v.reg.storageSite !== this.#site(frame)) return;
     const client = info(frame);
     this.#touch(v);
     v.starting++;
@@ -312,8 +315,9 @@ export class ServiceWorkers {
     for (const v of this.#versions.values()) if (v.reg.origin === origin && v.worker && v.worker.engine !== from && matches(v.worker.page))
       v.worker?.engine.fetched(-1,{broadcast});
   }
-  async intercept(frame,request,kind,signal,loaderId) {
-    const r = kind === 'document' ? this.#match(request.url)?.active : frame.controller;
+  async intercept(frame,request,kind,signal,loaderId,navigation) {
+    const r = kind === 'document' ? this.#match(request.url,frame.main ?
+      this.#context.storageSite(frame.page,request.url) : this.#site(frame))?.active : frame.controller;
     if (!r || new URL(request.url).origin !== r.reg.origin ||
         frame.opaque || frame.serviceWorker) return null;
     this.#touch(r);
@@ -334,7 +338,7 @@ export class ServiceWorkers {
       r.requests.set(id,done);
       if (signal.aborted) { cancel(); return; }
       signal.addEventListener('abort',cancel,{once:true});
-      this.#send(r,{type:'fetch',id,kind,clientId:kind === 'document' ? '' : clientId(frame),
+      this.#send(r,{type:'fetch',id,kind,navigation,clientId:kind === 'document' ? '' : clientId(frame),
         resultingClientId:kind === 'document' && loaderId ? frame.id + '.' + loaderId : '',
         url:request.url,method:request.method,body:request.body?.toString('latin1'),
         headers:request.headers.filter(([k])=>!/^(cookie|authorization|proxy-authorization|host|connection)$/i.test(k))});
@@ -392,8 +396,8 @@ export class ServiceWorkers {
     if (v.state === 'redundant') return;
     const r = v.reg;
     this.#stop(v);
-    if (!r.active && !r.installing && !r.waiting && this.#registrations.get(r.scope) === r)
-      this.#registrations.delete(r.scope);
+    if (!r.active && !r.installing && !r.waiting && this.#registrations.get(r.key) === r)
+      this.#registrations.delete(r.key);
     this.#notify(r);
   }
   #stop(v) {
@@ -421,7 +425,7 @@ export class ServiceWorkers {
     for (const v of [...this.#versions.values()]) if (match(v.reg.origin)) {
       const r = v.reg;
       r.cleared = r.removed = true;
-      if (this.#registrations.get(r.scope) === r) this.#registrations.delete(r.scope);
+      if (this.#registrations.get(r.key) === r) this.#registrations.delete(r.key);
       this.#stop(v);
       affected.add(r);
     }

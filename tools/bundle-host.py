@@ -16,7 +16,7 @@ print(url[:url.index('// A URL as the document reads it:')])
 print((root / 'encoding-names.mjs').read_text().replace('export ', ''))
 encoding = (root / 'encoding.mjs').read_text()
 print(encoding[encoding.index('const NAMES'):encoding.index('// ------')].replace('export ', ''))
-for name in ['duration', 'cookies', 'indexeddb', 'storage-state', 'url-filter', 'network', 'socket', 'engine', 'worker', 'service-worker', 'frame', 'history', 'style-updates', 'scene', 'dom-inspector', 'page', 'browser']:
+for name in ['duration', 'cookies', 'indexeddb', 'cache-store', 'storage-state', 'url-filter', 'network', 'socket', 'engine', 'worker', 'service-worker', 'frame', 'history', 'style-updates', 'scene', 'dom-inspector', 'page', 'browser']:
     text = (root / f'{name}.mjs').read_text()
     exports = re.findall(r'^export (?:class |const |\{ )(\w+)', text, re.M)
     text = re.sub(r'^(?:import .*|export \{ .*?\};)$', '', text, flags=re.M)

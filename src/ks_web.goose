@@ -1227,7 +1227,7 @@ fn image_base64(es: Es&, text: i64) -> bool {
 // consuming drawing data or sending a CDP reply has no such side effect.
 fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
     match id {
-        1429, 1438, 1453, 1576, 1578, 1614, 1619, 1620, 1621, 1622 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles, typed bulk
+        1429, 1438, 1453, 1576, 1578, 1619, 1620, 1622 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles, typed bulk
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564, 1611 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
@@ -1271,6 +1271,9 @@ fn pending_images(es: Es&, doc: i64) -> Val {
     return v_obj(l);
 }
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+    // Byte bindings copy data or keep traced buffer/prototype references.
+    // They never retain raw string IDs, even when passed a JS object.
+    if id == 1614 || id == 1621 || (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
     if es.gc_candidates.len > 0 { native_text_inputs(es, id, ab, argc); }
     let a0 = arg(es, ab, argc, 0);
     if id == 1616 && a0.k == VK_NUM {
@@ -2023,7 +2026,6 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     if id == 1460 { dom_touch(es); return v_undef(), true; }
-    if id == 1614 || id == 1621 || (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
     if id == 1506 { // checkpoint(): microtasks run when none of the page's code is on the stack
         for i in es.fp { if !is_prelude(es, es.frames[i].tmpl) { return v_undef(), true; } }
         // A listener dispatched by a promise reaction must finish before

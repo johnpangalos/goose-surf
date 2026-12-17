@@ -739,7 +739,7 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         let st = es.objs[a0.r].a + offset;
         let u0 = es.units.len;
         for i in size { es.units.push(es.bytes[st + i] as u16); }
-        return v_str(str_from_tail(es, u0)), true;
+        return v_str(js_tail(es, u0)), true;
     }
     if id == 1500 { // bufferInfo(buffer, 0 detached | 1 shared | 2 the most it may hold, or -1 | 3 kept)
         let fl = buffer_flags(es, a0.r);

@@ -479,8 +479,9 @@ CDP sessions receive add, update, remove and clear notifications.
 DOMStorage accepts a security origin or an unpartitioned origin storage
 key for a frame in the page. `Storage.clearDataForOrigin` and
 `Storage.clearDataForStorageKey` accept `cookies`, `local_storage`,
-`indexeddb`, `service_workers` and `all`. The current `cache_storage`
-handler clears the HTTP cache. Session storage stays with its tab.
+`indexeddb`, `service_workers`, `cache_storage` and `all`. Use `cache_storage`
+to clear the Cache API across that origin's partitions, or `Network.clearBrowserCache`
+to clear the HTTP cache. Only `all` clears both here. Session storage stays with its tab.
 
 IndexedDB data lives in memory for the lifetime of the browser context.
 Same-origin tabs in that context share committed writes across reloads.
@@ -576,9 +577,16 @@ There is no persistent HTTP disk cache.
 
 The [Cache API](src/web/5-z-navigator.js) stores its own copies of
 requests and responses. A stored request has an independent abort signal.
-This store currently lives in the document or worker that created it.
-It does not persist across reloads or share entries with other realms.
-Clearing the HTTP cache leaves these script-managed entries intact.
+The [host store](host/cache-store.mjs) shares entries across reloads, tabs and
+workers with the same origin and top-level site in one browser context.
+It uses the same site approximation as BroadcastChannel. Closing the context
+discards the store. A standalone engine without a host keeps a local store.
+
+The 32 MiB context budget counts encoded bodies, metadata and names.
+An oversized write rejects with `QuotaExceededError` and leaves prior entries
+intact. Deleting a name leaves open handles usable and charged until their
+documents and workers exit. Opaque fetches retain only the filtered response.
+Clearing or bypassing the HTTP cache leaves these script-managed entries intact.
 
 The Kitesurf diagnostics report a connection ID, screencast status and
 pending document, script, stylesheet, image or font requests. The pending

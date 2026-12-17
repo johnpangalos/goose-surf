@@ -206,6 +206,7 @@ export class Frame {
     engine.onevent = m => { if (engine === this.engine) this.#event(m); };
     engine.onexit = () => {
       this.page.context.indexedDB.release(engine);
+      this.page.context.cacheStorage.release(engine);
       if (this.#closed || engine !== this.engine) return;
       this.engine = null;
       this.page.crashed(this);
@@ -258,6 +259,7 @@ export class Frame {
     if (this.engine) {
       this.page.context.ports.release(this.engine);
       this.page.context.indexedDB.release(this.engine);
+      this.page.context.cacheStorage.release(this.engine);
       this.page.context.releaseURLs(this.engine);
     }
     this.page.network.cancel(this, except);
@@ -511,7 +513,10 @@ export class Frame {
   async #ask(data) {
     const { engine, base } = this;
     let r;
-    if (data.what === 'indexedDB') {
+    if (data.what === 'cacheStorage') {
+      const {context} = this.page;
+      r = context.cacheStorage.ask(engine, this.origin, context.storageSite(this.page), data);
+    } else if (data.what === 'indexedDB') {
       r = await this.page.context.indexedDB.ask(engine, this.origin, data);
     } else if (data.what === 'service') {
       const services = this.page.context.services ??= new ServiceWorkers(this.page.context);
@@ -854,6 +859,7 @@ export class Frame {
       };
       this.#pendingNavigation = {id:n, browserInitiated};
       const r = await page.network.load(this, { kind:'document', url, method, headers, body: body && Buffer.from(body, 'latin1'),
+        navigation: history === null ? '' : history === this.at ? 'reload' : 'history',
         referer, loaderId, requestId:loaderId, cache, progress:object ? undefined : progress });
       clearTimeout(timer);
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };

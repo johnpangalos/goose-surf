@@ -781,7 +781,7 @@ class Request {
     if (!from && r.url.startsWith('blob:')) r.blob = blobs.get(r.url.split('#')[0]);
     if (init.window !== undefined && init.window !== null) throw new TypeError(`${what}: 'window' is not null`);
     const any = Object.keys(init).length > 0 || ['method', 'headers', 'body', 'mode', 'credentials', 'cache', 'redirect', 'referrer', 'referrerPolicy', 'integrity', 'keepalive', 'signal', 'duplex', 'priority'].some(k => init[k] !== undefined);
-    if (any && from) { if (r.mode === 'navigate') r.mode = 'same-origin'; r.referrer = 'about:client'; r.referrerPolicy = ''; r.destination = ''; }
+    if (any && from) { r.navigation = ''; if (r.mode === 'navigate') r.mode = 'same-origin'; r.referrer = 'about:client'; r.referrerPolicy = ''; r.destination = ''; }
     const get = (k, f) => { const v = init[k]; if (v !== undefined) r[k] = f(v); };
     const bodyInit = init.body;
     get('cache', v => oneOf(v, ['default', 'no-store', 'reload', 'no-cache', 'force-cache', 'only-if-cached'], 'RequestCache'));
@@ -845,8 +845,8 @@ for (const k of Object.keys(requestGetters)) Object.defineProperty(Request.proto
 getters(Request.prototype, {
   referrer() { return this[BODY].referrer; },
   duplex() { if (!this || !this[BODY]) throw new TypeError('Illegal invocation'); return 'half'; },
-  isReloadNavigation() { if (!this || !this[BODY]) throw new TypeError('Illegal invocation'); return false; },
-  isHistoryNavigation() { if (!this || !this[BODY]) throw new TypeError('Illegal invocation'); return false; },
+  isReloadNavigation() { if (!this || !this[BODY]) throw new TypeError('Illegal invocation'); return this[BODY].navigation === 'reload'; },
+  isHistoryNavigation() { if (!this || !this[BODY]) throw new TypeError('Illegal invocation'); return this[BODY].navigation === 'history'; },
 });
 bodied(Request);
 tag(Request, 'Request');
@@ -1010,8 +1010,8 @@ Object.defineProperty(G, 'fetch', { value: function fetch(input, init = undefine
         if (x.error) { if (isOpaque) { stop(); return; } if (ctl) { stop(); errorBytes(ctl, new TypeError('network error')); } else bad(); return; }
         if (x.chunk !== undefined) { if (!isOpaque) enqueueBytes(ctl, unpack(x.chunk)); return; }
         if (x.end) { stop(); if (!isOpaque && ctl) { closeBytes(ctl); if (ctl[ST].into.length) respondWith(ctl, 0); } return; }
-        const o = { status: x.status, statusText: x.statusText, url: x.url.split('#')[0], redirected: !!x.redirected, type: x.cors ? 'cors' : 'basic', headers: lowerHeaders(x.cors ? exposedHeaders(x.headers, r.credentials) : x.headers) };
         if (x.opaque) { isOpaque = true; if (x.more === undefined) stop(); res(newResponse({ type: 'opaque', status: 0 }, 'immutable')); return; }
+        const o = { status: x.status, statusText: x.statusText, url: x.url.split('#')[0], redirected: !!x.redirected, type: x.cors ? 'cors' : 'basic', headers: lowerHeaders(x.cors ? exposedHeaders(x.headers, r.credentials) : x.headers) };
         if (r.redirect === 'manual' && [301, 302, 303, 307, 308].includes(x.status)) { stop(); cancelLoad(id); res(newResponse({ type: 'opaqueredirect', status: 0, url: r.url.split('#')[0] }, 'immutable')); return; }
         if (NULL_BODY.includes(x.status) || r.method === 'HEAD' || r.method === 'CONNECT') { if (x.more === undefined) stop(); else { ctl = makeByteReadable(() => {}, () => resolvedWith(undefined), () => resolvedWith(undefined))[ST].ctl; } }
         else if (x.more === undefined) { stop(); o.body = { bytes: x.body, stream: null, used: false }; }

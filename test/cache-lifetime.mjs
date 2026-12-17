@@ -16,6 +16,17 @@ const server = createServer((req, res) => {
   requests.set(path, seen);
   seen.push(req.headers['if-none-match'] ?? null);
   res.setHeader('X-Visit', seen.length);
+  if (path === '/cache-worker.js') {
+    res.setHeader('Content-Type', 'text/javascript');
+    return res.end(`onmessage = async () => {
+      try {
+        const cache = await caches.open('shared');
+        const r = await cache.match(new Request('/item', {headers:{'X-Key':'one'}}));
+        await cache.put('/worker', r.clone());
+        postMessage(r.status);
+      } catch (e) { postMessage(String(e)); }
+    };`);
+  }
   if (path === '/doc') {
     res.setHeader('Content-Type', 'text/html');
     res.setHeader('Cache-Control', 'no-cache');
@@ -75,6 +86,94 @@ const fresh = page => page.evaluate(async () => {
   const response = await fetch('/fresh');
   return [response.status, response.headers.get('x-visit'), await response.text()];
 });
+// Retain a cache across documents and replace the same key many times.
+// Keep wire requests separate so a cache miss cannot pass by fetching it.
+async function storageLifetime() {
+  const ctx = await browser.newContext();
+  const a = await ctx.newPage(), b = await ctx.newPage();
+  await a.goto(origin + '/doc');
+  await b.goto(origin + '/doc');
+  await a.evaluate(async () => {
+    const cache = await caches.open('shared');
+    const req = new Request('/item', {headers:{'X-Key':'one'}});
+    await cache.put(req, new Response(Uint8Array.of(0,128,255),
+      {status:201, statusText:'Saved', headers:{'X-Value':'kept', Vary:'X-Key'}}));
+  });
+  const read = page => page.evaluate(async () => {
+    const cache = await caches.open('shared');
+    const [key] = await cache.keys('/item', {ignoreVary:true});
+    const result = await cache.match(key);
+    return [await cache.match('/item') === undefined, key.headers.get('x-key'),
+      result.status, result.statusText, result.headers.get('x-value'),
+      ...new Uint8Array(await result.arrayBuffer())];
+  });
+  const saved = [true, 'one', 201, 'Saved', 'kept', 0, 128, 255];
+  assert.deepEqual(await read(b), saved);
+  await a.reload();
+  assert.deepEqual(await read(a), saved);
+  const remote = await ctx.newPage();
+  await remote.goto(origin.replace('127.0.0.1','localhost') + '/doc');
+  assert.equal(await remote.evaluate(() => caches.has('shared')), false);
+  await remote.evaluate(() => caches.open('other').then(() => true));
+  assert.equal(await a.evaluate(() => caches.has('other')), false);
+  const copied = await b.evaluate(async () => {
+    const worker = new Worker('/cache-worker.js');
+    try {
+      return await new Promise((resolve,reject) => {
+        worker.onmessage = e => resolve(e.data);
+        worker.onerror = e => reject(new Error(e.message));
+        worker.postMessage(null);
+      });
+    } finally { worker.terminate(); }
+  });
+  assert.equal(copied, 201);
+  assert.deepEqual(await a.evaluate(async () => {
+    const r = await caches.match('/worker');
+    return [r.status,...new Uint8Array(await r.arrayBuffer())];
+  }), [201,0,128,255]);
+
+  const samples = {};
+  for (let n = 0; n < 400; n += 20) {
+    await a.evaluate(async n => {
+      const bytes = new Uint8Array(65536);
+      const cache = await caches.open('shared');
+      for (let i = n; i < n + 20; i++) {
+        bytes[65534] = i >> 8;
+        bytes[65535] = i;
+        await cache.put('/rolling', new Response(bytes));
+      }
+    }, n);
+    assert.deepEqual(await b.evaluate(async () => {
+      const cache = await caches.open('shared');
+      const matches = await cache.matchAll('/rolling');
+      const bytes = new Uint8Array(await matches[0].arrayBuffer());
+      return [matches.length,bytes.length,bytes[65534] * 256 + bytes[65535]];
+    }), [1,65536,n+19]);
+    if (host && (n+20) % 100 === 0) samples[n+20] = treePssKiB(host.pid);
+  }
+  assert.equal(await b.evaluate(() => caches.delete('shared')), true);
+  assert.equal(await a.evaluate(() => caches.has('shared')), false);
+  const session = await ctx.newCDPSession(a);
+  await session.send('Network.enable');
+  await fresh(a);
+  const visits = requests.get('/fresh').length;
+  for (const [command, key] of [['Storage.clearDataForOrigin',{origin}],
+      ['Storage.clearDataForStorageKey',{storageKey:origin+'/'}]]) {
+    await a.evaluate(async () => (await caches.open('reset')).put('/saved', new Response('private')));
+    await session.send(command, {...key,storageTypes:'cache_storage'});
+    assert.equal(await b.evaluate(() => caches.has('reset')), false);
+    assert.equal(await remote.evaluate(() => caches.has('other')), true);
+    await fresh(b);
+    assert.equal(requests.get('/fresh').length, visits);
+  }
+  await ctx.close();
+  if (host) {
+    samples.closed = treePssKiB(host.pid);
+    console.log('Cache replacements and teardown, browser tree PSS in KiB', samples);
+  }
+  console.log('Cross-document, worker, isolation, replacement, deletion and storage clearing passed');
+}
+
 let browser, host;
 try {
   if (process.argv.includes('--chromium')) {
@@ -174,6 +273,7 @@ try {
   assert.equal(await next.evaluate(() => caches.has('local')), false);
   await other.close();
   console.log('Cache API, HTTP clearing, bypass and context teardown passed');
+  await storageLifetime();
 } finally {
   await browser?.close();
   host?.kill();

@@ -627,7 +627,7 @@ export class PageNetwork {
   }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = kind === 'stylesheet' ? 'no-cors' : 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite, keepalive = false, bodySourceNull = false, freshFont = false }) {
+  async load(frame, { kind, url, navigation, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = kind === 'stylesheet' ? 'no-cors' : 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite, keepalive = false, bodySourceNull = false, freshFont = false }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
     const critical = ['document','stylesheet','image','script','module','font'].includes(kind);
@@ -770,7 +770,7 @@ export class PageNetwork {
         } else {
           if (!fontHit && page.context.services && !this.bypass.size && !bypassWorkers &&
               !frame.serviceWorker && !tainted) {
-            response = await page.context.services.intercept(frame,request,kind,control.signal,loaderId);
+            response = await page.context.services.intercept(frame,request,kind,control.signal,loaderId,navigation);
             if (response?.error) return fail(control.signal.aborted ? 'net::ERR_ABORTED' : 'net::ERR_FAILED');
           }
           if (!response && client) {
@@ -938,6 +938,7 @@ export class PageNetwork {
               if (wild || parts.includes('"storage"')) {
                 page.context.services?.clear(site.origin);
                 page.context.indexedDB.clear(site.origin);
+                page.context.cacheStorage.clear(site.origin);
                 page.browser.changeStorage(page.context,null,site.origin,{});
               }
               if (wild || parts.includes('"cookies"')) {
@@ -1060,8 +1061,14 @@ export class PageNetwork {
         let orbSniff = false;
         if (orbOpaque) {
           if (response.status === 206) {
-            if (!mime || isOrbBlocklisted(mime) || isOrbNeverSniffed(mime)) return barred('ORB blocked opaque 206 response.');
-            if (!/^bytes[\t ]+0-\d+\/(?:\d+|\*)$/i.test(get('content-range').trim())) return barred('ORB blocked opaque partial response not starting at byte 0.');
+            // An untyped initial range can produce a filtered fetch response.
+            // Other consumers need a known type. Keep nosniff in force below.
+            if ((!mime && (kind !== 'fetch' || get('content-type').trim())) || isOrbBlocklisted(mime) || isOrbNeverSniffed(mime))
+              return barred('ORB blocked opaque 206 response.');
+            const range = parseContentRange(get('content-range'));
+            if (!range || range.start !== 0 || !Number.isSafeInteger(range.end) ||
+                (range.total !== null && (!Number.isSafeInteger(range.total) || range.end >= range.total)))
+              return barred('ORB blocked invalid opaque initial range.');
           } else if (response.status < 200 || response.status >= 300) {
             return barred('ORB blocked opaque non-ok response.');
           }
@@ -1090,6 +1097,12 @@ export class PageNetwork {
         }
         const partial = progress && kind === 'document' && mime === 'text/html' && displayable(last);
         const streams = kind === 'eventsource' || stream;
+        // The script engine only needs to know that the opaque response
+        // arrived. Keep both its metadata and bytes on the host.
+        if (stream && kind === 'fetch' && last.opaque) {
+          const deliver = part;
+          part = packet => { if (packet.chunk === undefined) deliver({more:true, opaque:true}); };
+        }
         const sendStreamHead = () => part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });
         if (streams && !bufferBeforeStream && !orbPending) sendStreamHead();
         if (stream && !bufferBeforeStream && !orbPending && bytes?.length) part({ more: true, chunk: bytes.toString('latin1') });

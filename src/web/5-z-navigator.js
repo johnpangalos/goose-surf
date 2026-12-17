@@ -507,53 +507,127 @@ Object.setPrototypeOf(visualViewportObj, VisualViewport.prototype);
       _defProp(C.prototype, k, { value: fn, writable: true, configurable: true, enumerable: true });
 }
 
-// -- caches a page keeps of responses, in memory for as long as it lives
-const cacheStores = new Map();
-const cacheKey = r => { const u = new URL(r instanceof Request ? r.url : str(r), K.url); u.hash = ''; return u.href; };
+// The host owns the named caches. Standalone documents have the same
+// operations with a store local to the lifetime of the script engine.
+let localCaches;
+const cacheAsk = async data => {
+  if (!K.may('same-origin')) fail('SecurityError', 'Cache storage is disabled in this context');
+  const result = K.hostCache ? await K.hostAsk('cacheStorage',data) :
+    (localCaches ??= new CacheStore()).ask(K,'local','local',data);
+  if (result.error) fail(result.error, 'Cache storage operation failed');
+  return result.value;
+};
+const cacheOptions = o => ({
+  ignoreMethod:!!o?.ignoreMethod, ignoreVary:!!o?.ignoreVary, ignoreSearch:!!o?.ignoreSearch,
+});
+const cacheHeaders = h => h[HL].list.map(pair => pair.slice());
+const cacheRequest = input => input instanceof Request ? input : new Request(input);
+const cacheQuery = input => {
+  const r = cacheRequest(input)[BODY];
+  return {url:r.url,method:r.method,headers:cacheHeaders(r.headers)};
+};
+const cacheRestoreRequest = r => {
+  const req = Object.create(Request.prototype);
+  hide(req, BODY, {...r, headers:newHeaders('immutable',r.headers), body:null, signal:anySignal([])});
+  return req;
+};
+const cacheRestoreResponse = r => {
+  if (!r) return undefined;
+  const body = r.body === null ? null : {bytes:atob(r.body), stream:null, used:false};
+  return newResponse({...r, body}, 'immutable');
+};
+const cacheCheck = req => {
+  if (req.method !== 'GET' || !/^https?:/.test(req.url)) throw new TypeError('Expected an HTTP(S) GET request');
+};
+const cacheEntry = async (req, res) => {
+  cacheCheck(req);
+  if (!(res instanceof Response)) throw new TypeError('Expected a Response');
+  const r = req[BODY], s = res[BODY];
+  if (s.status === 206) throw new TypeError('Cannot store a partial response');
+  const vary = (headerGet(s.headers[HL], 'vary') || '').split(',').map(k => lc(k.trim())).filter(Boolean);
+  if (vary.includes('*')) throw new TypeError('Cannot store a response with Vary: *');
+  // Copy the metadata before reading a possibly asynchronous body. Never
+  // serialize a caller's signal, streams or references to a live Headers.
+  const request = {url:r.url, method:r.method, headers:cacheHeaders(r.headers), mode:r.mode,
+    credentials:r.credentials, cache:r.cache, redirect:r.redirect, referrer:r.referrer,
+    referrerPolicy:r.referrerPolicy, integrity:r.integrity, keepalive:r.keepalive,
+    destination:r.destination, navigation:r.navigation};
+  const response = {url:s.url, redirected:s.redirected, status:s.status, statusText:s.statusText,
+    type:s.type, headers:cacheHeaders(s.headers), body:null};
+  if (s.body) response.body = await consume(s.body, bytes => btoa(bytes));
+  return {request, response, vary};
+};
 class Cache {
   constructor() { illegal(); }
-  match(req, options) { return this.matchAll(req, options).then(l => l[0]); }
-  matchAll(req, options) {
-    const m = navOwn(this, Cache).map;
-    if (req === undefined) return Promise.resolve([...m.values()].map(e => e.res.clone()));
-    let k = cacheKey(req);
-    if (options && options.ignoreSearch) k = k.split('?')[0];
-    const out = [];
-    for (const [key, e] of m) if ((options && options.ignoreSearch ? key.split('?')[0] : key) === k && (!(req instanceof Request) || req.method === 'GET' || (options && options.ignoreMethod))) out.push(e.res.clone());
-    return Promise.resolve(out);
+  async match(req, options) {
+    const {cacheId} = navOwn(this, Cache);
+    need(1, arguments, "'match' on 'Cache'");
+    return cacheRestoreResponse(await cacheAsk({op:'match', cacheId, query:cacheQuery(req), options:cacheOptions(options)}));
   }
-  add(req) { return this.addAll([req]); }
-  addAll(reqs) {
-    navOwn(this, Cache);
-    return Promise.all([...reqs].map(r => fetch(r).then(res => { if (!res.ok) throw new TypeError('Request failed'); return [r, res]; }))).then(list => Promise.all(list.map(([r, res]) => this.put(r, res)))).then(() => undefined);
+  async matchAll(req = undefined, options) {
+    const {cacheId} = navOwn(this, Cache);
+    const query = req === undefined ? undefined : cacheQuery(req);
+    return (await cacheAsk({op:'all', cacheId, query, options:cacheOptions(options)})).map(cacheRestoreResponse);
   }
-  put(req, res) {
-    const m = navOwn(this, Cache).map;
-    if (!(res instanceof Response)) return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'."));
-    if (res.status === 206) return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Partial response (status code 206) is unsupported"));
-    const r = req instanceof Request ? req : new Request(cacheKey(req));
-    if (r.method !== 'GET') return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Request method '" + r.method + "' is unsupported"));
-    if (!/^https?:/.test(r.url)) return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Request scheme '" + r.url.split(':')[0] + "' is unsupported"));
-    const storedReq = new Request(r.url, {
-      method: r.method, headers: r.headers,
-      mode: r.mode === 'navigate' ? 'same-origin' : r.mode,
-      credentials: r.credentials, cache: r.cache, redirect: r.redirect,
-      referrer: r.referrer, referrerPolicy: r.referrerPolicy,
-      integrity: r.integrity, keepalive: r.keepalive, signal: null,
-    });
-    return res.arrayBuffer().then(body => { const k = cacheKey(r); m.delete(k); m.set(k, { req: storedReq, res: new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }) }); });
+  async add(req) {
+    need(1, arguments, "'add' on 'Cache'");
+    await this.addAll([req]);
   }
-  delete(req, options) { const m = navOwn(this, Cache).map; const k = cacheKey(req); const had = m.delete(k); return Promise.resolve(had); }
-  keys(req) { const m = navOwn(this, Cache).map; return Promise.resolve([...m.entries()].filter(([k]) => req === undefined || k === cacheKey(req)).map(([, e]) => e.req.clone())); }
+  async addAll(reqs) {
+    const {cacheId} = navOwn(this, Cache);
+    need(1, arguments, "'addAll' on 'Cache'");
+    const list = [...reqs].map(cacheRequest);
+    list.forEach(cacheCheck);
+    const entries = await Promise.all(list.map(async req => {
+      const res = await fetch(req);
+      if (!res.ok) throw new TypeError('Request failed');
+      return cacheEntry(req,res);
+    }));
+    await cacheAsk({op:'put',cacheId,entries});
+  }
+  async put(req, res) {
+    const {cacheId} = navOwn(this, Cache);
+    need(2, arguments, "'put' on 'Cache'");
+    const entry = await cacheEntry(cacheRequest(req),res);
+    await cacheAsk({op:'put',cacheId,entries:[entry]});
+  }
+  async delete(req, options) {
+    const {cacheId} = navOwn(this, Cache);
+    need(1, arguments, "'delete' on 'Cache'");
+    return cacheAsk({op:'delete',cacheId,query:cacheQuery(req),options:cacheOptions(options)});
+  }
+  async keys(req = undefined, options) {
+    const {cacheId} = navOwn(this, Cache);
+    const query = req === undefined ? undefined : cacheQuery(req);
+    return (await cacheAsk({op:'keys', cacheId, query, options:cacheOptions(options)})).map(cacheRestoreRequest);
+  }
 }
 tag(Cache, 'Cache');
 class CacheStorage {
   constructor() { illegal(); }
-  open(name) { navOwn(this, CacheStorage); name = str(name); if (!cacheStores.has(name)) cacheStores.set(name, navMade(Cache, { map: new Map() })); return Promise.resolve(cacheStores.get(name)); }
-  has(name) { navOwn(this, CacheStorage); return Promise.resolve(cacheStores.has(str(name))); }
-  delete(name) { navOwn(this, CacheStorage); return Promise.resolve(cacheStores.delete(str(name))); }
-  keys() { navOwn(this, CacheStorage); return Promise.resolve([...cacheStores.keys()]); }
-  match(req, options) { navOwn(this, CacheStorage); const list = options && options.cacheName ? [cacheStores.get(options.cacheName)].filter(Boolean) : [...cacheStores.values()]; return list.reduce((p, c) => p.then(r => r || c.match(req, options)), Promise.resolve(undefined)); }
+  async open(name) {
+    navOwn(this, CacheStorage);
+    need(1, arguments, "'open' on 'CacheStorage'");
+    const cacheId = await cacheAsk({op:'open',name:str(name)});
+    return navMade(Cache,{cacheId});
+  }
+  async has(name) {
+    navOwn(this, CacheStorage);
+    need(1, arguments, "'has' on 'CacheStorage'");
+    return cacheAsk({op:'has',name:str(name)});
+  }
+  async delete(name) {
+    navOwn(this, CacheStorage);
+    need(1, arguments, "'delete' on 'CacheStorage'");
+    return cacheAsk({op:'unlink',name:str(name)});
+  }
+  async keys() { navOwn(this, CacheStorage); return cacheAsk({op:'names'}); }
+  async match(req, options) {
+    navOwn(this, CacheStorage);
+    need(1, arguments, "'match' on 'CacheStorage'");
+    const name = options?.cacheName === undefined ? undefined : str(options.cacheName);
+    return cacheRestoreResponse(await cacheAsk({op:'find',name,query:cacheQuery(req),options:cacheOptions(options)}));
+  }
 }
 tag(CacheStorage, 'CacheStorage');
 const caches_ = navMade(CacheStorage);

@@ -305,7 +305,10 @@
       const request = new Request(m.url,init);
       const raw = request[BODY];
       raw.destination = ['fetch','xhr'].includes(m.kind) ? '' : m.kind === 'stylesheet' ? 'style' : m.kind;
-      if (m.kind === 'document') raw.mode = 'navigate';
+      if (m.kind === 'document') {
+        raw.mode = 'navigate';
+        raw.navigation = m.navigation;
+      }
       const ev = new FetchEvent('fetch',{request,clientId:m.clientId,resultingClientId:m.resultingClientId,cancelable:true});
       dispatchWork(ev).catch(report);
       if (!ev._responded && !ev.defaultPrevented) { ev._handled.resolve(); return null; }

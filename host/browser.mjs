@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { sceneAsset } from './encoding.mjs';
 import { requestFilter } from './url-filter.mjs';
 import { fixtureStores } from './storage-state.mjs';
+import { CacheStore } from './cache-store.mjs';
 import { IndexedDatabases } from './indexeddb.mjs';
 import { CookieJar, site } from './cookies.mjs';
 import { HttpCache } from './network.mjs';
@@ -74,6 +75,8 @@ class Context {
   ports = new Ports();
   cookies = new CookieJar();
   indexedDB = new IndexedDatabases();
+  cacheStorage = new CacheStore();
+  storageSite(page, url = page.main.site) { return new URL(url).protocol + site(url); }
   httpCache = new HttpCache();
   localStorage = new Map(); // origin -> items
   // Keep the bytes in the creating document or worker. Only reads from a
@@ -374,10 +377,7 @@ export class Browser {
   broadcast(sender, from, message) {
     const origin = sender.origin, originKey = sender.originKey ?? origin;
     const context = sender.page.context;
-    const topSite = page => {
-      const url = page.main.site;
-      return new URL(url).protocol + site(url);
-    };
+    const topSite = page => context.storageSite(page);
     const partition = topSite(sender.page);
     const matches = page => page.context === context && topSite(page) === partition;
     if (origin !== 'null') context.services?.broadcast(origin, from, message, matches);
@@ -819,7 +819,8 @@ export class Browser {
         }
         if (types.includes('all') || types.includes('indexeddb')) context.indexedDB.clear(origin);
         if (types.includes('all') || types.includes('service_workers')) context.services?.clear(origin);
-        if (types.includes('all') || types.includes('cache_storage')) {
+        if (types.includes('all') || types.includes('cache_storage')) context.cacheStorage.clear(origin);
+        if (types.includes('all')) {
           if (origin === '*') context.httpCache.clear();
           else context.httpCache.clearOrigin(origin);
         }

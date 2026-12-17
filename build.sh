@@ -68,7 +68,9 @@ mkdir -p out/assets/fonts
 python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
 cp fonts/*.ttf out/assets/fonts/
 cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/assets/
-cat src/web/*.js > out/assets/web.js
+# The standalone engine uses the same cache operations as the host.
+sed 's/^export //' host/cache-store.mjs > out/assets/web.js
+cat src/web/*.js >> out/assets/web.js
 engine_ld=()
 if [[ "${KS_PGO:-0}" == 1 ]]; then
   source tools/profile/engine.sh

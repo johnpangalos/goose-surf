@@ -51,6 +51,7 @@ export class Worker {
     this.#frame = frame;
     const isData = typeof url === 'string' && url.startsWith('data:');
     const creator = parent || frame;
+    this.storageSite = creator.storageSite ?? this.context.storageSite(frame.page);
     // A dedicated worker belongs to its creator's agent cluster, even
     // when a data URL gives the worker an opaque origin.
     this.mediaCluster = service || shared ? null : creator.mediaCluster;
@@ -167,7 +168,8 @@ export class Worker {
     if (!this.#closed) this.#engine.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {
-    const r = data.what === 'indexedDB' ? await this.context.indexedDB.ask(this.#engine, this.#origin, data)
+    const r = data.what === 'cacheStorage' ? this.context.cacheStorage.ask(this.#engine, this.#origin, this.storageSite, data)
+      : data.what === 'indexedDB' ? await this.context.indexedDB.ask(this.#engine, this.#origin, data)
       : this.#service && data.what === 'service' ? await this.#service.request(data)
       : await answer(this.#frame.page.network, this.#frame, data);
     if (!this.#closed) this.#engine.fetched(data.id, { answer: r });
@@ -192,6 +194,7 @@ export class Worker {
     this.#shared?.closed();
     this.context.ports.release(this.#engine);
     this.context.indexedDB.release(this.#engine);
+    this.context.cacheStorage.release(this.#engine);
     this.context.releaseURLs(this.#engine);
     for (const entry of this.#streams.values()) if (!entry.keepalive) entry.control.abort();
     this.#sockets.drop();
@@ -598,7 +601,8 @@ export class SharedWorkers {
   #entries = new Map();
   connect(frame,data) {
     const {url,name,id,port} = data;
-    const key = JSON.stringify([frame.originKey,name,name ? '' : url]);
+    const storageSite = frame.page.context.storageSite(frame.page);
+    const key = JSON.stringify([storageSite,frame.originKey,name,name ? '' : url]);
     const notify = (f,id,event) => f.engine?.fetched(-1,{worker:{id,...event}});
     let shared = this.#entries.get(key);
     if (shared && (shared.source.url !== url || shared.module !== data.module)) {
@@ -611,8 +615,8 @@ export class SharedWorkers {
       const sourceId = newId();
       const origin = isData ? 'null' : frame.origin;
       const originKey = isData ? 'opaque:' + sourceId : frame.originKey;
-      const source = {page,origin,originKey,url,site:url,id:sourceId,loaderId:newId(),charset:'UTF-8',
-        controller:page.context.services?.controllerFor(url),networkChanged() {},console:(...args)=>source.page.main.console(...args)};
+      const source = {page,origin,originKey,storageSite,url,site:url,id:sourceId,loaderId:newId(),charset:'UTF-8',
+        controller:page.context.services?.controllerFor(url,storageSite),networkChanged() {},console:(...args)=>source.page.main.console(...args)};
       shared = {source,module:data.module,documents:new Map()};
       this.#entries.set(key,shared);
       const closed = () => {
@@ -630,7 +634,7 @@ export class SharedWorkers {
     shared.worker.message(port);
   }
   *clients(origin,controller,all) {
-    for (const {source:f} of this.#entries.values()) if (f.origin === origin && (all || f.controller === controller))
+    for (const {source:f} of this.#entries.values()) if (f.origin === origin && f.storageSite === controller.reg.storageSite && (all || f.controller === controller))
       yield {id:f.id + '.' + f.loaderId,url:f.url,type:'sharedworker',frameType:'none'};
   }
   hasClient(controller) {

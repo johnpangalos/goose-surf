@@ -2118,6 +2118,7 @@ K.start = (url, html, o) => {
   K.cacheDisabled = !!o.cacheDisabled;
   o = o || {};
   K.hostIDB = !!o.hostIDB;
+  K.hostCache = o.hostIDB !== undefined || !!embedder?.hostCache;
   K.crossOriginIsolated = !!o.crossOriginIsolated;
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
