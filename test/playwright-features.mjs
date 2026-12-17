@@ -8665,6 +8665,28 @@ T.multiTouch = async ({page,context}) => {
     await client.detach();
   }
 };
+T.listBoxSizing = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    select {font:16px/2 Arial;border:2px solid;padding:4px;}
+  </style><select multiple><div><option>First</option></div><option>Second</option></select>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const list = document.querySelector('select');
+    const height = () => list.getBoundingClientRect().height;
+    const sizes = [height()];
+    list.lastElementChild.style.height = '25px';
+    sizes.push(height());
+    list.size = 3;
+    sizes.push(height());
+    list.lastElementChild.hidden = true;
+    sizes.push(height());
+    list.style.contain = 'size';
+    sizes.push(height());
+    list.style.containIntrinsicHeight = '100px';
+    sizes.push(height());
+    return sizes;
+  }),[92.75,116,90,72.5625,66,112]);
+};
+
 // A skipped box can retain its last width. Check whether its child is
 // actually visible too, including a selection containing no text.
 T.offscreenRelevance = async ({page}) => {

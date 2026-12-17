@@ -1598,7 +1598,28 @@ fn fills_up(k: i64) -> bool { return k == W_STRETCH || k == W_FILL_AVAILABLE; }
 fn sizing_vedge(es: const Es&, b: i64) -> f64 {
     return vedge(es, b) - bx_leg(es, b);
 }
-fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
+// A list box reserves the tallest visible option's row for every slot.
+// Measure each option before multiplying, so fractional pixels do not
+// accumulate across rows. The group's own height includes all its rows.
+recursive fn list_row_height(es: Es&, b: i64) -> f64 {
+    var row = -1.0;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let n = es.boxes[c].node;
+        if is_el(es, n, A_OPTION) && !es.boxes[c].anon {
+            box_edges(es, c, 0.0);
+            var h = height_prop(es, c, X_HEIGHT, -1.0);
+            if h < 0.0 { h = line_height(es, es.boxes[c].st) + vedge(es, c); }
+            row = max(row, clamp_h(es, c, h, -1.0));
+        } else if es.boxes[c].first >= 0 && !is_el(es, n, A_SELECT) {
+            // Options can be wrapped in ordinary elements as well as optgroups.
+            row = max(row, list_row_height(es, c));
+        }
+        c = es.boxes[c].next;
+    }
+    return row;
+}
+recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
     if es.boxes[b].anon || p == X_MIN_HEIGHT && is_cell(es, b) { return -1.0; }
     let st = es.boxes[b].st;
     let v = sv(es, st, p);
@@ -1623,10 +1644,17 @@ fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && es.boxes[b].kind != BX_REPL {
             let rows = list_rows(es, es.boxes[b].node);
             if rows > 0 {
-                if sizeless(es, b) & 2 != 0 && contained_length(es, b, true) >= 0.0 { return -1.0; }
-                let z = st_zoom(es, st);
-                let h = (1.2 * s_fs(es, st) + z) * (rows as f64) + 2.0 * z;
-                return floor(h * 64.0) / 64.0;
+                let contained = sizeless(es, b) & 2 != 0;
+                if contained && contained_length(es, b, true) >= 0.0 { return -1.0; }
+                var row = if contained { -1.0 } else { list_row_height(es, b) };
+                if row < 0.0 {
+                    // With no option contribution, the font's ascent and
+                    // descent still reserve one line plus the row separator.
+                    let f = style_face(es, st);
+                    let fs = s_fs(es, st);
+                    row = face_asc(es, f, fs) + face_desc(es, f, fs) + st_zoom(es, st);
+                }
+                return row * (rows as f64) + vedge(es, b);
             }
         }
         if p >= X_HEIGHT && fills_up(s_kw(es, st, p)) && (p == X_HEIGHT || p == X_MIN_HEIGHT || p == X_MAX_HEIGHT) {

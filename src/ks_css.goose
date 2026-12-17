@@ -120,14 +120,14 @@ fn ua_css(b: u8[>..]&) {
     b.append("colgroup{display:table-column-group}\n");
     b.append("geolocation,usermedia,install{display:inline-block;vertical-align:middle;background-color:buttonface;color:buttontext;border:1px solid;border-radius:3px;padding:8px 16px;cursor:pointer}\n");
     b.append("input,textarea,select,button,meter,progress{appearance:auto}input[type=hidden i]{appearance:none}\n");
-    b.append("input,textarea,select,button{font:13.3333px sans-serif;margin:0;display:inline-block;color:fieldtext;letter-spacing:normal;word-spacing:normal;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;cursor:default}\n");
+    b.append("input,textarea,select,button{font:10pt sans-serif;margin:0;display:inline-block;color:fieldtext;letter-spacing:normal;word-spacing:normal;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;cursor:default}\n");
     b.append("input,textarea{background-color:field;border:2px inset #767676;padding:1px 2px;cursor:text}\n");
     b.append("input[type=search i]{box-sizing:border-box}input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i]){font-family:monospace;padding:0 0 0 1px}\n");
     b.append("textarea{white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;padding:2px;border:1px solid #767676;resize:both}\n");
     b.append("textarea[wrap=off i]{white-space:pre;overflow-wrap:normal}\n");
     b.append("select{box-sizing:border-box;border:1px solid #767676;background-color:buttonface;border-radius:0;white-space:pre}option,optgroup{white-space:nowrap}option{font-weight:normal;padding:0 2px 1px;min-height:1.2em}\n");
     b.append("select:disabled{border-color:rgba(118,118,118,.3)}option:disabled,optgroup:disabled{color:graytext}optgroup{font-weight:bolder}optgroup option{padding-left:20px}select hr{margin:.5em 0 0;border:0}\n");
-    b.append("select:is([size],[multiple]) option{min-height:calc(1.2em + 1px)}\n");
+    b.append("select:is([size],[multiple]) option{line-height:normal}\n");
     // A focused list box keeps the selected foreground and background
     // even when an author sets important colors on the option.
     let list_box = "select:is([multiple],[size]:not([size='1'],[size='0'],[size='']))";
