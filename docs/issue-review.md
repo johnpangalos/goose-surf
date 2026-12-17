@@ -871,7 +871,98 @@ KS_HOST= RESULTS="$PWD/out/grid-chrome.json" node test/wpt-suite.mjs --list --ch
 )
 ```
 
+### Vertical margins in the four Grid baseline references
+
+We compared the unchanged tests and references in
+[grid-references.tsv](grid-references.tsv) at `7fc878b`. In the first
+example a vertical-rl item has a 3 px **left** margin. It shares a
+first baseline measured from the **right** edge with a 30 px sibling.
+Ahem's ascent is 80% of the font size. The difference between the
+30 px and 20 px ascents is 8 px. The reference gives the smaller
+item 5 px of right padding. The glyphs line up, but its right border
+ends 3 px earlier.
+
+To isolate the effect, we made a separate in-memory copy of each
+reference. For each vertical group with unequal margins we measured
+from the item's first or last baseline edge, using the margin on that
+side, the original padding and Ahem's ascent on the right or descent
+on the left. The extra padding on each item was the difference from
+the largest distance in its group. On fixed-width stretch items we
+subtracted the same change from the other side.
+
+| `grid-item-content-baseline-` | Original differing pixels | Diagnostic differing pixels | Matching boxes in diagnostic | Matching text ranges in diagnostic |
+| --- | ---: | ---: | ---: | ---: |
+| 001 | 2,604 | 0 | 126/126 | 180/180 |
+| 002 | 1,360 | 0 | 126/126 | 180/180 |
+| 003 | 2,016 | 0 | 126/126 | 126/126 |
+| 004 | 2,476 | 0 | 126/126 | 126/126 |
+
+This accounts for all 8,456 differing pixels in Goose. Chromium still
+differed from all four diagnostic pages. The original pages, harness
+and four failing results remain unchanged.
+
+### Grid Lanes placement and sizing
+
+The [Grid Lanes results](grid-lanes.tsv) cover 1,046 HTML files under
+`css/css-grid/grid-lanes` plus eight computed-value files in
+`css/css-grid/parsing`. Of these, 23 were already in the screen run and
+1,031 are new to this review. We scored each browser against the pinned
+assertions or reference pages. Chromium 159 rejects some of the tentative
+syntax, which limits comparisons between browsers.
+
+| Selection | Native at `7fc878b` | Native at `1ca8b2a` | Chromium 159 | Files |
+| --- | ---: | ---: | ---: | ---: |
+| Automatic repeats | 77 | 144 | 18 | 177 |
+| Other Grid Lanes checks | 347 | 420 | 125 | 877 |
+| Combined | 424 | 564 | 143 | 1,054 |
+
+The count for an automatic repeat can depend on the text inside each
+lane. In the 300 px Ahem fixture, “Number 1” takes 90 px at min-content
+and 120 px at max-content. Those values leave room for three lanes and
+two lanes respectively. A spanning item contributes the space left after
+fixed tracks and gaps. In a stack of definite-height items, consecutive
+levels now keep the declared spacing even when extra height is available.
+Dense packing and subgrids still use the ordinary occupancy map.
+
+The Node host at `1ca8b2a` matched native on every file. Both kept all
+424 previous passes and gained 140. Of the 490 remaining failures,
+27 pass in Chromium. Thirteen of those cover intrinsic sizing. The
+23 files in the screen run stayed at 21 passes. The two failures still
+expect three nonzero tracks at the end of an auto-fit repeat in a
+container with one child and four fixed tracks before the repeat.
+They remain in [#37](https://github.com/mewhhaha/goose-surf/issues/37).
+
+To repeat, use the [pinned WPT setup](../ROADMAP.md#animation-checks)
+and run the commands below for each host. The TSV preserves the split
+between the 177 focused files and the 877 wider checks.
+
+```sh
+for group in yes no
+do
+  awk -F '\t' -v group="$group" '$2 == group {print $1}' docs/grid-lanes.tsv |
+    python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > "out/lanes-$group.json"
+  (
+    export TESTS="$PWD/out/lanes-$group.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+    KS_HOST=out/ks-serve RESULTS="$PWD/out/native-$group.json" node test/wpt-suite.mjs --list
+    KS_HOST= RESULTS="$PWD/out/node-$group.json" node test/wpt-suite.mjs --list
+    KS_HOST= RESULTS="$PWD/out/chrome-$group.json" node test/wpt-suite.mjs --list --chromium
+  )
+done
+```
+
 ### Regression checks for the Grid changes
+
+At `1ca8b2a` the Node host matched the 2,765 passes in the first
+[screen run](rendering-comparison.tsv), including the
+[cache-sensitive canvas font](../ROADMAP.md#canvas-text-and-the-font-cache).
+Native retained all 658 passes across the 665 alignment and positioning
+checks. The [eight direct Grid comparisons](grid-references.tsv) were
+unchanged. All 46 Grid geometry fixtures matched Chromium within their
+tolerances. The 327 feature checks, 28 layout suites and 618 retained
+frames passed. The dedicated print checks matched all 15 pairs and
+the expected difference. The [page rules](print-page-checks.tsv) still
+matched on 177 of 180 pairs. All 11 print content checks passed and
+qpdf validated 337 PDFs.
 
 At `7fc878b` all 2,808 screen outcomes matched the earlier run at
 `5f596cd`. The 327 feature checks, 28 layout suites and retained rendering

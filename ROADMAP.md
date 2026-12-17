@@ -1533,12 +1533,24 @@ the last line of a surrounding inline block. All 45 Grid geometry
 fixtures matched Chromium within their stated tolerances. The eight
 reference comparisons below were unchanged.
 
-The next small experiment is to compare the line positions and margins
-of opposite vertical writing directions across four shared baseline
-misses. It may isolate a positioning difference without changing track
-sizing. Carrying the writing axis and baseline type with each measured
-line across Grid, flex and tables would also cover nested cases, at the
-cost of changing shared inline layout. Neither gain has been measured.
+A [diagnostic copy of the four vertical references](docs/issue-review.md#vertical-margins-in-the-four-grid-baseline-references)
+accounted for all 8,456 differing pixels in Goose. The margins on the
+first and last baseline edges differ when the writing direction flips.
+All four original results still count as failures.
+
+In a separate [Grid Lanes run](docs/issue-review.md#grid-lanes-placement-and-sizing),
+Goose improved from **424 to 564 of 1,054** files at `1ca8b2a`.
+Chromium 159 passed 143. Each browser ran against the WPT assertions
+and reference pages. The [file list](docs/grid-lanes.tsv) marks the 23
+cases already in the screen run. These figures overlap.
+
+The next small step for [#37](https://github.com/mewhhaha/goose-surf/issues/37)
+is to measure mixed fixed and intrinsic tracks at the start and end of
+an automatic repeat. That can improve repeat counts without changing
+other Grid layouts. A larger change would keep the actual free space
+along each lane as items are laid out. That would support items of
+unequal height and dense packing, but requires coordinating placement,
+sizing and subgrids. Neither gain has been measured.
 
 Goose `5184f25` passed all 44 [Grid geometry fixtures](test-engine-grid.mjs)
 against Chromium 159. The new fixture compares 42 pairs of items across
@@ -3484,8 +3496,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `7fc878b` the scripted 500-row page took **24.54 ms** and
-**24.59 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `1ca8b2a` the scripted 500-row page took **17.89 ms** and
+**24.39 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -3911,13 +3923,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `7fc878b` was measured on 2026-12-17.
+Goose Surf `1ca8b2a` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`776df40`).
-The median one-minute system load before each task was 17.4 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 19.4 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.05 | 19.52 ms | 6.50 ms | 29.50 MiB |
+| Goose Surf | 179 | 60.05 | 18.38 ms | 4.39 ms | 29.37 MiB |
 | Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
 | Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
 
@@ -3953,7 +3965,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `7fc878b` includes the engine, native host,
+for each browser. Goose Surf `1ca8b2a` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
@@ -3961,8 +3973,8 @@ Chromium includes the full unpacked headless shell directory.
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
 | Browser runtime | 13.66 | 280.23 | 272.49 |
-| With libraries linked to the executables | 32.79 | 298.49 | 275.45 |
-| With service libraries too | 104.27 | 298.49 | 275.45 |
+| With libraries linked to the executables | 32.80 | 298.49 | 275.45 |
+| With service libraries too | 104.28 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
