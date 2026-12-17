@@ -253,6 +253,14 @@ KS_HOST=out/ks-serve node test/playwright-features.mjs fileInputPaths files
 
 ## Networking and platform APIs
 
+For plain HTTP the [native adapter](../src/native/http1.c) opens one
+GIO connection for each approved loopback exchange. It preserves
+header bytes, handles interim responses and bounds each header block
+to 64 KiB. It schedules up to six active exchanges per origin and
+64 in total. HTTPS and WebSockets use libsoup. Negotiated HTTP/2
+responses have an empty status text. See the [transport checks](issue-review.md#native-http-headers-and-framing)
+for the current limits and the HTTP/2 fixture.
+
 The native adapter delivers headers before reading the body and
 pulls up to 64 KiB at a time. Fetch and XHR can consume chunks as they
 arrive. Both hosts limit each response to 64 MiB. Each CDP session
@@ -264,7 +272,7 @@ session’s cache. A new top-level document commit keeps only its own
 response. Durable messages are unsupported.
 
 Both adapters decode gzip, deflate, Brotli and Zstandard as the body is
-read. The [native adapter](../src/native/http-decoder.c) wraps the libsoup
+read. The [native adapter](../src/native/http-decoder.c) wraps the HTTP body
 stream in GIO filters. The [Node adapter](../host/content-decoding.mjs)
 uses Node's HTTP streams and zlib. Use Node 24 for Zstandard support.
 A response with more than ten content codings fails before Fetch returns

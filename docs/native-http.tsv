@@ -1,0 +1,19 @@
+path	e69564d native	9283fd7 native	9283fd7 Node	Chromium 159	e69564d native assertions passed	9283fd7 native assertions passed	9283fd7 Node assertions passed	Chromium 159 assertions passed
+/fetch/api/basic/header-value-combining.any.html	PASS	PASS	PASS	PASS	6	6	6	6
+/fetch/api/basic/header-value-combining.any.worker.html	PASS	PASS	PASS	PASS	6	6	6	6
+/fetch/api/basic/request-headers-case.any.html	PASS	PASS	PASS	PASS	2	2	2	2
+/fetch/api/basic/request-headers-case.any.worker.html	PASS	PASS	PASS	PASS	2	2	2	2
+/fetch/api/headers/header-values-normalize.any.html	PASS	PASS	PASS	PASS	62	62	62	62
+/fetch/api/headers/header-values-normalize.any.worker.html	PASS	PASS	PASS	PASS	31	31	31	31
+/fetch/api/headers/header-values.any.html	FAIL	PASS	PASS	PASS	6	8	8	8
+/fetch/api/headers/header-values.any.worker.html	FAIL	PASS	PASS	PASS	3	4	4	4
+/fetch/api/headers/headers-record.any.html	PASS	PASS	PASS	PASS	13	13	13	13
+/fetch/api/headers/headers-record.any.worker.html	PASS	PASS	PASS	PASS	13	13	13	13
+/fetch/api/basic/status.h2.any.html	FAIL	FAIL	FAIL	FAIL	0	0	0	0
+/fetch/api/basic/status.h2.any.worker.html	FAIL	FAIL	FAIL	FAIL	0	0	0	0
+/fetch/content-length/api-and-duplicate-headers.any.html	PASS	PASS	PASS	PASS	2	2	2	2
+/fetch/content-length/api-and-duplicate-headers.any.worker.html	PASS	PASS	PASS	PASS	2	2	2	2
+/fetch/content-length/parsing.window.html	FAIL	PASS	PASS	PASS	22	36	36	36
+/fetch/h1-parsing/status-code.window.html	FAIL	PASS	PASS	FAIL	11	16	16	7
+/fetch/security/1xx-response.any.html	PASS	PASS	PASS	FAIL	4	4	4	3
+/fetch/security/1xx-response.any.worker.html	PASS	PASS	PASS	FAIL	4	4	4	3

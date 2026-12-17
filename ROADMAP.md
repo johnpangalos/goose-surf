@@ -27,8 +27,11 @@ verified the backdrop repaint and kept two reference disagreements
 visible. [#55](docs/issue-review.md#overflow-clip-margins) remains open
 for [18 line-clamp files](#line-clamping-and-ellipses) and the other display cases.
 [Cookie header views](docs/issue-review.md#network-header-views) now
-match Chromium on the server echo check. Two native response byte
-cases remain in #25. The [observer comparison](docs/issue-review.md#intersection-observers-across-origins)
+match Chromium on the server echo check. Both hosts pass [all ten
+header files](docs/issue-review.md#native-http-headers-and-framing) from #25.
+[URL and socket controls](docs/issue-review.md#url-and-websocket-controls)
+cover #35, including four proxy-dependent files whose permitted-port
+controls still fail in all three browsers. The [observer comparison](docs/issue-review.md#intersection-observers-across-origins)
 for #59 passed 149/149 on Node and 136/149 on native. A separate
 [native run with two loopback sites](docs/issue-review.md#observer-verification-on-loopback)
 passed 145/149. The two-port and nested three-origin checks passed on
@@ -1727,8 +1730,11 @@ were the partial response and POST/PATCH cases in windows and workers.
 
 The [response status check for #26](docs/issue-review.md#response-status-and-navigation-events)
 passed 83 of 87 Playwright cases on both hosts after isolating test
-timeouts. Native still misses two HTTP/1 parsing files that Node passes.
-Two other files need an HTTP/2 server.
+timeouts. Both hosts now pass the six HTTP/1 files.
+The [HTTP/2 fixture](docs/issue-review.md#native-http-headers-and-framing)
+passed 14/14 assertions on native and Chromium. The two files still fail
+on the ordinary HTTP/1 server. [#110](https://github.com/mewhhaha/goose-surf/issues/110)
+tracks connection reuse and its cost on sequential loopback requests.
 
 The [HTTP cache follow-up](docs/issue-review.md#http-cache-and-reloads)
 at `b2c8b3b` cleared three native timeouts and verified 100 conditional
@@ -2792,9 +2798,10 @@ upstream pass that Goose missed.
   resources. Goose and Chromium handle the error response differently.
 - The pinned [Streams tests](https://github.com/mewhhaha/goose-surf/issues/33)
   expect `ReadableStream.from('abc')` to throw. The [release regression
-  check](test/release-regressions.mjs) expects it to yield the characters.
-  Goose preserves the release behavior and passes 49 of 50 checks in each
-  file. Chromium 159 lacks the method and passes 14 of 50.
+  check](test/release-regressions.mjs) now verifies both the TypeError for a
+  primitive string and character iteration for a wrapped string object.
+  Both hosts pass 50/50 in each file. Chromium 159 lacks the method and
+  passes 14/50.
 
 [Content decoding](https://github.com/mewhhaha/goose-surf/issues/31) now
 rejects oversized Zstandard windows while reading the stream. At `4acd03f`,
@@ -3652,9 +3659,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `e69564d` the scripted 500-row page took **20.50 ms** and
-**24.46 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **20 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on the record filter, typed array callbacks, and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
+At `9283fd7` the scripted 500-row page took **22.90 ms** and
+**24.55 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **18 of 24 local tasks** and used the least
+memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4079,13 +4086,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `e69564d` was measured on 2026-12-17.
+Goose Surf `9283fd7` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 24.5 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 23.1 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.04 | 18.24 ms | 4.41 ms | 29.16 MiB |
+| Goose Surf | 179 | 60.03 | 20.05 ms | 6.49 ms | 29.74 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4121,16 +4128,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `e69564d` includes the engine, native host,
+for each browser. Goose Surf `9283fd7` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.76 | 280.23 | 272.49 |
-| With libraries linked to the executables | 32.89 | 298.49 | 275.45 |
-| With service libraries too | 104.38 | 298.49 | 275.45 |
+| Browser runtime | 13.77 | 280.23 | 272.49 |
+| With libraries linked to the executables | 32.91 | 298.49 | 275.45 |
+| With service libraries too | 104.39 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

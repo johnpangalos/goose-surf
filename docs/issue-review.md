@@ -35,6 +35,101 @@ Each link below opens the issue comment with the evidence used to close it.
 - HTTP cache · [#30](https://github.com/mewhhaha/goose-surf/issues/30#issuecomment-7809828887)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
 
+### Native HTTP headers and framing
+
+The [18 original WPT files](native-http.tsv) from [#25](https://github.com/mewhhaha/goose-surf/issues/25)
+and [#26](https://github.com/mewhhaha/goose-surf/issues/26) went from
+**12 to 16 passes** on native at `9283fd7`. Node passed 16 and Chromium
+159 passed 13. These are first attempts with five workers, a 31 s timeout
+and the pinned manifest. All four expected Kitesurf passes held.
+
+- All three passed **10/10** header files. The [plain HTTP adapter](../src/native/http1.c)
+  keeps received bytes until it converts each field to a web ByteString.
+  This fixes the [invalid UTF-8 conversion](#network-header-views) in a
+  window and a worker. HTTPS still uses libsoup, so this check establishes
+  byte preservation only over plain HTTP.
+- The six HTTP/1 status and length files passed on both hosts. Native
+  passed 36/36 length assertions, up from 22, and 16/16 status assertions,
+  up from 11. Both hosts passed 4/4 interim response checks in each global.
+  Chromium passed 7/16 status checks and 3/4 in each interim response file.
+- The two HTTP/2 files still fail in all three ordinary runs. The runner
+  uses `--no-h2`, so the response has the HTTP/1 reason phrase `OMG`.
+  On a separate HTTP/2-only TLS server, libsoup had supplied synthetic
+  phrases such as `OK` and native passed 0/7 window checks. Native and
+  Chromium now pass **7/7 in a window and 7/7 in a worker**. The
+  [test](../test/http2-status.mjs) loads the pinned assertions, checks
+  ALPN on every stream, observes all seven statuses per global and checks
+  CDP's reported protocol. The Node adapter uses HTTP/1. This separate
+  run does not change the WPT totals.
+
+Use the [fixture script](../test/http2-status.sh) with OpenSSL and the
+pinned WPT and Playwright checkouts. The native run needs bubblewrap
+and the Chromium comparison needs NSS `certutil`. The test CA lives
+in a private mount or a temporary user profile.
+
+```sh
+test/http2-status.sh out
+test/http2-status.sh --chromium
+```
+
+The two hosts each passed **223/229** Playwright cases across the network
+request, network response, continue, fulfill, goto, request event, network
+event and worker specs. All 134 expected passes held. All six original
+header failures and the three original navigation failures passed,
+including both bad certificate tests. Three file navigations remain
+[blocked](loading-policy.md) and three Chromium cases remain skipped.
+The [cookie and completion checks](../test/playwright-features.mjs)
+matched Chromium, including worker filtering, duplicate Set-Cookie
+fields, a 204, redirect hops, refusal and cancellation. The native
+[origin](../test/native-origins.mjs) and [limit](../test/native-limits.mjs)
+tests passed, including aborting one active and one queued request with
+six connections occupied. All 48 content decoding results matched
+Chromium on both hosts.
+
+Across 504 pinned HTTP files under Fetch, XHR, CORS and Resource Timing,
+native went from **337 to 344 passes**. [Nine files gained passes and two
+lost them](http-changes.tsv). The XHR check received an extra cookie and
+the worker cache check missed a heuristic 204 reuse. Both files passed
+on both builds with `--fresh-context` (1/1 and 17/17 assertions).
+The grouped losses remain in the totals.
+
+The [paired loopback test](../test/loopback-http.mjs) alternated
+14 measured batches of 60 no-store requests after two warm-ups.
+The old compact host reused its open socket and took 134.86 ms per
+batch at the median. The new one opened 840 sockets and took 178.56 ms.
+A preliminary run measured 105.5 and 113.5 ms. The machine was busy
+and the timing gap varied. The connection count was consistent.
+[Issue #110](https://github.com/mewhhaha/goose-surf/issues/110) tracks
+bounded reuse for fully consumed responses. Closing each connection
+currently keeps an incomplete response separate from the next one.
+
+### URL and WebSocket controls
+
+For [#35](https://github.com/mewhhaha/goose-surf/issues/35), both hosts
+passed **6/10** [pinned files](url-socket.tsv) at `9283fd7`. Chromium 159
+passed 5/10. The extra Goose pass was the international domain name
+suite, with 2,676/2,676 assertions against Chromium's 2,627. Both
+form decoding files passed 105/105 and both WebSocket interface
+files passed 62/62 on all three browsers.
+
+Four files need proxy auto-configuration (PAC) for the permitted-port
+control. Each passed all 83 blocked-port assertions in each browser.
+Only the control for a synthetic host failed. All four files still
+count as failures. The separate `socketPorts` check in the
+[feature suite](../test/playwright-features.mjs) uses a real loopback
+HTTP server and a Unicode WebSocket echo in the document and a worker.
+It also checks an international domain, duplicate parameter order, a
+malformed UTF-8 sequence, port zero and a blocked port with a live listener. Fetch rejects with TypeError
+and WebSocket reports an error followed by an unclean 1006 close.
+Both hosts and Chromium passed these checks. The listener saw zero
+connections. The native origin checks also passed.
+
+```sh
+KS_HOST=out/ks-serve node test/playwright-features.mjs websocket socketPorts
+node test/playwright-features.mjs websocket socketPorts
+node test/playwright-features.mjs --chromium websocket socketPorts
+```
+
 ### Cache API across documents and workers
 
 For [#109](https://github.com/mewhhaha/goose-surf/issues/109), the
@@ -141,14 +236,11 @@ The [eight original WPT files](response-status.tsv) passed 4/8 on native,
 6/8 on Node and 3/8 on Chromium. Both hosts passed the interim response
 and duplicate length files in a window and worker. The two HTTP/2 files
 ran against the pinned server with `--no-h2`. All three browsers saw
-the HTTP/1 reason phrase `OMG`. HTTP/2 remains unverified.
+the HTTP/1 reason phrase `OMG`. The [separate TLS run](#native-http-headers-and-framing) verifies HTTP/2.
 
 Native still failed 14 of 36 length checks and 5 of 16 status checks.
 These include repeated comma-separated lengths and status codes below
-100. Node passed both files. A transport that exposes the response bytes
-before header parsing could also address the [header conversion gap](#network-header-views).
-It must preserve cancellation, decoding, origin checks and certificate
-validation without repeating requests.
+100. Node passed both files. The [later transport change](#native-http-headers-and-framing) cleared both files.
 
 ### HTTP cache and reloads
 
@@ -2103,14 +2195,14 @@ WORKERS=3 TIMEOUT=30000 RESULTS=out/headers.json node test/playwright-suite.mjs 
   page-request-continue.spec.ts page-request-fulfill.spec.ts
 ```
 
-The [ten original header files](headers-observers.tsv) still pass 8/10
+The [ten original header files](headers-observers.tsv) passed 8/10
 on native and 10/10 on Node. Chromium passed 10/10. The two native
 failures are the document and worker versions of `header-values.any`.
 A loopback byte echo received `78 80 78` intact. The response reached
 Goose as `78 ef bf bd 78`. The [libsoup 3.8.1 parser](https://github.com/GNOME/libsoup/blob/3.8.1/libsoup/soup-headers.c#L145)
 [converts invalid UTF-8](https://github.com/GNOME/libsoup/blob/3.8.1/libsoup/soup-message-headers.c#L402-L403)
-before the native callback. A byte-preserving response path is still
-needed. The cookie change leaves these failures visible.
+before the native callback. The [later native HTTP change](#native-http-headers-and-framing)
+preserves the original bytes for plain HTTP.
 
 ## Intersection observers across origins
 

@@ -1,0 +1,12 @@
+path	e69564d native	9283fd7 native	e69564d native assertions passed	9283fd7 native assertions passed
+/fetch/api/basic/request-headers-nonascii.any.html	FAIL	PASS	0	1
+/fetch/api/basic/request-headers-nonascii.any.worker.html	FAIL	PASS	0	1
+/fetch/api/headers/header-values.any.html	FAIL	PASS	6	8
+/fetch/api/headers/header-values.any.worker.html	FAIL	PASS	3	4
+/fetch/api/redirect/redirect-location-escape.tentative.any.html	FAIL	PASS	4	5
+/fetch/api/redirect/redirect-location-escape.tentative.any.worker.html	FAIL	PASS	4	5
+/fetch/content-length/parsing.window.html	FAIL	PASS	22	36
+/fetch/content-length/too-long.window.html	FAIL	PASS	0	1
+/fetch/h1-parsing/status-code.window.html	FAIL	PASS	11	16
+/fetch/http-cache/heuristic.any.worker.html	PASS	FAIL	17	16
+/xhr/anonymous-mode-unsupported.htm	PASS	FAIL	1	0
