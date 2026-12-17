@@ -528,7 +528,7 @@ fn lane_fit(es: const Es&, first: i64, lanes: bool) -> i64, i64 {
 // Place lane items in document order. Record the next free stack
 // level for each lane so that a later span cannot backfill a hole
 // underneath a previous span. The normal Grid cursor scans whole rows.
-fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end: i64) {
+fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end: i64, reverse: bool) {
     if count <= 0 { return; }
     let mark = es.grid_lines.len;
     for k in count { es.grid_lines.push(0.0); }
@@ -541,7 +541,10 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
         let span = if rows { g.rs } else { g.cs };
         if pos < 0 { budget += span; }
     }
-    for k in max(budget, fit)..fit_end { es.grid_lines[mark + k] = -1.0; }
+    for k in fit..fit_end {
+        let rank = if reverse { count - 1 - k } else { k };
+        if rank >= budget { es.grid_lines[mark + k] = -1.0; }
+    }
     for i in gm..es.gi.len {
         let g = es.gi[i];
         let pos = if rows { g.r } else { g.c };
@@ -557,8 +560,9 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
         var best = GT_INF;
         var start = 0;
         for offset in (if pos >= 0 { 1 } else { count }) {
-            let at = if pos >= 0 { pos } else { (cursor + offset) % count };
-            if at + span > count { continue; }
+            let rank = (cursor + offset) % count;
+            let at = if pos >= 0 { pos } else if reverse { count - rank - span } else { rank };
+            if at < 0 || at + span > count { continue; }
             var level = 0.0;
             for k in at..at + span {
                 let h = es.grid_lines[mark + k];
@@ -572,14 +576,14 @@ fn grid_place_lanes(es: Es&, gm: i64, rows: bool, count: i64, fit: i64, fit_end:
         if rows { es.gi[i].r = start; es.gi[i].c = best as! i64; }
         else { es.gi[i].c = start; es.gi[i].r = best as! i64; }
         for k in start..start + span { es.grid_lines[mark + k] = best + 1.0; }
-        cursor = start + span;
+        cursor = if reverse { count - start } else { start + span };
     }
     es.grid_lines.resize(mark);
 }
 // A grid laid out on es.gt (columns, then rows) and es.gi, with the lines'
 // names in es.gn: how many columns and rows, how many of them come before the
 // explicit ones and how many those are, and the repetitions in the template.
-struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {}, row_sizes: LaneSizes = LaneSizes {}, stack_rows: bool = false, stack_cols: bool = false }
+struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {}, row_sizes: LaneSizes = LaneSizes {}, stack_rows: bool = false, stack_cols: bool = false, reverse_x: bool = false, reverse_y: bool = false }
 recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64, empty: bool = false) -> GridS {
     let st = es.boxes[b].st;
     var s = GridS { owner: b, t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
@@ -648,13 +652,21 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
     // Grid lanes fill across their track axis. With normal direction a
     // row template alone selects rows, which advance down each column.
     var stack = lanes && sg.cs == 0 && sg.rs == 0;
-    var definite = true;
+    var track_reverse = false;
+    var fill_reverse = false;
+    var natural_stack = true;
     if lanes {
         let direction, _owner = style_kept(es, es.cvars[..], es.styles[..], st,
             [atom(es, "grid-lanes-direction"), atom(es, "grid-lanes")], false, false);
         let dir = if direction >= 0 { es.cvars[direction].val } else { -1 };
         by_col = if dir >= 0 && has_word(es, dir, W_ROW, false) { true }
             else { !(dir >= 0 && has_word(es, dir, W_COLUMN, false)) && s.er > 0 && s.ec == 0 };
+        if dir >= 0 {
+            track_reverse = has_word(es, dir, atom(es, "track-reverse"), false);
+            fill_reverse = has_word(es, dir, atom(es, "fill-reverse"), false);
+            s.reverse_x = if by_col { fill_reverse } else { track_reverse };
+            s.reverse_y = if by_col { track_reverse } else { fill_reverse };
+        }
         let pack = style_kept_value(es, st, atom(es, "grid-lanes-pack"));
         // Dense packing needs earlier holes. A subgrid also needs the
         // ordinary occupancy map to project spans onto the parent.
@@ -670,12 +682,14 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
                 if item.kind == BX_GRID && !item.anon && (is_subgrid_kw(es, item.st, X_GRID_TEMPLATE_ROWS) ||
                     is_subgrid_kw(es, item.st, X_GRID_TEMPLATE_COLUMNS)) { stack = false; }
                 let p = if by_col { X_WIDTH } else { X_HEIGHT };
-                if item.anon || sv(es, item.st, p).k != CV_LEN || s_pct(es, item.st, p) { definite = false; }
+                let size = s_kw(es, item.st, p);
+                if item.anon || (size != W_MIN_CONTENT && size != W_MAX_CONTENT &&
+                    (sv(es, item.st, p).k != CV_LEN || s_pct(es, item.st, p))) { natural_stack = false; }
             }
             child = item.next;
         }
-        s.stack_cols = stack && definite && by_col;
-        s.stack_rows = stack && definite && !by_col;
+        s.stack_cols = stack && natural_stack && by_col;
+        s.stack_rows = stack && natural_stack && !by_col;
     }
     var c = if empty { -1 } else { es.boxes[b].first };
     while c >= 0 {
@@ -720,7 +734,7 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
         let count = if by_col { nr } else { nc };
         let fit = if by_col { row_fit } else { col_fit };
         let fit_end = if by_col { row_end } else { col_end };
-        grid_place_lanes(es, gm, by_col, count, min(count, before + fit), min(count, before + fit_end));
+        grid_place_lanes(es, gm, by_col, count, min(count, before + fit), min(count, before + fit_end), track_reverse);
     }
     // items locked to a major line
     for i in gm..es.gi.len {
@@ -772,6 +786,15 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
     if sg.cs > 0 { nc = sg.cs; }
     if sg.rs > 0 { nr = sg.rs; }
     for i in gm..es.gi.len { let g = es.gi[i]; nc = max(nc, g.c + g.cs); nr = max(nr, g.r + g.rs); }
+    // Reverse the implicit stacking levels after placement, before sizing.
+    // Definite positions and line names on the track axis keep their indices.
+    if stack && fill_reverse {
+        for i in gm..es.gi.len {
+            let item = es.gi[i];
+            if by_col { es.gi[i].c = nc - item.c - item.cs; }
+            else { es.gi[i].r = nr - item.r - item.rs; }
+        }
+    }
     s.nc = nc;
     s.nr = nr;
     grid_tracks(es, b, false, cw, s.ac, s.oc, nc, col_sizes);
@@ -1363,7 +1386,7 @@ fn fr_size(es: Es&, t0: i64, n: i64, space: f64) -> f64 {
     return 0.0;
 }
 // Track positions from the sizes; returns the total.
-fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool) -> f64 {
+fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool, reversed: bool = false) -> f64 {
     var how = how0;
     var sum = 0.0;
     var live: i64 = 0;
@@ -1371,7 +1394,7 @@ fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool) 
     var pos = 0.0;
     var step = 0.0;
     let free = avail - sum;
-    if safe && free < 0.0 { how = W_START; }
+    if safe && free < 0.0 { how = if reversed { W_END } else { W_START }; }
     if avail >= 0.0 && live > 0 {
         if how == W_CENTER { pos = free / 2.0; }
         else if how == W_END || how == W_FLEX_END { pos = free; }
@@ -1387,6 +1410,15 @@ fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool) 
         pos += t.base;
     }
     return sum;
+}
+// Only flow-relative alignment follows lane reversal. The CSS parser
+// normalizes flow-start/end to their flex-start/end aliases.
+fn lane_align(how: i64, reversed: bool) -> i64 {
+    if reversed {
+        if how == W_FLEX_START { return W_END; }
+        if how == W_FLEX_END { return W_START; }
+    }
+    return how;
 }
 fn grid_stretches(k: i64) -> bool { return k == W_NORMAL || k == W_STRETCH || k < 0; }
 fn grid_width_depends_on_rows(es: const Es&, b: i64, s: GridS, ge: i64, gap: f64) -> bool {
@@ -1770,16 +1802,18 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     var jc = s_kw(es, st, X_JUSTIFY_CONTENT);
     if jc == W_LEFT && rtl || jc == W_RIGHT && !rtl { jc = W_END; }
     var ac = s_kw(es, st, X_ALIGN_CONTENT);
-    // Definite stack sizes keep their natural spacing. An automatic
+    // Fixed and intrinsic stack sizes keep their natural spacing. An automatic
     // or percentage item still needs the containing block's size.
     // Keep the alignment space for a single level of items.
-    if s.stack_cols && s.nc > 1 && jc == W_NORMAL { jc = W_START; }
-    if s.stack_rows && s.nr > 1 && ac == W_NORMAL { ac = W_START; }
+    if s.stack_cols && jc == W_NORMAL && (s.nc > 1 || s.reverse_x) { jc = W_FLEX_START; }
+    if s.stack_rows && ac == W_NORMAL && (s.nr > 1 || s.reverse_y) { ac = W_FLEX_START; }
+    jc = lane_align(jc, s.reverse_x);
+    ac = lane_align(ac, s.reverse_y);
     if sc { let _e = sub_tracks(es, t0, s.nc, s.sub.ct); }
     else {
         grid_measure(es, s, false, cgap, rgap, ch);
         track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
-        let _w = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT));
+        let _w = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.reverse_x);
     }
     if sr { let _e = sub_tracks(es, rt, s.nr, s.sub.rt); }
     grid_natural_heights(es, b, s, ge, cgap, rgap);
@@ -1803,23 +1837,23 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             es.gt.resize(rt);
             grid_tracks(es, b, true, room, s.ar, s.orw, s.nr, s.row_sizes);
             track_size(es, rt, s.nr, gm, true, room, rgap, grid_stretches(ac), 0);
-            let _t = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT));
+            let _t = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.reverse_y);
             es.gt_total = total;
         }
         else {
             // lined up in no more than its greatest height
             let mx = height_prop(es, b, X_MAX_HEIGHT, bx_lc(es, b));
             if room < 0.0 && mx >= 0.0 && mx - vedge(es, b) < total { room = max(0.0, mx - vedge(es, b)); }
-            es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT));
+            es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.reverse_y);
         }
     }
-    else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT)); }
+    else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.reverse_y); }
     let total = es.gt_total;
     if !sc && grid_width_depends_on_rows(es, b, s, ge, rgap) {
         grid_fix_rows(es, s);
         grid_measure(es, s, false, cgap, rgap, ch);
         track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
-        let _w2 = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT));
+        let _w2 = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.reverse_x);
         var realign = false;
         for i in gm..ge {
             let g = es.gi[i];
@@ -1864,8 +1898,8 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let x = es.boxes[g.box];
         let ta = margin_auto(es, g.box, X_MARGIN_TOP);
         let ba = margin_auto(es, g.box, X_MARGIN_BOTTOM);
-        var al = self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS);
-        var js = self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
+        var al = lane_align(self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS), s.reverse_y);
+        var js = lane_align(self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), s.reverse_x);
         let keeps = grid_keeps(es, g.box);
         var auto_h = x.anon || s_kw(es, x.st, X_HEIGHT) == W_AUTO;
         if !auto_h { let k = s_kw(es, x.st, X_HEIGHT); auto_h = k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT && height_prop(es, g.box, X_HEIGHT, ah) < 0.0; }

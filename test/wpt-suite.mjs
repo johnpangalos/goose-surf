@@ -1,6 +1,6 @@
 // Runs the web-platform-tests upstream Kitesurf curates, with upstream's own
 // runner, and compares the result with what upstream records for itself.
-//   node test/wpt-suite.mjs [--list] [--passing] [--groups] [--chromium] [--fresh-context] [path prefix or substring...]
+//   node test/wpt-suite.mjs [--list] [--passing] [--groups] [--chromium | --chromium-experimental] [--fresh-context] [path prefix or substring...]
 // WPT_SRC is a web-platform-tests checkout at upstream's revision, KITESURF_SRC
 // an upstream Kitesurf checkout that can import puppeteer-core and pngjs.
 import { execFileSync, spawn } from 'node:child_process';
@@ -29,9 +29,13 @@ const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const here = name => fileURLToPath(new URL(name, import.meta.url));
 const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const flag = name => process.argv.includes(name);
-const reference = flag('--chromium');
+// Keep experimental platform checks separate. For example, Grid Lanes
+// can pass a reftest in the default shell when both pages fall back to block.
+const experimental = flag('--chromium-experimental');
+if (experimental && flag('--chromium')) throw new Error('Choose a single Chromium configuration');
+const reference = experimental || flag('--chromium');
 if (reference && (nativeHost || !process.env.CHROMIUM || !process.env.RESULTS))
-  throw new Error('For --chromium set CHROMIUM and a separate RESULTS file and unset KS_HOST');
+  throw new Error('For Chromium runs set CHROMIUM and a separate RESULTS file and unset KS_HOST');
 const sample = +(process.env.SAMPLE ?? 1), lanes = +(process.env.WORKERS ?? 10);
 const expectations = json(join(upstream, 'tests/wpt-expectations.json'));
 const upstreamTests = json(join(upstream, 'tests/wpt-tests.json'));
@@ -106,7 +110,8 @@ async function batch(base, list) {
         const browser = await puppeteer.launch({
           executablePath: process.env.CHROMIUM, headless: 'shell',
           acceptInsecureCerts: protocol === 'https',
-          args: ['--host-resolver-rules=MAP *.web-platform.test 127.0.0.1, MAP web-platform.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
+          args: [...(experimental ? ['--enable-experimental-web-platform-features'] : []),
+            '--host-resolver-rules=MAP *.web-platform.test 127.0.0.1, MAP web-platform.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
         });
         browsers.push(browser);
         endpoints.push('--ws', browser.wsEndpoint());
@@ -217,7 +222,7 @@ if (process.env.TSV) {
 if (process.env.SUMMARY) {
   writeFileSync(process.env.SUMMARY, JSON.stringify({
     suite: 'wpt',
-    build: reference ? { chromium: execFileSync(process.env.CHROMIUM, ['--version'], {encoding:'utf8'}).trim() } : buildIds({ hostPath: nativeHost }),
+    build: reference ? { ...(experimental && {experimentalWebPlatformFeatures:true}), chromium: execFileSync(process.env.CHROMIUM, ['--version'], {encoding:'utf8'}).trim() } : buildIds({ hostPath: nativeHost }),
     manifest: manifestCheck,
     workers: lanes,
     timeoutMs: Number(process.env.TIMEOUT ?? 12000),
@@ -250,6 +255,6 @@ if (rows.length > unlisted) {
   console.log(`Matched ${both}/${both + upstreamMisses} expected Kitesurf passes. Of the other listed tests, ${extra} passed and ${neither} did not.`);
 }
 if (unlisted) console.log(`${unlistedPass}/${unlisted} passed outside Kitesurf's selection.`);
-const browser = reference ? 'Chromium' : nativeHost ? 'Goose Surf (native)' : 'Goose Surf (Node)';
+const browser = experimental ? 'Chromium (experimental features)' : reference ? 'Chromium' : nativeHost ? 'Goose Surf (native)' : 'Goose Surf (Node)';
 console.log(`${browser} passed ${actualCounts.PASS ?? 0}/${rows.length} WPT files against their assertions or reference pages.`);
 process.exit(missing.length || !coverage.ok ? 1 : 0);

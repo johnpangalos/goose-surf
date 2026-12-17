@@ -1,7 +1,7 @@
 // Drives a broad set of Playwright features. Run with --chromium to
 // compare results. Some assertions use independent expectations, e.g.
 // mathematical digits must be intact even when ICU splits surrogate pairs.
-//   node test/playwright-features.mjs [--chromium] [name...]
+//   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
 import { constants as zlib, brotliCompressSync, brotliDecompressSync, crc32, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
@@ -19,7 +19,9 @@ import { join } from 'node:path';
 const deps = process.env.KITESURF_TEST_DEPS ?? join(process.env.HOME, '.cache/kitesurf-goose-deps');
 const { chromium } = createRequire(deps + '/')('playwright-core');
 const args = process.argv.slice(2);
-const real = args.includes('--chromium');
+const experimental = args.includes('--chromium-experimental');
+if (experimental && args.includes('--chromium')) throw new Error('Choose a single Chromium configuration');
+const real = experimental || args.includes('--chromium');
 const only = args.filter(a => !a.startsWith('--'));
 const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
@@ -425,6 +427,35 @@ T.gradientInterpolation = async ({page}) => {
       assert.ok(Math.abs((got >> shift & 255) - (want >> shift & 255)) <= 1, css + ' gave #' + got.toString(16));
     }
   }
+};
+
+// Chromium 159 needs --chromium-experimental for Grid Lanes.
+T.gridLaneReversal = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    main{display:grid-lanes;width:100px;height:100px;gap:4px}
+    i{display:block;width:20px;height:20px}
+    </style><main><i></i><i></i><i></i><i></i></main>`);
+  const positions = await page.evaluate(() => {
+    const box=document.querySelector('main'), result=[];
+    for (const axis of ['column','row']) {
+      box.style.gridTemplateColumns=axis==='column'?'20px 20px':'none';
+      box.style.gridTemplateRows=axis==='row'?'20px 20px':'none';
+      for (const flags of ['', ' track-reverse', ' fill-reverse', ' fill-reverse track-reverse', '']) {
+        box.style.gridLanesDirection=axis+flags;
+        const origin=box.getBoundingClientRect();
+        result.push(Array.from(box.children,el => {
+          const r=el.getBoundingClientRect();
+          return [r.x-origin.x,r.y-origin.y];
+        }));
+      }
+    }
+    return result;
+  });
+  const forward = [[0,0],[24,0],[0,24],[24,24]];
+  const columns = [forward, [[24,0],[0,0],[24,24],[0,24]],
+    [[0,80],[24,80],[0,56],[24,56]], [[24,80],[0,80],[24,56],[0,56]], forward];
+  const rows = columns.map(items => items.map(([x,y])=>[y,x]));
+  assert.deepEqual(positions,[...columns,...rows]);
 };
 
 T.gradientEdges = async ({page}) => {
@@ -12442,7 +12473,10 @@ T.debuggerSourcesAndAsyncStacks = async ({ page, context }) => {
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,
-  args: !only.length || only.includes('webmcp') || only.includes('parsedForms') ? ['--enable-features=WebMCP'] : [] });
+  args: [
+    ...(!only.length || only.includes('webmcp') || only.includes('parsedForms') ? ['--enable-features=WebMCP'] : []),
+    ...(experimental ? ['--enable-experimental-web-platform-features'] : []),
+  ] });
 else {
   const native = process.env.KS_HOST;
   host = spawn(native || process.execPath, [...(native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))]), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
