@@ -52,8 +52,11 @@ At `62ff383`, [independent breaks in Grid Lanes](docs/issue-review.md#grid-lanes
 raised both hosts to **355 of 526**. All 20 direct layouts matched
 Chromium with Grid Lanes enabled. The [41-file comparison](docs/column-lanes.tsv)
 records default and experimental Chromium separately.
+At `89a31d5`, [nested items and balanced columns](docs/issue-review.md#nested-items-in-grid-lanes)
+brought the total to **372 of 526**. The expanded comparison matched
+Chromium on all 61 layouts, including the 20 above.
 [#44](https://github.com/mewhhaha/goose-surf/issues/44) tracks the
-remaining 141 default Chromium-only passes, 30 shared misses, the six
+remaining 135 default Chromium-only passes, 19 shared misses, the six
 sequential differences and pagination.
 
 At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
@@ -156,7 +159,7 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`62ff383` on the Node host passed **2,765**. We reused the pinned
+`89a31d5` on the Node host passed **2,766**. We reused the pinned
 Chromium 159 run with **2,414** passes. Each file gets one vote. WPT supplies
 the assertions or the reference page that each browser must match.
 The [direct comparisons](#comparing-line-breaks-directly) measure how
@@ -164,12 +167,12 @@ closely the browsers agree. Neither measure covers the whole web.
 
 | First attempt | Files |
 | --- | ---: |
-| Both passed | 2,413 |
+| Both passed | 2,414 |
 | Only Goose passed | 352 |
-| Only Chromium passed | 1 |
+| Only Chromium passed | 0 |
 | Neither passed | 42 |
 
-The file only Chromium passed depends on the [canvas font cache](#canvas-text-and-the-font-cache).
+One shared pass depends on the [canvas font cache](#canvas-text-and-the-font-cache).
 [One-worker checks](docs/issue-review.md#grid-lanes-across-columns) reproduced
 the same behavior in both browsers. They failed on the first visit and
 passed when a previous page had loaded the font.

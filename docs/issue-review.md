@@ -1695,6 +1695,48 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Nested items in Grid Lanes
+
+At [`89a31d5`](https://github.com/mewhhaha/goose-surf/commit/89a31d5),
+both hosts passed **372 of 526** [column files](column-fragmentation.tsv),
+up 17 with no losses. Fifteen gains came from [Grid Lanes](column-lanes.tsv)
+and two from clipped grids with positioned descendants. Goose and
+default Chromium passed 344 files in common. Goose alone passed 28,
+Chromium alone passed 135 and both missed 19.
+
+A lane can break inside an earlier item. In
+`column-early-breaks-003.html`, a 20px spacer precedes two 20px blocks
+inside a blue item. The next 60px item asks to stay with its neighbor.
+Goose now leaves the first block in column one and moves the second to
+column two with the 60px item. The blue background fills the remaining
+80px in column one. Other lanes only wait when an item spans them.
+
+The [direct comparison](../test-engine-lane-breaks.mjs) expanded from
+20 to 61 layouts. The previous build matched 31 and differed by
+190,536 pixels. The new one matched all 61 on fragment rectangles and
+pixels. This includes floats, dense placement, margins, a caret line,
+overflow, positioned children and balancing across two or three columns.
+Balancing currently groups contiguous stacks of indivisible blocks.
+Independent stacks with nested lines still need a shared way to resume
+each lane during balancing.
+
+Goose passed **31/41** Grid Lanes break tests, including all 27 that
+experimental Chromium passed. Default Chromium passed six. On 37 static
+pages, rounded fragment matches with experimental Chromium rose from
+12 to 26. The harness also ran the four scripted files. For the float
+in `column-single-lane-fragmentation-010.html`, the difference against
+default Chromium grew by 1,000 pixels. Default Chromium missed the
+reference by 6,500 pixels. Both Goose and experimental Chromium matched
+their own references exactly and agreed on the rounded fragments.
+The separate native Grid Lanes selection kept all 810 passes of 1,054.
+
+The [screen run](rendering-comparison.tsv) reached 2,766/2,808. Only
+the cache-sensitive canvas font file changed, as discussed below.
+Both hosts kept 155/163 inline passes and all 356 feature checks.
+All 36 layout suites and 618 retained frames passed. Print results
+held at 70/70 CSS Break, 177/180 CSS Page, all 19 content checks,
+15 exact page comparisons and one expected difference.
+
 ### Grid Lanes across columns
 
 At [`62ff383`](https://github.com/mewhhaha/goose-surf/commit/62ff383), the native

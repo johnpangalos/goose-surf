@@ -82,11 +82,11 @@ two images should match or differ.
 
 | [First attempt](ROADMAP.md#same-rendering-tests-in-both-browsers) | Goose Surf | Chromium 159 |
 | --- | ---: | ---: |
-| Files passed | 2,765 / 2,808 | 2,414 / 2,808 |
-| Files only this browser passed | 352 | 1 |
+| Files passed | 2,766 / 2,808 | 2,414 / 2,808 |
+| Files only this browser passed | 352 | 0 |
 
-Both browsers passed 2,413 files and missed 42. The one file only
-Chromium passed depends on the [font cache](ROADMAP.md#canvas-text-and-the-font-cache).
+Both browsers passed 2,414 files and missed 42. One shared pass
+depends on the [font cache](ROADMAP.md#canvas-text-and-the-font-cache).
 In a separate check, both browsers failed on a cold visit and passed
 after another page loaded the font.
 Of the 352 files only Goose passed, Chromium differed from the reference image in 208,
