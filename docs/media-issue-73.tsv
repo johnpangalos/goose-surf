@@ -1,0 +1,20 @@
+path	3a1678e Node	passed	nonpassing	Chromium 159	passed	nonpassing
+/html/semantics/embedded-content/media-elements/interfaces/TextTrack/activeCues.html	PASS	6	0	ERROR	4	2
+/html/semantics/embedded-content/media-elements/interfaces/TextTrack/addCue.html	PASS	5	0	PASS	5	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrack/cues.html	PASS	5	0	ERROR	4	1
+/html/semantics/embedded-content/media-elements/interfaces/TextTrack/removeCue.html	PASS	2	0	PASS	2	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackCue/endTime.html	PASS	2	0	PASS	2	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackCue/id.html	PASS	2	0	PASS	2	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackCue/pauseOnExit.html	PASS	2	0	PASS	2	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackCue/startTime.html	PASS	2	0	PASS	2	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackCue/track.html	PASS	2	0	PASS	2	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackCueList/getter.html	PASS	3	0	PASS	3	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackList/getter.html	PASS	3	0	PASS	3	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackList/onaddtrack.html	PASS	2	0	PASS	2	0
+/html/semantics/embedded-content/media-elements/interfaces/TextTrackList/onremovetrack.html	PASS	2	0	PASS	2	0
+/html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-audio-constructor.html	PASS	1	0	PASS	1	0
+/html/semantics/embedded-content/media-elements/mime-types/canPlayType.html	FAIL	32	28	FAIL	54	6
+/webaudio/idlharness.https.window.html	FAIL	12	1156	FAIL	1155	13
+/webcodecs/idlharness.https.any.html	PASS	315	0	PASS	315	0
+/webcodecs/idlharness.https.any.worker.html	PASS	315	0	PASS	315	0
+/webvtt/api/idlharness.window.html	PASS	56	0	FAIL	26	30

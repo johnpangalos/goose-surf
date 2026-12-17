@@ -376,7 +376,11 @@ decoding only after process confinement. Both hosts use the same engine.
 
 [The media element](../src/web/3-m-video.js) chooses sources and reads a
 bounded response into memory. For non-fragmented MP4 with AVC, VP9 or
-AV1, it indexes sample times, byte ranges and sync samples. It passes one
+AV1, it indexes sample times, byte ranges and sync samples. With
+libvpx it also reads finite WebM files with VP8 or VP9, an explicit
+duration and a single video track. Blocks must contain one visible
+frame each in increasing timestamp order. Lacing, unknown element
+sizes and encrypted tracks are unsupported. It passes one
 access unit at a time to the [AVC decoder](../src/native/video.c) or the
 [codec module](../src/native/video-codec.c). The page clock drives frame
 selection and active WebVTT cues. A seek can replay up to 600 earlier
@@ -385,14 +389,15 @@ handle AVC playback. Other video elements share the eight WebCodecs
 slots. Pausing releases a slot and the last image remains visible.
 
 Use short local clips up to 16 MiB, 36,000 frames, 2,048 pixels per
-axis and 4 MiB per access unit. The reader needs 32-bit chunk offsets
+axis and 4 MiB per access unit. The MP4 reader needs 32-bit chunk offsets
 and decode-order samples. Conversion assumes limited-range BT.601 for
 4:2:0 video. AV1 can also carry full-resolution RGB planes.
 Playback is silent. The media element does not implement audio
 decoding, streaming, reordered frames or visible caption layout.
 
 With the pinned WPT checkout and the test dependencies installed, run
-`node test/video-playback.mjs`. Set `CHROMIUM` to repeat the checks
+`node test/video-playback.mjs`. Add `--webm` to check VP8 and VP9 clips
+when libvpx is available. Set `CHROMIUM` to repeat the checks
 in Chromium. For builds without the module, run
 `node test/video-playback.mjs --no-video` to check unsupported sources.
 See the [media results](media-checks.tsv) for both browsers.

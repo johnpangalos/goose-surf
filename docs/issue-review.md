@@ -1195,6 +1195,71 @@ the block beside floats. That targets one file. Supporting image crops
 during painting would address two more and needs separate checks for
 orientation, scaling and clipping.
 
+### Float placement and video sizing
+
+At `3a1678e`, native and Node both passed **190 of 193**
+[size containment files](size-containment.tsv), up from 188. They kept
+all previous passes and now pass every file in this selection that
+Chromium 159 passes.
+
+A block that starts beside a float may also overlap a float further
+down. Goose used only the first pixel of the block to decide where it
+fit. For blocks whose width is independent of the floats, layout now
+checks the entire height. A 170 px tall block moves down 200 px past
+two floats, while a 100 px block stays in place. Inline size containment
+keeps the intrinsic width at zero even if there is space beside a float.
+[Six geometry and pixel checks](../test-engine-float-contexts.mjs) match
+Chromium, up from one at `9ffd869`.
+
+The other file went from 26/30 to 30/30 assertions. Loading the VP8
+video gives it a natural size of 320 × 240. The fallback
+was 300 × 150. Horizontal inline size containment now reports 0 × 240
+and vertical containment reports 320 × 0.
+
+Three shared misses remain under [#106](https://github.com/mewhhaha/goose-surf/issues/106).
+The scrollbar and eight-pixel flex differences remain as described
+above. The third file still has genuine differences in how content
+visibility reacts to focus and selection. The column selection stayed
+at 273/526 on both hosts. The screen run kept the same 2,765/2,808 passes
+and both print reports kept identical raster hashes.
+
+### Local video and recorded pages
+
+At `3a1678e`, both hosts passed **42 of 43** [media files](media-checks.tsv)
+for [#73](https://github.com/mewhhaha/goose-surf/issues/73).
+`canPlayType.html` still counts as a failure. It passed 32 assertions,
+up from 25, and lacked 28 optional preconditions. On the [19 original
+files](media-issue-73.tsv), Node passed 17 and Chromium 159 passed 14.
+Both WebCodecs interface files passed 315/315 in each browser. Web Audio
+is a separate gap. Goose lacks `AudioContext` and passed 12 of 1,168
+assertions. Chromium passed 1,155. The [70 audio codec files](audio-codec-checks.tsv)
+passed all 529 assertions on Node.
+
+Run `node test/video-playback.mjs --webm` with `CHROMIUM` set to the
+pinned shell and a build with libvpx. Both browsers rejected a truncated
+WebM, displayed the white VP8 clip and reproduced the VP9 clip's blue
+frame after seeking to the green frame at 15 seconds and back. The
+MP4 test also checked a worker import, cue transitions and playback to
+the end. A separate run without the video module correctly reported
+no support. The audio and video codec exchange checks passed.
+
+For the December 17 replay, a fresh signed-out Chromium context recorded
+public page responses. The harness served the same recording to both
+browsers and counted listings after six and eight seconds. Goose ran
+in a container with external networking disabled and a 1 GiB memory
+limit. Only the counts and outcomes are recorded here.
+
+| Recording | Chromium 159 | Goose `9ffd869` | Goose `3a1678e` |
+|---|---:|---:|---:|
+| YouTube search | 20, 20 | Renderer exited | Out of memory before first count |
+| Twitch directory | 90, 90 | Unmeasured | 90, 90 |
+
+The YouTube failure repeated with 15 responses served. The container
+reported an out-of-memory kill and a peak of 1,073,741,824 bytes.
+Twitch's playback worker import was absent in both replays. The local
+worker check uses a complete fixture. These counts establish neither
+site playback nor support for live browsing.
+
 ### Image orientation, crop and fit
 
 [Size containment](size-containment.tsv) reached **188 of 193** on both

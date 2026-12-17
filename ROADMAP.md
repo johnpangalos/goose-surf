@@ -507,6 +507,12 @@ at 15 seconds and reproduced the initial blue frame after seeking back.
 Both reached the end and rejected invalid data. The packed Goose runtime
 also reported no support after the optional module was removed.
 
+At `3a1678e`, [local VP8 and VP9 WebM playback](docs/issue-review.md#local-video-and-recorded-pages)
+matched Chromium 159 on frame colors and seeking. Both hosts passed
+42 of 43 media files. The remaining codec check passed 32 assertions
+and lacked 28 optional preconditions. Of the original 19 files, 17
+passed on Node. Web Audio still lacks `AudioContext`.
+
 The [Baseline AVC reader](docs/native.md#local-video) grew the installed
 runtime by 22,216 bytes over `cbb87a4`. OpenH264 added 1.62 MiB of
 linked libraries. A streaming demuxer with audio and presentation
@@ -1579,6 +1585,11 @@ crop tests and **121 of 193** object fitting tests. Image orientation
 reached **38 of 39** with both loopback sites, **30 of 39** with one.
 The [full results](docs/issue-review.md#image-orientation-crop-and-fit)
 keep both runs and the comparisons with Chromium 159.
+
+At `3a1678e`, [float placement and video sizing](docs/issue-review.md#float-placement-and-video-sizing)
+brought both hosts to **190 of 193** size containment files. All six
+direct float comparisons matched Chromium. The three remaining files
+fail in both browsers, with different focus and selection behavior.
 
 At `8fa4b22`, both hosts passed **64 of 65** [CSS image selection cases](docs/issue-review.md#image-selection-and-imported-stylesheets),
 up from 46. Chromium 159 passed 57. The one remaining Goose failure
@@ -3086,6 +3097,12 @@ toward zero to a multiple of 1/64 CSS px.
 
 ### Recorded site checks
 
+The [December 17 replay](docs/issue-review.md#local-video-and-recorded-pages)
+at `3a1678e` kept all 90 Twitch categories. The new YouTube recording
+exhausted the 1 GiB container before the first count. The previous
+build also crashed with that recording. The older results below used
+different captures.
+
 Two checks replayed signed-out Chromium recordings inside a Linux
 container with external networking disabled. Both ran the sites’ own
 scripts. The original harness adjusts the viewport before either count,
@@ -3590,8 +3607,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `9ffd869` the scripted 500-row page took **15.05 ms** and
-**24.29 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
+At `3a1678e` the scripted 500-row page took **14.74 ms** and
+**24.21 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -4017,13 +4034,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `9ffd869` was measured on 2026-12-17.
+Goose Surf `3a1678e` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 6.0 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 10.7 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.10 | 18.53 ms | 4.71 ms | 29.63 MiB |
+| Goose Surf | 179 | 60.08 | 18.43 ms | 4.50 ms | 29.29 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4059,7 +4076,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `9ffd869` includes the engine, native host,
+for each browser. Goose Surf `3a1678e` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
