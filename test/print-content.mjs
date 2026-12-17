@@ -1,4 +1,5 @@
-// Independent content checks for the WPT paper output of page-rules.mjs --all.
+// Independent content checks for the WPT paper output of page-rules.mjs --all
+// or page-rules.mjs --breaks (supply --breaks after the output directory).
 // A test and its reference can agree when a feature is missing in both.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -33,6 +34,35 @@ for (const engine of ['goose', 'chromium']) {
     total++;
     if (ok) passed++;
     else console.log(engine, name, 'missing or incorrect content');
+  }
+  if (process.argv.includes('--breaks')) {
+    const text = name => pages(name).map(s => s.trim().replace(/\s+/g, ' '));
+    for (const name of ['flexbox_multi-line-row-flex-fragmentation-081a',
+      'flexbox_single-line-column-flex-fragmentation-068c']) {
+      check(name, text(name).join('|') === 'Before Flexbox 1 2|3 4 After Flexbox');
+    }
+    const inline = 'block-in-inline-015';
+    check(inline, text(inline).join('|') === 'one|two|three|four');
+    const footer = 'table_repeated-section_fixedpos-in-footer-forced-break';
+    const lines = text(footer);
+    check(footer, lines.length === 4 && ['first','second','third','fourth'].every((ordinal,i) =>
+      lines[i] === 'On the ' + ordinal + ' page. On every page. At the bottom of every page.'));
+    const solid = (name, sheet, x, y, color) => existsSync(prefix(name) + '-' + sheet + '.ppm') &&
+      region(name, x, y, 3, 3, sheet).every(rgb => rgb === color);
+    const grid = 'grid_monolithic-overflow';
+    check(grid, [2,3].every(n => [72,272].every(x => solid(grid,n,x,72,0x800080))));
+    const span = 'table_table-row-group-break-inside-avoid-forced-break-moved-by-rowspan';
+    check(span, solid(span,1,16,16,0x008000) && solid(span,2,16,16,0x0000ff) &&
+      solid(span,2,120,260,0xffa500) && solid(span,3,16,16,0x800080));
+    for (const direction of ['vlr','vrl']) {
+      const name = 'block-001-wm-' + direction;
+      const x = direction === 'vlr' ? 50 : 428;
+      check(name, solid(name,1,x,100,0x0000ff) && solid(name,2,200,69,0x00ff00) &&
+        solid(name,3,x,69,0x00ff00) && solid(name,3,200,69,0xffffff));
+    }
+    console.log(engine, passed + '/' + total, 'fragmentation content checks passed');
+    if (passed !== total) process.exitCode = 1;
+    continue;
   }
   const lines = pages('fixedpos-001');
   check('fixedpos-001', lines.length === 3 && lines.every(p => p.includes('This should repeat on every page.')));

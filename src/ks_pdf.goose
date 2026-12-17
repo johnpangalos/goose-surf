@@ -2,7 +2,7 @@
 // share their metrics with the PDF base fonts, so none are embedded.
 import ks_paint;
 
-struct PdfPage { width: f64 = 0.0, canvas: i64 = -1, x: f64, y: f64, k: f64, top: f64, bottom: f64 }
+struct PdfPage { clip_sides: bool = false, clip_left: f64 = 0.0, width: f64 = 0.0, canvas: i64 = -1, x: f64, y: f64, k: f64, top: f64, bottom: f64 }
 
 fn pdf_num(es: Es&, o: u8[>..]&, v: f64) {
     var r = floor(v * 100.0 + 0.5) as! i64;
@@ -41,10 +41,15 @@ fn pdf_rect(es: Es&, o: u8[>..]&, g: const PdfPage&, x0: f64, y0: f64, x1: f64, 
     let a = max(y0, g.top);
     let b = min(y1, g.bottom);
     if b <= a { return; }
+    // Trim vertical page strips before rasterization, as for top/bottom
+    // above. A PDF clip alone can leave a fringe outside the paper area.
+    let left = if g.clip_sides { max(x0, g.clip_left) } else { x0 };
+    let right = if g.clip_sides { min(x1, g.clip_left + g.width) } else { x1 };
+    if right <= left { return; }
     let saved = pdf_color(es, o, c, alpha, false);
-    pdf_num(es, o, g.x + x0 * g.k);
+    pdf_num(es, o, g.x + left * g.k);
     pdf_num(es, o, g.y - (b - g.top) * g.k);
-    pdf_num(es, o, (x1 - x0) * g.k);
+    pdf_num(es, o, (right - left) * g.k);
     pdf_num(es, o, (b - a) * g.k);
     o.append("re f\n");
     if saved { o.append("Q\n"); }
@@ -494,6 +499,7 @@ fn pdf_fragment(es: Es&, o: u8[>..]&, images: PdfImages&, page: const PdfPage&, 
     if b < 0 || b >= es.page_boxes.len || es.page_boxes[b].band < 0 { pdf_item(es, o, images, page, d, bg); return; }
     let info = es.page_boxes[b];
     let band = es.page_bands[info.band];
+    if band.first_top >= 0.0 { pdf_item(es, o, images, page, d, bg); return; }
     let box = es.boxes[band.box];
     if box.ay >= page.bottom || box.ay + box.h <= page.top { return; }
     if b == band.box {
@@ -1030,8 +1036,8 @@ fn pdf_contents(es: Es&, c: u8[>..]&, images: PdfImages&, page: const PrintSheet
     let top = page.top;
     let g = PdfPage { width: w, canvas: canvas, x: ml, y: ph - mt, k: k, top: top, bottom: top + h };
     if es.root_box >= 0 { pdf_frame(es, c, images, page, canvas, bg, strip_width, strip_x); }
-    if es.tforms.len > 0 {
-        pdf_origins(es, g);
+    if es.tforms.len > 0 { pdf_origins(es, g); }
+    if es.tforms.len > 0 || es.page_bands.len > 0 && es.root_box >= 0 && es.boxes[es.root_box].vertical_stack {
         pdf_num(es, c, ml); pdf_num(es, c, mb);
         pdf_num(es, c, w * k); pdf_num(es, c, h * k);
         c.append("re W n\n");
@@ -1043,6 +1049,18 @@ fn pdf_contents(es: Es&, c: u8[>..]&, images: PdfImages&, page: const PrintSheet
         if b >= 0 && b < es.page_boxes.len && es.page_boxes[b].fixed {
             clip.top = 0.0;
             clip.bottom = h;
+        } else if b >= 0 && b < es.page_boxes.len && es.page_boxes[b].band >= 0 {
+            let band = es.page_bands[es.page_boxes[b].band];
+            if band.first_top >= 0.0 {
+                if top < band.first_top || top > band.last_top { continue; }
+                clip.x += (if es.doc_back { strip_x + w - band.strip } else { band.strip - strip_x }) * k;
+                clip.top = band.first_top;
+                clip.bottom = band.first_top + h;
+            }
+        }
+        if es.tforms.len == 0 && es.root_box >= 0 && es.boxes[es.root_box].vertical_stack {
+            clip.clip_sides = true;
+            clip.clip_left = (ml - clip.x) / k;
         }
         if es.tforms.len > 0 { pdf_transformed(es, c, images, clip, item, bg); }
         else { pdf_fragment(es, c, images, clip, item, bg); }

@@ -1,6 +1,7 @@
 // Print the pinned CSS Page named-page, selector, cascade and size reftests.
 // --all adds the other top-level *-print.html fixtures, including mismatch
 // references, external resources and cross-origin frames.
+// --breaks selects the CSS Fragmentation print references, including subdirectories.
 // Compare page rasters within each browser, never across different font renderers.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -8,7 +9,7 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { verifySuiteManifest } from './manifest.mjs';
 
@@ -18,11 +19,13 @@ const checkout = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src
 if (process.env.VERIFY_MANIFEST) verifySuiteManifest('wpt', {
   checkout, upstream: resolve(process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo'), strict: true,
 });
-const root = join(checkout, 'css/css-page');
-const all = process.argv.includes('--all');
-const cases = (await readdir(root)).filter(name =>
+const breaks = process.argv.includes('--breaks');
+const suite = breaks ? 'css/css-break' : 'css/css-page';
+const root = join(checkout, suite);
+const all = breaks || process.argv.includes('--all');
+const cases = (await readdir(root, {recursive:breaks})).filter(name =>
   all ? name.endsWith('-print.html') : /^(?:page-name|page-size|layers|pseudo-first|page-left-right|page-rule-specificity)-.*-print\.html$/.test(name)).sort();
-if (cases.length !== (all ? 180 : 80)) throw Error('Unexpected number of CSS Page references');
+if (cases.length !== (breaks ? 70 : all ? 180 : 80)) throw Error('Unexpected number of references in ' + suite);
 // The pinned WPT runner uses 5 by 3 inches and half-inch margins.
 // Keep an independent run with Playwright's default Letter setup.
 const paper = process.argv.includes('--letter') ? {} : {
@@ -36,7 +39,7 @@ console.log('PDFs, 96 dpi rasters and results in', out);
 const server = createServer(async (req, res) => {
   const path = req.url.split('?', 1)[0];
   const type = {html:'text/html', js:'text/javascript', css:'text/css', ttf:'font/ttf', png:'image/png'}[path.split('.').pop()];
-  if (!type || path.includes('..') || !/^\/(css\/css-page|fonts|common|images)\//.test(path)) {
+  if (!type || path.includes('..') || !/^\/(css\/css-page|css\/css-break|fonts|common|images)\//.test(path)) {
     res.writeHead(404).end();
     return;
   }
@@ -58,8 +61,8 @@ async function check(browser, engine) {
     const prefix = join(out, engine + '-' + file.replaceAll('/', '_').replace(/\.html$/, ''));
     try {
       if (all) {
-        const response = await page.goto('http://localhost:' + server.address().port + '/css/css-page/' + file);
-        if (!response.ok()) throw Error('Failed to load ' + file);
+        const response = await page.goto(new URL(file, 'http://localhost:' + server.address().port + '/' + suite + '/').href);
+        if (file !== 'about:blank' && !response?.ok()) throw Error('Failed to load ' + file);
         await page.waitForFunction(() => !document.documentElement.classList.contains('reftest-wait'), null, {timeout:5000});
       } else await page.setContent(await readFile(join(root, file), 'utf8'));
       await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -80,14 +83,16 @@ async function check(browser, engine) {
       const html = await readFile(join(root,file),'utf8');
       const refs = [...html.matchAll(/<link rel="(match|mismatch)" href="([^"]+)"/g)];
       if (refs.length !== 1) throw Error('Check reference for ' + file);
-      const [,relation,ref] = refs[0];
+      const [,relation,href] = refs[0];
+      const ref = href === 'about:blank' || href.startsWith('/') ? href : join(dirname(file), href);
       const test = await print(file), expected = await print(ref);
-      const selected = html.match(/name="?reftest-pages"? content="(\d+)"/);
+      const selected = html.match(/name="?reftest-pages"? content="(\d+(?:,\d+)*)"/);
       if (!selected && /name="?reftest-pages"?/.test(html)) throw Error('Unsupported range in ' + file);
-      const actual = selected ? [test[Number(selected[1]) - 1]] : test;
+      const numbers = selected?.[1].split(',').map(Number);
+      const actual = numbers ? numbers.map(n => test[n - 1]) : test;
       const equal = actual.length === expected.length && actual.every((h,i) => h === expected[i]);
-      const match = (!selected || actual[0] !== undefined) && (relation === 'match' ? equal : !equal);
-      results[file] = {ref, relation, test, expected, page:selected ? Number(selected[1]) : null, match};
+      const match = actual.every(Boolean) && (relation === 'match' ? equal : !equal);
+      results[file] = {ref, relation, test, expected, page:numbers?.length === 1 ? numbers[0] : numbers ?? null, match};
       if (!match) console.log(engine, file, test.length + '/' + expected.length);
     }
     await writeFile(join(out,engine+'.json'),JSON.stringify(results,null,2)+'\n');

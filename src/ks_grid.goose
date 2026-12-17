@@ -1964,6 +1964,40 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     grid_baseline(es, b, s);
     grid_abs(es, b, s, cw);
+    if es.paginating {
+        // Retain row order, including explicitly placed items, for page
+        // breaks. A spanning item cannot be split as independent rows.
+        while es.page_boxes.len <= b { es.page_boxes.push(PageBox {}); }
+        es.page_boxes[b].first_item = -1;
+        var heads: i64[>..] = [];
+        heads.resize(s.nr, -1);
+        var spans = false;
+        for i in gm..ge {
+            let g = es.gi[i];
+            if g.rs != 1 { spans = true; break; }
+            while es.page_boxes.len <= g.box { es.page_boxes.push(PageBox {}); }
+            es.page_boxes[g.box].next_item = heads[g.r];
+            heads[g.r] = g.box;
+        }
+        if !spans {
+            var head: i64 = -1;
+            for i in s.nr {
+                let r = s.nr - 1 - i;
+                let start = py + es.gt[rt + r].pos;
+                var item = heads[r];
+                while item >= 0 {
+                    let next = es.page_boxes[item].next_item;
+                    es.page_boxes[item].line = r;
+                    es.page_boxes[item].start = start;
+                    es.page_boxes[item].end = start + es.gt[rt + r].base;
+                    es.page_boxes[item].next_item = head;
+                    head = item;
+                    item = next;
+                }
+            }
+            es.page_boxes[b].first_item = head;
+        }
+    }
     let g0 = es.gsz.len;
     for i in t0..rt + s.nr { es.gsz.push(es.gt[i].base); }
     // Keep the actual offsets (including alignment and gutters) only

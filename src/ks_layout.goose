@@ -3235,6 +3235,9 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
     let w = x.w + lb_ml(es, x) + lb_mr(es, x);
     let h = x.h + lb_mt(es, x) + lb_mb(es, x);
     var y = y0;
+    if es.paginating && c < es.page_constraints.len && es.page_constraints[c].float_floor >= 0.0 {
+        y = max(y, es.page_constraints[c].float_floor);
+    }
     // The top margin edge cannot rise above an earlier float in this
     // formatting context, even when only the earlier float had clearance.
     if es.floats.len > es.fl_mark { y = max(y, es.floats[es.floats.len - 1].y0 - es.bfc_y); }
@@ -5904,6 +5907,29 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         cpos += lc + xgap + cstep;
         ln += 1;
     }
+    // Keep the visual block order after the temporary flex items go away.
+    // Wrapped columns are parallel flows, not a single stack of items.
+    if es.paginating && b < es.page_boxes.len { es.page_boxes[b].first_item = -1; }
+    if es.paginating && (row || lines == 1) {
+        while es.page_boxes.len <= b { es.page_boxes.push(PageBox {}); }
+        var head: i64 = -1;
+        let backward = if row { wrap_rev } else { rev };
+        for i in mark..end {
+            let k = if backward { i } else { end - 1 - (i - mark) };
+            let f = es.fx[k];
+            let item = f.box;
+            while es.page_boxes.len <= item { es.page_boxes.push(PageBox {}); }
+            es.page_boxes[item].next_item = head;
+            es.page_boxes[item].line = if row { f.line } else { k };
+            if !row {
+                let x = es.boxes[item];
+                es.page_boxes[item].start = x.y - lb_mt(es, x);
+                es.page_boxes[item].end = x.y + x.h + lb_mb(es, x);
+            }
+            head = item;
+        }
+        es.page_boxes[b].first_item = head;
+    }
     es.fx.resize(mark);
     if row { return max(0.0, cpos - xgap - cstep); }
     if natural >= 0.0 { return natural; }
@@ -6248,9 +6274,11 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
             if way.flip { cp = cpos + end_dn - size + b1; } else { cp = cpos + lc - end_dn - b1; }
         }
         if way.flip { cp = way.cross - cp - size; }
-        if es.paginating && row && !way.wrap_rev {
+        if es.paginating && row {
             while es.page_boxes.len <= c { es.page_boxes.push(PageBox {}); }
-            es.page_boxes[c] = PageBox { start: py + cpos, end: py + cpos + lc };
+            let start = py + (if way.flip { way.cross - cpos - lc } else { cpos });
+            es.page_boxes[c].start = start;
+            es.page_boxes[c].end = start + lc;
         }
         if row { es.boxes[c].x = px + mp; es.boxes[c].y = py + cp; }
         else { es.boxes[c].x = px + cp; es.boxes[c].y = py + mp; }

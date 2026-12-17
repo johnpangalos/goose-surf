@@ -51,21 +51,48 @@ recursive fn page_names(es: Es&, b: i64, inherited: i64, key: i64, vertical: boo
     while es.page_boxes.len <= b { es.page_boxes.push(PageBox {}); }
     es.page_boxes[b].first_name = name;
     es.page_boxes[b].last_name = name;
+    es.page_boxes[b].force_before = force_page(es, box, true);
+    es.page_boxes[b].force_after = force_page(es, box, false);
     if box.ifc || box.cut || box.vertical_stack != vertical ||
-        (box.kind != BX_BLOCK && box.kind != BX_FLEX) { return; }
+        (box.kind != BX_BLOCK && box.kind != BX_FLEX && box.kind != BX_GRID) { return; }
     var first = true;
-    var c = box.first;
+    var c: i64 = box.first;
     while c >= 0 {
         let x = es.boxes[c];
         if x.out == 0 && !x.inl {
             page_names(es, c, name, key, vertical);
             if box.kind == BX_BLOCK && first {
                 es.page_boxes[b].first_name = es.page_boxes[c].first_name;
+                if box.anon { es.page_boxes[b].force_before = es.page_boxes[c].force_before; }
                 first = false;
             }
-            if box.kind == BX_BLOCK { es.page_boxes[b].last_name = es.page_boxes[c].last_name; }
+            if box.kind == BX_BLOCK {
+                es.page_boxes[b].last_name = es.page_boxes[c].last_name;
+                if box.anon { es.page_boxes[b].force_after = es.page_boxes[c].force_after; }
+            }
         }
         c = x.next;
+    }
+    // Breaks apply to the entire row, even when requested by its last
+    // item. Each item in a column forms a separate boundary. Pass the
+    // outer edges up so a nested flexbox can break before its own border.
+    if box.kind == BX_FLEX || box.kind == BX_GRID {
+        c = es.page_boxes[b].first_item;
+        while c >= 0 {
+            let lead = c;
+            let line = es.page_boxes[c].line;
+            var before = false;
+            var after = false;
+            while c >= 0 && es.page_boxes[c].line == line {
+                before = before || es.page_boxes[c].force_before;
+                after = after || es.page_boxes[c].force_after;
+                c = es.page_boxes[c].next_item;
+            }
+            es.page_boxes[lead].force_before = before;
+            es.page_boxes[lead].force_after = after;
+            if before && lead == es.page_boxes[b].first_item { es.page_boxes[b].force_before = true; }
+            if after && c < 0 { es.page_boxes[b].force_after = true; }
+        }
     }
 }
 
@@ -75,6 +102,23 @@ fn page_inline_space(es: Es&, c: i64, delta: f64) {
     if es.page_constraints[c].width_delta == delta { return; }
     es.page_constraints[c].width_delta = delta;
     es.page_settings.changed = true;
+}
+
+// Do not slice through a forced break or a change of named paper.
+recursive fn continuous_vertical(es: const Es&, b: i64, name: i64) -> bool {
+    let box = es.boxes[b];
+    if box.ifc || box.cut || !box.vertical_stack || box.kind != BX_BLOCK { return true; }
+    var c = box.first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.out == 0 && !x.inl {
+            let item = es.page_boxes[c];
+            if item.force_before || item.force_after || item.first_name != name || item.last_name != name ||
+                !continuous_vertical(es, c, name) { return false; }
+        }
+        c = x.next;
+    }
+    return true;
 }
 
 // Vertical layout has already transposed the boxes. Keep columns in
@@ -112,8 +156,35 @@ recursive fn page_vertical(es: Es&, b: i64, left: f64, start: i64, back: bool) -
         page_inline_space(es, c, sheet.h - initial_h);
         es.boxes[c].x = x.x + offset;
         es.boxes[c].y = x.y + sheet.top - origin;
-        let end = page_vertical(es, c, left + x.x + offset, index, back);
-        if end != index { index = end; sheet = es.page_sheets[index]; }
+        // An oversized block cannot fit even on a fresh page. Keep
+        // its decoration and descendants in one continuous coordinate
+        // space, then paint successive strips from the block-start edge.
+        // Auto-sized containers can span many sheets because their
+        // children need separate pages or have large collapsed margins.
+        // Leave those boundaries to the recursive flow below.
+        if x.w > sheet.w && !x.anon && !s_auto(es, x.st, X_WIDTH) && continuous_vertical(es, c, name) {
+            var strip = 0.0;
+            for k in index { strip += es.page_sheets[k].w; }
+            let initial = sheet;
+            let pos = left + x.x + offset;
+            var remaining = if back { -pos } else { pos + x.w - sheet.w };
+            while remaining > 0.5 && index < 499 {
+                index += 1;
+                let next = pdf_sheet(es, name, index, sheet.top + sheet.h);
+                es.page_sheets.push(next);
+                offset += if back { next.w } else { -sheet.w };
+                sheet = next;
+                remaining -= sheet.w;
+            }
+            es.page_min_h = max(es.page_min_h, sheet.top + 1.0);
+            let band = es.page_bands.len;
+            es.page_bands.push(PageBand { box: c, clone: false, strip: strip + (if back { initial.w } else { 0.0 }),
+                first_top: initial.top, last_top: sheet.top });
+            mark_page_band(es, c, band, c);
+        } else {
+            let end = page_vertical(es, c, left + x.x + offset, index, back);
+            if end != index { index = end; sheet = es.page_sheets[index]; }
+        }
         previous = true;
         last_name = es.page_boxes[c].last_name;
         forced = force_page(es, x, false);
@@ -223,11 +294,9 @@ recursive fn page_first_kept(es: Es&, b: i64, room: f64) -> bool {
     return page_keep(es, c) || page_first_kept(es, c, room - first.y);
 }
 
-fn page_repeat(es: Es&, b: i64, top: f64, height: f64) -> f64 {
+fn page_band(es: Es&, b: i64, height: f64) -> PageBand {
     let box = es.boxes[b];
-    let room = page_rest(top, height);
-    if box.anon || box.h <= room || (box.kind != BX_TABLE && box.kind != BX_BLOCK) { return 0.0; }
-    let split = style_kept_value(es, box.st, atom(es, "box-decoration-break"));
+    let split = if box.anon { cv_kw(W_NONE) } else { style_kept_value(es, box.st, atom(es, "box-decoration-break")) };
     let clone = split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
     var band = PageBand { box: b, clone: clone };
     if clone {
@@ -235,7 +304,7 @@ fn page_repeat(es: Es&, b: i64, top: f64, height: f64) -> f64 {
         band.after = lb_bb(es, box) + lb_pb(es, box);
     }
     if box.kind == BX_TABLE {
-        if lb_cap_t(es, box) > 0.0 || lb_cap_b(es, box) > 0.0 { return 0.0; }
+        if lb_cap_t(es, box) > 0.0 || lb_cap_b(es, box) > 0.0 { return PageBand { box: b, clone: false }; }
         let gap = table_rowspacing(es, b);
         var c = box.first;
         while c >= 0 {
@@ -254,6 +323,15 @@ fn page_repeat(es: Es&, b: i64, top: f64, height: f64) -> f64 {
             c = x.next;
         }
     }
+    return band;
+}
+
+fn page_repeat(es: Es&, b: i64, top: f64, height: f64) -> f64 {
+    let box = es.boxes[b];
+    let room = page_rest(top, height);
+    if box.h <= room || (box.kind != BX_TABLE && (box.kind != BX_BLOCK || box.anon)) { return 0.0; }
+    var band = page_band(es, b, height);
+    let clone = band.clone;
     let reserved = band.before + band.after;
     if reserved <= 0.0 || reserved >= height || reserved >= room { return 0.0; }
     let child, end = page_sliced_child(es, b, band, 0.0, room, height - reserved);
@@ -290,44 +368,176 @@ fn page_repeat(es: Es&, b: i64, top: f64, height: f64) -> f64 {
     es.boxes[b].h += delta;
     return delta;
 }
-// Items on a flex line can break independently. The next line follows
+// Forced breaks inside cells advance in the table's source coordinates.
+// A repeated header and footer reduce the usable height of each fragment.
+// Cells advance independently, and the tallest sets the row's new height.
+fn page_cell_breaks(es: Es&, row: i64, y: f64, edge: f64, capacity: f64) -> f64 {
+    var growth = 0.0;
+    var cell = es.boxes[row].first;
+    while cell >= 0 {
+        let q = es.boxes[cell];
+        if !q.ifc && !q.cut && q.out == 0 {
+            var shift = 0.0;
+            var forced = false;
+            var previous = y;
+            var any = false;
+            var c = q.first;
+            while c >= 0 {
+                let x = es.boxes[c];
+                if x.out == 0 && !x.inl {
+                    if any && (forced || force_page(es, x, true)) {
+                        let bottom = edge + max(0.0, ceil((previous - edge) / capacity)) * capacity;
+                        shift = bottom - y - x.y + lb_mt(es, x);
+                    }
+                    es.boxes[c].y += shift;
+                    previous = y + x.y + x.h + shift;
+                    forced = force_page(es, x, false);
+                    any = true;
+                }
+                c = x.next;
+            }
+            growth = max(growth, shift);
+        }
+        cell = q.next;
+    }
+    if growth > 0.0 {
+        es.boxes[row].h += growth;
+        cell = es.boxes[row].first;
+        while cell >= 0 {
+            es.boxes[cell].h += growth;
+            cell = es.boxes[cell].next;
+        }
+    }
+    return growth;
+}
+
+// Use the visual row order and heights computed after distributing
+// rowspan deficits. Keep shifts of a group separate from gaps inside it.
+fn page_table_breaks(es: Es&, b: i64, top: f64, height: f64) -> f64 {
+    let id = bx_tbl(es, b);
+    if id < 0 { return 0.0; }
+    let table = es.tinfo[id];
+    let band = page_band(es, b, height);
+    let room = page_rest(top, height);
+    let repeat = band.before + band.after < room;
+    let edge = top + room - (if repeat { band.after } else { 0.0 });
+    let capacity = if repeat { height - band.before - band.after } else { height };
+    var shift = 0.0;
+    var previous = top;
+    var group_shift = 0.0;
+    var forced = false;
+    for i in table.nr {
+        let c = es.trows[table.rows + i];
+        let row = es.boxes[c];
+        let parent = row.parent;
+        let grouped = parent != b;
+        let first = grouped && (i == 0 || es.boxes[es.trows[table.rows + i - 1]].parent != parent);
+        let last = grouped && (i + 1 == table.nr || es.boxes[es.trows[table.rows + i + 1]].parent != parent);
+        if first || !grouped { group_shift = 0.0; }
+        let group_y = if grouped { es.boxes[parent].y - group_shift } else { 0.0 };
+        let y = top + group_y + row.y + shift;
+        // Repeated headers and footers reserve their own space in
+        // page_repeat. Moving a footer here would reserve it twice.
+        let keep_group = first && page_keep(es, parent) && s_kw(es, es.boxes[parent].st, X_DISPLAY) == W_TABLE_ROW_GROUP;
+        var space = 0.0;
+        if i > 0 && (forced || force_page(es, row, true) || first && force_page(es, es.boxes[parent], true)) {
+            let index = page_at(es, previous - 0.0001);
+            let page = es.page_sheets[index];
+            space = page.top + page.h - y;
+        } else if keep_group || page_keep(es, c) {
+            let index = page_at(es, y);
+            let page = es.page_sheets[index];
+            let room = page.top + page.h - y;
+            let size = if keep_group { es.boxes[parent].h } else { row.h };
+            // Even an oversized group gets the full next sheet before
+            // relaxing avoidance. Later forced breaks still take priority.
+            if size > room && y > page.top { space = room; }
+        }
+        shift += space;
+        if first {
+            group_shift = shift;
+            es.boxes[parent].y += shift;
+        } else {
+            es.boxes[c].y += shift - group_shift;
+            if grouped { es.boxes[parent].h += space; }
+        }
+        let growth = if parent == band.head || parent == band.foot { 0.0 }
+            else { page_cell_breaks(es, c, y + space, edge, capacity) };
+        if grouped { es.boxes[parent].h += growth; }
+        shift += growth;
+        previous = y + space + row.h + growth;
+        forced = force_page(es, row, false) || last && force_page(es, es.boxes[parent], false);
+    }
+    es.boxes[b].h += shift;
+    return shift;
+}
+
+// Items on a flex line or grid row can break independently. The next line follows
 // the furthest margin edge, without realigning the rest of this line.
 recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64, positioned: bool) -> f64 {
     let box = es.boxes[b];
-    let flex = box.kind == BX_FLEX;
+    let parallel = box.kind == BX_FLEX || box.kind == BX_GRID;
     if box.vertical_stack || in_columns(es, b) || box.cut { return 0.0; }
+    if box.kind == BX_TABLE {
+        let growth = page_table_breaks(es, b, top, height);
+        return growth + page_repeat(es, b, top, height);
+    }
     let repeated = page_repeat(es, b, top, height);
     if repeated > 0.0 || box.ifc { return repeated; }
-    if flex {
-        if !flex_is_row(es, b) || s_kw(es, box.st, X_FLEX_WRAP) == W_WRAP_REVERSE { return 0.0; }
-    } else if box.kind != BX_BLOCK { return 0.0; }
+    if !parallel && box.kind != BX_BLOCK { return 0.0; }
     var shift = 0.0;
+    var line: i64 = -1;
     var row_end = -1.0;
     var previous = top;
     var forced = false;
     var has_previous = false;
     var last_name = -1;
     var extra = 0.0;
-    var c = box.first;
+    var c = if parallel { es.page_boxes[b].first_item } else { box.first };
     while c >= 0 {
         let x = es.boxes[c];
-        if x.out != 0 || x.inl { c = x.next; continue; }
-        if flex {
-            if c >= es.page_boxes.len { c = x.next; continue; }
-            let row = es.page_boxes[c];
-            if row.end != row_end {
-                shift += extra;
-                extra = 0.0;
-                // Discard the part of a row gap beyond the page boundary.
-                if row_end >= 0.0 {
-                    let edge = top + row_end + shift;
-                    let room = ceil(edge / height) * height - edge;
-                    shift -= max(0.0, row.start - row_end - room);
+        let next = if parallel { es.page_boxes[c].next_item } else { x.next };
+        // Avoidance on a float applies to its margin box. Move it during
+        // layout so later floats and lines see the new exclusion area.
+        if (x.out == 1 || x.out == 2) && page_keep(es, c) {
+            let y = top + shift + x.y - lb_mt(es, x);
+            let index = page_at(es, y);
+            let sheet = es.page_sheets[index];
+            let h = x.h + lb_mt(es, x) + lb_mb(es, x);
+            if h <= sheet.h && y + h > sheet.top + sheet.h {
+                let floor_y = sheet.top + sheet.h - top - shift - lb_bt(es, box) - lb_pt(es, box);
+                while es.page_constraints.len <= c { es.page_constraints.push(PageConstraint {}); }
+                if floor_y > es.page_constraints[c].float_floor {
+                    es.page_constraints[c].float_floor = floor_y;
+                    es.page_settings.changed = true;
                 }
-                row_end = row.end;
             }
         }
-        if !flex && has_previous && (forced || force_page(es, x, true) ||
+        if x.out != 0 || x.inl { c = next; continue; }
+        if parallel {
+            let row = es.page_boxes[c];
+            if row.line != line {
+                shift += extra;
+                extra = 0.0;
+                if line >= 0 {
+                    let edge = top + row_end + shift;
+                    let index = page_at(es, edge - 0.0001);
+                    let sheet = es.page_sheets[index];
+                    let bottom = sheet.top + sheet.h;
+                    if forced || row.force_before {
+                        shift = bottom - top - row.start;
+                        es.page_min_h = max(es.page_min_h, bottom + 1.0);
+                    } else {
+                        // Discard the part of a gap beyond the page boundary.
+                        shift -= max(0.0, row.start - row_end - (bottom - edge));
+                    }
+                }
+                line = row.line;
+                row_end = row.end;
+                forced = row.force_after;
+            }
+        }
+        if !parallel && has_previous && (forced || es.page_boxes[c].force_before ||
             last_name != es.page_boxes[c].first_name) {
             // Break-before and a change of page name cut off preceding
             // floats here. A break-after cuts them off earlier, before
@@ -351,7 +561,7 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
         let y = top + x.y + shift;
         let keep = page_keep(es, c);
         var moved = 0.0;
-        let wrapper = !flex && x.kind == BX_BLOCK && !x.ifc && x.h <= height;
+        let wrapper = !parallel && x.kind == BX_BLOCK && !x.ifc && x.h <= height;
         if keep || wrapper || x.ifc && bx_b0(es, c) > 0.0 {
             let i = page_at(es, y);
             let page = es.page_sheets[i];
@@ -364,7 +574,7 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
         // block that starts on a different sheet has the new inline space
         // for its percentage widths, line wrapping and float placement.
         var width = 0.0;
-        if !flex && parent_width > 0.0 && (box.anon || s_auto(es, box.st, X_WIDTH)) {
+        if !parallel && parent_width > 0.0 && (box.anon || s_auto(es, box.st, X_WIDTH)) {
             let at = page_at(es, y + moved);
             width = es.page_sheets[at].w;
             page_inline_space(es, c, width - parent_width);
@@ -372,7 +582,7 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
         var growth = 0.0;
         if !keep && moved == 0.0 { growth = page_flow(es, c, y, height, width, positioned); }
         es.boxes[c].y = x.y + shift + moved;
-        if flex {
+        if parallel {
             if moved + growth > 0.0 {
                 extra = max(extra, x.y + moved + x.h + growth + lb_mb(es, x) - row_end);
             }
@@ -380,14 +590,14 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
             shift += moved + growth;
             previous = y + moved + x.h + growth;
             last_name = es.page_boxes[c].last_name;
-            forced = force_page(es, x, false);
+            forced = es.page_boxes[c].force_after;
             has_previous = true;
         }
-        c = x.next;
+        c = next;
     }
     // A trailing collapsed margin alone must not create another sheet.
     // The root formatting context includes that margin in its auto height.
-    if b == es.root_box && has_previous && !flex && previous > top {
+    if b == es.root_box && has_previous && !parallel && previous > top {
         let index = page_at(es, previous - 0.0001);
         let sheet = es.page_sheets[index];
         let tail = box.h + top + shift - previous - lb_pb(es, box) - lb_bb(es, box);
