@@ -151,17 +151,53 @@ animation as the anchor is added and removed. Run it with
 `--chromium` for the reference. Both Goose hosts and Chromium measured
 60, 70 and 80 px. The old build jumped from 60 to 80 at the midpoint.
 
-Four files still fail in Goose.
+At `776df40` both Goose hosts passed **26/27** anchor files and **198/200**
+on the wider selection. The two gains were `base-style-invalidation.html`
+and `last-successful-animation.html`. Two files still fail in Goose.
 
-- `base-style-invalidation.html` needs the fallback to switch axes when
-  the base style overflows. `last-successful-animation.html` needs the
-  browser to retain a successful flipped position during animation.
 - `anchor-name-in-shadow.html` expects the shadow child to use a fallback
   instead of the host's anchor. `anchor-name-shadow-higher-tree.html`
   expects a shadow child to use the host's anchor. Goose passed the
   latter, Chromium the former. Both outcomes remain in the table.
 - Both browsers failed the Web Animations IDL check for the type of
   `document.timeline.currentTime`. That file is outside the 27 anchor cases.
+
+### Position areas and fallbacks
+
+The [expanded set](position-area.tsv) includes 23 files in Kitesurf's
+selection and 119 additional files from the same WPT checkout. It
+overlaps the 200-file set above by 38 files. Run the first column with
+the WPT command above. Each browser uses WPT assertions and renders
+its own reference pages.
+
+| Build | Files passed | Passing subtests |
+| --- | ---: | ---: |
+| Native Goose `19cfcdb` | 54/142 | 3,444 |
+| Native Goose `776df40` | 112/142 | 3,761 |
+| Node-hosted Goose `776df40` | 112/142 | 3,761 |
+| Chromium 159 | 134/142 | 3,799 |
+
+All 54 baseline passes held. Both Goose hosts passed the same files,
+including all 23 in Kitesurf's selection. Goose and Chromium passed 104
+in common. The 30 remaining Goose failures include pseudo-element insets,
+scrolling and fallback order. Chromium missed eight files that Goose
+passed, including the other shadow scope expectation and six viewport
+overflow references.
+
+Each placement now measures the candidate against the area available
+on that side of the anchor. The last displayed choice survives a
+temporary geometry read between animation frames. Run
+`node test/playwright-features.mjs anchorFallback` with and without
+`--chromium`. In a 300 px container the panel's top moved from 120 to
+15 px during the read, returned to 140 px when neither side fit, and
+settled at 15 px when the top had space again. Both Goose hosts and
+Chromium agreed. The old build returned zero throughout.
+
+The separate 2,808-file rendering run repeated all 2,764 passes and
+44 non-passes from the previous run. All 28 layout suites and 618
+retained frame comparisons passed. Print held at 177/180 page checks,
+11/11 content checks, 15/15 exact reference matches and one expected
+difference. All 337 PDFs passed qpdf.
 
 ## WebAssembly imports
 
@@ -282,3 +318,48 @@ runs without reporting assertions. The pinned source targets workers
 only. Its worker entry passed, as did both IndexedDB files and the
 File API worker. The native runner excludes HTTPS, so only Node-hosted
 Goose and Chromium ran the Cookie Store worker sample. Both passed.
+
+## IndexedDB and Cookie Store
+
+For [#34](https://github.com/mewhhaha/goose-surf/issues/34) at `776df40`,
+Node-hosted Goose and Chromium passed [all four files](storage-rechecks.tsv)
+with 520 subtests each. Native Goose ran both IndexedDB files and passed
+414 subtests. The native runner excludes the two HTTPS Cookie Store files.
+
+The [feature checks](../test/playwright-features.mjs) exercise
+`indexedStorage`, `clearIndexedStorage`, `storageProtocol`, `fixtureStorage`
+and `storageContexts`. Both Goose hosts passed all five. Chromium also
+passed the two IndexedDB checks. Clearing by origin and by storage key
+emptied both tabs sharing that origin. A different origin, a different
+context and the selected tab's session storage retained their data.
+The protocol check observed add, update, remove and clear notifications.
+The fixture check replaced cookie and local storage state on existing
+pages and rejected invalid batches. See [storage behavior](../CDP.md#storage-behavior)
+for supported stores and lifetime.
+
+We also served the original Field Notebook HTML, CSS and JavaScript from
+`../me/services/contact-notebook` on loopback. On a fresh page we filled
+`#note` with `Goose Surf • save & restore`, waited for the saved status
+and read the draft from `contact-sheet-notebook`. After a reload the
+editor and database still contained the same text and the database
+revision was still 2 in native Goose, Node-hosted Goose and Chromium.
+This external app is outside the bundled tests.
+
+## CSS random values
+
+For [#49](https://github.com/mewhhaha/goose-surf/issues/49), both Goose
+hosts at `776df40` passed [all 20 files](css-random-rechecks.tsv),
+including the original 13. The 12 tentative files passed 426 subtests
+and the other eight passed 97. Chromium 159 passed 10 of the 12 tentative
+files and two of the other eight. Its eight misses included six
+`random-item()` files plus computation and serialization of `random()`.
+
+The [animation check](../test/playwright-features.mjs) uses a named
+random value shared by two elements. Changing one input shifted its
+margin by 50 px while preserving the other samples. Element-scoped
+values also key the choice by element and pseudo-element. The keyframe
+check verifies the range at each endpoint, repeatability when seeking,
+the paused midpoint and interpolation at the running animation's
+reported time. It passed on both Goose hosts and Chromium with
+`node test/playwright-features.mjs randomAnimation` and the
+`--chromium` option for the reference.

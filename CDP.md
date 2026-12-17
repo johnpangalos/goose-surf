@@ -477,10 +477,16 @@ the host. Other same-origin documents receive storage events. Enabled
 CDP sessions receive add, update, remove and clear notifications.
 
 DOMStorage accepts a security origin or an unpartitioned origin storage
-key for a frame in the page. Both Storage clearing commands handle the
-`local_storage` part of the requested types. The host does not implement
-partitioned storage keys or persistent profiles. See the [storage, frame
-and context checks](test/playwright-features.mjs).
+key for a frame in the page. `Storage.clearDataForOrigin` and
+`Storage.clearDataForStorageKey` accept `cookies`, `local_storage`,
+`indexeddb`, `service_workers` and `all`. The current `cache_storage`
+handler clears the HTTP cache. Session storage stays with its tab.
+
+IndexedDB data lives in memory for the lifetime of the browser context.
+Same-origin tabs in that context share committed writes across reloads.
+Clearing IndexedDB for an origin leaves other origins and browser
+contexts intact. The host does not implement partitioned storage keys
+or persistent profiles. See the [storage, frame and context checks](test/playwright-features.mjs).
 
 ## Screencast behavior
 
