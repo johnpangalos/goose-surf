@@ -2181,6 +2181,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         let mark = es.items.len;
         es.il_ws = true;
         if inl_collect(es, b, -1.0, -1.0, true, mark) { hyphenate_items(es, mark); }
+        if lay_has_ruby { ruby_hangs(es, mark, true); }
         let _joined = join_items(es, b, mark, true);
         kern_items(es, mark);
         // A percentage depends on the eventual containing width. Use
@@ -2210,7 +2211,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 if it.wrap { lo = max(lo, seg - tail); seg = soft; tail = 0.0; } else { seg += it.w; tail += it.w; }
                 continue;
             }
-            if hanging_separator(es, it) {
+            if hanging_separator(es, b, it) {
                 line += it.w;
                 hang += it.w;
                 if it.brk && it.wrap { lo = max(lo, seg - tail); seg = soft; tail = 0.0; }
@@ -2998,7 +2999,7 @@ fn justify_fallback(es: const Es&, st: i64, rtl: bool) -> i64 {
 }
 // Adjust the advance of a space or the gap between adjacent ideographs.
 // Inline boundaries do not break a run of ideographs.
-fn justify_gaps(es: Es&, start: i64, end: i64, add: f64) -> i64 {
+fn justify_gaps(es: Es&, start: i64, end: i64, add: f64, ruby: bool) -> i64 {
     var count: i64 = 0;
     var prev: i64 = -1;
     for j in start..end {
@@ -3008,7 +3009,7 @@ fn justify_gaps(es: Es&, start: i64, end: i64, add: f64) -> i64 {
             let c = es.ltext[it.s] as i64;
             if (c >= U_LRI && c <= U_PDI) || (c >= U_LRE && c <= U_RLO) || c == 0x200E || c == 0x200F { continue; }
         }
-        if it.k == IT_WORD && it.n > 0 && is_cjk(es.ltext[it.s] as i64) {
+        if it.k == IT_WORD && it.n > 0 && (is_cjk(es.ltext[it.s] as i64) || (ruby && other_separator(es.ltext[it.s] as i64))) {
             if prev >= 0 {
                 count += 1;
                 if add > 0.0 { es.items[prev].w += add; }
@@ -3032,7 +3033,10 @@ fn justify_space(es: const Es&, it: LItem) -> bool {
 }
 // Non-ASCII separators hang even at a forced break under collapsing
 // white-space modes. Their advance still contributes inside a line.
-fn hanging_separator(es: const Es&, it: LItem) -> bool {
+fn hanging_separator(es: const Es&, b: i64, it: LItem) -> bool {
+    // A separator at the edge of a ruby base occupies space inside
+    // the column. Its ink and advance participate in ruby alignment.
+    if es.boxes[b].ruby == 2 { return false; }
     if it.k != IT_WORD || it.n != 1 || !other_separator(es.ltext[it.s] as i64) { return false; }
     let ws = s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE);
     return ws == W_NORMAL || ws == W_PRE_LINE || ws == W_NOWRAP;
@@ -4000,7 +4004,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         es.boxes[b].fn_ = 0;
         return 0.0;
     }
-    if lay_has_ruby { ruby_hangs(es, mark); }
+    if lay_has_ruby { ruby_hangs(es, mark, false); }
     if join_items(es, b, mark, false) { emergency_breaks(es, mark, cw); }
     let bidi = bidi_items(es, b, mark);
     bx_set_ln_n(es, b, 0);
@@ -4269,7 +4273,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if k == IT_SPACE {
                     if es.items[q].w != 0.0 { es.items[q].w = 0.0; trimmed = true; }
                 } else if k == IT_WORD && es.items[q].n == 1 && es.ltext[es.items[q].s] == 0x1680 &&
-                        hanging_separator(es, es.items[q]) {
+                        hanging_separator(es, b, es.items[q]) {
                     es.items[q].k = IT_SPACE;
                     es.items[q].w = 0.0;
                     trimmed = true;
@@ -4298,7 +4302,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             var unconditional = wrapped;
             while j >= p {
                 let t = es.items[j];
-                if hanging_separator(es,t) { unconditional = true; }
+                if hanging_separator(es, b, t) { unconditional = true; }
                 else if t.k == IT_WORD && t.n == 1 &&
                         (es.ltext[t.s] == 32 || other_separator(es.ltext[t.s] as i64)) &&
                         s_kw(es,es.boxes[t.box].st,X_WHITE_SPACE) == W_PRE_WRAP {
@@ -4327,7 +4331,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             let mw = mark_width(es, es.clamp.dots, face, fs);
             var keep = lw - indent;
             if lw + mw > r - l + 0.02 {
-                let fit, hyphen = clamp_break(es, p, e, r - l - indent, mw, (hyphen_lines as f64) < hyphen_limit);
+                let fit, hyphen = clamp_break(es, b, p, e, r - l - indent, mw, (hyphen_lines as f64) < hyphen_limit);
                 if hyphen >= 0 { choose_hyphen(es, hyphen); }
                 keep = fit;
             }
@@ -4340,16 +4344,21 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             reserved = mw;
         }
-        if align == W_JUSTIFY && (!last_line || last_align == W_JUSTIFY) && r - l > lw + reserved {
+        var between = false;
+        if lay_has_ruby && es.boxes[b].ruby >= 2 && r - l > lw + reserved {
+            let ra = kept_of(es, st, "ruby-align", "", "", true);
+            between = ra >= 0 && str_eq_ascii(es, ra, "space-between");
+        }
+        if between || (align == W_JUSTIFY && (!last_line || last_align == W_JUSTIFY) && r - l > lw + reserved) {
             // Stretching spaces before a preserved tab would move its stop.
             var start = p;
             for j in p..e { if es.items[j].tab > 0.0 { start = min(j + 1, justify_end); } }
-            let gaps = justify_gaps(es, start, justify_end, 0.0);
+            let gaps = justify_gaps(es, start, justify_end, 0.0, between);
             if gaps > 0 {
-                justify_gaps(es, start, justify_end, (r - l - reserved - lw) / (gaps as f64));
+                justify_gaps(es, start, justify_end, (r - l - reserved - lw) / (gaps as f64), between);
                 lw = r - l - reserved;
             } else {
-                align = justify_fallback(es, st, rtl);
+                align = if between { W_CENTER } else { justify_fallback(es, st, rtl) };
             }
         }
         if measure && has_open { swap_line_inlines(es, p, e); }
@@ -4522,7 +4531,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         let base = y + a;
         es.line_blank = blank;
         let ln = LineAt { x0: x0, y0: y0, y: y, base: base, a: a, d: d, xh: xh, asc: asc, desc: desc };
-        let allow_merge = spacing == 0.0 && !es.feats_used && align != W_JUSTIFY && !es.boxes[b].vertical_stack && !es.axis_lr;
+        let allow_merge = spacing == 0.0 && !es.feats_used && align != W_JUSTIFY && !between && !es.boxes[b].vertical_stack && !es.axis_lr;
         var cx = lx + indent;
         if bidi {
             if rtl { cx = lx - empty_indent - hanging; }
@@ -4602,7 +4611,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     var full = atom_cfull; var edge = atom_edge;
                     if it.box != atom_cbox { let u2, _d2, f2, e2 = atom_extent(es, it.box, xh, asc, desc); up = u2; full = f2; edge = e2; }
                     var ty = y + a + shift - up;
-                    if es.axis_lr { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
+                    if es.axis_lr && !ruby_central(es, it.box) { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
                     if edge { ty = y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = y + a + d - full; } }
                     es.boxes[it.box].cut = false;
                     es.boxes[it.box].parent_frag = es.frags.len as i32;
@@ -4674,7 +4683,10 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 fl_done = true;
             }
             let central = es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;
-            let baseline = if central { y0 + y + (a + d) / 2.0 } else if es.axis_lr { y0 + y + d } else { y0 + base };
+            // A ruby column aligns to the center of the text beside it,
+            // even if font fallback adds unequal leading on its two sides.
+            let baseline = if central && es.boxes[b].ruby >= 2 { y0 + base - (asc - desc) / 2.0 }
+                else if central { y0 + y + (a + d) / 2.0 } else if es.axis_lr { y0 + y + d } else { y0 + base };
             if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, baseline); }
             bx_set_b1(es, b, baseline);
         }
@@ -4735,7 +4747,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 let start = lx + indent;
                 var pen = cx;
                 if width > 0.0 && cx - start + width > r - l - indent + 0.02 && !rtl {
-                    let fit, _hyphen = clamp_break(es, p, e, r - l - indent, width, false);
+                    let fit, _hyphen = clamp_break(es, b, p, e, r - l - indent, width, false);
                     pen = start + fit;
                 }
                 es.clamp.x = x0 + pen;
@@ -4789,7 +4801,7 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
     else if it.k == IT_ATOM {
         let up, _dn, full, edge = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
         var ty = ln.y + ln.a + shift - up;
-        if es.axis_lr { ty = ln.y + ln.d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
+        if es.axis_lr && !ruby_central(es, it.box) { ty = ln.y + ln.d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
         if edge { ty = ln.y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = ln.y + ln.a + ln.d - full; } }
         es.boxes[it.box].cut = false;
         es.boxes[it.box].parent_frag = es.frags.len as i32;
@@ -5036,7 +5048,7 @@ fn clamp_prefix(es: Es&, start: i64, end: i64, keep: f64) -> i64, f64 {
 }
 // Prefer real wrapping opportunities over emergency breaks. Reserve
 // the hyphen's advance when the chosen point is discretionary.
-fn clamp_break(es: Es&, p: i64, end: i64, room: f64, width: f64, hyphens: bool) -> f64, i64 {
+fn clamp_break(es: Es&, b: i64, p: i64, end: i64, room: f64, width: f64, hyphens: bool) -> f64, i64 {
     let available = room - width;
     var x = 0.0;
     var best = 0.0;
@@ -5066,7 +5078,7 @@ fn clamp_break(es: Es&, p: i64, end: i64, room: f64, width: f64, hyphens: bool) 
                 if it.hyphen && it.w == 0.0 {
                     if hyphens && x + it.m <= available + 0.02 { best = x + it.m; hyphen = i; }
                 } else {
-                    best = if hanging_separator(es, it) { x - it.w } else { x };
+                    best = if hanging_separator(es, b, it) { x - it.w } else { x };
                     hyphen = -1;
                 }
             }
@@ -5195,7 +5207,7 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
         }
         else {
             let central = !es.axis_sideways && text_orientation(es, st) >= 0;
-            if es.axis_lr && (!scrolls || kind == BX_REPL) { up = full - up; }
+            if es.axis_lr && !ruby_central(es, b) && (!scrolls || kind == BX_REPL) { up = full - up; }
             if central && (!scrolls || kind == BX_REPL) { up += (asc - desc) / 2.0; }
         }
     }

@@ -117,14 +117,19 @@ fn ruby_side(es: Es&, b: i64, t: i64, idx: i64, prev_under: bool) -> bool {
     }
     return has_under;
 }
+// The measured central baseline already runs from the block start,
+// including in vertical-lr. Do not reverse it again at placement.
+fn ruby_central(es: Es&, b: i64) -> bool {
+    return es.boxes[b].ruby == 1 && es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, es.boxes[b].st) >= 0;
+}
 // Lays out a base and its text, w wide.
 recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     let base = es.boxes[b].first;
     let lo, hi = intrinsic(es, base);
-    let bw = min(w, hi);
+    let al = kept_of(es, es.boxes[b].st, "ruby-align", "", "", true);
+    let bw = if al >= 0 && str_eq_ascii(es, al, "space-between") { w } else { min(w, hi) };
     lay(es, base, bw, -1.0, -1.0);
     var at = 0.0;
-    let al = kept_of(es, es.boxes[b].st, "ruby-align", "", "", true);
     if al < 0 || !str_eq_ascii(es, al, "start") { at = (w - bw) / 2.0; }
     else if is_rtl(es, b) { at = w - bw; }
     es.boxes[base].x = at;
@@ -133,14 +138,17 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     let face = style_face(es, st);
     let fs = s_fs(es, st);
     let asc = face_asc(es, face, fs);
-    let up = fs * es.faces[face].em;
+    // A vertical ruby uses central baselines. Over is on the right,
+    // which is the end of the block axis in vertical-lr.
+    let central = ruby_central(es, b);
+    let up = if central { fs / 2.0 } else { fs * es.faces[face].em };
     let down = fs - up;
     // the em of one ends where that of the other starts
     var first = bx_b0(es, base);
     var last = bx_b1(es, base);
     if first < 0.0 { first = asc; last = asc; }
     let ba = ruby_empty_atom(es, base);
-    var over_top = first - ceil(up);
+    var over_top = first - (if central { up } else { ceil(up) });
     var under_bot = last + down;
     var prev_under = false;
     var idx: i64 = 0;
@@ -153,7 +161,8 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
         let tst = es.boxes[t].st;
         let tface = style_face(es, tst);
         let tf = s_fs(es, tst);
-        let tup = tf * es.faces[tface].em;
+        let tup = if central { tf / 2.0 } else { tf * es.faces[tface].em };
+        let after = under != (central && es.axis_lr);
         var t0 = bx_b0(es, t);
         var t1 = bx_b1(es, t);
         if t0 < 0.0 { t0 = face_asc(es, tface, tf); t1 = t0; }
@@ -162,7 +171,15 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
         if ba >= 0 && ta >= 0 && idx == 0 {
             let q = es.boxes[ba];
             let r = es.boxes[ta];
-            es.boxes[t].y = if under { q.y + q.h + lb_mb(es, q) - r.y } else { q.y - (r.y + r.h + lb_mb(es, r)) };
+            es.boxes[t].y = if after { q.y + q.h + lb_mb(es, q) - r.y } else { q.y - (r.y + r.h + lb_mb(es, r)) };
+        } else if central {
+            if after {
+                es.boxes[t].y = under_bot - t0 + tup;
+                under_bot = es.boxes[t].y + t1 + tup;
+            } else {
+                es.boxes[t].y = over_top - t1 - tup;
+                over_top = es.boxes[t].y + t0 - tup;
+            }
         } else if under {
             es.boxes[t].y = floor(under_bot - t0 + tup + 0.45);
             under_bot = es.boxes[t].y + max(es.boxes[t].h, t1 + face_desc(es, tface, tf));
@@ -181,23 +198,96 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
 fn ruby_under(es: Es&, b: i64) -> bool {
     return ruby_side(es, b, es.boxes[b].last, 0, false);
 }
-// A text wider than its base hangs over what is beside it, half a letter at most.
-recursive fn ruby_hangs(es: Es&, mark: i64) {
+// A space can be used in full. At the outer edge a wide punctuation
+// mark has a half-em blank bearing, or a quarter-em for a middle dot.
+fn ruby_space_edge(es: const Es&, it: LItem, before: bool) -> f64, bool {
+    if it.k == IT_OPEN || it.k == IT_CLOSE { return 0.0, it.w == 0.0; }
+    if it.k == IT_SPACE { return it.w, true; }
+    if it.k != IT_WORD || it.n <= 0 { return 0.0, false; }
+    let cp = es.ltext[if before { it.s + it.n - 1 } else { it.s }] as i64;
+    if it.n == 1 && (cp == 32 || space_ba(cp) || space_gl(cp)) { return it.w, true; }
+    let em = s_fs(es, es.boxes[it.box].st);
+    if wide_kind(cp) == (if before { 2 } else { 1 }) { return em / 2.0, false; }
+    if cp == 0x30FB || cp == 0xB7 { return em / 4.0, false; }
+    return 0.0, false;
+}
+// Compute the room on both sides in logical order. Two annotations
+// bordering a single space must not both claim the entire advance.
+fn ruby_space_before(es: Es&, start: i64, i: i64, origin: f64, used: f64) -> f64, f64 {
+    var x = origin;
+    var limit = origin + used;
+    var left = 0.0;
+    for j in start..i {
+        var it = es.items[j];
+        if it.k == IT_BR { x = 0.0; limit = 0.0; left = 0.0; continue; }
+        if it.tab > 0.0 { it.w = tab_advance(es, it.box, x, it.tab); }
+        let w, blank = ruby_space_edge(es, it, true);
+        left = if blank { left + w } else { w };
+        x += it.w;
+    }
+    return x, max(0.0, min(left, x - limit));
+}
+fn ruby_space_after(es: Es&, start: i64, origin: f64, cap: f64) -> f64 {
+    var right = 0.0;
+    for j in start..es.items.len {
+        if right >= cap { break; }
+        // Resolve preserved tabs at the base edge. Expanding the column
+        // to fit the annotation must not move that stop a second time.
+        let it = es.items[j];
+        if it.tab > 0.0 {
+            let advance = tab_advance(es, it.box, origin + right, it.tab);
+            es.items[j].w = advance;
+            es.items[j].tab = 0.0;
+        }
+        let w, blank = ruby_space_edge(es, es.items[j], false);
+        right += w;
+        if !blank { break; }
+    }
+    return min(cap, right);
+}
+// Intrinsic sizing and placement must agree on how far a wider
+// annotation can extend into the whitespace surrounding its base.
+recursive fn ruby_hangs(es: Es&, mark: i64, measure: bool) {
+    var start = mark;
+    var prev_x = 0.0;
+    var used = 0.0;
     for i in mark..es.items.len {
         let it = es.items[i];
         if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 || bx_ml(es, it.box) != 0.0 || bx_mr(es, it.box) != 0.0 { continue; }
         let b = it.box;
-        let o = kept_of(es, es.boxes[b].st, "ruby-overhang", "", "", true);
-        if o >= 0 && str_eq_ascii(es, o, "none") { continue; }
+        let st = es.boxes[b].st;
+        let o = kept_of(es, st, "ruby-overhang", "", "", true);
+        let spaces = o >= 0 && str_eq_ascii(es, o, "spaces");
+        if !spaces && (measure || o >= 0 && str_eq_ascii(es, o, "none")) { continue; }
         let t = es.boxes[b].last;
         let _l0, bw = intrinsic(es, es.boxes[b].first);
         let _l1, tw = intrinsic(es, t);
         if tw <= bw { continue; }
-        let hang = min((tw - bw) / 2.0, s_fs(es, es.boxes[t].st) / 2.0);
-        let left = min(hang, ruby_slack(es, mark, i, -1) / 2.0);
-        if left > 0.0 { bx_set_ml(es, b, -left); es.items[i].w -= left; }
-        let right = min(hang, ruby_slack(es, mark, i, 1) / 2.0);
-        if right > 0.0 { bx_set_mr(es, b, -right); es.items[i].w -= right; }
+        var left = 0.0;
+        var right = 0.0;
+        if spaces {
+            let x, before = ruby_space_before(es, start, i, prev_x, used);
+            let align = kept_of(es, st, "ruby-align", "", "", true);
+            let excess = tw - bw;
+            let share = if align >= 0 && str_eq_ascii(es, align, "start") { 0.0 } else { excess / 2.0 };
+            left = min(share, before);
+            let cap = excess - share;
+            right = ruby_space_after(es, i + 1, x + it.w - left - cap, cap);
+            prev_x = x + it.w - left - right;
+            start = i + 1;
+            used = right;
+            if is_rtl(es, b) { let tmp = left; left = right; right = tmp; }
+        } else {
+            let hang = min((tw - bw) / 2.0, s_fs(es, es.boxes[t].st) / 2.0);
+            left = min(hang, ruby_slack(es, mark, i, -1) / 2.0);
+            right = min(hang, ruby_slack(es, mark, i, 1) / 2.0);
+        }
+        es.items[i].w -= left + right;
+        if measure { es.items[i].m = max(0.0, it.m - left - right); }
+        else {
+            if left > 0.0 { bx_set_ml(es, b, -left); }
+            if right > 0.0 { bx_set_mr(es, b, -right); }
+        }
     }
 }
 // How much text there is next to item i for what's in it to hang over.
@@ -279,23 +369,24 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         let x = es.boxes[it.box];
         let t = es.boxes[x.last];
         let ty = a + shift - up;
+        let central = ruby_central(es, it.box);
         let ta = ruby_empty_atom(es, x.last);
         if ruby_empty_atom(es, x.first) >= 0 && ta >= 0 {
             let r = es.boxes[ta];
             let y = ty + t.y + r.y;
-            if ruby_under(es, it.box) { under = max(under, y + r.h + lb_mb(es, r)); }
+            if ruby_under(es, it.box) != (central && es.axis_lr) { under = max(under, y + r.h + lb_mb(es, r)); }
             else { over = min(over, y - lb_mt(es, r)); }
             continue;
         }
         // as far as its em
         let face = style_face(es, t.st);
         let fs = s_fs(es, t.st);
-        let rup = fs * es.faces[face].em;
+        let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
         if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup); }
         else { under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup); }
         let bf = style_face(es, x.st);
         let bfs = s_fs(es, x.st);
-        let bup = bfs * es.faces[bf].em;
+        let bup = if central { bfs / 2.0 } else { bfs * es.faces[bf].em };
         top_b = min(top_b, ty + lb_b0(es, x) - bup);
         bot_b = max(bot_b, ty + lb_b1(es, x) + bfs - bup);
     }

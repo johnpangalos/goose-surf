@@ -1,4 +1,4 @@
-// Direct measurements for the Grid, Lists and line-break reftests. Keep the WPT
+// Direct measurements for the Grid, Lists, ruby and line-break reftests. Keep the WPT
 // results separate. Every test and reference loads unchanged over HTTP.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -18,15 +18,20 @@ assert.equal(gitRev(root), loadManifest().revisions.wpt, 'Use the pinned WPT che
 assert(process.env.CHROMIUM, 'Set CHROMIUM to the pinned headless shell');
 const lists = process.argv.includes('--lists');
 const lineBreak = process.argv.includes('--line-break');
-assert(!(lists && lineBreak), 'Choose one test group');
+const ruby = process.argv.includes('--ruby');
+assert([lists, lineBreak, ruby].filter(Boolean).length <= 1, 'Choose one test group');
 const dir = '/css/css-text/line-break/';
-const cases = lineBreak
+const cases = ruby
+  ? (await readFile(new URL('../docs/ruby-comparison.tsv', import.meta.url), 'utf8'))
+    .split('\n').map(line => line.split('\t'))
+    .filter(([path]) => path.startsWith('/css/css-ruby/ruby-overhang-spaces-'))
+  : lineBreak
   ? (await readdir(join(root, dir))).filter(n => /^line-break-anywhere.*\.html$/.test(n)).sort().map(n => [dir + n])
   : (await readFile(new URL('../docs/rendering-comparison.tsv', import.meta.url), 'utf8'))
   .split('\n').map(line => line.split('\t'))
   .filter(([path, result]) => lists ? path.startsWith('/css/css-lists/') :
     path.startsWith('/css/css-grid/') && result === 'FAIL (reference)');
-assert.equal(cases.length, lineBreak ? 42 : lists ? 184 : 8, 'Check the pinned selection');
+assert.equal(cases.length, ruby ? 38 : lineBreak ? 42 : lists ? 184 : 8, 'Check the pinned selection');
 
 const files = new Map();
 async function include(path) {
@@ -40,20 +45,24 @@ if (lists) {
   await include('/css/css-lists/resources/white.gif');
   await include('/images/green-16x16.png');
 }
+if (ruby) {
+  await include('/fonts/mplus-1p-regular.woff');
+  await include('/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf');
+}
 const pairs = [];
 for (const [path] of cases) {
   const html = await include(path);
   const links = [...html.toString().matchAll(/<link rel=(?:"match"|match) href="([^"]+)"/g)];
-  if (lists && !links.length) continue; // Assertion tests have no reference image.
+  if ((lists || ruby) && !links.length) continue; // Assertion tests have no reference image.
   assert.equal(links.length, 1, path);
   const href = links[0][1];
   const ref = new URL(href, 'http://localhost' + path).pathname;
   await include(ref);
   pairs.push([path, ref]);
 }
-assert.equal(pairs.length, lineBreak ? 42 : lists ? 158 : 8, 'Check reference selection');
+assert.equal(pairs.length, ruby ? 37 : lineBreak ? 42 : lists ? 158 : 8, 'Check reference selection');
 const types = {
-  '.png':'image/png', '.gif':'image/gif',
+  '.woff':'font/woff', '.otf':'font/otf', '.png':'image/png', '.gif':'image/gif',
   '.html':'text/html', '.xht':'application/xhtml+xml', '.css':'text/css', '.ttf':'font/ttf'
 };
 const missing = new Set();
@@ -71,9 +80,23 @@ async function capture(browser, path) {
   try {
     const response = await page.goto('http://127.0.0.1:' + server.address().port + path);
     assert.equal(response.status(), 200, path);
-    const geometry = await page.evaluate(async ({lists, lineBreak}) => {
+    const geometry = await page.evaluate(async ({lists, lineBreak, ruby}) => {
       await document.fonts.ready;
       const rect = r => [r.x, r.y, r.width, r.height];
+      if (ruby) {
+        const boxes = [], inline = [];
+        for (const el of document.querySelectorAll('.test')) {
+          const vertical = getComputedStyle(el).writingMode !== 'horizontal-tb';
+          const pos = vertical ? 'top' : 'left', size = vertical ? 'height' : 'width';
+          const root = el.getBoundingClientRect();
+          for (const node of [el, ...el.querySelectorAll('ruby, rt')]) {
+            const box = node.getBoundingClientRect();
+            boxes.push([node.localName, ...rect(box)]);
+            inline.push([node.localName, box[pos] - root[pos], box[size]]);
+          }
+        }
+        return {boxes, inline};
+      }
       if (lineBreak) {
         // Each test labels the wrapping sample. Compare its text across
         // browsers even when the reference is just a solid rectangle.
@@ -112,7 +135,7 @@ async function capture(browser, path) {
         }
       }
       return {boxes, words};
-    }, {lists, lineBreak});
+    }, {lists, lineBreak, ruby});
     const rgb = colors(await page.screenshot(), viewport.width, viewport.height);
     return {...geometry, rgb};
   } finally { await page.close(); }
@@ -151,7 +174,10 @@ try {
   goose = await chromium.connectOverCDP(endpoint);
   chrome = await chromium.launch({executablePath:process.env.CHROMIUM});
   assert.match(chrome.version(), /^159\.0\.8154\.6$/);
-  const rows = [lineBreak
+  const rows = [ruby
+    ? ['path','gooseVsRefPx','chromiumVsRefPx','gooseVsChromiumPx',
+      'gooseVsChromiumRects','gooseVsChromiumInlinePositionsAndSizes']
+    : lineBreak
     ? ['path','gooseVsRefPx','chromiumVsRefPx','gooseVsChromiumPx',
       'gooseVsChromiumTestBoxes','gooseVsChromiumCharacterRects']
     : lists
@@ -165,6 +191,11 @@ try {
     const diff = pixels(a, ar);
     const chromeDiff = pixels(b, br).count;
     const direct = pixels(a, b).count;
+    if (ruby) {
+      assert(a.boxes.length && b.boxes.length, test);
+      rows.push([test, diff.count, chromeDiff, direct, matches(a.boxes, b.boxes), matches(a.inline, b.inline)]);
+      continue;
+    }
     if (lineBreak) {
       assert(a.chars.length && b.chars.length, test);
       rows.push([test, diff.count, chromeDiff, direct, matches(a.boxes, b.boxes), matches(a.chars, b.chars)]);
@@ -178,7 +209,10 @@ try {
     rows.push([test, diff.count, diff.bounds, chromeDiff, direct,
       matches(a.boxes,ar.boxes), matches(a.words,ar.words), matches(a.boxes,b.boxes)]);
   }
-  assert.deepEqual([...missing], [], 'Missing fixture resources');
+  // Two pinned ruby tests request a helper absent from this WPT revision.
+  // Serve the same 404 in both browsers and report it apart from scores.
+  if (ruby && missing.size) console.error('Missing fixture resources', [...missing]);
+  assert.deepEqual([...missing], ruby ? ['/css/css-ruby/support/variant-class.js'] : [], 'Unexpected fixture resources');
   console.log(rows.map(r => r.join('\t')).join('\n'));
 } finally {
   await Promise.allSettled([chrome?.close(), goose?.close()]);
