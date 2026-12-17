@@ -529,7 +529,7 @@ text-align-all ~ start | end | left | right | center | justify | match-parent ~ 
 text-align-last ~ auto | start | end | left | right | center | justify | match-parent ~ auto ~ i
 text-anchor ~ start | middle | end ~ start ~ i
 text-autospace ~ normal | auto | no-autospace | [ ideograph-alpha || ideograph-numeric || punctuation ] || [ insert | replace ] ~ normal ~ i
-text-box-edge ~ auto | text | ideographic | ideographic-ink | [ text | cap | ex | ideographic | ideographic-ink ] [ text | alphabetic | ideographic | ideographic-ink ] ~ auto ~ i
+text-box-edge ~ auto | alphabetic | [ text | cap | ex | ideographic | ideographic-ink ] [ text | alphabetic | ideographic | ideographic-ink ]? ~ auto ~ i
 text-box-trim ~ none | trim-start | trim-end | trim-both ~ none
 text-combine-upright ~ none | all | digits <integer [2,4]>? ~ none ~ i
 text-decoration-color ~ <color> ~ currentcolor
@@ -1230,11 +1230,19 @@ const calcSize = (t, property, depth = 0) => {
   const value = CSSV.sizeMath(expression, base !== 'any');
   return value && `calc-size(${base}, ${value})`;
 };
+// Single cap/ex imply text below the baseline. Single alphabetic
+// implies text above. The ideographic keywords apply to both edges.
+const textBoxEdge = s => {
+  const [over, under] = s.split(' ');
+  if (over === under || (under === 'text' && (over === 'cap' || over === 'ex'))) return over;
+  return s === 'text alphabetic' ? 'alphabetic' : s;
+};
 const value = (p, T) => {
   if (T.length === 1 && T[0].t === 'f' && T[0].l === 'calc-size' &&
       /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis)$/.test(p)) return calcSize(T[0], p);
   const r = CSSV.matchAll(CSSV.longhandMatch(p), T);
-  return r ? join(r) : null;
+  if (!r) return null;
+  return p === 'text-box-edge' ? textBoxEdge(join(r)) : join(r);
 };
 const short = (name, longs, parse, text) => { longs = Array.isArray(longs) ? longs : longs.split(' '); SHORTS.set(name, { name, longs, parse, text }); for (const l of longs) (PROPS.get(l).in = PROPS.get(l).in || []).push(name); };
 const chars = (T, c) => { const out = [[]]; for (const t of T) if (t.t === 'c' && t.v === c) out.push([]); else out[out.length - 1].push(t); return out; };
@@ -1826,7 +1834,20 @@ short('text-spacing', ['text-spacing-trim', 'text-autospace'], T => {
   if (t === 'auto' && a === 'auto') return 'auto';
   return [t !== 'normal' ? t : '', a !== 'normal' ? a : ''].filter(Boolean).join(' ');
 });
-short('text-box', ['text-box-trim', 'text-box-edge'], T => { if (T.length === 1 && T[0].t === 'i' && T[0].l === 'normal') return { 'text-box-trim': 'none', 'text-box-edge': 'auto' }; const r = CSSV.matchAll(CSSV.compile("<'text-box-trim'> || <'text-box-edge'>"), T); if (!r) return null; const o = { 'text-box-trim': 'trim-both', 'text-box-edge': 'auto' }; for (const p of r) o[p.p] = p.s; return o; }, g => { const t = g('text-box-trim'), e = g('text-box-edge'); if (t === 'none' && e === 'auto') return 'normal'; if (e === 'auto') return t; if (t === 'trim-both') return e; return `${t} ${e}`; });
+short('text-box', ['text-box-trim', 'text-box-edge'], T => {
+  if (T.length === 1 && T[0].t === 'i' && T[0].l === 'normal') return { 'text-box-trim': 'none', 'text-box-edge': 'auto' };
+  const r = CSSV.matchAll(CSSV.compile("<'text-box-trim'> || <'text-box-edge'>"), T);
+  if (!r) return null;
+  const o = { 'text-box-trim': 'trim-both', 'text-box-edge': 'auto' };
+  for (const p of r) o[p.p] = p.p === 'text-box-edge' ? textBoxEdge(p.s) : p.s;
+  return o;
+}, g => {
+  const t = g('text-box-trim'), e = g('text-box-edge');
+  if (t === 'none' && e === 'auto') return 'normal';
+  if (e === 'auto') return t;
+  if (t === 'trim-both') return e;
+  return `${t} ${e}`;
+});
 short('columns', ['column-width', 'column-count', 'column-height', 'column-wrap'], T => {
   const p = chars(T, '/');
   if (p.length > 2 || !p[0].length || p[0].length > 2) return null;
