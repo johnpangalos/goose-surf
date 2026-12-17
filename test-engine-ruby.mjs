@@ -17,6 +17,8 @@ const build=(css,content)=>'<!doctype html><meta charset="utf-8"><style>'+
 const pair='<ruby><span class="base"></span><rt><span class="annotation"></span></rt></ruby>';
 const cases=[
   ['annotation above its base',build('',pair)],
+  ['only the inline-block inside ruby text transforms',
+    build('rt{transform:translateX(50px)}.annotation{transform:translateX(3px)}',pair)],
   ['annotation below its base',build('ruby{ruby-position:under}',pair)],
   ['start aligned annotation',build('ruby{ruby-align:start}',pair)],
   ['two pairs in one line',build('',pair+pair)],

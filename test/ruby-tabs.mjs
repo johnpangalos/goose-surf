@@ -7,6 +7,10 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { gitRev, loadManifest } from './manifest.mjs';
 
+// Sweep both sides of the wrap thresholds, including the 140 px case.
+// The ordinary check still uses the original 18 live edits.
+const widths = process.argv.includes('--fragments')
+  ? Array.from({length:71}, (_,i) => 50 + 5*i) : null;
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 assert.equal(gitRev(root), loadManifest().revisions.wpt);
 const font = (await readFile(join(root, 'fonts/Ahem.ttf'))).toString('base64');
@@ -35,7 +39,7 @@ try {
         @font-face { font-family:Ahem; src:url(data:font/ttf;base64,${font}) }
         div { font:25px/1 Ahem; width:max-content; white-space:pre; tab-size:100px }
       </style><div></div>`);
-      return await page.evaluate(async () => {
+      return await page.evaluate(async widths => {
         await document.fonts.load('25px Ahem');
         await document.fonts.ready;
         const box = document.querySelector('div');
@@ -49,7 +53,8 @@ try {
           const text = (nested ? ruby.querySelector('ruby') : ruby).firstChild;
           range.setStart(text, 1);
           range.setEnd(text, 2);
-          for (const [label, before, style] of [
+          const cases = widths ? widths.map(w =>
+            ['wrap ' + w, 'AAAA ', 'width:' + w + 'px;white-space:pre-wrap']) : [
             ['single letter', 'A', ''],
             ['indent', 'A', 'text-indent:20px'],
             ['two letters', 'AB', ''],
@@ -59,35 +64,50 @@ try {
             ['earlier tab', 'A\tB', ''],
             ['three letters', 'AAA', ''],
             ['line start', 'AAA\n', '']
-          ]) {
+          ];
+          for (const [label, before, style] of cases) {
             prefix.textContent = before;
             box.style.cssText = style;
             const line = box.getBoundingClientRect();
             const r = ruby.getBoundingClientRect();
             const x = range.getBoundingClientRect();
-            results.push([nested ? 'nested' : 'single', label, line.width, r.x - line.x, r.width, x.x - line.x, x.width]);
+            const row = [nested ? 'nested' : 'single', label, line.width, r.x - line.x, r.width, x.x - line.x, x.width];
+            if (widths) {
+              const rects = Array.from(ruby.getClientRects(), part =>
+                [part.x - line.x, part.y - line.y, part.width, part.height]);
+              row.push(r.y - line.y, r.height, x.y - line.y, x.height, rects);
+            }
+            results.push(row);
           }
         }
         return results;
-      });
+      }, widths);
     } finally { await page.close(); }
   }
   const gooseRows = await measure(goose);
   const chromeRows = await measure(chrome);
-  assert.equal(gooseRows.length, 18);
-  assert.equal(chromeRows.length, 18);
+  assert.equal(gooseRows.length, widths ? widths.length * 2 : 18);
+  assert.equal(chromeRows.length, gooseRows.length);
   const columns = ['containerWidth', 'rubyX', 'rubyWidth', 'letterX', 'letterWidth'];
+  if (widths) columns.push('rubyY','rubyHeight','letterY','letterHeight','fragmentsXYWH');
   const header = ['base', 'case', ...['goose', 'chromium'].flatMap(name => columns.map(c => name + '.' + c))];
   console.log(header.join('\t'));
   let matched = 0;
   for (const [i, row] of gooseRows.entries()) {
     const ref = chromeRows[i];
     assert.deepEqual(row.slice(0,2), ref.slice(0,2));
-    assert([...row.slice(2), ...ref.slice(2)].every(Number.isFinite));
+    for (const result of [row, ref]) {
+      assert(result.slice(2).flat(2).every(Number.isFinite));
+      if (widths) {
+        const rects = result.at(-1);
+        assert(rects.length && rects.every(r => r.length === 4));
+        result[result.length - 1] = JSON.stringify(rects);
+      }
+    }
     if (row.every((value, j) => value === ref[j])) matched++;
     console.log([...row, ...ref.slice(2)].join('\t'));
   }
-  console.error(`${matched}/${gooseRows.length} inline measurements matched Chromium`);
+  console.error(`${matched}/${gooseRows.length} ${widths ? "fragment" : "inline"} measurements matched Chromium`);
   if (matched !== gooseRows.length) process.exitCode = 1;
 } finally {
   await Promise.allSettled([chrome?.close(), goose?.close()]);

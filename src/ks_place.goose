@@ -48,11 +48,15 @@ fn style_row_flags(es: const Es&, st: i64) -> i64 {
 }
 
 fn positioned(es: const Es&, b: i64) -> bool { return !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && (style_flags(es, es.boxes[b].st) & SF_POS) != 0; }
+// Ruby text uses an internal block for line layout, but remains
+// non-transformable like the other inline ruby parts.
+fn takes_transform(es: const Es&, b: i64, st: i64, flags: i64) -> bool {
+    return es.boxes[b].kind != BX_INLINE && (es.styles[st].parts || (flags & SF_XFORM) != 0) && !ruby_text(es, b);
+}
 fn transformed(es: const Es&, b: i64) -> bool {
-    let k = es.boxes[b].kind;
-    if es.boxes[b].anon || k == BX_TEXT || k == BX_INLINE { return false; }
+    if es.boxes[b].anon || es.boxes[b].kind == BX_TEXT || es.boxes[b].kind == BX_INLINE { return false; }
     let st = es.boxes[b].st;
-    return es.styles[st].parts || (style_flags(es, st) & SF_XFORM) != 0;
+    return takes_transform(es, b, st, style_flags(es, st));
 }
 // Does a property's text have a word in it?
 fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
@@ -69,13 +73,14 @@ fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
     return false;
 }
 // Does b hold the fixed boxes in it?
+fn holds_fixed_with_flags(es: const Es&, b: i64, st: i64, flags: i64) -> bool {
+    return (flags & SF_FILTER) != 0 || takes_transform(es, b, st, flags) ||
+        ((flags & SF_FIX_BLK) != 0 && es.boxes[b].kind != BX_INLINE && !ruby_text(es, b));
+}
 fn holds_fixed(es: const Es&, b: i64) -> bool {
-    let k = es.boxes[b].kind;
-    if es.boxes[b].anon || k == BX_TEXT { return false; }
+    if es.boxes[b].anon || es.boxes[b].kind == BX_TEXT { return false; }
     let st = es.boxes[b].st;
-    let fl = style_flags(es, st);
-    if k == BX_INLINE { return (fl & SF_FILTER) != 0; }
-    return es.styles[st].parts || (fl & (SF_XFORM | SF_FILTER | SF_FIX_BLK)) != 0;
+    return holds_fixed_with_flags(es, b, st, style_flags(es, st));
 }
 fn tm_mul(es: Es&, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
     let ma = es.tm[0]; let mb = es.tm[1]; let mc = es.tm[2]; let md = es.tm[3]; let me = es.tm[4]; let mf = es.tm[5];
@@ -344,14 +349,14 @@ fn in_depth(es: Es&, b: i64) -> bool {
 // Is what's in b in the same space as b is?
 fn keeps_depth(es: Es&, b: i64) -> bool {
     let x = es.boxes[b];
-    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep { return false; }
+    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep || ruby_text(es, b) { return false; }
     let s, _w = kept_of(es, x.st, "transform-style", "-webkit-transform-style", "transform-style", false);
     return s >= 0 && str_eq_ascii(es, s, "preserve-3d") && !clips_content(es, b) && !has_effects(es, x.st) && s_num(es, x.st, X_OPACITY, 1.0) >= 1.0;
 }
 // From how far what's in b is seen; less than 0 if not from anywhere.
 fn view_of(es: Es&, b: i64) -> f64 {
     let x = es.boxes[b];
-    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep { return -1.0; }
+    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep || ruby_text(es, b) { return -1.0; }
     let s = perspective_value(es, x.st);
     if s < 0 || str_eq_ascii(es, s, "none") { return -1.0; }
     let mark = es.vt.len;
@@ -364,7 +369,7 @@ fn view_of(es: Es&, b: i64) -> f64 {
 }
 fn hides_back(es: Es&, b: i64) -> bool {
     let x = es.boxes[b];
-    if x.anon || x.kind == BX_TEXT || !es.styles[x.st].deep { return false; }
+    if x.anon || x.kind == BX_TEXT || !es.styles[x.st].deep || ruby_text(es, b) { return false; }
     let s, _w = kept_of(es, x.st, "backface-visibility", "-webkit-backface-visibility", "backface-visibility", false);
     return s >= 0 && str_eq_ascii(es, s, "hidden");
 }
@@ -769,7 +774,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 }
             }
         }
-        if kind != BX_INLINE && (es.styles[st].parts || (fl & SF_XFORM) != 0) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
+        if takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
         if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
     }
     es.boxes[b].ax = ax;
@@ -827,7 +832,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
             if scroll_axis(es, st, X_OVERFLOW_Y) { es.sty = b; }
         }
     }
-    if own && (if kind == BX_INLINE { (fl & SF_FILTER) != 0 } else { es.styles[st].parts || (fl & (SF_XFORM | SF_FILTER | SF_FIX_BLK)) != 0 }) { kcb = b; kac = kclip; es.fcb = b; es.fclip = kclip; }
+    if own && holds_fixed_with_flags(es, b, st, fl) { kcb = b; kac = kclip; es.fcb = b; es.fclip = kclip; }
     bx_set_stx(es, b, es.stx);
     bx_set_sty(es, b, es.sty);
     if kind == BX_INLINE {

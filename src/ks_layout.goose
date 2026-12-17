@@ -2081,6 +2081,10 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
             let a1, z1 = intrinsic_content_in(es, b, ih);
             a = a1;
             z = z1;
+            if z == 0.0 && (es.boxes[b].ruby == 2 || es.boxes[b].ruby == 3) {
+                let gap = ruby_gap_width(es, b);
+                if gap > 0.0 { a = gap; z = gap; }
+            }
             // text takes whole 64ths of a pixel
             if es.boxes[b].ifc { a = ceil(a * 64.0 - 0.001) / 64.0; z = ceil(z * 64.0 - 0.001) / 64.0; }
         }
