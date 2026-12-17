@@ -79,7 +79,7 @@ const parseColor = (text, own) => {
   if (round) { const h = hue(v[2]); if (h === null) return null; const c = Math.max(0, a), r = h * Math.PI / 180; a = c * Math.cos(r); b = c * Math.sin(r); } else { if (!plain(v[2])) return null; b = scaled(v[2], full); }
   return ok ? fromOklab(l, a, b, al) : fromLab(l, a, b, al);
 };
-const systemColor = (name, dark) => { const c = $.systemColor(name, !!dark); return c < 0 ? null : [(c >>> 24) & 255, (c >>> 16) & 255, (c >>> 8) & 255, 1]; };
+const systemColor = (name, dark) => { const c = $.systemColor(name, !!dark); return c < 0 ? null : [(c >>> 24) & 255, (c >>> 16) & 255, (c >>> 8) & 255, (c & 255) / 255]; };
 const alphaText = a => { const n = Math.round(a * 255), two = Math.round(n * 100 / 255) / 100; return String(Math.round(two * 255) === n ? two : Math.round(n * 1000 / 255) / 1000); };
 // As a canvas serializes it.
 const colorText = ([r, g, b, a]) => {

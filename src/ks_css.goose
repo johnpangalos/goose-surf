@@ -106,7 +106,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("sup{vertical-align:super;font-size:smaller}\n");
     b.append("mark{background-color:yellow;color:black}\n");
     b.append("center{text-align:center}\n");
-    b.append("a:link{color:#0000ee;text-decoration:underline;cursor:pointer}\n");
+    b.append("a:link{color:linktext;text-decoration:underline;cursor:pointer}\n");
     b.append("hr{color:gray;border:1px inset;margin:.5em auto;overflow:hidden}\n");
     b.append("table{display:table;border-spacing:2px;box-sizing:border-box;text-indent:0}\n");
     b.append("caption{display:table-caption;text-align:center}\n");

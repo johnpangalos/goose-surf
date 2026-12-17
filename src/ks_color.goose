@@ -255,7 +255,7 @@ fn col_is(es: const Es&, s: i64) -> bool {
     return str_eq_ascii(es, s, "color") || str_eq_ascii(es, s, "color-mix") || str_eq_ascii(es, s, "light-dark") || str_eq_ascii(es, s, "contrast-color") || str_eq_ascii(es, s, "alpha");
 }
 // Names of system colours, with what they are on a light page and a dark one.
-const SYSTEM_COLORS = "accentcolor 0075ff 0075ff;accentcolortext ffffff ffffff;activetext ff0000 ff9e9e;buttonborder 000000 ffffff;buttonface efefef 6b6b6b;buttontext 000000 ffffff;canvas ffffff 121212;canvastext 000000 ffffff;field ffffff 3b3b3b;fieldtext 000000 ffffff;graytext 808080 808080;highlight 0078d7 0078d7;highlighttext ffffff ffffff;linktext 0000ee 9e9eff;mark ffff00 ffff00;marktext 000000 000000;selecteditem 0078d7 0078d7;selecteditemtext ffffff ffffff;visitedtext 551a8b d0adf0;activeborder 000000 ffffff;activecaption 000000 ffffff;appworkspace ffffff 121212;background ffffff 121212;buttonhighlight efefef 6b6b6b;buttonshadow efefef 6b6b6b;captiontext 000000 ffffff;inactiveborder 000000 ffffff;inactivecaption ffffff 121212;inactivecaptiontext 808080 808080;infobackground ffffff 121212;infotext 000000 ffffff;menu ffffff 121212;menutext 000000 ffffff;scrollbar ffffff 121212;threeddarkshadow 000000 ffffff;threedface efefef 6b6b6b;threedhighlight 000000 ffffff;threedlightshadow 000000 ffffff;threedshadow 000000 ffffff;window ffffff 121212;windowframe 000000 ffffff;windowtext 000000 ffffff;-webkit-link 0000ee 9e9eff;-webkit-focus-ring-color 101010 ffffff;-webkit-activelink ff0000 ff9e9e;-webkit-text 000000 ffffff;";
+const SYSTEM_COLORS = "accentcolor 0075ff 0075ff;accentcolortext ffffff ffffff;activetext ff0000 ff9e9e;buttonborder 000000 ffffff;buttonface efefef 6b6b6b;buttontext 000000 ffffff;canvas ffffff 121212;canvastext 000000 ffffff;field ffffff 3b3b3b;fieldtext 000000 ffffff;graytext 808080 808080;highlight 0041c6 0041c6;highlighttext ffffff ffffff;linktext 0000ee 9e9eff;mark ffff00 ffff00;marktext 000000 000000;selecteditem 1967d2 99c8ff;selecteditemtext ffffff 3b3b3b;visitedtext 551a8b d0adf0;activeborder 000000 ffffff;activecaption 000000 ffffff;appworkspace ffffff 121212;background ffffff 121212;buttonhighlight efefef 6b6b6b;buttonshadow efefef 6b6b6b;captiontext 000000 ffffff;inactiveborder 000000 ffffff;inactivecaption ffffff 121212;inactivecaptiontext 808080 808080;infobackground ffffff 121212;infotext 000000 ffffff;menu ffffff 121212;menutext 000000 ffffff;scrollbar ffffff 121212;threeddarkshadow 000000 ffffff;threedface efefef 6b6b6b;threedhighlight 000000 ffffff;threedlightshadow 000000 ffffff;threedshadow 000000 ffffff;window ffffff 121212;windowframe 000000 ffffff;windowtext 000000 ffffff;-webkit-link 0000ee 9e9eff;-webkit-focus-ring-color 101010 ffffff;-webkit-activelink ff0000 ff9e9e;-webkit-text 000000 ffffff;";
 // 0xRRGGBBAA, or -1.
 fn col_system(es: Es&, name: i64, dark: bool) -> i64 {
     if es.col_names.len == 0 {
@@ -269,8 +269,9 @@ fn col_system(es: Es&, name: i64, dark: bool) -> i64 {
             for k in (e + 1)..(e + 7) { v = v * 16 + css_hex(t[k] as i64); }
             var w: i64 = 0;
             for k in (e + 8)..(e + 14) { w = w * 16 + css_hex(t[k] as i64); }
-            es.col_light.insert(a, v * 256 + 255);
-            es.col_dark.insert(a, w * 256 + 255);
+            let alpha = if str_eq_ascii(es, a, "highlight") { 204 } else { 255 };
+            es.col_light.insert(a, v * 256 + alpha);
+            es.col_dark.insert(a, w * 256 + alpha);
             i = e + 15;
         }
     }
@@ -518,6 +519,10 @@ fn col_text(es: Es&, s: i64, cur: i64, st: i64) -> i64 {
     }
     let prev_node = es.cx_node; let prev_st = es.cx_st; let prev_lh = es.cx_lh;
     es.cx_node = es.styles[st].node; es.cx_st = st; es.cx_lh = st;
+    // A container unit or sibling function inside a channel depends on
+    // the element and layout. Its result cannot share the global key.
+    let dependent = es.node_dependent;
+    es.node_dependent = false;
     es.col_cur = cur;
     es.col_night = night;
     let m = es.vt.len;
@@ -526,7 +531,8 @@ fn col_text(es: Es&, s: i64, cur: i64, st: i64) -> i64 {
     if es.vt.len > m { let t = es.vt[m]; let c = col_token(es, t); if c.ok { r = col_bytes(c); } }
     es.vt.resize(m);
     es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
-    if !has_rand { es.col_memo.insert(key, r); }
+    if !has_rand && !es.node_dependent { es.col_memo.insert(key, r); }
+    es.node_dependent = dependent || es.node_dependent;
     return r;
 }
 // A colour among other things in a value: 0xRRGGBBAA, or -1.
@@ -593,7 +599,17 @@ fn style_colors(es: Es&, st: i64) {
     for p in NX {
         if es.css_types[p] == 'c' {
             let v = es.cvals[es.styles[st].values + p];
-            if v.k != CV_STR || !col_settles(es, v.s, p == X_COLOR) { continue; }
+            if v.k != CV_STR { continue; }
+            // Typed OM can still need the winning relative expression
+            // after paint has resolved light-dark() to a concrete color.
+            if p != X_COLOR {
+                let q = es.strs[v.s];
+                if q.len > 16 && units_have(es, q.start, q.start + q.len, "currentcolor") &&
+                   units_have(es, q.start, q.start + q.len, "from") {
+                    style_keep(es, st, es.css_names[p], v.s);
+                }
+            }
+            if !col_settles(es, v.s, p == X_COLOR) { continue; }
             var cur: i64 = 255;
             let parent = es.styles[st].parent;
             if p != X_COLOR { cur = s_color_own(es, st); } else if parent >= 0 { cur = s_color_own(es, parent); }

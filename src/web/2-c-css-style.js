@@ -1111,6 +1111,18 @@ const get = (el, name, pe, plain) => {
       if (v !== null) return finish(el, p, v, pe);
     }
   }
+  // Typed OM keeps a relative color's currentcolor origin until used
+  // value time. Resolve the scheme and layout-dependent channels now.
+  if (plain && p.endsWith('-color')) {
+    const source = $.cascaded(el, p, false, pe)?.[1];
+    if (source && /\bfrom\s/i.test(source) && /\bcurrentcolor\b/i.test(source)) {
+      const c = contextOf(el, pe);
+      c.typed = true;
+      c.color = () => ({text:'currentcolor'});
+      const v = compute(c, p, source);
+      if (v !== null) return v;
+    }
+  }
   if (plain && p === 'color') {
     const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]().get('color') : null;
     if (inl && lc(inl.v.trim()) === 'currentcolor') return 'currentcolor';

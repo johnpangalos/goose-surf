@@ -379,6 +379,45 @@ T.identifierBoundaries = async ({page}) => {
   assert.deepEqual(result.accepted,[false,true,true,false,false,true,true,false,true,true]);
 };
 
+T.containerContrast = async ({page}) => {
+  const component = 'calc(1 + (sign(20cqw - 10px) * 1))';
+  await page.setViewportSize({width:120,height:40});
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;background:red}
+    section{container-type:inline-size}
+    div{height:20px;background:contrast-color(color(srgb ${component} ${component} ${component}))}
+    </style><section><div></div></section><section><div></div></section>`);
+  for (const widths of [[10,100],[100,10],[10,100]]) {
+    const computed = await page.evaluate(sizes => {
+      const blocks = Array.from(document.querySelectorAll('section'));
+      blocks.forEach((block,i) => block.style.width = sizes[i] + 'px');
+      return blocks.map(block => getComputedStyle(block.firstChild).backgroundColor);
+    },widths);
+    assert.deepEqual(computed,widths.map(w => w === 10 ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)'));
+    const rgb = colors(await page.screenshot(),120,40);
+    for (const [i,w] of widths.entries()) {
+      assert.equal(rgb.readUIntBE(3*((10+i*20)*120+5),3),w === 10 ? 0xffffff : 0);
+    }
+  }
+};
+
+T.systemColorPaint = async ({page}) => {
+  await page.setViewportSize({width:80,height:40});
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;background:white} section{height:20px;display:flex}
+    div{width:20px} div:first-child{background:LinkText}
+    div:nth-child(2){background:SelectedItem}
+    div:nth-child(3){background:SelectedItemText}
+    </style>` + ['light','dark'].map(scheme =>
+      `<section style="color-scheme:${scheme}"><div></div><div></div><div></div><a href="/target">a</a></section>`).join(''));
+  const links = await page.evaluate(() => Array.from(document.links, a => getComputedStyle(a).color));
+  assert.deepEqual(links,['rgb(0, 0, 238)','rgb(158, 158, 255)']);
+  const rgb = colors(await page.screenshot(),80,40);
+  for (const [row,expected] of [[0x0000ee,0x1967d2,0xffffff],[0x9e9eff,0x99c8ff,0x3b3b3b]].entries()) {
+    assert.deepEqual(expected.map((_,i) => rgb.readUIntBE(3*((10+row*20)*80+10+i*20),3)),expected);
+  }
+};
+
 T.typedStyleValues = async ({ page }) => {
   await page.setContent(String.raw`<!doctype html><main style="--a\,b: 7px; padding-left: var(--a\,b);
     border-left: 5.65px none; font-size: 15px; transform: perspective(10em)"></main>`);
