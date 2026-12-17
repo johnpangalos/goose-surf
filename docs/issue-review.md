@@ -2643,6 +2643,83 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid Lanes baselines and packed groups
+
+At [`450651a`](https://github.com/mewhhaha/goose-surf/commit/450651a), both hosts
+passed **972 of 1,054** [Grid Lanes files](grid-lanes.tsv), up 22 with no
+lost passes. Experimental Chromium 159 passed all 22. Of the 82 remaining
+files, 70 passed in experimental Chromium and 12 failed in both browsers.
+Goose alone passed 14. See the [feature flag comparison](#grid-lanes-direction-and-chromium-feature-flags)
+for the difference between default and experimental Chromium.
+
+| Change | Files recovered |
+| --- | ---: |
+| First and last baselines in columns | 11 |
+| Alignment and placement of packed items | 5 |
+| Percentage widths, heights and limits | 6 |
+
+Dense placement can fill an earlier gap. Overflowing text can extend
+above an earlier line. To find the container baselines, Goose first
+selects the first and last items with baselines in each lane by their
+placement positions. It then compares those baselines across lanes.
+For multicolumn text, the first and last lines within each column
+follow document order.
+
+A first experiment used the highest and lowest lines across the whole
+container. It broke the case with a large font in a short item spanning
+three columns. It also appeared to fix two cases where both the test
+and its reference still disagreed with Chromium. Comparing each side
+independently caught those errors.
+
+The packed items move together for content alignment, including when
+they overflow the container. A percentage size along the stacking axis
+uses the container's available size. In the column tests a 30px child
+had expanded a 100% item to 30px inside a 10px container. All 63
+affected height assertions across the three files now pass.
+
+The [direct layout checks](../test-engine-lane-sizing.mjs) went from
+142/248 exact matches on `9d6aadc` to 248/248, from 222,536 differing
+pixels to zero. Both hosts kept all 718 passes in ordinary Grid and
+passed all 356 feature checks. The Node screen run held at 2,766/2,808
+and native columns at 393/526. All 41 layout suites and 618 retained
+frames passed. Print held at 70/70 CSS Break, 177/180 CSS Page, 19/19
+content checks, 15 exact pairs and one expected difference. All 458
+PDFs passed structural checks.
+
+#### Checking both sides of a reference test
+
+The [geometry table](grid-lanes-geometry.tsv) covers 245 baseline,
+alignment and item files. The static tool could capture 215 pairs.
+It skipped 30 that need other setup. These probes are separate from
+the WPT results and do not apply WPT pixel tolerances.
+
+| Static comparison | `9d6aadc` | `450651a` |
+| --- | ---: | ---: |
+| Goose test and reference images match exactly | 191 | 208 |
+| Chromium test and reference images match exactly | 211 | 211 |
+| Both pages match Chromium's rounded boxes and fragments | 171 | 190 |
+| Differing pixels between Goose test and reference pages | 499,302 | 53,501 |
+
+The table marks **18 pairs** as `both-exact__test-ref-differ`. Both
+browsers matched their own reference image, but the browsers disagreed
+on the geometry of both pages. In all 18 pairs the first offset was
+identical on both pages. For example, `w-42` means the first differing
+box was 42px narrower in Goose. These differences remain under
+[#37](https://github.com/mewhhaha/goose-surf/issues/37).
+
+Use the [pinned Grid Lanes setup](#grid-lanes-direction-and-chromium-feature-flags)
+and a fresh output directory. Set `RUNTIME` to the unpacked runtime.
+Add `--before out/previous.json` to the last command to check for
+increased pixel differences and lost geometry matches.
+
+```sh
+tail -n +2 docs/grid-lanes-geometry.tsv | cut -f1 | python3 -c \
+  'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/lane-paths.json
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM" \
+  out/lane-paths.json --chromium-experimental --wpt-client --fragments --reuse-references > out/lane-boxes.json
+python3 tools/triage-fragments.py out/lane-boxes.json --agreement --out out/lane-review
+```
+
 ### Grid Lanes subgrid edges and negative margins
 
 Both hosts gained **41 passes** in the [1,054-file comparison](grid-lanes.tsv)
