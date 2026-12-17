@@ -2689,6 +2689,11 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     if h < 0.0 {
         h = clamp_h(es, b, content + ve, cbh);
+        // A capped box ends before its overflowing last child. Their
+        // bottom margins are no longer adjoining.
+        if h < content + ve && bx_mbo(es, b) != bx_mb(es, b) {
+            bx_set_mbo(es, b, bx_mb(es, b));
+        }
         if es.quirks && node >= 0 && !anon && out_ == 0 && kind == BX_BLOCK && !inl && s_kw(es, st, X_HEIGHT) == W_AUTO {
             // html fills the viewport and body fills html in quirks mode.
             let top = doc_element(es);
@@ -2887,10 +2892,17 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             var limit = height_prop(es, c, X_HEIGHT, ch);
             if limit < 0.0 && sizeless(es, c) & 2 != 0 { limit = vedge(es, c); }
             if limit < 0.0 { limit = height_prop(es, c, X_MAX_HEIGHT, ch); }
-            if limit >= 0.0 && sy + cy + clamp_h(es, c, limit, ch) + bx_mb(es, c) <= before.bottom + 0.01 {
+            // The parent has already reserved its own trailing margin.
+            // At an open edge charge only the increase in the collapsed
+            // margin if the clamp point lands inside this child.
+            let tail = margin_join(before.tail, bx_mb(es, c));
+            let end = before.bottom + before.tail - tail;
+            let edge = bx_pb(es, c) + bx_bb(es, c);
+            es.clamp.tail = if edge == 0.0 && limit < 0.0 && !is_bfc(es, c) { tail } else { 0.0 };
+            if limit >= 0.0 && sy + cy + clamp_h(es, c, limit, ch) <= end + 0.01 {
                 es.clamp.bottom = 1.0e30;
             } else {
-                es.clamp.bottom = max(0.0, before.bottom - bx_pb(es, c) - bx_bb(es, c) - bx_mb(es, c));
+                es.clamp.bottom = max(0.0, end - edge);
             }
         }
         let room = es.ruby_clearance;
@@ -2904,9 +2916,15 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         es.bfc_x = sx;
         es.bfc_y = sy;
         es.clamp.bottom = before.bottom;
+        es.clamp.tail = before.tail;
+        let through = es.boxes[c].h == 0.0 && vedge(es, c) == 0.0 && !is_bfc(es, c);
         if before.root >= 0 {
-            let empty = es.clamp.f1 == before.f1;
-            let past = before.bottom >= 0.0 && sy + cy + es.boxes[c].h + bx_mbo(es, c) > before.bottom + 0.01;
+            // A fitting empty descendant also establishes a clamp point.
+            // It ends the preceding line's eligibility for the marker.
+            let empty = es.clamp.f1 == before.f1 && es.clamp.box == before.box;
+            let margin = margin_join(before.tail, bx_mbo(es, c));
+            let end = if through && !at_top { y + margin_join(gap, margin) } else { cy + es.boxes[c].h + margin };
+            let past = before.bottom >= 0.0 && sy + end > before.bottom + before.tail + 0.01;
             if past || es.clamp.over && empty {
                 es.boxes[c].cut = true;
                 es.clamp = before;
@@ -2924,7 +2942,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             bx_set_b1(es, b, es.boxes[c].y + bx_b1(es, c));
         }
         let mb = bx_mbo(es, c);
-        if es.boxes[c].h == 0.0 && vedge(es, c) == 0.0 && !is_bfc(es, c) {
+        if through {
             // margins collapse through an empty box
             if !at_top { pm = margin_join(gap, mb); }
         } else {
@@ -3233,6 +3251,7 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
             }
         }
         else if k == BX_INLINE {
+            if !measure { es.boxes[c].cut = false; }
             if !es.boxes[c].anon && es.boxes[c].node >= 0 && node_code(es, es.boxes[c].node) == HT_WBR {
                 es.items.push(LItem { k: IT_WBR, box: c, wrap: inl_wraps(es, es.boxes[c].parent) });
                 c = es.boxes[c].next;
@@ -4182,7 +4201,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var cut: i64 = 0;
     var paragraph = true;
     var visible_height = -1.0;
+    var ruby_tail = 0.0;
     while p < end {
+        let line_top = y;
         let line_st = if fl_done { -1 } else { fl_st };
         let measure = !fl_done && fl_measure;
         let spacing = if fl_done || measure { 0.0 } else { s_len(es, fl_st, X_WORD_SPACING, 0.0) - s_len(es, st, X_WORD_SPACING, 0.0) };
@@ -4492,6 +4513,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             if keep < lw - indent - 0.02 || hanging > 0.0 {
                 let stop, used = clamp_prefix(es, p, e, keep);
+                clamp_discard(es, stop, e);
                 e = stop;
                 lw = indent + used;
                 hanging = 0.0;
@@ -4678,10 +4700,13 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if trim_start && p == mark { a -= strut_a - asc; }
             if trim_end && e == end { d -= strut_d - desc; }
         }
+        // Test each candidate as a final line. Under-ruby needs room at
+        // the block edge, but can share leading with a following line.
+        let extra = if prior_under > 0.0 { max(0.0, floor(prior_under - bx_pb(es, b) + 0.5)) } else { 0.0 };
         // Measure the line before committing its fragments. A large
         // inline box can push this line past the last usable block edge.
         if !blank && (es.clamp.left == 0 || es.clamp.bottom >= 0.0 &&
-                es.bfc_y + y + a + d > es.clamp.bottom + 0.01) {
+                es.bfc_y + y + a + d + extra > es.clamp.bottom + 0.01) {
             es.clamp.left = 0;
             es.clamp.over = true;
             // Keep legacy overflow lines for scrollHeight and text ranges.
@@ -4692,15 +4717,14 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 es.b_ext[bx_ext_at(es, b)].visible_frags = (lf - es.boxes[b].f0) as i32;
             }
             if !legacy {
+                // Discard any clearance introduced by this rejected line.
+                y = line_top + ruby_tail;
                 if measure && has_open { swap_line_inlines(es, p, e); }
-                // Atomic inlines paint independently of the text fragments.
-                for j in p..end {
-                    let item = es.items[j];
-                    if item.k == IT_ATOM || item.k == IT_FLOAT || item.k == 0 { es.boxes[item.box].cut = true; }
-                }
+                clamp_discard(es, p, end);
                 break;
             }
         }
+        ruby_tail = extra;
         lined = !blank;
         // -- position
         var lx = l;
@@ -5226,6 +5250,18 @@ fn clamp_text_follows(es: const Es&, start: i64, end: i64) -> bool {
         if k == IT_WORD || k == IT_ATOM || k == IT_BR { return true; }
     }
     return false;
+}
+// An inline that starts beyond the clamp can no longer anchor a visible
+// positioned child. Keep other inline layers for effects such as opacity
+// on descendants whose containing block is outside the discarded range.
+fn clamp_discard(es: Es&, start: i64, end: i64) {
+    for j in start..end {
+        let it = es.items[j];
+        if it.k == IT_ATOM || it.k == IT_FLOAT || it.k == 0 ||
+                it.k == IT_OPEN && (positioned(es, it.box) || holds_fixed(es, it.box)) {
+            es.boxes[it.box].cut = true;
+        }
+    }
 }
 fn clamp_prefix(es: Es&, start: i64, end: i64, keep: f64) -> i64, f64 {
     var used = 0.0;
