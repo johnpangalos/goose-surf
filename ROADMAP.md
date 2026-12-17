@@ -14,6 +14,9 @@ comparison with Chromium on the pinned Puppeteer selection. The
 [roadmap tracker](https://github.com/mewhhaha/goose-surf/issues/1) lists
 ongoing work. The [issue review](docs/issue-review.md) links the original
 reports to focused reruns, memory measurements and acceptance checks.
+At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
+passed all 386 original files from 18 groups. The print check now covers
+foreground images supplied by CSS `content`.
 
 Alpha 2 includes the [trial action fix](https://github.com/mewhhaha/goose-surf/issues/2).
 Playwright can check whether a target is reachable without firing a click
@@ -187,10 +190,11 @@ errors and one timeout. The largest groups are print
 [#37](https://github.com/mewhhaha/goose-surf/issues/37), 11) and CSSOM,
 syntax and Typed OM ([#52](https://github.com/mewhhaha/goose-surf/issues/52), 5).
 
-Chromium alone passed `tab-size-inheritance-001.html`. The table
-keeps the first attempt for each browser. The canvas font test passed
-in this run. Both browsers failed it on a fresh visit and passed
-with the font cached.
+Chromium alone passed `tab-size-inheritance-001.html` in the paired run.
+The last column of the TSV records a separate Node rerun at `5c3abb9`.
+It passed **2,764/2,808** on the first attempt. Only the canvas font test
+changed from pass to fail. Both Goose hosts and Chromium failed it on a
+fresh visit and passed with the font cached. The rerun keeps the failure.
 
 For the tab test, both engines put the square 50 px from the left edge of the text block.
 Puppeteer's Chromium used Liberation

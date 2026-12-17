@@ -51,6 +51,54 @@ and run from the project root.
 TESTS=out/paths.json RESULTS=out/issue-rechecks.json VERIFY_MANIFEST=1 ONCE=1 WORKERS=5 TIMEOUT=31000 node test/wpt-suite.mjs --list
 ```
 
+## Table decoration
+
+At `5c3abb9` the Node host passed **386/386** on the same list. The last
+column in [the rerun](issue-rechecks.tsv) records those results. For
+[#39](https://github.com/mewhhaha/goose-surf/issues/39), both the native
+and Node hosts passed **48/48** original files, including all 15 anonymous
+table cases. The [wider check](table-rechecks.tsv) went from 401 to
+**403/403**. Chromium 159 passed 349 against its own WPT references.
+Use the command above with the first column for the wider check.
+
+A block can split an inline element into fragments. Its anonymous middle
+block still belongs to the inline element for text decoration. The old
+painter skipped that block, losing the underline on a CSS table. The
+quirks rule for an HTML table still applies. Compared with Goose's own
+references, the number of differing pixels went from 162 to zero in
+quirks mode and 324 to zero in standards mode. Chromium passed standards
+mode and differed by 372 pixels in quirks mode.
+
+A diagnostic build traced a row group containing text and a span. It
+created one row and one cell. A standalone row with text on either side
+of an explicit cell acquired a table and two flanking cells. Both PNGs
+matched the same layouts with explicit wrappers. All 12 [local table
+fixtures](../test-engine-table.mjs) matched Chromium in geometry and RGB,
+including column widths and collapsed borders. All 28 layout suites passed.
+
+## Flexbox images in print
+
+For [#38](https://github.com/mewhhaha/goose-surf/issues/38) all six
+original files passed, including 180 flex basis interpolation checks.
+With automatic, 400 px and 200 px container widths, both browsers kept
+`calc(0% + 10px)` and used 10 px. For `calc(25% + 10px)` both kept the
+percentage and used 206, 110 and 60 px respectively.
+
+The vertical flexbox WPT checks only for a nonblank screen. Printing
+the same document exposed a missing foreground image. The PDF painter
+now uses the same CSS replacement image path as the screen. In both
+browsers the loaded image measured 16 by 16 CSS pixels at (24, 54.4375)
+before and after printing. One early Goose sample saw the default
+300 by 150 size before decoding. We checked again after the image loaded.
+At 96 dpi the previously blank PDF showed ink starting at (24, 55) in
+Goose and (23, 54) in Chromium. Both ended at (39, 69) inclusive.
+
+The [print check](../test/print-checks.mjs) also samples a translucent
+replacement image with background printing on and off. The old build
+returned white. Both browsers now return pink in both modes. Goose
+matched all 15 print references and the expected mismatch, with 177/180
+wider page checks, 11/11 content checks and 337 PDFs checked with qpdf.
+
 ## WebAssembly imports
 
 For [#81](https://github.com/mewhhaha/goose-surf/issues/81) all 33 files
@@ -93,7 +141,7 @@ hash](releases/v0.1.0-alpha.1/metrics.json). Each task ran on a fresh page
 with rotating browser order. Times below are medians of 12 trials per
 browser. CPU time and process-tree PSS are from the [first run](array-wasm-trials.json).
 The [second run](array-wasm-repeat.json) repeated the same comparison.
-The [full benchmark](benchmarks.md) ran separately under higher load.
+The [full benchmark](https://github.com/mewhhaha/goose-surf/blob/e497c71/docs/benchmarks.md) ran separately under higher load.
 
 | Task | Browser | Time (ms) | Repeat (ms) | CPU (ms) | PSS (MiB) |
 | --- | --- | ---: | ---: | ---: | ---: |
