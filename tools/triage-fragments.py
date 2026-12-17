@@ -1,6 +1,7 @@
 """Group compare-reftests.mjs --fragments results and check for losses."""
 
 import argparse
+import csv
 import json
 from collections import defaultdict
 from math import floor
@@ -71,6 +72,33 @@ def group(row):
     return "taller" if bottom > lower else "shorter"
 
 
+def agreement(row):
+    """Distinguish a matching reference from matching the other engine."""
+    # A reftest can pass in both engines when each engine makes the
+    # same layout mistake on its test and reference pages. Also flag the
+    # converse, when only the reference page differs across engines.
+    matches = [engine for engine in ("goose", "chromium")
+               if row[engine]["differentPixels"] == 0]
+    changed = [side for side in ("test", "ref")
+               if row[side]["firstRoundedBox"] or row[side]["firstRoundedFragment"]]
+    pixels = "both" if len(matches) == 2 else matches[0] if matches else "neither"
+    geometry = "-".join(changed) + "-differ" if changed else "aligned"
+    return f"{pixels}-exact__{geometry}"
+
+
+def write_agreement(path, rows):
+    with path.open("w", newline="") as output:
+        table = csv.writer(output, delimiter="\t", lineterminator="\n")
+        table.writerow(["path", "comparison", "Goose differing pixels", "Chromium differing pixels",
+                        "test offset", "reference offset"])
+        for name, row in sorted(rows.items()):
+            if row.get("skip"):
+                table.writerow([name, "skipped", "-", "-", "-", "-"])
+            else:
+                table.writerow([name, agreement(row), row["goose"]["differentPixels"],
+                                row["chromium"]["differentPixels"], offset(row["test"]), offset(row["ref"])])
+
+
 def losses(old, new):
     for side in ("test", "ref"):
         for key in ("firstRoundedBox", "firstRoundedFragment"):
@@ -87,9 +115,12 @@ def main():
     parser.add_argument("run", type=Path)
     parser.add_argument("--before", type=Path, help="check the entire run for losses before filtering")
     parser.add_argument("--wpt", type=Path, help="group only non-passes from the same WPT selection")
-    parser.add_argument("--out", type=Path, help="write each group as a JSON list for compare-reftests.mjs")
-    parser.add_argument("--offsets", action="store_true",
-                        help="group by first rounded box changes on test and reference pages, in pixels")
+    parser.add_argument("--out", type=Path, help="write JSON groups and, with --agreement, a table of the full capture")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--offsets", action="store_true",
+                       help="group by first rounded box changes on test and reference pages, in pixels")
+    modes.add_argument("--agreement", action="store_true",
+                       help="group by exact test/reference pixels within each browser and rounded geometry across browsers")
     args = parser.parse_args()
     settings, rows = load(args.run)
     wpt = json.loads(args.wpt.read_text()) if args.wpt else None
@@ -116,7 +147,7 @@ def main():
     for path in checked:
         if wpt is None or wpt[path]["actual"] != "PASS":
             row = rows[path]
-            key = group(row)
+            key = agreement(row) if args.agreement else group(row)
             if args.offsets and (row["test"]["firstRoundedBox"] or row["ref"]["firstRoundedBox"]):
                 key = f'{offset(row["test"])}__ref-{offset(row["ref"])}'
             groups[key].append(path)
@@ -124,6 +155,8 @@ def main():
         print(f"{len(paths):4} {key:22} {paths[0]}")
     if args.out:
         args.out.mkdir(parents=True, exist_ok=False)
+        if args.agreement:
+            write_agreement(args.out / "agreement.tsv", rows)
         groups["skipped"] = sorted(rows.keys() - set(checked))
         if args.before:
             groups["review"] = alerts

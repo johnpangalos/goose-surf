@@ -1265,6 +1265,8 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     if full && ch > 0.0 && !es.boxes[b].ifc { tall += reserve_column_edges(es, b, py, ch); }
     bx_set_cr(es, b, es.col_runs.len);
     bx_set_cr_n(es, b, 0);
+    var first_line = -1.0;
+    var last_line = -1.0;
     var y = 0.0;       // how far down the columns are
     var s0 = py;       // what is laid out so far of the contents in one
     var c = es.boxes[b].first;
@@ -1341,7 +1343,29 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             if from == es.boxes[b].first && es.boxes[b].ifc { cut_shift(es, b, edge, 0.0, 0.0, 0.0); }
             else {
                 var k = from;
-                while k >= 0 && k != c { let up = es.boxes[k].next; cut_move(es, k, edge, 0.0, 0.0, 0.0); k = up; }
+                // Collect in flow order within each column. Overflowing
+                // text and negative margins can put a later baseline
+                // above the column's first line.
+                let single_run = from == es.boxes[b].first && c < 0;
+                var previous: i64 = -1;
+                var bottom = -1.0;
+                while k >= 0 && k != c {
+                    let before = es.boxes[k].y;
+                    cut_move(es, k, edge, 0.0, 0.0, 0.0);
+                    let item = es.boxes[k];
+                    if single_run && item.out == 0 && lb_b0(es, item) >= 0.0 {
+                        let col = cut_column(es, before);
+                        if col != previous {
+                            let at = item.y + lb_b0(es, item);
+                            if first_line < 0.0 || at < first_line { first_line = at; }
+                            last_line = max(last_line, bottom);
+                            previous = col;
+                        }
+                        bottom = item.y + lb_b1(es, item);
+                    }
+                    k = item.next;
+                }
+                last_line = max(last_line, bottom);
             }
             if es.cut_per_page > 0 {
                 let last = (es.cut_n - 1) / n;
@@ -1371,7 +1395,12 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         if k < 0 { break; }
         s0 = es.boxes[k].y - collapsed_top(es, k, w);
     }
-    if !es.boxes[b].ifc { column_baselines(es, b); }
+    if !es.boxes[b].ifc {
+        if first_line >= 0.0 {
+            bx_set_b0(es, b, first_line);
+            bx_set_b1(es, b, last_line);
+        } else { column_baselines(es, b); }
+    }
     return y;
 }
 // The lines between b's columns.

@@ -82,6 +82,72 @@ for (const axis of ['column', 'row']) {
   }
 }
 
+// A small inline block supplies a visible baseline without depending
+// on installed fonts. The marker outside the lanes exposes the chosen
+// baseline even when the first or last item in a column is empty.
+const marker = '<span><b></b></span>';
+for (const align of ['baseline', 'last baseline']) {
+  for (const mask of ['1111', '0110', '1001', '0011', '1100', '0000']) {
+    const items = [...mask].map(on => `<i>${on === '1' ? marker : ''}</i>`).join('');
+    for (const reverse of ['', 'fill-reverse']) {
+      const label = [align, mask, reverse].join('/');
+      cases.push([label, `<!doctype html><style>
+        body {margin:0; display:flex; align-items:${align}; font-size:0}
+        main {
+          display:grid-lanes; grid-template-columns:40px 40px;
+          grid-lanes-direction:column ${reverse}; gap:6px; border:1px solid red
+        }
+        i {display:flex; align-items:end; height:28px; background:#ccc}
+        i:nth-child(even) {height:44px; background:#eee}
+        i:last-child {align-items:start}
+        b {display:inline-block; width:8px; height:12px; background:blue}
+        aside {width:32px; background:orange}
+      </style><aside><b></b></aside><main>${items}</main>`]);
+    }
+  }
+}
+
+// The packed group may be smaller or larger than the container.
+// Distributed alignment uses the same fallback as a single subject.
+for (const axis of ['column', 'row']) {
+  const size = axis === 'column' ? 'height' : 'width';
+  const prop = axis === 'column' ? 'align-content' : 'justify-content';
+  for (const extent of [32, 120]) {
+    for (const reverse of ['', 'fill-reverse']) {
+      for (const align of ['start', 'end', 'center', 'flex-start', 'flex-end', 'stretch', 'space-between', 'space-around', 'space-evenly', 'safe center']) {
+        const label = [axis, extent, reverse, align].join('/');
+        cases.push([label, `<!doctype html><style>
+          body {margin:0}
+          main {
+            display:grid-lanes; grid-template-${axis}s:40px 40px;
+            grid-lanes-direction:${axis} ${reverse}; gap:6px; background:#ccc;
+            width:${extent}px; height:${extent}px; ${prop}:${align}
+          }
+          i {background:blue; ${size}:60px}
+          aside {background:orange; ${size}:18px}
+        </style><main><i></i><aside></aside><aside></aside></main>`]);
+      }
+    }
+  }
+}
+// A child's intrinsic size exceeds the percentage basis in the fill axis.
+for (const axis of ['column', 'row']) {
+  const size = axis === 'column' ? 'height' : 'width';
+  for (const prop of [size, 'max-' + size, 'min-' + size]) {
+    for (const value of ['100%', 'calc(100% + 2px)']) {
+      cases.push([axis + '/' + prop + '/' + value, `<!doctype html><style>
+        body {margin:0}
+        main {
+          display:grid-lanes; grid-template-${axis}s:40px;
+          width:16px; height:16px; place-items:start
+        }
+        aside {background:orange; ${prop}:${value}}
+        i {display:block; width:30px; height:30px}
+      </style><main><aside><i></i></aside></main>`]);
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   const r = el.getBoundingClientRect();
   return [r.x, r.y, r.width, r.height];

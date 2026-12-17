@@ -1656,6 +1656,18 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
     es.lane_slots.resize(base);
     if intrinsic_mode != 0 { es.grid_lines.resize(mark); return extent; }
     let limit = if space >= 0.0 { space } else { extent };
+    // Content alignment shifts the packed items as one group. There
+    // are no shared rows to stretch or to distribute the gaps across.
+    let st = es.boxes[s.owner].st;
+    let prop = if horiz { X_JUSTIFY_CONTENT } else { X_ALIGN_CONTENT };
+    let how = lane_align(s_kw(es, st, prop), reverse);
+    let free = limit - extent;
+    var shift = 0.0;
+    if how != W_NORMAL && !(free < 0.0 && s_safe(es, st, prop)) {
+        if how == W_SPACE_AROUND || how == W_SPACE_EVENLY { shift = free / 2.0; }
+        else { shift = free * align_share(how, false, false); }
+        if reverse { shift -= free; }
+    }
     for i in s.gm..ge {
         let at = mark + 2 * (i - s.gm);
         let start = es.grid_lines[at];
@@ -1663,7 +1675,7 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
         let x = es.boxes[es.gi[i].box];
         let size = if horiz { x.w + lb_ml(es, x) + lb_mr(es, x) } else { x.h + lb_mt(es, x) + lb_mb(es, x) };
         let end = max(start + max(0.0, size), if bound == GT_INF { limit } else { bound });
-        es.grid_lines[at] = if reverse { limit - end } else { start };
+        es.grid_lines[at] = shift + (if reverse { limit - end } else { start });
         es.grid_lines[at + 1] = max(0.0, end - start);
     }
     return extent;
@@ -2342,9 +2354,8 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         if realign { grid_shims(es, s, true, rgap); }
     }
     let stack_mark = es.grid_lines.len;
-    let stack_x = s.stack_cols && s.nc > 1 && s_kw(es, st, X_JUSTIFY_CONTENT) == W_NORMAL;
-    let natural_y = s.stack_rows && s_kw(es, st, X_ALIGN_CONTENT) == W_NORMAL;
-    let stack_y = natural_y && s.nr > 1;
+    let stack_x = s.stack_cols && s.nc > 1;
+    let stack_y = s.stack_rows && s.nr > 1;
     if stack_x { let _extent = lane_stack(es, s, ge, cgap, cw, if room >= 0.0 { room } else { total }); }
     else if stack_y { total = lane_stack(es, s, ge, rgap, room, cw); }
     for i in gm..ge {
@@ -2363,13 +2374,20 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         var js = lane_align(self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), s.reverse_x);
         // Normal items keep their natural size in the fill direction.
         // Explicit stretch waits for the final opening, including backfills.
-        if stack_x && js == W_STRETCH {
+        // Resolve percentages in the fill direction against the
+        // container, even when intrinsic content overflows its slot.
+        let st_item = es.boxes[g.box].st;
+        if s.fill_x && !es.boxes[g.box].anon && (s_pct(es, st_item, X_WIDTH) ||
+            s_pct(es, st_item, X_MAX_WIDTH) || s_pct(es, st_item, X_MIN_WIDTH)) {
+            let width = grid_item_width(es, b, g.box, cw, s.stack_cols);
+            if width != es.boxes[g.box].w { lay(es, g.box, width, -1.0, ah); }
+        } else if stack_x && js == W_STRETCH {
             let width = grid_item_width(es, b, g.box, aw);
             if width != es.boxes[g.box].w { lay(es, g.box, width, -1.0, ah); }
         }
         let x = es.boxes[g.box];
         if stack_x && (js == W_NORMAL || js == W_STRETCH) { js = if s.reverse_x { W_END } else { W_START }; }
-        if natural_y && al == W_NORMAL { al = if s.reverse_y { W_END } else { W_START }; }
+        if s.stack_rows && al == W_NORMAL { al = if s.reverse_y { W_END } else { W_START }; }
         let keeps = grid_keeps(es, g.box);
         var auto_h = x.anon || s_kw(es, x.st, X_HEIGHT) == W_AUTO;
         if !auto_h { let k = s_kw(es, x.st, X_HEIGHT); auto_h = k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT && height_prop(es, g.box, X_HEIGHT, ah) < 0.0; }
@@ -2433,7 +2451,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 let r = aspect_of(es, g.box);
                 if r > 0.0 && h >= 0.0 { if border_sized(es, g.box) && x.kind != BX_REPL { w = h * r; } else { w = max(0.0, h - vedge(es, g.box)) * r + hedge(es, g.box); } w = clamp_w(es, g.box, w, aw); }
             }
-            lay(es, g.box, w, -1.0, ah);
+            lay(es, g.box, w, -1.0, if s.fill_y && ch >= 0.0 { ch } else { ah });
         } else if apply_row_cbase {
             lay(es, g.box, x.w, -1.0, ah);
         }
@@ -2475,7 +2493,8 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let extent = lane_fragments(es, s, ge, es.lane_h, py);
         if extent >= 0.0 { planned = true; total = extent; }
     }
-    grid_baseline(es, b, s);
+    if s.fill_y { lane_baselines(es, b, s, ge, py, if room >= 0.0 { room } else { total }); }
+    else { grid_baseline(es, b, s); }
     grid_abs(es, b, s, cw);
     if es.paginating {
         // Retain row order, including explicitly placed items, for page
@@ -2571,6 +2590,42 @@ fn grid_base_rank(es: const Es&, b: i64, g: GItem, last: bool) -> i64 {
     if (a == W_LAST_BASELINE) == last { return 2; }
     // A spanning item joins the group only in the row at its aligned edge.
     return if g.rs == 1 { 1 } else { 0 };
+}
+struct LaneBaselines { first: f64 = GT_INF, last: f64 = -GT_INF, top: f64 = GT_INF, bottom: f64 = -GT_INF }
+// A column contributes its first and last item with a baseline.
+// Dense placement can fill an earlier slot and overflowing text can
+// cross the next item's baseline. Order by the margin box's start
+// in the fill direction, before reversing the stack.
+fn lane_baselines(es: Es&, b: i64, s: GridS, ge: i64, py: f64, height: f64) {
+    var lanes: LaneBaselines[>..] = [];
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        let q = es.boxes[g.box];
+        let first = lb_b0(es, q);
+        let last = lb_b1(es, q);
+        if first < 0.0 && last < 0.0 { continue; }
+        if lanes.len == 0 { lanes.resize(s.nc, LaneBaselines {}); }
+        let start = if s.reverse_y { py + height - (q.y - py) - q.h - lb_mb(es, q) } else { q.y - lb_mt(es, q) };
+        let y = start + lb_mt(es, q);
+        for k in g.c..g.c + g.cs {
+            if first >= 0.0 && start < lanes[k].first {
+                lanes[k].first = start;
+                lanes[k].top = y + first;
+            }
+            if last >= 0.0 && start >= lanes[k].last {
+                lanes[k].last = start;
+                lanes[k].bottom = y + last;
+            }
+        }
+    }
+    var top = GT_INF;
+    var bottom = -GT_INF;
+    for lane in lanes {
+        top = min(top, lane.top);
+        bottom = max(bottom, lane.bottom);
+    }
+    if top < GT_INF { bx_set_b0(es, b, top); }
+    if bottom > -GT_INF { bx_set_b1(es, b, bottom); }
 }
 // The grid's own baselines: of the items in its first row and its last.
 fn grid_baseline(es: Es&, b: i64, s: GridS) {
