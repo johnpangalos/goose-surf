@@ -5013,6 +5013,66 @@ T.websocket = async ({ page }) => {
   }));
   assert.equal(reply, 'hello 世界!');
 };
+// The WPT port controls require a PAC proxy. Exercise a real local echo
+// and a prohibited destination in both globals with no proxy installed.
+T.socketPorts = async ({page}) => {
+  await page.goto(base);
+  const check = async ({origin, blockedPort}) => {
+    const target = new URL('https://bücher.example/?a=1&b=%C2x&a=+');
+    const text = await (await fetch(origin + '/timed.css')).text();
+    const ws = origin.replace(/^http/, 'ws');
+    const echo = await new Promise((resolve, reject) => {
+      const sock = new WebSocket(ws);
+      sock.onopen = () => sock.send('世界');
+      sock.onmessage = e => { resolve(e.data); sock.close(); };
+      sock.onerror = () => reject(new Error('echo failed'));
+    });
+    const port = new URL(ws);
+    port.port = blockedPort;
+    const blocked = await new Promise(resolve => {
+      const events = [];
+      const sock = new WebSocket(port);
+      sock.onopen = () => { events.push('open'); sock.close(); };
+      sock.onerror = () => events.push('error');
+      sock.onclose = e => resolve([...events, e.code, e.wasClean]);
+    });
+    const http = new URL(origin);
+    http.port = blockedPort;
+    const error = await fetch(http).then(() => 'success', e => e.name);
+    return [target.href, [...target.searchParams], text, echo, blocked, error];
+  };
+  const expected = ['https://xn--bcher-kva.example/?a=1&b=%C2x&a=+',
+    [['a','1'],['b','\uFFFDx'],['a',' ']], 'body{color:navy}', '世界!', ['error',1006,false], 'TypeError'];
+  // A refused connection could give the same JS error. Listen on an
+  // unsafe port and count TCP connections as an independent check.
+  let connections = 0;
+  const sink = createServer();
+  sink.on('connection', socket => { ++connections; socket.destroy(); });
+  try {
+    for (const port of [6667, 6668, 6669, 10080]) {
+      try {
+        await new Promise((resolve, reject) => {
+          sink.once('error', reject);
+          sink.listen(port, '127.0.0.1', resolve);
+        });
+        break;
+      } catch (e) { if (e.code !== 'EADDRINUSE') throw e; }
+    }
+    assert.ok(sink.listening, 'Need one free loopback port for the blocked-port check');
+    for (const blockedPort of ['0', String(sink.address().port)]) {
+      const options = {origin:base, blockedPort};
+      assert.deepEqual(await page.evaluate(check, options), expected);
+      const source = `(${check})(${JSON.stringify(options)}).then(postMessage, e => postMessage(String(e)))`;
+      assert.deepEqual(await page.evaluate(source => new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+        const worker = new Worker(url);
+        worker.onerror = e => reject(new Error(e.message));
+        worker.onmessage = e => { worker.terminate(); URL.revokeObjectURL(url); resolve(e.data); };
+      }), source), expected);
+    }
+    assert.equal(connections, 0);
+  } finally { sink.close(); }
+};
 T.uploadStream = async ({ page }) => {
   await page.goto(base);
   const state = await page.evaluate(async () => {
