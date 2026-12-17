@@ -1695,6 +1695,99 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Positioned children in columns
+
+At [`7be8cac`](https://github.com/mewhhaha/goose-surf/commit/7be8cac), both
+hosts gained nine passes on the [526 column files](column-fragmentation.tsv)
+and kept all 337 previous passes. Of the 526 files, 338 passed in
+both Goose and Chromium 159, eight passed only in Goose, 141
+passed only in Chromium and 39 failed in both. The gains were all eight
+`tall-content-inside-constrained-block` files and
+`block-end-aligned-abspos-with-overflow.html`.
+
+A 25px block fits below 50px of content in a 75px column. If its
+first child is 50px tall and cannot split, the child overflows the
+column. Moving the entire block to the next column left a gap. Goose
+now uses the parent’s edge to decide whether it fits, then uses the
+child’s height to place the next fragment. A following sibling and
+overflowing contents can start in the next column together.
+
+Absolutely positioned children and fixed children inside a transformed
+ancestor can have different breaks from the surrounding text. Goose
+resolves their position first, then lays out their fragments with the
+remaining space in the first column and the full height in later ones.
+An initial version lost `overflow-clip-025.html`. When an outer
+column set has already split the inner one, Goose now preserves
+those slices. That recovers the expected image. The inner rectangles
+in that case still differ. Goose reports two 50px fragments and
+Chromium reports four 25px fragments.
+
+The [direct comparison](../test-engine-column-overflow.mjs) added 12
+layouts with two starting positions, three positioning modes and
+an optional nested block. All 12 differed on the previous build.
+The first fix matched every pixel but still put the next sibling
+in the wrong column in four cases. All 30 default layouts now match
+Chromium on all client rectangles and pixels. The separate `--sweep`
+improved from 48 to 50 of 56 matches. Differing pixels fell from
+14,375 to 13,625. The six remaining differences include three cases
+where unused space in an early column changes the following sibling,
+two with margins and one with fractional flex shrink.
+
+The [fragment triage tool](../tools/triage-fragments.py) groups the
+[static comparisons](#repeated-table-sections-in-columns) by the first
+difference in rounded fragment edges. It reports lost geometry matches
+and increases in differing pixels on tests and references before
+filtering the groups by WPT outcome. It exits with status 1 if any
+path needs review. Each output file is a list that can go straight
+back into the comparison tool or WPT runner. Use a new output directory
+for each comparison.
+
+```sh
+python3 tools/triage-fragments.py out/fragments.json --before out/previous.json \
+  --wpt out/columns-native.json --out out/column-groups
+TESTS="$PWD/out/column-groups/shorter.json" ONCE=1 VERIFY_MANIFEST=1 node test/wpt-suite.mjs --list
+```
+
+To save repeated work on static fixtures, pass `--reuse-references`
+to [compare-reftests.mjs](../tools/compare-reftests.mjs). It keeps the
+four most common repeated references in memory for one run. At
+800×600 that uses up to 11 MiB for RGB buffers, plus geometry. Goose
+and Chromium still render every test. Leave this option off when
+checking document transitions. The WPT runner is unchanged.
+
+At `f3cd463`, using the cache saved 320 of 862 paired captures.
+The full JSON reports were byte-identical. On 24 files sampled
+at intervals of 18 from the static comparison, two uncached runs
+took 5.98 and 7.42 seconds. The two cached runs between them took
+3.89 and 4.19 seconds. The measured mean fell from 6.70 to 4.04
+seconds. These are comparison times on a shared machine.
+
+Across 431 static files, rounded fragment matches rose from 193
+to 202. The number of differing test pixels fell by 98,000 to
+2,446,686. No test or reference gained differing pixels. All 95
+files skipped by the static diagnostic ran in WPT.
+
+The [screen run](rendering-comparison.tsv) kept all 2,808 outcomes,
+including 2,766 passes. Both hosts kept all 155/163 inline passes
+and passed 356/356 feature checks. All 35 default layout suites
+and 618 retained comparisons passed. Native print kept 70/70 CSS
+Break files, 177/180 CSS Page files, 19/19 content checks, 15
+exact comparisons and one expected difference. All 458 PDFs passed
+`qpdf --check`.
+
+On the 41 Grid Lanes files inside this selection, default Chromium
+159 passed 6. With `--chromium-experimental` it passed 27. The
+[main comparison](column-fragmentation.tsv) keeps the default results.
+In 13 early-break files, Goose’s first differing fragment was shorter
+than Chromium’s. For example, in `column-early-breaks-001.html` a
+40px and a 60px item need to move together to column two. The other
+lane splits a 150px item independently. Goose gives the container
+only 50px in column two. Chromium with Grid Lanes enabled gives it
+100px. Tracking break constraints within each lane could help this
+group with a smaller change than supporting independent continuation
+positions through nested grids, tables and flex containers.
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
+
 ### Oversized children in columns
 
 At [`f3cd463`](https://github.com/mewhhaha/goose-surf/commit/f3cd463), both
