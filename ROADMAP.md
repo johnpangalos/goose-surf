@@ -18,9 +18,14 @@ At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decorati
 passed all 386 original files from 18 groups. The print check now covers
 foreground images supplied by CSS `content`.
 The [CSS scope checks](docs/issue-review.md#css-functions-and-scope)
-for #51 passed 251/251 on both hosts. For #56, all 145 listed border
-files passed, but three extra [shape comparisons](docs/issue-review.md#border-shapes-and-shadows)
-still differ from the reference images.
+for #51 passed 251/251 on both hosts. At `dca6ca4`, [border shapes and overflow clips](docs/issue-review.md#border-shape-verification)
+rose from 185/245 to **245/245** on native. Node passed all 245 too.
+Both hosts passed 145 listed border files, all 64 shape files and
+37 overflow clip files, with one file common to the first two groups.
+[The #57 recheck](docs/issue-review.md#mask-and-backdrop-verification)
+verified the backdrop repaint and kept two reference disagreements
+visible. [#55](docs/issue-review.md#overflow-clip-margins) remains open
+for line clamping and the other display cases.
 [Cookie header views](docs/issue-review.md#network-header-views) now
 match Chromium on the server echo check. Two native response byte
 cases remain in #25. The [observer comparison](docs/issue-review.md#intersection-observers-across-origins)
@@ -232,6 +237,10 @@ The last column of the TSV records a separate Node rerun at `5c3abb9`.
 It passed **2,764/2,808** on the first attempt. Only the canvas font test
 changed from pass to fail. Both Goose hosts and Chromium failed it on a
 fresh visit and passed with the font cached. The rerun keeps the failure.
+At `dca6ca4`, the Node host repeated the original pass list exactly
+(2,765/2,808). That includes the font test, which remains sensitive
+to the cache. None of the 60 newly passing border and overflow cases
+are in this selection.
 
 For the tab test, both engines put the square 50 px from the left edge of the text block.
 Puppeteer's Chromium used Liberation
@@ -3430,8 +3439,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `99ab977` the scripted 500-row page took **14.17 ms** and
-**24.46 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `dca6ca4` the scripted 500-row page took **22.06 ms** and
+**24.62 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -3857,13 +3866,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `99ab977` was measured on 2026-12-17.
+Goose Surf `dca6ca4` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`776df40`).
-The median one-minute system load before each task was 20.9 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 14.8 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 19.01 ms | 6.87 ms | 29.45 MiB |
+| Goose Surf | 179 | 60.00 | 20.81 ms | 6.53 ms | 29.99 MiB |
 | Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
 | Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
 
@@ -3899,16 +3908,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `99ab977` includes the engine, native host,
+for each browser. Goose Surf `dca6ca4` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.62 | 280.23 | 272.49 |
-| With libraries linked to the executables | 32.75 | 298.49 | 275.45 |
-| With service libraries too | 104.23 | 298.49 | 275.45 |
+| Browser runtime | 13.65 | 280.23 | 272.49 |
+| With libraries linked to the executables | 32.78 | 298.49 | 275.45 |
+| With service libraries too | 104.27 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

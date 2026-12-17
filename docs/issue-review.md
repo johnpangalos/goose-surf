@@ -638,8 +638,8 @@ matched Chromium, including every screenshot pixel.
 
 ## Border shapes and shadows
 
-For [#56](https://github.com/mewhhaha/goose-surf/issues/56), the same
-build passed all 31 original files and 114 other listed border files
+For [#56](https://github.com/mewhhaha/goose-surf/issues/56), the build at
+`75e0532` passed all 31 original files and 114 other listed border files
 on both hosts. Chromium passed 114/145. The original `border-shape`
 test checks computed values. Seven extra [paint comparisons](css-scope-borders.tsv)
 outside the upstream selection gave a different result. Both Goose
@@ -651,7 +651,107 @@ The [60 corner contours](../test-engine-corners.mjs) stayed inside
 their existing tolerance with 526 pixels differing from Chromium
 by more than 100 in any channel. The separate `boxShadows` test passed
 at blur radii 2, 10, 24 and 48 on both hosts and Chromium. Those
-checks do not cover the three remaining shape failures.
+checks did not cover the three failing images.
+
+### Border shape verification
+
+At `dca6ca4`, native Goose went from **185 to 245 passes in 245 files**
+against `99ab977`. The Node host also passed all 245. The
+[results by file](border-shapes.tsv) count the computed radius check
+once, even though it belongs to two groups.
+
+| Pinned selection | Previous native | Native | Node | Chromium 159 |
+|---|---:|---:|---:|---:|
+| Listed borders including parsing, logical radii and shadow components | 145 | 145 | 145 | 114 |
+| Border shapes including painting, hit testing and animation | 27 | 64 | 64 | 58 |
+| Overflow clip margins | 14 | 37 | 37 | 32 |
+
+The three earlier failures now produce byte-identical test and
+reference PNGs on both hosts. Goose uses the same geometry for pointer
+targeting and painting. A single shape follows the stroke of the first
+applicable logical side. A second shape defines the inner edge. The
+SVG rasterizer handles polygons and paths. These results cover the
+listed combinations. Arbitrary paths with image backgrounds or shadows
+still need separate coverage.
+
+The [live check](../test/shape-paint.mjs) changes the blur from 2 to 12
+to 24 pixels, changes the circle to an inset with four different corner
+radii, then removes the shape. On the old build all four corner probes
+incorrectly hit the child and 2,699 pixels differed by over 100 levels
+in at least one channel on the first frame at 1×. Both updated hosts
+matched all 50 Chromium targets across 1× and 2×. No pixel crossed
+that threshold in the ten comparisons. The largest channel difference
+was 67. The highest frame mean of per-pixel maximum channel differences
+was 3.281 on a 0–255 scale.
+
+The Node host repeated all 2,808 pass and non-pass outcomes from
+`47938b7` in the [main comparison](rendering-comparison.tsv), including
+2,765 passes. The only difference from `5c3abb9` was the cache-sensitive
+canvas font test, which passed here. The 60 additional passes above
+are outside this main comparison. All 326 native feature checks and
+28 layout suites passed. Print held at 177/180 page pairs, with 11/11
+content checks and 337 PDFs validated by qpdf.
+
+### Mask and backdrop verification
+
+For [#57](https://github.com/mewhhaha/goose-surf/issues/57), both hosts
+passed **25/26 original files and 63/64 additional files** at `dca6ca4`.
+Chromium passed 16/26 and 60/64. The [full list](mask-rechecks.tsv)
+retains both Goose failures.
+
+- The original corner change now matches its WPT reference byte for
+  byte. In the [live check](../test/shape-paint.mjs) the change from
+  round to scoop repainted 58,208 pixels on Goose and 58,168 on Chromium.
+  In each browser the result matched an independently loaded page exactly.
+  All [618 retained frames](../test/retained.mjs) matched full redraws,
+  including moving content behind stationary filters. All
+  [23 filter fixtures](../test-engine-filter.mjs) matched Chromium within
+  their existing tolerances.
+- [The parsing test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-masking/parsing/mask-valid.sub.html#L128-L149)
+  omits `mask-border-mode` from its reset list. That accounts for two
+  failed assertions out of 102. Both hosts reset `luminance` to `alpha`
+  for both declarations, as required by [CSS Masking](https://www.w3.org/TR/css-masking-1/#the-mask)
+  and the [companion test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-masking/mask-shorthand-subproperties-reset.html)
+  (14/14). Chromium ran eight assertions in the companion file and
+  did not expose that longhand.
+- [The SVG display test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/svg/painting/reftests/display-none-mask.html)
+  differed from its reference by 80,000 pixels in every browser.
+  Comparing the 800 × 600 captures directly, each Goose host matched
+  Chromium exactly on the test and on the reference. This establishes
+  Chromium parity for the two pages. It leaves the WPT disagreement open.
+
+### Overflow clip margins
+
+For [#55](https://github.com/mewhhaha/goose-surf/issues/55), clipping now
+uses the selected reference box and signed offset for both painting and
+intersection observations. In the multicolumn case both browsers reported
+the same fragment positions. Goose used a single clip across the gutter.
+Clipping each piece independently fixed the comparison. The
+[37 clip margin files](border-shapes.tsv) all pass on both hosts.
+
+The [original selection](display-rechecks.tsv) still reports 41/45 passes
+on each host. Two reference-only pages timed out when run on their own.
+The other two files expect `invert` in outlines and gradients as cursors.
+Chromium failed those same 15 outline and three cursor assertions.
+[All 11 live line-clamp states](../test/line-clamp.mjs) matched Chromium.
+The [382-file clamp selection](line-clamp.tsv) repeated every result
+from `47938b7` on native, with 353 passes. The 29 outstanding cases
+keep this issue open.
+
+To repeat these checks, set up the [pinned suites](../ROADMAP.md#animation-checks)
+and run the following for each TSV. Set `KS_HOST` to the packaged
+`ks-serve` for native checks and leave it unset for the Node WPT host.
+The live check defaults to `out/ks-serve` and also needs `CHROMIUM`.
+
+```sh
+node test/shape-paint.mjs
+for group in border-shapes mask-rechecks display-rechecks; do
+  tail -n +2 "docs/$group.tsv" | cut -f1 | python3 -c \
+    'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > "out/$group.json"
+  TESTS="out/$group.json" RESULTS="out/$group-results.json" VERIFY_MANIFEST=1 \
+    ONCE=1 WORKERS=5 TIMEOUT=31000 node test/wpt-suite.mjs --list
+done
+```
 
 ## Network header views
 
