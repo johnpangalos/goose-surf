@@ -830,6 +830,34 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     }
     es.cnt_mark = mark;
 }
+// A list box reserves a row for each group caption even if its label
+// is absent. The caption inherits the group's font but has its own
+// line height and padding, like the option rows that follow it.
+fn group_caption_style(es: Es&, n: i64, base: i64) -> i64 {
+    // A rebuild can reuse unchanged styles. A restyled group receives
+    // a new index and a full cascade clears this map with the styles.
+    let hit = es.group_caption_styles.get(base);
+    if hit { return hit; }
+    let st = style_new(es, n, base);
+    let at = es.styles[st].values;
+    let z = st_zoom(es, st);
+    es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK);
+    es.cvals[at + X_LINE_HEIGHT] = es.css_init[X_LINE_HEIGHT];
+    es.cvals[at + X_MIN_HEIGHT] = cv_px(s_fs(es, st) * 1.2);
+    es.cvals[at + X_PADDING_LEFT] = cv_px(2.0 * z);
+    es.cvals[at + X_PADDING_RIGHT] = cv_px(2.0 * z);
+    es.cvals[at + X_PADDING_BOTTOM] = cv_px(z);
+    style_fix(es, st, n);
+    es.group_caption_styles.insert(base, st);
+    return st;
+}
+fn group_caption(es: Es&, n: i64, parent: i64, base: i64) {
+    let st = group_caption_style(es, n, base);
+    let row = box_new(es, parent, -1, st, BX_BLOCK);
+    let label = attr_get(es, n, A_LABEL);
+    if label >= 0 { text_box(es, row, -1, st, label); }
+    box_fixup(es, row);
+}
 recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let d = es.nodes[c];
     let st = d.style;
@@ -855,6 +883,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     }
     let permission = d.ns == 0 && permission_control(d.name);
     if disp == W_CONTENTS && pb >= 0 {
+        if is_el(es, c, A_OPTGROUP) && in_select(es, c) { group_caption(es, c, pb, st); }
         if !permission { build_children(es, c, pb, st); }
         return;
     }
@@ -891,17 +920,14 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
         let rs = attr_get(es, c, A_ROWSPAN);
         if rs >= 0 && str_eq_ascii(es, rs, "0") { bx_set_rspan(es, b, 0); }
     }
-    if d.ns == 0 && (d.name == A_OPTION || d.name == A_OPTGROUP) && in_select(es, c) {
+    if is_el(es, c, A_OPTGROUP) && in_select(es, c) {
+        group_caption(es, c, b, st);
+    } else if is_el(es, c, A_OPTION) && in_select(es, c) {
         let label = attr_get(es, c, A_LABEL);
-        if label >= 0 && (d.name == A_OPTGROUP || es.strs[label].len > 0) {
-            var h = b;
-            if d.name == A_OPTGROUP { h = box_new(es, b, -1, st, BX_BLOCK); es.boxes[h].anon = true; bx_set_pl(es, h, 2.0); bx_set_pb(es, h, 2.0); }
-            let t = box_new(es, h, -1, st, BX_TEXT);
-            es.boxes[t].txt = label as i32;
-            es.boxes[t].inl = true;
-            es.boxes[t].anon = true;
-            box_fixup(es, h);
-            if h == b { return; }
+        if label >= 0 && es.strs[label].len > 0 {
+            text_box(es, b, -1, st, label);
+            box_fixup(es, b);
+            return;
         }
     }
     if d.ns == 1 && d.name == A_SVG {

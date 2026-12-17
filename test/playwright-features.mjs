@@ -439,6 +439,21 @@ T.overflowAndListbox = async ({page}) => {
     return [rows.every(e => e.clientWidth === select.clientWidth),
       rows[1].scrollWidth === rows[1].clientWidth, rows[2].scrollWidth > rows[2].clientWidth];
   }), [true, true, true]);
+  // An unrelated reflow can reuse the caption. A font change must
+  // resize it, and an empty label still takes up a row.
+  assert.deepEqual(await page.evaluate(() => {
+    const group = document.querySelector('optgroup');
+    const top = el => el.getBoundingClientRect().top;
+    const caption = () => top(group.firstElementChild) - top(group);
+    group.style.fontSize = '16px';
+    const a = caption();
+    document.querySelector('div').style.height = '9px';
+    const b = caption();
+    group.style.fontSize = '20px';
+    const c = caption();
+    group.removeAttribute('label');
+    return [a, b, c, caption()];
+  }), [20.1875, 20.1875, 25, 25]);
 };
 
 // Seek to distinct positions. The current declaration and values held by

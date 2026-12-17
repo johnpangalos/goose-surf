@@ -4187,6 +4187,7 @@ fn style_update(es: Es&) {
     es.feats_used = false;
     es.feat_of.clear();
     es.caps_st.clear();
+    es.group_caption_styles.clear();
     es.cvals.clear();
     es.cvars.clear();
     es.root_vars = -1;

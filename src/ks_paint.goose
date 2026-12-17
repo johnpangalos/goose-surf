@@ -1209,6 +1209,9 @@ fn native_look(es: Es&, b: i64) -> bool {
     let q = es.boxes[b];
     if q.node < 0 || q.anon || es.nodes[q.node].ns != 0 { return false; }
     let nm = es.nodes[q.node].name;
+    // A list box uses its CSS border, even when the author squares
+    // the default corners. Only the drop-down uses a native face.
+    if nm == A_SELECT && q.kind != BX_REPL { return false; }
     let btn = nm == A_BUTTON || q.kind == BX_REPL && (q.ctl == CT_BUTTON || q.ctl == CT_COLOR);
     if !btn && nm != A_SELECT && !(q.kind == BX_REPL && (q.ctl == CT_TEXT || q.ctl == CT_AREA)) { return false; }
     if s_kw(es, q.st, X_APPEARANCE) == W_NONE { return false; }
@@ -1228,7 +1231,7 @@ fn native_look(es: Es&, b: i64) -> bool {
     }
     if sv(es, q.st, X_BACKGROUND_IMAGE).k == CV_STR { return false; }
     let g = s_color(es, q.st, X_BACKGROUND_COLOR);
-    if btn || nm == A_SELECT && q.kind == BX_REPL { return g / 256 == 0xEFEFEF; }
+    if btn || nm == A_SELECT { return g / 256 == 0xEFEFEF; }
     return g == WHITE || g / 256 == 0xEFEFEF && g % 256 < 255;
 }
 fn draw_native(es: Es&, b: i64, s: const Shape&) {
