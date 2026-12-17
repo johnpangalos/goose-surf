@@ -14,6 +14,13 @@ comparison with Chromium on the pinned Puppeteer selection. The
 [roadmap tracker](https://github.com/mewhhaha/goose-surf/issues/1) lists
 ongoing work. The [issue review](docs/issue-review.md) links the original
 reports to focused reruns, memory measurements and acceptance checks.
+At `c953166`, [Grid Lanes direction checks](docs/issue-review.md#grid-lanes-direction-and-chromium-feature-flags)
+raised both hosts from 577 to **617 of 1,054**. Chromium 159 passed 143
+by default and 1,028 with experimental features enabled. The default
+configuration treats Grid Lanes as block layout.
+[#37](https://github.com/mewhhaha/goose-surf/issues/37) tracks the 437
+remaining files, including 420 that pass with experimental Chromium.
+
 At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
 passed all 386 original files from 18 groups. The print check now covers
 foreground images supplied by CSS `content`.
@@ -1549,7 +1556,7 @@ All four original results still count as failures.
 
 In a separate [Grid Lanes run](docs/issue-review.md#grid-lanes-placement-and-sizing),
 Goose improved from **424 to 564 of 1,054** files at `1ca8b2a`.
-Chromium 159 passed 143. Each browser ran against the WPT assertions
+Chromium 159 passed 143 with its default flags. Each browser ran against the WPT assertions
 and reference pages. The [file list](docs/grid-lanes.tsv) marks the 23
 cases already in the screen run. These figures overlap.
 
@@ -3694,9 +3701,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `6c300d3` the scripted 500-row page took **21.45 ms** and
-**24.63 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **20 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement, the record filter, and WebAssembly decoding. Kitesurf was fastest on WebAssembly validation. See the [complete table](docs/benchmarks.md#chart-data)
+At `c953166` the scripted 500-row page took **17.24 ms** and
+**24.71 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **22 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on the record filter and WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4121,13 +4128,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `6c300d3` was measured on 2026-12-17.
+Goose Surf `c953166` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 16.4 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 7.1 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.49 ms | 4.43 ms | 29.79 MiB |
+| Goose Surf | 179 | 60.08 | 18.17 ms | 4.33 ms | 30.13 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4163,7 +4170,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `6c300d3` includes the engine, native host,
+for each browser. Goose Surf `c953166` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.

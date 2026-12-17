@@ -15,11 +15,12 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 41 issues, including six filed since the initial
-count (#105 through #110). There are 43 open including the roadmap.
+The review closed 42 issues, including six filed since the initial
+count (#105 through #110). There are 42 open including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
+- CSS colors and gradients · [#53](https://github.com/mewhhaha/goose-surf/issues/53#issuecomment-7814320068)
 - CSS image requests · [#54](https://github.com/mewhhaha/goose-surf/issues/54#issuecomment-7813209486)
 - Border shapes and compositing · [#56](https://github.com/mewhhaha/goose-surf/issues/56#issuecomment-7800826240), [#57](https://github.com/mewhhaha/goose-surf/issues/57#issuecomment-7800827461)
 - SVG and canvas · [#60](https://github.com/mewhhaha/goose-surf/issues/60#issuecomment-7799973311), [#61](https://github.com/mewhhaha/goose-surf/issues/61#issuecomment-7799974094)
@@ -1693,6 +1694,64 @@ subtracted the same change from the other side.
 This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
+
+### Grid Lanes direction and Chromium feature flags
+
+[The 1,054-file comparison](grid-lanes.tsv) now keeps two Chromium 159
+columns. The default headless shell computes `display: grid-lanes` as
+`block`. A test can pass if the reference page falls back in the same way.
+The second column uses the same binary with experimental web platform
+features enabled. This flag affects other experimental APIs too. The
+runner labels this configuration separately. Both configurations use
+the same pinned files, assertions and pixel thresholds.
+
+| First attempts | Native at `6c300d3` | Native at `c953166` | Node at `c953166` | Chromium default | Chromium experimental |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reversed alignment | 0/45 | 26/45 | 26/45 | 4/45 | 45/45 |
+| All alignment | 28/142 | 59/142 | 59/142 | 9/142 | 139/142 |
+| All Grid Lanes | 577/1,054 | 617/1,054 | 617/1,054 | 143/1,054 | 1,028/1,054 |
+
+The selections overlap. The original 577 passes held. Both hosts gained
+31 alignment, seven tentative, one overflow and one track sizing file.
+The two browsers with lanes enabled pass 608 files in common. Chromium
+alone passes 420, Goose alone passes nine, and both miss 17.
+
+The old layout chose the axis but ignored the requested direction.
+Track reversal now changes which lane the next automatic item searches
+first. Fill reversal changes the order of the stacked levels before
+sizing. Flow-relative alignment follows the new direction, while explicit
+line numbers keep their meaning. The [live direction check](../test/playwright-features.mjs)
+matched experimental Chromium on ten consecutive changes to the same grid.
+
+[Issue #37](https://github.com/mewhhaha/goose-surf/issues/37) stays open.
+Among the 420 files only experimental Chromium passes, 91 cover subgrids,
+79 are in the alignment directory and 70 cover item placement. A small
+next step is to compare the remaining 19 reversed layouts with their
+references for oversized and spanning items. A larger change would track
+free space per lane instead of assigning entire levels. That could address
+unequal heights and dense placement together, but needs coordinated
+changes to track sizing and subgrid placement. The gain is unmeasured.
+
+Both hosts kept all 718 passes in the separate 729-file Grid selection.
+Both passed 350 feature checks. The 31 layout suites, 618 retained frames
+and 15 native print pairs passed. The separate expected mismatch held.
+Node passed 2,765 of 2,808 screen files. The only change since `6c300d3`
+was a pass in `2d.text.draw.fontface.notinpage.html`, a known
+order-dependent canvas check. We count no new screen gain from that change.
+
+Use the [pinned setup](../ROADMAP.md#animation-checks) with `CHROMIUM` set.
+The default column retains the earlier full run. Its 142 alignment results
+also matched a fresh default run. The two flags are mutually exclusive.
+
+```sh
+tail -n +2 docs/grid-lanes.tsv | cut -f1 | python3 -c \
+  'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/lanes.json
+export TESTS="$PWD/out/lanes.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+KS_HOST= RESULTS=out/lanes-chrome.json node test/wpt-suite.mjs --list --chromium
+KS_HOST= RESULTS=out/lanes-experimental.json SUMMARY=out/lanes-experimental-summary.json \
+  node test/wpt-suite.mjs --list --chromium-experimental
+node test/playwright-features.mjs --chromium-experimental gridLaneReversal
+```
 
 ### Grid Lanes placement and sizing
 
