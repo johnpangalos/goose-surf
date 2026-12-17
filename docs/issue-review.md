@@ -2643,6 +2643,149 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Sizing items in independent lanes
+
+At `fb6dd36`, both hosts passed **14 of 14** explicit placement files, up
+from ten. All four gains also passed in [experimental Chromium](#grid-lanes-direction-and-chromium-feature-flags).
+
+- In a column layout, a label in vertical writing took the height
+  of a taller label in another lane. It measured 246.125px instead of
+  108.890625px. During remeasurement, a direct child with normal
+  alignment now keeps its own natural size. Subgrids still measure
+  against inherited tracks. A `fit-content` item can also stack
+  independently.
+- In a row layout, two items in the same lane divided the space into
+  columns before wrapping. A 200px container with a 20px gap left
+  each item 90px. Using the full available width for each item restores
+  the line breaks and row heights.
+
+In the [direct checks](../test-engine-lane-sizing.mjs), 32 of 32 column
+layouts matched experimental Chromium, up from 22. All 16 row layouts
+matched, up from zero. The [capture table](grid-lanes-sizing.tsv)
+keeps the previous and current results, including the 89 files that
+need the WPT harness or resources and have no direct capture.
+
+Exact cross-browser agreement rose from 246 to **248 of 292** test
+pages and held at 265 of 292 reference pages. Both column cases
+gained exact agreement. The two row references use scripts, so those
+files count in WPT only.
+
+A broader trial applied the full container width to stretched items
+as well. It lost 13 alignment files. Stretched items now use the
+available opening in their stack. Four additional comparisons cover
+dense and normal packing, with and without a gap. All four failed
+in that trial and matched Chromium after the correction.
+
+The largest remaining group is subgrids. Of the 52 outstanding
+files, 27 involve a subgrid. A focused next step is to compare
+inherited and standalone track sizes before and after placement.
+This is a small diagnostic change that could isolate the seven
+standalone and intrinsic sizing differences among the files only
+experimental Chromium passed. It would leave the sizing algorithm
+unchanged. A larger option is to keep separate records for inherited
+tracks and provisional stack levels across both sizing passes.
+That could help several subgrid groups, at the cost of more state
+and a wider regression risk for ordinary Grid. Neither estimate
+represents a measured gain.
+
+Both hosts passed **1,002/1,054** [Grid Lanes files](grid-lanes.tsv)
+at `fb6dd36`. Alongside the four placement gains, two intrinsic sizing
+tests passed. The new build kept all 996 passes from `6e43495`.
+Experimental Chromium and Goose share 987 passes. Experimental
+Chromium alone passes 41, Goose alone passes 15 and both miss 11.
+Use [the host comparison](#comparing-full-wpt-runs) with
+`docs/grid-lanes.tsv::6e43495 native` as the earlier run.
+
+Both hosts kept **720/729** in [Grid](grid-alignment.tsv) and
+**56/56** in [scrolling](grid-scroll.tsv). Node kept the same
+2,768 of 2,808 screen passes as `01e46ec`. The native column and
+fragmentation run matched all 526 previous results, with 393 passes.
+The print checks kept 70/70 CSS Break, 177/180 CSS Page, 19/19
+content checks and 458 PDFs accepted by qpdf. The three page
+disagreements remain in the [print table](print-page-checks.tsv).
+Both hosts passed 356 feature checks each. The 41 layout suites
+and 618 retained frame comparisons passed.
+
+### Grid Lanes auto-fit and scrollable overflow
+
+Two changes recovered eight files in [Grid Lanes](grid-lanes.tsv)
+without losing a pass. The native and Node hosts agreed on every file.
+The two auto-fit tests also appear in the [Grid](grid-alignment.tsv)
+and [screen](rendering-comparison.tsv) selections. Count them once.
+
+| First attempts | Before | `01e46ec` | `6e43495` |
+| --- | ---: | ---: | ---: |
+| Grid Lanes | 988/1,054 | 990/1,054 | 996/1,054 |
+| Grid Lanes overflow | 16/22 | 16/22 | 22/22 |
+| Grid alignment, positioning and track declarations | 718/729 | 720/729 | 720/729 |
+
+With one automatically placed item in `repeat(auto-fit, 10px 10px)`
+at 120px, Goose collapsed eleven tracks. Experimental Chromium collapsed
+five. Goose now uses the repetition count to limit which tracks can
+collapse before automatic placement, then keeps that same range for
+final sizing. With only definite placements it checks every track.
+The computed track lists, item rectangles and screenshots matched
+experimental Chromium in **108/108** cases, up from 78.
+
+A 100px scroller with three 40px tracks and a 30px item in the last
+track reported a 110px scroll extent. It now includes the full 120px
+track list. Reversing the tracks moves the overflow to the opposite
+edge. A clipped axis can share that origin without accepting scroll
+commands. Checking only the screenshots missed an error in the
+computed overflow value and allowed scroll range in an early experiment.
+
+The [direct comparison](../test-engine-lane-sizing.mjs) now checks
+computed overflow, both ends of each scroll range, item positions
+and pixels. Matches rose from **131 to 224 of 224**. Run it with
+the pinned Chromium shell and the built runtime. The script enables
+experimental web platform features for Chromium.
+
+```sh
+node test-engine-lane-sizing.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+Use the [Grid Lanes commands](#grid-lanes-direction-and-chromium-feature-flags)
+for the full selection. In the saved Chromium runs, default Chromium
+passed 143 files and experimental Chromium passed 1,028. The latter
+shared 981 passes with Goose. Among the 58 files still open under
+[#37](https://github.com/mewhhaha/goose-surf/issues/37), 47 passed in
+experimental Chromium and 11 failed in both. Goose alone passed 15.
+
+We reran both intrinsic auto-repeat cases and all 22 overflow files
+with experimental Chromium 159. It passed both auto-repeat files and
+20 overflow files. Its own test and reference pages differed on three
+of 480,000 pixels in `grid-lanes-overflow-reverse-001.tentative.html`
+and two in `grid-lanes-overflow-reverse-005.tentative.html`. The WPT
+threshold was zero. Both Goose hosts passed those files.
+
+### Vertical Grid scrolling
+
+The [additional Grid checks](grid-scroll.tsv) cover 56 files outside
+Grid Lanes, including empty tracks, scrollbars, direction changes and
+oversized items. Both Goose hosts passed 55 at `6e43495`. Chromium 159
+passed 56. The remaining [test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-grid/grid-overflow-001.html)
+uses a 140px by 120px grid and 10px padding. The two horizontal examples
+scrolled correctly. In the eight vertical and sideways examples, Goose
+reported 130px by 140px of scrollable area instead of 140px by 160px.
+
+At `9f48f40`, scroll calculations map the logical track dimensions and
+reversal flags to the physical axes before applying padding. Both Goose
+hosts passed all 56 files. The [direct checks](../test-engine-lane-sizing.mjs)
+matched Chromium on **96 of 96** vertical and sideways layouts, up
+from zero. The initial screenshots already matched in all 96. Measuring
+the scroll ranges exposed the differences.
+
+To repeat the 56-file check, use the [pinned WPT setup](../ROADMAP.md#animation-checks)
+and a native build in `out/`. The selection overlaps the 729-file group.
+
+```sh
+tail -n +2 docs/grid-scroll.tsv | cut -f1 | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/grid-scroll.json
+export TESTS="$PWD/out/grid-scroll.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+WPT_LOOPBACK_SITES=1 KS_HOST="$PWD/out/ks-serve" RESULTS=out/grid-scroll-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/grid-scroll-node.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/grid-scroll-chromium.json node test/wpt-suite.mjs --list --chromium
+```
+
 ### Text advances across inline boundaries
 
 At [`2a8b8ee`](https://github.com/mewhhaha/goose-surf/commit/2a8b8ee), all **1,209 rectangles**
@@ -3204,9 +3347,15 @@ status, even if the total improved. Reference passes come from running
 Chromium against the same WPT assertions and reference pages. The tool
 reports both directions of disagreement separately from shared misses.
 
+When checking a native build against the Node host, add
+`--peer out/node.json`. This compares each Node status with the new
+native status, including differences between failures and timeouts.
+Any disagreement sets a nonzero exit status. With `--out`, the tool
+writes the affected paths to `host_differences.json` for a focused rerun.
+
 ```sh
 python3 tools/compare-wpt.py out/before.json out/after.json \
-  --reference out/chromium.json --out out/changes
+  --peer out/node.json --reference out/chromium.json --out out/changes
 ```
 
 The output directory contains JSON path lists. Use
