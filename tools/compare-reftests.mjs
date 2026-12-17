@@ -1,5 +1,5 @@
 // Diagnostic for self-contained, static HTML or XHTML from a trusted WPT checkout.
-// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
+// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--fragments] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
 // PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
 // Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
 import assert from 'node:assert/strict';
@@ -10,12 +10,13 @@ import { capturePairs, pixelDiff } from './compare-layout.mjs';
 
 const [file, ...flags] = process.argv.slice(4);
 const ranges = flags.includes('--text-ranges');
+const fragments = flags.includes('--fragments');
 const experimental = flags.includes('--chromium-experimental');
 const wptClient = flags.includes('--wpt-client');
 const fixed = flags.find(f=>f.startsWith('--fixed-font='))?.slice('--fixed-font='.length);
 assert(file && (fixed === undefined || (fixed && wptClient)) &&
-  flags.length === Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
-  'Expected PATHS.json [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
+  flags.length === Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
+  'Expected PATHS.json [--fragments] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
 const root = resolve(process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'));
 const paths = JSON.parse(await readFile(file, 'utf8'));
 assert(Array.isArray(paths) && paths.length);
@@ -23,7 +24,9 @@ const viewport = {width:800, height:600};
 const selector = process.env.BOX_SELECTOR || 'body *';
 const boxes = `Array.from(document.querySelectorAll(${JSON.stringify(selector)}), el => {
   const r = el.getBoundingClientRect();
-  return {tag:el.localName,id:el.id,rect:[r.x,r.y,r.width,r.height]};
+  const box = {tag:el.localName,id:el.id,rect:[r.x,r.y,r.width,r.height]};
+  ${fragments ? 'box.fragments = Array.from(el.getClientRects(), f => [f.x,f.y,f.width,f.height]);' : ''}
+  return box;
 })`;
 // Element bounds alone can hide a line that moved to another column.
 // Append text fragments in document order without wrapping the text or
@@ -112,15 +115,34 @@ for (const name of paths) {
   pages.push([name,html,isXML(url)],[name,reference,isXML(ref)]);
 }
 
+const edges = ([x,y,w,h]) => [x,y,x+w,y+h].map(Math.round);
+
+// Keep fragments grouped by element. An extra column in one box must
+// not offset the comparison of every element that follows it.
+function compareFragments(got,want) {
+  let firstFragment = null;
+  for (let i=0; i<Math.max(got.length,want.length); i++) {
+    const a=got[i]?.fragments ?? [], b=want[i]?.fragments ?? [];
+    for (let j=0; j<Math.max(a.length,b.length); j++) {
+      if (JSON.stringify(a[j]) === JSON.stringify(b[j])) continue;
+      const delta = {index:i,fragment:j,goose:a[j] ?? null,chromium:b[j] ?? null};
+      firstFragment ??= delta;
+      if (!a[j] || !b[j] || JSON.stringify(edges(a[j])) !== JSON.stringify(edges(b[j]))) {
+        return {firstFragment, firstRoundedFragment:delta};
+      }
+    }
+  }
+  return {firstFragment, firstRoundedFragment:null};
+}
+
 function compare(page) {
   const {got,want} = page;
   // Keep the exact first difference. Also locate the first change in
   // rounded edges so a 1/64 px width change doesn't hide a shifted sibling.
-  const edges = ([x,y,w,h]) => [x,y,x+w,y+h].map(Math.round);
   let firstBox = null, firstRoundedBox = null;
   for (let i=0; i<Math.max(got.length,want.length); i++) {
     const a=got[i], b=want[i];
-    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    if (a && b && a.tag === b.tag && a.id === b.id && JSON.stringify(a.rect) === JSON.stringify(b.rect)) continue;
     const delta = {index:i,goose:a ?? null,chromium:b ?? null};
     firstBox ??= delta;
     if (!a || !b || a.tag !== b.tag || a.id !== b.id ||
@@ -132,6 +154,7 @@ function compare(page) {
   return {
     ...pixelDiff(page.actual,page.expected,viewport.width),
     firstBox, firstRoundedBox,
+    ...(fragments ? compareFragments(got,want) : {}),
     goose:got, chromium:want,
   };
 }
@@ -151,4 +174,4 @@ const rows = Object.values(results);
 const ran = rows.filter(r=>!r.skip);
 console.error(`${ran.length} compared, ${rows.length-ran.length} skipped, ` +
   `${ran.filter(r=>r.ref.differentPixels).length} references render differently across browsers`);
-console.log(JSON.stringify({experimental,fixed,ranges,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
+console.log(JSON.stringify({experimental,fixed,ranges,fragments,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
