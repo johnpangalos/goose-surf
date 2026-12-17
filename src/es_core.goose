@@ -655,7 +655,7 @@ struct LBox {
     out: u8 = 0,              // 0 in flow, 1 float left, 2 float right, 3 absolute, 4 fixed
     ctl: u8 = 0,              // form control or replaced element kind
     known: u8 = 0,            // 1 a height known before its contents, 2 not
-    ruby: u8 = 0,             // 1 a base and what's written above it, 2 the base, 3 that text
+    ruby: u8 = 0,             // 1 a base and what's written above it, 2 the base, 3 that text, 4 anonymous ruby
     back: u8 = 0,             // what it scrolls to is before its start: 1 to the left, 2 above
     lettered: bool = false,   // has a ::first-letter
     anon: bool = false,       // no style of its own; st supplies inherited values

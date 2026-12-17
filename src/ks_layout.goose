@@ -3065,8 +3065,10 @@ fn justify_gaps(es: Es&, start: i64, end: i64, add: f64, ruby: bool) -> i64 {
             prev = j;
         } else {
             if justify_space(es, it) {
-                count += 1;
-                if add > 0.0 { es.items[j].w += add; }
+                // In ruby a word space can expand on both sides.
+                let weight: i64 = if ruby { 2 } else { 1 };
+                count += weight;
+                if add > 0.0 { es.items[j].w += add * (weight as f64); }
             }
             prev = -1;
         }
@@ -4472,9 +4474,15 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             reserved = mw;
         }
         var between = false;
+        var around = false;
         if lay_has_ruby && es.boxes[b].ruby >= 2 && r - l > lw + reserved {
-            let ra = kept_of(es, st, "ruby-align", "", "", true);
-            between = ra >= 0 && str_eq_ascii(es, ra, "space-between");
+            let ra = ruby_alignment(es, b);
+            around = ra >= 0 && str_eq_ascii(es, ra, "space-around");
+            // Distribute a spanning CJK reading over its base by default.
+            if ra < 0 && ruby_rtc(es, b) && es.boxes[b].first >= 0 {
+                around = is_cjk(box_edge(es, es.boxes[b].first, false));
+            }
+            between = around || (ra >= 0 && str_eq_ascii(es, ra, "space-between"));
         }
         if between || (align == W_JUSTIFY && (!last_line || last_align == W_JUSTIFY) && r - l > lw + reserved) {
             // Stretching spaces before a preserved tab would move its stop.
@@ -4482,8 +4490,13 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in p..e { if es.items[j].tab > 0.0 { start = min(j + 1, justify_end); } }
             let gaps = justify_gaps(es, start, justify_end, 0.0, between);
             if gaps > 0 {
-                justify_gaps(es, start, justify_end, (r - l - reserved - lw) / (gaps as f64), between);
-                lw = r - l - reserved;
+                // Each word space represents two opportunities, one
+                // on each side. Leave half a share at both outer edges.
+                let extra = r - l - reserved - lw;
+                let edge = if around { extra / ((gaps as f64) + 1.0) } else { 0.0 };
+                justify_gaps(es, start, justify_end, (extra - edge) / (gaps as f64), between);
+                lw = r - l - reserved - edge;
+                if around { align = W_CENTER; }
             } else {
                 align = if between { W_CENTER } else { justify_fallback(es, st, rtl) };
             }

@@ -179,7 +179,7 @@ fn ruby_column(es: Es&, b: i64, first: i32, stop: i32) -> i64 {
     if ruby_has_tab(es, base) { es.b_ext[bx_ext_at(es, base)].ruby_tabs = true; }
     return col;
 }
-fn ruby_annotate(es: Es&, col: i64, t: i64, implicit: bool) {
+fn ruby_annotate(es: Es&, col: i64, t: i64) {
     let base = es.boxes[col].first;
     if es.boxes[t].kind == BX_INLINE {
         es.boxes[t].kind = BX_BLOCK as u8;
@@ -189,20 +189,9 @@ fn ruby_annotate(es: Es&, col: i64, t: i64, implicit: bool) {
         es.boxes[t].first = -1;
         es.boxes[t].last = -1;
     }
-    // A standalone base container followed by a bare annotation
-    // generates a matching anonymous text container around that level.
-    let first = es.boxes[base].first;
-    if implicit && first >= 0 && s_kw(es, es.boxes[first].st, X_DISPLAY) == W_RUBY_BASE_CONTAINER && !ruby_rtc(es, t) {
-        let rtc = box_new(es, col, -1, es.boxes[col].st, BX_BLOCK);
-        es.boxes[rtc].anon = true;
-        es.boxes[rtc].ifc = true;
-        es.boxes[rtc].ruby = 3;
-        box_append(es, rtc, t);
-    } else {
-        es.boxes[t].inl = false;
-        es.boxes[t].ruby = 3;
-        box_append(es, col, t);
-    }
+    es.boxes[t].inl = false;
+    es.boxes[t].ruby = 3;
+    box_append(es, col, t);
 }
 // A collapsible gap separates pairs, but never consumes the next
 // base or annotation. A gap on just one level gets an empty partner.
@@ -223,10 +212,15 @@ fn ruby_gap(es: Es&, b: i64, base: i32, end: i32, text: i32, stop: i32) {
 }
 // A whitespace-only level between two pairs still has one advance.
 // The ordinary single-line intrinsic measurement trims both ends.
-fn ruby_gap_width(es: Es&, b: i64) -> f64 {
+fn ruby_gap_text(es: const Es&, b: i64) -> i32 {
     var c = es.boxes[b].first;
     while c >= 0 && es.boxes[c].next < 0 && es.boxes[c].kind == BX_INLINE { c = es.boxes[c].first; }
-    if c < 0 || !blank_text(es, c) || ruby_skip_gap(es, c) >= 0 { return 0.0; }
+    if c < 0 || !blank_text(es, c) || ruby_skip_gap(es, c) >= 0 { return -1; }
+    return c;
+}
+fn ruby_gap_width(es: Es&, b: i64) -> f64 {
+    let c = ruby_gap_text(es, b);
+    if c < 0 { return 0.0; }
     let st = es.boxes[c].st;
     return metric_advance(es, style_face(es, st), 32, font_size(s_fs(es, st))) +
         s_len(es, st, X_LETTER_SPACING, 0.0) + s_len(es, st, X_WORD_SPACING, 0.0);
@@ -234,92 +228,220 @@ fn ruby_gap_width(es: Es&, b: i64) -> f64 {
 fn ruby_single_text(es: const Es&, t: i32) -> bool {
     return t >= 0 && ruby_text(es, t) && !ruby_rtc(es, t);
 }
-// [start, end) contains explicit bases and their intervening gaps.
-// Ordinary inline content after the last base forms one more base.
-// Save both successor links before box_append re-parents each pair.
-fn ruby_pair_bases(es: Es&, b: i64, start: i32, end: i32, stop: i32, implicit: bool) -> i32 {
+// An explicit base occupies one cell. A run of ordinary inline content
+// occupies another cell, including whitespace up to the next base.
+// Keep both successor links before reparenting a pair.
+fn ruby_pair_bases(es: Es&, b: i64, start: i32, end: i32, text: i32, stop: i32) -> i32 {
     var c = start;
-    var t = stop;
-    let tail = ruby_skip_gap(es, end) != stop;
-    while c != end {
-        let nx = es.boxes[c].next;
-        let nb = if nx == end { end } else { ruby_skip_gap(es, nx) };
-        if !ruby_single_text(es, t) {
-            while c != nb { let n = es.boxes[c].next; box_append(es, b, c); c = n; }
-            continue;
+    var t = text;
+    while c != end && t != stop {
+        var nx = es.boxes[c].next;
+        if !ruby_base_part(es, c) {
+            while nx != end && !ruby_base_part(es, nx) { nx = es.boxes[nx].next; }
         }
         let after = es.boxes[t].next;
-        ruby_annotate(es, ruby_column(es, b, c, nx), t, implicit);
+        ruby_annotate(es, ruby_column(es, b, c, nx), t);
+        c = nx;
         t = after;
-        if nx != end {
-            let nt = ruby_skip_gap(es, t);
-            if ruby_single_text(es, nt) { t = nt; }
-            if nx != nb || t != after { ruby_gap(es, b, nx, nb, after, t); }
+        if c != end && t != stop {
+            let nb = ruby_skip_gap(es, c);
+            if nb != end && ruby_base_part(es, nb) { c = nb; }
+            t = ruby_skip_gap(es, t);
+            if nx != c || after != t { ruby_gap(es, b, nx, c, after, t); }
         }
-        c = nb;
     }
-    if tail {
-        if ruby_single_text(es, t) {
-            let next = es.boxes[t].next;
-            ruby_annotate(es, ruby_column(es, b, end, stop), t, false);
-            return next;
-        }
-        while c != stop { let nx = es.boxes[c].next; box_append(es, b, c); c = nx; }
-    }
+    ruby_move(es, b, c, end);
     return t;
 }
-// Pair an explicit run of bases with the following run of annotations.
-// Walk each list once. Remaining unannotated bases stay in normal flow.
-fn ruby_fixup(es: Es&, b: i64, implicit: bool) {
+// A container starts a new level even when the previous sibling was
+// the same kind of container. Bare bases and texts share a level.
+fn ruby_rbc(es: const Es&, c: i64) -> bool {
+    return ruby_base_part(es, c) && s_kw(es, es.boxes[c].st, X_DISPLAY) == W_RUBY_BASE_CONTAINER;
+}
+fn ruby_move(es: Es&, parent: i64, first: i32, stop: i32) {
+    var c = first;
+    while c != stop { let n = es.boxes[c].next; box_append(es, parent, c); c = n; }
+}
+// Split a level into box fragments, retaining the container for
+// painting, positioning and client rects on every participating cell.
+fn ruby_piece(es: Es&, prev: i64, item: i32) -> i32 {
+    let box = es.boxes[prev];
+    let piece = box_new(es, -1, box.node, box.st, box.kind);
+    es.boxes[piece].inl = true;
+    es.boxes[piece].ifc = box.ifc;
+    bx_set_part(es, prev, piece);
+    box_append(es, piece, item);
+    return piece as i32;
+}
+fn ruby_pair_levels(es: Es&, b: i64, base: i32, level: i32) -> bool {
+    var c = es.boxes[base].first;
+    var t = es.boxes[level].first;
+    if c < 0 || es.boxes[c].next < 0 || t < 0 { return false; }
+    var i = c;
+    while i >= 0 {
+        if !ruby_base_part(es, i) || ruby_rbc(es, i) { return false; }
+        i = es.boxes[i].next;
+    }
+    i = t;
+    while i >= 0 {
+        if !ruby_single_text(es, i) { return false; }
+        i = es.boxes[i].next;
+    }
+    var a = base;
+    var z = level;
+    var first = true;
+    while c >= 0 && t >= 0 {
+        let nx = es.boxes[c].next;
+        let nt = es.boxes[t].next;
+        if first {
+            first = false;
+            es.boxes[a].last = c;
+            es.boxes[z].last = t;
+            es.boxes[c].next = -1;
+            es.boxes[t].next = -1;
+        } else {
+            a = ruby_piece(es, a, c);
+            z = ruby_piece(es, z, t);
+        }
+        es.boxes[a].next = -1;
+        ruby_annotate(es, ruby_column(es, b, a, -1), z);
+        c = nx;
+        t = nt;
+    }
+    if c >= 0 {
+        let nx = es.boxes[c].next;
+        a = ruby_piece(es, a, c);
+        ruby_move(es, a, nx, -1);
+        box_append(es, b, a);
+    }
+    if t >= 0 {
+        let nt = es.boxes[t].next;
+        z = ruby_piece(es, z, t);
+        ruby_move(es, z, nt, -1);
+        ruby_annotate(es, ruby_column(es, b, -1, -1), z);
+    }
+    return true;
+}
+// A base level followed by one or more annotation levels. Keep a
+// single text container for each run of bare annotations between RTCs.
+recursive fn ruby_segment(es: Es&, b: i64, start: i32, end: i32, text: i32, stop: i32) {
+    if text == stop { ruby_move(es, b, start, end); return; }
+    if start != end && ruby_rbc(es, start) && ruby_rtc(es, text) && es.boxes[text].next == stop &&
+        ruby_pair_levels(es, b, start, text) { return; }
+    var t = text;
+    var multi = false;
+    while t != stop {
+        if ruby_rtc(es, t) { multi = true; break; }
+        t = es.boxes[t].next;
+    }
+    // Inline content directly inside RTC spans its whole base level.
+    // Only explicit ruby-text children participate in cell pairing.
+    let child = es.boxes[text].first;
+    let one_cell = multi && es.boxes[text].next == stop && ruby_single_text(es, child) && es.boxes[child].next < 0;
+    if start != end && (!multi || (one_cell && !ruby_rbc(es, start))) {
+        var c = start;
+        while c != end && !ruby_base_part(es, c) { c = es.boxes[c].next; }
+        if c != end {
+            let rest = ruby_pair_bases(es, b, start, end, text, stop);
+            if rest != stop {
+                let extra = ruby_skip_gap(es, rest);
+                ruby_segment(es, b, extra, extra, extra, stop);
+            }
+            return;
+        }
+    }
+    let col = ruby_column(es, b, start, end);
+    t = text;
+    while t != stop {
+        let nx = es.boxes[t].next;
+        if ruby_rtc(es, t) || (!multi && nx == stop) {
+            ruby_annotate(es, col, t);
+            t = nx;
+        } else {
+            let level = box_new(es, col, -1, es.boxes[b].st, BX_BLOCK);
+            es.boxes[level].anon = true;
+            es.boxes[level].ifc = true;
+            es.boxes[level].ruby = 3;
+            while t != stop && ruby_single_text(es, t) {
+                let after = es.boxes[t].next;
+                es.boxes[t].inl = true;
+                if es.boxes[t].kind == BX_INLINE { es.boxes[t].kind = BX_BLOCK as u8; es.boxes[t].ifc = true; }
+                box_append(es, level, t);
+                t = after;
+                if t != stop { t = ruby_skip_gap(es, t); }
+            }
+        }
+        if t != stop { t = ruby_skip_gap(es, t); }
+    }
+}
+recursive fn ruby_fixup(es: Es&, b: i64, implicit: bool) {
     var c = es.boxes[b].first;
     while c >= 0 && !ruby_text(es, c) { c = es.boxes[c].next; }
     if c < 0 { return; }
     c = es.boxes[b].first;
     es.boxes[b].first = -1;
     es.boxes[b].last = -1;
+    if !implicit { c = ruby_skip_gap(es, c); }
     while c >= 0 {
-        var t = if implicit { c } else { ruby_skip_gap(es, c) };
-        if t >= 0 && ruby_base_part(es, t) {
-            let start = t;
-            var end = t;
-            while t >= 0 && ruby_base_part(es, t) {
-                end = es.boxes[t].next;
-                t = ruby_skip_gap(es, end);
-            }
-            // Outside ruby, ordinary inline content ends the implicit run.
-            if !implicit { while t >= 0 && !ruby_text(es, t) { t = es.boxes[t].next; } }
-            if ruby_single_text(es, t) {
-                c = ruby_pair_bases(es, b, start, end, t, implicit);
+        let first = c;
+        if implicit {
+            if !ruby_base_part(es, c) && !ruby_text(es, c) {
+                c = es.boxes[c].next;
+                box_append(es, b, first);
                 continue;
             }
-        }
-        if implicit {
-            if c == t { t = es.boxes[c].next; }
-            while c != t { let n = es.boxes[c].next; box_append(es, b, c); c = n; }
+            // Only whitespace between internal ruby boxes belongs to
+            // the anonymous ruby. Leave surrounding spaces on the line.
+            var stop = c;
+            while c >= 0 && (ruby_base_part(es, c) || ruby_text(es, c)) {
+                stop = es.boxes[c].next;
+                c = ruby_skip_gap(es, stop);
+            }
+            let run = box_new(es, b, -1, es.boxes[b].st, BX_INLINE);
+            es.boxes[run].anon = true;
+            es.boxes[run].inl = true;
+            es.boxes[run].ruby = 4;
+            ruby_move(es, run, first, stop);
+            ruby_fixup(es, run, false);
+            c = stop;
             continue;
         }
-        while t >= 0 && !ruby_text(es, t) { t = es.boxes[t].next; }
-        if t < 0 {
-            while c >= 0 { let n = es.boxes[c].next; box_append(es, b, c); c = n; }
-            return;
-        }
-        let col = ruby_column(es, b, c, t);
-        c = t;
-        if ruby_rtc(es, t) {
-            while c >= 0 && (ruby_rtc(es, c) || blank_text(es, c)) {
-                let n = es.boxes[c].next;
-                if ruby_rtc(es, c) { ruby_annotate(es, col, c, false); }
-                c = n;
-            }
+        var end = c;
+        if ruby_rbc(es, c) {
+            end = es.boxes[c].next;
+            c = ruby_skip_gap(es, end);
         } else {
-            c = es.boxes[t].next;
-            ruby_annotate(es, col, t, false);
+            while c >= 0 && !ruby_text(es, c) && !ruby_rbc(es, c) {
+                end = es.boxes[c].next;
+                c = ruby_skip_gap(es, end);
+            }
+        }
+        let text = c;
+        var stop = text;
+        while c >= 0 && ruby_text(es, c) {
+            stop = es.boxes[c].next;
+            c = ruby_skip_gap(es, stop);
+        }
+        let gap = if text == stop { end } else { stop };
+        ruby_segment(es, b, first, end, text, stop);
+        if gap != c && c >= 0 {
+            if ruby_base_part(es, c) { ruby_move(es, b, gap, c); }
+            else { c = gap; }
         }
     }
 }
+// A single explicit base can override the alignment of the column.
+fn ruby_alignment(es: Es&, b: i64) -> i64 {
+    let c = es.boxes[b].first;
+    var st = es.boxes[b].st;
+    if es.boxes[b].ruby == 2 && c >= 0 && es.boxes[c].next < 0 && ruby_base_part(es, c) {
+        st = es.boxes[c].st;
+    }
+    return kept_of(es, st, "ruby-align", "", "", true);
+}
 fn ruby_centres(es: Es&, b: i64) -> bool {
     if es.boxes[b].ruby != 3 { return false; }
-    let a = kept_of(es, es.boxes[b].st, "ruby-align", "", "", true);
+    let a = ruby_alignment(es, b);
     return a < 0 || !str_eq_ascii(es, a, "start");
 }
 // A ruby base can take several lines. Preserve each line's extent and
@@ -614,8 +736,8 @@ fn ruby_central(es: Es&, b: i64) -> bool {
 recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     let base = es.boxes[b].first;
     let lo, hi = intrinsic(es, base);
-    let al = kept_of(es, es.boxes[b].st, "ruby-align", "", "", true);
-    let bw = if al >= 0 && str_eq_ascii(es, al, "space-between") { w } else { min(w, hi) };
+    let al = ruby_alignment(es, base);
+    let bw = if al >= 0 && (str_eq_ascii(es, al, "space-between") || str_eq_ascii(es, al, "space-around")) { w } else { min(w, hi) };
     lay(es, base, bw, -1.0, -1.0);
     var at = 0.0;
     if al < 0 || !str_eq_ascii(es, al, "start") { at = (w - bw) / 2.0; }
@@ -682,6 +804,12 @@ fn ruby_before(es: const Es&, t: const LBox&) -> f64 {
 fn ruby_after(es: const Es&, t: const LBox&) -> f64 {
     return lb_mb(es, t) + lb_bb(es, t) + lb_pb(es, t);
 }
+// A single ruby text supplies the font metrics for its row.
+fn ruby_text_style(es: const Es&, t: i64) -> i32 {
+    let c = es.boxes[t].first;
+    if (ruby_rtc(es, t) || es.boxes[t].anon) && c >= 0 && es.boxes[c].next < 0 && ruby_single_text(es, c) { return es.boxes[c].st; }
+    return es.boxes[t].st;
+}
 // Position the annotations after line breaking, once the level is known.
 fn ruby_position(es: Es&, b: i64, host: i64, central: bool, up: f64, down: f64) {
     let base = es.boxes[b].first;
@@ -696,7 +824,7 @@ fn ruby_position(es: Es&, b: i64, host: i64, central: bool, up: f64, down: f64) 
     while t >= 0 {
         let under = ruby_side(es, host, t, idx, prev_under);
         prev_under = under;
-        let tst = es.boxes[t].st;
+        let tst = ruby_text_style(es, t);
         let tface = style_face(es, tst);
         let tf = s_fs(es, tst);
         let tup = if central { tf / 2.0 } else { tf * es.faces[tface].em };
@@ -812,7 +940,13 @@ recursive fn ruby_hangs(es: Es&, mark: i64, measure: bool) {
         let t = es.boxes[b].last;
         let _l0, bw = intrinsic(es, es.boxes[b].first);
         let _l1, tw = intrinsic(es, t);
-        if tw <= bw { continue; }
+        // A missing base reserves up to one space of the advance.
+        // Only the excess can overhang the surrounding text.
+        var reserved = bw;
+        if bw == 0.0 && !spaces {
+            reserved = metric_advance(es, style_face(es, st), 0xA0, font_size(s_fs(es, st)));
+        }
+        if tw <= reserved { continue; }
         var left = 0.0;
         var right = 0.0;
         if spaces {
@@ -828,7 +962,7 @@ recursive fn ruby_hangs(es: Es&, mark: i64, measure: bool) {
             used = right;
             if is_rtl(es, b) { let tmp = left; left = right; right = tmp; }
         } else {
-            let hang = min((tw - bw) / 2.0, s_fs(es, es.boxes[t].st) / 2.0);
+            let hang = min((tw - reserved) / 2.0, s_fs(es, es.boxes[t].st) / 2.0);
             left = min(hang, ruby_slack(es, mark, i, -1) / 2.0);
             right = min(hang, ruby_slack(es, mark, i, 1) / 2.0);
         }
@@ -947,7 +1081,9 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         // Paired columns share first-line space regardless of whether
         // their base boxes came from markup or anonymous box fixup.
         let tail = es.boxes[x.parent].last;
-        let allow = if tail >= 0 && es.boxes[tail].ruby != 1 && ruby_in(es, x.parent) { 0.0 } else { room };
+        let partial = tail >= 0 && es.boxes[tail].ruby != 1 &&
+            (ruby_in(es, x.parent) || es.boxes[x.parent].ruby == 4) && ruby_gap_text(es, tail) < 0;
+        let allow = if partial { 0.0 } else { room };
         // Include the inner annotation even if the outer one is
         // placed on the other side of the base.
         let ex = es.boxes[x.first].ext;
@@ -962,8 +1098,9 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
             continue;
         }
         // as far as its em
-        let face = style_face(es, t.st);
-        let fs = s_fs(es, t.st);
+        let ts = ruby_text_style(es, x.last);
+        let face = style_face(es, ts);
+        let fs = s_fs(es, ts);
         let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
         if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup - ruby_before(es, t) + allow); }
         else { under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup + ruby_after(es, t)); }
