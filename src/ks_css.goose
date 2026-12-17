@@ -181,7 +181,8 @@ fn css_init(es: Es&) {
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
-    for w in [atom(es, "text-box-trim"), atom(es, "page-break-before"), atom(es, "page-break-after"), atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
+    es.keep_bits.insert(atom(es, "text-box-trim"), 5);
+    for w in [atom(es, "page-break-before"), atom(es, "page-break-after"), atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
     var i: i64 = 0;
     let t = CSS_PROPS;
     var id: i64 = 0;
@@ -1027,6 +1028,67 @@ fn css_image_sources(es: Es&, first: i64, pos: i64, base: i64) {
         }
     }
 }
+fn css_has_keyword(es: const Es&, s: i64, w: const u8[:]) -> bool {
+    if s < 0 { return false; }
+    let x = es.strs[s];
+    var i = x.start;
+    let end = x.start + x.len;
+    while i < end {
+        while i < end && is_css_space(es.units[i] as i64) { i += 1; }
+        let lo = i;
+        while i < end && !is_css_space(es.units[i] as i64) { i += 1; }
+        if i - lo == w.len {
+            var ok = true;
+            for k in w.len { if ascii_lower(es.units[lo + k] as i64) != w[k] as i64 { ok = false; break; } }
+            if ok { return true; }
+        }
+    }
+    return false;
+}
+// Expand text-box here so each longhand participates in the cascade.
+// The trim keyword may come before or after a contiguous edge pair.
+fn css_text_box(es: Es&, m: i64, n: i64, imp: bool) {
+    if n > 3 { return; }
+    var trim = atom(es, "trim-both");
+    var edge = W_AUTO;
+    let t = es.vt[m];
+    if n == 1 && css_wide(es, t) { trim = t.s; edge = t.s; }
+    else if n == 1 && t.t == VT_IDENT && t.s == W_NORMAL { trim = W_NONE; }
+    else {
+        var lo = m;
+        var hi = m + n;
+        for i in m..hi {
+            let w = es.vt[i].s;
+            if es.vt[i].t != VT_IDENT { return; }
+            if w == W_NONE || str_eq_ascii(es, w, "trim-start") || str_eq_ascii(es, w, "trim-end") || str_eq_ascii(es, w, "trim-both") {
+                if i == m { lo += 1; }
+                else if i == m + n - 1 { hi -= 1; }
+                else { return; }
+                trim = w;
+                break;
+            }
+        }
+        if hi - lo > 2 { return; }
+        if lo < hi {
+            let x = es.vt[lo];
+            if x.t != VT_IDENT { return; }
+            edge = x.s;
+            if !str_eq_ascii(es, edge, "text") && !str_eq_ascii(es, edge, "cap") && !str_eq_ascii(es, edge, "ex") &&
+               !str_eq_ascii(es, edge, "ideographic") && !str_eq_ascii(es, edge, "ideographic-ink") &&
+               !(hi - lo == 1 && (edge == W_AUTO || str_eq_ascii(es, edge, "alphabetic"))) { return; }
+            if hi - lo == 2 {
+                let y = es.vt[lo + 1];
+                if y.t != VT_IDENT || (!str_eq_ascii(es, y.s, "text") && !str_eq_ascii(es, y.s, "alphabetic") &&
+                   !str_eq_ascii(es, y.s, "ideographic") && !str_eq_ascii(es, y.s, "ideographic-ink")) { return; }
+                edge = concat_units(es, concat_units(es, edge, atom(es, " ")), y.s);
+            }
+        }
+    }
+    for value, i in [trim, edge] {
+        let name = if i == 0 { atom(es, "text-box-trim") } else { atom(es, "text-box-edge") };
+        es.decls.push(CssDecl { prop: -4, name: name as i32, v: CVal { k: CV_STR, s: value as i32 }, imp: imp });
+    }
+}
 // Parse `name: es.units[lo..hi]` into longhand declarations on es.decls.
 fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     var lo = lo0;
@@ -1077,7 +1139,8 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     let mark = es.vt.len;
     css_tokens(es, lo, hi);
     let n = es.vt.len - mark;
-    if n > 0 {
+    if n > 0 && nm.len == 8 && str_eq_ascii(es, name, "text-box") { css_text_box(es, mark, n, imp); }
+    else if n > 0 {
         let id = dict_or(es.css_ids, name, -1);
         if id >= 0 {
             if css_legacy_length(id) && !css_length_list(es,mark,n) { es.vt.resize(mark); return; }
@@ -7225,6 +7288,7 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     let hit = es.keep_bits.get(name);
     if hit {
         let bits: i64 = hit;
+        if bits == 5 { es.has_text_trim = true; }
         if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else if bits == 4 { es.styles[st].deep = true; } else { es.styles[st].broken = true; }
     }
 }

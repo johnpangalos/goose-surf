@@ -4289,22 +4289,87 @@ fn first_line_width(es: Es&, it: LItem, st: i64, line: i64) -> f64 {
     }
     return text_width(es, face, fs, ls, it.s, it.n);
 }
-// Trim half-leading only at the outside edges of a block. Anonymous
-// runs on either side of block children share their parent's style.
-fn text_trim(es: Es&, b: i64, st: i64) -> bool, bool {
+// A block splitting an inline creates continuations on either side.
+// An empty continuation with no edges contributes no formatted line.
+// An ordinary empty block still stops propagation.
+fn trim_skip_sibling(es: const Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    if q.out != 0 { return true; }
+    if !q.anon || !q.ifc || q.node >= 0 { return false; }
+    var c = q.first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.out == 0 && !blank_text(es, c) {
+            if x.kind != BX_INLINE || (layout_flags(es, x.st) & LF_ZERO_EDGES) == 0 { return false; }
+            let left, right = split_edges(es, c);
+            if !left && !right { return false; }
+            var child = x.first;
+            while child >= 0 {
+                if !blank_text(es, child) { return false; }
+                child = es.boxes[child].next;
+            }
+        }
+        c = x.next;
+    }
+    return true;
+}
+fn trim_sides(es: Es&, st: i64) -> bool, bool {
     if !es.styles[st].broken { return false, false; }
     let how = style_kept_value(es, st, atom(es, "text-box-trim"));
     if how.k != CV_STR { return false, false; }
     let both = str_eq_ascii(es, how.s, "trim-both");
-    var start = both || str_eq_ascii(es, how.s, "trim-start");
-    var end = both || str_eq_ascii(es, how.s, "trim-end");
-    let box = es.boxes[b];
-    if box.anon && box.parent >= 0 {
-        let parent = es.boxes[box.parent];
-        start = start && parent.first == b;
-        end = end && parent.last == b;
+    return both || str_eq_ascii(es, how.s, "trim-start"), both || str_eq_ascii(es, how.s, "trim-end");
+}
+fn trim_edge_value(es: Es&, st: i64) -> i64 {
+    let edge, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "text-box-edge")], true, false);
+    return if edge >= 0 { es.cvars[edge].val } else { -1 };
+}
+fn trim_ascent(es: Es&, st: i64, edge: i64, asc: f64) -> f64 {
+    if css_has_keyword(es, edge, "ex") { return unit_tall(es, st, s_fs(es, st), false); }
+    if css_has_keyword(es, edge, "cap") { return unit_tall(es, st, s_fs(es, st), true); }
+    return asc;
+}
+// A block can request trimming of the first or last formatted line
+// independently. Follow in-flow block edges, including anonymous runs.
+// Border and padding separate the child's line from the ancestor edge.
+fn text_trim(es: Es&, b: i64, st: i64, clipped: bool) -> bool, bool, i64 {
+    if !es.has_text_trim { return false, false, -1; }
+    var start = false;
+    var end = false;
+    var first = true;
+    var last = true;
+    var c = b;
+    var in_clamp = clipped;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.kind != BX_BLOCK || x.st < 0 { break; }
+        if !x.anon && es.styles[x.st].broken {
+            let from_start, from_end = trim_sides(es, x.st);
+            start = start || first && from_start;
+            end = end || last && from_end;
+        }
+        if c == es.clamp.root { in_clamp = false; }
+        let parent = x.parent;
+        if parent < 0 || x.out != 0 || x.inl { break; }
+        first = first && !start && bx_pt(es, c) == 0.0 && bx_bt(es, c) == 0.0;
+        last = last && !end && bx_pb(es, c) == 0.0 && bx_bb(es, c) == 0.0;
+        if first {
+            var f = es.boxes[parent].first;
+            while f >= 0 && f != c && trim_skip_sibling(es, f) { f = es.boxes[f].next; }
+            first = f == c;
+        }
+        if last && !in_clamp {
+            var n = x.next;
+            while n >= 0 && trim_skip_sibling(es, n) { n = es.boxes[n].next; }
+            last = n < 0;
+        }
+        if !first && !last { break; }
+        c = parent;
     }
-    return start, end;
+    if !start && !end { return false, false, -1; }
+    // text-box-edge is inherited on the line, even when the trim
+    // request originated on a different box.
+    return start, end, trim_edge_value(es, st);
 }
 // A soft break consumes the space after a word, but the space contributes
 // to neither line. Keep both positions so every trial uses measured widths.
@@ -4498,7 +4563,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let end = es.items.len;
     let st = es.boxes[b].st;
     let bfl = layout_flags(es, st);
-    let trim_start, trim_end = text_trim(es, b, st);
+    let trim_start, trim_end, trim_edge = text_trim(es, b, st, false);
     let x0 = inline_origin(es, b);
     let y0 = bx_bt(es, b) + bx_pt(es, b);
     let rm = row_metrics_idx(es, st);
@@ -5072,9 +5137,27 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         // trimmed block while keeping its distance from the baseline.
         let line_a = a;
         let line_d = d;
-        if !blank {
-            if trim_start && p == mark { a = asc; }
-            if trim_end && e == end { d = desc; }
+        if !blank && es.has_text_trim {
+            let root = if line_st >= 0 { line_st } else { st };
+            if trim_start && p == mark {
+                let top = if line_st >= 0 { face_asc(es, style_face(es, root), s_fs(es, root)) } else { asc };
+                a = trim_ascent(es, root, trim_edge, top);
+            }
+            // Only the last visible line can use the reduced descent.
+            // If fitting requires the trim, commit to this clamp point.
+            let over = es.clamp.bottom >= 0.0 && es.bfc_y + y + a + d > es.clamp.bottom + 0.01;
+            var at_end = trim_end && !clamp_text_follows(es, next_line, end);
+            var edge = trim_edge;
+            if !at_end && (es.clamp.left == 1 || over) {
+                let _first, final, clipped_edge = text_trim(es, b, st, true);
+                at_end = final;
+                edge = clipped_edge;
+            }
+            if at_end {
+                d = if css_has_keyword(es, edge, "alphabetic") { 0.0 }
+                    else if line_st >= 0 { face_desc(es, style_face(es, root), s_fs(es, root)) } else { desc };
+                if over && es.clamp.left != 0 && es.bfc_y + y + a + d <= es.clamp.bottom + 0.01 { es.clamp.left = 1; }
+            }
         }
         // Test each candidate as a final line. Under-ruby needs room at
         // the block edge, but can share leading with a following line.
@@ -5879,6 +5962,16 @@ fn inline_frag(es: Es&, b: i64, xa0: f64, xb0: f64, base: f64, lo: bool, ro: boo
             let fs = s_fs(es, st);
             a = face_asc(es, f, fs);
             d = face_desc(es, f, fs);
+        }
+    }
+    // Each inline fragment has its own trimmed border box. Keep the
+    // untrimmed font metrics for line spacing and text placement.
+    if !es.line_blank && es.has_text_trim && es.styles[st].broken {
+        let start, end = trim_sides(es, st);
+        if start || end {
+            let edge = trim_edge_value(es, st);
+            if start { a = trim_ascent(es, st, edge, a); }
+            if end && css_has_keyword(es, edge, "alphabetic") { d = 0.0; }
         }
     }
     let pt = bx_pt(es, b);

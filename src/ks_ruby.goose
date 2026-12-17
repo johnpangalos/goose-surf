@@ -708,30 +708,13 @@ fn ruby_empty_atom(es: const Es&, b: i64) -> i64 {
     if es.boxes[hit].first >= 0 || es.boxes[hit].anon || es.boxes[hit].out != 0 || !es.boxes[hit].inl || st < 0 { return -1; }
     return if s_kw(es, st, X_DISPLAY) == W_INLINE_BLOCK { hit } else { -1 };
 }
-fn ruby_has_word(es: const Es&, s: i64, w: const u8[:]) -> bool {
-    if s < 0 { return false; }
-    let x = es.strs[s];
-    var i = x.start;
-    let end = x.start + x.len;
-    while i < end {
-        while i < end && is_css_space(es.units[i] as i64) { i += 1; }
-        let lo = i;
-        while i < end && !is_css_space(es.units[i] as i64) { i += 1; }
-        if i - lo == w.len {
-            var ok = true;
-            for k in w.len { if ascii_lower(es.units[lo + k] as i64) != w[k] as i64 { ok = false; break; } }
-            if ok { return true; }
-        }
-    }
-    return false;
-}
 fn ruby_side(es: Es&, host: i64, t: i64, idx: i64, prev_under: bool) -> bool {
     // ruby-position applies to ruby annotation containers (<rtc>), or <ruby> for bare <rt>.
     let host_st = if ruby_rtc(es, t) { es.boxes[t].st } else { host };
     let p = kept_of(es, host_st, "ruby-position", "-webkit-ruby-position", "", true);
-    let has_over = ruby_has_word(es, p, "over") || ruby_has_word(es, p, "before");
-    let has_under = ruby_has_word(es, p, "under") || ruby_has_word(es, p, "after");
-    let alt = p < 0 || ruby_has_word(es, p, "alternate") || (!has_over && !has_under);
+    let has_over = css_has_keyword(es, p, "over") || css_has_keyword(es, p, "before");
+    let has_under = css_has_keyword(es, p, "under") || css_has_keyword(es, p, "after");
+    let alt = p < 0 || css_has_keyword(es, p, "alternate") || (!has_over && !has_under);
     if alt {
         if idx > 0 { return !prev_under; }
         return has_under;
