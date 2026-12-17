@@ -598,7 +598,7 @@ fn line_has(es: const Es&, p: i64, e: i64, k: i64, b: i64) -> bool {
     return false;
 }
 // Place a line's items, the first of them at x.
-fn bidi_line(es: Es&, p: i64, e: i64, x: f64, ln: const LineAt&) {
+fn bidi_line(es: Es&, p: i64, e: i64, x: f64, ln: const LineAt&, groups: const InlineGroup[:]) {
     let om = es.opens.len;
     bidi_order(es, p, e);
     let n = es.bd_v.len;
@@ -635,8 +635,14 @@ fn bidi_line(es: Es&, p: i64, e: i64, x: f64, ln: const LineAt&) {
             var k = IT_OPEN;
             if is_rtl(es, b) { k = IT_CLOSE; }
             let starts = line_has(es, p, e, k, b) && !bidi_seen(es, 0, v, b);
-            var sh = inl_shift(es, b);
-            if es.opens.len > om { sh += es.opens[es.opens.len - 1].shift; }
+            // Visual order can reopen the same logical inline more
+            // than once. Reuse its measured baseline on every run.
+            var group: i64 = 0;
+            if groups.len > 0 && (layout_flags(es, es.boxes[b].st) & LF_VA_BASELINE) == 0 {
+                while group < groups.len && groups[group].box != b { group += 1; }
+            }
+            let parent = if es.opens.len > om { es.opens[es.opens.len - 1].shift } else { 0.0 };
+            let sh = inl_position(es, b, parent, ln.a, ln.d, groups, group);
             if starts {
                 cx = inline_edge_x(es, b, cx, bx_ml(es, b) + bx_bl(es, b) + bx_pl(es, b));
                 cx += bx_ml(es, b);

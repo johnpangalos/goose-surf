@@ -267,8 +267,10 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
 // A multicolumn container trims each column. A nested block with
 // its own trim consumes that side at the original block edge unless
 // its decorations are cloned at each break.
-fn column_trim(es: Es&, b: i64) -> bool, bool {
-    if !es.has_text_trim { return false, false; }
+fn column_trim(es: Es&, b: i64) -> bool, bool, bool, bool {
+    if !es.has_text_trim { return false, false, false, false; }
+    var column_top = false;
+    var column_bottom = false;
     var start = false;
     var end = false;
     var saw_start = false;
@@ -283,14 +285,14 @@ fn column_trim(es: Es&, b: i64) -> bool, bool {
             if top || bottom {
                 let split = style_kept_value(es, q.st, atom(es, "box-decoration-break"));
                 let repeat = columns || split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
-                if top && !saw_start { start = repeat; saw_start = true; }
-                if bottom && !saw_end { end = repeat; saw_end = true; }
+                if top && !saw_start { start = repeat; column_top = columns; saw_start = true; }
+                if bottom && !saw_end { end = repeat; column_bottom = columns; saw_end = true; }
             }
             if columns || saw_start && saw_end { break; }
         }
         c = q.parent;
     }
-    return start, end;
+    return start, end, column_top, column_bottom;
 }
 fn column_line_min(es: Es&, st: i64, name: const u8[:], n: i64) -> i64 {
     let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, name)], true, false);
@@ -371,7 +373,7 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
             es.nodes[es.boxes[head].node].box
         } else { -1 };
         let resumes = first >= 0 && first != head && bx_part(es, first) >= 0;
-        let trim_top, trim_bottom = column_trim(es, b);
+        let trim_top, trim_bottom, column_top, column_bottom = column_trim(es, b);
         let edge = if trim_top || trim_bottom { trim_edge_value(es, x.st) } else { -1 };
         var above = 0.0;
         var below = 0.0;
@@ -398,8 +400,8 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
                 es.cut_units[k].before = min(i, orphans) as i32;
                 es.cut_units[k].after = (e - i) as i32;
             }
-            if trim_top && a.baseline >= 0.0 { es.cut_units[k].trim_start = (a.baseline - a.y0 - above) as f32; }
-            if trim_bottom && z.baseline >= 0.0 { es.cut_units[k].trim_end = (z.y1 - z.baseline - below) as f32; }
+            if trim_top && a.baseline >= 0.0 { es.cut_units[k].column_top = column_top; es.cut_units[k].trim_start = (a.baseline - a.y0 - above) as f32; }
+            if trim_bottom && z.baseline >= 0.0 { es.cut_units[k].column_bottom = column_bottom; es.cut_units[k].trim_end = (z.y1 - z.baseline - below) as f32; }
             i = e;
         }
     }
@@ -1283,7 +1285,14 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         // Include visible in-flow overflow even without a following
         // spanner. Clipped content was bounded at its clipping ancestor.
         var s1 = if c >= 0 { s0 } else { py + tall };
-        for i in um..es.cut_units.len { s1 = max(s1, es.cut_units[i].y1); }
+        // Spanners separate column rows. Only the outer rows touch
+        // the multicol's trimmed edges. Descendant clone requests
+        // still repeat independently in every fragment.
+        for i in um..es.cut_units.len {
+            if from != es.boxes[b].first && es.cut_units[i].column_top { es.cut_units[i].trim_start = 0.0; }
+            if c >= 0 && es.cut_units[i].column_bottom { es.cut_units[i].trim_end = 0.0; }
+            s1 = max(s1, es.cut_units[i].y1);
+        }
         if c >= 0 {
             // margins don't join across it
             if prev >= 0 { s1 = max(s1, es.boxes[prev].y + es.boxes[prev].h + bx_mbo(es, prev)); }

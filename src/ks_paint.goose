@@ -1170,7 +1170,7 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
         draw_sides(es, f, s);
         if held >= 0 { gap_back(es, legend, held, s.y0, s.y0 + dt); }
     }
-    draw_outline(es, st, s);
+    if !late_outline(es, b) { draw_outline(es, st, s); }
 }
 // Cut the full height of the top border over the legend’s horizontal span.
 // The legend can be shorter than a thick border.
@@ -2407,6 +2407,13 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
     if q.anon || q.hid || is_hidden(es, q.st) { return; }
     if dev_y(es, q.ay) > (es.ph as f64) + 100.0 || dev_y(es, q.ay + q.h) < -100.0 { return; }
     set_clip(es, q.clip);
+    if d.k == DL_OUTLINE {
+        if q.w > 0.0 || q.h > 0.0 {
+            let shape = box_shape(es, d.box, q.ax, q.ay, q.w, q.h);
+            draw_outline(es, q.st, shape);
+        }
+        return;
+    }
     if lb_sl_n(es, q) > 0 {
         // each piece of what is cut between columns
         for i in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {

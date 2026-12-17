@@ -2818,7 +2818,22 @@ fn paint_frag_count(es: const Es&, b: i64) -> i64 {
     }
     return es.boxes[b].fn_;
 }
+// A block's outline paints above its in-flow contents and floats, but
+// below positioned descendants. Slices and shaped borders have their
+// own contours and stay with the corresponding decoration.
+const DL_OUTLINE: u8 = 6;
+fn late_outline(es: Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    return q.kind == BX_BLOCK && q.first >= 0 && !q.anon && !q.bare &&
+        s_kw(es, q.st, X_OUTLINE_STYLE) != W_NONE && s_px(es, q.st, X_OUTLINE_WIDTH) > 0.0 &&
+        lb_sl_n(es, q) == 0 && legend_of(es, b) < 0 && !native_look(es, b) &&
+        sv(es, q.st, X_BORDER_SHAPE).k != CV_STR;
+}
 recursive fn paint_inline(es: Es&, b: i64) {
+    paint_inline_content(es, b);
+    if late_outline(es, b) { es.dl.push(DItem { k: DL_OUTLINE, box: b as i32 }); }
+}
+recursive fn paint_inline_content(es: Es&, b: i64) {
     if es.boxes[b].ifc {
         let f0 = es.boxes[b].f0;
         let f1 = f0 + paint_frag_count(es, b);

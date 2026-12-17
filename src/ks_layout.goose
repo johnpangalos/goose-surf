@@ -4014,8 +4014,22 @@ fn emergency_breaks(es: Es&, mark: i64, cw: f64) {
 fn inl_shift(es: Es&, b: i64) -> f64 {
     let st = es.boxes[b].st;
     if st < 0 || es.boxes[b].anon { return 0.0; }
-    if (layout_flags(es, st) & LF_VA_BASELINE) != 0 { return 0.0; }
+    let align = inline_alignment(es, st);
+    if align < 0 && (layout_flags(es, st) & LF_VA_BASELINE) != 0 { return 0.0; }
     let v = sv(es, st, X_VERTICAL_ALIGN);
+    // A length shifts the selected baseline. Align the two fonts'
+    // text edges first, independently of half-leading.
+    if align == W_TEXT_TOP || align == W_TEXT_BOTTOM {
+        let p = es.boxes[b].parent;
+        let parent = if p >= 0 { es.boxes[p].st } else { st };
+        let face = style_face(es, st);
+        let pf = style_face(es, parent);
+        let size = s_fs(es, st);
+        let ps = s_fs(es, parent);
+        let offset = if v.k == CV_LEN { v.a + v.b * line_height(es, st) / 100.0 } else { 0.0 };
+        if align == W_TEXT_TOP { return face_asc(es, face, size) - face_asc(es, pf, ps) - offset; }
+        return face_desc(es, pf, ps) - face_desc(es, face, size) - offset;
+    }
     if v.k == CV_KW && v.s == W_BASELINE { return 0.0; }
     var fs = s_fs(es, st);
     if es.boxes[b].parent >= 0 { fs = s_fs(es, es.boxes[es.boxes[b].parent].st); }
@@ -4037,23 +4051,52 @@ fn inl_shift(es: Es&, b: i64) -> f64 {
     if v.s == W_SUPER { return -floor(fs / 3.0) - 1.0; }
     return 0.0;
 }
-// A top or bottom aligned inline contributes its full line height to
-// the corresponding edge. Its font cannot move the line's baseline.
-fn inline_line_extent(es: Es&, b: i64, shift: f64, a: f64, d: f64, top: f64, bottom: f64) -> f64, f64, f64, f64 {
+// A top or bottom aligned subtree has its own baseline. Measure the
+// descendants against that baseline, then contribute only their total
+// height to the line. Nested edge-aligned boxes start independent groups.
+struct InlineGroup {
+    box: i64, parent: i64, bottom: bool,
+    outer_a: f64, outer_d: f64, a: f64 = 0.0, d: f64 = 0.0
+}
+fn inline_line_extent(es: Es&, b: i64, groups: InlineGroup[>..]&, active: i64&, shift: f64&, a: f64&, d: f64&) {
     let st = es.boxes[b].st;
     let ba, bd = inl_extent(es, st);
     if !es.boxes[b].anon && (layout_flags(es, st) & LF_VA_BASELINE) == 0 {
         let v = s_kw(es, st, X_VERTICAL_ALIGN);
-        if v == W_TOP { return a, d, max(top, ba + bd), bottom; }
-        if v == W_BOTTOM { return a, d, top, max(bottom, ba + bd); }
+        if v == W_TOP || v == W_BOTTOM {
+            groups.push(InlineGroup { box: b, parent: active, bottom: v == W_BOTTOM, outer_a: a, outer_d: d });
+            active = groups.len - 1;
+            shift = 0.0;
+            a = ba; d = bd;
+            return;
+        }
     }
-    return max(a, ba - shift), max(d, bd + shift), top, bottom;
+    if ba - shift > a { a = ba - shift; }
+    if bd + shift > d { d = bd + shift; }
 }
-// Edge alignment depends on the completed line, including taller
-// atomic siblings. Recompute it for each continuation of an inline.
-fn inl_position(es: Es&, b: i64, parent: f64, a: f64, d: f64) -> f64 {
+fn finish_inline_group(groups: InlineGroup[>..]&, active: i64&, a: f64&, d: f64&, top: f64&, bottom: f64&) {
+    let g = groups[active];
+    groups[active].a = a;
+    groups[active].d = d;
+    if g.bottom {
+        if a + d > bottom { bottom = a + d; }
+    } else if a + d > top { top = a + d; }
+    a = g.outer_a; d = g.outer_d;
+    active = g.parent;
+}
+// Positioning visits the same inline openings in order, including
+// continuations. Each line has its own set of measured groups.
+fn inl_position(es: Es&, b: i64, parent: f64, a: f64, d: f64, groups: const InlineGroup[:], cursor: i64&) -> f64 {
     let st = es.boxes[b].st;
-    if st < 0 || es.boxes[b].anon || (layout_flags(es, st) & LF_VA_BASELINE) != 0 { return parent; }
+    if st < 0 || es.boxes[b].anon { return parent; }
+    if (layout_flags(es, st) & LF_VA_BASELINE) != 0 && inline_alignment(es, st) < 0 { return parent; }
+    if cursor < groups.len && groups[cursor].box == b {
+        let g = groups[cursor];
+        cursor += 1;
+        if g.bottom != es.axis_lr { return d - g.d; }
+        return g.a - a;
+    }
+    // A blank line or quirks-mode inline can skip the extent pass.
     let v = s_kw(es, st, X_VERTICAL_ALIGN);
     if v == W_TOP || v == W_BOTTOM {
         let ba, bd = inl_extent(es, st);
@@ -4372,7 +4415,14 @@ fn trim_extent(es: Es&, st: i64, edge: i64, start: bool, natural: f64) -> f64 {
     var amount = 0.0;
     if over && units_eq_ci(es, lo, hi, "ex") { amount = unit_tall(es, st, fs, false); }
     else if over && units_eq_ci(es, lo, hi, "cap") { amount = unit_tall(es, st, fs, true); }
-    else if !over && units_eq_ci(es, lo, hi, "alphabetic") { amount = 0.0; }
+    else if !over && units_eq_ci(es, lo, hi, "alphabetic") {
+        // The alphabetic baseline in BASE may be above the drawing
+        // origin. Fonts without a roman coordinate default to zero.
+        let index = style_face(es, st);
+        let face = es.faces[index];
+        let axis = if es.axis_box >= 0 && !es.axis_sideways { face.vertical } else { face.horizontal };
+        amount = -(axis.roman as f64) * fs / face.upem;
+    }
     else {
         let ink = units_eq_ci(es, lo, hi, "ideographic-ink");
         if !ink && !units_eq_ci(es, lo, hi, "ideographic") { return natural; }
@@ -4747,10 +4797,20 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 has_float = true;
                 let fw = es.boxes[it.box].w + bx_ml(es, it.box) + bx_mr(es, it.box);
                 var fy = y;
+                // A leading float starts at the untrimmed line edge.
+                // Move both the box and its exclusion with the first line.
+                var band_y = y;
+                if trim_start && p == mark && !content {
+                    let root = if line_st >= 0 { line_st } else { st };
+                    let top = if line_st >= 0 { face_asc(es, style_face(es, root), s_fs(es, root)) } else { asc };
+                    let before, _after = inl_extent(es, root);
+                    band_y += trim_extent(es, root, trim_edge, true, top) - before;
+                    fy = band_y;
+                }
                 if content && x + fw > r - l + 0.01 { fy = y + lh; }
                 float_place(es, b, it.box, fy, cw);
                 es.items[i].k = 0;
-                let nl, nr = float_band(es, y, lh, cw);
+                let nl, nr = float_band(es, band_y, lh, cw);
                 l = nl;
                 r = nr;
                 i += 1;
@@ -5053,13 +5113,13 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var tall = 0.0;
         var bottom_extent = 0.0;
         var shift = 0.0;
+        var groups: InlineGroup[>..] = [];
+        var active_group: i64 = -1;
         for j in om..es.opens.len {
-            shift += inl_shift(es, es.opens[j].box);
+            let ob = es.opens[j].box;
+            shift += inl_shift(es, ob);
+            if !blank && !quirky { inline_line_extent(es, ob, groups, active_group, shift, a, d); }
             es.opens[j].shift = shift;
-            if !blank && !quirky {
-                let up, down, t, bot = inline_line_extent(es, es.opens[j].box, shift, a, d, tall, bottom_extent);
-                a = up; d = down; tall = t; bottom_extent = bot;
-            }
         }
         var atom_cbox: i64 = -1;
         var atom_cup = 0.0;
@@ -5103,16 +5163,18 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     }
                 }
                 if it.k == IT_OPEN {
-                    let s2 = shift + inl_shift(es, it.box);
-                    es.opens.push(OpenI { box: it.box, x: shift, shift: s2 });
-                    shift = s2;
+                    let prior = shift;
+                    shift += inl_shift(es, it.box);
                     let ob = it.box;
                     if !blank && (!quirky || (forced && es.items[e - 1].k == IT_BR && es.boxes[es.items[e - 1].box].kind == BX_TEXT) || bx_bl(es, ob) != 0.0 || bx_pl(es, ob) != 0.0 || bx_br(es, ob) != 0.0 || bx_pr(es, ob) != 0.0) {
-                        let up, down, t, bot = inline_line_extent(es, ob, shift, a, d, tall, bottom_extent);
-                        a = up; d = down; tall = t; bottom_extent = bot;
+                        inline_line_extent(es, ob, groups, active_group, shift, a, d);
                     }
+                    es.opens.push(OpenI { box: ob, x: prior, shift: shift });
                 }
                 else if it.k == IT_CLOSE {
+                    if active_group >= 0 && groups[active_group].box == it.box {
+                        finish_inline_group(groups, active_group, a, d, tall, bottom_extent);
+                    }
                     if es.opens.len > om { es.opens.resize(es.opens.len - 1); }
                     shift = 0.0;
                     if es.opens.len > om { shift = es.opens[es.opens.len - 1].shift; }
@@ -5143,6 +5205,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     }
                 }
             }
+            while active_group >= 0 { finish_inline_group(groups, active_group, a, d, tall, bottom_extent); }
             // undo the open-box bookkeeping; positioning repeats it
             if p == mark { es.opens.resize(om); } else { restore_opens(es, om, mark, p); }
         }
@@ -5264,7 +5327,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         if bidi {
             if rtl { cx = lx - empty_indent - hanging; }
             es.opens.resize(om);
-            bidi_line(es, p, e, cx, ln);
+            bidi_line(es, p, e, cx, ln, groups[..]);
             cx = lx + lw;
             restore_opens(es, om, mark, e);
         } else if !has_open && !has_atom && !forced && !has_abs && !has_float && es.opens.len == om {
@@ -5292,8 +5355,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
         } else {
             shift = 0.0;
+            var group_cursor: i64 = 0;
             for j in om..es.opens.len {
-                shift = inl_position(es, es.opens[j].box, shift, line_a, line_d);
+                shift = inl_position(es, es.opens[j].box, shift, line_a, line_d, groups[..], group_cursor);
                 es.opens[j].shift = shift;
                 es.opens[j].x = lx;
                 es.opens[j].cont = true;
@@ -5302,7 +5366,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 let it = es.items[j];
                 if it.k == IT_OPEN {
                     cx = inline_edge_x(es, it.box, cx, it.w);
-                    let s2 = inl_position(es, it.box, shift, line_a, line_d);
+                    let s2 = inl_position(es, it.box, shift, line_a, line_d, groups[..], group_cursor);
                     es.opens.push(OpenI { box: it.box, x: cx + bx_ml(es, it.box), shift: s2 });
                     shift = s2;
                     cx += it.w;

@@ -30,6 +30,10 @@ await add(fonts + 'baseline-diagnostic-font.css');
 for (const name of ['BaselineDiagnostic', 'BaselineDiagnosticAlphabeticZero']) {
   await add(fonts + name + '.ttf');
 }
+// Include bare paths on request so the unparameterized harness result
+// can be traced to the missing class on each side of the comparison.
+const includeBase = process.argv.includes('--include-base');
+assert.equal(process.argv.length, includeBase ? 3 : 2, 'Expected [--include-base]');
 const cases = [];
 for (const side of ['start', 'end']) {
   const base = dir + 'text-box-trim-' + side + '-001';
@@ -38,6 +42,7 @@ for (const side of ['start', 'end']) {
   await add(base + '-ref.html');
   const variants = [...source.matchAll(/<meta name="variant" content="(\?class=[a-z,-]+)">/g)];
   assert(variants.length);
+  if (includeBase) cases.push({side, base, query: ''});
   for (const [, query] of variants) cases.push({side, base, query});
 }
 

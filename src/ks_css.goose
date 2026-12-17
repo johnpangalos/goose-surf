@@ -182,6 +182,7 @@ fn css_init(es: Es&) {
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
+    es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
     for w in [atom(es, "page-break-before"), atom(es, "page-break-after"), atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
     var i: i64 = 0;
     let t = CSS_PROPS;
@@ -7289,6 +7290,12 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     let hit = es.keep_bits.get(name);
     if hit {
         let bits: i64 = hit;
+        if bits == 6 {
+            let align = if text >= 0 && str_eq_ascii(es, text, "text-top") { W_TEXT_TOP }
+                else if text >= 0 && str_eq_ascii(es, text, "text-bottom") { W_TEXT_BOTTOM } else { -1 };
+            es.style_ext[st_ext_at(es, st)].alignment = align as i32;
+            return;
+        }
         if bits == 5 { es.has_text_trim = true; }
         if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else if bits == 4 { es.styles[st].deep = true; } else { es.styles[st].broken = true; }
     }
@@ -8607,10 +8614,19 @@ fn css_vars_resolve(es: Es&, st: i64) {
         v = es.cvars[v].next;
     }
 }
+fn inline_alignment(es: const Es&, st: i64) -> i64 {
+    let extra = es.styles[st].extra;
+    if extra < 0 { return -1; }
+    return es.style_ext[extra].alignment;
+}
 // Compute a specified value into the style.
 // Calculations may come out beyond what a property allows.
 recursive fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
     if es.cq_self && !highlight_property(p) { return; }
+    // A later vertical-align resets a previous alignment-baseline.
+    if p == X_VERTICAL_ALIGN && inline_alignment(es, st) >= 0 {
+        style_keep(es, st, atom(es, "alignment-baseline"), W_BASELINE);
+    }
     if es.track_inheritance {
         es.motion_inherits[p] = v.k == CV_KW && (v.s == W_INHERIT || v.s == W_UNSET && es.css_inh[p]);
     }
