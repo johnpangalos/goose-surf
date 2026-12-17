@@ -15,9 +15,10 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 25 issues. Of the three filed after the initial count,
+The review closed 25 issues. Of the four filed after the initial count,
 #105 and #107 are closed. [#106](https://github.com/mewhhaha/goose-surf/issues/106)
-tracks size containment. That left 56 open, including the roadmap.
+tracks size containment and [#108](https://github.com/mewhhaha/goose-surf/issues/108)
+tracks embedded images. That left 57 open, including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -29,6 +30,53 @@ Each link below opens the issue comment with the evidence used to close it.
 - Workload performance · [#86](https://github.com/mewhhaha/goose-surf/issues/86#issuecomment-7798566526), [#87](https://github.com/mewhhaha/goose-surf/issues/87#issuecomment-7798567316), [#88](https://github.com/mewhhaha/goose-surf/issues/88#issuecomment-7797146123), [#89](https://github.com/mewhhaha/goose-surf/issues/89#issuecomment-7797146992)
 - Intersection observers · [#59](https://github.com/mewhhaha/goose-surf/issues/59#issuecomment-7801233806)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
+
+### Blob URLs and streams
+
+At [`16f9f19`](https://github.com/mewhhaha/goose-surf/commit/16f9f191d3df6ec2173b11aea5ee0c3dba174609),
+both hosts passed all [22 original WPT files](blob-stream-checks.tsv)
+on the first attempt. Native used two loopback sites. To reproduce,
+select the paths from column two for the issue, pass the JSON array
+as `TESTS` to `node test/wpt-suite.mjs --list` and set `ONCE=1`,
+`WORKERS=5`, `TIMEOUT=31000` and `VERIFY_MANIFEST=1`. Set `KS_HOST` to the
+packaged server and `WPT_LOOPBACK_SITES=1` for native, leave both unset
+for Node or add `--chromium` for Chromium 159.
+
+| Issue | Native before | Native after | Node before | Node after | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [#32 Blob and File](https://github.com/mewhhaha/goose-surf/issues/32) | 10/10 | 10/10 | 10/10 | 10/10 | 9/10 |
+| [#33 Streams](https://github.com/mewhhaha/goose-surf/issues/33) | 10/12 | 12/12 | 10/12 | 12/12 | 6/12 |
+
+The Blob cases cover constructor conversion order, slices, receiver
+errors, object URLs and byte ranges in both a page and a worker.
+Chromium returned `invalid` for a malformed Blob content type where
+the fixture expected an empty header. In the new `blobAcrossTabs`
+check, the second tab received HTTP 206 with bytes 5 and 131 for
+`bytes=1-2` of a four-byte Blob. Reads failed with `TypeError` after
+revocation and after closing the owner of another URL.
+
+Playwright’s `should intercept blob url requests` is WebKit-only.
+It remains skipped. In a separate routing probe, both native Goose
+and Chromium delivered the range without invoking a `blob:**` route.
+
+The two stream failures at `b35341a` were the same conversion in window
+and worker contexts. [Streams](https://streams.spec.whatwg.org/#rs-from)
+uses the [Web IDL async sequence conversion](https://webidl.spec.whatwg.org/#es-async-sequence).
+Goose now rejects primitive inputs before looking up an iterator.
+The pinned cases also exercise independent byte stream branches,
+minimum reads, iterator cleanup, transform errors and backpressure.
+Chromium 159 lacks `ReadableStream.from` in this run and also differs
+on async iterator properties and transform termination in both contexts.
+
+Run these [feature checks](../test/playwright-features.mjs) with the
+native host, Node or `--chromium`. All six passed on all three.
+Both Goose hosts passed all 328 feature checks. The [offline fetch
+fixture](../test-engine-fetch.mjs) also passed.
+
+```sh
+node test/playwright-features.mjs blobAcrossTabs workerObjectURLs \
+  imageTextLifetime cssImageLifetime uploadStream httpStream
+```
 
 ### JavaScript resource management
 
