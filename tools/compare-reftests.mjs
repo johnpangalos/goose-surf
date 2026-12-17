@@ -1,5 +1,5 @@
 // Diagnostic for self-contained, static HTML or XHTML from a trusted WPT checkout.
-// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
+// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME] [--embed-png]]
 // PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
 // Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
 import assert from 'node:assert/strict';
@@ -14,12 +14,13 @@ const fragments = flags.includes('--fragments');
 const reuse = flags.includes('--reuse-references');
 const experimental = flags.includes('--chromium-experimental');
 const wptClient = flags.includes('--wpt-client');
+const images = flags.includes('--embed-png');
 const styles = flags.find(f=>f.startsWith('--styles='))?.slice('--styles='.length).split(',');
 if (styles) assert(styles.every(p => /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(p)), 'Expected comma-separated CSS property names');
 const fixed = flags.find(f=>f.startsWith('--fixed-font='))?.slice('--fixed-font='.length);
-assert(file && (fixed === undefined || (fixed && wptClient)) &&
-  flags.length === Number(!!styles)+Number(reuse)+Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
-  'Expected PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
+assert(file && (!images || wptClient) && (fixed === undefined || (fixed && wptClient)) &&
+  flags.length === Number(images)+Number(!!styles)+Number(reuse)+Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
+  'Expected PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME] [--embed-png]]');
 const root = resolve(process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'));
 const paths = JSON.parse(await readFile(file, 'utf8'));
 assert(Array.isArray(paths) && paths.length);
@@ -36,7 +37,7 @@ const boxes = `Array.from(document.querySelectorAll(${JSON.stringify(selector)})
 // Element bounds alone can hide a line that moved to another column.
 // Append text fragments in document order without wrapping the text or
 // disturbing the line breaks under investigation.
-const expression = !ranges ? boxes : `(() => {
+const geometry = !ranges ? boxes : `(() => {
   const result = ${boxes};
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
@@ -50,6 +51,12 @@ const expression = !ranges ? boxes : `(() => {
     }
   }
   return result;
+})()`;
+const expression = !images ? geometry : `(() => {
+  for (const img of document.images) {
+    if (!img.complete || !img.naturalWidth) throw new Error('Image did not load');
+  }
+  return ${geometry};
 })()`;
 const results = {};
 const pages = [];
@@ -84,6 +91,31 @@ async function withFontSheets(html, url) {
   }
   return html;
 }
+// Embed only simple, eager PNG fixtures from this checkout. Reject an
+// entire page if any image needs resource selection or another loader.
+async function withImages(html, url) {
+  if (/<picture\b/i.test(html)) return null;
+  const files = new Map();
+  let copy = '', at = 0;
+  for (const match of html.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = match[0];
+    const attr = /\s+([a-z]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+    const attrs = [...tag.matchAll(attr)];
+    if (!/^<img\s*\/?\s*>$/i.test(tag.replace(attr, '')) ||
+        attrs.some(m => !/^(?:src|width|height|id|class|alt|style)$/i.test(m[1]))) return null;
+    const sources = attrs.filter(m => m[1].toLowerCase() === 'src');
+    if (sources.length !== 1) return null;
+    const src = sources[0];
+    const href = new URL(src[2] ?? src[3], url);
+    if (!files.has(href.href)) files.set(href.href, await localSource(href, /\.png$/i, 'base64'));
+    const data = files.get(href.href);
+    if (!data) return null;
+    const start = match.index + src.index;
+    copy += html.slice(at, start) + ' src="data:image/png;base64,' + data + '"';
+    at = start + src[0].length;
+  }
+  return copy + html.slice(at);
+}
 const isXML = url => /\.xht(ml)?$/i.test(url.pathname);
 async function load(url) {
   const xml = wptClient && isXML(url);
@@ -97,7 +129,12 @@ async function load(url) {
     if (!css || /<\/style|@(?:charset|namespace|import)\b|url\s*\(/i.test(css)) return null;
     html = html.replace(statement, () => start + css + '\n');
   }
-  if (/<(?:script|iframe|object|embed|img|base|canvas|video|audio)\b|@import\b|url\s*\(/i.test(html)) return null;
+  if (/<(?:script|iframe|object|embed|base|canvas|video|audio)\b|@import\b|url\s*\(/i.test(html)) return null;
+  if (/<img\b/i.test(html)) {
+    if (!images) return null;
+    html = await withImages(html,url);
+    if (!html) return null;
+  }
   if (wptClient) html = await withFontSheets(html,url);
   if (!html || /<link\b[^>]*stylesheet/i.test(html)) return null;
   return html;
@@ -224,4 +261,4 @@ const rows = Object.values(results);
 const ran = rows.filter(r=>!r.skip);
 console.error(`${ran.length} compared, ${rows.length-ran.length} skipped, ` +
   `${ran.filter(r=>r.ref.differentPixels).length} references render differently across browsers`);
-console.log(JSON.stringify({experimental,fixed,ranges,fragments,styles,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
+console.log(JSON.stringify({experimental,fixed,ranges,fragments,styles,images:images || undefined,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
