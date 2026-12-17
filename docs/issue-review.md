@@ -16,7 +16,10 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 ## Verified closures on December 17
 
 The review closed 42 issues, including six filed since the initial
-count (#105 through #110). That left 42 open including the roadmap. The expanded Flexbox and inline checks added #111 and #112, bringing the count to 44.
+count (#105 through #110). That left 42 open including the roadmap.
+The expanded Flexbox and inline checks added #111 and #112. We closed
+[#112](https://github.com/mewhhaha/goose-surf/issues/112#issuecomment-7821476681)
+after checking all declared text-edge variants.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -2726,6 +2729,55 @@ It failed in isolation on both hosts at `43e9516` and on native at
 `fb3b006` and `6da2896`. The canvas pixel stayed red instead of turning
 green. These separate checks leave the first-attempt counts unchanged.
 
+### Flexbox row baselines and wrapping
+
+At [`7e63cc3`](https://github.com/mewhhaha/goose-surf/commit/7e63cc3), both
+hosts passed **367/367** [Flexbox files](flex-baselines.tsv), up from
+352. Both kept the original 263 passes and now pass all 104 additional
+baseline files. Chromium 159 passed 365 on the same files. We used one attempt per file. Its
+two misses were `align-items-baseline-overflow-non-visible.html` and
+`flexbox-collapsed-item-baseline-001.html`. We kept the original references.
+
+The [geometry and pixel check](../test-engine-flex-baselines.mjs) compares
+60 layouts with Chromium across writing modes, orientations, alignment,
+wrapping and margins. Exact matches rose from 14 to 60. Differing pixels
+fell from 73,680 to zero. A missing baseline now comes from the border
+box and writing mode. Sizing and positioning use the same distances
+above and below that line, even when it lies outside the item. Wrapped
+columns also reserve space on both sides of each shared baseline.
+
+Of the last 15 misses, eight allowed separate static captures of the
+test and reference. The other seven used the WPT runner. Three cases
+illustrate why the distinction matters.
+
+- A baseline below a 100px item inflated its container to 214px. The
+  corrected height removed 11,400 differing pixels.
+- In `flexbox-baseline-align-self-baseline-horiz-001.html` the reference's
+  second inline block was 1/64px too narrow. Rounding at font size changes
+  removed a 70-pixel stripe. The test page needed no adjustment.
+- A collapsed item now preserves its original line's cross size, while
+  contributing no gap or baseline in the final layout. Goose went from
+  310 differing pixels against its reference to zero. Chromium differed
+  by 318 pixels against its own reference.
+
+The [screen run](rendering-comparison.tsv) matched all 2,808 results at
+`8c79751`, including 2,766 passes. Both hosts kept 393/526 column passes,
+161/163 inline passes and 356/356 feature checks. The native run retained
+836/859 text passes, 718/729 Grid passes and 810/1,054 Grid Lanes passes.
+All 39 layout suites and 618 retained frames passed. Print held at 70/70
+CSS Break, 177/180 CSS Page, 19/19 content checks, 15 exact comparisons
+and one expected difference. All 458 PDFs passed structural checks.
+
+The [commands below](#flexbox-column-baselines) reproduce the WPT runs.
+To compare the native result with a recorded run and the new Chromium
+results, use
+
+```sh
+python3 tools/compare-wpt.py 'docs/flex-baselines.tsv::43e9516 native' out/flex-native.json \
+  --reference out/flex-chrome.json --out out/flex-changes
+node test-engine-flex-baselines.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
 ### Flexbox column baselines
 
 The [Flexbox comparison](flex-baselines.tsv) covers all 263 pinned
@@ -2764,7 +2816,9 @@ KS_HOST= RESULTS=out/flex-chrome.json node test/wpt-suite.mjs --list --chromium
 ### Comparing full WPT runs
 
 Use [compare-wpt.py](../tools/compare-wpt.py) on the JSON results from
-`test/wpt-suite.mjs`. All runs must cover exactly the same paths. A
+`test/wpt-suite.mjs`. For any input you can also name a result column
+in a checked-in table, for example `'docs/flex-baselines.tsv::Chromium 159'`.
+All runs must cover exactly the same paths. A
 missing file stops the comparison and a lost pass sets a nonzero exit
 status, even if the total improved. Reference passes come from running
 Chromium against the same WPT assertions and reference pages. The tool
