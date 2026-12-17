@@ -319,6 +319,21 @@ only. Its worker entry passed, as did both IndexedDB files and the
 File API worker. The native runner excludes HTTPS, so only Node-hosted
 Goose and Chromium ran the Cookie Store worker sample. Both passed.
 
+### DOM window IDL failures by interface
+
+[Grouped failures for #67](dom-window-idl.tsv) compare the same 1,984
+assertions on each browser. The two Goose hosts failed the same 162
+assertions. All 31 Chromium failures also failed in Goose. Thirty of
+those shared failures concern XSLTProcessor, including stringification.
+The other one checks the ProcessingInstruction constructor's length.
+
+Of the 131 cases that only Goose missed, 72 expected a JavaScript
+exception. Document accounts for 32 of those. For example, the
+`implementation` getter reads its cache before checking whether its
+receiver is a document. Fixing invalid receivers and missing arguments
+can address several interfaces. The missing ProcessingInstruction and
+NodeRange members require separate implementations.
+
 ## IndexedDB and Cookie Store
 
 For [#34](https://github.com/mewhhaha/goose-surf/issues/34) at `776df40`,

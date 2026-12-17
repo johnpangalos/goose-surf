@@ -18,7 +18,13 @@ At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decorati
 passed all 386 original files from 18 groups. The print check now covers
 foreground images supplied by CSS `content`.
 The [anchor positioning checks](docs/issue-review.md#anchor-positioning)
-found three more failures beyond the original 12 passing cases in #43.
+now pass 26/27 focused files and 198/200 with animations. The expanded
+[positioning set](docs/position-area.tsv) improved from 54 to 112 of
+142 files at `776df40`. Issue #43 stays open for the 30 remaining cases.
+The [dialog and binding checks](docs/issue-review.md#dialogs-and-web-idl)
+cover #71 and #79. The [storage](docs/issue-review.md#indexeddb-and-cookie-store)
+and [random value](docs/issue-review.md#css-random-values) checks cover
+#34 and #49.
 
 Alpha 2 includes the [trial action fix](https://github.com/mewhhaha/goose-surf/issues/2).
 Playwright can check whether a target is reachable without firing a click
@@ -3395,9 +3401,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `19cfcdb` the scripted 500-row page took **18.68 ms** and
-**24.44 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement. See the [complete table](docs/benchmarks.md#chart-data)
+At `776df40` the scripted 500-row page took **42.49 ms** and
+**24.00 MiB** of browser-tree PSS. Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on the record filter. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -3822,15 +3828,14 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `19cfcdb` was measured on 2026-12-17.
-Chromium and Kitesurf use saved results from 2026-12-17 (`47938b7`).
-The median one-minute system load before each task was 15.3 for Goose Surf and 20.3 for the saved trials. Differences in load can affect timing.
+We tested Goose Surf `776df40`, Chromium 159 and Kitesurf on one shared
+Linux machine on 2026-12-17, rotating browser order between trials.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.05 | 19.08 ms | 6.09 ms | 29.18 MiB |
-| Chromium 159 | 179 | 60.04 | 18.05 ms | 4.67 ms | 193.98 MiB |
-| Kitesurf | 180 | 62.52 | 17.72 ms | 5.09 ms | 697.34 MiB |
+| Goose Surf | 179 | 60.06 | 18.24 ms | 3.96 ms | 29.58 MiB |
+| Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
+| Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
 
 <!-- /benchmarks:live -->
 
@@ -3864,16 +3869,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `19cfcdb` includes the engine, native host,
+for each browser. Goose Surf `776df40` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.57 | 280.23 | 272.49 |
-| With libraries linked to the executables | 31.72 | 298.49 | 275.45 |
-| With service libraries too | 104.19 | 298.49 | 275.45 |
+| Browser runtime | 13.60 | 280.23 | 272.49 |
+| With libraries linked to the executables | 31.75 | 298.49 | 275.45 |
+| With service libraries too | 104.21 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 

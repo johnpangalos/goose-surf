@@ -1,0 +1,21 @@
+interface	19cfcdb failures per host	also failed in Chromium 159	Goose only	assert_throws_js failures
+Attr	2	0	2	2
+DOMImplementation	3	0	3	2
+DOMTokenList	2	0	2	1
+Document	39	0	39	32
+DocumentFragment	4	0	4	3
+Element	11	0	11	5
+HTMLCollection	1	0	1	1
+MutationObserver	1	0	1	0
+MutationRecord	9	0	9	0
+Node	7	0	7	6
+NodeIterator	1	0	1	1
+NodeList	2	0	2	2
+NodeRange	8	0	8	0
+ProcessingInstruction	20	1	19	0
+Range	11	0	11	9
+ShadowRoot	5	0	5	5
+StaticRange	2	0	2	0
+XPathEvaluator	3	0	3	3
+XPathExpression	1	0	1	0
+XSLTProcessor	30	30	0	0
