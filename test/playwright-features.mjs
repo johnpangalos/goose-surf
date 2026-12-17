@@ -3,7 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium] [name...]
 import assert from 'node:assert/strict';
-import { constants as zlib, brotliCompressSync, brotliDecompressSync, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { constants as zlib, brotliCompressSync, brotliDecompressSync, crc32, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
@@ -9233,6 +9233,85 @@ T.nestedDocuments = async ({page}) => {
       return [first.title,first.contentWindow.location.hash,next.title,next.contentDocument.URL];
     },tag),['loaded','#1','','about:blank']);
   }
+};
+T.pngOrientationProfiles = async ({page}) => {
+  const chunk = (type, data) => {
+    const bytes = Buffer.alloc(data.length + 12);
+    bytes.writeUInt32BE(data.length);
+    bytes.write(type,4);
+    data.copy(bytes,8);
+    bytes.writeUInt32BE(crc32(bytes.subarray(4,-4)),bytes.length-4);
+    return bytes;
+  };
+  const tiff = Buffer.from('4d4d002a00000008000101120003000000010006000000000000','hex');
+  const exif = Buffer.concat([Buffer.from('Exif\0\0'),tiff]);
+  const profile = Buffer.from(`\nexif\n    ${exif.length}\n${exif.toString('hex')}\n`);
+  const text = data => chunk('zTXt',Buffer.concat([Buffer.from('Raw profile type exif\0\0'),data]));
+  const early = text(deflateSync(profile));
+  const bad = deflateSync(profile);
+  bad[bad.length-1] ^= 1;
+  const upright = Buffer.from(tiff);
+  upright.writeUInt16BE(1,18);
+  // Two pixels wide before rotation. The standard chunk has priority
+  // over older text profiles in either order. Late metadata is ignored.
+  const standard = chunk('eXIf',upright);
+  const png = (before,after=[]) => 'data:image/png;base64,'+Buffer.concat([
+    Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',Buffer.from('00000002000000010802000000','hex')),
+    ...before,chunk('IDAT',deflateSync(Buffer.from([0,255,0,0,0,0,255]))),...after,chunk('IEND',Buffer.alloc(0))
+  ]).toString('base64');
+  const images = [png([early]),png([early,standard]),png([standard,early]),png([],[early]),
+    png([text(bad)]),png([text(deflateSync(Buffer.concat([profile,Buffer.alloc(150000,32)])))])];
+  assert.deepEqual(await page.evaluate(urls => Promise.all(urls.map(async url=>{
+    const img = new Image();
+    img.src=url;
+    await img.decode();
+    return [img.naturalWidth,img.naturalHeight];
+  })),images),[[1,2],[2,1],[2,1],[2,1],[2,1],[2,1]]);
+};
+T.fittedSvgDocuments = async ({page}) => {
+  await page.context().route(base + '/fitted/**', route => {
+    const file = route.request().url().split('/').pop().replace(/\.svg$/, '');
+    if (file === 'html') return route.fulfill({contentType:'text/html', body:'<!doctype html>plain'});
+    const dimensions = {fixed:'width="16" height="8"', missing:'', zero:'width="100" height="0"'}[file];
+    return route.fulfill({contentType:'image/svg+xml', body:
+      `<svg xmlns="http://www.w3.org/2000/svg" ${dimensions} viewBox="0 0 16 8">
+       <rect width="16" height="8" fill="green"/></svg>`});
+  });
+  await page.goto(base);
+  await page.setContent(`<!doctype html><style>
+    body{margin:0}object,embed{vertical-align:top;width:100px;height:100px;object-fit:contain}
+  </style><object data="/fitted/fixed.svg"></object><embed src="/fitted/missing.svg"><object data="/fitted/zero.svg"></object>`);
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('object,embed')).every(e => e.getSVGDocument()), null, {timeout:3000});
+  const sizes = () => page.evaluate(() => Array.from(document.querySelectorAll('object,embed'), e => {
+    const doc = e.getSVGDocument(), r = doc.documentElement.getBoundingClientRect();
+    return [doc.defaultView.innerWidth,doc.defaultView.innerHeight,r.width,r.height];
+  }));
+  const contained = [100,50,100,50];
+  assert.deepEqual(await sizes(),[contained,contained,contained]);
+  await page.evaluate(() => {
+    const o = document.querySelector('object');
+    window.hits = [];
+    for (const t of [o, o.contentDocument]) t.addEventListener('pointerdown', e => {
+      hits.push([e.target.localName,e.clientX,e.clientY]);
+    });
+  });
+  await page.mouse.click(25,10);
+  await page.mouse.click(25,60);
+  assert.deepEqual(await page.evaluate(() => hits), [['object',25,10],['rect',25,35]]);
+  await page.evaluate(() => {
+    document.querySelector('object').style.objectFit = 'cover';
+    document.querySelector('embed').style.objectFit = 'none';
+  });
+  assert.deepEqual(await sizes(),[[200,100,200,100],contained,contained]);
+  await page.mouse.click(25,60);
+  assert.deepEqual(await page.evaluate(() => hits.at(-1)), ['rect',75,60]);
+  const change = file => page.evaluate(file => new Promise(resolve => {
+    const o = document.querySelector('object');
+    o.onload = () => resolve([o.contentWindow.innerWidth,o.contentWindow.innerHeight]);
+    o.data = '/fitted/' + file;
+  }), file);
+  assert.deepEqual(await change('html'), [100,100]);
+  assert.deepEqual(await change('fixed'), [200,100]);
 };
 T.embeddedContent = async ({page}) => {
   await page.setViewportSize({width:192,height:80});

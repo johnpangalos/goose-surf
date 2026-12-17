@@ -954,6 +954,11 @@ export class Frame {
     for (const e of this.history) {
       if (e.doc === this.#doc) e.censored = this.referrerPolicy === 'no-referrer';
     }
+    // The element can retain its browsing context across navigations.
+    // Drop the previous SVG's intrinsic size before sizing a new document.
+    if (this.object && this.mime === 'image/svg+xml') {
+      this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:null});
+    }
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '', crossOriginIsolated });
     // a frame's first document is in whatever sandbox its element says
     this.sandbox = sandbox;

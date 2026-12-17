@@ -273,12 +273,30 @@ K.reveal = (n, o, area) => {
     // Nearest stops at the first scrollport even if alignment is already satisfied.
     if (o.container === 'nearest') break;
   }
+  if (K.svgObject && K.contentType === 'image/svg+xml' && K.frameParent && !K.left &&
+      o.container !== 'nearest' && !o.ifNeeded) {
+    const r = $.rect(n);
+    const job = K.frameParent.revealChild(K.framePlace, r, {block, inline, behavior});
+    if (job) pending.push(job);
+  }
   if (pending.length === 1) return pending[0];
   if (pending.length) return new Promise(resolve => {
     let remaining = pending.length;
     for (const promise of pending) promise.then(result => {
       if (result.interrupted || !--remaining) resolve(result);
     });
+  });
+};
+// Scroll the embedder to the selected part of a same-origin SVG. Project
+// all four corners because the frame itself can be rotated or reflected.
+K.revealChild = (place, [x,y,w,h], options) => {
+  const el = K.elementAt(place);
+  if (!el) return;
+  return K.reveal(el, options, () => {
+    const p = $.framePoints(el, [x,y, x+w,y, x+w,y+h, x,y+h], false);
+    if (!p) return;
+    const l = Math.min(p[0],p[2],p[4],p[6]), t = Math.min(p[1],p[3],p[5],p[7]);
+    return [l,t,Math.max(p[0],p[2],p[4],p[6])-l,Math.max(p[1],p[3],p[5],p[7])-t];
   });
 };
 

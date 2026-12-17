@@ -307,10 +307,12 @@ const invProject2D = (m, poly2d) => {
   return [minX, minY, maxX, maxY];
 };
 // Build the 4x4 matrix from an iframe element's content box (0,0) into its ownerDocument viewport.
-const iframeContentMatrix = frame => {
+const fittedFrame = frame => ($.name(frame) === 'object' || $.name(frame) === 'embed') && $.metrics(frame, 2);
+const iframeContentMatrix = (frame, fitted = fittedFrame(frame)) => {
   const met = $.metrics(frame);
   const padL = pxOf(frame, 'padding-left'), padT = pxOf(frame, 'padding-top');
-  const cxOff = (met[3] || 0) + padL, cyOff = (met[2] || 0) + padT;
+  const cxOff = (met[3] || 0) + padL + (fitted ? fitted[0] : 0);
+  const cyOff = (met[2] || 0) + padT + (fitted ? fitted[1] : 0);
   const chain = [];
   let hasTf = false;
   for (let p = frame; p; p = holderOf(p)) {
@@ -670,7 +672,11 @@ const sightOf = (w, target) => {
       break;
     }
     clip(widened(page, w.scrollMargin));
-    const fm = iframeContentMatrix(frame);
+    // Clip a covered or offset SVG to the parent's content box while
+    // the intersection is still expressed in the child's coordinates.
+    const fit = fittedFrame(frame);
+    if (fit) clip([-fit[0], -fit[1], fit[2]-fit[0], fit[3]-fit[1]]);
+    const fm = iframeContentMatrix(frame, fit);
     if (!isPureTranslation(fm)) {
       const pView = viewAbout(frame.ownerDocument);
       const ps = { ...K.frameSightFor(frame), sameOrigin: true, topSameOrigin: pView === pView?.top };

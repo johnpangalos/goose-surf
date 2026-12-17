@@ -504,6 +504,7 @@ K.frameChanged = n => {
 const discardFrame = f => {
   const key = K.frameKey(f.el);
   if (!key) return;
+  if (f.svgSize) $.natural(f.el, null);
   if (focusOwner.current?.frameParent === K && focusOwner.current.remoteKey === key) focusOwner.current = K;
   if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
   frames.delete(key);
@@ -743,7 +744,7 @@ const forHost = {
   outerWindow,
   frameAt({ x, y }) {
     const n = K.hitTest(x, y), key = K.frameKey(n);
-    const point = key && $.framePoints(n, [x,y], true);
+    const point = key && $.framePoints(n, [x,y], 'hit');
     return point ? {key, x:point[0], y:point[1]} : null;
   },
   frameReveal({ key }) { const n = K.frameElement(key); if (n) K.reveal(n, { ifNeeded: true, block: 'center', inline: 'center' }); },
@@ -766,10 +767,12 @@ K.sendIntrinsic = () => {
   $.post('frameIntrinsic', JSON.stringify({size}));
 };
 K.frameIntrinsic = (key, size) => {
-  const n = K.frameElement(key);
+  const f = frames.get(key), n = f?.el;
   if (n && ($.name(n) === 'object' || $.name(n) === 'embed')) {
-    $.natural(n, size[0], size[1], size[2], size[3]);
-    if ($.name(n) === 'object') objectState(n, OBJECT_IMAGE);
+    f.svgSize = !!size;
+    if (size) $.natural(n, size[0], size[1], size[2], size[3]);
+    else $.natural(n, null);
+    if ($.name(n) === 'object') objectState(n, size ? OBJECT_IMAGE : OBJECT_DOCUMENT);
   }
 };
 // This document is in a frame.

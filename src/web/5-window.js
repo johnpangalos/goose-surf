@@ -2188,7 +2188,10 @@ K.start = (url, html, o) => {
   K.contentType = o.type || 'text/html';
   K.charset = o.charset || 'UTF-8';
   if (XML_TYPES.test(K.contentType)) {
-    domWatch[4] = true; K.xmlDocs = K.mainXML = true; $.setState(document, $.state(document) | XML_OWNER);
+    domWatch[4] = true; K.xmlDocs = K.mainXML = true;
+    // An SVG in an object or embed gets its viewport from the fitted frame.
+    const image = K.svgObject && K.contentType === 'image/svg+xml';
+    $.setState(document, $.state(document) | XML_OWNER | (image ? 16384 : 0)); // NS_DOM_IMAGE
     Object.setPrototypeOf(document, XMLDocument.prototype);
     parser.rest = '';
     $.quirks(false);

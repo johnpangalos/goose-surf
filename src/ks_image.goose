@@ -56,6 +56,45 @@ fn exif_orientation(es: const Es&, base: i64, end: i64) -> i64 {
     }
     return 1;
 }
+// Older PNG writers stored an EXIF application segment as a hex-encoded
+// raw profile in compressed text. Bound this optional work separately
+// from image decoding, and never infer orientation from arbitrary text.
+fn png_profile_orientation(es: Es&, start: i64, end: i64) -> i64 {
+    let z = start + 23; // keyword, NUL, compression method
+    if end - z < 6 || end - z > 140000 || be16(es, z - 2) != 0 || (es.isrc[z] & 15) != 8 ||
+       es.isrc[z] > 120 || be16(es, z) % 31 != 0 || (es.isrc[z + 1] & 32) != 0 { return 1; }
+    es.idat.clear();
+    if inflate_until(es, z + 2, end - 4, 140000) != end - 4 || adler32(es.idat[..]) != be32(es, end - 4) { return 1; }
+    let n = es.idat.len;
+    var i: i64 = 0;
+    while i < n && is_space_unit(es.idat[i] as i64) { i += 1; }
+    if i + 4 >= n || es.idat[i] != 'e' || es.idat[i+1] != 'x' || es.idat[i+2] != 'i' || es.idat[i+3] != 'f' { return 1; }
+    i += 4;
+    while i < n && is_space_unit(es.idat[i] as i64) { i += 1; }
+    var count: i64 = 0;
+    while i < n && is_digit_unit(es.idat[i] as i64) {
+        count = count * 10 + (es.idat[i] as i64) - '0';
+        if count > 65535 { return 1; }
+        i += 1;
+    }
+    if count < 14 || i >= n || !is_space_unit(es.idat[i] as i64) { return 1; }
+    let mark = es.isrc.len;
+    var high: i64 = -1;
+    for j in i..n {
+        let c = es.idat[j] as i64;
+        if is_space_unit(c) { continue; }
+        let digit = hexv(c);
+        if digit < 0 { es.isrc.resize(mark); return 1; }
+        if high < 0 { high = digit; }
+        else { es.isrc.push((high * 16 + digit) as! u8); high = -1; }
+    }
+    var o: i64 = 1;
+    if high < 0 && es.isrc.len == mark + count && src_is(es, mark, "Exif") && be16(es, mark + 4) == 0 {
+        o = exif_orientation(es, mark + 6, es.isrc.len);
+    }
+    es.isrc.resize(mark);
+    return o;
+}
 fn oriented_pixel(o: i64, x: i64, y: i64, w: i64, h: i64) -> i64 {
     if o == 1 { return y * w + x; }
     let u = if o == 2 || o == 3 || o == 7 || o == 8 { w - 1 - x } else { x };
@@ -84,6 +123,8 @@ fn raw_image(es: Es&, id: i64) -> i64 {
 }
 fn png_decode(es: Es&, reuse: i64, orient: bool = false) -> i64 {
     var orientation: i64 = 1;
+    var saw_exif = false;
+    var saw_data = false;
     let n = es.isrc.len;
     var at: i64 = 8;
     var w: i64 = 0; var h: i64 = 0; var depth: i64 = 8; var kind: i64 = 0; var lace: i64 = 0;
@@ -94,10 +135,17 @@ fn png_decode(es: Es&, reuse: i64, orient: bool = false) -> i64 {
         let body = at + 8;
         if len < 0 || body + len > n { break; }
         if src_is(es, at + 4, "IHDR") && len >= 13 { w = be32(es, body); h = be32(es, body + 4); depth = es.isrc[body + 8] as i64; kind = es.isrc[body + 9] as i64; lace = es.isrc[body + 12] as i64; }
-        else if orient && es.itmp.len == 0 && src_is(es, at + 4, "eXIf") { orientation = exif_orientation(es, body, body + len); }
+        else if orient && !saw_data && src_is(es, at + 4, "eXIf") {
+            orientation = exif_orientation(es, body, body + len);
+            saw_exif = true;
+        }
+        else if orient && !saw_exif && !saw_data && src_is(es, at + 4, "zTXt") && len >= 23 && src_is(es, body, "Raw profile type exif") {
+            orientation = png_profile_orientation(es, body, body + len);
+            saw_exif = true;
+        }
         else if src_is(es, at + 4, "PLTE") { pal = body; pal_n = len / 3; }
         else if src_is(es, at + 4, "tRNS") { trans = body; trans_n = len; }
-        else if src_is(es, at + 4, "IDAT") { for i in len { es.itmp.push(es.isrc[body + i]); } }
+        else if src_is(es, at + 4, "IDAT") { saw_data = true; for i in len { es.itmp.push(es.isrc[body + i]); } }
         else if src_is(es, at + 4, "IEND") { break; }
         at = body + len + 4;
     }

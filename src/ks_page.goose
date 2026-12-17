@@ -313,6 +313,11 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             // cssWidth, cssHeight, cssFontSize). A standalone SVG can
             // also report its intrinsic geometry to its embedding object.
             if n < 0 && a1.k != VK_OBJ { return v_undef(), true; }
+            if a1.k == VK_NULL {
+                es.img_size.remove(n);
+                let _light = touch_node(es, n);
+                return v_undef(), true;
+            }
             var size = ImageSize { w: a1.n, h: a2.n };
             if a1.k == VK_OBJ {
                 let root = node_of(es, a1);

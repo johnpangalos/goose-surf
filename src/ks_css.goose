@@ -8944,6 +8944,13 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         es.cvals[at + X_OUTLINE_COLOR] = cv_kw(W_CURRENTCOLOR);
     }
     if es.col_any { style_colors(es, st); }
+    // The intrinsic lengths on an embedded SVG root inform the parent
+    // document's sizing. Its own viewport is the resulting object size.
+    if es.nodes[n].ns == 1 && es.nodes[n].name == A_SVG && es.nodes[n].parent == es.doc &&
+       es.doc >= 0 && (es.nodes[es.doc].state & NS_DOM_IMAGE) != 0 && es.nodes[n].style == st {
+        es.cvals[at + X_WIDTH] = cv_px(es.vw);
+        es.cvals[at + X_HEIGHT] = cv_px(es.vh);
+    }
     if es.nodes[n].style == st { for t in es.tops { if t == n {
         let p = s_kw(es, st, X_POSITION);
         if p != W_ABSOLUTE && p != W_FIXED { es.cvals[at + X_POSITION] = cv_kw(W_ABSOLUTE); }

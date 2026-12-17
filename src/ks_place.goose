@@ -5459,8 +5459,10 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         // Project relative to the iframe's content origin, before applying
         // transforms. The bounds of a rotated border box lose this origin.
         let box = es.boxes[b];
-        let ox = box.ax + lb_bl(es, box) + lb_pl(es, box);
-        let oy = box.ay + lb_bt(es, box) + lb_pt(es, box);
+        let cw = box.w - hedge(es, b); let ch = box.h - vedge(es, b);
+        let area, embedded = embedded_svg_area(es, b, cw, ch);
+        let ox = box.ax + lb_bl(es, box) + lb_pl(es, box) + area.x;
+        let oy = box.ay + lb_bt(es, box) + lb_pt(es, box) + area.y;
         let z = st_zoom(es, box.st);
         let tf = bx_tf(es, b);
         let result = array_new(es);
@@ -5471,6 +5473,13 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             if truthy(es, a2) {
                 let px, py, ok = unproject(es, tf, x + es.doc_sx, y + es.doc_sy, false);
                 if !ok { return v_null(), true; }
+                // Only hit tests clip to the visible part of the child.
+                // A captured pointer can move outside its original viewport.
+                if embedded && a2.k == VK_STR {
+                    let u = px - ox; let v = py - oy;
+                    if u < 0.0 || u >= area.w || v < 0.0 || v >= area.h ||
+                       u + area.x < 0.0 || u + area.x >= cw || v + area.y < 0.0 || v + area.y >= ch { return v_null(), true; }
+                }
                 el_push(es, result, v_num((px - ox) / z));
                 el_push(es, result, v_num((py - oy) / z));
             } else {
@@ -5577,6 +5586,18 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             layout_update(es);
             if a1.n == 1.0 { return resize_sizes(es, n), true; }
             if es.realms[es.shown].layout_off || n < 0 { return v_null(), true; }
+            if a1.n == 2.0 {
+                // Offset in the embedding content box and its clip extents.
+                let b = es.nodes[n].box;
+                if b < 0 { return v_null(), true; }
+                let cw = es.boxes[b].w - hedge(es, b); let ch = es.boxes[b].h - vedge(es, b);
+                let area, embedded = embedded_svg_area(es, b, cw, ch);
+                if !embedded { return v_null(), true; }
+                let o = array_new(es);
+                el_push(es, o, v_num(area.x)); el_push(es, o, v_num(area.y));
+                el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch));
+                return v_obj(o), true;
+            }
             let w, h, z, hidden = frame_metrics(es, n);
             let o = array_new(es);
             el_push(es, o, v_num(w));
@@ -5797,8 +5818,9 @@ fn frame_metrics(es: Es&, n: i64) -> f64, f64, f64, bool {
         z *= st_zoom(es, x.st);
         let cw = x.w - lb_bl(es, x) - lb_br(es, x) - lb_pl(es, x) - lb_pr(es, x);
         let ch = x.h - lb_bt(es, x) - lb_bb(es, x) - lb_pt(es, x) - lb_pb(es, x);
-        w = max(0.0, floor(cw * parent_zoom + 0.5)) / z;
-        h = max(0.0, floor(ch * parent_zoom + 0.5)) / z;
+        let area, _svg = embedded_svg_area(es, b, cw, ch);
+        w = max(0.0, floor(area.w * parent_zoom + 0.5)) / z;
+        h = max(0.0, floor(area.h * parent_zoom + 0.5)) / z;
     }
     return w, h, z, b < 0;
 }

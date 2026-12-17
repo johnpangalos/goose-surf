@@ -2481,6 +2481,33 @@ fn object_area(es: Es&, st: i64, cw: f64, ch: f64, w: f64, h: f64, ratio: bool, 
     let sx = tw / view.w; let sy = th / view.h;
     return Rect { x: dx - view.x * sx, y: dy - view.y * sy, w: w * sx, h: h * sy };
 }
+// A captured child document has already been laid out at the fitted
+// size. Its raster dimensions (including device scale) are not natural
+// lengths. Use the same placement for layout, painting and input.
+fn embedded_svg_area(es: Es&, b: i64, cw: f64, ch: f64) -> Rect, bool {
+    let q = es.boxes[b];
+    let n = q.node;
+    if n >= 0 && (es.nodes[n].name == A_OBJECT || es.nodes[n].name == A_EMBED) {
+        let hit = es.img_size.get(n);
+        if hit {
+            let size: ImageSize = hit;
+            if size.flags >= 0 && cw > 0.0 && ch > 0.0 {
+                let z = st_zoom(es, q.st);
+                var w = if size.flags & 1 != 0 { size.w * z } else { cw };
+                var h = if size.flags & 2 != 0 { size.h * z } else { ch };
+                if size.ratio > 0.0 {
+                    if size.flags == 0 { w = min(cw, ch * size.ratio); h = w / size.ratio; }
+                    else if w <= 0.0 && h > 0.0 { w = h * size.ratio; }
+                    else if h <= 0.0 && w > 0.0 { h = w / size.ratio; }
+                }
+                if w > 0.0 && h > 0.0 {
+                    return object_area(es, q.st, cw, ch, w, h, size.ratio > 0.0, size.flags == 3), true;
+                }
+            }
+        }
+    }
+    return Rect { x: 0.0, y: 0.0, w: cw, h: ch }, false;
+}
 fn draw_image(es: Es&, b: i64, img: i64) {
     let q = es.boxes[b];
     let m = es.imgs[img];
@@ -2489,7 +2516,8 @@ fn draw_image(es: Es&, b: i64, img: i64) {
     let z = es.p_s;
     let outer = box_shape(es, b, q.ax, q.ay, q.w, q.h);
     let shape = shape_inset(outer, 0.0, r0((lb_bt(es, q) + lb_pt(es, q)) * z), r0((lb_br(es, q) + lb_pr(es, q)) * z), r0((lb_bb(es, q) + lb_pb(es, q)) * z), r0((lb_bl(es, q) + lb_pl(es, q)) * z));
-    let area = object_area(es, q.st, cw, ch, m.w as f64, m.h as f64, true);
+    let fitted, embedded = embedded_svg_area(es, b, cw, ch);
+    let area = if embedded { fitted } else { object_area(es, q.st, cw, ch, m.w as f64, m.h as f64, true) };
     let ox = q.ax + lb_bl(es, q) + lb_pl(es, q) + area.x;
     let oy = q.ay + lb_bt(es, q) + lb_pt(es, q) + area.y;
     let iw = area.w; let ih = area.h;
