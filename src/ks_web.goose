@@ -1266,6 +1266,8 @@ fn pending_images(es: Es&, doc: i64) -> Val {
         let o = array_new(es);
         el_push(es, o, v_int(i));
         el_push(es, o, v_str(c.url));
+        if c.filter || c.source >= 0 { el_push(es, o, v_bool(c.filter)); }
+        if c.source >= 0 { el_push(es, o, v_str(c.source)); }
         el_push(es, l, v_obj(o));
     }
     return v_obj(l);
@@ -1991,7 +1993,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         return svg_info(es, n, mode, x.n, y.n), true;
     }
-    if id == 1515 { // imageWants(): images the styles newly mention, [number, text]s
+    if id == 1515 { // imageWants(): images the styles newly mention, [number, text, filter?, source?]
         if a0.k == VK_OBJ { pdf_wants(es, a0); }
         else { style_now(es); }
         return pending_images(es, es.doc), true;

@@ -1923,6 +1923,51 @@ T.imageCredentials = async ({page}) => {
   } finally { other.close(); }
 };
 
+T.externalFilterDocuments = async ({page}) => {
+  const seen = [];
+  let site, other;
+  const serve = (req, res) => {
+    if (req.url === '/') {
+      const refs = ['"/local.svg#x"', '/local.svg#y', '"'+other+'/blocked.svg#x"',
+        '"'+other+'/shared.svg#x" cross-origin(anonymous)', '"'+other+'/shared.svg#y" cross-origin(anonymous)',
+        '"'+other+'/private.svg#x" cross-origin(use-credentials)',
+        '"'+other+'/quiet.svg#x" cross-origin(anonymous) referrer-policy(no-referrer)'];
+      res.writeHead(200, {'Content-Type':'text/html','Set-Cookie':'filtertest=yes; Path=/'});
+      return res.end(`<!doctype html><link rel="stylesheet" href="/css/sheet.css">
+        <style>body{margin:0;display:flex}div{width:20px;height:20px;background-color:red}</style>
+        ${refs.map(u=>`<div style='filter:url(${u})'></div>`).join('')}<div class="tile"></div>`);
+    }
+    if (req.url === '/css/sheet.css') return res.writeHead(200,{'Content-Type':'text/css'}).end(
+      '.tile{background-image:url("tile.svg" referrer-policy(unsafe-url))}');
+    if (!req.url.endsWith('.svg')) return res.writeHead(404).end();
+    seen.push([req.url,req.headers]);
+    res.writeHead(200,{'Content-Type':'image/svg+xml','Cache-Control':'no-store',
+      'Access-Control-Allow-Origin':site,'Access-Control-Allow-Credentials':'true'});
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">' +
+      '<filter id="x"><feFlood flood-color="lime"/></filter><filter id="y"><feFlood flood-color="blue"/></filter>' +
+      '<rect width="20" height="20" fill="gold"/></svg>');
+  };
+  const servers = [createServer(serve),createServer(serve)];
+  try {
+    [site,other] = await Promise.all(servers.map(async server => {
+      await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+      return 'http://127.0.0.1:' + server.address().port;
+    }));
+    await page.setViewportSize({width:160,height:20});
+    await page.goto(site + '/');
+    const rgb = colors(await page.screenshot(),160,20);
+    assert.deepEqual(Array.from({length:8},(_,i)=>rgb.readUIntBE(3*(1600+20*i+10),3)),
+      [0x00ff00,0x0000ff,0xff0000,0x00ff00,0x0000ff,0x00ff00,0x00ff00,0xffd700]);
+    assert.deepEqual(seen.map(([url])=>url).sort(), ['/css/tile.svg','/local.svg','/private.svg','/quiet.svg','/shared.svg']);
+    const headers = Object.fromEntries(seen);
+    assert.equal(headers['/css/tile.svg'].referer,site + '/css/sheet.css');
+    assert.equal(headers['/quiet.svg'].referer,undefined);
+    assert.equal(headers['/shared.svg'].origin,site);
+    assert.equal(headers['/shared.svg'].cookie,undefined);
+    assert.match(headers['/private.svg'].cookie,/filtertest=yes/);
+  } finally { for (const server of servers) server.close(); }
+};
+
 T.importedImageURLs = async ({page,context}) => {
   const sheets = {
     '/assets/outer.css': '@import "nested/inner.css" supports(display: block); @import "next/inner.css"; :root{--logo:url("external.svg")}#outer{background-image:var(--tile)}',

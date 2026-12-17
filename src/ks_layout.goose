@@ -726,7 +726,7 @@ fn content_picture(es: Es&, st: i64) -> Pic {
     let s = es.strs[cv.s];
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
-    let pic = if es.vt.len > mark { pic_of(es, es.vt[mark], false, st) } else { Pic { k: 0 } };
+    let pic = if es.vt.len > mark { pic_of(es, es.vt[mark], false, st, cv.source) } else { Pic { k: 0 } };
     es.vt.resize(mark);
     return pic;
 }
@@ -1084,7 +1084,7 @@ fn marker_picture(es: Es&, st: i64, ms: i64) -> Pic, VTok, f64, f64 {
         css_tokens(es, s.start, s.start + s.len);
     }
     let tok = if es.vt.len > at { es.vt[at] } else { VTok { t: 0 } };
-    let pic = pic_of(es, tok, true, ms);
+    let pic = pic_of(es, tok, true, ms, v.source);
     es.vt.resize(at);
     if pic.k == 0 { return pic, tok, 0.0, 0.0; }
     let dot = floor(face_asc(es, style_face(es, ms), s_fs(es, ms)) / 2.0);

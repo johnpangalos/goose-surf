@@ -710,7 +710,12 @@ fn place_at(es: Es&, m: i64, end: i64, fs: f64, fw: f64, fh: f64) -> f64, f64 {
 
 // ------------------------------------------------------------------ images
 // The image a url() stands for, given what is between its brackets.
-fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
+fn css_img(es: Es&, lo: i64, hi: i64, source: i64 = -1) -> i64 {
+    return css_resource(es, lo, hi, false, source);
+}
+// Filter documents have different fetch defaults and select a node,
+// even when an ordinary image uses the identical URL.
+fn css_resource(es: Es&, lo: i64, hi: i64, filter: bool, source: i64) -> i64 {
     var id: i64 = -1;
     var key: i64 = 0;
     if hi - lo < 512 {
@@ -721,7 +726,7 @@ fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
     var hit = head;
     while hit >= 0 {
         let c = es.cssi[hit];
-        if c.doc == es.doc && (id >= 0 || str_units(es, c.url) == es.units[lo..hi]) {
+        if c.doc == es.doc && c.filter == filter && c.source == source && (id >= 0 || str_units(es, c.url) == es.units[lo..hi]) {
             es.cssi[hit].used = true;
             return hit;
         }
@@ -729,7 +734,7 @@ fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
     }
     if id < 0 { id = js_text(es, css_text(es, lo, hi)); }
     var i = es.cssi.len;
-    let item = CssImg { url: id, doc: es.doc, next: head };
+    let item = CssImg { filter: filter, source: source as i32, next: head, url: id, doc: es.doc };
     if es.css_free.len > 0 {
         i = es.css_free[es.css_free.len - 1];
         es.css_free.pop();
@@ -739,34 +744,25 @@ fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
     es.css_imgs.insert(key, i);
     return i;
 }
-// A CSS filter may name a filter in an inline SVG document. Discard
-// the fragment for loading so multiple IDs share the same parsed drawing.
-// Leave other documents alone. Local fragment references need no fetch.
-fn filter_data(es: const Es&, t: VTok) -> i64, i64 {
+// A bare fragment resolves against the current tree. For an external
+// document keep the whole token, including any request modifiers, until
+// the loader has separated the request URL from the filter ID.
+fn filter_image(es: Es&, t: VTok, source: i64) -> i64 {
     var lo = t.lo;
     while lo < t.hi && is_css_space(es.units[lo] as i64) { lo += 1; }
     if lo < t.hi && (es.units[lo] as i64 == '"' || es.units[lo] as i64 == '\'') { lo += 1; }
-    let start = "data:image/svg+xml";
-    if t.hi - lo <= start.len { return -1, -1; }
-    for i in start.len {
-        if ascii_lower(es.units[lo + i] as i64) != start[i] as i64 { return -1, -1; }
+    if lo >= t.hi || es.units[lo] as i64 == '#' { return -1; }
+    for i in lo..t.hi - 1 {
+        if es.units[i] as i64 == '#' { return css_resource(es, t.lo, t.hi, true, source); }
     }
-    let next = es.units[lo + start.len] as i64;
-    if next != ';' && next != ',' { return -1, -1; }
-    for i in lo + start.len..t.hi - 1 {
-        if es.units[i] as i64 == '#' { return lo, i; }
-    }
-    return -1, -1;
+    return -1;
 }
-fn filter_ref(es: Es&, t: VTok) -> i64 {
-    let lo, hash = filter_data(es, t);
-    if lo < 0 { return svg_ref(es, es.flt.n, t.lo, t.hi); }
-    let image = css_img(es, lo, hash);
-    let root = es.cssi[image].node;
-    if root < 0 { return -1; }
-    return svg_ref(es, root, hash, t.hi);
+fn filter_ref(es: Es&, t: VTok, source: i64) -> i64 {
+    let image = filter_image(es, t, source);
+    if image < 0 { return svg_ref(es, es.flt.n, t.lo, t.hi); }
+    return es.cssi[image].node;
 }
-fn filter_want(es: Es&, s: i64) {
+fn filter_want(es: Es&, s: i64, source: i64) {
     let q = es.strs[s];
     if !units_have(es, q.start, q.start + q.len, "url") { return; }
     let mark = es.vt.len;
@@ -774,17 +770,15 @@ fn filter_want(es: Es&, s: i64) {
     for i in mark..es.vt.len {
         let t = es.vt[i];
         if t.t != VT_FUNC || !str_eq_ascii(es, t.s, "url") { continue; }
-        let lo, hash = filter_data(es, t);
-        if lo >= 0 { css_img(es, lo, hash); }
+        filter_image(es, t, source);
     }
     es.vt.resize(mark);
 }
 // Request only the image-set candidate that layout and paint will use.
-fn css_want(es: Es&, s: i64) {
+fn css_want(es: Es&, s: i64, source: i64) {
     let key = (es.doc << 32) | s;
-    let hit = es.css_img_seen.get(key);
-    if hit { return; }
-    es.css_img_seen.insert(key, 1);
+    if dict_or(es.css_img_seen, key, -2) == source { return; }
+    es.css_img_seen.insert(key, source);
     let q = es.strs[s];
     let mark = es.vt.len;
     css_tokens(es, q.start, q.start + q.len);
@@ -792,10 +786,10 @@ fn css_want(es: Es&, s: i64) {
     for i in mark..end {
         let t = es.vt[i];
         if t.t != VT_FUNC { continue; }
-        if str_eq_ascii(es, t.s, "url") || str_eq_ascii(es, t.s, "src") { css_img(es, t.lo, t.hi); }
+        if str_eq_ascii(es, t.s, "url") || str_eq_ascii(es, t.s, "src") { css_img(es, t.lo, t.hi, source); }
         else if css_is_set(es, t) {
             let pick, density = set_choice(es, t);
-            if pick.t == VT_STR || (pick.t == VT_FUNC && str_eq_ascii(es, pick.s, "url")) { css_img(es, pick.lo, pick.hi); }
+            if pick.t == VT_STR || (pick.t == VT_FUNC && str_eq_ascii(es, pick.s, "url")) { css_img(es, pick.lo, pick.hi, source); }
         }
     }
     es.vt.resize(mark);
@@ -852,7 +846,7 @@ fn set_choice(es: Es&, t: VTok) -> VTok, f64 {
     es.vt.resize(mark);
     return best, at;
 }
-fn pic_of(es: Es&, t0: VTok, for_layout: bool = false, st: i64 = -1) -> Pic {
+fn pic_of(es: Es&, t0: VTok, for_layout: bool = false, st: i64 = -1, source: i64 = -1) -> Pic {
     var t = t0;
     var density = 1.0;
     if css_is_set(es, t) {
@@ -861,7 +855,7 @@ fn pic_of(es: Es&, t0: VTok, for_layout: bool = false, st: i64 = -1) -> Pic {
     }
     if t.t == VT_FUNC && (is_gradient(es, t.s) || str_eq_ascii(es, t.s, "image")) { return Pic { k: 3 }; }
     if t.t != VT_STR && !(t.t == VT_FUNC && str_eq_ascii(es, t.s, "url")) { return Pic { k: 0 }; }
-    let i = css_img(es, t.lo, t.hi);
+    let i = css_img(es, t.lo, t.hi, source);
     if for_layout { es.cssi[i].affects_layout = true; }
     let c = es.cssi[i];
     if c.how != 2 { return Pic { k: 0 }; }
@@ -1266,7 +1260,7 @@ recursive fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const S
     if es.vt.len == mark { return; }
     let tok = es.vt[mark];
     es.vt.resize(mark);
-    let pic = pic_of(es, tok, false, st);
+    let pic = pic_of(es, tok, false, st, sv(es, st, base).source);
     if pic.k == 0 { return; }
     // where it goes
     var area = if b < 0 { r } else { box_part(es, b, r, named_box(es, st, org_, k)) };
@@ -2290,7 +2284,7 @@ fn filter_reach(es: Es&, st: i64, prop: i64) -> f64 {
         if t.t != VT_FUNC { continue; }
         if str_eq_ascii(es, t.s, "blur") { r += filter_px(es, st, t) * 3.0; }
         else if str_eq_ascii(es, t.s, "url") && es.flt.n >= 0 {
-            let f = filter_ref(es, t);
+            let f = filter_ref(es, t, v.source);
             if f >= 0 && svg_is(es, f, "filter") { let o = fx_region(es, f); let m = es.flt; r += min(500.0, max(0.0, max(max(m.bx - o.x, m.by - o.y), max(o.x + o.w - m.bx - m.bw, o.y + o.h - m.by - m.bh)))); }
         }
         else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, b, c = shadow_of(es, st, t); r += max(abs_f(x), abs_f(y)) + b * 3.0; let _c = c; }
@@ -2332,7 +2326,7 @@ fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64) {
     for i in mark..end {
         let t = es.vt[i];
         if t.t != VT_FUNC { continue; }
-        if str_eq_ascii(es, t.s, "url") { if es.flt.n >= 0 { let f = filter_ref(es, t); if f >= 0 && svg_is(es, f, "filter") { svg_filter(es, f, w, h); } } }
+        if str_eq_ascii(es, t.s, "url") { if es.flt.n >= 0 { let f = filter_ref(es, t, v.source); if f >= 0 && svg_is(es, f, "filter") { svg_filter(es, f, w, h); } } }
         else if str_eq_ascii(es, t.s, "blur") { let d = filter_px(es, st, t) * es.p_s; if d > 0.0 { blur_layer(es, w, h, d); } }
         else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, d, c = shadow_of(es, st, t); if s_says_current(es, sv(es, st, prop).s) { es.flt.hot = true; } drop_layer(es, w, h, x * es.p_s, y * es.p_s, d * es.p_s, c); }
         else if str_eq_ascii(es, t.s, "opacity") { let a = max(0.0, min(1.0, filter_amount(es, t, 1.0))); for k in w * h { let o = es.la[es.la_at + k] as f64; es.la[es.la_at + k] = (o * a + 0.5) as! u8; } }

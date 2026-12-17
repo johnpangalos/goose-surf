@@ -1012,6 +1012,18 @@ fn css_decl_base(es: const Es&, pos: i64) -> i64 {
     }
     return es.cur_sheet_base;
 }
+// A resolved URL alone loses the referrer. Carry the consuming sheet
+// with each image longhand, including shorthand and var() expansions.
+fn css_image_sources(es: Es&, first: i64, pos: i64, base: i64) {
+    for i in first..es.decls.len {
+        if es.decls[i].v.k != CV_STR { continue; }
+        let p = es.decls[i].prop;
+        if p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE ||
+           p == X_CONTENT || p == X_FILTER || p == X_BACKDROP_FILTER {
+            es.decls[i].v.source = (if base >= 0 { base } else { css_decl_base(es, pos) }) as i32;
+        }
+    }
+}
 // Parse `name: es.units[lo..hi]` into longhand declarations on es.decls.
 fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     var lo = lo0;
@@ -3056,7 +3068,11 @@ fn css_decl_list(es: Es&, lo: i64, hi: i64) {
                 while q > vlo && is_css_space(es.units[q] as i64) { q -= 1; }
                 if es.units[q] as i64 == '!' { imp = true; vhi = q; }
             }
+            let first = es.decls.len;
             css_decl(es, name, vlo, css_no_comment(es, vlo, vhi), imp);
+            if es.cur_sheet_base >= 0 || es.sheet_sources.count > 0 {
+                css_image_sources(es, first, vlo, -1);
+            }
         }
         p = e + 1;
     }
@@ -7178,6 +7194,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             if text >= 0 {
                 let ts = es.strs[text];
                 css_decl(es, d.name, ts.start, ts.start + ts.len, imp);
+                if d.base >= 0 { css_image_sources(es, m, ts.start, d.base); }
             }
             if es.decls.len == m {
                 // invalid now that it is known: as if unset
@@ -8663,8 +8680,8 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     }
     es.cvals[at] = v;
     if v.k == CV_LEN { es.cvals[at].a = v.a * st_zoom(es, st); }
-    if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE || p == X_CONTENT) { css_want(es, v.s); }
-    if v.k == CV_STR && (p == X_FILTER || p == X_BACKDROP_FILTER) { filter_want(es, v.s); }
+    if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE || p == X_CONTENT) { css_want(es, v.s, v.source); }
+    if v.k == CV_STR && (p == X_FILTER || p == X_BACKDROP_FILTER) { filter_want(es, v.s, v.source); }
 }
 // Compute net length/percentage dimension power of a calc token tree.
 recursive fn css_calc_dim_tok(es: Es&, t: VTok) -> i64 {

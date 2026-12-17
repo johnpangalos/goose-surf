@@ -527,7 +527,7 @@ const CV_ANCHOR: u8 = 10; // s = anchor(...) function text
 
 // CSS values, declarations, rules and computed styles (ks_css).
 struct AxisStyles { at: i64, mode: CVal, up: bool }
-struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1 }
+struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1, source: i32 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
 struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false, base: i32 = -1 }
@@ -822,7 +822,7 @@ struct FillMask { key: f64[31], at: i64, tag_at: i64 = -1 }
 // Keep fractional dimensions until layout. The DOM rounds only when
 // reporting naturalWidth and naturalHeight. Negative flags denote a raster.
 struct ImageSize { w: f64, h: f64, ratio: f64 = 0.0, flags: i64 = -1 }
-struct CssImg { used: bool = true, affects_layout: bool = false, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
+struct CssImg { used: bool = true, filter: bool = false, affects_layout: bool = false, source: i32 = -1, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: u8, box: i32, f: i32 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img {

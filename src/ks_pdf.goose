@@ -757,7 +757,7 @@ recursive fn pdf_wants(es: Es&, p: Val) {
         pdf_declarations(es, page, rules, -1, -1);
         for rule in rules {
             let d = rule.d;
-            if d.prop == X_BACKGROUND_IMAGE && d.v.k == CV_STR { css_want(es, d.v.s); }
+            if d.prop == X_BACKGROUND_IMAGE && d.v.k == CV_STR { css_want(es, d.v.s, d.v.source); }
         }
     }
     es.print = old; es.vw = vw; es.vh = vh;

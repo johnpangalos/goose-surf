@@ -386,7 +386,7 @@ fn draw_border_image(es: Es&, st: i64, s: const Shape&, w: const f64[:]) -> bool
     if es.vt.len == mark { return false; }
     let tok = es.vt[mark];
     es.vt.resize(mark);
-    let pic = pic_of(es, tok, false, st);
+    let pic = pic_of(es, tok, false, st, v.source);
     if pic.k == 0 { return false; }
     let z = es.p_s;
     let fs = fs_for(es, st);

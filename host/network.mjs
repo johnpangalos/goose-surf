@@ -688,7 +688,7 @@ export class PageNetwork {
           if (!origin || origin === 'null') fetchSite = 'cross-site';
           else if (target.origin !== origin) fetchSite = fetchSite !== 'cross-site' && sameSiteOrigin(origin, target) ? 'same-site' : 'cross-site';
         }
-        if (script && mode === 'same-origin' && crossOrigin) return refuse(hop, 'the request\'s mode is "same-origin".');
+        if ((script || kind === 'image') && mode === 'same-origin' && crossOrigin) return refuse(hop, 'the request\'s mode is "same-origin".');
         const login = target.username ? 'Basic ' + Buffer.from(`${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`).toString('base64') : null;
         target.username = target.password = '';
         const bare = target.href;

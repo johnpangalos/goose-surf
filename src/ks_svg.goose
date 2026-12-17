@@ -1630,7 +1630,7 @@ recursive fn svg_mask_layer(es: Es&, n: i64, st: i64, box: Rect, w: i64, h: i64,
             let mark = es.vt.len;
             css_tokens(es, lo, hi);
             var picture = false;
-            if es.vt.len > mark { let t = es.vt[mark]; picture = pic_of(es, t).k != 0; }
+            if es.vt.len > mark { let t = es.vt[mark]; picture = pic_of(es, t, false, -1, sv(es, st, X_MASK_IMAGE).source).k != 0; }
             es.vt.resize(mark);
             if picture {
                 var area = box;

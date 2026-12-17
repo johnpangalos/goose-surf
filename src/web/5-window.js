@@ -1331,7 +1331,7 @@ K.clearImageCache = disabled => {
 // Keep pending requests and completed images separate when their
 // credentials, referrer policy or integrity checks differ.
 const imageLoadKey = (url, opts) => opts
-  ? JSON.stringify([url, opts.mode, opts.credentials, opts.policy, opts.integrity])
+  ? JSON.stringify([url, opts.mode, opts.credentials, opts.policy, opts.integrity, opts.referrer])
   : 'no-cors\0' + url;
 const imageOptions = n => {
   const co = $.attr(n, 'crossorigin'), policy = $.attr(n, 'referrerpolicy');
@@ -1360,7 +1360,7 @@ const loadImage = (url, cb, options) => {
       const clean = u => u.startsWith('data:') || new URL(u).origin === K.originHere();
       const opaque = options?.mode !== 'cors' && (!clean(url) || !clean(r.url || url));
       const image = r.image || $.decodeImage(r.body || '', -1, false, opaque);
-      r = load.result = { opaque, status: r.status, mime:r.mime, width: r.width, height: r.height, image, body: image ? '' : r.body };
+      r = load.result = { opaque, status: r.status, mime:r.mime || (!image && mimeOf({list:lowerHeaders(r.headers || [])})?.essence), width: r.width, height: r.height, image, body: image ? '' : r.body };
       if (current && K.cacheDisabled) imageLoads.delete(key);
       if (current && !K.cacheDisabled) {
         const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
@@ -1424,7 +1424,7 @@ const drawingOf = (r, depth = 0) => {
 K.cssPending = 0;
 K.cssImages = (now, print) => {
   K.fontsNow(now);
-  for (const [i, raw] of $.imageWants(print)) {
+  for (const [i, raw, filter, source] of $.imageWants(print)) {
     let u, options;
     if (/["']\s*(?:cross-origin|integrity|referrer-policy)\(/i.test(raw)) {
       const parsed = CSSV.parseUrlFn(CSSV.tokenize('url(' + raw + ')')[0]);
@@ -1434,14 +1434,33 @@ K.cssImages = (now, print) => {
     } else {
       u = unquote(raw).replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, x, c) => (x ? String.fromCodePoint(parseInt(x, 16)) : c));
     }
-    let url;
-    try { if (u && u[0] !== '#') url = new URL(u, K.baseURL()).href; } catch {}
+    let url, id;
+    try {
+      if (u && u[0] !== '#') {
+        const target = new URL(u, source || K.baseURL());
+        if (source && /^https?:/.test(source)) options = {...options, referrer:source};
+        if (filter) {
+          // Share one inert document per request, but select each filter
+          // independently. Explicit cross-origin modifiers require CORS.
+          id = decodeURIComponent(target.hash.slice(1));
+          target.hash = '';
+          if (options?.mode !== 'cors') options = {...options, mode:'same-origin', credentials:'same-origin'};
+        }
+        url = target.href;
+      }
+    } catch {}
     if (!url) { $.imageGot(i, -1); continue; }
     K.pending++;
     K.cssPending++;
     loadImage(url, r => {
-      const image = !r.error && r.status < 400 ? r.image : null, drawing = image || r.error || r.status >= 400 ? null : drawingOf(r);
-      $.imageGot(i, image ? image[0] : -1, drawing);
+      if (filter) {
+        const root = !r.error && r.status < 400 && !r.opaque && r.mime === 'image/svg+xml' ? drawingOf(r) : null;
+        const node = root?.ownerDocument.getElementById(id);
+        $.imageGot(i, -1, node && $.ns(node) === 1 && $.name(node) === 'filter' ? node : null);
+      } else {
+        const image = !r.error && r.status < 400 ? r.image : null, drawing = image || r.error || r.status >= 400 ? null : drawingOf(r);
+        $.imageGot(i, image ? image[0] : -1, drawing);
+      }
       K.cssPending--;
       K.settle();
     }, options);

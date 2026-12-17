@@ -182,6 +182,10 @@ fn gc_union(es: Es&, lo: i64, hi: i64, start: i64, end: i64, discard: bool) -> i
     if end > hi { gc_range(es, hi, end, discard); }
     return min(lo, start), max(hi, end);
 }
+fn gc_css_value(es: Es&, v: CVal) {
+    if v.k != CV_COLOR { gc_keep_text(es, v.s); }
+    if v.source >= 0 { gc_keep_text(es, v.source); }
+}
 fn gc_keep_text(es: Es&, id: i64) {
     if id >= 0 && id < es.gc_strings.len { es.gc_strings[id] = false; }
 }
@@ -292,14 +296,14 @@ fn gc_text(es: Es&) {
         // cache, another document, pseudo styles or an animation snapshot.
         // Layout can still hold the previous text after a DOM edit.
         for i in es.boxes.len { gc_keep_text(es, es.boxes[i].txt); }
-        for c in es.cssi { gc_keep_text(es, c.url); }
-        for d in es.decls { gc_keep_text(es, d.base); if d.v.k != CV_COLOR { gc_keep_text(es, d.v.s); } }
-        for v in es.cvals { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
-        for v in es.css_base { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
-        for v in es.css_base_was { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
-        for v in es.anim_base { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
-        for u in es.motion_values { if u.value.k != CV_COLOR { gc_keep_text(es, u.value.s); } }
-        for v in es.css_prev { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
+        for c in es.cssi { gc_keep_text(es, c.url); gc_keep_text(es, c.source); }
+        for d in es.decls { gc_keep_text(es, d.base); gc_css_value(es, d.v); }
+        for v in es.cvals { gc_css_value(es, v); }
+        for v in es.css_base { gc_css_value(es, v); }
+        for v in es.css_base_was { gc_css_value(es, v); }
+        for v in es.anim_base { gc_css_value(es, v); }
+        for u in es.motion_values { gc_css_value(es, u.value); }
+        for v in es.css_prev { gc_css_value(es, v); }
         for m in es.css_moves { gc_keep_text(es, m.was); gc_keep_text(es, m.now); }
         // This memo uses string IDs. Rebuild it on demand after recycling.
         es.css_img_seen.clear();
