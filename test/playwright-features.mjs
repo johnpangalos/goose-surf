@@ -333,6 +333,52 @@ T.styleSheetLifetime = async ({page,context}) => {
     }
   } finally { await session?.detach(); }
 };
+// The pinned position helper has no examples for <position>. Exercise
+// parsing, writes and both reads directly, retaining the specified value.
+T.typedPositions = async ({page}) => {
+  const values = ['initial','center','right','20%','left top','top 3px right 4px','30px 60%'];
+  const result = await page.evaluate(inputs => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const map = el.attributeStyleMap;
+    return ['background-position','object-position'].map(property => {
+      const pairs = inputs.map(text => {
+        map.set(property,CSSStyleValue.parse(property,text));
+        return [String(map.get(property)),String(el.computedStyleMap().get(property))];
+      });
+      const invalid = [];
+      for (const text of ['top bottom','10px 20px 30px']) {
+        try { map.set(property,text); } catch (e) { invalid.push([e.name,String(map.get(property))]); }
+      }
+      return {pairs,invalid};
+    });
+  },values);
+  assert.deepEqual(result,['0% 0%','50% 50%'].map(initial => ({
+    pairs:[['initial',initial],['center center','50% 50%'],['right center','100% 50%'],
+      ['20% center','20% 50%'],['left top','0% 0%'],['right 4px top 3px','calc(100% - 4px) 3px'],
+      ['30px 60%','30px 60%']],
+    invalid:[['TypeError','30px 60%'],['TypeError','30px 60%']],
+  })));
+};
+
+// The two ranges on either side of the missing comma in the pinned
+// CSS syntax file must both work, without admitting the gap between.
+T.identifierBoundaries = async ({page}) => {
+  const result = await page.evaluate(() => {
+    const style = document.createElement('div').style;
+    style.animationName = 'f\ud800oo';
+    const surrogate = style.animationName;
+    const accepted = [0x203e,0x203f,0x2040,0x2041,0x206f,0x2070,0x218f,0x2190,0x10000,0x1ffff].map(cp => {
+      style.animationName = 'before';
+      const name = 'f'+String.fromCodePoint(cp)+'oo';
+      style.animationName = name;
+      return style.animationName === name;
+    });
+    return {accepted,surrogate};
+  });
+  assert.equal(result.surrogate,'f\ufffdoo');
+  assert.deepEqual(result.accepted,[false,true,true,false,false,true,true,false,true,true]);
+};
+
 T.typedStyleValues = async ({ page }) => {
   await page.setContent(String.raw`<!doctype html><main style="--a\,b: 7px; padding-left: var(--a\,b);
     border-left: 5.65px none; font-size: 15px; transform: perspective(10em)"></main>`);

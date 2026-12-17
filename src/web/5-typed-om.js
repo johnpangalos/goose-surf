@@ -544,12 +544,15 @@ class StylePropertyMap extends StylePropertyMapReadOnly {
   append(p, ...vs) {
     need(1, arguments, "'append' on 'StylePropertyMap'");
     const what = "'append' on 'StylePropertyMap'", n = propArg(str(p), what), q = n.startsWith('--') ? n : CSSP.resolveName(n);
-    if (!isList(q)) throw new TypeError(`Failed to execute ${what}: Property does not support multiple values`);
+    // A filter chain is one typed value on read. Append its functions
+    // in order and validate the combined declaration before saving it.
+    const filters = q === 'filter' || q === 'backdrop-filter';
+    if (!filters && !isList(q)) throw new TypeError(`Failed to execute ${what}: Property does not support multiple values`);
     if (!vs.length) return;
     if (vs.some(v => v instanceof CSSUnparsedValue || (typeof v === 'string' && (hasVar(v) || CSSV.WIDE.has(lc(v.trim())))) || (v instanceof CSSKeywordValue && CSSV.WIDE.has(lc(v.value))))) throw new TypeError(`Failed to execute ${what}: Invalid type for property`);
     const now = this[M].get(q), add = vs.map(v => given(q, v, what));
     if (now ? hasVar(now) : this[M].names().includes(q)) throw new TypeError(`Failed to execute ${what}: Cannot append to a list containing a variable reference`);
-    this[M].set(q, [...(now ? [now] : []), ...add].join(', '), what);
+    this[M].set(q, [...(now ? [now] : []), ...add].join(filters ? ' ' : ', '), what);
   }
   delete(p) { need(1, arguments, "'delete' on 'StylePropertyMap'"); const n = propArg(str(p), "'delete' on 'StylePropertyMap'"); this[M].remove(n); }
   clear() { this[M].clear(); }
