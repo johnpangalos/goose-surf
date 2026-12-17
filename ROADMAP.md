@@ -1501,19 +1501,29 @@ An experiment distributing excess width over more tracks fixed those
 five but broke `gridAutoMaxContentUnsorted`. The two columns became
 40 px and 50 px. The test expects 0 px and 90 px in that grid and 40 px
 and 50 px in a narrower container. The experiment stayed out of the
-build. [Issue #36](https://github.com/mewhhaha/goose-surf/issues/36)
-tracks intrinsic Grid sizing.
+build. This file belongs to [issue #37](https://github.com/mewhhaha/goose-surf/issues/37).
+
+For [issue #36](https://github.com/mewhhaha/goose-surf/issues/36), both
+Goose hosts passed 35 of the 36 original files. The [track measurements](docs/issue-review.md#grid-sizing-evidence-for-issue-36)
+show why Goose passed all eight gutter assertions and why the final
+subgrid screenshot still fails despite a matching green square.
 
 ### Grid baseline alignment
 
-At `36ae576` the [Grid alignment and positioned-item checks](docs/issue-review.md#grid-alignment-and-track-sizing)
-rose from 627 to **644 of 665** on native. Node passed the same files.
-All 17 new passes are outside the 2,808-file screen suite. Chromium 159
-passed 643 of 665, including 14 that Goose still misses. The
-[per-file results](docs/grid-alignment.tsv) include the original cases
-for [#36](https://github.com/mewhhaha/goose-surf/issues/36) and
-[#37](https://github.com/mewhhaha/goose-surf/issues/37).
+At `7fc878b` the [Grid alignment and positioned-item checks](docs/issue-review.md#grid-alignment-and-track-sizing)
+rose from 644 to **658 of 665** on both hosts. Chromium 159 passed 643.
+All seven remaining files failed in both browsers. The [per-file results](docs/grid-alignment.tsv)
+include the original cases for #36 and #37. All 31 gains since `5f596cd`
+are outside the 2,808-file screen suite.
 
+The initial vertical stretch layout reused a child's cached size on the
+other axis. Measuring again on the parent's axis gives two 125 px tracks
+instead of 155 and 95 px. The automatic row in a baseline sizing cycle
+now measures 95 px, down from 425 px. Ten baseline files, both vertical
+stretch files and two empty Grid cases now pass. All 46 Grid geometry
+fixtures matched Chromium within their stated tolerances.
+
+At `36ae576` the same selection rose from 627 to 644 on native.
 A nested Grid or flex container now reports the aligned group on
 each edge. Columns report their baselines after placing the fragments.
 In a three-column example the last baseline moved from 180 px to 90 px,
@@ -1523,12 +1533,12 @@ the last line of a surrounding inline block. All 45 Grid geometry
 fixtures matched Chromium within their stated tolerances. The eight
 reference comparisons below were unchanged.
 
-For the next pass, the two vertical stretch files share a 30 px error.
-Tracing the available height through orthogonal layout is the smallest
-experiment. A larger change would carry the writing axis and baseline
-type with each measured line across Grid, flex and table layout. That
-could address several of the ten remaining Chromium-only baseline files,
-but would also affect inline alignment. Neither gain has been measured.
+The next small experiment is to compare the line positions and margins
+of opposite vertical writing directions across four shared baseline
+misses. It may isolate a positioning difference without changing track
+sizing. Carrying the writing axis and baseline type with each measured
+line across Grid, flex and tables would also cover nested cases, at the
+cost of changing shared inline layout. Neither gain has been measured.
 
 Goose `5184f25` passed all 44 [Grid geometry fixtures](test-engine-grid.mjs)
 against Chromium 159. The new fixture compares 42 pairs of items across
@@ -3474,8 +3484,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `36ae576` the scripted 500-row page took **14.67 ms** and
-**24.25 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+At `7fc878b` the scripted 500-row page took **24.54 ms** and
+**24.59 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -3901,13 +3911,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `36ae576` was measured on 2026-12-17.
+Goose Surf `7fc878b` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`776df40`).
-The median one-minute system load before each task was 11.2 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 17.4 for Goose Surf and 24.2 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.03 | 18.56 ms | 4.42 ms | 29.19 MiB |
+| Goose Surf | 179 | 60.05 | 19.52 ms | 6.50 ms | 29.50 MiB |
 | Chromium 159 | 179 | 60.07 | 17.42 ms | 3.02 ms | 198.46 MiB |
 | Kitesurf | 180 | 62.51 | 17.09 ms | 3.63 ms | 695.71 MiB |
 
@@ -3943,7 +3953,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `36ae576` includes the engine, native host,
+for each browser. Goose Surf `7fc878b` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.

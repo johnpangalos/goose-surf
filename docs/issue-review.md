@@ -787,19 +787,18 @@ difference.
 
 ## Grid alignment and track sizing
 
-At `36ae576` both hosts passed **644/665** files from the pinned
-`css/css-grid/alignment` and `css/css-grid/abspos` directories, up from
-627 on native at `5f596cd`. The [file list](grid-alignment.tsv) preserves
-the exact selection. All 17 gains came from the 142 files with
-`baseline` in their name. Four involve flex containers, three each
-involve grids, columns, tables and overflow, and one involves a fieldset.
-All 17 are outside the 2,808-file screen suite.
+At `7fc878b` the native and Node hosts passed the same **658/665** files
+in the pinned `css/css-grid/alignment` and `css/css-grid/abspos` directories.
+The [file list](grid-alignment.tsv) preserves the results at each step.
+Native passed 627 at `5f596cd`. Both hosts passed 644 at `36ae576`.
 
-Chromium 159 passed 643/665. The two browsers passed 629 in common.
-Goose alone passed 15, Chromium alone passed 14 and both missed seven.
-For example, the vertical stretch tests expect 125 px and Goose reports
-155 px in both writing directions. Ten of the 14 Chromium-only passes
-involve baselines. The shared misses are still counted as failures.
+The latest change recovered every file that Chromium 159 passed and
+Goose missed. Of these 14, ten covered baselines, two covered vertical
+stretch and two covered grids without in-flow children. Across the
+142 baseline files, Goose improved from 109 to 126 to **136**.
+Chromium passed 121. In the full 665, both browsers passed 643, Goose
+alone passed 15 and both missed seven. All 31 gains since `5f596cd`
+are outside the 2,808-file screen suite.
 
 The same table includes the 64 other files from the original two issues.
 The 729 distinct files include 390 from the screen suite. The counts
@@ -809,15 +808,54 @@ below overlap and should not be added.
 | --- | ---: | ---: | ---: |
 | [#36](https://github.com/mewhhaha/goose-surf/issues/36) | 35/36 | 35/36 | 34/36 |
 | [#37](https://github.com/mewhhaha/goose-surf/issues/37) | 43/53 | 43/53 | 15/53 |
-| All distinct files | 704/729 | 704/729 | 683/729 |
+| All distinct files | 718/729 | 718/729 | 683/729 |
 
-The gutter fixture passed 8/8 assertions on Goose and 6/8 on Chromium.
-The remaining subgrid reference for #36 has different caption text
-despite matching box geometry. See the [direct comparisons](grid-references.tsv).
-Intrinsic sizing, orthogonal alignment and tentative syntax still need
-work. The [geometry fixtures](../test-engine-grid.mjs) compare marker
-positions after column placement and after collapsing a row inside a
-spanning cell.
+### Grid sizing evidence for issue 36
+
+Both Goose hosts passed **35/36** files, including checkbox and radio
+stretch, nested subgrids and dynamic changes to an orthogonal child.
+In the [direct comparisons](grid-references.tsv), all three boxes in
+`subgrid-item-with-margin-left-auto.html` matched Chromium. The test
+and reference both painted 10,000 green pixels in the 100 × 100 square
+at (8, 50). All 420 differing Goose pixels were in the caption at
+x = 279–355, y = 18–30. The reference adds “and no red”. The original
+test still counts as a failure. To inspect the four unmodified images,
+run the following command with the environment below.
+
+```sh
+KS_HOST=out/ks-serve node test/grid-references.mjs --save=subgrid-item-with-margin-left-auto.html
+```
+
+Goose passed **8/8** assertions in `grid-gutters-and-flex-content-001.html`.
+Chromium passed 6/8. After the harness finished, we read the last two
+grids' computed track sizes and verified them against the child widths.
+Removing the 19 px column gap and then widening the container exposed
+which track absorbed the extra space. Each cell lists the three column
+widths in CSS pixels, in order.
+
+| Container / gap | Goose min-content | Chromium min-content | Goose max-content | Chromium max-content |
+| --- | --- | --- | --- | --- |
+| 100 / 19 | 0, 21, 41 | 1, 20, 41 | 0, 71, 0 | 51, 20, 0 |
+| 100 / 0 | 0, 40, 60 | 20, 20, 60 | 0, 90, 10 | 70, 20, 10 |
+| 160 / 19 | 0, 21, 101 | 1, 20, 101 | 0, 71, 51 | 51, 20, 51 |
+
+Both browsers returned to the original widths after resizing back.
+With the original gap, the items spanning columns two and three
+measured 81 and 90 px in Goose, as required by the test. Chromium
+reported 80 and 39 px. All 46 [geometry fixtures](../test-engine-grid.mjs)
+matched Chromium within their stated tolerances. The new first-layout
+check covers both vertical writing directions. The original 155 and
+95 px tracks now split 250 px equally, even before a resize.
+
+### Remaining Grid cases for issue 37
+
+The ten remaining files include six baseline references, one positioned
+item reference and three computed track lists. Both browsers missed
+the same five of 42 assertions in `grid-content-sized-columns-resolution.html`.
+Goose passed seven of eight assertions in each tentative intrinsic
+auto-repeat test with content. Chromium 159 rejected the intrinsic
+auto-repeat syntax. The [file list](grid-alignment.tsv) also records
+the individual Grid Lanes and gap decoration results.
 
 To repeat with the [pinned WPT setup](../ROADMAP.md#animation-checks),
 set `CHROMIUM` to the pinned headless shell. All three hosts use the
@@ -835,7 +873,13 @@ KS_HOST= RESULTS="$PWD/out/grid-chrome.json" node test/wpt-suite.mjs --list --ch
 
 ### Regression checks for the Grid changes
 
-All 698 native files in the pinned Flexbox, CSS2 tables, CSS Tables,
+At `7fc878b` all 2,808 screen outcomes matched the earlier run at
+`5f596cd`. The 327 feature checks, 28 layout suites and retained rendering
+checks passed. The dedicated print checks matched all 15 pairs and one
+expected difference. Page rules remained at 177/180 with the same three
+misses. All 11 print content checks passed and qpdf validated 337 PDFs.
+
+At `36ae576` all 698 native files in the pinned Flexbox, CSS2 tables, CSS Tables,
 multicolumn and fieldset selections passed before and after the change.
 Both hosts passed the 48 original table files for
 [#39](https://github.com/mewhhaha/goose-surf/issues/39). The 327 feature
