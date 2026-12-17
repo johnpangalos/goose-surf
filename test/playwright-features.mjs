@@ -5565,6 +5565,41 @@ T.routes = async ({ page }) => {
   await page.goto(base + '/two');
   assert.equal(await page.title(), 'App');
 };
+T.cookieHeaderViews = async ({ page }) => {
+  const first = await page.goto(base + '/cookie');
+  const cookies = ['sid=abc; HttpOnly; Path=/', 'theme=dark; Path=/'];
+  assert.equal(first.headers()['set-cookie'], undefined);
+  assert.deepEqual(await first.headerValues('set-cookie'), cookies);
+  for (const worker of [false, true]) {
+    const url = base + '/cookie?' + (worker ? 'worker' : 'document');
+    const [request, response, visible] = await Promise.all([
+      page.waitForRequest(url), page.waitForResponse(url),
+      page.evaluate(async ({ url, worker }) => {
+        const read = async url => {
+          const r = await fetch(url);
+          return [r.headers.get('set-cookie'), await r.text()];
+        };
+        if (!worker) return read(url);
+        const src = '(' + read + ')(' + JSON.stringify(url) + ').then(v => postMessage(v))';
+        const script = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+        const w = new Worker(script);
+        try {
+          return await new Promise((ok, fail) => { w.onmessage = e => ok(e.data); w.onerror = fail; });
+        } finally { w.terminate(); URL.revokeObjectURL(script); }
+      }, { url, worker }),
+    ]);
+    assert.equal(request.headers().cookie, undefined);
+    const sent = (await request.allHeaders()).cookie;
+    assert.deepEqual(sent.split('; ').sort(), ['sid=abc', 'theme=dark']);
+    assert.equal(visible[0], null);
+    assert.ok(visible[1].includes('>' + sent + '</pre>'));
+    assert.equal(response.headers()['set-cookie'], undefined);
+    assert.equal((await response.allHeaders())['set-cookie'], cookies.join('\n'));
+    const raw = await response.headersArray();
+    assert.deepEqual(raw.filter(h => h.name.toLowerCase() === 'set-cookie').map(h => h.value), cookies);
+  }
+};
+
 T.cookies = async ({ page, context }) => {
   await page.goto(base + '/cookie');
   assert.equal(await page.evaluate(() => document.cookie), 'theme=dark');

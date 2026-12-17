@@ -126,9 +126,15 @@ const isValidUtf8 = buf => {
   }
   return true;
 };
-const headerObject = list => {
+// Network events describe the ordinary header view. Cookie fields travel
+// separately in ExtraInfo. Keep the complete list for Fetch interception
+// and synthetic responses, which have no accompanying wire headers.
+const headerObject = (list, omit) => {
   const out = {};
-  for (const [k, v] of list) out[k] = k in out ? out[k] + (k.toLowerCase() === 'set-cookie' ? '\n' : ', ') + v : v;
+  for (const [k, v] of list) {
+    if (omit?.test(k)) continue;
+    out[k] = k in out ? out[k] + (k.toLowerCase() === 'set-cookie' ? '\n' : ', ') + v : v;
+  }
   return out;
 };
 const rawHeaderObject = list => {
@@ -743,7 +749,7 @@ export class PageNetwork {
         }
         emitNet('Network.requestWillBeSent', {
           requestId: id, loaderId: loaderId ?? frame.loaderId, documentURL: kind === 'document' ? hop : frame.url,
-          request: this.#describe(request), timestamp: performance.now() / 1000, wallTime: Date.now() / 1000,
+          request: this.#describe(request, /^cookie2?$/i), timestamp: performance.now() / 1000, wallTime: Date.now() / 1000,
           initiator: { type: kind === 'document' ? 'other' : kind === 'fetch' || kind === 'xhr' ? 'script' : 'parser' }, redirectHasExtraInfo,
           ...(redirected ? { redirectResponse: redirected } : {}), type, frameId: frame.id, hasUserGesture: false,
         });
@@ -983,7 +989,9 @@ export class PageNetwork {
           });
         }
         const described = {
-          url: hop, status: response.status, statusText: response.statusText, headers: headerObject(response.headers), mimeType: mime, charset: extracted?.params.get('charset') ?? '',
+          url: hop, status: response.status, statusText: response.statusText,
+          headers: headerObject(response.headers, hasExtraInfo ? /^set-cookie2?$/i : null),
+          mimeType: mime, charset: extracted?.params.get('charset') ?? '',
           connectionReused: false, connectionId: 0, fromDiskCache: !!response.fromDiskCache, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
           timing: { requestTime: started, proxyStart: -1, proxyEnd: -1, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1, workerStart: -1, workerReady: -1, workerFetchStart: -1, workerRespondWithSettled: -1, sendStart: 0, sendEnd: 0, pushStart: 0, pushEnd: 0, receiveHeadersStart: 0, receiveHeadersEnd: (performance.now() / 1000 - started) * 1000 },
           responseTime: Date.now(), protocol: 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
@@ -1263,10 +1271,10 @@ export class PageNetwork {
     return { body: b.bytes.toString(text ? 'utf8' : 'base64'), base64Encoded: !text };
   }
 
-  #describe(r) {
+  #describe(r, omit) {
     const u = new URL(r.url);
     return {
-      url: u.href.split('#')[0], ...(u.hash ? { urlFragment: u.hash } : {}), method: r.method, headers: headerObject(r.headers),
+      url: u.href.split('#')[0], ...(u.hash ? { urlFragment: u.hash } : {}), method: r.method, headers: headerObject(r.headers, omit),
       ...(r.body ? { postData: r.body.toString(), hasPostData: true, postDataEntries: [{ bytes: r.body.toString('base64') }] } : {}),
       mixedContentType: 'none', initialPriority: 'High', referrerPolicy: 'strict-origin-when-cross-origin', isSameSite: true,
     };
