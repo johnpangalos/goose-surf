@@ -438,6 +438,7 @@ fn main() {
     arg(arg_count() - 1, path);
     var mode: u8[>..] = [];
     if arg_count() == 3 { arg(1, mode); }
+    re_buffer_boundaries = mode[..] == "--regexp-buffer-boundaries";
     let record = mode[..] == "--record-startup";
     let record_prelude = mode[..] == "--record-prelude";
     var web_bytes: u8[>..] = [];

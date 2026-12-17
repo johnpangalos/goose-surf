@@ -8,6 +8,9 @@ import es_host_stub;
 import os;
 
 fn main() {
+    var mode: u8[>..] = [];
+    if arg_count() == 2 { arg(1, mode); }
+    re_buffer_boundaries = mode[..] == "--regexp-buffer-boundaries";
     var es = Es {};
     es_init(es);
     var input: u8[>..] = [];

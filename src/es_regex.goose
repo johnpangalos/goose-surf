@@ -3,6 +3,10 @@ import es_vm;
 import es_unicode_props;
 import es_unicode_regexp;
 
+// The pinned grammar rejects buffer assertions in Unicode mode.
+// Opt in for the newer grammar before compiling any page scripts.
+var re_buffer_boundaries: bool = false;
+
 const RE_GLOBAL: i64 = 1;
 const RE_ICASE: i64 = 2;
 const RE_MULTI: i64 = 4;
@@ -164,6 +168,17 @@ recursive fn rp_term(es: Es&, rp: RParse&) -> i64 {
     var quantifiable = true;
     if c == 94 { rp.pos += 1; return re_node(es, RN_BOL, 0, 0, 0, 0); }
     if c == 36 { rp.pos += 1; return re_node(es, RN_EOL, 0, 0, 0, 0); }
+    // Unicode buffer assertions are independent of multiline mode.
+    // Outside Unicode mode these remain identity escapes.
+    if c == 92 && re_buffer_boundaries && rp_unicode(rp) {
+        let d = rp_at(rp, rp.pos + 1);
+        if d == 'A' || d == 'z' || d == 'Z' {
+            rp.pos += 2;
+            let nd = re_node(es, if d == 'A' { RN_BOL } else { RN_EOL }, d, 0, 0, 0);
+            es.re_code[nd + 4] = (es.re_mods & ~RE_MULTI) as i32;
+            return nd;
+        }
+    }
     if c == 92 && (rp_at(rp, rp.pos + 1) == 98 || rp_at(rp, rp.pos + 1) == 66) {
         let b = rp_at(rp, rp.pos + 1) == 98;
         rp.pos += 2;
@@ -601,6 +616,7 @@ fn rp_property(rp: RParse&, neg: bool, r: i64[>..]&) {
     else if name[..st] == "Script" || name[..st] == "sc" { key.append("sc"); key.append(name[st..]); }
     else if name[..st] == "Script_Extensions" || name[..st] == "scx" { key.append("scx"); key.append(name[st..]); }
     if (st == 0 && name.contains('=')) || !add_property_ranges(key[..], tmp) { rp_err(rp, "Invalid property name"); return; }
+    if neg && (rp.flags & (RE_VSETS | RE_ICASE)) == (RE_VSETS | RE_ICASE) { vs_fold(tmp); }
     if neg { negate_ranges(tmp[..], r); } else { for x in tmp { r.push(x); } }
 }
 
@@ -695,12 +711,43 @@ fn vs_char(rp: RParse&) -> i64 {
     }
     return c;
 }
+// A v-mode set operation must see entire simple-fold classes before
+// taking a complement, intersection or difference. Ordinary unions can
+// still fold at match time. Walk the sorted fold table instead of every
+// scalar in large Unicode property ranges.
+fn vs_fold(r: i64[>..]&) {
+    vs_tidy(r);
+    let end = r.len;
+    if end == 0 { return; }
+    if end == 2 && r[0] == r[1] {
+        let c = r[0];
+        var other = fold_next(c);
+        while other != c { r.push(other); r.push(other); other = fold_next(other); }
+        return;
+    }
+    let table = FOLD_NEXT[..];
+    var range = 0;
+    for i in table.len / 6 {
+        let c = case_number(table, i * 6);
+        while range < end && r[range + 1] < c { range += 2; }
+        if range == end { break; }
+        if c < r[range] { continue; }
+        var other = case_number(table, i * 6 + 3);
+        while other != c {
+            if other < r[range] || other > r[range + 1] {
+                r.push(other); r.push(other);
+            }
+            other = fold_next(other);
+        }
+    }
+}
 // The set from mark on, without or only with what is in the one from m2 on.
 fn vs_combine(rp: RParse&, mark: i64, m2: i64, without: bool) {
     var a: i64[>..] = [];
     var b: i64[>..] = [];
     for i in mark..m2 { a.push(rp.vs[i]); }
     for i in m2..rp.vs.len { b.push(rp.vs[i]); }
+    if (rp.flags & RE_ICASE) != 0 { vs_fold(a); vs_fold(b); }
     if without { var nb: i64[>..] = []; vs_not(b, nb); vs_and(a, nb); } else { vs_and(a, b); }
     rp.vs.resize(mark, 0);
     for x in a { rp.vs.push(x); }
@@ -709,6 +756,7 @@ fn vs_flip(rp: RParse&, mark: i64) {
     var a: i64[>..] = [];
     var r: i64[>..] = [];
     for i in mark..rp.vs.len { a.push(rp.vs[i]); }
+    if (rp.flags & RE_ICASE) != 0 { vs_fold(a); }
     vs_not(a, r);
     rp.vs.resize(mark, 0);
     for x in r { rp.vs.push(x); }
@@ -1361,6 +1409,15 @@ recursive fn re_m_node(es: Es&, nd: i64, pos: i64, k: i64) -> bool {
     }
     if kind == RN_EOL {
         if pos == es.re_s_len { return re_k(es, k, pos); }
+        if es.re_code[nd + 1] == 'Z' {
+            // The final sequence may be CRLF. Matching immediately
+            // before its LF also leaves one final line terminator.
+            let left = es.re_s_len - pos;
+            if (left == 1 && re_is_lt(re_unit(es, pos))) ||
+               (left == 2 && re_unit(es, pos) == 13 && re_unit(es, pos + 1) == 10) {
+                return re_k(es, k, pos);
+            }
+        }
         if (es.re_code[nd + 4] & RE_MULTI) != 0 && re_is_lt(re_unit(es, pos)) { return re_k(es, k, pos); }
         return false;
     }
