@@ -7,7 +7,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +66,23 @@ const reset = isolated.replace(createPage, `kitesurfContext.setDefaultTimeout(un
     kitesurfContext.setDefaultNavigationTimeout(undefined);
     ${createPage}`);
 if (reset === isolated) throw new Error('Review timeout cleanup in the pinned Kitesurf fixture');
-writeFileSync(fixture, reset);
+// The pinned mixed-content test names a removed font in its fallback
+// route. A blocked request never reaches that route. If it does, serve
+// the font still shipped by Playwright and let the original test fail
+// on the browser outcome instead of a missing file.
+let prepared = reset;
+if (files.includes('page-network-request.spec.ts') &&
+    !existsSync(join(playwright, 'tests/assets/webfont/iconfont2.woff'))) {
+  const font = join(playwright, 'tests/assets/webfont/iconfont.woff2');
+  if (readFileSync(font).toString('ascii', 0, 4) !== 'wOF2') throw new Error('Invalid Playwright icon font');
+  const pageFixture = '  page: async (';
+  prepared = reset.replace(pageFixture, `  asset: async ({ asset }, use) => {
+    await use(p => asset(p === 'webfont/iconfont2.woff' ? 'webfont/iconfont.woff2' : p));
+  },
+${pageFixture}`);
+  if (prepared === reset) throw new Error('Review the pinned Playwright asset fixture');
+}
+writeFileSync(fixture, prepared);
 const config = join(out, 'config.ts');
 writeFileSync(config, `import base from ${JSON.stringify(join(tests, 'kitesurf/playwright.config.ts'))};
 export default { ...base, snapshotPathTemplate: '{testDir}/{testFilePath}-snapshots/{arg}-chromium{ext}', updateSnapshots: 'none' };

@@ -782,6 +782,18 @@ export class PageNetwork {
               if (verdict.request.headers) {
                 let vh = verdict.request.headers;
                 if (droppedBody) vh = vh.filter(([k]) => !/^content-(encoding|language|location|type)$/i.test(k));
+                // CDP replaces ordinary headers for one hop. The referrer
+                // is separate request state, even when omitted from that list.
+                const supplied = headerLookup(vh, 'referer');
+                if (supplied === null) {
+                  if (h.has('referer')) vh.push(['Referer', h.get('referer')]);
+                } else if (supplied === '' || (/^https?:\/\//i.test(supplied) && URL.canParse(supplied))) {
+                  // A debugger-supplied URL survives a redirect unless an
+                  // explicit policy restricts it. Never send it on downgrade.
+                  referrer = supplied;
+                  referer = undefined;
+                  policy ||= frame.referrerPolicy || 'no-referrer-when-downgrade';
+                }
                 overrideHeaders = vh;
                 verdict.request = { ...verdict.request, headers: vh };
               }
@@ -1048,6 +1060,10 @@ export class PageNetwork {
             return { ...fail('net::ERR_ABORTED'), repeated:true };
           hop = next.href;
           if (!next.hash && target.hash) hop += target.hash;
+          // Redirect the effective upload, including a CDP method or byte
+          // replacement. A 307/308 must never resurrect the original body.
+          method = request.method;
+          body = method === 'GET' || method === 'HEAD' ? null : request.body;
           if (((response.status === 301 || response.status === 302) && method === 'POST') ||
               (response.status === 303 && method !== 'GET' && method !== 'HEAD')) {
             method = 'GET';

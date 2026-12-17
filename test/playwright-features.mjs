@@ -4703,6 +4703,125 @@ T.localDocumentNavigation = async ({page}) => {
   assert.equal(page.mainFrame().childFrames()[0].url(), 'chrome-error://chromewebdata/');
   assert.equal((await page.goto(first)).status(), 200);
 };
+// Follow the bytes actually delivered on each hop. A CDP interception
+// only on the first URL keeps Playwright from reapplying overrides later.
+T.routedRedirects = async ({page,context}) => {
+  const visits = [];
+  let mode, origin, other;
+  const serve = async (req,res) => {
+    res.setHeader('Cache-Control','no-store');
+    if (req.url === '/doc')
+      return res.writeHead(200,{'Content-Type':'text/html','Set-Cookie':'step=one; Path=/'}).end('ok');
+    if (!['/start','/middle','/end'].includes(req.url)) return res.writeHead(404).end();
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const h = req.headers;
+    visits.push([req.url,h.host,req.method,Buffer.concat(parts).toString('hex'),h['content-length'],
+      h['content-type'],h.cookie,h.referer,h['x-route']]);
+    if (req.url === '/start') return res.writeHead(mode === 'put302' ? 302 : 307, {
+      Location:'/middle','Set-Cookie':'step=two; Path=/',
+      ...(mode === 'policy' ? {'Referrer-Policy':'no-referrer'} : {}),
+    }).end();
+    if (req.url === '/middle')
+      return res.writeHead(303,{Location:other+'/end','Set-Cookie':'step=three; Path=/'}).end();
+    res.writeHead(200,{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Credentials':'true'}).end('done');
+  };
+  const servers = [createServer(serve),createServer(serve)];
+  try {
+    [origin,other] = await Promise.all(servers.map(s => new Promise(resolve =>
+      s.listen(0,'127.0.0.1',() => resolve('http://127.0.0.1:'+s.address().port)))));
+    const client = await context.newCDPSession(page);
+    const a = new URL(origin).host, b = new URL(other).host;
+    const doc = origin+'/doc', explicit = origin+'/chosen';
+    const bytes = Buffer.from([0,127,128,255]);
+    client.on('Fetch.requestPaused', ({requestId}) => {
+      const headers = [{name:'X-Route',value:'once'},{name:'Content-Type',value:'text/plain'}];
+      if (mode === 'policy' || mode === 'referrer') headers.push({name:'Referer',value:explicit});
+      const replacement = mode.startsWith('put') ? {method:'PUT',postData:bytes.toString('base64')} : {};
+      return client.send('Fetch.continueRequest', {requestId,...replacement,...(mode === 'pass' ? {} : {headers})});
+    });
+    for (mode of ['direct','pass','put307','put302','referrer','policy']) {
+      if (mode === 'pass') await client.send('Fetch.enable',{patterns:[{urlPattern:origin+'/start'}]});
+      await page.goto(doc);
+      visits.length = 0;
+      assert.equal(await page.evaluate(async () =>
+        (await fetch('/start',{credentials:'include',method:'POST',body:'abc'})).text()), 'done');
+      const put = mode.startsWith('put'), changed = !['direct','pass'].includes(mode);
+      const upload = put ? ['PUT','007f80ff','4'] : ['POST','616263','3'];
+      const type = 'text/plain;charset=UTF-8';
+      const first = mode === 'referrer' || mode === 'policy' ? explicit : doc;
+      assert.deepEqual(visits, [
+        ['/start',a,...upload,changed?'text/plain':type,'step=one',first,changed?'once':undefined],
+        ['/middle',a,...upload,type,'step=two',mode === 'policy'?undefined:first,undefined],
+        ['/end',b,'GET','',undefined,undefined,'step=three',
+          mode === 'policy'?undefined:mode === 'referrer'?explicit:origin+'/',undefined],
+      ], mode);
+    }
+    await client.detach();
+  } finally {
+    for (const s of servers) s.close();
+  }
+};
+
+T.uploadBytes = async ({page}) => {
+  const payload = Buffer.from([0,13,10,128,255,1]);
+  const wire = [], intercepted = [], events = [];
+  const server = createServer(async (req,res) => {
+    if (req.url === '/') return res.writeHead(200,{'Content-Type':'text/html'}).end('ok');
+    if (!req.url.startsWith('/upload/')) return res.writeHead(404).end();
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const bytes = Buffer.concat(parts);
+    wire.push({url:req.url,type:req.headers['content-type'],bytes});
+    res.writeHead(200,{'Content-Type':'application/octet-stream','X-Length':String(bytes.length)}).end(bytes);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const root = 'http://127.0.0.1:'+server.address().port;
+  try {
+    await page.goto(root+'/');
+    for (const event of ['request','response','requestfinished','requestfailed'])
+      page.on(event, r => { if (r.url().startsWith(root+'/upload/')) events.push(event); });
+    for (const kind of ['direct','routed','xhr','multipart']) {
+      if (kind === 'routed') await page.route('**/upload/*', route => {
+        intercepted.push(route.request().postDataBuffer());
+        return route.continue();
+      });
+      const path = '/upload/'+kind;
+      const finished = page.waitForEvent('requestfinished', r => r.url() === root+path);
+      const result = await page.evaluate(async ({path,kind,data}) => {
+        const bytes = new Uint8Array(data);
+        if (kind === 'xhr') return new Promise((resolve,reject) => {
+          const x = new XMLHttpRequest();
+          x.open('POST',path);
+          x.responseType = 'arraybuffer';
+          x.onerror = () => reject(new Error('XHR failed'));
+          x.onload = () => resolve([x.status,x.getResponseHeader('X-Length'),...new Uint8Array(x.response)]);
+          x.send(bytes);
+        });
+        let body = bytes;
+        if (kind === 'multipart') {
+          body = new FormData();
+          body.append('part',new Blob([bytes],{type:'application/octet-stream'}),'upload.bin');
+        }
+        const res = await fetch(path,{method:'POST',body});
+        return [res.status,res.headers.get('X-Length'),...new Uint8Array(await res.arrayBuffer())];
+      }, {path,kind,data:[...payload]});
+      await finished;
+      assert.deepEqual(events.splice(0),['request','response','requestfinished'],kind);
+      assert.equal(wire.length,1);
+      const {url,type,bytes} = wire.pop();
+      assert.equal(url,path);
+      if (kind === 'multipart') {
+        const boundary = /^multipart\/form-data; boundary=(.+)$/.exec(type)[1];
+        const prefix = '--'+boundary+'\r\nContent-Disposition: form-data; name="part"; filename="upload.bin"\r\nContent-Type: application/octet-stream\r\n\r\n';
+        assert.deepEqual(bytes,Buffer.concat([Buffer.from(prefix),payload,Buffer.from('\r\n--'+boundary+'--\r\n')]));
+      } else assert.deepEqual(bytes,payload);
+      assert.deepEqual(result,[200,String(bytes.length),...bytes]);
+      if (kind !== 'direct') assert.deepEqual(intercepted.shift(),bytes,kind);
+    }
+  } finally { server.close(); }
+};
+
 // The Chromium fixture skips the 204 and interrupted-fetch cases. Check
 // the status, body and exactly one terminal event per request directly.
 T.requestCompletion = async ({page}) => {
