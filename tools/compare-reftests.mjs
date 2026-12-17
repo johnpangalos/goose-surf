@@ -1,5 +1,5 @@
 // Diagnostic for self-contained, static HTML or XHTML from a trusted WPT checkout.
-// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
+// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]
 // PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
 // Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
 import assert from 'node:assert/strict';
@@ -14,10 +14,12 @@ const fragments = flags.includes('--fragments');
 const reuse = flags.includes('--reuse-references');
 const experimental = flags.includes('--chromium-experimental');
 const wptClient = flags.includes('--wpt-client');
+const styles = flags.find(f=>f.startsWith('--styles='))?.slice('--styles='.length).split(',');
+if (styles) assert(styles.every(p => /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(p)), 'Expected comma-separated CSS property names');
 const fixed = flags.find(f=>f.startsWith('--fixed-font='))?.slice('--fixed-font='.length);
 assert(file && (fixed === undefined || (fixed && wptClient)) &&
-  flags.length === Number(reuse)+Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
-  'Expected PATHS.json [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
+  flags.length === Number(!!styles)+Number(reuse)+Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
+  'Expected PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME]]');
 const root = resolve(process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'));
 const paths = JSON.parse(await readFile(file, 'utf8'));
 assert(Array.isArray(paths) && paths.length);
@@ -27,6 +29,8 @@ const boxes = `Array.from(document.querySelectorAll(${JSON.stringify(selector)})
   const r = el.getBoundingClientRect();
   const box = {tag:el.localName,id:el.id,rect:[r.x,r.y,r.width,r.height]};
   ${fragments ? 'box.fragments = Array.from(el.getClientRects(), f => [f.x,f.y,f.width,f.height]);' : ''}
+  ${styles ? `const style = getComputedStyle(el);
+  box.styles = Object.fromEntries(${JSON.stringify(styles)}.map(name => [name,style.getPropertyValue(name)]));` : ''}
   return box;
 })`;
 // Element bounds alone can hide a line that moved to another column.
@@ -136,6 +140,22 @@ function compareFragments(got,want) {
   return {firstFragment, firstRoundedFragment:null};
 }
 
+// Computed values can differ even on pixel-identical pages. Keep these
+// separate from geometry, and stop if document order no longer agrees.
+function firstStyle(got, want) {
+  for (let i=0; i<Math.min(got.length,want.length); i++) {
+    const a=got[i], b=want[i];
+    if (a.tag !== b.tag || a.id !== b.id) break;
+    if (!a.styles) continue; // appended text range
+    for (const property of styles) {
+      if (a.styles[property] !== b.styles[property]) {
+        return {index:i,property,goose:a.styles[property],chromium:b.styles[property]};
+      }
+    }
+  }
+  return null;
+}
+
 function compare(page) {
   const {got,want} = page;
   // Keep the exact first difference. Also locate the first change in
@@ -155,6 +175,7 @@ function compare(page) {
   return {
     ...pixelDiff(page.actual,page.expected,viewport.width),
     firstBox, firstRoundedBox,
+    ...(styles ? {firstStyle:firstStyle(got,want)} : {}),
     ...(fragments ? compareFragments(got,want) : {}),
     goose:got, chromium:want,
   };
@@ -203,4 +224,4 @@ const rows = Object.values(results);
 const ran = rows.filter(r=>!r.skip);
 console.error(`${ran.length} compared, ${rows.length-ran.length} skipped, ` +
   `${ran.filter(r=>r.ref.differentPixels).length} references render differently across browsers`);
-console.log(JSON.stringify({experimental,fixed,ranges,fragments,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
+console.log(JSON.stringify({experimental,fixed,ranges,fragments,styles,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
