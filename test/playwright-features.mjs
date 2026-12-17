@@ -8665,6 +8665,69 @@ T.multiTouch = async ({page,context}) => {
     await client.detach();
   }
 };
+// A skipped box can retain its last width. Check whether its child is
+// actually visible too, including a selection containing no text.
+T.offscreenRelevance = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    section {display:inline-block;content-visibility:auto}
+    i {display:block;width:60px;height:40px}
+  </style><button>Top</button><div style="height:500vh"></div>
+  <section><i tabindex=0></i></section><section><i>B</i></section>
+  <section><i></i></section><section><i>D</i></section>`);
+  const states = await page.evaluate(async () => {
+    const boxes = Array.from(document.querySelectorAll('section'));
+    const [a,b,c,d] = boxes.map(box => box.firstChild);
+    const topButton = document.querySelector('button');
+    const sel = getSelection(), states = [];
+    const sample = async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      states.push([scrollY,...boxes.map(box => [
+        box.offsetWidth, box.firstChild.checkVisibility({contentVisibilityAuto:true})
+      ])]);
+    };
+    await sample();
+    a.focus({preventScroll:true});
+    await sample();
+    a.style.width = '82px';
+    await sample();
+    topButton.focus({preventScroll:true});
+    a.style.width = '95px';
+    await sample();
+    sel.selectAllChildren(boxes[2]);
+    await sample();
+    c.style.width = '74px';
+    await sample();
+    sel.empty();
+    c.style.width = '102px';
+    await sample();
+    sel.setBaseAndExtent(d.firstChild,1,b.firstChild,0);
+    await sample();
+    sel.empty();
+    await sample();
+    // A scroll and focus that change nothing should not make this
+    // transient hidden style discard the remembered width.
+    boxes[0].style.contentVisibility = 'hidden';
+    scrollTo({left:0,top:0});
+    topButton.focus({preventScroll:true});
+    boxes[0].style.contentVisibility = 'auto';
+    await sample();
+    return states;
+  });
+  const hidden = width => [width,false], shown = width => [width,true], zero = hidden(0);
+  assert.deepEqual(states,[
+    [0,zero,zero,zero,zero],
+    [0,shown(60),zero,zero,zero],
+    [0,shown(82),zero,zero,zero],
+    [0,hidden(82),zero,zero,zero],
+    [0,hidden(82),zero,shown(60),zero],
+    [0,hidden(82),zero,shown(74),zero],
+    [0,hidden(82),zero,hidden(74),zero],
+    [0,hidden(82),shown(60),shown(102),shown(60)],
+    [0,hidden(82),hidden(60),hidden(102),hidden(60)],
+    [0,hidden(82),hidden(60),hidden(102),hidden(60)],
+  ]);
+};
+
 T.scrollSnap = async ({page}) => {
   await page.setContent(`<style>
     #s{width:160px;height:60px;overflow:auto;scroll-snap-type:x mandatory;position:relative;scroll-padding-left:12px}

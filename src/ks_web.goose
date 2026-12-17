@@ -516,6 +516,9 @@ fn web_init(es: Es&) {
     web_fn(es, o, "scrollUpdates", 1609);
     web_fn(es, o, "commitFrameLayout", 1646);
     web_fn(es, o, "revealContents", 1647);
+    web_fn(es, o, "selectionRange", 1649);
+    web_fn(es, o, "skipsContents", 1650);
+    web_fn(es, o, "atScrollOrigin", 1651);
     web_fn(es, o, "scrollAnchor", 1618);
     web_fn(es, o, "rects", 1455);
     web_fn(es, o, "viewport", 1456);
@@ -2172,6 +2175,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.ipix.resize(pixels);
         if img < 0 { return v_null(), true; }
         return v_obj(reply), true;
+    }
+    if id == 1649 {
+        if es.remembered_sizes.len > 0 {
+            let end = arg(es, ab, argc, 3);
+            selection_overlap(es, node_of(es, a0), a1.n as! i64, node_of(es, a2), end.n as! i64);
+        }
+        return v_undef(), true;
     }
     if id == 1648 {
         let i = a0.n as! i64;

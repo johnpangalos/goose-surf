@@ -378,6 +378,7 @@ struct RememberedSize {
     node: i64, doc: i64, axes: i64,
     inline_size: f64 = -1.0, block_size: f64 = -1.0,
     offscreen: bool = false, placed: bool = false,
+    selected: bool = false, next_selected: bool = false,
 }
 struct DNodeExt {
     remembered: i32 = -1,

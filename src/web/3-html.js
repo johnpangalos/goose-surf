@@ -1055,7 +1055,25 @@ const forgetSelection = c => {
   const i = ranges.indexOf(c);
   if (i !== -1) ranges.splice(i, 1);
 };
-const selectionMoved = () => { K.caretSince = K.now(); if (!K.selScheduled) { K.selScheduled = true; setTimeout(() => { K.selScheduled = false; showSelection(); fireSimple(G.document, 'selectionchange'); }, 0); } };
+// Selection relevance includes elements between the two endpoints, even
+// when there is no text to highlight. Keep the range in its own realm.
+let selectionBoxVersion = null;
+const updateSelectionBoxes = afterLayout => {
+  const c = theSelection[SEL].c;
+  const active = c.sc && (c.sc !== c.ec || c.so !== c.eo);
+  if (!active && selectionBoxVersion === null) return;
+  $.selectionRange(c.sc, c.so, c.ec, c.eo);
+  // The next layout can register new boxes even if the DOM is unchanged.
+  selectionBoxVersion = !active ? null : afterLayout ? $.version() : -1;
+};
+const selectionMoved = () => {
+  updateSelectionBoxes(false);
+  K.caretSince = K.now();
+  if (!K.selScheduled) {
+    K.selScheduled = true;
+    setTimeout(() => { K.selScheduled = false; showSelection(); fireSimple(G.document, 'selectionchange'); }, 0);
+  }
+};
 // Have what's selected painted as that.
 let shown = false;
 const showSelection = () => {

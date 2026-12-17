@@ -362,9 +362,11 @@ let radioFocusSerial = 0;
 K.focus = (n, o) => {
   let old = $.focus();
   if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
+  const switchWindow = (n || o?.mouse) && K.realms && K.focusOwner.current !== K;
+  // Repeating focus on the active element needs no geometry read.
+  if (n && old === n && !switchWindow && !K.frameKey(n)) return;
   if (n && !focusable(n, true)) return;
   if (n && old === n && K.frameKey(n)) { K.focusFrame(n); return; }
-  const switchWindow = (n || o?.mouse) && K.realms && K.focusOwner.current !== K;
   if (switchWindow) {
     K.focusWindow();
     if (K.focusOwner.current !== K) return;

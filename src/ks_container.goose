@@ -20,12 +20,23 @@ fn remembered_index(es: const Es&, n: i64) -> i64 {
     if n < 0 || es.nodes[n].ext < 0 { return -1; }
     return es.node_ext[es.nodes[n].ext].remembered;
 }
-fn skips_size_contents(es: const Es&, st: i64, n: i64) -> bool {
+// An offscreen auto box is still relevant while it contains focus or
+// overlaps the selection. Focus follows the flat tree through slots.
+fn auto_relevant(es: Es&, i: i64) -> bool {
+    if es.remembered_sizes[i].selected { return true; }
+    var n = es.focus;
+    while n >= 0 {
+        if n == es.remembered_sizes[i].node { return true; }
+        n = flat_up(es, n);
+    }
+    return false;
+}
+fn skips_size_contents(es: Es&, st: i64, n: i64) -> bool {
     let cv = s_kw(es, st, X_CONTENT_VISIBILITY);
     if cv == W_HIDDEN { return true; }
     if cv != W_AUTO { return false; }
     let i = remembered_index(es, n);
-    return i >= 0 && es.remembered_sizes[i].offscreen;
+    return i >= 0 && es.remembered_sizes[i].offscreen && !auto_relevant(es, i);
 }
 // The directions in which a box's size takes no account of what is in it:
 // 1 across, 2 down.

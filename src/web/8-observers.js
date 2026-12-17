@@ -806,7 +806,10 @@ K.frame = () => {
   if (!G.document) return;
   // Geometry reads during callbacks are provisional until this frame.
   const deliverSizes = sizeWatchers.size && (inFrame || !K.rafOn);
-  if (inFrame || deliverSizes) $.commitFrameLayout(inFrame);
+  if (inFrame || deliverSizes) {
+    $.commitFrameLayout(inFrame);
+    if (selectionBoxVersion !== null && selectionBoxVersion !== $.version()) updateSelectionBoxes(true);
+  }
   // Resize observations come after outstanding animation callbacks. A
   // skipped target waits for the next frame, even if an error handler
   // changes layout again.

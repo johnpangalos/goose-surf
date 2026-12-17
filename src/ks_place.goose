@@ -5025,6 +5025,64 @@ fn unfragmented_size(es: const Es&, q: const LBox&) -> f64, f64 {
     let first = es.slices[lb_sl(es, q)];
     return first.w, first.all;
 }
+// Walk the selected interval in the same order as cmpComposed. A shadow
+// root precedes the host's light children. A boundary between children
+// points at the first node on its right.
+fn selection_after(es: const Es&, n: i64) -> i64 {
+    var p = n;
+    while p >= 0 {
+        if es.nodes[p].next >= 0 { return es.nodes[p].next; }
+        let host = nd_host(es, p);
+        if host >= 0 && es.nodes[host].first >= 0 { return es.nodes[host].first; }
+        p = if host >= 0 { host } else { es.nodes[p].parent };
+    }
+    return -1;
+}
+fn selection_boundary(es: const Es&, n: i64, offset: i64, end: bool) -> i64 {
+    if is_text(es.nodes[n].kind) {
+        if end { return selection_after(es, n); }
+        return n;
+    }
+    var child = es.nodes[n].first;
+    var at = offset;
+    while child >= 0 && at > 0 { child = es.nodes[child].next; at -= 1; }
+    if child >= 0 { return child; }
+    return selection_after(es, n);
+}
+// Mark empty and replaced elements as well as text. Visit the range once
+// instead of comparing every auto box with both endpoints. Keep no extra
+// node references after the selection changes.
+fn selection_overlap(es: Es&, sc: i64, so: i64, ec: i64, eo: i64) {
+    if sc >= 0 && ec >= 0 && (sc != ec || so != eo) && node_outer_root(es, sc) == es.doc && node_outer_root(es, ec) == es.doc {
+        var n = selection_boundary(es, sc, so, false);
+        let stop = selection_boundary(es, ec, eo, true);
+        if n >= 0 && n != stop {
+            var p = flat_up(es, n);
+            while p >= 0 {
+                let i = remembered_index(es, p);
+                if i >= 0 { es.remembered_sizes[i].next_selected = true; }
+                p = flat_up(es, p);
+            }
+        }
+        while n >= 0 && n != stop {
+            let i = remembered_index(es, n);
+            if i >= 0 { es.remembered_sizes[i].next_selected = true; }
+            let shadow = nd_shadow(es, n);
+            if shadow >= 0 { n = shadow; }
+            else if es.nodes[n].first >= 0 { n = es.nodes[n].first; }
+            else { n = selection_after(es, n); }
+        }
+    }
+    var dirty = false;
+    for i in es.remembered_sizes.len {
+        let entry = es.remembered_sizes[i];
+        if entry.doc != es.doc { continue; }
+        if entry.offscreen && entry.selected != entry.next_selected { dirty = true; }
+        es.remembered_sizes[i].selected = entry.next_selected;
+        es.remembered_sizes[i].next_selected = false;
+    }
+    if dirty { touch_shown(es); }
+}
 fn far_from_view(es: Es&, n: i64) -> bool {
     let r = placed_rect(es, n);
     return r.x + r.w < -es.vw || r.y + r.h < -es.vh || r.x > 2.0 * es.vw || r.y > 2.0 * es.vh;
@@ -5072,7 +5130,7 @@ fn commit_intrinsic_sizes(es: Es&) {
             let changed = cv == W_AUTO && entry.offscreen != away;
             entry.offscreen = away;
             if changed { dirty = true; }
-            else if cv == W_VISIBLE || (cv == W_AUTO && !away) {
+            else if cv == W_VISIBLE || (cv == W_AUTO && (!away || auto_relevant(es, i))) {
                 let vertical = writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0;
                 let g = box_gutters(es, q);
                 let z = st_zoom(es, st);
@@ -5229,6 +5287,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let ip = intern(es, p);
         return v_bool(dict_or(es.css_ids, ip, -1) >= 0 || dict_or(es.css_short, ip, 0) > 0), true;
     }
+    if id == 1651 { return v_bool(es.doc_sx == 0.0 && es.doc_sy == 0.0), true; }
     if id == 1456 {
         layout_update(es);
         let o = array_new(es);
@@ -5368,6 +5427,11 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     let n = node_of(es, a0);
     if n < 0 { return v_undef(), true; }
+    if id == 1650 {
+        layout_update(es);
+        let st = es.nodes[n].style;
+        return v_bool(st >= 0 && skips_size_contents(es, st, n)), true;
+    }
     if id == 1647 {
         // Scrolling to a descendant needs its real position and the
         // scroll range of the expanded subtree. Activate all its auto

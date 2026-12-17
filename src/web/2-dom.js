@@ -1102,10 +1102,7 @@ class Element extends Node {
       if (!first) {
         const cv = $.style(cur, 'content-visibility');
         if (cv === 'hidden') return false;
-        if (checkCVA && cv === 'auto') {
-          const r = $.rect(cur);
-          if (r[1] + r[3] < 0 || r[1] > innerHeight || r[0] + r[2] < 0 || r[0] > innerWidth) return false;
-        }
+        if (checkCVA && cv === 'auto' && $.skipsContents(cur)) return false;
         if (checkOp && parseFloat($.style(cur, 'opacity')) === 0) return false;
       }
     }
@@ -1488,8 +1485,15 @@ K.scrolls = (a, by, n) => {
     if (!['auto', 'instant', 'smooth'].includes(behavior)) return Promise.reject(new TypeError(`'${behavior}' is not a valid scroll behavior`));
   }
   const px = v => { v = +v; return Number.isFinite(v) ? v : 0; };
-  const x = n ? n.scrollLeft : G.scrollX, y = n ? n.scrollTop : G.scrollY;
-  const left = o.left === undefined ? x : px(o.left) + (by ? x : 0), top = o.top === undefined ? y : px(o.top) + (by ? y : 0);
+  const leftArg = o.left, x = leftArg === undefined ? undefined : px(leftArg);
+  const topArg = o.top, y = topArg === undefined ? undefined : px(topArg);
+  // Reading the viewport forces layout. A no-op at the origin must not
+  // commit transient styles between two writes. An active scroll still
+  // needs to be interrupted even if it has not moved a pixel yet.
+  if (!n && !by && x === 0 && y === 0 &&
+      !scrollMotions.has(document) && $.atScrollOrigin()) return Promise.resolve({interrupted:false});
+  const left = by || x === undefined ? (n ? n.scrollLeft : G.scrollX) + (x ?? 0) : x;
+  const top = by || y === undefined ? (n ? n.scrollTop : G.scrollY) + (y ?? 0) : y;
   const z = n ? $.zoom(n) : 1;
   const job = K.scroll(n || document, left * z, top * z, null, behavior);
   return job ? job.promise : Promise.resolve({interrupted:false});
