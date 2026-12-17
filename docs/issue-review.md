@@ -15,8 +15,10 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 32 issues, including all five filed since the initial
-count (#105 through #109). That left 51 open, including the roadmap.
+The review closed 35 issues, including five filed since the initial
+count (#105 through #109). With the new connection reuse issue
+[#110](https://github.com/mewhhaha/goose-surf/issues/110), 49 remain
+open including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -30,6 +32,8 @@ Each link below opens the issue comment with the evidence used to close it.
 - Intersection observers · [#59](https://github.com/mewhhaha/goose-surf/issues/59#issuecomment-7801233806)
 - Size containment · [#106](https://github.com/mewhhaha/goose-surf/issues/106#issuecomment-7808801678)
 - Embedded images · [#108](https://github.com/mewhhaha/goose-surf/issues/108#issuecomment-7809362064)
+- HTTP headers and status · [#25](https://github.com/mewhhaha/goose-surf/issues/25#issuecomment-7811231918), [#26](https://github.com/mewhhaha/goose-surf/issues/26#issuecomment-7811233055)
+- URLs and WebSockets · [#35](https://github.com/mewhhaha/goose-surf/issues/35#issuecomment-7811234296)
 - Worker requests · [#24](https://github.com/mewhhaha/goose-surf/issues/24#issuecomment-7810433375)
 - Cache API · [#109](https://github.com/mewhhaha/goose-surf/issues/109#issuecomment-7810432048)
 - HTTP cache · [#30](https://github.com/mewhhaha/goose-surf/issues/30#issuecomment-7809828887)
