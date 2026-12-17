@@ -153,11 +153,11 @@ class TextDecoder {
   }
 }
 const requests = new Map();
-function fetch(url, {method, headers, signal, body}) {
+function fetch(url, {method, headers, signal, body, contextId, bodySourceNull}) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new Error('Aborted'));
     const pairs = Array.isArray(headers) ? headers.map(([k, v]) => [String(k), String(v)]) : Object.entries(headers || {}).map(([k, v]) => [String(k), String(v)]);
-    const id = bridge(8, 0, JSON.stringify({url, method, headers: pairs, body: body?.toString('base64')}));
+    const id = bridge(8, 0, JSON.stringify({url, method, contextId, bodySourceNull, headers: pairs, body: body?.toString('base64')}));
     if (id < 0) return reject(new Error('Only loopback fixtures are supported'));
     signal.addEventListener('abort', () => bridge(9, id));
     requests.set(id, {resolve, reject});
@@ -174,9 +174,9 @@ function fetched(kind, id, text) {
     pending.wire.bytes = Number(text);
     return resolve({done:true});
   }
-  const {headers, requestHeaders, status, statusText, noBody, protocol, headerBytes} = JSON.parse(text);
+  const {headers, requestHeaders, status, statusText, noBody, protocol, headerBytes, connectionId, connectionReused} = JSON.parse(text);
   const headersText = protocol === 'h2' ? undefined : `${protocol?.toUpperCase() ?? 'HTTP/1.1'} ${status} ${statusText}\r\n` + headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
-  const wire = {protocol, headerBytes:headerBytes ?? headersText?.length ?? 0, headersText, rawRequestHeaders:requestHeaders, rawResponseHeaders:headers, bytes:0, framing:0};
+  const wire = {protocol, connectionId, connectionReused, headerBytes:headerBytes ?? headersText?.length ?? 0, headersText, rawRequestHeaders:requestHeaders, rawResponseHeaders:headers, bytes:0, framing:0};
   headers.get = k => { const low = k.toLowerCase(); const found = headers.filter(([key]) => key.toLowerCase() === low).map(([, v]) => v); return found.length ? found.join(', ') : null; };
   headers.getSetCookie = () => headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v);
   const body = noBody ? {

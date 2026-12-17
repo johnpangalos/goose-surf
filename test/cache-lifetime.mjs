@@ -37,6 +37,7 @@ const server = createServer((req, res) => {
   }
   res.setHeader('Cache-Control', 'max-age=3600');
   res.setHeader('Content-Type', 'text/plain');
+  if (path.startsWith('/empty/')) return res.writeHead(204).end();
   if (path === '/bytes') {
     const bytes = Buffer.from([1, 0, 128, 255, 2]);
     if (req.headers.range === 'bytes=1-3') {
@@ -206,6 +207,25 @@ try {
   assert.equal(requests.get('/fresh').length, 1);
   console.log('100 conditional reloads passed');
   if (host) console.log('Browser tree PSS in KiB', samples);
+
+  // A 204 has no body to await. Start the next request as soon as the
+  // headers arrive, before any other task can finish populating the cache.
+  const emptyBodies = await page.evaluate(async () => {
+    let streams = 0;
+    for (let i = 0; i < 500; ++i) {
+      const first = await fetch('/empty/' + i);
+      const next = await fetch('/empty/' + i);
+      for (const r of [first, next]) {
+        if (r.status !== 204 || await r.text() !== '') throw new Error('Invalid 204 for ' + r.url);
+        if (r.body !== null) ++streams;
+      }
+    }
+    return streams;
+  });
+  // Chromium 159 represents empty 204 bodies as streams. Goose uses null.
+  assert.equal(emptyBodies, host ? 0 : 1000);
+  for (let i = 0; i < 500; ++i) assert.equal(requests.get('/empty/' + i)?.length, 1);
+  console.log('500 immediate 204 cache hits passed');
 
   const parts = await page.evaluate(async () => {
     const partial = await fetch('/part', {headers:{Range:'bytes=0-4'}});

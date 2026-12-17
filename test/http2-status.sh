@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run the pinned HTTP/2 tests with a private CA visible only to this host.
+# Pass --wpt first to run the original WPT endpoints on their HTTP/2 port.
 # Requires Linux, bubblewrap, OpenSSL and the normal WPT and Playwright checkouts.
 set -euo pipefail
 
@@ -24,6 +25,8 @@ if [[ ${1:-} == --port ]]; then
         --chdir /runtime /runtime/ks-serve --engine /runtime/ks-engine --assets /runtime/assets "$@"
 fi
 
+runner=http2-status.mjs
+if [[ ${1:-} == --wpt ]]; then runner=http2-wpt.mjs; shift; fi
 umask 077
 KS_HOST=$(realpath "$0")
 if [[ ${1:-} != --chromium ]]; then KS_H2_RUNTIME=$(realpath "${1:-out}"); fi
@@ -50,4 +53,4 @@ if [[ ${1:-} == --chromium ]]; then
     certutil -A -d "sql:$db" -n fixture -t 'C,,' -i "$KS_H2_CERTS/ca.pem"
     args+=(--chromium)
 fi
-node "$(dirname "$KS_HOST")/http2-status.mjs" "$KS_H2_CERTS" "${args[@]}"
+node "$(dirname "$KS_HOST")/$runner" "$KS_H2_CERTS" "${args[@]}"

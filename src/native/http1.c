@@ -1,8 +1,9 @@
 // Plain HTTP on loopback. Keep the header octets until the web platform
 // has extracted its ByteStrings. No proxy, redirects, cookies or retries.
-// Use one connection per exchange so EOF framing cannot consume data from
-// another response. HTTPS and WebSockets stay with libsoup.
+// Exchange one message at a time. Only fully framed HTTP/1.1 responses
+// can leave a reusable socket. HTTPS and WebSockets stay with libsoup.
 #include "http1.h"
+#include <glib-unix.h>
 
 GInputStream *http_decode(GInputStream *, const char *);
 #define MAX_HEAD (64 * 1024)
@@ -94,8 +95,9 @@ struct Http1 {
     json_object *request_headers;
     Http1Body *body;
     guint scanned, interim;
-    char *origin;
-    gboolean queued;
+    char *origin, *context;
+    guint connection_id;
+    gboolean queued, reusable, reused;
 };
 
 static char *trim(char *s) {
@@ -125,10 +127,13 @@ static void field(json_object *list, const char *key, const char *value) {
 
 typedef enum { INVALID, INTERIM, COMPLETE } Result;
 static Result parse_head(Http1 *h, char *head, gsize count) {
+    // A tolerant parse can still deliver a response without reusing its socket.
+    gboolean persistent = h->context && !h->interim && count == strlen(head) + 4;
     g_auto(GStrv) lines = g_strsplit(head, "\n", -1);
     for (char **s = lines; *s; ++s) {
         char *cr = strchr(*s, '\r');
         if (cr && cr[1]) return INVALID;
+        if (!cr && s[1]) persistent = FALSE;
         if (cr) *cr = 0;
     }
     char *p = lines[0];
@@ -159,7 +164,12 @@ static Result parse_head(Http1 *h, char *head, gsize count) {
         char *value = trim(colon + 1);
         if (!token(key) || strpbrk(value, "\r\n")) goto invalid;
         field(headers, key, value);
-        if (!g_ascii_strcasecmp(key, "Content-Length")) {
+        if (!g_ascii_strcasecmp(key, "Connection")) {
+            if (g_ascii_strcasecmp(value, "keep-alive")) persistent = FALSE;
+        } else if (!g_ascii_strcasecmp(key, "Upgrade")) {
+            persistent = FALSE;
+        } else if (!g_ascii_strcasecmp(key, "Content-Length")) {
+            if (length || strchr(value, ',')) persistent = FALSE;
             // Compare each spelling, including empty members, before
             // interpreting one consistent value as a decimal byte count.
             do {
@@ -191,7 +201,10 @@ static Result parse_head(Http1 *h, char *head, gsize count) {
         } else if (!chunked && !g_ascii_string_to_unsigned(length, 10, 0, G_MAXUINT64, &b->left, NULL))
             goto invalid;
     }
+    h->reusable = persistent && !http10 && !empty && !b->eof && status >= 200 && status <= 599;
     json_object *response = json_object_new_object();
+    json_object_object_add(response, "connectionId", json_object_new_int64(h->connection_id));
+    json_object_object_add(response, "connectionReused", json_object_new_boolean(h->reused));
     if (http10) json_object_object_add(response, "protocol", json_object_new_string("http/1.0"));
     json_object_object_add(response, "status", json_object_new_int(status));
     json_object_object_add(response, "statusText", bytestring(reason));
@@ -258,17 +271,15 @@ static void written(GObject *source, GAsyncResult *result, gpointer data) {
     g_string_free(h->request, TRUE); h->request = NULL;
     GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(h->connection));
     h->in = G_BUFFERED_INPUT_STREAM(g_buffered_input_stream_new_sized(in, MAX_HEAD));
+    // The connection owns the socket. Each exchange owns its own read-ahead.
+    g_filter_input_stream_set_close_base_stream(G_FILTER_INPUT_STREAM(h->in), FALSE);
     g_buffered_input_stream_fill_async(h->in, -1, 0, h->cancel, filled, h);
 }
 static void add_header(Http1 *h, const char *k, const char *v) {
     field(h->request_headers, k, v);
     g_string_append_printf(h->request, "%s: %s\r\n", k, v);
 }
-static void connected(GObject *source, GAsyncResult *result, gpointer data) {
-    Http1 *h = data;
-    g_autoptr(GError) error = NULL;
-    h->connection = g_socket_client_connect_finish(G_SOCKET_CLIENT(source), result, &error);
-    if (!h->connection) goto fail;
+static void send_request(Http1 *h) {
     GUri *uri = soup_message_get_uri(h->msg);
     const char *host = g_uri_get_host(uri), *method = soup_message_get_method(h->msg);
     const char *path = g_uri_get_path(uri), *query = g_uri_get_query(uri);
@@ -306,39 +317,144 @@ static void connected(GObject *source, GAsyncResult *result, gpointer data) {
     g_output_stream_write_all_async(out, h->request->str, h->request->len, 0, h->cancel, written, h);
     return;
 fail:
-    h->ready(h->owner, NULL, NULL, error);
+    h->ready(h->owner, NULL, NULL, NULL);
 }
 
-// Match the native session's per-origin and global concurrency limits.
-static GQueue pending;
+static void connected(GObject *source, GAsyncResult *result, gpointer data) {
+    static guint next_id;
+    Http1 *h = data;
+    g_autoptr(GError) error = NULL;
+    h->connection = g_socket_client_connect_finish(G_SOCKET_CLIENT(source), result, &error);
+    if (!h->connection) {
+        h->ready(h->owner, NULL, NULL, error);
+        return;
+    }
+    h->connection_id = ++next_id;
+    send_request(h);
+}
+
+// Only the main loop touches this list. An idle socket must have neither
+// unread data nor a pending close. Recheck at checkout, even if the timer
+// has not run yet. Never replay a request after starting its write.
+#define IDLE_MS 2000
+#define MAX_IDLE 16
+#define MAX_ACTIVE 64
+#define PER_ORIGIN 6
+typedef struct {
+    char *origin, *context;
+    GSocketConnection *connection;
+    guint connection_id, timer, watch;
+    gint64 expires;
+} Idle;
+static GQueue idle, pending;
 static GHashTable *active;
 static guint running;
+
+static gboolean quiet(GSocketConnection *connection) {
+    GSocket *socket = g_socket_connection_get_socket(connection);
+    return !g_socket_is_closed(socket) &&
+        !g_socket_condition_check(socket, G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_NVAL);
+}
+static void discard(Idle *i) {
+    g_queue_remove(&idle, i);
+    if (i->timer) g_source_remove(i->timer);
+    if (i->watch) g_source_remove(i->watch);
+    g_clear_object(&i->connection);
+    g_free(i->origin);
+    g_free(i->context);
+    g_free(i);
+}
+static gboolean expire(gpointer data) {
+    Idle *i = data;
+    i->timer = 0;
+    discard(i);
+    return G_SOURCE_REMOVE;
+}
+static gboolean idle_input(gint fd, GIOCondition condition, gpointer data) {
+    Idle *i = data;
+    i->watch = 0;
+    discard(i);
+    return G_SOURCE_REMOVE;
+}
+static void park(Http1 *h) {
+    if (!h->reusable || h->body->left || h->body->chunked ||
+        g_buffered_input_stream_get_available(h->in) || !quiet(h->connection)) return;
+    if (idle.length >= MAX_IDLE) discard(idle.tail->data);
+    Idle *i = g_new0(Idle, 1);
+    i->origin = g_steal_pointer(&h->origin);
+    i->context = g_steal_pointer(&h->context);
+    i->connection = g_steal_pointer(&h->connection);
+    i->connection_id = h->connection_id;
+    i->expires = g_get_monotonic_time() + IDLE_MS * 1000;
+    i->timer = g_timeout_add(IDLE_MS, expire, i);
+    int fd = g_socket_get_fd(g_socket_connection_get_socket(i->connection));
+    i->watch = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, idle_input, i);
+    g_queue_push_head(&idle, i);
+}
+static gboolean start_exchange(gpointer data) {
+    Http1 *h = data;
+    if (g_cancellable_is_cancelled(h->cancel)) {
+        h->ready(h->owner, NULL, NULL, NULL);
+        return G_SOURCE_REMOVE;
+    }
+    guint count = GPOINTER_TO_UINT(g_hash_table_lookup(active, h->origin));
+    Idle *oldest = NULL;
+    for (GList *p = idle.head, *next; p; p = next) {
+        next = p->next;
+        Idle *i = p->data;
+        if (strcmp(i->origin, h->origin)) continue;
+        if (g_get_monotonic_time() >= i->expires || !quiet(i->connection)) {
+            discard(i);
+            continue;
+        }
+        if (!g_strcmp0(i->context, h->context)) {
+            h->connection = g_steal_pointer(&i->connection);
+            h->connection_id = i->connection_id;
+            h->reused = TRUE;
+            discard(i);
+            send_request(h);
+            return G_SOURCE_REMOVE;
+        }
+        ++count;
+        oldest = i;
+    }
+    // A pool full of other contexts cannot consume a new context's slots.
+    if (oldest && count > PER_ORIGIN) discard(oldest);
+    if (idle.length && idle.length + running > MAX_ACTIVE) discard(idle.tail->data);
+    GUri *uri = soup_message_get_uri(h->msg);
+    const char *host = g_uri_get_host(uri);
+    int port = g_uri_get_port(uri);
+    if (port < 0) port = 80;
+    g_autoptr(GSocketClient) client = g_socket_client_new();
+    g_socket_client_set_enable_proxy(client, FALSE);
+    g_socket_client_set_timeout(client, 60);
+    g_autoptr(GSocketConnectable) address = !strcmp(host, "localhost") ?
+        g_network_address_new_loopback(port) : g_network_address_new(host, port);
+    g_socket_client_connect_async(client, address, h->cancel, connected, h);
+    return G_SOURCE_REMOVE;
+}
+
 static void schedule(void) {
-    for (GList *p = pending.head, *next; p && running < 64; p = next) {
+    for (GList *p = pending.head, *next; p && running < MAX_ACTIVE; p = next) {
         next = p->next;
         Http1 *h = p->data;
-        GUri *uri = soup_message_get_uri(h->msg);
-        const char *host = g_uri_get_host(uri);
-        int port = g_uri_get_port(uri);
-        if (port < 0) port = 80;
         guint count = GPOINTER_TO_UINT(g_hash_table_lookup(active, h->origin));
-        if (count >= 6) continue;
+        if (count >= PER_ORIGIN) continue;
         g_queue_delete_link(&pending, p);
         h->queued = FALSE;
         g_hash_table_replace(active, g_strdup(h->origin), GUINT_TO_POINTER(count+1));
         ++running;
-        g_autoptr(GSocketClient) client = g_socket_client_new();
-        g_socket_client_set_enable_proxy(client, FALSE);
-        g_socket_client_set_timeout(client, 60);
-        g_autoptr(GSocketConnectable) address = !strcmp(host, "localhost") ?
-            g_network_address_new_loopback(port) : g_network_address_new(host, port);
-        g_socket_client_connect_async(client, address, h->cancel, connected, h);
+        // A reused socket can fail validation immediately. Publish the
+        // request handle to the caller before invoking its callback.
+        if (idle.length) g_idle_add_full(G_PRIORITY_DEFAULT, start_exchange, h, NULL);
+        else start_exchange(h);
     }
 }
-Http1 *http1_send(SoupMessage *msg, GBytes *payload, GCancellable *cancel, Http1Ready ready, void *owner) {
+Http1 *http1_send(SoupMessage *msg, GBytes *payload, GCancellable *cancel, const char *context, Http1Ready ready, void *owner) {
     Http1 *h = g_new0(Http1, 1);
     h->msg = msg;
     h->cancel = cancel;
+    h->context = g_strdup(context);
     h->ready = ready;
     h->owner = owner;
     h->request_headers = json_object_new_array();
@@ -349,12 +465,12 @@ Http1 *http1_send(SoupMessage *msg, GBytes *payload, GCancellable *cancel, Http1
     h->origin = g_strdup_printf("%s:%d", g_uri_get_host(uri), port < 0 ? 80 : port);
     h->queued = TRUE;
     g_queue_push_tail(&pending, h);
-    if (GPOINTER_TO_UINT(g_hash_table_lookup(active, h->origin)) < 6) schedule();
+    if (GPOINTER_TO_UINT(g_hash_table_lookup(active, h->origin)) < PER_ORIGIN) schedule();
     return h;
 }
 gboolean http1_queued(Http1 *h) { return h && h->queued; }
 guint64 http1_received(Http1 *h) { return h->body->received; }
-void http1_free(Http1 *h) {
+void http1_free(Http1 *h, gboolean complete) {
     if (!h) return;
     if (h->queued) g_queue_remove(&pending, h);
     else {
@@ -362,6 +478,7 @@ void http1_free(Http1 *h) {
         if (count == 1) g_hash_table_remove(active, h->origin);
         else g_hash_table_replace(active, g_strdup(h->origin), GUINT_TO_POINTER(count-1));
         --running;
+        if (complete && !g_cancellable_is_cancelled(h->cancel)) park(h);
     }
     if (h->request) g_string_free(h->request, TRUE);
     json_object_put(h->request_headers);
@@ -370,6 +487,7 @@ void http1_free(Http1 *h) {
     g_clear_object(&h->in);
     g_clear_object(&h->connection);
     g_free(h->origin);
+    g_free(h->context);
     g_free(h);
     schedule();
 }

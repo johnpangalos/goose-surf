@@ -464,7 +464,7 @@ export class HttpCache {
     if (life === null) return false;
     return this.elapsed(entry, now) < life + entry.swr;
   }
-  store(url, status, statusText, resHeaders, reqHeaders, bytes, cred = true, method = 'GET') {
+  store(url, status, statusText, resHeaders, reqHeaders, bytes, cred = true, method = 'GET', protocol) {
     if (status === 304 || !bytes || bytes.length > CACHE_MAX_ITEM) return;
     const cc = parseCC(headerLookup(resHeaders, 'cache-control') || '');
     if (cc['no-store']) { this.#dropUrl(url); return; }
@@ -504,7 +504,7 @@ export class HttpCache {
     const contentRange = status === 206 ? parseContentRange(headerLookup(resHeaders, 'content-range')) : null;
     const vary = varyNames.map(name => [name, headerLookup(reqHeaders, name) ?? '']);
     const entry = {
-      url, status, statusText, headers: resHeaders.filter(([k]) => !/^set-cookie2?$/i.test(k)).map(([k, v]) => [k, v]), bytes,
+      url, status, statusText, protocol, headers: resHeaders.filter(([k]) => !/^set-cookie2?$/i.test(k)).map(([k, v]) => [k, v]), bytes,
       storedAt: now, age, maxAge, expiresLifetime, heuristicLifetime, swr, noCache,
       mustRevalidate: !!cc['must-revalidate'], etag, lastModified, vary, cred, nvs, contentRange,
     };
@@ -810,14 +810,14 @@ export class PageNetwork {
           const serveCached = entry => {
             if (reqRange) {
               const sliced = sliceForRange(entry, reqRange);
-              if (sliced) { emitNet('Network.requestServedFromCache', { requestId: id }); return sliced; }
+              if (sliced) { sliced.protocol = entry.protocol; emitNet('Network.requestServedFromCache', { requestId: id }); return sliced; }
               return null;
             }
             // A full read must see one complete representation, including
             // when the response is streamed before we have all its bytes.
             if (entry.status === 206) return null;
             emitNet('Network.requestServedFromCache', { requestId: id });
-            return { status: entry.status, statusText: entry.statusText, headers: entry.headers, bytes: entry.bytes, fromDiskCache: true };
+            return { status: entry.status, statusText: entry.statusText, protocol: entry.protocol, headers: entry.headers, bytes: entry.bytes, fromDiskCache: true };
           };
           if (fontHit) response = serveCached(fontHit);
           else if (cache === 'only-if-cached' || reqOnlyIfCached) {
@@ -873,6 +873,7 @@ export class PageNetwork {
               let ok;
               try {
                 ok = await transportFetch(preflightUrl, {
+                  contextId: page.context.id,
                   method: 'OPTIONS', headers: Object.entries(preflightHeaders), signal: control.signal,
                 });
                 await ok.body?.cancel();
@@ -901,6 +902,7 @@ export class PageNetwork {
           for (let attempt = 0; ; attempt++) {
             try {
               r = await transportFetch(destination, {
+                contextId: page.context.id, bodySourceNull,
                 method: request.method, headers: outbound, signal: control.signal,
                 body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
               });
@@ -993,9 +995,9 @@ export class PageNetwork {
           url: hop, status: response.status, statusText: response.statusText,
           headers: headerObject(response.headers, hasExtraInfo ? /^set-cookie2?$/i : null),
           mimeType: mime, charset: extracted?.params.get('charset') ?? '',
-          connectionReused: false, connectionId: 0, fromDiskCache: !!response.fromDiskCache, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
+          connectionReused: wire?.connectionReused ?? false, connectionId: wire?.connectionId ?? 0, fromDiskCache: !!response.fromDiskCache, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: headerBytes,
           timing: { requestTime: started, proxyStart: -1, proxyEnd: -1, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1, workerStart: -1, workerReady: -1, workerFetchStart: -1, workerRespondWithSettled: -1, sendStart: 0, sendEnd: 0, pushStart: 0, pushEnd: 0, receiveHeadersStart: 0, receiveHeadersEnd: (performance.now() / 1000 - started) * 1000 },
-          responseTime: Date.now(), protocol: wire?.protocol ?? 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
+          responseTime: Date.now(), protocol: wire?.protocol ?? response.protocol ?? 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
         };
         // Checks of a response from another origin, for the redirects too.
         const barred = async why => {
@@ -1020,7 +1022,7 @@ export class PageNetwork {
           await response.stream?.body?.cancel();
           if (bodySourceNull && response.status !== 303) return fail('net::ERR_FAILED');
           if (httpCache && /^https?:$/.test(target.protocol) && request.method === 'GET' && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
-            httpCache.store(request.url === hop ? bare : request.url, response.status, response.statusText, response.headers, request.headers, Buffer.from('', 'latin1'), cookies);
+            httpCache.store(request.url === hop ? bare : request.url, response.status, response.statusText, response.headers, request.headers, Buffer.from('', 'latin1'), cookies, request.method, wire?.protocol);
           }
           if (redirect === 'error' || locations.length > 1) return fail('net::ERR_FAILED');
           const location = locations[0][1];
@@ -1076,7 +1078,9 @@ export class PageNetwork {
           if (nosniff && (!mime || isOrbBlocklisted(mime))) return barred('ORB blocked opaque response with nosniff.');
           if (isOrbBlocklisted(mime)) orbSniff = true;
         }
-        const bufferBeforeStream = sri.length > 0;
+        // A 204 resolves fetch at the headers. Finish its empty read before
+        // delivering them so a following fetch sees the fresh cache entry.
+        const bufferBeforeStream = sri.length > 0 || response.status === 204;
         let orbPending = orbSniff;
         let orbSent = false;
         const emitReceived = () => {
@@ -1190,7 +1194,7 @@ export class PageNetwork {
           try { return new URL(cl, destUrl).href === destUrl; } catch { return false; }
         })();
         if (httpCache && /^https?:$/.test(target.protocol) && (request.method === 'GET' || canStorePost) && !response.worker && !response.fromDiskCache && cache !== 'no-store' && !reqNoStore && !this.cacheDisabled && !client) {
-          httpCache.store(destUrl, response.status, response.statusText, response.headers, request.headers, bytes, cookies, request.method);
+          httpCache.store(destUrl, response.status, response.statusText, response.headers, request.headers, bytes, cookies, request.method, wire?.protocol);
         }
         // Streams already reported each decoded chunk. Report encoded
         // bytes once, at EOF, when the complete wire count is available.

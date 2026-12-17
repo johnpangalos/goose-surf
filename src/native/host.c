@@ -440,7 +440,7 @@ static void finish_request(Request *r, gboolean ok) {
         post(7, r->id, code ? g_bytes_new_static(code, strlen(code)) : NULL);
     }
     g_hash_table_remove(requests, KEY(r->id));
-    http1_free(r->plain);
+    http1_free(r->plain, ok);
     g_clear_object(&r->msg);
     g_clear_object(&r->stream);
     g_object_unref(r->cancel);
@@ -524,6 +524,12 @@ static SoupMessage *browser_message(const char *method, const char *url) {
         uri = g_uri_parse(url, SOUP_HTTP_URI_FLAGS | G_URI_FLAGS_PARSE_RELAXED, NULL);
     return uri ? soup_message_new_from_uri(method, uri) : NULL;
 }
+// libsoup's got-body handler normally requeues a 421 on a new connection.
+// A streaming request has no replayable source. Keep its original response,
+// including the buffered error body, and stop only this status's retry.
+static void no_stream_retry(SoupMessage *msg, gpointer data) {
+    g_signal_stop_emission_by_name(msg, "got-body");
+}
 static int request(Slice data) {
     g_autofree char *input = g_strndup(data.data, data.len);
     json_object *j = json_tokener_parse(input);
@@ -539,6 +545,9 @@ static int request(Slice data) {
     }
     soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT | SOUP_MESSAGE_COLLECT_METRICS);
     gboolean plain = !strcmp(g_uri_get_scheme(soup_message_get_uri(msg)), "http");
+    if (!plain && json_object_get_boolean(json_object_object_get(j, "bodySourceNull")))
+        soup_message_add_status_code_handler(msg, "got-body", SOUP_STATUS_MISDIRECTED_REQUEST,
+                                             G_CALLBACK(no_stream_retry), NULL);
     g_autoptr(GBytes) payload = NULL;
     const char *body = json_object_get_string(json_object_object_get(j, "body"));
     if (body) {
@@ -562,7 +571,6 @@ static int request(Slice data) {
     soup_message_disable_feature(msg, SOUP_TYPE_CONTENT_DECODER);
     if (!soup_message_headers_get_one(h, "Accept-Encoding"))
         soup_message_headers_append(h, "Accept-Encoding", "gzip, deflate, br, zstd");
-    json_object_put(j);
     Request *r = g_new0(Request, 1);
     r->id = ++serial;
     r->msg = msg;
@@ -571,8 +579,11 @@ static int request(Slice data) {
     g_signal_connect(msg, "got-informational", G_CALLBACK(got_informational), r);
     if (!requests) requests = g_hash_table_new(NULL, NULL);
     g_hash_table_insert(requests, KEY(r->id), r);
-    if (plain) r->plain = http1_send(msg, payload, r->cancel, plain_response, r);
-    else soup_session_send_async(ensure_http(), msg, 0, r->cancel, response, r);
+    if (plain) {
+        const char *context = json_object_get_string(json_object_object_get(j, "contextId"));
+        r->plain = http1_send(msg, payload, r->cancel, context, plain_response, r);
+    } else soup_session_send_async(ensure_http(), msg, 0, r->cancel, response, r);
+    json_object_put(j);
     return r->id;
 }
 
