@@ -1695,6 +1695,75 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Oversized children in columns
+
+At [`f3cd463`](https://github.com/mewhhaha/goose-surf/commit/f3cd463), both
+Goose hosts gained 15 passes and kept all 322 earlier passes on the
+[526 column files](column-fragmentation.tsv). Both Goose and Chromium
+159 passed 329. Goose alone passed eight, Chromium alone passed 150
+and both missed 39. All 25 `monolithic-overflow` files now pass,
+up from 12. The other gains were `soft-break-before-margin-001.html`
+and `getclientrects-008.html`.
+
+In a 60px column, Goose kept a 100px child with size containment
+whole but painted only 60px of its parent’s background. That left
+a 40px strip of the backdrop visible. The parent now includes the
+child's height up to its own edge. A short explicit grid track still
+ends where the author specified it.
+
+Extending the break for every child fixed 13 files but broke four.
+A neighboring cell can make 100px of progress while a 150px child
+overflows the same column. For aligned stacks of blocks in the last
+row, Goose now measures the space each cell needs before shifting any
+children. The row advances by the longest flow. Each cell paints
+behind its own children. This kept the four previous passes and fixed
+two more files, one each in Grid and tables.
+
+The [direct comparison](../test-engine-column-overflow.mjs) measures
+client rectangles, including the following sibling, and every RGB
+pixel against Chromium 159. Each test uses a 440 × 200 viewport.
+
+| Comparison | Matching at `1db836f` | Matching at `f3cd463` | Differing pixels before | Differing pixels after |
+| --- | ---: | ---: | ---: | ---: |
+| Parallel cells | 0/18 | 18/18 | 506,700 | 0 |
+| Sequential blocks, Flexbox, Grid and tables | 8/56 | 48/56 | 194,975 | 14,375 |
+
+Run both with the pinned client and Chromium paths. The second command
+exits with a failure for the eight differences.
+
+```sh
+core="$KITESURF_TEST_DEPS/node_modules/playwright-core"
+node test-engine-column-overflow.mjs "$core" "$CHROMIUM"
+node test-engine-column-overflow.mjs "$core" "$CHROMIUM" --sweep
+```
+
+Five differences involve where the next sibling starts after a
+fixed-height container runs out of space. Two involve a 30px margin
+in a flex column or table. The other is fractional flex shrink, where
+the measured first height was 56.522px in Goose and 56.516px in
+Chromium with identical pixels. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
+remains open. A general solution would track the space each block
+consumes independently of its painted height through every nested
+break. That would cover more than aligned stacks but would also
+change how layout, painting and geometry share fragment coordinates.
+
+Across the 431 [static comparisons](#repeated-table-sections-in-columns),
+193 matched Chromium's rounded fragment edges, up from 177. All 25
+oversized-child fixtures matched on this measure. Five of the 11
+differences that bounding boxes hid are gone. No previous geometry
+match was lost. RGB differences on the test pages fell by 80,350
+pixels to 2,544,686. No test or reference page gained differing
+pixels. The other 95 files still ran in WPT.
+
+The [Node screen run](rendering-comparison.tsv) kept all 2,808
+previous outcomes, including 2,766 passes. Both hosts kept all
+155 passes on the 163 inline files and passed 356/356 feature checks.
+All 35 default layout suites and 618 retained comparisons passed.
+Native print kept 70/70 CSS Break files and 177/180 CSS Page files,
+19/19 content checks, 15 exact comparisons and one expected
+difference. All 458 PDFs passed `qpdf --check`. The [three remaining
+print differences](print-differences.tsv) also occur in Chromium 159.
+
 ### Repeated table sections in columns
 
 At [`1db836f`](https://github.com/mewhhaha/goose-surf/commit/1db836f), both
