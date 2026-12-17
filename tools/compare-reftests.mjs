@@ -23,12 +23,24 @@ const expression = `Array.from(document.querySelectorAll(${JSON.stringify(select
 const results = {};
 const pages = [];
 const origin = 'https://fixture.invalid';
-async function load(url) {
+async function localSource(url, extension) {
   const path = resolve(root, '.' + decodeURIComponent(url.pathname));
   if (url.origin !== origin || !path.startsWith(root + sep) || url.search || url.hash ||
-      !/\.html?$/i.test(path)) return null;
-  const html = await readFile(path, 'utf8');
-  // Inline styles are fine. External dependencies need the actual WPT server.
+      !extension.test(path)) return null;
+  try { return await readFile(path, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+async function load(url) {
+  let html = await localSource(url, /\.html?$/i);
+  if (!html) return null;
+  // Flatten a leading, unconditional import from the same checkout only
+  // if the stylesheet is self-contained. Leave all other imports to WPT.
+  const leadingImport = /(<style\b[^>]*>\s*)@import\s+(["'])([^"'\\]+)\2\s*;/gi;
+  for (const [statement, start, , href] of html.matchAll(leadingImport)) {
+    const css = await localSource(new URL(href,url), /\.css$/i);
+    if (!css || /<\/style|@(?:charset|namespace|import)\b|url\s*\(/i.test(css)) return null;
+    html = html.replace(statement, () => start + css + '\n');
+  }
   if (/<(?:script|iframe|object|embed|img|base|canvas|video|audio)\b|<link\b[^>]*stylesheet|@import\b|url\s*\(/i.test(html)) return null;
   return html;
 }

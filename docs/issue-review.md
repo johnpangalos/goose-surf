@@ -1695,6 +1695,95 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Dense Grid Lanes placement
+
+At `6da2896`, native and Node passed the same **803 of 1,054**
+[Grid Lanes files](grid-lanes.tsv). The [Flexbox baseline change](#flexbox-column-baselines)
+recovered three files. The placement change recovered 150 more. Neither
+lost a previous pass.
+
+| Overlapping selections | Native at `622ebb9` | Native at `44e8fa9` | Both hosts at `6da2896` | Chromium 159 default | Chromium 159 experimental |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dense packing | 9/85 | 9/85 | 84/85 | 1/85 | 81/85 |
+| Reversed alignment | 32/45 | 35/45 | 45/45 | 4/45 | 45/45 |
+| All alignment | 77/142 | 80/142 | 132/142 | 9/142 | 139/142 |
+| All Grid Lanes | 650/1,054 | 653/1,054 | 803/1,054 | 143/1,054 | 1,028/1,054 |
+
+The dense selection includes paths containing `dense`. The two Chromium
+columns reuse the [pinned runs](#grid-lanes-direction-and-chromium-feature-flags).
+With experimental features enabled, 790 passed in both, 238 passed only
+in Chromium, 13 passed only in Goose and 13 failed in both.
+
+Placement now uses the measured margin boxes in each track. A spanning
+item can leave several openings. Dense placement checks for a common
+interval in every track it covers, reserves the gutters and keeps the
+automatic placement cursor unchanged when it fills a gap. The
+[live check](../test/playwright-features.mjs) resizes a 36px item to
+37px between two 4px gutters, then reverses the order of the tracks.
+
+One [dense case](https://wpt.live/css/css-grid/grid-lanes/item-placement/dense-packing/column-dense-packing-001.html)
+still differs by nine pixels on Goose. A direct HTTP capture located them
+at the lower edge of the digit 9 where a 15px line overflows a 12px box.
+Chromium's experimental run passed that file, though a separate HTTP
+capture differed by six pixels there. Making the text transparent in a
+diagnostic copy eliminated both differences. The original failure counts.
+
+### Flexbox column baselines
+
+The [Flexbox comparison](flex-baselines.tsv) covers all 263 pinned
+Flexbox files and 104 additional files that exercise baselines. At
+`44e8fa9`, the native and Node hosts passed the same **350 of 367**,
+up from 325 on the previous native build. No earlier pass was lost.
+Chromium 159 passed 365. The two browsers pass 349 in common, leaving
+16 that pass only in Chromium, one that passes only in Goose and one
+that fails in both. The 17 Goose failures remain visible in the table.
+
+Column flex layout used to discard line positions when returning from
+a child's perpendicular writing mode. It now groups items by baseline
+edge and uses the same offsets to size the line and place its children.
+The [live check](../test/playwright-features.mjs) changes the baseline,
+wrap direction and writing modes on the same three children. A separate
+32-case comparison with Chromium matched all 32 sets of horizontal
+offsets, up from two. It covered both baseline choices, normal and
+reversed wrapping, both directions, and horizontal, vertical and mixed
+text with three font sizes.
+
+This change also fixed the [three vertical text references](#grid-lanes-with-unequal-item-sizes)
+in Grid Lanes. Native went from 650 to 653 of 1,054, retaining all prior
+passes. The test pages and the Flexbox reference pages are unmodified.
+Use the [pinned setup](../ROADMAP.md#animation-checks) and run each
+browser on the same list.
+
+```sh
+tail -n +2 docs/flex-baselines.tsv | cut -f1 | python3 -c \
+  'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/flex.json
+export TESTS="$PWD/out/flex.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 RESULTS=out/flex-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/flex-node.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/flex-chrome.json node test/wpt-suite.mjs --list --chromium
+```
+
+### Comparing full WPT runs
+
+Use [compare-wpt.py](../tools/compare-wpt.py) on the JSON results from
+`test/wpt-suite.mjs`. All runs must cover exactly the same paths. A
+missing file stops the comparison and a lost pass sets a nonzero exit
+status, even if the total improved. Reference passes come from running
+Chromium against the same WPT assertions and reference pages. The tool
+reports both directions of disagreement separately from shared misses.
+
+```sh
+python3 tools/compare-wpt.py out/before.json out/after.json \
+  --reference out/chromium.json --out out/changes
+```
+
+The output directory contains JSON path lists. Use
+`TESTS="$PWD/out/changes/reference_only.json"` to rerun cases that pass
+only in Chromium. Pass `out/changes/lost.json` to the
+[geometry comparison](#locating-a-layout-difference-in-a-reftest) to
+inspect regressions in self-contained reftests. Keep the original runs
+for the scorecard.
+
 ### Grid Lanes with unequal item sizes
 
 [Issue #37](https://github.com/mewhhaha/goose-surf/issues/37) remains
@@ -1752,8 +1841,12 @@ with one worker. These checks leave the first attempt unchanged.
 
 [compare-reftests.mjs](../tools/compare-reftests.mjs) renders both the
 test and its reference at 800 × 600 in Goose and the pinned Chromium.
-Use it with trusted, self-contained HTML. The tool skips scripts,
-external resources and unsupported reference patterns. It reads local
+Use it with trusted, self-contained HTML. It can inline an unconditional
+`@import` at the start of a style block if that CSS file lives in the same
+checkout and needs no other resources. This expanded coverage from 18 to
+43 of the 57 intrinsic and subgrid sizing misses at `6da2896`. The 18
+earlier comparisons gave identical results. The tool skips scripts,
+other external resources and unsupported reference patterns. It reads local
 files without the WPT server. These exact pixel counts are diagnostics.
 Use the [suite runner](../test/wpt-suite.mjs) for the actual result,
 including any fuzzy matching and waits specified by the test.
