@@ -950,7 +950,66 @@ do
 done
 ```
 
+### Size containment and remembered dimensions
+
+At `d5fb46e`, both hosts gained **90 passes** in the [193-file
+selection](size-containment.tsv). Neither lost a previous pass.
+The tests compare each engine with the pinned WPT assertions or
+reference pages. Chromium 159 is a second measurement of those tests.
+
+| Selection | Native at `1ca8b2a` | Native at `d5fb46e` | Node at `d5fb46e` | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: |
+| CSS sizing | 8/59 | 59/59 | 59/59 | 59/59 |
+| Grid Lanes | 11/24 | 24/24 | 24/24 | 16/24 |
+| CSS containment | 68/106 | 92/106 | 92/106 | 102/106 |
+| Viewport | 0/2 | 2/2 | 2/2 | 2/2 |
+| Images | 0/2 | 0/2 | 0/2 | 2/2 |
+| Total | 87/193 | 177/193 | 177/193 | 181/193 |
+
+A box with `width:min-content; contain:size; contain-intrinsic-size:100px 60px`
+used to measure 0 × 0 px. It now measures 100 × 60 px. An automatic
+dimension can reuse a rendered size after the box leaves the viewport.
+A synchronous geometry read does not replace that saved size.
+Scrolling to a descendant expands its skipped ancestors before measuring
+the scroll range. This covers sizing only. Offscreen painting, focus
+and selection need separate checks.
+
+All 24 Grid files also appear in the [1,054-file Grid Lanes run](grid-lanes.tsv).
+Both hosts improved from 564 to 577, including all 13 new passes above.
+The 177 automatic repeat files stayed at 144 passes. Chromium passed
+14 of the 477 outstanding files. The 23 files in the screen selection
+stayed at 21 passes. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
+remains open. [#106](https://github.com/mewhhaha/goose-surf/issues/106)
+tracks the 16 size containment failures, including four shared with Chromium.
+
+A separate [regression selection](containment-regressions.tsv) covers
+content visibility, controls, containers and scrolling. Native gained
+nine passes, from 409 to 418 of 803, without losing any. The two HTTPS
+files excluded by the native runner are marked separately. The wider
+alignment and positioning checks stayed at 658 of 665.
+
+Use the [pinned WPT setup](../ROADMAP.md#animation-checks). Substitute
+`containment-regressions.tsv` for the wider native run.
+
+```sh
+tail -n +2 docs/size-containment.tsv | cut -f1 |
+  python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/sizes.json
+export TESTS="$PWD/out/sizes.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+KS_HOST=out/ks-serve RESULTS="$PWD/out/native.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/node.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/chrome.json" node test/wpt-suite.mjs --list --chromium
+```
+
 ### Regression checks for the Grid changes
+
+At `d5fb46e` the Node host passed 2,764 of 2,808 screen files.
+Only the [cache-sensitive canvas font](../ROADMAP.md#canvas-text-and-the-font-cache)
+changed from the `1ca8b2a` run. The same file passed on the
+preceding development build. The 327 feature checks, 28 layout suites
+and 618 retained frames passed. Goose matched 15 print references
+exactly and distinguished the expected mismatch. Page rules remained
+at 177 of 180 with the same three differences. All 11 print content
+checks passed and qpdf validated 337 PDFs.
 
 At `1ca8b2a` the Node host matched the 2,765 passes in the first
 [screen run](rendering-comparison.tsv), including the

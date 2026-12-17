@@ -1544,6 +1544,12 @@ Chromium 159 passed 143. Each browser ran against the WPT assertions
 and reference pages. The [file list](docs/grid-lanes.tsv) marks the 23
 cases already in the screen run. These figures overlap.
 
+At `d5fb46e`, [size containment](docs/issue-review.md#size-containment-and-remembered-dimensions)
+improved from 87 to **177 of 193** files on native. Node matched all
+177 passes. Chromium 159 passed 181. Thirteen gains also count in Grid
+Lanes, which reached **577 of 1,054** on both hosts. [#106](https://github.com/mewhhaha/goose-surf/issues/106)
+tracks the 16 remaining size containment failures.
+
 The next small step for [#37](https://github.com/mewhhaha/goose-surf/issues/37)
 is to measure mixed fixed and intrinsic tracks at the start and end of
 an automatic repeat. That can improve repeat counts without changing
