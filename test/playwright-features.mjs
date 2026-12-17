@@ -1681,6 +1681,39 @@ if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
 
 // A first canvas draw can use an available face without waiting for a task.
 // A cold draw must start the load but use fallback metrics for that draw.
+T.canvasTextDirection = async ({page}) => {
+  await page.setContent(`<!doctype html><style>span{font:32px Arial;white-space:pre}</style>
+    <span></span><canvas width="320" height="60"></canvas>`);
+  const { widths, sameInk } = await page.evaluate(() => {
+    const span = document.querySelector('span'), canvas = document.querySelector('canvas');
+    const ctx = canvas.getContext('2d');
+    ctx.font = '32px Arial';
+    ctx.textAlign = 'left';
+    const widths = [];
+    for (const dir of ['ltr', 'rtl']) {
+      ctx.direction = span.dir = dir;
+      for (const text of ['مرحبا', 'سلام', 'لا', 'abc مرحبا 123', 'ABC אבג 12', 'AV אבג AV']) {
+        span.textContent = text;
+        widths.push([dir, text, span.getBoundingClientRect().width, ctx.measureText(text).width]);
+      }
+    }
+    // The logical runs swap places when the base direction flips.
+    // Their visual order, including the letters inside each run, is identical.
+    const draw = (dir, text) => {
+      canvas.dir = dir;
+      ctx.direction = 'inherit';
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillText(text, 2, 40);
+      return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    };
+    const a = draw('ltr', 'ABC אבג'), b = draw('rtl', 'אבג ABC');
+    return { widths, sameInk: a.some(v => v) && a.every((v, i) => v === b[i]) };
+  });
+  for (const [dir, text, dom, canvas] of widths)
+    assert.ok(Math.abs(dom - canvas) <= 1 / 64, `${dir} ${text}: DOM ${dom}, canvas ${canvas}`);
+  assert.ok(sameInk);
+};
+
 T.canvasFontCache = async ({page}) => {
   const sample = async (policy, visit) => {
     await page.goto(base + '/fixture.html?' + policy + visit);

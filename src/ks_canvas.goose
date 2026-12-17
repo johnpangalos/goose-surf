@@ -818,14 +818,36 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
     var prev_cp: i64 = -1;
     var pf: i64 = -1;
     let lo = es.ltext.len;
-    for j in s.len { es.ltext.push(es.units[s.start + j]); }
-    // A boolean requests logical UTF-16 advances and embedding levels.
-    // Skip glyph outlines for position queries, even on very long runs.
+    var join = false;
+    let rtl = fn_ > 8 && es.cv_num[ff + 8] != 0.0;
+    var reorder = rtl;
+    for j in s.len {
+        let u = es.units[s.start + j];
+        es.ltext.push(u);
+        let c = u as i64;
+        if c >= 0x620 && c < 0x6E0 { join = true; }
+        if unit_is_bidi(c) { reorder = true; }
+    }
+    // Position queries need the original UTF-16 offsets and levels.
+    // Apply joining in logical order for all three paths. Only ink
+    // bounds and glyph outlines need the characters in visual order.
     let measure = matrix.k == VK_BOOL;
     if measure && s.len > 0 { let _pl = text_levels(es, lo, s.len, matrix.r != 0, false); }
+    if join { arab_join(es, face, lo, s.len); }
+    if !measure && reorder && s.len > 0 {
+        let _dir = bidi_text(es, lo, s.len, rtl, false);
+    }
     var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
     var i: i64 = 0;
     while i < s.len {
+        // A visual neighbour in a different directional run was
+        // shaped separately. Kerning across the boundary can change
+        // the advance (for example a space followed by a Latin A).
+        if reorder && i > 0 {
+            if measure {
+                if es.bd_l[i] != es.bd_l[i - 1] { prev = -1; }
+            } else if es.bd_k[i] != es.bd_k[i - 1] { prev = -1; }
+        }
         let before = pen;
         var gsize = size;
         var small_c: i64 = -1;
