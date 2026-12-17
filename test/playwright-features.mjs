@@ -1879,6 +1879,35 @@ T.imageTextLifetime = async ({page,context}) => {
   if (c) await c.detach();
 };
 
+T.imageSetCandidates = async ({page,context}) => {
+  const requests = [];
+  await page.route('**/choice-*.svg', route => {
+    const name = new URL(route.request().url()).pathname.split('choice-')[1];
+    requests.push(name);
+    const color = name === '1.svg' ? '#00ff00' : name === '2.svg' ? '#0000ff' : '#ff0000';
+    return route.fulfill({ contentType:'image/svg+xml', body:
+      `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${color}"/></svg>` });
+  });
+  await page.setViewportSize({width:64,height:64});
+  const c = await context.newCDPSession(page);
+  const check = async (size,expected) => {
+    await page.goto(base + '/');
+    await page.setContent(`<style>body{margin:0}div{width:32px;height:32px;background-image:image-set(
+      url('/choice-disabled.svg') type('image/unsupported') 1x,
+      url('/choice-1.svg') 96dpi, url('/choice-2.svg') 2x, url('/choice-duplicate.svg') 2x)}</style><div></div>`);
+    const {data} = await c.send('Page.captureScreenshot',{format:'png'});
+    const rgb = colors(Buffer.from(data,'base64'),size,size);
+    assert.equal(rgb.readUIntBE(3*(8*size+8),3), expected);
+  };
+  try {
+    await check(64,0x00ff00);
+    assert.deepEqual(requests,['1.svg']);
+    await page.goto('about:blank');
+    await c.send('Emulation.setDeviceMetricsOverride',{width:64,height:64,deviceScaleFactor:2,mobile:false});
+    await check(128,0x0000ff);
+    assert.deepEqual(requests,['1.svg','2.svg']);
+  } finally { await c.detach(); }
+};
 T.cssImageLifetime = async ({page,context}) => {
   await page.setViewportSize({width:96,height:32});
   await page.setContent('<style>body{margin:0}div,div::before{float:left;width:32px;height:32px}</style><div></div><div></div><div></div>');

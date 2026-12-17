@@ -2670,7 +2670,11 @@ recursive fn set_viewport(es: Es&, p: Val) {
     }
     if w > 0.0 || w == 0.0 && z > 0.0 { es.vw = w; }
     if h > 0.0 || h == 0.0 && z > 0.0 { es.vh = h; }
-    if d > 0.0 { es.dpr = d; }
+    if d > 0.0 && d != es.dpr {
+        es.dpr = d;
+        // The same CSS image-set may now select another resource.
+        es.css_img_seen.clear();
+    }
     es.mobile = param_true(es, p, "mobile");
     touch_shown(es);
 }

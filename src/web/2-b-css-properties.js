@@ -1036,7 +1036,11 @@ SERIAL['interpolation-space'] = ps => { const s = texts(ps); if (s[0] === 'xyz')
 SERIAL['radial-shape'] = ps => { let s = texts(ps); if (s.includes('ellipse')) s = s.filter(x => x !== 'ellipse'); if (s.length === 2 && s[0] === 'circle' && !['closest-side', 'closest-corner', 'farthest-side', 'farthest-corner'].includes(s[1])) s = [s[1]]; s = s.filter(x => x !== 'farthest-corner'); return s.length ? s : ['\0']; };
 SERIAL['radial-head'] = ps => { let s = texts(ps).filter(x => x !== '\0'); const i = s.indexOf('at'); if (i >= 0 && ((s[i + 1] === 'center' && s[i + 2] === 'center') || (s[i + 1] === '50%' && s[i + 2] === '50%'))) s.splice(i, 3); return s.length ? s : ['\0']; };
 SERIAL['conic-head'] = ps => { let s = texts(ps); if (s[0] === 'from' && /^0(deg|rad|grad|turn)$/.test(s[1])) s = s.slice(2); const i = s.indexOf('at'); if (i >= 0 && ((s[i + 1] === 'center' && s[i + 2] === 'center') || (s[i + 1] === '50%' && s[i + 2] === '50%'))) s.splice(i, 3); return s.length ? s : ['\0']; };
-SERIAL['image-set-option'] = ps => { const s = texts(ps); return s.length === 1 ? [s[0], '1x'] : s; };
+SERIAL['image-set-option'] = ps => {
+  const s = texts(ps);
+  if (s.length === 1 || s[1].startsWith('type(')) s.splice(1, 0, '1x');
+  return s;
+};
 for (const f of ['counter()', 'counters()']) SERIAL[f] = ps => { const s = texts(ps); if (s[s.length - 1] === 'decimal' && s.length > (f === 'counter()' ? 2 : 4)) return s.slice(0, -2); return s; };
 SERIAL['symbols()'] = ps => { const s = texts(ps); return s[0] === 'symbolic' ? s.slice(1) : s; };
 for (const p of ['counter-increment', 'counter-reset', 'counter-set']) SERIAL["'" + p] = ps => { const s = texts(ps), out = []; if (s[0] === 'none') return s; s.forEach((x, i) => { out.push(x); if (!num(x) && !x.startsWith('calc') && !(s[i + 1] && (num(s[i + 1]) || s[i + 1].startsWith('calc')))) out.push(x.startsWith('reversed(') ? '' : p === 'counter-increment' ? '1' : '0'); }); return out.filter(x => x !== ''); };

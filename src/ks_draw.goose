@@ -779,25 +779,24 @@ fn filter_want(es: Es&, s: i64) {
     }
     es.vt.resize(mark);
 }
-// The images a value mentions have to be fetched.
+// Request only the image-set candidate that layout and paint will use.
 fn css_want(es: Es&, s: i64) {
     let key = (es.doc << 32) | s;
     let hit = es.css_img_seen.get(key);
     if hit { return; }
     es.css_img_seen.insert(key, 1);
     let q = es.strs[s];
-    css_want_in(es, q.start, q.start + q.len, false);
-}
-recursive fn css_want_in(es: Es&, lo: i64, hi: i64, set: bool) {
     let mark = es.vt.len;
-    css_tokens(es, lo, hi);
+    css_tokens(es, q.start, q.start + q.len);
     let end = es.vt.len;
     for i in mark..end {
         let t = es.vt[i];
-        if t.t == VT_STR && set { css_img(es, t.lo, t.hi); }
         if t.t != VT_FUNC { continue; }
         if str_eq_ascii(es, t.s, "url") || str_eq_ascii(es, t.s, "src") { css_img(es, t.lo, t.hi); }
-        else if str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set") { css_want_in(es, t.lo, t.hi, true); }
+        else if css_is_set(es, t) {
+            let pick, density = set_choice(es, t);
+            if pick.t == VT_STR || (pick.t == VT_FUNC && str_eq_ascii(es, pick.s, "url")) { css_img(es, pick.lo, pick.hi); }
+        }
     }
     es.vt.resize(mark);
 }
@@ -820,7 +819,7 @@ fn has_word(es: const Es&, s: i64, w: const u8[:]) -> bool {
     return false;
 }
 // The choice of an image-set() for this screen, as a token.
-fn set_choice(es: Es&, t: VTok) -> VTok {
+fn set_choice(es: Es&, t: VTok) -> VTok, f64 {
     let mark = es.vt.len;
     css_tokens(es, t.lo, t.hi);
     let end = es.vt.len;
@@ -830,24 +829,36 @@ fn set_choice(es: Es&, t: VTok) -> VTok {
     while i < end {
         let x = es.vt[i];
         var res = 1.0;
+        var supported = true;
         var j = i + 1;
         while j < end && !(es.vt[j].t == VT_CHAR && es.vt[j].s == ',') {
             let r = es.vt[j];
-            if r.t == VT_DIM || r.t == VT_NUM {
-                res = r.a;
-                if str_unit(es, r, "dpi") { res = r.a / 96.0; } else if str_unit(es, r, "dpcm") { res = r.a * 2.54 / 96.0; }
-            }
+            if r.t == VT_DIM { res = r.a * cq_resolution(es, r); }
+            else if r.t == VT_FUNC && str_eq_ascii(es, r.s, "type") {
+                css_tokens(es, r.lo, r.hi);
+                let mime = if es.vt.len == end + 1 && es.vt[end].t == VT_STR { es.vt[end].s } else { -1 };
+                supported = image_type_supported(es, mime);
+                es.vt.resize(end);
+            } else if r.t == VT_FUNC { res = css_calc_tok(es, r, 16.0, 0.0); }
             j += 1;
         }
-        if at < 0.0 || (at < es.p_s && res > at) || (res >= es.p_s && res < at) { best = x; at = res; }
+        // Take the lowest supported density at or above the device
+        // scale, or the largest available. Keep the first equal choice.
+        if supported && res > 0.0 && (at < 0.0 || (at < es.dpr && res > at) || (res >= es.dpr && res < at)) {
+            best = x; at = res;
+        }
         i = j + 1;
     }
     es.vt.resize(mark);
-    return best;
+    return best, at;
 }
 fn pic_of(es: Es&, t0: VTok, for_layout: bool = false, st: i64 = -1) -> Pic {
     var t = t0;
-    if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set")) { t = set_choice(es, t); }
+    var density = 1.0;
+    if css_is_set(es, t) {
+        let pick, scale = set_choice(es, t);
+        t = pick; density = scale;
+    }
     if t.t == VT_FUNC && (is_gradient(es, t.s) || str_eq_ascii(es, t.s, "image")) { return Pic { k: 3 }; }
     if t.t != VT_STR && !(t.t == VT_FUNC && str_eq_ascii(es, t.s, "url")) { return Pic { k: 0 }; }
     let i = css_img(es, t.lo, t.hi);
@@ -857,9 +868,9 @@ fn pic_of(es: Es&, t0: VTok, for_layout: bool = false, st: i64 = -1) -> Pic {
     if c.img >= 0 {
         let img = if st >= 0 && s_kw(es, st, X_IMAGE_ORIENTATION) == W_NONE { raw_image(es, c.img) } else { c.img };
         let w = es.imgs[img].w as f64; let h = es.imgs[img].h as f64;
-        return Pic { k: 1, img: img, w: w, h: h, r: w / h };
+        return Pic { k: 1, img: img, w: w / density, h: h / density, r: w / h };
     }
-    if c.node >= 0 { let w, h, r = svg_size(es, c.node); return Pic { k: 2, node: c.node, w: w, h: h, r: r }; }
+    if c.node >= 0 { let w, h, r = svg_size(es, c.node); return Pic { k: 2, node: c.node, w: w / density, h: h / density, r: r }; }
     return Pic { k: 0 };
 }
 // The colour of image m around (u, v), a pixel kx x ky of its own across;
@@ -904,7 +915,9 @@ fn str_unit(es: const Es&, t: VTok, u: const u8[:]) -> bool {
 }
 fn stop_color(es: Es&, st: i64, t: VTok) -> i64 { return s_color_tok(es, st, t); }
 // The gradient of a function token over w x h device pixels; stops in es.gstops.
-fn grad_parse(es: Es&, t: VTok, w: f64, h: f64, st: i64) -> Grad {
+fn grad_parse(es: Es&, source: VTok, w: f64, h: f64, st: i64) -> Grad {
+    var t = source;
+    if css_is_set(es, t) { let pick, density = set_choice(es, t); t = pick; }
     let z = es.p_s;
     let fs = fs_for(es, st);
     var gr = Grad { k: 0, rep: has_word(es, t.s, "repeating"), x: w / 2.0, y: h / 2.0, dx: 0.0, dy: 0.0 };

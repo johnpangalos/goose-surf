@@ -205,7 +205,6 @@ const perUnit = u => { if (!C) return undefined; ctxUsed = true; return C.unit(u
 const canon = (v, u) => {
   const d = UNITS[u];
   if (!d) return [v, u];
-  if (!C && d[0] === 'resolution' && u !== 'dppx' && u !== 'x') return [v, u];
   const k = d[1] !== 0 ? d[1] : perUnit(u);
   return k !== undefined ? [v * k, CANON[d[0]]] : [v, u];
 };
@@ -1298,7 +1297,8 @@ const fnMatch = (name, inner) => {
     let p = inner(t.a, 0, (j, p) => (j === t.a.length ? p : null));
     if (!p) return null;
     if (ser) { p = ser(p); if (!p) return null; }
-    return k(i + 1, [name + '(' + join(p) + ')']);
+    const canonical = lo === '-webkit-image-set' ? 'image-set' : name;
+    return k(i + 1, [canonical + '(' + join(p) + ')']);
   };
 };
 const blockMatch = (open, inner) => (T, i, k) => {

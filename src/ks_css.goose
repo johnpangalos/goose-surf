@@ -1907,6 +1907,22 @@ fn css_is_image(es: const Es&, t: VTok) -> bool {
     if q.len > 9 && es.units[q.start + q.len - 8] as i64 == 'g' && es.units[q.start + q.len - 1] as i64 == 't' && es.units[q.start + q.len - 2] as i64 == 'n' { return true; }
     return str_eq_ascii(es, t.s, "url") || str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set") || str_eq_ascii(es, t.s, "image") || str_eq_ascii(es, t.s, "cross-fade") || str_eq_ascii(es, t.s, "element") || str_eq_ascii(es, t.s, "paint");
 }
+fn css_is_set(es: const Es&, t: VTok) -> bool {
+    return t.t == VT_FUNC && (str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set"));
+}
+// A literal negative density invalidates the declaration. Calculations
+// are clamped later, so their result cannot revive an earlier declaration.
+fn css_valid_set(es: Es&, t: VTok) -> bool {
+    let m = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    var ok = es.vt.len > m;
+    for i in m..es.vt.len {
+        let v = es.vt[i];
+        if v.t == VT_DIM && (v.a < 0.0 || cq_resolution(es, v) == 0.0) { ok = false; break; }
+    }
+    es.vt.resize(m);
+    return ok;
+}
 // Are n tokens a list of images?
 fn css_images_ok(es: Es&, m: i64, n: i64) -> bool {
     if n % 2 == 0 { return false; }
@@ -1915,6 +1931,7 @@ fn css_images_ok(es: Es&, m: i64, n: i64) -> bool {
         if i % 2 == 1 { if t.t != VT_CHAR || t.s != ',' { return false; } continue; }
         if t.t == VT_IDENT { if n > 1 && t.s != W_NONE { return false; } continue; }
         if t.t != VT_FUNC { return false; }
+        if css_is_set(es, t) && !css_valid_set(es, t) { return false; }
         let z = es.strs[t.s];
         if z.len < 15 || es.units[z.start + z.len - 1] as i64 != 't' || !units_at(es, t.s, z.len - 15, atom(es, "linear-gradient"), false) { continue; }
         let mark = es.vt.len;
@@ -1945,6 +1962,7 @@ fn css_layer_part(es: Es&, mask: bool, t: VTok) -> i64 {
         if str_eq_ascii(es, s, "text") || str_eq_ascii(es, s, "border-area") { return 5; }
         if str_eq_ascii(es, s, "scroll") || str_eq_ascii(es, s, "fixed") || str_eq_ascii(es, s, "local") { return 6; }
     }
+    if css_is_set(es, t) && !css_valid_set(es, t) { return -1; }
     if css_is_image(es, t) { return 0; }
     if css_value(es, t, 'l').k == CV_DIM || (t.t == VT_FUNC && css_is_math(es, t.s)) { return 1; }
     if !mask && css_value(es, t, 'c').k != CV_NONE { return 8; }
@@ -3718,6 +3736,11 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     if t.t == VT_NUM { return t.a; }
     if t.t == VT_DIM {
         if t.s == U_PCT { return t.a * base / 100.0; }
+        // The canonical resolution in an image-set calculation is dppx.
+        if t.s < 0 {
+            let k = cq_resolution(es, t);
+            if k > 0.0 { return t.a * k; }
+        }
         // angles are in degrees; times are in seconds
         if css_angle(t.s) { es.calc_turn = true; return css_degrees(t); }
         if t.s == U_S { return t.a; }

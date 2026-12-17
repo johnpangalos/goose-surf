@@ -39,6 +39,10 @@ fn says(es: Es&, a: i64, word: const u8[:]) -> bool {
     for i in word.len { if ascii_lower(es.units[lo + i] as i64) != word[i] as i64 { return false; } }
     return true;
 }
+fn image_type_supported(es: Es&, mime: i64) -> bool {
+    return says(es, mime, "image/png") || says(es, mime, "image/jpeg") ||
+        says(es, mime, "image/gif") || says(es, mime, "image/webp") || says(es, mime, "image/svg+xml");
+}
 fn say(es: Es&, t: const u8[:]) { for c in t { es.hbuf.push(c as u16); } }
 fn say_num(es: Es&, x: f64) { let lo = es.units.len; units_num(es, x); for i in lo..es.units.len { let u = es.units[i]; es.hbuf.push(u); } es.units.resize(lo); }
 // An attribute that is a length or a percentage, as a property.
@@ -183,9 +187,7 @@ fn hint_img_picture_size(es: Es&, n: i64) {
                 let candidates = at(es, c, "srcset");
                 let media = at(es, c, "media");
                 let mime = at(es, c, "type");
-                let supported = mime < 0 || says(es, mime, "") || says(es, mime, "image/png") ||
-                    says(es, mime, "image/jpeg") || says(es, mime, "image/gif") ||
-                    says(es, mime, "image/webp") || says(es, mime, "image/svg+xml");
+                let supported = mime < 0 || says(es, mime, "") || image_type_supported(es, mime);
                 if candidates >= 0 && !says(es, candidates, "") && supported &&
                     (media < 0 || says(es, media, "") || css_media(es, media)) {
                     if at(es, c, "width") >= 0 { hint_size(es, c, "width", "width", false); }
