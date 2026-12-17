@@ -2249,6 +2249,19 @@ T.typedViews = async ({page}) => {
 };
 
 T.typedInputs = async ({page}) => {
+  // Keep the five benchmark copies alive together. A checksum alone
+  // cannot distinguish an independent buffer from a shared one.
+  const copies = await page.evaluate(() => {
+    const source = Array.from({length: 65536}, (_, i) => (i + 17) & 65535);
+    const views = Array.from({length: 5}, () => new Uint16Array(source));
+    const checksum = views.reduce((sum, view) => sum + view[0] + view[65535], 0);
+    views.forEach((view, i) => { view[123] = i; });
+    const sparse = [, 1, , 3];
+    Object.defineProperty(sparse, 1, {get() { sparse[2] = 7; return 5; }});
+    return [checksum, new Set(views.map(view => view.buffer)).size,
+      source[123], views.map(view => view[123]), [...new Uint16Array(sparse)]];
+  });
+  assert.deepEqual(copies, [165, 5, 140, [0, 1, 2, 3, 4], [0, 5, 7, 3]]);
   const actual = await page.evaluate(() => {
     // Read the iterator to completion before converting the first item.
     const source = [{valueOf() { source[1] = 0; return 279; }}, 41];
@@ -3894,16 +3907,24 @@ T.wasmCalls = async ({page}) => {
           0x41,1,0x10,2,0x6a,0x41,0x80,0x80,4,0x28,2,0,0x6a]),
         ...fn([1,0xf1,1,0x7f,0x20,0,0x10,0,0x10,3]), // 241 i32 locals
         ...fn([0,0x20,0,0x41,3,0x6c])])]);
-    const { f, m } = new WebAssembly.Instance(new WebAssembly.Module(source), {
-      e: { g(n) {
-        const old = m.grow(n);
-        new DataView(m.buffer).setInt32(65536, 11 * old, true);
-        return old;
-      }}
-    }).exports;
-    return [f(2), f(8), m.buffer.byteLength];
+    const module = new WebAssembly.Module(source);
+    function instantiate(factor) {
+      const { f, m } = new WebAssembly.Instance(module, {
+        e: { g(n) {
+          const old = m.grow(n);
+          new DataView(m.buffer).setInt32(65536, factor * old, true);
+          return old;
+        }}
+      }).exports;
+      return { f, m };
+    }
+    // Sharing compiled code must preserve each instance's imports and memory.
+    const { f, m } = instantiate(11);
+    const other = instantiate(17);
+    return [f(2), f(8), m.buffer.byteLength, other.f(2), other.m.buffer.byteLength,
+      new DataView(m.buffer).getInt32(65536, true)];
   });
-  assert.deepEqual(values, [-21, -37, 3 * 65536]);
+  assert.deepEqual(values, [-21, -37, 3 * 65536, -15, 2 * 65536, 22]);
 };
 T.wasmExceptions = async ({page}) => {
   const rows = await page.evaluate(async () => {
@@ -4877,6 +4898,7 @@ T.temporalIntl = async ({page}) => {
     const pym = new Temporal.PlainYearMonth(2024, 2);
     const pmd = new Temporal.PlainMonthDay(2, 29);
     const inst = Temporal.Instant.from('2024-02-29T14:30:05.123456789Z');
+    const copy = Temporal.Instant.from(inst);
     const dur = new Temporal.Duration(0, 0, 0, 0, 1, 2, 3);
     const zdt = new Temporal.ZonedDateTime(inst.epochNanoseconds, 'UTC');
     const dtf = new Intl.DateTimeFormat('en-US', { calendar: 'iso8601' });
@@ -4887,6 +4909,8 @@ T.temporalIntl = async ({page}) => {
     const cals = Intl.supportedValuesOf('calendar');
     return {
       iso: [pd.toString(), pt.toString(), pdt.toString(), pym.toString(), pmd.toString(), inst.toString(), dur.toString()],
+      instantCopy: [copy !== inst, copy instanceof Temporal.Instant,
+        copy.epochNanoseconds === inst.epochNanoseconds, Number(copy.epochNanoseconds % 1000000000n)],
       valueOfErr: [err(() => +pd), err(() => +pt), err(() => +inst), err(() => +dur)],
       invalidDate: err(() => new Temporal.PlainDate(2023, 2, 29)),
       zdtErr: err(() => dtf.format(zdt)),
@@ -4906,6 +4930,7 @@ T.temporalIntl = async ({page}) => {
   });
   assert.deepEqual(values.iso, ['2024-02-29', '14:30:05.123456789', '2024-02-29T14:30:05.123456789', '2024-02', '02-29', '2024-02-29T14:30:05.123456789Z', 'PT1H2M3S']);
   assert.deepEqual(values.valueOfErr, ['TypeError', 'TypeError', 'TypeError', 'TypeError']);
+  assert.deepEqual(values.instantCopy, [true, true, true, 123456789]);
   assert.equal(values.invalidDate, 'RangeError');
   assert.equal(values.zdtErr, 'TypeError');
   assert.equal(values.calMismatch, 'RangeError');
