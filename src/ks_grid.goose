@@ -2008,14 +2008,13 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
     }
     grid_shims(es, s, true, rgap);
 }
+// Per-row flags retained alongside offsets for the later column pass.
+const ROW_MONOLITH: i64 = 1;
+const ROW_AVOID_BEFORE: i64 = 2;
+const ROW_AVOID_AFTER: i64 = 4;
 // Plan breaks while the grid still knows the lane range of each item.
 // Each lane advances separately until an item spans several of them.
 struct LaneBreak { keep: f64 = 0.0, force: bool = false }
-fn lane_avoid(es: Es&, st: i64, prop: const u8[:]) -> bool {
-    if !es.styles[st].broken { return false; }
-    let v = style_kept_value(es, st, atom(es, prop)).s;
-    return v >= 0 && (str_eq_ascii(es, v, "avoid") || str_eq_ascii(es, v, "avoid-column"));
-}
 // A sole float can carry all the in-flow height of a grid item.
 fn lane_content(es: const Es&, b: i64) -> i64 {
     var c = es.boxes[b].first;
@@ -2037,7 +2036,7 @@ fn lane_blocks(es: Es&, b: i64) -> bool {
         if x.out < 3 {
             if x.kind != BX_BLOCK || x.anon || x.out != 0 || x.first >= 0 ||
                 x.y < end - 0.01 || lb_mt(es, x) != 0.0 || lb_mb(es, x) != 0.0 ||
-                lane_avoid(es, x.st, "break-before") || lane_avoid(es, x.st, "break-after") { return false; }
+                column_avoid(es, x.st, "break-before", "-webkit-column-break-before") || column_avoid(es, x.st, "break-after", "-webkit-column-break-after") { return false; }
             end = x.y + x.h;
         }
         c = x.next;
@@ -2060,7 +2059,7 @@ fn lane_expand(es: Es&, b: i64, top: f64, height: f64, keep: f64) -> f64 {
             let start = top + x.y + growth;
             let edge = (floor(start / height) + 1.0) * height;
             let forced = after || es.styles[x.st].broken && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before");
-            let whole = column_monolith(es, c) || lane_avoid(es, x.st, "break-inside");
+            let whole = column_monolith(es, c) || column_avoid(es, x.st, "break-inside", "-webkit-column-break-inside");
             let tail = x.next < 0 && keep > 0.0 && x.h + keep <= height && start + x.h + keep > edge;
             if start > edge - height + 0.01 && (forced || tail || whole && x.h <= height && start + x.h > edge) {
                 growth += edge - start;
@@ -2116,14 +2115,14 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
         let g = es.gi[i];
         let q = es.boxes[g.box];
         let force_after = es.styles[q.st].broken && says_column(es, q.st, "break-after", "-webkit-column-break-after", "break-after");
-        let avoid_after = lane_avoid(es, q.st, "break-after");
+        let avoid_after = column_avoid(es, q.st, "break-after", "-webkit-column-break-after");
         var keep = 0.0;
         for j in g.c..g.c + g.cs {
             let k = adjacent[j];
             if k >= 0 {
                 let following = es.boxes[es.gi[k].box];
                 if force_after { plan[k - s.gm].force = true; }
-                if !plan[k - s.gm].force && (avoid_after || lane_avoid(es, following.st, "break-before")) {
+                if !plan[k - s.gm].force && (avoid_after || column_avoid(es, following.st, "break-before", "-webkit-column-break-before")) {
                     keep = max(keep, lb_mt(es, following) + following.h + plan[k - s.gm].keep);
                 }
             }
@@ -2142,7 +2141,7 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
         let edge = (floor(base / height) + 1.0) * height;
         let item = plan[i - s.gm];
         let run = q.h + item.keep;
-        let whole = lane_avoid(es, q.st, "break-inside") || column_monolith(es, g.box);
+        let whole = column_avoid(es, q.st, "break-inside", "-webkit-column-break-inside") || column_monolith(es, g.box);
         var top = base + lb_mt(es, q);
         let expand = q.first >= 0 && !whole && s_auto(es, q.st, X_HEIGHT);
         // Let the first block stay here if an internal break can
@@ -2468,7 +2467,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         for i in rt..rt + s.nr {
             es.gsz.push(py + es.gt[i].pos);
             es.gsz.push(es.gt[i].base);
-            es.gsz.push(0.0); // whether an indivisible item fills this track
+            es.gsz.push(0.0); // row break flags
         }
         // A short track can have overflowing lines. Keep their first
         // unbreakable group with the row even when the track is zero.
@@ -2478,8 +2477,15 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             let at = row_pos + 3 * item.r;
             // Do not grow a short, explicitly sized track for ink that
             // overflows it. The next row still starts at the track edge.
+            var flags = es.gsz[at + 2] as! i64;
             if item.rs == 1 && box.h > 0.0 && column_monolith(es, item.box) &&
-                abs_f(box.y + box.h - es.gsz[at] - es.gsz[at + 1]) < 0.01 { es.gsz[at + 2] = 1.0; }
+                abs_f(box.y + box.h - es.gsz[at] - es.gsz[at + 1]) < 0.01 { flags = flags | ROW_MONOLITH; }
+            if column_edge_avoid(es, item.box, true) { flags = flags | ROW_AVOID_BEFORE; }
+            es.gsz[at + 2] = flags as f64;
+            if column_edge_avoid(es, item.box, false) {
+                let last = at + 3 * (item.rs - 1) + 2;
+                es.gsz[last] = ((es.gsz[last] as! i64) | ROW_AVOID_AFTER) as f64;
+            }
             if !box.ifc || lb_ln_n(es, box) == 0 || s_kw(es, box.st, X_OVERFLOW_Y) != W_VISIBLE { continue; }
             let lines = lb_ln_n(es, box);
             let keep = if lines <= 3 { lines } else { 2 };
