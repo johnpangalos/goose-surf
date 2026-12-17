@@ -2008,6 +2008,78 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
     }
     grid_shims(es, s, true, rgap);
 }
+// Plan breaks while the grid still knows the lane range of each item.
+// Each lane advances separately until an item spans several of them.
+struct LaneBreak { y: f64 = 0.0, keep: f64 = 0.0, force: bool = false }
+fn lane_avoid(es: Es&, st: i64, prop: const u8[:]) -> bool {
+    if !es.styles[st].broken { return false; }
+    let v = style_kept_value(es, st, atom(es, prop)).s;
+    return v >= 0 && (str_eq_ascii(es, v, "avoid") || str_eq_ascii(es, v, "avoid-column"));
+}
+fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64) -> f64 {
+    var adjacent: i64[>..] = [];
+    var plan: LaneBreak[>..] = [];
+    adjacent.resize(s.nc, -1);
+    plan.resize(ge - s.gm, LaneBreak {});
+    // Walk backwards so a chain of avoided boundaries reserves the
+    // whole run. Forced breaks take precedence over avoidance.
+    for rank in ge - s.gm {
+        let i = if s.reverse_y { s.gm + rank } else { ge - rank - 1 };
+        let g = es.gi[i];
+        let q = es.boxes[g.box];
+        if q.kind != BX_BLOCK || q.anon || q.first >= 0 || q.out != 0 ||
+            lb_mt(es, q) != 0.0 || lb_mb(es, q) != 0.0 || g.c < 0 || g.c + g.cs > s.nc { return -1.0; }
+        let force_after = es.styles[q.st].broken && says_column(es, q.st, "break-after", "-webkit-column-break-after", "break-after");
+        let avoid_after = lane_avoid(es, q.st, "break-after");
+        var keep = 0.0;
+        for j in g.c..g.c + g.cs {
+            let k = adjacent[j];
+            if k >= 0 {
+                let following = es.boxes[es.gi[k].box];
+                if force_after { plan[k - s.gm].force = true; }
+                if !plan[k - s.gm].force && (avoid_after || lane_avoid(es, following.st, "break-before")) {
+                    keep = max(keep, following.h + plan[k - s.gm].keep);
+                }
+            }
+            adjacent[j] = i;
+        }
+        plan[i - s.gm].keep = keep;
+        plan[i - s.gm].force = es.styles[q.st].broken && says_column(es, q.st, "break-before", "-webkit-column-break-before", "break-before");
+    }
+    // Validate the unbroken stack before applying any displacements.
+    // Dense backfill, offsets and gaps need a separate placement pass.
+    var ends: f64[>..] = [];
+    ends.resize(s.nc, 0.0);
+    for j in s.nc { adjacent[j] = -1; }
+    var extent = 0.0;
+    for rank in ge - s.gm {
+        let i = if s.reverse_y { ge - rank - 1 } else { s.gm + rank };
+        let g = es.gi[i];
+        let q = es.boxes[g.box];
+        var natural = 0.0;
+        var top = 0.0;
+        for j in g.c..g.c + g.cs {
+            if adjacent[j] >= 0 {
+                let prev = es.boxes[es.gi[adjacent[j]].box];
+                natural = max(natural, prev.y + prev.h);
+            }
+            top = max(top, ends[j]);
+        }
+        if abs_f(q.y - natural) > 0.01 { return -1.0; }
+        let edge = (floor(top / height) + 1.0) * height;
+        let item = plan[i - s.gm];
+        let run = q.h + item.keep;
+        let whole = lane_avoid(es, q.st, "break-inside") || column_monolith(es, g.box);
+        let move = run <= height && item.keep > 0.0 && top + run > edge ||
+            whole && q.h <= height && top + q.h > edge;
+        if top + 0.01 < edge && top > edge - height + 0.01 && (item.force || move) { top = edge; }
+        plan[i - s.gm].y = top;
+        for j in g.c..g.c + g.cs { ends[j] = top + q.h; adjacent[j] = i; }
+        extent = max(extent, top + q.h);
+    }
+    for i in s.gm..ge { es.boxes[es.gi[i].box].y = plan[i - s.gm].y; }
+    return extent;
+}
 recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let st = es.boxes[b].st;
     let px = inline_origin(es, b);
@@ -2244,6 +2316,13 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         es.boxes[g.box].y = py + cy;
     }
     if stack_x || stack_y { es.grid_lines.resize(stack_mark); }
+    var planned = false;
+    if stack_y && es.lane_h > 0.0 && b == es.lane_root && bx_mt(es, b) == 0.0 &&
+        vedge(es, b) == 0.0 && s_auto(es, st, X_HEIGHT) && !vertical_context(es, b) &&
+        !column_monolith(es, b) && !clips_content(es, b) {
+        let extent = lane_fragments(es, s, ge, es.lane_h);
+        if extent >= 0.0 { planned = true; total = extent; }
+    }
     grid_baseline(es, b, s);
     grid_abs(es, b, s, cw);
     if es.paginating {
@@ -2285,7 +2364,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     // Keep the actual offsets (including alignment and gutters) only
     // while a multi-column ancestor can fragment this grid.
     var row_pos: i64 = -1;
-    if es.col_deep > 0 && s.nr > 1 && !vertical_context(es, b) {
+    if !planned && es.col_deep > 0 && s.nr > 1 && !vertical_context(es, b) {
         row_pos = es.gsz.len;
         for i in rt..rt + s.nr {
             es.gsz.push(py + es.gt[i].pos);
@@ -2311,7 +2390,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     var shown = s.nc;
     if s.ec == 0 && ge == gm { shown = 0; }
-    es.ginfo.push(GInfo { at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
+    es.ginfo.push(GInfo { lane_breaks: planned, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
     bx_set_grid(es, b, es.ginfo.len - 1);
     grid_close(es, s);
     return total;

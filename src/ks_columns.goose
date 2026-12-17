@@ -100,7 +100,7 @@ fn may_cut(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
     if x.out != 0 || column_monolith(es, c) { return false; }
     let tbl_part = x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW || x.kind == BX_BLOCK && (is_cell(es, c) || (x.h > 0.0 && is_caption(es, c)));
-    let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && (es.ginfo[bx_grid(es, c)].row_pos >= 0 || column_grid_flow(es, c));
+    let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && (es.ginfo[bx_grid(es, c)].row_pos >= 0 || es.ginfo[bx_grid(es, c)].lane_breaks || column_grid_flow(es, c));
     // A fieldset establishes its own formatting context but can
     // still break between its in-flow children.
     let fieldset = !x.anon && is_el(es, x.node, A_FIELDSET) && !x.inl;
@@ -281,9 +281,11 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
         return;
     }
     if x.kind == BX_GRID && bx_grid(es, b) >= 0 {
+        let g = es.ginfo[bx_grid(es, b)];
+        // A lane grid has already accounted for breaks in each stack.
+        if g.lane_breaks { cut_unit(es, top, top + x.h, true); return; }
         // Items in one track must move together, regardless of their
         // individual baselines, margins and alignment within the row.
-        let g = es.ginfo[bx_grid(es, b)];
         if g.row_pos >= 0 {
             for i in g.nr {
                 let at = g.row_pos + i * 3;
@@ -1104,10 +1106,20 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let n, w = columns_used(es, st, cw);
     let gap = columns_gap(es, st, cw);
     let rtl = is_rtl(es, b);
+    let fill, _f = kept_of(es, st, "column-fill", "-webkit-column-fill", "column-fill", false);
+    let full = fill >= 0 && str_eq_ascii(es, fill, "auto");
+    // Make the first column's available height known while a leading
+    // grid still has its lane assignments and spans.
+    let old_h = es.lane_h;
+    let old_root = es.lane_root;
+    es.lane_h = if full { ch } else { -1.0 };
+    es.lane_root = es.boxes[b].first;
     es.col_deep += 1;
     var tall = 0.0;
     if es.boxes[b].ifc { tall = lay_inline(es, b, w, ch); } else { tall = lay_blocks(es, b, w, ch, false); }
     es.col_deep -= 1;
+    es.lane_h = old_h;
+    es.lane_root = old_root;
     if es.boxes[b].ifc {} else { bx_set_ln_n(es, b, 0); }
     for i in es.fl_mark..es.floats.len { tall = max(tall, es.floats[i].y1); }
     es.floats.resize(es.fl_mark);
@@ -1115,8 +1127,6 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let edge = if rtl { cw - w } else { 0.0 };
     let py = bx_bt(es, b) + bx_pt(es, b);
     let px = inline_origin(es, b);
-    let fill, _f = kept_of(es, st, "column-fill", "-webkit-column-fill", "column-fill", false);
-    let full = fill >= 0 && str_eq_ascii(es, fill, "auto");
     if full && ch > 0.0 && !es.boxes[b].ifc { tall += reserve_column_edges(es, b, py, ch); }
     bx_set_cr(es, b, es.col_runs.len);
     bx_set_cr_n(es, b, 0);
