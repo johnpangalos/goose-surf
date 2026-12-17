@@ -12,7 +12,8 @@ packages with the development host and lists outstanding cases. Release
 checks include the seven local applications, 269 feature checks and a
 comparison with Chromium on the pinned Puppeteer selection. The
 [roadmap tracker](https://github.com/mewhhaha/goose-surf/issues/1) lists
-ongoing work.
+ongoing work. The [issue review](docs/issue-review.md) links the original
+reports to focused reruns, memory measurements and acceptance checks.
 
 Alpha 2 includes the [trial action fix](https://github.com/mewhhaha/goose-surf/issues/2).
 Playwright can check whether a target is reachable without firing a click
