@@ -1052,7 +1052,7 @@ The 177 automatic repeat files stayed at 144 passes. Chromium passed
 14 of the 477 outstanding files. The 23 files in the screen selection
 stayed at 21 passes. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
 remains open. [#106](https://github.com/mewhhaha/goose-surf/issues/106)
-tracks the 16 size containment failures, including four shared with Chromium.
+started with 16 size containment failures, including four shared with Chromium.
 
 A separate [regression selection](containment-regressions.tsv) covers
 content visibility, controls, containers and scrolling. Native gained
@@ -1071,6 +1071,80 @@ KS_HOST=out/ks-serve RESULTS="$PWD/out/native.json" node test/wpt-suite.mjs --li
 KS_HOST= RESULTS="$PWD/out/node.json" node test/wpt-suite.mjs --list
 KS_HOST= RESULTS="$PWD/out/chrome.json" node test/wpt-suite.mjs --list --chromium
 ```
+
+### Fieldsets, controls and column breaks
+
+At `a2ba81e`, both hosts improved from 177 to **184 of 193** on
+[size containment](size-containment.tsv). Native gained six [control tests](control-layout.tsv),
+reaching **94 of 128**. Node passed the same files.
+Chromium 159 passed 106. Of the 34 Goose failures, 25 passed in Chromium
+and nine failed in both. [#70](https://github.com/mewhhaha/goose-surf/issues/70)
+tracks the remaining control behavior.
+
+For a 200 px tall fieldset with a 2 px top border and a 102 px legend,
+the legend uses 100 px inside the fieldset. A child set to 100% height
+now gets the remaining 100 px. The [ten fieldset comparisons](../test-engine-fieldset.mjs)
+match Chromium in geometry and every RGB pixel. They include a
+percentage legend and two constrained fieldsets. Ruby annotations also
+keep their width, buttons center their measured content and whitespace
+between options no longer widens a list box.
+
+At `3afb32a`, the [column tests](column-fragmentation.tsv) went from 186 to
+**210 of 526** on native. Chromium 159 passed 479. This additional
+selection covers multicolumn layout and fragmentation, including
+tentative tests. Twelve files also appear in the screen run. The results are
+tracked under [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+Of the 24 gains, 15 were in CSS Break and nine in Multicolumn Layout.
+There were no lost passes. Chromium passed 274 files that Goose missed,
+Goose passed five that Chromium missed and 42 failed in both.
+
+A 200 px tall block in three columns of height 50 px used to
+produce four fragments even with `contain:size`. It now stays in one
+column. A following block starts in the next column. With just
+`contain:inline-size`, four fragments are still correct. We checked
+both cases, 200 px of leading padding, a 200 px line and an oversized
+`break-inside:avoid` block, each with and without a following sibling.
+Geometry matched Chromium in **10 of 10** cases, up from four.
+For the [column selection](column-fragmentation.tsv) and the
+[controls](control-layout.tsv), use the same commands as above with
+the corresponding TSV. The column selection was measured on the
+native host and Chromium.
+
+This brings size containment to **186 of 193** on each host. Chromium
+159 passed 181. Four of the seven remaining files passed in Chromium.
+The other three deserve separate investigation.
+
+- The grid test expects 15 px of scrollbar space. Both browsers
+  measured 100 px where the test expects 115 px.
+- The flexbox screenshots each differ from the reference by eight pixels.
+- The content visibility test fails three assertions in each browser.
+  Focus and selection differ at different steps. Goose keeps the box
+  collapsed when focused or selected. Chromium fails after losing
+  focus and on the initial selection check.
+
+The [803-file regression run](containment-regressions.tsv) improved from
+418 to 419 on native. In an intermediate run, two list-box tests failed.
+The final build keeps the text of an option group moved out of a select
+and gives focused list boxes their own selection colors. Both tests
+passed, along with every prior pass. The [16 offline form checks](../test-engine-forms.mjs)
+match Chromium, including both cases. Two HTTPS files remain outside
+the native run.
+
+Node passed **2,765 of 2,808** screen files with 39 failures, three
+errors and one timeout. The [canvas font test](../ROADMAP.md#canvas-text-and-the-font-cache)
+was the only change from `d5fb46e`. It depends on cache state.
+All 327 feature checks, 28 layout suites and 618 retained frames passed.
+The print checks matched all 15 references and distinguished the
+expected mismatch. The same three [page-rule pairs](print-page-checks.tsv)
+differed, leaving 177 of 180 matches. All 11 print content checks
+passed and qpdf validated 337 PDFs.
+
+The [remaining paths](size-containment.tsv) stay under
+[#106](https://github.com/mewhhaha/goose-surf/issues/106). The next
+small change is to check the available width over the full height of
+the block beside floats. That targets one file. Supporting image crops
+during painting would address two more and needs separate checks for
+orientation, scaling and clipping.
 
 ### Regression checks for the Grid changes
 
