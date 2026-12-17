@@ -340,12 +340,7 @@ fn pdf_art(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, kind: i6
             let v = layer_open(es, x, y, w, h);
             if kind == PDF_MARKER { draw_marker_image(es, b); }
             else if kind == PDF_REPLACED {
-                let n = es.boxes[b].node;
-                let img = es.node_img.get(n);
-                let drawing = es.node_svg.get(n);
-                if img { draw_image(es, b, img); }
-                else if drawing { draw_drawing(es, b, drawing); }
-                else if es.nodes[n].ns == 1 { svg_box_draw(es, b); }
+                draw_replaced_image(es, b);
             } else if kind == PDF_BACKGROUND {
                 let shape = box_shape(es, b, r.x, r.y, r.w, r.h);
                 draw_backgrounds(es, b, shape, r);
@@ -462,7 +457,7 @@ fn pdf_item(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, d: DIte
             }
             return;
         }
-        if es.node_img.get(q.node) || es.node_svg.get(q.node) || es.nodes[q.node].ns == 1 {
+        if es.node_img.get(q.node) || es.node_svg.get(q.node) || es.nodes[q.node].ns == 1 || content_is_image(es, q.st) {
             let r = own_rect(es, d.box);
             pdf_art(es, o, images, g, PDF_REPLACED, d.box, r, [r; 3], q.st, lb_alpha(es, q));
         }

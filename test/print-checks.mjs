@@ -79,9 +79,11 @@ async function artwork(browser, engine) {
       @page {size: 640px 160px; margin: 0}
       body {margin:0}
       img {display:block; width:32px; height:32px}
+      section {position:absolute; left:64px; top:0; display:inline-flex; writing-mode:vertical-rl}
+      section span {content:url("${url}"); width:32px; height:32px}
       div {height:48px}
       @media print {div {background-image:url("${url}")}}
-    </style><img src="${url}"><div></div>Printed text`);
+    </style><img src="${url}"><div></div>Printed text<section><span></span></section>`);
     for (const printBackground of [true,false]) {
       const name = engine + '-art-' + printBackground;
       const file = join(out,name + '.pdf');
@@ -98,6 +100,7 @@ async function artwork(browser, engine) {
           throw Error(`${name} at ${x},${y} has RGB ${r},${g},${b}`);
       }
       pixel(16,16,true);
+      pixel(80,16,true); // CSS replacement images are foreground artwork too.
       for (const x of [0,511,512,639]) pixel(x,50,printBackground);
       const text = execFileSync('pdftotext',[file,'-'],{encoding:'utf8'});
       if (!text.includes('Printed text')) throw Error('Lost text in ' + name);

@@ -1883,7 +1883,7 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
     var was: i64 = -1;
     while p >= 0 {
         let q = es.boxes[p];
-        if q.st >= 0 && q.st != was && (first || !q.anon) {
+        if q.st >= 0 && q.st != was && (first || !q.anon || split_inline_owner(es, p) >= 0) {
             was = q.st;
             draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p);
         }
@@ -2326,22 +2326,7 @@ recursive fn paint_item(es: Es&, d: DItem) {
     else { draw_decor(es, d.box, q.ax, q.ay + lb_cap_t(es, q), q.w, q.h - lb_cap_t(es, q) - lb_cap_b(es, q), false, false); }
     if lb_cr_n(es, q) > 0 { draw_rules(es, d.box); }
     if q.kind == BX_REPL {
-        let shown = es.node_img.get(q.node);
-        let drawing = es.node_svg.get(q.node);
-        if shown { draw_image(es, d.box, shown); }
-        else if drawing { draw_drawing(es, d.box, drawing); }
-        else if es.nodes[q.node].ns == 1 { svg_box_draw(es, d.box); }
-        else if content_is_image(es, q.st) {
-            let cv = sv(es, q.st, X_CONTENT);
-            let s = es.strs[cv.s];
-            let mark = es.vt.len;
-            css_tokens(es, s.start, s.start + s.len);
-            let pic = if es.vt.len > mark { pic_of(es, es.vt[mark]) } else { Pic { k: 0 } };
-            es.vt.resize(mark);
-            if pic.k == 1 { draw_image(es, d.box, pic.img); }
-            else if pic.k == 2 { draw_drawing(es, d.box, pic.node); }
-        }
-        else { draw_control(es, d.box); }
+        if !draw_replaced_image(es, d.box) { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {
             var at = dict_or(es.hi_at, q.node, -1);
             var layers: HighlightStyle[>..] = [];
@@ -2377,6 +2362,21 @@ fn object_offset(es: Es&, st: i64, fw: f64, fh: f64) -> f64, f64 {
     return dx, dy;
 }
 // Draw an image in a replaced element's content box.
+// Share foreground image painting with PDF output, including content: url().
+fn draw_replaced_image(es: Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    let shown = es.node_img.get(q.node);
+    let drawing = es.node_svg.get(q.node);
+    if shown { draw_image(es, b, shown); }
+    else if drawing { draw_drawing(es, b, drawing); }
+    else if es.nodes[q.node].ns == 1 { svg_box_draw(es, b); }
+    else if content_is_image(es, q.st) {
+        let pic = content_picture(es, q.st);
+        if pic.k == 1 { draw_image(es, b, pic.img); }
+        else if pic.k == 2 { draw_drawing(es, b, pic.node); }
+    } else { return false; }
+    return true;
+}
 fn draw_image(es: Es&, b: i64, img: i64) {
     let q = es.boxes[b];
     let m = es.imgs[img];

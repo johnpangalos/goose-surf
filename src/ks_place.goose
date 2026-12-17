@@ -803,9 +803,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     if anon && kind == BX_BLOCK && es.boxes[b].node >= 0 {
         // The middle block of an interrupted positioned inline belongs to
         // the same containing block as its leading and trailing fragments.
-        let first = es.nodes[es.boxes[b].node].box;
-        if first >= 0 && es.boxes[first].kind == BX_INLINE && bx_part(es, first) >= 0 &&
-           s_kw(es, es.boxes[first].st, X_POSITION) == W_RELATIVE { kcb = first; kac = clip; }
+        let first = split_inline_owner(es, b);
+        if first >= 0 && s_kw(es, es.boxes[first].st, X_POSITION) == W_RELATIVE { kcb = first; kac = clip; }
     }
     var kclip = clip;
     var clips = clips_content(es, b);

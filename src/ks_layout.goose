@@ -713,6 +713,16 @@ fn content_is_image(es: Es&, st: i64) -> bool {
     es.vt.resize(mark);
     return ok;
 }
+// Only called for styles with an image replacement (possibly with alt text).
+fn content_picture(es: Es&, st: i64) -> Pic {
+    let cv = sv(es, st, X_CONTENT);
+    let s = es.strs[cv.s];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    let pic = if es.vt.len > mark { pic_of(es, es.vt[mark]) } else { Pic { k: 0 } };
+    es.vt.resize(mark);
+    return pic;
+}
 fn build_pseudo(es: Es&, n: i64, pb: i64, st: i64, which: i64 = 0) {
     let d = s_kw(es, st, X_DISPLAY);
     if d == W_NONE { return; }
@@ -1145,6 +1155,15 @@ fn split_inline(es: Es&, b: i64) -> bool {
         c = next;
     }
     return true;
+}
+// The anonymous block between two inline fragments represents the same
+// element. Other anonymous wrappers only borrow a style for layout.
+fn split_inline_owner(es: const Es&, b: i64) -> i64 {
+    let q = es.boxes[b];
+    if !q.anon || q.kind != BX_BLOCK || q.node < 0 { return -1; }
+    let first = es.nodes[q.node].box;
+    if first < 0 || es.boxes[first].kind != BX_INLINE || bx_part(es, first) < 0 { return -1; }
+    return first;
 }
 fn split_edges(es: const Es&, b: i64) -> bool, bool {
     let q = es.boxes[b];
@@ -1808,12 +1827,7 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if hit { let size: ImageSize = hit; return size.w, size.h; }
     }
     if content_is_image(es, es.boxes[b].st) {
-        let cv = sv(es, es.boxes[b].st, X_CONTENT);
-        let s = es.strs[cv.s];
-        let mark = es.vt.len;
-        css_tokens(es, s.start, s.start + s.len);
-        let pic = if es.vt.len > mark { pic_of(es, es.vt[mark]) } else { Pic { k: 0 } };
-        es.vt.resize(mark);
+        let pic = content_picture(es, es.boxes[b].st);
         if (pic.k == 1 || pic.k == 2) && pic.w > 0.0 && pic.h > 0.0 { return pic.w, pic.h; }
     }
     return 300.0, 150.0;
