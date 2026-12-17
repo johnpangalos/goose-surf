@@ -253,8 +253,14 @@ KS_HOST=out/ks-serve node test/playwright-features.mjs fileInputPaths files
 
 ## Networking and platform APIs
 
-For plain HTTP the [native adapter](../src/native/http1.c) opens one
-GIO connection for each approved loopback exchange. It preserves
+For plain HTTP the [native adapter](../src/native/http1.c) can reuse
+a GIO connection for the same browser context and origin after a fully
+consumed, unambiguous HTTP/1.1 response. The pool holds up to 16 idle
+sockets for at most two seconds each. It discards sockets on cancel,
+truncation, unexpected input or peer close. A failed write never
+triggers a replay. See the [paired measurements](issue-review.md#http-connection-reuse).
+
+The adapter preserves
 header bytes, handles interim responses and bounds each header block
 to 64 KiB. It schedules up to six active exchanges per origin and
 64 in total. HTTPS and WebSockets use libsoup. Negotiated HTTP/2

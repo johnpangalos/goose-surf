@@ -1733,8 +1733,11 @@ passed 83 of 87 Playwright cases on both hosts after isolating test
 timeouts. Both hosts now pass the six HTTP/1 files.
 The [HTTP/2 fixture](docs/issue-review.md#native-http-headers-and-framing)
 passed 14/14 assertions on native and Chromium. The two files still fail
-on the ordinary HTTP/1 server. [#110](https://github.com/mewhhaha/goose-surf/issues/110)
-tracks connection reuse and its cost on sequential loopback requests.
+on the ordinary HTTP/1 server. On a [real HTTP/2 WPT server](docs/issue-review.md#http2-uploads-and-response-status),
+both browsers passed 43/43 status and upload assertions at `307062a`.
+The [connection reuse check for #110](docs/issue-review.md#http-connection-reuse)
+went from 840 new connections to zero after warm-up. Median time for
+60 loopback requests fell from 62.21 to 59.89 ms.
 
 The [HTTP cache follow-up](docs/issue-review.md#http-cache-and-reloads)
 at `b2c8b3b` cleared three native timeouts and verified 100 conditional
@@ -3659,9 +3662,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `9283fd7` the scripted 500-row page took **22.90 ms** and
-**24.55 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **18 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `307062a` the scripted 500-row page took **15.02 ms** and
+**24.36 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4086,13 +4089,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `9283fd7` was measured on 2026-12-17.
+Goose Surf `307062a` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 23.1 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 9.9 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.03 | 20.05 ms | 6.49 ms | 29.74 MiB |
+| Goose Surf | 179 | 60.08 | 18.97 ms | 4.89 ms | 29.29 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4128,7 +4131,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `9283fd7` includes the engine, native host,
+for each browser. Goose Surf `307062a` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.

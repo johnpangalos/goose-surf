@@ -39,6 +39,53 @@ Each link below opens the issue comment with the evidence used to close it.
 - HTTP cache · [#30](https://github.com/mewhhaha/goose-surf/issues/30#issuecomment-7809828887)
 - Compression · [#94](https://github.com/mewhhaha/goose-surf/issues/94#issuecomment-7799309472), [#105](https://github.com/mewhhaha/goose-surf/issues/105#issuecomment-7799521737)
 
+### HTTP connection reuse
+
+For [#110](https://github.com/mewhhaha/goose-surf/issues/110), the
+[paired loopback test](../test/loopback-http.mjs) opened **zero new
+connections for 840 requests** after warm-up at `307062a`, down from
+840 at `9283fd7`. We alternated two compact builds on the same machine
+for two warm-ups and [14 measured batches](http-reuse.tsv) of 60
+sequential no-store fetches. The median fell from 62.21 to 59.89 ms.
+Batch times overlap. The repeatable gain is the reduction in socket opens.
+
+[Server and CDP checks](../test/native-connections.mjs) agreed on reuse
+for fixed-length and chunked responses. They covered context isolation,
+idle expiry, peer close, duplicate lengths, truncation, surplus bytes
+and a single delivery of an interrupted POST. The native origin and
+queue cancellation checks passed. Both hosts matched Chromium on 48
+decoding checks and passed all 339 feature checks.
+
+The native host retained **16/18** [header and status files](native-http.tsv)
+and went from **344 to 346 passes out of 504** on the same HTTP selection
+with no lost passes. The two gains were the worker heuristic cache case
+and XHR anonymous mode. Both had also passed separately before the change.
+A stress check found a race when a second fetch started as soon as the
+first 204 arrived. We now finish the empty read before delivering the
+headers. [500 pairs](../test/cache-lifetime.mjs) produced exactly 500
+server visits on native, Node and Chromium 159. Both hosts expose null
+bodies and Chromium exposes empty streams.
+
+### HTTP/2 uploads and response status
+
+On the ordinary HTTP/1 server the HTTP/2 resources still fail. To test
+them on the correct transport, the [dedicated runner](../test/http2-wpt.mjs)
+starts the pinned WPT server with HTTP/2 enabled, uses the isolated
+certificate setup below and checks the protocol in CDP.
+
+```sh
+test/http2-status.sh --wpt out
+test/http2-status.sh --wpt --chromium
+```
+
+The native build and Chromium 159 passed **43/43 assertions** each,
+including 21 status checks, 10 redirect upload checks and 12 request
+upload checks. Previously a 421 response to a streaming POST caused
+libsoup to send the request a second time. At `307062a` the server
+observes a single POST on one connection. Cached responses retain
+the original protocol. This covers the HTTP/2 part of
+[#29](https://github.com/mewhhaha/goose-surf/issues/29).
+
 ### Native HTTP headers and framing
 
 The [18 original WPT files](native-http.tsv) from [#25](https://github.com/mewhhaha/goose-surf/issues/25)
@@ -103,9 +150,8 @@ The old compact host reused its open socket and took 134.86 ms per
 batch at the median. The new one opened 840 sockets and took 178.56 ms.
 A preliminary run measured 105.5 and 113.5 ms. The machine was busy
 and the timing gap varied. The connection count was consistent.
-[Issue #110](https://github.com/mewhhaha/goose-surf/issues/110) tracks
-bounded reuse for fully consumed responses. Closing each connection
-currently keeps an incomplete response separate from the next one.
+[Issue #110](https://github.com/mewhhaha/goose-surf/issues/110) led
+to the [reuse measurements](#http-connection-reuse) above.
 
 ### URL and WebSocket controls
 
