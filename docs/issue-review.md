@@ -1470,8 +1470,8 @@ before and after runs compare Goose `87a0733` and `136b723` with the same
 Chromium binary. Both runs used five workers, a 31-second timeout,
 `ONCE=1` and `VERIFY_MANIFEST=1`.
 
-The Node miss on `object-fit-stale-image-while-revalidating.html`
-remains under [#30](https://github.com/mewhhaha/goose-surf/issues/30).
+We investigated the Node miss on `object-fit-stale-image-while-revalidating.html`
+under [#30](https://github.com/mewhhaha/goose-surf/issues/30).
 Its first attempt passed on the old build and failed on the new one.
 Chromium timed out before and passed after. In three single-worker
 replays on Node, `87a0733` passed three times and `136b723` passed twice.
@@ -1481,6 +1481,26 @@ per build produced the same blank capture and 11,955-pixel difference
 once on each build. The older build passed eight and timed out once.
 The newer build passed six and timed out three times. This suggests a
 navigation timing problem. The original results stand.
+
+Tracing the runner confirmed that the test reloads during its load
+handler. The first document's execution context disappeared while
+the runner was reading its reference link or checking `reftest-wait`.
+The former sent the runner to the wrong harness. The latter allowed
+a screenshot of the blank replacement page.
+
+The [runner](../test/wpt-exec.patch) records the original document's
+links at `DOMContentLoaded` for waiting tests. It can recover them for a
+query change on the same origin and path after a successful navigation.
+It waits for the replacement document within the same deadline. A wait
+that never clears now times out on either side of the comparison.
+
+With the same engine, ten Node replay URLs now matched exactly. In a
+separate first run of [all 193 files](object-fit.tsv), both Goose hosts
+passed **193/193** and Chromium passed **121/193**. Only this one Node
+result changed. On the 2,808-file screen selection, Node passed 2,764.
+The [font cache case](../ROADMAP.md#canvas-text-and-the-font-cache)
+was the only difference from the previous 2,765. The test pages,
+pixel thresholds and expected results are unchanged.
 
 In the first probe a 16 × 8 SVG with `object-fit:contain` sat inside a
 100 × 100 box. The old engine gave the document a 100 × 100 viewport,

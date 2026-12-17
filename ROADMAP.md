@@ -1601,8 +1601,10 @@ matched on **82 of 82** pages. Default rounded corners still differ on
 
 At `136b723`, [embedded SVG fitting and PNG orientation](docs/issue-review.md#embedded-svg-documents-and-png-orientation)
 cleared the 76 shared failures in #108. Native passed **193/193**
-object fitting tests and Node passed **192/193**. The image revalidation
-test remains under #30. Both hosts passed **42/42** crop tests, **39/39**
+object fitting tests and Node passed **192/193**. After the runner began
+waiting through the image test's reload, both hosts passed **193/193**
+on that same engine. The [first runs and follow-up](docs/object-fit.tsv)
+remain separate. Both hosts passed **42/42** crop tests, **39/39**
 orientation tests and all 2,152 [pointer checks](docs/embedded-svg.tsv).
 
 At `8fa4b22`, both hosts passed **64 of 65** [CSS image selection cases](docs/issue-review.md#image-selection-and-imported-stylesheets),

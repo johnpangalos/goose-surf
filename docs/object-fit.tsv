@@ -1,194 +1,194 @@
-path	3afb32a native	1d25079 native	b35341a native	b35341a Node	Chromium 159	87a0733 native two sites	87a0733 Node	Chromium 159 with 87a0733	136b723 native two sites	136b723 Node	Chromium 159 with 136b723
-/css/css-images/object-fit-change-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-png-001c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-001e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-001i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-001o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-001p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-002c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-002e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-002i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-002o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-png-002p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-003i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-003p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-004i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-004p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-contain-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-contain-svg-zero-height.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-containcontainintrinsicsize-png-001c.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-containcontainintrinsicsize-png-001e.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-containcontainintrinsicsize-png-001i.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-containcontainintrinsicsize-png-001p.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-containsize-png-001c.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-containsize-png-001e.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-containsize-png-001i.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-containsize-png-001p.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-001c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-001e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-001i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-001o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-001p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-002c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-002e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-002i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-002o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-png-002p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-003i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-003p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-004i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-004p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-cover-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-cover-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-dyn-aspect-ratio-001.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-dyn-aspect-ratio-002.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-embedded-svg-dynamic-change.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-embedded-svg-root-will-change-dynamic-change.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-embedded-svg-root-will-change.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-embedded-svg-will-change.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-png-001c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-001e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-001i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-001o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-001p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-002c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-002e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-002i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-002o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-png-002p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-003i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-003p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-004i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-004p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-fill-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-fill-svg-with-natural-size-and-viewbox.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-001c.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-001e.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-001o.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-002c.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-002e.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-002o.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-png-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-003i.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-003p.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-004i.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-004p.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-none-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-none-svg-width-only.html	PASS	PASS	PASS	PASS	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-png-001c.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-001e.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-001o.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-002c.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-002e.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-002o.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-png-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-003i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-003p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-004i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-004p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-scale-down-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-scale-down-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-stale-image-while-revalidating.html	TIMEOUT	FAIL	FAIL	PASS	PASS	PASS	PASS	TIMEOUT	PASS	FAIL	PASS
-/css/css-images/object-fit-svg-intersection-observer.sub.html	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	PASS	PASS	TIMEOUT
-/css/css-images/object-fit-svg-no-natural-dimensions.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-images/object-fit-svg-pointer-events.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
-/css/css-images/object-fit-svg-scroll-into-view.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL
+path	3afb32a native	1d25079 native	b35341a native	b35341a Node	Chromium 159	87a0733 native two sites	87a0733 Node	Chromium 159 with 87a0733	136b723 native two sites	136b723 Node	Chromium 159 with 136b723	136b723 reload runner native two sites	136b723 reload runner Node	136b723 reload runner Chromium 159
+/css/css-images/object-fit-change-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-png-001c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-001e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-001i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-001o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-001p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-002c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-002e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-002i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-002o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-png-002p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-003i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-003p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-004i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-004p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-contain-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-contain-svg-zero-height.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-containcontainintrinsicsize-png-001c.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-containcontainintrinsicsize-png-001e.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-containcontainintrinsicsize-png-001i.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-containcontainintrinsicsize-png-001p.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-containsize-png-001c.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-containsize-png-001e.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-containsize-png-001i.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-containsize-png-001p.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-001c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-001e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-001i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-001o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-001p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-002c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-002e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-002i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-002o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-png-002p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-003i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-003p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-004i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-004p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-cover-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-cover-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-dyn-aspect-ratio-001.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-dyn-aspect-ratio-002.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-embedded-svg-dynamic-change.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-embedded-svg-root-will-change-dynamic-change.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-embedded-svg-root-will-change.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-embedded-svg-will-change.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-png-001c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-001e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-001i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-001o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-001p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-002c.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-002e.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-002i.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-002o.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-png-002p.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-003i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-003p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-004i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-004p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-fill-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-fill-svg-with-natural-size-and-viewbox.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-001c.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-001e.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-001o.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-002c.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-002e.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-002o.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-png-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-003i.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-003p.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-004i.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-004p.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-none-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-none-svg-width-only.html	PASS	PASS	PASS	PASS	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-png-001c.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-001e.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-001o.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-002c.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-002e.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-002o.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-png-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-001e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-001i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-001o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-001p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-002e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-002i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-002o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-002p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-003e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-003i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-003o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-003p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-004e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-004i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-004o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-004p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-005e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-005i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-005o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-005p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-006e.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-006i.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-scale-down-svg-006o.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-scale-down-svg-006p.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-stale-image-while-revalidating.html	TIMEOUT	FAIL	FAIL	PASS	PASS	PASS	PASS	TIMEOUT	PASS	FAIL	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-svg-intersection-observer.sub.html	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	TIMEOUT	PASS	PASS	TIMEOUT	PASS	PASS	TIMEOUT
+/css/css-images/object-fit-svg-no-natural-dimensions.html	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-images/object-fit-svg-pointer-events.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
+/css/css-images/object-fit-svg-scroll-into-view.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	FAIL	PASS	PASS	FAIL
