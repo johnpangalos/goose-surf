@@ -635,6 +635,8 @@ struct BoxExt {
     fl_st: i32 = -1,                  // ::first-line style, or -1
     fl_edges: i32 = -1,               // inline edges resolved with that font
     overflow_line: bool = false,      // scrolling can move an ellipsis
+    ruby_tabs: bool = false,          // a preserved tab in this base or a nested base
+    tab_origin: f32 = 0.0,            // inline distance from the outer line's start
 }
 struct LBox {
     node: i32 = -1, st: i32 = -1,

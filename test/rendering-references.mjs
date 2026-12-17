@@ -18,20 +18,21 @@ assert.equal(gitRev(root), loadManifest().revisions.wpt, 'Use the pinned WPT che
 assert(process.env.CHROMIUM, 'Set CHROMIUM to the pinned headless shell');
 const lists = process.argv.includes('--lists');
 const lineBreak = process.argv.includes('--line-break');
-const ruby = process.argv.includes('--ruby');
+const allRuby = process.argv.includes('--ruby-all');
+const ruby = allRuby || process.argv.includes('--ruby');
 assert([lists, lineBreak, ruby].filter(Boolean).length <= 1, 'Choose one test group');
 const dir = '/css/css-text/line-break/';
 const cases = ruby
   ? (await readFile(new URL('../docs/ruby-comparison.tsv', import.meta.url), 'utf8'))
     .split('\n').map(line => line.split('\t'))
-    .filter(([path]) => path.startsWith('/css/css-ruby/ruby-overhang-spaces-'))
+    .filter(([path]) => path.startsWith(allRuby ? '/css/css-ruby/' : '/css/css-ruby/ruby-overhang-spaces-'))
   : lineBreak
   ? (await readdir(join(root, dir))).filter(n => /^line-break-anywhere.*\.html$/.test(n)).sort().map(n => [dir + n])
   : (await readFile(new URL('../docs/rendering-comparison.tsv', import.meta.url), 'utf8'))
   .split('\n').map(line => line.split('\t'))
   .filter(([path, result]) => lists ? path.startsWith('/css/css-lists/') :
     path.startsWith('/css/css-grid/') && result === 'FAIL (reference)');
-assert.equal(cases.length, ruby ? 38 : lineBreak ? 42 : lists ? 184 : 8, 'Check the pinned selection');
+assert.equal(cases.length, allRuby ? 164 : ruby ? 38 : lineBreak ? 42 : lists ? 184 : 8, 'Check the pinned selection');
 
 const files = new Map();
 async function include(path) {
@@ -49,20 +50,31 @@ if (ruby) {
   await include('/fonts/mplus-1p-regular.woff');
   await include('/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf');
 }
+if (allRuby) {
+  await include('/common/reftest-wait.js');
+  for (const file of ['ruby-common.css', 'ruby-dynamic-insertion.js', 'ruby-dynamic-removal.js']) {
+    await include('/css/css-ruby/support/' + file);
+  }
+}
 const pairs = [];
 for (const [path] of cases) {
   const html = await include(path);
-  const links = [...html.toString().matchAll(/<link rel=(?:"match"|match) href="([^"]+)"/g)];
+  // The earlier reports measure positive references only. One Lists
+  // fixture has both a positive and a negative reference.
+  const links = [...html.toString().matchAll(/<link rel=("match"|match|"mismatch") href="([^"]+)"/g)]
+    .filter(([, rel]) => allRuby || rel !== '"mismatch"');
   if ((lists || ruby) && !links.length) continue; // Assertion tests have no reference image.
   assert.equal(links.length, 1, path);
-  const href = links[0][1];
+  const [, relation, href] = links[0];
+  const mismatch = relation === '"mismatch"';
+  assert(!mismatch || allRuby, path);
   const ref = new URL(href, 'http://localhost' + path).pathname;
   await include(ref);
-  pairs.push([path, ref]);
+  pairs.push([path, ref, mismatch ? 'mismatch' : 'match']);
 }
-assert.equal(pairs.length, ruby ? 37 : lineBreak ? 42 : lists ? 158 : 8, 'Check reference selection');
+assert.equal(pairs.length, allRuby ? 141 : ruby ? 37 : lineBreak ? 42 : lists ? 158 : 8, 'Check reference selection');
 const types = {
-  '.woff':'font/woff', '.otf':'font/otf', '.png':'image/png', '.gif':'image/gif',
+  '.js':'text/javascript', '.woff':'font/woff', '.otf':'font/otf', '.png':'image/png', '.gif':'image/gif',
   '.html':'text/html', '.xht':'application/xhtml+xml', '.css':'text/css', '.ttf':'font/ttf'
 };
 const missing = new Set();
@@ -80,9 +92,15 @@ async function capture(browser, path) {
   try {
     const response = await page.goto('http://127.0.0.1:' + server.address().port + path);
     assert.equal(response.status(), 200, path);
-    const geometry = await page.evaluate(async ({lists, lineBreak, ruby}) => {
+    if (allRuby) await page.waitForFunction(() => !document.documentElement.classList.contains('reftest-wait'));
+    const geometry = await page.evaluate(async ({lists, lineBreak, ruby, allRuby}) => {
       await document.fonts.ready;
       const rect = r => [r.x, r.y, r.width, r.height];
+      if (allRuby) {
+        const boxes = Array.from(document.querySelectorAll('body, body *'), el =>
+          [el.localName, ...rect(el.getBoundingClientRect())]);
+        return {boxes};
+      }
       if (ruby) {
         const boxes = [], inline = [];
         for (const el of document.querySelectorAll('.test')) {
@@ -135,7 +153,7 @@ async function capture(browser, path) {
         }
       }
       return {boxes, words};
-    }, {lists, lineBreak, ruby});
+    }, {lists, lineBreak, ruby, allRuby});
     const rgb = colors(await page.screenshot(), viewport.width, viewport.height);
     return {...geometry, rgb};
   } finally { await page.close(); }
@@ -174,7 +192,10 @@ try {
   goose = await chromium.connectOverCDP(endpoint);
   chrome = await chromium.launch({executablePath:process.env.CHROMIUM});
   assert.match(chrome.version(), /^159\.0\.8154\.6$/);
-  const rows = [ruby
+  const rows = [allRuby
+    ? ['path','relation','gooseVsRefPx','chromiumVsRefPx','gooseVsChromiumPx',
+      'gooseRefVsChromiumRefPx','gooseVsChromiumBoxes']
+    : ruby
     ? ['path','gooseVsRefPx','chromiumVsRefPx','gooseVsChromiumPx',
       'gooseVsChromiumRects','gooseVsChromiumInlinePositionsAndSizes']
     : lineBreak
@@ -185,12 +206,16 @@ try {
       'gooseVsChromiumBoxes', 'gooseRefVsChromiumRefBoxes']
     : ['path','gooseVsRefPx','gooseDiffBounds','chromiumVsRefPx','gooseVsChromiumPx',
       'gooseVsRefBoxes','gooseVsRefTextRanges','gooseVsChromiumBoxes']];
-  for (const [test, ref] of pairs) {
+  for (const [test, ref, relation] of pairs) {
     const a = await capture(goose, test), ar = await capture(goose, ref);
     const b = await capture(chrome, test), br = await capture(chrome, ref);
     const diff = pixels(a, ar);
     const chromeDiff = pixels(b, br).count;
     const direct = pixels(a, b).count;
+    if (allRuby) {
+      rows.push([test, relation, diff.count, chromeDiff, direct, pixels(ar, br).count, matches(a.boxes, b.boxes)]);
+      continue;
+    }
     if (ruby) {
       assert(a.boxes.length && b.boxes.length, test);
       rows.push([test, diff.count, chromeDiff, direct, matches(a.boxes, b.boxes), matches(a.inline, b.inline)]);

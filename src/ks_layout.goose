@@ -774,11 +774,13 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
         let p = es.boxes[b].parent;
         if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { es.boxes[b].out = 0; }
     }
-    // Ordinary tables become inline tables within a ruby base. Internal
+    // In-flow blocks inside a ruby base keep their inner layout and
+    // participate as atoms instead of splitting the ruby. Internal
     // table parts get a wrapper in wrap_parts, except on replaced controls.
     // Floats and positioned children stay outside the inline flow.
     if lay_has_ruby && !inl && es.boxes[b].out == 0 &&
-       (k == BX_TABLE || k == BX_ROW || k == BX_GROUP || d == W_TABLE_CELL) &&
+       (d == W_BLOCK || d == W_FLOW_ROOT || k == BX_FLEX || k == BX_GRID ||
+        k == BX_TABLE || k == BX_ROW || k == BX_GROUP || d == W_TABLE_CELL) &&
        inside_ruby_base(es, es.boxes[b].parent) { es.boxes[b].inl = true; }
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
@@ -2180,7 +2182,8 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     if k == BX_BLOCK && es.boxes[b].ifc {
         let mark = es.items.len;
         es.il_ws = true;
-        if inl_collect(es, b, -1.0, -1.0, true, mark) { hyphenate_items(es, mark); }
+        var tabs = RubyCursor { line: b };
+        if inl_collect(es, b, -1.0, -1.0, true, mark, tabs) { hyphenate_items(es, mark); }
         if lay_has_ruby { ruby_hangs(es, mark, true); }
         let _joined = join_items(es, b, mark, true);
         kern_items(es, mark);
@@ -2238,12 +2241,12 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                     s_kw(es, es.boxes[it.box].st, X_WHITE_SPACE) == W_PRE_WRAP {
                 lo = max(lo, seg);
                 seg = soft;
-                line += if it.tab > 0.0 { tab_advance(es, it.box, line, it.tab) } else { it.w };
+                line += if it.tab > 0.0 { tab_advance(es, it.box, ruby_tab_origin(es, b) + line, it.tab) } else { it.w };
                 continue;
             }
             if it.tab > 0.0 {
-                seg += tab_advance(es, it.box, seg, it.tab);
-                line += tab_advance(es, it.box, line, it.tab);
+                seg += tab_advance(es, it.box, ruby_tab_origin(es, b) + seg, it.tab);
+                line += tab_advance(es, it.box, ruby_tab_origin(es, b) + line, it.tab);
             } else {
                 seg += it.w;
                 line += it.w;
@@ -3132,7 +3135,7 @@ fn inline_edges(es: Es&, c: i64, cw: f64) {
 }
 
 // Flatten the inline content below b into es.items. cw < 0 while measuring.
-recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark: i64) -> bool {
+recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark: i64, tabs: RubyCursor&) -> bool {
     var automatic = false;
     var c = es.boxes[b].first;
     while c >= 0 {
@@ -3171,7 +3174,7 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
             es.items.push(LItem { k: IT_OPEN, box: c, w: lead });
             let prior = es.il_ws;
             let first = es.items.len;
-            if inl_collect(es, c, cw, ch, measure, mark) { automatic = true; }
+            if inl_collect(es, c, cw, ch, measure, mark, tabs) { automatic = true; }
             if (trim & 4) != 0 {
                 // A descendant may have removed a collapsed space before
                 // this opening edge. Find the edge without scanning its content.
@@ -3184,6 +3187,10 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
         else {
             box_edges(es, c, max(cw, 0.0));
             let m = bx_ml(es, c) + bx_mr(es, c);
+            if es.boxes[c].ruby == 1 && ruby_tabbed(es, es.boxes[c].first) {
+                let pos = ruby_tab_position(es, tabs, mark, cw);
+                let _moved = ruby_move_tab_origin(es, c, pos);
+            }
             // Do not split a base at an embedded atom. A completed
             // base/annotation column still allows breaks on either side.
             let wraps = inl_wraps(es, es.boxes[c].parent) &&
@@ -3648,7 +3655,8 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let prev_bidi = il_has_bidi;
     il_has_bidi = false;
     es.il_ws = true;
-    if inl_collect(es, b, cw, ch, false, mark) { hyphenate_items(es, mark); }
+    var tabs = RubyCursor { line: b };
+    if inl_collect(es, b, cw, ch, false, mark, tabs) { hyphenate_items(es, mark); }
     var has_atom = false;
     if reuse {
         for j in mark..es.items.len { if es.items[j].k == IT_ATOM { has_atom = true; break; } }
@@ -3843,13 +3851,17 @@ struct BalancePoint {
     prev: i64[6] = [0,0,0,0,0,0]
 }
 
+// The balancing pass considers at most six lines. Keep their ends
+// inline so each nested line layout owns its break positions.
+struct BalanceCuts { len: i64 = 0, ends: i64[6] = [0; 6] }
+
 // Plan one paragraph without touching its fragments. Keep the line count
 // from ordinary wrapping, then minimize variation in unused space.
 // Limit work on long paragraphs and keep the normal breaker for tabs,
 // discretionary hyphens and other widths that depend on the chosen breaks.
 fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64,
-                     indent: f64, soft: f64, spacing: f64, cuts: i64[>..]&) {
-    cuts.clear();
+                     indent: f64, soft: f64, spacing: f64, cuts: BalanceCuts&) {
+    cuts.len = 0;
     if cw <= 0.0 || es.clamp.left == 0 || es.clamp.left == 1 { return; }
     var pts: BalancePoint[>..] = [];
     pts.push(BalancePoint { end: p, ink: 0.0, next: 0.0, first_extra: 0.0, cost: 0.0 });
@@ -3863,7 +3875,8 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
     while i < end {
         let it = es.items[i];
         if it.k == IT_BR { break; }
-        if pts.len > 256 || it.tab > 0.0 || it.hyphen || it.fallback_break { return; }
+        if pts.len > 256 || it.tab > 0.0 || it.hyphen || it.fallback_break ||
+           (it.k == IT_ATOM && es.boxes[it.box].ruby == 1 && ruby_tabbed(es, es.boxes[it.box].first)) { return; }
         if it.k == IT_FLOAT { floats.push(i); }
         if it.k == IT_WORD && it.n == 1 && es.ltext[it.s] == 32 { return; }
         if it.k == IT_OPEN || it.k == IT_CLOSE {
@@ -3986,17 +3999,18 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
         }
     }
     if pts[start].cost >= 1.0e30 { return; }
-    cuts.resize(lines, 0);
+    cuts.len = lines;
     var n = lines;
     while n > 0 {
         n -= 1;
-        cuts[n] = if start == last { end } else { pts[start].end };
+        cuts.ends[n] = if start == last { end } else { pts[start].end };
         start = pts[start].prev[n];
     }
 }
 
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
-fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
+recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
+    var moved_tabs = false;
     let end0 = es.items.len;
     if end0 == mark {
         bx_set_ln_n(es, b, 0);
@@ -4070,7 +4084,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         s_len(es, fl_st, X_LETTER_SPACING, 0.0) != s_len(es, st, X_LETTER_SPACING, 0.0));
     let st_vals = if st >= 0 { es.styles[st].values } else { -1 };
     let balance = s_kw(es, st, X_WRAP_STYLE) == W_BALANCE;
-    var cuts: i64[>..] = [];
+    var cuts = BalanceCuts {};
     var cut: i64 = 0;
     var paragraph = true;
     var visible_height = -1.0;
@@ -4082,7 +4096,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             balance_paragraph(es, b, p, end, cw, y, lh, indent, soft_indent, spacing, cuts);
             cut = 0;
         }
-        let limit = if cut < cuts.len { cuts[cut] } else { end };
+        let limit = if cut < cuts.len { cuts.ends[cut] } else { end };
         let lf = es.frags.len;
         // -- find the end of this line
         let rtl = es.items[p].pl == 1;
@@ -4165,10 +4179,21 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 bp = i;
                 while bp > p && es.items[bp - 1].k == IT_OPEN { bp -= 1; }
             }
+            if it.k == IT_ATOM && es.boxes[it.box].ruby == 1 && ruby_tabbed(es, es.boxes[it.box].first) {
+                // A wrap or a float can change the origin after collection.
+                // Measure here so the next item sees the corrected advance.
+                let at = ruby_tab_origin(es, b) + (if rtl { cw - r } else { l }) + x;
+                if ruby_move_tab_origin(es, it.box, at) {
+                    let margins = bx_ml(es, it.box) + bx_mr(es, it.box);
+                    it.w = fit_width(es, it.box, cw, cw - margins) + margins;
+                    es.items[i].w = it.w;
+                    moved_tabs = true;
+                }
+            }
             if it.tab > 0.0 {
                 // Tab stops belong to the block, even on a line shortened by floats.
                 let origin = if rtl { cw - r } else { l };
-                let w = tab_advance(es, it.box, origin + x, it.tab);
+                let w = tab_advance(es, it.box, ruby_tab_origin(es, b) + origin + x, it.tab);
                 es.items[i].w = w;
                 it.w = w;
             }
@@ -4222,7 +4247,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         }
         if cut < cuts.len {
             if i == limit && i < end { wrapped = true; }
-            if i < limit { cuts.clear(); }
+            if i < limit { cuts.len = 0; }
             cut += 1;
         }
         paragraph = forced;
@@ -4769,6 +4794,16 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     }
     es.opens.resize(om);
     es.boxes[b].fn_ = (es.frags.len - es.boxes[b].f0) as i32;
+    // Finish the parent fragment range before emitting child fragments.
+    if moved_tabs {
+        for j in mark..end {
+            let item = es.items[j];
+            if item.k == IT_ATOM && es.boxes[item.box].ruby == 1 && bx_lw(es, item.box) < 0.0 {
+                let w = item.w - bx_ml(es, item.box) - bx_mr(es, item.box);
+                lay(es, item.box, w, -1.0, -1.0);
+            }
+        }
+    }
     return if visible_height >= 0.0 { visible_height } else { y };
 }
 // Put a line's item at cx.

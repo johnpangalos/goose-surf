@@ -19,6 +19,69 @@ fn ruby_text(es: const Es&, c: i64) -> bool {
     let d = s_kw(es, es.boxes[c].st, X_DISPLAY);
     return d == W_RUBY_TEXT || str_eq_ascii(es, d, "ruby-text-container");
 }
+// A tab in a ruby base uses the outer line's stops. Independent
+// formatting contexts (including annotations) start their own stops.
+fn ruby_tabbed(es: const Es&, base: i64) -> bool {
+    let ex = es.boxes[base].ext;
+    return ex >= 0 && es.b_ext[ex].ruby_tabs;
+}
+recursive fn ruby_has_tab(es: const Es&, b: i64) -> bool {
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.out == 0 {
+            if x.kind == BX_TEXT {
+                let ws = s_kw(es, x.st, X_WHITE_SPACE);
+                if ws == W_PRE || ws == W_PRE_WRAP || ws == W_BREAK_SPACES {
+                    let z = box_span(es, c);
+                    for i in z.len { if es.units[z.start + i] == 9 { return true; } }
+                }
+            } else if x.kind == BX_INLINE {
+                if ruby_has_tab(es, c) { return true; }
+            } else if x.ruby == 1 && ruby_tabbed(es, x.first) { return true; }
+        }
+        c = x.next;
+    }
+    return false;
+}
+fn ruby_tab_origin(es: const Es&, b: i64) -> f64 {
+    if es.boxes[b].ruby != 2 || !ruby_tabbed(es, b) { return 0.0; }
+    return es.b_ext[es.boxes[b].ext].tab_origin as f64;
+}
+fn ruby_move_tab_origin(es: Es&, col: i64, pos: f64) -> bool {
+    let base = es.boxes[col].first;
+    let ex = es.boxes[base].ext;
+    if es.b_ext[ex].tab_origin == pos as f32 { return false; }
+    es.b_ext[ex].tab_origin = pos as f32;
+    // Both the preferred width and the advances inside an unchanged
+    // column width depend on where the base starts.
+    for b in [base as i64, col] {
+        bx_set_imin(es, b, -1.0);
+        bx_set_lw(es, b, -1.0);
+        bx_set_line_fit(es, b, -1.0);
+    }
+    return true;
+}
+// Share one cursor across nested inline elements so that a row with many
+// ruby columns only measures each preceding run once. Start lazily because
+// most lines have no tabs inside ruby.
+struct RubyCursor { line: i64, start: i64 = -1, x: f64 = 0.0, hard: f64 = 0.0 }
+fn ruby_tab_position(es: Es&, cursor: RubyCursor&, mark: i64, cw: f64) -> f64 {
+    if cursor.start < 0 {
+        let indent, hard, _soft = line_indents(es, cursor.line, max(cw, 0.0));
+        cursor.x = ruby_tab_origin(es, cursor.line) + indent;
+        cursor.hard = hard;
+        cursor.start = mark;
+    }
+    for j in cursor.start..es.items.len {
+        let part = es.items[j];
+        if part.k == IT_BR { cursor.x = cursor.hard; }
+        else if part.tab > 0.0 { cursor.x += tab_advance(es, part.box, cursor.x, part.tab); }
+        else { cursor.x += part.w; }
+    }
+    cursor.start = es.items.len;
+    return cursor.x;
+}
 // Every text over a base, with the base, is a box of its own in the line.
 fn ruby_fixup(es: Es&, b: i64) {
     var any = false;
@@ -46,6 +109,7 @@ fn ruby_fixup(es: Es&, b: i64) {
         es.boxes[base].ifc = true;
         es.boxes[base].ruby = 2;
         while c != t { let n = es.boxes[c].next; es.boxes[c].next = -1; box_append(es, base, c); c = n; }
+        if ruby_has_tab(es, base) { es.b_ext[bx_ext_at(es, base)].ruby_tabs = true; }
         // Group consecutive <rtc> annotation levels onto the same base; single <rt> pairs 1:1.
         if ruby_rtc(es, t) {
             while c >= 0 && (ruby_rtc(es, c) || blank_text(es, c)) {
