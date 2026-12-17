@@ -38,6 +38,7 @@ const CT_SELECT: i64 = 5; const CT_AREA: i64 = 6; const CT_BUTTON: i64 = 7; cons
 const CT_RANGE: i64 = 9; const CT_OTHER: i64 = 10; const CT_FILE: i64 = 11; const CT_COLOR: i64 = 12; const CT_MARK: i64 = 13;
 const CT_PERMISSION: i64 = 14;
 
+const IT_RUBY_CONT: i64 = 10;
 const IT_WORD: i64 = 1; const IT_SPACE: i64 = 2; const IT_ATOM: i64 = 3; const IT_OPEN: i64 = 4;
 const IT_CLOSE: i64 = 5; const IT_BR: i64 = 6; const IT_FLOAT: i64 = 7; const IT_ABS: i64 = 8; const IT_WBR: i64 = 9;
 
@@ -371,6 +372,8 @@ fn layout_pass(es: Es&, size_only: bool) {
         es.b_lay.clear();
         es.b_ext.clear();
         es.frags.clear();
+        es.ruby_lines.clear();
+        es.ruby_atoms.clear();
         es.overflow_cuts.clear();
         es.ltext.clear();
     }
@@ -2500,6 +2503,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     if es.boxes[b].ext >= 0 {
         let ex = es.boxes[b].ext;
         es.b_ext[ex].cdy = 0.0;
+        es.b_ext[ex].ruby_count = 0;
         es.b_ext[ex].ruby_rise = 0.0;
         es.b_ext[ex].ruby_under = false;
         es.b_ext[ex].visible_frags = -1;
@@ -3228,6 +3232,15 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool, mark:
             if measure { let lo, hi = intrinsic(es, c); es.items.push(LItem { k: IT_ATOM, box: c, w: hi + m, m: lo + m, wrap: wraps }); }
             else {
                 let bw = fit_width(es, c, cw, cw - m);
+                if es.boxes[c].ruby == 1 && wraps && es.boxes[tabs.line].ruby == 0 && m == 0.0 && !il_has_bidi {
+                    let pos = ruby_tab_position(es, tabs, mark, cw);
+                    if ruby_split(es, c, cw, ch, pos) {
+                        es.il_ws = false;
+                        c = es.boxes[c].next;
+                        continue;
+                    }
+                    if ruby_tabbed(es, es.boxes[c].first) { let _back = ruby_move_tab_origin(es, c, pos); }
+                }
                 lay(es, c, bw, -1.0, ch);
                 es.items.push(LItem { k: IT_ATOM, box: c, w: bw + m, wrap: wraps });
             }
@@ -4142,6 +4155,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var separator_tail = false;
         var i = p;
         var content = false;     // something visible on the line
+        var leading_annotation = false;
         var forced = false;
         var wrapped = false;
         var has_abs = false;
@@ -4151,11 +4165,19 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var has_space = false;
         while i < limit {
             var it = es.items[i];
+            if it.k == IT_RUBY_CONT {
+                if i > p { wrapped = true; break; }
+                has_atom = true;
+                content = true;
+                x += it.w;
+                i += 1;
+                continue;
+            }
             if it.k == 0 { has_float = true; i += 1; continue; }
             if it.k == IT_WORD && it.n == 1 && es.ltext[it.s] == 0x1680 { has_space = true; }
             if it.k == IT_SPACE {
                 has_space = true;
-                if !content { es.items[i].w = 0.0; i += 1; continue; }
+                if !content || leading_annotation { es.items[i].w = 0.0; i += 1; continue; }
                 it.w += spacing;
             }
             if measure && (it.k == IT_OPEN || it.k == IT_CLOSE) { it.w = first_line_edge(es, it, cw); }
@@ -4211,7 +4233,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             if it.k == IT_ATOM && es.boxes[it.box].ruby == 1 && bp > p && x > r - l + 0.02 &&
                     ruby_continues_space(es, p, i, x - (r - l)) { bp = -1; }
-            if it.k == IT_ATOM && es.boxes[it.box].ruby == 1 && ruby_tabbed(es, es.boxes[it.box].first) {
+            if it.k == IT_ATOM && it.rline < 0 && es.boxes[it.box].ruby == 1 && ruby_tabbed(es, es.boxes[it.box].first) {
                 // A wrap or a float can change the origin after collection.
                 // Measure here so the next item sees the corrected advance.
                 let at = ruby_tab_origin(es, b) + (if rtl { cw - r } else { l }) + x;
@@ -4230,6 +4252,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 it.w = w;
             }
             var over = x + it.w > r - l + 0.02;
+            if it.rline >= 0 { over = x + it.w - es.ruby_lines[it.rline].hang > r - l + 0.02; }
             if it.k == IT_SPACE { over = false; }
             // Preserved spaces hang together at the end of the line.
             // If a preceding collapsible space already overflowed, the
@@ -4262,7 +4285,14 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if ny > y { y = ny; let nl, nr = float_band(es, y, lh, cw); l = nl; r = nr; continue; }
             }
             x += it.w;
-            if it.k == IT_WORD || it.k == IT_ATOM { content = true; }
+            // A leading annotation with an empty base does not turn
+            // collapsible leading space into a word boundary.
+            if it.k == IT_WORD || it.k == IT_ATOM {
+                leading_annotation = !content && it.k == IT_ATOM && es.boxes[it.box].ruby == 1 &&
+                    es.boxes[es.boxes[it.box].first].h == 0.0 &&
+                    ruby_skip_gap(es, es.boxes[es.boxes[it.box].first].first) < 0;
+                content = true;
+            }
             i += 1;
             if it.k == IT_SPACE && it.wrap { bp = i; }
             // Keep closing edges with the content before a soft break.
@@ -4270,7 +4300,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if bp == i - 1 { bp = i; }
                 if fallback_bp == i - 1 { fallback_bp = i; }
             }
-            if it.k == IT_ATOM && it.wrap && it.stuck & 2 == 0 { bp = i; }
+            if it.k == IT_ATOM && !leading_annotation && it.wrap && it.stuck & 2 == 0 { bp = i; }
             // Prefer a previous break if the extra hyphen would overflow.
             if it.k == IT_WORD && it.brk && it.wrap && (!it.hyphen ||
                     (hyphen_lines as f64) < hyphen_limit && (bp <= p || x + it.m <= r - l + 0.02)) {
@@ -4498,6 +4528,11 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     shift = 0.0;
                     if es.opens.len > om { shift = es.opens[es.opens.len - 1].shift; }
                 }
+                else if it.k == IT_RUBY_CONT {
+                    let line = es.ruby_lines[it.rline];
+                    a = max(a, line.a - shift);
+                    d = max(d, line.d + shift);
+                }
                 else if it.k == IT_ATOM {
                     let up, dn, full, edge = atom_extent(es, it.box, xh, asc, desc);
                     atom_cbox = it.box; atom_cup = up; atom_cfull = full; atom_edge = edge;
@@ -4691,6 +4726,11 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     es.boxes[it.box].parent_frag = es.frags.len as i32;
                     es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
                     es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
+                    if it.rline >= 0 { ruby_place_line(es, it, x0 + cx, y0 + base + shift); }
+                    cx += it.w;
+                }
+                else if it.k == IT_RUBY_CONT {
+                    ruby_place_line(es, it, x0 + cx, y0 + base + shift);
                     cx += it.w;
                 }
                 else {
@@ -4761,6 +4801,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             // even if font fallback adds unequal leading on its two sides.
             let baseline = if central && es.boxes[b].ruby >= 2 { y0 + base - (asc - desc) / 2.0 }
                 else if central { y0 + y + (a + d) / 2.0 } else if es.axis_lr { y0 + y + d } else { y0 + base };
+            if es.boxes[b].ruby == 2 { ruby_record_line(es, b, p, e, lf, baseline, a, d, lw, hanging, wrapped); }
             if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, baseline); }
             bx_set_b1(es, b, baseline);
         }
@@ -4847,7 +4888,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     if moved_tabs {
         for j in mark..end {
             let item = es.items[j];
-            if item.k == IT_ATOM && es.boxes[item.box].ruby == 1 && bx_lw(es, item.box) < 0.0 {
+            if item.k == IT_ATOM && item.rline < 0 && es.boxes[item.box].ruby == 1 && bx_lw(es, item.box) < 0.0 {
                 let w = item.w - bx_ml(es, item.box) - bx_mr(es, item.box);
                 lay(es, item.box, w, -1.0, -1.0);
             }

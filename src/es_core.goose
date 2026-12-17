@@ -635,6 +635,7 @@ struct BoxExt {
     fl_st: i32 = -1,                  // ::first-line style, or -1
     fl_edges: i32 = -1,               // inline edges resolved with that font
     overflow_line: bool = false,      // scrolling can move an ellipsis
+    ruby_start: i32 = 0, ruby_count: i32 = 0,
     ruby_under: bool = false,         // annotation below a nested base
     ruby_rise: f32 = 0.0,             // ascent already reserved for nested annotations
     ruby_tabs: bool = false,          // a preserved tab in this base or a nested base
@@ -695,7 +696,11 @@ struct ColCut { at: f64, start: f64 }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
 struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
-struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, hyphen: bool = false, wrap: bool = true, emergency: bool = false, fallback_break: bool = false, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false }
+struct RubyLine {
+    f0: i32, end: i32, base: f64, a: f64, d: f64, w: f64, hang: f64,
+    atom0: i32, atom_end: i32, rt_start: i32 = 0, rt_end: i32 = 0,
+}
+struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, hyphen: bool = false, wrap: bool = true, emergency: bool = false, fallback_break: bool = false, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false, rline: i32 = -1 }
 struct LineClamp {
     left: i64 = -1, root: i64 = -1, box: i64 = -1, over: bool = false,
     f0: i64 = 0, f1: i64 = 0, x: f64 = 0.0,
@@ -1341,6 +1346,8 @@ root struct Es {
     b_lay: BoxLay[>..] = [],
     b_ext: BoxExt[>..] = [],
     frags: Frag[>..] = [],
+    ruby_lines: RubyLine[>..] = [],
+    ruby_atoms: i32[>..] = [],
     overflow_cuts: TextCut[>..] = [],
     flt: Flt = Flt {}, fpx: f32[>..] = [], fx_hot: bool = false, fxr: FxR[>..] = [], fxn: f64[>..] = [], fx_lin: f64[>..] = [], fx_gam: f64[>..] = [], fx_perm: i64[>..] = [], fx_grid: f64[>..] = [],
     tile_cut: Cut = Cut {},

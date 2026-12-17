@@ -10,9 +10,10 @@ import { gitRev, loadManifest } from './manifest.mjs';
 // Sweep both sides of the wrap thresholds, including the 140 px case.
 // The ordinary check still uses the original 18 live edits.
 const levels = process.argv.includes('--levels');
-const widths = process.argv.includes('--fragments')
+const following = process.argv.includes('--following');
+const widths = following || process.argv.includes('--fragments')
   ? Array.from({length:71}, (_,i) => 50 + 5*i) : null;
-assert(!(levels && widths), 'Run --levels and --fragments separately');
+assert(!(levels && widths), 'Run --levels separately from width sweeps');
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 assert.equal(gitRev(root), loadManifest().revisions.wpt);
 const font = (await readFile(join(root, 'fonts/Ahem.ttf'))).toString('base64');
@@ -41,7 +42,7 @@ try {
         @font-face { font-family:Ahem; src:url(data:font/ttf;base64,${font}) }
         div { font:25px/1 Ahem; width:max-content; white-space:pre; tab-size:100px }
       </style><div></div>`);
-      return await page.evaluate(async ({widths, levels}) => {
+      return await page.evaluate(async ({widths, levels, following}) => {
         await document.fonts.load('25px Ahem');
         await document.fonts.ready;
         const box = document.querySelector('div');
@@ -74,12 +75,20 @@ try {
           }
           return results;
         }
-        for (const nested of [false, true]) {
+        for (const nested of (following ? [true] : [false, true])) {
           const base = '<ruby>\tX<rt>y</rt></ruby>';
           box.innerHTML = '<span></span>' + (nested ? '<ruby>B' + base + '\tD<rt>z</rt></ruby>' : base);
+          // With no break between D and F, an edit can move both to
+          // a continuation even when the annotated base alone fits.
+          if (following) box.insertAdjacentHTML('beforeend', '<i>F</i>');
           const prefix = box.querySelector('span');
           const ruby = box.querySelector('ruby');
           const text = (nested ? ruby.querySelector('ruby') : ruby).firstChild;
+          const last = document.createRange();
+          if (following) {
+            last.setStart(ruby.lastChild.previousSibling, 1);
+            last.setEnd(ruby.lastChild.previousSibling, 2);
+          }
           range.setStart(text, 1);
           range.setEnd(text, 2);
           const cases = widths ? widths.map(w =>
@@ -102,6 +111,13 @@ try {
             const x = range.getBoundingClientRect();
             const row = [nested ? 'nested' : 'single', label, line.width, r.x - line.x, r.width, x.x - line.x, x.width];
             if (widths) {
+              if (following) {
+                row.push(line.height);
+                for (const el of [last, box.lastChild]) {
+                  const part = el.getBoundingClientRect();
+                  row.push(part.x - line.x, part.y - line.y, part.width, part.height);
+                }
+              }
               const rects = Array.from(ruby.getClientRects(), part =>
                 [part.x - line.x, part.y - line.y, part.width, part.height]);
               row.push(r.y - line.y, r.height, x.y - line.y, x.height, rects);
@@ -110,16 +126,17 @@ try {
           }
         }
         return results;
-      }, {widths, levels});
+      }, {widths, levels, following});
     } finally { await page.close(); }
   }
   const gooseRows = await measure(goose);
   const chromeRows = await measure(chrome);
-  assert.equal(gooseRows.length, levels ? 32 : widths ? widths.length * 2 : 18);
+  assert.equal(gooseRows.length, levels ? 32 : following ? widths.length : widths ? widths.length * 2 : 18);
   assert.equal(chromeRows.length, gooseRows.length);
   const columns = levels
     ? ['blockY', 'blockHeight', 'outerY', 'outerHeight', 'innerY', 'innerHeight', 'innerTextY', 'innerTextHeight', 'outerTextY', 'outerTextHeight']
     : ['containerWidth', 'rubyX', 'rubyWidth', 'letterX', 'letterWidth'];
+  if (following) columns.push('blockHeight', 'dX', 'dY', 'dWidth', 'dHeight', 'fX', 'fY', 'fWidth', 'fHeight');
   if (widths) columns.push('rubyY','rubyHeight','letterY','letterHeight','fragmentsXYWH');
   const header = ['base', 'case', ...['goose', 'chromium'].flatMap(name => columns.map(c => name + '.' + c))];
   console.log(header.join('\t'));

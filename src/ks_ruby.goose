@@ -80,6 +80,7 @@ fn ruby_tab_position(es: Es&, cursor: RubyCursor&, mark: i64, cw: f64) -> f64 {
     for j in cursor.start..es.items.len {
         let part = es.items[j];
         if part.k == IT_BR { cursor.x = cursor.hard; }
+        else if part.k == IT_RUBY_CONT { cursor.x = part.w; }
         else if part.tab > 0.0 { cursor.x += tab_advance(es, part.box, cursor.x, part.tab); }
         else { cursor.x += part.w; }
     }
@@ -266,6 +267,244 @@ fn ruby_centres(es: Es&, b: i64) -> bool {
     let a = kept_of(es, es.boxes[b].st, "ruby-align", "", "", true);
     return a < 0 || !str_eq_ascii(es, a, "start");
 }
+// A ruby base can take several lines. Preserve each line's extent and
+// fragment range so the enclosing inline can resume on the last line.
+// No DOM nodes are cloned and the ranges still use the base's text boxes.
+fn ruby_record_line(es: Es&, b: i64, p: i64, e: i64, f0: i64, base: f64, a: f64, d: f64, w: f64, hang: f64, wrapped: bool) {
+    let ex = es.boxes[b].ext;
+    if !wrapped && (ex < 0 || es.b_ext[ex].ruby_count == 0) { return; }
+    let at = bx_ext_at(es, b);
+    if es.b_ext[at].ruby_count == 0 { es.b_ext[at].ruby_start = es.ruby_lines.len as i32; }
+    es.b_ext[at].ruby_count += 1;
+    let atoms = es.ruby_atoms.len;
+    for j in p..e { if es.items[j].k == IT_ATOM { es.ruby_atoms.push(es.items[j].box as i32); } }
+    es.ruby_lines.push(RubyLine { f0: f0 as i32, end: es.frags.len as i32, base: base, a: a, d: d, w: w, hang: hang,
+        atom0: atoms as i32, atom_end: es.ruby_atoms.len as i32 });
+}
+// A hanging separator remains selectable on the previous line. The
+// extra room it leaves inside the column is shared around the base.
+fn ruby_place_line(es: Es&, it: LItem, x: f64, y: f64) {
+    let col = es.boxes[it.box];
+    let b = col.first;
+    let line = es.ruby_lines[it.rline];
+    var dx = x - col.x - es.boxes[b].x;
+    let dy = y - col.y - line.base;
+    if line.hang > 0.0 && ruby_centres(es, col.last) { dx += line.hang / 2.0; }
+    for i in line.f0..line.end {
+        es.frags[i].x += dx;
+        es.frags[i].y += dy;
+        es.frags[i].base += dy;
+    }
+    for i in line.atom0..line.atom_end {
+        let c = es.ruby_atoms[i];
+        es.boxes[c].x += dx;
+        es.boxes[c].y += dy;
+    }
+    if line.rt_end > line.rt_start {
+        let t = col.last;
+        let n = it.rline - es.b_ext[es.boxes[b].ext].ruby_start;
+        let slice = lb_sl(es, es.boxes[t]) + n;
+        let rx = x - col.x;
+        let ry = y - col.y - bx_b0(es, col.first);
+        es.slices[slice].x = rx;
+        es.slices[slice].y = ry;
+        for i in line.rt_start..line.rt_end {
+            es.frags[i].x += rx;
+            es.frags[i].y += ry;
+            es.frags[i].base += ry;
+        }
+    }
+}
+// Distribute annotation units in proportion to the base on each
+// line. Preserve the DOM offsets and keep grapheme clusters together.
+// The slices are positioned when the parent accepts each line.
+recursive fn ruby_annotation_lines(es: Es&, t: i64, first: i64, count: i64, ch: f64) -> bool {
+    let c = es.boxes[t].first;
+    if c < 0 || hedge(es, t) + vedge(es, t) != 0.0 { return false; }
+    let plain = es.boxes[c].kind == BX_TEXT;
+    var chars: i64 = 0;
+    var at: i64 = 0;
+    var child = c;
+    let last = es.boxes[t].last;
+    if plain {
+        if es.boxes[c].next >= 0 || bx_t0(es, c) != 0 || bx_t1(es, c) >= 0 { return false; }
+        let text = box_span(es, c);
+        while at < text.len {
+            at += char_span(es.units[text.start..text.start + text.len], at);
+            chars += 1;
+        }
+    } else {
+        // Treat each nowrap span as one indivisible annotation unit.
+        var span = c;
+        while span >= 0 {
+            let x = es.boxes[span];
+            if x.kind != BX_INLINE || inl_wraps(es, span) || x.first < 0 || x.first != x.last ||
+                es.boxes[x.first].kind != BX_TEXT || s_fs(es, x.st) != s_fs(es, es.boxes[c].st) { return false; }
+            chars += 1;
+            span = x.next;
+        }
+    }
+    if chars < count { return false; }
+    var total = 0.0;
+    for j in first..first + count { total += es.ruby_lines[j].w; }
+    if total <= 0.0 { return false; }
+    let f0 = es.frags.len;
+    let sl = es.slices.len;
+    var upto = 0.0;
+    var done: i64 = 0;
+    at = 0;
+    var top = 0.0;
+    var height = 0.0;
+    for j in 0..count {
+        let line = es.ruby_lines[first + j];
+        upto += line.w;
+        let stop = min(chars - count + j + 1, max(done + 1, floor(upto / total * (chars as f64) + 0.5) as i64));
+        var tail = child;
+        if plain {
+            let text = box_span(es, c);
+            bx_set_t0(es, c, at);
+            while done < stop {
+                at += char_span(es.units[text.start..text.start + text.len], at);
+                done += 1;
+            }
+            bx_set_t1(es, c, at);
+        } else {
+            es.boxes[t].first = child;
+            while done < stop {
+                tail = child;
+                child = es.boxes[child].next;
+                done += 1;
+            }
+            es.boxes[t].last = tail;
+            es.boxes[tail].next = -1;
+        }
+        let width = line.w + line.hang;
+        bx_set_lw(es, t, -1.0);
+        es.ruby_lines[first+j].rt_start = es.frags.len as i32;
+        lay(es, t, width, -1.0, ch);
+        if plain {
+            bx_set_t0(es, c, 0);
+            bx_set_t1(es, c, -1);
+        } else {
+            es.boxes[tail].next = child;
+            es.boxes[t].first = c;
+            es.boxes[t].last = last;
+        }
+        es.ruby_lines[first+j].rt_end = es.frags.len as i32;
+        if j == 0 { top = bx_b0(es, t); height = es.boxes[t].h; }
+        es.slices.push(Slice { x: 0.0, y: 0.0, w: width, h: es.boxes[t].h, off: 0.0, all: es.boxes[t].h });
+    }
+    bx_set_lw(es, t, -1.0);
+    bx_set_b0(es, t, top);
+    bx_set_b1(es, t, top);
+    es.boxes[t].f0 = f0 as i32;
+    es.boxes[t].fn_ = (es.frags.len - f0) as i32;
+    es.boxes[t].w = es.slices[sl].w;
+    es.boxes[t].h = height;
+    bx_set_sl(es, t, sl);
+    bx_set_sl_n(es, t, count);
+    return true;
+}
+// A closing mark or the rest of the same word cannot start a line
+// on its own. Account for that text when deciding whether to split
+// inside the base. The following run still belongs to the parent.
+fn ruby_attached_width(es: Es&, col: i64) -> f64 {
+    let parent = es.boxes[col].parent;
+    if es.boxes[col].next >= 0 { return 0.0; }
+    var next = es.boxes[parent].next;
+    while next >= 0 && es.boxes[next].kind == BX_INLINE { next = es.boxes[next].first; }
+    if next < 0 || es.boxes[next].kind != BX_TEXT { return 0.0; }
+    let text = box_span(es, next);
+    if text.len == 0 { return 0.0; }
+    let st = es.boxes[next].st;
+    let q = es.units[text.start] as i64;
+    let p = box_edge(es, col, true);
+    let same_word = (is_alpha_unit(p) || is_digit_unit(p)) && (is_alpha_unit(q) || is_digit_unit(q));
+    if same_word {
+        if s_kw(es, st, X_WORD_BREAK) == W_BREAK_ALL || s_kw(es, st, X_LINE_BREAK) == W_ANYWHERE { return 0.0; }
+    } else if !in_list(q, LB_CLOSE[..]) || may_break(es, parent, es.boxes[col].st, p, q) { return 0.0; }
+    let lo = es.ltext.len;
+    for i in text.len {
+        let c = es.units[text.start + i];
+        if i > 0 && (!same_word || !is_alpha_unit(c) && !is_digit_unit(c)) { break; }
+        es.ltext.push(c);
+    }
+    let w = text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, es.ltext.len - lo);
+    es.ltext.resize(lo);
+    return w;
+}
+// Try the space left after the preceding run. If the first segment
+// doesn't fit there, the normal line breaker can move the whole column
+// to the next line, where tabs must be measured from the new origin.
+recursive fn ruby_split(es: Es&, col: i64, cw: f64, ch: f64, pos: f64) -> bool {
+    let base = es.boxes[col].first;
+    let t = es.boxes[base].next;
+    if t < 0 || es.boxes[t].next >= 0 || cw <= 0.0 || es.axis_box >= 0 || is_rtl(es, col) { return false; }
+    let low, high = intrinsic(es, base);
+    if !inl_wraps(es, base) { return false; }
+    // Only the last line shares space with the suffix. When the base
+    // must wrap anyway the first line can still use the full remainder.
+    let fits = high <= cw - pos + 0.02;
+    let attached = if fits || ruby_tabbed(es, base) { ruby_attached_width(es, col) } else { 0.0 };
+    let available = if fits { cw - pos - attached } else { cw - pos };
+    if high <= available + 0.02 { return false; }
+    let _min, annotation = intrinsic(es, t);
+    if annotation > high + 0.02 { return false; }
+    // Prefer a regular opportunity before the ruby over an emergency
+    // break inside it, even when anywhere lowers its min-content width.
+    let st = es.boxes[base].st;
+    let ow = s_kw(es, st, X_OVERFLOW_WRAP);
+    let emergency = ow == W_ANYWHERE || ow == W_BREAK_WORD || s_kw(es, st, X_WORD_BREAK) == W_BREAK_WORD;
+    if emergency && high <= cw + 0.02 { return false; }
+    var start = false;
+    if available > 0.0 && low <= available + 0.02 {
+        lay(es, col, available, -1.0, ch);
+        let ex = es.boxes[base].ext;
+        if ex >= 0 && es.b_ext[ex].ruby_count > 1 {
+            let first = es.ruby_lines[es.b_ext[ex].ruby_start];
+            start = first.w + first.hang <= available + 0.02;
+        }
+    }
+    if !start {
+        if high <= cw + 0.02 && !ruby_tabbed(es, base) { return false; }
+        // Preserve the minimum width of a tab and its following glyph.
+        // Ordinary break-word text can wrap below its intrinsic minimum.
+        var width = cw;
+        if ruby_tabbed(es, base) {
+            let _move = ruby_move_tab_origin(es, col, 0.0);
+            let _lo, hi = intrinsic(es, base);
+            let room = if hi <= cw + 0.02 { max(0.0, cw - attached) } else { cw };
+            width = fit_width(es, col, cw, room);
+        }
+        lay(es, col, width, -1.0, ch);
+    }
+    let ex = es.boxes[base].ext;
+    if ex < 0 || es.b_ext[ex].ruby_count < 2 { return false; }
+    let first = es.b_ext[ex].ruby_start;
+    let count = es.b_ext[ex].ruby_count;
+    let head = es.ruby_lines[first];
+    let w = head.w + head.hang;
+    if w <= 0.0 { return false; }
+    let split_text = (emergency || annotation > w + 0.02 || s_kw(es, st, X_WORD_BREAK) == W_BREAK_ALL) &&
+        ruby_annotation_lines(es, t, first, count, ch);
+    if !split_text && annotation > w + 0.02 { return false; }
+    // The column anchors to the first baseline. Later lines participate
+    // in the parent as continuations rather than increasing its descent.
+    es.boxes[col].h = head.a + head.d;
+    es.boxes[col].w = w;
+    bx_set_b1(es, col, head.base);
+    if !split_text { lay(es, t, w, -1.0, ch); }
+    for j in 0..count {
+        let line = es.ruby_lines[first + j];
+        es.items.push(LItem { k: if j == 0 { IT_ATOM } else { IT_RUBY_CONT }, box: col,
+            w: line.w + 2.0 * line.hang, rline: first + j });
+    }
+    // The physical fragments are positioned by the parent. A subsequent
+    // layout must collect fresh lines before moving them again.
+    bx_set_lw(es, col, -1.0);
+    bx_set_lw(es, base, -1.0);
+    return true;
+}
 // A single empty inline-block uses box edges rather than glyph metrics.
 fn ruby_empty_atom(es: const Es&, b: i64) -> i64 {
     var hit: i64 = -1;
@@ -358,7 +597,7 @@ fn ruby_level(es: Es&, i: i64, end: i64, b: i64, central: bool) -> i64, f64, f64
     var j = i;
     while j < end {
         let it = es.items[j];
-        if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 || es.boxes[it.box].parent != es.boxes[b].parent { break; }
+        if (it.k != IT_ATOM && it.k != IT_RUBY_CONT) || es.boxes[it.box].ruby != 1 || es.boxes[it.box].parent != es.boxes[b].parent { break; }
         let base = es.boxes[it.box].first;
         // A nested ruby has already expanded the base on the side
         // occupied by its annotation. Stack the next level outside it.
@@ -586,7 +825,9 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
             bot_b = max(bot_b, tb);
             continue;
         }
-        if it.k != IT_ATOM { continue; }
+        let continuation = it.k == IT_RUBY_CONT;
+        if continuation && es.ruby_lines[it.rline].rt_start == es.ruby_lines[it.rline].rt_end { continue; }
+        if !continuation && it.k != IT_ATOM { continue; }
         let up, dn, full, edge = atom_extent(es, it.box, xh, asc, desc);
         if es.boxes[it.box].ruby != 1 {
             let x = es.boxes[it.box];
@@ -613,7 +854,7 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         // A whitespace column carries an advance, not annotation ink.
         // In particular, never count a lone base as its own annotation.
         if x.first == x.last || (es.boxes[x.first].next == x.last && es.boxes[x.first].h == 0.0 && es.boxes[x.last].h == 0.0) { continue; }
-        ruby_position(es, it.box, central, above, below);
+        if !continuation { ruby_position(es, it.box, central, above, below); }
         // A partially paired segment has a separate annotation row
         // above its explicit bases. Keep the whole row in the line.
         // Paired columns share first-line space regardless of whether
@@ -734,6 +975,12 @@ fn join_items(es: Es&, b: i64, mark: i64, measure: bool) -> bool {
                     }
                 }
             }
+        }
+        if !may && pr.k == IT_ATOM && it.k == IT_ATOM && es.boxes[b].ruby == 2 &&
+            es.boxes[pr.box].ruby == 1 && es.boxes[it.box].ruby == 1 {
+            let bst = es.boxes[b].st;
+            let ow = s_kw(es, bst, X_OVERFLOW_WRAP);
+            may = ow == W_ANYWHERE || ow == W_BREAK_WORD || s_kw(es, bst, X_WORD_BREAK) == W_BREAK_WORD;
         }
         if pr.k == IT_WORD { es.items[a].brk = may; } else if !may { es.items[a].stuck |= 2; }
         if it.k == IT_ATOM && !may { es.items[j].stuck |= 1; }
