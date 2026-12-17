@@ -1009,11 +1009,15 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         let chei = bh_ - bbt - bbb;
         var sw = max(cwid, if (back & 1) != 0 { bx + bbl + cwid - es.ext_l } else { mr - bx - bbl });
         var sh = max(chei, if (back & 2) != 0 { ay - sy + bbt + chei - es.ext_t } else { mb - (ay - sy) - bbt });
-        if (scroll_x || scroll_y) && es.boxes[b].kind == BX_GRID && !es.boxes[b].vertical_stack {
+        if (scroll_x || scroll_y) && es.boxes[b].kind == BX_GRID {
             let grid = bx_grid(es, b);
             if grid >= 0 {
-                sw = max(sw, bpl + es.ginfo[grid].track_w + bpr);
-                sh = max(sh, bpt + es.ginfo[grid].track_h + bpb);
+                // Grid layout stores logical track extents. Padding
+                // and scroll offsets here are in physical coordinates.
+                let vertical = es.boxes[b].vertical_stack;
+                let g = es.ginfo[grid];
+                sw = max(sw, bpl + (if vertical { g.track_h } else { g.track_w }) + bpr);
+                sh = max(sh, bpt + (if vertical { g.track_w } else { g.track_h }) + bpb);
             }
         }
         if round == 0 { bx_set_sw(es, b, sw); bx_set_sh(es, b, sh); }
@@ -3286,16 +3290,19 @@ fn doc_runs_left(es: Es&, r: i64) -> bool {
 fn scrolls_back(es: Es&, b: i64, scroller: bool) -> i64 {
     let x = es.boxes[b];
     let rtl = is_rtl(es, b);
-    if x.vertical_stack {
-        let axis = writing_axis(s_kw(es, x.st, X_WRITING_MODE));
-        return (if axis < 0 { 1 } else { 0 }) | (if rtl != (axis == 2) { 2 } else { 0 });
-    }
-    if scroller && x.kind == BX_GRID {
-        let grid = bx_grid(es, b);
+    if x.vertical_stack || x.kind == BX_GRID {
+        var back = if rtl { 1 } else { 0 };
+        if x.vertical_stack {
+            let axis = writing_axis(s_kw(es, x.st, X_WRITING_MODE));
+            back = (if axis < 0 { 1 } else { 0 }) | (if rtl != (axis == 2) { 2 } else { 0 });
+        }
+        let grid = if scroller && x.kind == BX_GRID { bx_grid(es, b) } else { -1 };
         if grid >= 0 {
             let g = es.ginfo[grid];
-            return (if g.reverse_x != rtl { 1 } else { 0 }) | (if g.reverse_y { 2 } else { 0 });
+            if g.reverse_x { back = back ^ (if x.vertical_stack { 2 } else { 1 }); }
+            if g.reverse_y { back = back ^ (if x.vertical_stack { 1 } else { 2 }); }
         }
+        return back;
     }
     if x.kind != BX_FLEX { return if rtl { 1 } else { 0 }; }
     let row = flex_is_row(es, b);

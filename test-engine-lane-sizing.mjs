@@ -231,6 +231,23 @@ for (const axis of ['row', 'column']) {
   }
 }
 
+// A vertical grid swaps the physical axes of its track sizes and
+// scroll origins. Empty tracks must contribute even with no visible ink.
+for (const mode of ['vertical-rl', 'vertical-lr', 'sideways-lr', 'sideways-rl']) {
+  for (const dir of ['ltr', 'rtl']) for (const axis of ['column', 'row']) {
+    for (const display of ['grid', 'grid-lanes']) for (const count of [0, 1, 3]) {
+      cases.push([`${mode} ${dir} ${axis} ${display} ${count}`, `<!doctype html><style>
+        main {display:${display}; width:80px; height:90px; writing-mode:${mode}; direction:${dir};
+          border:solid 2px; padding:2px 3px 4px 5px; overflow:auto;
+          grid-template-${axis}s:repeat(3,40px); grid-lanes-direction:${axis} track-reverse;
+          grid-auto-flow:${axis === 'row' ? 'column' : 'row'}}
+        i {display:block; width:24px; height:24px; background:green}
+        i:first-child {background:red}
+      </style><main data-scroll>${'<i></i>'.repeat(count)}</main>`]);
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   const r = el.getBoundingClientRect();
   const box = [r.x, r.y, r.width, r.height];
