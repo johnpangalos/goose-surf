@@ -754,7 +754,7 @@ struct PageBand {
     // Source edge and sheet range for a continuous vertical block.
     strip: f64 = 0.0, first_top: f64 = -1.0, last_top: f64 = -1.0
 }
-struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
+struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, column_group: bool = false, column_end: bool = false, column_line: f64 = 0.0, mm: f64, line: i64, order: f64 }
 // A grid track: its sizing functions, size and place. fit: the argument of
 // fit-content(), or -1; gb: the gap before it; afit, gone: from an auto-fit
 // repetition, and collapsed. The rest is for sizing.

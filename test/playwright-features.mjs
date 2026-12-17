@@ -429,6 +429,30 @@ T.gradientInterpolation = async ({page}) => {
   }
 };
 
+T.flexColumnBaselines = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    main{display:flex;flex-direction:column;width:80px;height:60px;align-items:baseline}
+    i{height:20px;line-height:1;font-family:monospace;font-style:normal;writing-mode:vertical-rl}
+    </style><main><i style="width:30px;font-size:10px">a</i><i style="width:46px;font-size:16px">a</i><i style="width:22px;font-size:12px">a</i></main>`);
+  const positions = await page.evaluate(() => {
+    const box=document.querySelector('main');
+    const offsets=()=>Array.from(box.children,el=>el.getBoundingClientRect().left-box.getBoundingClientRect().left);
+    const first=offsets();
+    box.style.alignItems='last baseline';
+    const last=offsets();
+    box.style.flexWrap='wrap-reverse';
+    const reversed=offsets();
+    box.style.alignItems='baseline';
+    box.style.flexWrap='nowrap';
+    box.children[1].style.writingMode='vertical-lr';
+    box.children[2].style.writingMode='horizontal-tb';
+    const mixed=offsets();
+    box.dir='rtl';
+    return [first,last,reversed,mixed,offsets()];
+  });
+  assert.deepEqual(positions,[[47,34,56],[13,0,22],[47,34,56],[50,0,8],[33,0,58]]);
+};
+
 // Chromium 159 needs --chromium-experimental for Grid Lanes.
 T.gridLaneReversal = async ({page}) => {
   await page.setContent(`<!doctype html><style>

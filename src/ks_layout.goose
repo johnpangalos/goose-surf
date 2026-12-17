@@ -5938,14 +5938,30 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         else {
             let kn: u8 = if def_main { 1 } else if height_prop(es, f.box, X_HEIGHT, ch) < 0.0 && (es.boxes[f.box].anon || height_prop(es, f.box, X_FLEX_BASIS, ch) < 0.0) { 2 } else { 0 };
             es.boxes[f.box].known = kn;
-            lay(es, f.box, f.cross, f.main, ch);
+            let al = item_align(es, b, f.box);
+            let last = al == W_LAST_BASELINE;
+            if (al == W_BASELINE || last) && !margin_auto(es, f.box, X_MARGIN_LEFT) && !margin_auto(es, f.box, X_MARGIN_RIGHT) {
+                // A perpendicular item's own line positions are available
+                // only before its layout is turned back to the parent axes.
+                var line = -1.0;
+                if vertical_context(es, f.box) {
+                    let clamp = es.clamp;
+                    es.clamp = LineClamp {};
+                    let _w, first, final_line = orthogonal_metrics(es, f.box, f.cross, f.main, ch);
+                    es.clamp = clamp;
+                    line = if last { final_line } else { first };
+                } else { lay(es, f.box, f.cross, f.main, ch); }
+                es.fx[k].column_group = true;
+                es.fx[k].column_end = last != grid_reverse(es, f.box, false);
+                es.fx[k].column_line = if line >= 0.0 { line } else { es.boxes[f.box].w * grid_baseline_fraction(es, b, false) };
+            } else { lay(es, f.box, f.cross, f.main, ch); }
         }
     }
     var cross_avail = ch;
     if !row { cross_avail = cw; }
     if row && cross_avail < 0.0 && lines == 1 { let mh = min_content_height(es, b); if mh > 0.0 { cross_avail = -2.0 - mh; } }
     var total_cross = 0.0;
-    for l in lines { total_cross += flex_line_cross(es, b, mark, end, l, row); }
+    for l in lines { total_cross += flex_line_cross(es, b, mark, end, l, row).size; }
     total_cross += xgap * ((lines - 1) as f64);
     var extra = 0.0;
     var stretch_lines = false;
@@ -5974,9 +5990,10 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     var ln: i64 = 0;
     while ln < lines {
         let l = ln;
-        var lc = flex_line_cross(es, b, mark, end, l, row);
+        let metrics = flex_line_cross(es, b, mark, end, l, row);
+        var lc = metrics.size;
         if stretch_lines { if lines == 1 && !wraps { lc = lc + extra; } else { lc += extra / (lines as f64); } }
-        flex_position(es, b, mark, end, l, way, avail, mgap, cpos, lc, ch);
+        flex_position(es, b, mark, end, l, way, avail, mgap, cpos, lc, ch, metrics);
         cpos += lc + xgap + cstep;
         ln += 1;
     }
@@ -6194,7 +6211,10 @@ fn flex_resolve(es: Es&, mark: i64, end: i64, l: i64, avail: f64, gap: f64) -> f
     let _x = fixed;
     return total;
 }
-fn flex_line_cross(es: const Es&, b: i64, mark: i64, end: i64, l: i64, row: bool) -> f64 {
+// Baseline groups at each edge need room on both sides of their shared
+// line. Use the same distances when sizing the line and placing its items.
+struct FlexCross { size: f64, up: f64, dn: f64, up1: f64, dn1: f64 }
+fn flex_line_cross(es: const Es&, b: i64, mark: i64, end: i64, l: i64, row: bool) -> FlexCross {
     var m = 0.0;
     var up = 0.0;
     var dn = 0.0;
@@ -6218,20 +6238,24 @@ fn flex_line_cross(es: const Es&, b: i64, mark: i64, end: i64, l: i64, row: bool
                 dn1 = max(dn1, max(0.0, x.h - b1 + lb_mb(es, x)));
             }
             else { m = max(m, f.cross + lb_mt(es, x) + lb_mb(es, x)); }
+        } else if f.column_group {
+            let before = f.column_line + lb_ml(es, x);
+            let after = x.w - f.column_line + lb_mr(es, x);
+            if f.column_end { up1 = max(up1, before); dn1 = max(dn1, after); }
+            else { up = max(up, before); dn = max(dn, after); }
         } else { m = max(m, f.cross + lb_ml(es, x) + lb_mr(es, x)); }
     }
-    return max(m, max(up + dn, up1 + dn1));
+    return FlexCross { size: max(m, max(up + dn, up1 + dn1)), up: up, dn: dn, up1: up1, dn1: dn1 };
 }
-recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: FlexWay, avail: f64, gap: f64, cpos: f64, lc: f64, ch: f64) {
+recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: FlexWay, avail: f64, gap: f64, cpos: f64, lc: f64, ch: f64, metrics: FlexCross) {
     let st = es.boxes[b].st;
     let row = way.row;
     var n: i64 = 0;
     var used = 0.0;
     var autos: i64 = 0;
-    // how far baselines are from the edges of the line
-    var up = 0.0;
-    var dn = 0.0;
-    var end_dn = 0.0;
+    let up = metrics.up;
+    let dn = metrics.dn;
+    let end_dn = metrics.dn1;
     for k in mark..end {
         let f = es.fx[k];
         if f.line != l { continue; }
@@ -6241,17 +6265,6 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         if row {
             if margin_auto(es, f.box, X_MARGIN_LEFT) { autos += 1; }
             if margin_auto(es, f.box, X_MARGIN_RIGHT) { autos += 1; }
-            let al = item_align(es, b, f.box);
-            let ca = margin_auto(es, f.box, X_MARGIN_TOP) || margin_auto(es, f.box, X_MARGIN_BOTTOM);
-            if !ca && al == W_BASELINE {
-                let b0 = if lb_b0(es, x) >= 0.0 { lb_b0(es, x) } else { x.h + lb_mb(es, x) };
-                up = max(up, lb_mt(es, x) + b0);
-                dn = max(dn, max(0.0, x.h - b0 + lb_mb(es, x)));
-            }
-            if !ca && al == W_LAST_BASELINE {
-                let b1 = if lb_b1(es, x) >= 0.0 { lb_b1(es, x) } else { x.h + lb_mb(es, x) };
-                end_dn = max(end_dn, max(0.0, x.h - b1 + lb_mb(es, x)));
-            }
         }
         else { if margin_auto(es, f.box, X_MARGIN_TOP) { autos += 1; } if margin_auto(es, f.box, X_MARGIN_BOTTOM) { autos += 1; } }
     }
@@ -6338,6 +6351,15 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         else if ca1 { cp += 0.0; }
         else if al == W_CENTER { cp += room / 2.0; }
         else if al == W_FLEX_END || al == W_END || al == W_SELF_END { cp += room; }
+        else if !row && f.column_group && (al == W_BASELINE || al == W_LAST_BASELINE) {
+            // Wrapping reverses the group's anchor without reflecting
+            // the text itself. Convert the physical offset to line order.
+            let left = if f.column_end { metrics.up1 } else { metrics.up };
+            let right = if f.column_end { metrics.dn1 } else { metrics.dn };
+            let anchor = if f.column_end != way.wrap_rev { lc - right } else { left };
+            let offset = anchor - f.column_line;
+            cp = cpos + (if way.flip { lc - offset - size } else { offset });
+        }
         else if row && al == W_BASELINE {
             let b0 = if lb_b0(es, x) >= 0.0 { lb_b0(es, x) } else { size + lb_mb(es, x) };
             if way.flip { cp += dn - max(0.0, size - b0 + lb_mb(es, x)); } else { cp += up - lb_mt(es, x) - b0; }
