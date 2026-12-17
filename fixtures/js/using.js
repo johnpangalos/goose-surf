@@ -201,3 +201,18 @@ T(() => {
   }
   console.log('async4 ' + R(flog));
 })();
+
+// An assignment in the initializer observes the temporal dead zone.
+// A closure made while evaluating the iterable keeps the uninitialized
+// binding even after the per-iteration binding has been initialized.
+T(() => {
+  const log = [];
+  try { using x = (x = null); } catch (e) { log.push(e.name); }
+  let read;
+  for (using x of (read = () => x, [null])) {
+    log.push(x);
+    try { x = null; } catch (e) { log.push(e.name); }
+  }
+  try { read(); } catch (e) { log.push(e.name); }
+  return log;
+});

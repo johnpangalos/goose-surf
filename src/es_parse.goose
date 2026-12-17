@@ -185,6 +185,7 @@ const FN_STRICT: i64 = 2048;
 const FN_FIELD_INIT: i64 = 4096; // synthetic class-field initializer
 const FN_EXPR: i64 = 8192;       // named function expression
 const FN_MODULE: i64 = 16384;    // in_func_flags: the top level of a module
+const FN_STATIC_BLOCK: i64 = 65536; // parser only, reserves await
 const FN_MODULE_BODY: i64 = 32768; // runs a module's statements in the scope around it
 
 struct FnRec {
@@ -1101,7 +1102,7 @@ recursive fn parse_arrow(p: Ps&, es: Es&, pos: i64, flags: i64) -> i64 {
     p.funcs.push(FnRec { flags: flags | FN_ARROW, src_start: pos + p.base });
     let saved = p.in_func_flags;
     // Parameters are parsed in the enclosing context except await/yield rules.
-    p.in_func_flags = (saved & ~(FN_ASYNC | FN_GEN | FN_MODULE)) | (flags & FN_ASYNC);
+    p.in_func_flags = (saved & ~(FN_ASYNC | FN_GEN | FN_MODULE | FN_STATIC_BLOCK)) | (flags & FN_ASYNC);
     let mark = p.stk.len;
     if p.tok.t == T_IDENT {
         p.stk.push(binding_ident(p, es));
@@ -1720,7 +1721,7 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
                 // static block
                 let fi = p.funcs.len;
                 p.funcs.push(FnRec { flags: FN_METHOD, src_start: mpos + p.base });
-                p.in_func_flags = FN_METHOD;
+                p.in_func_flags = FN_METHOD | FN_STATIC_BLOCK;
                 parse_function_body(p, es, fi);
                 p.in_func_flags = saved;
                 p.funcs[fi].src_end = p.prev_end + p.base;
@@ -1949,10 +1950,10 @@ recursive fn parse_var_ex(p: Ps&, es: Es&, kind: i64, pos: i64, in_for: bool) ->
     loop {
         let dpos = p.tok.start;
         let target = if is_using { binding_ident(p, es) } else { parse_binding_target(p, es) };
-        if is_using && p.nodes[target].k == N_IDENT {
+        if is_using && p.nodes[target].k == N_IDENT && p.nodes[target].a >= 0 {
             let nm = p.nodes[target].a;
             if str_eq_ascii(es, nm, "let") { ps_error(p, "let is disallowed as a lexically bound name"); }
-            else if (p.in_func_flags & (FN_ASYNC | FN_MODULE)) != 0 && str_eq_ascii(es, nm, "await") { ps_error(p, "Unexpected reserved word"); }
+            else if (p.in_func_flags & (FN_ASYNC | FN_MODULE | FN_STATIC_BLOCK)) != 0 && str_eq_ascii(es, nm, "await") { ps_error(p, "Unexpected reserved word"); }
         }
         var init: i64 = -1;
         if eat(p, es, P_ASSIGN) { init = parse_assign(p, es); }
@@ -2161,7 +2162,9 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
                 let smark = p.stk.len;
                 let prev_using = p.allow_using;
                 while !is_p(p, P_RBRACE) && !is_kw(p, es, "case") && !is_kw(p, es, "default") && p.tok.t != T_EOF {
-                    p.allow_using = true;
+                    // A case clause cannot own a resource. A nested
+                    // block has its own statement list and disposal scope.
+                    p.allow_using = false;
                     p.stk.push(parse_statement(p, es));
                 }
                 p.allow_using = prev_using;

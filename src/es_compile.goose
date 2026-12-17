@@ -212,7 +212,7 @@ const BK_PSEUDO: i64 = 6;
 const BK_CATCH: i64 = 7;
 const BK_IMPORT: i64 = 8; // the slot holds a module namespace
 
-struct Binding { name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1, next_bind: i64 = -1 }
+struct Binding { resource: bool = false, name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1, next_bind: i64 = -1 }
 struct Scope {
     parent: i64,
     is_fn: bool,
@@ -261,6 +261,7 @@ struct FnCtx {
 root struct Cs {
     result_depth: i64 = -1, // which function context is compiling the script body
     has_template_site: bool = false,
+    has_resources: bool = false,
     hidden: Target[>..] = [],
     jstack: i64[>..] = [],
     scopes: Scope[>..] = [],
@@ -482,6 +483,7 @@ fn scope_find(c: const Cs&, s: i64, name: i64) -> i64 {
 fn declare(c: Cs&, s: i64, name: i64, kind: i64) -> i64 {
     let ex = scope_find(c, s, name);
     if ex >= 0 {
+        if c.binds[ex].resource { cs_error(c, "Identifier has already been declared"); }
         if kind == BK_FUNC && c.binds[ex].kind != BK_PSEUDO { c.binds[ex].kind = BK_FUNC; }
         return ex;
     }
@@ -664,6 +666,28 @@ recursive fn collect_pattern_names(c: Cs&, p: const Ps&, id: i64, s: i64, kind: 
         _ => {},
     }
 }
+// A resource is immutable and starts in the temporal dead zone. Its
+// disposer stack belongs to the scope, but a closure may keep the slot
+// alive after the scope exits.
+fn declare_resource(c: Cs&, s: i64, name: i64) {
+    if scope_find(c, s, name) >= 0 { cs_error(c, "Identifier has already been declared"); return; }
+    let b = declare(c, s, name, BK_CONST);
+    c.binds[b].resource = true;
+    c.has_resources = true;
+}
+fn init_resources(c: Cs&, es: Es&, s: i64) {
+    var b = c.scopes[s].first_bind;
+    var tdz = -1;
+    while b >= 0 {
+        if c.binds[b].resource {
+            if tdz < 0 { tdz = es.consts.len; es.consts.push(PV_TDZ); }
+            emit1(c, OP_CONST, tdz);
+            emit_set_var(c, 0, c.binds[b].slot);
+            emit(c, OP_POP);
+        }
+        b = c.binds[b].next_bind;
+    }
+}
 // Lexical declarations directly in a statement list.
 fn collect_lexical(c: Cs&, p: const Ps&, start: i64, count: i64, s: i64, include_funcs: bool) {
     for i in count {
@@ -671,10 +695,11 @@ fn collect_lexical(c: Cs&, p: const Ps&, start: i64, count: i64, s: i64, include
         let n = p.nodes[st];
         if n.k == N_VAR && n.a != 0 {
             var kind = BK_LET;
-            if n.a == 2 || n.a == 3 || n.a == 4 { kind = BK_CONST; }
+            if n.a == 2 { kind = BK_CONST; }
             for j in n.c {
                 let d = p.lists[n.b + j];
-                collect_pattern_names(c, p, p.nodes[d].a, s, kind);
+                if n.a == 3 || n.a == 4 { declare_resource(c, s, p.nodes[p.nodes[d].a].a); }
+                else { collect_pattern_names(c, p, p.nodes[d].a, s, kind); }
             }
         } else if n.k == N_CLASS_DECL {
             let cn = p.nodes[n.a];
@@ -798,6 +823,9 @@ fn store_plain(c: Cs&, name: i64, init: bool) {
         return;
     }
     if !init && (c.binds[b].kind == BK_CONST || c.binds[b].kind == BK_IMPORT) {
+        // An assignment before initialization must throw ReferenceError
+        // before reporting that a resource is immutable.
+        if c.binds[b].resource { emit3(c, OP_GET_VAR_CHK, hops, slot, name); emit(c, OP_POP); }
         emit1(c, OP_THROW_CONST, name);
         return;
     }
@@ -825,7 +853,7 @@ fn load_plain(c: Cs&, name: i64) {
         return;
     }
     let k = c.binds[b].kind;
-    if k == BK_PSEUDO && name == A_THIS_PSEUDO {
+    if c.binds[b].resource || (k == BK_PSEUDO && name == A_THIS_PSEUDO) {
         emit3(c, OP_GET_VAR_CHK, hops, slot, name);
         return;
     }
@@ -865,7 +893,7 @@ fn direct_local_slot(c: const Cs&, p: const Ps&, id: i64) -> i64 {
         let hops, slot, b = resolve(c, n.a);
         if b < 0 || hops != 0 { return -1; }
         let k = c.binds[b].kind;
-        if k == BK_IMPORT || (k == BK_PSEUDO && n.a == A_THIS_PSEUDO) { return -1; }
+        if c.binds[b].resource || k == BK_IMPORT || (k == BK_PSEUDO && n.a == A_THIS_PSEUDO) { return -1; }
         return slot;
     }
     if n.k == N_THIS {
@@ -1780,7 +1808,8 @@ fn emit_dispose_code(c: Cs&, hops: i64, dslot: i64, is_async: bool, has_err: boo
     emit(c, OP_TRY_POP);
     emit(c, OP_DISPOSE_FINISH);
 }
-fn begin_dispose(c: Cs&, s: i64) {
+fn begin_dispose(c: Cs&, es: Es&, s: i64) {
+    init_resources(c, es, s);
     emit(c, OP_NEW_ARRAY);
     emit_set_var(c, 0, c.scopes[s].disp_slot);
     emit(c, OP_POP);
@@ -1889,7 +1918,7 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
     c.names.push(at);
     c.names.push(s);
     hoist_functions(c, p, es, start, count);
-    if has_u { begin_dispose(c, s); }
+    if has_u { begin_dispose(c, es, s); }
     return true;
 }
 fn leave_block(c: Cs&, pushed: bool) {
@@ -2193,6 +2222,12 @@ recursive fn compile_var(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     for i in n.c {
         let d = p.lists[n.b + i];
         let dn = p.nodes[d];
+        if c.has_resources && n.a == 0 && p.nodes[dn.a].k == N_IDENT {
+            let _h, _sl, b = resolve(c, p.nodes[dn.a].a);
+            if b >= 0 && c.binds[b].resource && c.scopes[c.binds[b].scope].fctx == c.scopes[c.cur_scope].fctx {
+                cs_error(c, "Identifier has already been declared");
+            }
+        }
         if dn.b < 0 {
             if n.a == 0 { continue; } // var x;
             emit(c, OP_UNDEF);
@@ -2582,8 +2617,10 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             if !is_using && !node_captures(p, id) { c.scopes[s].flat_ok = true; }
             for i in in_.c {
                 var kind = BK_LET;
-                if in_.a == 2 || is_using { kind = BK_CONST; }
-                collect_pattern_names(c, p, p.nodes[p.lists[in_.b + i]].a, s, kind);
+                if in_.a == 2 { kind = BK_CONST; }
+                let target = p.nodes[p.lists[in_.b + i]].a;
+                if is_using { declare_resource(c, s, p.nodes[target].a); }
+                else { collect_pattern_names(c, p, target, s, kind); }
             }
             if is_using {
                 let dslot = c.scopes[s].nslots;
@@ -2594,7 +2631,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             emit1(c, OP_PUSH_ENV, 0);
             env_at = c.code.len - 1;
             push_target(c, -1, 4, false);
-            if is_using { begin_dispose(c, s); }
+            if is_using { begin_dispose(c, es, s); }
             pushed = true;
             scoped = true;
         }
@@ -2715,8 +2752,18 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
         decl_kind = p.nodes[left].a;
         if decl_kind != 0 { lexical = true; }
     }
-    // Evaluate the iterable (with TDZ scope for lexical names; skipped).
-    compile_expr(c, p, es, n.b);
+    // The iterable sees the uninitialized name in a separate scope.
+    // Closures created here must never see a later iteration's value.
+    if decl_kind == 3 || decl_kind == 4 {
+        let head = push_scope(c, false, true);
+        let target = p.nodes[p.lists[p.nodes[left].b]].a;
+        declare_resource(c, head, p.nodes[target].a);
+        emit1(c, OP_PUSH_ENV, c.scopes[head].nslots);
+        init_resources(c, es, head);
+        compile_expr(c, p, es, n.b);
+        emit(c, OP_POP_ENV);
+        pop_scope(c);
+    } else { compile_expr(c, p, es, n.b); }
     if is_of {
         if is_await { emit(c, OP_GET_ASYNC_ITER); } else { emit(c, OP_GET_ITER); }
     } else { emit(c, OP_FOR_IN); }
@@ -2764,7 +2811,9 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
             scoped = true;
         } else {
             let s = push_scope(c, false, true);
-            collect_pattern_names(c, p, p.nodes[p.lists[ln.b]].a, s, bk);
+            let target = p.nodes[p.lists[ln.b]].a;
+            if is_using { declare_resource(c, s, p.nodes[target].a); }
+            else { collect_pattern_names(c, p, target, s, bk); }
             if is_using {
                 let dslot = c.scopes[s].nslots;
                 c.scopes[s].nslots += 1;
@@ -2879,7 +2928,7 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
             let cn = p.nodes[p.lists[n.b + i]];
             hoist_functions(c, p, es, cn.b, cn.c);
         }
-        if has_u { begin_dispose(c, s); }
+        if has_u { begin_dispose(c, es, s); }
     } else {
         push_scope(c, false, false);
         for i in n.c {
@@ -3216,7 +3265,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
             c.scopes[s].nslots += 1;
             c.scopes[s].disp_slot = dslot;
             c.scopes[s].disp_async = async_u;
-            begin_dispose(c, s);
+            begin_dispose(c, es, s);
         }
         compile_block_list(c, p, es, fr.body, fr.nbody);
         if has_u { end_dispose(c, s); }
@@ -3564,6 +3613,7 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     }
     for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], s); }
     collect_lexical(c, p, fr.body, fr.nbody, s, true);
+    init_resources(c, es, s);
     hoist_functions(c, p, es, fr.body, fr.nbody);
     emit(c, OP_NEW_ARRAY);
     let body = compile_function(c, p, es, p.funcs.len - 1);

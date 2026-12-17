@@ -832,6 +832,28 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
                          params={'expression':expression, 'returnByValue':True})
         return reply['value']
 
+    # Disposing resources on abrupt exits must release the registration
+    # and its receiver. Keep weak references across a collection to check.
+    assert weak_eval("""
+      window.disposed = 0;
+      window.dropped = [];
+      (() => {
+        function acquire(fail) {
+          using item = { [Symbol.dispose]() { ++disposed; } };
+          dropped.push(new WeakRef(item));
+          if (fail) throw 1;
+          return 2;
+        }
+        let sum = 0;
+        for (let i = 0; i < 128; ++i) {
+          try { sum += acquire(i % 2); } catch (e) { sum += e; }
+        }
+        return [sum, disposed, dropped.length];
+      })()
+    """) == [192, 128, 128]
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+    assert weak_eval('dropped.every(ref => ref.deref() === undefined)')
+
     # Keep one raw value while dropping the other. The survivor must still
     # serialize the original digits after the text arena is compacted.
     weak_eval("""
