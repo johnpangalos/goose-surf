@@ -1068,6 +1068,8 @@ const get = (el, name, pe, plain) => {
     }
     if (!pe) {
       if (d === 'ruby-base' && blockified) return 'block';
+      // The cascade can change the outer display inside a ruby.
+      if (d === 'block ruby' || d === 'flow-root list-item') return $.style(el, p, pe);
       if (d && (d.includes(' ') || d === 'run-in' || d === 'grid-lanes' || d === 'inline-grid-lanes')) {
         if (blockified) {
           if (d === 'inline-grid-lanes' || d === 'inline grid-lanes') return 'grid-lanes';

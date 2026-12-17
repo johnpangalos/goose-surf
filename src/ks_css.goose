@@ -1540,7 +1540,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
 fn css_display_ok(es: const Es&, t: VTok) -> bool {
     if t.t != VT_IDENT { return false; }
     let s = t.s;
-    return s == W_NONE || s == W_RUBY || s == W_RUBY_TEXT || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_GRID_LANES || s == W_INLINE_GRID_LANES || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT || s == W_WEBKIT_BOX || s == W_INLINE_WEBKIT_BOX || str_eq_ascii(es, s, "ruby-base") || str_eq_ascii(es, s, "ruby-base-container") || str_eq_ascii(es, s, "ruby-text-container") || str_eq_ascii(es, s, "run-in");
+    return s == W_NONE || s == W_RUBY || s == W_RUBY_TEXT || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_GRID_LANES || s == W_INLINE_GRID_LANES || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT || s == W_WEBKIT_BOX || s == W_INLINE_WEBKIT_BOX || s == W_RUBY_BASE || s == W_RUBY_BASE_CONTAINER || s == W_RUBY_TEXT_CONTAINER || str_eq_ascii(es, s, "run-in");
 }
 // CSS keeps the authored spelling in the declaration but computes both
 // flex-* and flow-* to flow-relative alignment, including reversed axes.
@@ -8856,6 +8856,7 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         style_blockify(es, st);
     }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
+    es.styles[st].ruby_flow = false;
     if es.styles[st].parent < 0 {
         style_blockify(es, st);
         if s_kw(es, st, X_DISPLAY) == W_CONTENTS { es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK); }
@@ -8871,9 +8872,20 @@ fn style_fix(es: Es&, st: i64, n: i64) {
             es.cvals[at + X_WRITING_MODE].s != s_kw(es, up, X_WRITING_MODE) {
             es.cvals[at + X_DISPLAY] = cv_kw(W_INLINE_BLOCK);
         }
+        // A ruby formatting context inlinifies in-flow children. Continue
+        // through ordinary inlines, but stop at independent formatting
+        // contexts, including blocks converted to inline-blocks here.
+        if es.styles[up].ruby_flow && pos != W_ABSOLUTE && pos != W_FIXED && s_kw(es, st, X_FLOAT) == W_NONE {
+            let d = s_kw(es, st, X_DISPLAY);
+            let to = inline_display(d);
+            if to != d { es.cvals[at + X_DISPLAY] = cv_kw(to); }
+            es.styles[st].ruby_flow = to == W_INLINE || to == W_INLINE_LIST;
+        }
     }
     // the flexible boxes of old, as those of today
     let disp = s_kw(es, st, X_DISPLAY);
+    if disp == W_RUBY || disp == W_BLOCK_RUBY || disp == W_RUBY_BASE || disp == W_RUBY_TEXT ||
+       disp == W_RUBY_BASE_CONTAINER || disp == W_RUBY_TEXT_CONTAINER { es.styles[st].ruby_flow = true; }
     if disp == W_WEBKIT_BOX || disp == W_INLINE_WEBKIT_BOX {
         let bdir = s_kw(es, st, X_BOX_DIRECTION);
         let back = bdir >= 0 && str_eq_ascii(es, bdir, "reverse");
@@ -8912,10 +8924,22 @@ fn line_clamp(es: Es&, st: i64) -> i64 {
     if sv(es, st, X_MAX_LINES).k != CV_NUM { return -1; }
     return min(s_num(es, st, X_MAX_LINES, 0.0), 1.0e9) as! i64;
 }
+fn inline_display(d: i64) -> i64 {
+    if d == W_BLOCK || d == W_FLOW_ROOT { return W_INLINE_BLOCK; }
+    if d == W_FLEX { return W_INLINE_FLEX; }
+    if d == W_GRID { return W_INLINE_GRID; }
+    if d == W_GRID_LANES { return W_INLINE_GRID_LANES; }
+    if d == W_TABLE { return W_INLINE_TABLE; }
+    if d == W_BLOCK_RUBY { return W_RUBY; }
+    if d == W_LIST_ITEM { return W_INLINE_LIST; }
+    if d == W_ROOT_LIST { return W_INLINE_ROOT_LIST; }
+    return d;
+}
 fn style_blockify(es: Es&, st: i64) {
     let d = s_kw(es, st, X_DISPLAY);
     var to = d;
-    if d == W_INLINE || d == W_RUBY || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION || d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP || d == W_TABLE_COLUMN || d == W_TABLE_COLUMN_GROUP { to = W_BLOCK; }
+    if d == W_INLINE || d == W_RUBY_BASE || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION || d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP || d == W_TABLE_COLUMN || d == W_TABLE_COLUMN_GROUP { to = W_BLOCK; }
+    else if d == W_RUBY { to = W_BLOCK_RUBY; }
     else if d == W_INLINE_LIST { to = W_LIST_ITEM; }
     else if d == W_INLINE_ROOT_LIST { to = W_ROOT_LIST; }
     else if d == W_INLINE_FLEX { to = W_FLEX; }

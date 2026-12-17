@@ -745,10 +745,11 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     var k = BX_BLOCK;
     var inl = false;
     if d == W_INLINE || d == W_INLINE_LIST { k = BX_INLINE; inl = true; }
+    else if d == W_BLOCK_RUBY { lay_has_ruby = true; }
     else if d == W_RUBY { k = BX_INLINE; inl = true; lay_has_ruby = true; }
     else if d == W_RUBY_TEXT { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) && !ruby_rtc(es, es.boxes[b].parent) { k = BX_INLINE; } }
-    else if str_eq_ascii(es, d, "ruby-text-container") { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) { k = BX_INLINE; } }
-    else if str_eq_ascii(es, d, "ruby-base") { k = BX_INLINE; inl = true; lay_has_ruby = true; }
+    else if d == W_RUBY_TEXT_CONTAINER { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) { k = BX_INLINE; } }
+    else if d == W_RUBY_BASE || d == W_RUBY_BASE_CONTAINER { k = BX_INLINE; inl = true; lay_has_ruby = true; }
     else if d == W_INLINE_BLOCK || d == W_INLINE_ROOT_LIST { inl = true; }
     else if d == W_FLEX { k = BX_FLEX; }
     else if d == W_INLINE_FLEX { k = BX_FLEX; inl = true; }
@@ -774,13 +775,9 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
         let p = es.boxes[b].parent;
         if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { es.boxes[b].out = 0; }
     }
-    // In-flow blocks inside a ruby base keep their inner layout and
-    // participate as atoms instead of splitting the ruby. Internal
-    // table parts get a wrapper in wrap_parts, except on replaced controls.
-    // Floats and positioned children stay outside the inline flow.
-    if lay_has_ruby && !inl && es.boxes[b].out == 0 &&
-       (d == W_BLOCK || d == W_FLOW_ROOT || k == BX_FLEX || k == BX_GRID ||
-        k == BX_TABLE || k == BX_ROW || k == BX_GROUP || d == W_TABLE_CELL) &&
+    // Internal table parts keep their display. wrap_parts supplies
+    // the anonymous inline table around adjacent rows or cells.
+    if lay_has_ruby && es.boxes[b].out == 0 && (k == BX_ROW || k == BX_GROUP || d == W_TABLE_CELL) &&
        inside_ruby_base(es, es.boxes[b].parent) { es.boxes[b].inl = true; }
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
@@ -1157,6 +1154,10 @@ fn split_edges(es: const Es&, b: i64) -> bool, bool {
 // Settle what kind of content a finished box has, wrapping stray children.
 fn box_fixup(es: Es&, b: i64) {
     let k = es.boxes[b].kind;
+    if lay_has_ruby && (k == BX_BLOCK || k == BX_INLINE) {
+        if k == BX_BLOCK && ruby_in(es, b) { ruby_fixup(es, b, false); }
+        else if !ruby_in(es, b) && !ruby_rtc(es, b) { ruby_fixup(es, b, true); }
+    }
     if k == BX_BLOCK && !es.any_letter && dict_or(es.rule_pes, atom(es, "first-line"), 0) == 0 {
         var any_tbl = false;
         var blk = false;
@@ -1195,7 +1196,7 @@ fn box_fixup(es: Es&, b: i64) {
             es.boxes[b].inl = false;
             box_fixup_block(es, b);
         }
-        else if lay_has_ruby && ruby_in(es, b) { ruby_fixup(es, b); }
+        else if lay_has_ruby && ruby_in(es, b) { ruby_fixup(es, b, false); }
         return;
     }
     if k == BX_BLOCK {
@@ -5231,7 +5232,8 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
     let kind = es.boxes[b].kind;
     let b1 = bx_b1(es, b);
     var up = full;
-    let scrolls = (fl & LF_OVF_VISIBLE) == 0 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE;
+    // A ruby column borrows its parent's style, not its overflow clip.
+    let scrolls = (fl & LF_OVF_VISIBLE) == 0 && es.boxes[b].ruby != 1 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE;
     if b1 >= 0.0 && (!scrolls || kind == BX_REPL) { up = mt + b1; if kind == BX_FLEX || kind == BX_TABLE || kind == BX_GRID { up = mt + bx_b0(es, b); } }
     if es.axis_box >= 0 {
         // A sideways line uses the alphabetic baseline. Without one,

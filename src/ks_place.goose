@@ -3898,7 +3898,7 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
             if brk > 0 { inner_block(t, brk); }
             return;
         }
-        let is_ruby = disp == W_RUBY || disp == W_RUBY_TEXT || str_eq_ascii(es, disp, "ruby-base") || str_eq_ascii(es, disp, "ruby-base-container") || str_eq_ascii(es, disp, "ruby-text-container");
+        let is_ruby = disp == W_RUBY || disp == W_RUBY_TEXT || disp == W_RUBY_BASE || disp == W_RUBY_BASE_CONTAINER || disp == W_RUBY_TEXT_CONTAINER;
         if brk == 0 && !is_ruby && disp != W_INLINE && disp != W_INLINE_BLOCK && disp != W_CONTENTS && disp != W_TABLE_CELL && disp != W_INLINE_FLEX && disp != W_INLINE_GRID && disp != W_INLINE_TABLE && disp != W_TABLE_ROW && disp != W_TABLE_ROW_GROUP && disp != W_TABLE_HEADER_GROUP && disp != W_TABLE_FOOTER_GROUP { brk = 1; }
         if disp == W_TABLE_CELL && has_prev_cell(es, n) { inner_flush(es, t); es.units.push(9); t.space = false; }
         if disp == W_TABLE_ROW {

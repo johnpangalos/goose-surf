@@ -194,7 +194,8 @@ try {
   assert.match(chrome.version(), /^159\.0\.8154\.6$/);
   const rows = [allRuby
     ? ['path','relation','gooseVsRefPx','chromiumVsRefPx','gooseVsChromiumPx',
-      'gooseRefVsChromiumRefPx','gooseVsChromiumBoxes']
+      'gooseRefVsChromiumRefPx','gooseVsChromiumBoxes',
+      'exactGooseVsRef','exactChromiumVsRef','exactGooseVsChromium','exactGooseRefVsChromiumRef']
     : ruby
     ? ['path','gooseVsRefPx','chromiumVsRefPx','gooseVsChromiumPx',
       'gooseVsChromiumRects','gooseVsChromiumInlinePositionsAndSizes']
@@ -213,7 +214,10 @@ try {
     const chromeDiff = pixels(b, br).count;
     const direct = pixels(a, b).count;
     if (allRuby) {
-      rows.push([test, relation, diff.count, chromeDiff, direct, pixels(ar, br).count, matches(a.boxes, b.boxes)]);
+      // Keep the WPT tolerance counts above separate from byte equality
+      // of the decoded RGB data. A one-level change matters for the latter.
+      rows.push([test, relation, diff.count, chromeDiff, direct, pixels(ar, br).count, matches(a.boxes, b.boxes),
+        a.rgb.equals(ar.rgb), b.rgb.equals(br.rgb), a.rgb.equals(b.rgb), ar.rgb.equals(br.rgb)]);
       continue;
     }
     if (ruby) {

@@ -2,7 +2,11 @@
 import ks_columns;
 
 // Is a box what ruby is in?
-fn ruby_in(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind == BX_INLINE && es.boxes[b].st >= 0 && s_kw(es, es.boxes[b].st, X_DISPLAY) == W_RUBY; }
+fn ruby_in(es: const Es&, b: i64) -> bool {
+    if b < 0 || es.boxes[b].anon || es.boxes[b].st < 0 || es.boxes[b].kind == BX_TEXT { return false; }
+    let d = s_kw(es, es.boxes[b].st, X_DISPLAY);
+    return d == W_RUBY || d == W_BLOCK_RUBY;
+}
 // A ruby base is an inline formatting context. Inlinification
 // continues through ordinary inline descendants but stops at an atom.
 fn inside_ruby_base(es: const Es&, parent: i64) -> bool {
@@ -13,11 +17,11 @@ fn inside_ruby_base(es: const Es&, parent: i64) -> bool {
     }
     return false;
 }
-fn ruby_rtc(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && es.boxes[b].st >= 0 && str_eq_ascii(es, s_kw(es, es.boxes[b].st, X_DISPLAY), "ruby-text-container"); }
+fn ruby_rtc(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && es.boxes[b].st >= 0 && s_kw(es, es.boxes[b].st, X_DISPLAY) == W_RUBY_TEXT_CONTAINER; }
 fn ruby_text(es: const Es&, c: i64) -> bool {
     if es.boxes[c].anon || es.boxes[c].kind == BX_TEXT || es.boxes[c].out != 0 { return false; }
     let d = s_kw(es, es.boxes[c].st, X_DISPLAY);
-    return d == W_RUBY_TEXT || str_eq_ascii(es, d, "ruby-text-container");
+    return d == W_RUBY_TEXT || d == W_RUBY_TEXT_CONTAINER;
 }
 // A tab in a ruby base uses the outer line's stops. Independent
 // formatting contexts (including annotations) start their own stops.
@@ -82,52 +86,121 @@ fn ruby_tab_position(es: Es&, cursor: RubyCursor&, mark: i64, cw: f64) -> f64 {
     cursor.start = es.items.len;
     return cursor.x;
 }
-// Every text over a base, with the base, is a box of its own in the line.
-fn ruby_fixup(es: Es&, b: i64) {
-    var any = false;
-    var c = es.boxes[b].first;
-    while c >= 0 { if ruby_text(es, c) { any = true; } c = es.boxes[c].next; }
-    if !any { return; }
+fn ruby_base_part(es: const Es&, c: i64) -> bool {
+    let x = es.boxes[c];
+    if x.anon || x.kind != BX_INLINE || x.st < 0 || x.out != 0 { return false; }
+    let d = s_kw(es, x.st, X_DISPLAY);
+    return d == W_RUBY_BASE || d == W_RUBY_BASE_CONTAINER;
+}
+// A plain-text annotation repeating its base is automatically collapsed.
+// Compare box spans so edits are reflected without changing the DOM.
+fn ruby_repeat(es: const Es&, base: i64, t: i64) -> bool {
+    var a = es.boxes[base].first;
+    while a >= 0 && blank_text(es, a) { a = es.boxes[a].next; }
+    if a < 0 || es.boxes[a].next >= 0 { return false; }
+    if ruby_base_part(es, a) { a = es.boxes[a].first; }
+    let z = es.boxes[t].first;
+    if a < 0 || z < 0 || es.boxes[a].next >= 0 || es.boxes[z].next >= 0 ||
+        es.boxes[a].kind != BX_TEXT || es.boxes[z].kind != BX_TEXT { return false; }
+    let x = box_span(es, a);
+    let y = box_span(es, z);
+    if x.len != y.len { return false; }
+    for i in x.len { if es.units[x.start + i] != es.units[y.start + i] { return false; } }
+    return true;
+}
+fn ruby_column(es: Es&, b: i64, first: i32, stop: i32) -> i64 {
     let st = es.boxes[b].st;
+    let col = box_new(es, b, -1, st, BX_BLOCK);
+    es.boxes[col].anon = true;
+    es.boxes[col].inl = true;
+    es.boxes[col].ruby = 1;
+    let base = box_new(es, col, -1, st, BX_BLOCK);
+    es.boxes[base].anon = true;
+    es.boxes[base].ifc = true;
+    es.boxes[base].ruby = 2;
+    var c = first;
+    while c != stop { let n = es.boxes[c].next; box_append(es, base, c); c = n; }
+    if ruby_has_tab(es, base) { es.b_ext[bx_ext_at(es, base)].ruby_tabs = true; }
+    return col;
+}
+fn ruby_annotate(es: Es&, col: i64, t: i64, implicit: bool) {
+    let base = es.boxes[col].first;
+    if es.boxes[t].kind == BX_INLINE {
+        es.boxes[t].kind = BX_BLOCK as u8;
+        es.boxes[t].ifc = true;
+    }
+    if !ruby_rtc(es, t) && (s_kw(es, es.boxes[t].st, X_VISIBILITY) == W_COLLAPSE || ruby_repeat(es, base, t)) {
+        es.boxes[t].first = -1;
+        es.boxes[t].last = -1;
+    }
+    // A standalone base container followed by a bare annotation
+    // generates a matching anonymous text container around that level.
+    let first = es.boxes[base].first;
+    if implicit && first >= 0 && s_kw(es, es.boxes[first].st, X_DISPLAY) == W_RUBY_BASE_CONTAINER && !ruby_rtc(es, t) {
+        let rtc = box_new(es, col, -1, es.boxes[col].st, BX_BLOCK);
+        es.boxes[rtc].anon = true;
+        es.boxes[rtc].ifc = true;
+        es.boxes[rtc].ruby = 3;
+        box_append(es, rtc, t);
+    } else {
+        es.boxes[t].inl = false;
+        es.boxes[t].ruby = 3;
+        box_append(es, col, t);
+    }
+}
+// Pair an explicit run of bases with the following run of annotations.
+// Walk each list once. Remaining unannotated bases stay in normal flow.
+fn ruby_fixup(es: Es&, b: i64, implicit: bool) {
+    var c = es.boxes[b].first;
+    while c >= 0 && !ruby_text(es, c) { c = es.boxes[c].next; }
+    if c < 0 { return; }
     c = es.boxes[b].first;
     es.boxes[b].first = -1;
     es.boxes[b].last = -1;
     while c >= 0 {
-        // a base runs up to its text (or ruby text containers)
         var t = c;
+        if !implicit { while t >= 0 && blank_text(es, t) { t = es.boxes[t].next; } }
+        if t >= 0 && ruby_base_part(es, t) {
+            let start = t;
+            while t >= 0 && ruby_base_part(es, t) { t = es.boxes[t].next; }
+            let end = t;
+            while t >= 0 && blank_text(es, t) { t = es.boxes[t].next; }
+            if t >= 0 && ruby_text(es, t) && !ruby_rtc(es, t) {
+                c = start;
+                while c != end {
+                    let nx = es.boxes[c].next;
+                    if t >= 0 && ruby_text(es, t) && !ruby_rtc(es, t) {
+                        let after = es.boxes[t].next;
+                        ruby_annotate(es, ruby_column(es, b, c, nx), t, implicit);
+                        t = after;
+                    } else { box_append(es, b, c); }
+                    c = nx;
+                }
+                c = t;
+                continue;
+            }
+        }
+        if implicit {
+            if c == t { t = es.boxes[c].next; }
+            while c != t { let n = es.boxes[c].next; box_append(es, b, c); c = n; }
+            continue;
+        }
         while t >= 0 && !ruby_text(es, t) { t = es.boxes[t].next; }
         if t < 0 {
-            while c >= 0 { let n = es.boxes[c].next; es.boxes[c].next = -1; box_append(es, b, c); c = n; }
+            while c >= 0 { let n = es.boxes[c].next; box_append(es, b, c); c = n; }
             return;
         }
-        let col = box_new(es, b, -1, st, BX_BLOCK);
-        es.boxes[col].anon = true;
-        es.boxes[col].inl = true;
-        es.boxes[col].ruby = 1;
-        let base = box_new(es, col, -1, st, BX_BLOCK);
-        es.boxes[base].anon = true;
-        es.boxes[base].ifc = true;
-        es.boxes[base].ruby = 2;
-        while c != t { let n = es.boxes[c].next; es.boxes[c].next = -1; box_append(es, base, c); c = n; }
-        if ruby_has_tab(es, base) { es.b_ext[bx_ext_at(es, base)].ruby_tabs = true; }
-        // Group consecutive <rtc> annotation levels onto the same base; single <rt> pairs 1:1.
+        let col = ruby_column(es, b, c, t);
+        c = t;
         if ruby_rtc(es, t) {
             while c >= 0 && (ruby_rtc(es, c) || blank_text(es, c)) {
                 let n = es.boxes[c].next;
-                es.boxes[c].next = -1;
-                if ruby_rtc(es, c) {
-                    es.boxes[c].inl = false;
-                    es.boxes[c].ruby = 3;
-                    box_append(es, col, c);
-                }
+                if ruby_rtc(es, c) { ruby_annotate(es, col, c, false); }
                 c = n;
             }
         } else {
             c = es.boxes[t].next;
-            es.boxes[t].next = -1;
-            es.boxes[t].inl = false;
-            es.boxes[t].ruby = 3;
-            box_append(es, col, t);
+            ruby_annotate(es, col, t, false);
         }
     }
 }
@@ -198,19 +271,56 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     else if is_rtl(es, b) { at = w - bw; }
     es.boxes[base].x = at;
     es.boxes[base].y = 0.0;
-    let st = es.boxes[b].st;
-    let face = style_face(es, st);
-    let fs = s_fs(es, st);
-    let asc = face_asc(es, face, fs);
-    // A vertical ruby uses central baselines. Over is on the right,
-    // which is the end of the block axis in vertical-lr.
-    let central = ruby_central(es, b);
-    let up = if central { fs / 2.0 } else { fs * es.faces[face].em };
-    let down = fs - up;
-    // the em of one ends where that of the other starts
+    var t = es.boxes[base].next;
+    while t >= 0 {
+        box_edges(es, t, w);
+        lay(es, t, max(0.0, w - bx_ml(es, t) - bx_mr(es, t)), -1.0, -1.0);
+        t = es.boxes[t].next;
+    }
     var first = bx_b0(es, base);
     var last = bx_b1(es, base);
-    if first < 0.0 { first = asc; last = asc; }
+    if first < 0.0 {
+        let st = es.boxes[b].st;
+        first = face_asc(es, style_face(es, st), s_fs(es, st));
+        last = first;
+    }
+    bx_set_b0(es, b, first);
+    bx_set_b1(es, b, last);
+    let _l = lo;
+    return es.boxes[base].h;
+}
+// Consecutive columns on the same line share the extent of the base
+// level. A larger <rb> pushes the annotations above its neighbours up
+// as well. Stop at a line break or another ruby formatting context.
+fn ruby_level(es: Es&, i: i64, end: i64, b: i64, central: bool) -> i64, f64, f64 {
+    let st = es.boxes[b].st;
+    let fs = s_fs(es, st);
+    let f = style_face(es, st);
+    var up = if central { fs / 2.0 } else { fs * es.faces[f].em };
+    var down = fs - up;
+    var j = i;
+    while j < end {
+        let it = es.items[j];
+        if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 || es.boxes[it.box].parent != es.boxes[b].parent { break; }
+        let base = es.boxes[it.box].first;
+        let part = es.boxes[base].first;
+        if part >= 0 && ruby_base_part(es, part) {
+            let bst = es.boxes[part].st;
+            let size = s_fs(es, bst);
+            let bf = style_face(es, bst);
+            let above = if central { size / 2.0 } else { size * es.faces[bf].em };
+            up = max(up, above);
+            down = max(down, size - above);
+        }
+        j += 1;
+    }
+    return j, up, down;
+}
+// Position the annotations after line breaking, once the level is known.
+fn ruby_position(es: Es&, b: i64, central: bool, up: f64, down: f64) {
+    let base = es.boxes[b].first;
+    let first = bx_b0(es, b);
+    let last = bx_b1(es, b);
     let ba = ruby_empty_atom(es, base);
     var over_top = first - (if central { up } else { ceil(up) });
     var under_bot = last + down;
@@ -218,8 +328,6 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     var idx: i64 = 0;
     var t = es.boxes[base].next;
     while t >= 0 {
-        box_edges(es, t, w);
-        lay(es, t, max(0.0, w - bx_ml(es, t) - bx_mr(es, t)), -1.0, -1.0);
         let under = ruby_side(es, b, t, idx, prev_under);
         prev_under = under;
         let tst = es.boxes[t].st;
@@ -254,10 +362,6 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
         idx += 1;
         t = es.boxes[t].next;
     }
-    bx_set_b0(es, b, first);
-    bx_set_b1(es, b, last);
-    let _l = lo;
-    return es.boxes[base].h;
 }
 fn ruby_under(es: Es&, b: i64) -> bool {
     return ruby_side(es, b, es.boxes[b].last, 0, false);
@@ -385,6 +489,9 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
     var sstack: f64[32] = [0.0; 32];
     var sd: i64 = 0;
     var shift = 0.0;
+    var level_end = p;
+    var above = 0.0;
+    var below = 0.0;
     for i in p..e {
         let it = es.items[i];
         if it.k == IT_OPEN {
@@ -431,9 +538,16 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
             continue;
         }
         let x = es.boxes[it.box];
-        let t = es.boxes[x.last];
         let ty = a + shift - up;
         let central = ruby_central(es, it.box);
+        if i >= level_end {
+            let next, rise, fall = ruby_level(es, i, e, it.box, central);
+            level_end = next;
+            above = rise;
+            below = fall;
+        }
+        ruby_position(es, it.box, central, above, below);
+        let t = es.boxes[x.last];
         let ta = ruby_empty_atom(es, x.last);
         if ruby_empty_atom(es, x.first) >= 0 && ta >= 0 {
             let r = es.boxes[ta];
@@ -448,11 +562,8 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
         if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup); }
         else { under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup); }
-        let bf = style_face(es, x.st);
-        let bfs = s_fs(es, x.st);
-        let bup = if central { bfs / 2.0 } else { bfs * es.faces[bf].em };
-        top_b = min(top_b, ty + lb_b0(es, x) - bup);
-        bot_b = max(bot_b, ty + lb_b1(es, x) + bfs - bup);
+        top_b = min(top_b, ty + lb_b0(es, x) - above);
+        bot_b = max(bot_b, ty + lb_b1(es, x) + below);
     }
     return over, under, top_b, bot_b;
 }
