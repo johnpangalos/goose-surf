@@ -2643,6 +2643,63 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Text advances across inline boundaries
+
+At [`2a8b8ee`](https://github.com/mewhhaha/goose-surf/commit/2a8b8ee), all **1,209 rectangles**
+in 27 new [inline comparisons](../test-engine-inline-metrics.mjs)
+matched Chromium 159. At `20e0f78`, 535 differed across 23 cases. The
+checks include the width of the containing line and the positions and
+sizes of individual spans. They cover unstyled boundaries and changes
+in color, family, weight, style and size.
+
+Goose rounded the edges of each span but carried fractions smaller than
+1/64px into the width of the next one. It now measures inline boxes in
+whole layout units at text boundaries. Glyphs keep their fractional
+positions across spans. An empty wrapper around a table contributes
+no extra text advance. Rounding the glyph positions too caused eight
+table and four list regressions in the screen suite. The final change
+preserved all twelve passes.
+
+The [sizing comparison](grid-lanes-sizing.tsv) shows how the same
+change affects 292 pairs captured with experimental Chromium 159.
+
+| Exact geometry matches | `20e0f78` | `2a8b8ee` |
+| --- | ---: | ---: |
+| Test pages | 220 | 246 |
+| Reference pages | 236 | 265 |
+
+The “no red” instruction now matches in all 29 pairs identified
+[below](#subpixel-differences). The next difference is visible in three
+of those tests. Two return a fragment size of `100.00000000000001`
+where Chromium reports `100`. In `row-line-names-015.html`, Goose
+gives the subgrid a height of 0px and Chromium gives it 100px.
+The test still paints the expected green square. These remain visible
+under [#37](https://github.com/mewhhaha/goose-surf/issues/37).
+
+A separate probe with generic `monospace` still differed in 34 span
+measurements. The pinned Chromium shell picked Noto Sans Mono here.
+Goose defaults to Liberation Mono. With 50 letters at 16px, the span
+measured 480.015625px in Chromium and 480.078125px in Goose. Explicitly
+selecting Liberation Mono gave 480.078125px in both. The new direct
+checks name that font. The WPT runs use the default configuration.
+
+Both hosts retained all 1,342 passes in the 1,367-file inline, text and
+Flexbox check. The [24 original #45 files](first-line-rechecks.tsv) all
+passed on both hosts. The broader [wrapping](text-layout.tsv) and
+[alignment](text-alignment.tsv) groups still leave 23 of 859 files open
+in [#45](https://github.com/mewhhaha/goose-surf/issues/45).
+Grid Lanes held at 988/1,054, Grid at 718/729 and native columns at
+393/526. All 41 layout suites and 618 retained frames passed. Both
+hosts passed 356 feature checks. Print kept 15 exact pairs and one expected
+difference, 70/70 CSS Break, 177/180 CSS Page and 19/19 content checks.
+All 458 PDFs passed structural checks.
+
+The Node screen run passed **2,765/2,808**, down one. Only the
+[canvas font cache test](../ROADMAP.md#canvas-text-and-the-font-cache)
+changed. The single-worker check reproduced a cold failure and a warm
+pass on native, Node and Chromium 159. The first-attempt failure stays
+in the screen total.
+
 ### Grid Lanes repeat counts and line names
 
 At [`20e0f78`](https://github.com/mewhhaha/goose-surf/commit/20e0f78), both hosts

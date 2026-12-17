@@ -25,6 +25,10 @@ configuration treats Grid Lanes as block layout.
 remaining files, including 54 that pass in experimental Chromium.
 The [sizing comparison](docs/issue-review.md#subpixel-differences)
 shows exact geometry matches rising from 208 to 220 of 292 test pages.
+At `2a8b8ee`, [inline text placement](docs/issue-review.md#text-advances-across-inline-boundaries)
+raised that count to 246 without changing the Grid Lanes WPT total.
+All 1,209 rectangles in the new text comparisons matched Chromium
+with the same fonts.
 A [separate comparison](docs/issue-review.md#checking-both-sides-of-a-reference-test)
 found 18 pairs where each browser matched its own reference but
 the browsers placed or sized boxes differently.
@@ -3804,8 +3808,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `20e0f78` the scripted 500-row page took **24.51 ms** and
-**24.84 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **19 of 24 local tasks** and used the least
+At `2a8b8ee` the scripted 500-row page took **14.18 ms** and
+**24.88 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
 memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -4231,13 +4235,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `20e0f78` was measured on 2026-12-17.
+Goose Surf `2a8b8ee` was measured on 2026-12-17.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 20.8 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 5.9 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 178 | 58.59 | 25.04 ms | 6.86 ms | 30.17 MiB |
+| Goose Surf | 179 | 60.04 | 18.02 ms | 3.98 ms | 29.92 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4273,15 +4277,15 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `20e0f78` includes the engine, native host,
+for each browser. Goose Surf `2a8b8ee` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.92 | 280.23 | 272.49 |
-| With libraries linked to the executables | 33.05 | 298.49 | 275.45 |
+| Browser runtime | 13.93 | 280.23 | 272.49 |
+| With libraries linked to the executables | 33.06 | 298.49 | 275.45 |
 | With service libraries too | 104.54 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
