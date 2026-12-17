@@ -1328,12 +1328,12 @@ node test/playwright-features.mjs imageSetCandidates imageSourceReplacement impo
 
 The wider [CSS URL selection](css-url-checks.tsv) covers 68
 files, including URL modifiers, font loads and cross-origin requests.
-Native passed 31 before the import fix and 31 afterwards.
+Native passed 31 before the import fix and 31 at `8fa4b22`.
 Node passed 31 and Chromium passed 67.
-The two URL selections overlap. All 37 failures are outside Kitesurf’s
+The two URL selections overlap. All 37 initial failures were outside Kitesurf’s
 pinned list. They include 22 referrer policy tests, 11 cross-origin tests
-and four integrity tests. Chromium passes 36 of those 37. These block
-closure of [#54](https://github.com/mewhhaha/goose-surf/issues/54) and
+and four integrity tests. Chromium passes 36 of those 37. The six remaining
+cases below still block closure of [#54](https://github.com/mewhhaha/goose-surf/issues/54) and
 overlap [#27](https://github.com/mewhhaha/goose-surf/issues/27) and
 [#31](https://github.com/mewhhaha/goose-surf/issues/31).
 
@@ -1348,6 +1348,77 @@ All 418 standalone JS results matched Node. The GC checks, 28 layout
 suites and 618 retained frames passed. Print matched 15 references
 and distinguished the expected mismatch. Page rules passed 177 of
 180 comparisons, all 11 content checks passed and qpdf validated 337 PDFs.
+
+### CSS requests and image credentials
+
+At `334f22f`, native and Node each passed **62 of 68** [CSS URL checks](css-url-checks.tsv),
+up from 31 with no lost passes. Chromium 159 passed 67. Both Goose
+hosts kept their 64 passes in 65 image selection tests. All 332 feature checks
+passed on both hosts, including the new [two-origin image check](../test/playwright-features.mjs#L1882). In
+Chromium and Goose the server received two requests for the same
+image. Only the second request included the test cookie.
+
+The CSS parser already recognized request modifiers. Images and imports
+were losing them before loading, and the host treated fonts like ordinary
+subresources when choosing cookies. The loader now sends the request
+options to the host and keeps image loads with different credentials,
+integrity checks or referrer policies separate.
+
+Six files still fail. Four use an external SVG filter. One expects the
+referrer to be the external stylesheet. The sixth tests integrity on a
+cross-origin font and also fails in Chromium. A focused change could
+carry stylesheet provenance into the image request and its cache key
+for the referrer case. Supporting the four filter cases requires more
+work to load an external SVG document once, look up individual fragments
+and redraw dependent images when it arrives. Sharing that document could
+save repeated downloads but would require tracking its lifetime and
+checking access for each use. Neither change has been measured.
+
+The [network comparison](network-resource-checks.tsv) covers all 37
+WPT files listed in [#27](https://github.com/mewhhaha/goose-surf/issues/27)
+and [#31](https://github.com/mewhhaha/goose-surf/issues/31). Native passed
+12 of 29 on two loopback sites. Its runner omitted eight HTTPS cases.
+Several failures involve subdomains outside the native site's allowed
+origins. The native origin checks passed. Node ran all 37 and passed 33.
+Both hosts kept their earlier passes. Chromium 159 passed 15 of 37,
+including all three expected Kitesurf passes. Several Chromium tests
+reported fetch errors. These totals describe the fixtures and host
+settings as well as browser behavior.
+
+- The two MIME parsing files gave identical results in the document and
+  worker. All 604 failing Goose assertions also failed in Chromium.
+  The error strings agreed in 602 cases. The other two involved commas
+  in Request and Response parameters. Chromium failed 1,186 assertions
+  in each file.
+- The combined Content-Type case in `fetch/content-type/response.window.html`
+  fails in both browsers. The fixture's `resources/content-type.py` joins
+  fields with a bare comma. The expected quoted parameter includes a
+  space after that comma. Separate fields use a comma and a space.
+  Chromium also timed out in this file.
+- The CORS keepalive file timed out on both hosts and Chromium.
+
+To reproduce either table, save the first column without the header as
+a JSON array and use the [Blob and stream check commands](#blob-urls-and-streams).
+The native run uses `WPT_LOOPBACK_SITES=1`. The Node and Chromium runs
+use the WPT hostnames.
+
+#### Checking for a slowdown
+
+The 500-row task took 40.32 ms in the full benchmark and 22.70 ms in
+the rotating three-browser comparison. To check the patch under the
+same conditions, we alternated the old and new native packages for
+[24 pairs per task](css-request-trials.json). Each row shows the
+median in milliseconds. Mixed shapes measures time per captured frame.
+
+| Task | `8fa4b22` | `334f22f` | Pairs faster on the new build |
+| --- | ---: | ---: | ---: |
+| 500-row page and PNG | 15.35 | 15.44 | 12/24 |
+| Row replacement | 9.18 | 9.26 | 14/24 |
+| Mixed shapes | 5.16 | 5.18 | 13/24 |
+
+The medians differ by less than 0.1 ms in each pair of builds, and
+neither build was consistently faster. The difference between the
+two earlier runs was much larger than the effect we could measure here.
 
 ### Regression checks for the Grid changes
 
