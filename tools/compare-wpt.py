@@ -45,15 +45,17 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--reference", type=Path, help="Chromium run on the same files")
+    parser.add_argument("--peer", type=Path, help="require the other host to match every after status")
     parser.add_argument("--out", type=Path, help="write JSON lists accepted by TESTS and compare-reftests.mjs")
     args = parser.parse_args()
     try:
         old = load(args.before)
         new = load(args.after)
         reference = load(args.reference) if args.reference else None
+        peer = load(args.peer) if args.peer else None
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    for path, run in [(args.after, new), (args.reference, reference)]:
+    for path, run in [(args.after, new), (args.reference, reference), (args.peer, peer)]:
         if run is None or old.keys() == run.keys():
             continue
         missing, extra = old.keys() - run.keys(), run.keys() - old.keys()
@@ -71,6 +73,9 @@ def main():
         groups.update(reference_only=chrome - passed, browser_only=passed - chrome,
                       both_missed=groups["remaining"] - chrome)
         print(f"{len(chrome)} reference passes, {len(chrome & passed)} shared passes")
+    if peer is not None:
+        groups["host_differences"] = {p for p in names if peer[p] != new[p]}
+        print(f"{sum(peer[p] == 'PASS' for p in names)} peer passes")
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
     for label, paths in groups.items():
@@ -79,6 +84,8 @@ def main():
             (args.out / f"{label}.json").write_text(json.dumps(sorted(paths), indent=2) + "\n")
     for p in sorted(groups["lost"]):
         print(f"LOST {new[p]} {p}")
+    for p in sorted(groups.get("host_differences", ())):
+        print(f"HOST after={new[p]} peer={peer[p]} {p}")
     for (before, after), count in sorted(Counter(
         (old[p], new[p]) for p in groups["remaining"] - previous if old[p] != new[p]
     ).items()):
@@ -89,7 +96,7 @@ def main():
               for paths in (names, groups["gained"], groups["lost"], groups["remaining"])]
     for directory in sorted(counts[-1], key=lambda k: (-counts[-1][k], k)):
         print(" ".join(f"{c[directory]:6}" for c in counts), directory)
-    return int(bool(groups["lost"]))
+    return int(bool(groups["lost"] or groups.get("host_differences")))
 
 
 if __name__ == "__main__":

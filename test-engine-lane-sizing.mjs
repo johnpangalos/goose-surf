@@ -248,6 +248,47 @@ for (const mode of ['vertical-rl', 'vertical-lr', 'sideways-lr', 'sideways-rl'])
   }
 }
 
+// Orthogonal labels on different lanes have independent heights.
+for (const mode of ['vertical-rl', 'vertical-lr']) {
+  for (const align of ['normal', 'start']) for (const height of ['auto', 'max-content']) {
+    for (const first of ['auto', 'fit-content']) for (const count of [1, 2]) {
+      cases.push([`${mode} ${align} ${height} ${first} ${count} per lane`, `<!doctype html><style>
+        main {display:grid-lanes; width:140px; gap:4px; align-items:${align}; grid-template-columns:auto auto auto}
+        i {grid-column:1; writing-mode:${mode}; height:${height}; background:green; font-size:0}
+        i:nth-of-type(even) {grid-column:3; background:blue}
+        i::before {content:""; display:block; height:26px; width:12px}
+        i:nth-of-type(even)::before {height:60px}
+        aside {grid-column:2; height:${first}; background:orange}
+        aside::before {content:""; display:block; height:42px; width:20px}
+      </style><main><aside></aside>${'<i></i><i></i>'.repeat(count)}</main>`]);
+    }
+  }
+}
+
+// Row lanes wrap each item against the container, even when a
+// preceding item occupies part of the same lane.
+for (const width of [80, 120]) for (const gap of [0, 4]) {
+  for (const align of ['normal', 'start']) for (const height of ['auto', '200%']) {
+    cases.push([`row ${width} gap ${gap} ${align} ${height}`, `<!doctype html><style>
+      main {display:grid-lanes; grid-lanes-direction:row; width:${width}px; height:90px; gap:${gap}px;
+        justify-items:${align}; fit-tolerance:0}
+      i {grid-row:1; font-size:0; background:green}
+      i:nth-child(even) {grid-row:2; height:${height}; background:orange}
+      b {display:inline-block; width:34px; height:10px; background:blue}
+    </style><main><i><b></b></i>${'<i><b></b><b></b><b></b><b></b></i>'.repeat(3)}</main>`]);
+  }
+}
+
+// An explicitly stretched item can fill only the gap left by its neighbors.
+for (const pack of ['dense', 'normal']) for (const gap of [0, 4]) {
+  cases.push([`stretch in ${pack} packing with gap ${gap}`, `<!doctype html><style>
+    main {display:grid-lanes; grid-lanes-direction:row; width:140px; gap:${gap}px;
+      grid-template-rows:repeat(2, 24px); grid-lanes-pack:${pack}; justify-items:stretch}
+    i {grid-row:1; width:44px; background:green}
+    aside {grid-row:2; background:orange}
+  </style><main><i></i><i style="grid-row:span 2"></i><aside></aside></main>`]);
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   const r = el.getBoundingClientRect();
   const box = [r.x, r.y, r.width, r.height];

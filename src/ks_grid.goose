@@ -702,7 +702,7 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
             if item.out < 3 {
                 let p = if by_col { X_WIDTH } else { X_HEIGHT };
                 let size = s_kw(es, item.st, p);
-                if item.anon || (size != W_AUTO && size != W_MIN_CONTENT && size != W_MAX_CONTENT &&
+                if item.anon || (size != W_AUTO && size != W_MIN_CONTENT && size != W_MAX_CONTENT && size != W_FIT_CONTENT &&
                     (sv(es, item.st, p).k != CV_LEN || s_pct(es, item.st, p))) { natural_stack = false; }
             }
             child = item.next;
@@ -1136,7 +1136,12 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, c
             let sb = es.stretch_box;
             let sh = es.stretch_h;
             es.stretch_box = -1;
-            if known >= 0.0 && (g.hull & 2 != 0 || grid_tall(es, es.boxes[b].parent, b)) {
+            // Keep each orthogonal child's natural inline size when
+            // measuring a stack. Subgrids still need their inherited tracks.
+            let natural = s.fill_y && es.boxes[b].parent == s.owner && lb_sub(es, es.boxes[b]) < 0 &&
+                vertical_context(es, b) &&
+                self_align(es, s.owner, b, X_ALIGN_SELF, X_ALIGN_ITEMS) == W_NORMAL;
+            if known >= 0.0 && (g.hull & 2 != 0 || !natural && grid_tall(es, es.boxes[b].parent, b)) {
                 es.stretch_box = b;
                 es.stretch_h = known - bx_mt(es, b) - bx_mb(es, b);
             }
@@ -2083,14 +2088,21 @@ recursive fn grid_item_width(es: Es&, b: i64, c: i64, aw: f64, stacking: bool = 
 fn grid_fills(es: Es&, b: i64, c: i64) -> bool {
     return self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_LEFT) && !margin_auto(es, c, X_MARGIN_RIGHT);
 }
-recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64, rgap: f64) {
+// Stretch uses the opening in the stack. For intrinsic wrapping
+// the whole inline size is available, independent of lane occupancy.
+fn grid_item_space(es: const Es&, s: GridS, g: GItem, cw: f64) -> f64 {
+    if s.stack_cols && cw >= 0.0 && !grid_fills(es, s.owner, g.box) { return cw; }
+    return lane_width(es, s.t0, g.c, g.cs);
+}
+recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64, rgap: f64, cw: f64 = -1.0) {
     let gm = s.gm;
     let t0 = s.t0;
     let rt = t0 + s.nc;
-    // widths, then natural heights
+    // Row lanes wrap against the full container width. Independent
+    // stacks share no column boundary, even during remeasurement.
     for i in gm..ge {
         let g = es.gi[i];
-        let aw = es.gt[t0 + g.c + g.cs - 1].pos + es.gt[t0 + g.c + g.cs - 1].base - es.gt[t0 + g.c].pos;
+        let aw = grid_item_space(es, s, g, cw);
         box_edges(es, g.box, aw);
         // rows of a known size are there for percentages
         let known = grid_known(es, s, g, rgap);
@@ -2345,7 +2357,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let _w = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.fill_x && s.reverse_x, shift_x);
     }
     if sr { let _e = sub_tracks(es, rt, s.nr, s.sub.rt); }
-    grid_natural_heights(es, b, s, ge, cgap, rgap);
+    grid_natural_heights(es, b, s, ge, cgap, rgap, cw);
     if !sr {
         grid_measure(es, s, true, rgap, 0.0, ch);
         track_size(es, rt, s.nr, gm, true, ch, rgap, grid_stretches(ac), 0);
@@ -2386,7 +2398,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         var realign = false;
         for i in gm..ge {
             let g = es.gi[i];
-            let aw = es.gt[t0 + g.c + g.cs - 1].pos + es.gt[t0 + g.c + g.cs - 1].base - es.gt[t0 + g.c].pos;
+            let aw = grid_item_space(es, s, g, cw);
             box_edges(es, g.box, aw);
             let ih = es.ih;
             es.ih = grid_known(es, s, g, rgap);
