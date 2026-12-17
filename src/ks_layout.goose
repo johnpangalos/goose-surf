@@ -3114,13 +3114,23 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         }
         var bw = block_width(es, c, available);
         var cx = bx_ml(es, c);
+        // A fixed-width formatting context can be laid out before
+        // choosing its position. Test the full height against floats.
+        var avoid_floats = false;
         if is_bfc(es, c) && es.floats.len > es.fl_mark {
-            // sits beside the floats
-            let l, r = float_band(es, cy, 1.0, available);
-            if l > 0.0 || r < available {
-                if es.boxes[c].anon || s_auto(es, es.boxes[c].st, X_WIDTH) && es.boxes[c].kind != BX_TABLE { bw = clamp_w(es, c, r - l - bx_ml(es, c) - bx_mr(es, c), available); }
-                if bw <= r - l + 0.01 { cx = l + bx_ml(es, c); }
-                else { let fb = floats_bottom(es, W_BOTH); cy = max(cy, fb); bw = block_width(es, c, available); }
+            let item = es.boxes[c];
+            let kw = s_kw(es, item.st, X_WIDTH);
+            avoid_floats = !item.anon && item.kind == BX_BLOCK && !margin_auto(es, c, X_MARGIN_LEFT) &&
+                !margin_auto(es, c, X_MARGIN_RIGHT) && (!s_auto(es, item.st, X_WIDTH) ||
+                kw == W_MIN_CONTENT || kw == W_MAX_CONTENT || kw == W_FIT_CONTENT && sizeless(es, c) & 1 != 0);
+            if !avoid_floats {
+                // sits beside the floats
+                let l, r = float_band(es, cy, 1.0, available);
+                if l > 0.0 || r < available {
+                    if es.boxes[c].anon || s_auto(es, es.boxes[c].st, X_WIDTH) && es.boxes[c].kind != BX_TABLE { bw = clamp_w(es, c, r - l - bx_ml(es, c) - bx_mr(es, c), available); }
+                    if bw <= r - l + 0.01 { cx = l + bx_ml(es, c); }
+                    else { let fb = floats_bottom(es, W_BOTH); cy = max(cy, fb); bw = block_width(es, c, available); }
+                }
             }
         }
         else if rtl && !margin_auto(es, c, X_MARGIN_RIGHT) { cx = available - bw - bx_mr(es, c); }
@@ -3163,6 +3173,15 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         es.bfc_y = sy;
         es.clamp.bottom = before.bottom;
         es.clamp.tail = before.tail;
+        if avoid_floats {
+            while true {
+                let left, right = float_band(es, cy, max(1.0, es.boxes[c].h), available);
+                if bw <= right - left + 0.01 { cx = left + bx_ml(es, c); break; }
+                let next = next_float_edge(es, cy);
+                if next <= cy { break; }
+                cy = next;
+            }
+        }
         let through = es.boxes[c].h == 0.0 && vedge(es, c) == 0.0 && !is_bfc(es, c);
         if before.root >= 0 {
             // A fitting empty descendant also establishes a clamp point.

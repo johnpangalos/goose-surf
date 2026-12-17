@@ -149,11 +149,116 @@ const videoMP4 = (bytes, picture = false) => {
   return {w,h,times,keys,duration:ticks/scale,packet,codec};
 };
 
+// Seekable WebM with one visible picture per block. Keep offsets into
+// the response, just as for MP4. Only descend into known containers.
+const videoWebM = bytes => {
+  const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const check = valid => { if (!valid) throw new TypeError('Invalid or unsupported WebM'); };
+  let budget = 100000;
+  // EBML IDs retain the leading length bit, sizes and track numbers do not.
+  const vint = (at,end,id = false) => {
+    check(at < end && bytes[at]);
+    let bit = 128, n = 1;
+    while (!(bytes[at] & bit)) { bit >>= 1; n++; }
+    check((!id || n <= 4) && at+n <= end);
+    let value = id ? bytes[at] : bytes[at] & (bit-1);
+    for (let i=1;i<n;i++) value = value*256+bytes[at+i];
+    check(id || (Number.isSafeInteger(value) && value !== 2**(7*n)-1));
+    return [value,at+n];
+  };
+  const children = parent => {
+    const list = [];
+    for (let p = parent.at; p < parent.end;) {
+      check(--budget >= 0);
+      const [id,q] = vint(p,parent.end,true);
+      const [size,at] = vint(q,parent.end);
+      check(size <= parent.end-at);
+      p = at+size;
+      list.push({id,at,end:p});
+    }
+    return list;
+  };
+  const find = (list,id) => list.find(e => e.id === id);
+  const field = (list,id) => { const el = find(list,id); check(el); return el; };
+  const uint = el => {
+    check(el.end > el.at && el.end-el.at <= 8);
+    let n=0;
+    for (let i=el.at;i<el.end;i++) n = n*256+bytes[i];
+    check(Number.isSafeInteger(n));
+    return n;
+  };
+  const label = el => {
+    check(el.end-el.at <= 32);
+    return String.fromCharCode(...bytes.subarray(el.at,el.end)).replace(/\0+$/,'');
+  };
+  const file = children({at:0,end:bytes.length});
+  check(label(field(children(field(file,0x1a45dfa3)),0x4282)) === 'webm');
+  const segment = children(field(file,0x18538067));
+  const info = children(field(segment,0x1549a966));
+  const scale = find(info,0x2ad7b1);
+  const seconds = (scale ? uint(scale) : 1000000)/1e9;
+  const length = field(info,0x4489);
+  const n = length.end-length.at;
+  check(n === 4 || n === 8);
+  const duration = (n === 4 ? view.getFloat32(length.at) : view.getFloat64(length.at))*seconds;
+  check(Number.isFinite(duration) && duration > 0);
+  let track, codec, w, h;
+  for (const entry of children(field(segment,0x1654ae6b))) {
+    if (entry.id !== 0xae) continue;
+    const fields = children(entry);
+    if (uint(field(fields,0x83)) !== 1) continue;
+    check(!track && !find(fields,0x6d80));
+    track = uint(field(fields,0xd7));
+    const name = label(field(fields,0x86));
+    codec = name === 'V_VP8' ? 1 : name === 'V_VP9' ? 2 : 0;
+    check(codec && ($.videoCodec() & (1<<codec)));
+    const video = children(field(fields,0xe0));
+    w = uint(field(video,0xb0));
+    h = uint(field(video,0xba));
+    check(w && h && w <= 2048 && h <= 2048);
+  }
+  check(track);
+  const times = [], keys = [], offsets = [], ends = [];
+  for (const cluster of segment) {
+    if (cluster.id !== 0x1f43b675) continue;
+    const blocks = children(cluster);
+    const base = uint(field(blocks,0xe7));
+    for (const item of blocks) {
+      if (item.id !== 0xa3 && item.id !== 0xa0) continue;
+      const group = item.id === 0xa0 ? children(item) : null;
+      const block = group ? field(group,0xa1) : item;
+      const [number,p] = vint(block.at,block.end);
+      if (number !== track) continue;
+      const start = p+3;
+      check(start < block.end && block.end-start <= 4194304 && times.length < 36000);
+      const flags = bytes[p+2];
+      check(!(flags & 14)); // no invisible pictures or lacing
+      const time = (base+view.getInt16(p))*seconds;
+      check(time >= 0 && time < duration && (!times.length || time > times[times.length-1]));
+      times.push(time);
+      keys.push(group ? !find(group,0xfb) : !!(flags & 128));
+      offsets.push(start);
+      ends.push(block.end);
+    }
+  }
+  check(keys[0]);
+  return {w,h,times,keys,duration,codec,packet:i => bytes.slice(offsets[i],ends[i]).buffer};
+};
+
 const MOVIE = $.symbol('media state');
 const videoCanPlay = type => {
   const mime = parseMime(type);
-  if (mime?.essence !== 'video/mp4' || !$.video()) return '';
+  if (!mime || !$.video()) return '';
   const codecs = mime.params.get('codecs');
+  if (mime.essence === 'video/webm') {
+    const mask = $.videoCodec();
+    if (!codecs) return mask & 6 ? 'maybe' : '';
+    const name = codecs.trim();
+    if ((name === 'vp8' || name === 'vp8.0') && (mask & 2)) return 'probably';
+    if ((name === 'vp9' || name === 'vp9.0') && (mask & 4)) return 'probably';
+    return '';
+  }
+  if (mime.essence !== 'video/mp4') return '';
   if (!codecs) return 'maybe';
   const label = codecs.trim();
   if (/^avc1\.(?:42|4[dD]|64)[0-9a-fA-F]{4}$/.test(label)) return 'probably';
@@ -383,7 +488,10 @@ const loadMovie = (n,s,choices) => {
       }
       if (!r.end && r.body === undefined) return;
       done = true;
-      try { s.movie = videoMP4(unpack(chunks.join(''))); } catch { skip(); return; }
+      try {
+        const bytes = unpack(chunks.join(''));
+        s.movie = bytes[0] === 0x1a ? videoWebM(bytes) : videoMP4(bytes);
+      } catch { skip(); return; }
       s.time = Math.min(s.time,s.movie.duration);
       if (!showVideoFrame(n,s,s.time)) { releaseDecoder(s); s.movie = null; skip(); return; }
       if (!s.playing) releaseDecoder(s);
