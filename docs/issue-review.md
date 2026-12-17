@@ -785,6 +785,80 @@ three misses. All 337 PDFs passed `qpdf --check`, the 11 content checks
 passed and the separate pagination run matched 15 pairs and one expected
 difference.
 
+## Grid alignment and track sizing
+
+At `36ae576` both hosts passed **644/665** files from the pinned
+`css/css-grid/alignment` and `css/css-grid/abspos` directories, up from
+627 on native at `5f596cd`. The [file list](grid-alignment.tsv) preserves
+the exact selection. All 17 gains came from the 142 files with
+`baseline` in their name. Four involve flex containers, three each
+involve grids, columns, tables and overflow, and one involves a fieldset.
+All 17 are outside the 2,808-file screen suite.
+
+Chromium 159 passed 643/665. The two browsers passed 629 in common.
+Goose alone passed 15, Chromium alone passed 14 and both missed seven.
+For example, the vertical stretch tests expect 125 px and Goose reports
+155 px in both writing directions. Ten of the 14 Chromium-only passes
+involve baselines. The shared misses are still counted as failures.
+
+The same table includes the 64 other files from the original two issues.
+The 729 distinct files include 390 from the screen suite. The counts
+below overlap and should not be added.
+
+| Selection | Native | Node | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| [#36](https://github.com/mewhhaha/goose-surf/issues/36) | 35/36 | 35/36 | 34/36 |
+| [#37](https://github.com/mewhhaha/goose-surf/issues/37) | 43/53 | 43/53 | 15/53 |
+| All distinct files | 704/729 | 704/729 | 683/729 |
+
+The gutter fixture passed 8/8 assertions on Goose and 6/8 on Chromium.
+The remaining subgrid reference for #36 has different caption text
+despite matching box geometry. See the [direct comparisons](grid-references.tsv).
+Intrinsic sizing, orthogonal alignment and tentative syntax still need
+work. The [geometry fixtures](../test-engine-grid.mjs) compare marker
+positions after column placement and after collapsing a row inside a
+spanning cell.
+
+To repeat with the [pinned WPT setup](../ROADMAP.md#animation-checks),
+set `CHROMIUM` to the pinned headless shell. All three hosts use the
+same WPT assertions and reference files.
+
+```sh
+tail -n +2 docs/grid-alignment.tsv | cut -f1 | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/grid-alignment.json
+(
+export TESTS="$PWD/out/grid-alignment.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+KS_HOST=out/ks-serve RESULTS="$PWD/out/grid-native.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/grid-node.json" node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/grid-chrome.json" node test/wpt-suite.mjs --list --chromium
+)
+```
+
+### Regression checks for the Grid changes
+
+All 698 native files in the pinned Flexbox, CSS2 tables, CSS Tables,
+multicolumn and fieldset selections passed before and after the change.
+Both hosts passed the 48 original table files for
+[#39](https://github.com/mewhhaha/goose-surf/issues/39). The 327 feature
+checks, 28 layout suites and retained rendering checks passed.
+
+Two Node runs passed **2,764/2,808** [screen files](rendering-comparison.tsv)
+each. The first run differed from the `5c3abb9` column in two places.
+
+| Canvas file | First run | Repeat | Two focused runs |
+| --- | --- | --- | --- |
+| `2d.pattern.paint.norepeat.coord3.html` | Fail | Pass | Pass both times |
+| `2d.text.draw.fontface.notinpage.html` | Pass | Fail | Fail both times |
+
+The first run raised an error reading `length` on an undefined value
+in the pattern case. Its cause is still unknown. The second full run
+matched the earlier result file for file. The [font case](../ROADMAP.md#canvas-text-and-the-font-cache)
+depends on whether another page has loaded the font.
+
+The print run matched 15/15 page counts and images and kept the expected
+difference. The broader [page checks](print-page-checks.tsv) passed
+177/180 with the same three misses. All 11 content checks passed and
+qpdf validated 337 PDFs.
+
 ## Network header views
 
 For [#25](https://github.com/mewhhaha/goose-surf/issues/25), all six
