@@ -2397,6 +2397,22 @@ since `1a05530`. All 180 reference images or page sequences stayed identical.
   In `031`, the yellow block now extends to the bottom of the fifth
   page without extra copies of the outer border.
 
+At `4532a7f`, the full CSS Page run repeated **177/180** for Goose
+and **135/180** for Chromium 159. Both passed all eleven content
+checks. The [per-sheet comparison](docs/print-differences.tsv) records
+the three Goose misses in both browsers. It gives the number of
+pixels that differ, the largest channel difference on a 0–255 scale
+and the bounding rectangle, including its endpoints. The
+[diagnostic](tools/compare-print.py) reads the original runner hashes
+and checks the saved rasters before measuring differences. It keeps
+the runner's verdict, including deliberate differences. Pass the
+directory printed by `node test/page-rules.mjs --all` as follows.
+
+```sh
+python3 tools/compare-print.py "$PRINT_DIR"
+python3 tools/compare-print.py "$PRINT_DIR" page-box-005-print.html
+```
+
 **Three pairs still fail** in both Goose and Chromium 159. One is the
 positioned block described above. The other two differ in raster shading.
 The second page of `fixedpos-with-iframe` differed
