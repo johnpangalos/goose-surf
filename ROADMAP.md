@@ -20,10 +20,10 @@ foreground images supplied by CSS `content`.
 The [anchor positioning checks](docs/issue-review.md#anchor-positioning)
 now pass 26/27 focused files and 198/200 with animations. The original 142
 [positioning files](docs/position-area.tsv) improved from 54 passes
-to 112 at `776df40` and 119 at `ee963d2`. Including the [generated
+to 112 at `776df40`, 119 at `ee963d2` and 130 at `f6b3f53`. Including the [generated
 element and popover tests](docs/issue-review.md#generated-elements-and-popover-anchors),
-Goose passes 168/191 and Chromium passes 183/191. Issue #43 stays open
-for the 23 remaining Goose failures.
+Goose passes 179/191 and Chromium passes 183/191. Issue #43 stays open
+for the [12 remaining Goose failures](docs/issue-review.md#fallback-sizing-and-redisplay).
 The [dialog and binding checks](docs/issue-review.md#dialogs-and-web-idl)
 cover #71 and #79. The [storage](docs/issue-review.md#indexeddb-and-cookie-store)
 and [random value](docs/issue-review.md#css-random-values) checks cover

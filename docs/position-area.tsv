@@ -1,192 +1,192 @@
-path	19cfcdb native	776df40 native	776df40 Node	4b60983 native	ee963d2 native	ee963d2 Node	Chromium 159	Kitesurf expected
-/css/css-anchor-position/anchor-animation-dynamic-default.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-animation-dynamic-name.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-animation-iacvt.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/anchor-animation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-001.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-002.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-003.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-004.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-fallback-transition-behavior.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-htb-htb.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-htb-vrl.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-no-default-static-position.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-no-default.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-offset-change.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-overflow-001.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-overflow-002.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-overflow-003.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-overflow-004.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-overflow-005.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-safe-rtl.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-safe.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-scroll-001.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-scroll-002.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-scroll-003.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-scroll-horizontal-wm-001.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-scroll-vertical-wm-001.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-visibility-change.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-vrl-htb.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-center-vrl-vrl.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-fallback-invalidation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-function-chain-pseudo-elements.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-function-pseudo-element-basic.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-function-pseudo-element-implicit-anchor.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-getComputedStyle-004.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/anchor-in-popover.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-invalid-fallback.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/anchor-name-002.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/anchor-name-003.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/anchor-name-cross-shadow.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-name-in-shadow-002.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-name-in-shadow.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/anchor-name-shadow-higher-tree.html	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
-/css/css-anchor-position/anchor-name-shadow-lower-tree.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/anchor-position-flip-sibling-index.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-scope-shadow-all.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-scope-shadow-flat-tree.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-scope-shadow-names.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-scroll-implicit-001.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-scroll-implicit-002.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-size-animation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/anchor-size-function-chain-pseudo-elements.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/at-position-try-allowed-declarations.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/at-position-try-invalidation-shadow-dom.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/at-position-try-invalidation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/auto-inset-margin-getComputedStyle.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/base-style-invalidation.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/container-queries/at-container-anchored-parsing-any.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/container-queries/at-container-anchored-parsing.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/container-queries/container-type-anchored-parsing.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
-/css/css-anchor-position/last-successful-animation.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-basic.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-change-fallbacks-position-area.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-change-fallbacks.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-change-try-rule.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-fallback-to-base-style.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-iframe.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-intermediate-ignored.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-pseudo-element-basic.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/last-successful-pseudo-element-fallbacks.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/no-anchor-anchor-center.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/popover-anchor-backdrop-transition.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/popover-implicit-anchor.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-anchor-auto-pseudo-element-implicit-001.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-anchor-auto-pseudo-element-implicit-002.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-anchor-none-pseudo-element-implicit-001.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-anchor-none-pseudo-element-implicit-002.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-anchor-none-pseudo-element-named.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-anchor-normal-pseudo-element-implicit-001.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-anchor-normal-pseudo-element-implicit-002.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-anchor-normal-pseudo-element-implicit-003.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-abs-inline-container.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-align-justify-wm-dir.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-align-justify.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-alignment-inset-001.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-area-ambiguous-self.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-anchor-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-anchor-002.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-anchor-getComputedStyle.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-anchor-outside.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-anchor-partially-outside.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-basic.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-chain-pseudo-elements.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-chain.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-change.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-computed-insets.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/position-area-computed.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/position-area-fixed.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-in-grid.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-in-position-try.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-inline-container.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-inset-one-side-auto.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-interpolation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/position-area-justify-self-safe-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-no-default-anchor.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-002.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-003-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-003-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-004-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-004-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-005-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-005-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-006-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-006-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-007-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-007-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-008-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
-/css/css-anchor-position/position-area-overflow-icb-008-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
-/css/css-anchor-position/position-area-parsing.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/position-area-percents-001.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-area-pseudo-element-implicit-anchor-dynamic.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-pseudo-element-implicit-anchor.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-scroll-adjust.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-scrolling-001.tentative.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-area-scrolling-002.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-scrolling-003.tentative.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-area-scrolling-004.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-scrolling-005.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-area-scrolling-006.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-scrolling-007.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-scrolling-008.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-value.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/position-area-visibility-change.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-with-insets.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-area-wm-dir.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-002.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-003.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-004.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-005.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-backdrop.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-cascade-layer-reorder.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-cascade.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-container-query.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-custom-property.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-dynamic.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-002.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-003.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-004.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-limit.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-multicol-001.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-multicol-002.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-no-fit-after-fit.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-fallbacks-scrollbar.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-grid-001.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-ident-function.html	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
-/css/css-anchor-position/position-try-initial-transition.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-order-basic.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/position-try-order-include-base.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-order-inset-modified-containing-block.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/position-try-order-logical.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-order-position-area.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/position-try-position-anchor.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-pseudo-element.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-rule-caching-001.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-rule-caching-002.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-switch-from-fixed-anchor.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-switch-to-fixed-anchor.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-transition-basic.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-transition-flip.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/position-try-tree-scoped-pseudo.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-tree-scoped.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/position-try-typed-om.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/pseudo-element-anchor-dynamic.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/pseudo-element-anchor-tree-order.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/pseudo-element-anchor.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/pseudo-element-implicit-anchor-center.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/pseudo-element-implicit-anchor.html	-	-	-	FAIL	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/pseudo-element-with-slotted-anchor.html	-	-	-	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/try-tactic-alignment.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/try-tactic-anchor.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/try-tactic-back-to-base.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/try-tactic-base.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/try-tactic-basic-anchor.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/try-tactic-basic.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/try-tactic-margin.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/try-tactic-percentage.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
-/css/css-anchor-position/try-tactic-position-area.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
-/css/css-anchor-position/try-tactic-sizing.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
-/css/css-anchor-position/try-tactic-wm.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+path	19cfcdb native	776df40 native	776df40 Node	4b60983 native	ee963d2 native	ee963d2 Node	f6b3f53 native	f6b3f53 Node	Chromium 159	Kitesurf expected
+/css/css-anchor-position/anchor-animation-dynamic-default.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-animation-dynamic-name.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-animation-iacvt.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/anchor-animation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-001.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-002.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-003.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-004.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-fallback-transition-behavior.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-htb-htb.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-htb-vrl.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-no-default-static-position.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-no-default.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-offset-change.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-overflow-001.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-overflow-002.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-overflow-003.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-overflow-004.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-overflow-005.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-safe-rtl.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-safe.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-scroll-001.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-scroll-002.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-scroll-003.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-scroll-horizontal-wm-001.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-scroll-vertical-wm-001.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-visibility-change.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-vrl-htb.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-center-vrl-vrl.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-fallback-invalidation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-function-chain-pseudo-elements.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-function-pseudo-element-basic.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-function-pseudo-element-implicit-anchor.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-getComputedStyle-004.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/anchor-in-popover.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-invalid-fallback.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/anchor-name-002.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/anchor-name-003.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/anchor-name-cross-shadow.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-name-in-shadow-002.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-name-in-shadow.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/anchor-name-shadow-higher-tree.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
+/css/css-anchor-position/anchor-name-shadow-lower-tree.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/anchor-position-flip-sibling-index.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-scope-shadow-all.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-scope-shadow-flat-tree.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-scope-shadow-names.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-scroll-implicit-001.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-scroll-implicit-002.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-size-animation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/anchor-size-function-chain-pseudo-elements.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/at-position-try-allowed-declarations.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/at-position-try-invalidation-shadow-dom.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/at-position-try-invalidation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/auto-inset-margin-getComputedStyle.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/base-style-invalidation.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/container-queries/at-container-anchored-parsing-any.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/container-queries/at-container-anchored-parsing.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/container-queries/container-type-anchored-parsing.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL
+/css/css-anchor-position/last-successful-animation.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-basic.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-change-fallbacks-position-area.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-change-fallbacks.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-change-try-rule.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-fallback-to-base-style.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-iframe.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-intermediate-ignored.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-pseudo-element-basic.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/last-successful-pseudo-element-fallbacks.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/no-anchor-anchor-center.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/popover-anchor-backdrop-transition.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/popover-implicit-anchor.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-anchor-auto-pseudo-element-implicit-001.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-anchor-auto-pseudo-element-implicit-002.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-anchor-none-pseudo-element-implicit-001.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-anchor-none-pseudo-element-implicit-002.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-anchor-none-pseudo-element-named.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-anchor-normal-pseudo-element-implicit-001.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-anchor-normal-pseudo-element-implicit-002.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-anchor-normal-pseudo-element-implicit-003.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-abs-inline-container.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-align-justify-wm-dir.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-align-justify.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-alignment-inset-001.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-area-ambiguous-self.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-anchor-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-anchor-002.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-anchor-getComputedStyle.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-anchor-outside.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-anchor-partially-outside.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-basic.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-chain-pseudo-elements.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-chain.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-change.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-computed-insets.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/position-area-computed.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/position-area-fixed.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-in-grid.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-in-position-try.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-inline-container.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-inset-one-side-auto.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-interpolation.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/position-area-justify-self-safe-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-no-default-anchor.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-002.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-003-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-003-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-004-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-004-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-005-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-005-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-006-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-006-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-007-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-007-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-008-ltr.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
+/css/css-anchor-position/position-area-overflow-icb-008-rtl.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
+/css/css-anchor-position/position-area-parsing.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/position-area-percents-001.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-area-pseudo-element-implicit-anchor-dynamic.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-pseudo-element-implicit-anchor.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-scroll-adjust.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-scrolling-001.tentative.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-area-scrolling-002.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-scrolling-003.tentative.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-area-scrolling-004.tentative.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-scrolling-005.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-scrolling-006.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-scrolling-007.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-scrolling-008.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-value.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/position-area-visibility-change.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-with-insets.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-area-wm-dir.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-002.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-003.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-004.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-005.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-backdrop.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-cascade-layer-reorder.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-cascade.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-try-container-query.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-custom-property.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-dynamic.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-001.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-002.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-003.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-004.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-limit.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-multicol-001.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-multicol-002.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-no-fit-after-fit.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-fallbacks-scrollbar.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-grid-001.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-ident-function.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	FAIL	UNLISTED
+/css/css-anchor-position/position-try-initial-transition.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-order-basic.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/position-try-order-include-base.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-try-order-inset-modified-containing-block.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/position-try-order-logical.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-try-order-position-area.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/position-try-position-anchor.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-pseudo-element.html	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-rule-caching-001.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-rule-caching-002.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-switch-from-fixed-anchor.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-switch-to-fixed-anchor.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-transition-basic.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-try-transition-flip.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	UNLISTED
+/css/css-anchor-position/position-try-tree-scoped-pseudo.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-tree-scoped.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/position-try-typed-om.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/pseudo-element-anchor-dynamic.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/pseudo-element-anchor-tree-order.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/pseudo-element-anchor.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/pseudo-element-implicit-anchor-center.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/pseudo-element-implicit-anchor.html	-	-	-	FAIL	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/pseudo-element-with-slotted-anchor.html	-	-	-	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/try-tactic-alignment.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/try-tactic-anchor.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/try-tactic-back-to-base.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/try-tactic-base.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/try-tactic-basic-anchor.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/try-tactic-basic.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/try-tactic-margin.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/try-tactic-percentage.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS
+/css/css-anchor-position/try-tactic-position-area.html	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/try-tactic-sizing.html	FAIL	FAIL	FAIL	FAIL	FAIL	FAIL	PASS	PASS	PASS	UNLISTED
+/css/css-anchor-position/try-tactic-wm.html	FAIL	PASS	PASS	PASS	PASS	PASS	PASS	PASS	PASS	UNLISTED

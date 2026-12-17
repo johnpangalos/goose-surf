@@ -236,6 +236,34 @@ checks, 28 layout suites and 618 retained frame comparisons. The
 [page checks](print-page-checks.tsv) held at 177/180. All 11 independent
 content checks passed and all 337 PDFs passed `qpdf --check`.
 
+### Fallback sizing and redisplay
+
+At `f6b3f53`, both Goose hosts passed **179/191** [positioning files](position-area.tsv),
+up from 168. All previous passes held. Both hosts passed the same 130
+of the original 142 files and all 56 focused cases. Chromium 159 passed
+183/191. The browsers passed 171 files in common. The 12 Goose misses
+and eight Chromium misses are separate sets. Issue #43 remains open for
+the shadow-tree disagreement, position areas, scrolling, multicolumn
+layout, fallback ordering, transitions and the cascade.
+
+Eleven files gained a pass. Each candidate now resolves variables and
+its default anchor in scope, checks the space between insets and applies
+its own size limits. Script can read the winning dimensions. A box keeps
+its successful position across scrolls but loses it after a frame in
+which the box was absent.
+
+Run `node test/playwright-features.mjs anchorConstraints` with the native
+host, the Node host or `--chromium`. All three reported a computed width
+of 120 px and a rendered width of 40 px for the constrained fallback.
+After the containing block grew, the redisplayed box returned to its
+original position while the other box kept its fallback.
+
+Both hosts retained 198/200 on [animations and anchors](anchor-rechecks.tsv).
+The Node host repeated all 2,808 individual rendering outcomes, including
+44 misses. The native run passed 320 feature checks, 28 layout suites
+and 618 retained frame comparisons. [Print](print-page-checks.tsv)
+held at 177/180 with all 11 content checks and 337 PDF checks passing.
+
 ## WebAssembly imports
 
 For [#81](https://github.com/mewhhaha/goose-surf/issues/81) all 33 files
