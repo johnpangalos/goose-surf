@@ -16,7 +16,7 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 ## Verified closures on December 17
 
 The review closed 42 issues, including six filed since the initial
-count (#105 through #110). There are 42 open including the roadmap.
+count (#105 through #110). That left 42 open including the roadmap. The expanded Flexbox and inline checks added #111 and #112, bringing the count to 44.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
@@ -1694,6 +1694,135 @@ subtracted the same change from the other side.
 This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
+
+### Browser font defaults and line wrapping
+
+At [`263f373`](https://github.com/mewhhaha/goose-surf/commit/263f373)
+the Node host passed **2,766/2,808** on the
+[screen selection](rendering-comparison.tsv). It kept all 2,764 passes
+from `43e9516`. The two additional passes have different explanations.
+
+- The tab now matches its reference. Both browsers placed the green box
+  50px from the text origin. With Liberation Mono its top was 50px from
+  the viewport top. With Noto Sans Mono it was 51px down.
+- The [canvas font cache case](../ROADMAP.md#canvas-text-and-the-font-cache)
+  passed on Node and failed on native. It still fails on a cold visit
+  in both browsers. Native passed **2,764/2,807**. The native runner
+  omits the HTTPS file `chrome-bug-1289999-crash.https.html`. The
+  remaining 2,806 results agreed.
+
+Playwright installs a system monospace font on Linux when the browser
+reports headless mode. The Puppeteer WPT driver leaves the fixed face
+alone. Goose now advertises headless mode, uses the bundled Courier
+substitute by default and applies `Page.setFontFamilies` to live frames
+and newly loaded documents. A client disconnect removes its overrides.
+The [feature check](../test/playwright-features.mjs) compares DOM and
+canvas widths, a named face, the default family and explicit serif
+before and after navigation. It passed in both Goose hosts and Chromium.
+This covers the engine's supported faces. Arbitrary installed faces
+and per-script overrides remain outside this check.
+
+The [24 original #45 files](first-line-rechecks.tsv) passed in both
+Goose hosts. Chromium 159 passed nine. Combining them with
+[734 wrapping files](text-layout.tsv) and [103 alignment files](text-alignment.tsv)
+gives **836/859** distinct passes on each host, up from 835.
+The tab and `white-space-pre-wrap-trailing-spaces-021.html` gained passes.
+**One previous pass was lost.** With the default fixed font, a clipped
+glyph differs by one pixel at (18, 78) from the unclipped reference in
+`text-wrap-balance-line-clamp-005.html`. Chromium differs by three pixels.
+The system font restores the previous Goose match. The default failure
+counts toward the 23 open cases in [#45](https://github.com/mewhhaha/goose-surf/issues/45).
+
+The table counts differing pixels between the test and its reference
+within each browser. These are separate diagnostic runs. Grid Lanes
+was enabled in the pinned Chromium shell.
+
+| File | Goose default | Chromium default | Goose system mono | Chromium system mono |
+| --- | ---: | ---: | ---: | ---: |
+| `tab-size-inheritance-001.html` | 0 | 0 | 40 | 40 |
+| `column-dense-packing-001.html` | 0 | 0 | 9 | 6 |
+| `inline-list.html` | 0 | 153 | 0 | 138 |
+| `marker-text-matches-lower-greek.html` | 0 | 48 | 0 | 48 |
+| `text-wrap-balance-float-005.html` | 0 | 2,548 | 0 | 2,732 |
+| `text-wrap-balance-line-clamp-005.html` | 1 | 3 | 0 | 2 |
+
+Rounding a list marker's width only during placement made the test and
+its shrink-to-fit reference disagree. Goose now accounts for the run
+boundary during sizing too. For balanced lines beside floats, a
+fractional difference in available space could move a whole word.
+Goose now favors more even text widths when the deviations in free
+space differ by less than a layout unit (1/64px).
+
+To reproduce with the [pinned WPT checkout](../ROADMAP.md#web-platform-baseline),
+set `KITESURF_SRC` to the upstream checkout with Puppeteer installed and
+build the native host. The [comparison tool](../tools/compare-reftests.mjs)
+uses the two live hosts with `--wpt-client`. Its default remains offline
+Goose compared with Playwright's Chromium. Add `--fixed-font=Monospace`
+to apply the same font override to both clients.
+
+```sh
+cat > out/font-pages.json <<'JSON'
+[
+  "/css/css-text/tab-size/tab-size-inheritance-001.html",
+  "/css/css-grid/grid-lanes/item-placement/dense-packing/column-dense-packing-001.html",
+  "/css/css-lists/inline-list.html",
+  "/css/css-lists/content-property/marker-text-matches-lower-greek.html",
+  "/css/css-text/white-space/text-wrap-balance-float-005.html",
+  "/css/css-text/white-space/text-wrap-balance-line-clamp-005.html"
+]
+JSON
+for face in default system; do
+  set -- --chromium-experimental --wpt-client
+  if [ "$face" = system ]; then set -- "$@" --fixed-font=Monospace; fi
+  node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+    "$CHROMIUM" out/font-pages.json "$@" > "out/font-$face.json"
+done
+```
+
+[Grid Lanes](grid-lanes.tsv) reached **810/1,054**, including 85/85
+dense layouts. Experimental Chromium passes 231 of the 244 remaining
+files under [#37](https://github.com/mewhhaha/goose-surf/issues/37).
+Standard Grid remained at 718/729 and Flexbox at 352/367 on both hosts.
+The [inline selection](inline-edge-alignment.tsv) went from 104 to
+**109/163**. All eleven parsing tests now pass. Chromium 159 also
+missed the five newly passing files. The 54 remaining cases under
+[#112](https://github.com/mewhhaha/goose-surf/issues/112) include
+50 text-box-trim files and four other inline cases.
+
+The next small change to investigate is passing trim requests through
+nested blocks while reading edge metrics from the line's own style.
+This could address up to four accumulation files. It requires a layout
+change and checks for where propagation must stop. A larger change
+would preserve unfinished line layout across column boundaries instead
+of cutting a completed layout into columns. Thirteen multicolumn files
+still fail here, including 12 that pass in Chromium. That approach would
+also affect painting, selection and print, so it needs broader checks.
+The gains from either change remain unmeasured.
+
+Both hosts passed 356 feature checks. The build passed 418 JavaScript
+comparisons, 31 layout suites, 618 retained-frame comparisons, 15
+exact print comparisons and one expected print difference. Both
+browsers matched all 12 of their own [first-line references](../test/first-line.mjs).
+None of the 12 screenshot pairs was identical across browsers. All 85
+direct alignment states and four equivalent declarations matched.
+
+Native Playwright passed 2,434 of 2,460, including all 1,884 expected
+upstream passes. Eight failed and 18 were skipped. One additional
+navigation pass was timing-sensitive. Puppeteer stayed at 384 of 422
+with 12 failures and 26 skips.
+
+The [charts](benchmarks.md) use the second run of the same binary.
+Its system load was closer to the saved comparisons (7.5).
+Both runs had the lowest browser memory use across all 24 tasks.
+
+| Run | Median system load | Fastest against saved trials | 500 rows and PNG | Rotating trials, Goose / Chromium / Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| Initial | 15.1 | 20/24 | 25.84 ms | 16.97 / 57.56 / 218.10 ms |
+| Repeat | 9.2 | 21/24 | 16.37 ms | 17.77 / 55.23 / 232.87 ms |
+
+Each rotating comparison ran the same page 12 times per browser.
+Those results were more consistent across runs. The difference between
+the two chart readings cannot be attributed to an engine change.
 
 ### Grid track font units
 
