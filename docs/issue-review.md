@@ -1695,6 +1695,101 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Repeated table sections in columns
+
+At [`1db836f`](https://github.com/mewhhaha/goose-surf/commit/1db836f), both
+native and Node gained 24 passes and kept all 298 earlier passes on
+the [526 column files](column-fragmentation.tsv). Goose now passes
+**322** and Chromium 159 passes **479**. Both passed 314, Goose alone
+passed eight, Chromium alone passed 165 and both missed 39.
+
+All 24 gains came from the 31 repeated-section files, up from 4 to
+**28**. Chromium passed all 31. In `header-after-break.tentative.html`
+both browsers now report the same four table fragments, including
+the 120px second fragment. A separate geometry check on the passing
+`text-in-nested-multicol.html` still puts a `br` at x=23.11px in
+Goose and 15.11px in Chromium. WPT compares the rendered image
+against each browser's own reference page.
+
+[The table comparisons](../test-engine-column-sections.mjs) exercise
+headers, footers, both together, right-to-left columns, partial first
+columns, border spacing and the quarter-height limit. They check
+rectangles, 80 hit points per page and every screenshot pixel against
+Chromium 159. At `6fb40f4`, 14/27 layouts matched, with 87,600 differing
+pixels across the rest. At `1db836f` all 27 matched, including all 2,160
+hit points. The pinned runner checks its own fixtures separately.
+
+A 20px header and 20px footer leave room for 60px of body content
+in a 100px column. Goose previously counted the two sections once
+across the entire table. The break calculation now reserves their
+space on each continuation. The same subtree paints and receives
+clicks at each new offset. An absolutely positioned child follows
+its containing block, so a child positioned outside the section
+appears only once.
+
+Chromium returns a rectangle for each repeated section at the first
+copy's coordinates. The hit targets follow the visible copies. The
+test checks both behaviors, including the block after the table.
+The first implementation lost three clipped overflow files and an
+uncontained text file. The final implementation retained all four.
+
+Run the direct comparison and the focused WPT group with the pinned
+dependencies and a native build.
+
+```sh
+node test-engine-column-sections.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+python3 - <<'PY' > out/sections.json
+import csv, json
+rows = csv.DictReader(open('docs/column-fragmentation.tsv'), delimiter='\t')
+print(json.dumps([r['path'] for r in rows if '/table/repeated-section/' in r['path']]))
+PY
+TESTS="$PWD/out/sections.json" KS_HOST="$PWD/out/ks-serve" ONCE=1 VERIFY_MANIFEST=1 node test/wpt-suite.mjs --list
+```
+
+The [comparison tool](../tools/compare-reftests.mjs) now accepts
+`--fragments`. It records the client rectangles of each element in
+order and reports the first exact and rounded differences separately
+from the bounding box. On all 526 column files, it compared 431 static
+fixtures and skipped 95 needing the full harness or resources. The WPT
+counts above include all 526. The extra measurements preserved the
+earlier bounding box, text range and pixel results on all 27 static
+repeated-section fixtures.
+
+In 11 files the rounded bounds and text ranges agreed but individual
+fragments differed. Both browsers passed three of those files,
+including `repeated-section/block-in-inline.tentative.html`. Five of
+the eight Goose misses involve a 100px child that cannot split inside
+a 60px column. Its parent reports a 60px first fragment in Goose and
+100px in Chromium across block, table and Flexbox layouts.
+
+```sh
+python3 - <<'PYLIST' > out/columns.json
+import csv, json
+rows = csv.DictReader(open('docs/column-fragmentation.tsv'), delimiter='\t')
+print(json.dumps([r['path'] for r in rows]))
+PYLIST
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" out/columns.json --wpt-client --text-ranges --fragments > out/fragments.json
+```
+
+Reusing the print code for section sizes kept the change local to
+fixed-height column breaks. Three files still need nested column
+layout, `balanced-inner-multicol.html` and both
+`variable-fragmentainer-size` cases. A shared break plan could
+carry the initial decision to repeat into later columns with less
+space. That change would also affect balancing for ordinary content,
+so [#44](https://github.com/mewhhaha/goose-surf/issues/44) stays open.
+
+The [Node screen run](rendering-comparison.tsv) reached 2,766/2,808.
+The only change was a pass for the [cache-sensitive canvas
+test](#nested-column-breaks). We count it separately from table fixes.
+Both hosts kept 155/163 inline files and passed 356/356 feature
+checks. All 34 layout suites and 618 retained comparisons passed.
+Native print kept 70/70 CSS Break files and 177/180 CSS Page files,
+all 19 content checks, 15 exact comparisons and one expected
+difference. The [three remaining print differences](print-differences.tsv)
+also occur in Chromium 159.
+
 ### Nested column breaks
 
 At [`6fb40f4`](https://github.com/mewhhaha/goose-surf/commit/6fb40f4), native and
