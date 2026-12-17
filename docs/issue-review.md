@@ -164,7 +164,7 @@ and `last-successful-animation.html`. Two files still fail in Goose.
 
 ### Position areas and fallbacks
 
-The [expanded set](position-area.tsv) includes 23 files in Kitesurf's
+The original [142-file set](position-area.tsv) includes 23 files in Kitesurf's
 selection and 119 additional files from the same WPT checkout. It
 overlaps the 200-file set above by 38 files. Run the first column with
 the WPT command above. Each browser uses WPT assertions and renders
@@ -179,7 +179,7 @@ its own reference pages.
 
 All 54 baseline passes held. Both Goose hosts passed the same files,
 including all 23 in Kitesurf's selection. Goose and Chromium passed 104
-in common. The 30 remaining Goose failures include pseudo-element insets,
+in common. The 30 Goose failures at `776df40` included pseudo-element insets,
 scrolling and fallback order. Chromium missed eight files that Goose
 passed, including the other shadow scope expectation and six viewport
 overflow references.
@@ -198,6 +198,43 @@ The separate 2,808-file rendering run repeated all 2,764 passes and
 retained frame comparisons passed. Print held at 177/180 page checks,
 11/11 content checks, 15/15 exact reference matches and one expected
 difference. All 337 PDFs passed qpdf.
+
+### Generated elements and popover anchors
+
+We added 49 files on anchor centering, generated elements and popovers
+to the [positioning results](position-area.tsv). The 56-file focused
+selection overlaps the original 142 files by seven. A dash in the
+older columns means the file was outside that run.
+
+| Selection | Native `4b60983` | Native `ee963d2` | Node `ee963d2` | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: |
+| Original 142 | 112 | 119 | 119 | 134 |
+| Focused 56 | 19 | 56 | 56 | 56 |
+| Combined 191 | 130 | 168 | 168 | 183 |
+
+All 130 prior passes held. Both Goose hosts agreed on every file.
+Goose and Chromium passed 160 in common. Goose missed 23 files and
+Chromium missed eight, all listed individually. The 200-file animation
+and anchor check stayed at 198 passes on both Goose hosts.
+
+Generated boxes now report the insets used by layout. A backdrop has
+its own transition state and fallback selection. A popover can follow
+the element that opened it. With a nested popover, Goose and Chromium
+both painted the left edge at 152 px, but Goose originally reported
+50 px to script by subtracting an ancestor's offset. The corrected
+`offsetParent` is null, so `offsetLeft` reports 152 px.
+
+Run `node test/playwright-features.mjs anchorInvoker` and add
+`--chromium` for the reference. The panel moved from 90 to 115 px as
+its button moved, then to 250 px when a different button opened it.
+Both Goose hosts and Chromium agreed on the coordinates and the offset
+parent in all three states.
+
+The Node host repeated the previous result on every file of the
+2,808-file rendering comparison. The native build passed 319 feature
+checks, 28 layout suites and 618 retained frame comparisons. The
+[page checks](print-page-checks.tsv) held at 177/180. All 11 independent
+content checks passed and all 337 PDFs passed `qpdf --check`.
 
 ## WebAssembly imports
 
