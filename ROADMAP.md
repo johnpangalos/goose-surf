@@ -26,6 +26,9 @@ match Chromium on the server echo check. Two native response byte
 cases remain in #25. The [observer comparison](docs/issue-review.md#intersection-observers-across-origins)
 for #59 passed 149/149 on Node and 136/149 on native. The new
 two-port check passed on both and Chromium.
+The [SVG and canvas review](docs/issue-review.md#svg-geometry-and-mathml)
+passed 930/930 on both hosts for #60–62. The [canvas text check](docs/issue-review.md#canvas-text)
+also found an Arabic shaping difference outside that list.
 The [anchor positioning checks](docs/issue-review.md#anchor-positioning)
 now pass 26/27 focused files and 198/200 with animations. The original 142
 [positioning files](docs/position-area.tsv) improved from 54 passes

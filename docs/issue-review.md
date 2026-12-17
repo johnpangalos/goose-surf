@@ -695,3 +695,58 @@ and 80 visible pixels of an 80px target as the parent scrolled to
 0, 40, 120 and 0px. All four timestamps increased and root bounds
 stayed null. This check covers a single child. It leaves the original
 nested frame, transform and occlusion results unchanged.
+
+## SVG, geometry and MathML
+
+Both hosts at `7bcb5c0` passed **75/75** files for
+[#60](https://github.com/mewhhaha/goose-surf/issues/60), including
+all 15 original cases. Chromium 159 passed 67. The [file list](svg-canvas-rechecks.tsv)
+also includes canvas. For each issue filter the first column and pass
+the third as paths to the WPT command above. Each browser uses its own
+reference pages.
+
+Both embedded viewBox reference checks passed, as did the DOMMatrix,
+worker and document geometry interface checks, SVG object identity,
+MathML event handlers, tab order, display and attribute mapping.
+[Offline sizing](../test-engine-svg.mjs) matched Chromium on geometry
+and all viewport pixels in nine fixtures. The 17 [SVG text fixtures](../test-engine-svg-text.mjs)
+matched character geometry within 1/16 CSS px or degrees.
+
+On both hosts and Chromium the [feature checks](../test/playwright-features.mjs)
+`svgEmbeddedDrawing`, `svgImageSize`, `svgAnimatedViewBox`, `svgInterfaces`,
+`svgTransforms` and `svgDimensions` passed. This covers the reported
+cases. The [perspective limitation](../ROADMAP.md#animation-checks)
+on screen coordinates still applies.
+
+## Canvas pixels and paths
+
+Both hosts passed **746/746** non-text canvas files at `7bcb5c0`,
+including all 33 from [#61](https://github.com/mewhhaha/goose-surf/issues/61).
+Chromium passed 740. The [results](svg-canvas-rechecks.tsv) include
+clear operations across sources, gradient and relative colors, round
+joins, scaled dashes, path hits, invalid arguments, allocation limits,
+ImageData formats and float16 conversion. `canvasSize` and `canvasCodec`
+passed on all three.
+
+A 320 × 128 opaque canvas combined two rectangles with multiply
+and drew black text. A 2 × 2 lime edit at (8, 8) changed that pixel
+from RGB (129, 71, 42) to (0, 255, 0). Within each browser, every
+RGB channel matched between readback, PNG export and screenshot both
+before and after the edit. The [retained rendering suite](../test/retained.mjs)
+passed 618 comparisons with full redraws, including 72 canvas updates
+and 48 nested frame updates.
+
+## Canvas text
+
+For [#62](https://github.com/mewhhaha/goose-surf/issues/62) both
+hosts passed all 109 text files including 28 original cases. Chromium
+passed 89. The Chromium build lacked the tentative text cluster and
+offset lookup methods in a direct check. All three passed `canvasFontCache`.
+
+A separate DOM and canvas comparison found a gap outside the pinned
+selection. With 32px Arial and system fallback, the widths agreed for
+`AVATAR`, a combining accent, a Han character, emoji and Thai. For
+`مرحبا` the DOM measured 75px in all three browsers and Chromium
+canvas also measured 75px. Both Goose canvases measured 95px.
+The emoji string `A😀B` had a matching 82.6875px advance but different
+ink bounds. Matching advances alone do not verify glyph placement.
