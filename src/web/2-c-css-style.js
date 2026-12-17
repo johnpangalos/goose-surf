@@ -1048,6 +1048,11 @@ const get = (el, name, pe, plain) => {
       }
     }
   }
+  // Resolve positions and lengths, then omit default reference boxes.
+  if (p === 'border-shape' || p === 'overflow-clip-margin') {
+    const value = CSSP.parse(p, $.style(el, p, pe))?.[p];
+    return finish(el, p, value ? computeFor(el, pe, p, value) : initial(el, p, pe), pe);
+  }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }

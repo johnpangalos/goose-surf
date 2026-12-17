@@ -382,9 +382,7 @@ fn set_clip(es: Es&, c: i64) {
     var r = qr;
     while r >= 0 && r != rb {
         let o = es.clips[r];
-        let x = es.boxes[o.box];
-        let s = box_shape(es, o.box, x.ax, x.ay, x.w, x.h);
-        let i = shape_inset(s, s.x1 - s.x0, r0(lb_bt(es, x) * es.p_s), r0(lb_br(es, x) * es.p_s), r0(lb_bb(es, x) * es.p_s), r0(lb_bl(es, x) * es.p_s));
+        let i = overflow_contour(es, o.box);
         bx0 = max(bx0, floor(i.x0 - 1.0) as! i64);
         by0 = max(by0, floor(i.y0 - 1.0) as! i64);
         bx1 = min(bx1, (ceil_f(i.x1) as! i64) + 1);
@@ -404,9 +402,38 @@ fn set_clip(es: Es&, c: i64) {
     r = qr;
     while r >= 0 && r != rb {
         let o = es.clips[r];
-        let x = es.boxes[o.box];
-        let s = box_shape(es, o.box, x.ax, x.ay, x.w, x.h);
-        let i = shape_inset(s, s.x1 - s.x0, r0(lb_bt(es, x) * es.p_s), r0(lb_br(es, x) * es.p_s), r0(lb_bb(es, x) * es.p_s), r0(lb_bl(es, x) * es.p_s));
+        let clipped = es.boxes[o.box];
+        var use_path = false; var odd = false;
+        if lb_sl_n(es, clipped) > 1 {
+            let m = clip_margins(es, o.box);
+            let saved = es.pm; let from = path_start(es);
+            for j in lb_sl(es, clipped)..lb_sl(es, clipped) + lb_sl_n(es, clipped) {
+                let piece = fragment_clip(es, o.box, j, m[..]);
+                path_rect(es, piece.x, piece.y, piece.w, piece.h);
+            }
+            cv_flatten(es, from, es.cv_num.len - from, true);
+            es.cv_num.resize(from); es.pm = saved;
+            use_path = true;
+        } else if sv(es, clipped.st, X_BORDER_SHAPE).k == CV_STR {
+            let paths = border_paths(es, o.box, own_rect(es, o.box));
+            if paths.vector {
+                odd = border_segments(es, clipped.st, paths, paths.count - 1, false, false);
+                use_path = true;
+            }
+        }
+        if use_path {
+            es.cm_convex = false;
+            let base = es.cv_cov.len;
+            cv_cover(es, bx0 as f64, by0 as f64, bw, bh, odd, false);
+            for at in bw * bh {
+                let a = es.cmask[at] as f64;
+                es.cmask[at] = (a * es.cv_cov[base + at] + 0.5) as! u8;
+            }
+            es.cv_cov.resize(base);
+            r = o.up;
+            continue;
+        }
+        let i = overflow_contour(es, o.box);
         let cm = es.cmask[0..bw * bh];
         let fast = i.tl_dx >= 0.0 && i.tr_dx >= 0.0 && i.br_dx >= 0.0 && i.bl_dx >= 0.0;
         let lv = down_of(i.tl, i.tlv); let rv = down_of(i.tr, i.trv);
@@ -919,8 +946,33 @@ fn curvature(es: Es&, st: i64, p: i64) -> f64 {
     es.vt.resize(mark);
     return k;
 }
+fn overflow_contour(es: Es&, b: i64) -> Shape {
+    let x = es.boxes[b];
+    let margins = clip_margins(es, b);
+    if lb_sl_n(es, x) > 1 {
+        return Shape { x0: dev_x(es, x.ax - max(0.0, margins[3])), y0: dev_y(es, x.ay - max(0.0, margins[0])),
+            x1: dev_x(es, x.ax + x.w + max(0.0, margins[1])), y1: dev_y(es, x.ay + x.h + max(0.0, margins[2])) };
+    }
+    if sv(es, x.st, X_BORDER_SHAPE).k == CV_STR {
+        let outer, inner, side, ok = border_contours(es, b, own_rect(es, b));
+        if ok { return device_contour(es, spread_clip(inner, margins[..], 1.0)); }
+    }
+    let s = box_shape(es, b, x.ax, x.ay, x.w, x.h);
+    let i = shape_inset(s, s.x1 - s.x0, r0(lb_bt(es, x) * es.p_s), r0(lb_br(es, x) * es.p_s), r0(lb_bb(es, x) * es.p_s), r0(lb_bl(es, x) * es.p_s));
+    return spread_clip(i, margins[..], es.p_s);
+}
+fn device_contour(es: const Es&, s: Shape) -> Shape {
+    let z = es.p_s;
+    return Shape { x0: dev_x(es, s.x0), y0: dev_y(es, s.y0), x1: dev_x(es, s.x1), y1: dev_y(es, s.y1),
+        tl: s.tl * z, tr: s.tr * z, br: s.br * z, bl: s.bl * z,
+        tlv: s.tlv * z, trv: s.trv * z, brv: s.brv * z, blv: s.blv * z };
+}
 fn box_shape(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64) -> Shape {
     let st = es.boxes[b].st;
+    if sv(es, st, X_BORDER_SHAPE).k == CV_STR {
+        let outer, inner, side, ok = border_contours(es, b, Rect { x: x, y: y, w: w, h: h });
+        if ok { return device_contour(es, outer); }
+    }
     var s = Shape { x0: r0(dev_x(es, x)), y0: r0(dev_y(es, y)), x1: r0(dev_x(es, x + w)), y1: r0(dev_y(es, y + h)) };
     if es.p_exact { s = Shape { x0: dev_x(es, r0(x)), y0: dev_y(es, r0(y)), x1: dev_x(es, r0(x + w)), y1: dev_y(es, r0(y + h)) }; }
     let a, av = radii(es, st, X_BORDER_TOP_LEFT_RADIUS, w, h);
@@ -1065,6 +1117,34 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
     let q = es.boxes[b];
     let st = q.st;
     if w <= 0.0 && h <= 0.0 { return; }
+    if sv(es, st, X_BORDER_SHAPE).k == CV_STR {
+        let r = Rect { x: x, y: y, w: w, h: h };
+        let paths = border_paths(es, b, r);
+        let outer, inner, side, ok = rounded_edges(es, st, paths);
+        // Stroke simple curves once, sharing the SVG antialiasing of the
+        // fill and stroke. Shadows and outlines use offset contours below.
+        let stroke = ok && paths.count == 1 && paths.width > 0.0 && outer.x1 > outer.x0 &&
+            (str_eq_ascii(es, paths.funcs[0].s, "circle") || str_eq_ascii(es, paths.funcs[0].s, "ellipse")) &&
+            sv(es, st, X_BACKGROUND_IMAGE).k != CV_STR && sv(es, st, X_BOX_SHADOW).k != CV_STR &&
+            s_kw(es, st, X_OUTLINE_STYLE) == W_NONE;
+        if !es.record_spans && (paths.vector || stroke) {
+            draw_vector_border(es, st, paths);
+            return;
+        }
+        if ok {
+            let edge = device_contour(es, outer);
+            let hole = device_contour(es, inner);
+            if es.record_spans { span_decor(es, b, edge); return; }
+            draw_shadow(es, st, edge, false);
+            if b != es.canvas_box && hole.x0 < hole.x1 && hole.y0 < hole.y1 { draw_backgrounds(es, b, edge, r); }
+            if sv(es, st, X_BOX_SHADOW).k == CV_STR { draw_shadow(es, st, hole, true); }
+            if !q.bare && q.kind != BX_COL {
+                fill_ring(es, edge, hole, s_color(es, st, X_BORDER_TOP_COLOR + side), 1.0);
+                draw_outline(es, st, edge);
+            }
+            return;
+        }
+    }
     var s = box_shape(es, b, x, y, w, h);
     if left_open { s.tl = 0.0; s.bl = 0.0; s.tlv = 0.0; s.blv = 0.0; }
     if right_open { s.tr = 0.0; s.br = 0.0; s.trv = 0.0; s.brv = 0.0; }

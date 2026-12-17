@@ -334,6 +334,16 @@ fn draw_outline(es: Es&, st: i64, s: const Shape&) {
     let o = shape_outset(i, ow);
     let c = s_color(es, st, X_OUTLINE_COLOR);
     if k == W_SOLID || k == W_AUTO { fill_ring(es, o, i, c, 1.0); return; }
+    // A shaped outline has continuous bands, without the four side joins.
+    if sv(es, st, X_BORDER_SHAPE).k == CV_STR {
+        if k == W_INSET || k == W_OUTSET { fill_ring(es, o, i, side_tone(es, k, c, 0, 0.0), 1.0); return; }
+        if str_eq_ascii(es, k, "groove") || str_eq_ascii(es, k, "ridge") {
+            let mid = shape_outset(i, ow / 2.0);
+            fill_ring(es, o, mid, side_tone(es, k, c, 0, 0.0), 1.0);
+            fill_ring(es, mid, i, side_tone(es, k, c, 0, 1.0), 1.0);
+            return;
+        }
+    }
     let f = Sides { w: [ow; 4], k: [k; 4], c: [c; 4] };
     draw_sides(es, f, o);
 }

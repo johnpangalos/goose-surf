@@ -2012,7 +2012,7 @@ const tracksOf = s => {
       // their control points and interpolating the coordinates.
       if (k === 'interpolate-size') continue;
       if (k === 'text-decoration-inset') local = true;
-      let value = shapeProperty(k) && /^shape\(/i.test(v)
+      let value = k === 'border-shape' || shapeProperty(k) && /^shape\(/i.test(v)
         ? CSSP.parseLonghand(k, v) || v : v;
       if (shapeProperty(k) && COMPUTED.native(k)) value = shapeEndpoint(s.target, k, value);
       if (k === 'transform' && value.includes('%')) local = true;

@@ -1382,7 +1382,13 @@ recursive fn svg_view(es: Es&, n: i64, w: f64, h: f64, depth: i64) {
     let ow = es.svg_w; let oh = es.svg_h;
     let x0 = es.cx0; let y0 = es.cy0; let x1 = es.cx1; let y1 = es.cy1;
     let st = es.nodes[n].style;
-    if st >= 0 && s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE { svg_clip_to(es, 0.0, 0.0, w, h); }
+    if st >= 0 && s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE {
+        let b = es.nodes[n].box;
+        if depth == 0 && b >= 0 && es.boxes[b].kind == BX_REPL {
+            let margins = clip_margins(es, b);
+            svg_clip_to(es, -margins[3], -margins[0], w + margins[1] + margins[3], h + margins[0] + margins[2]);
+        } else { svg_clip_to(es, 0.0, 0.0, w, h); }
+    }
     if svg_view_in(es, n, w, h) { svg_kids(es, n, depth); }
     es.pm = m;
     es.svg_w = ow; es.svg_h = oh;

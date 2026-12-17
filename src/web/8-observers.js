@@ -199,7 +199,7 @@ const clipPathBox = (n, [l, t, r, b]) => {
   return null;
 };
 const edgesOf = n => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
-const insideOf = (n, [l, t]) => { const m = $.metrics(n); return [l + m[3], t + m[2], l + m[3] + m[0], t + m[2] + m[1]]; };
+const insideOf = (n, [l, t]) => { const m = $.metrics(n, undefined, 1); return [l + m[3], t + m[2], l + m[3] + m[0], t + m[2] + m[1]]; };
 const NOWHERE = { rect: [0, 0, 0, 0], part: [0, 0, 0, 0], root: [0, 0, 0, 0], on: false, ratio: 0 };
 
 // 4x4 matrix helpers for transforming rects through CSS 2D/3D transforms and iframes.

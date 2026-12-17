@@ -40,7 +40,9 @@ fn style_row_flags(es: const Es&, st: i64) -> i64 {
     if blend { fl = fl | SF_BLEND; }
     if s_num(es, st, X_OPACITY, 1.0) < 1.0 || blend || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE || s_says(es, st, X_WILL_CHANGE, "clip-path") || s_says(es, st, X_WILL_CHANGE, "mix-blend-mode") || s_says(es, st, X_WILL_CHANGE, "opacity") || s_says(es, st, X_WILL_CHANGE, "filter") || s_says(es, st, X_WILL_CHANGE, "backdrop-filter") || s_says(es, st, X_WILL_CHANGE, "mask") || s_says(es, st, X_WILL_CHANGE, "isolation") { fl = fl | SF_EFFECTS; }
     if sv(es, st, X_Z_INDEX).k == CV_NUM { fl = fl | SF_ZINDEX; }
-    if s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE || s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE { fl = fl | SF_OVF; }
+    if s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE || s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE ||
+       (s_kw(es, st, X_CONTAIN) != W_NONE && (s_says(es, st, X_CONTAIN, "paint") ||
+        s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content"))) { fl = fl | SF_OVF; }
     if row >= style_row_cache.len { style_row_cache.resize(row + 1, StyleRowCache {}); }
     style_row_cache[row].sflags = fl;
     style_row_cache[row].sgen = style_row_gen;
@@ -687,7 +689,54 @@ fn clip_with(es: Es&, c: i64, x0: f64, y0: f64, x1: f64, y1: f64) -> i64 {
     es.clips.push(Clip { x0: max(p.x0, x0), y0: max(p.y0, y0), x1: min(p.x1, x1), y1: min(p.y1, y1), r: p.r, in_: c, own: Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } });
     return es.clips.len - 1;
 }
+// Signed movement of each clip edge from the padding box. Scroll
+// containers can contract their clip, but cannot expose extra content.
+fn clip_margins(es: Es&, b: i64) -> f64[4] {
+    let q = es.boxes[b]; let st = q.st;
+    let v = sv(es, st, X_OVERFLOW_CLIP_MARGIN);
+    var sides: f64[4] = [0.0; 4];
+    if v.k != CV_STR && v.k != CV_KW { return sides; }
+    var spread = 0.0;
+    var border_box = false;
+    let mark = es.vt.len;
+    let text = es.strs[v.s];
+    css_tokens(es, text.start, text.start + text.len);
+    let saved = es.cx_st; let lh = es.cx_lh; let zoom = es.cx_zoom;
+    es.cx_st = st; es.cx_lh = st;
+    let fs = fs_for(es, st);
+    for j in mark..es.vt.len {
+        let t = es.vt[j];
+        if t.t == VT_IDENT {
+            if str_eq_ascii(es, t.s, "border-box") { border_box = true; sides = [lb_bt(es, q), lb_br(es, q), lb_bb(es, q), lb_bl(es, q)]; }
+            if str_eq_ascii(es, t.s, "content-box") { sides = [-lb_pt(es, q), -lb_pr(es, q), -lb_pb(es, q), -lb_pl(es, q)]; }
+        } else { spread = css_calc_tok(es, t, fs, 0.0); }
+    }
+    es.cx_st = saved; es.cx_lh = lh; es.cx_zoom = zoom;
+    es.vt.resize(mark);
+    let svg = q.kind == BX_REPL && q.node >= 0 && es.nodes[q.node].ns == 1;
+    let scroll = !svg && (scroll_axis(es, st, X_OVERFLOW_X) || scroll_axis(es, st, X_OVERFLOW_Y));
+    if scroll && border_box { return [0.0; 4]; }
+    for j in 4 { sides[j] += spread; if scroll { sides[j] = min(0.0, sides[j]); } }
+    return sides;
+}
+// A fragmented clip is a union of boxes. Keep the column gutters
+// outside it and inset the block edges only where the box starts or ends.
+fn fragment_clip(es: const Es&, b: i64, j: i64, m: const f64[:]) -> Rect {
+    let q = es.boxes[b]; let piece = es.slices[j];
+    let l = lb_bl(es, q) - m[3]; let r = lb_br(es, q) - m[1];
+    let t = if piece.off == 0.0 { lb_bt(es, q) - m[0] } else { 0.0 };
+    let bottom = if piece.off + piece.h >= piece.all { lb_bb(es, q) - m[2] } else { 0.0 };
+    return Rect { x: q.ax + piece.x + l, y: q.ay + piece.y + t,
+        w: max(0.0, piece.w - l - r), h: max(0.0, piece.h - t - bottom) };
+}
+fn spread_clip(s: const Shape&, margins: const f64[:], scale: f64) -> Shape {
+    if margins[0] == margins[1] && margins[0] == margins[2] && margins[0] == margins[3] {
+        return shape_outset(s, margins[0] * scale);
+    }
+    return shape_inset(s, 0.0, -margins[0] * scale, -margins[1] * scale, -margins[2] * scale, -margins[3] * scale);
+}
 fn rounded(es: const Es&, st: i64) -> bool {
+    if sv(es, st, X_BORDER_SHAPE).k == CV_STR { return true; }
     for i in 4 { let v = sv(es, st, X_BORDER_TOP_LEFT_RADIUS + i); if v.k == CV_STR || v.a != 0.0 || v.b != 0.0 { return true; } }
     return false;
 }
@@ -821,9 +870,16 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     }
     let gutters = if clips { box_gutters(es, es.boxes[b]) } else { Gutters {} };
     if clips {
-        kclip = clip_with(es, clip, ax + bx_bl(es, b) + (gutters.l as f64), ay + bx_bt(es, b) + (gutters.t as f64),
-            ax + bw_ - bx_br(es, b) - (gutters.r as f64), ay + bh_ - bx_bb(es, b) - (gutters.b as f64));
-        if rounded(es, st) { es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip; }
+        let spread = clip_margins(es, b);
+        let sliced = bx_sl_n(es, b) > 1;
+        if sliced {
+            kclip = clip_with(es, clip, ax - max(0.0, spread[3]), ay - max(0.0, spread[0]),
+                ax + bw_ + max(0.0, spread[1]), ay + bh_ + max(0.0, spread[2]));
+        } else {
+            kclip = clip_with(es, clip, ax + bx_bl(es, b) + (gutters.l as f64) - spread[3], ay + bx_bt(es, b) + (gutters.t as f64) - spread[0],
+                ax + bw_ - bx_br(es, b) - (gutters.r as f64) + spread[1], ay + bh_ - bx_bb(es, b) - (gutters.b as f64) + spread[2]);
+        }
+        if sliced || rounded(es, st) { es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip; }
         es.boxes[b].iclip = kclip as i32;
         if kcb == b { kac = kclip; }
         if kind != BX_INLINE {
@@ -2848,6 +2904,26 @@ fn outside_clip_path(es: Es&, b: i64, x: f64, y: f64) -> bool {
             let px, py, ok = tf_in(es, lb_tf(es, q), x, y);
             if !ok || !clip_at(es, p, px, py) { return true; }
         }
+        if p != b && lb_sl_n(es, q) > 1 && clips_content(es, p) {
+            let px, py, valid = tf_in(es, lb_tf(es, q), x, y);
+            let m = clip_margins(es, p);
+            var hit = false;
+            for j in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+                let piece = fragment_clip(es, p, j, m[..]);
+                if px >= piece.x && px < piece.x + piece.w && py >= piece.y && py < piece.y + piece.h { hit = true; break; }
+            }
+            if !valid || !hit { return true; }
+        }
+        if p != b && !q.anon && q.kind != BX_TEXT && sv(es, q.st, X_BORDER_SHAPE).k == CV_STR && clips_content(es, p) {
+            let px, py, valid = tf_in(es, lb_tf(es, q), x, y);
+            if !valid { return true; }
+            let paths = border_paths(es, p, own_rect(es, p));
+            if paths.vector && !vector_border_hit(es, q.st, paths, px, py, true) { return true; }
+            let outer, inner, side, ok = rounded_edges(es, q.st, paths);
+            let margins = clip_margins(es, p);
+            let edge = spread_clip(inner, margins[..], 1.0);
+            if ok && shape_cov(edge, px, py) < 0.5 { return true; }
+        }
         if bx_top(es, p) > 0 { break; }
         p = q.parent;
     }
@@ -2898,7 +2974,14 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             h = f.h;
             clip = es.boxes[b].clip;
         }
-        if x < bx || y < by || x >= bx + w || y >= by + h { continue; }
+        var inside = x >= bx && y >= by && x < bx + w && y < by + h;
+        if d.k != 2 && !es.boxes[b].anon && sv(es, es.boxes[b].st, X_BORDER_SHAPE).k == CV_STR {
+            let paths = border_paths(es, b, Rect { x: bx, y: by, w: w, h: h });
+            let outer, inner, side, ok = rounded_edges(es, es.boxes[b].st, paths);
+            if paths.vector { inside = vector_border_hit(es, es.boxes[b].st, paths, x, y, false); }
+            if ok { inside = x >= outer.x0 && x < outer.x1 && y >= outer.y0 && y < outer.y1 && shape_cov(outer, x, y) >= 0.5; }
+        }
+        if !inside { continue; }
         let c = es.clips[max(clip, 0)];
         if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { continue; }
         let q = es.boxes[b];
@@ -5404,6 +5487,14 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let field = x.ctl == CT_TEXT && date_kind(es,n) == 0;
         let cw = if field { max(0.0,x.w-hedge(es,b)) } else if whole { x.w } else { max(0.0, x.w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64)) };
         let ch = if whole { x.h } else { max(0.0, x.h - lb_bt(es, x) + lb_leg(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64)) };
+        // Observers need the effective clip, without changing client dimensions.
+        if a2.k == VK_NUM && a2.n == 1.0 {
+            let m = clip_margins(es, b);
+            el_push(es, o, v_num(cw + m[1] + m[3])); el_push(es, o, v_num(ch + m[0] + m[2]));
+            el_push(es, o, v_num((if whole { 0.0 } else { lb_bt(es, x) - lb_leg(es, x) + (g.t as f64) }) - m[0]));
+            el_push(es, o, v_num((if whole { 0.0 } else { lb_bl(es, x) + (g.l as f64) + (if field { lb_pl(es,x) } else { 0.0 }) }) - m[3]));
+            return v_obj(o), true;
+        }
         var sw = lb_sw(es, x);
         var sh = lb_sh(es, x);
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }

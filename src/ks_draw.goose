@@ -1593,8 +1593,10 @@ fn path_cover(es: Es&, from: i64, evenodd: bool, w: i64, h: i64, also: bool) {
 // ------------------------------------------------------------- clip paths
 // The box a shape is of.
 fn ref_box(es: Es&, b: i64, word: i64) -> Rect {
+    return reference_rect(es, b, own_rect(es, b), word);
+}
+fn reference_rect(es: const Es&, b: i64, r: Rect, word: i64) -> Rect {
     let q = es.boxes[b];
-    let r = own_rect(es, b);
     if word < 0 { return r; }
     if str_eq_ascii(es, word, "padding-box") { return box_part(es, b, r, 1); }
     if str_eq_ascii(es, word, "content-box") || str_eq_ascii(es, word, "fill-box") { return box_part(es, b, r, 2); }
@@ -1624,7 +1626,7 @@ fn reach_of(es: const Es&, t: VTok, r: Rect, x: f64, y: f64, axis: i64) -> f64 {
     let corner_ = has_word(es, t.s, "corner");
     var a = min(l, rt); var b = min(u, d);
     if far { a = max(l, rt); b = max(u, d); }
-    if corner_ { if axis == 0 { return sqrt(a * a + b * b); } if axis == 1 { return a * 1.4142135623731; } return b * 1.4142135623731; }
+    if corner_ { return sqrt(a * a + b * b); }
     if axis == 0 { if far { return max(a, b); } return min(a, b); }
     if axis == 1 { return a; }
     return b;
@@ -1675,34 +1677,32 @@ fn rounded_polygon(es: Es&, points: const ClipVertex[:], radius: f64) {
     path_close(es);
 }
 // Adds a basic shape function's path. Does it take the even-odd rule?
-fn path_basic(es: Es&, t: VTok, r: Rect, st: i64) -> bool {
-    // Resolve font-relative coordinates against the clipped element.
-    let saved = es.cx_st; let lh = es.cx_lh; let zoom = es.cx_zoom;
-    es.cx_st = st; es.cx_lh = st;
-    let fs = fs_for(es, st);
-    let mark = es.vt.len;
-    css_tokens(es, t.lo, t.hi);
-    let end = es.vt.len;
-    var odd = false;
+// Keep basic shapes in CSS coordinates until the caller chooses a path or a raster mask.
+fn basic_contour(es: Es&, t: VTok, r: Rect, fs: f64, mark: i64, end: i64) -> Shape, bool {
     if str_eq_ascii(es, t.s, "circle") || str_eq_ascii(es, t.s, "ellipse") {
         let at = tok_find(es, mark, end, "at");
         var x = r.w / 2.0; var y = r.h / 2.0;
         if at + 1 < end { let px, py = place_at(es, at + 1, end, fs, r.w, r.h); x = px; y = py; }
+        var rx = min(abs_f(x), abs_f(r.w - x)); var ry = min(abs_f(y), abs_f(r.h - y));
         if str_eq_ascii(es, t.s, "circle") {
             var d = min(min(abs_f(x), abs_f(r.w - x)), min(abs_f(y), abs_f(r.h - y)));
             if at > mark { let q = es.vt[mark]; if q.t == VT_IDENT { d = reach_of(es, q, r, x, y, 0); } else { d = css_calc_tok(es, q, fs, sqrt((r.w * r.w + r.h * r.h) / 2.0)); } }
-            if d > 0.0 { path_ellipse(es, r.x + x, r.y + y, d, d); }
+            rx = d; ry = d;
         } else {
-            var rx = min(abs_f(x), abs_f(r.w - x)); var ry = min(abs_f(y), abs_f(r.h - y));
             if at > mark { let q = es.vt[mark]; if q.t == VT_IDENT { rx = reach_of(es, q, r, x, y, 1); } else { rx = css_calc_tok(es, q, fs, r.w); } ry = rx; }
             if at > mark + 1 { let q = es.vt[mark + 1]; if q.t == VT_IDENT { ry = reach_of(es, q, r, x, y, 2); } else { ry = css_calc_tok(es, q, fs, r.h); } }
             else if at > mark { let q = es.vt[mark]; if q.t == VT_IDENT { ry = reach_of(es, q, r, x, y, 2); } }
-            if rx > 0.0 && ry > 0.0 { path_ellipse(es, r.x + x, r.y + y, rx, ry); }
         }
+        rx = max(0.0, rx); ry = max(0.0, ry);
+        return Shape { x0: r.x + x - rx, y0: r.y + y - ry, x1: r.x + x + rx, y1: r.y + y + ry,
+            tl: rx, tr: rx, br: rx, bl: rx, tlv: ry, trv: ry, brv: ry, blv: ry }, true;
     }
     else if str_eq_ascii(es, t.s, "inset") || str_eq_ascii(es, t.s, "rect") || str_eq_ascii(es, t.s, "xywh") {
         let at = tok_find(es, mark, end, "round");
         let n = at - mark;
+        if n == 0 || n > 4 || (n != 4 && !str_eq_ascii(es, t.s, "inset")) {
+            return Shape { x0: r.x, y0: r.y, x1: r.x, y1: r.y }, false;
+        }
         var e: f64[4] = [0.0; 4];
         let inset = str_eq_ascii(es, t.s, "inset");
         let xywh = str_eq_ascii(es, t.s, "xywh");
@@ -1742,7 +1742,180 @@ fn path_basic(es: Es&, t: VTok, r: Rect, st: i64) -> bool {
             s.tl = h[0] * f; s.tr = h[1] * f; s.br = h[2] * f; s.bl = h[3] * f;
             s.tlv = v[0] * f; s.trv = v[1] * f; s.brv = v[2] * f; s.blv = v[3] * f;
         }
-        path_shape(es, s);
+        return s, true;
+    }
+    return Shape { x0: r.x, y0: r.y, x1: r.x, y1: r.y }, false;
+}
+// A single shape describes the centre of a stroke. Two shapes describe
+// its outer and inner edges independently, even with zero border widths.
+struct BorderPaths {
+    count: i64 = 0, side: i64 = 0, width: f64 = 0.0, vector: bool = false,
+    funcs: VTok[2] = [VTok { t: 0 }; 2], boxes: Rect[2],
+}
+fn border_paths(es: Es&, b: i64, r: Rect) -> BorderPaths {
+    var paths = BorderPaths { boxes: [r; 2] };
+    let q = es.boxes[b];
+    let st = q.st;
+    let v = sv(es, st, X_BORDER_SHAPE);
+    if v.k != CV_STR { return paths; }
+    let start = es.vt.len;
+    let str = es.strs[v.s];
+    css_tokens(es, str.start, str.start + str.len);
+    let end = es.vt.len;
+    var funcs: i64[2] = [-1; 2];
+    var words: i64[2] = [-1; 2];
+    var count: i64 = 0;
+    var i = start;
+    while i < end && count < 2 && es.vt[i].t == VT_FUNC {
+        funcs[count] = i; i += 1;
+        if i < end && es.vt[i].t == VT_IDENT { words[count] = es.vt[i].s; i += 1; }
+        count += 1;
+    }
+    if i != end || count == 0 { es.vt.resize(start); return paths; }
+    let mode = s_kw(es, st, X_WRITING_MODE);
+    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
+    var side: i64 = 0;
+    for j in [0, 3, 2, 1] {
+        let p = flow_prop_for(X_BORDER_TOP_STYLE + j, mode, rtl);
+        if s_kw(es, st, p) != W_NONE { side = p - X_BORDER_TOP_STYLE; break; }
+    }
+    for j in count {
+        let word = words[j];
+        var box = r;
+        if (word < 0 && count == 1) || (word >= 0 && str_eq_ascii(es, word, "half-border-box")) {
+            let padding = box_part(es, b, r, 1);
+            box = Rect { x: (r.x + padding.x) / 2.0, y: (r.y + padding.y) / 2.0, w: (r.w + padding.w) / 2.0, h: (r.h + padding.h) / 2.0 };
+        } else if word < 0 && j == 1 { box = box_part(es, b, r, 1); }
+        else { box = reference_rect(es, b, r, word); }
+        let t = es.vt[funcs[j]];
+        paths.funcs[j] = t;
+        paths.boxes[j] = box;
+        if str_eq_ascii(es, t.s, "polygon") || str_eq_ascii(es, t.s, "path") || str_eq_ascii(es, t.s, "shape") { paths.vector = true; }
+    }
+    es.vt.resize(start);
+    paths.count = count;
+    paths.side = side;
+    let widths = [lb_bt(es, q), lb_br(es, q), lb_bb(es, q), lb_bl(es, q)];
+    paths.width = widths[side];
+    return paths;
+}
+fn border_contours(es: Es&, b: i64, r: Rect) -> Shape, Shape, i64, bool {
+    let paths = border_paths(es, b, r);
+    return rounded_edges(es, es.boxes[b].st, paths);
+}
+fn rounded_edges(es: Es&, st: i64, paths: const BorderPaths&) -> Shape, Shape, i64, bool {
+    let empty = Shape { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 };
+    if paths.count == 0 || paths.vector { return empty, empty, 0, false; }
+    let side = paths.side;
+    let saved = es.cx_st; let lh = es.cx_lh; let zoom = es.cx_zoom;
+    es.cx_st = st; es.cx_lh = st;
+    let fs = fs_for(es, st);
+    var edges: Shape[2] = [empty; 2];
+    var ok = true;
+    let end = es.vt.len;
+    for j in paths.count {
+        let t = paths.funcs[j];
+        let box = paths.boxes[j];
+        css_tokens(es, t.lo, t.hi);
+        let edge, found = basic_contour(es, t, box, fs, end, es.vt.len);
+        es.vt.resize(end);
+        if !found { ok = false; break; }
+        edges[j] = edge;
+    }
+    es.cx_st = saved; es.cx_lh = lh; es.cx_zoom = zoom;
+    if paths.count == 1 {
+        if edges[0].x1 <= edges[0].x0 || edges[0].y1 <= edges[0].y0 { return empty, empty, side, ok; }
+        let d = paths.width / 2.0;
+        return shape_outset(edges[0], d), shape_outset(edges[0], -d), side, ok;
+    }
+    return edges[0], edges[1], side, ok;
+}
+// Reuse the SVG scan converter for non-rectangular paths. The path and
+// stroke are in device space, while hit tests use the identity transform.
+fn border_segments(es: Es&, st: i64, paths: const BorderPaths&, index: i64, point: bool, stroke: bool) -> bool {
+    let saved = es.pm;
+    let from = path_start(es);
+    if point { es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; }
+    let odd = path_basic(es, paths.funcs[index], paths.boxes[index], st);
+    cv_flatten(es, from, es.cv_num.len - from, !stroke);
+    let end = es.cv_num.len;
+    if stroke {
+        // Preserve sharp line joins, but limit miters on curves.
+        var limit = 1000.0;
+        var at = from;
+        while at < end {
+            let op = es.cv_num[at];
+            if op == 2.0 || op == 3.0 { limit = 4.0; break; }
+            at += cv_args(op) + 1;
+        }
+        es.cv_num.push(paths.width);
+        es.cv_num.push(0.0); es.cv_num.push(0.0); es.cv_num.push(limit);
+        for j in 6 { let value = es.pm[j]; es.cv_num.push(value); }
+        es.cv_out.clear();
+        cv_stroke_path(es, end, -1, end + 10, 0);
+        es.cv_num.resize(end);
+        es.cv_num.append(es.cv_out[..]);
+        cv_flatten(es, end, es.cv_num.len - end, true);
+    }
+    es.cv_num.resize(from);
+    es.pm = saved;
+    return odd && !stroke;
+}
+fn vector_border_hit(es: Es&, st: i64, paths: const BorderPaths&, x: f64, y: f64, inner: bool) -> bool {
+    let odd = border_segments(es, st, paths, if inner { paths.count - 1 } else { 0 }, true, false);
+    let inside = cv_contains(es, odd, x, y);
+    if inside != inner || paths.count == 2 || paths.width <= 0.0 { return inside; }
+    let stroked = border_segments(es, st, paths, 0, true, true);
+    if cv_contains(es, stroked, x, y) { return !inner; }
+    return inside;
+}
+fn draw_vector_border(es: Es&, st: i64, paths: const BorderPaths&) {
+    let bg = s_color(es, st, X_BACKGROUND_COLOR);
+    let color = s_color(es, st, X_BORDER_TOP_COLOR + paths.side);
+    let odd = border_segments(es, st, paths, 0, false, false);
+    if paths.count == 1 {
+        if (bg & 255) != 0 { segs_fill(es, odd, Paint { k: 1, c: bg }, 1.0); }
+        if paths.width > 0.0 && (color & 255) != 0 {
+            let rule = border_segments(es, st, paths, 0, false, true);
+            segs_fill(es, rule, Paint { k: 1, c: color }, 1.0);
+        }
+        return;
+    }
+    // Subtract the inner coverage only from the border, leaving the
+    // backdrop visible through transparent colours and through the hole.
+    let r = segs_bounds(es);
+    let x0 = max(es.cx0, floor(r.x) as! i64); let y0 = max(es.cy0, floor(r.y) as! i64);
+    let w = min(es.cx1, ceil_f(r.x + r.w) as! i64) - x0;
+    let h = min(es.cy1, ceil_f(r.y + r.h) as! i64) - y0;
+    if w <= 0 || h <= 0 { return; }
+    let start = es.cv_cov.len;
+    cv_cover(es, x0 as f64, y0 as f64, w, h, odd, false);
+    let hole = border_segments(es, st, paths, 1, false, false);
+    cv_cover(es, x0 as f64, y0 as f64, w, h, hole, false);
+    for y in h { for x in w {
+        let at = start + y * w + x;
+        let outside = es.cv_cov[at];
+        let inside = min(outside, es.cv_cov[at + w * h]);
+        if outside > inside { blend(es, x0 + x, y0 + y, color, (outside - inside) * ((color & 255) as f64) / 255.0); }
+        if inside > 0.0 { blend(es, x0 + x, y0 + y, bg, inside * ((bg & 255) as f64) / 255.0); }
+    } }
+    es.cv_cov.resize(start);
+}
+fn path_basic(es: Es&, t: VTok, r: Rect, st: i64) -> bool {
+    // Resolve font-relative coordinates against the clipped element.
+    let saved = es.cx_st; let lh = es.cx_lh; let zoom = es.cx_zoom;
+    es.cx_st = st; es.cx_lh = st;
+    let fs = fs_for(es, st);
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var odd = false;
+    let contour, found = basic_contour(es, t, r, fs, mark, end);
+    if found {
+        if str_eq_ascii(es, t.s, "circle") || str_eq_ascii(es, t.s, "ellipse") {
+            let rx = contour.tl; let ry = contour.tlv;
+            if rx > 0.0 && ry > 0.0 { path_ellipse(es, contour.x0 + rx, contour.y0 + ry, rx, ry); }
+        } else { path_shape(es, contour); }
     }
     else if str_eq_ascii(es, t.s, "polygon") {
         var i = mark;
