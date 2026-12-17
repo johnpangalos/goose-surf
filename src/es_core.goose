@@ -642,6 +642,7 @@ struct BoxExt {
     sl: i32 = 0, sl_n: i32 = 0,       // what it's cut into, on es.slices
     cr: i32 = 0, cr_n: i32 = 0,       // its columns, on es.col_runs
     copies: i32 = 0, copies_n: i32 = 0, // repeated table section offsets in slices
+    column_tail: bool = false, parallel_columns: bool = false, // aligned cells with independent column overflow
     col_end: f32 = 0.0,          // last visible content beyond the box in column layout
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
@@ -713,11 +714,11 @@ struct FxR { name: i64, at: i64, lin: bool, hot: bool = false, x0: i64, y0: i64,
 struct ColUnit {
     y0: f64, y1: f64, trim_start: f32 = 0.0, trim_end: f32 = 0.0,
     forced: bool, row_start: bool = false, soft: bool, collapsed: bool = false, whole: bool = false,
-    table: i32 = -1, clip_end: f32 = -1.0, widow_line: i32 = -1, before: i32 = 0, after: i32 = 0
+    monolith: bool = false, table: i32 = -1, clip_end: f32 = -1.0, widow_line: i32 = -1, before: i32 = 0, after: i32 = 0
 }
 // The break point and the start of content after discarding leading margins.
 struct ColCut {
-    at: f64, start: f64, trim: f64 = 0.0,
+    at: f64, start: f64, trim: f64 = 0.0, whole_end: f64 = 0.0,
     head: f64 = 0.0, foot: f64 = 0.0 // repeated sections reserved in this column
 }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }

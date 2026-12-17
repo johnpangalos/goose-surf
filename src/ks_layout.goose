@@ -2815,6 +2815,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         es.b_ext[ex].visible_frags = -1;
         es.b_ext[ex].sl_n = 0;
         es.b_ext[ex].copies_n = 0;
+        es.b_ext[ex].parallel_columns = false;
+        es.b_ext[ex].column_tail = false;
         es.b_ext[ex].cr_n = 0;
     }
     let legend = legend_of(es, b);

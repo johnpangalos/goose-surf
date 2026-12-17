@@ -2290,14 +2290,19 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         for i in rt..rt + s.nr {
             es.gsz.push(py + es.gt[i].pos);
             es.gsz.push(es.gt[i].base);
+            es.gsz.push(0.0); // whether an indivisible item fills this track
         }
         // A short track can have overflowing lines. Keep their first
         // unbreakable group with the row even when the track is zero.
         for i in gm..ge {
             let item = es.gi[i];
             let box = es.boxes[item.box];
+            let at = row_pos + 3 * item.r;
+            // Do not grow a short, explicitly sized track for ink that
+            // overflows it. The next row still starts at the track edge.
+            if item.rs == 1 && box.h > 0.0 && column_monolith(es, item.box) &&
+                abs_f(box.y + box.h - es.gsz[at] - es.gsz[at + 1]) < 0.01 { es.gsz[at + 2] = 1.0; }
             if !box.ifc || lb_ln_n(es, box) == 0 || s_kw(es, box.st, X_OVERFLOW_Y) != W_VISIBLE { continue; }
-            let at = row_pos + 2 * item.r;
             let lines = lb_ln_n(es, box);
             let keep = if lines <= 3 { lines } else { 2 };
             let end = box.y + es.col_lines[lb_ln(es, box) + keep - 1].y1;

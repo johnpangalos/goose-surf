@@ -85,12 +85,22 @@ fn column_monolith(es: Es&, c: i64) -> bool {
     return x.kind == BX_REPL || sizeless(es, c) & 2 != 0 ||
         x.h > 0.0 && lb_pt(es, x) + lb_bt(es, x) >= x.h;
 }
+fn column_parallel(es: const Es&, b: i64) -> bool {
+    return b >= 0 && es.boxes[b].ext >= 0 && es.b_ext[es.boxes[b].ext].parallel_columns;
+}
+// Single cells can use their own breaks. Parallel cells can split
+// independently once their advances have been measured.
+fn column_grid_flow(es: const Es&, b: i64) -> bool {
+    if b < 0 || es.boxes[b].kind != BX_GRID || bx_grid(es, b) < 0 { return false; }
+    let g = es.ginfo[bx_grid(es, b)];
+    return (g.nc == 1 && g.nr == 1 && !vertical_context(es, b)) || column_parallel(es, b);
+}
 // May a box be cut?
 fn may_cut(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
     if x.out != 0 || column_monolith(es, c) { return false; }
     let tbl_part = x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW || x.kind == BX_BLOCK && (is_cell(es, c) || (x.h > 0.0 && is_caption(es, c)));
-    let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && es.ginfo[bx_grid(es, c)].row_pos >= 0;
+    let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && (es.ginfo[bx_grid(es, c)].row_pos >= 0 || column_grid_flow(es, c));
     // A fieldset establishes its own formatting context but can
     // still break between its in-flow children.
     let fieldset = !x.anon && is_el(es, x.node, A_FIELDSET) && !x.inl;
@@ -107,7 +117,7 @@ fn may_cut(es: Es&, c: i64) -> bool {
             child = inner.next;
         }
     }
-    let can_split_block = x.kind == BX_BLOCK && (fieldset || item || !is_bfc(es, c));
+    let can_split_block = x.kind == BX_BLOCK && (fieldset || item || column_grid_flow(es, x.parent) || !is_bfc(es, c));
     if !tbl_part && !grid && x.kind != BX_FLEX && !can_split_block { return false; }
     if x.anon || !es.styles[x.st].broken { return true; }
     let s, _w = kept_of(es, x.st, "break-inside", "-webkit-column-break-inside", "page-break-inside", false);
@@ -129,6 +139,7 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool) {
     if !may_cut(es, c) {
         cut_unit(es, top, top + x.h, false);
         es.cut_units[m].whole = column_monolith(es, c);
+        es.cut_units[m].monolith = es.cut_units[m].whole;
         // A nested column set establishes a formatting context, but
         // its whole height is not a minimum for the enclosing columns.
         if x.ifc && lb_cr_n(es, x) == 1 && !es.cut_units[m].whole {
@@ -174,6 +185,12 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool) {
                 if u.whole && u.y0 < end && u.y1 - u.y0 > x.h &&
                     (x.kind == BX_FLEX || x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX) {
                     u.y1 = min(u.y1, end);
+                }
+                // Overflow beyond the end of a block runs in parallel
+                // with following siblings. It cannot consume their room.
+                if u.monolith && u.y0 >= end { u.monolith = false; }
+                if u.monolith && x.kind == BX_ROW && x.first >= 0 && es.boxes[x.first].next >= 0 {
+                    u.monolith = false;
                 }
                 max_y = max(max_y, u.y1);
                 continuation = max(continuation, if u.whole { u.y0 } else { u.y1 - 0.03 });
@@ -253,15 +270,24 @@ fn column_line_min(es: Es&, st: i64, name: const u8[:], n: i64) -> i64 {
 }
 recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
     let x = es.boxes[b];
+    if fixed && column_parallel(es, b) && (x.kind == BX_ROW ||
+            x.kind == BX_GRID && bx_grid(es, b) >= 0 && es.ginfo[bx_grid(es, b)].nr == 1) {
+        cut_unit(es, top, top + x.h, true);
+        return;
+    }
     if x.kind == BX_GRID && bx_grid(es, b) >= 0 {
         // Items in one track must move together, regardless of their
         // individual baselines, margins and alignment within the row.
         let g = es.ginfo[bx_grid(es, b)];
         if g.row_pos >= 0 {
             for i in g.nr {
-                let at = g.row_pos + i * 2;
+                let at = g.row_pos + i * 3;
                 let y = top + es.gsz[at];
                 cut_unit(es, y, y + es.gsz[at + 1], false);
+                if fixed && es.gsz[at + 2] > 0.0 {
+                    es.cut_units[es.cut_units.len - 1].monolith = true;
+                    es.cut_units[es.cut_units.len - 1].whole = true;
+                }
                 if es.gsz[g.rat + i] == 0.0 { es.cut_units[es.cut_units.len - 1].collapsed = true; }
             }
             return;
@@ -325,8 +351,10 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64
         var forced = false;
         var row_start = false;
         var tables = es.cut_units.len;
+        var whole_end = s;
         for i in um..es.cut_units.len {
             let u = es.cut_units[i];
+            if u.monolith && u.whole && abs_f(u.y0 - s) < eps { whole_end = max(whole_end, u.y1); }
             if u.table >= 0 { tables = min(tables, i); }
             if u.forced && u.y0 > s + eps && u.y0 <= brk + eps && (!forced || u.y0 < brk) {
                 brk = u.y0;
@@ -381,6 +409,13 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64
             break;
         }
         if !forced {
+            // If an indivisible box starts at the column edge, moving
+            // it again cannot help. Consume the full height once, even
+            // if a flexible track or distributed space overlaps it.
+            if whole_end > brk + eps {
+                es.cuts[current].whole_end = whole_end;
+                brk = whole_end;
+            }
             // Only the last line of the fragment may give up its
             // trailing half-leading. Keep the untrimmed coordinates
             // for deciding which lines belong to the next column.
@@ -399,7 +434,8 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1) -> f64
                 moved = false;
                 for i in um..es.cut_units.len {
                     let u = es.cut_units[i];
-                    if u.soft || u.y0 >= brk - eps || u.y1 <= brk + eps { continue; }
+                    if u.soft && !(u.monolith && u.y1 - u.y0 > h + eps) { continue; }
+                    if u.y0 >= brk - eps || u.y1 <= brk + eps { continue; }
                     if u.y0 <= s + eps { continue; }
                     var target = u.y0;
                     if u.widow_line >= 0 {
@@ -582,6 +618,133 @@ fn column_clone(es: Es&, st: i64) -> bool {
     let split = style_kept_value(es, st, atom(es, "box-decoration-break"));
     return split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
 }
+// A row advances by its longest flow. A child taller than a column
+// occupies one column in its own cell, not extra space in the next
+// cell. Measure before moving any boxes. Only aligned, uninterrupted
+// block stacks share a uniform advance. Other rows keep their breaks.
+fn column_row_advance(es: Es&, b: i64, height: f64, start: f64) -> f64 {
+    let box = es.boxes[b];
+    var row = b;
+    if box.kind == BX_TABLE {
+        if lb_cap_t(es, box) > 0.0 || lb_cap_b(es, box) > 0.0 || table_rowspacing(es, b) != 0.0 { return 0.0; }
+        row = box.last;
+        if row >= 0 && es.boxes[row].kind == BX_GROUP { row = es.boxes[row].last; }
+        if row < 0 || es.boxes[row].kind != BX_ROW { return 0.0; }
+    } else if box.kind != BX_GRID || bx_grid(es, b) < 0 { return 0.0; }
+    let track = es.boxes[row];
+    if track.first < 0 || track.first == track.last || vertical_context(es, b) ||
+            column_monolith(es, b) || clips_content(es, b) { return 0.0; }
+    let y = if row != b { box.h - track.h } else { es.boxes[track.last].y };
+    let extent = box.h - y;
+    if extent <= height || abs_f(start + y - round((start + y) / height) * height) > 0.01 { return 0.0; }
+    var longest = 0.0;
+    var excess = 0.0;
+    var cells: i64 = 0;
+    var last_overflow = 0.0;
+    for pass in 2 {
+        var c = track.first;
+        while c >= 0 {
+            let item = es.boxes[c];
+            if row == b && item.y < y { c = item.next; continue; }
+            if pass == 0 && (item.out != 0 || item.kind != BX_BLOCK || item.ifc || column_monolith(es, c) ||
+               clips_content(es, c) || (!item.anon && es.styles[item.st].broken) ||
+               abs_f(item.h - extent) > 0.01 || item.y != (if row == b { y } else { 0.0 })) { return 0.0; }
+            var consumed = 0.0;
+            var over = 0.0;
+            var d = item.first;
+            while d >= 0 {
+                let child = es.boxes[d];
+                let whole = column_monolith(es, d);
+                if pass == 0 && (child.out != 0 || child.kind != BX_BLOCK || child.anon ||
+                        abs_f(child.y - consumed - over) > 0.01 || es.styles[child.st].broken ||
+                        (!whole && child.first >= 0)) { return 0.0; }
+                let size = sv(es, child.st, X_HEIGHT);
+                let fills = size.k == CV_LEN && size.a == 0.0 && size.b == 100.0;
+                if pass == 0 && fills && (item.first != item.last || whole) { return 0.0; }
+                if pass == 1 {
+                    es.boxes[d].y = consumed;
+                    if fills { es.boxes[d].h = longest; }
+                }
+                if whole && child.h > height {
+                    if pass == 0 && abs_f(consumed - round(consumed / height) * height) > 0.01 { return 0.0; }
+                    over += child.h - height;
+                    if child.next < 0 { last_overflow = max(last_overflow, consumed + height); }
+                }
+                consumed = child.y + child.h - over;
+                if pass == 0 && !fills { longest = max(longest, consumed); }
+                d = child.next;
+            }
+            if pass == 0 {
+                excess = max(excess, over);
+                cells += 1;
+            } else {
+                var end = longest;
+                if over > 0.0 && consumed + over >= extent { end = consumed; }
+                else if row != b && over > 0.0 {
+                    end = min(end, ceil((extent - over) / height) * height);
+                }
+                es.boxes[c].h = end;
+                if last_overflow == longest && over == 0.0 { es.b_ext[bx_ext_at(es, c)].column_tail = true; }
+            }
+            c = item.next;
+        }
+        if pass == 0 {
+            if cells < 2 || excess <= 0.0 { return 0.0; }
+            longest = max(longest, extent - excess);
+            if longest > extent || longest < height { return 0.0; }
+            // An earlier grid track pins the start of this one. Preserve
+            // that grid's measured track offsets and outer height.
+            if row == b && y > 0.0 { longest = extent; }
+            let specified = height_prop(es, b, X_HEIGHT, -1.0);
+            if specified > 0.0 { longest = min(extent, max(longest, specified - y)); }
+        }
+    }
+    es.b_ext[bx_ext_at(es, row)].parallel_columns = true;
+    // A row that ends in indivisible overflow can leave an empty
+    // continuation beside the next sibling in the following column.
+    if last_overflow == longest {
+        es.b_ext[bx_ext_at(es, row)].column_tail = true;
+        es.b_ext[bx_ext_at(es, b)].column_tail = true;
+        if row != b && track.parent != b { es.b_ext[bx_ext_at(es, track.parent)].column_tail = true; }
+    }
+    let delta = longest - extent;
+    es.boxes[b].h += delta;
+    if row != b {
+        es.boxes[row].h += delta;
+        if track.parent != b { es.boxes[track.parent].h += delta; }
+    }
+    return delta;
+}
+// Restore the physical height in the owning cell and its row. Other
+// cells keep the nominal column height even when the row paints past it.
+fn column_row_slices(es: Es&, c: i64, fy: f64, first: i64) {
+    let item = es.boxes[c];
+    let row = es.boxes[item.parent];
+    let last = cut_column(es, fy - item.y) + lb_sl_n(es, row) - 1;
+    var d = item.first;
+    while d >= 0 {
+        let child = es.boxes[d];
+        if child.h > es.cut_h && column_monolith(es, d) {
+            let at = cut_column(es, fy + child.y);
+            var a = c;
+            while a >= 0 {
+                let box = es.boxes[a];
+                // An overflowing cell may finish before the others. The
+                // row and its enclosing table finish in the same column.
+                let part = if a == c { at - first } else { lb_sl_n(es, box) - 1 - (last - at) };
+                if part >= 0 && part < lb_sl_n(es, box) {
+                    let j = lb_sl(es, box) + part;
+                    es.slices[j].h = max(es.slices[j].h, child.h);
+                    es.slices[j].all = max(es.slices[j].all, es.slices[j].off + child.h);
+                    es.boxes[a].h = max(es.boxes[a].h, es.slices[j].y + child.h);
+                }
+                if box.kind == BX_GRID || box.kind == BX_TABLE { break; }
+                a = box.parent;
+            }
+        }
+        d = child.next;
+    }
+}
 // A cloned border and padding consume space in each fragment. Reserve
 // the repeated edges before cutting a fixed-height sequential flow, so
 // the next sibling starts after the last copy, including partial columns.
@@ -592,6 +755,9 @@ fn reserve_column_edges(es: Es&, b: i64, py: f64, height: f64) -> f64 {
         let q = es.boxes[c];
         if q.out == 0 {
             es.boxes[c].y += extra;
+            if q.kind == BX_GRID || q.kind == BX_TABLE {
+                extra += column_row_advance(es, c, height, q.y + extra - py);
+            }
             if q.ifc && !q.vertical_stack && lb_cr_n(es, q) == 1 && lb_ln_n(es, q) > 0 &&
                     !column_monolith(es, c) && column_clone(es, q.st) {
                 let edge = vedge(es, c);
@@ -793,14 +959,17 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     }
     // A final collapsed track may still carry content into the next
     // column. Include its zero-height fragment in the grid's rectangles.
-    if cut && x.kind == BX_GRID {
+    if cut && x.kind == BX_GRID && es.ginfo[bx_grid(es, c)].row_pos >= 0 {
         let g = es.ginfo[bx_grid(es, c)];
-        let last = g.row_pos + 2 * (g.nr - 1);
+        let last = g.row_pos + 3 * (g.nr - 1);
         if es.gsz[last + 1] > 0.0 && abs_f(es.gsz[last] - x.h) < 0.01 { z = max(z, cut_column(es, fy + x.h)); }
     }
     // Overflowing descendants create continuation fragments even
     // after their parent's border box has been exhausted.
     let last = z;
+    if cut && x.ext >= 0 && es.b_ext[x.ext].column_tail {
+        z = max(z, cut_column(es, fy + x.h));
+    }
     if cut && x.ext >= 0 && es.b_ext[x.ext].col_end > 0.0 {
         z = max(z, cut_column(es, fy + es.b_ext[x.ext].col_end as f64));
     }
@@ -832,6 +1001,11 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
             if x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT) && j > k {
                 tall = min(tall, x.h + my - column_y(es, k) - ((j - k) as f64) * es.cut_h);
             }
+            // A parent paints behind its overflowing child up to the
+            // parent's own end. Discarded margins do not add height.
+            if j < last && point.whole_end > from && !clips_content(es, c) {
+                tall = max(tall, min(point.whole_end, fy + x.h) - from);
+            }
             if x.kind == BX_TABLE || clips_content(es, c) {
                 if j > k { ya -= point.head; tall += point.head; }
                 if j < z { tall += point.foot; }
@@ -858,6 +1032,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         es.boxes[c].w = x.w + x1 - x0;
         es.boxes[c].h = deep;
     }
+    if column_parallel(es, parent) { column_row_slices(es, c, fy, k); }
     es.boxes[c].x = mx - nx;
     es.boxes[c].y = my - ny;
     if z > k && x.ifc && lb_cr_n(es, x) == 1 && lb_ln_n(es, x) > 0 && !x.vertical_stack {
