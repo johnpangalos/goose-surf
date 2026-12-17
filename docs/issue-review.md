@@ -15,11 +15,12 @@ tests but still has [nine ruby failures](ruby-comparison.tsv).
 
 ## Verified closures on December 17
 
-The review closed 40 issues, including six filed since the initial
-count (#105 through #110). There are 44 open including the roadmap.
+The review closed 41 issues, including six filed since the initial
+count (#105 through #110). There are 43 open including the roadmap.
 Each link below opens the issue comment with the evidence used to close it.
 
 - Layout and CSS · [#36](https://github.com/mewhhaha/goose-surf/issues/36#issuecomment-7802272329), [#38](https://github.com/mewhhaha/goose-surf/issues/38#issuecomment-7797426096), [#39](https://github.com/mewhhaha/goose-surf/issues/39#issuecomment-7797425345), [#41](https://github.com/mewhhaha/goose-surf/issues/41#issuecomment-7797563311), [#49](https://github.com/mewhhaha/goose-surf/issues/49#issuecomment-7798109121), [#51](https://github.com/mewhhaha/goose-surf/issues/51#issuecomment-7799820964)
+- CSS image requests · [#54](https://github.com/mewhhaha/goose-surf/issues/54#issuecomment-7813209486)
 - Border shapes and compositing · [#56](https://github.com/mewhhaha/goose-surf/issues/56#issuecomment-7800826240), [#57](https://github.com/mewhhaha/goose-surf/issues/57#issuecomment-7800827461)
 - SVG and canvas · [#60](https://github.com/mewhhaha/goose-surf/issues/60#issuecomment-7799973311), [#61](https://github.com/mewhhaha/goose-surf/issues/61#issuecomment-7799974094)
 - Blob URLs and streams · [#32](https://github.com/mewhhaha/goose-surf/issues/32#issuecomment-7805497168), [#33](https://github.com/mewhhaha/goose-surf/issues/33#issuecomment-7805498385)
