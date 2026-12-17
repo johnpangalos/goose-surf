@@ -1,0 +1,749 @@
+{
+  "revision": "47938b7",
+  "measured": "2026-12-17",
+  "system": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
+  "chromium": "Google Chrome for Testing 159.0.8154.6",
+  "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
+  "units": {"pss": "KiB, browser process tree sampled before page close", "peakSampleKiB": "largest sampled process tree PSS in the series", "cpuMs": "browser process tree CPU time in milliseconds, surviving threads only", "time": "milliseconds unless specified"},
+  "method": "tools/bench-browser.mjs with CPU_TIME=1 and one discarded warmup. 12 trials per workload, 5 for stream with 180 frames. Startup covers fresh processes. Other workloads use fresh pages. Goose Surf ran separately. The stored Chromium and Kitesurf samples come from a rotating comparison.",
+  "workloads": {
+    "script": {
+      "loadAverage1mBefore": 11.99,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"load": 10.30359100000004, "updates": 1.2262869999999566, "screenshot": 9.958279499999975, "total": 22.057029999999997, "cpuMs": 19.095854000000003, "pss": 24870},
+          "peakSampleKiB": 25210,
+          "data": [
+            {"load": 10.800059999999974, "updates": 1.407365000000027, "screenshot": 9.969850000000008, "total": 22.17727500000001, "cpuMs": 19.131014999999998, "pss": 24490},
+            {"load": 9.563192000000015, "updates": 1.0954909999999813, "screenshot": 9.870687000000032, "total": 20.52937000000003, "cpuMs": 17.675172, "pss": 24862},
+            {"load": 12.224837999999977, "updates": 1.4427220000000034, "screenshot": 12.325261000000069, "total": 25.99282100000005, "cpuMs": 22.307307999999995, "pss": 24522},
+            {"load": 10.913048000000003, "updates": 1.265476999999919, "screenshot": 11.848730000000046, "total": 24.02725499999997, "cpuMs": 21.177813999999998, "pss": 24890},
+            {"load": 10.898544000000015, "updates": 1.5390650000000505, "screenshot": 9.791836999999987, "total": 22.229446000000053, "cpuMs": 19.381591, "pss": 24778},
+            {"load": 10.668319999999994, "updates": 1.0915830000000142, "screenshot": 10.176881999999978, "total": 21.936784999999986, "cpuMs": 19.060693000000004, "pss": 24890},
+            {"load": 10.658264000000031, "updates": 1.2891989999999396, "screenshot": 11.968584000000078, "total": 23.91604700000005, "cpuMs": 21.004206000000007, "pss": 25210},
+            {"load": 9.276928999999996, "updates": 1.1143140000000358, "screenshot": 9.792246999999975, "total": 20.183490000000006, "cpuMs": 17.532391999999998, "pss": 24878},
+            {"load": 9.299620000000004, "updates": 1.0117230000000745, "screenshot": 7.118103999999903, "total": 17.429446999999982, "cpuMs": 14.969441000000003, "pss": 25202},
+            {"load": 9.804501000000073, "updates": 1.293237999999974, "screenshot": 9.946708999999942, "total": 21.04444799999999, "cpuMs": 18.121434999999998, "pss": 24670},
+            {"load": 9.948918000000049, "updates": 1.1870969999999943, "screenshot": 11.416609999999991, "total": 22.552625000000035, "cpuMs": 20.243155, "pss": 25082},
+            {"load": 9.232044999999971, "updates": 1.1341069999999718, "screenshot": 9.724052000000029, "total": 20.09020399999997, "cpuMs": 17.765253, "pss": 24814}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.22
+    },
+    "static": {
+      "loadAverage1mBefore": 11.99,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"load": 10.649207000000018, "updates": 1.1618449999999712, "screenshot": 10.15834799999999, "total": 21.980851000000058, "cpuMs": 18.954738, "pss": 25090},
+          "peakSampleKiB": 25610,
+          "data": [
+            {"load": 12.037419, "updates": 1.3090559999999982, "screenshot": 10.381069999999966, "total": 23.727544999999964, "cpuMs": 20.143344000000003, "pss": 24454},
+            {"load": 10.130374000000018, "updates": 1.1770640000000299, "screenshot": 10.068306999999947, "total": 21.375744999999995, "cpuMs": 18.465921999999996, "pss": 25074},
+            {"load": 10.667655000000025, "updates": 1.1571219999999585, "screenshot": 10.158753000000047, "total": 21.98353000000003, "cpuMs": 19.248225, "pss": 24498},
+            {"load": 10.436730000000011, "updates": 1.0553300000000263, "screenshot": 9.158262999999977, "total": 20.650323000000014, "cpuMs": 17.921022, "pss": 25118},
+            {"load": 9.806023000000039, "updates": 1.0516009999998914, "screenshot": 9.352122000000008, "total": 20.20974599999994, "cpuMs": 17.611591999999998, "pss": 25610},
+            {"load": 10.059830000000034, "updates": 1.1016429999999673, "screenshot": 9.646922000000018, "total": 20.80839500000002, "cpuMs": 18.169533, "pss": 25106},
+            {"load": 10.268252999999959, "updates": 1.179663000000005, "screenshot": 10.769238000000087, "total": 22.21715400000005, "cpuMs": 18.721543000000004, "pss": 25594},
+            {"load": 11.449075999999991, "updates": 1.2292250000000422, "screenshot": 10.157942999999932, "total": 22.836243999999965, "cpuMs": 19.193091999999996, "pss": 24890},
+            {"load": 10.630759000000012, "updates": 1.1509039999999686, "screenshot": 10.196509000000106, "total": 21.978172000000086, "cpuMs": 19.136494, "pss": 25466},
+            {"load": 10.915912000000048, "updates": 1.1312019999999166, "screenshot": 10.403073000000063, "total": 22.450187000000028, "cpuMs": 18.907984, "pss": 25022},
+            {"load": 10.683138999999983, "updates": 1.1665679999999838, "screenshot": 9.775894999999991, "total": 21.625601999999958, "cpuMs": 19.001491999999995, "pss": 25522},
+            {"load": 11.391477000000009, "updates": 1.232063999999923, "screenshot": 10.787281000000007, "total": 23.41082199999994, "cpuMs": 19.871863999999995, "pss": 25042}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.36
+    },
+    "resize": {
+      "loadAverage1mBefore": 11.99,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"load": 10.202295499999991, "updates": 1.2792314999999803, "screenshot": 9.56988750000005, "total": 21.473828500000025, "cpuMs": 18.512987500000005, "pss": 25263},
+          "peakSampleKiB": 25793,
+          "data": [
+            {"load": 11.527446999999995, "updates": 1.5894020000000069, "screenshot": 10.173448000000008, "total": 23.29029700000001, "cpuMs": 20.215802999999998, "pss": 24629},
+            {"load": 19.098134000000016, "updates": 1.8198429999999917, "screenshot": 7.782367999999963, "total": 28.70034499999997, "cpuMs": 23.221168, "pss": 25249},
+            {"load": 12.850900000000024, "updates": 1.5659060000000409, "screenshot": 13.35271499999999, "total": 27.769521000000054, "cpuMs": 23.573133000000002, "pss": 24668},
+            {"load": 11.153061999999977, "updates": 1.2770420000000513, "screenshot": 9.39692500000001, "total": 21.82702900000004, "cpuMs": 18.637751999999995, "pss": 25289},
+            {"load": 10.181377999999995, "updates": 0.9939059999999245, "screenshot": 7.144121000000041, "total": 18.31940499999996, "cpuMs": 15.884532, "pss": 25793},
+            {"load": 10.070088000000055, "updates": 1.1570159999999987, "screenshot": 11.134539000000018, "total": 22.361643000000072, "cpuMs": 18.562343000000006, "pss": 25277},
+            {"load": 9.93572800000004, "updates": 1.455086999999935, "screenshot": 9.729813000000036, "total": 21.12062800000001, "cpuMs": 18.230154, "pss": 25773},
+            {"load": 10.223212999999987, "updates": 1.166751999999974, "screenshot": 9.505786000000057, "total": 20.89575100000002, "cpuMs": 18.463632000000004, "pss": 25069},
+            {"load": 10.517065000000002, "updates": 1.354332999999997, "screenshot": 11.355268000000024, "total": 23.226666000000023, "cpuMs": 20.617143999999996, "pss": 25641},
+            {"load": 9.956131000000028, "updates": 1.1365729999999985, "screenshot": 9.633989000000042, "total": 20.72669300000007, "cpuMs": 17.753662, "pss": 25201},
+            {"load": 8.555184000000054, "updates": 0.9751320000000305, "screenshot": 8.210760999999934, "total": 17.74107700000002, "cpuMs": 15.644640000000003, "pss": 25701},
+            {"load": 10.110544000000004, "updates": 1.2814209999999093, "screenshot": 9.422266000000036, "total": 20.81423099999995, "cpuMs": 18.057784, "pss": 25219}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.49
+    },
+    "dom": {
+      "loadAverage1mBefore": 12.07,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 12.969082999999983, "cpuMs": 10.951227000000001, "pss": 24413},
+          "peakSampleKiB": 26060,
+          "data": [
+            {"total": 11.352589000000023, "cpuMs": 9.408316, "pss": 24343},
+            {"total": 13.423639999999978, "cpuMs": 11.318197999999997, "pss": 24151},
+            {"total": 12.428833999999995, "cpuMs": 10.465867000000001, "pss": 24423},
+            {"total": 12.557965999999965, "cpuMs": 10.851608, "pss": 24767},
+            {"total": 12.767060000000015, "cpuMs": 10.896347000000002, "pss": 24251},
+            {"total": 16.131186999999954, "cpuMs": 11.306428999999998, "pss": 25496},
+            {"total": 12.810373999999968, "cpuMs": 11.272627, "pss": 24783},
+            {"total": 11.91465199999999, "cpuMs": 10.303558000000002, "pss": 24055},
+            {"total": 13.38163499999996, "cpuMs": 11.006107, "pss": 24403},
+            {"total": 28.269228, "cpuMs": 14.092380000000004, "pss": 24096},
+            {"total": 26.859593999999902, "cpuMs": 17.533511, "pss": 26060},
+            {"total": 13.127792, "cpuMs": 10.265798, "pss": 24616}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.61
+    },
+    "app": {
+      "loadAverage1mBefore": 12.07,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 8.247018499999996, "cpuMs": 6.678294000000001, "pss": 21826},
+          "peakSampleKiB": 22202,
+          "data": [
+            {"total": 9.035506999999996, "cpuMs": 6.796996000000002, "pss": 21742},
+            {"total": 8.854102999999952, "cpuMs": 6.065796000000001, "pss": 21566},
+            {"total": 10.292410999999959, "cpuMs": 7.094354, "pss": 21834},
+            {"total": 8.390031000000022, "cpuMs": 6.734374000000001, "pss": 22190},
+            {"total": 10.078688, "cpuMs": 7.509014999999998, "pss": 21666},
+            {"total": 8.027603, "cpuMs": 6.009952999999999, "pss": 21934},
+            {"total": 8.10400599999997, "cpuMs": 6.882034999999995, "pss": 22198},
+            {"total": 7.037443000000053, "cpuMs": 5.639922000000003, "pss": 21666},
+            {"total": 7.9055569999999875, "cpuMs": 6.617634999999998, "pss": 21934},
+            {"total": 8.101855999999998, "cpuMs": 6.6222140000000005, "pss": 22202},
+            {"total": 9.13936000000001, "cpuMs": 7.471875000000001, "pss": 21470},
+            {"total": 7.615782999999965, "cpuMs": 6.494465000000002, "pss": 21818}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.61
+    },
+    "compute": {
+      "loadAverage1mBefore": 12.07,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 7.080779000000007, "cpuMs": 5.393943500000001, "pss": 21508},
+          "peakSampleKiB": 21911,
+          "data": [
+            {"total": 7.144655, "cpuMs": 5.036674, "pss": 21470},
+            {"total": 7.289520999999979, "cpuMs": 5.504613000000003, "pss": 21278},
+            {"total": 7.949707999999987, "cpuMs": 5.664146, "pss": 21546},
+            {"total": 7.759235999999987, "cpuMs": 5.742405, "pss": 21894},
+            {"total": 6.54789199999999, "cpuMs": 4.858223999999998, "pss": 21382},
+            {"total": 7.305229999999995, "cpuMs": 5.142752000000003, "pss": 21647},
+            {"total": 6.390297999999973, "cpuMs": 5.328583, "pss": 21911},
+            {"total": 6.586478, "cpuMs": 5.120223999999993, "pss": 21182},
+            {"total": 6.773571000000004, "cpuMs": 5.459304000000001, "pss": 21530},
+            {"total": 7.016903000000013, "cpuMs": 5.679973999999998, "pss": 21210},
+            {"total": 6.17177700000002, "cpuMs": 5.1000340000000035, "pss": 21486},
+            {"total": 7.162330999999995, "cpuMs": 5.687794999999995, "pss": 21742}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.65
+    },
+    "collation": {
+      "loadAverage1mBefore": 12.07,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 9.866112500000014, "cpuMs": 4.750338999999997, "pss": 23086},
+          "peakSampleKiB": 23224,
+          "data": [
+            {"total": 10.261144999999999, "cpuMs": 5.208674, "pss": 22994},
+            {"total": 9.56538599999999, "cpuMs": 4.682123999999998, "pss": 23010},
+            {"total": 8.368597000000022, "cpuMs": 4.394693000000002, "pss": 23210},
+            {"total": 8.50296800000001, "cpuMs": 3.9717240000000005, "pss": 23208},
+            {"total": 13.259296000000006, "cpuMs": 5.841384999999997, "pss": 23224},
+            {"total": 8.982005999999956, "cpuMs": 4.606392999999999, "pss": 23220},
+            {"total": 10.166839000000039, "cpuMs": 5.722093999999999, "pss": 22568},
+            {"total": 13.223168999999984, "cpuMs": 4.3485320000000005, "pss": 22864},
+            {"total": 8.335908000000018, "cpuMs": 4.818553999999996, "pss": 22432},
+            {"total": 8.510065000000054, "cpuMs": 4.357044000000004, "pss": 22756},
+            {"total": 12.450605999999993, "cpuMs": 4.960023000000003, "pss": 23166},
+            {"total": 13.480086000000028, "cpuMs": 6.240004999999989, "pss": 23162}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.65
+    },
+    "array": {
+      "loadAverage1mBefore": 12.07,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 5.023952000000065, "cpuMs": 2.597257000000001, "pss": 21178},
+          "peakSampleKiB": 21444,
+          "data": [
+            {"total": 3.7127550000000156, "cpuMs": 2.5924320000000005, "pss": 20836},
+            {"total": 3.9179410000000416, "cpuMs": 2.7997019999999977, "pss": 21140},
+            {"total": 3.9200210000000197, "cpuMs": 2.3726629999999997, "pss": 21140},
+            {"total": 3.2161420000000476, "cpuMs": 2.3927309999999995, "pss": 21216},
+            {"total": 4.62281999999999, "cpuMs": 3.5022429999999996, "pss": 21444},
+            {"total": 6.655394999999999, "cpuMs": 2.8921120000000022, "pss": 21444},
+            {"total": 6.886692000000039, "cpuMs": 2.602082000000001, "pss": 21444},
+            {"total": 12.312235999999984, "cpuMs": 2.8963320000000006, "pss": 21444},
+            {"total": 5.7574449999999615, "cpuMs": 2.481990999999997, "pss": 20908},
+            {"total": 4.765829000000053, "cpuMs": 2.6823819999999983, "pss": 21072},
+            {"total": 5.282075000000077, "cpuMs": 2.4744410000000028, "pss": 21216},
+            {"total": 5.448804999999993, "cpuMs": 2.4949019999999993, "pss": 20688}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.67
+    },
+    "collections": {
+      "loadAverage1mBefore": 12.07,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 6.619728000000009, "cpuMs": 6.629869499999997, "pss": 21479},
+          "peakSampleKiB": 22133,
+          "data": [
+            {"total": 8.028670000000034, "cpuMs": 6.5123440000000015, "pss": 21481},
+            {"total": 9.30201999999997, "cpuMs": 7.431476, "pss": 21947},
+            {"total": 6.828723999999966, "cpuMs": 6.683614999999996, "pss": 21477},
+            {"total": 4.326269000000025, "cpuMs": 6.576123999999998, "pss": 21833},
+            {"total": 7.513462000000004, "cpuMs": 6.472745999999999, "pss": 21309},
+            {"total": 15.697726999999986, "cpuMs": 9.891067000000003, "pss": 22105},
+            {"total": 4.71134399999994, "cpuMs": 6.977365999999999, "pss": 21845},
+            {"total": 4.694949999999949, "cpuMs": 6.932085999999998, "pss": 21113},
+            {"total": 7.4288519999998925, "cpuMs": 6.548445000000003, "pss": 21473},
+            {"total": 6.410732000000053, "cpuMs": 8.133894999999999, "pss": 21225},
+            {"total": 4.293721000000005, "cpuMs": 6.566217, "pss": 21417},
+            {"total": 4.3078160000000025, "cpuMs": 6.332404000000001, "pss": 21681}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 3.67
+    },
+    "typedArrays": {
+      "loadAverage1mBefore": 12.07,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 5.854462000000012, "cpuMs": 4.885978500000004, "pss": 21379},
+          "peakSampleKiB": 21669,
+          "data": [
+            {"total": 5.4874999999999545, "cpuMs": 4.260593000000002, "pss": 21009},
+            {"total": 11.156514000000016, "cpuMs": 4.873233000000002, "pss": 21373},
+            {"total": 5.187515000000019, "cpuMs": 4.120182000000002, "pss": 21309},
+            {"total": 5.3506680000000415, "cpuMs": 4.207183000000001, "pss": 21449},
+            {"total": 9.484454999999912, "cpuMs": 5.136725, "pss": 21509},
+            {"total": 5.838802999999984, "cpuMs": 4.372363000000002, "pss": 21589},
+            {"total": 18.059239000000048, "cpuMs": 4.970142999999998, "pss": 21525},
+            {"total": 5.8626540000000205, "cpuMs": 4.904003000000001, "pss": 21669},
+            {"total": 5.846270000000004, "cpuMs": 4.898724000000005, "pss": 21073},
+            {"total": 5.957151999999951, "cpuMs": 4.968174000000003, "pss": 21305},
+            {"total": 4.881708000000003, "cpuMs": 4.212463, "pss": 21385},
+            {"total": 7.609971999999971, "cpuMs": 4.956353000000002, "pss": 20925}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 4.02
+    },
+    "typedInputs": {
+      "loadAverage1mBefore": 12.94,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 6.038997500000022, "cpuMs": 3.1731475000000002, "pss": 22559},
+          "peakSampleKiB": 22615,
+          "data": [
+            {"total": 7.355060999999978, "cpuMs": 3.263983000000001, "pss": 21955},
+            {"total": 6.044060999999999, "cpuMs": 3.547141999999999, "pss": 22259},
+            {"total": 4.409383999999989, "cpuMs": 3.453632000000002, "pss": 22259},
+            {"total": 4.419719999999984, "cpuMs": 3.043411999999998, "pss": 22339},
+            {"total": 7.868972000000042, "cpuMs": 3.9759729999999993, "pss": 22559},
+            {"total": 4.480368999999996, "cpuMs": 3.480932, "pss": 22559},
+            {"total": 11.341863999999987, "cpuMs": 3.060162000000002, "pss": 22559},
+            {"total": 4.023089000000027, "cpuMs": 3.1100219999999976, "pss": 22563},
+            {"total": 5.170828000000029, "cpuMs": 3.0263530000000034, "pss": 22615},
+            {"total": 6.840330999999992, "cpuMs": 3.024032000000001, "pss": 22615},
+            {"total": 6.735458999999992, "cpuMs": 3.0279129999999976, "pss": 22615},
+            {"total": 6.033934000000045, "cpuMs": 3.236273000000003, "pss": 21807}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 4.02
+    },
+    "wasmValidation": {
+      "loadAverage1mBefore": 12.94,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 6.530546000000015, "cpuMs": 9.677570500000002, "pss": 25829.5},
+          "peakSampleKiB": 25935,
+          "data": [
+            {"total": 7.990294000000006, "cpuMs": 8.042457, "pss": 25323},
+            {"total": 5.822995999999989, "cpuMs": 10.365425000000002, "pss": 25602},
+            {"total": 6.147604000000001, "cpuMs": 10.320156000000003, "pss": 25598},
+            {"total": 4.213125999999988, "cpuMs": 8.492286, "pss": 25690},
+            {"total": 6.913488000000029, "cpuMs": 8.661377, "pss": 25830},
+            {"total": 5.5426239999999325, "cpuMs": 10.466247000000003, "pss": 25834},
+            {"total": 13.793377000000078, "cpuMs": 9.706734999999998, "pss": 25829},
+            {"total": 4.989846000000057, "cpuMs": 9.739736999999998, "pss": 25849},
+            {"total": 9.302876999999967, "cpuMs": 8.426967000000003, "pss": 25848},
+            {"total": 4.95112000000006, "cpuMs": 9.276516999999997, "pss": 25848},
+            {"total": 13.263300999999956, "cpuMs": 9.648406000000003, "pss": 25935},
+            {"total": 10.355041999999912, "cpuMs": 10.199817000000001, "pss": 25191}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 4.42
+    },
+    "wasmDecode": {
+      "loadAverage1mBefore": 12.94,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"total": 6.183665500000018, "setup": 5.013473000000005, "decode": 1.2466460000000268, "cpuMs": 4.646998500000004, "pss": 23637},
+          "peakSampleKiB": 23739,
+          "data": [
+            {"total": 6.81138500000003, "setup": 5.114859000000024, "decode": 1.6965260000000058, "cpuMs": 4.5046029999999995, "pss": 23139},
+            {"total": 6.756382999999971, "setup": 5.381956000000002, "decode": 1.3744269999999688, "cpuMs": 4.772113000000001, "pss": 23487},
+            {"total": 6.215660000000014, "setup": 4.924513999999988, "decode": 1.291146000000026, "cpuMs": 4.410323000000002, "pss": 23489},
+            {"total": 17.240223000000015, "setup": 12.824154000000021, "decode": 4.416068999999993, "cpuMs": 4.598643000000002, "pss": 23575},
+            {"total": 14.19060300000001, "setup": 12.804800999999998, "decode": 1.3858020000000124, "cpuMs": 5.484905000000002, "pss": 23699},
+            {"total": 6.151671000000022, "setup": 5.102432000000022, "decode": 1.049239, "cpuMs": 4.727013000000001, "pss": 23707},
+            {"total": 5.6687970000000405, "setup": 4.466651000000013, "decode": 1.2021460000000275, "cpuMs": 4.509562999999999, "pss": 23703},
+            {"total": 5.858652000000006, "setup": 4.744866000000002, "decode": 1.1137860000000046, "cpuMs": 4.690263000000003, "pss": 23739},
+            {"total": 5.708654000000024, "setup": 4.5337990000000445, "decode": 1.1748549999999796, "cpuMs": 4.603734000000004, "pss": 23739},
+            {"total": 5.141029000000003, "setup": 4.091171000000031, "decode": 1.049857999999972, "cpuMs": 4.0877529999999975, "pss": 23739},
+            {"total": 5.2971359999999095, "setup": 4.28936299999998, "decode": 1.0077729999999292, "cpuMs": 5.064314, "pss": 23071},
+            {"total": 6.438073000000031, "setup": 5.133822000000009, "decode": 1.304251000000022, "cpuMs": 4.8961929999999985, "pss": 23287}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 6.07
+    },
+    "paint": {
+      "loadAverage1mBefore": 12.94,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 6.417071249999935, "p90CaptureMs": 7.604008000000135, "medianSeekMs": 1.402003499999978, "medianScreenshotMs": 5.049579250000022, "cpuMs": 101.41594549999999, "pss": 33224},
+          "peakSampleKiB": 33568,
+          "data": [
+            {"medianCaptureMs": 6.7671700000000214, "p90CaptureMs": 7.631955999999946, "medianSeekMs": 1.4648199999999747, "medianScreenshotMs": 5.351658499999985, "cpuMs": 100.69708299999999, "pss": 33161},
+            {"medianCaptureMs": 6.565224000000001, "p90CaptureMs": 8.752361999999948, "medianSeekMs": 1.3965885000000071, "medianScreenshotMs": 5.185205499999995, "cpuMs": 105.331313, "pss": 33383},
+            {"medianCaptureMs": 6.465913499999942, "p90CaptureMs": 7.657866000000013, "medianSeekMs": 1.3500195000000303, "medianScreenshotMs": 5.115298999999936, "cpuMs": 91.858962, "pss": 32805},
+            {"medianCaptureMs": 7.514514999999847, "p90CaptureMs": 11.741792000000032, "medianSeekMs": 1.70004449999999, "medianScreenshotMs": 5.700743999999986, "cpuMs": 110.349088, "pss": 33544},
+            {"medianCaptureMs": 7.414642000000072, "p90CaptureMs": 7.994725000000017, "medianSeekMs": 1.57628150000005, "medianScreenshotMs": 5.351724499999932, "cpuMs": 105.029333, "pss": 33308},
+            {"medianCaptureMs": 5.759131999999909, "p90CaptureMs": 6.792061999999987, "medianSeekMs": 1.2516970000001493, "medianScreenshotMs": 4.526578999999856, "cpuMs": 94.705078, "pss": 33166},
+            {"medianCaptureMs": 6.0457794999999805, "p90CaptureMs": 6.803848000000016, "medianSeekMs": 1.4074184999999488, "medianScreenshotMs": 4.739436500000011, "cpuMs": 102.662165, "pss": 33384},
+            {"medianCaptureMs": 5.876750000000129, "p90CaptureMs": 6.88375300000007, "medianSeekMs": 1.2707085000001825, "medianScreenshotMs": 4.684294999999793, "cpuMs": 102.80614600000001, "pss": 32827},
+            {"medianCaptureMs": 6.011354499999925, "p90CaptureMs": 6.517315000000053, "medianSeekMs": 1.2585280000000694, "medianScreenshotMs": 4.749328000000105, "cpuMs": 101.15900299999998, "pss": 33568},
+            {"medianCaptureMs": 5.70762650000006, "p90CaptureMs": 6.534680000000208, "medianSeekMs": 1.1256075000001147, "medianScreenshotMs": 4.26957850000008, "cpuMs": 95.50081300000002, "pss": 33272},
+            {"medianCaptureMs": 7.150672499999928, "p90CaptureMs": 7.576060000000325, "medianSeekMs": 1.5744125000001077, "medianScreenshotMs": 5.530420999999933, "cpuMs": 101.67288799999999, "pss": 33176},
+            {"medianCaptureMs": 6.368228999999928, "p90CaptureMs": 9.165235000000393, "medianSeekMs": 1.431369499999846, "medianScreenshotMs": 4.983859500000108, "cpuMs": 101.075072, "pss": 33096}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 6.07
+    },
+    "mixed": {
+      "loadAverage1mBefore": 13.03,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 7.050487500000031, "p90CaptureMs": 8.32118899999989, "medianSeekMs": 1.4522202499999821, "medianScreenshotMs": 5.585484250000036, "cpuMs": 117.9184, "pss": 35261.5},
+          "peakSampleKiB": 35590,
+          "data": [
+            {"medianCaptureMs": 7.265518000000043, "p90CaptureMs": 8.452825999999959, "medianSeekMs": 1.5792650000000208, "medianScreenshotMs": 5.686253000000022, "cpuMs": 120.979357, "pss": 35301},
+            {"medianCaptureMs": 7.523227499999962, "p90CaptureMs": 10.43135499999994, "medianSeekMs": 1.679636999999957, "medianScreenshotMs": 5.912717999999927, "cpuMs": 125.46343499999999, "pss": 35537},
+            {"medianCaptureMs": 6.725895000000037, "p90CaptureMs": 7.401303999999982, "medianSeekMs": 1.4523859999999331, "medianScreenshotMs": 5.364184499999965, "cpuMs": 118.250205, "pss": 34869},
+            {"medianCaptureMs": 7.915686500000106, "p90CaptureMs": 12.309093000000075, "medianSeekMs": 1.6323075000000244, "medianScreenshotMs": 6.189245000000028, "cpuMs": 123.458083, "pss": 35588},
+            {"medianCaptureMs": 6.979827500000056, "p90CaptureMs": 8.189551999999821, "medianSeekMs": 1.4379509999998845, "medianScreenshotMs": 5.5432120000000396, "cpuMs": 118.31904899999999, "pss": 35312},
+            {"medianCaptureMs": 7.303853500000059, "p90CaptureMs": 8.733066000000235, "medianSeekMs": 1.5572515000001204, "medianScreenshotMs": 5.7853489999999965, "cpuMs": 117.58659500000002, "pss": 35221},
+            {"medianCaptureMs": 7.514624499999854, "p90CaptureMs": 11.644125000000258, "medianSeekMs": 1.5731510000000526, "medianScreenshotMs": 5.947642000000087, "cpuMs": 126.72111699999999, "pss": 35129},
+            {"medianCaptureMs": 7.121147500000006, "p90CaptureMs": 10.333827999999812, "medianSeekMs": 1.4520545000000311, "medianScreenshotMs": 5.627756500000032, "cpuMs": 107.13207600000001, "pss": 34890},
+            {"medianCaptureMs": 6.772645000000011, "p90CaptureMs": 7.424750000000131, "medianSeekMs": 1.3794780000000628, "medianScreenshotMs": 5.398534999999811, "cpuMs": 117.04381500000002, "pss": 35590},
+            {"medianCaptureMs": 6.540098999999827, "p90CaptureMs": 7.329431000000113, "medianSeekMs": 1.370380999999952, "medianScreenshotMs": 5.176300500000025, "cpuMs": 115.30831800000001, "pss": 35322},
+            {"medianCaptureMs": 6.399539500000174, "p90CaptureMs": 7.130914000000303, "medianSeekMs": 1.2944454999997106, "medianScreenshotMs": 5.121359000000211, "cpuMs": 117.36191000000002, "pss": 35222},
+            {"medianCaptureMs": 6.0090314999997645, "p90CaptureMs": 7.108701999999539, "medianSeekMs": 1.2487489999994068, "medianScreenshotMs": 4.844581500000004, "cpuMs": 108.12565300000003, "pss": 35154}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 9.8
+    },
+    "layers": {
+      "loadAverage1mBefore": 13.83,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 4.931965749999961, "p90CaptureMs": 9.537702999999965, "medianSeekMs": 0.7259897499999397, "medianScreenshotMs": 4.22323700000004, "cpuMs": 110.64074049999999, "pss": 38817.5},
+          "peakSampleKiB": 39182,
+          "data": [
+            {"medianCaptureMs": 5.307699499999956, "p90CaptureMs": 6.206877000000077, "medianSeekMs": 0.7581270000000018, "medianScreenshotMs": 4.436908499999959, "cpuMs": 109.68035499999999, "pss": 38795},
+            {"medianCaptureMs": 5.2356115000000045, "p90CaptureMs": 5.873400999999831, "medianSeekMs": 0.7213324999999031, "medianScreenshotMs": 4.516468500000087, "cpuMs": 115.385561, "pss": 39019},
+            {"medianCaptureMs": 4.854735999999889, "p90CaptureMs": 5.409203000000161, "medianSeekMs": 0.6659919999999602, "medianScreenshotMs": 4.131266500000152, "cpuMs": 105.86845600000001, "pss": 38451},
+            {"medianCaptureMs": 4.979692499999942, "p90CaptureMs": 9.885766999999987, "medianSeekMs": 0.7306469999999763, "medianScreenshotMs": 4.275326499999892, "cpuMs": 110.39586199999998, "pss": 39182},
+            {"medianCaptureMs": 4.518370499999946, "p90CaptureMs": 5.449580999999853, "medianSeekMs": 0.6673819999998614, "medianScreenshotMs": 3.8533579999999574, "cpuMs": 110.885619, "pss": 38906},
+            {"medianCaptureMs": 5.13716750000026, "p90CaptureMs": 10.59818499999983, "medianSeekMs": 0.7469435000000431, "medianScreenshotMs": 4.376769500000137, "cpuMs": 111.98445500000003, "pss": 38816},
+            {"medianCaptureMs": 4.815496500000108, "p90CaptureMs": 10.207654999999704, "medianSeekMs": 0.7060270000001765, "medianScreenshotMs": 4.1185219999999845, "cpuMs": 103.19033700000003, "pss": 38741},
+            {"medianCaptureMs": 5.87799300000006, "p90CaptureMs": 10.839568999999756, "medianSeekMs": 0.8941439999998693, "medianScreenshotMs": 4.977006999999958, "cpuMs": 119.835663, "pss": 38474},
+            {"medianCaptureMs": 4.818536000000222, "p90CaptureMs": 5.8354269999999815, "medianSeekMs": 0.7478940000000875, "medianScreenshotMs": 4.053547000000208, "cpuMs": 102.91409700000001, "pss": 39178},
+            {"medianCaptureMs": 5.707106999999951, "p90CaptureMs": 11.177385999999842, "medianSeekMs": 0.7860144999999648, "medianScreenshotMs": 4.859696499999927, "cpuMs": 114.65615600000002, "pss": 38918},
+            {"medianCaptureMs": 4.384676999999783, "p90CaptureMs": 9.195322999999917, "medianSeekMs": 0.6362645000001521, "medianScreenshotMs": 3.756443999999874, "cpuMs": 103.159717, "pss": 38819},
+            {"medianCaptureMs": 4.88423899999998, "p90CaptureMs": 9.880083000000013, "medianSeekMs": 0.7115020000001095, "medianScreenshotMs": 4.171147500000188, "cpuMs": 111.50762100000001, "pss": 38742}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 9.39
+    },
+    "effects": {
+      "loadAverage1mBefore": 13.92,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 8.330739499999993, "p90CaptureMs": 10.867423999999687, "medianSeekMs": 0.8288700000000517, "medianScreenshotMs": 7.5090992499999345, "cpuMs": 179.94811299999998, "pss": 39899.5},
+          "peakSampleKiB": 40221,
+          "data": [
+            {"medianCaptureMs": 8.263354499999991, "p90CaptureMs": 9.446058999999991, "medianSeekMs": 0.8006144999999378, "medianScreenshotMs": 7.471293000000003, "cpuMs": 175.257249, "pss": 39946},
+            {"medianCaptureMs": 8.526565499999947, "p90CaptureMs": 9.169172000000117, "medianSeekMs": 0.8908120000000963, "medianScreenshotMs": 7.602803499999936, "cpuMs": 180.67730099999997, "pss": 40058},
+            {"medianCaptureMs": 9.427728499999944, "p90CaptureMs": 11.182137000000012, "medianSeekMs": 1.0166295000000218, "medianScreenshotMs": 8.403046999999901, "cpuMs": 197.178113, "pss": 39490},
+            {"medianCaptureMs": 7.699690000000146, "p90CaptureMs": 10.502120000000104, "medianSeekMs": 0.8281630000001314, "medianScreenshotMs": 6.911330000000021, "cpuMs": 152.59166499999998, "pss": 40220},
+            {"medianCaptureMs": 10.466190000000097, "p90CaptureMs": 20.694922000000133, "medianSeekMs": 1.3034019999997781, "medianScreenshotMs": 8.848997999999938, "cpuMs": 195.88285000000002, "pss": 39945},
+            {"medianCaptureMs": 5.920800999999756, "p90CaptureMs": 8.29383800000005, "medianSeekMs": 0.5954544999999598, "medianScreenshotMs": 5.332030000000032, "cpuMs": 152.34586999999996, "pss": 39854},
+            {"medianCaptureMs": 8.398124499999994, "p90CaptureMs": 11.402552999999898, "medianSeekMs": 0.849313999999822, "medianScreenshotMs": 7.546905499999866, "cpuMs": 179.21892499999998, "pss": 39783},
+            {"medianCaptureMs": 7.9345215000000735, "p90CaptureMs": 12.635217999999895, "medianSeekMs": 0.7678029999997307, "medianScreenshotMs": 7.024120000000039, "cpuMs": 190.39372200000003, "pss": 39514},
+            {"medianCaptureMs": 8.058056500000248, "p90CaptureMs": 8.676519999999982, "medianSeekMs": 0.7508700000000772, "medianScreenshotMs": 7.30368250000015, "cpuMs": 173.17505100000002, "pss": 40221},
+            {"medianCaptureMs": 7.3204124999997475, "p90CaptureMs": 10.552710999999363, "medianSeekMs": 0.6916074999994635, "medianScreenshotMs": 6.664754500000072, "cpuMs": 185.58749900000004, "pss": 39957},
+            {"medianCaptureMs": 8.622836000000007, "p90CaptureMs": 14.15390799999932, "medianSeekMs": 0.829576999999972, "medianScreenshotMs": 7.792804499999875, "cpuMs": 201.17828399999993, "pss": 39853},
+            {"medianCaptureMs": 8.464545000000271, "p90CaptureMs": 13.69159899999977, "medianSeekMs": 0.8765860000003158, "medianScreenshotMs": 7.63046200000008, "cpuMs": 167.12024800000003, "pss": 39781}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 8.85
+    },
+    "cards": {
+      "loadAverage1mBefore": 13.93,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 10.10214300000007, "p90CaptureMs": 11.922797000000003, "medianSeekMs": 1.7434707499999718, "medianScreenshotMs": 8.228081000000202, "cpuMs": 173.4460275, "pss": 40071},
+          "peakSampleKiB": 40507,
+          "data": [
+            {"medianCaptureMs": 10.538438499999984, "p90CaptureMs": 11.860412999999994, "medianSeekMs": 1.841935000000035, "medianScreenshotMs": 8.68802949999997, "cpuMs": 176.776101, "pss": 40004},
+            {"medianCaptureMs": 10.05803149999997, "p90CaptureMs": 10.32841899999994, "medianSeekMs": 1.7398299999998699, "medianScreenshotMs": 8.258713500000113, "cpuMs": 175.349534, "pss": 40217},
+            {"medianCaptureMs": 9.939129999999977, "p90CaptureMs": 11.009115000000065, "medianSeekMs": 1.6953174999999874, "medianScreenshotMs": 8.046224000000052, "cpuMs": 150.969952, "pss": 40229},
+            {"medianCaptureMs": 11.41497400000003, "p90CaptureMs": 13.733294999999998, "medianSeekMs": 2.038524499999994, "medianScreenshotMs": 9.383857499999976, "cpuMs": 183.881622, "pss": 39641},
+            {"medianCaptureMs": 10.706678999999895, "p90CaptureMs": 12.185832000000119, "medianSeekMs": 1.9813910000000305, "medianScreenshotMs": 8.683434999999918, "cpuMs": 175.110597, "pss": 39556},
+            {"medianCaptureMs": 9.871934999999894, "p90CaptureMs": 12.367310999999972, "medianSeekMs": 1.7206794999999602, "medianScreenshotMs": 8.03569749999997, "cpuMs": 163.590345, "pss": 40344},
+            {"medianCaptureMs": 10.349326500000188, "p90CaptureMs": 11.42005700000027, "medianSeekMs": 1.820250999999871, "medianScreenshotMs": 8.389734500000031, "cpuMs": 173.958046, "pss": 40008},
+            {"medianCaptureMs": 9.460295000000087, "p90CaptureMs": 10.202498000000105, "medianSeekMs": 1.640256500000305, "medianScreenshotMs": 7.802778499999704, "cpuMs": 166.71203300000002, "pss": 40220},
+            {"medianCaptureMs": 9.748806999999942, "p90CaptureMs": 10.359401000000162, "medianSeekMs": 1.7471115000000736, "medianScreenshotMs": 8.065849999999728, "cpuMs": 173.613152, "pss": 39664},
+            {"medianCaptureMs": 10.146254500000168, "p90CaptureMs": 12.397356999999829, "medianSeekMs": 1.7588780000000952, "medianScreenshotMs": 8.211726000000453, "cpuMs": 173.278903, "pss": 40383},
+            {"medianCaptureMs": 10.245801999999912, "p90CaptureMs": 12.019620000000032, "medianSeekMs": 1.6896270000002005, "medianScreenshotMs": 8.24443599999995, "cpuMs": 168.33388500000004, "pss": 40115},
+            {"medianCaptureMs": 9.826578499999869, "p90CaptureMs": 11.985181000000011, "medianSeekMs": 1.6130669999997735, "medianScreenshotMs": 8.137121000000207, "cpuMs": 152.635589, "pss": 40027}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 8.7
+    },
+    "sparse": {
+      "loadAverage1mBefore": 13.69,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 3.7432879999998363, "p90CaptureMs": 5.06752449999999, "medianSeekMs": 0.5334142499999928, "medianScreenshotMs": 3.202587499999879, "cpuMs": 84.30478349999998, "pss": 37407.5},
+          "peakSampleKiB": 37774,
+          "data": [
+            {"medianCaptureMs": 4.1262629999999945, "p90CaptureMs": 5.19039900000007, "medianSeekMs": 0.6055349999999748, "medianScreenshotMs": 3.5238519999999767, "cpuMs": 84.18524299999999, "pss": 37406},
+            {"medianCaptureMs": 3.880625000000009, "p90CaptureMs": 5.414598000000069, "medianSeekMs": 0.5334395000000427, "medianScreenshotMs": 3.3564174999999636, "cpuMs": 86.521813, "pss": 37610},
+            {"medianCaptureMs": 4.577711000000022, "p90CaptureMs": 5.3936630000000605, "medianSeekMs": 0.6555820000000949, "medianScreenshotMs": 3.737663500000167, "cpuMs": 89.454436, "pss": 37050},
+            {"medianCaptureMs": 3.698188499999901, "p90CaptureMs": 4.862100000000055, "medianSeekMs": 0.5502814999998691, "medianScreenshotMs": 3.176159499999926, "cpuMs": 84.61049200000001, "pss": 37774},
+            {"medianCaptureMs": 3.0938609999998334, "p90CaptureMs": 3.6210049999999683, "medianSeekMs": 0.4362824999999475, "medianScreenshotMs": 2.5752460000001065, "cpuMs": 61.401505, "pss": 37492},
+            {"medianCaptureMs": 3.472564499999976, "p90CaptureMs": 6.0174480000000585, "medianSeekMs": 0.47088800000005904, "medianScreenshotMs": 2.8443839999998772, "cpuMs": 68.681466, "pss": 37404},
+            {"medianCaptureMs": 3.567493999999897, "p90CaptureMs": 4.848932999999761, "medianSeekMs": 0.5064684999999827, "medianScreenshotMs": 3.0350719999999, "cpuMs": 80.54594200000001, "pss": 37328},
+            {"medianCaptureMs": 3.6948585000000094, "p90CaptureMs": 4.508876000000328, "medianSeekMs": 0.5109340000001339, "medianScreenshotMs": 3.1312394999999924, "cpuMs": 79.602158, "pss": 37072},
+            {"medianCaptureMs": 4.226402000000235, "p90CaptureMs": 5.947341999999935, "medianSeekMs": 0.5936360000000604, "medianScreenshotMs": 3.6042135000000144, "cpuMs": 89.57067400000001, "pss": 37772},
+            {"medianCaptureMs": 3.572411000000102, "p90CaptureMs": 4.928875000000062, "medianSeekMs": 0.5153969999998935, "medianScreenshotMs": 3.0707855000000563, "cpuMs": 84.42432399999998, "pss": 37504},
+            {"medianCaptureMs": 3.7883874999997715, "p90CaptureMs": 4.9446499999999105, "medianSeekMs": 0.5333889999999428, "medianScreenshotMs": 3.229015499999832, "cpuMs": 81.88194999999996, "pss": 37409},
+            {"medianCaptureMs": 8.7474215000002, "p90CaptureMs": 16.59019199999966, "medianSeekMs": 0.721574000000146, "medianScreenshotMs": 7.970052000000123, "cpuMs": 89.86177999999998, "pss": 37341}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 8.03
+    },
+    "separated": {
+      "loadAverage1mBefore": 13.48,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 3.9539630000000443, "p90CaptureMs": 5.677934999999934, "medianSeekMs": 0.5239227500000538, "medianScreenshotMs": 3.396120749999909, "cpuMs": 84.273491, "pss": 37621.5},
+          "peakSampleKiB": 37994,
+          "data": [
+            {"medianCaptureMs": 5.124692500000037, "p90CaptureMs": 6.853964000000019, "medianSeekMs": 0.705244999999934, "medianScreenshotMs": 4.401832000000013, "cpuMs": 87.89504500000001, "pss": 37597},
+            {"medianCaptureMs": 4.238210000000095, "p90CaptureMs": 5.271001000000069, "medianSeekMs": 0.5804845000000114, "medianScreenshotMs": 3.629767499999957, "cpuMs": 88.1043, "pss": 37817},
+            {"medianCaptureMs": 4.2248579999999265, "p90CaptureMs": 4.706398000000036, "medianSeekMs": 0.5485824999999522, "medianScreenshotMs": 3.5958964999999807, "cpuMs": 78.742724, "pss": 37261},
+            {"medianCaptureMs": 3.6035144999998465, "p90CaptureMs": 3.77475000000004, "medianSeekMs": 0.4908619999999928, "medianScreenshotMs": 3.022160500000041, "cpuMs": 71.837802, "pss": 37981},
+            {"medianCaptureMs": 3.9678949999999986, "p90CaptureMs": 8.753228000000036, "medianSeekMs": 0.5434890000000223, "medianScreenshotMs": 3.3295010000000502, "cpuMs": 87.281323, "pss": 37705},
+            {"medianCaptureMs": 3.5685770000000048, "p90CaptureMs": 4.742330000000038, "medianSeekMs": 0.4894639999999981, "medianScreenshotMs": 3.0813075000000936, "cpuMs": 66.103086, "pss": 37617},
+            {"medianCaptureMs": 3.8449060000000372, "p90CaptureMs": 5.02803700000004, "medianSeekMs": 0.4873195000002397, "medianScreenshotMs": 3.321296000000075, "cpuMs": 82.870222, "pss": 37541},
+            {"medianCaptureMs": 3.874992999999904, "p90CaptureMs": 4.839264999999614, "medianSeekMs": 0.5022400000000289, "medianScreenshotMs": 3.331808499999852, "cpuMs": 78.20738599999999, "pss": 37285},
+            {"medianCaptureMs": 4.324612999999999, "p90CaptureMs": 8.43867999999975, "medianSeekMs": 0.6412104999999428, "medianScreenshotMs": 3.6750600000000304, "cpuMs": 89.799785, "pss": 37994},
+            {"medianCaptureMs": 4.40375800000038, "p90CaptureMs": 6.25571600000012, "medianSeekMs": 0.5910045000000537, "medianScreenshotMs": 3.7090749999999844, "cpuMs": 89.08051699999999, "pss": 37726},
+            {"medianCaptureMs": 3.799516499999754, "p90CaptureMs": 6.5519500000000335, "medianSeekMs": 0.484891499999776, "medianScreenshotMs": 3.2580194999998184, "cpuMs": 80.00205000000001, "pss": 37626},
+            {"medianCaptureMs": 3.94003100000009, "p90CaptureMs": 6.084868999999799, "medianSeekMs": 0.5043565000000854, "medianScreenshotMs": 3.4604329999999663, "cpuMs": 85.67676, "pss": 37558}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 7.94
+    },
+    "masks": {
+      "loadAverage1mBefore": 13.2,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 5.135310000000118, "p90CaptureMs": 6.875455999999872, "medianSeekMs": 0.7672165000000177, "medianScreenshotMs": 4.351511749999986, "cpuMs": 119.63576099999999, "pss": 39949},
+          "peakSampleKiB": 40317,
+          "data": [
+            {"medianCaptureMs": 5.418296999999939, "p90CaptureMs": 5.861539999999991, "medianSeekMs": 0.8056160000000432, "medianScreenshotMs": 4.629396499999984, "cpuMs": 98.51186899999999, "pss": 39934},
+            {"medianCaptureMs": 5.521139000000005, "p90CaptureMs": 5.828531999999996, "medianSeekMs": 0.7912620000000175, "medianScreenshotMs": 4.707712499999957, "cpuMs": 120.645782, "pss": 40158},
+            {"medianCaptureMs": 5.293341499999997, "p90CaptureMs": 7.021113999999898, "medianSeekMs": 0.8539809999999761, "medianScreenshotMs": 4.577120499999978, "cpuMs": 121.584434, "pss": 39585},
+            {"medianCaptureMs": 5.694500999999946, "p90CaptureMs": 10.903732999999875, "medianSeekMs": 0.9455539999999019, "medianScreenshotMs": 4.712540999999987, "cpuMs": 125.322071, "pss": 40317},
+            {"medianCaptureMs": 6.613710999999967, "p90CaptureMs": 13.168067000000065, "medianSeekMs": 1.0379124999999476, "medianScreenshotMs": 5.57556349999993, "cpuMs": 128.176412, "pss": 40041},
+            {"medianCaptureMs": 5.185455000000275, "p90CaptureMs": 7.627410000000054, "medianSeekMs": 0.7759825000000546, "medianScreenshotMs": 4.389123000000154, "cpuMs": 121.01211500000001, "pss": 39949},
+            {"medianCaptureMs": 5.085164999999961, "p90CaptureMs": 5.68565099999978, "medianSeekMs": 0.7518740000000435, "medianScreenshotMs": 4.313900499999818, "cpuMs": 107.94625199999999, "pss": 39873},
+            {"medianCaptureMs": 4.805265999999847, "p90CaptureMs": 7.525222999999642, "medianSeekMs": 0.7440455000000838, "medianScreenshotMs": 4.110721000000012, "cpuMs": 119.11024399999998, "pss": 39609},
+            {"medianCaptureMs": 3.5714124999999513, "p90CaptureMs": 4.223353999999745, "medianSeekMs": 0.5681999999999334, "medianScreenshotMs": 2.986841499999855, "cpuMs": 95.80587700000001, "pss": 40313},
+            {"medianCaptureMs": 4.894958500000257, "p90CaptureMs": 6.729797999999846, "medianSeekMs": 0.7337950000001001, "medianScreenshotMs": 4.155775000000176, "cpuMs": 116.939107, "pss": 40053},
+            {"medianCaptureMs": 4.8700194999998985, "p90CaptureMs": 5.640995999999632, "medianSeekMs": 0.717283499999894, "medianScreenshotMs": 4.177644500000042, "cpuMs": 118.12168700000001, "pss": 39949},
+            {"medianCaptureMs": 4.9488865000000715, "p90CaptureMs": 7.310521999999764, "medianSeekMs": 0.7584504999999808, "medianScreenshotMs": 4.212400500000285, "cpuMs": 120.161278, "pss": 39877}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 10.02
+    },
+    "children": {
+      "loadAverage1mBefore": 12.86,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 4.831584750000047, "p90CaptureMs": 7.199670500000025, "medianSeekMs": 0.5941317499998604, "medianScreenshotMs": 4.172806500000036, "cpuMs": 112.411021, "pss": 38933},
+          "peakSampleKiB": 39301,
+          "data": [
+            {"medianCaptureMs": 5.506718000000035, "p90CaptureMs": 6.512201000000005, "medianSeekMs": 0.6572565000000168, "medianScreenshotMs": 4.780158500000027, "cpuMs": 103.422386, "pss": 38913},
+            {"medianCaptureMs": 4.769260499999973, "p90CaptureMs": 5.229820000000018, "medianSeekMs": 0.5773604999999407, "medianScreenshotMs": 4.1603979999999865, "cpuMs": 93.34225400000001, "pss": 39137},
+            {"medianCaptureMs": 4.8851435000000265, "p90CaptureMs": 6.157406000000037, "medianSeekMs": 0.5729870000000119, "medianScreenshotMs": 4.285458000000062, "cpuMs": 115.726837, "pss": 38569},
+            {"medianCaptureMs": 4.800069500000063, "p90CaptureMs": 7.171419000000014, "medianSeekMs": 0.6015319999999065, "medianScreenshotMs": 4.1629515000000765, "cpuMs": 105.64503500000001, "pss": 39301},
+            {"medianCaptureMs": 4.76319849999993, "p90CaptureMs": 6.321452000000136, "medianSeekMs": 0.5805859999999257, "medianScreenshotMs": 4.1509794999999485, "cpuMs": 113.24442, "pss": 39025},
+            {"medianCaptureMs": 4.606610000000046, "p90CaptureMs": 5.368099000000029, "medianSeekMs": 0.5411804999999958, "medianScreenshotMs": 4.061110500000154, "cpuMs": 107.27455900000002, "pss": 38933},
+            {"medianCaptureMs": 4.584871499999963, "p90CaptureMs": 7.229694000000109, "medianSeekMs": 0.5516190000000734, "medianScreenshotMs": 4.0513685000000805, "cpuMs": 111.552997, "pss": 38857},
+            {"medianCaptureMs": 4.863100000000031, "p90CaptureMs": 7.227922000000035, "medianSeekMs": 0.6158740000000762, "medianScreenshotMs": 4.182661499999995, "cpuMs": 115.72156600000002, "pss": 38593},
+            {"medianCaptureMs": 4.741684500000019, "p90CaptureMs": 7.340034999999716, "medianSeekMs": 0.5867314999998143, "medianScreenshotMs": 4.156072500000164, "cpuMs": 111.57762199999999, "pss": 39297},
+            {"medianCaptureMs": 4.985516999999845, "p90CaptureMs": 7.452689000000191, "medianSeekMs": 0.6171939999999267, "medianScreenshotMs": 4.3800945000002685, "cpuMs": 116.482683, "pss": 39037},
+            {"medianCaptureMs": 5.125500000000102, "p90CaptureMs": 9.445738000000347, "medianSeekMs": 0.6055435000000671, "medianScreenshotMs": 4.527450000000044, "cpuMs": 116.68488399999995, "pss": 38933},
+            {"medianCaptureMs": 5.827884999999924, "p90CaptureMs": 11.33192599999984, "medianSeekMs": 0.6841695000000527, "medianScreenshotMs": 5.002253500000052, "cpuMs": 121.69213600000003, "pss": 38861}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 10.52
+    },
+    "backdrop": {
+      "loadAverage1mBefore": 13.35,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 5.340693000000101, "p90CaptureMs": 7.465598500000169, "medianSeekMs": 0.8087484999999788, "medianScreenshotMs": 4.507199499999956, "cpuMs": 110.05373149999998, "pss": 38940},
+          "peakSampleKiB": 39310,
+          "data": [
+            {"medianCaptureMs": 5.677122999999995, "p90CaptureMs": 6.228574999999978, "medianSeekMs": 0.8299519999999916, "medianScreenshotMs": 4.822396500000025, "cpuMs": 115.41261399999999, "pss": 38923},
+            {"medianCaptureMs": 6.166501500000095, "p90CaptureMs": 6.735572000000047, "medianSeekMs": 0.975554499999987, "medianScreenshotMs": 5.126005000000021, "cpuMs": 122.645926, "pss": 39147},
+            {"medianCaptureMs": 5.3662720000000945, "p90CaptureMs": 5.535468000000037, "medianSeekMs": 0.8148579999999583, "medianScreenshotMs": 4.577338000000054, "cpuMs": 102.13342, "pss": 38574},
+            {"medianCaptureMs": 5.380549000000087, "p90CaptureMs": 9.756627999999864, "medianSeekMs": 0.8438010000000986, "medianScreenshotMs": 4.517861999999923, "cpuMs": 111.63868499999998, "pss": 39310},
+            {"medianCaptureMs": 5.315114000000108, "p90CaptureMs": 10.379985000000033, "medianSeekMs": 0.8034605000000283, "medianScreenshotMs": 4.496536999999989, "cpuMs": 106.545429, "pss": 39032},
+            {"medianCaptureMs": 5.651603000000023, "p90CaptureMs": 9.86594500000001, "medianSeekMs": 0.825651999999991, "medianScreenshotMs": 4.807735499999808, "cpuMs": 116.77948200000002, "pss": 38937},
+            {"medianCaptureMs": 4.810285000000022, "p90CaptureMs": 5.059638000000177, "medianSeekMs": 0.7132824999998775, "medianScreenshotMs": 4.093618500000048, "cpuMs": 101.592568, "pss": 38866},
+            {"medianCaptureMs": 4.929742999999689, "p90CaptureMs": 7.4934540000003835, "medianSeekMs": 0.7302539999998316, "medianScreenshotMs": 4.171215500000017, "cpuMs": 104.01986400000001, "pss": 38602},
+            {"medianCaptureMs": 4.38364149999984, "p90CaptureMs": 5.191159999999854, "medianSeekMs": 0.6509785000000647, "medianScreenshotMs": 3.6636289999999008, "cpuMs": 107.99508499999999, "pss": 39306},
+            {"medianCaptureMs": 5.068636999999853, "p90CaptureMs": 7.7883139999999, "medianSeekMs": 0.7445169999998598, "medianScreenshotMs": 4.321101000000226, "cpuMs": 116.46805200000004, "pss": 39046},
+            {"medianCaptureMs": 5.309737999999925, "p90CaptureMs": 7.437742999999955, "medianSeekMs": 0.7912315000003218, "medianScreenshotMs": 4.492607499999849, "cpuMs": 117.630741, "pss": 38943},
+            {"medianCaptureMs": 5.510942500000056, "p90CaptureMs": 9.09760899999992, "medianSeekMs": 0.8140364999999292, "medianScreenshotMs": 4.613744999999881, "cpuMs": 108.46877799999999, "pss": 38871}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 9.77
+    },
+    "canvas": {
+      "loadAverage1mBefore": 13.35,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianCaptureMs": 2.011831500000085, "p90CaptureMs": 2.1860439999999244, "medianSeekMs": 0.5487234999999373, "medianScreenshotMs": 1.4710465000001705, "cpuMs": 36.028628, "pss": 27610},
+          "peakSampleKiB": 27972,
+          "data": [
+            {"medianCaptureMs": 2.263185499999963, "p90CaptureMs": 2.42693799999995, "medianSeekMs": 0.5937595000000329, "medianScreenshotMs": 1.642859499999986, "cpuMs": 36.318040999999994, "pss": 27596},
+            {"medianCaptureMs": 2.2524765, "p90CaptureMs": 2.360528000000045, "medianSeekMs": 0.5953829999999698, "medianScreenshotMs": 1.6568735000000174, "cpuMs": 37.242979, "pss": 27816},
+            {"medianCaptureMs": 1.8591880000000174, "p90CaptureMs": 2.085099000000014, "medianSeekMs": 0.4829880000000344, "medianScreenshotMs": 1.3429025000000365, "cpuMs": 33.192710999999996, "pss": 27828},
+            {"medianCaptureMs": 1.838553499999989, "p90CaptureMs": 2.354239000000007, "medianSeekMs": 0.4408675000000244, "medianScreenshotMs": 1.3835584999999924, "cpuMs": 30.21731600000001, "pss": 27240},
+            {"medianCaptureMs": 1.981211999999914, "p90CaptureMs": 2.1171620000000075, "medianSeekMs": 0.5527874999999085, "medianScreenshotMs": 1.4020999999999049, "cpuMs": 34.77861299999999, "pss": 27968},
+            {"medianCaptureMs": 2.0770254999999906, "p90CaptureMs": 2.1985329999999976, "medianSeekMs": 0.5547175000000379, "medianScreenshotMs": 1.5092709999998988, "cpuMs": 38.669104000000004, "pss": 27612},
+            {"medianCaptureMs": 1.9823915000000625, "p90CaptureMs": 2.0855289999999513, "medianSeekMs": 0.5446594999999661, "medianScreenshotMs": 1.4508445000001302, "cpuMs": 35.78186699999999, "pss": 27824},
+            {"medianCaptureMs": 1.9866695000000618, "p90CaptureMs": 2.1172260000000733, "medianSeekMs": 0.520815999999968, "medianScreenshotMs": 1.4343155000000252, "cpuMs": 37.622437000000005, "pss": 27252},
+            {"medianCaptureMs": 2.114327000000003, "p90CaptureMs": 2.448953999999958, "medianSeekMs": 0.5685650000000351, "medianScreenshotMs": 1.491369000000077, "cpuMs": 33.87033100000001, "pss": 27248},
+            {"medianCaptureMs": 2.036993500000108, "p90CaptureMs": 2.173554999999851, "medianSeekMs": 0.5375874999999724, "medianScreenshotMs": 1.4912485000002107, "cpuMs": 35.080653999999996, "pss": 27972},
+            {"medianCaptureMs": 2.1715195000001586, "p90CaptureMs": 2.983126000000084, "medianSeekMs": 0.5604824999998073, "medianScreenshotMs": 1.6432950000003075, "cpuMs": 36.275389, "pss": 27608},
+            {"medianCaptureMs": 1.9347609999999804, "p90CaptureMs": 2.1287240000001475, "medianSeekMs": 0.5000150000000758, "medianScreenshotMs": 1.4263870000002044, "cpuMs": 37.386703, "pss": 27384}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 9.25
+    },
+    "startup": {
+      "loadAverage1mBefore": 13.08,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"startup": 21.88134400000004, "load": 8.4761795, "updates": 1.0448284999999942, "screenshot": 8.818771000000027, "total": 40.26064000000002, "cpuMs": 40.789097999999996, "pss": 24720.5},
+          "peakSampleKiB": 24815,
+          "data": [
+            {"startup": 21.929681000000016, "load": 9.24591399999997, "updates": 1.0134400000000028, "screenshot": 8.582497999999987, "total": 40.77153299999998, "cpuMs": 40.668878, "pss": 24554},
+            {"startup": 26.244804999999985, "load": 8.980091000000016, "updates": 1.0762169999999855, "screenshot": 10.578214000000003, "total": 46.87932699999999, "cpuMs": 47.882986, "pss": 24535},
+            {"startup": 26.258831999999984, "load": 10.342325000000017, "updates": 1.2678849999999784, "screenshot": 11.694862999999998, "total": 49.56390499999998, "cpuMs": 50.080937, "pss": 24779},
+            {"startup": 25.83917299999996, "load": 10.354163000000085, "updates": 1.142191999999909, "screenshot": 10.836429000000066, "total": 48.17195700000002, "cpuMs": 49.306383000000004, "pss": 24715},
+            {"startup": 25.768397999999934, "load": 9.66612299999997, "updates": 1.129735000000096, "screenshot": 9.844014000000016, "total": 46.408270000000016, "cpuMs": 47.433192, "pss": 24643},
+            {"startup": 24.18338200000005, "load": 8.257297999999992, "updates": 1.1976399999999785, "screenshot": 10.37422099999992, "total": 44.01254099999994, "cpuMs": 44.87614000000001, "pss": 24638},
+            {"startup": 21.833007000000066, "load": 7.060342999999989, "updates": 0.7943989999999985, "screenshot": 7.106112999999937, "total": 36.79386199999999, "cpuMs": 39.351809, "pss": 24544},
+            {"startup": 20.60236199999997, "load": 7.331323999999995, "updates": 0.787631000000033, "screenshot": 7.0128819999999905, "total": 35.73419899999999, "cpuMs": 37.07742399999999, "pss": 24789},
+            {"startup": 20.868754999999965, "load": 7.419605000000047, "updates": 0.7709839999999986, "screenshot": 6.740791999999942, "total": 35.80013599999995, "cpuMs": 37.518617000000006, "pss": 24726},
+            {"startup": 19.674011999999948, "load": 7.50138800000002, "updates": 0.8919980000000578, "screenshot": 7.23034599999994, "total": 35.297743999999966, "cpuMs": 36.979478, "pss": 24807},
+            {"startup": 20.850899000000027, "load": 8.69506100000001, "updates": 1.1487429999999677, "screenshot": 9.055044000000066, "total": 39.74974700000007, "cpuMs": 40.909318, "pss": 24815},
+            {"startup": 20.479689000000008, "load": 6.694320999999945, "updates": 0.7807619999999815, "screenshot": 7.50662699999998, "total": 35.461398999999915, "cpuMs": 36.565685, "pss": 24772}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 10.18
+    },
+    "motion": {
+      "loadAverage1mBefore": 13.08,
+      "browsers": {
+        "goose": {
+          "runs": 12,
+          "median": {"medianIntervalMs": 16.800000000000008, "p90IntervalMs": 17.600000000000023, "cpuMs": 141.92700449999998, "pss": 27018},
+          "peakSampleKiB": 27166,
+          "data": [
+            {"medianIntervalMs": 16.80000000000001, "p90IntervalMs": 17.700000000000045, "cpuMs": 141.28441399999997, "pss": 26842},
+            {"medianIntervalMs": 16.800000000000004, "p90IntervalMs": 17.40000000000009, "cpuMs": 142.891963, "pss": 27071},
+            {"medianIntervalMs": 16.800000000000068, "p90IntervalMs": 17.200000000000045, "cpuMs": 139.013252, "pss": 26759},
+            {"medianIntervalMs": 16.749999999999975, "p90IntervalMs": 17.80000000000001, "cpuMs": 141.774359, "pss": 27071},
+            {"medianIntervalMs": 16.800000000000004, "p90IntervalMs": 17.5, "cpuMs": 141.15647800000002, "pss": 26686},
+            {"medianIntervalMs": 16.80000000000001, "p90IntervalMs": 17.399999999999977, "cpuMs": 143.65138399999998, "pss": 27014},
+            {"medianIntervalMs": 16.799999999999997, "p90IntervalMs": 17.800000000000068, "cpuMs": 149.22305400000002, "pss": 27022},
+            {"medianIntervalMs": 16.800000000000068, "p90IntervalMs": 17.400000000000034, "cpuMs": 140.143913, "pss": 27074},
+            {"medianIntervalMs": 16.799999999999955, "p90IntervalMs": 17.800000000000068, "cpuMs": 142.07964999999996, "pss": 27166},
+            {"medianIntervalMs": 16.899999999999977, "p90IntervalMs": 17.200000000000003, "cpuMs": 144.712265, "pss": 26790},
+            {"medianIntervalMs": 16.799999999999955, "p90IntervalMs": 17.700000000000045, "cpuMs": 138.415241, "pss": 27077},
+            {"medianIntervalMs": 16.800000000000068, "p90IntervalMs": 17.799999999999955, "cpuMs": 144.529396, "pss": 26690}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 10.16
+    },
+    "stream": {
+      "loadAverage1mBefore": 12.25,
+      "browsers": {
+        "goose": {
+          "runs": 5,
+          "median": {"callbacks": 180, "repeatedTime": 0, "distinct": 179, "deliveredFps": 59.81472543845898, "callbackFps": 59.882242740532575, "p50GapMs": 16.708488999996916, "p95GapMs": 22.71355399999993, "cpuMs": 1261.895901, "pss": 30134},
+          "peakSampleKiB": 32133,
+          "data": [
+            {"callbacks": 180, "repeatedTime": 0, "distinct": 180, "deliveredFps": 59.81472543845898, "callbackFps": 59.882242740532575, "p50GapMs": 16.367151000000376, "p95GapMs": 22.71355399999993, "cpuMs": 1289.053746, "pss": 30018},
+            {"callbacks": 180, "repeatedTime": 0, "distinct": 164, "deliveredFps": 51.739105538736496, "callbackFps": 56.2804590473196, "p50GapMs": 17.904343000001973, "p95GapMs": 35.44160499999998, "cpuMs": 1261.895901, "pss": 32133},
+            {"callbacks": 180, "repeatedTime": 0, "distinct": 178, "deliveredFps": 59.01712041416752, "callbackFps": 59.70248815956241, "p50GapMs": 17.341949000001478, "p95GapMs": 24.506584999999177, "cpuMs": 1266.174523, "pss": 30563},
+            {"callbacks": 180, "repeatedTime": 0, "distinct": 179, "deliveredFps": 60.007599503992026, "callbackFps": 59.9926266045514, "p50GapMs": 16.708488999996916, "p95GapMs": 19.034064000006765, "cpuMs": 1161.383958, "pss": 30134},
+            {"callbacks": 180, "repeatedTime": 0, "distinct": 180, "deliveredFps": 60.120792842975696, "callbackFps": 60.046964106004694, "p50GapMs": 16.704401999995753, "p95GapMs": 18.227159000001848, "cpuMs": 1198.286812, "pss": 29766}
+          ]
+        }
+      },
+      "referenceLoadAverage1mBefore": 9.24
+    }
+  },
+  "references": {"revision": "98cc14a", "measured": "2026-12-17", "system": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs", "benchmarkSha256": "d2034921e36d77da28667ffb19f3951e161cd4d08006aacbb695dbcb5dd68830"},
+  "sameRun": false,
+  "scriptComparison": {
+    "revision": "47938b7dbe0d987201be23545cac4ddbd54a1749",
+    "measured": "2026-12-17T06:02:29.207362+00:00",
+    "chromium": "Google Chrome for Testing 159.0.8154.6",
+    "kitesurfImage": "52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
+    "workload": "script",
+    "loadAverage1mBefore": 19.58,
+    "browsers": {
+      "goose": {
+        "runs": 12,
+        "median": {"load": 18.273736000000326, "updates": 1.3418989999997848, "screenshot": 10.650666000000001, "total": 27.08949749999988, "cpuMs": 20.151318000000003, "pss": 24911.5},
+        "peakSampleKiB": 25249,
+        "data": [
+          {"load": 19.540188999999828, "updates": 1.3702809999999772, "screenshot": 7.283270999999786, "total": 28.19374099999959, "cpuMs": 21.309632999999998, "pss": 24508},
+          {"load": 32.06479799999988, "updates": 3.012474999999995, "screenshot": 14.352824000000055, "total": 49.43009699999993, "cpuMs": 21.380785, "pss": 24900},
+          {"load": 25.585935000000063, "updates": 1.3358259999999973, "screenshot": 7.345543999999791, "total": 34.26730499999985, "cpuMs": 19.873226, "pss": 24548},
+          {"load": 11.131919999999809, "updates": 1.2661559999996825, "screenshot": 12.253319999999803, "total": 24.651395999999295, "cpuMs": 21.430746, "pss": 24923},
+          {"load": 25.152176999999938, "updates": 1.4200410000003103, "screenshot": 8.032842999999957, "total": 34.605061000000205, "cpuMs": 20.054841000000003, "pss": 25249},
+          {"load": 11.295163999999204, "updates": 1.157577000000856, "screenshot": 11.660447999999633, "total": 24.113188999999693, "cpuMs": 20.247795, "pss": 24924},
+          {"load": 9.22745599999962, "updates": 0.9794660000006843, "screenshot": 10.95625899999959, "total": 21.163180999999895, "cpuMs": 17.932284, "pss": 25232},
+          {"load": 12.372256000000561, "updates": 1.3479719999995723, "screenshot": 12.265026000000034, "total": 25.985254000000168, "cpuMs": 20.566295999999998, "pss": 24696},
+          {"load": 17.007283000000825, "updates": 1.2334919999993872, "screenshot": 6.9193580000010115, "total": 25.160133000001224, "cpuMs": 18.802276, "pss": 25097},
+          {"load": 10.582619999999224, "updates": 1.0863270000008924, "screenshot": 10.321454999999332, "total": 21.99040199999945, "cpuMs": 19.590113000000002, "pss": 24829},
+          {"load": 30.636513999999806, "updates": 2.3136819999999716, "screenshot": 21.592768000000433, "total": 54.54296400000021, "cpuMs": 22.491589000000005, "pss": 25150},
+          {"load": 27.20143900000039, "updates": 2.151788999999553, "screenshot": 10.345073000000411, "total": 39.698301000000356, "cpuMs": 19.187855, "pss": 24838}
+        ]
+      },
+      "chromium": {
+        "runs": 12,
+        "median": {"load": 37.004853999999796, "updates": 9.863264000000072, "screenshot": 61.48890849999998, "total": 104.40712800000074, "cpuMs": 61.707860999999994, "pss": 205571.5},
+        "peakSampleKiB": 213659,
+        "data": [
+          {"load": 46.829005999999936, "updates": 13.45085999999992, "screenshot": 70.09123900000031, "total": 130.37110500000017, "cpuMs": 57.754819999999995, "pss": 205240},
+          {"load": 48.795668000000205, "updates": 14.531663999999637, "screenshot": 86.44925400000011, "total": 149.77658599999995, "cpuMs": 61.765342999999994, "pss": 205333},
+          {"load": 49.137933999999404, "updates": 14.461491000000024, "screenshot": 94.96973000000071, "total": 158.56915500000014, "cpuMs": 61.650379, "pss": 205317},
+          {"load": 38.04710999999952, "updates": 16.109604000000218, "screenshot": 85.811737, "total": 139.96845099999973, "cpuMs": 64.37882499999999, "pss": 205441},
+          {"load": 35.96259800000007, "updates": 9.266851999999744, "screenshot": 57.392069999999876, "total": 102.62151999999969, "cpuMs": 62.897330000000004, "pss": 205577},
+          {"load": 27.29882699999962, "updates": 10.4596760000004, "screenshot": 65.58574700000008, "total": 103.3442500000001, "cpuMs": 62.47054499999999, "pss": 205775},
+          {"load": 40.39303000000018, "updates": 4.975247999999738, "screenshot": 47.682825000000776, "total": 93.0511030000007, "cpuMs": 65.17488399999999, "pss": 205550},
+          {"load": 22.1778290000002, "updates": 6.299506999999721, "screenshot": 44.14879700000074, "total": 72.62613300000066, "cpuMs": 57.726573000000016, "pss": 205566},
+          {"load": 28.240708999999697, "updates": 5.047796999999264, "screenshot": 53.43844800000079, "total": 86.72695399999975, "cpuMs": 62.475902, "pss": 205726},
+          {"load": 22.448221999999078, "updates": 4.02176800000052, "screenshot": 44.03510800000004, "total": 70.50509799999963, "cpuMs": 58.104923000000014, "pss": 205718},
+          {"load": 41.20363499999985, "updates": 8.86909100000048, "screenshot": 55.39728000000105, "total": 105.47000600000138, "cpuMs": 59.744583999999996, "pss": 205871},
+          {"load": 26.628092000000834, "updates": 17.181735000000117, "screenshot": 71.4910319999999, "total": 115.30085900000086, "cpuMs": 60.31382699999998, "pss": 205939}
+        ]
+      },
+      "kitesurf": {
+        "runs": 12,
+        "median": {"load": 353.59367049999946, "updates": 34.92669550000028, "screenshot": 47.70961700000021, "total": 427.74046249999947, "cpuMs": 396.125265, "pss": 584988},
+        "peakSampleKiB": 586288,
+        "data": [
+          {"load": 462.35826399999996, "updates": 53.20851400000038, "screenshot": 57.666221999999834, "total": 573.2330000000002, "cpuMs": 637.016979, "pss": 580768},
+          {"load": 408.19861600000013, "updates": 42.031057999999575, "screenshot": 47.68885400000045, "total": 497.91852800000015, "cpuMs": 496.8034920000001, "pss": 581328},
+          {"load": 529.8769270000003, "updates": 53.072271, "screenshot": 60.45345999999972, "total": 643.402658, "cpuMs": 506.1356619999999, "pss": 584056},
+          {"load": 401.41210800000044, "updates": 34.24210800000037, "screenshot": 43.49738999999954, "total": 479.15160600000036, "cpuMs": 458.4098280000001, "pss": 584984},
+          {"load": 359.7062529999994, "updates": 32.950354000000516, "screenshot": 49.1878029999998, "total": 441.8444099999997, "cpuMs": 383.74520000000007, "pss": 584992},
+          {"load": 299.0413660000004, "updates": 36.04708099999971, "screenshot": 47.73037999999997, "total": 382.81882700000006, "cpuMs": 375.2112219999997, "pss": 585236},
+          {"load": 347.48108799999954, "updates": 29.501204000000143, "screenshot": 36.65422299999955, "total": 413.63651499999924, "cpuMs": 392.8108729999998, "pss": 586288},
+          {"load": 303.8813820000005, "updates": 35.611283000000185, "screenshot": 40.10265399999935, "total": 379.595319, "cpuMs": 399.4396570000003, "pss": 585468},
+          {"load": 281.54530800000066, "updates": 25.292759999998452, "screenshot": 38.69628900000134, "total": 345.53435700000045, "cpuMs": 339.34049300000015, "pss": 585688},
+          {"load": 259.1025660000014, "updates": 31.05285399999957, "screenshot": 27.757665999999517, "total": 317.9130860000005, "cpuMs": 365.05258500000025, "pss": 585876},
+          {"load": 273.16101700000036, "updates": 50.78928899999846, "screenshot": 47.9057010000015, "total": 371.8560070000003, "cpuMs": 378.582263, "pss": 576044},
+          {"load": 454.9527280000002, "updates": 32.31206199999906, "screenshot": 52.805975999999646, "total": 540.0707659999989, "cpuMs": 407.3254320000003, "pss": 575772}
+        ]
+      }
+    }
+  },
+  "referenceData": "https://github.com/mewhhaha/goose-surf/blob/37e1043/docs/local-workloads.json"
+}

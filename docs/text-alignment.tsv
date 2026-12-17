@@ -1,4 +1,4 @@
-path	f9543fa native	98cc14a native	Chromium 159	tracker
+path	98cc14a native	47938b7 native	Chromium 159	tracker
 /css/css-text/parsing/text-align-all-invalid.html	PASS	PASS	PASS	-
 /css/css-text/parsing/text-align-all-valid.html	PASS	PASS	FAIL	-
 /css/css-text/parsing/text-align-computed.html	PASS	PASS	FAIL	-
