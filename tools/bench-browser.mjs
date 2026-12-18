@@ -1343,6 +1343,7 @@ function report({kind, data, peak}) {
 
 try {
   const kinds = target === 'compare' ? ['goose', 'chromium', 'kitesurf']
+    : target === 'stock-paired' ? ['baseline', 'goose', 'chromium']
     : target === 'stock' ? ['goose', 'chromium']
     : target === 'paired' ? ['baseline', 'goose'] : [target];
   if (target === 'compare' && env.BASE_ENGINE) kinds.unshift('baseline');

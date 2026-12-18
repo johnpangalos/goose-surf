@@ -1702,8 +1702,9 @@ const animationPseudo = value => {
     fail('SyntaxError', 'Invalid animation pseudo-element');
   return name;
 };
-const effectNow = (state, inclusive = false) => {
-  const t = state.timing, local = state.owner ? animNow(state.owner[MOTION]) : null;
+const effectNow = (state, inclusive = false, settledLocal) => {
+  const t = state.timing;
+  const local = settledLocal !== undefined ? settledLocal : state.owner ? animNow(state.owner[MOTION]) : null;
   if (local === null) return { local, progress: null, iteration: null, phase: 'idle' };
   const d = state.duration, active = state.active;
   const backward = state.owner[MOTION].rate < 0;
@@ -2702,7 +2703,15 @@ const animSettle = (self, st, explicit = false) => {
     // running animation reaching that boundary holds the boundary itself.
     if (st.rate > 0 && now >= end) st.hold = st.hold === null ? end : Math.max(end, st.hold);
     else if (st.rate < 0 && now <= 0) st.hold = st.hold === null ? 0 : Math.min(0, st.hold);
-    else st.hold = null;
+    else {
+      st.hold = null;
+      // The default timeline is fixed for this turn. Within the running
+      // interval no finish can be delivered, and sampling can reuse now.
+      if (st.timeline === timeline) {
+        if (st.told) { st.told = false; st.finished = null; }
+        return now;
+      }
+    }
   }
   if (st.paused || (st.pending && st.autoAlign) || animPlayState(st) !== 'finished') {
     if (st.told) { st.told = false; st.finished = null; }
@@ -3793,8 +3802,8 @@ K.motionNow = () => {
         if (st.timeline !== timeline) allClean = false;
         continue;
       }
-      animSettle(a, st);
-      const sample = s && effectNow(s);
+      const settledLocal = animSettle(a, st);
+      const sample = s && effectNow(s, false, settledLocal);
       passPhase(a, sample);
       if (t) {
         const text = sampleInto(a, null, sample);
@@ -3852,8 +3861,8 @@ K.motionNow = () => {
         over.set(t, st.lastText);
         continue;
       }
-      animSettle(a, st);
-      const sample = s && effectNow(s);
+      const settledLocal = animSettle(a, st);
+      const sample = s && effectNow(s, false, settledLocal);
       passPhase(a, sample);
       if (single) {
         const text = sampleInto(a, null, sample);
