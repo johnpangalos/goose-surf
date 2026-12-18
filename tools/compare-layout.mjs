@@ -128,10 +128,17 @@ export function pixelDiff(actual, expected, width, actualName='goose', expectedN
   // Keep the strict mismatch count. Also measure how far the colors
   // moved when e.g. a missing glyph acquires antialiased edges.
   let differentPixels=0, maxDelta=0, absoluteRgbDelta=0, first=null;
+  // Inclusive bounds distinguish differences in the instructions above
+  // a WPT fixture from changes to the layout below. Count both.
+  let left=width, right=-1, bottom=-1;
   for (let i=0; i<actual.length; i+=3) {
     if (actual.readUIntBE(i,3) === expected.readUIntBE(i,3)) continue;
     differentPixels++;
-    first ??= {x:i/3 % width, y:Math.floor(i/3 / width),
+    const x=i/3 % width;
+    left=Math.min(left,x);
+    right=Math.max(right,x);
+    bottom=Math.floor(i/3 / width);
+    first ??= {x, y:bottom,
       [actualName]:actual.toString('hex',i,i+3), [expectedName]:expected.toString('hex',i,i+3)};
     for (let c=i; c<i+3; c++) {
       const delta=Math.abs(actual[c]-expected[c]);
@@ -139,7 +146,8 @@ export function pixelDiff(actual, expected, width, actualName='goose', expectedN
       absoluteRgbDelta+=delta;
     }
   }
-  return {differentPixels,maxDelta,absoluteRgbDelta,first};
+  const bounds=first ? {left,top:first.y,right,bottom} : null;
+  return {differentPixels,maxDelta,absoluteRgbDelta,first,bounds};
 }
 
 export async function compareLayout(cases, viewport, expression, runtime, {workers=1}={}) {
