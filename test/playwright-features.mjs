@@ -56,6 +56,8 @@ const PAGES = {
 <nav aria-label=Main><a href=/two>Nav link</a></nav><button id=count onclick="this.textContent=++n">0</button><button id=dis disabled>Disabled</button><button id=late onclick="setTimeout(()=>{const p=document.createElement('p');p.id='arrived';p.textContent='Arrived';document.body.append(p)},200)">Later</button>
 <div id=menu>Menu</div><div id=tip>Tooltip</div><div class=box data-testid=box></div><ul><li>Alpha</li><li>Beta</li><li>Gamma</li></ul><img alt="Logo" width=10 height=10><input placeholder="Search here" title="Search title"><p>Text with <b>bold</b> inside</p><div contenteditable id=ed>edit me</div><table><tr><th>K</th><th>V</th></tr><tr><td>a</td><td>1</td></tr></table>
 <dialog id=dlg>Modal <button onclick="dlg.close()">Close</button></dialog><button id=open onclick="dlg.showModal()">Open dialog</button><details><summary>More</summary><p id=more>Hidden details</p></details><script>let n=0</script>`,
+  '/wheel-frame-parent': '<!doctype html><body style="margin:0;height:1000px"><iframe src="/wheel-frame-child" style="border:0;width:300px;height:220px"></iframe>',
+  '/wheel-frame-child': '<!doctype html><body style="margin:0;height:1000px"><div id="box" style="width:120px;height:100px;overflow:auto"><div style="background:lime;height:500px"></div></div>',
   '/tall': `<!doctype html><title>Tall</title><body style="margin:0"><div style="height:3000px">top</div><button id=b onclick="this.textContent='hit'">bottom</button><div id=s style="height:100px;overflow:auto"><div style="height:500px">in</div><span id=deep>deep</span></div>`,
   '/fetch': `<!doctype html><title>Fetch</title><pre id=o></pre><script>fetch('/api',{headers:{'x-a':'1'}}).then(r=>r.json()).then(j=>o.textContent=JSON.stringify(j)).catch(e=>o.textContent='ERR '+e.message)</script>`,
   '/module': `<!doctype html><title>Module</title><p id=o></p><script type=module>import { hi } from '/m.js'; o.textContent = hi('module');</script>`,
@@ -13118,6 +13120,27 @@ T.scrollEndInLocalFrame = async ({page}) => {
   assert.deepEqual(actual, {
     events: [['element', true, 24], ['document', true, 48]], movedBox: true, movedViewport: true,
   });
+};
+
+T.scrollEndWheelInExternalFrame = async ({page}) => {
+  await page.goto(base + '/wheel-frame-parent');
+  await page.frameLocator('iframe').locator('#box').waitFor();
+  await page.evaluate(() => {
+    const doc = document.querySelector('iframe').contentDocument;
+    const box = doc.querySelector('#box');
+    window.scrollLog = [];
+    box.addEventListener('scrollend', e => scrollLog.push(['element', e.target === box, box.scrollTop]));
+    doc.addEventListener('scrollend', e => scrollLog.push(['frame', e.target === doc, doc.scrollingElement.scrollTop]));
+    document.addEventListener('scrollend', () => scrollLog.push(['outer']));
+  });
+  await page.mouse.move(30, 30);
+  await page.mouse.wheel(0, 40);
+  await page.waitForFunction(() => window.scrollLog.length > 0, null, {timeout: 3000});
+  await page.mouse.move(220, 30);
+  await page.mouse.wheel(0, 60);
+  await page.waitForFunction(() => window.scrollLog.length > 1, null, {timeout: 3000});
+  assert.deepEqual(await page.evaluate(() => [window.scrollLog, window.scrollY]),
+    [[['element', true, 40], ['frame', true, 60]], 0]);
 };
 
 T.textareaReplacementNewlines = async ({page}) => {
