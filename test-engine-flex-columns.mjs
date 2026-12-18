@@ -169,6 +169,12 @@ for (const align of ['space-between','space-around','space-evenly']) {
       ${row?'align':'justify'}-content:${align}}div{width:${row?38:76}px;height:${row?50:14}px}`;
     cases.push([['distributed',flow,dir,align].join(' '),build(css,'<div></div>'.repeat(row?6:4))]);
   }
+  for (const dir of ['ltr','rtl']) {
+    const css=`main{direction:${dir};height:60px}
+      section{flex-flow:column wrap;height:112px;border:2px solid teal;
+      justify-content:${align}}div{width:76px;height:25px}`;
+    cases.push([['fractional column',dir,align].join(' '),build(css,'<div></div>'.repeat(4))]);
+  }
 }
 // The first row grows at the forced break. An overflowing child by
 // itself should leave the border at the bottom of its original box.
@@ -331,6 +337,28 @@ for (const dir of ['ltr','rtl']) for(const flow of ['row','column']) for(const l
     cases.push([['auto',dir,flow,limit,tail].join(' '),build(css,body,'','',blocks(tail))]);
   }
 }
+// A forced break on the last descendant of either item wins over
+// avoidance on the two sides of the row boundary.
+for (const dir of ['ltr','rtl']) for (const height of [20,60,80,100]) {
+  const css=`main{direction:${dir}}section{flex-flow:row wrap}section>div{width:40px;break-after:avoid}`;
+  for (const depth of [1,2]) for (const index of [0,1]) {
+    const leaf='<article style="break-after:column"></article>';
+    const child=depth===1?leaf:'<aside style="contain:none">'+leaf+'</aside>';
+    const body=[0,1].map(i=>'<div style="height:'+height+'px">'+(i===index?child:'')+'</div>').join('')+
+      '<div style="width:80px;height:80px;break-before:avoid"></div>';
+    cases.push([['end',dir,height,depth,index].join(' '),build(css,body)]);
+  }
+}
+// Inspect both sides of a column edge. A fragment can have a client
+// rectangle even when its height rounds to zero device pixels.
+for (const part of [0,1/64,4/64,5/64,.125,.25,.375,.5,.625,.75,1,1.125,1.5,2.5]) {
+  for (const flow of ['block','row','column']) {
+    const style=flow==='block'?'display:block':'flex-flow:'+flow+' wrap';
+    const css=`main{height:60px}section{${style}}div{width:80px}`;
+    cases.push([['thin',flow,part].join(' '),build(css,blocks(25),'',blocks(60-part))]);
+    cases.push([['end',flow,part].join(' '),build(css,blocks(20+part),'',blocks(40))]);
+  }
+}
 // The next static position follows the flex border, including when a
 // forced break or break avoidance moves a centered row to another column.
 function staticPositions(heights,alignments) {
@@ -345,9 +373,9 @@ function staticPositions(heights,alignments) {
   return rows;
 }
 const expression = `[...document.querySelectorAll('main,article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
+const probes=staticPositions([110,120,140,160,190],['space-between','space-around','stretch']);
 if (process.argv.includes('--probe-alignment')) {
   // Isolate sibling placement from other row alignment and paint differences.
-  const probes=staticPositions([110,120,140,160,190],['space-between','space-around','stretch']);
   const failures=[];
   let misplaced=0, repainted=0;
   for await (const {label,got,want,actual,expected} of capturePairs(probes,viewport,expression,process.env.RUNTIME)) {
@@ -361,7 +389,7 @@ if (process.argv.includes('--probe-alignment')) {
   console.log(JSON.stringify({total:probes.length,exact:probes.length-failures.length,misplaced,repainted,failures}));
   if (failures.length) process.exitCode=1;
 } else {
-  cases.push(...staticPositions([100,110,120,130,140,150,160],['space-between']));
+  cases.push(...staticPositions([100,130,150],['space-between']),...probes);
   await compareLayout(cases, viewport, expression);
   console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
 }

@@ -2764,15 +2764,23 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
                 draw_decor(es, d.box, q.ax + s.x - s.off, q.ay + s.y, s.all, s.h, false, false);
                 continue;
             }
-            let a = r0(dev_y(es, q.ay + s.y)) as! i64; let z = r0(dev_y(es, q.ay + s.y + s.h)) as! i64;
+            let a = r0(dev_y(es, q.ay + s.y)) as! i64;
+            let z = r0(dev_y(es, q.ay + s.y + s.h)) as! i64;
+            // Keep a visible sliver when the two snapped edges meet.
+            // Chromium drops fragments up to four 1/64 px units.
+            let thin = z == a && s.h * es.p_s > 0.0625;
+            let edge = if thin { a + 1 } else { z };
             if s.off > 0.0 { es.cy0 = max(es.cy0, a); }
-            if s.off + s.h < s.all - 0.01 { es.cy1 = min(es.cy1, z); }
+            if s.off + s.h < s.all - 0.01 { es.cy1 = min(es.cy1, edge); }
             let top = lb_cap_t(es, q);
             let end = s.all - lb_cap_b(es, q);
             if top > 0.0 && s.off + s.h <= top + lb_bt(es, q) + 0.01 { continue; }
             if s.off >= end { continue; }
             let start = if top > 0.0 && s.off > top && s.off <= top + lb_bt(es, q) + 0.01 { s.off } else { top };
-            draw_decor(es, d.box, q.ax + s.x, q.ay + s.y - s.off + start, s.w, end - start, false, false);
+            let extend = if thin && end == s.all && s.off + s.h >= s.all - 0.01 {
+                ((edge as f64) - dev_y(es, q.ay + s.y + s.h)) / es.p_s
+            } else { 0.0 };
+            draw_decor(es, d.box, q.ax + s.x, q.ay + s.y - s.off + start, s.w, end - start + extend, false, false);
         }
         set_clip(es, q.clip);
     }

@@ -6707,14 +6707,29 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     if definite >= 0.0 { cross = definite; }
     let rtl = is_rtl(es, b);
     let way = FlexWay { row: row, back: rev != (row && rtl), rev: rev, flip: wrap_rev != (!row && rtl), wrap_rev: wrap_rev, cross: cross, cw: cw, def_main: def_main };
+    // Round the cumulative allocation to layout units. Rounding each
+    // gap separately can put a later item on the wrong side of a cut.
+    let distribute = row && es.col_deep > 0 && lines > 1 && (extra > 0.0 || cstep > 0.0);
+    if distribute { cpos = floor(cpos * 64.0) / 64.0; }
+    var assigned = 0.0;
+    let split = distribute && es.lane_h > 0.0 && !wrap_rev;
+    var residue = 0.0;
     var ln: i64 = 0;
     while ln < lines {
         let l = ln;
         let metrics = flex_line_cross(es, b, mark, end, l, row, first_strut);
         var lc = metrics.size;
-        if stretch_lines { if lines == 1 && !wraps { lc = lc + extra; } else { lc += extra / (lines as f64); } }
-        flex_position(es, b, mark, end, l, way, avail, mgap, cpos, lc, ch, metrics);
-        cpos += lc + xgap + cstep;
+        var step = cstep;
+        if distribute {
+            let ideal = if stretch_lines { extra / (lines as f64) } else { cstep };
+            let through = round(((ln + 1) as f64) * ideal * 64.0) / 64.0;
+            if stretch_lines { lc += through - assigned; }
+            else { step = through - assigned; }
+            assigned = through;
+        } else if stretch_lines { if lines == 1 && !wraps { lc = lc + extra; } else { lc += extra / (lines as f64); } }
+        flex_position(es, b, mark, end, l, way, avail, mgap, cpos, lc, ch, metrics, split, residue);
+        if split { residue = lc - metrics.size + step - floor(cstep * 64.0) / 64.0; }
+        cpos += lc + xgap + step;
         ln += 1;
     }
     // A row shares break-before and break-after across its items.
@@ -7092,7 +7107,7 @@ fn flex_line_cross(es: const Es&, b: i64, mark: i64, end: i64, l: i64, row: bool
     }
     return FlexCross { size: max(m, max(up + dn, up1 + dn1)), up: up, dn: dn, up1: up1, dn1: dn1 };
 }
-recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: FlexWay, avail: f64, gap: f64, cpos: f64, lc: f64, ch: f64, metrics: FlexCross) {
+recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: FlexWay, avail: f64, gap: f64, cpos: f64, lc: f64, ch: f64, metrics: FlexCross, split: bool, residue: f64) {
     let st = es.boxes[b].st;
     let row = way.row;
     var n: i64 = 0;
@@ -7134,6 +7149,10 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
     }
     let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
+    let distribute = !row && es.col_deep > 0 && step > 0.0;
+    if distribute { pos = floor(pos * 64.0) / 64.0; }
+    var assigned = 0.0;
+    var placed: i64 = 0;
     // Export both edges of a single line. With wrapping, the first and
     // last lines can belong to opposite ends of the placement order.
     let last_line = es.fx[end - 1].line;
@@ -7194,7 +7213,7 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         if ca0 && ca1 { cp += max(0.0, room / 2.0); }
         else if ca0 { cp += max(0.0, room); }
         else if ca1 { cp += 0.0; }
-        else if al == W_CENTER { cp += room / 2.0; }
+        else if al == W_CENTER { cp += if row && es.col_deep > 0 { floor(room * 32.0) / 64.0 } else { room / 2.0 }; }
         else if al == W_FLEX_END || al == W_END || al == W_SELF_END { cp += room; }
         else if !row && f.column_group && (al == W_BASELINE || al == W_LAST_BASELINE) {
             // Wrapping reverses the group's anchor without reflecting
@@ -7215,6 +7234,12 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
             cp = cpos + (if way.flip { lc - offset - size } else { offset });
         }
         if way.flip { cp = way.cross - cp - size; }
+        if es.col_deep > 0 && !x.anon && (es.boxes[c].ext >= 0 ||
+                split && (cp != cpos || es.styles[x.st].broken)) {
+            let ext = bx_ext_at(es, c);
+            es.b_ext[ext].flex_offset = if split { (cp - cpos) as f32 } else { 0.0 };
+            es.b_ext[ext].flex_blank = if split { residue as f32 } else { 0.0 };
+        }
         if es.paginating && row {
             while es.page_boxes.len <= c { es.page_boxes.push(PageBox {}); }
             let start = py + (if way.flip { way.cross - cpos - lc } else { cpos });
@@ -7231,7 +7256,12 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
                 if al == W_LAST_BASELINE { last_group = c; }
             }
         }
-        pos += gap + step;
+        if distribute {
+            placed += 1;
+            let through = round((placed as f64) * step * 64.0) / 64.0;
+            pos += gap + through - assigned;
+            assigned = through;
+        } else { pos += gap + step; }
     }
     // A shared baseline takes precedence over an edge item's baseline.
     if first {

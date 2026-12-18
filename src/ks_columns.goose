@@ -304,7 +304,7 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             es.cut_units.resize(kept);
             // An item starting exactly at the border can still
             // produce a zero-height continuation of its parent.
-            if continuation >= end && continuation > top {
+            if (constrained || continuation >= end) && continuation > top {
                 es.b_ext[bx_ext_at(es, c)].col_end = (continuation - top) as f32;
             }
             // Distributed free space consumes column height. Explicit
@@ -336,6 +336,11 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
         let edge = top - lb_mt(es, x);
         es.cut_units[m].y0 = edge;
         es.cut_units[m].y1 = max(edge, es.cut_units[m].y1);
+    }
+    // The forced cut consumes the space left by the preceding row.
+    if fixed && before && x.ext >= 0 && es.cut_units.len > m && es.cut_units[m].forced &&
+            es.b_ext[x.ext].flex_blank > 0.0 {
+        es.cut_units[m].y0 -= es.b_ext[x.ext].flex_blank as f64;
     }
     if fixed && x.kind == BX_ROW && es.cut_units.len > m { es.cut_units[m].row_start = true; }
     if fixed && x.kind == BX_TABLE && es.cut_units.len > m && may_cut(es, c) {
@@ -877,7 +882,7 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1, inset:
             } else { band.after };
             head = band.before;
         }
-        es.cuts.push(ColCut { at: next, start: s, trim: trim, head: head });
+        es.cuts.push(ColCut { at: next, start: s, trim: trim, head: head, forced: forced });
         if limit_at >= 0 && es.cuts.len >= limit_at { break; }
     }
     return short;
@@ -921,6 +926,11 @@ fn column_baselines(es: Es&, b: i64) {
     }
     if top >= 0.0 { bx_set_b0(es, b, top); bx_set_b1(es, b, bottom); }
 }
+// Group a centered or end-aligned item with its row peers.
+fn flex_stack_start(es: const Es&, item: const LBox&, aligned: bool) -> f64 {
+    if aligned && item.ext >= 0 { return item.y - (es.b_ext[item.ext].flex_offset as f64); }
+    return item.y;
+}
 // The space distributed between successive flex items ends at a
 // column break. Keep the container's own height, even when its next
 // item now starts earlier. For a stack aligned to the end, carrying
@@ -940,10 +950,11 @@ fn cut_flex_stack(es: Es&, b: i64, oy: f64) {
     while c >= 0 {
         let item = es.boxes[c];
         if item.out == 0 {
-            if item.y < bottom && !(row && distributed && item.y == last_y) { return; }
-            if !column_monolith(es, c) || row && item.y == last_y { whole = false; }
+            let start = flex_stack_start(es, item, row && distributed);
+            if start < bottom && !(row && distributed && start == last_y) { return; }
+            if !column_monolith(es, c) || row && start == last_y { whole = false; }
             bottom = max(bottom, item.y + item.h);
-            last_y = item.y;
+            last_y = start;
         }
         c = item.next;
     }
@@ -955,13 +966,14 @@ fn cut_flex_stack(es: Es&, b: i64, oy: f64) {
     while c >= 0 {
         let item = es.boxes[c];
         if item.out == 0 {
-            let y = oy + item.y;
-            if !row || item.y != last_y {
+            let start = flex_stack_start(es, item, row && distributed);
+            let y = oy + start;
+            if !row || start != last_y {
                 // A distributed gap stops at the column edge. Subsequent
                 // lines keep their spacing relative to this line.
                 if last_y >= 0.0 && distributed {
                     let col = cut_column(es, previous - 0.03);
-                    if col + 1 < es.cut_n {
+                    if col + 1 < es.cut_n && !es.cuts[es.cut_m + col + 1].forced {
                         shift = min(shift, es.cuts[es.cut_m + col + 1].start - y);
                     }
                 }
@@ -972,10 +984,10 @@ fn cut_flex_stack(es: Es&, b: i64, oy: f64) {
                         shift = es.cuts[es.cut_m + at + 1].start - y;
                     }
                 }
-                last_y = item.y;
+                last_y = start;
             }
             es.boxes[c].y += shift;
-            previous = max(previous, y + shift + item.h);
+            previous = max(previous, oy + item.y + shift + item.h);
         }
         c = item.next;
     }
@@ -1336,6 +1348,18 @@ fn column_item_breaks(es: Es&, b: i64, height: f64, start: f64) -> bool {
     }
     return propagate;
 }
+// A break after the final in-flow descendant propagates to the
+// row boundary, even when the item has a parallel sibling.
+fn forced_item_end(es: Es&, b: i64) -> bool {
+    var c = b;
+    while es.boxes[c].kind == BX_BLOCK && !es.boxes[c].ifc && es.boxes[c].last >= 0 {
+        c = es.boxes[c].last;
+        let item = es.boxes[c];
+        if item.out != 0 || item.anon { break; }
+        if es.styles[item.st].broken && says_column(es, item.st, "break-after", "-webkit-column-break-after", "break-after") { return true; }
+    }
+    return false;
+}
 // Reserve the tail of each column skipped by a forced break. An auto
 // flex container grows up to its own limit. Items beyond that edge
 // still move, but the next sibling follows the capped container.
@@ -1357,7 +1381,7 @@ fn column_flex_breaks(es: Es&, b: i64, height: f64, start: f64) -> f64 {
         if item.out != 0 || item.anon || c != q.first && edge < end - 0.01 && !(row && edge == line) { return 0.0; }
         line = edge;
         end = max(end, max(edge, item.y + item.h));
-        if es.styles[item.st].broken || !row && item.first != item.last { breaks = true; }
+        if es.styles[item.st].broken || !row && item.first != item.last || row && forced_item_end(es, c) { breaks = true; }
         c = item.next;
     }
     if !breaks { return 0.0; }
@@ -1373,6 +1397,7 @@ fn column_flex_breaks(es: Es&, b: i64, height: f64, start: f64) -> f64 {
         while c >= 0 && (c == first || row && es.boxes[c].y == line &&
                 !(es.boxes[c].ext >= 0 && es.b_ext[es.boxes[c].ext].flex_margin_break)) {
             let item = es.boxes[c];
+            if row && forced_item_end(es, c) { after = true; }
             if es.styles[item.st].broken {
                 if says_column(es, item.st, "break-before", "-webkit-column-break-before", "break-before") { forced = true; }
                 if says_column(es, item.st, "break-after", "-webkit-column-break-after", "break-after") { after = true; }
@@ -1922,7 +1947,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     // A size-contained box overflows as a unit even when it is taller
     // than a column. Keep its descendants in its own coordinates.
     if x.h > 0.0 && (cut || (x.kind == BX_BLOCK || x.kind == BX_FLEX || x.kind == BX_GRID) && !column_monolith(es, c)) {
-        z = max(k, cut_column(es, fy + x.h - 0.03));
+        z = max(k, cut_column(es, fy + x.h - 1.0 / 64.0));
     }
     // A final collapsed track may still carry content into the next
     // column. Include its zero-height fragment in the grid's rectangles.
@@ -1933,6 +1958,13 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
     // Overflowing descendants create continuation fragments even
     // after their parent's border box has been exhausted.
+    // An early row break can exhaust the flex border before its
+    // continuous flow offset. Add only the slices with real children
+    // past that border, using col_end below.
+    if cut && x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT) && flex_is_row(es, c) && es.cut_h > 0.0 &&
+            s_kw(es, x.st, X_FLEX_WRAP) == W_WRAP {
+        while z > k && x.h + my - column_y(es, k) <= ((z - k) as f64) * es.cut_h { z -= 1; }
+    }
     let last = z;
     if cut && x.ext >= 0 && es.b_ext[x.ext].column_tail {
         z = max(z, cut_column(es, fy + x.h));
