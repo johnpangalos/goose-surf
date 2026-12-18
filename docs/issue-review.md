@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#static-positions-after-flex-breaks)
-still has 84 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#row-alignment-and-narrow-fragments)
+still has 83 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2095,6 +2095,58 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Row alignment and narrow fragments
+
+At [`58222eb`](https://github.com/mewhhaha/goose-surf/commit/58222eb), the native
+and Node hosts passed **638/721** distinct fragmentation files, retaining
+all 637 previous passes. [Flex fragmentation](flex-fragmentation.tsv)
+reached **285/294**, and [columns](column-fragmentation.tsv) held at
+**449/526**. The selections share 99 files, with 96 passes. Chromium
+159 and Goose passed 606 in common. Goose alone passed 32, Chromium
+alone passed 67, and both missed 16.
+
+In [multi-line row 023](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/multi-line-row-flex-fragmentation-023.html)
+a forced break after the last child now reaches the row boundary even
+when a sibling asks to avoid a break. The file passes against its own
+reference. A direct capture still differs from Chromium by 2,488 pixels,
+down from 3,488. Across 291 captured flex pairs, one more bounding box
+and four more fragment lists matched exactly, with no lost matches.
+All 294 files ran on both hosts.
+
+The [direct suite](../test-engine-flex-columns.mjs) compares rectangle
+lists and all viewport RGB pixels. All **1,484** layouts now match,
+including these four groups. The earlier alignment group overlaps
+16 existing cases.
+
+| Layout group | `4a0a7ce` | `58222eb` |
+| --- | ---: | ---: |
+| Centered and stretched rows after breaks | 22/60 | 60/60 |
+| Break after a nested child | 8/32 | 32/32 |
+| Fractional space between column items | 2/6 | 6/6 |
+| Narrow first and last fragments in blocks and flexboxes | 54/84 | 84/84 |
+
+Rounding the cumulative gap to 1/64 px brought the first group to
+34/60 in isolation. Tracking each item's offset from the row start
+and accounting for free space once at a forced break helped with
+the rest. At the column edge, a fragment just over 1/16 device pixel
+can paint a one-pixel strip even when its two edges round to the same
+coordinate. The direct cases test both sides of that threshold.
+
+The [nine remaining flex files](#ten-remaining-flex-files) include
+row 052, where a top margin sends an item one column too far, and
+column 048, where overflow pushes a following item past the flexbox.
+Checking those two decisions separately is the smaller experiment.
+Sharing a record of each row's remaining space across layout and
+painting could also help with parallel items and balancing. That
+would require checking more interactions with paginated output.
+Neither estimate counts as a pass.
+
+The [Node screen run](rendering-comparison.tsv) stayed at **2,767/2,808**
+with identical results file by file. All 51 layout suites and 366 feature
+checks on each host passed. The print runs passed 70/70 CSS Break files
+and 177/180 CSS Page files. The [same three page differences](print-differences.tsv)
+remain. All 19 content checks passed and qpdf checked all 458 PDFs.
+
 ### Static positions after flex breaks
 
 At [`4a0a7ce`](https://github.com/mewhhaha/goose-surf/commit/4a0a7ce), the native
@@ -2117,7 +2169,7 @@ avoidance. All **1,318** layouts match Chromium on rectangles and RGB.
 #### Ten remaining flex files
 
 Chromium 159 passed each of these pinned tests. In all ten,
-the test page has a rounded fragment difference. These files
+the test page has a rounded fragment difference. The next change fixed row 023. The other nine files
 remain part of [#44](https://github.com/mewhhaha/goose-surf/issues/44).
 
 | Test | Behavior under test |
@@ -2149,24 +2201,17 @@ heights. Each failure includes the rectangles for both browsers,
 the count of differing pixels and the first pixel difference when
 present. The last rectangle list belongs to the positioned sibling.
 
-| Compared with Chromium 159 | `f2e1825` | `4a0a7ce` |
-| --- | ---: | ---: |
-| Sibling in the expected position | 4/60 | 60/60 |
-| All viewport pixels match | 0/60 | 46/60 |
-| All rectangles and pixels match | 0/60 | 22/60 |
+| Compared with Chromium 159 | `f2e1825` | `4a0a7ce` | `58222eb` |
+| --- | ---: | ---: | ---: |
+| Sibling in the expected position | 4/60 | 60/60 | 60/60 |
+| All viewport pixels match | 0/60 | 46/60 | 60/60 |
+| All rectangles and pixels match | 0/60 | 22/60 | 60/60 |
 
-Of the 38 remaining differences, 24 affect only rectangles and 14
-also change pixels. These include stretched rows, fractional spacing
-and extra zero-height fragments. They are separate from the WPT
-counts. For [#44](https://github.com/mewhhaha/goose-surf/issues/44),
-the smaller next step is to carry a stretched row's start through
-a forced break. It could address 10 of the 14 pixel differences.
-The larger change would reuse a single record of each row's start,
-size and continuation in layout, positioning and painting. That could
-also address extra fragments, but touches balanced and printed columns
-and needs broader regression checks. Both estimates remain unverified.
+At `4a0a7ce`, 24 differences affected only rectangles and 14 also
+changed pixels. The [next change](#row-alignment-and-narrow-fragments)
+resolved all 38. These direct comparisons are separate from WPT.
 
-Across 291 captured WPT pairs the last change gained two exact
+Across 291 captured WPT pairs, `4a0a7ce` gained two exact
 bounding boxes and two exact fragment lists with no lost matches.
 All 294 flex files ran on both hosts, including the three outside
 direct capture.
