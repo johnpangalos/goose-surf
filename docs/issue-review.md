@@ -2022,6 +2022,77 @@ All 50 layout suites and 618 retained frames passed. Both hosts passed
 expected mismatch, 70/70 CSS Break files, 177/180 CSS Page files,
 19/19 content checks and 458 structural PDF checks.
 
+### Column rules and nested blocks
+
+At [`77429c3`](https://github.com/mewhhaha/goose-surf/commit/77429c3),
+both hosts passed **429/526** [column files](column-fragmentation.tsv),
+up from 421 with every previous pass retained. Chromium 159 passed 479.
+The two browsers passed 399 in common. Goose alone passed 30 and Chromium
+alone passed 80. Both missed 17. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
+remains open.
+
+Three gains came from painting column rules. They now move with scrolled
+content, use the snapped stroke width for centering and extend to the
+content edge below the last spanner. Five more came from redistributing
+a continuous block across nested columns. For example, a 400 px inner
+container now balances across two 200 px fragments even when the outer
+columns have 250 px of available height each.
+
+The [nested column checks](../test-engine-nested-columns.mjs) compare
+both the rectangles returned by `getClientRects()` and every pixel.
+Across both directions, one or two inner columns, two fill modes, a
+partial first row, overflow and `break-inside: avoid`, exact matches
+rose from **27/128** at `7b93e78` to **128/128**. The existing 71
+layouts and 1,897 line positions held. Forced breaks between multiple
+children still need work in `multicol-nested-column-rule-003.html`.
+
+All 51 layout suites and 618 retained animation frames passed. Both
+hosts passed all 366 browser feature checks. The screen run held at 2,768/2,808
+with the same 40 misses. The 15 print comparisons stayed pixel-exact
+and the expected mismatch remained visible. Paginated checks passed
+70/70 CSS Break files, 177/180 CSS Page files, 19/19 content checks
+and 458 structural PDF checks.
+
+On the 80 files Chromium alone passed, the [comparison tool](../tools/compare-reftests.mjs)
+could load 70 fixture and reference pairs. All 70 fixtures had a different
+fragment edge or fragment count even after rounding edges to CSS pixels.
+None of their references had that difference, although 68 differed in
+pixels. The other ten require a harness or resources and remain in the
+WPT totals. In `multicol-nested-013.html` Goose moved the entire group
+to a fresh column. Chromium used the 50 px still available in the first
+column and carried the second child into the next one.
+
+In `multi-line-column-flex-fragmentation-017.html` a 250 px flex item
+occupies three 100 px columns in Chromium, ending with 50 px in the
+third. Goose adds a fourth fragment of 30 px and leaves two empty
+fragments at the end of the flex container. The next item starts a
+column late. Changing only the empty rectangles would leave both
+items misplaced.
+
+To repeat the direct comparisons with the pinned dependencies and a
+native build, run the following from the repository root.
+
+```sh
+node test-engine-nested-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+python3 - <<'PYLIST' > out/column-misses.json
+import csv, json
+rows = csv.DictReader(open('docs/column-fragmentation.tsv'), delimiter='\t')
+print(json.dumps([r['path'] for r in rows if r['Chromium 159'] == 'PASS'
+                  and r['77429c3 native'] != 'PASS']))
+PYLIST
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" out/column-misses.json --fragments --text-ranges --wpt-client \
+  --reuse-references > out/column-geometry.json
+python3 - <<'PYCOUNT'
+import json
+rows = json.load(open('out/column-geometry.json'))['results'].values()
+for side in ('test', 'ref'):
+    pairs = [row[side] for row in rows if side in row]
+    print(side, len(pairs), 'compared,',
+          sum(bool(p['firstRoundedFragment']) for p in pairs), 'with fragment differences')
+PYCOUNT
+```
+
 ### Nested columns with repeated edges
 
 At [`5ebe100`](https://github.com/mewhhaha/goose-surf/commit/5ebe100),
