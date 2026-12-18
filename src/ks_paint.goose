@@ -1984,11 +1984,13 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
     var p = f.box;
     var first = true;
     var was: i64 = -1;
+    var line_style: i64 = -1;
     while p >= 0 {
         let q = es.boxes[p];
+        if line_style < 0 && !q.anon && q.kind != BX_INLINE && q.kind != BX_TEXT { line_style = q.st; }
         if q.st >= 0 && q.st != was && (first || !q.anon || split_inline_owner(es, p) >= 0) {
             was = q.st;
-            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p);
+            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p, line_style);
         }
         if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
@@ -2094,18 +2096,21 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64) -> f64, 
     if !right { z = 0.0; }
     return a, z;
 }
-fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64) {
+fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1) {
     let f = visible_fragment(es, fi);
     let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
     var want = lines & 3;
     if through { want = lines & 4; }
     if want != 0 {
         if es.record_spans { es.span_failed = true; return; }
-        let size = s_fs(es, st) * es.p_s;
+        // Propagated decorations restart at the nearest block. Keep
+        // the ancestor's color and style, but use the local font metrics.
+        let metrics = if line_style >= 0 { line_style } else { st };
+        let size = s_fs(es, metrics) * es.p_s;
         let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, size, max(1.0, size / 10.0), true);
         let base = r0(dev_y(es, es.boxes[f.box].ay + f.base));
-        let face = style_face(es, st);
-        let asc = face_asc(es, face, s_fs(es, st)) * es.p_s;
+        let face = style_face(es, metrics);
+        let asc = face_asc(es, face, s_fs(es, metrics)) * es.p_s;
         var c = s_color(es, st, X_TEXT_DECORATION_COLOR);
         if c == 0 { c = s_color_own(es, st); }
         let style = s_kw(es, st, X_TEXT_DECORATION_STYLE);

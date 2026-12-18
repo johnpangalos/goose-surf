@@ -2331,6 +2331,33 @@ T.importedImageURLs = async ({page,context}) => {
   await page.evaluate(() => document.documentElement.style.setProperty('--tile','url("updated.svg")'));
   assert.deepEqual(await read(), paths.map(path => `url("${base}${path.replace('two.svg','updated.svg')}")`));
 };
+T.generatedImageRelayout = async ({page}) => {
+  // Force layout while the replacement still has no intrinsic size.
+  // After load, both the item and its auto-sized track must shrink to fit.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAIAAAD4YuoOAAAAHUlEQVR4nGNQaYinKWIYtWDUglELRi0YtWAoWAAAHA4GH079a+UAAAAASUVORK5CYII=', 'base64');
+  let hold;
+  const pending = new Promise(resolve => { hold = resolve; });
+  await page.route('**/replacement.png', route => hold(route));
+  await page.route(base+'/replacement', route => route.fulfill({ contentType:'text/html', body:`<!doctype html>
+    <style>main {display:grid; grid-template-columns:max-content 1fr}
+    i {content:url(/replacement.png)}</style>
+    <main><i></i><b></b></main>
+    <script>
+      window.measure = () => {
+        const grid = document.querySelector('main');
+        return [grid.firstChild.offsetWidth, grid.offsetHeight, grid.lastChild.offsetLeft - grid.offsetLeft];
+      };
+      window.beforeLoad = measure();
+    </script>` }));
+  const loaded = page.goto(base+'/replacement');
+  const route = await pending;
+  await page.waitForFunction(() => !!window.beforeLoad);
+  await route.fulfill({ contentType:'image/png', body:png });
+  await loaded;
+  const [before, after] = await page.evaluate(() => [window.beforeLoad, window.measure()]);
+  assert.notDeepEqual(before, [32,16,32]);
+  assert.deepEqual(after, [32,16,32]);
+};
 T.imageSourceReplacement = async ({page}) => {
   await page.goto(base + '/');
   let hold;

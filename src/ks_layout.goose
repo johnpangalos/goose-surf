@@ -729,7 +729,9 @@ fn content_picture(es: Es&, st: i64) -> Pic {
     let s = es.strs[cv.s];
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
-    let pic = if es.vt.len > mark { pic_of(es, es.vt[mark], false, st, cv.source) } else { Pic { k: 0 } };
+    // A layout read can precede decoding. Invalidate the placeholder
+    // dimensions and their track contributions once the image arrives.
+    let pic = if es.vt.len > mark { pic_of(es, es.vt[mark], true, st, cv.source) } else { Pic { k: 0 } };
     es.vt.resize(mark);
     return pic;
 }

@@ -2003,8 +2003,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let m = arg(es, ab, argc, 1);
         let n = node_of(es, arg(es, ab, argc, 2));
         es.raster_ver = -1;
-        // A decoded marker can change the line height, intrinsic width
-        // and even the kind of box used for the fallback marker.
+        // Markers and generated images can change intrinsic sizes
+        // and even the kind of box used for a fallback marker.
         if es.cssi[i].affects_layout && (m.k == VK_NUM && m.n >= 0.0 || n >= 0) {
             es.layout_ver = -1;
             es.dl_ver = -1;
