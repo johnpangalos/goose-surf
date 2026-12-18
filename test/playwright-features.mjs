@@ -398,6 +398,52 @@ T.styleSheetLifetime = async ({page,context}) => {
     }
   } finally { await session?.detach(); }
 };
+T.scrollTimelineRates = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    document.body.innerHTML = '<div style="width:100px;height:100px;overflow:auto"><div style="height:500px"></div></div><div></div>';
+    const [el, box] = document.querySelectorAll('body > div');
+    const next = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const timeline = new ScrollTimeline({source:el});
+    el.scrollTop = 100;
+    await next();
+    const anim = box.animate([{opacity:.2}, {opacity:1}], {timeline, fill:'both'});
+    const out = [];
+    const read = () => out.push([String(timeline.currentTime), String(anim.currentTime),
+      String(anim.startTime), anim.playbackRate, anim.pending, anim.playState]);
+    await anim.ready;
+    read();
+    anim.playbackRate = 2;
+    read();
+    anim.updatePlaybackRate(1);
+    read();
+    await anim.ready;
+    read();
+    anim.reverse();
+    read();
+    await anim.ready;
+    read();
+    el.scrollTop = 300;
+    await next();
+    read();
+    anim.finish();
+    read();
+    anim.cancel();
+    read();
+    return out;
+  });
+  assert.deepEqual(values, [
+    ['25%', '25%', '0%', 1, false, 'running'],
+    ['25%', '50%', '0%', 2, false, 'running'],
+    ['25%', '50%', '0%', 2, true, 'running'],
+    ['25%', '50%', '-25%', 1, false, 'running'],
+    ['25%', '50%', 'null', 1, true, 'running'],
+    ['25%', '75%', '100%', -1, false, 'running'],
+    ['75%', '25%', '100%', -1, false, 'running'],
+    ['75%', '0%', '75%', -1, false, 'finished'],
+    ['75%', 'null', 'null', -1, false, 'idle'],
+  ]);
+};
+
 T.scrollTimelines = async ({page}) => {
   const values = await page.evaluate(async () => {
     document.body.innerHTML = '<div style="width:100px;height:100px;overflow:auto"><div style="height:500px"></div></div><div></div>';
