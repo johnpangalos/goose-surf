@@ -176,13 +176,15 @@ jobs:
           sudo install -d -m 0755 /opt/goose-surf-ci-chromium
           sudo cp -R -- "$(dirname "$shell")"/. /opt/goose-surf-ci-chromium/
           export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
-          sudo apparmor_parser -r - <<'PROFILE'
+          profile="$(mktemp "$RUNNER_TEMP/surf-chromium-profile.XXXXXX")"
+          cat >"$profile" <<'PROFILE'
           abi <abi/4.0>,
           include <tunables/global>
           profile goose-surf-ci-chromium /opt/goose-surf-ci-chromium/chrome-headless-shell flags=(unconfined) {
             userns,
           }
           PROFILE
+          sudo apparmor_parser -r "$profile"
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           export RESULTS="$PWD/out/pr-wpt/chromium.json" SUMMARY="$PWD/out/pr-wpt/chromium-summary.json"
           python3 - <<'PY'
