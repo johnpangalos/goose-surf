@@ -2643,6 +2643,42 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Percentage Grid rows and lane stretch
+
+At [add85e2](https://github.com/mewhhaha/goose-surf/commit/add85e2),
+the [percentage Grid comparison](../test-engine-grid-ratios.mjs) rose
+from 194 to **324 of 324** exact matches with Chromium 159. It checks
+rectangles, resolved track lists and pixels. A 50 px grid containing a
+square with 200% width and 100% height used to give that item a 200 × 100
+box. The second column pass changed its width while the row stayed fixed.
+The engine now retains the original row definition and sizes the row
+again when that width changes. The square measures 200 × 200 and the
+container keeps its intrinsic height. A canvas with a natural ratio
+still measures 100 × 100.
+
+Both hosts gained `row-justify-items-003` and `row-justify-self-001`,
+taking [Grid Lanes](grid-lanes.tsv) from 1,020 to **1,022 of 1,054**.
+Measuring the natural width before placing a spanning item leaves the
+correct opening for stretch. The first item now takes 80 px instead
+of 200 px. All [950 direct comparisons](../test-engine-lane-sizing.mjs)
+matched experimental Chromium. Of the 32 remaining files, 21 pass in
+experimental Chromium and 11 fail in both. Goose Surf passes 15 that
+experimental Chromium misses.
+
+The [fragment diagnostic](../tools/triage-fragments.py) can group
+pages by their most frequent width or height difference. This separates
+a repeated sizing error from the shifts it causes in later siblings.
+Run `python3 tools/triage-fragments.py capture.json --sizes` on a
+`compare-reftests.mjs --fragments` capture. The default groups round
+the differences to pixels. Add `--exact` for subpixel differences.
+The groups do not change the reference checks or WPT results.
+
+Both hosts retained all 720 ordinary Grid passes, 296 aspect-ratio
+passes and 56 scroll checks. The screen run kept 2,768 of 2,808 passes.
+All 45 layout suites and 618 retained frames passed. Print kept 15
+exact matches and one expected difference, 70 of 70 CSS Break files,
+177 of 180 CSS Page files and 19 content checks.
+
 ### Failed images and recovery
 
 At `8fc35aa` the [failed-image checks](../test/failed-image.mjs) cover
@@ -2792,10 +2828,11 @@ The [direct comparison](../test/replaced-ratios.mjs) rose from 28 to
 **60 of 60** exact geometry and pixel matches. The first implementation
 passed 58. A 200% wide canvas fed its size back into the minimum of a
 50px track. It now renders at 100 × 100, matching Chromium. Separate
-probes still find a [broken-image icon discrepancy](https://github.com/mewhhaha/goose-surf/issues/118) and an
+probes at that revision found a [broken-image icon discrepancy](https://github.com/mewhhaha/goose-surf/issues/118) and an
 [ordinary Grid item](https://github.com/mewhhaha/goose-surf/issues/37)
 with two percentage dimensions that resolves to 200 × 100 instead of
-200 × 200. Neither probe counts toward the 60.
+200 × 200. The [row sizing fix](#percentage-grid-rows-and-lane-stretch)
+resolves the latter. Neither probe counts toward the 60.
 
 The screen run passed 2,768 of 2,808, keeping every preceding pass.
 The one gain was the [cache-dependent canvas test](../ROADMAP.md#canvas-text-and-the-font-cache).
