@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#grid-rows-across-columns)
-still has 44 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#grid-lanes-across-column-breaks)
+still has 40 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2094,6 +2094,100 @@ for side in ('test', 'ref'):
           sum(bool(p['firstRoundedFragment']) for p in pairs), 'with fragment differences')
 PYCOUNT
 ```
+
+### Grid Lanes across column breaks
+
+After [the row fix](https://github.com/mewhhaha/goose-surf/commit/9d10843)
+and [the line and gap fix at `61179dc`](https://github.com/mewhhaha/goose-surf/commit/61179dc), both
+hosts passed **486/526** [column files](column-fragmentation.tsv) and
+**294/294** [flex files](flex-fragmentation.tsv), including the same 99
+shared files. Across the 721 distinct files, Goose passed **681** and
+Chromium 159 passed **673**. Both passed 639, Goose alone passed 42,
+Chromium alone passed 34 and both missed six.
+
+The four new passes are `row-breaks-017`, `row-breaks-018`,
+`row-expansion-006` and `row-expansion-007`. A negative margin can
+paint above a column without moving the item into an earlier column.
+An unsplittable 150px item in a 100px column can overflow by 50px.
+The next row still starts at the top of column two.
+
+When a break inside one item expands the row, Goose now checks whether
+the other items can stay there. If a sibling needs the whole row to
+move, Goose measures again at the next column. In `row-expansion-006`
+the teal item ends at 80px, before that column starts. It keeps its
+height while the purple item fills the expanded 120px row.
+
+The [wider Grid Lanes run](grid-lanes-fragmentation.tsv) covers all 177
+test files in that directory at the pinned revision. 41 also appear in
+the 721-file selection. The wider run is reported separately so that
+adding coverage does not increase the tracked pass count.
+
+| Grid Lanes run | Files passed |
+| --- | ---: |
+| Goose `9b92efd` native | 114/177 |
+| Goose `9d10843` native and Node | 148/177 each |
+| Goose `61179dc` native and Node | 155/177 each |
+| Chromium 159 default | 30/177 |
+| Chromium 159 experimental | 137/177 |
+
+To repeat the wider comparison with the [pinned setup](../ROADMAP.md#animation-checks),
+run the following once for each browser. Use `--chromium` for the
+default shell, `--chromium-experimental` for experimental features, or
+omit the browser flag for Goose.
+
+```sh
+python3 - <<'PYTHON' > out/grid-lanes-all.json
+import csv, json
+with open('docs/grid-lanes-fragmentation.tsv') as f:
+    print(json.dumps([r['path'] for r in csv.DictReader(f, delimiter='\t')]))
+PYTHON
+TESTS=out/grid-lanes-all.json ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1 \
+  node test/wpt-suite.mjs --list --chromium-experimental
+```
+
+Across the 625 static test and reference pairs compared directly with
+default Chromium, the two row expansion tests above each moved 1,600
+pixels farther from Chromium. One fewer bounding box matched, with no
+loss of exact fragment lists. In both tests Goose went from 4,800
+pixels off the WPT reference to zero. Chromium differed from the
+reference by 5,600 pixels in each case.
+
+For a separate check, we enabled experimental features in Chromium
+and compared 171 static Grid Lanes pairs. The other six files still
+count in WPT. The [comparison tool](../tools/triage-fragments.py)
+flagged 13 files where at least one box, fragment or pixel count
+moved away from Chromium. All 13 now match the WPT reference exactly.
+Chromium still differs in all 13. Across the 171 pairs, 94 previously unmatched
+boxes matched and 37 stopped matching. For fragment lists
+the corresponding counts were 118 and 28. Total differing pixels fell
+by 47,340. The tool writes all four pixel comparisons to `review.tsv`
+alongside the individual losses.
+
+Grid Lanes now shares line breaking with grid rows. For example, an
+80px line followed by a 30px line in 100px columns consumes 130px of
+flow space. A spanner after those lines starts 30px into the second
+column. The gap between items can end at a column break without
+leaving extra space at the top of the next column.
+
+A maximum height still limits how far later siblings move. In
+`column-single-lane-fragmentation-012`, three 60px lines need three
+100px columns. The item stops growing at 190px, so its 10px sibling
+still fits at the bottom of column two. The last line can overflow
+into column three. Both engines match their reference images here.
+
+Two tracked Grid Lanes files still fail in both browsers,
+`grid-lanes-fragmentation-001` and `-002`. The two reference pages
+match across engines. With experimental features enabled in Chromium,
+the test pages differ across engines by 108 and 198 pixels. Both files
+remain in the failure counts.
+
+The [Node screen run](rendering-comparison.tsv) kept 2,768/2,808 passes.
+At `9d10843` both hosts passed 366/366 browser feature checks. All 51
+layout suites and 618 retained frames passed. After the line and gap
+change, all 13 grid and lane layout suites passed again. CSS Break passed
+70/70 and CSS Page passed 177/180. All 19 print content checks passed
+across 458 PDFs.
+The same [three print differences](print-differences.tsv) remain.
 
 ### Grid rows across columns
 
