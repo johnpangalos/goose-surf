@@ -804,7 +804,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     if k != BX_FLEX && k != BX_GRID && control_container(es, b) { k = BX_BLOCK; }
     es.boxes[b].kind = k as u8;
     es.boxes[b].inl = inl;
-    if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) {
+    if legend_box(es, b) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) {
         es.boxes[b].inl = false;
         if k == BX_INLINE || k == BX_ROW || k == BX_GROUP || k == BX_TABLE { es.boxes[b].kind = BX_BLOCK as u8; }
     }
@@ -918,7 +918,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let b = box_new(es, pb, c, st, BX_BLOCK);
     es.nodes[c].box = b as i32;
     box_kind(es, b, st, disp);
-    if list_display(disp) { list_marker(es, c, b, st, 0); }
+    if list_display(disp) && !control_container(es, b) { list_marker(es, c, b, st, 0); }
     // A replaced element never receives an anonymous table wrapper.
     // In a ruby run it still participates as one inline atom.
     let ruby_part = lay_has_ruby && (es.boxes[b].kind == BX_ROW || es.boxes[b].kind == BX_GROUP ||
@@ -1409,7 +1409,7 @@ fn wrap_runs(es: Es&, b: i64, mode: i64) {
 fn table_part(es: const Es&, b: i64) -> i64 {
     let kind = es.boxes[b].kind;
     if es.boxes[b].out != 0 || es.boxes[b].anon && kind != BX_ROW || kind == BX_TEXT || kind == BX_REPL { return 0; }
-    if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) { return 0; }
+    if legend_box(es, b) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) { return 0; }
     if control_container(es, b) { return 0; }
     if kind == BX_ROW { return 2; }
     if kind == BX_GROUP { return 3; }
@@ -6720,6 +6720,9 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
 }
 // min-height of b as a content height, or 0.
 fn min_content_height(es: Es&, b: i64, cbh: f64 = -1.0) -> f64 {
+    // The fieldset's minimum constrains the outer box. Its anonymous
+    // flex container only receives a definite height.
+    if control_container(es, b) && is_el(es, es.boxes[b].node, A_FIELDSET) { return 0.0; }
     let h = height_prop(es, b, X_MIN_HEIGHT, cbh);
     if h < 0.0 { return 0.0; }
     return max(0.0, h - vedge(es, b));

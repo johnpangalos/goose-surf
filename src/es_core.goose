@@ -648,6 +648,7 @@ struct BoxExt {
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i32 = -1,                     // its transform, in es.form3
     sub: i32 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
+    legend_detached: bool = false, // measuring the remaining fieldset children
     leg: f64 = 0.0, leg_off: f64 = 0.0, // how much thicker a legend makes the top border, and how far down it puts it
     cont: f64 = 0.0,          // how tall what is in it is
     sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved

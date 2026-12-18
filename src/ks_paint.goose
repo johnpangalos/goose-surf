@@ -1002,9 +1002,9 @@ fn draw_string(es: Es&, st: i64, s: i64, x: f64, y: f64, color: i64, alpha: f64)
 
 // ------------------------------------------------------------------- boxes
 // A corner's radii, across and down.
-fn radii(es: Es&, st: i64, p: i64, w: f64, h: f64) -> f64, f64 {
+fn radii(es: Es&, st: i64, p: i64, w: f64, h: f64, scale: f64) -> f64, f64 {
     let v = sv(es, st, p);
-    if v.k != CV_STR { return max(0.0, s_len(es, st, p, w)) * es.p_s, max(0.0, s_len(es, st, p, h)) * es.p_s; }
+    if v.k != CV_STR { return max(0.0, s_len(es, st, p, w)) * scale, max(0.0, s_len(es, st, p, h)) * scale; }
     let mark = es.vt.len;
     let q = es.strs[v.s];
     css_tokens(es, q.start, q.start + q.len);
@@ -1013,7 +1013,7 @@ fn radii(es: Es&, st: i64, p: i64, w: f64, h: f64) -> f64, f64 {
     if es.vt.len >= mark + 2 { a = css_calc_tok(es, es.vt[mark], fs_for(es, st), w); b = css_calc_tok(es, es.vt[mark + 1], fs_for(es, st), h); }
     es.vt.resize(mark);
     if a <= 0.0 || b <= 0.0 { return 0.0, 0.0; }
-    return a * es.p_s, b * es.p_s;
+    return a * scale, b * scale;
 }
 // A corner's curvature.
 fn curvature(es: Es&, st: i64, p: i64) -> f64 {
@@ -1073,13 +1073,18 @@ fn box_shape(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64) -> Shape {
     }
     var s = Shape { x0: r0(dev_x(es, x)), y0: r0(dev_y(es, y)), x1: r0(dev_x(es, x + w)), y1: r0(dev_y(es, y + h)) };
     if es.p_exact { s = Shape { x0: dev_x(es, r0(x)), y0: dev_y(es, r0(y)), x1: dev_x(es, r0(x + w)), y1: dev_y(es, r0(y + h)) }; }
-    let a, av = radii(es, st, X_BORDER_TOP_LEFT_RADIUS, w, h);
-    let c, cv = radii(es, st, X_BORDER_TOP_RIGHT_RADIUS, w, h);
-    let d, dv = radii(es, st, X_BORDER_BOTTOM_RIGHT_RADIUS, w, h);
-    let e, ev = radii(es, st, X_BORDER_BOTTOM_LEFT_RADIUS, w, h);
+    return box_corners(es, st, s, w, h, es.p_s);
+}
+// Painting uses device coordinates. Hit testing uses unsnapped CSS pixels.
+fn box_corners(es: Es&, st: i64, bounds: Shape, w: f64, h: f64, scale: f64) -> Shape {
+    var s = bounds;
+    let a, av = radii(es, st, X_BORDER_TOP_LEFT_RADIUS, w, h, scale);
+    let c, cv = radii(es, st, X_BORDER_TOP_RIGHT_RADIUS, w, h, scale);
+    let d, dv = radii(es, st, X_BORDER_BOTTOM_RIGHT_RADIUS, w, h, scale);
+    let e, ev = radii(es, st, X_BORDER_BOTTOM_LEFT_RADIUS, w, h, scale);
     if a + c + d + e <= 0.0 { return s; }
     // all shrink until none overlap
-    let dw = w * es.p_s; let dh = h * es.p_s;
+    let dw = w * scale; let dh = h * scale;
     var f = 1.0;
     if a + c > dw { f = min(f, dw / (a + c)); }
     if d + e > dw { f = min(f, dw / (d + e)); }
@@ -1206,9 +1211,25 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
     let off = bx_leg_off(es, b);
     let legend = legend_of(es, b);
     if legend < 0 { decor(es, b, x, y, w, h, left_open, right_open, -1); return; }
-    bx_set_bt(es, b, bx_bt(es, b) - (leg));
-    decor(es, b, x, y + off, w, h - off, left_open, right_open, legend);
-    bx_set_bt(es, b, bx_bt(es, b) + (leg));
+    // Layout reserves extra space at block start for the caption. Paint
+    // the actual border centered on it, using the physical side after rotation.
+    let axis = writing_axis(s_kw(es, es.boxes[b].st, X_WRITING_MODE));
+    if axis == 0 {
+        let start = bx_bt(es, b);
+        bx_set_bt(es, b, start - leg);
+        decor(es, b, x, y + off, w, h - off, left_open, right_open, legend);
+        bx_set_bt(es, b, start);
+    } else if axis > 0 {
+        let start = bx_bl(es, b);
+        bx_set_bl(es, b, start - leg);
+        decor(es, b, x + off, y, w - off, h, left_open, right_open, legend);
+        bx_set_bl(es, b, start);
+    } else {
+        let start = bx_br(es, b);
+        bx_set_br(es, b, start - leg);
+        decor(es, b, x, y, w - off, h, left_open, right_open, legend);
+        bx_set_br(es, b, start);
+    }
 }
 // The same, with a legend on the border.
 fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right_open: bool, legend: i64) {
@@ -1264,28 +1285,35 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
     else if dt > 0.0 || dr > 0.0 || db > 0.0 || dl > 0.0 {
         var f = Sides { w: [dt, dr, db, dl] };
         for j in 4 { f.k[j] = s_kw(es, st, X_BORDER_TOP_STYLE + j); f.c[j] = s_color(es, st, X_BORDER_TOP_COLOR + j); }
-        let held = if legend >= 0 { gap_keep(es, legend, s.y0, s.y0 + dt) } else { -1 };
-        draw_sides(es, f, s);
-        if held >= 0 { gap_back(es, legend, held, s.y0, s.y0 + dt); }
+        if legend >= 0 {
+            let x0, y0, x1, y1 = gap_rect(es, legend, s, f);
+            let held = gap_keep(es, x0, y0, x1, y1);
+            draw_sides(es, f, s);
+            gap_back(es, held, x0, y0, x1, y1);
+        } else { draw_sides(es, f, s); }
     }
     if !late_outline(es, b) { draw_outline(es, st, s); }
 }
-// Cut the legend rectangle and the full height of the top border.
-// The legend can be shorter than a thick border.
-fn gap_rect(es: Es&, c: i64, top: f64, bottom: f64) -> i64, i64, i64, i64 {
+// Cut through the full block-start border even when thicker than the caption.
+fn gap_rect(es: Es&, c: i64, s: const Shape&, f: const Sides&) -> i64, i64, i64, i64 {
     let k = es.boxes[c];
     // The border gap stays where layout placed the legend, before
     // relative offsets or transforms. Negative margins can reach a side.
     let p = es.boxes[k.parent];
     let x = p.ax + k.x;
     let y = p.ay + k.y;
-    let x0 = max(es.cx0, r0(dev_x(es, x)) as! i64); let y0 = max(es.cy0, r0(min(top, dev_y(es, y))) as! i64);
-    let x1 = min(es.cx1, r0(dev_x(es, x + k.w)) as! i64); let y1 = min(es.cy1, r0(max(bottom, dev_y(es, y + k.h))) as! i64);
+    var l = dev_x(es, x); var r = dev_x(es, x + k.w);
+    var t = dev_y(es, y); var d = dev_y(es, y + k.h);
+    let axis = writing_axis(s_kw(es, p.st, X_WRITING_MODE));
+    if axis == 0 { t = min(t, s.y0); d = max(d, s.y0 + f.w[0]); }
+    else if axis > 0 { l = min(l, s.x0); r = max(r, s.x0 + f.w[3]); }
+    else { l = min(l, s.x1 - f.w[1]); r = max(r, s.x1); }
+    let x0 = max(es.cx0, r0(l) as! i64); let y0 = max(es.cy0, r0(t) as! i64);
+    let x1 = min(es.cx1, r0(r) as! i64); let y1 = min(es.cy1, r0(d) as! i64);
     return x0, y0, max(x0, x1), max(y0, y1);
 }
-fn gap_keep(es: Es&, c: i64, top: f64, bottom: f64) -> i64 {
+fn gap_keep(es: Es&, x0: i64, y0: i64, x1: i64, y1: i64) -> i64 {
     let at = es.gap_px.len;
-    let x0, y0, x1, y1 = gap_rect(es, c, top, bottom);
     for y in y0..y1 { for x in x0..x1 {
         let i = y * es.pw + x;
         for k in 3 { let v = es.fb[es.fb_at + i * 3 + k]; es.gap_px.push(v); }
@@ -1295,8 +1323,7 @@ fn gap_keep(es: Es&, c: i64, top: f64, bottom: f64) -> i64 {
     } }
     return at;
 }
-fn gap_back(es: Es&, c: i64, held: i64, top: f64, bottom: f64) {
-    let x0, y0, x1, y1 = gap_rect(es, c, top, bottom);
+fn gap_back(es: Es&, held: i64, x0: i64, y0: i64, x1: i64, y1: i64) {
     var j = held;
     for y in y0..y1 { for x in x0..x1 {
         let i = y * es.pw + x;

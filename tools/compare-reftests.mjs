@@ -174,7 +174,10 @@ for (const name of paths) {
   if (!html) { result.skip = 'requires harness or resources'; continue; }
   if (layout) { pages.push([name, html, isXML(url)]); continue; }
   const links = html.replace(/<!--[\s\S]*?-->/g,'').match(/<link\b[^>]*\brel\s*=\s*["']?(?:mis)?match\b[^>]*>/gi) ?? [];
-  const href = links[0]?.match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1];
+  // HTML permits bare paths. Keep XML strict and let load() enforce
+  // the same local-only resource checks for either spelling.
+  const attr = links[0]?.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'\x60=<>]+))/i);
+  const href = attr && (attr[1] ?? attr[2] ?? (isXML(url) ? null : attr[3]));
   if (!href || links.length !== 1 || /\brel\s*=\s*["']?mismatch/i.test(links[0])) {
     result.skip = 'expected one match reference'; continue;
   }

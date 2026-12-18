@@ -1,14 +1,22 @@
 // Fieldsets: the legend that is on the border, and what makes way for it.
 import ks_columns;
 
+// A generated box can have a legend's node without being its principal box.
+fn legend_box(es: const Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    return !q.anon && q.kind != BX_TEXT && is_el(es, q.node, A_LEGEND) && q.st == es.nodes[q.node].style;
+}
 // The legend that goes on the border of b, if b is a fieldset with one: the
 // first that is neither afloat nor placed.
 fn legend_of(es: const Es&, b: i64) -> i64 {
     let node = es.boxes[b].node;
     if es.boxes[b].anon || node < 0 || !is_el(es, node, A_FIELDSET) { return -1; }
+    // While the caption is out of the list, no other legend takes its place.
+    let ext = es.boxes[b].ext;
+    if ext >= 0 && es.b_ext[ext].legend_detached { return -1; }
     var c = es.boxes[b].first;
     while c >= 0 {
-        if !es.boxes[c].anon && es.boxes[c].kind != BX_TEXT && es.boxes[c].out == 0 && is_el(es, es.boxes[c].node, A_LEGEND) &&
+        if es.boxes[c].out == 0 && legend_box(es, c) &&
             s_kw(es, es.boxes[c].st, X_FLOAT) == W_NONE { return c; }
         c = es.boxes[c].next;
     }
@@ -29,9 +37,11 @@ fn box_unlink(es: Es&, b: i64, c: i64) -> i64 {
     if before < 0 { es.boxes[b].first = after; } else { es.boxes[before].next = after; }
     if es.boxes[b].last == c { es.boxes[b].last = before as i32; }
     es.boxes[c].next = -1;
+    es.b_ext[bx_ext_at(es, b)].legend_detached = true;
     return before;
 }
 fn box_relink(es: Es&, b: i64, c: i64, before: i64) {
+    es.b_ext[bx_ext_at(es, b)].legend_detached = false;
     if before < 0 { es.boxes[c].next = es.boxes[b].first; es.boxes[b].first = c as i32; }
     else { let after = es.boxes[before].next; es.boxes[c].next = after; es.boxes[before].next = c as i32; }
     if es.boxes[b].last == before { es.boxes[b].last = c as i32; }

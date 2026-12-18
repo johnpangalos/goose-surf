@@ -1865,7 +1865,20 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
                 cw = max(0.0, cw - p.w + (if p.vertical_stack { first.all } else { first.w }));
                 ch = max(0.0, ch - p.h + (if p.vertical_stack { first.h } else { first.all }));
             }
-            if clips_content(es, cb) && p.node >= 0 { x0 -= nd_sx(es, p.node); y0 -= nd_sy(es, p.node); }
+            // The caption is outside the scrolling content and resolves its
+            // positioned descendants against the fieldset's own padding box.
+            var caption = false;
+            if control_container(es, cb) && is_el(es, p.node, A_FIELDSET) {
+                var child = c;
+                while es.boxes[child].parent >= 0 && es.boxes[child].parent != cb { child = es.boxes[child].parent; }
+                caption = child == legend_of(es, cb);
+            }
+            if caption {
+                let axis = writing_axis(s_kw(es, p.st, X_WRITING_MODE));
+                let extra = lb_leg(es, p);
+                if axis == 0 { y0 -= extra; ch += extra; }
+                else { if axis > 0 { x0 -= extra; } cw += extra; }
+            } else if clips_content(es, cb) && p.node >= 0 { x0 -= nd_sx(es, p.node); y0 -= nd_sy(es, p.node); }
         }
     }
     // how far what is between it and what holds it is scrolled says nothing
@@ -3094,6 +3107,10 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             let outer, inner, side, ok = rounded_edges(es, es.boxes[b].st, paths);
             if paths.vector { inside = vector_border_hit(es, es.boxes[b].st, paths, x, y, false); }
             if ok { inside = x >= outer.x0 && x < outer.x1 && y >= outer.y0 && y < outer.y1 && shape_cov(outer, x, y) >= 0.5; }
+        } else if inside && d.k != 2 && !es.boxes[b].anon && lb_sl_n(es, es.boxes[b]) == 0 {
+            let bounds = Shape { x0: bx, y0: by, x1: bx + w, y1: by + h };
+            let shape = box_corners(es, es.boxes[b].st, bounds, w, h, 1.0);
+            inside = shape_cov(shape, x, y) >= 0.5;
         }
         if !inside { continue; }
         let c = es.clips[max(clip, 0)];

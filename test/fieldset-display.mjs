@@ -16,6 +16,20 @@ for (const display of ['block','inline','table','table-row','table-cell','inline
     <fieldset><legend align="${align}"></legend><div></div></fieldset><fieldset><legend style="float:left"></legend><div></div></fieldset>`]);
   }
 }
+// A transparent caption exposes an uncut border. Exercise captions
+// narrower than, equal to and wider than the block-start border.
+for (const mode of ['vertical-lr','vertical-rl','sideways-lr','sideways-rl']) {
+  for (const dir of ['ltr','rtl']) for (const align of ['','left','right','center']) {
+    cases.push([[mode,dir,align || 'default'].join('/'),`<!doctype html><style>
+      body { margin:0 }
+      section { writing-mode:${mode}; direction:${dir}; display:inline-block }
+      fieldset { margin:0; border:12px solid; padding:4px; height:140px; width:60px }
+      legend { padding:0; height:50px }
+      div { background:red; width:20px; height:20px }
+    </style>
+    <section>${[6,12,24].map(w=>`<fieldset><legend align="${align}" style="width:${w}px"></legend><div></div></fieldset>`).join('')}</section>`]);
+  }
+}
 const rects = `Array.from(document.querySelectorAll('fieldset,legend,div'), e => {
   const b = e.getBoundingClientRect();
   return [b.x,b.y,b.width,b.height];
