@@ -531,6 +531,21 @@ function positionedColumnCases() {
   }
   return layouts;
 }
+// The inner group can have less room in its first row. Later rows
+// get the full outer height, including when a block stays in one piece.
+function nestedSiblingCases() {
+  const layouts=[];
+  for (const dir of ['ltr','rtl']) for (const count of [2,3]) for (const header of [0,30,50,70]) {
+    for (const first of [30,50,100]) for (const second of [50,100,150]) for (const avoid of ['none','avoid','size']) {
+      const css=`main{direction:${dir};width:240px;columns:2;height:100px;column-gap:0}aside{height:${header}px}`+
+        `section{display:block;columns:${count};column-gap:0;column-fill:auto}div{width:100%;height:${first}px}`+
+        `article{background:orange;height:${second}px;${avoid==='size'?'contain:size':avoid==='avoid'?'break-inside:avoid':''}}`;
+      const label=['nested',dir,count,header,first,second,avoid].join(' ');
+      layouts.push([label,build(css,'<div></div><article></article>',null,header?'<aside></aside>':'')]);
+    }
+  }
+  return layouts;
+}
 // Fast diagnostic for these static, flat stylesheets only. Keep the
 // normal comparison in fresh processes with full pixel checks.
 async function probeColumnGeometry(layouts) {
@@ -572,15 +587,18 @@ const alignment=staticPositions([110,120,140,160,190],['space-between','space-ar
 const overflow=process.argv.includes('--probe-overflow');
 const margins=process.argv.includes('--probe-margins');
 const edges=process.argv.includes('--probe-edges');
+const siblings=process.argv.includes('--probe-siblings');
 const positioned=process.argv.includes('--probe-positioned');
 const stacks=process.argv.includes('--probe-stacks');
-if (process.argv.includes('--probe-positioned-geometry')) {
+if (process.argv.includes('--probe-sibling-geometry')) {
+  await probeColumnGeometry(nestedSiblingCases());
+} else if (process.argv.includes('--probe-positioned-geometry')) {
   await probeColumnGeometry(positionedColumnCases());
 } else if (process.argv.includes('--probe-stack-geometry')) {
   await probeColumnGeometry(wrappedColumnCases());
-} else if (positioned || stacks || edges || margins || overflow || process.argv.includes('--probe-alignment')) {
+} else if (siblings || positioned || stacks || edges || margins || overflow || process.argv.includes('--probe-alignment')) {
   // The final rectangle list belongs to the sibling after the item.
-  const probes=positioned ? positionedColumnCases() : stacks ? wrappedColumnCases() : edges ? columnEdgeCases() : margins ? rowMarginCases() : overflow ? flexOverflowCases() : alignment;
+  const probes=siblings ? nestedSiblingCases() : positioned ? positionedColumnCases() : stacks ? wrappedColumnCases() : edges ? columnEdgeCases() : margins ? rowMarginCases() : overflow ? flexOverflowCases() : alignment;
   const failures=[];
   let misplaced=0, repainted=0;
   for await (const {label,got,want,actual,expected} of capturePairs(probes,viewport,expression,process.env.RUNTIME)) {
@@ -594,7 +612,7 @@ if (process.argv.includes('--probe-positioned-geometry')) {
   console.log(JSON.stringify({total:probes.length,exact:probes.length-failures.length,misplaced,repainted,failures}));
   if (failures.length) process.exitCode=1;
 } else {
-  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases(),...rowMarginCases(),...columnEdgeCases(),...wrappedColumnCases(),...positionedColumnCases());
+  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases(),...rowMarginCases(),...columnEdgeCases(),...wrappedColumnCases(),...positionedColumnCases(),...nestedSiblingCases());
   await compareLayout(cases, viewport, expression, process.env.RUNTIME, {workers:2});
   console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
 }
