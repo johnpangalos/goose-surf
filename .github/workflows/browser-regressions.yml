@@ -1,0 +1,48 @@
+name: Browser regressions
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/browser-regressions.yml'
+      - 'build.sh'
+      - 'src/**'
+      - 'host/**'
+      - 'test/**'
+      - 'examples/package*.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-regressions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Run deterministic JavaScript regressions
+        run: |
+          node test/performance-timeline.mjs
+          node test/event-dispatch-state.mjs
+      - name: Install browser build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+          npm ci --prefix examples
+      - name: Build from source
+        run: bash build.sh --browser
+      - name: Run local browser regressions on both hosts
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+        run: |
+          node test/playwright-features.mjs events resourceTiming
+          KS_HOST=out/ks-serve node test/playwright-features.mjs events resourceTiming
