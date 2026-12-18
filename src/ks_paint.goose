@@ -2305,6 +2305,9 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
 // have different fonts, baselines and bidi levels. Only the two outside
 // edges take insets, even when those edges land on different lines.
 fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
+    let source = es.frags[start].box;
+    let writing = s_kw(es, es.boxes[source].st, X_WRITING_MODE);
+    let source_root = ifc_root(es, source);
     var i = start + step;
     while i >= 0 && i < es.frags.len {
         let f = es.frags[i];
@@ -2314,6 +2317,9 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
             if es.boxes[f.box].kind == BX_TEXT {
                 let root = ifc_root(es, f.box);
                 if root >= 0 && (i < es.boxes[root].f0 || i >= es.boxes[root].f0 + es.boxes[root].fn_) { return -1; }
+                // A propagated decoration restarts in an orthogonal
+                // formatting context, even when it shares an owner.
+                if root != source_root && s_kw(es, es.boxes[f.box].st, X_WRITING_MODE) != writing { return -1; }
             }
             var b: i64 = f.box;
             while b >= 0 {
