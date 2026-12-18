@@ -11,6 +11,7 @@ on:
       - 'examples/package*.json'
       - 'tools/issue-wpt.py'
       - 'docs/issue-wpt-6b154a0.tsv'
+      - 'docs/text-decoration.tsv'
   workflow_dispatch:
 
 permissions:
@@ -245,6 +246,57 @@ jobs:
                         'shared:', json.dumps(sorted(failed & reference_failed)),
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
+          PY
+      - name: Compare the full decoration selection with the recorded baseline
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          ONCE: '1'
+          WORKERS: '5'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          from pathlib import Path
+          with open('docs/text-decoration.tsv') as f:
+              rows = list(csv.DictReader(f, delimiter='\t'))
+          paths = {r['path'] for r in rows}
+          assert len(paths) == len(rows) == 387
+          assert all(p.startswith('/css/css-text-decor/') for p in paths)
+          Path('out/pr-wpt/full-decoration-tests.json').write_text(json.dumps(sorted(paths)))
+          PY
+          export TESTS="$PWD/out/pr-wpt/full-decoration-tests.json"
+          run_group() {
+            local host="$1" code=0
+            RESULTS="$PWD/out/pr-wpt/full-decoration-$host.json" \
+              SUMMARY="$PWD/out/pr-wpt/full-decoration-$host-summary.json" \
+              node test/wpt-suite.mjs --list || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
+          python3 - <<'PY'
+          import csv
+          import json
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          with open('docs/text-decoration.tsv') as f:
+              baseline = {r['path']: r for r in csv.DictReader(f, delimiter='\t')}
+          focused = {p for p in json.loads((root / 'tests.json').read_text())
+                     if p.startswith('/css/css-text-decor/')}
+          assert len(focused) == 6 and focused <= baseline.keys()
+          for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
+              results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
+              summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
+              assert results.keys() == baseline.keys() and summary['coverage']['ok']
+              passes = {p for p, r in results.items() if r['actual'] == 'PASS'}
+              previous = {p for p, r in baseline.items() if r[column] == 'PASS'}
+              print(host, 'decoration passes', len(passes), '/ 387')
+              print(host, 'new passes', json.dumps(sorted(passes - previous)))
+              print(host, 'lost passes', json.dumps(sorted(previous - passes)))
+              assert focused <= passes, sorted(focused - passes)
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
