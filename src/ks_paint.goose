@@ -2329,7 +2329,10 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
                 if q.ruby == 3 || q.out != 0 || q.kind != BX_INLINE && q.kind != BX_TEXT && q.inl && q.ruby != 1 { break; }
                 b = q.parent;
             }
-            return -1;
+            // Bidi order can put a different inline's text physically
+            // between two fragments of this sliced RTL decoration.
+            // Skip that text only within this same formatting context.
+            if !is_rtl(es, owner) || source_root < 0 || ifc_root(es, f.box) != source_root { return -1; }
         }
         i += step;
     }
