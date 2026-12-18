@@ -1555,7 +1555,7 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
     if chosen { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
     let base_x = if q.vertical_stack { q.ax + f.base } else { x };
     let base_y = if q.vertical_stack { y } else { q.ay + f.base };
-    draw_text_shadows(es, f, base_x, base_y);
+    draw_text_shadows(es, f, base_x, base_y, fi);
     highlight_lines(es, fi, x, parts[..], false);
     let c0 = es.cx0; let c1 = es.cx1; let d0 = es.cy0; let d1 = es.cy1;
     var start: i64 = 0;
@@ -2085,7 +2085,7 @@ fn deco_device(es: const Es&, x: f64, turn: i64) -> f64 {
 }
 // Lines under, over (or, when `through`, through) a text fragment, from the
 // ancestors that decorate it.
-fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0) {
+fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i64 = -1) {
     let f = visible_fragment(es, fi);
     // the words of a line are done as one, with the first
     if fi > 0 && frag_goes_on(es, fi - 1, turn) { return; }
@@ -2102,7 +2102,7 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0) {
         if line_style < 0 && !q.anon && q.kind != BX_INLINE && q.kind != BX_TEXT { line_style = q.st; }
         if q.st >= 0 && q.st != was && s_kw(es, q.st, X_DISPLAY) != W_CONTENTS && (first || !q.anon || split_inline_owner(es, p) >= 0) {
             was = q.st;
-            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p, line_style, turn);
+            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p, line_style, turn, shadow);
         }
         if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
@@ -2214,7 +2214,7 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i6
     if !right { z = 0.0; }
     return a, z;
 }
-fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1, turn: i64 = 0) {
+fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1, turn: i64 = 0, shadow: i64 = -1) {
     let f = visible_fragment(es, fi);
     let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
     var want = lines & 3;
@@ -2240,7 +2240,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             else { -turn as f64 * r0(dev_x(es, es.boxes[f.box].ax + f.base + turn as f64 * shift)) };
         let face = style_face(es, metrics);
         let asc = face_asc(es, face, s_fs(es, metrics)) * es.p_s;
-        let c = s_color(es, st, X_TEXT_DECORATION_COLOR);
+        let c = if shadow >= 0 { shadow } else { s_color(es, st, X_TEXT_DECORATION_COLOR) };
         if (c & 255) == 0 { return; }
         let style = s_kw(es, st, X_TEXT_DECORATION_STYLE);
         let l, r = deco_insets(es, st, owner, fi, last, hi - lo, turn);
@@ -2430,38 +2430,58 @@ fn draw_oriented_run(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64) {
         draw_text(es, st, f.s, f.n, text_ink_x(es, f, st, x), y, color, 1.0, 0.0);
     }
 }
-fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64) {
-    draw_shadows_at(es, es.boxes[f.box].st, f, x, y);
+fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64, fi: i64) {
+    draw_shadows_at(es, es.boxes[f.box].st, f, x, y, fi);
 }
-fn draw_shadows_at(es: Es&, st: i64, f: Frag, x: f64, y: f64) {
+// Text and SVG paint the last shadow first. Consume one layer at a
+// time, keeping commas inside CSS functions in their own tokens.
+fn text_shadow_layer(es: Es&, st: i64, mark: i64, end: i64) -> i64, f64, f64, f64, i64 {
+    var start = end;
+    while start > mark && !(es.vt[start - 1].t == VT_CHAR && es.vt[start - 1].s == ',') { start -= 1; }
+    var l0 = 0.0; var l1 = 0.0; var l2 = 0.0;
+    var k: i64 = 0;
+    var color = s_color_own(es, st);
+    var i = start;
+    while i < end {
+        let t = es.vt[i];
+        if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
+            let d = css_calc_tok(es, t, fs_for(es, st), 0.0);
+            if k == 0 { l0 = d; } else if k == 1 { l1 = d; } else { l2 = max(0.0, d); }
+            k += 1;
+        }
+        else { let c = s_color_tok(es, st, t); if c >= 0 { color = c; } }
+        i += 1;
+    }
+    return start - 1, l0, l1, l2, if k < 2 { 0 } else { color };
+}
+fn draw_shadows_at(es: Es&, st: i64, f: Frag, x: f64, y: f64, fi: i64 = -1) {
     let v = sv(es, st, X_TEXT_SHADOW);
     if v.k != CV_STR { return; }
     let mark = es.vt.len;
     let q = es.strs[v.s];
     css_tokens(es, q.start, q.start + q.len);
-    let end = es.vt.len;
-    var at: i64[32] = [0; 32];
-    var n: i64 = 1;
-    at[0] = mark;
-    for t in mark..end { if n < 32 && es.vt[t].t == VT_CHAR && es.vt[t].s == ',' { at[n] = t + 1; n += 1; } }
-    while n > 0 {
-        n -= 1;
-        var l0 = 0.0; var l1 = 0.0; var l2 = 0.0;
-        var k: i64 = 0;
-        var color = s_color_own(es, st);
-        var i = at[n];
-        while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
-            let t = es.vt[i];
-            if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
-                let d = css_calc_tok(es, t, fs_for(es, st), 0.0);
-                if k == 0 { l0 = d; } else if k == 1 { l1 = d; } else { l2 = max(0.0, d); }
-                k += 1;
-            }
-            else { let c = s_color_tok(es, st, t); if c >= 0 { color = c; } }
-            i += 1;
+    var end = es.vt.len;
+    while end > mark {
+        let next, l0, l1, l2, color = text_shadow_layer(es, st, mark, end);
+        end = next;
+        if (color & 255) == 0 { continue; }
+        if l2 == 0.0 {
+            // The whole unblurred layer is behind the next shadow.
+            // Translate the origin so glyphs, lines and ink gaps move together.
+            let px = es.p_x;
+            let py = es.p_y;
+            es.p_x -= l0;
+            es.p_y -= l1;
+            let vertical = es.boxes[f.box].vertical_stack;
+            let turn = if !vertical { 0 } else if s_kw(es, st, X_WRITING_MODE) == W_SIDEWAYS_LR { -1 } else { 1 };
+            let pen = if turn == 0 { x } else if turn > 0 { y } else { -y - f.h };
+            if fi >= 0 { draw_lines(es, fi, pen, false, turn, color); }
+            draw_oriented_run(es, st, f, x, y, color);
+            if fi >= 0 { draw_lines(es, fi, pen, true, turn, color); }
+            es.p_x = px;
+            es.p_y = py;
+            continue;
         }
-        if k < 2 || (color & 255) == 0 { continue; }
-        if l2 == 0.0 { draw_oriented_run(es, st, f, x + l0, y + l1, color); continue; }
         blur_text(es, st, f, x + l0, y + l1, l2 * es.p_s / 2.0, color);
     }
     es.vt.resize(mark);
@@ -2571,7 +2591,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         let text_st = if f.st >= 0 && q.kind != BX_BLOCK && es.boxes[d.box].ruby == 0 && style_face(es, q.st) == style_face(es, es.boxes[d.box].st) && s_fs(es, q.st) == s_fs(es, es.boxes[d.box].st) { f.st as i64 } else { q.st };
         let text_col = if f.st >= 0 { first_line_color(es, f.box, f.st) } else { s_color_own(es, text_st) };
         if q.vertical_stack {
-            draw_text_shadows(es, f, q.ax + f.base, y);
+            draw_text_shadows(es, f, q.ax + f.base, y, d.f);
             let up = s_kw(es, text_st, X_WRITING_MODE) == W_SIDEWAYS_LR;
             let turn = if up { -1 } else { 1 };
             let pen = if up { -y - f.h } else { y };
@@ -2583,7 +2603,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         }
         // justified spaces and letters carry their own widths
         if es.record_spans && sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { es.span_failed = true; return; }
-        draw_text_shadows(es, f, x, q.ay + f.base);
+        draw_text_shadows(es, f, x, q.ay + f.base, d.f);
         draw_lines(es, d.f, x, false);
         draw_text(es, text_st, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, 0.0);
         if es.has_emphasis { draw_emphasis(es, text_st, f, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, false); }

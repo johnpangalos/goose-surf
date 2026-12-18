@@ -376,11 +376,41 @@ fn svg_text(es: Es&, t: i64) {
 fn svg_text_run(es: Es&, t: i64, a: i64, z: i64, box: Rect) {
     let el = es.schars[a].el;
     let st = es.nodes[el].style;
-    svg_deco(es, t, a, z, box, false);
+    let v = sv(es, st, X_TEXT_SHADOW);
+    if v.k == CV_STR {
+        let q = es.strs[v.s];
+        let mark = es.vt.len;
+        css_tokens(es, q.start, q.start + q.len);
+        var end = es.vt.len;
+        while end > mark {
+            let next, dx, dy, blur, color = text_shadow_layer(es, st, mark, end);
+            end = next;
+            if blur > 0.0 || (color & 255) == 0 { continue; }
+            let saved = es.pm;
+            pm_mul(es, 1.0, 0.0, 0.0, 1.0, dx, dy);
+            svg_text_layer(es, t, a, z, box, color);
+            es.pm = saved;
+        }
+        es.vt.resize(mark);
+    }
+    svg_text_layer(es, t, a, z, box, -1);
+}
+// Preserve fill:none, stroke width and dashing when painting a shadow.
+fn svg_text_paint(es: Es&, el: i64, st: i64, prop: i64, box: Rect, shadow: i64) -> Paint {
+    let source = svg_paint_of(es, el, st, prop, box);
+    if shadow < 0 || source.k == 0 { return source; }
+    var alpha = shadow & 255;
+    if source.k == 1 { alpha = (alpha * (source.c & 255) + 127) / 255; }
+    return Paint { k: 1, c: shadow - (shadow & 255) + alpha };
+}
+fn svg_text_layer(es: Es&, t: i64, a: i64, z: i64, box: Rect, shadow: i64) {
+    let el = es.schars[a].el;
+    let st = es.nodes[el].style;
+    svg_deco(es, t, a, z, box, false, shadow);
     let order = svg_strokes_first(es, st);
     for turn in 2 {
         if (turn == 0) != order {
-            let p = svg_paint_of(es, el, st, X_FILL, box);
+            let p = svg_text_paint(es, el, st, X_FILL, box, shadow);
             if p.k > 0 {
                 let alpha = max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0)));
                 let m = es.pm;
@@ -400,7 +430,7 @@ fn svg_text_run(es: Es&, t: i64, a: i64, z: i64, box: Rect) {
                 if es.segs.len > 0 { segs_fill(es, false, p, alpha); }
             }
         } else {
-            let p = svg_paint_of(es, el, st, X_STROKE, box);
+            let p = svg_text_paint(es, el, st, X_STROKE, box, shadow);
             if p.k > 0 {
                 let from = es.cv_num.len;
                 for i in a..z {
@@ -415,7 +445,7 @@ fn svg_text_run(es: Es&, t: i64, a: i64, z: i64, box: Rect) {
             }
         }
     }
-    svg_deco(es, t, a, z, box, true);
+    svg_deco(es, t, a, z, box, true, shadow);
 }
 // es.segs, made `fine` times as large, as a path at the end of es.cv_num.
 fn segs_path(es: Es&, fine: f64) {
@@ -435,13 +465,13 @@ fn segs_path(es: Es&, fine: f64) {
     if open { es.cv_num.push(4.0); }
 }
 // The lines under, over and through some letters.
-fn svg_deco(es: Es&, t: i64, a: i64, z: i64, box: Rect, through: bool) {
+fn svg_deco(es: Es&, t: i64, a: i64, z: i64, box: Rect, through: bool, shadow: i64) {
     var p = es.schars[a].el;
     loop {
         let st = es.nodes[p].style;
         let lines = if st >= 0 { sv(es, st, X_TEXT_DECORATION_LINE).a as! i64 } else { 0 };
         let want = if through { lines & 4 } else { lines & 3 };
-        if want != 0 && s_kw(es, st, X_VISIBILITY) == W_VISIBLE {
+        if want != 0 && s_kw(es, st, X_DISPLAY) != W_CONTENTS && s_kw(es, st, X_VISIBILITY) == W_VISIBLE {
             let size = s_fs(es, st);
             let th = max(1.0, size / 10.0);
             let face = style_face(es, st);
@@ -464,7 +494,7 @@ fn svg_deco(es: Es&, t: i64, a: i64, z: i64, box: Rect, through: bool) {
             }
             cv_flatten(es, from, es.cv_num.len - from, true);
             es.cv_num.resize(from);
-            let fill = svg_paint_of(es, p, st, X_FILL, box);
+            let fill = svg_text_paint(es, p, st, X_FILL, box, shadow);
             if fill.k > 0 && es.segs.len > 0 { segs_fill(es, false, fill, max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0)))); }
         }
         if p == t { break; }
