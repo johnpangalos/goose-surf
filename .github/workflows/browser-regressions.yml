@@ -157,7 +157,19 @@ jobs:
               '/css/css-typed-om/the-stylepropertymap/properties/object-position.html',
               '/css/cssom/serialize-values.html',
           ))
-          assert len(set(selected)) == len(selected) == 133
+          # #63: exercise live selection and event delivery alongside the
+          # two preformatted caret references from the original report.
+          selected.extend('/selection/' + case for case in (
+              'caret/collapse-pre-linestart-1.html',
+              'caret/collapse-pre-linestart-2.html',
+              'fire-selectionchange-event-on-pressing-backspace.html',
+              'fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html',
+              'script-and-style-elements.html',
+              'selection-range-in-shadow-after-the-shadow-removed.tentative.html',
+              'shadow-dom/tentative/Selection-getComposedRanges-dom-mutations-removal.html',
+              'shadow-dom/tentative/Selection-getComposedRanges-range-update.html',
+          ))
+          assert len(set(selected)) == len(selected) == 141
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -210,7 +222,7 @@ jobs:
               if row['actual'] != 'PASS':
                   # Log stable case IDs, not arbitrary text emitted by fixtures.
                   print(host, row['actual'], case)
-                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/')):
+                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/')):
                       for name, status, message in row['failed'][:2]:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
@@ -268,6 +280,9 @@ jobs:
           cases.extend(forms)
           cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
                        or p == '/css/cssom/serialize-values.html')
+          selection = [p for p in selected if p.startswith('/selection/')]
+          assert len(selection) == 8
+          cases.extend(selection)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
