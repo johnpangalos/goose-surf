@@ -19,55 +19,55 @@ which browser ran first.
 
 <!-- benchmarks:highlights -->
 
-Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on the JavaScript computation.
+Against saved Chromium and Kitesurf results, Goose Surf was fastest on **21 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement, the record filter, and the JavaScript computation.
 The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **14.12 MiB** on disk,
 compared with 280.23 MiB for Chromium’s headless shell and 272.49 MiB for
-Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.73 MiB.
+Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.74 MiB.
 
-Goose Surf `8e4d995` was measured on 2026-12-18.
+Goose Surf `9b2444f` was measured on 2026-12-18.
 Chromium and Kitesurf use saved results from 2026-12-18 (`addcda0`).
-The median one-minute system load before each task was 12.6 for Goose Surf and 13.4 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 14.7 for Goose Surf and 13.4 for the saved trials. Differences in load can affect timing.
 Each chart shows the median of 12 trials in an open browser. Lower is better.
 
-### Render a 500-row page and capture a PNG in 17.27 ms
+### Render a 500-row page and capture a PNG in 26.11 ms
 
 JavaScript built the rows, changed the first row’s height 20 times and read
 the layout after each change. The timer stopped when Playwright received
 the 1280 × 800 PNG.
 
-![Page load, updates and PNG capture in milliseconds. Goose Surf 17.27, Chromium 43.12, Kitesurf 195.29.](docs/charts/page-time.svg)
+![Page load, updates and PNG capture in milliseconds. Goose Surf 26.11, Chromium 43.12, Kitesurf 195.29.](docs/charts/page-time.svg)
 
-The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **16.46 ms**, Chromium 52.89 ms and Kitesurf 202.03 ms. All three ran on the same machine, with 12 trials each. The one-minute system load was 10.9 before this comparison.
+The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **28.43 ms**, Chromium 78.83 ms and Kitesurf 358.41 ms. All three ran on the same machine, with 12 trials each. The one-minute system load was 20.1 before this comparison.
 
 [Starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser) and running the same task
-took **42.74 ms** in Goose Surf and 189.05 ms in Chromium.
+took **50.29 ms** in Goose Surf and 189.05 ms in Chromium.
 We excluded Kitesurf because its endpoint was already running.
 
-### 24.86 MiB of memory after the screenshot
+### 24.80 MiB of memory after the screenshot
 
 Goose Surf used **87% less memory than Chromium** on this page.
 We measured proportional set size (PSS) across browser processes, counting
 each process’s share of shared memory.
 
-![Browser process tree memory in MiB. Goose Surf 24.86, Chromium 198.28, Kitesurf 504.41.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 24.80, Chromium 198.28, Kitesurf 504.41.](docs/charts/page-memory.svg)
 
-### Update a canvas chart and capture the page in 1.67 ms
+### Update a canvas chart and capture the page in 2.59 ms
 
 We moved one bar on a 1000 × 640 canvas and captured the full 1280 × 800 viewport.
 Goose Surf reuses parts of the PNG where pixels haven’t changed.
 
-![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 1.67, Chromium 32.62, Kitesurf 9.77.](docs/charts/canvas.svg)
+![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 2.59, Chromium 32.62, Kitesurf 9.77.](docs/charts/canvas.svg)
 
-### Capture an animation at a chosen time in 5.06 ms
+### Capture an animation at a chosen time in 6.67 ms
 
 We paused 48 moving boxes. Each measurement starts when we set the animation
 time and ends when Playwright receives the PNG.
 
-![Animation seek and PNG capture in milliseconds. Goose Surf 5.06, Chromium 39.95, Kitesurf 13.71.](docs/charts/animation.svg)
+![Animation seek and PNG capture in milliseconds. Goose Surf 6.67, Chromium 39.95, Kitesurf 13.71.](docs/charts/animation.svg)
 
 In a separate [live capture test](ROADMAP.md#live-capture-during-animation), Goose Surf
-delivered **60.07 distinct images per second**, Chromium 60.04 and Kitesurf 62.57.
+delivered **59.08 distinct images per second**, Chromium 60.04 and Kitesurf 62.57.
 
 <!-- /benchmarks:highlights -->
 
@@ -82,15 +82,16 @@ two images should match or differ.
 
 | [First attempt](ROADMAP.md#same-rendering-tests-in-both-browsers) | Goose Surf | Chromium 159 |
 | --- | ---: | ---: |
-| Files passed | 2,768 / 2,808 | 2,414 / 2,808 |
-| Files only this browser passed | 354 | 0 |
+| Files passed | 2,767 / 2,808 | 2,414 / 2,808 |
+| Files only this browser passed | 354 | 1 |
 
-Both browsers passed 2,414 files and missed 40. One shared pass
-depends on the [font cache](ROADMAP.md#canvas-text-and-the-font-cache).
+Goose Surf [`9b2444f`](docs/issue-review.md#nested-column-rows) and Chromium
+passed 2,413 files in common and both missed 40. The one file only
+Chromium passed depends on the [font cache](ROADMAP.md#canvas-text-and-the-font-cache).
 In a separate check, both browsers failed on a cold visit and passed
 after another page loaded the font.
 Of the 354 files only Goose passed, Chromium differed from the reference image in 208,
-failed scripted assertions in 145 and timed out in one. The two new [Grid Lanes passes](docs/issue-review.md#grid-lanes-auto-fit-and-scrollable-overflow)
+failed scripted assertions in 145 and timed out in one. Two [Grid Lanes passes](docs/issue-review.md#grid-lanes-auto-fit-and-scrollable-overflow)
 also pass in Chromium with experimental features enabled. CSS Lists
 alone accounts for 90 of those 354. A feature with many tests carries
 more weight. The score cannot predict how many websites will look

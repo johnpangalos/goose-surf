@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#positioned-descendants-in-balanced-columns)
-still has 64 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#nested-column-rows)
+still has 61 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2095,6 +2095,62 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Nested column rows
+
+At [`9b2444f`](https://github.com/mewhhaha/goose-surf/commit/9b2444f), both
+hosts passed **465/526** [column files](column-fragmentation.tsv) and
+**294/294** [flex files](flex-fragmentation.tsv). All 99 in both groups
+passed. Of 721 distinct files, Goose passed **660** and Chromium 159
+passed 673. They passed 625 in common. Goose alone passed 35, Chromium
+alone passed 48 and both missed 13.
+
+In `multicol-nested-013.html` the first outer column has 50px left.
+The first inner block fits there. The second needs an uninterrupted
+100px. Goose used to move the entire group to the next outer column.
+The inner set now takes the space above it into account before
+placing either block. The second block gets the full height of the next
+row. Cases 014 and 021 also passed after accounting for a float that
+continues across columns and a size-contained block that overflows a
+full column. All three pass their references in Chromium too.
+
+The [layout comparison](../test-engine-flex-columns.mjs) adds 432 nested
+layouts with two or three inner columns. It varies the height above
+them, the two block sizes, text direction, break avoidance and size
+containment. On `8e4d995`, 54 of 432 matched Chromium. The remaining
+378 differed in both geometry and pixels. All 432 now match. The
+grouped probe checks rectangles. The separate-page probe also checks
+every pixel.
+
+```sh
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-sibling-geometry
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-siblings
+```
+
+In the direct capture of 625 tests and their references, 11 fragment
+lists gained an exact match and none lost one. There were 16,000 fewer
+differing pixels. The other 96 files remain in the WPT run. All 51
+layout suites passed, including 4,260 individual flex and column
+layouts. Both hosts passed 366 feature checks. All 618 retained frames
+matched. CSS Break stayed at 70/70 and CSS Page at 177/180 with the
+[same differences](print-differences.tsv). All 19 print content checks
+passed and qpdf checked all 458 PDFs.
+
+The [screen run](rendering-comparison.tsv) dropped from 2,768 to
+2,767/2,808. Only `2d.text.draw.fontface.notinpage.html` changed.
+The case waits for `document.fonts.ready` before first using the face.
+In the [one-worker check](../ROADMAP.md#canvas-text-and-the-font-cache)
+the native package at `8e4d995`, both hosts at `9b2444f` and Chromium 159
+each failed on a fresh visit. All four passed when the preceding page
+had loaded the font. The first-attempt failure stays in the score and
+[#46](https://github.com/mewhhaha/goose-surf/issues/46) stays open.
+
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) still covers 61
+missing matches, including `multicol-nested-015.html` and `-016.html`.
+Those need line breaks within the blocks, where the engine must also
+account for widows and orphans.
+
 ### Positioned descendants in balanced columns
 
 At [`8e4d995`](https://github.com/mewhhaha/goose-surf/commit/8e4d995), both
@@ -2148,7 +2204,7 @@ with the [same three differences](print-differences.tsv). The 19 print
 content checks passed and qpdf checked all 458 PDFs.
 
 [#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
-Nested column sets can still move to a fresh outer column even when
+At `8e4d995`, nested column sets could move to a fresh outer column even when
 their first block would fit in the space left by a preceding sibling.
 
 ### Wrapped columns and height limits
