@@ -881,39 +881,53 @@ fn cut_flex_stack(es: Es&, b: i64, oy: f64) {
     let box = es.boxes[b];
     let row = flex_is_row(es, b);
     let align = s_kw(es, box.st, if row { X_ALIGN_CONTENT } else { X_JUSTIFY_CONTENT });
-    if align != W_SPACE_BETWEEN && align != W_FLEX_END && align != W_END { return; }
-    // Only a single, ordered stack uses a common displacement.
+    let distributed = align == W_SPACE_BETWEEN || align == W_SPACE_AROUND || align == W_SPACE_EVENLY;
+    if !distributed && align != W_FLEX_END && align != W_END { return; }
+    // Only ordered stacks have a common displacement. Side-by-side
+    // items can share it if their row starts at the same height.
     var bottom = 0.0;
     var c = box.first;
+    var last_y = -1.0;
+    var whole = true;
     while c >= 0 {
         let item = es.boxes[c];
         if item.out == 0 {
-            if item.y < bottom || !column_monolith(es, c) { return; }
-            bottom = item.y + item.h;
+            if item.y < bottom && !(row && distributed && item.y == last_y) { return; }
+            if !column_monolith(es, c) || row && item.y == last_y { whole = false; }
+            bottom = max(bottom, item.y + item.h);
+            last_y = item.y;
         }
         c = item.next;
     }
+    if !distributed && !whole { return; }
     var shift = 0.0;
     var previous = oy;
-    var first = true;
+    last_y = -1.0;
     c = box.first;
     while c >= 0 {
         let item = es.boxes[c];
         if item.out == 0 {
             let y = oy + item.y;
-            let col = cut_column(es, previous - 0.01);
-            if !first && align == W_SPACE_BETWEEN && col + 1 < es.cut_n {
-                let edge = es.cuts[es.cut_m + col + 1].start;
-                if y + shift > edge { shift = edge - y; }
-            }
-            let at = cut_column(es, y + shift);
-            let end = es.cuts[es.cut_m + at].start + es.cut_h;
-            if at + 1 < es.cut_n && item.h <= es.cut_h && y + shift + item.h > end + 0.01 {
-                shift = es.cuts[es.cut_m + at + 1].start - y;
+            if !row || item.y != last_y {
+                // A distributed gap stops at the column edge. Subsequent
+                // lines keep their spacing relative to this line.
+                if last_y >= 0.0 && distributed {
+                    let col = cut_column(es, previous - 0.03);
+                    if col + 1 < es.cut_n {
+                        shift = min(shift, es.cuts[es.cut_m + col + 1].start - y);
+                    }
+                }
+                if whole {
+                    let at = cut_column(es, y + shift);
+                    let end = es.cuts[es.cut_m + at].start + es.cut_h;
+                    if at + 1 < es.cut_n && item.h <= es.cut_h && y + shift + item.h > end + 0.01 {
+                        shift = es.cuts[es.cut_m + at + 1].start - y;
+                    }
+                }
+                last_y = item.y;
             }
             es.boxes[c].y += shift;
-            previous = y + shift + item.h;
-            first = false;
+            previous = max(previous, y + shift + item.h);
         }
         c = item.next;
     }
@@ -1708,7 +1722,11 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
                     tall = min(tall, max(0.0, edge - from));
                 }
             }
-            let extent = if x.kind == BX_GRID && j < z { max(x.h, from - fy + tall + lb_bb(es, x)) } else { x.h };
+            // Forced breaks can stretch a flex row beyond its measured
+            // height. Stop at the last border-box slice, since later
+            // slices can contain only overflowing descendants.
+            let stretch = x.kind == BX_GRID && j < z || j < last && parent >= 0 && es.boxes[parent].kind == BX_FLEX;
+            let extent = if stretch { max(x.h, from - fy + tall + lb_bb(es, x)) } else { x.h };
             if j > k && used < skip {
                 // A monolithic float can occupy more than one column's
                 // height in a single fragment. Use the actual advance.

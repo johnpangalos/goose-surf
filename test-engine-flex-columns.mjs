@@ -160,6 +160,26 @@ for (const flow of ['wrap','wrap-reverse']) for (const dir of ['ltr','rtl']) {
     cases.push([['absolute',flow,dir,edge].join(' '),build(css,pair+box(400),'',before)]);
   }
 }
+// A gap crossing the column edge leaves no space at the next column's top.
+for (const align of ['space-between','space-around','space-evenly']) {
+  for (const flow of ['row','row-reverse','column']) for (const dir of ['ltr','rtl']) {
+    const row=flow!=='column';
+    const css = `main{direction:${dir};height:60px}
+      section{flex-flow:${flow} wrap;height:${row?180:116}px;border:2px solid teal;
+      ${row?'align':'justify'}-content:${align}}div{width:${row?38:76}px;height:${row?50:14}px}`;
+    cases.push([['distributed',flow,dir,align].join(' '),build(css,'<div></div>'.repeat(row?6:4))]);
+  }
+}
+// The first row grows at the forced break. An overflowing child by
+// itself should leave the border at the bottom of its original box.
+for (const dir of ['ltr','rtl']) for (const height of [20,30,40]) {
+  const css = `main{direction:${dir}}section{flex-wrap:wrap}div{width:40px}`;
+  const content = `<div><article style="height:${height}px"></article>
+    <article style="height:30px;break-before:column"></article></div><div></div>`;
+  cases.push([['expanded',dir,height].join(' '),build(css,content)]);
+  cases.push([['overflow',dir,height].join(' '),build(css+'section{height:60px}div{border:3px solid teal}',
+    `<div><article style="height:${100+height}px"></article></div>`)]);
+}
 const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
