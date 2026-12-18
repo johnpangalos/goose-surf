@@ -2643,6 +2643,43 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Failed images and recovery
+
+At `8fc35aa` the [failed-image checks](../test/failed-image.mjs) cover
+the two labels and two display modes in
+[#118](https://github.com/mewhhaha/goose-surf/issues/118). Each runs
+with malformed PNG data and with an intercepted HTTPS request that
+fails. Both browsers report an error before measurement.
+
+| Inline label at 16 px Arial | Before | Goose Surf 8fc35aa | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| Preview | 57 × 17 | 73 × 18 | 73 × 18 |
+| Preview unavailable | 142 × 17 | 158 × 18 | 158 × 18 |
+
+Both block labels kept the specified 100 × 500 box. In each of the
+eight fallback captures the browser painted a 16 px marker before
+the label. Goose Surf draws its own landscape with a slash. Its icon
+and text rendering differ from Chromium by **8,134 pixels** across
+the eight 240 × 150 captures. We count those as geometry matches only.
+Replacing the failed resource with a valid SVG on the same element
+removed the marker. All eight replacements matched Chromium in geometry
+and pixels.
+
+The first version matched the image size but moved a neighboring
+baseline marker down 4 px at 16 px Arial. Measuring the last line of
+the fallback text fixed this. All nine combinations of font size and
+line height matched, including a 12 px line beside the 16 px icon.
+The [60 replaced-element comparisons](../test/replaced-ratios.mjs)
+remained exact.
+
+Both hosts passed 296 of 296 aspect-ratio files and 356 feature checks.
+The final screen run passed 2,767 of 2,808. The only change from
+`1525c89` was [the canvas font-cache case](../ROADMAP.md#canvas-text-and-the-font-cache).
+In a single-worker rerun, both hosts and Chromium failed the test alone.
+All three passed both files when the font-loading test ran first.
+The print checks matched all 15 page counts and 15 exact comparisons
+and detected the one expected difference.
+
 ### Block ratios, tables and select controls
 
 At `1525c89` both hosts passed **296 of 296** [aspect-ratio files](aspect-ratio.tsv).
