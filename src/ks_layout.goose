@@ -2897,8 +2897,12 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
 // ------------------------------------------------------------------ layout
 fn is_bfc(es: const Es&, b: i64) -> bool {
     if es.boxes[b].kind != BX_BLOCK { return true; }
-    if es.boxes[b].anon { return es.boxes[b].inl || es.boxes[b].ruby != 0; }
     let parent = es.boxes[b].parent;
+    // Anonymous table cells contain their children's margins just
+    // like explicit cells, even when the first margin is negative.
+    if es.boxes[b].anon {
+        return es.boxes[b].inl || es.boxes[b].ruby != 0 || parent >= 0 && es.boxes[parent].kind == BX_ROW;
+    }
     if es.axis_box == b || es.horizontal_root == b || es.boxes[b].out != 0 || es.boxes[b].inl || parent < 0 { return true; }
     let node = es.boxes[b].node;
     if node >= 0 && (control_container(es, b) || is_legend(es, b)) { return true; }

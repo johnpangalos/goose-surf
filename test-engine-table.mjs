@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { compareLayout } from './tools/compare-layout.mjs';
 import { colors } from './tools/reference-png.mjs';
 
 // Deterministic local geometry and paint, not a network-host test.
@@ -97,3 +98,51 @@ try {
 } finally { await browser.close(); }
 assert.equal(failures.length,0,JSON.stringify(failures,null,2));
 console.log('Offline CSS tables: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
+
+// Check column backgrounds across cell gaps and the table background
+// where captions and the grid share a fragment.
+const tables = [];
+for (const mode of ['horizontal-tb', 'vertical-lr', 'vertical-rl']) {
+  for (const [before, after] of [[0, 0], [30, 40], [100, 100], [40, 0], [0, 50]]) {
+    for (const spacing of [0, 5]) for (const offset of [0, 10]) for (const height of [10, 240]) {
+      tables.push([[mode, before, after, spacing, offset, height].join(' '), `<!doctype html><style>
+        main {writing-mode:${mode};columns:6;gap:20px;inline-size:580px;block-size:100px;column-fill:auto;background:yellow}
+        section {display:table;inline-size:100%;border-spacing:${spacing}px;border:2px solid;background:pink}
+        header,footer {display:table-caption} header {block-size:${before}px} footer {caption-side:bottom;block-size:${after}px}
+        aside {display:table-column-group;background:cyan}
+        i {display:table-column} i:first-child {inline-size:30px;background:blue}
+        div {display:table-row} span {display:table-cell}
+        </style><main><article style="block-size:${offset}px"></article>
+        <section><header></header><footer></footer><aside><i></i><i></i></aside>
+        <div><span><article style="block-size:5px"></article></span></div>
+        <div><span><article style="block-size:${height}px"></article></span><span></span></div>
+        </section></main>`]);
+    }
+  }
+}
+const tableRects = `Array.from(document.querySelectorAll('section,header,footer,aside,i,div,span,article'), e =>
+  Array.from(e.getClientRects(), r => [r.x, r.y, r.width, r.height]))`;
+// Keep the full progression visible without capturing the unused
+// three quarters of a square page in every direction.
+for (const vertical of [false, true]) {
+  const view = vertical ? {width:140, height:620} : {width:620, height:140};
+  const group = tables.filter(([name]) => name.startsWith('vertical') === vertical);
+  await compareLayout(group, view, tableRects);
+}
+console.log(`${tables.length} fragmented table layouts match Chromium in fragments and pixels`);
+
+// Both explicit cells and anonymous wrappers must keep a negative
+// margin in the same column as the cell, even past the table border.
+const margins = [];
+for (const explicit of [true, false]) for (const margin of [0, -10, -20, -30, -40]) {
+  const block = `<article style="contain:size;height:70px"><div style="margin-top:${margin}px;height:100px;background:green"></div></article>`;
+  margins.push([`cell ${explicit ? 'explicit' : 'anonymous'} ${margin}`, `<!doctype html>
+    <main style="width:100px;columns:2;gap:0;column-fill:auto;height:150px">
+      <section style="display:table;border-top:30px solid red;width:100%">
+        <header style="display:table-caption;height:100px;background:green"></header>
+        ${explicit ? `<div style="display:table-row"><span style="display:table-cell">${block}</span></div>` : block}
+      </section>
+    </main>`]);
+}
+await compareLayout(margins, {width:130, height:205}, tableRects);
+console.log(`${margins.length} table cell margin layouts match Chromium in fragments and pixels`);

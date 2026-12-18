@@ -2751,17 +2751,34 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         }
         return;
     }
+    // Captions are stored in logical order, but vertical slices and
+    // their offsets already run from the physical left edge.
+    let top = lb_cap_t(es, q);
+    let bottom = lb_cap_b(es, q);
+    let vertical_caps = q.vertical_stack && (top > 0.0 || bottom > 0.0);
+    let reverse_caps = vertical_caps && writing_axis(s_kw(es, q.st, X_WRITING_MODE)) < 0;
+    let cap_left = if reverse_caps { bottom } else { top };
+    let cap_right = if reverse_caps { top } else { bottom };
     if lb_sl_n(es, q) > 0 {
         // each piece of what is cut between columns
         for i in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
             let s = es.slices[i];
+            // The caption fragment can include the grid's leading
+            // spacing in its bounds. The grid paints only where it starts.
+            if top > 0.0 && i + 1 < lb_sl(es, q) + lb_sl_n(es, q) {
+                let next = es.slices[i + 1];
+                let start = if reverse_caps { next.all - next.off - next.w } else { next.off };
+                if start <= top + 0.01 { continue; }
+            }
             set_clip(es, q.clip);
             if q.vertical_stack {
                 let left = r0(dev_x(es, q.ax + s.x)) as! i64;
                 let right = r0(dev_x(es, q.ax + s.x + s.w)) as! i64;
                 if s.off > 0.0 { es.cx0 = max(es.cx0, left); }
                 if s.off + s.w < s.all - 0.01 { es.cx1 = min(es.cx1, right); }
-                draw_decor(es, d.box, q.ax + s.x - s.off, q.ay + s.y, s.all, s.h, false, false);
+                let end = s.all - cap_right;
+                if s.off + s.w <= cap_left || s.off >= end { continue; }
+                draw_decor(es, d.box, q.ax + s.x - s.off + cap_left, q.ay + s.y, end - cap_left, s.h, false, false);
                 continue;
             }
             let a = r0(dev_y(es, q.ay + s.y)) as! i64;
@@ -2772,8 +2789,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
             let edge = if thin { a + 1 } else { z };
             if s.off > 0.0 { es.cy0 = max(es.cy0, a); }
             if s.off + s.h < s.all - 0.01 { es.cy1 = min(es.cy1, edge); }
-            let top = lb_cap_t(es, q);
-            let end = s.all - lb_cap_b(es, q);
+            let end = s.all - bottom;
             if top > 0.0 && s.off + s.h <= top + lb_bt(es, q) + 0.01 { continue; }
             if s.off >= end { continue; }
             let start = if top > 0.0 && s.off > top && s.off <= top + lb_bt(es, q) + 0.01 { s.off } else { top };
@@ -2784,7 +2800,8 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         }
         set_clip(es, q.clip);
     }
-    else { draw_decor(es, d.box, q.ax, q.ay + lb_cap_t(es, q), q.w, q.h - lb_cap_t(es, q) - lb_cap_b(es, q), false, false); }
+    else if vertical_caps { draw_decor(es, d.box, q.ax + cap_left, q.ay, q.w - cap_left - cap_right, q.h, false, false); }
+    else { draw_decor(es, d.box, q.ax, q.ay + top, q.w, q.h - top - bottom, false, false); }
     if lb_cr_n(es, q) > 0 { draw_rules(es, d.box); }
     if q.kind == BX_REPL {
         if !draw_replaced_image(es, d.box) { draw_control(es, d.box); }

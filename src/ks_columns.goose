@@ -134,7 +134,9 @@ fn column_independent_float(es: Es&, c: i64) -> bool {
 fn may_cut(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
     if x.out >= 3 || column_monolith(es, c) { return false; }
-    let tbl_part = x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW || x.kind == BX_BLOCK && (is_cell(es, c) || (x.h > 0.0 && is_caption(es, c)));
+    let cell = x.parent >= 0 && es.boxes[x.parent].kind == BX_ROW;
+    let tbl_part = x.kind == BX_COL || x.kind == BX_TABLE || x.kind == BX_GROUP || x.kind == BX_ROW ||
+        x.kind == BX_BLOCK && (cell || is_cell(es, c) || (x.h > 0.0 && is_caption(es, c)));
     let grid = x.kind == BX_GRID && bx_grid(es, c) >= 0 && (es.ginfo[bx_grid(es, c)].row_pos >= 0 ||
         column_grid_flow(es, c) || x.first < 0 && !x.anon && s_kw(es, x.st, X_DISPLAY) == W_GRID_LANES);
     // A fieldset establishes its own formatting context but can
@@ -207,6 +209,9 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
         while child >= 0 { cut_box(es, child, oy, fixed); child = es.boxes[child].next; }
         return;
     }
+    // Columns and column groups follow the row fragments. They don't
+    // constrain where a table can break or reserve their own space.
+    if x.kind == BX_COL { return; }
     if x.kind == BX_TEXT || x.kind == BX_BR || x.out >= 3 && !positioned || x.inl && x.out == 0 { return; }
     if x.ext >= 0 { es.b_ext[x.ext].col_end = 0.0; }
     let top = oy + x.y;
@@ -352,12 +357,15 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             }
         }
     }
-    if fixed && x.kind == BX_GROUP && x.parent >= 0 && es.cut_units.len > m {
-        // A table's top border follows the caption onto the fragment
-        // with the first row when the group does not fit.
+    if fixed && (x.kind == BX_GROUP || x.kind == BX_ROW) && x.parent >= 0 && es.cut_units.len > m {
+        // Keep the grid's leading border and spacing with the first
+        // row whether it belongs to a row group or directly to the table.
         let table = es.boxes[x.parent];
-        if lb_cap_t(es, table) > 0.0 && x.y == lb_cap_t(es, table) + lb_bt(es, table) {
-            es.cut_units[m].y0 -= lb_bt(es, table);
+        if table.kind == BX_TABLE && lb_cap_t(es, table) > 0.0 {
+            let inset = lb_bt(es, table) + lb_pt(es, table) + table_rowspacing(es, x.parent);
+            // The first cell's negative margin can already extend into
+            // the border. Anchor the break to the caption itself.
+            if x.y == lb_cap_t(es, table) + inset { es.cut_units[m].y0 = oy + lb_cap_t(es, table); }
         }
     }
     if es.cut_units.len > m {
@@ -914,7 +922,20 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1, inset:
             let table = es.boxes[u.table];
             let top = u.y0 + lb_cap_t(es, table) + lb_bt(es, table);
             let end = u.y0 + table.h - lb_cap_b(es, table) - lb_bb(es, table);
+            // Even a splittable first row needs some space past the
+            // grid's leading decoration to start in this column.
+            let caption_end = u.y0 + lb_cap_t(es, table);
+            if !forced && caption_end > u.y0 && caption_end > s + eps && brk > caption_end &&
+                    brk <= top + lb_pt(es, table) + table_rowspacing(es, u.table) + eps {
+                brk = caption_end;
+                break;
+            }
             if brk <= top + eps || brk >= end - eps { continue; }
+            // Trailing border spacing cannot create a column by itself.
+            if brk >= end - table_rowspacing(es, u.table) - eps && !forced {
+                brk = end;
+                break;
+            }
             let candidate = page_band(es, u.table, h, true);
             if candidate.before + candidate.after <= 0.0 || candidate.before + candidate.after >= h - eps { continue; }
             // Clip the last physical fragment even when repeated
@@ -922,11 +943,6 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1, inset:
             if u.clip_end >= 0.0 && brk < u.clip_end && !forced &&
                     s0 + ((current - base + 1) as f64) * h >= u.clip_end - eps {
                 brk = u.clip_end;
-                break;
-            }
-            // Trailing border spacing cannot create a column by itself.
-            if brk >= end - table_rowspacing(es, u.table) - eps && !forced {
-                brk = end;
                 break;
             }
             table_top = top;
@@ -2249,6 +2265,12 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         k -= 1;
     }
     let parent = x.parent;
+    // Negative margins can paint above the cell's first fragment,
+    // but cannot put its contents into an earlier column.
+    if fy < oy && x.out == 0 && parent >= 0 {
+        let row = es.boxes[parent].parent;
+        if row >= 0 && es.boxes[row].kind == BX_ROW { k = max(k, cut_column(es, oy)); }
+    }
     var moved = false;
     if k + 1 < es.cut_n && parent >= 0 && es.boxes[parent].kind == BX_FLEX &&
         !s_auto(es, es.boxes[parent].st, X_HEIGHT) && column_monolith(es, c) && x.h <= es.cut_h {
@@ -2297,6 +2319,13 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         while z > k && x.h + my - column_y(es, k) <= ((z - k) as f64) * es.cut_h { z -= 1; }
     }
     let last = z;
+    if cut && x.kind == BX_COL && z + 1 < es.cut_n {
+        var table = parent;
+        if table >= 0 && es.boxes[table].kind == BX_COL { table = es.boxes[table].parent; }
+        if table >= 0 && es.boxes[table].kind == BX_TABLE {
+            z = max(z, cut_column(es, fy + x.h + table_rowspacing(es, table)));
+        }
+    }
     if cut && x.ext >= 0 && es.b_ext[x.ext].column_tail {
         z = max(z, cut_column(es, fy + x.h));
     }
@@ -2351,13 +2380,14 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
                 let edge = es.cuts[es.cut_m + j + 1].at;
                 let natural = edge - from + (if j > k { point.head } else { 0.0 });
                 let caption_end = fy + lb_cap_t(es, x);
-                let body_start = caption_end + lb_bt(es, x);
+                let body_start = caption_end + lb_bt(es, x) + lb_pt(es, x) + table_rowspacing(es, c);
                 if lb_cap_t(es, x) > 0.0 && edge >= caption_end - 0.01 && edge <= body_start + 0.01 {
                     // The preceding fragment accounts for the border even
                     // when the first row and its border paint together later.
                     tall = body_start - from;
                 }
-                else if point.head > 0.0 || es.cuts[es.cut_m + j + 1].head > 0.0 { tall = max(tall, natural); }
+                else if point.head > 0.0 || es.cuts[es.cut_m + j + 1].head > 0.0 ||
+                        edge == fy + x.h - lb_cap_b(es, x) - lb_bb(es, x) { tall = max(tall, natural); }
             }
             // A break between rows ends their group at the last row
             // edge. A break inside a cell fills the available space.

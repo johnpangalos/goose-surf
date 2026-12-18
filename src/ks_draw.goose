@@ -1243,8 +1243,11 @@ fn draw_backgrounds(es: Es&, b: i64, s: const Shape&, r: Rect) {
     if bk == BX_ROW || bk == BX_GROUP || bk == BX_COL {
         var tbl = es.boxes[b].parent;
         while tbl >= 0 && es.boxes[tbl].kind != BX_TABLE { tbl = es.boxes[tbl].parent; }
-        if tbl >= 0 && !table_collapsed(es, tbl) && (table_spacing(es, tbl) > 0.0 || table_rowspacing(es, tbl) > 0.0) && bx_tbl(es, tbl) >= 0 {
-            let t = es.tinfo[bx_tbl(es, tbl)];
+        let id = if tbl >= 0 { bx_tbl(es, tbl) } else { -1 };
+        // A short row leaves uncovered slots even with no border spacing.
+        let sparse = id >= 0 && bk == BX_COL && es.tinfo[id].cells_n < es.tinfo[id].nc * es.tinfo[id].nr;
+        if id >= 0 && !table_collapsed(es, tbl) && (sparse || table_spacing(es, tbl) > 0.0 || table_rowspacing(es, tbl) > 0.0) {
+            let t = es.tinfo[id];
             let ox0 = es.cx0; let oy0 = es.cy0; let ox1 = es.cx1; let oy1 = es.cy1;
             let last = list_len(es, st, X_BACKGROUND_IMAGE) - 1;
             let how = named_box(es, st, X_BACKGROUND_CLIP, last);
@@ -1263,14 +1266,24 @@ fn draw_backgrounds(es: Es&, b: i64, s: const Shape&, r: Rect) {
                 }
                 if !hit { continue; }
                 let q = es.boxes[cell];
-                let cx0 = max(ox0, r0(dev_x(es, q.ax)) as! i64);
-                let cy0 = max(oy0, r0(dev_y(es, q.ay)) as! i64);
-                let cx1 = min(ox1, r0(dev_x(es, q.ax + q.w)) as! i64);
-                let cy1 = min(oy1, r0(dev_y(es, q.ay + q.h)) as! i64);
-                if cx1 <= cx0 || cy1 <= cy0 { continue; }
-                es.cx0 = cx0; es.cy0 = cy0; es.cx1 = cx1; es.cy1 = cy1;
-                fill_shape(es, c, color, 1.0);
-                if images { draw_layers(es, b, b, s, r, false); }
+                // Intersect with each cell fragment separately. Its bounding
+                // rectangle includes border spacing and gaps between columns.
+                let count = lb_sl_n(es, q);
+                for part in max(count, 1) {
+                    var x = q.ax; var y = q.ay; var w = q.w; var h = q.h;
+                    if count > 0 {
+                        let piece = es.slices[lb_sl(es, q) + part];
+                        x += piece.x; y += piece.y; w = piece.w; h = piece.h;
+                    }
+                    let cx0 = max(ox0, r0(dev_x(es, x)) as! i64);
+                    let cy0 = max(oy0, r0(dev_y(es, y)) as! i64);
+                    let cx1 = min(ox1, r0(dev_x(es, x + w)) as! i64);
+                    let cy1 = min(oy1, r0(dev_y(es, y + h)) as! i64);
+                    if cx1 <= cx0 || cy1 <= cy0 { continue; }
+                    es.cx0 = cx0; es.cy0 = cy0; es.cx1 = cx1; es.cy1 = cy1;
+                    fill_shape(es, c, color, 1.0);
+                    if images { draw_layers(es, b, b, s, r, false); }
+                }
             }
             es.cx0 = ox0; es.cy0 = oy0; es.cx1 = ox1; es.cy1 = oy1;
             return;
