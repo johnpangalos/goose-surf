@@ -514,8 +514,9 @@ K.invokeListener = (t, ev, cb, isHandler, inShadow) => {
   } finally {
     // Finish a standalone listener's queued jobs while its event is
     // still current. Nested dispatch defers jobs to the calling script.
-    if (!ev[EV].deferCheckpoint) $.checkpoint();
-    K.currentEvent = before;
+    try {
+      if (!ev[EV].deferCheckpoint) $.checkpoint();
+    } finally { K.currentEvent = before; }
   }
 };
 const runListeners = (ev, t, capture, type, inShadow) => {
@@ -531,18 +532,19 @@ const runListeners = (ev, t, capture, type, inShadow) => {
     found = true;
     if (l.once) removeListener(t, type, l);
     if (l.passive) e.passive = true;
-    const timed = listenerLimit >= 0;
-    const begin = timed ? K.now() : 0;
-    const cb = l.handler ? handlerOf(t, type) : l.cb;
-    if (!l.handler || typeof cb === 'function') {
-      const invoke = $.eventListenerHook(cb);
-      if (invoke) invoke(t, ev, cb, !!l.handler, inShadow);
-    }
-    if (timed) {
-      const duration = K.now() - begin;
-      if (duration >= listenerLimit) $.post('violation', JSON.stringify({name:'handler',label:type,duration}));
-    }
-    e.passive = false;
+    try {
+      const timed = listenerLimit >= 0;
+      const begin = timed ? K.now() : 0;
+      const cb = l.handler ? handlerOf(t, type) : l.cb;
+      if (!l.handler || typeof cb === 'function') {
+        const invoke = $.eventListenerHook(cb);
+        if (invoke) invoke(t, ev, cb, !!l.handler, inShadow);
+      }
+      if (timed) {
+        const duration = K.now() - begin;
+        if (duration >= listenerLimit) $.post('violation', JSON.stringify({name:'handler',label:type,duration}));
+      }
+    } finally { e.passive = false; }
     if (e.now) break;
   }
   return found;
@@ -607,67 +609,79 @@ const dispatchStep = (ev, e, path, i, phase, capture, touches) => {
   if (e.stop) return;
   e.current = s.at;
   e.phase = phase;
-  if (!runListeners(ev, s.at, capture, e.type, s.shadow) && e.trusted && LEGACY[e.type]) { const type = e.type; e.type = LEGACY[type]; runListeners(ev, s.at, capture, e.type, s.shadow); e.type = type; }
+  if (!runListeners(ev, s.at, capture, e.type, s.shadow) && e.trusted && LEGACY[e.type]) {
+    const type = e.type;
+    e.type = LEGACY[type];
+    try { runListeners(ev, s.at, capture, e.type, s.shadow); }
+    finally { e.type = type; }
+  }
 };
 const dispatch = (target, ev, shown) => {
-  const e = ev[EV];
+  const e = ev[EV], path = [];
+  let clear = false, touches = null, completed = false;
   e.dispatching = true;
-  const origin = e.related;
-  let related = retarget(origin, target);
-  const path = [];
-  let clear = false;
-  let touches = null;
-  if (ev instanceof TouchEvent && ev[DATA]) {
-    const seen = new Set();
-    for (const k of ['touches', 'targetTouches', 'changedTouches']) {
-      const list = ev[DATA][k]?.[TOUCHES];
-      if (list) for (const item of list) seen.add(item);
+  try {
+    const origin = e.related;
+    const related = retarget(origin, target);
+    if (ev instanceof TouchEvent && ev[DATA]) {
+      const seen = new Set();
+      for (const k of ['touches', 'targetTouches', 'changedTouches']) {
+        const list = ev[DATA][k]?.[TOUCHES];
+        if (list) for (const item of list) seen.add(item);
+      }
+      if (seen.size) touches = [...seen];
     }
-    if (seen.size) touches = [...seen];
+    if (target !== related || target === origin) {
+      let t = target, from = target, tgt = shown || target;
+      path[path.length] = { at: t, target: tgt, related, shadow: isRootShadow(t), closed: isClosed(t), slotClosed: false };
+      for (;;) {
+        const p = pathParent(t, e, target);
+        if (!p) break;
+        const slotted = K.shadows && $.isNode(p) && $.isNode(t) && $.parent(t) !== p && $.kind(t) !== 11;
+        const slotClosed = slotted && isClosedRoot($.root(p));
+        const rel = origin ? retarget(origin, p) : null;
+        const inNode = $.isNode(p);
+        if (!inNode || (K.shadows ? $.isNode(from) && encloses($.root(from), p) : true)) path[path.length] = { at: p, target: null, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed };
+        else if (p === rel) break;
+        else { from = p; path[path.length] = { at: p, target: p, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed }; }
+        t = p;
+      }
+      // what is disabled hears no presses, nor does what's around it
+      const deaf = e.trusted && PRESSES.has(e.type) ? path.findIndex(s => $.isNode(s.at) && $.kind(s.at) === 1 && $.disabled(s.at) && $.name(s.at) !== 'fieldset') : -1;
+      if (deaf >= 0) path.length = deaf;
+      e.path = path;
+      let last = path.length - 1;
+      while (last > 0 && !path[last].target) last--;
+      if (last < 0) {
+        e.target = target;
+        completed = true;
+        return !e.prevented;
+      }
+      clear = K.shadows && (inShadowRoot(path[last].target) || inShadowRoot(path[last].related));
+      for (let i = path.length - 1; i >= 0; i--) dispatchStep(ev, e, path, i, path[i].target ? 2 : 1, true, touches);
+      const formBubble = (e.type === 'submit' || e.type === 'reset') && $.isNode(target) && $.kind(target) === 1 && $.ns(target) === 0 && $.name(target) === 'form';
+      for (let i = 0; i < path.length; i++) {
+        if (formBubble && i > 0 && $.isNode(path[i].at) && $.kind(path[i].at) === 1 && $.ns(path[i].at) === 0 && $.name(path[i].at) === 'form') break;
+        if (path[i].target) dispatchStep(ev, e, path, i, 2, false, touches);
+        else if (e.bubbles) dispatchStep(ev, e, path, i, 3, false, touches);
+      }
+      let j = path.length - 1;
+      while (j > 0 && !path[j].target) j--;
+      e.target = path[j].target;
+    } else {
+      clear = true;
+    }
+    completed = true;
+    return !e.prevented;
+  } finally {
+    // Restore dispatch state even when a host hook cannot finish.
+    e.phase = 0;
+    e.current = null;
+    e.path = [];
+    e.dispatching = e.stop = e.now = e.passive = false;
+    if (clear || !completed) { e.target = null; e.related = null; }
+    if (touches) retargetTouches(touches, clear || !completed || !path.length ? null : path[path.length - 1].at);
   }
-  if (target !== related || target === origin) {
-    let t = target, from = target, tgt = shown || target;
-    path[path.length] = { at: t, target: tgt, related, shadow: isRootShadow(t), closed: isClosed(t), slotClosed: false };
-    for (;;) {
-      const p = pathParent(t, e, target);
-      if (!p) break;
-      const slotted = K.shadows && $.isNode(p) && $.isNode(t) && $.parent(t) !== p && $.kind(t) !== 11;
-      const slotClosed = slotted && isClosedRoot($.root(p));
-      const rel = origin ? retarget(origin, p) : null;
-      const inNode = $.isNode(p);
-      if (!inNode || (K.shadows ? $.isNode(from) && encloses($.root(from), p) : true)) path[path.length] = { at: p, target: null, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed };
-      else if (p === rel) break;
-      else { from = p; path[path.length] = { at: p, target: p, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed }; }
-      t = p;
-    }
-    // what is disabled hears no presses, nor does what's around it
-    const deaf = e.trusted && PRESSES.has(e.type) ? path.findIndex(s => $.isNode(s.at) && $.kind(s.at) === 1 && $.disabled(s.at) && $.name(s.at) !== 'fieldset') : -1;
-    if (deaf >= 0) path.length = deaf;
-    e.path = path;
-    let last = path.length - 1;
-    while (last > 0 && !path[last].target) last--;
-    if (last < 0) { e.dispatching = false; e.path = []; e.target = target; return !e.prevented; }
-    clear = K.shadows && (inShadowRoot(path[last].target) || inShadowRoot(path[last].related));
-    for (let i = path.length - 1; i >= 0; i--) dispatchStep(ev, e, path, i, path[i].target ? 2 : 1, true, touches);
-    const formBubble = (e.type === 'submit' || e.type === 'reset') && $.isNode(target) && $.kind(target) === 1 && $.ns(target) === 0 && $.name(target) === 'form';
-    for (let i = 0; i < path.length; i++) {
-      if (formBubble && i > 0 && $.isNode(path[i].at) && $.kind(path[i].at) === 1 && $.ns(path[i].at) === 0 && $.name(path[i].at) === 'form') break;
-      if (path[i].target) dispatchStep(ev, e, path, i, 2, false, touches);
-      else if (e.bubbles) dispatchStep(ev, e, path, i, 3, false, touches);
-    }
-    let j = path.length - 1;
-    while (j > 0 && !path[j].target) j--;
-    e.target = path[j].target;
-  } else {
-    clear = true;
-  }
-  e.phase = 0;
-  e.current = null;
-  e.path = [];
-  e.dispatching = e.stop = e.now = false;
-  if (touches) retargetTouches(touches, clear || !path.length ? null : path[path.length - 1].at);
-  if (clear) { e.target = null; e.related = null; }
-  return !e.prevented;
 };
 const isRootShadow = n => !!K.shadows && $.isNode(n) && isShadow($.root(n));
 const isClosedRoot = n => $.isNode(n) && isShadow(n) && n.mode === 'closed';
