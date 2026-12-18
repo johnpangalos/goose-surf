@@ -115,7 +115,14 @@ jobs:
                   selected.extend(case + query for query in queries)
               elif case not in excluded:
                   selected.append(case)
-          assert len(set(selected)) == len(selected) == 107
+          # #124: two underline-metrics misses plus adjacent passing controls.
+          decor = '/css/css-text-decor/'
+          selected.extend(decor + name + '.html' for name in (
+              'text-decoration-thickness-fixed', 'text-decoration-thickness-ink-skip-dilation',
+              'text-decoration-thickness-from-font-variable', 'text-decoration-thickness-from-zero-sized-font',
+              'text-decoration-thickness-length-rounding-001', 'text-decoration-thickness-length-rounding-min-val',
+          ))
+          assert len(set(selected)) == len(selected) == 113
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -148,6 +155,10 @@ jobs:
           assert len(wheel_variants) == 5, sorted(wheel_variants)
           assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
           print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
+          decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
+          assert len(decor) == 6
+          for case, row in sorted(decor.items()):
+              print(host, 'decoration', row['actual'], case)
           detail = {'/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
                     '/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
                     '/hr-time/idlharness.any.worker.html', '/navigation-timing/idlharness.window.html'}
@@ -204,6 +215,9 @@ jobs:
           wheel = [p for p in selected if '/wheel-event-transactions-' in p and '?include=' in p]
           assert len(wheel) == 5
           cases.extend(wheel)
+          decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
+          assert len(decor) == 6
+          cases.extend(decor)
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
           PY
