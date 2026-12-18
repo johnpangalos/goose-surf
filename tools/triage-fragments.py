@@ -199,6 +199,14 @@ def changed_matches(before, after, exact, *, fragments=False):
     return prev - now, now - prev
 
 
+def same_capture(before, after):
+    # Older captures lack pixel bounds. Compare bounds when both
+    # recorded them, without listing every old page as changed.
+    if ("bounds" in before) != ("bounds" in after):
+        return before | {"bounds": None} == after | {"bounds": None}
+    return before == after
+
+
 def write_changes(path, checked, old, rows, exact):
     """Show partial improvements and regressions inside still-failing pages."""
     with path.open("w", newline="") as output:
@@ -210,7 +218,7 @@ def write_changes(path, checked, old, rows, exact):
         for name in checked:
             for side in ("test", "ref"):
                 before, after = old[name][side], rows[name][side]
-                if before == after:
+                if same_capture(before, after):
                     continue
                 prev, now = box_errors(before, exact), box_errors(after, exact)
                 bounds = changed_matches(before, after, exact)
@@ -226,7 +234,7 @@ def write_changes(path, checked, old, rows, exact):
 
 def losses(old, new, exact):
     for side in ("test", "ref"):
-        if old[side] == new[side]:
+        if same_capture(old[side], new[side]):
             continue
         # A page may still differ overall while an individual item
         # regresses, even with identical bounding boxes and pixels.
