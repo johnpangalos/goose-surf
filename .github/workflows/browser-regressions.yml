@@ -148,7 +148,16 @@ jobs:
           selected.extend(decor + name + '.html' for name in (
               'text-decoration-inset-011', 'text-decoration-inset-orthogonal-block-001',
           ))
-          assert len(set(selected)) == len(selected) == 127
+          # Separate numeric computation from Typed OM conversion and serialization.
+          selected.extend((
+              '/css/css-values/signs-abs-computed.html',
+              '/css/css-values/calc-size/calc-size-typed-om.html',
+              '/css/css-values/typed_arithmetic.html',
+              '/css/css-typed-om/the-stylepropertymap/properties/background-position.html',
+              '/css/css-typed-om/the-stylepropertymap/properties/object-position.html',
+              '/css/cssom/serialize-values.html',
+          ))
+          assert len(set(selected)) == len(selected) == 133
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -197,7 +206,7 @@ jobs:
               if row['actual'] != 'PASS':
                   # Log stable case IDs, not arbitrary text emitted by fixtures.
                   print(host, row['actual'], case)
-                  if case in scroll_variants or case in wheel_variants or case in detail:
+                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/')):
                       for name, status, message in row['failed'][:2]:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
@@ -253,6 +262,9 @@ jobs:
           forms = [p for p in selected if p.startswith('/html/semantics/forms/')]
           assert len(forms) == 5
           cases.extend(forms)
+          cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
+                       or p == '/css/cssom/serialize-values.html')
+          assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
           PY
