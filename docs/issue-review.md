@@ -42,6 +42,23 @@ The other five belong to #66, #68, #69, #72 and #83. These counts
 include fixture and routing differences. They do not measure overall
 browser compatibility.
 
+File totals can hide different failures. In the 834-file snapshot, the
+Node host and Chromium both missed 189 files. In 97 of those files
+the lists of non-passing subtests differed. Of those 97, 90 had
+`FAIL` on both browsers and equal subtest counts, including 58
+editing files. Equal counts alone cannot establish that the same
+subtests ran.
+
+For example, in [#64](https://github.com/mewhhaha/goose-surf/issues/64),
+`insert-list-items-in-table-cell.html` passed 86/112 checks on Node
+and 110/112 on Chromium. All 24 additional misses were
+`queryCommandValue("insertOrderedList")` before or after a command.
+The table-cell fixtures expect the strings `"false"` and `"true"`.
+The older `editing/data/insertorderedlist.js` fixtures also cover
+selection in a table cell and expect empty strings. In
+`insertorderedlist.html?1001-last`, Chromium missed 116 value checks
+and Goose missed 16. The recorded results retain both expectations.
+
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
@@ -192,9 +209,69 @@ reported heights exactly. That extreme coordinate precision difference
 remains outside the ordinary-width result.
 
 The shorthand checks cover parsing. At `1f00ee7` neither Goose host
-exposed `ScrollTimeline` or `ViewTimeline`. The [20-file follow-up](scroll-timelines.tsv)
-and [#125](https://github.com/mewhhaha/goose-surf/issues/125) track
-those constructors and playback behavior separately.
+exposed `ScrollTimeline` or `ViewTimeline`.
+
+### Scroll and view timelines
+
+Both hosts now pass the **20 original checks** from
+[#125](https://github.com/mewhhaha/goose-surf/issues/125).
+The [expanded comparison](scroll-timelines.tsv) covers 50 scroll
+timeline and 40 view timeline files outside the Kitesurf selection.
+Each file uses its own assertions or reference page.
+
+| Browser | Original 20 | All 90 |
+| --- | ---: | ---: |
+| Goose native and Node at `b1d6861` | 0 | 3 |
+| Goose native and Node at `b916c09` | 20 | 59 |
+| Goose native and Node at `ef29a44` | 20 | 68 |
+| Chromium 159 | 19 | 83 |
+
+Sampling the scroll position once per frame keeps layout changes
+from feeding back into the same animation sample. The first change
+added timeline sources, axes, insets and attachment ranges. The next
+nine passes came from playback and timing changes. The
+[direct checks](../test/playwright-features.mjs) compare forward
+and backward scrolling, inactive timelines, resizing, pausing and
+playback rates. All nine rate and direction samples matched Chromium,
+including the time reported while reversal is pending.
+
+Goose and Chromium passed 67 files in common. Chromium missed
+`scroll-timeline-invalidation.html` with 28.421% instead of the
+expected 60% after an animated resize. Both Goose hosts passed it.
+Of the 22 remaining Goose misses, Chromium passed 16. Six files
+failed in both browsers. Three of those had different non-passing
+subtests covering CSS ranges, view insets and view range strings.
+
+Issue #125 stays open. Two programmatic keyframe tests need named
+timeline offsets. A larger change would let the animation sampler
+use layout's containing blocks and pre-transform geometry. That could
+address several sticky, transformed and absolutely positioned cases,
+but would need a consistent layout snapshot when animation changes
+the scrollable area. The existing document timeline checks held at
+123/124 files, including all 116 expected Kitesurf passes.
+
+To rerun with the [pinned runners](../ROADMAP.md#animation-checks),
+start in the repository root with Chromium 159 configured. The
+comparison writes subtest names, statuses and occurrence counts to
+`subtests.tsv`. A zero count means the failure was absent from that
+run's log. Unexecuted tests can also produce a zero.
+
+```sh
+export TESTS="$PWD/out/scroll-tests.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+python3 - <<'PY'
+import csv, json, os
+with open('docs/scroll-timelines.tsv') as f, open(os.environ['TESTS'], 'w') as out:
+    json.dump([row['path'] for row in csv.DictReader(f, delimiter='\t')], out)
+PY
+WPT_LOOPBACK_SITES=1 KS_HOST="$PWD/out/ks-serve" RESULTS=out/scroll-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/scroll-node.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/scroll-chrome.json node test/wpt-suite.mjs --list --chromium
+python3 tools/compare-wpt.py 'docs/scroll-timelines.tsv::b1d6861 native' out/scroll-native.json \
+  --peer out/scroll-node.json --reference out/scroll-chrome.json --subtests --out out/scroll-comparison
+node test/playwright-features.mjs --chromium scrollTimelines scrollTimelineRates
+KS_HOST= node test/playwright-features.mjs scrollTimelines scrollTimelineRates
+KS_HOST="$PWD/out/ks-serve" node test/playwright-features.mjs scrollTimelines scrollTimelineRates
+```
 
 ## Verified closures on December 17
 
