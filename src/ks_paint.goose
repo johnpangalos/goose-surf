@@ -2560,8 +2560,14 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         if (c & 255) == 0 { return; }
         let style = s_kw(es, st, X_TEXT_DECORATION_STYLE);
         let l, r = deco_insets(es, st, owner, fi, last, hi - lo, turn);
-        let x0 = deco_device(es, x + lo + l, turn);
-        let x1 = deco_device(es, x + hi - r, turn);
+        var x0 = deco_device(es, x + lo + l, turn);
+        var x1 = deco_device(es, x + hi - r, turn);
+        // Snap explicit RTL insets like the corresponding clipping edges.
+        // Leave the untouched sides and un-inset glyph geometry alone.
+        if turn == 0 && owner >= 0 && (l != 0.0 || r != 0.0) && is_rtl(es, owner) {
+            if l != 0.0 { x0 = r0(x0); }
+            if r != 0.0 { x1 = r0(x1); }
+        }
         if x1 <= x0 { return; }
         var wave_origin = x0;
         if turn == 0 && owner >= 0 && style == atom(es, "wavy") {
