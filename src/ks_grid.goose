@@ -1125,7 +1125,7 @@ fn grid_tall(es: const Es&, b: i64, c: i64) -> bool {
     if x.anon || x.kind == BX_REPL || !s_auto(es, x.st, X_HEIGHT) || s_kw(es, x.st, X_HEIGHT) != W_AUTO { return false; }
     return item_align(es, b, c) == W_STRETCH && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM);
 }
-recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, ch: f64) {
+recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, ch: f64, intrinsic_pass: bool = false) {
     var t0 = s.t0;
     if rows { t0 += s.nc; }
     for i in s.gm..es.gi.len {
@@ -1155,6 +1155,10 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, c
         }
         else {
             var known = if g.known_h >= 0.0 { g.known_h } else { grid_known(es, s, g, cross) };
+            // The preliminary lane is not the final placement. Wrapping
+            // vertical text to that row can add an extra line of width
+            // to the intrinsic size of the whole stack.
+            if intrinsic_pass && s.stack_cols && g.known_h < 0.0 && vertical_context(es, b) { known = -1.0; }
             // Before the individual row sizes are copied, the full
             // inherited span is already definite for percentage heights.
             let full_span = s.sub.rs > 0 && g.rs == s.sub.rs;
@@ -1320,19 +1324,33 @@ fn track_spread_at(es: Es&, g: GItem, at: i64, sp: i64, gap: f64, span: i64, ste
     var flex = 0.0;
     for k in at..at + sp {
         let t = es.gt[k];
-        if step < 4 || t.limit >= GT_INF { space -= t.base; } else { space -= t.limit; }
         es.gt[k].inc = 0.0;
         let on = track_takes(t, step, mode) && (span > 0 || t.maxk == GK_FR);
         es.gt[k].on = on;
-        if on { live += 1; es.gt[k].plan = max(t.plan, 0.0); flex += t.maxv; }
+        if on {
+            live += 1;
+            es.gt[k].plan = max(t.plan, 0.0);
+            flex += t.maxv;
+        }
+        if span != 0 || !on {
+            space -= if step < 4 || t.limit >= GT_INF { t.base } else { t.limit };
+        }
     }
     if live == 0 || space <= 0.0 { return; }
     if span == 0 {
+        // Flexible tracks share the spanning contribution by factor
+        // before each track takes the maximum of its own contributions.
+        var remaining = space;
         for k in at..at + sp {
-            if !es.gt[k].on { continue; }
-            var share = space / (live as f64);
-            if flex > 0.0 { share = space * es.gt[k].maxv / flex; }
-            es.gt[k].inc = share;
+            let t = es.gt[k];
+            if !t.on { continue; }
+            let factor = if flex > 0.0 { t.maxv } else { 1.0 };
+            let weight = if flex > 0.0 { flex } else { live as f64 };
+            let share = floor(remaining * factor / weight * 64.0) / 64.0;
+            es.gt[k].inc = max(0.0, share - t.base);
+            remaining -= share;
+            flex -= t.maxv;
+            live -= 1;
         }
     }
     else if step < 4 {
@@ -1526,7 +1544,17 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
                 }
             }
         }
-        for i in t0..t0 + n { let t = es.gt[i]; if t.maxk == GK_FR { es.gt[i].base = max(t.base, fr * t.maxv); } }
+        // Carry subpixel remainders across flexible tracks so their
+        // rounded breadths still add up to the available space.
+        var remainder = 0.0;
+        for i in t0..t0 + n {
+            let t = es.gt[i];
+            if t.maxk != GK_FR || fr * t.maxv <= t.base { continue; }
+            let size = fr * t.maxv + remainder;
+            let share = floor(size * 64.0 + 0.000001) / 64.0;
+            es.gt[i].base = max(t.base, share);
+            remainder = size - es.gt[i].base;
+        }
     }
     // auto tracks share what is left
     if stretch && mode == 0 && avail >= 0.0 {
@@ -1854,7 +1882,7 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     if s.sub.rs > 0 && s.sub.rt >= 0 {
         let _height = sub_tracks(es, s.t0 + s.nc, s.nr, s.sub.rt);
     }
-    grid_measure(es, s, false, gap, rgap, ch);
+    grid_measure(es, s, false, gap, rgap, ch, true);
     // In a definite-height grid the first estimate can miss percentage
     // heights in auto rows. Size those rows using the unconstrained columns
     // and repeat the column measurement once with the row sizes resolved.
@@ -1865,7 +1893,7 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         grid_measure(es, s, true, rgap, 0.0, ch);
         track_size(es, s.t0 + s.nc, s.nr, s.gm, true, ch, rgap, grid_stretches(s_kw(es, st, X_ALIGN_CONTENT)), 0);
         grid_fix_rows(es, s);
-        grid_measure(es, s, false, gap, rgap, ch);
+        grid_measure(es, s, false, gap, rgap, ch, true);
     }
     // A row-oriented lane grid grows as wide as its longest stack.
     // Use intrinsic contributions without committing positions. Only
