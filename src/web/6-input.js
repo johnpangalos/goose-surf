@@ -123,7 +123,10 @@ const scrollNotice = ev => {
     scrollPending.delete(ev);
     const isDoc = ev === document;
     fireSimple(ev,'scroll',isDoc);
-    if (!scrollMotions.has(ev) && !K.touching?.scrolled.has(ev)) fireSimple(ev,'scrollend',isDoc);
+    // A scroll listener can move the same box again. That movement
+    // has its own pending scroll event and must finish before scrollend.
+    if (!scrollPending.has(ev) && !scrollMotions.has(ev) && !K.touching?.scrolled.has(ev))
+      fireSimple(ev,'scrollend',isDoc);
     K.frame();
   },0);
 };

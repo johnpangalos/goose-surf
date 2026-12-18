@@ -13057,6 +13057,38 @@ T.xmlGeneratedPrefixes = async ({page}) => {
     ['child', 'urn:new', 'sibling', 'urn:old']]);
 };
 
+T.scrollEndReentrant = async ({page}) => {
+  await page.goto(base + '/tall');
+  const actual = await page.evaluate(async () => {
+    const box = document.querySelector('#s');
+    const run = (scroller, target) => new Promise(resolve => {
+      const events = [];
+      let moved = false;
+      const scroll = e => {
+        events.push(['scroll', scroller.scrollTop, e.target === target, e.bubbles]);
+        if (!moved) { moved = true; scroller.scrollTop = 40; }
+      };
+      const end = e => {
+        events.push(['scrollend', scroller.scrollTop, e.target === target, e.bubbles]);
+        if (events.filter(x => x[0] === 'scrollend').length !== 1) return;
+        setTimeout(() => {
+          target.removeEventListener('scroll', scroll);
+          target.removeEventListener('scrollend', end);
+          resolve(events);
+        }, 60);
+      };
+      target.addEventListener('scroll', scroll);
+      target.addEventListener('scrollend', end);
+      scroller.scrollTop = 20;
+    });
+    return [await run(box, box), await run(document.scrollingElement, document)];
+  });
+  const expected = bubbles => [
+    ['scroll', 20, true, bubbles], ['scroll', 40, true, bubbles], ['scrollend', 40, true, bubbles],
+  ];
+  assert.deepEqual(actual, [expected(false), expected(true)]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

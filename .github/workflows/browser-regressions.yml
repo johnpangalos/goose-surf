@@ -44,10 +44,10 @@ jobs:
       - name: Run regressions on the Node host
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
-        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant
       - name: Run regressions on the native host
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
-        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant
