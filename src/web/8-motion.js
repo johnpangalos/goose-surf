@@ -1288,8 +1288,11 @@ const mixed = (prop, a, b, p) => {
     };
     const ra = parseR(a), rb = parseR(b);
     if (!ra || !rb || ra.auto !== rb.auto) return null;
-    const r = Math.exp(Math.log(ra.r) * (1 - p) + Math.log(rb.r) * p);
-    return (ra.auto ? 'auto ' : '') + round(r, 6) + ' / 1';
+    // Keyframe ratios interpolate in log space. Keep CSS float precision
+    // through layout. Decimal serialization belongs at the CSSOM boundary.
+    const start = Math.fround(Math.log(ra.r)), end = Math.fround(Math.log(rb.r));
+    const r = Math.fround(Math.exp(start * (1 - p) + end * p));
+    return (ra.auto ? 'auto ' : '') + r + ' / 1';
   }
   if (prop === 'clip') {
     const ma = /^rect\((.*)\)$/.exec(a), mb = /^rect\((.*)\)$/.exec(b);

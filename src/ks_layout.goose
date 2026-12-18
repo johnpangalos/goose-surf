@@ -2379,6 +2379,32 @@ fn preferred_ratio(es: Es&, b: i64) -> f64, bool {
     if es.axis_box >= 0 && r > 0.0 { return 1.0 / r, border; }
     return r, border;
 }
+// Layout transfers sizes through an integer ratio. Use continued fractions
+// for non-integral CSS components, keeping the first convergent within
+// one millionth at CSS float precision. Never approximate to zero.
+fn layout_ratio(a: f64, d: f64) -> f64 {
+    let r = a / d;
+    if floor(a) == a && floor(d) == d { return r; }
+    let target = (r as f32) as f64;
+    if target < 0.000001 || target > 1000000.0 { return r; }
+    var x = target;
+    var pp = 0.0;
+    var pq = 1.0;
+    var p = 1.0;
+    var q = 0.0;
+    for _i in 0..24 {
+        let n = floor(x);
+        let num = n * p + pp;
+        let den = n * q + pq;
+        if num > 2147483647.0 || den > 2147483647.0 { break; }
+        let candidate = num / den;
+        if num > 0.0 && abs_f(((candidate as f32) as f64) - target) < 0.000001 { return candidate; }
+        if n == x { break; }
+        pp = p; pq = q; p = num; q = den;
+        x = 1.0 / (x - n);
+    }
+    return r;
+}
 fn physical_ratio(es: Es&, b: i64) -> f64, bool {
     let st = es.boxes[b].st;
     if es.boxes[b].ctl == CT_GENERATED || es.boxes[b].ctl == CT_MARK || es.boxes[b].ctl == CT_ALT_INLINE { return 0.0, false; }
@@ -2413,7 +2439,7 @@ fn physical_ratio(es: Es&, b: i64) -> f64, bool {
             let natural = natural_ratio(es, b);
             if natural > 0.0 { return natural, false; }
         }
-        if a > 0.0 && d > 0.0 { return a / d, !auto_ratio && border_sized(es, b); }
+        if a > 0.0 && d > 0.0 { return layout_ratio(a, d), !auto_ratio && border_sized(es, b); }
     }
     return natural_ratio(es, b), false;
 }
@@ -2455,11 +2481,16 @@ fn natural_ratio(es: Es&, b: i64) -> f64 {
     }
     return 0.0;
 }
+// Transfer the used inline size in layout units. Dividing the floating
+// point width first would round the resulting height up at half a unit.
+fn ratio_height_units(w: f64, r: f64) -> f64 {
+    return floor(r0(w * 64.0) / r + 0.0000001);
+}
 // A drawing's natural inline size is rounded to a layout unit, then
 // the aspect ratio is transferred through its block size. Each transfer
 // truncates to a whole layout unit. JS still sees the original dimensions.
 fn svg_auto_size(w: f64, r: f64) -> f64, f64 {
-    let h = floor(r0(w * 64.0) / r + 0.0000001);
+    let h = ratio_height_units(w, r);
     return floor(h * r + 0.0000001) / 64.0, h / 64.0;
 }
 // Border-box width of a replaced box whose width is auto.
@@ -3126,7 +3157,9 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         let ar, border = preferred_ratio(es, b);
         if ar > 0.0 {
             by_ratio = true;
-            h = if border { bw / ar } else { cw / ar + ve };
+            let measured = if border { bw } else { cw };
+            let derived = ratio_height_units(measured, ar) / 64.0;
+            h = if border { derived } else { derived + ve };
             if bh != MEASURE_CONTENT { h = clamp_h(es, b, h, cbh); }
         }
         let vh = sv(es, st, X_HEIGHT);

@@ -398,8 +398,51 @@ T.styleSheetLifetime = async ({page,context}) => {
     }
   } finally { await session?.detach(); }
 };
-// The pinned position helper has no examples for <position>. Exercise
-// parsing, writes and both reads directly, retaining the specified value.
+T.motionLayout = async ({page}) => {
+  const samples = await page.evaluate(() => {
+    const box = document.body.appendChild(document.createElement('main'));
+    box.style.cssText = 'width:200px;height:120px';
+    const animate = (style, from, to) => {
+      const el = box.appendChild(document.createElement('div'));
+      el.style.cssText = style;
+      const animation = el.animate([from, to], {duration:1000, fill:'both'});
+      animation.pause();
+      return {el, animation};
+    };
+    const relative = animate('', {width:'10%', height:'25%'}, {width:'90%', height:'75%'});
+    const intrinsic = animate('contain:size', {containIntrinsicSize:'20px 10px'}, {containIntrinsicSize:'100px 50px'});
+    const ratio = animate('width:100px', {aspectRatio:'1 / 1'}, {aspectRatio:'4 / 1'});
+    const pop = box.appendChild(document.createElement('div'));
+    pop.popover = 'manual';
+    pop.style.cssText = 'display:block;width:40px;height:40px';
+    pop.showPopover();
+    void pop.offsetWidth;
+    pop.style.transition = 'overlay 1s linear allow-discrete';
+    pop.hidePopover();
+    const [exit] = pop.getAnimations();
+    exit.pause();
+    const sample = t => {
+      for (const {animation} of [relative, intrinsic, ratio]) animation.currentTime = t;
+      exit.currentTime = t;
+      const a = relative.el.getBoundingClientRect();
+      return [a.width, a.height, intrinsic.el.getBoundingClientRect().height,
+        getComputedStyle(intrinsic.el).containIntrinsicSize,
+        ratio.el.getBoundingClientRect().height, getComputedStyle(pop).overlay];
+    };
+    const before = [sample(0), sample(250), sample(500)];
+    box.style.cssText = 'width:300px;height:200px';
+    return [...before, sample(500), sample(750), sample(1000)];
+  });
+  assert.deepEqual(samples, [
+    [20, 30, 10, '20px 10px', 100, 'auto'],
+    [60, 45, 20, '40px 20px', 70.703125, 'auto'],
+    [100, 60, 30, '60px 30px', 50, 'auto'],
+    [150, 100, 30, '60px 30px', 50, 'auto'],
+    [210, 125, 40, '80px 40px', 35.34375, 'auto'],
+    [270, 150, 50, '100px 50px', 25, 'none'],
+  ]);
+};
+
 T.gapRules = async ({page}) => {
   const values = await page.evaluate(() => {
     const target = document.body.appendChild(document.createElement('div'));
@@ -430,6 +473,8 @@ T.gapRules = async ({page}) => {
   ]);
 };
 
+// The pinned position helper has no examples for <position>. Exercise
+// parsing, writes and both reads directly, retaining the specified value.
 T.typedPositions = async ({page}) => {
   const values = ['initial','center','right','20%','left top','top 3px right 4px','30px 60%'];
   const result = await page.evaluate(inputs => {
