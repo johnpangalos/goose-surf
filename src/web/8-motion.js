@@ -2687,7 +2687,8 @@ const animPlayState = st => {
   const t = animNow(st);
   if (t === null) return st.start === null && !st.pending ? 'idle' : 'running';
   if (st.start === null && !st.pending) return 'paused';
-  return (st.rate > 0 && t >= animEnd(st)) || (st.rate < 0 && t <= 0) ? 'finished' : 'running';
+  const rate = st.nextRate ?? st.rate;
+  return (rate > 0 && t >= animEnd(st)) || (rate < 0 && t <= 0) ? 'finished' : 'running';
 };
 const animChanged = (self, st) => {
   checked = sampledVersion = -1;
@@ -2721,7 +2722,9 @@ const animSettle = (self, st, explicit = false) => {
     if (st.pending && !(explicit && st.driven)) {
       const clock = animClock(st);
       if (clock === null) return;
-      st.start = clock - st.hold / st.rate;
+      const local = animNow(st);
+      applyPendingRate(st);
+      st.start = clock - local / st.rate;
       becomeReady(self);
     }
     st.told = true;
