@@ -1858,12 +1858,21 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         let xsuy = lb_suy(es, x);
         let anchor = oy + xsuy;
         var k = cut_column(es, anchor);
-        // An internal break may put flex descendants in another
-        // column while the entire flex border still fits here.
-        // A following static position stays at that border.
-        if flow_start >= 0.0 && es.cuts[es.cut_m + k].at < anchor {
+        // A static position after a definite-height flexbox follows
+        // the border, even when an early internal break pushed its
+        // children farther down the column sequence. An exact boundary
+        // belongs to the end of the preceding column.
+        if flow_start >= 0.0 && es.cut_h > 0.0 && anchor > flow_start {
             let at = cut_column(es, flow_start);
-            if anchor <= es.cuts[es.cut_m + at].start + es.cut_h { k = at; }
+            var border = anchor - cut_origin(es, at, flow_start);
+            var pos = at;
+            while border > es.cut_h && pos + 1 < es.cut_n {
+                border -= es.cut_h;
+                pos += 1;
+            }
+            bx_set_sux(es, c, ox + xsux + column_x(es, pos) - nx);
+            bx_set_suy(es, c, border + column_y(es, pos) - ny);
+            return;
         }
         // A following in-flow box can move to the next column because
         // it does not fit. Its break does not move an earlier static

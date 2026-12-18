@@ -1,4 +1,4 @@
-import { compareLayout } from './tools/compare-layout.mjs';
+import { capturePairs, compareLayout, pixelDiff } from './tools/compare-layout.mjs';
 
 const viewport = {width: 320, height: 240};
 const build=(css,body,wrapper,before='',after='') => '<!doctype html><style>body{margin:0}'+
@@ -331,6 +331,37 @@ for (const dir of ['ltr','rtl']) for(const flow of ['row','column']) for(const l
     cases.push([['auto',dir,flow,limit,tail].join(' '),build(css,body,'','',blocks(tail))]);
   }
 }
+// The next static position follows the flex border, including when a
+// forced break or break avoidance moves a centered row to another column.
+function staticPositions(heights,alignments) {
+  const rows=[];
+  for (const dir of ['ltr','rtl']) for (const height of heights) for (const align of alignments) {
+    const css=`main{direction:${dir};position:relative}section{flex-flow:row wrap;height:${height}px;align-content:${align}}article{position:absolute;height:13px;width:80px;background:orange}`;
+    for (const [mode,h,tail] of [['break-before:column',20,40],['break-inside:avoid',40,20]]) {
+      const body=blocks(h)+'<div style="width:40px;height:10px;align-self:center"></div><div style="width:40px;height:'+h+'px;'+mode+'"></div>'+blocks(tail);
+      rows.push([['static',mode,dir,height,align].join(' '),build(css,body,'','','<article></article>')]);
+    }
+  }
+  return rows;
+}
 const expression = `[...document.querySelectorAll('main,article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
-await compareLayout(cases, viewport, expression);
-console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
+if (process.argv.includes('--probe-alignment')) {
+  // Isolate sibling placement from other row alignment and paint differences.
+  const probes=staticPositions([110,120,140,160,190],['space-between','space-around','stretch']);
+  const failures=[];
+  let misplaced=0, repainted=0;
+  for await (const {label,got,want,actual,expected} of capturePairs(probes,viewport,expression,process.env.RUNTIME)) {
+    const pixels=pixelDiff(actual,expected,viewport.width);
+    if (pixels.differentPixels) repainted++;
+    if (JSON.stringify(got.at(-1))!==JSON.stringify(want.at(-1))) misplaced++;
+    if (pixels.differentPixels || JSON.stringify(got)!==JSON.stringify(want)) {
+      failures.push({label,goose:got,chromium:want,pixels});
+    }
+  }
+  console.log(JSON.stringify({total:probes.length,exact:probes.length-failures.length,misplaced,repainted,failures}));
+  if (failures.length) process.exitCode=1;
+} else {
+  cases.push(...staticPositions([100,110,120,130,140,150,160],['space-between']));
+  await compareLayout(cases, viewport, expression);
+  console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
+}
