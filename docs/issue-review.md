@@ -2643,6 +2643,45 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid Lanes placement and inherited lines
+
+[277d8f7](https://github.com/mewhhaha/goose-surf/commit/277d8f7) raised
+the [Grid Lanes result](grid-lanes.tsv) from 1,035 to **1,039 of 1,054**
+on both hosts. All four gains also pass in experimental Chromium 159.
+Of the remaining 15, four pass only in Chromium and 11 fail in both.
+Goose passes 15 files that Chromium misses. The 729-file Grid selection
+held at 720 passes, including all 683 Chromium passes.
+
+- In `grid-lanes-row-tracks-recompute-child-positions-001.html`, adding
+  named areas had switched the layout from rows to columns. The
+  declared tracks now determine the default direction.
+- In `grid-lanes-subgrid-002e.html`, a subgrid moved after measurement
+  and kept the first two column widths. It now takes its tracks from
+  the chosen position, even when both spans have the same total width.
+- In `row-line-names-005.html`, an orthogonal child reported inherited
+  lines on the stacking axis. The computed style now reflects which
+  axes actually inherited tracks.
+- In `row-line-names-008.html`, a direction change reversed the wrong
+  names. Explicit line names reverse with direction on both axes.
+  Area boundaries keep their local indices.
+
+The [sizing suite](../test-engine-lane-sizing.mjs) adds 49 comparisons.
+On the previous build, 1,118 of 1,155 matched and 49,120 pixels
+differed. All 1,155 now match in geometry, requested styles and pixels.
+[Direct layout agreement](grid-lanes-sizing.tsv) rose from 276 to
+**279 of 292** test pages. The additional exact matches are
+`row-line-names-008.html`, `-010.html` and `-015.html`. The latter two
+already passed their own references. The 89 pages requiring the WPT
+harness remain outside that comparison.
+
+A separate experiment matched Chromium on `column-track-sizing-002.html`
+by skipping distribution to tracks with fixed minimums. It lost
+`grid-gutters-and-flex-content-001.html`. The experiment and Chromium
+both produced widths of 80 and 39 px where the test expects 81 and 90.
+[Grid's space distribution algorithm](https://drafts.csswg.org/css-grid-2/#extra-space)
+includes a step for tracks outside the initial set. We kept that step
+and the existing pass. The Grid Lanes disagreement remains counted.
+
 ### Text before inline boxes
 
 At [05cadb0](https://github.com/mewhhaha/goose-surf/commit/05cadb0), exact

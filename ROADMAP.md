@@ -47,6 +47,9 @@ took both hosts to **1,034 of 1,054**. All 202 subgrid layouts and
 At `25e9f4b`, [baseline alignment after placement](docs/issue-review.md#baselines-before-and-after-placement)
 brought both hosts to **1,035 of 1,054**, including all 77 intrinsic
 sizing files. All 1,106 direct sizing layouts matched Chromium.
+At `277d8f7`, [placement and inherited lines](docs/issue-review.md#grid-lanes-placement-and-inherited-lines)
+raised the total to **1,039 of 1,054** on both hosts. All 1,155
+sizing comparisons matched experimental Chromium.
 Both hosts passed
 **720 of 729** [Grid files](docs/grid-alignment.tsv) and all **56**
 [scroll and overflow checks](docs/issue-review.md#vertical-grid-scrolling).
@@ -55,7 +58,7 @@ These groups overlap.
 Chromium 159 passed 143 Grid Lanes files by default and 1,028 with
 experimental features enabled. The default configuration treats Grid
 Lanes as block layout. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
-tracks 19 remaining Grid Lanes files, including eight that pass in experimental Chromium.
+tracks 15 remaining Grid Lanes files, including four that pass in experimental Chromium.
 The [sizing comparison](docs/issue-review.md#subpixel-differences)
 shows exact geometry matches rising from 208 to 220 of 292 test pages.
 At `2a8b8ee`, [inline text placement](docs/issue-review.md#text-advances-across-inline-boundaries)
@@ -64,11 +67,12 @@ All 1,209 rectangles in the new text comparisons matched Chromium
 with the same fonts. Exact agreement rose to 248 at `fb6dd36` and
 to 253 at `b65e485`, then to 257 at `db54237` and 267 at `e8ab1df`.
 At `05cadb0`, [rounding text before inline boxes](docs/issue-review.md#text-before-inline-boxes)
-brought exact matches to **276 of 292** test pages. The [box and pixel
+brought exact matches to 276 of 292 test pages. The [box and pixel
 report](docs/grid-inline-changes.tsv) shows 1,340 newly matching boxes
 on the tests, with no lost box matches. One test and its reference
 each have one more pixel differing from Chromium. The WPT totals
-held steady.
+held steady for this change. At `277d8f7`, three more named-line cases
+brought exact matches to **279 of 292**.
 A [separate comparison](docs/issue-review.md#checking-both-sides-of-a-reference-test)
 found 18 pairs where each browser matched its own reference but
 the browsers placed or sized boxes differently.
