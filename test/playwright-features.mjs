@@ -398,6 +398,65 @@ T.styleSheetLifetime = async ({page,context}) => {
     }
   } finally { await session?.detach(); }
 };
+T.viewTimelineGeometry = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    document.body.innerHTML = `<div style="width:100px;height:500px;overflow:auto">
+      <div style="height:550px"></div>
+      <div style="height:550.5px">
+        <div style="height:150px"></div>
+        <div style="position:sticky;height:200px">
+          <div style="position:relative;top:50px;height:100px"></div>
+        </div>
+      </div>
+      <div style="height:550px"></div>
+    </div>`;
+    const scroller = document.body.firstElementChild;
+    const sticky = scroller.children[1].lastElementChild, subject = sticky.firstElementChild;
+    const timeline = new ViewTimeline({subject});
+    const edge = rangeStart => subject.animate({opacity:[.2,1]}, {timeline,rangeStart});
+    const enter = edge('entry-crossing 100%'), leave = edge('exit-crossing 0%');
+    await Promise.all([enter.ready, leave.ready]);
+    const samples = [];
+    for (const [top, bottom, scroll] of [[0,null,0],[0,null,850],[450,null,0],[null,-150,0],[null,450,0]]) {
+      sticky.style.top = top === null ? 'auto' : top + 'px';
+      sticky.style.bottom = bottom === null ? 'auto' : bottom + 'px';
+      scroller.scrollTop = scroll;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const a = timeline.startOffset.value, b = timeline.endOffset.value;
+      const offset = anim => Math.round((a + (b-a)*anim.startTime.value/100)*100)/100;
+      samples.push([a,offset(enter),offset(leave),b]);
+    }
+    return samples;
+  });
+  assert.deepEqual(values, [
+    [250,350,950.5,1050.5], [250,350,950.5,1050.5], [250,550.5,950.5,1050.5],
+    [100,350,750,850], [100,200,600,850],
+  ]);
+};
+
+T.scrollTimelineOverflow = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    document.body.innerHTML = `<div style="position:relative;width:120px;height:100px;overflow:auto">
+      <div style="height:100px;overflow:auto">
+        <div style="height:200px">
+          <div style="position:absolute;top:300px;width:10px;height:100px"></div>
+        </div>
+      </div>
+    </div>`;
+    const outer = document.body.firstElementChild, inner = outer.firstElementChild;
+    const timeline = new ScrollTimeline({source:inner});
+    const samples = [];
+    for (const position of ['static','relative','static']) {
+      inner.style.position = position;
+      inner.scrollTop = 60;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      samples.push([outer.scrollHeight,inner.scrollHeight,timeline.currentTime.value]);
+    }
+    return samples;
+  });
+  assert.deepEqual(values, [[400,200,60],[100,400,20],[400,200,60]]);
+};
+
 T.scrollTimelineRates = async ({page}) => {
   const values = await page.evaluate(async () => {
     document.body.innerHTML = '<div style="width:100px;height:100px;overflow:auto"><div style="height:500px"></div></div><div></div>';

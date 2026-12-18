@@ -523,6 +523,7 @@ fn reposition_scroll(es: Es&, doc: bool) -> bool {
     return true;
 }
 fn layout_place(es: Es&) {
+    es.escaped_extents.clear();
     es.try_pending.clear();
     es.placement_pending = false;
     let r = es.root_box;

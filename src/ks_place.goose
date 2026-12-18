@@ -596,29 +596,10 @@ fn definite_height(es: Es&, b: i64) -> bool {
     if x.out >= 3 { return lb_lh(es, x) >= 0.0; }
     return lb_lh(es, x) >= 0.0 && x.parent >= 0 || height_prop(es, b, X_HEIGHT, lb_lc(es, x)) >= 0.0;
 }
-// How far a sticky box moves along an axis to stay in view of its scroller,
-// within its containing block.
-fn sticky_shift(es: Es&, b: i64, col: bool) -> f64 {
+// The normal border box and the limits of its travel in its containing
+// block. Placement and view progress use the same fractional constraints.
+fn sticky_bounds(es: Es&, b: i64, col: bool, scr: i64) -> f64, f64, f64, f64, i64 {
     let x = es.boxes[b];
-    var p0 = X_LEFT;
-    var p1 = X_RIGHT;
-    if col { p0 = X_TOP; p1 = X_BOTTOM; }
-    let has0 = !s_auto(es, x.st, p0);
-    let has1 = !s_auto(es, x.st, p1);
-    if !has0 && !has1 { return 0.0; }
-    // the view
-    var v0 = es.doc_sx;
-    var v1 = es.doc_sx + es.vw;
-    var scr = es.stx;
-    if col { v0 = es.doc_sy; v1 = es.doc_sy + es.vh; scr = es.sty; }
-    if scr >= 0 {
-        let s = es.boxes[scr];
-        if col { v0 = s.ay + lb_bt(es, s) + lb_pt(es, s); v1 = s.ay + s.h - lb_bb(es, s) - lb_pb(es, s); }
-        else { v0 = s.ax + lb_bl(es, s) + lb_pl(es, s); v1 = s.ax + s.w - lb_br(es, s) - lb_pr(es, s); }
-    }
-    let span = v1 - v0;
-    if has0 { v0 += s_len(es, x.st, p0, span); }
-    if has1 { v1 -= s_len(es, x.st, p1, span); }
     // the box
     var b0 = x.ax;
     var size = x.w;
@@ -642,6 +623,32 @@ fn sticky_shift(es: Es&, b: i64, col: bool) -> f64 {
         if col { c0 += y0 - nd_sy(es, q.node); c1 += y1 - nd_sy(es, q.node); }
         else { c0 += x0 - nd_sx(es, q.node); c1 += x1 - nd_sx(es, q.node); }
     }
+    return b0, size, c0, c1, c;
+}
+// How far a sticky box moves along an axis to stay in view of its scroller,
+// within its containing block.
+fn sticky_shift(es: Es&, b: i64, col: bool) -> f64 {
+    let x = es.boxes[b];
+    var p0 = X_LEFT;
+    var p1 = X_RIGHT;
+    if col { p0 = X_TOP; p1 = X_BOTTOM; }
+    let has0 = !s_auto(es, x.st, p0);
+    let has1 = !s_auto(es, x.st, p1);
+    if !has0 && !has1 { return 0.0; }
+    // the view
+    var v0 = es.doc_sx;
+    var v1 = es.doc_sx + es.vw;
+    var scr = es.stx;
+    if col { v0 = es.doc_sy; v1 = es.doc_sy + es.vh; scr = es.sty; }
+    if scr >= 0 {
+        let s = es.boxes[scr];
+        if col { v0 = s.ay + lb_bt(es, s) + lb_pt(es, s); v1 = s.ay + s.h - lb_bb(es, s) - lb_pb(es, s); }
+        else { v0 = s.ax + lb_bl(es, s) + lb_pl(es, s); v1 = s.ax + s.w - lb_br(es, s) - lb_pr(es, s); }
+    }
+    let span = v1 - v0;
+    if has0 { v0 += s_len(es, x.st, p0, span); }
+    if has1 { v1 -= s_len(es, x.st, p1, span); }
+    var b0, size, c0, c1, c = sticky_bounds(es, b, col, scr);
     // what moves its ancestors afterwards has no part in it
     var a = x.parent;
     var t = 0.0;
@@ -658,6 +665,19 @@ fn sticky_shift(es: Es&, b: i64, col: bool) -> f64 {
     if has1 && b0 + d + size > v1 { d += min(0.0, max(v1 - size - b0 - d, c0 - b0 - d)); }
     if !turn && has0 && b0 + d < v0 { d += max(0.0, min(v0 - b0 - d, c1 - size - b0 - d)); }
     return d;
+}
+// Out-of-flow boxes scroll with their containing block. Skip intervening
+// ancestors, including scroll containers that do not move the box.
+fn offset_parent_box(es: Es&, b: i64, stop: i64) -> i32 {
+    let q = es.boxes[b];
+    var c = q.parent;
+    if q.out == 4 {
+        if bx_top(es, b) > 0 { return -1; }
+        while c >= 0 && c != stop && !holds_fixed(es, c) { c = es.boxes[c].parent; }
+    } else if q.out == 3 {
+        while c >= 0 && !positioned(es, c) && !holds_fixed(es, c) { c = es.boxes[c].parent; }
+    }
+    return c;
 }
 // Where n is in the padding box of its ancestor p, or the document, however
 // anything is scrolled or transformed.
@@ -687,16 +707,80 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
         // Only viewport-fixed boxes include the document scroll added by
         // placement. A local fixed containing block still contributes its
         // own scroll and transforms, even across a shadow boundary.
-        if q.out == 4 {
-            c = if bx_top(es, c) > 0 { -1 } else { q.parent };
-            while c >= 0 && c != to && !holds_fixed(es, c) { c = es.boxes[c].parent; }
-            if c < 0 { x -= es.doc_sx; y -= es.doc_sy; break; }
-        } else { c = q.parent; }
-        if q.out == 3 { while c >= 0 && !positioned(es, c) && !holds_fixed(es, c) { c = es.boxes[c].parent; } }
+        c = offset_parent_box(es, c, to);
+        if q.out == 4 && c < 0 { x -= es.doc_sx; y -= es.doc_sy; break; }
         if c >= 0 && es.boxes[c].node >= 0 && clips_content(es, c) { x += nd_sx(es, es.boxes[c].node); y += nd_sy(es, es.boxes[c].node); }
     }
     if to >= 0 { let q = es.boxes[to]; x -= q.ax + lb_bl(es, q); y -= q.ay + lb_bt(es, q) - lb_leg(es, q); }
     return x, y;
+}
+// View timelines use normal-flow geometry. Undo the current sticky
+// translation and extend the range by the available travel on each side.
+fn view_geometry(es: Es&, n: i64, p: i64, col: bool) -> Val {
+    let b = es.nodes[n].box;
+    if b < 0 { return v_null(); }
+    let scr = if p >= 0 { es.nodes[p].box } else { -1 };
+    let x, y = node_offset(es, n, p);
+    var at = if col { y } else { x };
+    es.rect_flat = true;
+    let r = placed_rect(es, n);
+    es.rect_flat = false;
+    let extent = if col { r.h } else { r.w };
+    var span = if col { es.vh } else { es.vw };
+    if scr >= 0 {
+        let q = es.boxes[scr];
+        span = if col { q.h - lb_bt(es, q) - lb_bb(es, q) } else { q.w - lb_bl(es, q) - lb_br(es, q) };
+    }
+    // Four edge crossings define the named intervals. When an ancestor
+    // sticks, only crossings beyond its sticking point move by its travel.
+    var start = 0.0;
+    var entry = 0.0;
+    var exit = 0.0;
+    var end = 0.0;
+    var c = b;
+    while c >= 0 && c != scr {
+        let q = es.boxes[c];
+        if q.parent >= 0 && !q.anon && q.st >= 0 && s_kw(es, q.st, X_POSITION) == W_STICKY {
+            let shift = if col { bx_sdy(es, c) } else { bx_sdx(es, c) };
+            let pos, size, lo, hi, _cb = sticky_bounds(es, c, col, scr);
+            let normal = pos - shift;
+            var relative = 0.0;
+            if c != b && q.node >= 0 {
+                let dx, dy = node_offset(es, n, q.node);
+                relative = (if col { dy + lb_bt(es, q) - lb_leg(es, q) } else { dx + lb_bl(es, q) }) + at - (if col { y } else { x });
+            }
+            at -= shift;
+            let first = if col { X_TOP } else { X_LEFT };
+            let last = if col { X_BOTTOM } else { X_RIGHT };
+            if !s_auto(es, q.st, first) {
+                let off = s_len(es, q.st, first, span) + relative;
+                let travel = max(0.0, hi - size - normal);
+                if off > span { start += travel; }
+                if off + extent > span { entry += travel; }
+                if off >= 0.0 { exit += travel; }
+                if off + extent >= 0.0 { end += travel; }
+            }
+            if !s_auto(es, q.st, last) {
+                let off = span - s_len(es, q.st, last, span) - size + relative;
+                let travel = max(0.0, normal - lo);
+                if off <= span { start -= travel; }
+                if off + extent <= span { entry -= travel; }
+                if off < 0.0 { exit -= travel; }
+                if off + extent < 0.0 { end -= travel; }
+            }
+        }
+        c = offset_parent_box(es, c, scr);
+    }
+    let legend = if col && scr >= 0 { bx_leg(es, scr) } else { 0.0 };
+    let o = array_new(es);
+    el_push(es, o, v_num(at - legend));
+    el_push(es, o, v_num(extent));
+    el_push(es, o, v_num(legend));
+    el_push(es, o, v_num(start));
+    el_push(es, o, v_num(entry));
+    el_push(es, o, v_num(exit));
+    el_push(es, o, v_num(end));
+    return v_obj(o);
 }
 fn clip_with(es: Es&, c: i64, x0: f64, y0: f64, x1: f64, y1: f64) -> i64 {
     let p = es.clips[c];
@@ -920,7 +1004,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         var mb = ay;
         var c = es.boxes[b].first;
         while c >= 0 {
-            if es.boxes[c].out >= 3 { let r, d = place_abs(es, c, ax, ay, kcb, kac, clip, al); mr = max(mr, r); mb = max(mb, d); }
+            if es.boxes[c].out >= 3 { let r, d = place_abs(es, c, ax, ay, kcb, kac, kclip, al); mr = max(mr, r); mb = max(mb, d); }
             else { let r, d = place(es, c, ax, ay, kclip, kac, kcb, al); mr = max(mr, r); mb = max(mb, d); }
             c = es.boxes[c].next;
         }
@@ -964,10 +1048,14 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     bbl += gutters.l as f64; bbr += gutters.r as f64;
     bbt += gutters.t as f64; bbb += gutters.b as f64;
     let bcdy = bx_cdy(es, b);
+    let esc = es.escaped_extents.len;
     let bf0 = es.boxes[b].f0;
     let bfn = es.boxes[b].fn_;
     for round in 3 {
-        if clips { es.ext_l = 1.0e9; es.ext_t = 1.0e9; }
+        if clips {
+            if round > 0 { es.escaped_extents.resize(esc); }
+            es.ext_l = 1.0e9; es.ext_t = 1.0e9;
+        }
         // first without anything stuck, for the extent of the contents
         if clips && round == 0 { es.unstuck += 1; es.saw_sticky = false; }
         let bx = ax - sx;
@@ -1006,12 +1094,26 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
             c = es.boxes[b].first;
             while c >= 0 {
                 if es.boxes[c].out >= 3 {
-                    let r1, d1 = place_abs(es, c, bx, by, kcb, kac, clip, al);
+                    let r1, d1 = place_abs(es, c, bx, by, kcb, kac, kclip, al);
                     mr = max(mr, r1);
                     mb = max(mb, d1);
                 }
                 c = es.boxes[c].next;
             }
+        }
+        if (clips || b == es.root_box) && es.escaped_extents.len > esc {
+            var keep = esc;
+            for i in esc..es.escaped_extents.len {
+                let v = es.escaped_extents[i];
+                if v.clip == kclip {
+                    mr = max(mr, v.right); mb = max(mb, v.bottom);
+                    es.ext_l = min(es.ext_l, v.left); es.ext_t = min(es.ext_t, v.top);
+                } else if b != es.root_box {
+                    es.escaped_extents[keep] = v;
+                    keep += 1;
+                }
+            }
+            es.escaped_extents.resize(keep);
         }
         for i in bf0..bf0 + bfn {
             let f = es.frags[i];
@@ -1923,7 +2025,6 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let w = pos.w;
     es.boxes[c].x = 0.0;
     es.boxes[c].y = 0.0;
-    let _cl = clip;
     let stx = es.stx;
     let sty = es.sty;
     es.stx = -1;
@@ -1970,13 +2071,22 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             mark_column_copies(es, c, es.b_ext[ext].copies, es.b_ext[ext].copies_n);
         }
     }
+    // An absolute descendant can skip one or more clipping ancestors.
+    // Send all four edges to its containing block's clip instead.
+    let escaped = kc != clip && !fixed;
+    let left = es.ext_l; let top = es.ext_t;
+    if escaped { es.ext_l = 1.0e9; es.ext_t = 1.0e9; }
     let mr, mb = place(es, c, nx, ny, kc, kc, kcb, alpha);
+    if escaped {
+        es.escaped_extents.push(ScrollExtent { clip: kc, left: es.ext_l, top: es.ext_t, right: mr, bottom: mb });
+        es.ext_l = left; es.ext_t = top;
+    }
     es.stx = stx;
     es.sty = sty;
     if fixed {
         if es.paginating { page_fixed(es, c); }
-        return 0.0, 0.0;
     }
+    if fixed || escaped { return -1.0e9, -1.0e9; }
     return mr, mb;
 }
 fn position_select(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, outer: Rect, ox: f64, oy: f64, acol: bool, arow: bool) -> Rect, bool, bool {
@@ -5805,6 +5915,15 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch));
                 return v_obj(o), true;
             }
+            if a1.n == 3.0 {
+                var b = es.nodes[n].box;
+                if b < 0 { return v_null(), true; }
+                b = offset_parent_box(es, b, -1);
+                while b >= 0 && (es.boxes[b].anon || es.boxes[b].node < 0) { b = offset_parent_box(es, b, -1); }
+                if b < 0 { return v_null(), true; }
+                return v_node(es, es.boxes[b].node), true;
+            }
+            if a1.n == 4.0 || a1.n == 5.0 { return view_geometry(es, n, node_of(es, a2), a1.n == 5.0), true; }
             let w, h, z, hidden = frame_metrics(es, n);
             let o = array_new(es);
             el_push(es, o, v_num(w));

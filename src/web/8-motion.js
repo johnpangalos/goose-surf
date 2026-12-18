@@ -1418,7 +1418,9 @@ const timingOf = (opts, old, set) => {
     else if (k === 'easing') v = keyEasing(v);
     else if (k === 'fill') { if (!FILLS.includes(v)) throw new TypeError(`The provided value '${v}' is not a valid enum value of type FillMode.`); }
     else if (k === 'direction') { if (!DIRECTIONS.includes(v)) throw new TypeError(`The provided value '${v}' is not a valid enum value of type PlaybackDirection.`); }
-    else {
+    else if ((k === 'delay' || k === 'endDelay') && v instanceof G.CSSUnitValue && v.unit === 'percent') {
+      v = CSSFACTORIES.percent(v.value);
+    } else {
       v = +v;
       if (!Number.isFinite(v) || (k === 'iterationStart' && v < 0)) throw new TypeError('Invalid ' + k);
     }
@@ -1433,12 +1435,28 @@ const setEffectTiming = (s, t) => {
   s.timing = t;
   s.ease = easing(t.easing);
   const progress = s.owner?.[MOTION].driven;
-  s.duration = t.duration === 'auto' || (progress && t.duration === Infinity) ? (progress && t.iterations ? 100 / t.iterations : 0) : t.duration;
+  const auto = t.duration === 'auto' || (progress && t.duration === Infinity);
+  // Keep the specified percentages for subsequent updates. The public
+  // delay fields report only the millisecond part of a relative delay.
+  const relStart = typeof t.delay === 'object', relEnd = typeof t.endDelay === 'object';
+  const start = relStart && progress ? t.delay.value : 0;
+  const end = relEnd && progress ? t.endDelay.value : 0;
+  const available = Math.max(0, 100 - start - end);
+  s.delay = relStart ? (auto ? start : 0) : t.delay;
+  s.endDelay = relEnd ? (auto ? end : 0) : t.endDelay;
+  // Infinite repeats cannot fit a finite progress timeline. CSS allows
+  // this combination and treats each iteration as having zero duration.
+  s.duration = progress && t.iterations === Infinity ? 0 :
+    auto ? (progress && t.iterations ? available / t.iterations : 0) : t.duration;
   s.active = s.duration && t.iterations ? s.duration * t.iterations : 0;
-  s.end = Math.max(0, t.delay + s.active + t.endDelay);
-  s.beforeEdge = Math.max(0, Math.min(t.delay, s.end));
-  s.afterEdge = Math.max(0, Math.min(t.delay + s.active, s.end));
+  s.end = Math.max(0, s.delay + s.active + s.endDelay);
+  s.progressEnd = progress && (relStart || relEnd) ? (auto ? s.end : s.end * available / 100) : s.end;
+  s.beforeEdge = Math.max(0, Math.min(s.delay, s.end));
+  s.afterEdge = Math.max(0, Math.min(s.delay + s.active, s.end));
 };
+const reportedTiming = t => ({
+  ...t, delay:typeof t.delay === 'number' ? t.delay : 0, endDelay:typeof t.endDelay === 'number' ? t.endDelay : 0,
+});
 class AnimationEffect {
   constructor() { if (new.target === AnimationEffect) illegal(); }
   get parent() { if (!this[MOTION]) illegal(); return this[MOTION].parent || null; }
@@ -1487,7 +1505,7 @@ class AnimationEffect {
   }
   getTiming() {
     if (this[MOTION].cssEase !== undefined) K.motionCheck();
-    return { ...this[MOTION].timing };
+    return reportedTiming(this[MOTION].timing);
   }
   updateTiming(o = {}) {
     const s = this[MOTION];
@@ -1525,12 +1543,12 @@ class AnimationEffect {
     const now = effectNow(s);
     const st = s.owner?.[MOTION];
     if (st?.driven) {
-      return { ...t, fill:t.fill === 'auto' ? 'none' : t.fill,
-        duration:publicTime(st, t.iterations ? d : 0), activeDuration:publicTime(st, s.active),
+      return { ...reportedTiming(t), fill:t.fill === 'auto' ? 'none' : t.fill,
+        startTime:publicTime(st, 0), duration:publicTime(st, t.iterations ? d : 0), activeDuration:publicTime(st, s.active),
         endTime:publicTime(st, s.end), localTime:publicTime(st, now.local),
         progress:now.progress, currentIteration:now.iteration };
     }
-    return { ...t, fill: t.fill === 'auto' ? 'none' : t.fill, duration: d, activeDuration: s.active, endTime: s.end, localTime: now.local, progress: now.progress, currentIteration: now.iteration };
+    return { ...reportedTiming(t), fill: t.fill === 'auto' ? 'none' : t.fill, duration: d, activeDuration: s.active, endTime: s.end, localTime: now.local, progress: now.progress, currentIteration: now.iteration };
   }
 }
 tag(AnimationEffect, 'AnimationEffect');
@@ -1555,6 +1573,13 @@ const keyComposite = (value, frame = true) => {
 };
 const keyOffset = v => {
   if (v == null) return null;
+  if ((typeof v === 'object' && 'rangeName' in v) ||
+      (typeof v === 'string' && /^\s*(?:cover|contain|entry-crossing|exit-crossing|entry|exit|scroll)\s+/.test(v))) {
+    let edge;
+    try { edge = rangeBoundary(v, false); } catch { throw new TypeError('Invalid keyframe offset'); }
+    if (!edge.name || edge.offset.unit !== 'percent') throw new TypeError('Expected a named percentage');
+    return edge;
+  }
   let value = v;
   if (typeof value !== 'number') {
     const text = str(value);
@@ -1622,6 +1647,12 @@ const readFrames = input => {
   }
   let last = -1;
   for (const f of frames) {
+    if (f.offset && typeof f.offset === 'object') {
+      frames.ranged = true;
+      f.at = null;
+      f.easing = keyEasing(f.easing);
+      continue;
+    }
     if (f.offset !== null) {
       if (f.offset < last) throw new TypeError('Offsets must be monotonically non-decreasing.');
       last = f.offset;
@@ -1629,7 +1660,7 @@ const readFrames = input => {
     f.at = f.offset;
     f.easing = keyEasing(f.easing);
   }
-  spaceOut(frames, 'at');
+  spaceOut(frames.ranged ? frames.filter(f => !f.offset?.name) : frames, 'at');
   return frames;
 };
 const frameText = (k, value) => {
@@ -1638,8 +1669,24 @@ const frameText = (k, value) => {
   if (!DECLS.declare(props, name, value, false, false)) return null;
   return DECLS.get(props, name);
 };
+// Range offsets are independent of the spacing of numeric keyframes.
+// Keep declaration order for getKeyframes, sorting only the sampled tracks.
+const resolveFrameOffsets = s => {
+  const st = s.owner?.[MOTION];
+  const r = st?.driven && timelineRange(st.timeline);
+  const a = r && boundaryPosition(r, st.rangeStart, false);
+  const b = r && boundaryPosition(r, st.rangeEnd, true);
+  for (const f of s.frames) {
+    if (!f.offset?.name) continue;
+    const at = r && b > a ? (boundaryPosition(r, f.offset, false) - a) / (b - a) : null;
+    if (at !== f.at) {
+      f.at = at;
+      s.tracks = null;
+    }
+  }
+};
 const publicFrame = f => {
-  const out = { offset: f.offset, computedOffset: f.at, easing: f.easing, composite: f.composite };
+  const out = { offset: f.offset?.name ? rangeValue(f.offset) : f.offset, computedOffset: f.at, easing: f.easing, composite: f.composite };
   for (const k of Object.keys(f.props)) {
     const text = frameText(k, f.props[k]);
     if (text !== null) out[frameIDL(k)] = text;
@@ -1662,12 +1709,23 @@ const effectNow = (state, inclusive = false) => {
   const backward = state.owner[MOTION].rate < 0;
   const beforeEdge = state.beforeEdge, afterEdge = state.afterEdge;
   const phase = local < beforeEdge || (backward && local === beforeEdge) ? 'before' : local > afterEdge || (!backward && local === afterEdge) ? 'after' : 'active';
+  // A progress timeline cannot scroll past its physical limits. Include
+  // an effect boundary coinciding with that limit, even with no fill.
+  const owner = state.owner[MOTION];
+  if (owner.driven && !inclusive && (local === beforeEdge || local === afterEdge)) {
+    const r = timelineRange(owner.timeline);
+    if (r) {
+      const limit = backward && r[4] !== undefined ? 0 : r[4] ?? r[2];
+      inclusive = (backward ? state.delay <= 0 : state.endDelay <= 0) && Math.abs(owner.rate) === 1 &&
+        r[0] === limit && Math.abs(boundaryPosition(r, owner.rangeEnd, true) - limit) < 1 / 64;
+    }
+  }
   const fill = inclusive && (local === beforeEdge || local === afterEdge) ? 'both' :
     t.fill === 'auto' ? 'none' : t.fill;
   let at = null;
-  if (phase === 'active') at = local - t.delay;
-  else if (phase === 'before') { if (fill === 'backwards' || fill === 'both') at = Math.max(local - t.delay, 0); }
-  else if (fill === 'forwards' || fill === 'both') at = Math.max(Math.min(local - t.delay, active), 0);
+  if (phase === 'active') at = local - state.delay;
+  else if (phase === 'before') { if (fill === 'backwards' || fill === 'both') at = Math.max(local - state.delay, 0); }
+  else if (fill === 'forwards' || fill === 'both') at = Math.max(Math.min(local - state.delay, active), 0);
   if (at === null) return { local, progress: null, iteration: null, phase };
   const overall = (d === 0 ? (phase === 'before' ? 0 : t.iterations) : at / d) + t.iterationStart;
   let simple = overall === Infinity ? t.iterationStart % 1 : overall % 1;
@@ -1742,6 +1800,7 @@ class KeyframeEffect extends AnimationEffect {
     if (this[MOTION].cssEase !== undefined) K.motionCheck();
     const state = this[MOTION];
     if (state.cssBody != null && state.target && frameRendered(state.target)) return computedKeyframes(state);
+    if (state.frames.ranged) resolveFrameOffsets(state);
     return state.frames.map(publicFrame);
   }
   setKeyframes(f) { need(1, arguments, "'setKeyframes' on 'KeyframeEffect'"); this[MOTION].frames = readFrames(f); this[MOTION].cssBody = null; this[MOTION].tracks = null; if (this[MOTION].owner) animChanged(this[MOTION].owner, this[MOTION].owner[MOTION]); }
@@ -2039,14 +2098,21 @@ const computedKeyframes = s => {
   const groups = [], properties = new Map(), owners = new Map();
   let custom = false;
   const base = keyEasing(s.cssEase);
+  if (s.frames.ranged) resolveFrameOffsets(s);
   let at;
   for (const f of s.frames) {
     if (at !== f.at) { at = f.at; owners.clear(); }
     const ease = keyEasing(f.easing);
-    let frame = groups.find(g => g.offset === at && g.easing === ease && g.composite === f.composite);
-    if (!frame) {
-      frame = { offset: at, computedOffset: at, easing: ease, composite: f.composite };
+    const range = f.offset?.name;
+    const match = groups.findIndex(g => g.easing === ease && g.composite === f.composite &&
+      (range ? g.offset?.rangeName === range && g.offset.offset.value === f.offset.percent : g.offset === at));
+    let frame;
+    if (match < 0) {
+      frame = { offset: range ? rangeValue(f.offset) : at, computedOffset: at, easing: ease, composite: f.composite };
       groups.push(frame);
+    } else {
+      frame = groups[match];
+      if (range) groups.push(groups.splice(match, 1)[0]);
     }
     const text = Object.keys(f.props).map(k => k + ':' + f.props[k]).join(';');
     if (!text) continue;
@@ -2056,14 +2122,16 @@ const computedKeyframes = s => {
       if (p.startsWith('--')) { custom = true; continue; }
       const key = frameIDL(p);
       if (!frameProperty(key)) continue;
-      const prev = owners.get(key);
-      if (prev && prev !== frame) delete prev[key];
-      owners.set(key, frame);
-      properties.set(key, p);
+      if (!range) {
+        const prev = owners.get(key);
+        if (prev && prev !== frame) delete prev[key];
+        owners.set(key, frame);
+      }
+      if (at !== null) properties.set(key, p);
       frame[key] = frameValue(s.target, p, value);
     }
   }
-  if (!properties.size && !custom) return [];
+  if (!properties.size && !custom && !s.frames.ranged) return [];
   for (const offset of [0, 1]) {
     const edges = groups.filter(f => f.offset === offset);
     let dest = edges.find(f => f.easing === base && (f.composite === 'auto' || f.composite === 'replace'));
@@ -2072,7 +2140,8 @@ const computedKeyframes = s => {
       groups.push(dest);
     }
     for (const [key, p] of properties) {
-      if (edges.some(f => f[key] !== undefined)) continue;
+      if (groups.some(f => f[key] !== undefined && f.computedOffset !== null &&
+          (offset ? f.computedOffset >= 1 : f.computedOffset <= 0))) continue;
       if (!dest) {
         dest = {offset, computedOffset:offset, easing:base, composite:'replace'};
         groups.push(dest);
@@ -2080,9 +2149,13 @@ const computedKeyframes = s => {
       dest[key] = frameValue(s.target, p, underlyingValue(s, p));
     }
   }
-  return groups.sort((a,b) => a.offset - b.offset);
+  if (!s.frames.ranged) return groups.sort((a,b) => a.offset - b.offset);
+  for (const f of groups) if (f.computedOffset === null) f.computedOffset = NaN;
+  return groups.sort((a,b) =>
+    (!!a.offset?.rangeName - !!b.offset?.rangeName) || a.computedOffset - b.computedOffset);
 };
 const tracksOf = s => {
+  if (s.frames.ranged) resolveFrameOffsets(s);
   if (s.tracks && (s.tracks.tree === undefined || s.tracks.tree === $.version(true))) return s.tracks;
   // animate() can run before insertion. Resolve the declarations when
   // the target first has a style, so a detached sample cannot cache an
@@ -2090,7 +2163,8 @@ const tracksOf = s => {
   if (!$.connected(s.target)) return [];
   const tracks = new Map();
   let tree = false, local = !!s.pseudo;
-  for (const f of s.frames) {
+  const frames = s.frames.ranged ? s.frames.filter(f => f.at !== null).sort((a,b) => a.at - b.at) : s.frames;
+  for (const f of frames) {
     const text = Object.keys(f.props).map(k => `${keyName(k)}:${f.props[k]}`).join(';');
     if (!text) continue;
     if (treeFunction.test(text)) tree = true;
@@ -2285,7 +2359,8 @@ const viewSource = (subject, axis) => {
   const doc = docOf(subject);
   let e = subject;
   while (e) {
-    e = (K.shadows && slotOf(e)) || $.parent(e);
+    const position = $.style(e, 'position');
+    e = position === 'absolute' || position === 'fixed' ? $.metrics(e, 3) : (K.shadows && slotOf(e)) || $.parent(e);
     if (!e || $.kind(e) === 9) break;
     if ($.kind(e) === 11) e = $.hostOf(e);
     if (!e) break;
@@ -2304,13 +2379,17 @@ const timelineElement = el => {
   return el ?? null;
 };
 const viewInsets = input => {
-  const values = typeof input === 'string' ? input.trim().split(/\s+/) : Array.isArray(input) ? input : [input];
+  const values = typeof input === 'string' ? CSSP.splitTop(input.trim()) : Array.isArray(input) ? input : [input];
   if (values.length < 1 || values.length > 2) throw new TypeError('Invalid view inset');
   return values.map(v => {
     if (v === 'auto') return null;
     if (typeof v === 'string') {
       const match = /^([-+]?(?:\d*\.)?\d+)(px|%)$/.exec(v);
       if (match) return [+match[1], match[2] === '%'];
+      if (/^(?:calc|min|max|clamp)\(/.test(v)) {
+        const {px, percent} = rangeBoundary(v, false);
+        return [percent, true, px];
+      }
     } else if (v?.to) {
       if (v.unit === 'percent') return [v.value, true];
       return [v.to('px').value, false];
@@ -2331,39 +2410,53 @@ const timelineRange = line => {
   return s.range;
 };
 const measureTimeline = line => {
-  const {subject, insets, axis:requested, source} = line[MOTION];
-  const [el, axis] = insets ? viewSource(subject, requested) || [] : [source, requested];
+  const {subject, insets, axis:requested, source, nearest} = line[MOTION];
+  const [el, axis] = insets || nearest ? viewSource(subject || nearest, requested) || [] : [source, requested];
   if (!el || !$.connected(el) || !scrollContainer(el, axis)) return null;
   const x = horizontalAxis(el, axis);
   const m = $.metrics(el), zoom = $.zoom(el);
-  const size = m[x ? 0 : 1] / zoom;
+  let size = m[x ? 0 : 1] / zoom;
   const pos = Math.abs(m[x ? 7 : 6]) / zoom;
   const max = m[x ? 4 : 5] / zoom - size;
   if (!subject) return max > 0 ? [pos, 0, max] : null;
   const mode = $.style(el, 'writing-mode');
   const rtl = $.style(el, 'direction') === 'rtl';
   const reversed = x ? (mode === 'horizontal-tb' ? rtl : mode.endsWith('-rl')) : mode !== 'horizontal-tb' && (mode === 'sideways-lr') !== rtl;
-  const rect = $.rect(subject), root = el === docOf(el).scrollingElement;
-  const side = x ? 0 : 1, extent = rect[side + 2];
-  const offset = rect[side] - (root ? 0 : $.rect(el)[side] + m[x ? 3 : 2] / zoom);
-  const start = pos + (reversed ? size - offset - extent : offset);
+  const root = el === docOf(el).scrollingElement;
+  // HTML layout supplies the untransformed location and the full travel
+  // of sticky boxes. SVG subjects are measured in viewport coordinates.
+  const geometry = $.ns(subject) === 0 && $.metrics(subject, x ? 4 : 5, root ? null : el);
+  let start, extent;
+  if (geometry) {
+    size -= geometry[2] / zoom;
+    extent = geometry[1] / zoom;
+    const offset = geometry[0] / zoom;
+    start = reversed ? size - offset - extent : offset;
+  } else {
+    const rect = $.rect(subject), side = x ? 0 : 1;
+    extent = rect[side + 2];
+    const offset = rect[side] - (root ? 0 : $.rect(el)[side] + m[x ? 3 : 2] / zoom);
+    start = pos + (reversed ? size - offset - extent : offset);
+  }
+  let style;
   const inset = i => {
     const v = insets[i % insets.length];
-    if (v) return v[1] ? v[0] * size / 100 : v[0];
+    if (v) return v[1] ? v[0] * size / 100 + (v[2] || 0) : v[0];
     const side = (i === 0) !== reversed ? (x ? 'left' : 'top') : (x ? 'right' : 'bottom');
-    const s = $.style(el, 'scroll-padding-' + side);
-    return (parseFloat(s) || 0) * (s.endsWith('%') ? size / 100 : 1);
+    return usedScrollPadding(style ??= COMPUTED.style(el, ''), side, size);
   };
-  return [pos, start - size + inset(1), start + extent - inset(0), extent, max];
+  const a = start - size + inset(1), b = start + extent - inset(0);
+  if (!geometry) return [pos, a, b, extent, max, a + extent, b - extent];
+  const shift = i => (reversed ? -geometry[6-i] : geometry[3+i]) / zoom;
+  return [pos, a + shift(0), b + shift(3), extent, max, a + extent + shift(1), b - extent + shift(2)];
 };
 // Named view ranges are intervals on the same axis as the scroller.
 // "contain" starts at the earlier of the two edge alignments even for
 // a subject larger than its scrollport.
 const timelineInterval = (r, name) => {
-  const [,a,b,extent,max] = r;
+  const [,a,b,extent,max,entry,exit] = r;
   if (name === 'scroll') return [0, max];
   if (!extent || !name || name === 'cover') return [a,b];
-  const entry = a + extent, exit = b - extent;
   const first = Math.min(entry, exit), last = Math.max(entry, exit);
   if (name === 'contain') return [first,last];
   if (name === 'entry') return [a,first];
@@ -2378,7 +2471,14 @@ const rangeBoundary = (input, end) => {
   if (typeof input === 'string') {
     const m = /^(?:(cover|contain|entry-crossing|exit-crossing|entry|exit|scroll)\b\s*)?([\s\S]*)$/.exec(input.trim());
     name = m[1] || '';
-    if (m[2]) offset = G.CSSNumericValue.parse(m[2]);
+    if (m[2]) {
+      // Evaluate CSS math before converting to the Typed OM sum. Only
+      // absolute lengths and percentages can resolve without a target.
+      const parts = CSSV.computing({unit:() => undefined}, () =>
+        CSSV.matchAll(CSSV.compile('<length-percentage>'), CSSV.tokenize(m[2])));
+      if (!parts) throw new TypeError('Expected animation range offset');
+      offset = G.CSSNumericValue.parse(CSSV.join(parts));
+    }
     else if (!name) throw new TypeError('Expected animation range');
   } else {
     name = input.rangeName ?? '';
@@ -2429,7 +2529,7 @@ class ScrollTimeline extends AnimationTimeline {
     hide(this, MOTION, {axis, source});
   }
   get axis() { return this[MOTION].axis; }
-  get source() { const s = this[MOTION]; return s.insets ? viewSource(s.subject, s.axis)?.[0] ?? null : s.source; }
+  get source() { const s = this[MOTION]; return s.insets || s.nearest ? viewSource(s.subject || s.nearest, s.axis)?.[0] ?? null : s.source; }
   get duration() { return CSSFACTORIES.percent(100); }
   get currentTime() {
     const p = timelinePercent(this);
@@ -2444,6 +2544,12 @@ class ViewTimeline extends ScrollTimeline {
     this[MOTION].subject = timelineElement(options?.subject);
   }
   get subject() { return this[MOTION].subject; }
+  getCurrentTime(name = 'cover') {
+    const r = timelineRange(this);
+    if (!r || r[2] <= r[1] || !/^(?:cover|contain|entry-crossing|exit-crossing|entry|exit|scroll)$/.test(name)) return null;
+    const [a,b] = timelineInterval(r, name);
+    return b > a ? CSSFACTORIES.percent(100 * (r[0] - a) / (b - a)) : null;
+  }
   get startOffset() { const r = timelineRange(this); return r && CSSFACTORIES.px(r[1]); }
   get endOffset() { const r = timelineRange(this); return r && CSSFACTORIES.px(r[2]); }
 }
@@ -2480,13 +2586,15 @@ const applyPendingRate = st => {
   st.rate = st.nextRate;
   st.nextRate = undefined;
 };
-const completePlayback = () => {
-  playbackQueued = false;
+const completePlayback = (onlyDriven = false) => {
+  if (!onlyDriven) playbackQueued = false;
   if (!waitingPlayback.size) return;
   for (const a of [...waitingPlayback]) {
-    const st = a[MOTION], clock = animClock(st);
+    const st = a[MOTION];
+    if (onlyDriven && !st.driven) continue;
+    const clock = animClock(st);
+    if (clock === null && st.pending && st.driven) continue;
     waitingPlayback.delete(a);
-    if (clock === null && st.pending && st.driven) { waitingPlayback.add(a); continue; }
     if (clock === null || !st.pending) continue;
     if (st.paused && st.driven) {
       if (st.hold === null) st.hold = (clock - (st.start ?? 0)) * st.rate;
@@ -2528,7 +2636,11 @@ const attachment = st => {
   return [(a - r[1]) / (r[2] - r[1]), (b - a) / (r[2] - r[1])];
 };
 const progressScale = st => (animEnd(st) || 100) / 100;
-const rangeScale = st => Math.max(0, attachment(st)?.[1] ?? 1);
+const rangeScale = st => {
+  const s = st.effect?.[MOTION];
+  const relative = s?.end && s.progressEnd !== undefined ? s.progressEnd / s.end : 1;
+  return Math.max(0, attachment(st)?.[1] ?? 1) * relative;
+};
 const publicTime = (st, n) => n === null || !st.driven ? n : CSSFACTORIES.percent(n / progressScale(st) * rangeScale(st));
 const toLocalTime = (st, v) => {
   if (!st.driven) return +v;
@@ -2539,7 +2651,12 @@ const animClock = st => {
   if (st.timeline === timeline) return motionNow();
   if (st.driven) {
     const pct = timelinePercent(st.timeline, st);
-    return pct === null ? null : pct * progressScale(st);
+    const s = st.effect?.[MOTION];
+    if (pct === null) return null;
+    if (s?.end && s.progressEnd !== s.end) {
+      return s.progressEnd ? pct * progressScale(st) * s.end / s.progressEnd : s.end;
+    }
+    return pct * progressScale(st);
   }
   return st.timeline?.currentTime ?? null;
 };
@@ -2625,9 +2742,9 @@ class Animation extends EventTarget {
   get id() { return this[MOTION].id; }
   set id(value) { this[MOTION].id = str(value); }
   get rangeStart() { return rangeValue(this[MOTION].rangeStart); }
-  set rangeStart(v) { changeRange(this, v, false); }
+  set rangeStart(v) { changeRange(this, v, false); this[MOTION].scriptRangeStart = true; }
   get rangeEnd() { return rangeValue(this[MOTION].rangeEnd); }
-  set rangeEnd(v) { changeRange(this, v, true); }
+  set rangeEnd(v) { changeRange(this, v, true); this[MOTION].scriptRangeEnd = true; }
   get trigger() { if (!this[MOTION]) illegal(); return this[MOTION].trigger || null; }
   set trigger(value) { if (!this[MOTION]) illegal(); this[MOTION].trigger = value ?? null; }
   get effect() { return this[MOTION].effect; }
@@ -2665,17 +2782,48 @@ class Animation extends EventTarget {
     }
     if (st.start !== null || st.hold !== null) animChanged(this, st);
   }
-  get timeline() { return this[MOTION].timeline; }
+  get timeline() {
+    const line = this[MOTION].timeline;
+    return line?.[MOTION]?.unresolved ? null : line;
+  }
   set timeline(t) {
     const st = this[MOTION];
     if (st.kind === 'css' && !moving) st.scriptTimeline = true;
     if (t === st.timeline) return;
-    if (!t) st.cancelTime = animNow(st);
     const wasDriven = st.driven;
+    const changingProgress = wasDriven || t instanceof ScrollTimeline;
+    const current = changingProgress || !t ? animNow(st) : null;
+    const previousEnd = animEnd(st);
+    if (!t) st.cancelTime = current;
     st.timeline = t;
     st.driven = t instanceof ScrollTimeline;
     composition = null;
     if (wasDriven !== st.driven && st.effect) setEffectTiming(st.effect[MOTION], st.effect[MOTION].timing);
+    if (changingProgress) {
+      // Preserve the fraction of the effect for a paused animation or
+      // when returning to elapsed time. Running progress animations
+      // align to the new scroll position on the next sample.
+      const nextEnd = animEnd(st);
+      const saved = current === null ? null : previousEnd && Number.isFinite(nextEnd)
+        ? current / previousEnd * nextEnd : 0;
+      if (st.driven && !st.paused && (st.start !== null || st.pending)) {
+        st.autoAlign = true;
+        st.start = null;
+        st.hold = saved;
+        requestPlayback(this);
+      } else if (current !== null) {
+        st.autoAlign = false;
+        st.hold = saved;
+        st.start = null;
+        if (!st.paused && t && st.rate && saved !== null) {
+          const clock = animClock(st);
+          if (clock !== null) {
+            st.start = clock - saved / st.rate;
+            st.hold = null;
+          }
+        }
+      }
+    }
     if (st.pending) requestPlayback(this);
     st.lastClock = NaN; st.dirty = true; dirtyEffects.add(this); lastNowClock = NaN;
     if (st.start !== null || st.hold !== null) animChanged(this, st);
@@ -3030,9 +3178,19 @@ const readKeyframes = body => {
         props[k] = v;
       }
     }
-    for (const s of m[1].split(',')) { const t = lc(s).trim(), at = t === 'from' ? 0 : t === 'to' ? 1 : parseFloat(t) / 100; if (at >= 0 && at <= 1) frames.push({ at, ease, composite, props }); }
+    for (const selector of m[1].split(',')) {
+      const t = lc(selector).trim();
+      const at = t === 'from' ? 0 : t === 'to' ? 1 : parseFloat(t) / 100;
+      if (at >= 0 && at <= 1) frames.push({ at, ease, composite, props });
+      else if (/^[a-z-]+\s/.test(t)) {
+        let offset;
+        try { offset = keyOffset(t); } catch { continue; }
+        if (offset?.name) frames.push({ at:null, offset, ease, composite, props });
+      }
+    }
   }
-  frames.sort((a, b) => a.at - b.at);
+  // Report named offsets after numeric selectors in declaration order.
+  frames.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
   if (body.length <= 8192) {
     if (kfCache.size >= 128) kfCache.clear();
     kfCache.set(body, frames);
@@ -3087,9 +3245,83 @@ const cssFrames = (body, ease) => {
   const parsedFrames = new Array(raw.length);
   for (let fi = 0; fi < raw.length; fi++) {
     const f = raw[fi];
-    parsedFrames[fi] = { offset: f.at, at: f.at, easing: f.ease && easing(f.ease) ? f.ease : baseEase, composite: f.composite || 'auto', props: f.props };
+    if (f.offset) parsedFrames.ranged = true;
+    parsedFrames[fi] = { offset: f.offset || f.at, at: f.at, easing: f.ease && easing(f.ease) ? f.ease : baseEase, composite: f.composite || 'auto', props: f.props };
   }
   return parsedFrames;
+};
+// A CSS animation can survive a class or font-size change while its
+// computed range changes. An explicit script assignment wins on that edge.
+const syncCssRange = (a, n, pseudo, index) => {
+  const st = a[MOTION];
+  for (const side of ['start','end']) {
+    const end = side === 'end';
+    if (end ? st.scriptRangeEnd : st.scriptRangeStart) continue;
+    const value = cyclic(motionList(COMPUTED.get(n, 'animation-range-' + side, pseudo || '')), index) || 'normal';
+    const key = end ? 'cssRangeEnd' : 'cssRangeStart';
+    if ((st[key] || 'normal') === value) continue;
+    st[key] = value;
+    try { changeRange(a, value, end); } catch { changeRange(a, 'normal', end); }
+  }
+};
+// A scope exposes matching timelines across sibling branches, except
+// under another scope for that name. Walk in reverse flat-tree order
+// because the last matching declaration supplies the timeline.
+const timelineScope = (el, name) => {
+  const value = COMPUTED.get(el, 'timeline-scope', '');
+  return value === 'all' || value !== 'none' && motionList(value).includes(name);
+};
+const timelineDeclaration = (el, name) => {
+  for (const kind of ['scroll-timeline','view-timeline']) {
+    const index = motionList(COMPUTED.get(el, kind + '-name', '')).lastIndexOf(name);
+    if (index >= 0) return {el, kind, index};
+  }
+  return null;
+};
+const scopedTimeline = (root, name) => {
+  const stack = [root];
+  while (stack.length) {
+    const n = stack.pop();
+    if (n === null) {
+      const match = timelineDeclaration(stack.pop(), name);
+      if (match) return match;
+      continue;
+    }
+    if (n !== root && timelineScope(n, name)) continue;
+    stack.push(n, null);
+    const shadow = K.shadows && $.shadow(n, false);
+    const nodes = K.shadows && isSlot(n) && isRoot($.root(n)) ? flattened(n) : $.kids(shadow || n, true);
+    for (const child of nodes) if ($.kind(child) === 1) stack.push(child);
+  }
+  return null;
+};
+const namedTimeline = (target, name, prior) => {
+  let found;
+  for (let n = target; n; n = flatUp(n)) {
+    if ($.kind(n) !== 1) continue;
+    found = timelineDeclaration(n, name);
+    if (found) break;
+    if (timelineScope(n, name)) { found = scopedTimeline(n, name); break; }
+  }
+  if (!found) {
+    // Preserve playback and the pending play task while a CSS name
+    // has no source. The public timeline is null during this interval.
+    if (prior?.[MOTION]?.unresolved) return prior;
+    const inactive = new ScrollTimeline({source:null});
+    inactive[MOTION].unresolved = true;
+    return inactive;
+  }
+  const {el, kind, index} = found;
+  const axis = cyclic(motionList(COMPUTED.get(el, kind + '-axis', '')), index) || 'block';
+  const view = kind === 'view-timeline';
+  const inset = view && cyclic(motionList(COMPUTED.get(el, kind + '-inset', '')), index) || 'auto';
+  if (prior instanceof ScrollTimeline && prior.axis === axis &&
+      (view ? prior.subject === el && prior[MOTION].cssInset === inset :
+        !(prior instanceof ViewTimeline) && prior.source === el)) return prior;
+  if (!view) return new ScrollTimeline({source:el, axis});
+  const result = new ViewTimeline({subject:el, axis, inset});
+  result[MOTION].cssInset = inset;
+  return result;
 };
 const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, key=name, index=0) => {
   const n = boxNode(box), pseudo = boxPseudo(box);
@@ -3106,35 +3338,31 @@ const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, ke
   const named = timelineMode?.startsWith('--');
   let line = timelineMode === 'none' ? null : timeline;
   if (named) {
-    line = null;
-    for (let source = n; source && !line; source = source.parentElement) {
-      for (const kind of ['scroll-timeline','view-timeline']) {
-        const i = motionList(COMPUTED.get(source, kind + '-name', '')).indexOf(timelineMode);
-        if (i < 0) continue;
-        const axis = cyclic(motionList(COMPUTED.get(source, kind + '-axis', '')), i) || 'block';
-        const view = kind === 'view-timeline';
-        const prior = had?.timeline;
-        if (prior instanceof ScrollTimeline && prior.axis === axis &&
-            (view ? prior.subject : prior.source) === source) line = prior;
-        else line = view ? new ViewTimeline({subject:source, axis}) : new ScrollTimeline({source, axis});
-        break;
-      }
-    }
+    line = namedTimeline(n, timelineMode, had?.[MOTION].timeline);
   } else if (fn) {
-    const tokens = fn[2].trim().split(/\s+/);
+    const tokens = CSSP.splitTop(fn[2].trim());
     const axis = tokens.find(k => ['x','y','block','inline'].includes(k)) || 'block';
     const nearest = fn[1] === 'scroll' && !tokens.includes('root') && !tokens.includes('self');
-    const [source, physical] = nearest ? viewSource(n, axis) || [] :
-      [tokens.includes('self') ? n : docOf(n).scrollingElement, axis];
-    if (had && had[MOTION].timelineMode === timelineMode && (!nearest || had.timeline?.source === source)) line = had.timeline;
-    else line = fn[1] === 'view' ? new ViewTimeline({subject:n, axis}) :
-      new ScrollTimeline({source:source || null, axis:physical || axis});
+    if (had && had[MOTION].timelineMode === timelineMode) line = had.timeline;
+    else if (fn[1] === 'view') {
+      const inset = tokens.filter(token => token !== axis).join(' ') || 'auto';
+      line = new ViewTimeline({subject:n, axis, inset});
+    } else {
+      const self = tokens.includes('self') || (nearest && pseudo && scrollContainer(n, axis));
+      line = new ScrollTimeline({source:self ? n : docOf(n).scrollingElement, axis});
+      // Changing overflow on an ancestor can replace the source even
+      // when the animated element's own computed style did not change.
+      if (nearest && !self) line[MOTION].nearest = n;
+    }
   }
   if (had) {
     // Preserve current time and script changes to unrelated properties.
     const st = had[MOTION], delta = {};
     const effect = st.effect && st.effect[MOTION];
     if (!st.scriptTimeline && st.timeline !== line) had.timeline = line;
+    if (fn || named || st.timelineMode) syncCssRange(had, n, pseudo, index);
+    st.timelineMode = fn || named ? timelineMode : null;
+    if (named) by.named = true;
     if (effect && effect.cssEase !== undefined && !effect.scriptComposite && effect.composite !== compositionMode) {
       effect.composite = compositionMode;
       effect.tracks = null;
@@ -3174,17 +3402,13 @@ const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, ke
   const a = new CSSAnimation(e, line), st = a[MOTION];
   if (fn || named) {
     st.timelineMode = timelineMode;
-    for (const side of ['start','end']) {
-      const value = cyclic(motionList(COMPUTED.get(n, 'animation-range-' + side, pseudo || '')), index);
-      if (value && value !== 'normal') {
-        try { changeRange(a, value, side === 'end'); } catch {}
-      }
-    }
+    syncCssRange(a, n, pseudo, index);
   }
   st.kind = 'css'; st.cssTiming = timing; st.name = name; st.css = paused; st.target = n; st.box = box;
   if (!by) { by = new Map(); by.group = st.seq; cssAnims.set(box,by); }
   st.group = by.group;
   st.index = index;
+  if (named) by.named = true;
   by.set(key,a);
   if (paused) {
     st.hold = 0; st.start = null; st.paused = true;
@@ -3392,7 +3616,7 @@ const endTransition = a => {
   becomeReady(a, true);
   const st = a[MOTION];
   if (st.phase !== 'after' && st.phase !== 'idle') {
-    const delay = st.effect ? st.effect[MOTION].timing.delay : 0;
+    const delay = st.effect?.[MOTION].delay ?? 0;
     queueMotion(a, 'transitioncancel', Math.max(0, Math.min(st.duration, (animNow(st) || 0) - delay)));
   }
   st.gone = true;
@@ -3449,11 +3673,12 @@ const passPhase = (a, n) => {
   const d = t.duration === 'auto' ? 0 : t.duration;
   if (!effect) n = { phase: animNow(st) === null ? 'idle' : 'after' };
   st.phase = n.phase;
+  const delay = effect?.delay ?? 0;
   if (st.kind === 'css') {
-    const say = (type, elapsed) => queueMotion(a, type, elapsed, t.delay);
+    const say = (type, elapsed) => queueMotion(a, type, elapsed, delay);
     const active = effect ? effect.active : 0;
-    const start = Math.max(0, Math.min(-t.delay, active));
-    const end = effect ? Math.max(0, Math.min(effect.end - t.delay, active)) : 0;
+    const start = Math.max(0, Math.min(-delay, active));
+    const end = effect ? Math.max(0, Math.min(effect.end - delay, active)) : 0;
     const early = was === 'idle' || was === 'before';
     if (early && (n.phase === 'active' || n.phase === 'after')) say('animationstart', start);
     if (was === 'after' && (n.phase === 'active' || n.phase === 'before')) say('animationstart', end);
@@ -3465,7 +3690,7 @@ const passPhase = (a, n) => {
     if (n.phase === 'after' && was !== 'after') say('animationend', end);
     if (n.phase === 'before' && !early) say('animationend', start);
     if (n.phase === 'idle' && was !== 'idle' && was !== 'after') {
-      say('animationcancel', Math.max(0, Math.min(active, (st.cancelTime || 0) - t.delay)));
+      say('animationcancel', Math.max(0, Math.min(active, (st.cancelTime || 0) - delay)));
     }
   } else {
     const say = (type, elapsed) => queueMotion(a, type, elapsed, t.delay);
@@ -3715,6 +3940,17 @@ K.motion = fresh => {
       const treeChanged = treeVer !== lastTreeVer || G.document !== lastMotionDoc;
       lastTreeVer = treeVer;
       lastMotionDoc = G.document;
+      // A source or scope can change independently of the animation's
+      // own element, including a change to a sibling's class.
+      for (const [box, by] of cssAnims) {
+        if (!by.named) continue;
+        for (const a of by.values()) {
+          const st = a[MOTION];
+          if (st.scriptTimeline || !st.timelineMode?.startsWith('--')) continue;
+          const line = namedTimeline(boxNode(box), st.timelineMode, st.timeline);
+          if (line !== st.timeline) a.timeline = line;
+        }
+      }
       let skipCssAnims = false;
       if (!f3.length && !treeChanged && f0.length === cssAnims.size) {
         skipCssAnims = true;
@@ -3783,6 +4019,9 @@ K.motion = fresh => {
         startTransition(el, prop, f1[i + 2], f1[i + 3], lastProps, changed);
       }
     }
+    // A style change can attach an animation during this very frame.
+    // Sample its clock before rAF even if the playback timer has yet to run.
+    if (samplingScroll && waitingPlayback.size) completePlayback(true);
     // Wake, rAF, synchronous layout and settlement can all observe the same
     // instant. A seek invalidates checked even without a DOM mutation.
     if (pendingEffects.size || painted.size || fireSoon.length) {

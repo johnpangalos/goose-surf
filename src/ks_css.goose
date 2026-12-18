@@ -6261,16 +6261,21 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
         es.css_moving.push(key);
         var at = dict_or(es.anim_slot, key, -1);
         var other = at < 0;
-        if other { at = es.anim_base.len; es.anim_base.resize(at + 10, CVal {}); es.anim_slot.insert(key, at); }
-        // The last two longhands live in the token cascade.
-        for i in 10 {
+        if other { at = es.anim_base.len; es.anim_base.resize(at + 13, CVal {}); es.anim_slot.insert(key, at); }
+        // Composition, timeline and attachment ranges live in the token
+        // cascade. Relative range lengths also depend on the target font.
+        for i in 13 {
             let a = es.anim_base[at + i];
             var b = CVal {};
             if i < 8 { b = sv(es, st, MOTION_PROPS[i]); }
-            else if es.styles[st].vars >= 0 {
+            else if i == 12 {
+                if es.anim_base[at + 10].k == CV_STR || es.anim_base[at + 11].k == CV_STR { b = sv(es, st, X_FONT_SIZE); }
+            } else if es.styles[st].vars >= 0 {
                 var name: i64 = 0;
                 if i == 8 { name = atom(es, "animation-composition"); }
-                else { name = atom(es, "animation-timeline"); }
+                else if i == 9 { name = atom(es, "animation-timeline"); }
+                else if i == 10 { name = atom(es, "animation-range-start"); }
+                else { name = atom(es, "animation-range-end"); }
                 b = style_kept_value(es, st, name);
             }
             if !(a.k == b.k && a.a == b.a && (a.s == b.s || a.k == CV_STR && str_eq(es, a.s, b.s))) { other = true; }
