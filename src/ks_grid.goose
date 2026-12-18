@@ -2502,7 +2502,24 @@ fn lane_breaks(es: Es&, box: i64, top: f64, height: f64, keep: f64, row: bool, a
 }
 fn lane_expand(es: Es&, b: i64, top: f64, height: f64, keep: f64) -> f64 {
     let box = lane_content(es, b);
-    let growth = lane_breaks(es, box, top, height, keep, false, true);
+    let q = es.boxes[box];
+    var growth = 0.0;
+    if q.ifc {
+        for i in lb_ln(es, q)..lb_ln(es, q) + lb_ln_n(es, q) {
+            let line = es.col_lines[i];
+            let start = top + line.y0 + growth;
+            let edge = (floor(start / height) + 1.0) * height;
+            if start + line.y1 - line.y0 > edge + 0.01 && start > edge - height + 0.01 {
+                growth += edge - start;
+            }
+            if growth > 0.0 {
+                shift_column_line(es, line, 0.0, growth);
+                es.col_lines[i].y0 += growth;
+                es.col_lines[i].y1 += growth;
+                if line.baseline >= 0.0 { es.col_lines[i].baseline += growth; }
+            }
+        }
+    } else { growth = lane_breaks(es, box, top, height, keep, false, true); }
     es.boxes[box].h += growth;
     if box != b { es.boxes[b].h += growth; }
     return es.boxes[box].h;
@@ -2692,24 +2709,7 @@ fn expand_grid_rows(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 
         es.boxes[b].y += added;
         let q = es.boxes[b];
         if grow[r] {
-            var growth = 0.0;
-            if q.ifc {
-                for i in lb_ln(es, q)..lb_ln(es, q) + lb_ln_n(es, q) {
-                    let line = es.col_lines[i];
-                    let start = q.y + line.y0 + growth;
-                    let edge = (floor(start / height) + 1.0) * height;
-                    if start + line.y1 - line.y0 > edge + 0.01 && start > edge - height + 0.01 {
-                        growth += edge - start;
-                    }
-                    if growth > 0.0 {
-                        shift_column_line(es, line, 0.0, growth);
-                        es.col_lines[i].y0 += growth;
-                        es.col_lines[i].y1 += growth;
-                        if line.baseline >= 0.0 { es.col_lines[i].baseline += growth; }
-                    }
-                }
-                es.boxes[b].h += growth;
-            } else { growth = lane_expand(es, b, q.y, height, 0.0) - q.h; }
+            let growth = lane_expand(es, b, q.y, height, 0.0) - q.h;
             es.gt[rt + r].base += growth;
             added += growth;
             expanded += growth;
@@ -2717,7 +2717,7 @@ fn expand_grid_rows(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 
     }
     return added;
 }
-fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
+fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64, gap: f64) -> f64 {
     var adjacent: i64[>..] = [];
     var plan: LaneBreak[>..] = [];
     adjacent.resize(s.nc, -1);
@@ -2733,7 +2733,7 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
         let q = es.boxes[g.box];
         if q.kind != BX_BLOCK || q.anon || q.out != 0 || lb_mt(es, q) < 0.0 ||
             lb_mb(es, q) != 0.0 || g.c < 0 || g.c + g.cs > s.nc ||
-            q.first >= 0 && !lane_blocks(es, lane_content(es, g.box)) { return -1.0; }
+            q.first >= 0 && !(q.ifc && lb_ln_n(es, q) >= 2) && !lane_blocks(es, lane_content(es, g.box)) { return -1.0; }
         var k = order.len;
         order.push(i);
         if s.dense {
@@ -2750,7 +2750,7 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
         var natural = 0.0;
         for j in g.c..g.c + g.cs { natural = max(natural, ends[j]); }
         if abs_f(q.y - natural - lb_mt(es, q)) > 0.01 { return -1.0; }
-        for j in g.c..g.c + g.cs { ends[j] = q.y + q.h; }
+        for j in g.c..g.c + g.cs { ends[j] = q.y + q.h + gap; }
     }
     // Walk backwards so a chain of avoided boundaries reserves the
     // whole run. Forced breaks take precedence over avoidance.
@@ -2767,7 +2767,7 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
                 let following = es.boxes[es.gi[k].box];
                 if force_after { plan[k - s.gm].force = true; }
                 if !plan[k - s.gm].force && (avoid_after || column_avoid(es, following.st, "break-before", "-webkit-column-break-before")) {
-                    keep = max(keep, lb_mt(es, following) + following.h + plan[k - s.gm].keep);
+                    keep = max(keep, gap + lb_mt(es, following) + following.h + plan[k - s.gm].keep);
                 }
             }
             adjacent[j] = i;
@@ -2797,17 +2797,21 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
         let carry = first >= 0 && column_monolith(es, first) && es.boxes[first].h <= height &&
             top + es.boxes[first].h > edge;
         let move = carry || !inside && run <= height && item.keep > 0.0 && top + run > edge ||
-            whole && q.h <= height && top + q.h > edge;
+            whole && top + q.h > edge;
         if base > edge - height + 0.01 {
             if item.force { top = edge + lb_mt(es, q); }
             else if move { top = edge; }
         }
         es.boxes[g.box].y = top;
-        let size = if expand { lane_expand(es, g.box, top, height, item.keep) } else { q.h };
+        let full = if expand { lane_expand(es, g.box, top, height, item.keep) } else { q.h };
+        let size = if full > q.h { max(q.h, clamp_h(es, g.box, full, -1.0)) } else { full };
+        es.boxes[g.box].h = size;
         // Overflow has its own continuation. Keep it separate from
         // the advance of later items in these lanes.
         if q.ext >= 0 { es.b_ext[q.ext].col_end = 0.0; }
-        if q.first >= 0 && !expand && !whole && !clips_content(es, g.box) {
+        if full > size && !clips_content(es, g.box) {
+            es.b_ext[bx_ext_at(es, g.box)].col_end = (full - 0.03) as f32;
+        } else if q.first >= 0 && !expand && !whole && !clips_content(es, g.box) {
             var end = 0.0;
             var c = q.first;
             while c >= 0 {
@@ -2817,8 +2821,12 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
             }
             if end > size { es.b_ext[bx_ext_at(es, g.box)].col_end = (end - 0.03) as f32; }
         }
-        for j in g.c..g.c + g.cs { ends[j] = top + size; }
-        extent = max(extent, top + size);
+        // The row gap belongs to this fragment. It cannot indent the
+        // first item after a column break or extend the last lane.
+        let end = top + size;
+        let next = if gap > 0.0 { min(end + gap, ceil(end / height) * height) } else { end };
+        for j in g.c..g.c + g.cs { ends[j] = next; }
+        extent = max(extent, end);
     }
     return extent - inset;
 }
@@ -3146,7 +3154,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     if stack_y && es.lane_h > 0.0 && b == es.lane_root && bx_mt(es, b) == 0.0 &&
         py < es.lane_h && !vertical_context(es, b) &&
         !column_monolith(es, b) && !clips_content(es, b) {
-        let extent = lane_fragments(es, s, ge, es.lane_h, py);
+        let extent = lane_fragments(es, s, ge, es.lane_h, py, rgap);
         if extent >= 0.0 { planned = true; total = extent; }
     }
     if s.fill_y { lane_baselines(es, b, s, ge, py, if room >= 0.0 { room } else { total }); }
