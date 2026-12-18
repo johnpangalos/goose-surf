@@ -2069,16 +2069,30 @@ fn fill_path(es: Es&, from: i64, color: i64, x: f64, y: f64, size: f64) {
     } }
     es.cv_cov.resize(base);
 }
+// Keep the inline coordinate increasing. Rotate only the final ink
+// into physical pixels. A positive turn is clockwise and a negative
+// turn is counterclockwise (sideways-lr).
+fn deco_start(f: const Frag&, turn: i64) -> f64 {
+    if turn < 0 { return -f.y - f.h; }
+    return if turn > 0 { f.y } else { f.x };
+}
+fn deco_span(f: const Frag&, turn: i64) -> f64 {
+    return if turn != 0 { f.h } else { f.w };
+}
+fn deco_device(es: const Es&, x: f64, turn: i64) -> f64 {
+    if turn < 0 { return -dev_y(es, -x); }
+    return if turn > 0 { dev_y(es, x) } else { dev_x(es, x) };
+}
 // Lines under, over (or, when `through`, through) a text fragment, from the
 // ancestors that decorate it.
-fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
+fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0) {
     let f = visible_fragment(es, fi);
     // the words of a line are done as one, with the first
-    if fi > 0 && frag_goes_on(es, fi - 1) { return; }
+    if fi > 0 && frag_goes_on(es, fi - 1, turn) { return; }
     var last = fi;
-    while last + 1 < es.frags.len && frag_goes_on(es, last) { last += 1; }
+    while last + 1 < es.frags.len && frag_goes_on(es, last, turn) { last += 1; }
     let tail = visible_fragment(es, last);
-    let wide = tail.x + tail.w - f.x;
+    let wide = deco_start(tail, turn) + deco_span(tail, turn) - deco_start(f, turn);
     var p = f.box;
     var first = true;
     var was: i64 = -1;
@@ -2086,9 +2100,9 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
     while p >= 0 {
         let q = es.boxes[p];
         if line_style < 0 && !q.anon && q.kind != BX_INLINE && q.kind != BX_TEXT { line_style = q.st; }
-        if q.st >= 0 && q.st != was && (first || !q.anon || split_inline_owner(es, p) >= 0) {
+        if q.st >= 0 && q.st != was && s_kw(es, q.st, X_DISPLAY) != W_CONTENTS && (first || !q.anon || split_inline_owner(es, p) >= 0) {
             was = q.st;
-            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p, line_style);
+            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p, line_style, turn);
         }
         if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
@@ -2104,6 +2118,12 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
     while i >= 0 && i < es.frags.len {
         let f = es.frags[i];
         if f.k == 1 {
+            // Intrinsic sizing can leave an earlier set of fragments
+            // in the arena. Only the final line range owns decoration edges.
+            if es.boxes[f.box].kind == BX_TEXT {
+                let root = ifc_root(es, f.box);
+                if root >= 0 && (i < es.boxes[root].f0 || i >= es.boxes[root].f0 + es.boxes[root].fn_) { return -1; }
+            }
             var b: i64 = f.box;
             while b >= 0 {
                 if b == owner { return i; }
@@ -2118,7 +2138,7 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
     }
     return -1;
 }
-fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64) -> f64, f64 {
+fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i64) -> f64, f64 {
     if es.styles[st].vars < 0 { return 0.0, 0.0; }
     let prop = atom(es, "text-decoration-inset");
     let v = style_kept_value(es, st, prop);
@@ -2128,9 +2148,9 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64) -> f64, 
     while es.boxes[owner].parent >= 0 && es.boxes[es.boxes[owner].parent].st == st {
         owner = es.boxes[owner].parent;
     }
-    let sep = atom(es, "box-decoration-break");
-    let split = style_kept_value(es, st, sep);
-    let clone = split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
+    let split, _at = style_kept(es, es.cvars[..], es.styles[..], st,
+        [atom(es, "box-decoration-break"), atom(es, "-webkit-box-decoration-break")], false, false);
+    let clone = split >= 0 && es.cvars[split].val >= 0 && str_eq_ascii(es, es.cvars[split].val, "clone");
     let first = es.frags[fi];
     let prev = deco_neighbour(es, fi, -1, owner);
     let next = deco_neighbour(es, last, 1, owner);
@@ -2175,9 +2195,9 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64) -> f64, 
         var span = wide;
         if t1.t == VT_FUNC || t2.t == VT_FUNC || t1.s == U_PCT || t2.s == U_PCT {
             var i = prev;
-            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += es.frags[i].w; i = deco_neighbour(es, i, -1, owner); }
+            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, -1, owner); }
             i = next;
-            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += es.frags[i].w; i = deco_neighbour(es, i, 1, owner); }
+            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, 1, owner); }
         }
         let old = es.cx_st;
         let old_zoom = es.cx_zoom;
@@ -2194,7 +2214,7 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64) -> f64, 
     if !right { z = 0.0; }
     return a, z;
 }
-fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1) {
+fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1, turn: i64 = 0) {
     let f = visible_fragment(es, fi);
     let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
     var want = lines & 3;
@@ -2206,32 +2226,69 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         let metrics = if line_style >= 0 { line_style } else { st };
         let size = s_fs(es, metrics) * es.p_s;
         let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, size, max(1.0, size / 10.0), true);
-        let base = r0(dev_y(es, es.boxes[f.box].ay + f.base));
+        // A propagated underline stays on the decorating baseline even
+        // when an inline descendant raises or lowers its own text.
+        var shift = 0.0;
+        var b = f.box;
+        while owner >= 0 && b >= 0 && b != owner {
+            let q = es.boxes[b];
+            if q.kind == BX_INLINE { shift += inl_shift(es, b); }
+            else if q.kind != BX_TEXT && !q.anon { break; }
+            b = q.parent;
+        }
+        let base = if turn == 0 { r0(dev_y(es, es.boxes[f.box].ay + f.base - shift)) }
+            else { -turn as f64 * r0(dev_x(es, es.boxes[f.box].ax + f.base + turn as f64 * shift)) };
         let face = style_face(es, metrics);
         let asc = face_asc(es, face, s_fs(es, metrics)) * es.p_s;
-        var c = s_color(es, st, X_TEXT_DECORATION_COLOR);
-        if c == 0 { c = s_color_own(es, st); }
+        let c = s_color(es, st, X_TEXT_DECORATION_COLOR);
+        if (c & 255) == 0 { return; }
         let style = s_kw(es, st, X_TEXT_DECORATION_STYLE);
-        let l, r = deco_insets(es, st, owner, fi, last, hi - lo);
-        let x0 = dev_x(es, x + lo + l);
-        let x1 = dev_x(es, x + hi - r);
+        let l, r = deco_insets(es, st, owner, fi, last, hi - lo, turn);
+        let x0 = deco_device(es, x + lo + l, turn);
+        let x1 = deco_device(es, x + hi - r, turn);
         if x1 <= x0 { return; }
+        let wm = s_kw(es, es.boxes[f.box].st, X_WRITING_MODE);
+        let central = turn != 0 && text_orientation(es, es.boxes[f.box].st) >= 0 && (wm == W_VERTICAL_RL || wm == W_VERTICAL_LR);
+        var right = false;
+        var center = base;
+        if central {
+            let desc = face_desc(es, face, s_fs(es, metrics)) * es.p_s;
+            center -= floor((asc - desc) * 0.5);
+            let pos, _style = kept_of(es, st, "text-underline-position", "", "", true);
+            if pos >= 0 && has_word(es, pos, "right") { right = true; }
+            else if pos < 0 || !has_word(es, pos, "left") {
+                let lang = element_lang(es, es.styles[st].node);
+                right = lang >= 0 && (lang_matches(es, lang, atom(es, "ja")) || lang_matches(es, lang, atom(es, "ko")) || lang_matches(es, lang, atom(es, "mn")));
+            }
+        }
+        let edge = floor(size / 2.0) + 1.0;
         if (want & 1) != 0 {
-            let y = base + deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, max(1.0, ceil_f(th / 2.0)), false);
+            let auto = if central { 0.0 } else { max(1.0, ceil_f(th / 2.0)) };
+            let offset = deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, auto, false);
+            let y = if right { center - edge - offset - th } else if central { center + edge + offset } else { base + offset };
             es.gaps.clear();
-            if s_kw(es, st, X_TEXT_DECORATION_SKIP_INK) != W_NONE { for k in fi..(last + 1) { let g = visible_fragment(es, k); ink_gaps(es, g, x + g.x - f.x, y - base, y - base + th, min(th, 13.0)); } }
-            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, 1.0);
+            if s_kw(es, st, X_TEXT_DECORATION_SKIP_INK) != W_NONE {
+                let top = y - base - shift * es.p_s;
+                for k in fi..(last + 1) {
+                    let g = visible_fragment(es, k);
+                    ink_gaps(es, g, x + deco_start(g, turn) - deco_start(f, turn), top, top + th, min(th, 13.0), turn);
+                }
+            }
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { -1.0 } else { 1.0 }, turn);
         }
         es.gaps.clear();
-        if (want & 2) != 0 { draw_deco(es, style, x0, x1, floor(base - asc - max(1.0, floor(th)) + 0.5), th, c, -1.0); }
-        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor(base - asc + 2.0 * asc / 3.0 - th / 2.0 + 0.5), th, c, 0.0); }
+        if (want & 2) != 0 {
+            let y = if right { center + edge } else if central { center - edge - th } else { base - asc - max(1.0, floor(th)) };
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { 1.0 } else { -1.0 }, turn);
+        }
+        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor((if central { center } else { base - asc / 3.0 }) - th / 2.0 + 0.5), th, c, 0.0, turn); }
     }
 }
 // Is the fragment after fi more of the same text on its line?
-fn frag_goes_on(es: const Es&, fi: i64) -> bool {
+fn frag_goes_on(es: const Es&, fi: i64, turn: i64) -> bool {
     let a = es.frags[fi];
     let b = es.frags[fi + 1];
-    return a.k == 1 && b.k == 1 && a.cut < 0 && b.cut < 0 && a.box == b.box && a.base == b.base && abs_f(a.x + a.w - b.x) < 0.01;
+    return a.k == 1 && b.k == 1 && a.cut < 0 && b.cut < 0 && a.box == b.box && a.base == b.base && abs_f(deco_start(a, turn) + deco_span(a, turn) - deco_start(b, turn)) < 0.01;
 }
 // A length of a decoration in pixels of the device.
 fn deco_length(es: Es&, st: i64, p: i64, size: f64, other: f64, least: bool) -> f64 {
@@ -2244,7 +2301,7 @@ fn deco_length(es: Es&, st: i64, p: i64, size: f64, other: f64, least: bool) -> 
 }
 // Where the letters of a fragment cross the band from y0 to y1 under their
 // baseline, with some room: pairs on es.gaps, in the device's pixels.
-fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64) {
+fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64, turn: i64) {
     let st = es.boxes[f.box].st;
     let face = style_face(es, st);
     let fs = s_fs(es, st);
@@ -2259,7 +2316,7 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64) {
         if prev >= 0 && pf == shown { pen += pair_px(es, shown, prev, g, fs); }
         prev = g;
         pf = shown;
-        let dx = dev_x(es, pen);
+        let dx = deco_device(es, pen, turn);
         pen += adv_px(es, shown, g, c, fs) + sp;
         if g == 0 || (c == 32 || c == 0xA0) && shown < BUILTIN_FACES || is_unseen(c) { continue; }
         let k = fs * es.p_s / es.faces[shown].upem;
@@ -2283,20 +2340,25 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64) {
     es.segs.clear();
 }
 // One line of a decoration, without the parts in es.gaps.
-fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64) {
+fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64, turn: i64) {
     var from = x0;
     var i: i64 = 0;
     loop {
         var to = x1;
         var next = x1;
         if i + 1 < es.gaps.len { to = min(x1, es.gaps[i]); next = min(x1, es.gaps[i + 1]); }
-        if to > from { deco_part(es, style, x0, x1, from, to, y, th, c, side); }
+        if to > from { deco_part(es, style, x0, x1, from, to, y, th, c, side, turn); }
         from = max(from, next);
         if i + 1 >= es.gaps.len || from >= x1 { return; }
         i += 2;
     }
 }
-fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, th: f64, c: i64, side: f64) {
+fn deco_shape(es: Es&, s: const Shape&, c: i64, turn: i64) {
+    if turn == 0 { fill_shape(es, s, c, 1.0); }
+    else if turn > 0 { let rotated = Shape { x0: -s.y1, y0: s.x0, x1: -s.y0, y1: s.x1 }; fill_shape(es, rotated, c, 1.0); }
+    else { let rotated = Shape { x0: s.y0, y0: -s.x1, x1: s.y1, y1: -s.x0 }; fill_shape(es, rotated, c, 1.0); }
+}
+fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, th: f64, c: i64, side: f64, turn: i64) {
     let t = max(1.0, floor(th));
     if style == W_DOTTED || style == W_DASHED {
         var on = t;
@@ -2314,8 +2376,13 @@ fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, 
             let a = max(p, from);
             let z = min(p + on, to);
             if z > a {
-                if style == W_DOTTED && t > 3.0 { fill_circle(es, p + t / 2.0, y + t / 2.0, t / 2.0, c, 1.0); }
-                else { let s = Shape { x0: a, y0: y, x1: z, y1: y + t }; fill_shape(es, s, c, 1.0); }
+                if style == W_DOTTED && t > 3.0 {
+                    let u = p + t / 2.0;
+                    let v = y + t / 2.0;
+                    if turn == 0 { fill_circle(es, u, v, t / 2.0, c, 1.0); }
+                    else { fill_circle(es, -turn as f64 * v, turn as f64 * u, t / 2.0, c, 1.0); }
+                }
+                else { let s = Shape { x0: a, y0: y, x1: z, y1: y + t }; deco_shape(es, s, c, turn); }
             }
             p += on + max(off, 0.5);
         }
@@ -2339,18 +2406,18 @@ fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, 
             let sy = 3.0 * reach * (1.0 - 6.0 * m + 6.0 * m * m);
             let half = w / 2.0 * sqrt(1.0 + (sy / max(sx, 0.1)) * (sy / max(sx, 0.1)));
             let s = Shape { x0: max(px, from), y0: mid + dy - half, x1: min(px + 1.0, to), y1: mid + dy + half };
-            fill_shape(es, s, c, 1.0);
+            deco_shape(es, s, c, turn);
             px += 1.0;
         }
         return;
     }
     let s = Shape { x0: from, y0: y, x1: to, y1: y + t };
-    fill_shape(es, s, c, 1.0);
+    deco_shape(es, s, c, turn);
     if style == W_DOUBLE {
         var d = floor(th + 1.0);
         if side < 0.0 { d = 0.0 - d; }
         let s2 = Shape { x0: from, y0: y + d, x1: to, y1: y + d + t };
-        fill_shape(es, s2, c, 1.0);
+        deco_shape(es, s2, c, turn);
     }
 }
 // The shadows of a text fragment.
@@ -2505,7 +2572,12 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         let text_col = if f.st >= 0 { first_line_color(es, f.box, f.st) } else { s_color_own(es, text_st) };
         if q.vertical_stack {
             draw_text_shadows(es, f, q.ax + f.base, y);
+            let up = s_kw(es, text_st, X_WRITING_MODE) == W_SIDEWAYS_LR;
+            let turn = if up { -1 } else { 1 };
+            let pen = if up { -y - f.h } else { y };
+            draw_lines(es, d.f, pen, false, turn);
             draw_oriented_run(es, text_st, f, q.ax + f.base, y, text_col);
+            draw_lines(es, d.f, pen, true, turn);
             if es.has_emphasis { draw_emphasis(es, text_st, f, q.ax + f.base, y, text_col, alpha, true); }
             return;
         }

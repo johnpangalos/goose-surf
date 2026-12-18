@@ -2207,7 +2207,8 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         let sy, sh, share = static_side(es, c, false);
         let at = oy + sy + sh * share;
         if share == 0.5 { lay_ch = max(0.0, 2.0 * min(at - y0, y0 + ch - at) - mv); }
-        else if share == 1.0 && sh > 0.0 { lay_ch = max(0.0, at - y0 - mv); }
+        // A zero-height static position can still anchor the bottom edge.
+        else if share == 1.0 { lay_ch = max(0.0, at - y0 - mv); }
         else { lay_ch = max(0.0, y0 + ch - oy - lb_suy(es, x) - mv); }
     }
     if auto_w && !la && !ra && !whole && (x.kind != BX_TABLE || js == W_STRETCH) && j_fills && (!ratio || auto_h || js == W_STRETCH) { w = clamp_w(es, c, cw - l - r - m, cw); }
