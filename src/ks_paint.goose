@@ -786,15 +786,113 @@ fn fill_circle(es: Es&, cx: f64, cy: f64, r: f64, color: i64, alpha: f64) {
 recursive fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64) {
     draw_glyph_run(es, st, lo, n, x, y, color, alpha, extra, false);
 }
+fn emphasis_color(es: Es&, st: i64, fallback: i64) -> i64 {
+    let value = emphasis_value(es, st, "text-emphasis-color", "-webkit-text-emphasis-color");
+    if value < 0 { return fallback; }
+    let s = es.strs[value];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var color = fallback;
+    for i in mark..es.vt.len {
+        let c = s_color_tok(es, st, es.vt[i]);
+        if c >= 0 { color = c; break; }
+    }
+    es.vt.resize(mark);
+    return color;
+}
+// Each annotation on the marked side adds one more row between the
+// base text and its emphasis. The mark stays centered on the base.
+fn mark_offset(es: Es&, box: i64, under: bool) -> f64 {
+    var b = box;
+    var offset = 0.0;
+    while b >= 0 {
+        let q = es.boxes[b];
+        if q.ruby == 3 { break; }
+        if q.ruby == 2 {
+            let host = es.boxes[q.parent].st;
+            var t = q.next;
+            var index: i64 = 0;
+            var prev = false;
+            while t >= 0 {
+                prev = ruby_side(es, host, t, index, prev);
+                if prev == under { offset += s_fs(es, ruby_text_style(es, t)); }
+                index += 1;
+                t = es.boxes[t].next;
+            }
+        }
+        b = q.parent;
+    }
+    return offset;
+}
+fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f64, vertical: bool) {
+    let value = emphasis_value(es, st, "text-emphasis-style", "-webkit-text-emphasis-style");
+    if value < 0 || str_eq_ascii(es, value, "none") { return; }
+    let mark = es.ltext.len;
+    emphasis_mark(es, value, vertical);
+    let len = es.ltext.len - mark;
+    if len == 0 { return; }
+    let ink = emphasis_color(es, st, color);
+    let pos, _kind = kept_of(es, st, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
+    let left = vertical && pos >= 0 && has_word(es, pos, "left");
+    let under = !vertical && emphasis_under(es, st, pos);
+    let fs = s_fs(es, st);
+    let size = fs / 2.0;
+    let face = style_face(es, st);
+    let width = text_width(es, face, size, 0.0, mark, len);
+    let shown_mark, _glyph, _used, _c = next_glyph(es, face, mark, mark + len, false);
+    let above = fs * es.faces[face].em;
+    let offset = if lay_has_ruby { mark_offset(es, f.box, under || left) } else { 0.0 };
+    let base = if under { floor(y + fs - above + above * 0.5 + 0.45) + offset }
+        else { y - ceil(above) - face_desc(es, face, size) - offset };
+    let mid = x + (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
+    let mx = mid + (if left { -1.0 } else { 1.0 }) * (0.75 * fs + offset) - width * 0.5;
+    let orient = if vertical { text_orientation(es, st) } else { -1 };
+    let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+    var pen = if vertical { y } else { x };
+    var prev: i64 = -1;
+    var pf: i64 = -1;
+    var i = f.s as i64;
+    let end = i + f.n;
+    while i < end {
+        // A grapheme takes one mark even when it needs multiple glyphs.
+        let at_start = i;
+        let stop = i + char_span(es.ltext[..end], i);
+        let first, _n = char_at(es.ltext[..end], i);
+        var start = pen;
+        while i < stop {
+            let shown, orig, used, c = next_glyph(es, face, i, end, false);
+            let g, upright = vertical_glyph(es, shown, orig, c, orient);
+            if !upright && prev >= 0 && pf == shown { pen += pair_px(es, shown, prev, g, fs); }
+            pf = shown;
+            prev = if upright { -1 } else { g };
+            if i == at_start { start = pen; }
+            i += used;
+            let cell = if upright { upright_advance(es, shown, g, fs) } else { adv_px(es, shown, g, if g == orig { c } else { -1 }, fs) };
+            if !upright || !is_unseen(c) { pen += cell + spacing; }
+        }
+        if pen - spacing <= start || !emphasis_eligible(first) { continue; }
+        let center = (start + pen - spacing) * 0.5;
+        if vertical && orient < 0 {
+            let at = if left { x - floor(fs - above * 0.5 + 0.45) - offset } else { x + ceil(above) + face_desc(es, face, size) + offset };
+            draw_glyph_run(es, st, mark, len, center - width * 0.5, at, ink, alpha, 0.0, true, size);
+        } else {
+            let dx = if vertical { mx } else { center - width * 0.5 };
+            let dy = if vertical { center + (face_asc(es, shown_mark, size) - face_desc(es, shown_mark, size)) * 0.5 } else { base };
+            draw_glyph_run(es, st, mark, len, dx, dy, ink, alpha, 0.0, false, size);
+        }
+    }
+    es.ltext.resize(mark);
+}
+
 // The pen advances along the inline axis, and the baseline is a position
 // along the block axis. Sideways glyphs reuse horizontal coverage masks.
-recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64, down: bool) {
+recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64, down: bool, mark_size: f64 = -1.0) {
     let a = ((color & 255) as f64) / 255.0 * alpha;
     if a <= 0.0 { return; }
     if down && es.record_spans { es.span_failed = true; return; }
     let face = style_face(es, st);
-    let fs = s_fs(es, st);
-    let sp = s_len(es, st, X_LETTER_SPACING, 0.0) + extra;
+    let fs = if mark_size >= 0.0 { mark_size } else { s_fs(es, st) };
+    let sp = if mark_size >= 0.0 { 0.0 } else { s_len(es, st, X_LETTER_SPACING, 0.0) + extra };
     let size = fs * es.p_s;
     let base = r0(if down { dev_x(es, y) } else { dev_y(es, y) }) as! i64;
     let mode = if down { s_kw(es, st, X_WRITING_MODE) } else { W_HORIZONTAL_TB };
@@ -2408,6 +2506,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         if q.vertical_stack {
             draw_text_shadows(es, f, q.ax + f.base, y);
             draw_oriented_run(es, text_st, f, q.ax + f.base, y, text_col);
+            if es.has_emphasis { draw_emphasis(es, text_st, f, q.ax + f.base, y, text_col, alpha, true); }
             return;
         }
         // justified spaces and letters carry their own widths
@@ -2415,6 +2514,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         draw_text_shadows(es, f, x, q.ay + f.base);
         draw_lines(es, d.f, x, false);
         draw_text(es, text_st, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, 0.0);
+        if es.has_emphasis { draw_emphasis(es, text_st, f, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, false); }
         draw_lines(es, d.f, x, true);
         return;
     }

@@ -1,6 +1,73 @@
 // Ruby: text written small above, or under, what it tells the reading of.
 import ks_columns;
 
+// Emphasis inherits independently of the text color and direction. Keep
+// its glyph outside the shaped text so it never changes caret offsets.
+fn emphasis_value(es: Es&, st: i64, long: const u8[:], alias: const u8[:]) -> i64 {
+    let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st,
+        [atom(es, long), atom(es, alias), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis")], true, false);
+    return if v < 0 { -1 } else { es.cvars[v].val };
+}
+fn emphasis_mark(es: Es&, value: i64, vertical: bool) {
+    let s = es.strs[value];
+    let start = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var open = false;
+    var filled = false;
+    var shape: i64 = -1;
+    for j in start..es.vt.len {
+        let t = es.vt[j];
+        if t.t == VT_STR {
+            let text = es.strs[t.s];
+            if text.len > 0 {
+                let n = char_span(es.units[text.start..text.start + text.len], 0);
+                for i in n { es.ltext.push(es.units[text.start + i]); }
+            }
+            es.vt.resize(start);
+            return;
+        }
+        if t.t != VT_IDENT { continue; }
+        if str_eq_ascii(es, t.s, "open") { open = true; }
+        else if str_eq_ascii(es, t.s, "filled") { filled = true; }
+        else if str_eq_ascii(es, t.s, "dot") { shape = 0; }
+        else if str_eq_ascii(es, t.s, "circle") { shape = 1; }
+        else if str_eq_ascii(es, t.s, "double-circle") { shape = 2; }
+        else if str_eq_ascii(es, t.s, "triangle") { shape = 3; }
+        else if str_eq_ascii(es, t.s, "sesame") { shape = 4; }
+    }
+    es.vt.resize(start);
+    if shape < 0 {
+        if !open && !filled { return; }
+        shape = if vertical { 4 } else { 1 };
+    }
+    let full: i64[5] = [0x2022, 0x25CF, 0x25C9, 0x25B2, 0xFE45];
+    let hollow: i64[5] = [0x25E6, 0x25CB, 0x25CE, 0x25B3, 0xFE46];
+    es.ltext.push((if open { hollow[shape] } else { full[shape] }) as u16);
+}
+// CSS Text Decoration excludes punctuation except for symbols such
+// as percent and ampersand, including their compatibility forms.
+var emphasis_punctuation: i64[>..] = [];
+var emphasis_format: i64[>..] = [];
+var emphasis_unassigned: i64[>..] = [];
+var emphasis_separators: i64[>..] = [];
+fn emphasis_eligible(c: i64) -> bool {
+    if c <= 32 || (c >= 0x7F && c <= 0xA0) || is_unseen(c) { return false; }
+    if unicode_member(emphasis_punctuation, "Punctuation", c) {
+        return c == '#' || c == '%' || c == '&' || c == '@' ||
+            c == 0xA7 || c == 0xB6 || c == 0x609 || c == 0x60A || c == 0x66A ||
+            c == 0x2030 || c == 0x2031 || c == 0x204A || c == 0x204B || c == 0x2053 ||
+            c == 0x303D || c == 0xFE5F || c == 0xFE60 || c == 0xFE6A || c == 0xFE6B ||
+            c == 0xFF03 || c == 0xFF05 || c == 0xFF06 || c == 0xFF20;
+    }
+    return !unicode_member(emphasis_format, "Format", c) && !unicode_member(emphasis_separators, "Separator", c) &&
+        !unicode_member(emphasis_unassigned, "Unassigned", c);
+}
+fn emphasis_under(es: Es&, st: i64, pos: i64) -> bool {
+    if pos >= 0 && !str_eq_ascii(es, pos, "auto") { return has_word(es, pos, "under"); }
+    let lang = element_lang(es, es.styles[st].node);
+    return lang >= 0 && lang_matches(es, lang, atom(es, "zh"));
+}
+
 // Is a box what ruby is in?
 fn ruby_in(es: const Es&, b: i64) -> bool {
     if b < 0 || es.boxes[b].anon || es.boxes[b].st < 0 || es.boxes[b].kind == BX_TEXT { return false; }
@@ -991,7 +1058,7 @@ fn ruby_slack(es: const Es&, mark: i64, i: i64, by: i64) -> f64 {
 }
 // How far from a line's top, its baseline `a` from there, what is over it
 // and under it reaches: 1e9 and -1 without any, plus content/emphasis bounds.
-fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f64, room: f64, line: i64, swapped: bool) -> f64, f64, f64, f64 {
+fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f64, room: f64, line: i64, swapped: bool) -> f64, f64, f64, f64 {
     var over = 1.0e9;
     var under = -1.0;
     var top_b = 1.0e9;
@@ -1022,11 +1089,27 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
             let wup = wfs * es.faces[wf].em;
             var tt = a + shift - wup;
             var tb = a + shift + wfs - wup;
-            let emp, _ew = kept_of(es, wst, "text-emphasis-style", "text-emphasis", "-webkit-text-emphasis", true);
-            if emp >= 0 && !str_eq_ascii(es, emp, "none") && es.strs[emp].len > 0 {
-                let epos, _epw = kept_of(es, wst, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
-                if epos >= 0 && has_word(es, epos, "under") { tb += 0.5 * wfs; }
-                else { tt -= 0.5 * wfs; }
+            if es.has_emphasis {
+                let emp = emphasis_value(es, wst, "text-emphasis-style", "-webkit-text-emphasis-style");
+                if emp >= 0 && !str_eq_ascii(es, emp, "none") {
+                    let mark = es.ltext.len;
+                    let vertical = es.axis_box >= 0;
+                    emphasis_mark(es, emp, vertical);
+                    let active = es.ltext.len > mark;
+                    es.ltext.resize(mark);
+                    if active {
+                        let pos, _kind = kept_of(es, wst, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
+                        let after = if vertical { es.axis_lr != (pos >= 0 && has_word(es, pos, "left")) } else { emphasis_under(es, wst, pos) };
+                        // Marks on a ruby base sit outside the annotations.
+                        // Leave the baseline of the base itself unchanged.
+                        if es.boxes[container].ruby == 2 {
+                            let ext = bx_ext_at(es, container);
+                            if after { es.b_ext[ext].mark_after = max(es.b_ext[ext].mark_after as f64, 0.5 * wfs) as f32; }
+                            else { es.b_ext[ext].mark_before = max(es.b_ext[ext].mark_before as f64, 0.5 * wfs) as f32; }
+                        } else if after { tb += 0.5 * wfs; under = max(under, tb); }
+                        else { tt -= 0.5 * wfs; over = min(over, tt + room); }
+                    }
+                }
             }
             top_b = min(top_b, tt);
             bot_b = max(bot_b, tb);
@@ -1096,8 +1179,15 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64, d: f64, xh: f64, asc: f64, desc: f
         let face = style_face(es, ts);
         let fs = s_fs(es, ts);
         let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
-        if t.y < lb_b0(es, x) { over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup - ruby_before(es, t) + allow); }
-        else { under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup + ruby_after(es, t)); }
+        let before = if ex < 0 { 0.0 } else { es.b_ext[ex].mark_before as f64 };
+        let after = if ex < 0 { 0.0 } else { es.b_ext[ex].mark_after as f64 };
+        if t.y < lb_b0(es, x) {
+            over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup - ruby_before(es, t) + allow - before);
+            if after > 0.0 { under = max(under, ty + lb_b1(es, x) + below + after); }
+        } else {
+            under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup + ruby_after(es, t) + after);
+            if before > 0.0 { over = min(over, ty + lb_b0(es, x) - above + allow - before); }
+        }
         top_b = min(top_b, ty + lb_b0(es, x) - above);
         bot_b = max(bot_b, ty + lb_b1(es, x) + below);
     }

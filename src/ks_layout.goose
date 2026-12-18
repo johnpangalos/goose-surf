@@ -3005,6 +3005,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         es.b_ext[ex].ruby_count = 0;
         es.b_ext[ex].ruby_rise = 0.0;
         es.b_ext[ex].ruby_under = false;
+        es.b_ext[ex].mark_before = 0.0;
+        es.b_ext[ex].mark_after = 0.0;
         es.b_ext[ex].visible_frags = -1;
         es.b_ext[ex].sl_n = 0;
         es.b_ext[ex].copies_n = 0;
@@ -3101,7 +3103,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     let ox = es.bfc_x;
     let oy = es.bfc_y;
     let room = es.ruby_clearance;
-    if lay_has_ruby {
+    if lay_has_ruby || es.has_emphasis {
         // An annotation can occupy padding, but cannot cross the
         // block's border or escape a new formatting context.
         if bfc || bx_bt(es, b) > 0.0 { es.ruby_clearance = 0.0; }
@@ -3449,7 +3451,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             }
         }
         let room = es.ruby_clearance;
-        if lay_has_ruby {
+        if lay_has_ruby || es.has_emphasis {
             // Use the collapsed gap after a previous line. Empty blocks
             // without a baseline leave the preceding space available.
             es.ruby_clearance = max(0.0, if bx_b1(es, b) >= 0.0 { cy - y } else { room + cy });
@@ -4906,6 +4908,12 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         strut_a = asc + floor((lh - asc - desc) / 2.0);
         strut_d = lh - strut_a;
     }
+    // Vertical lines grow in either direction, but the odd pixel of
+    // leading stays on the same physical side of the glyphs.
+    if es.axis_lr && !es.axis_sideways {
+        strut_d = desc + floor((lh - asc - desc) / 2.0);
+        strut_a = lh - strut_d;
+    }
     // Inline runs separated by block children live in anonymous boxes.
     // The clipping parent supplies their non-inherited text-overflow.
     let parent = es.boxes[b].parent;
@@ -5442,9 +5450,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         if tall > a + d { d = tall - a; }
         if bottom_extent > a + d { a = bottom_extent - d; }
         // what is written above and under it takes room between it and the lines around
-        if lay_has_ruby {
+        if lay_has_ruby || es.has_emphasis {
             let room = if lined { 0.0 } else { es.ruby_clearance };
-            let over, under0, top_b, bot_b = ruby_room(es, p, e, a, d, xh, asc, desc, room, line_st, measure);
+            let over, under0, top_b, bot_b = ruby_room(es, b, p, e, a, d, xh, asc, desc, room, line_st, measure);
             var under = under0;
             var da = 0.0;
             if over < 1.0e8 {
@@ -6234,14 +6242,21 @@ fn ifc_root(es: const Es&, b: i64) -> i64 {
 }
 fn inl_extent(es: Es&, st: i64) -> f64, f64 {
     let rm = row_metrics_idx(es, st);
-    if rm >= 0 { return style_row_cache[rm].sa, style_row_cache[rm].sd; }
+    if rm >= 0 {
+        if es.axis_lr && !es.axis_sideways {
+            let q = style_row_cache[rm];
+            return q.sd + q.asc - q.desc, q.sa - q.asc + q.desc;
+        }
+        return style_row_cache[rm].sa, style_row_cache[rm].sd;
+    }
     let f = style_face(es, st);
     let fs = s_fs(es, st);
     let a = face_asc(es, f, fs);
     let d = face_desc(es, f, fs);
     let lh = line_height(es, st);
-    let up = a + floor((lh - a - d) / 2.0);
-    return up, lh - up;
+    let leading = floor((lh - a - d) / 2.0);
+    if es.axis_lr && !es.axis_sideways { return lh - d - leading, d + leading; }
+    return a + leading, lh - a - leading;
 }
 // Extent of an atomic inline above and below the baseline; or its full
 // height when it aligns to the line box. A zero-height atom may still

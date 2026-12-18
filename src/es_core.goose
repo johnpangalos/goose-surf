@@ -658,6 +658,8 @@ struct BoxExt {
     overflow_line: bool = false,      // scrolling can move an ellipsis
     ruby_start: i32 = 0, ruby_count: i32 = 0,
     ruby_under: bool = false,         // annotation below a nested base
+    mark_before: f32 = 0.0,           // emphasis outside the ruby annotation stack
+    mark_after: f32 = 0.0,
     ruby_rise: f32 = 0.0,             // ascent already reserved for nested annotations
     ruby_tabs: bool = false,          // a preserved tab in this base or a nested base
     tab_origin: f32 = 0.0,            // inline distance from the outer line's start
@@ -1416,6 +1418,7 @@ root struct Es {
     lane_h: f64 = 0.0, lane_root: i64 = -1,
     cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
     has_text_trim: bool = false,
+    has_emphasis: bool = false,
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
     ltext: u16[>..] = [],
     // The last long wrapped textarea. No references into the JS heap.

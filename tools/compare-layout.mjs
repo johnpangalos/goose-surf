@@ -114,15 +114,21 @@ async function* hostedPairs(cases, viewport, expression, runtime, shell, args, f
 
 export function pixelDiff(actual, expected, width, actualName='goose', expectedName='chromium') {
   assert.equal(actual.length, expected.length);
-  let differentPixels=0, maxDelta=0, first=null;
+  // Keep the strict mismatch count. Also measure how far the colors
+  // moved when e.g. a missing glyph acquires antialiased edges.
+  let differentPixels=0, maxDelta=0, absoluteRgbDelta=0, first=null;
   for (let i=0; i<actual.length; i+=3) {
     if (actual.readUIntBE(i,3) === expected.readUIntBE(i,3)) continue;
     differentPixels++;
     first ??= {x:i/3 % width, y:Math.floor(i/3 / width),
       [actualName]:actual.toString('hex',i,i+3), [expectedName]:expected.toString('hex',i,i+3)};
-    for (let c=i; c<i+3; c++) maxDelta=Math.max(maxDelta,Math.abs(actual[c]-expected[c]));
+    for (let c=i; c<i+3; c++) {
+      const delta=Math.abs(actual[c]-expected[c]);
+      maxDelta=Math.max(maxDelta,delta);
+      absoluteRgbDelta+=delta;
+    }
   }
-  return {differentPixels,maxDelta,first};
+  return {differentPixels,maxDelta,absoluteRgbDelta,first};
 }
 
 export async function compareLayout(cases, viewport, expression) {

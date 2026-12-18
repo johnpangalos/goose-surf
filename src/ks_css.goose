@@ -183,6 +183,7 @@ fn css_init(es: Es&) {
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
+    for w in [atom(es, "text-emphasis-style"), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis-style"), atom(es, "-webkit-text-emphasis")] { es.keep_bits.insert(w, 7); }
     for w in [atom(es, "page-break-before"), atom(es, "page-break-after"), atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
     var i: i64 = 0;
     let t = CSS_PROPS;
@@ -7341,6 +7342,10 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     let hit = es.keep_bits.get(name);
     if hit {
         let bits: i64 = hit;
+        if bits == 7 {
+            if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_emphasis = true; }
+            return;
+        }
         if bits == 6 {
             let align = if text >= 0 && str_eq_ascii(es, text, "text-top") { W_TEXT_TOP }
                 else if text >= 0 && str_eq_ascii(es, text, "text-bottom") { W_TEXT_BOTTOM } else { -1 };
