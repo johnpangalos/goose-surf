@@ -13089,6 +13089,37 @@ T.scrollEndReentrant = async ({page}) => {
   assert.deepEqual(actual, [expected(false), expected(true)]);
 };
 
+T.scrollEndInLocalFrame = async ({page}) => {
+  await page.goto(base + '/two');
+  const actual = await page.evaluate(async () => {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:300px;height:220px';
+    const loaded = new Promise((resolve, reject) => {
+      frame.onload = resolve;
+      frame.onerror = reject;
+    });
+    frame.srcdoc = '<!doctype html><body style="height:1000px"><div id="box" style="height:100px;overflow:auto"><div style="height:400px"></div></div>';
+    document.body.append(frame);
+    await loaded;
+    const doc = frame.contentDocument, box = doc.querySelector('#box');
+    const events = [];
+    document.addEventListener('scrollend', () => events.push(['outer']));
+    doc.addEventListener('scrollend', e => events.push(['document', e.target === doc, doc.scrollingElement.scrollTop]));
+    box.addEventListener('scrollend', e => events.push(['element', e.target === box, box.scrollTop]));
+    const move = (scroller, target, offset) => new Promise(resolve => {
+      const timer = setTimeout(() => resolve(false), 2000);
+      target.addEventListener('scrollend', () => { clearTimeout(timer); resolve(true); }, {once: true});
+      scroller.scrollTop = offset;
+    });
+    const movedBox = await move(box, box, 24);
+    const movedViewport = await move(doc.scrollingElement, doc, 48);
+    return { events, movedBox, movedViewport };
+  });
+  assert.deepEqual(actual, {
+    events: [['element', true, 24], ['document', true, 48]], movedBox: true, movedViewport: true,
+  });
+};
+
 T.textareaReplacementNewlines = async ({page}) => {
   await page.goto(base + '/two');
   assert.deepEqual(await page.evaluate(() => {
