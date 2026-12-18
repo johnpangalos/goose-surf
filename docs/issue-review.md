@@ -2643,6 +2643,37 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Baselines before and after placement
+
+At [25e9f4b](https://github.com/mewhhaha/goose-surf/commit/25e9f4b)
+both hosts passed all **77 intrinsic sizing files** and **1,035 of
+1,054** [Grid Lanes files](grid-lanes.tsv). The new pass was
+`grid-lanes-baseline-alignment-affects-intrinsic-size-009.html`.
+The first and third rows need different baseline offsets. The
+middle row stays at 30 px. The container now measures 128 px, down
+from 152 px. Experimental Chromium 159 shared 1,020 passes with Goose
+Surf, with eight Chromium-only passes, 15 Goose Surf-only passes
+and 11 shared misses.
+
+The [direct comparison](../test-engine-lane-sizing.mjs) gained 72
+layouts with automatic spans, first and last baselines, variable
+padding and fixed or automatic middle rows. Exact matches went from
+**10 to 72 of 72**. Sizing considers every row where the item might
+land. Alignment considers only items that ended up together. Using
+possible neighbours for both steps got the row sizes right in 63
+cases but matched the whole layout in just 16. The final code also
+accounts for minimum contributions when only one row can grow.
+
+All 1,106 sizing and 202 subgrid layouts matched in geometry and
+pixels. The 292-page comparison retained all 267 exact geometry
+matches. Both hosts retained 720 of 729 Grid files, 296 of 296
+aspect-ratio files, 56 of 56 scroll files and 1,342 of 1,367 text,
+inline and Flexbox files. Column and print counts stayed unchanged.
+The screen run passed 2,768 of 2,808. The extra pass was the
+[canvas font cache case](../ROADMAP.md#canvas-text-and-the-font-cache).
+Both hosts and Chromium still failed it cold and passed it warm with
+one worker.
+
 ### Inherited rows and vertical baselines
 
 At [e8ab1df](https://github.com/mewhhaha/goose-surf/commit/e8ab1df), both

@@ -44,6 +44,9 @@ matched Chromium 159.
 At `e8ab1df`, [inherited rows and vertical baselines](docs/issue-review.md#inherited-rows-and-vertical-baselines)
 took both hosts to **1,034 of 1,054**. All 202 subgrid layouts and
 1,034 lane sizing layouts matched experimental Chromium.
+At `25e9f4b`, [baseline alignment after placement](docs/issue-review.md#baselines-before-and-after-placement)
+brought both hosts to **1,035 of 1,054**, including all 77 intrinsic
+sizing files. All 1,106 direct sizing layouts matched Chromium.
 Both hosts passed
 **720 of 729** [Grid files](docs/grid-alignment.tsv) and all **56**
 [scroll and overflow checks](docs/issue-review.md#vertical-grid-scrolling).
@@ -52,7 +55,7 @@ These groups overlap.
 Chromium 159 passed 143 Grid Lanes files by default and 1,028 with
 experimental features enabled. The default configuration treats Grid
 Lanes as block layout. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
-tracks 20 remaining Grid Lanes files, including nine that pass in experimental Chromium.
+tracks 19 remaining Grid Lanes files, including eight that pass in experimental Chromium.
 The [sizing comparison](docs/issue-review.md#subpixel-differences)
 shows exact geometry matches rising from 208 to 220 of 292 test pages.
 At `2a8b8ee`, [inline text placement](docs/issue-review.md#text-advances-across-inline-boundaries)
