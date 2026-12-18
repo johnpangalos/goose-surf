@@ -2518,18 +2518,27 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             // Inline descendants split painting into separate runs. Use
             // the first run's phase, but still clip each piece independently.
             let root = ifc_root(es, f.box);
+            let here = es.boxes[f.box].ax + f.x;
             var first = fi;
-            var prev = deco_neighbour(es, first, -1, owner);
-            while prev >= 0 {
-                let v = es.frags[prev];
-                if v.base != f.base || ifc_root(es, v.box) != root { break; }
-                first = prev;
-                prev = deco_neighbour(es, first, -1, owner);
+            var from = here;
+            if root >= 0 {
+                let box = es.boxes[root];
+                // Search the completed line range, not the closest arena
+                // entry: nested inline layout can leave intermediate runs
+                // between two final paint fragments.
+                for j in box.f0..(box.f0 + box.fn_) {
+                    let v = es.frags[j];
+                    if v.k != 1 || v.base != f.base || ifc_root(es, v.box) != root { continue; }
+                    var q = v.box;
+                    while q >= 0 && q != owner && q != root { q = es.boxes[q].parent; }
+                    if q != owner { continue; }
+                    let f0 = visible_fragment(es, j);
+                    let start = es.boxes[f0.box].ax + f0.x;
+                    if start < from { first = j; from = start; }
+                }
             }
             if first != fi {
                 let v = visible_fragment(es, first);
-                let from = es.boxes[v.box].ax + v.x;
-                let here = es.boxes[f.box].ax + f.x;
                 let inset, _r = deco_insets(es, st, owner, first, first, v.w, turn);
                 wave_origin = deco_device(es, x + from - here + inset, turn);
             }
