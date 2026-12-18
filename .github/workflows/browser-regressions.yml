@@ -156,6 +156,56 @@ jobs:
           }
           KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
+      - name: Compare event and timing IDL failures with Chromium (diagnostic)
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/surf-browser
+          ONCE: '1'
+          WORKERS: '2'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          node examples/node_modules/playwright-core/cli.js install chromium --only-shell
+          # Locate the installed shell directly rather than allowing a system
+          # Chromium to change the reference browser between runs.
+          export CHROMIUM="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print -quit)"
+          test -x "$CHROMIUM"
+          "$CHROMIUM" --version | grep -F '159.0.8154.6'
+          export RESULTS="$PWD/out/pr-wpt/chromium.json" SUMMARY="$PWD/out/pr-wpt/chromium-summary.json"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          cases = ['/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
+                   '/hr-time/idlharness.any.worker.html', '/navigation-timing/idlharness.window.html']
+          assert set(cases) <= set(json.loads((root / 'tests.json').read_text()))
+          (root / 'chromium-tests.json').write_text(json.dumps(cases))
+          PY
+          export TESTS="$PWD/out/pr-wpt/chromium-tests.json"
+          rc=0
+          KS_HOST= WPT_LOOPBACK_SITES=0 node test/wpt-suite.mjs --list --chromium || rc=$?
+          test "$rc" -le 1
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          read = lambda name: json.loads((root / (name + '.json')).read_text())
+          chromium = read('chromium')
+          assert set(chromium) == set(read('chromium-tests'))
+          assert read('chromium-summary')['coverage']['ok']
+          for case, reference in sorted(chromium.items()):
+              print(case)
+              print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
+              reference_failed = {(name, status) for name, status, message in reference['failed']}
+              for host in ('node', 'native'):
+                  row = read(host)[case]
+                  failed = {(name, status) for name, status, message in row['failed']}
+                  print(' ', host, row['actual'], 'passing assertions:', row['pass'],
+                        'shared:', json.dumps(sorted(failed & reference_failed)),
+                        'only Goose:', json.dumps(sorted(failed - reference_failed)),
+                        'only Chromium:', json.dumps(sorted(reference_failed - failed)))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
