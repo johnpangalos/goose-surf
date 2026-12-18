@@ -139,8 +139,8 @@ jobs:
           summary = json.loads((root / (host + '-summary.json')).read_text())
           assert set(results) == expected and summary['coverage']['ok']
           print(host, dict(collections.Counter(row['actual'] for row in results.values())))
-          scroll_variants = {p: row for p, row in results.items() if '/scrollend-event-fired-for-' in p}
-          assert len(scroll_variants) == 21
+          scroll_variants = {p: row for p, row in results.items() if '/scrollend-event-fired-for-' in p and '?include=' in p}
+          assert len(scroll_variants) == 21, sorted(scroll_variants)
           assert all(row['pass'] > 0 for row in scroll_variants.values() if row['actual'] == 'PASS'), 'Empty scrollend variant reported as PASS'
           print(host, 'scrollend variant passes', sum(row['actual'] == 'PASS' for row in scroll_variants.values()), '/ 21')
           detail = {'/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
