@@ -11,6 +11,10 @@ import { colors } from './reference-png.mjs';
 // Compare offline page geometry and every RGB pixel against the pinned shell.
 const root = fileURLToPath(new URL('../', import.meta.url));
 
+// setContent replaces the markup but keeps global lexical bindings.
+// Navigate after a scripted fixture so later scripts can redeclare names.
+const scripted = html => /<script\b|\son[a-z]+\s*=/i.test(html);
+
 export async function* capturePairs(cases, viewport, expression, runtime = join(root,'out'), {experimental = false, wptClient = false, fixed} = {}) {
   const [packageDir, chromePath] = process.argv.slice(2);
   assert(packageDir && chromePath, 'Pass pinned Playwright and Chrome paths');
@@ -29,6 +33,7 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
   try {
     const page=await browser.newPage({viewport});
     await page.route('**/*',r=>r.abort());
+    let reset=false;
     for (const [label,html] of cases) {
       const input=[{t:'commit',url:'https://fixture.invalid/',html,metrics:{...viewport,deviceScaleFactor:1}},
         {t:'cdp',id:1,method:'Runtime.evaluate',params:{returnByValue:true,expression}},
@@ -43,6 +48,8 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
         child.stdin.end(input.map(x=>JSON.stringify(x)).join('\n')+'\n');
       });
       const reference=async () => {
+        if (reset) await page.goto('about:blank');
+        reset=scripted(html);
         await page.setContent(html);
         return [await page.evaluate(expression),await page.screenshot()];
       };
@@ -88,7 +95,7 @@ async function* hostedPairs(cases, viewport, expression, runtime, shell, args, f
       return page;
     };
     const pages=await Promise.all([open(goose),open(chrome)]);
-    let wasXML=false;
+    let reset=false;
     for (const [label,html,xml=false] of cases) {
       // setContent writes to the current document. XHTML needs a real
       // XML document for CDATA, and HTML needs a fresh document after it.
@@ -100,7 +107,7 @@ async function* hostedPairs(cases, viewport, expression, runtime, shell, args, f
             document.documentElement.localName==='html' && !document.querySelector('parsererror'));
           assert(valid,`Invalid XHTML document for ${label}`);
         } else {
-          if (wasXML) await page.goto('about:blank');
+          if (reset) await page.goto('about:blank');
           await page.setContent(html);
         }
         if (html.includes('data:font/ttf;base64,')) {
@@ -114,7 +121,7 @@ async function* hostedPairs(cases, viewport, expression, runtime, shell, args, f
         const pixels=colors(Buffer.from(await page.screenshot()),viewport.width,viewport.height);
         return [boxes,pixels];
       }));
-      wasXML=xml;
+      reset=xml || scripted(html);
       yield {label,got,want,actual,expected};
     }
   } finally {
