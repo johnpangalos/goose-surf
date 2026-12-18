@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#grid-lanes-across-column-breaks)
-still has 40 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#clipping-across-columns-and-svg-viewports)
+still has 37 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2094,6 +2094,62 @@ for side in ('test', 'ref'):
           sum(bool(p['firstRoundedFragment']) for p in pairs), 'with fragment differences')
 PYCOUNT
 ```
+
+### Clipping across columns and SVG viewports
+
+[The column fix](https://github.com/mewhhaha/goose-surf/commit/d27cb43)
+keeps the visible axis open when the other axis clips. It also lets a
+positioned child create more columns after its parent ends. Only the
+columns containing the parent apply its clip. The parent reports its
+continuous scroll size while its ancestor accounts for the extra columns.
+
+Both hosts gained `out-of-flow-in-multicolumn-105`, `106` and `109` with
+no losses. At `d27cb43` the [columns](column-fragmentation.tsv) passed
+**489/526** and [flex](flex-fragmentation.tsv) passed **294/294**.
+All 99 shared files passed. Of 721 distinct files, both engines passed
+641, Goose alone passed 43, Chromium alone passed 32 and both missed five.
+The wider [Grid Lanes selection](grid-lanes-fragmentation.tsv) held at
+155/177 on each host.
+
+In the 625 static pairs, only `109` changed in the direct comparison.
+One more box and one more fragment list matched. Differing pixels fell
+from 8,488 to 6,488. Goose now matches its WPT reference exactly.
+Chromium still differs from its reference by 4,000 pixels. The
+[48 direct layouts](../test-engine-column-clips.mjs) also check scroll
+sizes, every viewport pixel and 6,000 pointer targets.
+
+[The SVG fix](https://github.com/mewhhaha/goose-surf/commit/d1107fb) handles
+outer SVG and `foreignObject` overflow independently on each axis.
+A nested SVG retains its viewport clip for both paint and pointer input.
+In [24 direct comparisons](../test-engine-svg-clips.mjs), exact images
+rose from 15 to 24 and matching sets of pointer targets from 8 to 24.
+Both hosts passed all 78 SVG files and matched all 1,279 sizes and
+2,152 clicks on the [65 embedded SVG pages](../test/embedded-svg.mjs).
+
+Five of the [36 focused overflow files](column-clips.tsv) also occur
+in the 721. The following counts are separate.
+
+| Build | Focused passes |
+| --- | ---: |
+| Goose `61179dc` native | 10/36 |
+| Goose `d27cb43` native and Node | 28/36 each |
+| Goose `d1107fb` native and Node | 30/36 each |
+| Chromium 159 default and experimental | 33/36 each |
+
+The two SVG gains test `overflow-x: clip` and `overflow-y: clip`.
+The six remaining failures concern positioned descendants inside
+columns. Chromium passes all six. Its three misses are Grid Lanes
+`overflow-clip-005`, `out-of-flow-in-multicolumn-109` and
+`single-axis-overflow-clip-rtl`.
+
+Both builds kept the [same 2,768 screen passes](rendering-comparison.tsv)
+and passed all 366 browser features on each host. At `d27cb43`, all 52
+layout suites, 618 retained frames and 37 clip-margin files passed.
+CSS Break passed 70/70 and CSS Page passed 177/180. All 19 print content
+checks passed across 458 PDFs. The [three page differences](print-differences.tsv)
+remain. Both builds matched all 15 direct print comparisons and kept
+the expected mismatch.
+
 
 ### Grid Lanes across column breaks
 
