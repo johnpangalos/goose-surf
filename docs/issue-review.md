@@ -2643,6 +2643,61 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Text shadows on decorations and SVG
+
+At [2a779e6](https://github.com/mewhhaha/goose-surf/commit/2a779e6),
+both hosts passed **351/387** [text-decoration files](text-decoration.tsv).
+All seven gains also pass in Chromium 159. Three cover unblurred
+shadows on decorated text, three cover SVG fill, stroke and dashes,
+and one covers propagation through `display: contents`. The two hosts
+agreed on all 387 files and retained every previous pass. Their
+[writing-mode and ruby results](writing-modes.tsv) stayed at 1,149/1,423.
+
+| Selection | Both browsers pass | Goose Surf alone passes | Chromium alone passes | Both miss |
+| --- | ---: | ---: | ---: | ---: |
+| [#123](https://github.com/mewhhaha/goose-surf/issues/123) · 144 emphasis files | 82 | 46 | 0 | 16 |
+| [#124](https://github.com/mewhhaha/goose-surf/issues/124) · 243 other files | 208 | 15 | 9 | 11 |
+
+SVG text still lacks blurred shadows. Painting shadows per text run
+can also give the wrong stacking order when neighboring runs overlap.
+
+All 49 layout suites, 357 feature checks per host and 618 retained
+frames passed. The wider screen run passed 2,767/2,808. The only loss
+from `e6a3fcb` was the intermittent canvas font test
+`2d.text.draw.fontface.notinpage.html`. It also failed in isolation in
+both Goose Surf and Chromium. Print matched 15/15 page counts and
+rasters plus the expected mismatch. CSS Break passed 70/70, CSS Page
+177/180 and content checks 19/19. All 458 PDFs passed structural checks.
+
+### Underlines across fragments
+
+At `e6a3fcb` the native and Node hosts each passed **344/387**
+[text-decoration files](text-decoration.tsv), 15 more than at `4afd0eb`.
+Both preserved every existing pass. Thirteen of the gains also pass in
+Chromium 159. The two other gains are `text-decoration-skip-ink-upright-001`
+and `text-decoration-thickness-vertical-002`, which still need direct
+comparison. Both writing-mode runs also gained
+[`text-shadow-sideways-001`](writing-modes.tsv), reaching 1,149/1,423.
+
+Underlines now follow the decorating ancestor's baseline through raised
+text. Vertical and sideways lines use the same inset and glyph clipping
+code as horizontal text. Earlier sizing passes could leave fragments
+before the first real line, making the painter skip the starting inset.
+Only the final line range now counts. A sideways heading also wrapped
+to four lines instead of one because available space was measured
+from the wrong end of its containing block.
+
+The [decoration comparison](../test/decoration.mjs) measures ink in five
+writing modes at three thicknesses and three offsets. All 45 Ahem masks
+match Chromium at the coverage threshold. All 45 serif stripes match in
+position and thickness. None matches the full mask because the serif text
+extends one pixel farther along the line. Run it with the same pinned
+environment as the emphasis check.
+
+```sh
+node test/decoration.mjs "$PW_CORE" "$CHROMIUM"
+```
+
 ### Emphasis marks and ruby across writing modes
 
 At [4afd0eb](https://github.com/mewhhaha/goose-surf/commit/4afd0eb)

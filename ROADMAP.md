@@ -70,15 +70,17 @@ Lanes as block layout. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
 tracks 14 remaining Grid Lanes files, including three that pass in experimental Chromium.
 At `be99b96`, [decoration metrics](docs/issue-review.md#text-decorations-across-blocks)
 brought both hosts to **1,040/1,054**.
-At `4afd0eb`, [emphasis marks and ruby](docs/issue-review.md#emphasis-marks-and-ruby-across-writing-modes)
-brought both hosts from 224 to **329/387** [text-decoration files](docs/text-decoration.tsv).
-All 82 emphasis cases that pass in Chromium now pass on both hosts.
+[Emphasis marks and ruby](docs/issue-review.md#emphasis-marks-and-ruby-across-writing-modes),
+[underlines across fragments](docs/issue-review.md#underlines-across-fragments)
+and [SVG and decoration shadows](docs/issue-review.md#text-shadows-on-decorations-and-svg)
+brought both hosts from 224 to **351/387** [text-decoration files](docs/text-decoration.tsv)
+at `2a779e6`. All 82 emphasis cases that pass in Chromium now pass on both hosts.
 [#123](https://github.com/mewhhaha/goose-surf/issues/123) tracks 16 shared
 misses. [#124](https://github.com/mewhhaha/goose-surf/issues/124) tracks
-28 Chromium-only passes and 14 shared misses in other decorations.
+nine Chromium-only passes and 11 shared misses in other decorations.
 The separate [writing-mode and ruby comparison](docs/writing-modes.tsv)
-covers 1,423 files. Both hosts pass 1,148, including four new vertical
-layout passes. Chromium passes 1,255.
+covers 1,423 files. Both hosts pass 1,149, including five new vertical
+and sideways layout passes. Chromium passes 1,255.
 
 The [sizing comparison](docs/issue-review.md#subpixel-differences)
 shows exact geometry matches rising from 208 to 220 of 292 test pages.
@@ -3876,8 +3878,8 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `4afd0eb` the scripted 500-row page took **15.02 ms** and
-**24.93 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
+At `2a779e6` the scripted 500-row page took **14.08 ms** and
+**24.74 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
 memory on **all 24**. Chromium was fastest on WebAssembly decoding. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
@@ -4303,13 +4305,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `4afd0eb` was measured on 2026-12-18.
+Goose Surf `2a779e6` was measured on 2026-12-18.
 Chromium and Kitesurf use saved results from 2026-12-17 (`d42676a`).
-The median one-minute system load before each task was 5.2 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 3.0 for Goose Surf and 7.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 179 | 60.07 | 18.37 ms | 4.99 ms | 30.55 MiB |
+| Goose Surf | 179 | 60.06 | 18.35 ms | 4.06 ms | 29.91 MiB |
 | Chromium 159 | 179 | 60.06 | 17.45 ms | 3.28 ms | 196.36 MiB |
 | Kitesurf | 180 | 62.53 | 17.26 ms | 3.88 ms | 751.05 MiB |
 
@@ -4345,16 +4347,16 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `4afd0eb` includes the engine, native host,
+for each browser. Goose Surf `2a779e6` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
 
 | Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Browser runtime | 13.99 | 280.23 | 272.49 |
-| With libraries linked to the executables | 33.12 | 298.49 | 275.45 |
-| With service libraries too | 104.60 | 298.49 | 275.45 |
+| Browser runtime | 14.00 | 280.23 | 272.49 |
+| With libraries linked to the executables | 33.13 | 298.49 | 275.45 |
+| With service libraries too | 104.61 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
