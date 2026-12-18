@@ -2643,6 +2643,92 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid sizing across writing modes
+
+At `be99b96`, both hosts passed **727/731** [Grid files](grid-tracks.tsv)
+including all 709 Chromium 159 passes. The three gains over `4d282a1`
+complete [#122](https://github.com/mewhhaha/goose-surf/issues/122).
+A vertical item can wrap to a different width when a row shrinks below
+its maximum, when extra space is distributed between rows, or when
+another item changes the column widths. Remeasuring after those sizes
+resolve gives the item its actual span. Stretched items already use the
+available space after margins.
+
+[Static comparisons](#comparing-static-checklayout-fixtures) across
+the same 144 pages gained three exact geometry matches (92 to 95)
+and three exact computed track matches (135 to 138). All six gains
+came from the three writing-mode files. Exact screenshots stayed at
+38. The other 587 pages need the full test harness or other resources.
+Save a capture before and after the change, then run
+
+```sh
+python3 tools/compare-layout-runs.py out/grid-before.json out/grid-after.json --out out/grid-delta.tsv
+```
+
+The [comparison tool](../tools/compare-layout-runs.py) rejects different
+settings, path sets and skips. Losing an exact match in any category
+returns a failure even if another page starts matching.
+
+The four shared WPT failures remain in [#37](https://github.com/mewhhaha/goose-surf/issues/37).
+The two tentative serialization files each had the same 36 failures on
+both hosts and Chromium. The subgrid aspect-ratio case had the same
+failed assertion in all three runs. In the automatic-margin reftest
+the square matches, but the [caption differs from the reference](#grid-sizing-evidence-for-issue-36).
+
+#### Generated images arriving after layout
+
+An intermediate native build missed `grid-item-replaced-content-url-001`
+by 41,400 pixels. [A controlled load](../test/playwright-features.mjs)
+now holds the image response until the page has read the item and column
+sizes. Before the fix both hosts kept a 300×150 placeholder after decoding
+a 32×16 PNG. Chromium used the decoded size. Marking the replacement as
+a layout dependency made all three repeated runs per host measure a
+32×16 item and a 32-pixel column. Both hosts passed the original file
+in the full run.
+
+```sh
+KS_HOST=out/ks-serve node test/playwright-features.mjs generatedImageRelayout
+node test/playwright-features.mjs generatedImageRelayout
+node test/playwright-features.mjs --chromium generatedImageRelayout
+```
+
+### Text decorations across blocks
+
+A decoration propagated into another block now uses that block's font
+metrics for line thickness and placement. The decorating ancestor still
+supplies the line style and color. The change fixed
+`column-grid-lanes-container-baseline-006a` (36 differing pixels to zero
+against its reference) and `text-decoration-subelements-004`.
+Both hosts passed **1,040/1,054** [Grid Lanes files](grid-lanes.tsv),
+including 1,025 of the 1,028 experimental Chromium passes. Geometry
+still matches on 280/292 comparable pages.
+
+The new [text-decoration comparison](text-decoration.tsv) covers 387
+testharness and reference files under `css/css-text-decor` in the
+pinned checkout. Native passed 223 before this change. Both hosts now
+pass 224. Chromium 159 passes 299. The browsers share 207 passes and
+71 misses. Goose Surf alone passes 17 and Chromium alone passes 92.
+Among Goose Surf's 163 misses, 120 filenames start with `text-emphasis-`
+and 43 cover other decorations. Of those, 63 and 29 respectively pass
+in Chromium. Count the shared failures separately when investigating
+differences from Chromium.
+
+```sh
+python3 -c 'import json; print(json.dumps([s.split("\t")[0] for s in open("docs/text-decoration.tsv").readlines()[1:]]))' > out/decor.json
+export TESTS="$PWD/out/decor.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 RESULTS=out/decor-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/decor-node.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/decor-chromium.json node test/wpt-suite.mjs --list --chromium
+```
+
+The final build passed 357 feature checks on each host, 49 layout
+suites, 618 retained frames and all 72 direct image comparisons.
+The 2,768/2,808 screen result preserved the previous passes.
+The [canvas font case](../ROADMAP.md#canvas-text-and-the-font-cache)
+failed during intermediate runs and passed on the final run.
+The two print selections covered 458 PDFs. All 15 exact comparisons
+and 19 content checks passed. CSS Page still has three failures.
+
 ### Grid row constraints and generated images
 
 At `4d282a1`, both hosts passed **724/731** [Grid files](grid-tracks.tsv)
