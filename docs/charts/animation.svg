@@ -5,8 +5,8 @@
     @media (prefers-color-scheme: dark) { text { fill: #EBF2FF } }
   </style>
   <text x="0" y="28">Goose Surf</text>
-  <rect x="134" y="9" width="76.07" height="26" rx="6" fill="#12CDA3"/>
-  <text x="223.07" y="28">6.67 ms</text>
+  <rect x="134" y="9" width="102.27" height="26" rx="6" fill="#12CDA3"/>
+  <text x="249.27" y="28">8.96 ms</text>
   <text x="0" y="72">Chromium</text>
   <rect x="134" y="53" width="456.00" height="26" rx="6" fill="#569DFF"/>
   <text x="603.00" y="72">39.95 ms</text>

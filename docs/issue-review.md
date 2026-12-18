@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#nested-column-rows)
-still has 61 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#tables-across-column-breaks)
+still has 58 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2094,6 +2094,61 @@ for side in ('test', 'ref'):
           sum(bool(p['firstRoundedFragment']) for p in pairs), 'with fragment differences')
 PYCOUNT
 ```
+
+### Tables across column breaks
+
+At [`65439f7`](https://github.com/mewhhaha/goose-surf/commit/65439f7), the
+native and Node hosts passed **468/526** [column files](column-fragmentation.tsv)
+and **294/294** [flex files](flex-fragmentation.tsv), including all 99 in
+both lists. Of the 721 distinct files, Goose passed **663** and Chromium
+159 passed **673**. They passed 628 in common. Goose alone passed 35,
+Chromium alone passed 45 and both missed 13.
+
+In `getclientrects-005.html`, `006` and `007`, Goose returned a single
+tall rectangle for a table column. It also moved rows to make room for
+that rectangle. Columns and column groups now follow the breaks between
+and within rows. All three pass their WPT assertions. Separate captures
+of the pages before the test scripts run match Chromium in every
+rectangle and pixel, including both vertical writing directions.
+
+The [table comparison](../test-engine-table.mjs) also checks what happens
+between the rectangles. It varies caption placement, border spacing,
+writing direction, row height and the space before the table. The first
+row has a missing cell. In that gap, the table background
+should be visible even when the cells touch. Another ten cases vary a negative margin in
+both explicit and browser-created cells. A margin that reaches above
+the table border must stay in the same column as its cell.
+
+| Direct check against Chromium 159 | `9b2444f` | `65439f7` |
+| --- | ---: | ---: |
+| Exact fragment lists | 56/130 | 130/130 |
+| Exact screenshots | 15/130 | 130/130 |
+| Differing pixels | 1,533,934 | 0 |
+
+```sh
+node test-engine-table.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+An early version moved the second fragment of `table-border-005.html`
+down 30px. Keeping the margin inside the anonymous cell restored the
+WPT pass. The full page still differs from Chromium by 2,488 pixels,
+the same as before. The first difference is in the introductory text.
+
+The direct comparison of 625 static tests and their references found
+no changes to screenshots or fragment lists. The three newly passing
+scripted files are among the 96 outside this static comparison. All 721
+ran on both hosts. Both also passed 366 feature checks. All 51 layout
+suites and 618 retained frames passed.
+
+CSS Break passed 70/70 and CSS Page passed 177/180. The [three page
+differences](print-differences.tsv) stayed identical. All 19 print
+content checks passed and qpdf checked all 458 PDFs.
+
+The [screen run](rendering-comparison.tsv) reached **2,768/2,808**.
+The only change was a pass for `2d.text.draw.fontface.notinpage.html`.
+The [previous checks](#nested-column-rows) found that this result depends
+on whether a previous page loaded the font in both browsers. We count
+the first attempt in each run and attribute no gain to the table changes.
 
 ### Nested column rows
 
