@@ -117,7 +117,7 @@ async function launch(kind) {
     }
   });
   if (kind === 'chromium' && workload !== 'startup') {
-    server = await chromium.launch({executablePath: env.CHROMIUM, args: ['--remote-debugging-port=0', '--enable-automation']});
+    server = await chromium.launch({executablePath: env.CHROMIUM, chromiumSandbox: env.CHROMIUM_SANDBOX === '1', args: ['--remote-debugging-port=0', '--enable-automation']});
     const session = await server.newBrowserCDPSession();
     const info = await session.send('SystemInfo.getProcessInfo');
     pid = info.processInfo.find(p => p.type === 'browser').id;
@@ -1305,6 +1305,7 @@ function report({kind, data, peak}) {
 
 try {
   const kinds = target === 'compare' ? ['goose', 'chromium', 'kitesurf']
+    : target === 'stock' ? ['goose', 'chromium']
     : target === 'paired' ? ['baseline', 'goose'] : [target];
   if (target === 'compare' && env.BASE_ENGINE) kinds.unshift('baseline');
   if (workload === 'scene' && kinds.includes('chromium')) {

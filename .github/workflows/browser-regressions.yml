@@ -10,6 +10,7 @@ on:
       - 'test/**'
       - 'examples/package*.json'
       - 'tools/issue-wpt.py'
+      - 'tools/bench-browser.mjs'
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
@@ -363,6 +364,31 @@ jobs:
               print(host, 'new passes', json.dumps(sorted(passes - previous)))
               print(host, 'lost passes', json.dumps(sorted(previous - passes)))
               assert focused <= passes, sorted(focused - passes)
+          PY
+      - name: Measure native live capture against Chromium (diagnostic)
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: out/ks-serve
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          CHROMIUM_SANDBOX: '1'
+          CPU_TIME: '1'
+          CAST_FRAMES: '180'
+          RUNS: '5'
+        run: |
+          lscpu | grep -E '^CPU\(s\):|^Model name:'
+          timeout 150s node tools/bench-browser.mjs stock stream | tee out/pr-wpt/live-capture.jsonl
+          python3 - <<'PY'
+          import json
+          import statistics
+          from pathlib import Path
+          rows = [json.loads(line) for line in Path('out/pr-wpt/live-capture.jsonl').read_text().splitlines()]
+          assert len(rows) == 2 and {row['kind'] for row in rows} == {'goose', 'chromium'}
+          for row in rows:
+              trials = row['data']
+              assert row['workload'] == 'stream' and len(trials) == row['runs'] == 5
+              assert all(t['callbacks'] == 180 and t['distinct'] > 0 and t['pss'] > 0 for t in trials)
+              cpu_per_image = statistics.median(t['cpuMs'] / t['distinct'] for t in trials)
+              print(row['kind'], 'median CPU ms/distinct image', round(cpu_per_image, 3))
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
