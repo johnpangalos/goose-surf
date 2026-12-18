@@ -3,7 +3,7 @@
 import argparse
 import csv
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from math import floor
 from pathlib import Path
 
@@ -50,6 +50,29 @@ def offset(page, exact=False):
     u, v, end, lower = edges(b["rect"])
     changes = x - u, y - v, (right - x) - (end - u), (bottom - y) - (lower - v)
     return "_".join(f"{name}{value:+d}" for name, value in zip("xywh", changes) if value)
+
+
+def size_change(page, exact):
+    """Find repeated size errors even when the first difference is a shifted ancestor."""
+    a, b = page["goose"], page["chromium"]
+    if len(a) != len(b):
+        return "box-order"
+    counts = Counter()
+    for left, right in zip(a, b):
+        if (left["tag"], left["id"]) != (right["tag"], right["id"]):
+            return "box-order"
+        # Round the difference itself. Fractional origins can move an edge
+        # across a pixel boundary without changing the layout size.
+        for axis, x, y in zip("wh", left["rect"][2:], right["rect"][2:]):
+            delta = x - y
+            if not exact:
+                delta = (1 if delta > 0 else -1) * floor(abs(delta) + 0.5)
+            if delta:
+                counts[axis, delta] += 1
+    if not counts:
+        return "sizes-match"
+    axis, delta = max(counts, key=lambda pair: (counts[pair], abs(pair[1])))
+    return f"{axis}{delta:+}"
 
 
 def group(row):
@@ -136,15 +159,17 @@ def main():
     parser.add_argument("--wpt", type=Path, help="group only non-passes from the same WPT selection")
     parser.add_argument("--out", type=Path, help="write JSON groups and, with --agreement, a table of the full capture")
     parser.add_argument("--exact", action="store_true",
-                        help="include subpixel differences in --agreement or --offsets and check exact matches in --before")
+                        help="include subpixel differences in grouping and check exact matches in --before")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--offsets", action="store_true",
                        help="group by first rounded box changes on test and reference pages, in pixels")
+    modes.add_argument("--sizes", action="store_true",
+                       help="group by most frequent width or height difference, breaking ties by magnitude")
     modes.add_argument("--agreement", action="store_true",
                        help="group by exact test/reference pixels within each browser and rounded geometry across browsers")
     args = parser.parse_args()
-    if args.exact and not (args.agreement or args.offsets):
-        parser.error("--exact needs --agreement or --offsets")
+    if args.exact and not (args.agreement or args.offsets or args.sizes):
+        parser.error("--exact needs --agreement, --offsets or --sizes")
     settings, rows = load(args.run)
     wpt = json.loads(args.wpt.read_text()) if args.wpt else None
     if wpt is not None and rows.keys() != wpt.keys():
@@ -171,6 +196,8 @@ def main():
         if wpt is None or wpt[path]["actual"] != "PASS":
             row = rows[path]
             key = agreement(row, args.exact) if args.agreement else group(row)
+            if args.sizes:
+                key = f'{size_change(row["test"], args.exact)}__ref-{size_change(row["ref"], args.exact)}'
             if args.offsets and any(row[side]["firstRoundedBox"] or
                                     (args.exact and any(differences(row[side], True))) for side in ("test", "ref")):
                 key = f'{offset(row["test"], args.exact)}__ref-{offset(row["ref"], args.exact)}'

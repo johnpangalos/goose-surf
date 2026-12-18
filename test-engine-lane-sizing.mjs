@@ -289,6 +289,18 @@ for (const pack of ['dense', 'normal']) for (const gap of [0, 4]) {
   </style><main><i></i><i style="grid-row:span 2"></i><aside></aside></main>`]);
 }
 
+// A spanning successor sets the end of the opening. Stretching the
+// first item to the widest neighbor before placement changes the stack.
+for (const gap of [0, 4]) for (const self of [true, false]) for (const first of [16, 48]) {
+  cases.push([`stretch before spanners, gap ${gap}, self ${self}, first ${first}`, `<!doctype html><style>
+    main {display:grid-lanes; width:160px; grid-template-rows:repeat(3, 24px);
+      gap:${gap}px; justify-items:${self ? 'normal' : 'stretch'}}
+    i {background:green; justify-self:${self ? 'stretch' : 'auto'}}
+    b {display:block; width:${first}px; height:8px; background:orange}
+  </style><main><i><b></b></i><i style="width:32px"></i><i style="width:76px"></i>
+    <i style="grid-row:span 2"></i><i style="grid-row:span 3"></i></main>`]);
+}
+
 // Independent stacks inherit the track sizes. A child tied to a line
 // affects that track only, while an automatic one can reach either edge.
 for (const axis of ['column', 'row']) {
