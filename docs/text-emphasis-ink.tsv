@@ -1,0 +1,145 @@
+path	be99b96 vs Chromium pixels	4afd0eb vs Chromium pixels	4afd0eb vs reference pixels	Chromium vs reference pixels	be99b96 absolute RGB delta	4afd0eb absolute RGB delta	skip reason
+/css/css-text-decor/parsing/text-emphasis-computed.html							requires harness or resources
+/css/css-text-decor/parsing/text-emphasis-position-computed.html							requires harness or resources
+/css/css-text-decor/parsing/text-emphasis-position-invalid.html							requires harness or resources
+/css/css-text-decor/parsing/text-emphasis-position-valid.html							requires harness or resources
+/css/css-text-decor/parsing/text-emphasis-style-computed-vertical-lr.html							requires harness or resources
+/css/css-text-decor/parsing/text-emphasis-style-computed.html							requires harness or resources
+/css/css-text-decor/text-emphasis-color-001.xht	18509	18619	115	586	5154890	5117519	-
+/css/css-text-decor/text-emphasis-color-property-001.html	3187	3202	0	0	423253	414223	-
+/css/css-text-decor/text-emphasis-color-property-001a.html	3187	3202	0	0	423253	414223	-
+/css/css-text-decor/text-emphasis-color-property-001b.html	3187	3202	0	0	423253	414223	-
+/css/css-text-decor/text-emphasis-color-property-002.html	3187	3202	0	0	436077	427047	-
+/css/css-text-decor/text-emphasis-line-height-001a.html	7183	4725	0	280	2703609	623338	-
+/css/css-text-decor/text-emphasis-line-height-001b.html	7183	4725	0	280	2703609	623338	-
+/css/css-text-decor/text-emphasis-line-height-001z.html	7173	7173	4434	280	2700933	2700933	-
+/css/css-text-decor/text-emphasis-line-height-002a.html	6293	6333	0	0	1970507	1937072	-
+/css/css-text-decor/text-emphasis-line-height-002b.html	6293	6333	0	0	1970507	1937072	-
+/css/css-text-decor/text-emphasis-line-height-003a.html	7297	6938	0	320	2735864	2402451	-
+/css/css-text-decor/text-emphasis-line-height-003b.html	7297	6938	0	320	2735864	2402451	-
+/css/css-text-decor/text-emphasis-line-height-003c.html	7297	6938	0	320	2735864	2402451	-
+/css/css-text-decor/text-emphasis-line-height-003d.html	7297	6938	0	320	2735864	2402451	-
+/css/css-text-decor/text-emphasis-line-height-004a.html	7587	6951	0	280	2834494	2358859	-
+/css/css-text-decor/text-emphasis-line-height-004b.html	7587	6951	0	280	2834494	2358859	-
+/css/css-text-decor/text-emphasis-line-height-004c.html	7587	6951	0	280	2834494	2358859	-
+/css/css-text-decor/text-emphasis-line-height-004d.html	7587	6951	0	280	2834494	2358859	-
+/css/css-text-decor/text-emphasis-position-auto-001.html	6985	6621	0	587	1897556	1802679	-
+/css/css-text-decor/text-emphasis-position-auto-002.html	6985	6621	0	587	1897556	1802679	-
+/css/css-text-decor/text-emphasis-position-default-001.html	5487	4637	0	0	1275124	1036368	-
+/css/css-text-decor/text-emphasis-position-over-left-001.xht	12308	4674	0	90	4635651	563452	-
+/css/css-text-decor/text-emphasis-position-over-left-002.xht	4666	4675	0	93	576618	564813	-
+/css/css-text-decor/text-emphasis-position-over-right-001.xht	12308	4674	0	90	4635651	563452	-
+/css/css-text-decor/text-emphasis-position-over-right-002.xht	6367	4687	0	96	2006844	589203	-
+/css/css-text-decor/text-emphasis-position-property-001.html	3092	3107	0	0	426891	416116	-
+/css/css-text-decor/text-emphasis-position-property-001a.html	3092	3107	0	0	426891	416116	-
+/css/css-text-decor/text-emphasis-position-property-001b.html	3092	3107	0	0	426891	416116	-
+/css/css-text-decor/text-emphasis-position-property-001c.html	3092	3107	0	0	426891	416116	-
+/css/css-text-decor/text-emphasis-position-property-002.html	3195	3210	0	0	436803	426028	-
+/css/css-text-decor/text-emphasis-position-property-002a.html	3195	3210	0	0	436803	426028	-
+/css/css-text-decor/text-emphasis-position-property-002b.html	3195	3210	0	0	436803	426028	-
+/css/css-text-decor/text-emphasis-position-property-002c.html	3195	3210	0	0	436803	426028	-
+/css/css-text-decor/text-emphasis-position-property-003.html	3684	3709	0	130	658832	658092	-
+/css/css-text-decor/text-emphasis-position-property-003a.html	3684	3709	0	130	658832	658092	-
+/css/css-text-decor/text-emphasis-position-property-003b.html	3684	3709	0	130	658832	658092	-
+/css/css-text-decor/text-emphasis-position-property-003c.html	3684	3709	0	130	658832	658092	-
+/css/css-text-decor/text-emphasis-position-property-003d.html	3747	3709	0	130	689180	658092	-
+/css/css-text-decor/text-emphasis-position-property-003e.html	3747	3709	0	130	689180	658092	-
+/css/css-text-decor/text-emphasis-position-property-003f.html	3747	3709	0	130	689180	658092	-
+/css/css-text-decor/text-emphasis-position-property-003g.html	3747	3709	0	130	689180	658092	-
+/css/css-text-decor/text-emphasis-position-property-004.html	3602	3627	0	135	647538	646598	-
+/css/css-text-decor/text-emphasis-position-property-004a.html	3602	3627	0	135	647538	646598	-
+/css/css-text-decor/text-emphasis-position-property-004b.html	3602	3627	0	135	647538	646598	-
+/css/css-text-decor/text-emphasis-position-property-004c.html	3602	3627	0	135	647538	646598	-
+/css/css-text-decor/text-emphasis-position-property-004d.html	3665	3627	0	135	677886	646598	-
+/css/css-text-decor/text-emphasis-position-property-004e.html	3665	3627	0	135	677886	646598	-
+/css/css-text-decor/text-emphasis-position-property-004f.html	3665	3627	0	135	677886	646598	-
+/css/css-text-decor/text-emphasis-position-property-004g.html	3665	3627	0	135	677886	646598	-
+/css/css-text-decor/text-emphasis-position-property-005.html	3579	3589	0	0	463763	453088	-
+/css/css-text-decor/text-emphasis-position-property-005a.html	3579	3589	0	0	463763	453088	-
+/css/css-text-decor/text-emphasis-position-property-005b.html	3579	3589	0	0	463763	453088	-
+/css/css-text-decor/text-emphasis-position-property-005c.html	3579	3589	0	0	463763	453088	-
+/css/css-text-decor/text-emphasis-position-property-005d.html	3617	3589	0	0	551435	453088	-
+/css/css-text-decor/text-emphasis-position-property-005e.html	3617	3589	0	0	551435	453088	-
+/css/css-text-decor/text-emphasis-position-property-005f.html	3617	3589	0	0	551435	453088	-
+/css/css-text-decor/text-emphasis-position-property-005g.html	3617	3589	0	0	551435	453088	-
+/css/css-text-decor/text-emphasis-position-property-006.html	3497	3507	0	0	452469	441794	-
+/css/css-text-decor/text-emphasis-position-property-006a.html	3497	3507	0	0	452469	441794	-
+/css/css-text-decor/text-emphasis-position-property-006b.html	3497	3507	0	0	452469	441794	-
+/css/css-text-decor/text-emphasis-position-property-006c.html	3497	3507	0	0	452469	441794	-
+/css/css-text-decor/text-emphasis-position-property-006d.html	3535	3507	0	0	540141	441794	-
+/css/css-text-decor/text-emphasis-position-property-006e.html	3535	3507	0	0	540141	441794	-
+/css/css-text-decor/text-emphasis-position-property-006f.html	3535	3507	0	0	540141	441794	-
+/css/css-text-decor/text-emphasis-position-property-006g.html	3535	3507	0	0	540141	441794	-
+/css/css-text-decor/text-emphasis-position-under-left-001.xht	11808	11790	0	0	3527219	3497630	-
+/css/css-text-decor/text-emphasis-position-under-left-002.xht	4666	4675	0	93	576618	564813	-
+/css/css-text-decor/text-emphasis-position-under-right-001.xht	11808	11790	0	0	3527219	3497630	-
+/css/css-text-decor/text-emphasis-position-under-right-002.xht	6367	4687	0	96	2006844	589203	-
+/css/css-text-decor/text-emphasis-property-001.html	3288	3288	0	0	427109	427109	-
+/css/css-text-decor/text-emphasis-property-002.html	2878	2908	0	0	374352	379402	-
+/css/css-text-decor/text-emphasis-property-003.html	2875	2890	0	0	399508	388733	-
+/css/css-text-decor/text-emphasis-property-003a.html	2815	2875	0	100	375163	398558	-
+/css/css-text-decor/text-emphasis-property-003b.html	2875	2890	0	0	399508	388733	-
+/css/css-text-decor/text-emphasis-property-004.html	3187	3202	0	0	436077	427047	-
+/css/css-text-decor/text-emphasis-property-004a.html	3187	3202	0	0	436077	427047	-
+/css/css-text-decor/text-emphasis-punctuation-1.html	5790	5738	0	0	955938	739254	-
+/css/css-text-decor/text-emphasis-punctuation-2.html	21636	23227	0	0	4031352	4735878	-
+/css/css-text-decor/text-emphasis-punctuation-3.html	5464	5572	94	960	838239	836950	-
+/css/css-text-decor/text-emphasis-ruby-001.html	3720	3732	62	249	504704	496084	-
+/css/css-text-decor/text-emphasis-ruby-002.html	3745	3757	64	50	519096	510476	-
+/css/css-text-decor/text-emphasis-ruby-003.html	3938	3958	68	104	848506	847914	-
+/css/css-text-decor/text-emphasis-ruby-003a.html	4060	3958	68	104	880520	847914	-
+/css/css-text-decor/text-emphasis-ruby-004.html	3944	3960	1905	100	848550	843822	-
+/css/css-text-decor/text-emphasis-ruby-004a.html	4070	3960	1905	100	883472	843822	-
+/css/css-text-decor/text-emphasis-style-001.html	3359	3359	0	0	418897	418897	-
+/css/css-text-decor/text-emphasis-style-002.html	4468	4479	90	239	604058	574153	-
+/css/css-text-decor/text-emphasis-style-007.html	4697	4640	90	319	687041	593125	-
+/css/css-text-decor/text-emphasis-style-008.html	4652	4570	145	236	775313	578079	-
+/css/css-text-decor/text-emphasis-style-010.html	4148	4187	118	355	634951	583430	-
+/css/css-text-decor/text-emphasis-style-012.html	4373	4393	90	242	567738	561206	-
+/css/css-text-decor/text-emphasis-style-016.html	4468	4479	90	239	604058	574153	-
+/css/css-text-decor/text-emphasis-style-021.html	4118	4118	90	358	557767	530314	-
+/css/css-text-decor/text-emphasis-style-filled-001.xht	16694	23051	0	17208	2664217	6529777	-
+/css/css-text-decor/text-emphasis-style-none-001.xht	6239	6239	0	0	717537	717537	-
+/css/css-text-decor/text-emphasis-style-open-001.xht	16534	22797	0	17295	2451725	6127847	-
+/css/css-text-decor/text-emphasis-style-property-001.html	3288	3288	0	0	427109	427109	-
+/css/css-text-decor/text-emphasis-style-property-002.html	2878	2908	0	0	374352	379402	-
+/css/css-text-decor/text-emphasis-style-property-003.html	3412	3471	0	0	626864	652215	-
+/css/css-text-decor/text-emphasis-style-property-004.html	3443	3498	0	0	610444	619834	-
+/css/css-text-decor/text-emphasis-style-property-005.html	2919	2983	0	210	546830	556958	-
+/css/css-text-decor/text-emphasis-style-property-005a.html	2982	2983	0	210	577178	556958	-
+/css/css-text-decor/text-emphasis-style-property-010Cc.html							requires harness or resources
+/css/css-text-decor/text-emphasis-style-property-010Cf.html							requires harness or resources
+/css/css-text-decor/text-emphasis-style-property-010Cn.html							requires harness or resources
+/css/css-text-decor/text-emphasis-style-property-010Zl.html							requires harness or resources
+/css/css-text-decor/text-emphasis-style-property-010Zp.html							requires harness or resources
+/css/css-text-decor/text-emphasis-style-property-010Zs.html							requires harness or resources
+/css/css-text-decor/text-emphasis-style-property-011.html	2798	2823	0	0	376883	381878	-
+/css/css-text-decor/text-emphasis-style-property-011a.html	2798	2823	0	0	376883	381878	-
+/css/css-text-decor/text-emphasis-style-property-011b.html	2798	2823	0	0	376883	381878	-
+/css/css-text-decor/text-emphasis-style-property-012.html	2875	2890	0	0	399508	388733	-
+/css/css-text-decor/text-emphasis-style-property-012a.html	2875	2890	0	0	399508	388733	-
+/css/css-text-decor/text-emphasis-style-property-012b.html	2875	2890	0	0	399508	388733	-
+/css/css-text-decor/text-emphasis-style-property-012c.html	2815	2875	0	100	375163	398558	-
+/css/css-text-decor/text-emphasis-style-property-013.html	3081	3106	0	0	455754	418719	-
+/css/css-text-decor/text-emphasis-style-property-013a.html	3081	3106	0	0	455754	418719	-
+/css/css-text-decor/text-emphasis-style-property-013b.html	3081	3106	0	0	455754	418719	-
+/css/css-text-decor/text-emphasis-style-property-014.html	2881	2901	0	0	407154	397239	-
+/css/css-text-decor/text-emphasis-style-property-014a.html	2881	2901	0	0	407154	397239	-
+/css/css-text-decor/text-emphasis-style-property-014b.html	2881	2901	0	0	407154	397239	-
+/css/css-text-decor/text-emphasis-style-property-015.html	2897	2902	0	0	407165	380970	-
+/css/css-text-decor/text-emphasis-style-property-015a.html	2897	2902	0	0	407165	380970	-
+/css/css-text-decor/text-emphasis-style-property-015b.html	2897	2902	0	0	407165	380970	-
+/css/css-text-decor/text-emphasis-style-property-016.html	2821	2831	0	0	367276	367716	-
+/css/css-text-decor/text-emphasis-style-property-016a.html	2821	2831	0	0	367276	367716	-
+/css/css-text-decor/text-emphasis-style-property-017.html	2898	2913	0	0	377406	378601	-
+/css/css-text-decor/text-emphasis-style-property-017a.html	2898	2913	0	0	377406	378601	-
+/css/css-text-decor/text-emphasis-style-property-017b.html	2848	2883	0	110	370206	377061	-
+/css/css-text-decor/text-emphasis-style-property-018.html	4262	4371	0	0	1332555	1336191	-
+/css/css-text-decor/text-emphasis-style-property-018a.html	4262	4371	0	0	1332555	1336191	-
+/css/css-text-decor/text-emphasis-style-property-019.html	4081	4150	0	0	1265851	1264587	-
+/css/css-text-decor/text-emphasis-style-property-019a.html	4081	4150	0	0	1265851	1264587	-
+/css/css-text-decor/text-emphasis-style-property-020.html	2928	2928	0	0	390745	379310	-
+/css/css-text-decor/text-emphasis-style-property-020a.html	2928	2928	0	0	390745	379310	-
+/css/css-text-decor/text-emphasis-style-shape-001.xht	15703	21660	0	16038	2574186	6150192	-
+/css/css-text-decor/text-emphasis-style-string-001.xht	5864	6347	0	1989	805826	1061599	-
+/css/css-text-decor/text-emphasis-unrepresentable-characters.html							requires harness or resources

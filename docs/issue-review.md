@@ -2643,6 +2643,75 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Emphasis marks and ruby across writing modes
+
+At [4afd0eb](https://github.com/mewhhaha/goose-surf/commit/4afd0eb)
+the native and Node hosts each passed **329/387** [text-decoration
+files](text-decoration.tsv), up from 224 at `be99b96`. They agreed on
+every file and kept every previous pass. Chromium 159 passed 299.
+The three runs used the pinned selection and commands in
+[Text decorations across blocks](#text-decorations-across-blocks).
+
+| Selection | Both browsers pass | Goose Surf alone passes | Chromium alone passes | Both miss |
+| --- | ---: | ---: | ---: | ---: |
+| [#123](https://github.com/mewhhaha/goose-surf/issues/123) · 144 emphasis files | 82 | 46 | 0 | 16 |
+| [#124](https://github.com/mewhhaha/goose-surf/issues/124) · 243 other files | 189 | 12 | 28 | 14 |
+
+Emphasis now follows the text's grapheme boundaries and writing mode.
+Marks use the space available above the first line and stack outside
+ruby annotations. All 54 position files pass. The 16 shared emphasis
+misses cover seven style files, six ruby files, one color file, one
+line-height file and one punctuation file. A shared miss still needs
+investigation.
+
+**Checking the rendered marks.** A reference page can reproduce the
+same bug. In an intermediate build two ruby tests passed while the
+mark overlapped the pronunciation. Fixing that overlap revealed the
+differences from their nested ruby references. A [direct Chromium
+check](../test/emphasis.mjs) compares 72 line boxes, 18 complete
+thresholded ink masks and 12 ruby layouts. All passed. It checks the
+side of the annotations and that their rows stay separate.
+
+The [full-page comparison](text-emphasis-ink.tsv) includes paragraphs,
+font antialiasing and instructions. On 131 comparable pages the count
+of differing pixels fell from 630,475 to 623,104. It grew on 83 pages,
+fell on 40 and stayed unchanged on eight. None was an exact screenshot
+match. Summing absolute differences over all three color channels gives
+a complementary measure of their magnitude. It fell from 134,670,664 to
+125,553,876, improving on 104 pages and worsening on 22. For example,
+the filled-shapes page matches its Goose Surf reference but the main
+container is 724 px tall versus 718 px in Chromium. The other 13 files
+require harness or resource support and remain in the WPT counts.
+
+With the pinned paths for Playwright Core, Chromium, WPT and the
+Kitesurf checkout set as in the other layout tests, run the direct checks
+from the repository root.
+
+```sh
+node test/emphasis.mjs "$PW_CORE" "$CHROMIUM"
+awk -F '\t' 'NR>1 {print $1}' docs/text-emphasis-ink.tsv | jq -Rs 'split("\n")[:-1]' > out/emphasis.json
+node tools/compare-reftests.mjs "$PW_CORE" "$CHROMIUM" out/emphasis.json --wpt-client --fragments --reuse-references > out/emphasis-comparison.json
+```
+
+**Other writing modes.** Splitting odd leading consistently in vertical
+lines also fixed four [writing-mode and ruby files](writing-modes.tsv).
+Native went from 1,144 to 1,148 of 1,423, with no losses. Node agreed
+on all files. Chromium passed 1,255. Of the 275 remaining cases, 197
+pass in Chromium, including 51 form controls and one ruby file. The
+table maps the remaining work to #40, #70 and #46. The discovery run
+also picked up `css/css-writing-modes/tools/generators/template.html`,
+which errored on both native builds. It is a generator template and
+is excluded from the three-browser comparison.
+
+**Regression checks.** All 49 layout suites, 357 feature checks on each
+host and 618 retained frames passed. The screen run passed 2,767/2,808,
+one fewer than the previous run. The sole change was the cold canvas
+font case `2d.text.draw.fontface.notinpage.html` in #46. Isolated cold
+runs failed on both native builds, the new Node host and Chromium 159.
+Print retained 15 exact comparisons, one expected difference, 70/70
+CSS Break, 177/180 CSS Page and all 19 content checks across the two
+selections. All 458 PDFs passed structural checks.
+
 ### Grid sizing across writing modes
 
 At `be99b96`, both hosts passed **727/731** [Grid files](grid-tracks.tsv)
