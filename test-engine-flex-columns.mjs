@@ -287,6 +287,33 @@ for (const dir of ['ltr','rtl']) {
     }
   }
 }
+// Nested sequential columns use the space left by the preceding block.
+// The first row of columns can be shorter than the ones that follow.
+for (const dir of ['ltr','rtl']) for (const n of [2,4]) for (const lead of [0,20,40,60]) {
+  const box=(h,rule='')=>`<div style="height:${h}px;${rule}"></div>`;
+  const css=`main{direction:${dir};width:320px;columns:4;column-gap:0}article{columns:${n};column-fill:auto;column-gap:0;background:#def}section{flex-flow:row wrap;position:relative}section>div{width:100%}`;
+  const start=80-lead, room=start*n;
+  const half='width:50%;',avoid='break-inside:avoid;';
+  for (const [kind,body] of [
+    ['simple',box(start)+box(room)+box(80)],
+    ['over',box(room-10)+box(100)+box(110)],
+    ['avoid',box(room-start)+box(160,half)+box(120,half+avoid)+box(80)],
+    ['together',box(room-start)+box(start,half)+box(start,half+'break-after:avoid')+box(100)],
+    ['inset',box(2*start,half+'position:absolute;top:'+start+'px;')+box(room)+box(160)],
+    ['stacks',box(start,half)+box(160,half+avoid)+box(start,half)+box(160,half+avoid)],
+  ]) {
+    const rules=kind==='stacks'?`section{flex-flow:column wrap;height:${start+160}px}`:'';
+    cases.push([[kind,dir,n,lead].join(' '),build(css+rules,body,'column-fill:auto',box(lead))]);
+  }
+}
+// Compare fractional offsets, column rules and the next sibling.
+for (const dir of ['ltr','rtl']) for (const n of [2,3]) for (const lead of [0,30,70]) {
+  const box=(h,rule='')=>`<div style="height:${h}px;${rule}"></div>`;
+  const css=`main{direction:${dir};width:320px;columns:3;column-gap:4px}article{columns:${n};column-fill:auto;column-gap:6px;column-rule:2px solid #999;background:#def}section{flex-flow:row wrap;background:#bdf}section>div{width:100%}`;
+  for (const size of [10,40,80,110,170,230]) {
+    cases.push([['size',dir,n,lead,size].join(' '),build(css,box(6)+box(size-6),'column-fill:auto',box(lead),box(8))]);
+  }
+}
 const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');

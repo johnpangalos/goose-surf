@@ -1412,6 +1412,9 @@ fn reserve_column_edges(es: Es&, b: i64, py: f64, height: f64) -> f64 {
         if (q.out == 1 || q.out == 2 || q.anon && q.ifc) && extra == 0.0 { column_float_space(es, c, py, height); }
         if q.out == 0 {
             es.boxes[c].y += extra;
+            if lb_cr_n(es, q) == 1 && es.col_runs[lb_cr(es, q)].nested_flow > 0.0 {
+                extra += nested_flex_height(es, c, height, q.y + extra - py);
+            }
             if q.kind == BX_FLEX { extra += column_flex_breaks(es, c, height, q.y + extra - py); }
             if q.kind == BX_BLOCK && q.first >= 0 && q.first == q.last && !q.anon && !s_auto(es, q.st, X_HEIGHT) {
                 let _unused = column_flex_breaks(es, q.first, height, q.y + extra + es.boxes[q.first].y - py);
@@ -1439,6 +1442,134 @@ fn reserve_column_edges(es: Es&, b: i64, py: f64, height: f64) -> f64 {
     }
     return extra;
 }
+// When a sequential inner column set contains a single flexbox, the
+// outer column determines the available height for each group. Keep
+// its flex items in continuous coordinates until that height is known.
+fn nested_flex_flow(es: Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    if q.first < 0 || q.first != q.last || !s_auto(es, q.st, X_MIN_HEIGHT) ||
+        q.out != 0 || !s_auto(es, q.st, X_HEIGHT) || !s_auto(es, q.st, X_MAX_HEIGHT) ||
+        vedge(es, b) != 0.0 || vertical_context(es, b) || column_monolith(es, b) || spans_columns(es, b) ||
+        column_avoid(es, q.st, "break-inside", "-webkit-column-break-inside") { return false; }
+    let f = es.boxes[q.first];
+    if f.kind != BX_FLEX || f.out != 0 || f.anon || f.y != 0.0 || f.h <= 0.0 ||
+        !may_cut(es, q.first) || vedge(es, q.first) != 0.0 || lb_mb(es, f) != 0.0 ||
+        spans_columns(es, q.first) || column_clone(es, f.st) { return false; }
+    var c = f.first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.kind != BX_BLOCK || x.anon || x.first >= 0 || column_monolith(es, c) ||
+            x.out != 0 && x.out != 3 { return false; }
+        if es.styles[x.st].broken && (says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") ||
+            says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after")) { return false; }
+        c = x.next;
+    }
+    return true;
+}
+// Flow offsets count each inner column separately. The first group
+// has only the space remaining below preceding outer siblings.
+fn nested_flex_height(es: Es&, b: i64, height: f64, start: f64) -> f64 {
+    let q = es.boxes[b];
+    let index = lb_cr(es, q);
+    let n = es.col_runs[index].n as f64;
+    let room = height - (start - floor(start / height) * height);
+    let first = n * room;
+    let flex = es.boxes[q.first];
+    let row = flex_is_row(es, q.first);
+    var flow = flex.h;
+    var c = flex.first;
+    var shift = 0.0;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.out != 0 { c = x.next; continue; }
+        let begin = c;
+        let y = x.y - lb_mt(es, x);
+        var end = y;
+        var keep_next = false;
+        while c >= 0 {
+            let item = es.boxes[c];
+            if item.out == 0 {
+                if c != begin && (!row || item.y - lb_mt(es, item) != y) { break; }
+                end = max(end, item.y + item.h + lb_mb(es, item));
+                if column_avoid(es, item.st, "break-after", "-webkit-column-break-after") { keep_next = true; }
+            }
+            c = item.next;
+        }
+        // Keep the entire row together if a larger outer column
+        // can also accommodate the start of the row that follows.
+        if keep_next && c >= 0 && room < height && end + shift == first && end - y < height {
+            shift += end - y;
+        }
+        var used = end + shift;
+        var i = begin;
+        while i != c {
+            let item = es.boxes[i];
+            if item.out == 0 {
+                let pos = item.y + shift;
+                let move = pos < first && room < height && item.h > room &&
+                    column_avoid(es, item.st, "break-inside", "-webkit-column-break-inside");
+                let dest = if move { first } else { pos };
+                es.boxes[i].y = dest;
+                used = max(used, dest + item.h + lb_mb(es, item));
+            }
+            i = item.next;
+        }
+        flow = max(flow, used);
+        if row { shift = used - end; }
+    }
+    if row && s_auto(es, flex.st, X_HEIGHT) { es.boxes[q.first].h = flow; }
+    es.col_runs[index].nested_flow = flow;
+    es.col_runs[index].h = room;
+    var used = min(flow, room);
+    if flow > first {
+        let later = flow - first;
+        let full = floor(later / (n * height));
+        used += full * height + min(height, later - full * n * height);
+    }
+    es.boxes[b].h = used;
+    return used - q.h;
+}
+// Project the item's interval onto the containing flex fragments.
+// A position or a border may extend past the last occupied fragment.
+fn nested_flex_item(es: Es&, b: i64, c: i64, x: f64, y: f64) -> f64, f64 {
+    let f = es.boxes[b];
+    let q = es.boxes[c];
+    let first = lb_sl(es, f);
+    let stop = first + lb_sl_n(es, f);
+    let base = es.slices.len;
+    var left = 1.0e18; var top = 1.0e18;
+    var right = -1.0e18; var bottom = -1.0e18;
+    // A long stack of short items should not rescan all earlier
+    // columns for every item. Search the ordered flow offsets.
+    var lo = first;
+    var hi = stop;
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if es.slices[mid].off <= y { lo = mid; } else { hi = mid; }
+    }
+    for i in lo..stop {
+        let s = es.slices[i];
+        if i > lo && s.off >= y + q.h { break; }
+        let from = if i == first { y } else { max(y, s.off) };
+        let to = if i + 1 == stop { y + q.h } else { min(y + q.h, es.slices[i+1].off) };
+        if to <= from && q.h > 0.0 { continue; }
+        let dx = x + s.x;
+        let dy = from - s.off + s.y;
+        es.slices.push(Slice { x: dx, y: dy, w: q.w, h: to - from, off: from - y, all: q.h });
+        left = min(left, dx); top = min(top, dy);
+        right = max(right, dx + q.w); bottom = max(bottom, dy + to - from);
+    }
+    if base == es.slices.len { return x, y; }
+    if base + 1 == es.slices.len { es.slices.resize(base); return left, top; }
+    for i in base..es.slices.len {
+        es.slices[i].x -= left;
+        es.slices[i].y -= top;
+    }
+    bx_set_sl(es, c, base);
+    bx_set_sl_n(es, c, es.slices.len - base);
+    es.boxes[c].w = right - left; es.boxes[c].h = bottom - top;
+    return left, top;
+}
 // A continuous block may already have been split into inner columns.
 // Read its original dimensions before distributing it across outer
 // fragments. Lines, stacked siblings and monolithic content have
@@ -1449,6 +1580,8 @@ fn column_stream(es: Es&, b: i64) -> f64, f64 {
         vedge(es, b) > 0.0 || !es.col_runs[lb_cr(es, q)].final_row { return 0.0, 0.0; }
     let c = q.first;
     let child = es.boxes[c];
+    let run = es.col_runs[lb_cr(es, q)];
+    if run.nested_flow > 0.0 { return child.w, run.nested_flow; }
     if child.kind != BX_BLOCK || child.first >= 0 || child.out != 0 || child.y != 0.0 ||
         child.anon || column_monolith(es, c) || column_clone(es, child.st) { return 0.0, 0.0; }
     if lb_sl_n(es, child) > 0 {
@@ -1490,7 +1623,8 @@ fn nested_block(es: Es&, b: i64) -> bool {
         for j in limit {
             if h - at < 0.0001 || es.slices.len - base >= 2001 { break; }
             let height = min(h - at, size);
-            let dx = x + piece.x + (j as f64) * row.pitch;
+            let advance = (j as f64) * row.pitch;
+            let dx = x + piece.x + (if row.nested_flow > 0.0 { row.x + round(advance * 64.0) / 64.0 } else { advance });
             es.slices.push(Slice { x: dx, y: piece.y, w: w, h: height, off: at, all: h });
             es.slices[i].columns += 1;
             left = min(left, dx);
@@ -1517,6 +1651,23 @@ fn nested_block(es: Es&, b: i64) -> bool {
     es.boxes[q.first].y = top;
     es.boxes[q.first].w = right - left;
     es.boxes[q.first].h = bottom - top;
+    if row.nested_flow > 0.0 {
+        // Use the entire flow, including overflow, for item placement.
+        // Then limit the flexbox's own decoration to its border box.
+        var c = child.first;
+        while c >= 0 {
+            let item = es.boxes[c];
+            if item.out == 0 {
+                let xx, yy = nested_flex_item(es, q.first, c, item.x, item.y);
+                es.boxes[c].x = xx; es.boxes[c].y = yy;
+            }
+            c = item.next;
+        }
+        for i in base..base + lb_sl_n(es, es.boxes[q.first]) {
+            es.slices[i].h = min(es.slices[i].h, max(0.0, child.h - es.slices[i].off));
+            es.slices[i].all = child.h;
+        }
+    }
     return true;
 }
 // The inner flow has already measured and placed its lines. The
@@ -1866,6 +2017,12 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     if column_parallel(es, parent) { column_row_slices(es, c, fy, k); }
     es.boxes[c].x = mx - nx;
     es.boxes[c].y = my - ny;
+    if z == k && lb_cr_n(es, x) == 1 && es.col_runs[lb_cr(es, x)].nested_flow > 0.0 {
+        bx_set_sl(es, c, es.slices.len);
+        bx_set_sl_n(es, c, 1);
+        es.slices.push(Slice { x: 0.0, y: 0.0, w: x.w, h: x.h, off: 0.0, all: x.h });
+        if nested_block(es, c) { return; }
+    }
     if z > k && x.ifc && lb_cr_n(es, x) == 1 && lb_ln_n(es, x) > 0 && !x.vertical_stack {
         nested_lines(es, c);
     } else if cut || z > k {
@@ -2002,9 +2159,15 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     while es.lane_root >= 0 && es.boxes[es.lane_root].out >= 3 {
         es.lane_root = es.boxes[es.lane_root].next;
     }
+    // Keep column pitch unrounded. Items use a whole number of
+    // layout units, but each offset is rounded from the full pitch.
+    let nested = full && ch < 0.0 && old_h > 0.0 && es.col_deep > 0 &&
+        es.lane_root >= 0 && es.boxes[es.lane_root].kind == BX_FLEX &&
+        es.boxes[b].parent >= 0 && in_columns(es, es.boxes[b].parent);
+    let measure = if nested { floor(w * 64.0 + 0.0001) / 64.0 } else { w };
     es.col_deep += 1;
     var tall = 0.0;
-    if es.boxes[b].ifc { tall = lay_inline(es, b, w, ch); } else { tall = lay_blocks(es, b, w, ch, false); }
+    if es.boxes[b].ifc { tall = lay_inline(es, b, w, ch); } else { tall = lay_blocks(es, b, measure, ch, false); }
     es.col_deep -= 1;
     es.lane_h = ch;
     if es.boxes[b].ifc {} else { bx_set_ln_n(es, b, 0); }
@@ -2014,6 +2177,17 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let edge = if rtl { cw - w } else { 0.0 };
     let py = bx_bt(es, b) + bx_pt(es, b);
     let px = inline_origin(es, b);
+    if nested && nested_flex_flow(es, b) {
+        bx_set_cr(es, b, es.col_runs.len);
+        bx_set_cr_n(es, b, 1);
+        es.col_runs.push(ColRun { x: px + (if rtl { cw - measure } else { 0.0 }), y: py, w: measure, pitch: pitch, n: n, h: old_h, final_row: true, nested_flow: tall });
+        es.cuts.resize(saved_cuts);
+        es.flex_stacks.resize(es.stack_base);
+        es.stack_base = saved_base;
+        es.lane_h = old_h;
+        es.lane_root = old_root;
+        return tall / (n as f64);
+    }
     // If even a fresh outer column cannot fit an avoid-break block,
     // the inner row may use all its columns to split that block.
     if ch > 0.0 && tall > ch && !es.boxes[b].ifc && es.boxes[b].first >= 0 && es.boxes[b].first == es.boxes[b].last {

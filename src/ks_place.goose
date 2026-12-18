@@ -2088,8 +2088,13 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             ny += (previous as f64) * columns.depth;
             columns.count += previous;
         }
-        let px, py = slice_positioned(es, c, columns, nx, ny);
-        nx = px; ny = py;
+        if q.parent >= 0 && lb_cr_n(es, es.boxes[q.parent]) == 1 && es.col_runs[lb_cr(es, es.boxes[q.parent])].nested_flow > 0.0 {
+            let dx, dy = nested_flex_item(es, split, c, nx - q.ax - first.x, ny - q.ay - first.y);
+            nx = q.ax + dx; ny = q.ay + dy;
+        } else {
+            let px, py = slice_positioned(es, c, columns, nx, ny);
+            nx = px; ny = py;
+        }
     } else if split >= 0 && columns.count > 1 && es.boxes[split].kind == BX_GRID {
         let px, py = slice_positioned(es, c, columns, nx, ny);
         nx = px; ny = py;
