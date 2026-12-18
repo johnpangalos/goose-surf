@@ -291,6 +291,27 @@ KS_HOST="$PWD/out/ks-serve" node test/playwright-features.mjs "$@"
 node tools/compare-timelines.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM" test/fixtures/scroll-translate.html
 ```
 
+### Scroll anchoring during frame resize
+
+At [`7b93e78`](https://github.com/mewhhaha/goose-surf/commit/7b93e78),
+both hosts passed **78/78** [scroll-anchoring tests](scroll-anchoring.tsv),
+up from 76. Chromium 159 passed 75. Its three misses were the textarea,
+dirty content reselection and multicolumn fragment cases.
+
+Shrinking a vertical right-to-left iframe from 300 px to 100 px moved
+the horizontal scroll offset from −100 to −300 in Goose. The anchor
+was measured from the left edge, so the change in viewport width
+looked like content movement. Measuring from the right edge kept the
+offset at −100, matching Chromium in both block and reversed flex layouts.
+Across three writing directions and both layouts, viewport width, scroll
+offset, scrollable width and the green box's position matched Chromium
+at each of four sizes. Both hosts also passed all 366 browser feature
+checks. The 15 print comparisons stayed exact and the expected mismatch
+remained visible.
+
+To rerun these files, use `for set in scroll-anchoring; do` and the
+`4273498 native` baseline column in the commands above.
+
 ## Verified closures on December 17
 
 The review closed 42 issues, including six filed since the initial
