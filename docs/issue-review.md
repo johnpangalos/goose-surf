@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#overflow-inside-fixed-flex-items)
-still has 82 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#top-margins-within-a-flex-row)
+still has 81 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2095,6 +2095,74 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Top margins within a flex row
+
+At [`8645ab7`](https://github.com/mewhhaha/goose-surf/commit/8645ab7), both
+hosts passed **640/721** distinct fragmentation tests, retaining all
+639 prior passes. [Row 052](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/multi-line-row-flex-fragmentation-052.html)
+raised [flex](flex-fragmentation.tsv) to **287/294** and
+[columns](column-fragmentation.tsv) to **451/526**. The selections
+share 99 files, of which 98 pass. Goose and Chromium 159 passed 608
+in common. Another 32 passed only in Goose, 65 only in Chromium and
+16 in neither. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
+remains open.
+
+In row 052, the left item needs 70 px with only 10 px available. It
+moves to the start of the fourth column. Its neighbor has a larger top
+margin and fits exactly in the last 50 px of that column. Applying the
+same 10 px shift to both pushed the neighbor to column five and the
+next row to column six. Goose now consumes each top margin separately
+and uses the furthest edge to place the following row.
+
+The [direct comparison](../test-engine-flex-columns.mjs) varies the
+available space, both margins, item order, size of the next row and
+whether that row forces a break. It includes a row that must move as
+a whole because an item starts flush with its top. The following
+row can still need space reserved by an earlier item.
+
+| Compared with Chromium 159 | `addcda0` | `8645ab7` |
+| --- | ---: | ---: |
+| Following row in the expected position | 296/548 | 548/548 |
+| All viewport pixels match | 230/548 | 548/548 |
+| All rectangles and pixels match | 226/548 | 548/548 |
+
+The 548 distinct cases run with the full 2,320-layout suite. To check
+just this group against a build, pass its packed directory in `RUNTIME`
+or omit that variable to use `out/`. The diagnostic lists differences
+and exits with an error on any mismatch.
+
+```sh
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-margins > margins.json
+```
+
+Across 291 directly captured test and reference pairs, row 052 gained
+four exact bounding boxes and four exact fragment lists. No matches
+were lost. Its full screenshot still differs from Chromium by 2,488
+pixels, down from 6,488. Three further files ran only in the pinned
+test suite. Passing a reference test does not require the entire
+page to be pixel-identical across browsers.
+
+The [Node screen run](rendering-comparison.tsv) went from 2,767 to
+**2,768/2,808** on the first attempt. Its only change was a pass for
+[`2d.text.draw.fontface.notinpage.html`](../ROADMAP.md#canvas-text-and-the-font-cache)
+in [#46](https://github.com/mewhhaha/goose-surf/issues/46). In one-worker
+comparisons, both current hosts, the previous native build and
+Chromium 159 failed cold and passed when the preceding page had loaded
+the font. This does not demonstrate a new canvas fix.
+
+Each host passed 366 browser
+feature checks. The print runs held at 70/70 CSS Break files and
+177/180 CSS Page files with the [same differences](print-differences.tsv).
+All 19 print content checks passed and qpdf checked all 458 PDFs.
+
+Seven flex files remain. The next comparison covers a bottom margin
+that pushes a following block across a column boundary. Rows containing a
+mix of text and blocks still use the general break search. Sharing
+the continuation logic with those rows would require tracking line
+breaks, collapsed margins and forced breaks inside each stack.
+
+
 ### Overflow inside fixed flex items
 
 At [`addcda0`](https://github.com/mewhhaha/goose-surf/commit/addcda0), both
@@ -2175,8 +2243,8 @@ feature checks. The print runs held at 70/70 CSS Break files and
 177/180 CSS Page files. The [same three page differences](print-differences.tsv)
 remain. All 19 content checks passed and qpdf checked all 458 PDFs.
 
-Eight flex files still fail in [#44](https://github.com/mewhhaha/goose-surf/issues/44).
-The next focused comparison is row 052, where a top margin pushes a
+At `addcda0`, eight flex files still failed in [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+The next focused comparison covered row 052, where a top margin pushes a
 child one column too far. A broader change would let stacks with
 mixed text and blocks share the same continuation state. That would
 also need coverage for margin collapse, explicit breaks and page
@@ -2258,7 +2326,7 @@ avoidance. All **1,318** layouts match Chromium on rectangles and RGB.
 
 Chromium 159 passed each of these pinned tests. In all ten,
 the test page has a rounded fragment difference. Later changes fixed
-row 023 and column 048. The other eight files
+rows 023 and 052 and column 048. The other seven files
 remain part of [#44](https://github.com/mewhhaha/goose-surf/issues/44).
 
 | Test | Behavior under test |
