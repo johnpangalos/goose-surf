@@ -372,10 +372,33 @@ function staticPositions(heights,alignments) {
   }
   return rows;
 }
+// Internal breaks in a fixed-height column flexbox.
+// Keep the full set, including overflow beyond the last visible column.
+function flexOverflowCases() {
+  const layouts=[];
+  const child='<div><aside style="height:50px"></aside><aside style="height:100px"></aside></div>';
+  for (const basis of ['auto','fit-content','min-content','max-content','content','150px']) {
+    for (const height of ['10px','150px','auto']) for (const shrink of [0,1]) {
+      const items=`div{width:40px;flex-shrink:${shrink}}div:nth-child(odd){flex-basis:${basis};height:${height}}`;
+      for (const wrap of ['wrap','nowrap']) for (const count of [1,2]) {
+        const css=`main{height:100px}section{flex-flow:column ${wrap};height:200px}${items}`;
+        layouts.push([['stack',basis,height,shrink,wrap,count].join(' '),build(css,(child+blocks(50)).repeat(count))]);
+      }
+      for (const fill of ['balance','auto']) for (const count of [2,3]) {
+        const css=`main{height:100px;column-fill:${fill};columns:${count};width:${80*count}px;column-gap:0}
+          section{flex-flow:column wrap;height:200px}${items}`;
+        layouts.push([['columns',basis,height,shrink,fill,count].join(' '),build(css,(child+blocks(50)).repeat(2))]);
+      }
+    }
+  }
+  return layouts;
+}
 const expression = `[...document.querySelectorAll('main,article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
-const probes=staticPositions([110,120,140,160,190],['space-between','space-around','stretch']);
-if (process.argv.includes('--probe-alignment')) {
-  // Isolate sibling placement from other row alignment and paint differences.
+const alignment=staticPositions([110,120,140,160,190],['space-between','space-around','stretch']);
+const overflow=process.argv.includes('--probe-overflow');
+if (overflow || process.argv.includes('--probe-alignment')) {
+  // The final rectangle list belongs to the sibling after the item.
+  const probes=overflow ? flexOverflowCases() : alignment;
   const failures=[];
   let misplaced=0, repainted=0;
   for await (const {label,got,want,actual,expected} of capturePairs(probes,viewport,expression,process.env.RUNTIME)) {
@@ -389,7 +412,7 @@ if (process.argv.includes('--probe-alignment')) {
   console.log(JSON.stringify({total:probes.length,exact:probes.length-failures.length,misplaced,repainted,failures}));
   if (failures.length) process.exitCode=1;
 } else {
-  cases.push(...staticPositions([100,130,150],['space-between']),...probes);
-  await compareLayout(cases, viewport, expression);
+  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases());
+  await compareLayout(cases, viewport, expression, process.env.RUNTIME);
   console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
 }

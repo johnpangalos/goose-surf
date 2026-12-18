@@ -727,6 +727,7 @@ struct ColUnit {
     y0: f64, y1: f64, trim_start: f32 = 0.0, trim_end: f32 = 0.0,
     avoid_before: bool = false, avoid_after: bool = false, column_top: bool = false, column_bottom: bool = false,
     forced: bool, row_start: bool = false, soft: bool, collapsed: bool = false, whole: bool = false,
+    independent: bool = false, // counts toward balancing but does not advance following flex items
     monolith: bool = false, fit_end: f32 = 0.0, table: i32 = -1, clip_end: f32 = -1.0, widow_line: i32 = -1, before: i32 = 0, after: i32 = 0
 }
 // Each wrapped flex item points at the breaks for its own line.

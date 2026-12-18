@@ -6934,7 +6934,12 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
         let visible = !scrolls(es, c, X_OVERFLOW_Y);
         // The automatic minimum is capped by the specified size, so a
         // definite preferred height cannot stand in for the content.
-        if auto_min || spec >= 0.0 && visible && shrink > 0.0 && !x.anon && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO { measure = true; }
+        // Even an inflexible item needs a content measurement when
+        // the specified height exceeds its basis. Do not resolve the
+        // minimum against percentage children at the specified height.
+        let min_kw = s_kw(es, st, X_MIN_HEIGHT);
+        if auto_min || spec >= 0.0 && visible && !x.anon && (shrink > 0.0 || base < spec) &&
+            (min_kw == W_AUTO || size_intrinsic(min_kw)) { measure = true; }
         let ratio_item = !x.anon && x.kind != BX_REPL && (layout_flags(es, st) & LF_NO_ASPECT) == 0;
         if ratio_item && base < 0.0 { measure = true; }
         lay(es, c, w, if measure { MEASURE_CONTENT } else { -1.0 }, ch);
@@ -6957,7 +6962,14 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
             if spec >= 0.0 { minimum = min(minimum, spec); }
             f.lo = sized_box(es, c, sv(es, st, X_MIN_HEIGHT), minimum, vedge(es, c), ch);
         } else if mn >= 0.0 { f.lo = mn; }
-        else if visible { f.lo = min(natural, base); if basis_auto || spec < 0.0 { f.lo = natural; if spec >= 0.0 { f.lo = min(natural, spec); } } }
+        else if visible {
+            // The preferred height caps the automatic content minimum
+            // independently of whether the flex basis is definite.
+            f.lo = if spec >= 0.0 { min(natural, spec) } else { natural };
+            // The orthogonal inline size is still measured at its
+            // specified height, rather than as an intrinsic block.
+            if !basis_auto && spec >= 0.0 && vertical_context(es, c) { f.lo = min(f.lo, base); }
+        }
         let mx = height_prop(es, c, X_MAX_HEIGHT, ch);
         if mx >= 0.0 { f.hi = mx; if mn < 0.0 { f.lo = min(f.lo, mx); } }
     }

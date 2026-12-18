@@ -131,9 +131,9 @@ export function pixelDiff(actual, expected, width, actualName='goose', expectedN
   return {differentPixels,maxDelta,absoluteRgbDelta,first};
 }
 
-export async function compareLayout(cases, viewport, expression) {
+export async function compareLayout(cases, viewport, expression, runtime) {
   const failures=[];
-  for await (const {label,got,want,actual,expected} of capturePairs(cases,viewport,expression)) {
+  for await (const {label,got,want,actual,expected} of capturePairs(cases,viewport,expression,runtime)) {
     if (JSON.stringify(got)!==JSON.stringify(want)) failures.push({label,got,want});
     if (!actual.equals(expected)) failures.push({label,...pixelDiff(actual,expected,viewport.width)});
   }

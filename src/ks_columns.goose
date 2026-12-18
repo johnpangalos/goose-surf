@@ -169,6 +169,16 @@ fn column_fixed_item(es: Es&, c: i64) -> bool {
     return !x.anon && x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX &&
         !flex_is_row(es, x.parent) && !s_auto(es, x.st, X_HEIGHT) && !s_auto(es, x.st, X_FLEX_BASIS);
 }
+// With a definite height the flex item keeps its allocation while
+// indivisible descendants can continue next to following items.
+// A non-shrinking content basis can still grow with those descendants.
+fn column_sized_item(es: Es&, c: i64) -> bool {
+    let x = es.boxes[c];
+    if x.anon || x.parent < 0 || es.boxes[x.parent].kind != BX_FLEX ||
+        flex_is_row(es, x.parent) || s_auto(es, x.st, X_HEIGHT) || s_auto(es, es.boxes[x.parent].st, X_HEIGHT) { return false; }
+    let basis = s_kw(es, x.st, X_FLEX_BASIS);
+    return s_num(es, x.st, X_FLEX_SHRINK, 1.0) > 0.0 || !(size_intrinsic(basis) || basis >= 0 && str_eq_ascii(es, basis, "content"));
+}
 fn cut_unit(es: Es&, y0: f64, y1: f64, soft: bool) {
     es.cut_units.push(ColUnit { y0: y0, y1: y1, forced: es.cut_next, soft: soft });
     es.cut_next = false;
@@ -276,9 +286,17 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
                     u.y1 = min(u.y1, end);
                     if u.table >= 0 && (u.clip_end < 0.0 || u.clip_end > end) { u.clip_end = end as f32; }
                 }
+                // Only internal breaks run independently. Keep the first
+                // child with its item and preserve explicit breaks.
+                if u.monolith && u.whole && !u.forced && u.y0 > top &&
+                        u.y1 - u.y0 <= es.lane_h && column_sized_item(es, c) {
+                    u.monolith = false;
+                    u.independent = true;
+                    if u.y0 >= end { u.soft = true; }
+                }
                 // A monolithic child can overflow the flex item's own
                 // border. Its ink past that edge does not move the item.
-                if u.whole && u.y0 < end && u.y1 - u.y0 > x.h &&
+                if u.whole && !u.independent && u.y0 < end && u.y1 - u.y0 > x.h &&
                     (x.kind == BX_FLEX || x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX) {
                     u.y1 = min(u.y1, end);
                 }
@@ -297,7 +315,10 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
                     u.monolith = false;
                 }
                 max_y = max(max_y, u.y1);
-                continuation = max(continuation, if u.whole { u.y0 } else { u.y1 - 0.03 });
+                // A fixed flex container can need another column for
+                // the moved child even when its own height is exhausted.
+                let reserve = constrained && u.independent && !u.soft && u.y0 < end;
+                continuation = max(continuation, if u.whole && !reserve { u.y0 } else { u.y1 - 0.03 });
                 es.cut_units[kept] = u;
                 kept += 1;
             }
@@ -823,7 +844,7 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1, inset:
                 moved = false;
                 for i in um..es.cut_units.len {
                     let u = es.cut_units[i];
-                    if u.soft && !(u.monolith && u.y1 - u.y0 > h + eps) { continue; }
+                    if u.independent || u.soft && !(u.monolith && u.y1 - u.y0 > h + eps) { continue; }
                     if u.y0 >= brk - eps || u.y1 <= brk + eps { continue; }
                     if u.y0 <= s + eps { continue; }
                     var target = u.y0;
@@ -1857,6 +1878,37 @@ fn column_sections(es: Es&, b: i64, first: i64, header: i64, footer: i64) {
         if es.slices.len - base > 1 { mark_column_copies(es, g, base, es.slices.len - base); }
     }
 }
+// Once the outer columns are chosen, place a contiguous stack of
+// indivisible children independently of the next flex item. Validate
+// the entire stack before moving anything. A continuation past the
+// item border contributes a rectangle with zero height.
+fn column_item_overflow(es: Es&, c: i64, fy: f64, first: i64, last: i64) -> i64 {
+    let box = es.boxes[c];
+    if box.first < 0 || box.ifc || clips_content(es, c) || !column_sized_item(es, c) { return last; }
+    var child = box.first;
+    var at = fy;
+    var col = first;
+    while child >= 0 {
+        let q = es.boxes[child];
+        if q.out != 0 || q.anon || !column_monolith(es, child) || es.styles[q.st].broken ||
+            q.h > es.cut_h || abs_f(fy + q.y - at) > 0.01 { return last; }
+        at += q.h;
+        child = q.next;
+    }
+    child = box.first;
+    at = fy;
+    while child >= 0 {
+        let q = es.boxes[child];
+        if child != box.first && col + 1 < es.cut_n && at + q.h > es.cuts[es.cut_m + col].start + es.cut_h + 0.01 {
+            col += 1;
+            at = es.cuts[es.cut_m + col].start;
+        }
+        es.boxes[child].y = at - fy;
+        at += q.h;
+        child = q.next;
+    }
+    return max(last, col);
+}
 recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, positioned: bool = false, force_margin: bool = false, flow_start: f64 = -1.0) {
     let x = es.boxes[c];
     if x.kind == BX_INLINE {
@@ -1912,9 +1964,11 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     let fy = oy + x.y;
     let at_margin = force_margin || x.ext >= 0 && es.b_ext[x.ext].flex_margin_break;
     var k = cut_column(es, if at_margin { fy - min(lb_mt(es, x), 0.0) } else { fy });
-    // A zero-size monolith fits at the very end of this column.
+    // An empty column flex item or zero-size monolith fits at the edge.
     // Its overflow remains anchored here even if a sibling moves on.
-    if k > 0 && x.h == 0.0 && column_monolith(es, c) &&
+    if k > 0 && x.h == 0.0 && (column_monolith(es, c) ||
+        x.first < 0 && x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX &&
+        !flex_is_row(es, x.parent) && !es.cuts[es.cut_m+k].forced) &&
         abs_f(fy - es.cuts[es.cut_m + k - 1].start - es.cut_h) < 0.01 &&
         !says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") {
         k -= 1;
@@ -1929,7 +1983,9 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
             moved = true;
         }
     }
-    if k + 1 < es.cut_n && parent >= 0 && x.y >= es.boxes[parent].h && column_fixed_item(es, parent) &&
+    if k + 1 < es.cut_n && parent >= 0 &&
+        (x.y >= es.boxes[parent].h && column_fixed_item(es, parent) ||
+            x.y > 0.0 && column_sized_item(es, parent)) &&
         column_monolith(es, c) && x.h <= es.cut_h && fy + x.h > es.cuts[es.cut_m+k].start + es.cut_h + 0.01 {
         k += 1;
         moved = true;
@@ -1971,6 +2027,9 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
     if cut && x.ext >= 0 && es.b_ext[x.ext].col_end > 0.0 {
         z = max(z, cut_column(es, fy + es.b_ext[x.ext].col_end as f64));
+    }
+    if cut && parent >= 0 && es.boxes[parent].kind == BX_FLEX && k + 1 < es.cut_n {
+        z = column_item_overflow(es, c, fy, k, z);
     }
     if z > k {
         var x0 = mx;
@@ -2338,7 +2397,9 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 // row. Only the part below its start needs room.
                 for i in um..es.cut_units.len {
                     let u = es.cut_units[i];
-                    if !u.soft { h = max(h, u.y1 - max(s0, u.y0)); }
+                    // Even overflowing content needs a tall enough
+                    // column when it moves independently of its item.
+                    if !u.soft || u.independent { h = max(h, u.y1 - max(s0, u.y0)); }
                 }
                 for turn in 400 {
                     es.cuts.resize(cm);
