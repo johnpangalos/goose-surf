@@ -1989,7 +1989,10 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             y0 = p.ay + lb_bt(es, p) + (g.t as f64);
             cw = max(0.0, p.w - lb_bl(es, p) - lb_br(es, p) - ((g.l + g.r) as f64));
             ch = max(0.0, p.h - lb_bt(es, p) - lb_bb(es, p) - ((g.t + g.b) as f64));
-            if split >= 0 {
+            // Static coordinates already follow the containing block's
+            // fragments. Percentages still use its continuous padding box.
+            if split >= 0 || p.kind == BX_BLOCK && !p.vertical_stack && lb_sl_n(es, p) > 1 &&
+                    s_auto(es, st, X_TOP) && s_auto(es, st, X_BOTTOM) && positioned_column_root(es, cb) >= 0 {
                 let first = es.slices[lb_sl(es, p)];
                 cw = max(0.0, cw - p.w + (if p.vertical_stack { first.all } else { first.w }));
                 ch = max(0.0, ch - p.h + (if p.vertical_stack { first.h } else { first.all }));

@@ -2041,6 +2041,15 @@ fn column_item_overflow(es: Es&, c: i64, fy: f64, first: i64, last: i64) -> i64 
     }
     return max(last, col);
 }
+fn empty_positioning_block(es: const Es&, x: const LBox&) -> bool {
+    if x.kind != BX_BLOCK || x.anon || x.first < 0 || s_kw(es, x.st, X_POSITION) != W_RELATIVE { return false; }
+    var child = x.first;
+    while child >= 0 {
+        if es.boxes[child].out == 3 { return true; }
+        child = es.boxes[child].next;
+    }
+    return false;
+}
 recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, positioned: bool = false, force_margin: bool = false, flow_start: f64 = -1.0, after_row: bool = false) {
     let x = es.boxes[c];
     if x.kind == BX_INLINE {
@@ -2101,9 +2110,10 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     let fy = oy + x.y;
     let at_margin = force_margin || x.ext >= 0 && es.b_ext[x.ext].flex_margin_break;
     var k = cut_column(es, if at_margin { fy - min(lb_mt(es, x), 0.0) } else { fy });
-    // An empty column flex item or zero-size monolith fits at the edge.
-    // Its overflow remains anchored here even if a sibling moves on.
+    // An empty containing block, flex item or monolith fits at the
+    // edge. Its overflow can start in a later column.
     if k > 0 && x.h == 0.0 && (column_monolith(es, c) ||
+        empty_positioning_block(es, x) && !es.cuts[es.cut_m+k].forced ||
         x.first < 0 && x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX &&
         !flex_is_row(es, x.parent) && !es.cuts[es.cut_m+k].forced) &&
         abs_f(fy - es.cuts[es.cut_m + k - 1].start - es.cut_h) < 0.01 &&
@@ -2274,19 +2284,27 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         if k <= header && header < footer && footer <= z { column_sections(es, c, k, header, footer); }
     }
 }
+// Sizing and placement must use the same set of column fragments.
+fn positioned_column_root(es: const Es&, cb: i64) -> i64 {
+    var b = es.boxes[cb].parent;
+    while b >= 0 && bx_cr_n(es, b) == 0 { b = es.boxes[b].parent; }
+    if b < 0 { return -1; }
+    let p = es.boxes[b];
+    // If the column set is itself fragmented, its run is in the
+    // unfragmented coordinate space. Keep the enclosing slices.
+    if p.vertical_stack || lb_cr_n(es, p) != 1 || lb_sl_n(es, p) > 1 { return -1; }
+    return b;
+}
+
 // A positioned subtree has its own breaks. Its first column starts at
 // the resolved position, and later columns get the full available height.
 recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64) {
     let x = es.boxes[c];
     if x.kind != BX_BLOCK || x.ifc && x.first >= 0 || column_monolith(es, c) || lb_cr_n(es, x) > 0 ||
         column_monolith(es, cb) { return; }
-    var b = es.boxes[cb].parent;
-    while b >= 0 && bx_cr_n(es, b) == 0 { b = es.boxes[b].parent; }
+    let b = positioned_column_root(es, cb);
     if b < 0 { return; }
     let p = es.boxes[b];
-    // If the column set is itself fragmented, its run is in the
-    // unfragmented coordinate space. Keep the enclosing slices.
-    if p.vertical_stack || lb_cr_n(es, p) != 1 || lb_sl_n(es, p) > 1 { return; }
     let run = es.col_runs[lb_cr(es, p)];
     var inset = y - p.ay - run.y;
     var dx = 0.0;
@@ -2447,6 +2465,41 @@ fn balance_flex_stacks(es: Es&, b: i64, n: i64) -> f64 {
     cut_unit(es, 0.0, total, true);
     return height;
 }
+// A positioned descendant does not move its siblings, but it can
+// increase the height needed to fit the content in the requested columns.
+fn balance_positioned(es: Es&, c: i64) {
+    let q = es.boxes[c];
+    if q.kind != BX_BLOCK || q.anon || q.first < 0 || q.out != 0 ||
+        s_kw(es, q.st, X_POSITION) != W_RELATIVE || clips_content(es, c) { return; }
+    var child = q.first;
+    while child >= 0 {
+        let x = es.boxes[child];
+        if x.kind == BX_BLOCK && x.out == 3 && !x.anon &&
+            s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
+            var h = height_prop(es, child, X_HEIGHT, q.h);
+            let whole = column_monolith(es, child);
+            var keep = whole;
+            // An auto-sized box enclosing an indivisible block needs
+            // room for the block before it can fragment.
+            if h < 0.0 && !whole && x.first >= 0 && x.first == x.last {
+                let item = es.boxes[x.first];
+                if item.kind == BX_BLOCK && !item.anon && item.out == 0 &&
+                    column_avoid(es, item.st, "break-inside", "-webkit-column-break-inside") {
+                    h = height_prop(es, x.first, X_HEIGHT, -1.0);
+                    if h >= 0.0 { h = clamp_h(es, x.first, h, -1.0) + vedge(es, child); }
+                    keep = true;
+                }
+            }
+            if h >= 0.0 { h = clamp_h(es, child, h, q.h); }
+            let start = lb_suy(es, x);
+            if h > 0.0 && (keep || start + h > q.h) {
+                es.cut_units.push(ColUnit { y0: q.y + start, y1: q.y + start + h,
+                    forced: false, soft: true, independent: keep, monolith: whole });
+            }
+        }
+        child = x.next;
+    }
+}
 // Each forced break consumes one available column. When none
 // remain for a soft break, allow room for the flexbox's definite
 // height and every uninterrupted run of content. Count the gap
@@ -2604,6 +2657,17 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
             if es.boxes[c].out == 0 { prev = c; }
             c = es.boxes[c].next;
         }
+        // Keep these constraints together so a trial only needs to
+        // revisit positioned boxes after the in-flow content fits.
+        let positioned_start = es.cut_units.len;
+        if !full && limit_h < 0.0 && minimum < 0.0 {
+            var item = from;
+            while item != c {
+                balance_positioned(es, item);
+                item = es.boxes[item].next;
+            }
+        }
+        let positioned_end = es.cut_units.len;
         // Include visible in-flow overflow even without a following
         // spanner. Clipped content was bounded at its clipping ancestor.
         var forced_break = false;
@@ -2649,8 +2713,26 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                 }
                 for turn in 400 {
                     es.cuts.resize(cm);
-                    let short = cut_at(es, um, s0, s1, h);
-                    if es.cuts.len - cm <= n || short > 1.0e17 { break; }
+                    var short = cut_at(es, um, s0, s1, h);
+                    if es.cuts.len - cm <= n {
+                        // A size-contained positioned child must fit at its static
+                        // position. It cannot push the containing block ahead.
+                        var overflow = false;
+                        for i in positioned_start..positioned_end {
+                            let u = es.cut_units[i];
+                            if !u.monolith { continue; }
+                            var start = s0;
+                            for j in cm..es.cuts.len {
+                                if es.cuts[j].at <= u.y0 + 0.01 { start = es.cuts[j].start; }
+                            }
+                            if u.y1 > start + h + 0.01 {
+                                overflow = true;
+                                short = min(short, u.y1 - start - h);
+                            }
+                        }
+                        if !overflow { break; }
+                    }
+                    if short > 1.0e17 { break; }
                     if room >= 0.0 && h + short > room { break; }
                     h += short;
                 }
