@@ -5,12 +5,12 @@
     @media (prefers-color-scheme: dark) { text { fill: #EBF2FF } }
   </style>
   <text x="0" y="28">Goose Surf</text>
-  <rect x="134" y="9" width="28.07" height="26" rx="6" fill="#12CDA3"/>
-  <text x="175.07" y="28">2.05 ms</text>
+  <rect x="134" y="9" width="28.09" height="26" rx="6" fill="#12CDA3"/>
+  <text x="175.09" y="28">1.98 ms</text>
   <text x="0" y="72">Chromium</text>
   <rect x="134" y="53" width="456.00" height="26" rx="6" fill="#569DFF"/>
-  <text x="603.00" y="72">33.36 ms</text>
+  <text x="603.00" y="72">32.18 ms</text>
   <text x="0" y="116">Kitesurf</text>
-  <rect x="134" y="97" width="121.29" height="26" rx="6" fill="#FF9954"/>
-  <text x="268.29" y="116">8.87 ms</text>
+  <rect x="134" y="97" width="199.99" height="26" rx="6" fill="#FF9954"/>
+  <text x="346.99" y="116">14.11 ms</text>
 </svg>

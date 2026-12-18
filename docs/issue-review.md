@@ -62,7 +62,9 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The expanded column selection and three page rule differences remain open.
+The [expanded fragmentation selection](#static-positions-after-flex-breaks)
+still has 84 misses across 721 distinct files. The [three page rule
+differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
 
@@ -2092,6 +2094,165 @@ for side in ('test', 'ref'):
           sum(bool(p['firstRoundedFragment']) for p in pairs), 'with fragment differences')
 PYCOUNT
 ```
+
+### Static positions after flex breaks
+
+At [`4a0a7ce`](https://github.com/mewhhaha/goose-surf/commit/4a0a7ce), the native
+and Node hosts passed **637/721** distinct fragmentation files, including
+all 635 previous passes. [Flex fragmentation](flex-fragmentation.tsv)
+rose to **284/294**. One of the two gains also counted in the
+[column tests](column-fragmentation.tsv), now **449/526**. Of the 99
+files in both selections, 96 passed. Across the combined selection,
+605 passed in both browsers, 32 only in Goose and 68 only in Chromium
+159. The other 16 failed in both.
+
+Multi-line row tests 029 and 030 place an absolutely positioned sibling
+after a 150 px flexbox in 100 px columns. An early break inside the
+flexbox moved the sibling to 100 or 87.5 px down the second column.
+Following the flexbox's border puts it 50 px down, even if a child
+extends farther. The [direct suite](../test-engine-flex-columns.mjs)
+adds 28 layouts with both writing directions, forced breaks and break
+avoidance. All **1,318** layouts match Chromium on rectangles and RGB.
+
+#### Ten remaining flex files
+
+Chromium 159 passed each of these pinned tests. In all ten,
+the test page has a rounded fragment difference. These files
+remain part of [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+
+| Test | Behavior under test |
+| --- | --- |
+| [flex-container-fragmentation-011](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/flex-container-fragmentation-011.html) | Centered static position with a multicolumn containing block |
+| [flex-fragmented-with-float-descendant-001](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/flex-fragmented-with-float-descendant-001.html) | Overflow from a floating descendant |
+| [multi-line-column-flex-fragmentation-033](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/multi-line-column-flex-fragmentation-033.html) | Balancing columns with a forced break |
+| [multi-line-column-flex-fragmentation-044](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/multi-line-column-flex-fragmentation-044.html) | Breaks when both axes are reversed |
+| [multi-line-column-flex-fragmentation-048](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/multi-line-column-flex-fragmentation-048.html) | A shrinking flex item with overflowing content |
+| [multi-line-row-flex-fragmentation-023](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/multi-line-row-flex-fragmentation-023.html) | A forced break after a child next to avoid-break rules |
+| [multi-line-row-flex-fragmentation-052](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/multi-line-row-flex-fragmentation-052.html) | Row expansion and stretching |
+| [single-line-row-flex-fragmentation-013](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/single-line-row-flex-fragmentation-013.html) | Items in the same row ending in different columns |
+| [single-line-row-flex-fragmentation-040](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/single-line-row-flex-fragmentation-040.html) | Bottom margin beyond the column edge |
+| [single-line-row-flex-fragmentation-044](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/single-line-row-flex-fragmentation-044.html) | Moving the first item when the column has zero height |
+
+#### Reproduce the remaining alignment differences
+
+Run this separate diagnostic with the pinned Playwright and Chromium
+paths. Set `RUNTIME` to a packed runtime to compare another build.
+The command exits with status 1 when any mismatch remains.
+
+```sh
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-alignment > alignment.json
+```
+
+The diagnostic covers 60 layouts with three alignments and five
+heights. Each failure includes the rectangles for both browsers,
+the count of differing pixels and the first pixel difference when
+present. The last rectangle list belongs to the positioned sibling.
+
+| Compared with Chromium 159 | `f2e1825` | `4a0a7ce` |
+| --- | ---: | ---: |
+| Sibling in the expected position | 4/60 | 60/60 |
+| All viewport pixels match | 0/60 | 46/60 |
+| All rectangles and pixels match | 0/60 | 22/60 |
+
+Of the 38 remaining differences, 24 affect only rectangles and 14
+also change pixels. These include stretched rows, fractional spacing
+and extra zero-height fragments. They are separate from the WPT
+counts. For [#44](https://github.com/mewhhaha/goose-surf/issues/44),
+the smaller next step is to carry a stretched row's start through
+a forced break. It could address 10 of the 14 pixel differences.
+The larger change would reuse a single record of each row's start,
+size and continuation in layout, positioning and painting. That could
+also address extra fragments, but touches balanced and printed columns
+and needs broader regression checks. Both estimates remain unverified.
+
+Across 291 captured WPT pairs the last change gained two exact
+bounding boxes and two exact fragment lists with no lost matches.
+All 294 flex files ran on both hosts, including the three outside
+direct capture.
+
+The [Node screen selection](rendering-comparison.tsv) passed **2,767/2,808** on the first attempt,
+down one from `f2e1825`. The only change was
+[`2d.text.draw.fontface.notinpage.html`](../ROADMAP.md#canvas-text-and-the-font-cache)
+in [#46](https://github.com/mewhhaha/goose-surf/issues/46). In separate
+one-worker runs, the previous native build, both current hosts and
+Chromium 159 all failed on a cold visit and passed after
+`2d.text.draw.fontface.html` loaded the font.
+
+Both hosts passed 366/366 browser features. The 618 retained frames
+matched fresh draws. All 15 print comparisons matched exactly and
+the expected mismatch remained. Goose passed 70/70 CSS Break and
+177/180 CSS Page files, all 19 print content checks and 458 PDF
+structure checks. The [three remaining print differences](print-differences.tsv)
+were unchanged. Chromium also misses those three references.
+
+### Flex items with overflowing children
+
+At [`f2e1825`](https://github.com/mewhhaha/goose-surf/commit/f2e1825), both hosts
+passed **635/721** distinct fragmentation files on the first attempt.
+All 632 previous passes held. [Flex fragmentation](flex-fragmentation.tsv)
+rose from 279 to **282/294**. Across the two selections, 603 passed in
+both browsers, 32 only in Goose and 70 only in Chromium 159. The other
+16 failed in both. Chromium passed all 12 remaining flex failures.
+
+Three files in [#44](https://github.com/mewhhaha/goose-surf/issues/44)
+now pass.
+
+* In `flex-item-content-overflow-002a` and `002b`, a shrinking flex item
+  kept its entire child in one column. The child can now continue in
+  the next column, including when borders reduce the available space.
+* In `flex-item-content-overflow-003`, the columns had no height limit.
+  Balancing placed overflow in a second column. Sequential fill now
+  keeps it in the first column. In a row flexbox the next sibling can
+  overlap the overflow. In a column flexbox the final item can extend
+  the container and move that sibling down.
+
+The first version gained those three files but lost four earlier
+passes. Keeping indivisible content together and accounting for
+forced breaks and explicit column heights recovered all four.
+The new [direct layouts](../test-engine-flex-columns.mjs) improved
+from 6/72 to 72/72. All **1,290** layouts now match Chromium on
+rectangles and viewport RGB pixels, including the outer column box.
+
+Among 291 WPT test and reference pairs captured directly, five
+bounding boxes and eleven fragment lists gained exact matches.
+No earlier matches were lost. The three files omitted by the direct
+capture still ran on both hosts in the WPT suite.
+
+### Nested flex fragmentation
+
+At [`76691b2`](https://github.com/mewhhaha/goose-surf/commit/76691b2), the native
+and Node hosts both passed **632/721** distinct fragmentation files.
+All 628 previous passes held. [Flex fragmentation](flex-fragmentation.tsv)
+rose from 275 to **279/294**. Multi-line column 035 and multi-line row
+039, 040 and 059 now match Chromium 159 at each rounded fragment edge
+and pass against their WPT references.
+
+The first experiment let the inner flexbox start in the 50 px left
+in the outer column. It still used the same height for every inner
+column. None of the 96 new [direct layouts](../test-engine-flex-columns.mjs)
+matched completely. Keeping the flex layout continuous until the outer
+breaks were known fixed 40. Applying the same offsets in right-to-left
+layouts, moving rows together at avoid-break boundaries and accounting
+for the tallest continuation brought the count to 96.
+
+Another 72 layouts check gaps, column rules and following siblings.
+All matched on pixels before the last adjustment, but 36 returned
+different rectangles. For example, a 30⅔ px column with a 6 px gap
+starts its next two columns at 36.671875 and 73.328125 px. Rounding
+each position from the original pitch keeps the width used for layout
+from accumulating error in later columns.
+
+All **1,218 direct layouts** match Chromium on rectangles and RGB pixels.
+This path covers sequential inner columns with one flexbox of leaf
+items. It does not settle mixed text and block content, deeper nesting
+or the four separate [fractional spacing differences](#distributed-spacing-at-column-breaks).
+
+Among the 291 WPT pairs captured directly, 28 bounding boxes and 28
+fragment lists gained exact matches. Neither measure lost a match.
+The [column selection](column-fragmentation.tsv) rose to 448/526.
+Three of the four gains are in both selections, bringing the overlap
+to 95/99.
 
 ### Fixed flex heights and balanced columns
 
