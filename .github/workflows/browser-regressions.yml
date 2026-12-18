@@ -97,13 +97,14 @@ jobs:
               '/dom/events/scrolling/scrollend-event-fires-to-iframe-inner-frame.html',
           })
           assert len(paths) == len(set(paths)) == 90 and excluded.issubset(paths)
-          # WPT runs these files using the declared query variants. The bare
-          # files run several subtests against shared scroll state and are
-          # not the manifest entries for these cases.
+          # The manifest uses query variants for these files. Separate them
+          # so their scroll position and registered listeners are isolated.
           scroll = '/dom/events/scrolling/scrollend-event-fired-for-'
           variants = {scroll + name + '.html': count for name, count in (
               ('programmatic-scroll', 8), ('scroll-attr-change', 8), ('scrollIntoView', 5)
           )}
+          wheel = '/dom/events/scrolling/wheel-event-transactions-'
+          variants.update({wheel + 'basic.html': 3, wheel + 'target-display-change.html': 2})
           assert variants.keys() <= set(paths)
           selected = []
           for case in paths:
@@ -114,7 +115,7 @@ jobs:
                   selected.extend(case + query for query in queries)
               elif case not in excluded:
                   selected.append(case)
-          assert len(set(selected)) == len(selected) == 104
+          assert len(set(selected)) == len(selected) == 107
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -143,20 +144,24 @@ jobs:
           assert len(scroll_variants) == 21, sorted(scroll_variants)
           assert all(row['pass'] > 0 for row in scroll_variants.values() if row['actual'] == 'PASS'), 'Empty scrollend variant reported as PASS'
           print(host, 'scrollend variant passes', sum(row['actual'] == 'PASS' for row in scroll_variants.values()), '/ 21')
+          wheel_variants = {p: row for p, row in results.items() if '/wheel-event-transactions-' in p and '?include=' in p}
+          assert len(wheel_variants) == 5, sorted(wheel_variants)
+          assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
+          print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
           detail = {'/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
                     '/hr-time/idlharness.any.worker.html', '/navigation-timing/idlharness.window.html'}
           for case, row in sorted(results.items()):
               if row['actual'] != 'PASS':
                   # Log stable case IDs, not arbitrary text emitted by fixtures.
                   print(host, row['actual'], case)
-                  if case in scroll_variants or case in detail:
+                  if case in scroll_variants or case in wheel_variants or case in detail:
                       for name, status, message in row['failed'][:2]:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
           }
           KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
-      - name: Compare event and timing IDL failures with Chromium (diagnostic)
+      - name: Compare selected WPT failures with Chromium (diagnostic)
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
@@ -193,7 +198,11 @@ jobs:
           root = Path('out/pr-wpt')
           cases = ['/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
                    '/hr-time/idlharness.any.worker.html', '/navigation-timing/idlharness.window.html']
-          assert set(cases) <= set(json.loads((root / 'tests.json').read_text()))
+          selected = json.loads((root / 'tests.json').read_text())
+          wheel = [p for p in selected if '/wheel-event-transactions-' in p and '?include=' in p]
+          assert len(wheel) == 5
+          cases.extend(wheel)
+          assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
           PY
           export TESTS="$PWD/out/pr-wpt/chromium-tests.json"
