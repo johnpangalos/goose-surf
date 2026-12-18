@@ -2643,6 +2643,73 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Form controls in vertical and sideways text
+
+[740883d](https://github.com/mewhhaha/goose-surf/commit/740883d) raised
+the form subset from **37 to 78 of 89** files on both hosts. Controls
+now measure their rows, columns and labels along the correct axes.
+Sliders, progress bars and meters paint from the start of the line.
+Clicking, dragging and arrow keys follow the same direction as the thumb,
+including the upward progression of left-to-right `sideways-lr` text.
+
+At [bdb9a17](https://github.com/mewhhaha/goose-surf/commit/bdb9a17), three
+more files passed. List boxes scroll along the block axis and reveal
+the selected option. Moving through a multi-select list with an
+unmodified arrow key replaces the selection. A reversed axis with
+no room to scroll now returns positive zero. The [writing-mode and
+ruby comparison](writing-modes.tsv) records all 1,423 results.
+
+| Selection | Before | At `740883d` | At `bdb9a17` | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: |
+| Forms in writing modes | 37/89 | 78/89 | 81/89 | 88/89 |
+| All writing modes and ruby | 1,149/1,423 | 1,190/1,423 | 1,193/1,423 | 1,255/1,423 |
+
+The native and Node hosts agreed on every file. All 44 gains also pass in
+Chromium. [#70](https://github.com/mewhhaha/goose-surf/issues/70) still
+covers four checkbox and radio baseline comparisons, multiline input
+buttons, file input direction, text scrolling on blur and a tentative
+switch control test. Chromium also misses the switch test.
+
+The [control comparison](../test/control-axes.mjs) measures actual
+positions and dimensions because a mismatch reference can pass whenever
+two images differ. The two browsers agreed on 140 sizes, 60 colored
+track bounds, five list-box scroll comparisons and 12 select defaults.
+None of the 20 track screenshots was pixel-identical. The size checks
+cover default controls, including inherited writing modes. They do
+not establish full agreement on labels or on controls styled by authors.
+
+The list-box checks exposed a separate CSS bug. When a rule declared
+`overflow-block` before an inline style set `writing-mode`, the cascade
+chose the physical axis too early. Deferring overflow resolution until
+the writing mode is known raised direct matches from 11/35 to 35/35.
+The [overflow and scroll selection](logical-overflow.tsv) includes
+`logical-overflow-001.html`, which tests that ordering on ordinary blocks.
+
+Run the comparisons with pinned Playwright and Chromium 159. The two
+interaction checks also run on the native and Node hosts.
+
+```sh
+node test/control-axes.mjs "$PW_CORE" "$CHROMIUM"
+node test/playwright-features.mjs --chromium sliderWritingModes listBoxArrows
+KS_HOST=out/ks-serve node test/playwright-features.mjs sliderWritingModes listBoxArrows
+KS_HOST= node test/playwright-features.mjs sliderWritingModes listBoxArrows
+```
+
+Both hosts passed 114/114 overflow and scrolling files at `bdb9a17`.
+Chromium 159 passed 105. The separate [control layout](control-layout.tsv)
+selection stayed at 96/128 between these two commits, and the
+[original form checks](form-controls.tsv) stayed at 12/19 plus both
+selection variants. No assertion counts decreased. Both runs used five
+workers, a 31-second timeout and no retries.
+
+At `bdb9a17` all 359 feature checks passed per host. The 49 layout suites
+and 618 retained frames passed. The wider screen run passed 2,768/2,808,
+up one from `740883d` because the intermittent canvas font test passed
+this time. The 526 fragmentation and multicolumn files stayed at 393
+passes. Print retained all 15 exact raster comparisons and the expected
+mismatch, 70/70 CSS Break, 177/180 CSS Page, 19/19 content checks and
+458 structurally valid PDFs.
+
 ### Text shadows on decorations and SVG
 
 At [2a779e6](https://github.com/mewhhaha/goose-surf/commit/2a779e6),
