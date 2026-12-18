@@ -628,13 +628,16 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
     s.sub = sg;
     // the parent's lines have the names it gives them here too
     let gn_end = min(sg.n1, es.gn.len);
+    // A direction change reverses explicit line names on both axes.
+    // Implicit area lines keep their clipped local indices. Physical
+    // track sizes still follow the writing modes in sub_sizes.
+    let flip_names = sg.n0 < gn_end && is_rtl(es, b) != is_rtl(es, es.boxes[b].parent);
     var gi_n = sg.n0;
     while gi_n < gn_end {
         let n = es.gn[gi_n];
         let col = n.col != sg.cross;
         let span = if col { sg.cs } else { sg.rs };
         let off_l = if col { sg.c } else { sg.r };
-        let back = if col { sg.back_c } else { sg.back_r };
         if n.area && gi_n + 1 < gn_end && es.gn[gi_n + 1].area && es.gn[gi_n + 1].col == n.col {
             let n2 = es.gn[gi_n + 1];
             let l0 = n.line - off_l;
@@ -642,15 +645,15 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
             if span > 0 && l1 >= 0 && l0 <= span {
                 let c0 = max(0, min(span, l0));
                 let c1 = max(0, min(span, l1));
-                es.gn.push(GName { col: col, line: if back { span - c0 } else { c0 }, name: n.name, area: true });
-                es.gn.push(GName { col: col, line: if back { span - c1 } else { c1 }, name: n2.name, area: true });
+                es.gn.push(GName { col: col, line: c0, name: n.name, area: true });
+                es.gn.push(GName { col: col, line: c1, name: n2.name, area: true });
             }
             gi_n += 2;
             continue;
         }
         let line = n.line - off_l;
         if span > 0 && line >= 0 && line <= span {
-            es.gn.push(GName { col: col, line: if back { span - line } else { line }, name: n.name, area: n.area });
+            es.gn.push(GName { col: col, line: if flip_names { span - line } else { line }, name: n.name, area: n.area });
         }
         gi_n += 1;
     }
@@ -685,8 +688,11 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
         let direction, _owner = style_kept(es, es.cvars[..], es.styles[..], st,
             [atom(es, "grid-lanes-direction"), atom(es, "grid-lanes")], false, false);
         let dir = if direction >= 0 { es.cvars[direction].val } else { -1 };
+        // Areas supply implicit line names and can extend either axis.
+        // Only a track list (including inherited tracks) sets direction.
         by_col = if dir >= 0 && has_word(es, dir, W_ROW, false) { true }
-            else { !(dir >= 0 && has_word(es, dir, W_COLUMN, false)) && s.er > 0 && s.ec == 0 };
+            else { !(dir >= 0 && has_word(es, dir, W_COLUMN, false)) &&
+                (trows > 0 || sg.rs > 0) && tcols == 0 && sg.cs == 0 };
         if dir >= 0 {
             track_reverse = has_word(es, dir, atom(es, "track-reverse"), false);
             fill_reverse = has_word(es, dir, atom(es, "fill-reverse"), false);
@@ -1763,7 +1769,7 @@ fn lane_choose(es: const Es&, tracks: i64, pos: i64, span: i64, reverse: bool, c
 // Initial track sizing uses implicit levels. Resolve placement again
 // with actual margin boxes. Store each item's start and alignment limit
 // until the next occupant is known, including items inserted into gaps.
-recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis: f64, measuring: bool = false) -> f64 {
+recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis: f64, track_gap: f64, measuring: bool = false) -> f64 {
     let horiz = s.stack_cols;
     let count = if horiz { s.nr } else { s.nc };
     let tracks = if horiz { s.t0 + s.nc } else { s.t0 };
@@ -1793,7 +1799,15 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
             for k in pos..pos + span { start = max(start, es.lane_slots[es.lane_tracks[tm + k].tail].start); }
         }
         let breadth = lane_width(es, tracks, first, span);
-        if !horiz && first != pos && breadth != lane_width(es, tracks, pos, span) {
+        if !horiz && first != pos && g.hull & 1 != 0 {
+            // Moving a subgrid can change individual columns even when
+            // the two spans have the same total width.
+            var moved = g;
+            moved.c = first;
+            box_edges(es, g.box, breadth);
+            sub_sizes(es, moved, tracks, false, track_gap);
+            lay(es, g.box, max(0.0, breadth - bx_ml(es, g.box) - bx_mr(es, g.box)), -1.0, -1.0);
+        } else if !horiz && first != pos && breadth != lane_width(es, tracks, pos, span) {
             box_edges(es, g.box, breadth);
             let width = grid_item_width(es, s.owner, g.box, breadth);
             lay(es, g.box, width, -1.0, -1.0);
@@ -1987,7 +2001,7 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
             let basis = if ch >= 0.0 { ch } else { height };
             // The stacking axis has no shared tracks to shrink. Both
             // intrinsic widths use the extent of the unwrapped stack.
-            let high = lane_stack(es, s, ge, gap, -1.0, basis, true);
+            let high = lane_stack(es, s, ge, gap, -1.0, basis, rgap, true);
             grid_close(es, s);
             return high, high;
         }
@@ -2666,9 +2680,9 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let stack_x = s.stack_cols && s.nc > 1;
     let stack_y = s.stack_rows && s.nr > 1;
     if stack_x {
-        let _extent = lane_stack(es, s, ge, cgap, cw, if room >= 0.0 { room } else { total });
+        let _extent = lane_stack(es, s, ge, cgap, cw, if room >= 0.0 { room } else { total }, rgap);
     }
-    else if stack_y { total = lane_stack(es, s, ge, rgap, room, cw); }
+    else if stack_y { total = lane_stack(es, s, ge, rgap, room, cw, cgap); }
     // Only items actually placed in a row share a baseline when
     // positioning. The sizing pass considered all possible starts.
     if s.fill_x && s.nr > 1 { grid_shims(es, s, true, rgap, true); }
@@ -2894,7 +2908,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let last = es.gt[rt + s.nr - 1];
         track_h = if shift_y { room - es.gt[rt].pos } else { last.pos + last.base };
     }
-    es.ginfo.push(GInfo { track_w: track_w, track_h: track_h, lane_breaks: planned, fill_x: s.fill_x, fill_y: s.fill_y, reverse_x: s.reverse_x, reverse_y: s.reverse_y, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
+    es.ginfo.push(GInfo { sub_x: s.sub.cs > 0, sub_y: s.sub.rs > 0, track_w: track_w, track_h: track_h, lane_breaks: planned, fill_x: s.fill_x, fill_y: s.fill_y, reverse_x: s.reverse_x, reverse_y: s.reverse_y, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
     bx_set_grid(es, b, es.ginfo.len - 1);
     grid_close(es, s);
     // Empty row lanes still expose their tracks and scrollable overflow.
@@ -3080,7 +3094,10 @@ fn grid_resolved(es: Es&, b: i64, rows: bool) -> i64 {
     var p = X_GRID_TEMPLATE_COLUMNS;
     var autos = g.ac;
     if rows { n = g.nr; off = g.orw; at = g.rat; p = X_GRID_TEMPLATE_ROWS; autos = g.ar; }
-    let sub = is_subgrid(es, b, rows);
+    let sub = if rows { g.sub_y } else { g.sub_x };
+    // A lane stack has no tracks to inherit. Its child can still
+    // create implicit tracks for layout, but cannot expose subgrid lines.
+    if !sub && is_subgrid(es, b, rows) { return W_NONE; }
     es.gn_at = t0;
     es.gn_col = !rows;
     let t = if sub || !is_subgrid_kw(es, st, p) { track_prop(es, st, p, 0.0, autos) } else { 0 };

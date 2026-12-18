@@ -148,6 +148,72 @@ for (const axis of ['column', 'row']) {
   }
 }
 
+// Named areas can extend the grid without selecting its track axis.
+for (const areas of ['"a b c"', '"a" "b" "c"', '"a b" "c d"']) {
+  for (const target of ['auto', 'a', 'c']) {
+    cases.push(['areas/' + areas + '/' + target, `<!doctype html><style>
+      body {margin:0}
+      main {
+        display:grid-lanes; width:150px; height:120px; place-content:start;
+        grid-template-rows:20px 30px 40px; grid-template-areas:${areas}
+      }
+      i {background:blue; min-width:12px; min-height:12px}
+      i:last-child {grid-area:${target}; background:orange}
+    </style><main><i></i><i></i><i></i><i></i></main>`]);
+  }
+}
+
+// The shorter stack moves the subgrid one column to the right in LTR.
+// The middle example changes the split but keeps the same outer width.
+for (const tracks of ['40px 30px 20px', '40px 20px 40px', '20px 30px 40px']) {
+  for (const dir of ['ltr', 'rtl']) {
+    for (const gap of [2, 8]) {
+      cases.push([`move/${tracks}/${dir}/${gap}`, `<!doctype html><style>
+        body {margin:0}
+        main {display:grid-lanes; direction:${dir}; grid-template-columns:${tracks}; gap:2px; fit-tolerance:0}
+        i {background:blue; height:10px}
+        main > i:first-child {height:30px}
+        aside {display:grid; grid-template-columns:subgrid; grid-column:auto/span 2; gap:${gap}px; background:#ddd}
+        aside > i {background:orange}
+      </style><main><i></i><i></i><i></i><aside data-tracks="grid-template-columns"><i></i><i></i></aside></main>`]);
+    }
+  }
+}
+
+for (const axis of ['column', 'row']) {
+  const size = axis === 'column' ? 'height' : 'width';
+  // With opposite directions, implicit area names and explicitly
+  // named lines can put an item in different tracks.
+  const areas = axis === 'column' ? '". foo . ."' : '"." "foo" "." "."';
+  for (const display of ['grid', 'grid-lanes']) {
+    for (const implicit of [true, false]) {
+      const tracks = implicit ? '10px 20px 30px 40px; grid-template-areas:' + areas : '10px [foo] 20px 30px 40px';
+      for (const absolute of [true, false]) {
+        cases.push([`lines/${display}/${axis}/${implicit}/${absolute}`, `<!doctype html><style>
+          body {margin:0}
+          main {display:${display}; width:120px; height:120px; place-content:start; grid-template-${axis}s:${tracks}}
+          aside {
+            display:grid; grid-template-${axis}s:subgrid; direction:rtl;
+            grid-${axis}:1/span 4; position:relative; ${size}:60px; background:#ddd
+          }
+          i {display:block; ${absolute ? 'position:absolute; inset:0' : ''}; grid-${axis}:foo/span 1; background:green}
+        </style><main><aside><i></i></aside></main>`]);
+      }
+    }
+  }
+
+  for (const mode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
+    for (const child of ['column', 'row']) {
+      cases.push([`resolved/${axis}/${mode}/${child}`, `<!doctype html><style>
+        body {margin:0}
+        main {display:grid-lanes; grid-template-${axis}s:30px 40px 50px; width:120px; height:120px; place-content:start}
+        aside {display:grid; grid-template-${child}s:subgrid [x]; writing-mode:${mode}; grid-${axis}:1/span 3}
+        i {display:block; width:10px; height:20px; grid-${child}:2/span 2; background:green}
+      </style><main><aside data-tracks="grid-template-${child}s"><i></i></aside></main>`]);
+    }
+  }
+}
+
 // Provisional placement cannot supply names to an automatic subgrid.
 // A definite start still exposes the parent's named lines.
 for (const axis of ['column', 'row']) {
