@@ -259,6 +259,34 @@ for (const flow of ['row wrap','column']) for (const dir of ['ltr','rtl']) {
     cases.push([['repeat',flow,dir,h,mt].join(' '),build(css,body)]);
   }
 }
+// A forced break moves the child of a fixed-height item. The next
+// item can start beside that overflow, including at a margin edge.
+for (const dir of ['ltr','rtl']) {
+  const box=(h,rule='',kids='')=>`<div style="height:${h}px;${rule}">${kids}</div>`;
+  const css=`main{direction:${dir};width:320px;columns:4;column-gap:0}section{flex-flow:column}`;
+  for (const height of [60,80,110,160]) for (const part of [20,50]) {
+    for (const before of [false,true]) for (const margin of [0,10]) for (const next of [false,true]) {
+      const kids=box(part,before?'':'break-after:column')+box(10,before?'break-before:column':'');
+      const body=box(height,'',kids)+box(40,'margin-top:'+margin+'px;'+(next?'break-before:column':''))+box(30);
+      cases.push([['nested',dir,height,part,+before,margin,+next].join(' '),build(css,body)]);
+    }
+  }
+  for (const height of [20,80,110]) for (const before of [false,true]) for (const margin of [10,70,80,90]) {
+    const body=box(height,before?'':'break-after:column')+box(30,'margin-top:'+margin+'px;'+(before?'break-before:column':''));
+    cases.push([['positive',dir,height,+before,margin].join(' '),build(css,body)]);
+  }
+  // With balanced columns the static position follows the flexbox's
+  // own end, even when a descendant continues into the next column.
+  for (const height of [40,60,80,120]) for (const flow of ['row wrap','column']) {
+    for (const part of [5,15]) for (const over of [0,10,90,120]) {
+      const body=box(part)+box(10,'break-before:column')+box(5,'',box(over));
+      const style=`main{direction:${dir};width:160px;height:auto;column-fill:balance;columns:2;column-gap:0;position:relative}
+        section{flex-flow:${flow};height:${height}px;align-content:space-between}`;
+      const label=['balance',dir,height,flow,part,over].join(' ');
+      cases.push([label,build(style,body,'','',box(20,'position:absolute'))]);
+    }
+  }
+}
 const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
