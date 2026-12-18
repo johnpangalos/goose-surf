@@ -3237,7 +3237,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else if kind == BX_FLEX { content = lay_flex(es, b, cw, ch, cbh); }
     else if kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
-    else if bfc && !anon && ((fl & LF_NON_BFC_STYLE) == 0 || es.styles[st].cols) && in_columns(es, b) { content = lay_columns(es, b, cw, ch); }
+    else if bfc && !anon && ((fl & LF_NON_BFC_STYLE) == 0 || es.styles[st].cols) && in_columns(es, b) { content = lay_columns(es, b, cw, ch, cbh); }
     else if ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
     es.ih = ih;
@@ -6760,12 +6760,20 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     }
     // Record the final line assignment before discarding the flex
     // measurements. Re-layout replaces an earlier measurement.
-    if b == es.lane_root { es.flex_stacks.resize(es.stack_base); }
-    if b == es.lane_root && es.lane_h > 0.0 && !row && !rev && lines > 1 && ch > 0.0 &&
+    var collect = b == es.lane_root;
+    if !collect && column_stack_after_block(es, b) {
+        for i in mark..end {
+            let item = es.boxes[es.fx[i].box];
+            if !item.anon && es.styles[item.st].broken { collect = true; break; }
+        }
+    }
+    if collect { es.flex_stacks.resize(es.stack_base); }
+    if collect && es.lane_h != 0.0 && !row && lines > 1 && ch > 0.0 &&
         !has_collapse && !vertical_context(es, b) && vedge(es, b) == 0.0 &&
         bx_mt(es, b) == 0.0 && may_cut(es, b) {
         for i in mark..end {
-            es.flex_stacks.push(FlexStack { box: es.fx[i].box as i32, line: es.fx[i].line as i32 });
+            let k = if rev { end - 1 - (i - mark) } else { i };
+            es.flex_stacks.push(FlexStack { box: es.fx[k].box as i32, line: es.fx[k].line as i32 });
         }
     }
     // Keep the visual block order after the temporary flex items go away.

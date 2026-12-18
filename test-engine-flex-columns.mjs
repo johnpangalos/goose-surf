@@ -472,14 +472,97 @@ function columnEdgeCases() {
   }
   return layouts;
 }
+// Two parallel lines, including a partial first column. A forced break
+// in one line leaves the other line free to continue in that column.
+function wrappedColumnCases() {
+  const layouts=[];
+  const colored=(i,rule,inside='')=>
+    `<div style="background:hsl(${i*40},70%,50%);${rule}">${inside}</div>`;
+  for (const direction of ['column','column-reverse']) for (const wrap of ['wrap','wrap-reverse']) {
+    const css=`main{height:100px}section{flex-flow:${direction} ${wrap};height:200px}section>div{width:40px;height:50px}`;
+    for (const lead of [0,25,50]) for (const avoid of [false,true]) for (const br of [-1,0,1,2,4,7]) {
+      const content=Array.from({length:8},(_,i)=>
+        colored(i,i===br?'break-before:column':avoid&&i%4===1?'break-before:avoid':'')).join('');
+      const label=['reverse',direction,wrap,lead,avoid,br].join(' ');
+      layouts.push([label,build(css,content,null,lead?blocks(lead):'')]);
+    }
+  }
+  for (const wrap of ['wrap','wrap-reverse']) for (const count of [2,3,4,5]) {
+    for (const forced of [1,2,3]) for (const height of [0,50,100]) {
+      const css=`main{height:auto;column-fill:balance;columns:${count};width:${count*88-8}px}`+
+        `section{flex-flow:column ${wrap};height:100px}section>div{width:40px;height:25px}`+
+        `aside{width:40px;height:${height}px;contain:none}`;
+      const content=Array.from({length:8},(_,i)=>colored(i,
+        i%4>0&&i%4<=forced?'break-before:column':'',height&&i%4?'<aside></aside>':'')).join('');
+      layouts.push([['balance',wrap,count,forced,height].join(' '),build(css,content)]);
+    }
+  }
+  // With border-box sizing the pitch is fractional. Check each
+  // physical column offset in both directions, including overflow.
+  for (const dir of ['ltr','rtl']) for (const limit of [60,80,100,150]) {
+    for (const border of ['content-box','border-box']) for (const fill of ['auto','balance']) {
+      const css=`main{direction:${dir};height:auto;max-height:${limit}px;box-sizing:${border};border:2px solid teal;column-fill:${fill}}`;
+      for (const height of [90,200,400]) {
+        layouts.push([['limit',dir,limit,border,fill,height].join(' '),build(css,blocks(height))]);
+      }
+    }
+  }
+  for (const limit of [80,110,130,160]) for (const height of [180,300,500]) for (const f of ['left','none']) {
+    const css=`main{height:auto;max-height:${limit}px;column-fill:balance}section>div{width:72px;border:2px solid teal}`+
+      `aside{width:70px;contain:none;float:left;background:orange;height:${height}px}article{width:70px;float:${f}}`+
+      'article div{display:inline-block;width:30px;height:30px}';
+    const html='<div><aside></aside><br><article><div></div></article></div>';
+    layouts.push([['float',limit,height,f].join(' '),build(css,html)]);
+  }
+  return layouts;
+}
+// Fast diagnostic for these static, flat stylesheets only. Keep the
+// normal comparison in fresh processes with full pixel checks.
+async function probeColumnGeometry(layouts) {
+  const batches=[];
+  for (let first=0;first<layouts.length;first+=48) {
+    const pages=layouts.slice(first,first+48);
+    const html=pages.map(([,source],i)=>{
+      const [,css,body]=source.match(/^<!doctype html><style>([^<]*)<\/style>(.*)$/);
+      const scoped=css.split('}').filter(Boolean).map(rule=>{
+        const [selector,style]=rule.split('{');
+        if (selector==='body' && style==='margin:0') return '';
+        if (!/^(main|section|div|aside|article)[a-z :>()-]*$/.test(selector)) throw Error('Cannot scope '+selector);
+        return `#g${i} ${selector}{${style}}`;
+      }).join('');
+      return `<style>${scoped}</style><figure id=g${i} style="position:absolute;top:0;left:0;margin:0;`+
+        `width:${viewport.width}px;height:${viewport.height}px">${body}</figure>`;
+    }).join('');
+    batches.push([first,'<!doctype html>'+html]);
+  }
+  const query=`[...document.querySelectorAll('figure')].map(e=>${expression.replace('document.querySelectorAll','e.querySelectorAll')})`;
+  const failures=[];
+  let checked=0;
+  for await (const {label,got,want} of capturePairs(batches,viewport,query,process.env.RUNTIME)) {
+    if (label!==checked || !got.length || got.length!==want.length) throw Error('Incomplete geometry batch');
+    for (let i=0;i<got.length;i++) {
+      if (!want[i].length) throw Error('No reference elements');
+      if (JSON.stringify(got[i])!==JSON.stringify(want[i])) {
+        failures.push({label:layouts[checked][0],goose:got[i],chromium:want[i]});
+      }
+      checked++;
+    }
+  }
+  if (checked!==layouts.length) throw Error('Missing layout');
+  console.log(JSON.stringify({total:checked,exact:checked-failures.length,failures}));
+  if (failures.length) process.exitCode=1;
+}
 const expression = `[...document.querySelectorAll('main,article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 const alignment=staticPositions([110,120,140,160,190],['space-between','space-around','stretch']);
 const overflow=process.argv.includes('--probe-overflow');
 const margins=process.argv.includes('--probe-margins');
 const edges=process.argv.includes('--probe-edges');
-if (edges || margins || overflow || process.argv.includes('--probe-alignment')) {
+const stacks=process.argv.includes('--probe-stacks');
+if (process.argv.includes('--probe-stack-geometry')) {
+  await probeColumnGeometry(wrappedColumnCases());
+} else if (stacks || edges || margins || overflow || process.argv.includes('--probe-alignment')) {
   // The final rectangle list belongs to the sibling after the item.
-  const probes=edges ? columnEdgeCases() : margins ? rowMarginCases() : overflow ? flexOverflowCases() : alignment;
+  const probes=stacks ? wrappedColumnCases() : edges ? columnEdgeCases() : margins ? rowMarginCases() : overflow ? flexOverflowCases() : alignment;
   const failures=[];
   let misplaced=0, repainted=0;
   for await (const {label,got,want,actual,expected} of capturePairs(probes,viewport,expression,process.env.RUNTIME)) {
@@ -493,7 +576,7 @@ if (edges || margins || overflow || process.argv.includes('--probe-alignment')) 
   console.log(JSON.stringify({total:probes.length,exact:probes.length-failures.length,misplaced,repainted,failures}));
   if (failures.length) process.exitCode=1;
 } else {
-  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases(),...rowMarginCases(),...columnEdgeCases());
+  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases(),...rowMarginCases(),...columnEdgeCases(),...wrappedColumnCases());
   await compareLayout(cases, viewport, expression, process.env.RUNTIME, {workers:2});
   console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
 }

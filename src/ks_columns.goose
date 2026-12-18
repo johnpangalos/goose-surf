@@ -261,8 +261,9 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             let leading = es.cut_units[m].y0 > top + lb_pt(es, x) + lb_bt(es, x) + 0.01;
             // Keep clearance separate from the first line. Alignment in
             // a flex container can leave several columns before an item.
-            if leading && x.kind != BX_FLEX { es.cut_units[m].whole = false; }
-            if !leading || x.kind != BX_FLEX { es.cut_units[m].y0 = min(es.cut_units[m].y0, top); }
+            let cleared_line = leading && x.ifc && lb_ln_n(es, x) > 0 && es.cut_units[m].whole && !es.cut_units[m].monolith;
+            if leading && x.kind != BX_FLEX && !cleared_line { es.cut_units[m].whole = false; }
+            if !leading || x.kind != BX_FLEX && !cleared_line { es.cut_units[m].y0 = min(es.cut_units[m].y0, top); }
             let l = es.cut_units.len - 1;
             // An automatic final item with a definite basis can grow to
             // hold its children when the flex column is also automatic.
@@ -611,10 +612,20 @@ fn column_flex_rows(es: Es&, b: i64, mark: i64, end: i64, height: f64) -> f64 {
     }
     return shift;
 }
+fn column_stack_after_block(es: Es&, b: i64) -> bool {
+    if es.lane_root < 0 || es.lane_h <= 0.0 { return false; }
+    let head = es.boxes[es.lane_root];
+    return head.next == b && head.kind == BX_BLOCK && head.first < 0 && head.out == 0 &&
+        !head.anon && !es.styles[head.st].broken && es.boxes[b].next < 0 &&
+        lb_mt(es, head) == 0.0 && lb_mb(es, head) == 0.0 && head.h > 0.0 && head.h < es.lane_h;
+}
+fn column_stack_owner(es: const Es&, b: i64) -> bool {
+    return es.stack_base < es.flex_stacks.len && es.boxes[es.flex_stacks[es.stack_base].box].parent == b;
+}
 // Wrapped flex columns progress independently. Compute breaks in
 // order-modified document order while keeping the tree in paint order.
 // A break inside one line cannot consume space in a neighboring line.
-fn flex_stack_cuts(es: Es&, b: i64, height: f64) -> f64 {
+fn flex_stack_cuts(es: Es&, b: i64, height: f64, inset: f64) -> f64 {
     let q = es.boxes[b];
     let um = es.cut_units.len;
     let forced = es.cut_next;
@@ -652,14 +663,24 @@ fn flex_stack_cuts(es: Es&, b: i64, height: f64) -> f64 {
             let u = es.cut_units[j];
             end = max(end, if u.whole { u.y0 + 0.03 } else { u.y1 });
         }
+        // An avoid rule between items cannot prevent an earlier
+        // break inside the first item in a partially occupied column.
+        if inset > 0.0 {
+            for j in um..es.cut_units.len {
+                let piece = es.cut_units[j];
+                if piece.soft && piece.y0 < height - inset && piece.y1 > height - inset && j + 1 < es.cut_units.len {
+                    es.cut_units[j + 1].avoid_before = false;
+                }
+            }
+        }
         join_column_runs(es, um, height);
-        let _short = cut_at(es, um, 0.0, end, height);
+        let _short = cut_at(es, um, 0.0, end, height, -1, inset);
         let count = es.cuts.len - cm;
         for i in start..at {
             es.flex_stacks[i].cut = cm as i32;
             es.flex_stacks[i].count = count as i32;
         }
-        total = max(total, ((count - 1) as f64) * height + end - es.cuts[cm + count - 1].start);
+        total = max(total, ((count - 1) as f64) * height + end - es.cuts[cm + count - 1].start - (if count > 1 { inset } else { 0.0 }));
         es.cut_units.resize(um);
     }
     es.cut_next = forced;
@@ -685,8 +706,28 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
         }
         return;
     }
-    if fixed && x.kind == BX_FLEX && es.lane_root == b && es.stack_base < es.flex_stacks.len {
-        let used = flex_stack_cuts(es, b, es.lane_h);
+    if fixed && x.kind == BX_FLEX && column_stack_owner(es, b) {
+        // A break before the first item moves the entire flexbox.
+        // At the first column edge a forced break wins over avoidance
+        // on a parallel line. Later breaks affect only their own line.
+        var inset = if b == es.lane_root { 0.0 } else { es.boxes[es.lane_root].h };
+        if inset > 0.0 {
+            var move = false;
+            var forced = false;
+            for i in es.stack_base..es.flex_stacks.len {
+                let item = es.boxes[es.flex_stacks[i].box];
+                if item.anon || !es.styles[item.st].broken { continue; }
+                let before = says_column(es, item.st, "break-before", "-webkit-column-break-before", "break-before");
+                if item.y == 0.0 && before { es.cut_next = true; break; }
+                if item.y == es.lane_h - inset {
+                    if before { forced = true; }
+                    if column_avoid(es, item.st, "break-before", "-webkit-column-break-before") { move = true; }
+                }
+            }
+            if move && !forced { es.cut_next = true; }
+            if es.cut_next { inset = 0.0; }
+        }
+        let used = flex_stack_cuts(es, b, es.lane_h, inset);
         cut_unit(es, top, top + used, true);
         return;
     }
@@ -1013,7 +1054,7 @@ fn cut_origin(es: const Es&, k: i64, y: f64) -> f64 {
 // In paged media the column progression wraps at the page edge.
 fn column_x(es: const Es&, k: i64) -> f64 {
     let i = if es.cut_per_page > 0 { k % es.cut_per_page } else { k };
-    return (i as f64) * es.cut_pitch;
+    return floor((i as f64) * es.cut_pitch * 64.0 + 0.5) / 64.0;
 }
 fn column_y(es: const Es&, k: i64) -> f64 {
     let y = es.cut_top + es.cuts[es.cut_m + k].head;
@@ -1134,16 +1175,17 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         }
         if top >= 0.0 { bx_set_b0(es, b, top); bx_set_b1(es, b, bottom); }
     }
-    if x.kind == BX_FLEX && es.lane_root == b && es.stack_base < es.flex_stacks.len && es.flex_stacks[es.stack_base].count > 0 {
+    if x.kind == BX_FLEX && column_stack_owner(es, b) && es.flex_stacks[es.stack_base].count > 0 {
         let old_m = es.cut_m;
         let old_n = es.cut_n;
         let old_top = es.cut_top;
-        es.cut_top = 0.0;
+        let start_x = ox - nx + column_x(es, cut_column(es, oy));
+        es.cut_top = if lb_sl_n(es, x) > 1 { 0.0 } else { -es.cuts[es.flex_stacks[es.stack_base].cut].head };
         for i in es.stack_base..es.flex_stacks.len {
             let item = es.flex_stacks[i];
             es.cut_m = item.cut;
             es.cut_n = item.count;
-            cut_move(es, item.box, ox - nx, 0.0, 0.0, 0.0, false, item.forced);
+            cut_move(es, item.box, start_x, 0.0, 0.0, 0.0, false, item.forced);
         }
         es.cut_top = old_top;
         es.cut_m = old_m;
@@ -2328,6 +2370,83 @@ fn balance_lane_stack(es: Es&, b: i64, n: i64) -> f64 {
     // estimate. Each uninterrupted section must also fit.
     return max(max(longest, end - start), end / (max(1, n - forced) as f64));
 }
+struct FlexRun { height: f64, columns: f64 = 1.0 }
+// Measure a definite-height flexbox whose wrapped columns contain
+// uninterrupted, splittable blocks. Forced breaks in parallel lines
+// share the height of the tallest run at each ordinal.
+fn balance_flex_stacks(es: Es&, b: i64, n: i64) -> f64 {
+    let q = es.boxes[b];
+    if q.kind != BX_FLEX || q.anon || q.next >= 0 || q.out != 0 || q.y != 0.0 ||
+        !column_stack_owner(es, b) || q.h <= 0.0 || s_auto(es, q.st, X_HEIGHT) ||
+        es.styles[q.st].broken || lb_mb(es, q) != 0.0 || n > 2000 { return -1.0; }
+    var end = 0.0;
+    var breaks = false;
+    for i in es.stack_base..es.flex_stacks.len {
+        let c = es.flex_stacks[i].box;
+        let item = es.boxes[c];
+        if i == es.stack_base || es.flex_stacks[i - 1].line != es.flex_stacks[i].line { end = 0.0; }
+        if item.kind != BX_BLOCK || item.anon || item.y != end || item.h <= 0.0 || !may_cut(es, c) ||
+            vedge(es, c) != 0.0 || item.first != item.last || lb_mt(es, item) != 0.0 || lb_mb(es, item) != 0.0 { return -1.0; }
+        if es.styles[item.st].broken {
+            if item.y == 0.0 || !says_column(es, item.st, "break-before", "-webkit-column-break-before", "break-before") ||
+                says_column(es, item.st, "break-after", "-webkit-column-break-after", "break-after") { return -1.0; }
+            breaks = true;
+        }
+        if item.first >= 0 {
+            let child = es.boxes[item.first];
+            if child.anon || child.kind != BX_BLOCK || child.first >= 0 || child.out != 0 ||
+                child.y != 0.0 || es.styles[child.st].broken || !may_cut(es, item.first) { return -1.0; }
+        }
+        end = item.y + item.h;
+    }
+    if !breaks { return -1.0; }
+    // Give each run one column, even when forced breaks require
+    // overflow columns. Divide the longest run once per spare column.
+    var runs: FlexRun[>..] = [];
+    runs.push(FlexRun { height: q.h });
+    var group = 0;
+    var start = 0.0;
+    for i in es.stack_base..es.flex_stacks.len {
+        let item = es.boxes[es.flex_stacks[i].box];
+        if item.y == 0.0 { group = 0; start = 0.0; }
+        if es.styles[item.st].broken {
+            group += 1;
+            start = item.y;
+            if group == runs.len { runs.push(FlexRun { height: 0.0 }); }
+        }
+        let extent = if item.first < 0 { item.h } else { max(item.h, es.boxes[item.first].h) };
+        runs[group].height = max(runs[group].height, item.y - start + extent);
+    }
+    var height = 0.0;
+    for turn in max(1, n - runs.len + 1) {
+        height = 0.0;
+        var longest = 0;
+        for i in runs.len {
+            let h = runs[i].height / runs[i].columns;
+            if h > height { height = h; longest = i; }
+        }
+        runs[longest].columns += 1.0;
+    }
+    // Align each forced boundary within its own line. Ink from a
+    // short item can extend past its border without pushing its peer.
+    var total = q.h;
+    var shift = 0.0;
+    for i in es.stack_base..es.flex_stacks.len {
+        let c = es.flex_stacks[i].box;
+        let item = es.boxes[c];
+        if item.y == 0.0 { shift = 0.0; }
+        if es.styles[item.st].broken {
+            shift = ceil((shift + item.y) / height - 0.000001) * height - item.y;
+        }
+        es.boxes[c].y += shift;
+        let extent = if item.first < 0 { item.h } else { max(item.h, es.boxes[item.first].h) };
+        total = max(total, item.y + shift + extent);
+        if extent > item.h { es.b_ext[bx_ext_at(es, c)].col_end = (extent - 0.03) as f32; }
+    }
+    es.b_ext[bx_ext_at(es, b)].col_end = (total - 0.03) as f32;
+    cut_unit(es, 0.0, total, true);
+    return height;
+}
 // Each forced break consumes one available column. When none
 // remain for a soft break, allow room for the flexbox's definite
 // height and every uninterrupted run of content. Count the gap
@@ -2351,13 +2470,21 @@ fn balance_flex_min(es: const Es&, mark: i64, n: i64, x: const LBox&) -> f64 {
 }
 // Lays out b's contents in columns, in a box cw wide and ch high inside, less
 // than 0 if that's not known. Returns their height.
-recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
+recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     let st = es.boxes[b].st;
     let n, w = columns_used(es, st, cw);
     let gap = columns_gap(es, st, cw);
     let rtl = is_rtl(es, b);
     let fill, _f = kept_of(es, st, "column-fill", "-webkit-column-fill", "column-fill", false);
     let full = fill >= 0 && str_eq_ascii(es, fill, "auto");
+    // A maximum caps each column without giving percentage descendants
+    // a definite containing block height.
+    var limit_h = ch;
+    // Nested sets still need their continuous flow for the outer
+    // fragmentation pass to place and clip the overflow.
+    if ch < 0.0 && es.col_deep == 0 && height_prop(es, b, X_MAX_HEIGHT, cbh) >= 0.0 {
+        limit_h = clamp_h(es, b, 1.0e18, cbh) - vedge(es, b);
+    }
     // Retain the leading grid or flex container's line assignments
     // and scope their column breaks to this layout pass.
     let saved_base = es.stack_base;
@@ -2376,7 +2503,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let nested = full && ch < 0.0 && old_h > 0.0 && es.col_deep > 0 &&
         es.lane_root >= 0 && es.boxes[es.lane_root].kind == BX_FLEX &&
         es.boxes[b].parent >= 0 && in_columns(es, es.boxes[b].parent);
-    let measure = if nested { floor(w * 64.0 + 0.0001) / 64.0 } else { w };
+    let measure = floor(w * 64.0 + 0.0001) / 64.0;
     es.col_deep += 1;
     var tall = 0.0;
     if es.boxes[b].ifc { tall = lay_inline(es, b, w, ch); } else { tall = lay_blocks(es, b, measure, ch, false); }
@@ -2386,7 +2513,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     for i in es.fl_mark..es.floats.len { tall = max(tall, es.floats[i].y1); }
     es.floats.resize(es.fl_mark);
     let pitch = if rtl { 0.0 - w - gap } else { w + gap };
-    let edge = if rtl { cw - w } else { 0.0 };
+    let edge = if rtl { cw - measure } else { 0.0 };
     let py = bx_bt(es, b) + bx_pt(es, b);
     let px = inline_origin(es, b);
     if nested && nested_flex_flow(es, b) {
@@ -2442,8 +2569,10 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let from = c;
         var prev: i64 = -1; // the last box before that
         if from == es.boxes[b].first && es.boxes[b].ifc { cut_inside(es, b, 0.0, full && ch >= 0.0); while c >= 0 { c = es.boxes[c].next; } }
-        let minimum = if !full && ch < 0.0 && c >= 0 && c == es.boxes[b].first &&
-            !spans_columns(es, c) { balance_lane_stack(es, c, n) } else { -1.0 };
+        let minimum = if !full && limit_h < 0.0 && c >= 0 && c == es.boxes[b].first &&
+            !spans_columns(es, c) {
+            if es.boxes[c].kind == BX_FLEX { balance_flex_stacks(es, c, n) } else { balance_lane_stack(es, c, n) }
+        } else { -1.0 };
         var balance_min = 0.0;
         while c >= 0 && !spans_columns(es, c) {
             if minimum < 0.0 {
@@ -2494,16 +2623,22 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         }
         var h = 0.0;
         if s1 > s0 + 0.01 {
-            let room = if ch >= 0.0 { max(0.0, ch - y) } else { -1.0 };
+            let room = if limit_h >= 0.0 { max(0.0, limit_h - y) } else { -1.0 };
             join_column_runs(es, um, room);
             let cm = es.cuts.len;
-            if full && (room >= 0.0 || unbounded && !forced_break) {
+            if minimum > 0.0 && from >= 0 && es.boxes[from].kind == BX_FLEX {
+                // Already balanced. The flow includes space consumed
+                // by forced breaks and can exceed n times the height.
+                h = minimum;
+                let _s = cut_at(es, um, s0, s1, h);
+            } else if full && (room >= 0.0 || unbounded && !forced_break) {
                 // Even a zero-height column must make progress.
-                h = if room == 0.0 { 1.0 } else if room > 0.0 { room } else { s1 - s0 };
+                h = if room == 0.0 { 1.0 } else if ch >= 0.0 { room }
+                    else if room > 0.0 { min(room, s1 - s0) } else { s1 - s0 };
                 let _s = cut_at(es, um, s0, s1, h);
             }
             else {
-                h = max(balance_min, max(minimum, (s1 - s0) / (n as f64)));
+                h = max(balance_min, max(minimum, ceil((s1 - s0) * 64.0 / (n as f64)) / 64.0));
                 // Negative margins can put part of a float above this
                 // row. Only the part below its start needs room.
                 for i in um..es.cut_units.len {
