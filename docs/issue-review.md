@@ -2643,6 +2643,42 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Block ratios, tables and select controls
+
+At `1525c89` both hosts passed **296 of 296** [aspect-ratio files](aspect-ratio.tsv).
+That clears the 20 remaining block and intrinsic cases from
+[#116](https://github.com/mewhhaha/goose-surf/issues/116) and four
+cases from [#117](https://github.com/mewhhaha/goose-surf/issues/117).
+The [72 block layouts](../test-engine-block-ratios.mjs) improved from
+38 matches to 72 against default Chromium 159. They vary writing mode,
+overflow, content minimums, intrinsic width and the box used for padding.
+
+A block with a square ratio and a 100 px maximum height previously
+filled all 784 available pixels horizontally. The same height constraint
+now limits its automatic width to 100 px. The opposite constraint matters
+too. An item with a 50 px preferred width can need 100 px to fit its
+contents. This minimum applies on the axis that can grow to fit content.
+Other cases needed the full height of a box when testing clearance beside
+floats, both margins of an empty child, and the natural width of a select
+when the minimum is automatic. A table cell takes its dimensions from
+its tracks. A button styled as a table cell retains its own ratio.
+
+Chromium passed **292 of 296**. The four disagreements with the WPT
+expectations are `fieldset-element-001.html`,
+`block-aspect-ratio-shrink-to-fit-ancestor-relayout.html`,
+[`flex-aspect-ratio-038.html`](#flexbox-and-positioned-aspect-ratios)
+and `table-element-002.html`. In the fourth table subtest Chromium
+reported a height of 90 px for a 200 px wide bordered table. WPT
+expects 100 px. Goose Surf passed all four unchanged tests. The
+[direct comparisons](../test/replaced-ratios.mjs) use separate
+fixtures and compare against Chromium itself.
+
+The earlier 2,768 screen passes, 367 Flexbox passes and 393 multicolumn
+and fragmentation passes held. Both hosts retained 1,020 Grid Lanes,
+720 Grid, 56 scrolling and 356 feature passes. All 44 direct layout
+suites and 618 retained frames passed. Print checks held at 70 of 70
+CSS Break, 177 of 180 CSS Page and 19 of 19 content checks.
+
 ### Flexbox and positioned aspect ratios
 
 At `d41e059` both hosts passed **272 of 296** [aspect-ratio files](aspect-ratio.tsv),

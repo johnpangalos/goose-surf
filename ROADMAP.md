@@ -25,9 +25,11 @@ Chromium in geometry and pixels. The [wider aspect-ratio comparison](docs/issue-
 rose from 213 to 242, then to **272 of 296** at `d41e059`.
 Both hosts passed all **59 Flexbox** and **23 positioned** files.
 All [138 direct comparisons](docs/issue-review.md#flexbox-and-positioned-aspect-ratios)
-matched Chromium. The [24 remaining files](docs/aspect-ratio.tsv) cover
-[block and intrinsic sizes](https://github.com/mewhhaha/goose-surf/issues/116)
-and [tables and controls](https://github.com/mewhhaha/goose-surf/issues/117).
+matched Chromium. At `1525c89`, both hosts passed
+**[296 of 296](docs/aspect-ratio.tsv)**, including the final 24
+[block, float, table and control cases](docs/issue-review.md#block-ratios-tables-and-select-controls).
+Chromium passed 292. All [72 additional block comparisons](test-engine-block-ratios.mjs)
+matched Chromium in geometry and pixels.
 The [broken-image icon](https://github.com/mewhhaha/goose-surf/issues/118)
 also differs outside that sample.
 Both hosts passed
