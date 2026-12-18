@@ -57,6 +57,11 @@ jobs:
 
       - name: Check out pinned Web Platform Tests
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        env:
+          # Large shallow packs can get canceled on the HTTP/2 transport.
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           repository: web-platform-tests/wpt
           ref: ed5a113c628a2fe255aad1861b2b6e6c230b1817
@@ -137,7 +142,8 @@ jobs:
               'input-change-event-properties.html',
               'the-input-element/radio.html',
           ))
-          assert len(set(selected)) == len(selected) == 122
+          selected.append(decor + 'invalidation/selection-pseudo-with-decoration-invalidation-001.html')
+          assert len(set(selected)) == len(selected) == 123
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -176,7 +182,7 @@ jobs:
               p: r['failed'] for p, r in forms.items() if r['actual'] != 'PASS' or r['pass'] == 0
           }
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
-          assert len(decor) == 10
+          assert len(decor) == 11
           for case, row in sorted(decor.items()):
               print(host, 'decoration', row['actual'], case)
           detail = {'/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
@@ -237,7 +243,7 @@ jobs:
           assert len(wheel) == 5
           cases.extend(wheel)
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
-          assert len(decor) == 10
+          assert len(decor) == 11
           cases.extend(decor)
           forms = [p for p in selected if p.startswith('/html/semantics/forms/')]
           assert len(forms) == 5
@@ -309,6 +315,7 @@ jobs:
               baseline = {r['path']: r for r in csv.DictReader(f, delimiter='\t')}
           focused = {p for p in json.loads((root / 'tests.json').read_text())
                      if p.startswith('/css/css-text-decor/')}
+          focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
           assert len(focused) == 10 and focused <= baseline.keys()
           for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
               results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())

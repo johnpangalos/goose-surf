@@ -13191,11 +13191,16 @@ T.selectionDecorationMoves = async ({page}) => {
   const top = await ink();
   await page.evaluate(() => selectLine('bottom'));
   const bottom = await ink();
+  const moved = colors(await page.screenshot(), size, size);
   console.log('selection decoration bands', JSON.stringify({top, bottom}));
   assert(top.red[0] > 30 && top.red[1] === 0 && top.yellow[0] > 50 && top.yellow[1] === 0);
   assert(bottom.red[1] > 30 && bottom.red[0] === 0 && bottom.yellow[1] > 50 && bottom.yellow[0] === 0);
   await page.evaluate(() => getSelection().removeAllRanges());
   assert.deepEqual(await ink(), {red:[0,0], yellow:[0,0]});
+  await page.evaluate(() => selectLine('bottom'));
+  assert(moved.equals(colors(await page.screenshot(), size, size)),
+    'the same bottom selection paints identically without a preceding selection');
+
 };
 
 T.combinedUprightEmphasisPixels = async ({page}) => {
