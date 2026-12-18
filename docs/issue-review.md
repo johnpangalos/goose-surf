@@ -2643,6 +2643,86 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Text before inline boxes
+
+At [05cadb0](https://github.com/mewhhaha/goose-surf/commit/05cadb0), exact
+[Grid Lanes geometry matches](grid-lanes-sizing.tsv) rose from 267 to
+**276 of 292** test pages. The eight `subgrid-auto-fill` pages and
+`row-line-names-012.html` already matched their references in each
+browser. In a row of 107 px boxes separated by spaces in 10 px
+monospace, the third box started at 226.015625 px in Goose and
+226.03125 px in Chromium. Each atomic inline ends a text run. Sizing,
+wrapping and placement now round the preceding run to a layout unit
+at that boundary. Rounding before line breaking left seven comparisons
+off by 1/64 px on the next line.
+
+The [80-case comparison](../test/atomic-inlines.mjs) measures widths
+and positions at four font sizes. **17 of 80** layouts matched before
+and **80 of 80** match now. Exact images rose from 15 to 16. All 16
+space-only comparisons now match pixel for pixel. All 64 with visible
+text still differ. Run this with the pinned WPT client and Chromium
+from the [comparison instructions](#checking-both-sides-of-a-reference-test).
+
+```sh
+node test/atomic-inlines.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+The [per-page changes](grid-inline-changes.tsv) count **1,340** newly
+matching boxes on tests and **1,341** on references, with zero lost
+matches. The comparison tool still exited with a review flag for
+`auto-track-sizing-001.tentative.html`. The test and reference each
+differed from Chromium by **10,635 pixels**, up from **10,634**.
+Each engine still matches its own reference. All five outer boxes
+now match Chromium exactly. Nine inner boxes remain 1/64 px wider
+with the default face. A separate run with `--fixed-font=Monospace`
+matched all boxes, up from five of 14. It retained 10,713 differing
+pixels. That control run does not replace the default result.
+
+Both hosts retained all 1,342 prior passes in the 1,367-file inline,
+text and Flexbox run, 1,035 of 1,054 Grid Lanes passes and 720 of
+729 ordinary Grid passes. Of the 53 files originally listed in
+[#37](https://github.com/mewhhaha/goose-surf/issues/37), 45 passed
+on both hosts. Chromium 159 also missed the other eight. The broader
+Grid Lanes selection still has eight files that pass only in
+experimental Chromium. The screen run held at 2,768 of 2,808 including
+the order-dependent canvas font pass. The column run held at 393 of
+526. All 46 layout suites, 618 retained frames and both 356-case
+feature runs passed. Print kept 15 exact pairs, one expected
+difference, 70 CSS Break passes, 177 CSS Page passes and 19 content
+checks. All 458 generated PDFs passed structural checks.
+
+#### Timing the two builds together
+
+The [cached comparison](benchmarks.md) fell from 23 to 20 wins in
+24 tasks. The median system load rose from 5.4 to 8.5 between Goose
+runs. To check for a change in the browser itself, we ran the two
+compact builds side by side, alternating which ran first. These are
+median elapsed times in milliseconds. The longer run swapped the two
+builds at launch.
+
+| Task | 8fc35aa, 24 trials | 05cadb0, 24 trials | 8fc35aa, 96 trials | 05cadb0, 96 trials |
+| --- | ---: | ---: | ---: | ---: |
+| `app` | 8.43 | 9.46 | 7.18 | 7.22 |
+| `script` | 20.82 | 21.27 | 19.69 | 20.21 |
+| `dom` | 13.47 | 13.31 | — | — |
+| `wasmValidation` | 4.14 | 4.32 | — | — |
+| `wasmDecode` | 3.76 | 3.82 | — | — |
+
+The large initial gap on `app` shrank to 0.04 ms. The 500-row
+`script` task stayed about half a millisecond slower. In the longer
+run its CPU time rose from 17.31 to 17.73 ms. In a separate
+[12-trial comparison](local-workloads.json) of that task, Goose took
+19.68 ms, Chromium 58.37 ms and Kitesurf 257.95 ms.
+
+To repeat with unpacked builds in `$old` and `$new`, run the following
+for each task. Swap the directories and set `RUNS=96` for the follow-up.
+
+```sh
+BASE_HOST="$old/ks-serve" BASE_ASSETS="$old/assets" BASE_ENGINE="$old/ks-engine" \
+KS_HOST="$new/ks-serve" KS_ASSETS="$new/assets" KS_ENGINE="$new/ks-engine" \
+RUNS=24 CPU_TIME=1 node tools/bench-browser.mjs paired script
+```
+
 ### Baselines before and after placement
 
 At [25e9f4b](https://github.com/mewhhaha/goose-surf/commit/25e9f4b)
