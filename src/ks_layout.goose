@@ -3068,6 +3068,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         es.b_ext[ex].mark_after = 0.0;
         es.b_ext[ex].visible_frags = -1;
         es.b_ext[ex].sl_n = 0;
+        es.b_ext[ex].col_skip = 0.0;
         es.b_ext[ex].copies_n = 0;
         es.b_ext[ex].parallel_columns = false;
         es.b_ext[ex].column_tail = false;
@@ -6950,7 +6951,16 @@ fn flex_resolve(es: Es&, mark: i64, end: i64, l: i64, avail: f64, gap: f64) -> f
         if !any { break; }
     }
     var total = gaps;
-    for k in mark..end { if es.fx[k].line == l { total += es.fx[k].main + es.fx[k].mm; } }
+    for k in mark..end {
+        if es.fx[k].line != l { continue; }
+        // Resolve shrinkage before rounding fragment boundaries. Keep
+        // min/max constraints even when the limit is fractional.
+        if !growing && avail >= 0.0 && es.col_deep > 0 && es.fx[k].main < es.fx[k].base {
+            let item = es.fx[k];
+            es.fx[k].main = max(item.lo, min(item.hi, round(item.main * 64.0) / 64.0));
+        }
+        total += es.fx[k].main + es.fx[k].mm;
+    }
     let _x = fixed;
     return total;
 }

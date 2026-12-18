@@ -44,8 +44,10 @@ if (!sweep) {
       }
     }
   }
-} else {
-  // A separate sweep exercises sequential flow with constrained heights,
+}
+{
+  // Also run these by default. --sweep selects just this group.
+  // The sweep exercises sequential flow with constrained heights,
   // partial columns, margins and flex shrink. Report every disagreement.
   for (const display of ['block', 'flex', 'grid', 'table']) {
     for (const [heights, height, margin = 0, lead = 0] of [
