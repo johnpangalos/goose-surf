@@ -691,6 +691,21 @@ fn fill_span_alpha(es: Es&, y: i64, ix0: i64, ix1: i64, r: u8, g: u8, b: u8, a: 
 fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
     let a = ((color & 255) as f64) / 255.0 * alpha;
     if a <= 0.0 { return; }
+    if es.sh_on {
+        // Decoration geometry joins glyph coverage before the blur.
+        // Clip the source to the mask, not the final compositing bounds.
+        let x0 = max(es.sh_x, floor(s.x0) as! i64);
+        let y0 = max(es.sh_y, floor(s.y0) as! i64);
+        let x1 = min(es.sh_x + es.sh_w, ceil_f(s.x1) as! i64);
+        let y1 = min(es.sh_y + es.sh_h, ceil_f(s.y1) as! i64);
+        let square = !is_round(s);
+        for y in y0..y1 { for x in x0..x1 {
+            let at = (y - es.sh_y) * es.sh_w + x - es.sh_x;
+            let cov = if square { a } else { a * shape_cov(s, (x as f64) + 0.5, (y as f64) + 0.5) };
+            es.sh_buf[at] = max(es.sh_buf[at], cov);
+        } }
+        return;
+    }
     let x0 = max(es.cx0, floor(s.x0) as! i64);
     let y0 = max(es.cy0, floor(s.y0) as! i64);
     let x1 = min(es.cx1, ceil_f(s.x1) as! i64);
@@ -2771,12 +2786,19 @@ fn draw_shadows_at(es: Es&, st: i64, f: Frag, x: f64, y: f64, fi: i64 = -1) {
             es.p_y = py;
             continue;
         }
-        blur_text(es, st, f, x + l0, y + l1, l2 * es.p_s / 2.0, color);
+        // Use the same translated backdrop for text and decoration masks.
+        let px = es.p_x;
+        let py = es.p_y;
+        es.p_x -= l0;
+        es.p_y -= l1;
+        blur_text(es, st, f, x, y, l2 * es.p_s / 2.0, color, fi);
+        es.p_x = px;
+        es.p_y = py;
     }
     es.vt.resize(mark);
 }
 // Text blurred, its baseline at (x, y).
-fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64) {
+fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64, fi: i64) {
     let r = ceil_f(sigma * 2.5) as! i64;
     let size = s_fs(es, st) * es.p_s;
     let down = es.boxes[f.box].vertical_stack;
@@ -2793,7 +2815,11 @@ fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64) 
     es.sh_buf.resize(w * h, 0.0);
     es.sh_tmp.resize(w * h, 0.0);
     es.sh_on = true;
+    let turn = if !down { 0 } else if s_kw(es, st, X_WRITING_MODE) == W_SIDEWAYS_LR { -1 } else { 1 };
+    let pen = if turn == 0 { x } else if turn > 0 { y } else { -y - f.h };
+    if fi >= 0 { draw_lines(es, fi, pen, false, turn, 255); }
     draw_oriented_run(es, st, f, x, y, 255);
+    if fi >= 0 { draw_lines(es, fi, pen, true, turn, 255); }
     es.sh_on = false;
     var ks: f64[512] = [0.0; 512];
     let rr = min(r, 255);

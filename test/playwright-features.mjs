@@ -13203,6 +13203,33 @@ T.selectionDecorationMoves = async ({page}) => {
 
 };
 
+T.blurredDecorationShadow = async ({page}) => {
+  const size = 180;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.style.cssText = 'background:white;color:transparent;margin:20px';
+    document.body.innerHTML = '<div id="shadow" style="font:30px/2 serif;text-shadow:0 20px 6px red;' +
+      'text-decoration:underline green;text-decoration-skip-ink:none;text-decoration-thickness:4px">TEST</div>';
+  });
+  const ink = async () => {
+    const png = colors(await page.screenshot(), size, size);
+    let red = 0, green = 0;
+    for (let i = 0; i < png.length; i += 3) {
+      const [r,g,b] = [png[i],png[i+1],png[i+2]];
+      if (r > g + 25 && r > b + 25) red++;
+      if (g > r + 25 && g > b + 25) green++;
+    }
+    return {red, green};
+  };
+  const lined = await ink();
+  await page.evaluate(() => { document.querySelector('#shadow').style.textDecoration = 'none'; });
+  const bare = await ink();
+  console.log('blurred decoration shadow ink', JSON.stringify({lined, bare}));
+  assert(lined.green > 40 && bare.green === 0, 'only the first rendering paints the green underline');
+  assert(lined.red > bare.red + 60 && bare.red > 40, 'the underline contributes to the blurred red shadow');
+};
+
 T.rubyBaseDecoration = async ({page}) => {
   const size = 160;
   await page.setViewportSize({width: size, height: size});
