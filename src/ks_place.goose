@@ -1966,9 +1966,11 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         columns = flex_column_span(es, c, cb);
         if columns.count > 1 { split = cb; flex_span = true; }
         // Grid alignment uses the continuous area even when both
-        // insets are auto. Slice the aligned box into its columns.
+        // insets are auto. A descendant of a static item can also
+        // use that area when both starting insets are explicit.
         if p.kind == BX_GRID && bx_grid(es, cb) >= 0 && es.ginfo[bx_grid(es, cb)].lane_breaks &&
-            lb_sl_n(es, p) > 1 && p.parent >= 0 && es.boxes[c].first < 0 && es.boxes[c].parent == cb && !column_monolith(es, c) {
+            lb_sl_n(es, p) > 1 && p.parent >= 0 && es.boxes[c].first < 0 &&
+            (es.boxes[c].parent == cb || !s_auto(es, st, X_TOP) && !s_auto(es, st, X_LEFT)) && !column_monolith(es, c) {
             columns = inline_column_span(es, es.boxes[p.parent], 0, lb_sl_n(es, p) - 1);
             if columns.count > 1 { split = cb; }
         }
@@ -1996,6 +1998,8 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
                 let first = es.slices[lb_sl(es, p)];
                 cw = max(0.0, cw - p.w + (if p.vertical_stack { first.all } else { first.w }));
                 ch = max(0.0, ch - p.h + (if p.vertical_stack { first.h } else { first.all }));
+                // In RTL the first slice is at the right of the union.
+                if p.kind == BX_GRID && columns.count > 1 { x0 += first.x; }
                 if flex_span {
                     // The padding box includes space left by a break
                     // inside an item. Resolve block-end against that size.

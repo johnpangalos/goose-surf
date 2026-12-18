@@ -2758,6 +2758,8 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     let saved_cuts = es.cuts.len;
     let old_h = es.lane_h;
     let old_root = es.lane_root;
+    let old_cap = es.grid_cap;
+    es.grid_cap = ch;
     es.lane_h = if full { ch } else { -1.0 };
     // Absolutely positioned children consume no column space.
     es.lane_root = es.boxes[b].first;
@@ -2774,6 +2776,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     var tall = 0.0;
     if es.boxes[b].ifc { tall = lay_inline(es, b, w, ch); } else { tall = lay_blocks(es, b, measure, ch, false); }
     es.col_deep -= 1;
+    es.grid_cap = old_cap;
     es.lane_h = ch;
     if es.boxes[b].ifc {} else { bx_set_ln_n(es, b, 0); }
     for i in es.fl_mark..es.floats.len { tall = max(tall, es.floats[i].y1); }

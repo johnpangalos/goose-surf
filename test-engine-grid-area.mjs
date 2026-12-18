@@ -1,4 +1,4 @@
-import { capturePairs, pixelDiff } from './tools/compare-layout.mjs';
+import { capturePairs, compareLayout, pixelDiff } from './tools/compare-layout.mjs';
 
 const cases = [];
 for (const mode of ['horizontal-tb', 'vertical-lr', 'vertical-rl']) {
@@ -46,3 +46,25 @@ for await (const {label, got, want, actual, expected} of
 }
 console.log(`${cases.length - count}/${cases.length} Grid item layouts match Chromium, ${pixels} pixels differ`);
 if (count) throw new Error(count + " Grid item layouts differ from Chromium");
+
+// Compare the row itself, its children and an absolute sibling aligned
+// to the following grid line. A break inside the row can move that
+// line. Moving the entire row to the next column leaves the line alone.
+const fragmented = [];
+for (const flow of ['block', 'inline']) for (const dir of ['ltr', 'rtl']) for (const lead of [0, 30, 50]) {
+  for (const [a, b] of [[20,20], [40,40], [70,70], [80,90], [90,80]]) {
+    const size = n => `<div style="height:${n}px"></div>`;
+    fragmented.push([[flow, dir, lead, a, b].join(' '), `<!doctype html><style>
+      main {direction:${dir};columns:4;column-gap:4px;width:212px;height:100px;column-fill:auto;background:yellow}
+      section {position:relative;display:grid;grid-template-rows:${lead}px auto 20px;background:orange}
+      article {grid-row:2;line-height:0;background:pink}
+      article div {width:100%;display:${flow === 'block' ? 'block' : 'inline-block'};break-inside:avoid;background:green}
+      aside {grid-row-start:3;position:absolute;inset:0;background:blue}
+      </style><main><section><article>${size(a)}${size(b)}</article><aside></aside></section></main>`]);
+  }
+}
+
+const fragments = `Array.from(document.querySelectorAll('body *'), e =>
+  Array.from(e.getClientRects(), r => [r.x, r.y, r.width, r.height]))`;
+await compareLayout(fragmented, {width:256, height:196}, fragments, process.env.RUNTIME);
+console.log(`${fragmented.length} fragmented grid layouts match Chromium in fragments and pixels`);

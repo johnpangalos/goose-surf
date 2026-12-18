@@ -2502,6 +2502,87 @@ fn lane_expand(es: Es&, b: i64, top: f64, height: f64, keep: f64) -> f64 {
     if box != b { es.boxes[b].h += growth; }
     return q.h + growth;
 }
+// Fragment an auto-sized row at line or child boundaries before
+// resolving grid areas for positioned descendants. With overlapping
+// items, row spans or linked rows the outer breaker needs the tracks.
+fn expand_grid_rows(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
+    let rt = s.t0 + s.nc;
+    var rows: i64[>..] = [];
+    rows.resize(s.nr, -1);
+    var grow: bool[>..] = [];
+    grow.resize(s.nr, false);
+    var inner = false;
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        let q = es.boxes[g.box];
+        if g.rs != 1 || g.r < 0 || g.r >= s.nr || rows[g.r] >= 0 || column_edge_avoid(es, g.box, true) ||
+            column_edge_avoid(es, g.box, false) { return -1.0; }
+        let t = es.gt[rt + g.r];
+        grow[g.r] = t.maxk == GK_AUTO && q.kind == BX_BLOCK && !q.anon && q.first >= 0 &&
+            !column_monolith(es, g.box) && !clips_content(es, g.box) &&
+            abs_f(q.h - t.base) < 0.01 && abs_f(q.y - inset - t.pos) < 0.01 &&
+            s_auto(es, q.st, X_HEIGHT) && (q.ifc && lb_ln_n(es, q) >= 2 ||
+                !q.ifc && es.boxes[q.first].next >= 0 && lane_blocks(es, g.box));
+        // A shorter balanced row has no definite break position yet.
+        if grow[g.r] && (es.lane_h > 0.0 || t.base > height) { inner = true; }
+        rows[g.r] = g.box;
+    }
+    if !inner { return -1.0; }
+    // Moving a whole item advances the flow. Only a break within an
+    // item expands its track and changes later grid line positions.
+    var added = 0.0;
+    var expanded = 0.0;
+    for r in s.nr {
+        let b = rows[r];
+        es.gt[rt + r].pos += expanded;
+        if b < 0 { continue; }
+        let item = es.boxes[b];
+        let anchor = item.y + added;
+        let boundary = ceil(anchor / height) * height;
+        var keep = 0.0;
+        if !item.anon && column_avoid(es, item.st, "break-inside", "-webkit-column-break-inside") { keep = item.h; }
+        else if item.ifc && lb_ln_n(es, item) > 0 {
+            let at = lb_ln(es, item);
+            let take = min(lb_ln_n(es, item), column_line_min(es, item.st, "orphans", lb_ln_n(es, item)));
+            keep = es.col_lines[at + take - 1].y1;
+            if keep > height { keep = height; }
+        } else if item.first >= 0 {
+            let child = es.boxes[item.first];
+            if !child.anon && child.out == 0 && child.kind == BX_BLOCK && column_avoid(es, child.st, "break-inside", "-webkit-column-break-inside") {
+                keep = child.y + child.h;
+            }
+        }
+        if keep > 0.0 && keep <= height && anchor + keep > boundary && boundary > anchor {
+            added += boundary - anchor;
+        }
+        es.boxes[b].y += added;
+        let q = es.boxes[b];
+        if grow[r] {
+            var growth = 0.0;
+            if q.ifc {
+                for i in lb_ln(es, q)..lb_ln(es, q) + lb_ln_n(es, q) {
+                    let line = es.col_lines[i];
+                    let start = q.y + line.y0 + growth;
+                    let edge = (floor(start / height) + 1.0) * height;
+                    if start + line.y1 - line.y0 > edge + 0.01 && start > edge - height + 0.01 {
+                        growth += edge - start;
+                    }
+                    if growth > 0.0 {
+                        shift_column_line(es, line, 0.0, growth);
+                        es.col_lines[i].y0 += growth;
+                        es.col_lines[i].y1 += growth;
+                        if line.baseline >= 0.0 { es.col_lines[i].baseline += growth; }
+                    }
+                }
+                es.boxes[b].h += growth;
+            } else { growth = lane_expand(es, b, q.y, height, 0.0) - q.h; }
+            es.gt[rt + r].base += growth;
+            added += growth;
+            expanded += growth;
+        }
+    }
+    return added;
+}
 fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 {
     var adjacent: i64[>..] = [];
     var plan: LaneBreak[>..] = [];
@@ -2917,6 +2998,12 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     if stack_x || stack_y { es.grid_lines.resize(stack_mark); }
     var planned = false;
+    if !stack_y && !stack_x && ch < 0.0 && es.grid_cap > 0.0 && b == es.lane_root &&
+        bx_mt(es, b) == 0.0 && py < es.grid_cap && !vertical_context(es, b) &&
+        !column_monolith(es, b) && !clips_content(es, b) && s.nr > 1 {
+        let extra = expand_grid_rows(es, s, ge, es.grid_cap, py);
+        if extra >= 0.0 { planned = true; total += extra; }
+    }
     if stack_y && es.lane_h > 0.0 && b == es.lane_root && bx_mt(es, b) == 0.0 &&
         py < es.lane_h && !vertical_context(es, b) &&
         !column_monolith(es, b) && !clips_content(es, b) {
