@@ -9,6 +9,8 @@ on:
       - 'host/**'
       - 'test/**'
       - 'examples/package*.json'
+      - 'tools/issue-wpt.py'
+      - 'docs/issue-wpt-6b154a0.tsv'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +23,7 @@ concurrency:
 jobs:
   browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -51,3 +53,75 @@ jobs:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
         run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant
+
+      - name: Check out pinned Web Platform Tests
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: web-platform-tests/wpt
+          ref: ed5a113c628a2fe255aad1861b2b6e6c230b1817
+          path: .wpt-ci
+          persist-credentials: false
+      - name: Check out the pinned WPT runner
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: cloudflare/kitesurf
+          ref: 7c050cb21480ae52cc9a811806bcdf9bc76f69be
+          path: .kitesurf-wpt-ci
+          persist-credentials: false
+      - name: Install pinned WPT runner dependencies
+        working-directory: .kitesurf-wpt-ci
+        run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
+      - name: Measure pinned issue selections (diagnostic)
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          ONCE: '1'
+          WORKERS: '5'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          mkdir -p out/pr-wpt
+          python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv \
+            --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path('out/pr-wpt/tests.json')
+          excluded = {'/hr-time/unload-manual.html', '/hr-time/cross-origin-isolated-timing-attack.https.html'}
+          paths = json.loads(path.read_text())
+          assert len(paths) == len(set(paths)) == 90 and excluded.issubset(paths)
+          path.write_text(json.dumps([p for p in paths if p not in excluded]))
+          PY
+          export TESTS="$PWD/out/pr-wpt/tests.json"
+          # The runner can return 1 for known conformance misses. A missing
+          # outcome or a mismatched selection is still a CI failure.
+          run_wpt() {
+            local host="$1" code=0
+            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" \
+              node test/wpt-suite.mjs --list || code=$?
+            test "$code" -le 1
+            python3 - "$host" <<'PY'
+          import collections
+          import json
+          import sys
+          from pathlib import Path
+          host = sys.argv[1]
+          root = Path('out/pr-wpt')
+          expected = set(json.loads((root / 'tests.json').read_text()))
+          if host == 'native':
+              expected = {p for p in expected if '.https.' not in p}
+          results = json.loads((root / (host + '.json')).read_text())
+          summary = json.loads((root / (host + '-summary.json')).read_text())
+          assert set(results) == expected and summary['coverage']['ok']
+          print(host, dict(collections.Counter(row['actual'] for row in results.values())))
+          PY
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: issue-wpt-results
+          path: out/pr-wpt/
+          if-no-files-found: ignore
+          retention-days: 7
