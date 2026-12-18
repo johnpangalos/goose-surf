@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { capturePairs } from './tools/compare-layout.mjs';
+import { capturePairs, pixelDiff } from './tools/compare-layout.mjs';
 
 // The same text can occupy different inner columns at each outer break.
 // Check the rectangles exposed to script, including empty continuations.
@@ -65,3 +65,30 @@ for await (const { label, got, want } of capturePairs(cases, { width: 840, heigh
 assert.equal(count, labels.reduce((sum, [, n]) => sum + n, 0));
 console.log(`${cases.length - failures.length}/${cases.length} nested column layouts and ${matched}/${count} line positions match Chromium`);
 if (failures.length) throw new AggregateError(failures, 'Nested columns differ from Chromium');
+
+// A block can span inner columns in several outer fragments. Include
+// partially occupied rows, overflow columns and both progression directions.
+const blocks = [];
+for (const dir of ['ltr', 'rtl']) for (const fill of ['balance', 'auto']) {
+  for (const columns of [1, 2]) for (const lead of [0, 50]) {
+    for (const avoid of [false, true]) {
+      for (const height of avoid ? [90, 140, 400] : [100, 220, 400, 480, 640]) {
+        const name = [dir, fill, columns, lead, height, avoid ? 'avoid' : 'auto'].join(' ');
+        blocks.push([name, `<!doctype html><style>
+          main {width:464px;columns:3;column-gap:16px;height:100px;column-fill:auto;direction:${dir}}
+          section {height:240px;column-count:${columns};column-rule:2px solid;column-gap:16px;column-fill:${fill}}
+          aside {height:${height}px;background:lightblue;break-inside:${avoid ? 'avoid' : 'auto'}}
+          </style><main><div style="height:${lead}px"></div><section><aside></aside></section></main>`]);
+      }
+    }
+  }
+}
+const rects = `Array.from(document.querySelectorAll('section,aside'), e =>
+  Array.from(e.getClientRects(), r => [r.x, r.y, r.width, r.height]))`;
+const different = [];
+for await (const {label, got, want, actual, expected} of capturePairs(blocks, {width:800, height:360}, rects, process.env.RUNTIME)) {
+  if (JSON.stringify(got) !== JSON.stringify(want)) different.push({label, got, want});
+  else if (!actual.equals(expected)) different.push({label, ...pixelDiff(actual, expected, 800)});
+}
+console.log(`${blocks.length - different.length}/${blocks.length} nested block layouts match Chromium in fragments and pixels`);
+assert.deepEqual(different, []);

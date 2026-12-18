@@ -730,7 +730,7 @@ struct ColCut {
     at: f64, start: f64, trim: f64 = 0.0, whole_end: f64 = 0.0,
     head: f64 = 0.0, foot: f64 = 0.0 // repeated sections reserved in this column
 }
-struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
+struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64, final_row: bool }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
 struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1 }
 struct RubyLine {
