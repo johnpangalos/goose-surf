@@ -3432,7 +3432,20 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
                          shape_cov(shape, right, bottom) >= 0.5;
             }
         }
-        if !inside { continue; }
+        // Painted SVG descendants can extend beyond the CSS box.
+        // The box itself is never a fallback target in the overflow.
+        if !inside {
+            let svg = es.boxes[b];
+            if d.k == 2 || svg.kind != BX_REPL || svg.node < 0 || es.nodes[svg.node].ns != 1 ||
+                x >= bx && x < bx + w && y >= by && y < by + h { continue; }
+            let clip_x = s_kw(es, svg.st, X_OVERFLOW_X) != W_VISIBLE;
+            let clip_y = s_kw(es, svg.st, X_OVERFLOW_Y) != W_VISIBLE;
+            let m = if clip_x && clip_y { clip_margins(es, b) } else { [0.0; 4] };
+            if clip_x && (x < bx + lb_bl(es, svg) + lb_pl(es, svg) - m[3] ||
+                           x >= bx + w - lb_br(es, svg) - lb_pr(es, svg) + m[1]) { continue; }
+            if clip_y && (y < by + lb_bt(es, svg) + lb_pt(es, svg) - m[0] ||
+                           y >= by + h - lb_bb(es, svg) - lb_pb(es, svg) + m[2]) { continue; }
+        }
         let c = es.clips[max(clip, 0)];
         if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { continue; }
         // A single piece and its positioned continuation can have
@@ -3474,6 +3487,7 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
         if q.kind == BX_REPL && n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
             let s = svg_hit(es, n, b, x, y);
             if s >= 0 { return s, 0; }
+            if !inside { continue; }
         }
         if s_kw(es, q.st, X_VISIBILITY) == W_HIDDEN || s_kw(es, q.st, X_VISIBILITY) == W_COLLAPSE || s_kw(es, q.st, X_POINTER_EVENTS) == W_NONE { continue; }
         while (n < 0 || es.nodes[n].kind != NK_ELEMENT) && p >= 0 {

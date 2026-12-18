@@ -1389,12 +1389,22 @@ recursive fn svg_view(es: Es&, n: i64, w: f64, h: f64, depth: i64) {
     let ow = es.svg_w; let oh = es.svg_h;
     let x0 = es.cx0; let y0 = es.cy0; let x1 = es.cx1; let y1 = es.cy1;
     let st = es.nodes[n].style;
-    if st >= 0 && s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE {
+    if st >= 0 {
         let b = es.nodes[n].box;
+        // The outermost svg has a CSS box with two independent edges.
+        // Nested SVG establishes a single clipping viewport.
         if depth == 0 && b >= 0 && es.boxes[b].kind == BX_REPL {
-            let margins = clip_margins(es, b);
-            svg_clip_to(es, -margins[3], -margins[0], w + margins[1] + margins[3], h + margins[0] + margins[2]);
-        } else { svg_clip_to(es, 0.0, 0.0, w, h); }
+            let clip_x = s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE;
+            let clip_y = s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE;
+            if clip_x && clip_y {
+                let margins = clip_margins(es, b);
+                svg_clip_to(es, -margins[3], -margins[0], w + margins[1] + margins[3], h + margins[0] + margins[2]);
+            } else if clip_x || clip_y {
+                svg_clip_to(es, 0.0, 0.0, w, h);
+                if !clip_x { es.cx0 = x0; es.cx1 = x1; }
+                if !clip_y { es.cy0 = y0; es.cy1 = y1; }
+            }
+        } else if s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE { svg_clip_to(es, 0.0, 0.0, w, h); }
     }
     if svg_view_in(es, n, w, h) { svg_kids(es, n, depth); }
     es.pm = m;
@@ -2048,8 +2058,11 @@ fn svg_foreign_box(es: Es&, n: i64, st: i64, owner: i64) {
     es.cur_tf = es.tforms.len;
     es.tforms.push(TForm { parent: bx_tf(es, owner), clip: es.boxes[owner].clip, a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] });
     let clip = es.clips.len;
-    let limit = if s_kw(es, st, X_OVERFLOW_X) == W_VISIBLE { 1.0e9 } else { 0.0 };
-    es.clips.push(Clip { x0: -limit, y0: -limit, x1: w + limit, y1: h + limit, own: Rect { x: -limit, y: -limit, w: w + limit * 2.0, h: h + limit * 2.0 } });
+    let x_edge = if s_kw(es, st, X_OVERFLOW_X) == W_VISIBLE { 1.0e9 } else { 0.0 };
+    let y_edge = if s_kw(es, st, X_OVERFLOW_Y) == W_VISIBLE { 1.0e9 } else { 0.0 };
+    let mrg = if x_edge == 0.0 && y_edge == 0.0 { clip_margins(es, b) } else { [y_edge, x_edge, y_edge, x_edge] };
+    es.clips.push(Clip { x0: -mrg[3], y0: -mrg[0], x1: w + mrg[1], y1: h + mrg[2],
+        own: Rect { x: -mrg[3], y: -mrg[0], w: w + mrg[3] + mrg[1], h: h + mrg[0] + mrg[2] } });
     es.fcb = b; es.fclip = clip;
     let _r, _d = place(es, b, 0.0, 0.0, clip, clip, b, 1.0);
     es.cur_tf = parent;
@@ -2220,7 +2233,12 @@ recursive fn svg_hit_el(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
     }
     else if svg_is(es, n, "svg") {
         let ow = es.svg_w; let oh = es.svg_h;
-        if svg_inner(es, n) { hit = svg_hit_kids(es, n, x, y, depth + 1); }
+        var inside = true;
+        if s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE {
+            let dx = a - svg_len(es, n, "x", ow, 0.0); let dy = b - svg_len(es, n, "y", oh, 0.0);
+            inside = dx >= 0.0 && dy >= 0.0 && dx < svg_len(es, n, "width", ow, ow) && dy < svg_len(es, n, "height", oh, oh);
+        }
+        if inside && svg_inner(es, n) { hit = svg_hit_kids(es, n, x, y, depth + 1); }
         es.svg_w = ow; es.svg_h = oh;
     }
     else if svg_is_text(es, n) || svg_is(es, n, "image") {
