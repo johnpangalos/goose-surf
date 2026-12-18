@@ -53,8 +53,10 @@ sizing comparisons matched experimental Chromium.
 At `70d8281`, [nested subgrids](docs/issue-review.md#grid-track-sizes-and-nested-subgrids)
 matched all 312 direct comparisons. The [wider Grid run](docs/grid-tracks.tsv)
 passed 703/731 on native and 702/731 on Node. [Grid area percentages](docs/issue-review.md#grid-area-percentages)
-at `3a9145c` brought both hosts to **713/731**. Issues #120–#122 and
-#37 track the remaining 18 cases.
+at `3a9145c` brought both hosts to **713/731**. At `4d282a1`,
+[row constraints and generated images](docs/issue-review.md#grid-row-constraints-and-generated-images)
+brought both hosts to **724/731**. Of the seven remaining files,
+three pass in Chromium (#122) and four fail in both browsers (#37).
 Both hosts passed
 **720 of 729** [Grid files](docs/grid-alignment.tsv) and all **56**
 [scroll and overflow checks](docs/issue-review.md#vertical-grid-scrolling).
@@ -77,7 +79,8 @@ report](docs/grid-inline-changes.tsv) shows 1,340 newly matching boxes
 on the tests, with no lost box matches. One test and its reference
 each have one more pixel differing from Chromium. The WPT totals
 held steady for this change. At `277d8f7`, three more named-line cases
-brought exact matches to **279 of 292**.
+brought exact matches to 279 of 292. At `4d282a1`, applying the maximum
+height to flexible rows raised this to **280 of 292**.
 A [separate comparison](docs/issue-review.md#checking-both-sides-of-a-reference-test)
 found 18 pairs where each browser matched its own reference but
 the browsers placed or sized boxes differently.

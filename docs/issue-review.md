@@ -2643,6 +2643,59 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid row constraints and generated images
+
+At `4d282a1`, both hosts passed **724/731** [Grid files](grid-tracks.tsv)
+on their first attempts, up from 713. All earlier passes held. Both hosts
+and Chromium 159 passed 706. Goose Surf alone passed 18, Chromium alone
+passed three, and both missed the same four files listed in the
+[initial comparison](#grid-track-sizes-and-nested-subgrids).
+
+- [#120](https://github.com/mewhhaha/goose-surf/issues/120) passed all six
+  height cases. The second row sizing pass now applies the maximum before
+  the minimum and uses the resulting content height for percentages and
+  flexible tracks. The same change brought [exact Grid Lanes geometry](grid-lanes-sizing.tsv)
+  from 279 to 280 of 292 comparable pages, with 89 excluded. The separate
+  WPT result stayed at 1,039/1,054.
+- [#121](https://github.com/mewhhaha/goose-surf/issues/121) passed all four
+  image files, including the previous Node discrepancy. Ordinary replacements
+  use the image ratio. Generated images sit inside the pseudo-element's line
+  box. Exact geometry, styles and pixels rose from 6/72 to **72/72** in the
+  [PNG and SVG comparisons](../test-engine-generated-images.mjs), removing
+  161,920 differing pixels across block, Grid and Flexbox layouts.
+- [#122](https://github.com/mewhhaha/goose-surf/issues/122) gained two cases
+  covering hidden items and stretch sizing. Three orthogonal layouts remained.
+- The large-grid test in [#37](https://github.com/mewhhaha/goose-surf/issues/37)
+  now passes for 9,999 explicit and 19,998 implicit tracks per axis. The
+  engine parses each repeat pattern once and shifts its names for each copy.
+
+All 49 layout suites, 618 retained frames, 356 feature checks per host,
+367 Flexbox files and 296 aspect ratio files passed. The screen run
+passed 2,768/2,808 including the intermittent font test. The print runs
+kept all 15 exact comparisons and 19 content checks, with 177/180 CSS
+Page files passing.
+
+#### Comparing static checkLayout fixtures
+
+For pages without a match reference, the [comparison tool](../tools/compare-reftests.mjs)
+can remove standard reporting scripts and a simple `checkLayout` call,
+inline local support CSS and fonts, then compare the same document in both
+browsers. The JSON shows the first differing box and property and both
+complete lists. Dynamic pages and unsupported resources are marked skipped.
+Run the [ordinary WPT suite](#grid-track-sizes-and-nested-subgrids) for
+actual assertions.
+
+```sh
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" out/grid-paths.json --wpt-client --check-layout \
+  --styles=grid-template-rows,grid-template-columns > out/grid-boxes.json
+```
+
+Of 731 inputs, 144 could be compared and 587 were skipped. Exact element
+geometry rose from 89 to 92 pages, matching row and column values from
+129 to 135, and exact screenshots from 35 to 38. A page may satisfy its
+WPT assertions while differing elsewhere, including in explanatory text.
+
 ### Grid area percentages
 
 [3a9145c](https://github.com/mewhhaha/goose-surf/commit/3a9145c) fixed
