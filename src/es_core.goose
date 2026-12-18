@@ -656,6 +656,7 @@ struct BoxExt {
     sub: i32 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
     flex_offset: f32 = 0.0,          // item border relative to its distributed row start
     flex_blank: f32 = 0.0,           // preceding stretch or fractional gap left at a forced break
+    flex_carry: f32 = 0.0,           // space carried to a line after a row resumed in another column
     flex_margin_break: bool = false, // forced line starts before the border is pulled back by a negative margin
     legend_detached: bool = false, // measuring the remaining fieldset children
     leg: f64 = 0.0, leg_off: f64 = 0.0, // how much thicker a legend makes the top border, and how far down it puts it

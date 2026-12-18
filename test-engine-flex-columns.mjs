@@ -393,12 +393,40 @@ function flexOverflowCases() {
   }
   return layouts;
 }
+// Two size-contained peers can advance to different columns. Check the
+// following row as well, including when it forces another break.
+function rowMarginCases() {
+  const layouts=new Map();
+  const css='main{height:100px}section{flex-flow:row wrap}section>div{width:40px}';
+  const part=(margin,height)=>`<div style="margin-top:${margin}px;height:${height}px;contain:size"></div>`;
+  function add(lead,height,left,right,forced,swap,tail) {
+    const start=`<div style="width:80px;height:${lead}px"></div>`;
+    const a=part(left,height), b=part(right,50);
+    const after=`<div style="width:80px;height:${tail}px;${forced?'break-before:column':''}"></div>`;
+    const label=['parallel margins',lead,height,left,right,forced,swap,tail].join(' ');
+    layouts.set(label,build(css,start+(swap?b+a:a+b)+after));
+  }
+  for (const forced of [false,true]) for (const swap of [false,true]) {
+    for (const lead of [30,50,70,90]) for (const left of [20,40,60]) {
+      for (const right of [0,20,40,60,80,100,120]) add(lead,70,left,right,forced,swap,80);
+    }
+    // A neighbor flush with the row start can send the whole row on.
+    for (const lead of [51,60,80,99]) for (const left of [11,21,29,30,31,40,61,100,121]) {
+      add(lead,80,left,0,forced,swap,80);
+    }
+  }
+  for (const lead of [70,90]) for (const left of [30,31,40,70,90,100,110]) {
+    for (const tail of [10,30,31,80,120]) add(lead,70,left,0,false,false,tail);
+  }
+  return [...layouts];
+}
 const expression = `[...document.querySelectorAll('main,article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 const alignment=staticPositions([110,120,140,160,190],['space-between','space-around','stretch']);
 const overflow=process.argv.includes('--probe-overflow');
-if (overflow || process.argv.includes('--probe-alignment')) {
+const margins=process.argv.includes('--probe-margins');
+if (margins || overflow || process.argv.includes('--probe-alignment')) {
   // The final rectangle list belongs to the sibling after the item.
-  const probes=overflow ? flexOverflowCases() : alignment;
+  const probes=margins ? rowMarginCases() : overflow ? flexOverflowCases() : alignment;
   const failures=[];
   let misplaced=0, repainted=0;
   for await (const {label,got,want,actual,expected} of capturePairs(probes,viewport,expression,process.env.RUNTIME)) {
@@ -412,7 +440,7 @@ if (overflow || process.argv.includes('--probe-alignment')) {
   console.log(JSON.stringify({total:probes.length,exact:probes.length-failures.length,misplaced,repainted,failures}));
   if (failures.length) process.exitCode=1;
 } else {
-  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases());
+  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases(),...rowMarginCases());
   await compareLayout(cases, viewport, expression, process.env.RUNTIME);
   console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
 }

@@ -7250,6 +7250,7 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
                 split && (cp != cpos || es.styles[x.st].broken)) {
             let ext = bx_ext_at(es, c);
             es.b_ext[ext].flex_offset = if split { (cp - cpos) as f32 } else { 0.0 };
+            es.b_ext[ext].flex_carry = 0.0;
             es.b_ext[ext].flex_blank = if split { residue as f32 } else { 0.0 };
         }
         if es.paginating && row {

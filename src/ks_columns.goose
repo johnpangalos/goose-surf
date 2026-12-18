@@ -363,6 +363,16 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             es.b_ext[x.ext].flex_blank > 0.0 {
         es.cut_units[m].y0 -= es.b_ext[x.ext].flex_blank as f64;
     }
+    // A resumed row can leave space before its successor. Preserve
+    // this span across a cut even when the next row forces the break.
+    if fixed && x.ext >= 0 && es.b_ext[x.ext].flex_carry > 0.0 {
+        let start = top - (es.b_ext[x.ext].flex_carry as f64);
+        if es.cut_units.len > m && es.cut_units[m].forced {
+            es.cut_units[m].y0 = start;
+        } else {
+            es.cut_units.push(ColUnit { y0: start, y1: top, soft: true, forced: false });
+        }
+    }
     if fixed && x.kind == BX_ROW && es.cut_units.len > m { es.cut_units[m].row_start = true; }
     if fixed && x.kind == BX_TABLE && es.cut_units.len > m && may_cut(es, c) {
         es.cut_units[m].table = c as i32;
@@ -439,16 +449,24 @@ fn column_line_min(es: Es&, st: i64, name: const u8[:], n: i64) -> i64 {
 // In a flex row each stack of indivisible blocks consumes the column
 // independently. Only the tallest continuation moves the next row.
 fn column_flex_rows(es: Es&, b: i64, mark: i64, end: i64, height: f64) -> f64 {
-    // Check the whole flow before shifting boxes. Mixed content and
-    // explicit breaks still need the ordinary break search.
+    // Check the whole flow before shifting boxes. Items must share
+    // a row start, but their non-collapsing top margins can differ.
     var parallel = false;
     for i in mark..end {
         let c = es.fx[i].box;
         let x = es.boxes[c];
-        if x.anon || x.ifc && x.first >= 0 || x.kind != BX_BLOCK || !may_cut(es, c) || clips_content(es, c) ||
-            es.styles[x.st].broken || vedge(es, c) != 0.0 || lb_mt(es, x) != 0.0 || lb_mb(es, x) != 0.0 { return 0.0; }
+        if x.anon || x.ifc && x.first >= 0 || x.kind != BX_BLOCK || clips_content(es, c) ||
+            vedge(es, c) != 0.0 || lb_mt(es, x) < 0.0 || lb_mb(es, x) != 0.0 { return 0.0; }
+        let whole = column_monolith(es, c);
+        if whole {
+            if x.first >= 0 || x.h > height { return 0.0; }
+        } else if lb_mt(es, x) > 0.0 || !may_cut(es, c) { return 0.0; }
+        if es.styles[x.st].broken &&
+            (!says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") ||
+            says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after")) { return 0.0; }
         if i > mark && es.fx[i - 1].line == es.fx[i].line {
-            if x.y != es.boxes[es.fx[i - 1].box].y { return 0.0; }
+            let prev = es.boxes[es.fx[i - 1].box];
+            if abs_f(x.y - lb_mt(es, x) - prev.y + lb_mt(es, prev)) > 0.01 { return 0.0; }
             parallel = true;
         }
         var d = x.first;
@@ -466,26 +484,54 @@ fn column_flex_rows(es: Es&, b: i64, mark: i64, end: i64, height: f64) -> f64 {
     if !parallel { return 0.0; }
     var i = mark;
     var shift = 0.0;
+    var carry = 0.0;
     while i < end {
         let first = i;
-        let top = es.boxes[es.fx[i].box].y + shift;
+        let start = es.boxes[es.fx[i].box];
+        let top = start.y - lb_mt(es, start) + shift;
         let free = height - (top - floor(top / height) * height);
         var extent = 0.0;
         var advance = 0.0;
+        var forced = false;
+        var pending = false;
         while i < end && es.fx[i].line == es.fx[first].line {
             let item = es.boxes[es.fx[i].box];
-            extent = max(extent, item.h);
+            let margin = lb_mt(es, item);
+            extent = max(extent, margin + item.h);
+            if es.styles[item.st].broken { forced = true; }
+            if margin == 0.0 && item.h > free + 0.01 && column_monolith(es, es.fx[i].box) {
+                if advance == 0.0 && extent > height { pending = true; }
+                advance = free;
+            }
             var d = item.first;
             while d >= 0 && es.boxes[d].out >= 3 { d = es.boxes[d].next; }
-            if d >= 0 && es.boxes[d].h > free + 0.01 { advance = free; }
+            if d >= 0 && margin == 0.0 && es.boxes[d].h > free + 0.01 { advance = free; }
             i += 1;
+        }
+        if forced && first != mark && free < height { advance = free; }
+        if carry > 0.0 {
+            let ext = bx_ext_at(es, es.fx[first].box);
+            es.b_ext[ext].flex_carry = carry as f32;
+            advance += carry;
+            carry = 0.0;
         }
         shift += advance;
         var longest = extent;
         for j in first..i {
             let c = es.fx[j].box;
             let x = es.boxes[c];
+            let margin = lb_mt(es, x);
             es.boxes[c].y += shift;
+            // After consuming a positive margin, an indivisible item
+            // can need another column while a neighbor still fits.
+            if margin > 0.0 {
+                let pos = top + advance + margin;
+                let room = height - (pos - floor(pos / height) * height);
+                if x.h > room + 0.01 { es.boxes[c].y += room; }
+                let bottom = es.boxes[c].y + x.h - top - advance;
+                longest = max(longest, bottom);
+                continue;
+            }
             var extra = 0.0;
             var inner = 0.0;
             var d = x.first;
@@ -508,11 +554,15 @@ fn column_flex_rows(es: Es&, b: i64, mark: i64, end: i64, height: f64) -> f64 {
                 longest = max(longest, es.boxes[c].h);
             }
         }
+        // A later peer can defer the row after a taller item has
+        // already requested a continuation. The next line keeps
+        // this unused space even after a forced break.
+        if pending && !forced { carry = free; }
         if longest > extent {
             for j in first..i {
                 let c = es.fx[j].box;
                 if s_auto(es, es.boxes[c].st, X_HEIGHT) && item_align(es, b, c) == W_STRETCH {
-                    let h = clamp_h(es, c, longest, -1.0);
+                    let h = clamp_h(es, c, longest - bx_mt(es, c), -1.0);
                     es.boxes[c].h = h;
                 }
             }
