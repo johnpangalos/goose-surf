@@ -334,6 +334,8 @@ const TextEditing = {
     if (arguments.length === 2) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': 2 arguments required, but only 1 present.`);
     mustSelect(this, "execute 'setRangeText'");
     text = str(text); mode = str(mode);
+    // Textarea offsets and exposed values use newline-normalized API text.
+    if ($.name(this) === 'textarea') text = text.replace(/\r\n?/g, '\n');
     if (!['select', 'start', 'end', 'preserve'].includes(mode)) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': The provided value '${mode}' is not a valid enum value of type SelectionMode.`);
     const r = { ...selRange(this) };
     if (arguments.length < 2) { s = r.start; e = r.end; } else { s = toULong(s); e = toULong(e); }

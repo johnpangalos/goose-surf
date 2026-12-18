@@ -13089,6 +13089,20 @@ T.scrollEndReentrant = async ({page}) => {
   assert.deepEqual(actual, [expected(false), expected(true)]);
 };
 
+T.textareaReplacementNewlines = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => {
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    field.value = 'abc';
+    field.setRangeText('X\r\nY\rZ', 1, 2, 'select');
+    const before = [field.value, field.selectionStart, field.selectionEnd,
+      field.value.slice(field.selectionStart, field.selectionEnd)];
+    field.setRangeText('q\rz');
+    return [before, field.value];
+  }), [['aX\nY\nZc', 1, 6, 'X\nY\nZ'], 'aq\nzc']);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,
