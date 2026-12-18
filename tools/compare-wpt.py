@@ -8,11 +8,13 @@ from collections import Counter
 from pathlib import Path
 
 
-def load(path):
+def load(path, failures=None):
     # Historical per-file results are committed as TSVs. Require a named
     # column so that adding a new run never changes a previous comparison.
     table, sep, column = str(path).partition("::")
     if sep:
+        if failures is not None:
+            raise ValueError(f"{path} lacks subtest data. Use the runner JSON for --subtests")
         with Path(table).open(newline="") as f:
             reader = csv.DictReader(f, delimiter="\t")
             fields = reader.fieldnames or []
@@ -36,7 +38,33 @@ def load(path):
     for name, result in rows.items():
         if not name.startswith("/") or not isinstance(result, dict) or not result.get("actual"):
             raise ValueError(f"{path} has an invalid WPT result for {name}")
+        if failures is not None:
+            failed = result.get("failed")
+            if not isinstance(failed, list) or any(
+                not isinstance(item, list) or len(item) != 3 or
+                not isinstance(item[0], str) or not isinstance(item[1], str)
+                for item in failed
+            ):
+                raise ValueError(f"{path} lacks a valid failed subtest list for {name}")
+            failures[name] = Counter((test, status) for test, status, _ in failed)
     return {name: result["actual"] for name, result in rows.items()}
+
+
+def compare_subtests(out, shared, after, reference):
+    # The runner records only non-passing subtests. A name missing from
+    # one list might never have run there. Keep file outcomes unchanged.
+    different = []
+    with (out / "subtests.tsv").open("w", newline="") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(["path", "subtest", "status", "afterCount", "referenceCount"])
+        for path in sorted(shared):
+            a, b = after[path], reference[path]
+            if a != b:
+                different.append(path)
+            for name, status in sorted(a.keys() | b.keys()):
+                writer.writerow([path, name, status, a[name, status], b[name, status]])
+    (out / "different_subtests.json").write_text(json.dumps(different, indent=2) + "\n")
+    print(f"{len(different)} of {len(shared)} shared misses have different non-passing subtests")
 
 
 def main():
@@ -48,13 +76,20 @@ def main():
     parser.add_argument("--reference", type=Path, help="Chromium run on the same files")
     parser.add_argument("--peer", type=Path, help="require the other host to match every after status")
     parser.add_argument("--out", type=Path, help="write status.tsv and JSON lists for TESTS and compare-reftests.mjs")
+    parser.add_argument("--subtests", action="store_true",
+                        help="compare non-passing subtest names and statuses in files missed by both "
+                             "after and reference runs (requires runner JSON and --out)")
     parser.add_argument("--by-stem", action="store_true",
                         help="group numbered tests in each directory, e.g. flex-aspect-ratio-001.html")
     args = parser.parse_args()
+    if args.subtests and not (args.out and args.reference):
+        parser.error("--subtests requires --reference and --out")
+    after_failures = {} if args.subtests else None
+    reference_failures = {} if args.subtests else None
     try:
         old = load(args.before)
-        new = load(args.after)
-        reference = load(args.reference) if args.reference else None
+        new = load(args.after, after_failures)
+        reference = load(args.reference, reference_failures) if args.reference else None
         peer = load(args.peer) if args.peer else None
     except (OSError, ValueError) as error:
         parser.error(str(error))
@@ -81,6 +116,8 @@ def main():
         print(f"{sum(peer[p] == 'PASS' for p in names)} peer passes")
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
+        if args.subtests:
+            compare_subtests(args.out, groups["both_missed"], after_failures, reference_failures)
         runs = {"before": old, "after": new}
         if peer is not None:
             runs["peer"] = peer
