@@ -3506,17 +3506,23 @@ fn placed_rects_opt(es: Es&, n: i64, stroke: bool) {
         }
         return;
     }
-    let mark = es.rect_out.len;
-    if lb_sl_n(es, x) > 0 {
-        for i in lb_sl(es, x)..lb_sl(es, x) + lb_sl_n(es, x) { let s = es.slices[i]; es.rect_out.push(x.ax + s.x - es.doc_sx); es.rect_out.push(x.ay + s.y - es.doc_sy); es.rect_out.push(s.w); es.rect_out.push(s.h); }
-        rects_out(es, b, mark);
-        return;
+    var piece: i64 = b;
+    while piece >= 0 {
+        let q = es.boxes[piece];
+        let mark = es.rect_out.len;
+        if lb_sl_n(es, q) > 0 {
+            for i in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+                let s = es.slices[i];
+                es.rect_out.push(q.ax + s.x - es.doc_sx); es.rect_out.push(q.ay + s.y - es.doc_sy);
+                es.rect_out.push(s.w); es.rect_out.push(s.h);
+            }
+        } else {
+            es.rect_out.push(q.ax - es.doc_sx); es.rect_out.push(q.ay - es.doc_sy);
+            es.rect_out.push(q.w); es.rect_out.push(q.h);
+        }
+        rects_out(es, piece, mark);
+        piece = bx_part(es, piece);
     }
-    es.rect_out.push(x.ax - es.doc_sx);
-    es.rect_out.push(x.ay - es.doc_sy);
-    es.rect_out.push(x.w);
-    es.rect_out.push(x.h);
-    rects_out(es, b, mark);
 }
 fn node_rect(es: Es&, n: i64) -> Rect {
     layout_update(es);

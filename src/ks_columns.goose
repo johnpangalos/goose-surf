@@ -99,8 +99,49 @@ fn spans_columns(es: Es&, c: i64) -> bool {
     let s, _w = kept_of(es, x.st, "column-span", "-webkit-column-span", "column-span", false);
     return s >= 0 && str_eq_ascii(es, s, "all");
 }
+// A spanner interrupts each enclosing block up to the nearest
+// multicol container. Split only the box tree, keeping the pieces
+// linked in flow order for DOM geometry. An independent formatting
+// context or a transform keeps its descendants in the column.
+recursive fn split_column_blocks(es: Es&, b: i64, root: i64) {
+    let q = es.boxes[b];
+    var run = b;
+    var prev: i64 = -1;
+    var c = q.first;
+    while c >= 0 {
+        let child = es.boxes[c];
+        if run != b { es.boxes[c].parent = run as i32; }
+        if spans_columns(es, c) {
+            if b != root {
+                let tail = box_new(es, -1, q.node, q.st, BX_BLOCK);
+                es.boxes[tail].parent = q.parent;
+                es.boxes[tail].first = child.next;
+                es.boxes[tail].next = q.next;
+                es.b_ext[bx_ext_at(es, tail)].column_used = 0.0;
+                bx_set_part(es, run, tail);
+                es.boxes[run].last = prev as i32;
+                if prev < 0 { es.boxes[run].first = -1; }
+                else { es.boxes[prev].next = -1; }
+                es.boxes[run].next = c as i32;
+                es.boxes[c].parent = q.parent;
+                es.boxes[c].next = tail as i32;
+                run = tail;
+                prev = -1;
+                c = child.next;
+                continue;
+            }
+        } else if child.kind == BX_BLOCK && !child.ifc && child.first >= 0 && !child.anon &&
+                child.out == 0 && !child.inl && !is_bfc(es, c) && !holds_fixed(es, c) &&
+                !(child.ext >= 0 && es.b_ext[child.ext].column_used >= 0.0) {
+            split_column_blocks(es, c, root);
+        }
+        prev = c;
+        c = es.boxes[c].next;
+    }
+    es.boxes[run].last = prev as i32;
+}
 // A size-contained box, a replaced element, or a box occupied
-// entirely by its leading decoration has no internal break point.
+// entirely by one decorated edge has no internal break point.
 fn column_monolith(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
     // Scroll containers keep their own viewport. overflow:clip
@@ -110,7 +151,7 @@ fn column_monolith(es: Es&, c: i64) -> bool {
         if overflow == W_AUTO || overflow == W_SCROLL || overflow == W_HIDDEN { return true; }
     }
     return x.kind == BX_REPL || sizeless(es, c) & 2 != 0 ||
-        x.h > 0.0 && lb_pt(es, x) + lb_bt(es, x) >= x.h;
+        x.h > 0.0 && (lb_pt(es, x) + lb_bt(es, x) >= x.h || lb_pb(es, x) + lb_bb(es, x) >= x.h);
 }
 fn column_parallel(es: const Es&, b: i64) -> bool {
     return b >= 0 && es.boxes[b].ext >= 0 && es.b_ext[es.boxes[b].ext].parallel_columns;
@@ -157,8 +198,12 @@ fn may_cut(es: Es&, c: i64) -> bool {
             child = inner.next;
         }
     }
+    // Layout containment stops a descendant from spanning the outer
+    // columns, but the containing block can itself break across them.
     let can_split_block = x.kind == BX_BLOCK && (fieldset || item || column_grid_flow(es, x.parent) || !is_bfc(es, c) ||
-        x.out != 0 || !x.anon && s_kw(es, x.st, X_DISPLAY) == W_FLOW_ROOT);
+        x.out != 0 || !x.anon && (s_kw(es, x.st, X_DISPLAY) == W_FLOW_ROOT ||
+        !in_columns(es, c) && (s_says(es, x.st, X_CONTAIN, "layout") || s_says(es, x.st, X_CONTAIN, "paint") ||
+            s_says(es, x.st, X_CONTAIN, "content"))));
     if !tbl_part && !grid && x.kind != BX_FLEX && !can_split_block { return false; }
     if x.anon || !es.styles[x.st].broken { return true; }
     let s, _w = kept_of(es, x.st, "break-inside", "-webkit-column-break-inside", "page-break-inside", false);
@@ -184,6 +229,16 @@ fn column_sized_item(es: Es&, c: i64) -> bool {
 fn cut_unit(es: Es&, y0: f64, y1: f64, soft: bool) {
     es.cut_units.push(ColUnit { y0: y0, y1: y1, forced: es.cut_next, soft: soft });
     es.cut_next = false;
+}
+// A trailing margin inside an auto-sized formatting context can
+// consume spare room, but cannot create a column on its own.
+fn column_last_margin(es: const Es&, q: const LBox&) -> f64 {
+    if q.kind != BX_BLOCK || q.anon || q.last < 0 || !s_auto(es, q.st, X_HEIGHT) ||
+        lb_pb(es, q) + lb_bb(es, q) > 0.0 { return 0.0; }
+    let child = es.boxes[q.last];
+    if child.out != 0 || child.inl || lb_mb(es, child) <= 0.0 { return 0.0; }
+    let space = q.h - child.y - child.h;
+    return if abs_f(space - lb_mb(es, child)) < 0.01 { space } else { 0.0 };
 }
 // An auto-sized row includes the last item's bottom margin in its
 // height. The margin alone cannot create a continuation.
@@ -353,7 +408,7 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             if constrained && l > m && s_len(es, x.st, X_ROW_GAP, x.h) == 0.0 {
                 es.cut_units.push(ColUnit { y0: top, y1: end, forced: false, soft: true });
             } else if end > max_y + 0.01 && !(fixed && column_row_trailing_margin(es, c, max_y - top)) {
-                cut_unit(es, max_y, end, true);
+                if fixed || end - max_y > column_last_margin(es, x) + 0.01 { cut_unit(es, max_y, end, true); }
             }
         }
     }
@@ -2867,7 +2922,13 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                     let u = es.cut_units[i];
                     // Even overflowing content needs a tall enough
                     // column when it moves independently of its item.
-                    if !u.soft || u.independent { h = max(h, u.y1 - max(s0, u.y0)); }
+                    if !u.soft || u.independent {
+                        // The first in-flow box cannot move to another
+                        // column just to discard its leading margin.
+                        let first = i == um && from >= 0 && es.boxes[from].out == 0 &&
+                            u.y0 == es.boxes[from].y && u.y0 > s0 && !u.forced;
+                        h = max(h, u.y1 - (if first { s0 } else { max(s0, u.y0) }));
+                    }
                 }
                 for turn in 400 {
                     es.cuts.resize(cm);
@@ -2926,6 +2987,10 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                 while k >= 0 && k != c {
                     let before = es.boxes[k].y;
                     let x = es.boxes[k];
+                    if !full && es.cut_n == 1 && x.out == 0 && before + x.h > s0 + h &&
+                            before + x.h <= s0 + h + column_last_margin(es, x) + 0.01 {
+                        es.boxes[k].h = max(0.0, s0 + h - before);
+                    }
                     if x.out == 0 {
                         flex_start = if x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT) { before } else { -1.0 };
                         flex_end = before + x.h;
@@ -2959,6 +3024,16 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                 es.cut_per_page = 0;
             } else { y += h; }
             es.cuts.resize(cm);
+        }
+        else if from >= 0 && from != c && (c >= 0 || from != es.boxes[b].first) {
+            // An empty row has no cuts. Place its zero-height boxes
+            // in the first column at the current block offset.
+            var empty = from;
+            while empty >= 0 && empty != c {
+                es.boxes[empty].x += edge;
+                es.boxes[empty].y += py + y - s0;
+                empty = es.boxes[empty].next;
+            }
         }
         es.cut_units.resize(um);
         if c < 0 { break; }

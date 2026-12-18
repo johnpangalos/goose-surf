@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { capturePairs, pixelDiff } from './tools/compare-layout.mjs';
+import { capturePairs, compareLayout, pixelDiff } from './tools/compare-layout.mjs';
 
 // The same text can occupy different inner columns at each outer break.
 // Check the rectangles exposed to script, including empty continuations.
@@ -92,3 +92,63 @@ for await (const {label, got, want, actual, expected} of capturePairs(blocks, {w
 }
 console.log(`${blocks.length - different.length}/${blocks.length} nested block layouts match Chromium in fragments and pixels`);
 assert.deepEqual(different, []);
+
+// A spanner interrupts all enclosing blocks in the same formatting
+// context. Check empty fragments too, including the final continuation.
+const spanning = [];
+for (const direction of ['ltr', 'rtl']) for (const depth of [1, 2]) {
+  for (const decoration of ['', 'padding-top:12px;padding-bottom:8px', 'border:4px solid blue']) {
+    for (const [lead, before, after, end] of [[0,0,0,0], [20,0,0,20], [40,0,0,0], [0,20,20,0], [20,40,60,20], [20,0,40,20]]) {
+      const block = size => size ? `<div style="height:${size}px"></div>` : '';
+      const content = block(before) + '<aside></aside>' + block(after);
+      const label = [direction,depth,decoration,lead,before,after,end].join(' ');
+      spanning.push([label, `<!doctype html><style>
+        main {columns:2;column-gap:12px;width:212px;direction:${direction};background:yellow}
+        section {background:pink;${decoration}}
+        div {background:green} aside {column-span:all;height:18px;background:orange}
+        </style><main>${block(lead)}<section>${depth === 1 ? content : '<article>'+content+'</article>'}</section>${block(end)}</main>`]);
+    }
+  }
+}
+
+// A specified height is shared between the pieces. Try more and less
+// in-flow content than fits before and after the interruption.
+for (const height of [10, 30, 60, 120]) {
+  for (const [before, after] of [[0, 0], [20, 20], [80, 40]]) {
+    const part = n => n ? `<div style="height:${n}px;background:green"></div>` : '';
+    spanning.push([`fixed ${height} ${before} ${after}`, `<!doctype html>
+      <main style="width:212px;columns:2;column-gap:12px;background:yellow">
+        <section style="height:${height}px;background:pink">${part(before)}<aside style="column-span:all;height:18px;background:orange"></aside>${part(after)}</section>${part(20)}
+      </main>`]);
+  }
+}
+
+// A fixed-position containing block or an independent formatting
+// context keeps both spanners local. Relative positioning alone does not.
+for (const style of ['', 'transform:scale(1)', 'filter:contrast(100%)', 'contain:layout', 'display:flow-root', 'overflow:hidden', 'position:relative']) {
+  for (const count of [1, 2]) {
+    const piece = '<div></div><aside></aside>';
+    spanning.push([`boundary ${style} ${count}`, `<!doctype html><style>
+      main {columns:2;column-gap:12px;width:212px;background:yellow}
+      section {background:pink;${style}}
+      div {height:20px;background:green} aside {column-span:all;height:18px;background:orange}
+      </style><main><section><article>${piece.repeat(count)}<div></div></article></section></main>`]);
+  }
+}
+
+// A leading margin must stay with the first line. A trailing margin
+// alone cannot force an extra column.
+for (const style of ['transform:scale(1)', 'filter:contrast(100%)', 'contain:layout', 'display:flow-root']) {
+  for (const n of [2, 3]) for (const gap of [0, 8, 20]) {
+    spanning.push([`margin ${style} ${n} ${gap}`, `<!doctype html><style>
+      main {columns:${n};column-gap:12px;width:210px;background:yellow;column-rule:2px solid red}
+      section {background:pink;${style}}
+      aside {column-span:all;line-height:20px;margin-block:${gap}px;background:orange}
+      </style><main><section><aside><br></aside></section></main>`]);
+  }
+}
+
+const spanRects = `Array.from(document.querySelectorAll('body *'), e =>
+  Array.from(e.getClientRects(), r => [r.x, r.y, r.width, r.height]))`;
+await compareLayout(spanning, {width:256, height:196}, spanRects, process.env.RUNTIME);
+console.log(`${spanning.length} nested spanner layouts match Chromium in fragments and pixels`);

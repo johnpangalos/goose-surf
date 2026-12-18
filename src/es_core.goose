@@ -646,6 +646,7 @@ struct BoxExt {
     sl: i32 = 0, sl_n: i32 = 0,       // what it's cut into, on es.slices
     cr: i32 = 0, cr_n: i32 = 0,       // its columns, on es.col_runs
     copies: i32 = 0, copies_n: i32 = 0, // repeated table section offsets in slices
+    column_used: f32 = -1.0, // height consumed before a spanner, -1 for the first piece
     column_tail: bool = false, parallel_columns: bool = false, // aligned cells with independent column overflow
     flex_before: bool = false, flex_after: bool = false, // item break at an outer flex edge
     col_skip: f32 = 0.0,         // deferred float occupying continuation fragments

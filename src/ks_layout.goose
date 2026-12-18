@@ -1405,6 +1405,7 @@ fn wrap_runs(es: Es&, b: i64, mode: i64) {
         es.boxes[run].ifc = true;
         c = nx;
     }
+    if mode == 0 && in_columns(es, b) { split_column_blocks(es, b, b); }
 }
 // What part of a table a box is: 0 none, 1 cell, 2 row, 3 group, 4 caption, 5 columns.
 fn table_part(es: const Es&, b: i64) -> i64 {
@@ -1581,6 +1582,16 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
             bx_set_imin(es, b, -1.0);
         }
         es.b_edges[e] = BoxEdges { mt: mt, mr: mr, mb: mb, ml: ml, pt: pt, pr: pr, pb: pb, pl: pl, bt: bt, br: br, bb: bb, bl: bl };
+        if k == BX_BLOCK && es.boxes[b].ext >= 0 {
+            let resume = es.b_ext[es.boxes[b].ext].column_used >= 0.0;
+            let more = bx_part(es, b) >= 0;
+            if resume { es.b_edges[e].mt = 0.0; }
+            if more { es.b_edges[e].mb = 0.0; }
+            if (resume || more) && !column_clone(es, st) {
+                if resume { es.b_edges[e].pt = 0.0; es.b_edges[e].bt = 0.0; }
+                if more { es.b_edges[e].pb = 0.0; es.b_edges[e].bb = 0.0; }
+            }
+        }
     }
     if k == BX_TABLE && s_kw(es, st, X_BORDER_COLLAPSE) == W_COLLAPSE { table_box_edges(es, b); }
 }
@@ -3313,6 +3324,18 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else if by_ratio && content + ve > h + 0.001 && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO && !scrolls(es, b, X_OVERFLOW_Y) {
         h = clamp_h(es, b, content + ve, cbh);
         if kind == BX_GRID && h > ch + ve + 0.001 { let _g2 = lay_grid(es, b, cw, max(0.0, h - ve)); }
+    }
+    // A definite height belongs to the entire interrupted block.
+    // Allocate the part used by this run and carry the rest past the
+    // spanner. Overflow can still advance the column row independently.
+    if kind == BX_BLOCK && es.boxes[b].ext >= 0 && !s_auto(es, st, X_HEIGHT) {
+        let used = es.b_ext[es.boxes[b].ext].column_used;
+        if used >= 0.0 { h = max(ve, h - used as f64); }
+        let next = bx_part(es, b);
+        if next >= 0 {
+            h = min(h, content + ve);
+            es.b_ext[bx_ext_at(es, next)].column_used = (max(0.0, used as f64) + max(0.0, h - ve)) as f32;
+        }
     }
     es.boxes[b].h = h;
     // a button centres its content
