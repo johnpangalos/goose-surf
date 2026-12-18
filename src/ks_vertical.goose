@@ -469,9 +469,9 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     var h = bh;
     if h < 0.0 { h = height_prop(es, b, X_HEIGHT, cbh); }
     if h < 0.0 && b == es.stretch_box { h = es.stretch_h; }
-    let ratio = aspect_of(es, b);
-    if h < 0.0 && ratio > 0.0 && bw >= 0.0 {
-        h = if border_sized(es, b) { bw / ratio } else { max(0.0, bw - hedge(es, b)) / ratio + vedge(es, b) };
+    let ratio, border = preferred_ratio(es, b);
+    if ratio > 0.0 && bw >= 0.0 && (h < 0.0 || size_intrinsic(s_kw(es, x.st, X_MIN_HEIGHT))) {
+        h = max(h, ratio_block(es, b, bw, ratio, border));
     }
     let avail = if cbh >= 0.0 { cbh } else if cross { es.vw } else { es.vh };
     let outer = es.axis_box;

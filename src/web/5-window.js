@@ -1467,19 +1467,23 @@ K.cssImages = (now, print) => {
   }
 };
 const imgPending = new WeakSet();
+const clearImage = (n, failed = false) => {
+  $.showImage(n, -1);
+  if ($.name(n) === 'img' && $.ns(n) === 0) $.natural(n, null, failed);
+};
 const runImageUpdate = (n, force) => {
   const { url: s, d: density } = imageSourceInfo(n);
   const options = imageOptions(n);
   const prev = n[imageInfo];
   if (!s) {
-    if (prev) { hide(n, imageInfo, null); $.showImage(n, -1); }
+    if (prev) { hide(n, imageInfo, null); clearImage(n); }
     const rawSrc = $.attr(n, 'src');
     if (rawSrc === '' && force) setTimeout(() => { if (!imageSource(n)) fireSimple(n, 'error'); }, 0);
     return;
   }
   let url;
   try { url = new URL(s, K.baseURL()).href; } catch {
-    if ($.ns(n) === 1) $.showImage(n, -1);
+    if ($.ns(n) === 1 || $.name(n) === 'img') clearImage(n, true);
     hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s, currentSrc: '', density });
     setTimeout(() => fireSimple(n, 'error'), 0);
     return;
@@ -1516,7 +1520,7 @@ const runImageUpdate = (n, force) => {
       if (image) $.showImage(n, image[0]); else if (svg) $.showImage(n, svg, frag);
       if (!info.w && !image && !svg) info.ok = false;
     }
-    if (!info.ok && $.ns(n) === 1) $.showImage(n, -1);
+    if (!info.ok && ($.ns(n) === 1 || $.name(n) === 'img')) clearImage(n, true);
   };
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
@@ -1542,7 +1546,7 @@ K.image = (n, force = false) => {
   const s = imageSource(n);
   const options = imageOptions(n);
   if (!s) {
-    if (n[imageInfo]) { hide(n, imageInfo, null); $.showImage(n, -1); }
+    if (n[imageInfo]) { hide(n, imageInfo, null); clearImage(n); }
   } else {
     let url = '';
     try { url = new URL(s, K.baseURL()).href; } catch {}

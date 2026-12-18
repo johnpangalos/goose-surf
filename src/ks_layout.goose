@@ -909,6 +909,22 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
         return;
     }
     let ctl = control_kind(es, c);
+    if ctl == CT_IMG && d.name == A_IMG {
+        // Once loading has failed, nonempty alternative text participates
+        // in the line instead of inheriting the image's preferred ratio.
+        let hit = es.img_size.get(c);
+        if hit {
+            let size: ImageSize = hit;
+            if size.failed {
+                let alt = attr_get(es, c, atom(es, "alt"));
+                if alt >= 0 && es.strs[alt].len > 0 {
+                    text_box(es, b, -1, st, alt);
+                    box_fixup(es, b);
+                    return;
+                }
+            }
+        }
+    }
     if ctl > 0 {
         if es.boxes[b].kind == BX_INLINE || disp == W_TABLE_CELL || ruby_part { es.boxes[b].inl = true; }
         es.boxes[b].kind = BX_REPL as u8;
@@ -1731,15 +1747,30 @@ recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     }
     return max(w, hedge(es, b));
 }
-fn clamp_h(es: Es&, b: i64, h0: f64, cbh: f64) -> f64 {
+fn clamp_h(es: Es&, b: i64, h0: f64, cbh: f64, bw: f64 = -1.0) -> f64 {
     var edges = vedge(es, b);
     let leg = bx_leg(es, b);
     if leg > 0.0 && sizeless(es, b) & 2 != 0 { edges -= leg; }
     if es.boxes[b].anon || (layout_flags(es, es.boxes[b].st) & LF_NO_CLAMP_H) != 0 { return max(h0, edges); }
     var h = h0;
-    let mx = height_prop(es, b, X_MAX_HEIGHT, cbh);
+    var mx = height_prop(es, b, X_MAX_HEIGHT, cbh);
+    var mn = height_prop(es, b, X_MIN_HEIGHT, cbh);
+    if es.boxes[b].kind == BX_REPL {
+        let st = es.boxes[b].st;
+        let intrinsic_max = size_intrinsic(s_kw(es, st, X_MAX_HEIGHT));
+        let intrinsic_min = size_intrinsic(s_kw(es, st, X_MIN_HEIGHT));
+        if intrinsic_max || intrinsic_min {
+            // Intrinsic block constraints depend on the resolved inline
+            // size. During intrinsic width measurement use natural width.
+            let r, border = preferred_ratio(es, b);
+            let nw, nh = natural_size(es, b);
+            let width = if bw >= 0.0 { bw } else { nw + hedge(es, b) };
+            let limit = if r > 0.0 { ratio_block(es, b, width, r, border) } else { nh + edges };
+            if intrinsic_max { mx = limit; }
+            if intrinsic_min { mn = limit; }
+        }
+    }
     if mx >= 0.0 { h = min(h, mx); }
-    let mn = height_prop(es, b, X_MIN_HEIGHT, cbh);
     if mn >= 0.0 { h = max(h, mn); }
     return max(h, edges);
 }
@@ -1824,13 +1855,24 @@ fn ratio_width(es: Es&, b: i64, cbh: f64) -> f64 {
     if es.boxes[b].kind != BX_REPL && (layout_flags(es, es.boxes[b].st) & LF_NO_ASPECT) != 0 { return -1.0; }
     let h0 = height_prop(es, b, X_HEIGHT, cbh);
     if h0 < 0.0 { return -1.0; }
-    let r = aspect_of(es, b);
+    let r, border = preferred_ratio(es, b);
     if r <= 0.0 { return -1.0; }
-    return transfer_width(es, b, clamp_h(es, b, h0, cbh), r);
+    return ratio_inline(es, b, clamp_h(es, b, h0, cbh), r, border);
 }
-fn transfer_width(es: const Es&, b: i64, h: f64, r: f64) -> f64 {
-    if border_sized(es, b) && es.boxes[b].kind != BX_REPL { return max(h * r, hedge(es, b)); }
+fn transfer_width(es: Es&, b: i64, h: f64, r: f64) -> f64 {
+    if es.boxes[b].kind == BX_REPL && border_sized(es, b) {
+        let _r, border = preferred_ratio(es, b);
+        return ratio_inline(es, b, h, r, border);
+    }
+    return ratio_inline(es, b, h, r, border_sized(es, b));
+}
+fn ratio_inline(es: const Es&, b: i64, h: f64, r: f64, border: bool) -> f64 {
+    if border { return max(h * r, hedge(es, b)); }
     return max(0.0, h - vedge(es, b)) * r + hedge(es, b);
+}
+fn ratio_block(es: const Es&, b: i64, w: f64, r: f64, border: bool) -> f64 {
+    if border { return max(vedge(es, b), w / r); }
+    return max(0.0, w - hedge(es, b)) / r + vedge(es, b);
 }
 // Border-box width for shrink-to-fit boxes.
 recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
@@ -2202,11 +2244,17 @@ fn image_size(es: Es&, b: i64) -> ImageSize {
     return ImageSize { w: 0.0, h: 0.0 };
 }
 fn aspect_of(es: Es&, b: i64) -> f64 {
-    let r = physical_ratio(es, b);
-    if es.axis_box >= 0 && r > 0.0 { return 1.0 / r; }
+    let r, _border = preferred_ratio(es, b);
     return r;
 }
-fn physical_ratio(es: Es&, b: i64) -> f64 {
+// Keep the reference box with the ratio as it crosses writing axes.
+// A natural ratio describes content even on a border-box element.
+fn preferred_ratio(es: Es&, b: i64) -> f64, bool {
+    let r, border = physical_ratio(es, b);
+    if es.axis_box >= 0 && r > 0.0 { return 1.0 / r, border; }
+    return r, border;
+}
+fn physical_ratio(es: Es&, b: i64) -> f64, bool {
     let st = es.boxes[b].st;
     let v = sv(es, st, X_ASPECT_RATIO);
     if v.k == CV_STR {
@@ -2230,15 +2278,18 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
             k += 1;
         }
         es.vt.resize(mark);
-        // A canvas's width and height hint supplies an auto fallback.
-        // Its cropped bitmap still has a preferred ratio of its own.
-        if auto_ratio && sv(es, st, X_OBJECT_VIEW_BOX).k == CV_STR && es.boxes[b].kind == BX_REPL &&
-            es.nodes[es.boxes[b].node].name == A_CANVAS && sizeless(es, b) == 0 {
-            let w, h = physical_size(es, b);
-            if w > 0.0 && h > 0.0 { return w / h; }
+        // With auto, a loaded image or drawing supplies its own ratio.
+        // Until then use the specified fallback, never the placeholder.
+        if auto_ratio && sizeless(es, b) == 0 {
+            let natural = natural_ratio(es, b);
+            if natural > 0.0 { return natural, false; }
         }
-        if a > 0.0 && d > 0.0 { return a / d; }
+        if a > 0.0 && d > 0.0 { return a / d, border_sized(es, b); }
     }
+    return natural_ratio(es, b), false;
+}
+fn natural_ratio(es: Es&, b: i64) -> f64 {
+    let st = es.boxes[b].st;
     if es.boxes[b].kind == BX_REPL && (es.boxes[b].ctl == CT_IMG || es.boxes[b].ctl == CT_OTHER) {
         let n = es.boxes[b].node;
         if sizeless(es, b) != 0 {
@@ -2258,6 +2309,7 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
             return svg_ratio(es, n);
         }
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS { return 0.0; }
+        if es.boxes[b].ctl == CT_IMG && !es.img_size.contains(n) { return 0.0; }
         let img = image_size(es, b);
         if img.flags >= 0 {
             if img.flags > 0 && sv(es, st, X_OBJECT_VIEW_BOX).k == CV_STR {
@@ -2283,8 +2335,8 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let w = width_prop(es, b, X_WIDTH, cbw);
     if w >= 0.0 { return w; }
     let h = height_prop(es, b, X_HEIGHT, es.ih);
-    let r = aspect_of(es, b);
-    if h >= 0.0 && r > 0.0 { return max(0.0, clamp_h(es, b, h, es.ih) - vedge(es, b)) * r + hedge(es, b); }
+    let r, border = preferred_ratio(es, b);
+    if h >= 0.0 && r > 0.0 { return ratio_inline(es, b, clamp_h(es, b, h, es.ih), r, border); }
     // with a ratio but no size of its own, an svg takes the width there is
     let shape = image_size(es, b).flags;
     let svg_no_own = es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1 && svg_attr_px(es, b, es.boxes[b].node, A_WIDTH) < 0.0 && svg_attr_px(es, b, es.boxes[b].node, A_HEIGHT) < 0.0;
@@ -2292,18 +2344,17 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let nw, nh = natural_size(es, b);
     if r > 0.0 && h < 0.0 {
         // CSS Sizing 4: transfer block min/max constraints through the preferred aspect ratio.
-        let ve = vedge(es, b);
         let pref_w = if nw > 0.0 { nw } else if nh > 0.0 { nh * r } else { 0.0 };
         let mxh = height_prop(es, b, X_MAX_HEIGHT, es.ih);
         let mnh = height_prop(es, b, X_MIN_HEIGHT, es.ih);
         if mxh >= 0.0 || mnh >= 0.0 {
-            var cw = pref_w;
-            if mxh >= 0.0 { cw = min(cw, max(0.0, mxh - ve) * r); }
-            if mnh >= 0.0 { cw = max(cw, max(0.0, mnh - ve) * r); }
-            return cw + hedge(es, b);
+            var bw = pref_w + hedge(es, b);
+            if mxh >= 0.0 { bw = min(bw, ratio_inline(es, b, mxh, r, border)); }
+            if mnh >= 0.0 { bw = max(bw, ratio_inline(es, b, mnh, r, border)); }
+            return bw;
         }
     }
-    if shape > 0 && r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r {
+    if !border && shape > 0 && r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r {
         let fit, _h = svg_auto_size(nw, r);
         return fit + hedge(es, b);
     }
@@ -2311,9 +2362,9 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
 }
 // What a replaced box's content asks of its width, whatever the width it's given.
 fn replaced_least(es: Es&, b: i64, cbh: f64) -> f64 {
-    let r = aspect_of(es, b);
+    let r, border = preferred_ratio(es, b);
     let h = height_prop(es, b, X_HEIGHT, cbh);
-    if r > 0.0 && h >= 0.0 { return max(0.0, h - vedge(es, b)) * r + hedge(es, b); }
+    if r > 0.0 && h >= 0.0 { return ratio_inline(es, b, h, r, border); }
     let w, _h = natural_size(es, b);
     return w + hedge(es, b);
 }
@@ -2322,9 +2373,9 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64, measure: bool = false) ->
         let h = height_prop(es, b, X_HEIGHT, cbh);
         if h >= 0.0 { return h; }
     }
-    let r = aspect_of(es, b);
+    let r, border = preferred_ratio(es, b);
     let nw, nh = natural_size(es, b);
-    if r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r && s_auto(es, es.boxes[b].st, X_WIDTH) {
+    if !border && r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r && s_auto(es, es.boxes[b].st, X_WIDTH) {
         let fit, height = svg_auto_size(nw, r);
         if fit + hedge(es, b) == bw { return height + vedge(es, b); }
     }
@@ -2332,7 +2383,7 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64, measure: bool = false) ->
     // arrive. A viewBox can also supply a ratio at zero natural width.
     if r > 0.0 && (nw > 0.0 || image_size(es, b).flags >= 0 || sizeless(es, b) != 0 ||
         sv(es, es.boxes[b].st, X_ASPECT_RATIO).k == CV_STR) {
-        return (bw - hedge(es, b)) / r + vedge(es, b);
+        return ratio_block(es, b, bw, r, border);
     }
     return nh + vedge(es, b);
 }
@@ -2359,7 +2410,10 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     var hi = 0.0;
     let e = hedge(es, b);
     var fixed = if free { -1.0 } else { width_prop(es, b, X_WIDTH, -1.0) };
-    if !free && fixed < 0.0 && es.boxes[b].kind != BX_REPL && !es.boxes[b].anon && !s_pct(es, es.boxes[b].st, X_WIDTH) { fixed = ratio_width(es, b, ih); }
+    if !free && fixed < 0.0 && es.boxes[b].kind != BX_REPL && !es.boxes[b].anon &&
+        (!s_pct(es, es.boxes[b].st, X_WIDTH) || size_intrinsic(s_kw(es, es.boxes[b].st, X_MIN_WIDTH))) {
+        fixed = ratio_width(es, b, ih);
+    }
     if fixed >= 0.0 { lo = fixed; hi = fixed; if es.boxes[b].kind == BX_REPL && s_pct(es, es.boxes[b].st, X_MAX_WIDTH) { lo = e; } }
     else if vertical_context(es, b) {
         lo = vertical_size(es, b, -1.0, -1.0, ih);
@@ -2888,7 +2942,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         var h = bh;
         if h < 0.0 {
             h = replaced_height(es, b, bw, cbh, bh == MEASURE_CONTENT);
-            if bh != MEASURE_CONTENT { h = clamp_h(es, b, h, cbh); }
+            if bh != MEASURE_CONTENT { h = clamp_h(es, b, h, cbh, bw); }
         }
         es.boxes[b].h = h;
         replaced_baseline(es, b);
@@ -2913,7 +2967,11 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     var by_ratio = false;
     if h < 0.0 && !anon && ((fl & LF_NO_ASPECT) == 0 || kind == BX_REPL) {
         let ar = aspect_of(es, b);
-        if ar > 0.0 { by_ratio = true; if border_sized(es, b) { h = bw / ar; } else { h = cw / ar + ve; } }
+        if ar > 0.0 {
+            by_ratio = true;
+            h = if border_sized(es, b) { bw / ar } else { cw / ar + ve };
+            if bh != MEASURE_CONTENT { h = clamp_h(es, b, h, cbh); }
+        }
         let vh = sv(es, st, X_HEIGHT);
         if by_ratio && bh != MEASURE_CONTENT && vh.k == CV_SIZE && vh.b == W_AUTO as f64 {
             h = clamp_h(es, b, sized_box(es, b, vh, h, ve, cbh), cbh);

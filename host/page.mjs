@@ -1174,7 +1174,8 @@ export class Page {
       try {
         await this.#drawFrames(c);
         await c.imagesLoaded();
-        const { data } = await c.call('Page.captureScreenshot', { format: 'png', skipPartial:!this.browser.renderer.partialRaster });
+        // Let the frame element's background show through unpainted areas.
+        const { data } = await c.call('Page.captureScreenshot', { format: 'png', omitBackground: true, skipPartial: !this.browser.renderer.partialRaster });
         await frame.hook('frameImage', { key: c.key, data });
       } catch {}
     }));

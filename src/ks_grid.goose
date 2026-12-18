@@ -1188,8 +1188,17 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, c
             es.ih = ih;
             es.stretch_box = sb;
             es.stretch_h = sh;
-            let w = grid_ratio_width(es, b, known);
-            if w >= 0.0 { lo = w; hi = w; }
+            // The transferred contribution is subject to the item's
+            // own limits. Cyclic percentages act as auto for ordinary
+            // boxes. Replaced items keep their intrinsic minimum instead.
+            let w = grid_ratio_width(es, b, known, true);
+            if w >= 0.0 {
+                hi = clamp_w(es, b, w, -1.0);
+                lo = hi;
+                if scrolls(es, b, X_OVERFLOW_X) && es.boxes[b].kind != BX_REPL {
+                    lo = clamp_w(es, b, hedge(es, b), -1.0);
+                }
+            }
         }
         let x = es.boxes[b];
         var m = lb_ml(es, x) + lb_mr(es, x);
@@ -1236,9 +1245,11 @@ fn grid_known(es: const Es&, s: GridS, g: GItem, gap: f64) -> f64 {
     return known;
 }
 // The border-box width an item has by its aspect ratio, in rows `known` high.
-fn grid_ratio_width(es: Es&, c: i64, known: f64) -> f64 {
+fn grid_ratio_width(es: Es&, c: i64, known: f64, intrinsic_pass: bool = false) -> f64 {
     let x = es.boxes[c];
-    if x.anon || !s_auto(es, x.st, X_WIDTH) || s_kw(es, x.st, X_WIDTH) != W_AUTO { return -1.0; }
+    if x.anon { return -1.0; }
+    if (!s_auto(es, x.st, X_WIDTH) || s_kw(es, x.st, X_WIDTH) != W_AUTO) &&
+        !(intrinsic_pass && x.kind != BX_REPL && s_pct(es, x.st, X_WIDTH)) { return -1.0; }
     let r = aspect_of(es, c);
     if r <= 0.0 { return -1.0; }
     var h = height_prop(es, c, X_HEIGHT, known);
@@ -2539,7 +2550,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             var w = x.w;
             if keeps && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) {
                 let r = aspect_of(es, g.box);
-                if r > 0.0 { if border_sized(es, g.box) && x.kind != BX_REPL { w = want * r; } else { w = max(0.0, want - vedge(es, g.box)) * r + hedge(es, g.box); } w = clamp_w(es, g.box, w, aw); }
+                if r > 0.0 { w = clamp_w(es, g.box, transfer_width(es, g.box, want, r), aw); }
             }
             if apply_row_cbase || abs_f(want - x.h) > 0.001 || abs_f(w - x.w) > 0.001 || x.pct { lay(es, g.box, w, want, ah); }
             es.boxes[g.box].known = 1;
@@ -2561,7 +2572,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             else if keeps && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) && !s_auto(es, x.st, X_HEIGHT) {
                 let h = clamp_h(es, g.box, height_prop(es, g.box, X_HEIGHT, ah), ah);
                 let r = aspect_of(es, g.box);
-                if r > 0.0 && h >= 0.0 { if border_sized(es, g.box) && x.kind != BX_REPL { w = h * r; } else { w = max(0.0, h - vedge(es, g.box)) * r + hedge(es, g.box); } w = clamp_w(es, g.box, w, aw); }
+                if r > 0.0 && h >= 0.0 { w = clamp_w(es, g.box, transfer_width(es, g.box, h, r), aw); }
             }
             lay(es, g.box, w, -1.0, if s.fill_y && ch >= 0.0 { ch } else { ah });
         } else if apply_row_cbase {

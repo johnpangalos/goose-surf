@@ -7301,7 +7301,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     es.scene_capture = -1;
     let ticket = param_num(es, p, "sceneTicket", -1.0) as! i64;
     let region = ticket >= 0 && previous >= 0 && param_num(es, p, "sceneBase", -1.0) == (previous as f64);
-    let transparent = es.clear_back || ticket >= 0 && param_true(es, p, "omitBackground");
+    let transparent = es.clear_back || param_true(es, p, "omitBackground");
     let fmt = param_str(es, p, "format");
     let jpeg = fmt >= 0 && str_eq_ascii(es, fmt, "jpeg");
     let webp = fmt >= 0 && str_eq_ascii(es, fmt, "webp");
