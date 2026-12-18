@@ -13157,6 +13157,40 @@ T.textareaReplacementNewlines = async ({page}) => {
   }), [['aX\nY\nZc', 1, 6, 'X\nY\nZ'], 'aq\nzc']);
 };
 
+T.combinedUprightEmphasisPixels = async ({page}) => {
+  const size = 200;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div id="mark">X</div>';
+    document.body.style.cssText = 'margin:0;background:white';
+    document.querySelector('#mark').style.cssText =
+      'position:absolute;left:40px;top:20px;writing-mode:vertical-lr;' +
+      'text-combine-upright:all;font:64px/1.5 serif;color:blue;' +
+      'text-emphasis-style:filled;text-emphasis-color:red';
+  });
+  const boxes = async () => {
+    const png = colors(await page.screenshot(), size, size);
+    const red = [], blue = [];
+    for (let i = 0; i < png.length; i += 3) {
+      const [r, g, b] = [png[i], png[i + 1], png[i + 2]];
+      const target = r > 210 && g < 95 && b < 95 ? red : b > 210 && g < 95 && r < 95 ? blue : null;
+      if (target) target.push([i / 3 % size, Math.floor(i / 3 / size)]);
+    }
+    return [red, blue];
+  };
+  const [red, blue] = await boxes();
+  assert(red.length > 10 && blue.length > 10, 'the emphasis and the base each visibly paint');
+  const redMinX = Math.min(...red.map(([x]) => x)), blueMaxX = Math.max(...blue.map(([x]) => x));
+  const belowTop = Math.max(...red.map(([,y]) => y)) >= Math.min(...blue.map(([,y]) => y));
+  const aboveBottom = Math.min(...red.map(([,y]) => y)) <= Math.max(...blue.map(([,y]) => y));
+  assert(redMinX > blueMaxX && belowTop && aboveBottom, 'the mark is to the right of, and aligned with, the base');
+  await page.evaluate(() => { document.querySelector('#mark').style.textEmphasisStyle = 'none'; });
+  const [removed, unchanged] = await boxes();
+  assert.equal(removed.length, 0);
+  assert.deepEqual(unchanged, blue, 'turning off emphasis must not move or repaint the base glyph');
+};
+
 T.requiredRadioValidity = async ({page}) => {
   await page.goto(base + '/two');
   assert.deepEqual(await page.evaluate(() => {
