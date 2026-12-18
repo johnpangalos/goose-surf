@@ -2848,16 +2848,6 @@ recursive fn paint_floats(es: Es&, b: i64) {
         c = nx;
     }
 }
-// Is box i inside an inline box that paints in its own layer (below root)?
-fn in_layer(es: const Es&, i: i64, root: i64) -> i64 {
-    if !dl_has_layer { return -1; }
-    var p = i;
-    while p >= 0 && p != root {
-        if es.boxes[p].kind == BX_INLINE && is_layered(es, p) { return p; }
-        p = es.boxes[p].parent;
-    }
-    return -1;
-}
 fn paint_frag_count(es: const Es&, b: i64) -> i64 {
     let ext = es.boxes[b].ext;
     if ext >= 0 && es.b_ext[ext].visible_frags >= 0 {
@@ -2882,17 +2872,7 @@ recursive fn paint_inline(es: Es&, b: i64) {
 }
 recursive fn paint_inline_content(es: Es&, b: i64) {
     if es.boxes[b].ifc {
-        let f0 = es.boxes[b].f0;
-        let f1 = f0 + paint_frag_count(es, b);
-        if !dl_has_layer {
-            var i: i64 = f1 - 1;
-            while i >= f0 { if es.frags[i].k == 2 { es.dl.push(DItem { k: 2, box: b as i32, f: i as i32 }); } i -= 1; }
-        } else {
-            var i: i64 = f1 - 1;
-            while i >= f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, b) < 0 { es.dl.push(DItem { k: 2, box: b as i32, f: i as i32 }); } i -= 1; }
-        }
-        let tail = paint_atoms(es, b, b, -1, f0, f1);
-        paint_inline_text(es, b, -1, tail, f1);
+        paint_line_contents(es, b, b);
         return;
     }
     let items = paints_items(es, b);
@@ -2908,43 +2888,67 @@ recursive fn paint_inline_content(es: Es&, b: i64) {
         c = nx;
     }
 }
-fn paint_inline_text(es: Es&, root: i64, layer: i64, start: i64, end: i64) {
-    for j in start..end {
-        if es.frags[j].k == 1 && (!dl_has_layer || in_layer(es, es.frags[j].box, root) == layer) {
-            es.dl.push(DItem { k: 2, box: root as i32, f: j as i32 });
+// A closing tag emits its inline background after its children's text.
+// Index each box's fragments so the paint walk can put that background
+// behind its own children but in front of preceding siblings.
+recursive fn paint_line_contents(es: Es&, root: i64, scope: i64) {
+    let start = es.boxes[root].f0 as i64;
+    let end = start + paint_frag_count(es, root);
+    // A single text child is already in paint order. Keep the common
+    // case allocation-free, except for a generated first-line background.
+    let first = es.boxes[root].first;
+    if scope == root && first >= 0 && es.boxes[first].kind == BX_TEXT && es.boxes[first].next < 0 {
+        for j in start..end { if es.frags[j].k == 2 { es.dl.push(DItem { k: 2, box: root as i32, f: j as i32 }); } }
+        for j in start..end { if es.frags[j].k == 1 { es.dl.push(DItem { k: 2, box: root as i32, f: j as i32 }); } }
+        return;
+    }
+    let mark = es.paint_next.len;
+    if end > start {
+        var i = end;
+        while i > start {
+            i -= 1;
+            let f = es.frags[i];
+            if f.box == root {
+                es.paint_next.push(-1);
+                // A first-line background belongs behind all child boxes.
+                if scope == root && f.k == 2 { es.dl.push(DItem { k: 2, box: root as i32, f: i as i32 }); }
+            } else {
+                es.paint_next.push(es.boxes[f.box].paint_head);
+                es.boxes[f.box].paint_head = i as i32;
+            }
         }
     }
+    paint_line_children(es, root, scope, mark + end - 1);
+    for j in start..end {
+        let f = es.frags[j];
+        if f.box == root {
+            // Generated ellipses follow the visible text.
+            if scope == root && f.k == 1 { es.dl.push(DItem { k: 2, box: root as i32, f: j as i32 }); }
+        } else { es.boxes[f.box].paint_head = -1; }
+    }
+    es.paint_next.resize(mark);
 }
-// Keep text and atomic inlines in the same foreground pass. Glyph ink
-// can extend beyond its advance and overlap the next inline.
-recursive fn paint_atoms(es: Es&, b: i64, root: i64, layer: i64, start: i64, end: i64) -> i64 {
-    var cursor = start;
+recursive fn paint_line_children(es: Es&, root: i64, b: i64, delta: i64) {
+    if b != root {
+        var i = es.boxes[b].paint_head as i64;
+        while i >= 0 {
+            if es.frags[i].k != 3 { es.dl.push(DItem { k: 2, box: root as i32, f: i as i32 }); }
+            i = es.paint_next[delta - i];
+        }
+    }
     var c = es.boxes[b].first;
     while c >= 0 {
         let q = es.boxes[c];
         if q.out == 0 && !q.cut && (!dl_has_layer || !is_layered(es, c)) {
-            if q.kind == BX_INLINE { cursor = paint_atoms(es, c, root, layer, cursor, end); }
-            else if q.kind != BX_TEXT && q.kind != BX_BR {
-                let stop = if q.parent_frag < 0 { end } else { max(cursor, min(end, q.parent_frag as i64)) };
-                paint_inline_text(es, root, layer, cursor, stop);
-                cursor = stop;
-                paint_context(es, c, false);
-            }
+            if q.kind == BX_INLINE || q.kind == BX_TEXT { paint_line_children(es, root, c, delta); }
+            else if q.kind != BX_BR { paint_context(es, c, false); }
         }
         c = q.next;
     }
-    return cursor;
 }
-// A positioned inline box: its own fragments and those inside it.
 recursive fn paint_inline_box(es: Es&, b: i64) {
     let root = ifc_root(es, b);
-    if root < 0 { return; }
-    let f0 = es.boxes[root].f0;
-    let f1 = f0 + paint_frag_count(es, root);
-    var i: i64 = f1 - 1;
-    while i >= f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, root) == b { es.dl.push(DItem { k: 2, box: root as i32, f: i as i32 }); } i -= 1; }
-    let tail = paint_atoms(es, b, root, b, f0, f1);
-    paint_inline_text(es, root, b, tail, f1);
+    if root >= 0 { paint_line_contents(es, root, b); }
 }
 fn display_list(es: Es&) {
     layout_update(es);
@@ -3345,6 +3349,7 @@ fn field_span(room: f64, rtl: bool) -> f64, f64 {
 }
 fn scroll_room(es: const Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
+    if x.ctl == CT_TEXT && field_axis(es, x) != 0 { return 0.0, max(0.0, lb_sh(es,x) - max(0.0,x.h - vedge(es,b))); }
     if x.ctl == CT_TEXT { return max(0.0,lb_sw(es,x) - max(0.0,x.w - hedge(es,b))), 0.0; }
     let area = x.ctl == CT_AREA;
     if !area && (!clips_content(es, b) || x.kind == BX_REPL) { return 0.0, 0.0; }
@@ -3683,11 +3688,16 @@ fn scroll_offset(es: Es&, n: i64, x: f64, y: f64, explicit: bool) -> bool {
     let rx, ry = scroll_room(es, b);
     let back = es.boxes[b].back;
     var x0, x1 = scroll_span(rx, (back & 1) != 0);
+    var y0, y1 = scroll_span(ry, (back & 2) != 0);
     if es.boxes[b].ctl == CT_TEXT {
-        let lo, hi = field_span(rx, (back & 1) != 0);
-        x0 = lo; x1 = hi;
+        if field_axis(es, es.boxes[b]) != 0 {
+            let lo, hi = field_span(ry, (back & 2) != 0);
+            y0 = lo; y1 = hi;
+        } else {
+            let lo, hi = field_span(rx, (back & 1) != 0);
+            x0 = lo; x1 = hi;
+        }
     }
-    let y0, y1 = scroll_span(ry, (back & 2) != 0);
     let nx = max(x0, min(x, x1));
     let ny = max(y0, min(y, y1));
     if nx == nd_sx(es, n) && ny == nd_sy(es, n) { return false; }
@@ -3937,6 +3947,27 @@ fn control_text(es: Es&, st: i64, v: i64, mask: bool) -> i64 {
     if join { arab_join(es,style_face(es,st),start,z.len); }
     return start;
 }
+fn control_baseline(es: Es&, q: const LBox&, axis: i64) -> f64 {
+    if axis == 0 { return q.ay + lb_b0(es, q); }
+    let f = style_face(es, q.st);
+    let fs = s_fs(es, q.st);
+    let rise = (face_asc(es, f, fs) - face_desc(es, f, fs)) / 2.0;
+    let left = lb_bl(es, q) + lb_pl(es, q);
+    let right = lb_br(es, q) + lb_pr(es, q);
+    return q.ax + (left + q.w - right) / 2.0 + (if axis == 2 { rise } else { -rise });
+}
+fn field_axis(es: Es&, q: const LBox&) -> i64 {
+    if q.ctl != CT_TEXT { return 0; }
+    let axis = writing_axis(s_kw(es, q.st, X_WRITING_MODE));
+    return if axis != 0 && date_kind(es, q.node) > 0 { 0 } else { axis };
+}
+// Keep the line in increasing coordinates for bidi, caret and selection.
+// In sideways-lr the coordinate is the negative of the physical y.
+fn field_origin(es: const Es&, q: const LBox&, axis: i64) -> f64 {
+    if axis == 2 { return nd_sy(es, q.node) - q.ay - q.h + lb_bb(es, q) + lb_pb(es, q); }
+    if axis != 0 { return q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node); }
+    return q.ax + lb_bl(es, q) + lb_pl(es, q) - nd_sx(es, q.node);
+}
 // Hit tests, caret positions and ranges share wrapping, alignment and
 // password masking. A negative start requests a hit test.
 fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) -> i64 {
@@ -3949,8 +3980,10 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
     let face = style_face(es, st);
     let fs = s_fs(es, st);
     let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
-    let left = q.ax + lb_bl(es, q) + lb_pl(es, q) - nd_sx(es, q.node);
-    let w = q.w - hedge(es, b);
+    let axis = field_axis(es, q);
+    let left = field_origin(es, q, axis);
+    let w = if axis == 0 { q.w - hedge(es, b) } else { q.h - vedge(es, b) };
+    let pointer = if axis == 0 { x } else if axis == 2 { -y } else { y };
     let wrap = area_wrap(es,q,w);
     let lh = line_height(es, st);
     let h = face_asc(es, face, fs) + face_desc(es, face, fs);
@@ -3978,7 +4011,7 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
             let rtl, _width, shift, gaps = control_line_position(es,st,lo,n,w,!single && e == next,start,z.len,para);
             let at = left + shift;
             if hit {
-                let i = control_hit(es,st,lo,n,x-at,gaps);
+                let i = control_hit(es,st,lo,n,pointer-at,gaps);
                 out = s + i;
                 if es.bd_v.len > 0 {
                     // At a boundary between opposite runs the same x
@@ -4019,10 +4052,19 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
             }
             let x0 = text_upto(es,face,fs,spacing,lo,a,n) + control_extra(es,gaps,lo,a);
             let x1 = if limit == offset { x0 } else { text_upto(es,face,fs,spacing,lo,z1,n) + control_extra(es,gaps,lo,z1) };
-            es.rect_out.push(at + x0 - es.doc_sx);
-            es.rect_out.push(row - es.doc_sy);
-            es.rect_out.push(max(0.0, x1 - x0));
-            es.rect_out.push(h);
+            let extent = max(0.0, x1 - x0);
+            if axis != 0 {
+                let base = control_baseline(es, q, axis);
+                es.rect_out.push(base - (if axis == 2 { face_asc(es, face, fs) } else { face_desc(es, face, fs) }) - es.doc_sx);
+                es.rect_out.push((if axis == 2 { -at - x1 } else { at + x0 }) - es.doc_sy);
+                es.rect_out.push(h);
+                es.rect_out.push(extent);
+            } else {
+                es.rect_out.push(at + x0 - es.doc_sx);
+                es.rect_out.push(row - es.doc_sy);
+                es.rect_out.push(extent);
+                es.rect_out.push(h);
+            }
             if limit <= next { break; }
         }
         if next <= s { break; }
@@ -4138,10 +4180,19 @@ fn field_layout(es: Es&, b: i64, clip: i64) {
     let q = es.boxes[b];
     let n: i64 = q.node;
     if date_kind(es,n) > 0 { nd_set_sx(es,n,0.0); return; }
-    let w = max(0.0,q.w - hedge(es,b));
     let st = q.st;
-    let x = q.ax + lb_bl(es,q) + lb_pl(es,q);
-    es.boxes[b].iclip = clip_with(es,clip,x,q.ay+lb_bt(es,q),x+w,q.ay+q.h-lb_bb(es,q)) as i32;
+    let axis = writing_axis(s_kw(es, st, X_WRITING_MODE));
+    let vertical = axis != 0;
+    let w = if vertical { max(0.0, q.h - vedge(es,b)) } else { max(0.0, q.w - hedge(es,b)) };
+    let x = q.ax + lb_bl(es,q);
+    let y = q.ay + lb_bt(es,q);
+    if vertical {
+        let top = y + lb_pt(es,q);
+        es.boxes[b].iclip = clip_with(es,clip,x,top,q.ax+q.w-lb_br(es,q),top+w) as i32;
+    } else {
+        let left = x + lb_pl(es,q);
+        es.boxes[b].iclip = clip_with(es,clip,left,y,left+w,q.ay+q.h-lb_bb(es,q)) as i32;
+    }
     let v = control_value(es,n);
     let z = es.strs[v];
     var sw = w;
@@ -4158,12 +4209,18 @@ fn field_layout(es: Es&, b: i64, clip: i64) {
         }
         sw = max(w,advance);
     }
-    bx_set_sw(es,b,sw);
-    let rtl = s_kw(es,st,X_DIRECTION) == W_RTL;
-    es.boxes[b].back = if rtl { 1 } else { 0 };
-    let lo, hi = field_span(sw-w,rtl);
-    if nd_sx(es,n) < lo || nd_sx(es,n) > hi { nd_set_sx(es,n,max(lo,min(nd_sx(es,n),hi))); }
-    if nd_sy(es,n) != 0.0 { nd_set_sy(es,n,0.0); }
+    let reverse = is_rtl(es, b) != (axis == 2);
+    es.boxes[b].back = if !reverse { 0 } else if vertical { 2 } else { 1 };
+    let lo, hi = field_span(sw-w,reverse);
+    if vertical {
+        bx_set_sh(es,b,sw);
+        if nd_sy(es,n) < lo || nd_sy(es,n) > hi { nd_set_sy(es,n,max(lo,min(nd_sy(es,n),hi))); }
+        if nd_sx(es,n) != 0.0 { nd_set_sx(es,n,0.0); }
+    } else {
+        bx_set_sw(es,b,sw);
+        if nd_sx(es,n) < lo || nd_sx(es,n) > hi { nd_set_sx(es,n,max(lo,min(nd_sx(es,n),hi))); }
+        if nd_sy(es,n) != 0.0 { nd_set_sy(es,n,0.0); }
+    }
 }
 fn area_layout(es: Es&, b: i64) {
     let q = es.boxes[b];
@@ -5783,20 +5840,22 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let whole = x.kind == BX_TABLE;
         let g = box_gutters(es, x);
         let field = x.ctl == CT_TEXT && date_kind(es,n) == 0;
+        let vertical_field = field && writing_axis(s_kw(es, x.st, X_WRITING_MODE)) != 0;
         let client_w, client_h = unfragmented_size(es, x);
-        let cw = if field { max(0.0,client_w-hedge(es,b)) } else if whole { client_w } else { max(0.0, client_w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64)) };
-        let ch = if whole { client_h } else { max(0.0, client_h - lb_bt(es, x) + lb_leg(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64)) };
+        let cw = if field && !vertical_field { max(0.0,client_w-hedge(es,b)) } else if whole { client_w } else { max(0.0, client_w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64)) };
+        let ch = if vertical_field { max(0.0, client_h-vedge(es,b)) } else if whole { client_h } else { max(0.0, client_h - lb_bt(es, x) + lb_leg(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64)) };
         // Observers need the effective clip, without changing client dimensions.
         if a2.k == VK_NUM && a2.n == 1.0 {
             let m = clip_margins(es, b);
             el_push(es, o, v_num(cw + m[1] + m[3])); el_push(es, o, v_num(ch + m[0] + m[2]));
-            el_push(es, o, v_num((if whole { 0.0 } else { lb_bt(es, x) - lb_leg(es, x) + (g.t as f64) }) - m[0]));
-            el_push(es, o, v_num((if whole { 0.0 } else { lb_bl(es, x) + (g.l as f64) + (if field { lb_pl(es,x) } else { 0.0 }) }) - m[3]));
+            el_push(es, o, v_num((if whole { 0.0 } else { lb_bt(es, x) - lb_leg(es, x) + (g.t as f64) + (if vertical_field { lb_pt(es,x) } else { 0.0 }) }) - m[0]));
+            el_push(es, o, v_num((if whole { 0.0 } else { lb_bl(es, x) + (g.l as f64) + (if field && !vertical_field { lb_pl(es,x) } else { 0.0 }) }) - m[3]));
             return v_obj(o), true;
         }
         var sw = lb_sw(es, x);
         var sh = lb_sh(es, x);
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
+        else if vertical_field { sw = cw; }
         else if field { sh = ch; }
         else if x.ctl != CT_AREA && (!clips_content(es, b) || x.kind == BX_REPL) {
             let mr, mb = visible_extent(es, b);
@@ -5810,7 +5869,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 if x.back & 2 != 0 { sh = max(ch, x.ay + x.h - lb_bb(es, x) - reverse_edge(es, b, false)); }
             }
         }
-        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(if whole { 0.0 } else { lb_bt(es, x) - lb_leg(es, x) + (g.t as f64) })); el_push(es, o, v_num(if whole { 0.0 } else { lb_bl(es, x) + (g.l as f64) + (if field { lb_pl(es,x) } else { 0.0 }) }));
+        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(if whole { 0.0 } else { lb_bt(es, x) - lb_leg(es, x) + (g.t as f64) + (if vertical_field { lb_pt(es,x) } else { 0.0 }) })); el_push(es, o, v_num(if whole { 0.0 } else { lb_bl(es, x) + (g.l as f64) + (if field && !vertical_field { lb_pl(es,x) } else { 0.0 }) }));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(nd_sy(es, n))); el_push(es, o, v_num(nd_sx(es, n)));
         el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));
         el_push(es, o, v_num(if (x.back & 1) != 0 { cw - sw } else { 0.0 })); el_push(es, o, v_num(if (x.back & 2) != 0 { ch - sh } else { 0.0 }));

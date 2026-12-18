@@ -2151,7 +2151,8 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         // A themed button uses the native single-line height. Once
         // styled, its label (even an empty one) uses the CSS strut.
         let h = if native_look(es, b) { lh } else { line_height(es, x.st) };
-        return text_advance(es, x.st, button_label(es, n)), h;
+        let width, rows = button_measure(es, x.st, button_label(es, n));
+        return width, h * (rows as f64);
     }
     if x.ctl == CT_SELECT {
         let tall = face_asc(es, face, fs) + face_desc(es, face, fs);
@@ -2252,6 +2253,36 @@ fn button_label(es: Es&, n: i64) -> i64 {
     if input_type_is(es, n, "submit") { return atom(es, "Submit"); }
     if input_type_is(es, n, "reset") { return atom(es, "Reset"); }
     return A_EMPTY;
+}
+// Native input buttons retain forced line breaks in their value.
+fn button_line(es: const Es&, t: i64, start: i64) -> i64, i64 {
+    let z = es.strs[t];
+    var end = start;
+    while end < z.len {
+        let c = es.units[z.start + end];
+        if c == 13 && end + 1 < z.len && es.units[z.start + end + 1] == 10 { return end, end + 2; }
+        if c == 10 || c == 13 { break; }
+        end += 1;
+    }
+    return end, end + 1;
+}
+fn button_measure(es: Es&, st: i64, t: i64) -> f64, i64 {
+    let z = es.strs[t];
+    let lo = control_text(es, st, t, false);
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+    var width = 0.0;
+    var start: i64 = 0;
+    var rows: i64 = 0;
+    while start < z.len {
+        let end, next = button_line(es, t, start);
+        width = max(width, text_width(es, face, fs, spacing, lo + start, end - start));
+        rows += 1;
+        start = next;
+    }
+    es.ltext.resize(lo);
+    return width, max(1, rows);
 }
 // The option a select shows, or -1.
 fn select_shown(es: Es&, n: i64) -> i64 {
@@ -5355,6 +5386,15 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if !blank && !quirky { inline_line_extent(es, ob, groups, active_group, shift, a, d); }
             es.opens[j].shift = shift;
         }
+        // Checkboxes and radios anchor to their border box. Only lines
+        // sharing this baseline need to recenter fallback font metrics.
+        // Look at the final line range after resolving wrap opportunities.
+        var check_baseline = false;
+        if has_atom && es.axis_box >= 0 && !es.axis_sideways {
+            for j in p..e {
+                if es.items[j].k == IT_ATOM && check_inline(es, es.items[j].box) { check_baseline = true; break; }
+            }
+        }
         var atom_cbox: i64 = -1;
         var atom_cup = 0.0;
         var atom_cfull = 0.0;
@@ -5390,7 +5430,12 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                             let ua = face_asc(es, x, size);
                             let ud = face_desc(es, x, size);
                             let gap = face_gap(es, x, size);
-                            let up = ua + floor(gap / 2.0);
+                            var up = ua + floor(gap / 2.0);
+                            if check_baseline {
+                                if text_orientation(es, st) >= 0 {
+                                    up = (ua + ud + gap) / 2.0 + central_offset(es, asc, desc);
+                                } else if es.axis_lr { up = ua + ud + gap - up + asc - desc; }
+                            }
                             a = max(a, up - shift);
                             d = max(d, ua + ud + gap - up + shift);
                         }
@@ -5653,10 +5698,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     var full = atom_cfull; var edge = atom_edge;
                     if it.box != atom_cbox { let u2, _d2, f2, e2 = atom_extent(es, it.box, xh, asc, desc); up = u2; full = f2; edge = e2; }
                     var ty = y + a + shift - up;
-                    if es.axis_lr && !ruby_central(es, it.box) { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
+                    if es.axis_lr && !ruby_central(es, it.box) && !check_inline(es, it.box) { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
                     if edge { ty = base - line_a; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = base + line_d - full; } }
                     es.boxes[it.box].cut = false;
-                    es.boxes[it.box].parent_frag = es.frags.len as i32;
                     es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
                     es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
                     if it.rline >= 0 { ruby_place_line(es, it, x0 + cx, y0 + base + shift); }
@@ -5863,10 +5907,9 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
     else if it.k == IT_ATOM {
         let up, _dn, full, edge = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
         var ty = ln.y + ln.a + shift - up;
-        if es.axis_lr && !ruby_central(es, it.box) { ty = ln.y + ln.d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
+        if es.axis_lr && !ruby_central(es, it.box) && !check_inline(es, it.box) { ty = ln.y + ln.d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
         if edge { ty = ln.y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = ln.y + ln.a + ln.d - full; } }
         es.boxes[it.box].cut = false;
-        es.boxes[it.box].parent_frag = es.frags.len as i32;
         es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
         es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
     }
@@ -6266,6 +6309,13 @@ fn inl_extent(es: Es&, st: i64) -> f64, f64 {
     if es.axis_lr && !es.axis_sideways { return lh - d - leading, d + leading; }
     return a + leading, lh - a - leading;
 }
+fn check_inline(es: const Es&, b: i64) -> bool {
+    return es.boxes[b].ctl == CT_CHECK || es.boxes[b].ctl == CT_RADIO;
+}
+fn central_offset(es: const Es&, asc: f64, desc: f64) -> f64 {
+    let v = (asc - desc) / 2.0;
+    return if es.axis_lr { ceil(v) } else { floor(v) };
+}
 // Extent of an atomic inline above and below the baseline; or its full
 // height when it aligns to the line box. A zero-height atom may still
 // align to an edge, so its height cannot stand in for the alignment.
@@ -6287,7 +6337,18 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
         // baseline. In vertical-lr a saved baseline starts at the left.
         // An inline block with clipped overflow synthesizes its own
         // baseline, even if its contents established a line baseline.
-        if b1 < 0.0 || scrolls && kind == BX_BLOCK {
+        // The check mark aligns its border box, excluding asymmetric
+        // margins. In vertical-lr its baseline is already measured from
+        // the left, so placement must not mirror it a second time.
+        if check_inline(es, b) {
+            up = mt + es.boxes[b].h;
+            if !es.axis_sideways {
+                if text_orientation(es, st) >= 0 {
+                    up = mt + es.boxes[b].h / 2.0 + central_offset(es, asc, desc);
+                } else if es.axis_lr { up = mt + asc - desc; }
+            }
+        }
+        else if b1 < 0.0 || scrolls && kind == BX_BLOCK {
             if !es.axis_sideways && text_orientation(es, st) >= 0 { up = full / 2.0 + (asc - desc) / 2.0; }
         }
         else {

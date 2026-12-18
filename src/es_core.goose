@@ -668,7 +668,7 @@ struct LBox {
     node: i32 = -1, st: i32 = -1,
     parent: i32 = -1, first: i32 = -1, last: i32 = -1, next: i32 = -1,
     f0: i32 = 0, fn_: i32 = 0,
-    parent_frag: i32 = -1,    // atomic inline precedes this fragment in its parent line
+    paint_head: i32 = -1,     // first fragment in the active inline paint walk
     txt: i32 = -1,            // text of a text box
     clip: i32 = -1, iclip: i32 = -1,
     edges: i32 = -1,          // index into es.b_edges, -1 when all edges are zero
@@ -1443,6 +1443,7 @@ root struct Es {
     gocc: i64[>..] = [],
     clips: Clip[>..] = [],
     dl: DItem[>..] = [],
+    paint_next: i32[>..] = [], // fragment links for the current inline paint walk
     zl: ZEnt[>..] = [],
     opens: OpenI[>..] = [],
     il_ws: bool = true,

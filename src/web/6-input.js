@@ -400,7 +400,7 @@ K.focus = (n, o) => {
     if (history) history.group = null;
     commitChange(old);
     $.focus(null);
-    if ($.name(old) === 'input' && isEditable(old) && $.connected(old) && old.scrollLeft) K.scroll(old,0,0);
+    if ($.name(old) === 'input' && isEditable(old) && $.connected(old) && (old.scrollLeft || old.scrollTop)) K.scroll(old,0,0);
     if (!K.tabBlurred) {
       fire(old, new FocusEvent('blur', { composed: true, relatedTarget: n }));
       fire(old, new FocusEvent('focusout', { bubbles: true, composed: true, relatedTarget: n }));
@@ -741,8 +741,14 @@ const revealCaret = (host, at, inside = false) => {
       if (m[0] >= m[4] && m[1] >= m[5]) return;
       if (at === 0 || at === host.value.length) {
         const end = at !== 0;
-        K.scroll(host, end ? ($.style(host,'direction') === 'rtl' ? -1 : 1) * Math.round(m[4]-m[0]) : 0,
-          end ? m[5]-m[1] : 0);
+        const rtl = $.style(host,'direction') === 'rtl';
+        const mode = $.style(host,'writing-mode');
+        if ($.name(host) === 'input' && mode !== 'horizontal-tb') {
+          const reverse = rtl !== (mode === 'sideways-lr');
+          K.scroll(host, 0, end ? (reverse ? -1 : 1) * Math.round(m[5]-m[1]) : 0);
+        } else {
+          K.scroll(host, end ? (rtl ? -1 : 1) * Math.round(m[4]-m[0]) : 0, end ? m[5]-m[1] : 0);
+        }
         return;
       }
     }

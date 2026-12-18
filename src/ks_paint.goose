@@ -1401,7 +1401,7 @@ fn draw_control_line(es: Es&, b: i64, lo: i64, n: i64, offset: i64, x: f64, w: f
     let at = x + shift;
     // Paint the marker over the end of the editor's visual line. Keep
     // the full value for scroll geometry, caret movement and selection.
-    if width > w + 0.02 && es.focus != q.node && nd_sx(es,q.node) == 0.0 {
+    if width > w + 0.02 && es.focus != q.node && nd_sx(es,q.node) == 0.0 && (field_axis(es, q) == 0 || nd_sy(es,q.node) == 0.0) {
         let dots = overflow_mark(es,st);
         if dots >= 0 {
             let face = style_face(es,st);
@@ -1415,7 +1415,9 @@ fn draw_control_line(es: Es&, b: i64, lo: i64, n: i64, offset: i64, x: f64, w: f
             if dots != NO_MARK {
                 let pos = es.ltext.len;
                 mark_visual(es,dots,rtl);
-                draw_text(es,st,pos,es.ltext.len-pos,if rtl { left-mw } else { left+used },y,c,1.0,0.0);
+                let axis = field_axis(es, q);
+                let from = if rtl { left-mw } else { left+used };
+                draw_glyph_run(es,st,pos,es.ltext.len-pos,if axis == 2 { -from } else { from },y,c,1.0,0.0,axis != 0);
                 es.ltext.resize(pos);
             }
             return;
@@ -1460,18 +1462,25 @@ fn draw_control_run(es: Es&, b: i64, lo: i64, n: i64, offset: i64, at: f64, widt
         let face = style_face(es, st);
         let fs = s_fs(es, st);
         let asc = face_asc(es, face, fs);
-        let f = Frag { k: 1, box: b as i32, x: at - q.ax, y: y - asc - q.ay, w: width,
+        var f = Frag { k: 1, box: b as i32, x: at - q.ax, y: y - asc - q.ay, w: width,
             h: asc + face_desc(es, face, fs), base: y - q.ay, s: lo as i32, n: n as i32,
             d0: offset as i32, dn: n as i32, rev: rtl };
+        let axis = field_axis(es, q);
+        if axis != 0 {
+            f.x = y - (if axis == 2 { asc } else { face_desc(es, face, fs) }) - q.ax;
+            f.y = (if axis == 2 { -at - width } else { at }) - q.ay;
+            f.w = f.h; f.h = width; f.base = y - q.ax;
+        }
         let sa, sz = chosen_part(es, f, q.node);
         let fi = es.frags.len;
         es.frags.push(f);
-        let drawn = draw_highlights(es, fi, hi, at, y - asc, sa, sz);
+        let drawn = draw_highlights(es, fi, hi, q.ax + f.x, q.ay + f.y, sa, sz);
         es.frags.resize(fi);
         if drawn { return; }
-        if sz > sa { fill_text_part(es, f, at, y - asc, sa, sz, CHOSEN); }
+        if sz > sa { fill_text_part(es, f, q.ax + f.x, q.ay + f.y, sa, sz, CHOSEN); }
     }
-    draw_text(es, st, lo, n, at, y, c, 1.0, 0.0);
+    let axis = field_axis(es, q);
+    draw_glyph_run(es, st, lo, n, if axis == 2 { -at } else { at }, y, c, 1.0, 0.0, axis != 0);
 }
 // The colour behind selected text.
 const CHOSEN: i64 = 0x3390FFFF;
@@ -1491,31 +1500,37 @@ fn chosen_part(es: const Es&, f: const Frag&, n: i64) -> i64, i64 {
 }
 // Paint and measure exactly the same part of a shaped fragment, including
 // the edge of a justified space and reversed runs in vertical writing.
+// A replaced field's inner editor can have a different writing mode
+// from the line that contains the field.
+fn vertical_run(es: const Es&, q: const LBox&) -> bool {
+    if q.ctl == CT_TEXT { return writing_axis(s_kw(es, q.st, X_WRITING_MODE)) != 0; }
+    return q.vertical_stack;
+}
 fn part_bounds(es: Es&, f: Frag, sa: i64, sz: i64) -> f64, f64 {
     let q = es.boxes[f.box];
     let face = style_face(es, q.st);
     let fs = s_fs(es, q.st);
     let sp = s_len(es, q.st, X_LETTER_SPACING, 0.0);
-    let extent = if q.vertical_stack { f.h } else { f.w };
-    let orient = if q.vertical_stack { run_orientation(es, q.st) } else { -1 };
+    let extent = if vertical_run(es, q) { f.h } else { f.w };
+    let orient = if vertical_run(es, q) { run_orientation(es, q.st) } else { -1 };
     var xa = line_width(es, orient, face, fs, sp, f.s, sa);
     var xz = line_width(es, orient, face, fs, sp, f.s, sz);
     if sz == f.n { xz = extent; }
-    let up = q.vertical_stack && s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR;
+    let up = vertical_run(es, q) && s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR;
     if f.rev != up { let t = xa; xa = extent - xz; xz = extent - t; }
     return xa, xz;
 }
 fn fill_text_part(es: Es&, f: Frag, x: f64, y: f64, sa: i64, sz: i64, color: i64) {
     let q = es.boxes[f.box];
     let xa, xz = part_bounds(es, f, sa, sz);
-    if q.vertical_stack { fill_rect(es, dev_x(es, x), dev_y(es, y + xa), dev_x(es, x + f.w), dev_y(es, y + xz), color, 1.0); }
+    if vertical_run(es, q) { fill_rect(es, dev_x(es, x), dev_y(es, y + xa), dev_x(es, x + f.w), dev_y(es, y + xz), color, 1.0); }
     else { fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), color, 1.0); }
 }
 struct HighlightPart { lo: i64, hi: i64, st: HighlightStyle, default_target: bool = false }
 fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], through: bool) {
     let f = visible_fragment(es, fi);
     let q = es.boxes[f.box];
-    if !q.vertical_stack {
+    if !vertical_run(es, q) {
         draw_lines(es, fi, x, through);
         for i in parts.len {
             let v = parts[parts.len - i - 1];
@@ -1564,8 +1579,8 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
         }
     }
     if chosen { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
-    let base_x = if q.vertical_stack { q.ax + f.base } else { x };
-    let base_y = if q.vertical_stack { y } else { q.ay + f.base };
+    let base_x = if vertical_run(es, q) { q.ax + f.base } else { x };
+    let base_y = if vertical_run(es, q) { y } else { q.ay + f.base };
     draw_text_shadows(es, f, base_x, base_y, fi);
     highlight_lines(es, fi, x, parts[..], false);
     let c0 = es.cx0; let c1 = es.cx1; let d0 = es.cy0; let d1 = es.cy1;
@@ -1587,8 +1602,8 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
         }
         if start > 0 || end < f.n {
             let l, r = part_bounds(es, f, start, end);
-            let extent = if q.vertical_stack { f.h } else { f.w };
-            if q.vertical_stack {
+            let extent = if vertical_run(es, q) { f.h } else { f.w };
+            if vertical_run(es, q) {
                 if l > 0.0 { es.cy0 = max(d0, r0(dev_y(es, y + l)) as! i64); }
                 if r < extent { es.cy1 = min(d1, r0(dev_y(es, y + r)) as! i64); }
             } else {
@@ -1649,6 +1664,13 @@ fn permission_icon(es: Es&, tag: i64, x: f64, y: f64, size: f64, color: i64) {
         path_close(es);
     }
     fill_path(es, start, color, dev_x(es, x), dev_y(es, y), size * es.p_s);
+}
+// Inline coordinates increase along the run, including bottom to top
+// for sideways-lr. The baseline stays in physical coordinates.
+fn control_label(es: Es&, st: i64, axis: i64, t: i64, start: f64, base: f64, ink: i64) {
+    let lo = control_text(es, st, t, false);
+    draw_glyph_run(es, st, lo, es.strs[t].len, start, base, ink, 1.0, 0.0, axis != 0);
+    es.ltext.resize(lo);
 }
 fn draw_control(es: Es&, b: i64) {
     let q = es.boxes[b];
@@ -1731,7 +1753,9 @@ fn draw_control(es: Es&, b: i64) {
         let lo = control_text(es,st,v,q.ctl == CT_TEXT && input_type_is(es,n,"password") && !placeholder);
         var para = ControlParagraph {};
         if q.ctl == CT_TEXT {
-            draw_control_line(es, b, lo, z.len, 0, x - nd_sx(es,n), w, q.ay + lb_b0(es, q), c, false, z.len, para);
+            let axis = field_axis(es, q);
+            let length = if axis == 0 { w } else { q.h - vedge(es, b) };
+            draw_control_line(es, b, lo, z.len, 0, field_origin(es, q, axis), length, control_baseline(es, q, axis), c, false, z.len, para);
             es.ltext.resize(lo);
             return;
         }
@@ -1781,27 +1805,60 @@ fn draw_control(es: Es&, b: i64) {
         return;
     }
     if q.ctl == CT_BUTTON {
+        let axis = writing_axis(s_kw(es, st, X_WRITING_MODE));
         let t = button_label(es, n);
-        let tw = text_advance(es, st, t);
         let z = es.strs[t];
-        let lo = es.ltext.len;
-        for i in z.len { es.ltext.push(es.units[z.start + i]); }
-        let _r = bidi_text(es, lo, z.len, s_kw(es, st, X_DIRECTION) == W_RTL, false);
-        draw_text(es, st, lo, z.len, x + max(0.0, (w - tw) / 2.0), q.ay + lb_b0(es, q), color, 1.0, 0.0);
+        let f = style_face(es, st);
+        let fs = s_fs(es, st);
+        let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+        let lh = if native_look(es, b) { face_asc(es, f, fs) + face_desc(es, f, fs) + face_gap(es, f, fs) } else { line_height(es, st) };
+        let length = if axis == 0 { w } else { q.h - vedge(es, b) };
+        let origin = if axis == 0 { x } else if axis == 2 { q.ay + q.h - lb_bb(es, q) - lb_pb(es, q) } else { q.ay + lb_bt(es, q) + lb_pt(es, q) };
+        var base = control_baseline(es, q, axis);
+        let first, _next = button_line(es, t, 0);
+        let step = if axis < 0 { -lh } else { lh };
+        if first < z.len {
+            let _width, rows = button_measure(es, st, t);
+            base -= ((rows - 1) as f64) * step / 2.0;
+        }
+        let lo = control_text(es, st, t, false);
+        var start: i64 = 0;
+        while start < z.len {
+            let end, next = button_line(es, t, start);
+            let tw = text_width(es, f, fs, spacing, lo + start, end - start);
+            let inset = max(0.0, (length - tw) / 2.0);
+            let _r = bidi_text(es, lo + start, end - start, s_kw(es, st, X_DIRECTION) == W_RTL, false);
+            draw_glyph_run(es, st, lo + start, end - start, origin + (if axis == 2 { -inset } else { inset }), base, color, 1.0, 0.0, axis != 0);
+            base += step;
+            start = next;
+        }
         es.ltext.resize(lo);
         return;
     }
     if q.ctl == CT_FILE {
-        let t = atom(es, "Choose File");
+        let axis = writing_axis(s_kw(es, st, X_WRITING_MODE));
+        let reverse = is_rtl(es, b) != (axis == 2);
+        let t = if attr_get(es, n, atom(es, "multiple")) >= 0 { atom(es, "Choose Files") } else { atom(es, "Choose File") };
         let tw = text_advance(es, st, t) + 16.0;
-        let s = Shape { x0: r0(dev_x(es, x)), y0: r0(dev_y(es, q.ay)), x1: r0(dev_x(es, x + tw)), y1: r0(dev_y(es, q.ay + q.h)) };
+        let length = if axis == 0 { w } else { q.h - vedge(es, b) };
+        let origin = if axis == 0 { x } else { q.ay + lb_bt(es, q) + lb_pt(es, q) };
+        let pos = origin + (if reverse { length - tw } else { 0.0 });
+        let left = if axis == 0 { pos } else { q.ax };
+        let top = if axis == 0 { q.ay } else { pos };
+        let right = left + (if axis == 0 { tw } else { q.w });
+        let bottom = top + (if axis == 0 { q.h } else { tw });
+        let s = Shape { x0: r0(dev_x(es, left)), y0: r0(dev_y(es, top)), x1: r0(dev_x(es, right)), y1: r0(dev_y(es, bottom)) };
         var face = 0xEFEFEFFF;
         var line = GREY;
         var ink = 0x000000FF;
         if node_disabled(es, n) { face = 0xF8F8F8FF; line = 0xD0D0D0FF; ink = 0xA7A7A7FF; }
         native_face(es, s, 2.0 * es.p_s, max(1.0, es.p_s), face, line);
-        draw_string(es, st, t, x + 8.0, q.ay + lb_b0(es, q), ink, 1.0);
-        draw_string(es, st, atom(es, "No file chosen"), x + tw + 4.0, q.ay + lb_b0(es, q), color, 1.0);
+        let base = control_baseline(es, q, axis);
+        control_label(es, st, axis, t, pos + (if axis == 2 { tw - 8.0 } else { 8.0 }), base, ink);
+        let label = atom(es, "No file chosen");
+        let advance = text_advance(es, st, label);
+        let status = if reverse { pos - advance - 4.0 } else { pos + tw + 4.0 };
+        control_label(es, st, axis, label, status + (if axis == 2 { advance } else { 0.0 }), base, color);
         return;
     }
     if q.ctl == CT_COLOR {
@@ -2449,7 +2506,7 @@ fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, 
 // The shadows of a text fragment.
 // Shadow offsets are physical even when the baseline is vertical.
 fn draw_oriented_run(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64) {
-    if es.boxes[f.box].vertical_stack {
+    if vertical_run(es, es.boxes[f.box]) {
         let start = if s_kw(es, st, X_WRITING_MODE) == W_SIDEWAYS_LR { y + f.h } else { y };
         draw_glyph_run(es, st, f.s, f.n, start, x, color, 1.0, 0.0, true);
     } else {
