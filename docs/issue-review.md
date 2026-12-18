@@ -2093,6 +2093,87 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Negative margins at forced column breaks
+
+At [`a20bb12`](https://github.com/mewhhaha/goose-surf/commit/a20bb12)
+both hosts passed **624 of 721** distinct fragmentation files on the
+first attempt. All 622 previous passes held. The two gains were
+`multi-line-row-flex-fragmentation-045` and
+`single-line-column-flex-fragmentation-035`.
+
+| Selection | Goose | Chromium 159 | Both | Goose only | Chromium only | Neither |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Column checks](column-fragmentation.tsv) | 445/526 | 479/526 | 414 | 31 | 65 | 16 |
+| [Flex fragmentation](flex-fragmentation.tsv) | 271/294 | 292/294 | 269 | 2 | 23 | 0 |
+| Distinct files | 624/721 | 673/721 | 592 | 32 | 81 | 16 |
+
+A negative margin can pull an entire item above the start of its
+column. Choosing the column from the item's border put it back in
+the previous column. Keeping the forced break at the margin edge
+improved the new [direct comparisons](../test-engine-flex-columns.mjs)
+from 4 to 112 of 120. The other eight already matched on pixels.
+They needed an empty fragment of the parent at the exact column
+boundary for `getClientRects()`. With that change **746/746** direct
+layouts match Chromium 159 on both rectangles and RGB pixels.
+
+Of 291 WPT test and reference pairs compared directly, two changed.
+Seven bounding boxes and seven fragment lists gained exact matches.
+Neither metric lost matches. Three files outside the direct comparison
+remain in the WPT counts. All 23 remaining flex failures have a
+different fragment count or rounded edge. The four additional
+[fractional spacing differences](#distributed-spacing-at-column-breaks)
+also remain open under [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+
+Both hosts passed 366 browser feature checks. All 51 layout suites
+and 618 retained animation frames passed. The Node screen run passed
+**2,767/2,808**, down one. The [canvas font test](../ROADMAP.md#canvas-text-and-the-font-cache)
+failed cold and passed after the font loaded on the previous and
+current native builds, the current Node host and Chromium 159.
+Print held at 15 exact comparisons and one expected difference,
+70/70 CSS Break files, 177/180 CSS Page files, 19/19 content checks
+and 458 structurally valid PDFs. The [three print differences](print-differences.tsv)
+were unchanged.
+
+The next small experiment targets two of the 23 flex cases, single-line
+column tests 037 and 038. A break inside a fixed-height item leaves
+unused column space that currently increases its height. Charging that
+space against the remaining height could fix both, but needs checks
+for overflowing children. A larger change would share each item's
+consumed and remaining height across break selection, positioning
+and paint. That could also help nested and wrapped items at the cost
+of extra state during layout. Its reach is still unmeasured.
+
+### Flex margins and positions in vertical writing
+
+At [`3b1edb2`](https://github.com/mewhhaha/goose-surf/commit/3b1edb2)
+the native and Node hosts both passed **622/721** distinct fragmentation
+files. All 614 previous passes held. All eight gains came from the
+[flex selection](flex-fragmentation.tsv), up from 261 to **269/294**.
+
+A 250 px top margin in 100 px columns should leave 50 px above the
+item in the third column. The engine dropped that space. It now
+keeps it and uses the item's visual line to tell when a break belongs
+before or after the entire flexbox. This also keeps a forced break at
+an empty column start from creating an extra column.
+
+Positioned children in vertical writing now align across the combined
+block size of the fragments and the inline size of one fragment.
+A positioned grandchild with a definite block inset can start in a
+different column from its parent.
+
+The [direct checks](../test-engine-flex-columns.mjs) passed **626/626**
+against Chromium 159 on rectangles and RGB pixels. Of 268 additions,
+38 matched before. On 291 WPT test and reference pairs, 19 bounding
+boxes and 23 fragment lists gained exact matches. None lost a match.
+The three files outside the direct capture are in the WPT counts.
+
+Both hosts passed 366 browser feature checks. The Node screen run
+held at 2,768/2,808, and all 51 layout suites and 618 animation frames
+passed. Print held at 15 exact comparisons and one expected difference,
+70/70 CSS Break files, 177/180 CSS Page files, 19/19 content checks
+and 458 structurally valid PDFs.
+
+
 ### Distributed spacing at column breaks
 
 At [`12b9fc6`](https://github.com/mewhhaha/goose-surf/commit/12b9fc6)

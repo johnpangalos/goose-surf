@@ -184,11 +184,13 @@ At `ed02fe7`, [parallel flex items](docs/issue-review.md#parallel-flex-items-in-
 raised both hosts to **445/526**. At `6daa9b4`, [breaks before tall items](docs/issue-review.md#keeping-the-start-of-a-tall-item-with-its-neighbor)
 raised the [flex checks](docs/flex-fragmentation.tsv) to 254/294.
 At `12b9fc6`, [spacing and painting at column edges](docs/issue-review.md#distributed-spacing-at-column-breaks)
-raised that to **261/294**, including 92 of 99 shared with the column
-selection. Across 721 distinct files, Goose improved from **559 to
-614** and Chromium 159 passed 673. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
-tracks 91 files only Chromium passed, 16 shared misses and the remaining
-pagination work. All 358 [direct flex layouts](test-engine-flex-columns.mjs)
+raised that to 261/294. At [`3b1edb2`](docs/issue-review.md#flex-margins-and-positions-in-vertical-writing)
+the count rose to 269. [Negative margins at forced breaks](docs/issue-review.md#negative-margins-at-forced-column-breaks)
+brought it to **271/294** at `a20bb12`. The two selections share 99 files,
+of which 92 pass. Across the 721 distinct files, Goose improved from
+**559 to 624** and Chromium 159 passed 673. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
+tracks 81 files only Chromium passed, 16 shared misses and the remaining
+pagination work. All 746 [direct flex layouts](test-engine-flex-columns.mjs)
 match Chromium on rectangles and pixels. Four additional fractional
 spacing probes still differ.
 
@@ -2448,9 +2450,10 @@ Goose kept all **177/180** passes in the separate CSS Page suite below.
 Chromium also missed the three remaining references.
 
 [#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
-The [separate column tests](docs/column-fragmentation.tsv) include 33
-flex cases that Chromium passed and Goose missed at `9ffd869`, down
-from 47 at `1afcb28`. Spanning grid items and wrapped flex columns still need a
+Across the [expanded flex selection](docs/issue-review.md#negative-margins-at-forced-column-breaks),
+23 of 294 files still show different fragment counts or edges from
+Chromium. Seven of those are also in the [column tests](docs/column-fragmentation.tsv).
+Spanning grid items and wrapped flex columns still need a consistent
 way to track where each item resumes across multiple fragments.
 
 #### Named pages and paper sizes
@@ -3924,9 +3927,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `12b9fc6` the scripted 500-row page took **38.76 ms** and
-**24.56 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
-memory on **all 24**. Chromium was fastest on row replacement. See the [complete table](docs/benchmarks.md#chart-data)
+At `a20bb12` the scripted 500-row page took **19.63 ms** and
+**24.86 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
+memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4351,13 +4354,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `12b9fc6` was measured on 2026-12-18.
+Goose Surf `a20bb12` was measured on 2026-12-18.
 Chromium and Kitesurf use saved results from 2026-12-18 (`3557f23`).
-The median one-minute system load before each task was 16.6 for Goose Surf and 19.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 13.4 for Goose Surf and 19.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 180 | 59.12 | 26.83 ms | 7.02 ms | 30.52 MiB |
+| Goose Surf | 179 | 60.09 | 18.87 ms | 4.64 ms | 29.77 MiB |
 | Chromium 159 | 179 | 60.04 | 18.56 ms | 4.83 ms | 192.30 MiB |
 | Kitesurf | 180 | 62.54 | 19.27 ms | 5.78 ms | 755.07 MiB |
 
@@ -4393,7 +4396,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `12b9fc6` includes the engine, native host,
+for each browser. Goose Surf `a20bb12` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
