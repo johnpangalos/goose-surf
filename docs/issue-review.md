@@ -65,6 +65,85 @@ python3 tools/issue-wpt.py "$ledger" --issue 21 --native out/issue-native.json \
   --node out/issue-node.json --chromium out/issue-chrome.json > out/issue-results.tsv
 ```
 
+### Keyboard traversal through local frames
+
+[Issue #21](https://github.com/mewhhaha/goose-surf/issues/21) covered
+three WPT files and six Playwright skips. At
+[`1f00ee7`](https://github.com/mewhhaha/goose-surf/commit/1f00ee7),
+the three WPT files passed **125/125 assertions** on both hosts.
+They cover the tab index getter (120), access key clicks (3) and
+focus event order (2).
+
+The pinned Kitesurf fixture sets `isHeadlessShell` to false. The
+default run keeps that setting. The optional second run sets it to
+true in a temporary copy and uses the same upstream tests and assertions.
+
+| Playwright focus and keyboard specs | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Default, both hosts | 53 | 0 | 6 |
+| Shell, earlier native build `6b154a0` | 53 | 2 | 4 |
+| Shell, both hosts at `1f00ee7` | 55 | 0 | 4 |
+
+Both formerly failing tests check the transition to the document
+body after the last input, followed by reentry on the next Tab.
+The four skips in the shell run have upstream platform conditions.
+
+| Case | Required platform |
+| --- | --- |
+| Traverse only form elements | WebKit on macOS |
+| Expose keyIdentifier | WebKit |
+| Move to the start of the document | macOS |
+| Support MacOS shortcuts | macOS |
+
+[The local frame check](../test/playwright-features.mjs) records
+focus and blur on every control and the iframe. Tab now visits the
+first input, both inputs in the child document, the final input and
+the document body. Shift+Tab reverses the order. The disabled button
+and the frame element have no separate stop. Chromium 159 and both
+Goose hosts agree on the active element and event sequence.
+The access key check also covers Alt+Shift on ordinary and shadow
+buttons. In the separate Share application, Chromium and the packaged
+native build both moved from the token input to “Create passkey” with
+one Tab and produced stable before and after screenshots.
+
+To repeat the Playwright comparison, run these with `KS_HOST=out/ks-serve`
+and again with `KS_HOST` unset.
+
+```sh
+node test/playwright-suite.mjs --list page-focus.spec.ts page-keyboard.spec.ts
+node test/playwright-suite.mjs --headless-shell --list page-focus.spec.ts page-keyboard.spec.ts
+node test/playwright-features.mjs tabThroughFrame focusAndAccessKey
+node test/playwright-features.mjs --chromium tabThroughFrame
+```
+
+### Animating gap rules
+
+[The 50-file selection](gap-animation.tsv) combines the 28 CSS Gaps
+animation files, 20 inset parsing files and the column rule and outline
+width interpolation tests. It includes a crash check, counted separately
+from the 3,616 assertions. The native run at
+[`2aca624`](https://github.com/mewhhaha/goose-surf/commit/2aca624)
+passed all 50. Both Goose hosts at `1f00ee7` and Chromium 159
+passed all 50 as well. Before the fix, the native host passed
+17 of 50 files and 1,110 assertions.
+
+The first fix clamped negative widths during easing. On its own this
+took the 30 animation files from 12 to 13 passes. The larger gain came
+from expanding fixed lists and matching the repeating parts of automatic
+lists before interpolation. The parser now expands cap, junction,
+start and end inset declarations for each axis. Mixed lengths and
+percentages retain their units until the sample is resolved.
+
+In a direct comparison with Chromium 159, 24 of 75 width and color
+samples matched before and all 75 matched after. The
+[`gapRules` check](../test/playwright-features.mjs) covers fractional
+widths, coprime repeat counts, colors and the initial percentage
+endpoint. Run it with `node test/playwright-features.mjs gapRules` or
+add `--chromium` for the reference. These checks cover CSS values and
+animations. Painting different rule patterns at each junction still
+needs separate coverage. Expanded animation patterns are limited to
+10,000 entries per section.
+
 ## Verified closures on December 17
 
 The review closed 42 issues, including six filed since the initial
