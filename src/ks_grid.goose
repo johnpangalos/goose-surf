@@ -2830,6 +2830,16 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             let own_yback = (al == W_SELF_START || al == W_SELF_END) && grid_self_reverse(es, g.box, true);
             cy += ry * align_share(al, false, own_yback);
         }
+        // Relative insets use the final grid area, even when the grid
+        // itself has an indefinite height. Keep the physical dimensions
+        // for the placement pass, after the temporary axes are restored.
+        if !x.anon && s_kw(es, x.st, X_POSITION) == W_RELATIVE &&
+            (s_pct(es, x.st, X_LEFT) || s_pct(es, x.st, X_RIGHT) ||
+             s_pct(es, x.st, X_TOP) || s_pct(es, x.st, X_BOTTOM)) {
+            let swap = es.axis_box >= 0;
+            es.gabs.push(GAbs { box: b, r: if swap { ah } else { aw }, d: if swap { aw } else { ah } });
+            bx_set_garea(es, g.box, es.gabs.len - 1);
+        }
         es.boxes[g.box].x = px + cx;
         es.boxes[g.box].y = py + cy;
     }
@@ -3078,7 +3088,7 @@ fn grid_abs_axis(es: Es&, st: i64, s: GridS, col: bool) -> f64, f64 {
     if k0 != 1 && k1 != 1 { return -1.0e9, -1.0e9; }
     var a = GRID_ANY;
     var z = GRID_ANY;
-    if k0 == 1 && k1 == 1 { a = min(v0, v1); z = max(v0, v1); if a == z { z = GRID_ANY; } }
+    if k0 == 1 && k1 == 1 { a = min(v0, v1); z = max(v0, v1); if a == z { z = a + 1; } }
     else {
         let at, len = grid_span(es, st, p0, p1, n, s.nm, col);
         if k0 == 1 { a = v0; if k1 == 2 { z = at + len; } }

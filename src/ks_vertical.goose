@@ -485,6 +485,17 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     let mark = es.axis_styles.len;
     axis_open_subtree(es, b, back, up, cross);
     box_edges(es, b, avail);
+    // Rotate the padding already resolved against the parent's inline
+    // size. The child's own available inline size is perpendicular to it.
+    if x.parent >= 0 && es.boxes[x.parent].kind == BX_GRID && es.boxes[b].edges >= 0 &&
+        (s_pct(es, x.st, X_PADDING_TOP) || s_pct(es, x.st, X_PADDING_RIGHT) ||
+         s_pct(es, x.st, X_PADDING_BOTTOM) || s_pct(es, x.st, X_PADDING_LEFT)) {
+        let e = es.boxes[b].edges;
+        es.b_edges[e].pt = if back { edges.pr } else { edges.pl };
+        es.b_edges[e].pb = if back { edges.pl } else { edges.pr };
+        es.b_edges[e].pl = if up { edges.pb } else { edges.pt };
+        es.b_edges[e].pr = if up { edges.pt } else { edges.pb };
+    }
     es.ih = bw;
     if ratio > 0.0 && bh < 0.0 && h >= 0.0 && s_kw(es, x.st, X_WIDTH) == W_AUTO { h = ratio_min_width(es, b, h); }
     if h < 0.0 { h = fit_width(es, b, cbh, avail - bx_mt(es, b) - bx_mb(es, b)); }

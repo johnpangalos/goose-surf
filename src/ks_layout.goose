@@ -1552,6 +1552,12 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
         bt != 0.0 || br != 0.0 || bb != 0.0 || bl != 0.0;
     if any || es.boxes[b].edges >= 0 {
         let e = bx_edges_at(es, b);
+        // Intrinsic widths include padding. A percentage can change
+        // once a grid area supplies the final containing block width.
+        if pl + pr != es.b_edges[e].pl + es.b_edges[e].pr &&
+            (s_pct(es, st, X_PADDING_LEFT) || s_pct(es, st, X_PADDING_RIGHT)) {
+            bx_set_imin(es, b, -1.0);
+        }
         es.b_edges[e] = BoxEdges { mt: mt, mr: mr, mb: mb, ml: ml, pt: pt, pr: pr, pb: pb, pl: pl, bt: bt, br: br, bb: bb, bl: bl };
     }
     if k == BX_TABLE && s_kw(es, st, X_BORDER_COLLAPSE) == W_COLLAPSE { table_box_edges(es, b); }
@@ -2461,7 +2467,7 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     es.free_box = -1;
     if !free && bx_imin(es, b) >= 0.0 && bx_imh(es, b) == es.ih && b != es.stretch_box { return bx_imin(es, b), bx_imax(es, b); }
     let ih = es.ih;
-    if bx_pl(es, b) == 0.0 && bx_ml(es, b) == 0.0 { box_edges(es, b, 0.0); }
+    if bx_pl(es, b) == 0.0 && bx_pr(es, b) == 0.0 && bx_ml(es, b) == 0.0 { box_edges(es, b, 0.0); }
     var lo = 0.0;
     var hi = 0.0;
     let e = hedge(es, b);

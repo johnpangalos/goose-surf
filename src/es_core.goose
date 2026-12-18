@@ -636,7 +636,7 @@ struct BoxExt {
     cspan: i32 = 1, rspan: i32 = 1,
     marker: i32 = -1, mkind: i32 = 0, mst: i32 = -1, // the mark of a list item, and its style
     grid: i32 = -1,           // of es.ginfo, for a grid
-    garea: i32 = -1,          // of es.gabs, placement data for an out-of-flow box
+    garea: i32 = -1,          // of es.gabs, placement data for positioned boxes
     tf: i32 = -1,             // the innermost transform it sits in
     ln: i32 = 0, ln_n: i32 = 0,       // its lines on es.col_lines, in columns
     sl: i32 = 0, sl_n: i32 = 0,       // what it's cut into, on es.slices
@@ -797,7 +797,8 @@ struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, 
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
 struct GAbs {
-    // Grid area offsets, if the containing block is a grid.
+    // Grid area offsets for absolute boxes. Relative items use r and d
+    // for the area width and height in physical coordinates.
     l: f64 = 0.0, r: f64 = 0.0, t: f64 = 0.0, d: f64 = 0.0,
     col: bool = false, row: bool = false, box: i64 = -1,
     // Insets before transforms, resolved against the actual containing block.

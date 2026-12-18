@@ -803,6 +803,11 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                     rtl_cb = s_kw(es, es.boxes[c].st, X_DIRECTION) == W_RTL;
                     if definite_height(es, c) { bh = max(0.0, es.boxes[c].h - vedge(es, c)); }
                 }
+                let area = lb_garea(es, es.boxes[b]);
+                if area >= 0 && es.gabs[area].box == c {
+                    bw = es.gabs[area].r;
+                    bh = es.gabs[area].d;
+                }
                 // Table parts resolve percentage relative top/bottom against their
                 // parent table/group/row's specified height, not its stretched used height.
                 if parent >= 0 && !es.boxes[parent].anon && (kind == BX_GROUP || kind == BX_ROW || is_cell(es, b)) {
@@ -818,8 +823,14 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 }
                 let t0 = !s_auto(es, st, X_TOP) && !(bh < 0.0 && s_pct(es, st, X_TOP));
                 let t1 = !s_auto(es, st, X_BOTTOM) && !(bh < 0.0 && s_pct(es, st, X_BOTTOM));
-                if !s_auto(es, st, X_LEFT) && (!rtl_cb || s_auto(es, st, X_RIGHT)) { ax += s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { ax -= s_len(es, st, X_RIGHT, bw); }
-                if t0 { ay += s_len(es, st, X_TOP, bh); } else if t1 { ay -= s_len(es, st, X_BOTTOM, bh); }
+                var dx = 0.0; var dy = 0.0;
+                if !s_auto(es, st, X_LEFT) && (!rtl_cb || s_auto(es, st, X_RIGHT)) { dx = s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { dx = -s_len(es, st, X_RIGHT, bw); }
+                if t0 { dy = s_len(es, st, X_TOP, bh); } else if t1 { dy = -s_len(es, st, X_BOTTOM, bh); }
+                ax += dx; ay += dy;
+                if area >= 0 {
+                    es.gabs[area].left = dx; es.gabs[area].right = -dx;
+                    es.gabs[area].top = dy; es.gabs[area].bottom = -dy;
+                }
             }
             else if pos == W_STICKY && parent >= 0 {
                 es.saw_sticky = true;
@@ -2088,7 +2099,9 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         ax = area_axis(ax, pa.x);
         ay = area_axis(ay, pa.y);
     }
-    box_edges(es, c, cw);
+    // Margins and padding use the containing block's inline axis.
+    let inline_size = if cst >= 0 && writing_axis(s_kw(es, cst, X_WRITING_MODE)) != 0 { ch } else { cw };
+    box_edges(es, c, inline_size);
     var rtl = false;
     if kcb >= 0 { rtl = is_rtl(es, kcb); } else if es.root_box >= 0 { rtl = is_rtl(es, es.root_box); }
     // Resolve anchor-size() in margins.
@@ -2263,7 +2276,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     h = es.boxes[c].h;
     if amax_h >= 0.0 && h > amax_h { h = amax_h; es.boxes[c].h = h; }
     if amin_h >= 0.0 && h < amin_h { h = amin_h; es.boxes[c].h = h; }
-    box_edges(es, c, cw);
+    box_edges(es, c, inline_size);
     let ma = position_margins(es, c, st, kcb, x0, y0, cw, ch, rtl, opt, values);
     x = es.boxes[c];
     // Safety is measured against the original containing block. Align
@@ -4581,7 +4594,7 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
     let z = st_zoom(es, st);
     if p >= X_TOP && p <= X_LEFT {
         let area = if pseudo { dict_or(es.pseudo_positions, st, -1) }
-            else if b >= 0 && es.boxes[b].out >= 3 { lb_garea(es, es.boxes[b]) } else { -1 };
+            else if b >= 0 { lb_garea(es, es.boxes[b]) } else { -1 };
         if area >= 0 {
             let a = es.gabs[area];
             let length = sv(es, st, p);
