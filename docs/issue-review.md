@@ -2643,6 +2643,141 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Inline controls and fieldset captions
+
+At [3557f23](https://github.com/mewhhaha/goose-surf/commit/3557f23), both hosts
+passed **134 of 146** distinct [layout](control-layout.tsv) and
+[form](form-controls.tsv) checks, up from 108. They passed all 106 layout
+tests that Chromium 159 passes. The 16 additional layout passes include
+tests that distinguish the computed display of a legend from the box it
+uses for layout. A higher WPT count alone does not establish a visual match.
+
+| Selection | `bdb9a17` | `3557f23` native and Node | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| Control layout | 96/128 | 122/128 | 106/128 |
+| Original form checks plus two declared variants | 14/21 | 14/21 | 11/21 |
+| [Forms in vertical and sideways text](writing-modes.tsv) | 81/89 | 88/89 | 88/89 |
+| All writing modes and ruby | 1,193/1,423 | 1,200/1,423 | 1,255/1,423 |
+
+Both hosts passed 78/78 required-value assertions, 256/256 checks on
+disabled controls, 20/20 label assertions and 11/11 input and change
+event checks. The local form submission, validation timing and list box
+checks also passed on Chromium. The submission checks compare the URL,
+content type and encoded body received by the loopback server.
+
+The first two rows overlap on three files. The last row includes the third.
+The 1,423 files break down into 1,109 shared passes, 146 Chromium-only
+passes, 91 Goose-only passes and 77 failures in both. The tentative
+checkbox switch case still fails in all three runs. We used five workers,
+31 seconds per file and no retries.
+
+- [4914187](https://github.com/mewhhaha/goose-surf/commit/4914187) fixed
+  sibling paint order, inline alignment, multiline labels, file inputs
+  and scrolling on blur. The [paired control probe](../test/inline-controls.mjs)
+  went from 48 to 72 matching overlap interiors and 90 to 180 matching
+  line layouts. All ten editor comparisons matched. The full images
+  still differ in 66 overlap cases, including glyph edges.
+- [5d02112](https://github.com/mewhhaha/goose-surf/commit/5d02112) raised
+  control layout to 107/128. Fieldsets kept their own formatting context
+  across display changes. The first 80 [fieldset comparisons](../test/fieldset-display.mjs)
+  went from six to 80 matches in both geometry and pixels.
+- [db605c5](https://github.com/mewhhaha/goose-surf/commit/db605c5) reached
+  115/128. All 19 button layout files passed. All 18 paired comparisons
+  of buttons with surrounding text matched, up from zero.
+- [be49a1e](https://github.com/mewhhaha/goose-surf/commit/be49a1e) reached
+  122/128. The first eligible legend keeps its role while the other children
+  are laid out. Its descendants use the fieldset padding box when positioned.
+  Cutting the border on the correct side raised exact screenshot matches
+  for vertical and sideways captions from zero to 32 without moving them.
+- At `3557f23`, legends with table layout distribute width to their cells
+  and account for inline margins during alignment. The last 48 comparisons
+  went from 18 to 48 matches. All **160/160** fieldset pages matched in
+  geometry and pixels. [Hit testing](../test/rounded-hit.mjs) now checks
+  whether a pointer pixel touches a rounded edge. Disagreements fell from
+  613 to zero across 96,000 points on five shapes.
+
+#### Checking the cost of the control fixes
+
+In [24 alternating pairs](control-script-trials.json) on the same machine,
+the median time to render the 500-row page and capture a PNG changed by
+less than a tenth of a millisecond. The middle halves of the samples
+overlap. These measurements do not establish a speedup. Median memory
+increased by 236 KiB.
+
+| Native build | Median time | Middle half | Median CPU | Median browser-tree PSS |
+| --- | ---: | ---: | ---: | ---: |
+| `bdb9a17` | 23.95 ms | 23.45–25.45 ms | 21.07 ms | 24,864 KiB |
+| `3557f23` | 23.87 ms | 22.69–24.73 ms | 20.10 ms | 25,100 KiB |
+
+The earlier standalone measurement of `bdb9a17` was 14.70 ms. System
+load was higher for the paired run. We refreshed the [three-browser
+benchmarks](benchmarks.md) to compare all three under the same conditions.
+
+#### What remains on controls
+
+[#70](https://github.com/mewhhaha/goose-surf/issues/70) remains open.
+All 12 remaining files in the 146-file union also miss in Chromium.
+Seven are covered by the [original form review](#option-groups-and-form-controls).
+The other five compare fieldsets against separate reference pages.
+The [diagnostic tool](../tools/compare-reftests.mjs) now reads unquoted
+HTML reference paths, allowing all five to be compared directly. It
+keeps those measurements separate from WPT scores. The [pixel comparison
+report](../tools/triage-fragments.py) groups the pages by which browsers
+match their reference and which pages differ across browsers. It writes
+the four counts to `pixels.tsv` and keeps skipped paths with their reasons.
+
+| Test | Different pixels between browsers on test page | Different pixels between browsers on reference page |
+| --- | ---: | ---: |
+| `fieldset-painting-order` | 1,091 | 1,091 |
+| `legend-block-margins-2` | 0 | 0 |
+| `legend-block-margins` | 1,240 | 1,240 |
+| `legend-display-rendering` | 70,431 | 16,100 |
+| `legend-tall` | 1,489 | 1,539 |
+
+In `legend-block-margins-2` each browser differed from its reference by
+the same 27,334 pixels despite the exact cross-browser matches. In
+`legend-display-rendering`, the first layout difference moved from
+a 31.09375 px cell that should be 299 px wide to a ruby caption measuring
+48 px tall against Chromium's 35 px. [#46](https://github.com/mewhhaha/goose-surf/issues/46)
+tracks ruby metrics. The [list box check](../test/listbox-comparison.mjs)
+still fails on 41 rounded pages with 3,536 different pixels. All 82
+layouts and all 41 square-corner images match. None of the 20
+[slider and meter images](../test/control-axes.mjs) matches exactly.
+
+Run the paired checks with the pinned Playwright and Chromium paths.
+
+```sh
+node test/inline-controls.mjs "$PW_CORE" "$CHROMIUM"
+node test/fieldset-display.mjs "$PW_CORE" "$CHROMIUM"
+node test/rounded-hit.mjs "$PW_CORE" "$CHROMIUM"
+node test/listbox-comparison.mjs "$PW_CORE" "$CHROMIUM"
+```
+
+To reproduce the five comparisons, use the same local WPT checkout.
+
+```sh
+python3 - <<'PYTHON'
+import csv, json
+from pathlib import Path
+with open('docs/control-layout.tsv') as f:
+    rows = csv.DictReader(f, delimiter='\t')
+    paths = [r['path'] for r in rows if 'fieldset-and-legend-elements/' in r['path']
+             and r['3557f23 native'] == r['Chromium 159'] == 'FAIL']
+assert len(paths) == 5
+Path('out/legend-comparison.json').write_text(json.dumps(paths))
+PYTHON
+node tools/compare-reftests.mjs "$PW_CORE" "$CHROMIUM" out/legend-comparison.json --wpt-client > out/legend-results.json
+python3 tools/triage-fragments.py out/legend-results.json --pixels --out out/legend-report
+```
+
+At `3557f23` all 359 feature checks passed on each host. The 49 layout
+suites and 618 retained frames passed. Native kept the same 2,768/2,808
+screen passes and 393/526 column and fragmentation passes as `bdb9a17`.
+The intermittent canvas font test failed at `4914187` and `db605c5`.
+It also failed in an isolated Chromium run. Print retained all 15 exact
+comparisons and the expected mismatch, 70/70 CSS Break, 177/180 CSS Page,
+19/19 content checks and 458 structurally valid PDFs.
+
 ### Form controls in vertical and sideways text
 
 [740883d](https://github.com/mewhhaha/goose-surf/commit/740883d) raised
@@ -2665,8 +2800,8 @@ ruby comparison](writing-modes.tsv) records all 1,423 results.
 | All writing modes and ruby | 1,149/1,423 | 1,190/1,423 | 1,193/1,423 | 1,255/1,423 |
 
 The native and Node hosts agreed on every file. All 44 gains also pass in
-Chromium. [#70](https://github.com/mewhhaha/goose-surf/issues/70) still
-covers four checkbox and radio baseline comparisons, multiline input
+Chromium. [#70](https://github.com/mewhhaha/goose-surf/issues/70) then
+covered four checkbox and radio baseline comparisons, multiline input
 buttons, file input direction, text scrolling on blur and a tentative
 switch control test. Chromium also misses the switch test.
 

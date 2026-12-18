@@ -1,4 +1,4 @@
-"""Group compare-reftests.mjs --fragments results and check for losses."""
+"""Group compare-reftests.mjs results. Geometry checks require --fragments."""
 
 import argparse
 import csv
@@ -8,11 +8,13 @@ from math import floor
 from pathlib import Path
 
 
-def load(path):
+def load(path, *, pixels_only=False):
     data = json.loads(path.read_text())
     rows = data.pop("results")
-    if not data.get("fragments") or not rows:
-        raise ValueError(f"{path} needs a nonempty --fragments run")
+    if data.get("layout") or not rows:
+        raise ValueError(f"{path} needs a nonempty run with reference pages")
+    if not pixels_only and not data.get("fragments"):
+        raise ValueError(f"{path} needs --fragments for geometry checks")
     return data, rows
 
 
@@ -109,15 +111,39 @@ def group(row):
     return "taller" if bottom > lower else "shorter"
 
 
-def agreement(row, exact=False):
-    """Distinguish a matching reference from matching the other engine."""
+def exact_matches(row):
     # A reftest can pass in both engines when each engine makes the
     # same layout mistake on its test and reference pages. Also flag the
     # converse, when only the reference page differs across engines.
     matches = [engine for engine in ("goose", "chromium")
                if row[engine]["differentPixels"] == 0]
+    return "both" if len(matches) == 2 else matches[0] if matches else "neither"
+
+
+def pixel_group(row):
+    """Keep cross-browser differences separate from within-browser mismatches."""
+    changed = [side for side in ("test", "ref") if row[side]["differentPixels"]]
+    cross = "-".join(changed) + "-differ" if changed else "identical"
+    return f"{exact_matches(row)}-exact__{cross}"
+
+
+def write_pixels(path, rows):
+    with path.open("w", newline="") as output:
+        table = csv.writer(output, delimiter="\t", lineterminator="\n")
+        table.writerow(["path", "reference", "comparison", "test across browsers",
+                        "reference across browsers", "Goose vs reference", "Chromium vs reference"])
+        for name, row in sorted(rows.items()):
+            if row.get("skip"):
+                table.writerow([name, "-", row["skip"], "-", "-", "-", "-"])
+                continue
+            counts = [row[side]["differentPixels"] for side in ("test", "ref", "goose", "chromium")]
+            table.writerow([name, row["reference"], pixel_group(row), *counts])
+
+
+def agreement(row, exact=False):
+    """Distinguish a matching reference from matching the other engine."""
     changed = [side for side in ("test", "ref") if any(differences(row[side], exact))]
-    pixels = "both" if len(matches) == 2 else matches[0] if matches else "neither"
+    pixels = exact_matches(row)
     geometry = "-".join(changed) + "-differ" if changed else "aligned"
     return f"{pixels}-exact__{geometry}"
 
@@ -210,10 +236,13 @@ def main():
                        help="group by most frequent width or height difference, breaking ties by magnitude")
     modes.add_argument("--agreement", action="store_true",
                        help="group by exact test/reference pixels within each browser and rounded geometry across browsers")
+    modes.add_argument("--pixels", action="store_true",
+                       help="compare RGB across browsers and against each reference, writing pixels.tsv with --out")
     args = parser.parse_args()
     if args.exact and not (args.agreement or args.offsets or args.sizes):
         parser.error("--exact needs --agreement, --offsets or --sizes")
-    settings, rows = load(args.run)
+    # Loss checks still compare geometry, regardless of how we group results.
+    settings, rows = load(args.run, pixels_only=args.pixels and not args.before)
     wpt = json.loads(args.wpt.read_text()) if args.wpt else None
     if wpt is not None and rows.keys() != wpt.keys():
         parser.error("WPT and geometry runs have different path sets")
@@ -238,6 +267,9 @@ def main():
     for path in checked:
         if wpt is None or wpt[path]["actual"] != "PASS":
             row = rows[path]
+            if args.pixels:
+                groups[pixel_group(row)].append(path)
+                continue
             key = agreement(row, args.exact) if args.agreement else group(row)
             if args.sizes:
                 key = f'{size_change(row["test"], args.exact)}__ref-{size_change(row["ref"], args.exact)}'
@@ -249,6 +281,8 @@ def main():
         print(f"{len(paths):4} {key:22} {paths[0]}")
     if args.out:
         args.out.mkdir(parents=True, exist_ok=False)
+        if args.pixels:
+            write_pixels(args.out / "pixels.tsv", rows)
         if args.agreement:
             write_agreement(args.out / "agreement.tsv", rows, args.exact)
         groups["skipped"] = sorted(rows.keys() - set(checked))
