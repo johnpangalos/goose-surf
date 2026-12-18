@@ -144,6 +144,58 @@ animations. Painting different rule patterns at each junction still
 needs separate coverage. Expanded animation patterns are limited to
 10,000 entries per section.
 
+### Animated sizes and timeline APIs
+
+[Issue #58](https://github.com/mewhhaha/goose-surf/issues/58) asked
+which remaining failures came from animation behavior, CSS spelling
+or the test harness. At
+[`b1d6861`](https://github.com/mewhhaha/goose-surf/commit/b1d6861)
+both Goose hosts passed **123 of 124 files** in the
+[six animation groups](../ROADMAP.md#animation-checks), including all
+116 expected upstream passes. Chromium 159 passed 120. The separate
+14-file selection from the issue overlaps those groups.
+
+| Original issue selection | Each Goose host | Chromium 159 |
+| --- | ---: | ---: |
+| Overlay references | 3/3 | 3/3 |
+| Aspect ratio interpolation | 249/249 | 249/249 |
+| Width, height and min/max constraints | 2,358/2,358 | 2,358/2,358 |
+| Intrinsic size interpolation | 432/432 | 432/432 |
+| Timeline trigger active range shorthand | 144/144 | 144/144 |
+| Transform serialization | 42/42 | 32/42 |
+| Animation interfaces | 217/218 | 166/218 |
+| Files passed | 13/14 | 12/14 |
+
+The only failed Goose assertion was the type of
+`document.timeline.currentTime`. It also failed in Chromium. The pinned
+harness omits the Typed OM definition of `CSSNumberish`. The
+[dependency experiment](../ROADMAP.md#animation-checks) changed just
+that assertion in both engines. All ten transform spelling failures
+were Chromium-only in this run. The recorded totals retain the
+unmodified harness.
+
+The [fixed-time check](../test/playwright-features.mjs) samples width,
+height, intrinsic sizing, aspect ratio and a popover exit at five times.
+It samples the midpoint twice, with a container resize in between.
+Run `node test/playwright-features.mjs motionLayout` on each host and
+add `--chromium` for the reference.
+
+[The ratio sweep](../test-engine-animated-ratios.mjs) compares every
+millisecond of a one-second animation at eight widths from 36 to
+2,000 CSS pixels. At `1f00ee7`, 4,072 of 8,008 heights matched Chromium.
+Truncating the derived height in layout units raised that to 7,954.
+Keeping float precision through interpolation and using fractions
+for layout raised it to **8,008 of 8,008**. All computed ratios and
+eight screenshots matched. A separate diagnostic at a width of ten
+million pixels matched all 1,001 computed ratio strings but only 49
+reported heights exactly. That extreme coordinate precision difference
+remains outside the ordinary-width result.
+
+The shorthand checks cover parsing. At `1f00ee7` neither Goose host
+exposed `ScrollTimeline` or `ViewTimeline`. The [20-file follow-up](scroll-timelines.tsv)
+and [#125](https://github.com/mewhhaha/goose-surf/issues/125) track
+those constructors and playback behavior separately.
+
 ## Verified closures on December 17
 
 The review closed 42 issues, including six filed since the initial
