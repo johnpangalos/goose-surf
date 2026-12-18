@@ -2093,6 +2093,70 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Distributed spacing at column breaks
+
+At [`12b9fc6`](https://github.com/mewhhaha/goose-surf/commit/12b9fc6)
+both hosts passed **614/721** distinct files on the first attempt.
+All 607 previous passes held. Six flex files gained a pass because
+space between rows or items now stops at the column edge. Items on
+the same row move together. In a seventh file, a forced break stretched
+the first row, but part of its background still stopped at
+the old height. Painting through the last fragment of the border box
+removed all 600 red pixels. Two overflow checks caught an earlier
+version that extended the background behind overflowing children.
+
+| Selection | Goose | Chromium 159 | Both | Goose only | Chromium only | Neither |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Column checks](column-fragmentation.tsv) | 445/526 | 479/526 | 414 | 31 | 65 | 16 |
+| [Flex fragmentation](flex-fragmentation.tsv) | 261/294 | 292/294 | 259 | 2 | 33 | 0 |
+| Distinct files | 614/721 | 673/721 | 582 | 32 | 91 | 16 |
+
+The two selections share 99 files. Of the 294 flex files, we captured
+291 test and reference pairs for direct inspection. The other three
+remain in the WPT counts. All seven gains had the same fragment edges
+as Chromium after rounding to CSS pixels. All 33 remaining flex files
+still have a different fragment count or rounded edge. No element
+lost an exact match on its bounding box or fragment list.
+
+The [offline flex suite](../test-engine-flex-columns.mjs) passed
+**358/358** exact rectangle and RGB checks. Of the 30 additions,
+6 matched before and all 30 match now. A separate probe changed the
+column-direction fixtures from 116 to 112 px high and the four items
+from 14 to 25 px each. Two of those six variants match in both builds.
+In both directions, `space-evenly` has fractional coordinate differences.
+With `space-around` the rectangles agree, but Chromium paints an extra
+76 pixels at y = 60 where a half-pixel fragment ends. These four
+differences remain under [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+
+Both hosts passed 366 browser feature checks. All 51 layout suites
+and 618 retained animation frames passed. The Node screen run passed
+2,768/2,808. The one change was the [font cache case](../ROADMAP.md#canvas-text-and-the-font-cache).
+Print held at 15 exact comparisons and one expected difference,
+70/70 CSS Break files, 177/180 CSS Page files, 19/19 content checks
+and 458 structurally valid PDFs.
+
+For the next check, trace the first item after a tall margin. In
+`single-line-row-flex-fragmentation-023.html` a 250 px top margin
+loses its final 50 px in 100 px columns. A local change to how the
+break consumes that margin could help several tall-margin cases but
+also needs checks for collapsing margins. Sharing a record of each
+line's breaks and used space across layout, positioning and paint
+would cover more nested cases at the cost of extra state and a larger
+change to layout. Neither estimate is included in the counts.
+
+#### Recording the next run
+
+Use the same 721 files in all four JSON runs. The
+[history check](../tools/record-fragmentation.py) verifies the previous
+and Chromium results against both tables, checks the hosts agree,
+and rejects lost passes. Omit `--append` for a read-only summary.
+
+```sh
+python3 tools/compare-wpt.py before.json native.json --peer node.json \
+  --reference chromium.json --out out/fragmentation
+python3 tools/record-fragmentation.py out/fragmentation/status.tsv --append "$(git rev-parse --short HEAD)"
+```
+
 ### Keeping the start of a tall item with its neighbor
 
 At [`6daa9b4`](https://github.com/mewhhaha/goose-surf/commit/6daa9b4), both

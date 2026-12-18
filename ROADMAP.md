@@ -182,13 +182,15 @@ raised both hosts to **429 of 526**. The [direct checks](test-engine-nested-colu
 improved from 27 to **128 of 128** exact matches on rectangles and pixels.
 At `ed02fe7`, [parallel flex items](docs/issue-review.md#parallel-flex-items-in-columns)
 raised both hosts to **445/526**. At `6daa9b4`, [breaks before tall items](docs/issue-review.md#keeping-the-start-of-a-tall-item-with-its-neighbor)
-raised the [flex checks](docs/flex-fragmentation.tsv) to **254/294**,
-including 92 of 99 shared with the column selection. Across the 721
-distinct files, Goose improved from **559 to 607** and Chromium 159
-passed 673. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
-tracks 98 files only Chromium passed, 16 shared misses and the remaining
-pagination work. All 328 [direct flex layouts](test-engine-flex-columns.mjs)
-match Chromium on rectangles and pixels.
+raised the [flex checks](docs/flex-fragmentation.tsv) to 254/294.
+At `12b9fc6`, [spacing and painting at column edges](docs/issue-review.md#distributed-spacing-at-column-breaks)
+raised that to **261/294**, including 92 of 99 shared with the column
+selection. Across 721 distinct files, Goose improved from **559 to
+614** and Chromium 159 passed 673. [#44](https://github.com/mewhhaha/goose-surf/issues/44)
+tracks 91 files only Chromium passed, 16 shared misses and the remaining
+pagination work. All 358 [direct flex layouts](test-engine-flex-columns.mjs)
+match Chromium on rectangles and pixels. Four additional fractional
+spacing probes still differ.
 
 At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
 passed all 386 original files from 18 groups. The print check now covers
@@ -3922,9 +3924,9 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 <!-- benchmarks:measured -->
 
-At `6daa9b4` the scripted 500-row page took **21.63 ms** and
-**24.87 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **24 of 24 local tasks** and used the least
-memory on **all 24**. See the [complete table](docs/benchmarks.md#chart-data)
+At `12b9fc6` the scripted 500-row page took **38.76 ms** and
+**24.56 MiB** of browser-tree PSS. Against saved Chromium and Kitesurf results, Goose Surf was fastest on **23 of 24 local tasks** and used the least
+memory on **all 24**. Chromium was fastest on row replacement. See the [complete table](docs/benchmarks.md#chart-data)
 and [individual samples](docs/local-workloads.json).
 
 <!-- /benchmarks:measured -->
@@ -4349,13 +4351,13 @@ acknowledged each PNG and checked the frame counter and progress bar.
 CPU per image is the median of each trial’s CPU time divided by the
 number of distinct images in that trial.
 
-Goose Surf `6daa9b4` was measured on 2026-12-18.
+Goose Surf `12b9fc6` was measured on 2026-12-18.
 Chromium and Kitesurf use saved results from 2026-12-18 (`3557f23`).
-The median one-minute system load before each task was 17.3 for Goose Surf and 19.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 16.6 for Goose Surf and 19.5 for the saved trials. Differences in load can affect timing.
 
 | Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Goose Surf | 178 | 55.99 | 32.89 ms | 7.47 ms | 32.26 MiB |
+| Goose Surf | 180 | 59.12 | 26.83 ms | 7.02 ms | 30.52 MiB |
 | Chromium 159 | 179 | 60.04 | 18.56 ms | 4.83 ms | 192.30 MiB |
 | Kitesurf | 180 | 62.54 | 19.27 ms | 5.78 ms | 755.07 MiB |
 
@@ -4391,7 +4393,7 @@ images at shorter intervals and lower CPU cost per image.
 <!-- benchmarks:size -->
 
 The [runtime measurements](docs/runtime-size.json) count the files needed
-for each browser. Goose Surf `6daa9b4` includes the engine, native host,
+for each browser. Goose Surf `12b9fc6` includes the engine, native host,
 packed assets and optional service modules. Kitesurf includes
 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for `workerd`.
 Chromium includes the full unpacked headless shell directory.
@@ -4400,7 +4402,7 @@ Chromium includes the full unpacked headless shell directory.
 | --- | ---: | ---: | ---: |
 | Browser runtime | 14.08 | 280.23 | 272.49 |
 | With libraries linked to the executables | 33.21 | 298.49 | 275.45 |
-| With service libraries too | 104.69 | 298.49 | 275.45 |
+| With service libraries too | 104.70 | 298.49 | 275.45 |
 
 <!-- /benchmarks:size -->
 
