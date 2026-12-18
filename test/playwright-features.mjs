@@ -13164,6 +13164,7 @@ T.selectionDecorationMoves = async ({page}) => {
   await page.evaluate(() => {
     document.body.style.cssText = 'background:white;color:black;margin:0';
     document.body.innerHTML = '<style>div{height:60px;font:24px/2 serif;will-change:transform}' +
+      'div + div{margin-top:30px}' +
       '::selection{background:yellow;text-decoration:underline overline wavy red;text-decoration-thickness:4px}</style>' +
       '<div id="top">Select this text</div><div id="bottom">Select this text</div>';
     window.selectLine = id => {
@@ -13179,7 +13180,9 @@ T.selectionDecorationMoves = async ({page}) => {
     const red = [0,0], yellow = [0,0];
     for (let i = 0; i < png.length; i += 3) {
       const [r,g,b] = [png[i],png[i+1],png[i+2]];
-      const band = Math.floor(i / 3 / size) < 60 ? 0 : 1;
+      // Split the space between the boxes: their overlines can extend
+      // beyond the top edge of the box they belong to.
+      const band = Math.floor(i / 3 / size) < 75 ? 0 : 1;
       if (r > 200 && g < 95 && b < 95) red[band]++;
       if (r > 200 && g > 200 && b < 30) yellow[band]++;
     }
@@ -13191,6 +13194,8 @@ T.selectionDecorationMoves = async ({page}) => {
   console.log('selection decoration bands', JSON.stringify({top, bottom}));
   assert(top.red[0] > 30 && top.red[1] === 0 && top.yellow[0] > 50 && top.yellow[1] === 0);
   assert(bottom.red[1] > 30 && bottom.red[0] === 0 && bottom.yellow[1] > 50 && bottom.yellow[0] === 0);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  assert.deepEqual(await ink(), {red:[0,0], yellow:[0,0]});
 };
 
 T.combinedUprightEmphasisPixels = async ({page}) => {
