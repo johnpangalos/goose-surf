@@ -3111,6 +3111,14 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             let bounds = Shape { x0: bx, y0: by, x1: bx + w, y1: by + h };
             let shape = box_corners(es, es.boxes[b].st, bounds, w, h, 1.0);
             inside = shape_cov(shape, x, y) >= 0.5;
+            if !inside && tf < 0 {
+                // A pointer covers a CSS pixel. At a rounded corner even
+                // the far edge of that pixel can touch the border.
+                let right = min(x + 1.0, shape.x1);
+                let bottom = min(y + 1.0, shape.y1);
+                inside = shape_cov(shape, right, y) >= 0.5 || shape_cov(shape, x, bottom) >= 0.5 ||
+                         shape_cov(shape, right, bottom) >= 0.5;
+            }
         }
         if !inside { continue; }
         let c = es.clips[max(clip, 0)];

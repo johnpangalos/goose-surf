@@ -67,8 +67,18 @@ recursive fn lay_legend(es: Es&, b: i64, c: i64, bw: f64, cbh: f64) {
     let la = margin_auto(es, c, X_MARGIN_LEFT);
     let ra = margin_auto(es, c, X_MARGIN_RIGHT);
     let align = s_kw(es, k.st, X_JUSTIFY_SELF);
-    if la && ra || !la && !ra && align == W_CENTER { x += spare / 2.0; }
-    else if la || !ra && (align == W_RIGHT || align != W_LEFT && is_rtl(es, b)) { x += spare; }
+    if la && ra { x += spare / 2.0; }
+    else if la { x += spare; }
+    else if !ra {
+        // With fixed margins, alignment offsets the caption from the
+        // inline start margin. Auto margins instead share the free space.
+        let rtl = is_rtl(es, b);
+        let width = max(0.0, room - k.w);
+        if rtl { x = width - bx_mr(es, c); }
+        if align == W_CENTER { x += if rtl { -width / 2.0 } else { width / 2.0 }; }
+        else if align == W_RIGHT && !rtl { x += width - bx_mr(es, c); }
+        else if align == W_LEFT && rtl { x -= width - bx_ml(es, c); }
+    }
     es.boxes[c].x = left + x;
     es.boxes[c].y = y;
 }

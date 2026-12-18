@@ -806,7 +806,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     es.boxes[b].inl = inl;
     if legend_box(es, b) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) {
         es.boxes[b].inl = false;
-        if k == BX_INLINE || k == BX_ROW || k == BX_GROUP || k == BX_TABLE { es.boxes[b].kind = BX_BLOCK as u8; }
+        if k == BX_INLINE || k == BX_ROW || k == BX_GROUP { es.boxes[b].kind = BX_BLOCK as u8; }
     }
     let pos = s_kw(es, st, X_POSITION);
     if pos == W_ABSOLUTE { es.boxes[b].out = 3; }
@@ -1524,7 +1524,7 @@ fn is_cell(es: const Es&, b: i64) -> bool {
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
     if fl != 0 && (fl & LF_IS_CELL) == 0 { return false; }
-    return s_kw(es, st, X_DISPLAY) == W_TABLE_CELL && !control_container(es, b);
+    return s_kw(es, st, X_DISPLAY) == W_TABLE_CELL && !control_container(es, b) && !is_legend(es, b);
 }
 fn is_caption(es: const Es&, b: i64) -> bool {
     if es.boxes[b].anon || es.boxes[b].kind == BX_TEXT { return false; }
@@ -1548,7 +1548,7 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
     // Base and annotation containers group one level. The individual
     // bases and annotations inside them supply its box edges.
     if lay_has_ruby && (s_kw(es, st, X_DISPLAY) == W_RUBY_BASE_CONTAINER ||
-                         s_kw(es, st, X_DISPLAY) == W_RUBY_TEXT_CONTAINER) && !control_container(es, b) { return; }
+                         s_kw(es, st, X_DISPLAY) == W_RUBY_TEXT_CONTAINER) && !control_container(es, b) && !is_legend(es, b) { return; }
     let fl = layout_flags(es, st);
     if (fl & LF_ZERO_EDGES) != 0 && k != BX_TABLE {
         let leg = bx_leg(es, b);

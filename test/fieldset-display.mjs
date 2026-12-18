@@ -30,7 +30,20 @@ for (const mode of ['vertical-lr','vertical-rl','sideways-lr','sideways-rl']) {
     <section>${[6,12,24].map(w=>`<fieldset><legend align="${align}" style="width:${w}px"></legend><div></div></fieldset>`).join('')}</section>`]);
   }
 }
-const rects = `Array.from(document.querySelectorAll('fieldset,legend,div'), e => {
+// A table legend sizes its own cells. A table-internal role instead
+// keeps its margins when laid out as the caption of a fieldset.
+for (const display of ['table','inline-table','table-cell','table-row','table-column','table-column-group']) {
+  for (const dir of ['ltr','rtl']) for (const align of ['','left','center','right']) {
+    cases.push([[display,dir,align || 'default'].join('/'),`<!doctype html><style>
+      fieldset { width:360px; border:6px solid; margin:0; padding:0; direction:${dir} }
+      legend { display:${display}; border:1px solid; width:180px; margin-left:32px; padding:0 }
+      span { display:table-cell; background:teal; height:24px }
+      span+span { background:orange }
+    </style>
+    <fieldset><legend align="${align}"><span></span><span></span></legend></fieldset>`]);
+  }
+}
+const rects = `Array.from(document.querySelectorAll('fieldset,legend,div,span'), e => {
   const b = e.getBoundingClientRect();
   return [b.x,b.y,b.width,b.height];
 })`;
