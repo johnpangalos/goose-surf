@@ -2093,6 +2093,76 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Keeping the start of a tall item with its neighbor
+
+At [`6daa9b4`](https://github.com/mewhhaha/goose-surf/commit/6daa9b4), both
+hosts passed **254/294** [flex files](flex-fragmentation.tsv). All nine
+new passes were outside the original [526 column files](column-fragmentation.tsv),
+which held at **445/526**. Across the 721 distinct files, the first
+attempt improved from 598 to **607**, with no lost passes. Chromium
+159 passed 673. Both browsers passed 575, only Goose passed 32, only
+Chromium passed 98 and both missed 16. The 40 remaining flex failures
+all passed in Chromium.
+
+For example, consider three blocks of 50, 50 and 300 px in columns
+100 px tall. With `break-before: avoid` on the last block, moving the
+second block to the next column leaves room to start the third there.
+The third can then continue in the remaining columns. Previously the
+engine discarded the constraint because the last two blocks could
+never fit together in one column.
+
+A passing reference test also concealed a layout error.
+In `multi-line-row-flex-fragmentation-050.html` both the reversed rows
+and the reference page initially differed from Chromium by 7,500
+pixels. Fixing the reference layout alone turned this into a failing
+test. Searching the rows in visual order corrected the reversed layout
+too. Both pages now match Chromium exactly.
+
+The 52 new [direct layouts](../test-engine-flex-columns.mjs) cover
+these boundaries, both writing directions and an absolutely positioned
+sibling before the flexbox. They went from zero matches to all 52.
+All 328 direct flex checks now match on fragment rectangles and pixels.
+
+Across the two changes since `77429c3`, the before-and-after comparison
+found **180 newly matching bounding boxes** and **227 newly matching
+fragment lists** on 291 directly captured test and reference pairs.
+No element lost either match. The [comparison commands](#parallel-flex-items-in-columns)
+also report pixel changes and keep three uncaptured files in the WPT results.
+
+Of the remaining 40 flex failures, 39 have at least one fragment edge
+or count that differs from Chromium after rounding to CSS pixels.
+Six test distributed space at column breaks, including the three row
+cases numbered 094 through 096 and three column cases numbered 059
+through 061. The other failure, `multi-line-row-flex-fragmentation-053.html`,
+has matching fragment rectangles but shows 600 red pixels where its
+reference is green. The first is at (8, 130). Its first row grew after
+a forced break. The next check is whether background painting still
+uses the height measured before that break.
+
+Both hosts passed 366/366 browser feature checks. The Node screen run
+passed **2,767/2,808** on the first attempt, down one from `ed02fe7`.
+The only change was the [canvas font case](../ROADMAP.md#canvas-text-and-the-font-cache).
+In separate one-worker runs on this build, both Goose hosts and Chromium
+159 failed on a cold load and passed when the preceding page had loaded
+the font. The first-attempt count above includes the failure.
+
+All 51 layout suites and 618 retained animation frames passed. Print
+results held at 15 pixel-exact comparisons and one expected difference,
+70/70 CSS Break files, 177/180 CSS Page files, 19/19 content checks
+and 458 structurally valid PDFs.
+
+For a small follow-up, check how the flexbox discards distributed
+space when a gap crosses a column edge. Six of the 40 cases exercise
+that behavior. Compare the item offsets as well as the painted gap
+rules, since changing offsets alone could leave a rule in the wrong
+column. A larger change would share a single list of per-line breaks
+and consumed space between layout, painting and positioned descendants.
+That could prevent the stages from disagreeing about the height of a
+row after it grows. It would also require tracking the lifetime and
+memory cost of those records across nested layout passes. Neither
+estimate is counted as a pass.
+
+
 ### Parallel flex items in columns
 
 At [`ed02fe7`](https://github.com/mewhhaha/goose-surf/commit/ed02fe7), the native and

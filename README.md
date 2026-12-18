@@ -25,49 +25,49 @@ The [Linux x64 runtime](ROADMAP.md#distribution-size) takes **14.08 MiB** on dis
 compared with 280.23 MiB for Chromium’s headless shell and 272.49 MiB for
 Kitesurf with `workerd`. Including linked libraries brings Goose Surf to 104.69 MiB.
 
-Goose Surf `ed02fe7` was measured on 2026-12-18.
+Goose Surf `6daa9b4` was measured on 2026-12-18.
 Chromium and Kitesurf use saved results from 2026-12-18 (`3557f23`).
-The median one-minute system load before each task was 11.6 for Goose Surf and 19.5 for the saved trials. Differences in load can affect timing.
+The median one-minute system load before each task was 17.3 for Goose Surf and 19.5 for the saved trials. Differences in load can affect timing.
 Each chart shows the median of 12 trials in an open browser. Lower is better.
 
-### Render a 500-row page and capture a PNG in 13.84 ms
+### Render a 500-row page and capture a PNG in 21.63 ms
 
 JavaScript built the rows, changed the first row’s height 20 times and read
 the layout after each change. The timer stopped when Playwright received
 the 1280 × 800 PNG.
 
-![Page load, updates and PNG capture in milliseconds. Goose Surf 13.84, Chromium 57.71, Kitesurf 236.16.](docs/charts/page-time.svg)
+![Page load, updates and PNG capture in milliseconds. Goose Surf 21.63, Chromium 57.71, Kitesurf 236.16.](docs/charts/page-time.svg)
 
-The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **15.15 ms**, Chromium 45.26 ms and Kitesurf 192.63 ms. All three ran on the same machine, with 12 trials each. The one-minute system load was 7.0 before this comparison.
+The chart uses saved reference trials. In a separate [rotating comparison](docs/local-workloads.json) of the same task, Goose Surf took **29.06 ms**, Chromium 77.41 ms and Kitesurf 385.24 ms. All three ran on the same machine, with 12 trials each. The one-minute system load was 22.3 before this comparison.
 
 [Starting a fresh browser](docs/benchmarks.md#starting-a-fresh-browser) and running the same task
-took **52.24 ms** in Goose Surf and 159.28 ms in Chromium.
+took **98.70 ms** in Goose Surf and 159.28 ms in Chromium.
 We excluded Kitesurf because its endpoint was already running.
 
-### 24.82 MiB of memory after the screenshot
+### 24.87 MiB of memory after the screenshot
 
 Goose Surf used **87% less memory than Chromium** on this page.
 We measured proportional set size (PSS) across browser processes, counting
 each process’s share of shared memory.
 
-![Browser process tree memory in MiB. Goose Surf 24.82, Chromium 197.52, Kitesurf 580.54.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 24.87, Chromium 197.52, Kitesurf 580.54.](docs/charts/page-memory.svg)
 
-### Update a canvas chart and capture the page in 2.07 ms
+### Update a canvas chart and capture the page in 3.03 ms
 
 We moved one bar on a 1000 × 640 canvas and captured the full 1280 × 800 viewport.
 Goose Surf reuses parts of the PNG where pixels haven’t changed.
 
-![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 2.07, Chromium 33.36, Kitesurf 8.87.](docs/charts/canvas.svg)
+![Draw a bar on a canvas and capture the page in milliseconds. Goose Surf 3.03, Chromium 33.36, Kitesurf 8.87.](docs/charts/canvas.svg)
 
-### Capture an animation at a chosen time in 4.53 ms
+### Capture an animation at a chosen time in 6.38 ms
 
 We paused 48 moving boxes. Each measurement starts when we set the animation
 time and ends when Playwright receives the PNG.
 
-![Animation seek and PNG capture in milliseconds. Goose Surf 4.53, Chromium 35.08, Kitesurf 9.38.](docs/charts/animation.svg)
+![Animation seek and PNG capture in milliseconds. Goose Surf 6.38, Chromium 35.08, Kitesurf 9.38.](docs/charts/animation.svg)
 
 In a separate [live capture test](ROADMAP.md#live-capture-during-animation), Goose Surf
-delivered **60.07 distinct images per second**, Chromium 60.04 and Kitesurf 62.54.
+delivered **55.99 distinct images per second**, Chromium 60.04 and Kitesurf 62.54.
 
 <!-- /benchmarks:highlights -->
 
