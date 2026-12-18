@@ -2933,18 +2933,23 @@ class Animation extends EventTarget {
     if (rate >= 0 && (t === null || t < 0 || t >= end)) t = 0;
     else if (rate < 0 && (t === null || t <= 0 || t > end)) { if (end === Infinity) fail('InvalidStateError', "Failed to execute 'play' on 'Animation': Cannot play reversed Animation with infinite target effect end."); t = end; }
     if (st.kind === 'css' && !moving) st.scriptPlay = true;
-    if (!st.driven && previous === t && !st.paused && (st.pending || st.start !== null && animPlayState(st) === 'running')) return;
+    if (!st.driven && previous === t && !st.paused &&
+        (st.pending || st.nextRate === undefined && st.start !== null && animPlayState(st) === 'running')) return;
     if (st.gone && !st.free) {
       st.free = true;
       st.group = undefined;
       st.index = 0;
       st.seq = ++animationSeq;
     }
+    const keepStart = !st.driven && previous === t && !st.paused &&
+      st.nextRate !== undefined && st.start !== null && st.hold === null;
     st.paused = false;
-    st.start = null;
-    // A scroll timeline keeps its last sample until the pending play
-    // aligns to the range. On first play that sample is unresolved.
-    st.hold = st.driven ? previous : t;
+    if (!keepStart) {
+      st.start = null;
+      // A scroll timeline keeps its last sample until the pending play
+      // aligns to the range. On first play that sample is unresolved.
+      st.hold = st.driven ? previous : t;
+    }
     if (st.driven) st.autoAlign = true;
     requestPlayback(this);
     animChanged(this, st);
@@ -3001,18 +3006,18 @@ class Animation extends EventTarget {
     K.motionNow();
   }
   reverse() {
-    const s = this[MOTION];
-    if (s.driven) {
-      if (animClock(s) === null) fail('InvalidStateError', 'Inactive timeline');
-      s.nextRate = -(s.nextRate ?? s.rate) || 0;
+    const st = this[MOTION];
+    if (animClock(st) === null) fail('InvalidStateError', 'Inactive timeline');
+    const before = st.nextRate, override = st.scriptPlay;
+    const wasRunning = !st.driven && animPlayState(st) === 'running';
+    st.nextRate = -(before ?? st.rate) || 0;
+    try {
       this.play();
-      return;
+    } catch (error) {
+      st.nextRate = before;
+      throw error;
     }
-    // Rebase the start time at the old playhead before changing direction.
-    const st = this[MOTION], running = animPlayState(st) === 'running', override = st.scriptPlay;
-    this.playbackRate = -this.playbackRate;
-    this.play();
-    if (running) st.scriptPlay = override;
+    if (wasRunning) st.scriptPlay = override;
   }
   updatePlaybackRate(r) {
     if (!this[MOTION]) illegal();
