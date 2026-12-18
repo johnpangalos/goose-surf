@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#wrapped-columns-and-height-limits)
-still has 69 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#positioned-descendants-in-balanced-columns)
+still has 64 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2095,6 +2095,62 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Positioned descendants in balanced columns
+
+At [`8e4d995`](https://github.com/mewhhaha/goose-surf/commit/8e4d995), both
+hosts passed **462/526** [column files](column-fragmentation.tsv) and
+**294/294** [flex files](flex-fragmentation.tsv), including the 99 in
+both selections. Across the 721 distinct files, the score rose from
+652 to 657. Chromium 159 passed 673. Both passed 622, Goose alone
+passed 35 and Chromium alone passed 51. Both missed 13.
+
+In `out-of-flow-in-multicolumn-094.html`, two 100px blocks precede a
+zero-height parent containing an absolutely positioned 100px child.
+Goose used to choose a height of 100px for each of two columns. The
+child started below the second column. The balancer now includes the
+child's extent and gives the columns 200px each. The empty parent stays
+at the end of the first column and the child starts in the second.
+
+Cases 094, 095, 096 and 099 now match their references in both browsers.
+In 099, the width of the positioned box used to include the column gap
+and the adjacent column. Its percentage now resolves against the width
+of a single fragment. Case 097 passes its reference only in Goose.
+Chromium differed from that reference by 3,400 pixels in the direct
+capture. All five files remain in the pinned selection.
+
+The [layout comparison](../test-engine-flex-columns.mjs) adds 288 cases
+with two to four columns, both text directions, two containing block
+heights, four child heights and optional size containment. On `6552e32`
+the grouped probe found 184 different rectangle lists. Separate pages
+also differed in pixels in exactly those 184 cases. All 288 now match
+in both modes. The full suite checks 3,828 layouts independently.
+
+```sh
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-positioned-geometry
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-positioned
+```
+
+A direct capture of 625 tests and their references before and after the
+change corrected 27 fragment lists and reduced the number of differing
+pixels by 104,600. No fragment lists lost a match. The other 96 files
+remain in the WPT run. During development, applying the width correction
+to nested column sets broke `overflow-clip-025.html` by 5,000 pixels.
+Sizing and placement now check the same enclosing column set. This
+restored the reference match, though the nested fragments themselves
+still differ from Chromium.
+
+All 51 layout suites passed, along with 366 feature checks on each host
+and 618 retained frames. The [screen selection](rendering-comparison.tsv)
+held at 2,768/2,808. CSS Break stayed at 70/70 and CSS Page at 177/180
+with the [same three differences](print-differences.tsv). The 19 print
+content checks passed and qpdf checked all 458 PDFs.
+
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
+Nested column sets can still move to a fresh outer column even when
+their first block would fit in the space left by a preceding sibling.
+
 ### Wrapped columns and height limits
 
 At [`6552e32`](https://github.com/mewhhaha/goose-surf/commit/6552e32), both
@@ -2163,9 +2219,9 @@ kept its 2,768/2,808 passes. CSS Break held at 70/70 and CSS Page at
 print content checks passed and qpdf checked all 458 PDFs.
 
 [#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
-Of 69 outstanding column files, the direct comparison could capture
+Of the 69 outstanding column files at `6552e32`, the direct comparison could capture
 56 with one static reference. Chromium matched 45 of those references
-exactly. Both browsers missed the other 11. The next group includes
+exactly. Both browsers missed the other 11. The next change addressed
 absolutely positioned children that extend beyond their containing
 block during column balancing. Nested sets also need to preserve the
 placement of clipped overflow when distributing their contents across
