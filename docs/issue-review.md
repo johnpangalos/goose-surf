@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#nested-column-spanners)
-still has 51 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#grid-rows-across-columns)
+still has 44 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2094,6 +2094,84 @@ for side in ('test', 'ref'):
           sum(bool(p['firstRoundedFragment']) for p in pairs), 'with fragment differences')
 PYCOUNT
 ```
+
+### Grid rows across columns
+
+At [`9b92efd`](https://github.com/mewhhaha/goose-surf/commit/9b92efd), both
+hosts passed **482/526** [column files](column-fragmentation.tsv) and
+**294/294** [flex files](flex-fragmentation.tsv). All 99 in both groups
+passed. Of the 721 distinct files, Goose passed **677** and Chromium
+159 passed **673**. Both passed 639. Goose alone passed 38, Chromium
+alone passed 34 and both missed 10.
+
+In `grid-item-009.html`, two 70px blocks share a grid row in 100px
+columns. The second block must start in the next column. That leaves
+30px in the first column and turns the row's 140px into 170px. The
+next grid line moves by 30px, along with an absolutely positioned item
+aligned to that line. If the whole row moves, there is no internal gap
+to add to its height.
+
+Goose can now make that distinction for an auto-sized track with one
+item. The layout pass measures line or child breaks before placing
+positioned descendants. It leaves spanning items, multiple items in a
+row and linked rows to the existing column layout pass. This preserves
+the earlier breaks in `row-early-breaks-001.html` and `-002.html`.
+
+The [direct comparison](../test-engine-grid-area.mjs) varies the first
+row's height and two child heights, uses both inline and block content
+and checks both text directions. It compares all element fragments
+and every viewport pixel, including a positioned sibling on the
+following grid line.
+
+| Direct check against Chromium 159 | `462f41d` | `9b92efd` |
+| --- | ---: | ---: |
+| Exact fragment lists | 12/60 | 60/60 |
+| Exact screenshots | 12/60 | 60/60 |
+| Differing pixels | 262,000 | 0 |
+
+```sh
+node test-engine-grid-area.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+All five remaining files directly under `/css/css-break/grid/`
+now pass. They cover block breaks (009), line breaks (030 and 031)
+and out-of-flow descendants (005 and 007).
+For those five pages all element rectangles match Chromium. Each
+direct screenshot still differs by 2,488 pixels. The [comparison
+tool](../tools/compare-layout.mjs) reports the inclusive bounds of
+all differing pixels. Here they occupy x=7–356 and y=18–33 in the
+instructions. The grids start at y=50 and match pixel for pixel.
+
+The two additional passes, `row-grid-lanes-oof-fragmentation-010.html`
+and `-011.html`,
+remain browser disagreements. Goose draws the expected solid green
+square. Chromium 159 misses both references, even with experimental
+features enabled. With that flag it passed 27/41 Grid Lanes files.
+It agrees with Goose on where the children break in both examples
+but its grid is 10px shorter in 010 and 30px shorter in 011.
+The main comparison keeps the default Chromium settings.
+
+```sh
+python3 - <<'PYTHON' > out/grid-lanes.json
+import csv, json
+with open('docs/column-fragmentation.tsv') as f:
+    rows = csv.DictReader(f, delimiter='\t')
+    print(json.dumps([r['path'] for r in rows if '/grid/grid-lanes/' in r['path']]))
+PYTHON
+TESTS=out/grid-lanes.json ONCE=1 WORKERS=4 TIMEOUT=31000 VERIFY_MANIFEST=1 \
+  node test/wpt-suite.mjs --list --chromium-experimental
+```
+
+Across the 625 static test and reference pairs, 18 additional boxes
+and 25 additional fragment lists matched Chromium exactly. No exact
+matches were lost. Differing pixels fell by 22,750 in total. The
+other 96 files count in WPT only.
+
+The [Node screen run](rendering-comparison.tsv) kept the same
+2,768/2,808 passes. Each host passed 366/366 browser feature checks.
+CSS Break passed 70/70 and CSS Page passed 177/180. All 19 print
+content checks passed across 458 PDFs with the same [three remaining
+differences](print-differences.tsv).
 
 ### Nested column spanners
 
