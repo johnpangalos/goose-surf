@@ -173,8 +173,11 @@ jobs:
           selected.extend('/web-animations/timing-model/animations/' + name + '.html' for name in (
               'finishing-an-animation', 'playing-an-animation',
               'seamlessly-updating-the-playback-rate-of-an-animation',
+              'pausing-an-animation', 'reversing-an-animation', 'canceling-an-animation',
+              'setting-the-playback-rate-of-an-animation',
+              'setting-the-current-time-of-an-animation', 'setting-the-start-time-of-an-animation',
           ))
-          assert len(set(selected)) == len(selected) == 144
+          assert len(set(selected)) == len(selected) == 150
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -216,6 +219,11 @@ jobs:
                               ('/css/css-values/typed_arithmetic.html', 41)):
               row = results[case]
               assert row['actual'] == 'PASS' and row['pass'] == count, (case, row)
+          timing_base = '/web-animations/timing-model/animations/'
+          for name, count in (('finishing-an-animation', 21), ('playing-an-animation', 13),
+                              ('seamlessly-updating-the-playback-rate-of-an-animation', 10)):
+              row = results[timing_base + name + '.html']
+              assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
           assert len(decor) == 15
           for case, row in sorted(decor.items()):
@@ -289,7 +297,7 @@ jobs:
           assert len(selection) == 8
           cases.extend(selection)
           timing = [p for p in selected if p.startswith('/web-animations/')]
-          assert len(timing) == 3
+          assert len(timing) == 9
           cases.extend(timing)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
