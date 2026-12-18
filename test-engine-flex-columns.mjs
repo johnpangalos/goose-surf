@@ -180,6 +180,71 @@ for (const dir of ['ltr','rtl']) for (const height of [20,30,40]) {
   cases.push([['overflow',dir,height].join(' '),build(css+'section{height:60px}div{border:3px solid teal}',
     `<div><article style="height:${100+height}px"></article></div>`)]);
 }
+// Positive margins can span more than one fragment. Check the positions
+// of the other items and the sibling following the flex container.
+for (const flow of ['row','row-reverse']) for (const dir of ['ltr','rtl']) {
+  const css = `main{direction:${dir};width:240px;column-gap:0;columns:6}
+    section{flex-direction:${flow};position:relative}div{width:20px}`;
+  for (const mt of [40,80,120,160,210]) for (const lead of [0,30]) {
+    const pair = `<div style="height:120px;margin-top:${mt}px"></div><div style="height:80px;margin-top:30px"></div>`;
+    const before = lead?'<article style="height:30px"></article>':'';
+    for (const forced of [false,true]) {
+      const rule=forced?'div+div{break-before:column}':'';
+      cases.push([[forced?'row-forced':'row-margin',flow,dir,mt,lead].join(' '),build(css+rule,pair,'',before)]);
+    }
+  }
+}
+for (const flow of ['wrap','wrap-reverse']) for (const dir of ['ltr','rtl']) {
+  const css = `main{direction:${dir}}section{flex-flow:column ${flow};height:40px}div{width:40px}`;
+  const item=(h,style='')=>`<div style="height:${h}px;${style}"></div>`;
+  for (const pos of [0,1]) for (const edge of ['avoid','column']) {
+    const a=pos?'':'break-after:'+edge;
+    const b=pos?'break-after:'+edge:'';
+    const body=item(20)+item(20,a)+item(40,b);
+    const before=edge==='avoid'?'<article style="height:40px"></article>':'';
+    cases.push([['end-'+edge,flow,dir,pos].join(' '),build(css,body,'',before,'<aside style="height:40px"></aside>')]);
+  }
+  for (const mt of [0,20,80,120]) {
+    const pack=item(40)+item(40,'margin-top:80px;break-before:column')+item(160);
+    const body=pack+item(80,`break-before:column;margin-top:${mt}px`)+item(80);
+    cases.push([['parallel',flow,dir,mt].join(' '),build(css+'section{height:320px}',body)]);
+  }
+}
+// Both block insets use the full size across the fragmented flexbox.
+for (const mode of ['vertical-rl','vertical-lr']) for (const dir of ['ltr','rtl']) {
+  for (const flow of ['row','column','column wrap']) {
+    const css = `main{writing-mode:${mode};direction:${dir};width:80px;height:200px;columns:4;column-gap:0}
+      section{position:relative;flex-flow:${flow};block-size:320px}
+      div{width:auto;inline-size:25px;block-size:${flow==='row'?320:160}px}
+      article{position:absolute;background:orange;inline-size:12px;block-size:125px}`;
+    const content='<div></div>'.repeat(flow==='column wrap'?4:2);
+    for (const edge of ['start','end']) for (const inset of [0,35,90]) {
+      const mark=`<article style="inset-block-${edge}:${inset}px;inset-inline-start:8px"></article>`;
+      cases.push([['vertical',mode,dir,flow,edge,inset].join(' '),build(css,content+mark)]);
+    }
+  }
+}
+// A single specified axis leaves the other one to static alignment.
+for (const mode of ['vertical-rl','vertical-lr']) for (const dir of ['ltr','rtl']) {
+  for (const flow of ['row','column']) for (const align of ['flex-start','center','flex-end']) {
+    const css = `main{writing-mode:${mode};direction:${dir};width:80px;height:200px;columns:4;column-gap:0}
+      section{position:relative;flex-flow:${flow};block-size:320px;justify-content:${align};align-items:${align}}
+      div{width:auto;inline-size:25px;block-size:${flow==='row'?320:160}px}
+      article{position:absolute;background:orange;inline-size:12px;block-size:120px}`;
+    for (const edge of ['inline','block']) {
+      const mark=`<article style="inset-${edge}-start:8px"></article>`;
+      cases.push([['auto-'+edge,mode,dir,flow,align].join(' '),build(css,'<div></div>'.repeat(2)+mark)]);
+    }
+  }
+}
+for (const dir of ['ltr','rtl']) for (const top of [0,60,120]) for (const lead of [0,80]) {
+  const css = `main{direction:${dir}}section{position:relative;flex-flow:column;height:320px}
+    article{position:absolute;top:${top}px;width:25px;height:120px;background:orange}`;
+  for (const prev of [0,80,100]) {
+    const body=blocks(lead)+'<div>'+blocks(prev)+'<article></article>'+blocks(120)+'</div>';
+    cases.push([['nested-offset',dir,top,lead,prev].join(' '),build(css,body)]);
+  }
+}
 const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');

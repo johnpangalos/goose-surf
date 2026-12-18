@@ -647,6 +647,7 @@ struct BoxExt {
     cr: i32 = 0, cr_n: i32 = 0,       // its columns, on es.col_runs
     copies: i32 = 0, copies_n: i32 = 0, // repeated table section offsets in slices
     column_tail: bool = false, parallel_columns: bool = false, // aligned cells with independent column overflow
+    flex_before: bool = false, flex_after: bool = false, // item break at an outer flex edge
     col_skip: f32 = 0.0,         // deferred float occupying continuation fragments
     col_end: f32 = 0.0,          // last visible content beyond the box in column layout
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position

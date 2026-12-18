@@ -1231,8 +1231,12 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if p.kind != BX_GRID && p.kind != BX_FLEX { if col && static_rtl(es, c) { return at, 0.0, 1.0; } return at, 0.0, 0.0; }
     var size = p.h - vedge(es, b);
     if col { size = p.w - hedge(es, b); }
-    if p.kind == BX_FLEX && lb_sl_n(es, p) > 1 && !p.vertical_stack {
-        size = if col { es.slices[lb_sl(es, p)].w - hedge(es, b) } else { column_block_extent(es, p) - vedge(es, b) };
+    if p.kind == BX_FLEX && lb_sl_n(es, p) > 1 {
+        // Align in the continuous flex container. Only the block axis
+        // accumulates extent across fragments.
+        let first = es.slices[lb_sl(es, p)];
+        if col { size = (if p.vertical_stack { column_block_extent(es, p) } else { first.w }) - hedge(es, b); }
+        else { size = (if p.vertical_stack { first.h } else { column_block_extent(es, p) }) - vedge(es, b); }
     }
     let vertical = writing_axis(s_kw(es, p.st, X_WRITING_MODE)) != 0;
     let block_axis = col == vertical;
@@ -1991,8 +1995,9 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
                 ch = max(0.0, ch - p.h + (if p.vertical_stack { first.h } else { first.all }));
                 if flex_span {
                     // The padding box includes space left by a break
-                    // inside an item. Resolve bottom against that size.
-                    ch = max(0.0, ch + column_block_extent(es, p) - first.all);
+                    // inside an item. Resolve block-end against that size.
+                    if p.vertical_stack { cw = max(0.0, cw + column_block_extent(es, p) - first.all); }
+                    else { ch = max(0.0, ch + column_block_extent(es, p) - first.all); }
                 }
             }
             // The caption is outside the scrolling content and resolves its
@@ -2066,11 +2071,18 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     } else if flex_span {
         let q = es.boxes[split];
         let first = es.slices[lb_sl(es, q)];
-        // For nested children the static inline position already
-        // includes the item's column offset from cut_move.
-        if own.parent == split || !s_auto(es, st, X_LEFT) || !s_auto(es, st, X_RIGHT) { nx += first.x; }
-        ny += first.y;
-        if ny < columns.edge && columns.first > 0 {
+        // A static grandchild's inline coordinate already includes
+        // the containing block's origin. In vertical-rl, explicit
+        // insets use the full block extent from the right edge.
+        if columns.vertical {
+            if own.parent == split || !s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM) { ny += first.y; }
+            nx += first.x;
+            if columns.back && (!s_auto(es, st, X_LEFT) || !s_auto(es, st, X_RIGHT)) { nx += first.w - column_block_extent(es, q); }
+        } else {
+            if own.parent == split || !s_auto(es, st, X_LEFT) || !s_auto(es, st, X_RIGHT) { nx += first.x; }
+            ny += first.y;
+        }
+        if !columns.vertical && ny < columns.edge && columns.first > 0 {
             let previous = min(columns.first as f64, ceil((columns.edge - ny) / columns.depth)) as! i64;
             nx -= (previous as f64) * columns.pitch;
             ny += (previous as f64) * columns.depth;
@@ -2572,7 +2584,9 @@ fn inline_column_span(es: const Es&, q: const LBox&, first: i64, last: i64) -> I
 }
 fn column_block_extent(es: const Es&, q: const LBox&) -> f64 {
     var used = 0.0;
-    for i in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) { used += es.slices[i].h; }
+    for i in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+        used += if q.vertical_stack { es.slices[i].w } else { es.slices[i].h };
+    }
     return used;
 }
 // A positioned flex child uses the continuous alignment area. A
@@ -2581,19 +2595,19 @@ fn column_block_extent(es: const Es&, q: const LBox&) -> f64 {
 fn flex_column_root(es: Es&, c: i64, cb: i64) -> i64 {
     let q = es.boxes[cb];
     let child = es.boxes[c];
-    if q.anon || q.st < 0 || lb_sl_n(es, q) < 2 || s_kw(es, q.st, X_POSITION) == W_STATIC || q.vertical_stack ||
+    if q.anon || q.st < 0 || lb_sl_n(es, q) < 2 || s_kw(es, q.st, X_POSITION) == W_STATIC ||
         child.out != 3 || child.first >= 0 || column_monolith(es, c) { return -1; }
     // A static flex item passes its positioned descendants up to
     // the flex container. Their block insets still span its slices.
-    if child.parent != cb && (q.kind != BX_FLEX || child.parent < 0 || es.boxes[child.parent].parent != cb ||
-        s_auto(es, child.st, X_TOP) && s_auto(es, child.st, X_BOTTOM)) { return -1; }
+    let auto_block = if q.vertical_stack { s_auto(es, child.st, X_LEFT) && s_auto(es, child.st, X_RIGHT) }
+        else { s_auto(es, child.st, X_TOP) && s_auto(es, child.st, X_BOTTOM) };
+    if child.parent != cb && (q.kind != BX_FLEX || child.parent < 0 ||
+        es.boxes[child.parent].parent != cb || auto_block) { return -1; }
     if q.kind != BX_FLEX && (q.kind != BX_BLOCK || q.parent < 0 ||
-        es.boxes[q.parent].kind != BX_FLEX || s_auto(es, child.st, X_TOP) && s_auto(es, child.st, X_BOTTOM)) {
-        return -1;
-    }
+        es.boxes[q.parent].kind != BX_FLEX || auto_block) { return -1; }
     var parent = q.parent;
     if q.kind == BX_BLOCK { parent = es.boxes[parent].parent; }
-    if parent < 0 || es.boxes[parent].vertical_stack || bx_cr_n(es, parent) != 1 { return -1; }
+    if parent < 0 || es.boxes[parent].vertical_stack != q.vertical_stack || bx_cr_n(es, parent) != 1 { return -1; }
     let root = es.boxes[parent];
     let run = es.col_runs[lb_cr(es, root)];
     if run.pitch == 0.0 || run.h <= 0.0 { return -1; }
@@ -2605,8 +2619,9 @@ fn flex_column_span(es: Es&, c: i64, cb: i64) -> InlineColumns {
     let q = es.boxes[cb];
     let root = es.boxes[parent];
     let run = es.col_runs[lb_cr(es, root)];
-    let start = q.ax + es.slices[lb_sl(es, q)].x;
-    let first = min(run.n - 1, max(0.0, floor((start - root.ax - run.x) / run.pitch + 0.0001)) as! i64);
+    let piece = es.slices[lb_sl(es, q)];
+    let start = if q.vertical_stack { q.ay + piece.y - root.ay } else { q.ax + piece.x - root.ax };
+    let first = min(run.n - 1, max(0.0, floor((start - run.x) / run.pitch + 0.0001)) as! i64);
     return inline_column_span(es, root, first, first + lb_sl_n(es, q) - 1);
 }
 fn slice_positioned(es: Es&, c: i64, run: InlineColumns, x: f64, y: f64) -> f64, f64 {

@@ -185,7 +185,9 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
     if x.ext >= 0 { es.b_ext[x.ext].col_end = 0.0; }
     let top = oy + x.y;
     let broken = !x.anon && es.styles[x.st].broken;
-    if broken && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") { es.cut_next = true; }
+    let before = broken && !(fixed && x.ext >= 0 && es.b_ext[x.ext].flex_before);
+    let after = broken && !(fixed && x.ext >= 0 && es.b_ext[x.ext].flex_after);
+    if before && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") { es.cut_next = true; }
     let m = es.cut_units.len;
     if !positioned && !may_cut(es, c) {
         cut_unit(es, top, top + x.h, false);
@@ -319,14 +321,43 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
         }
     }
     if es.cut_units.len > m {
+        if fixed && x.kind == BX_FLEX && may_cut(es, c) { flex_column_edges(es, c, top); }
         if broken && column_avoid(es, x.st, "break-before", "-webkit-column-break-before") { es.cut_units[m].avoid_before = true; }
-        if broken && column_avoid(es, x.st, "break-after", "-webkit-column-break-after") { es.cut_units[es.cut_units.len - 1].avoid_after = true; }
+        if after && column_avoid(es, x.st, "break-after", "-webkit-column-break-after") { es.cut_units[es.cut_units.len - 1].avoid_after = true; }
     }
     if fixed && x.kind == BX_ROW && es.cut_units.len > m { es.cut_units[m].row_start = true; }
     if fixed && x.kind == BX_TABLE && es.cut_units.len > m && may_cut(es, c) {
         es.cut_units[m].table = c as i32;
     }
-    if broken && says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after") { es.cut_next = true; }
+    if after && says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after") { es.cut_next = true; }
+}
+// Keep outer breaks off the internal boundaries between parallel
+// items. A break at the start has no height and cannot fill row gaps.
+fn flex_column_edges(es: Es&, b: i64, top: f64) {
+    let row = flex_is_row(es, b);
+    var before = false;
+    var avoid = false;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        c = x.next;
+        if x.out != 0 { continue; }
+        // A flex item's margin does not collapse. If it spans a
+        // column edge, consume its remainder in the next column.
+        if row && lb_mt(es, x) > 0.0 {
+            es.cut_units.push(ColUnit { y0: top + x.y - lb_mt(es, x), y1: top + x.y, soft: true, forced: false });
+        }
+        if x.ext < 0 { continue; }
+        if es.b_ext[x.ext].flex_before && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") {
+            before = true;
+        }
+        if es.b_ext[x.ext].flex_after {
+            if says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after") { es.cut_next = true; }
+            if column_avoid(es, x.st, "break-after", "-webkit-column-break-after") { avoid = true; }
+        }
+    }
+    if before { es.cut_units.push(ColUnit { y0: top, y1: top, soft: true, forced: true }); }
+    if avoid { es.cut_units[es.cut_units.len - 1].avoid_after = true; }
 }
 // A multicolumn container trims each column. A nested block with
 // its own trim consumes that side at the original block edge unless
@@ -477,6 +508,11 @@ fn flex_stack_cuts(es: Es&, b: i64, height: f64) -> f64 {
             if unit < es.cut_units.len && es.cut_units[unit].forced && lb_mt(es, x) != 0.0 {
                 es.cut_units[unit].y0 = x.y - lb_mt(es, x);
                 es.flex_stacks[at].forced = true;
+                // A leading positive margin puts the border past the
+                // start. Honor the forced break before consuming it.
+                if at == start && x.y > 0.0 && es.cut_units[unit].y0 == 0.0 {
+                    es.cuts.push(ColCut { at: 0.0, start: 0.0 });
+                }
             }
             end = max(end, x.y + x.h);
             at += 1;
@@ -1591,6 +1627,16 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         // The block inset or flex alignment chooses the column in
         // place_abs. Keep the inline static coordinate local until then.
         if x.parent >= 0 && flex_column_root(es, c, x.parent) >= 0 { return; }
+        // An explicit block inset on a grandchild chooses the column.
+        // Remove the static item's translation before applying it.
+        if x.parent >= 0 {
+            let item = es.boxes[x.parent];
+            if item.parent >= 0 && item.st >= 0 && !item.anon && s_kw(es, item.st, X_POSITION) == W_STATIC &&
+                flex_column_root(es, c, item.parent) >= 0 {
+                bx_set_sux(es, c, ox + lb_sux(es, x) - nx);
+                return;
+            }
+        }
         let xsux = lb_sux(es, x);
         let xsuy = lb_suy(es, x);
         let anchor = oy + xsuy;

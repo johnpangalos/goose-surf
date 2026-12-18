@@ -6717,6 +6717,21 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         cpos += lc + xgap + cstep;
         ln += 1;
     }
+    // A row shares break-before and break-after across its items.
+    // The last item of each parallel column can also force a break
+    // after the container. Keep those edges in visual order.
+    if es.col_deep > 0 {
+        for i in mark..end {
+            let item = es.fx[i];
+            let x = es.boxes[item.box];
+            if x.anon || !es.styles[x.st].broken { continue; }
+            let ext = bx_ext_at(es, item.box);
+            es.b_ext[ext].flex_before = row && item.line == (if wrap_rev { lines - 1 } else { 0 });
+            es.b_ext[ext].flex_after = if row { item.line == (if wrap_rev { 0 } else { lines - 1 }) }
+                else if rev { i == mark || es.fx[i - 1].line != item.line }
+                else { i + 1 == end || es.fx[i + 1].line != item.line };
+        }
+    }
     // Record the final line assignment before discarding the flex
     // measurements. Re-layout replaces an earlier measurement.
     if b == es.lane_root { es.flex_stacks.resize(es.stack_base); }
