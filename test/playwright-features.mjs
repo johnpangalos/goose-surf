@@ -13019,6 +13019,36 @@ T.messageEventPorts = async ({page}) => {
   }), [true, true, true, true, 'ok']);
 };
 
+
+T.xmlGeneratedPrefixes = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => {
+    const parser = new DOMParser(), serializer = new XMLSerializer();
+    const xmlns = 'http://www.w3.org/2000/xmlns/';
+    function check(markup, add) {
+      const doc = parser.parseFromString(markup, 'application/xml');
+      add(doc, doc.documentElement);
+      const output = serializer.serializeToString(doc);
+      const copy = parser.parseFromString(output, 'application/xml');
+      const root = copy.documentElement;
+      return [root.localName, root.lookupNamespaceURI('ns1'),
+        (root.firstElementChild || root).getAttributeNS('urn:new', 'val')];
+    }
+    const local = check('<root xmlns:ns1="urn:old"/>', (doc, root) =>
+      root.setAttributeNS('urn:new', 'ns1:val', 'local'));
+    const inherited = check('<root xmlns:ns1="urn:old"><child/></root>', (doc, root) =>
+      root.firstElementChild.setAttributeNS('urn:new', 'ns1:val', 'inherited'));
+    const doc = parser.parseFromString('<root/>', 'application/xml');
+    const child = doc.createElementNS('urn:new', 'p:item');
+    child.setAttributeNS(xmlns, 'xmlns:p', 'urn:other');
+    child.setAttributeNS(xmlns, 'xmlns:ns1', 'urn:old');
+    doc.documentElement.append(child);
+    const copy = parser.parseFromString(serializer.serializeToString(doc), 'application/xml');
+    const item = copy.documentElement.firstElementChild;
+    return [local, inherited, [item?.localName, item?.namespaceURI, item?.lookupNamespaceURI('ns1')]];
+  }), [['root', 'urn:old', 'local'], ['root', 'urn:old', 'inherited'], ['item', 'urn:new', 'urn:old']]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,
