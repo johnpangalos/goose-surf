@@ -314,6 +314,23 @@ for (const dir of ['ltr','rtl']) for (const n of [2,3]) for (const lead of [0,30
     cases.push([['size',dir,n,lead,size].join(' '),build(css,box(6)+box(size-6),'column-fill:auto',box(lead),box(8))]);
   }
 }
-const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
+// A child can keep fragmenting after its shrinking flex item ends.
+// With no height limit, check both the overflow and the position of
+// the sibling following the flexbox in sequential columns.
+for (const dir of ['ltr','rtl']) for (const h of [40,60,80]) for (const border of [0,5]) {
+  const css=`main{direction:${dir}}section{flex-flow:column;height:${h-border*2}px;border:${border}px solid #212}section>div{flex:1;min-height:0;border:${border}px solid teal;width:auto}div div{border:${border}px solid orange;width:auto}`;
+  for (const size of [80,120,190]) {
+    const body=`<div><div style="height:${size-border*2}px"></div></div>`;
+    cases.push([['shrink',dir,h,border,size].join(' '),build(css,body)]);
+  }
+}
+for (const dir of ['ltr','rtl']) for(const flow of ['row','column']) for(const limit of [20,40,60]) {
+  const css=`main{height:auto;direction:${dir}}section{flex-flow:${flow}}section>div{max-height:${limit}px}`;
+  for (const tail of [0,20,60]) {
+    const body='<div>'+blocks(limit,60)+'</div>';
+    cases.push([['auto',dir,flow,limit,tail].join(' '),build(css,body,'','',blocks(tail))]);
+  }
+}
+const expression = `[...document.querySelectorAll('main,article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');

@@ -144,12 +144,14 @@ fn may_cut(es: Es&, c: i64) -> bool {
     // A definite column with a definite basis and explicit minimum
     // can shrink this item below its content. Its overflowing children
     // must not move the following flex items to a later column.
+    // Only keep indivisible content together. Ordinary blocks can
+    // continue independently even after the flex item ends.
     if item && !x.anon && !x.ifc && !flex_is_row(es, x.parent) && !s_auto(es, es.boxes[x.parent].st, X_HEIGHT) &&
         !s_auto(es, x.st, X_FLEX_BASIS) && !s_auto(es, x.st, X_MIN_HEIGHT) {
         var child = x.first;
         while child >= 0 {
             let inner = es.boxes[child];
-            if inner.out == 0 && inner.y + inner.h > x.h + 0.01 { return false; }
+            if inner.out == 0 && inner.y + inner.h > x.h + 0.01 && column_monolith(es, child) { return false; }
             child = inner.next;
         }
     }
@@ -2213,6 +2215,15 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     var last_line = -1.0;
     var y = 0.0;       // how far down the columns are
     var s0 = py;       // what is laid out so far of the contents in one
+    // With no column height limit, sequential fill has no soft
+    // break pressure. Forced breaks still need a common row height.
+    var unbounded = full && ch < 0.0 && es.col_deep == 0 &&
+        !es.paginating && s_auto(es, st, X_MAX_HEIGHT);
+    if unbounded {
+        let limit, _kind = kept_of(es, st, "column-height", "column-height", "column-height", false);
+        if limit >= 0 && !str_eq_ascii(es, limit, "auto") { unbounded = false; }
+    }
+    var extra = 0.0;
     var c = es.boxes[b].first;
     loop {
         // up to what goes across all of them
@@ -2227,8 +2238,26 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         while c >= 0 && !spans_columns(es, c) {
             if minimum < 0.0 {
                 let mark = es.cut_units.len;
+                if extra > 0.0 { es.boxes[c].y += extra; }
                 cut_box(es, c, 0.0, full && ch >= 0.0);
                 let x = es.boxes[c];
+                // A final auto-sized item in a column flexbox can
+                // continue through the rest of its in-flow content.
+                // The following sibling starts below the continuation.
+                if unbounded && x.kind == BX_FLEX && x.out == 0 && !flex_is_row(es, c) &&
+                        !x.anon && s_auto(es, x.st, X_HEIGHT) && x.last >= 0 {
+                    let item = es.boxes[x.last];
+                    if !item.anon && item.out == 0 && s_auto(es, item.st, X_HEIGHT) &&
+                            s_auto(es, item.st, X_FLEX_BASIS) && !s_auto(es, item.st, X_MAX_HEIGHT) &&
+                            !clips_content(es, x.last) && es.cut_units.len > mark {
+                        let depth = es.cut_units[es.cut_units.len - 1].y1 - x.y;
+                        let growth = max(0.0, clamp_h(es, c, depth, -1.0) - x.h);
+                        es.boxes[x.last].h += growth;
+                        es.boxes[c].h += growth;
+                        extra += growth;
+                        tall += growth;
+                    }
+                }
                 if ch < 0.0 && x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT) {
                     balance_min = max(balance_min, balance_flex_min(es, mark, n, x));
                 }
@@ -2238,6 +2267,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         }
         // Include visible in-flow overflow even without a following
         // spanner. Clipped content was bounded at its clipping ancestor.
+        var forced_break = false;
         var s1 = if c >= 0 { s0 } else { py + tall };
         // Spanners separate column rows. Only the outer rows touch
         // the multicol's trimmed edges. Descendant clone requests
@@ -2246,6 +2276,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             if from != es.boxes[b].first && es.cut_units[i].column_top { es.cut_units[i].trim_start = 0.0; }
             if c >= 0 && es.cut_units[i].column_bottom { es.cut_units[i].trim_end = 0.0; }
             s1 = max(s1, es.cut_units[i].y1);
+            if es.cut_units[i].forced { forced_break = true; }
         }
         if c >= 0 {
             // margins don't join across it
@@ -2256,12 +2287,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             let room = if ch >= 0.0 { max(0.0, ch - y) } else { -1.0 };
             join_column_runs(es, um, room);
             let cm = es.cuts.len;
-            // A standalone paragraph with sequential fill and auto
-            // height has no soft break pressure. Nested column sets
-            // and block children can impose other breaks and limits.
-            let unbounded_lines = es.boxes[b].ifc && es.col_deep == 0 &&
-                !es.paginating && s_auto(es, st, X_MAX_HEIGHT);
-            if full && (room >= 0.0 || unbounded_lines) {
+            if full && (room >= 0.0 || unbounded && !forced_break) {
                 h = if room >= 0.0 { room } else { s1 - s0 };
                 let _s = cut_at(es, um, s0, s1, h);
             }
