@@ -2093,6 +2093,67 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Fixed flex heights and balanced columns
+
+At [`5910335`](https://github.com/mewhhaha/goose-surf/commit/5910335), both
+hosts passed **628/721** distinct fragmentation files on the first
+attempt. All 624 previous passes held. [Flex fragmentation](flex-fragmentation.tsv)
+rose from 271 to **275/294**. Across the two selections, 596 files
+passed in both browsers, 32 only in Goose and 77 only in Chromium 159.
+The other 16 failed in both. The 19 remaining flex failures all
+passed in Chromium.
+
+Two fixes account for four gains in [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+
+* In single-line column tests 037 and 038, a forced break after 50 px
+  of content added 50 px to a 100 px item. Now the child moves to the
+  next column within the item's existing height. The next sibling
+  starts 10 px down that column. A break after the last child in a
+  fragment can also move that sibling.
+* In single-line column 032 and multi-line row 031, a positioned
+  sibling followed overflowing content into the next column. It now
+  follows the flexbox's own border. Column balancing also counts
+  distributed space before a forced break. Measuring the parent
+  exposed the missing space in 32 layouts where every child's
+  rectangle already matched Chromium but the pixels differed.
+
+Of 304 new [direct layouts](../test-engine-flex-columns.mjs), 30 matched
+before the change. All **1,050/1,050** now match Chromium on rectangles
+and every viewport RGB pixel. The new cases cover 128 nested breaks,
+48 positive margins and 128 balanced layouts with varying overflow.
+The four [fractional spacing differences](#distributed-spacing-at-column-breaks)
+remain separate.
+
+Across the 291 WPT test and reference pairs captured directly,
+13 bounding boxes and 13 fragment lists gained exact matches. Neither
+metric lost a match. Three files outside the capture are included
+in the WPT counts.
+
+Both hosts passed all 366 browser feature checks. The Node screen run
+passed **2,768/2,808**. The increase of one came from the
+[font cache case](../ROADMAP.md#canvas-text-and-the-font-cache).
+The print results and the [three differences](print-differences.tsv)
+were unchanged. Goose passed 15 exact print comparisons, one expected
+difference, 70/70 CSS Break files, 177/180 CSS Page files and 19/19
+content checks. All 458 PDFs passed structural checks.
+
+Four of the remaining 19 flex failures show the same early difference.
+In multi-line column 035 and multi-line row 039, 040 and 059, Goose
+moves the inner columns to a fresh outer column. Chromium uses the
+50 px left in the current one. A focused experiment can pass that
+remaining space into the inner layout. Even if it fixes the start in
+all four files, later rows may still differ. A broader solution would
+record how far each inner column got before the outer break. That
+could also handle unequal column heights, with more state to carry
+between layout and painting.
+
+The [layout runner](../tools/run-layout.py) used the previous run's
+timings to start long suites first. All 51 suites passed in 115.4 s
+with four workers. Replaying this run's measured suite durations
+in alphabetical order gives an estimated 140.7 s. The estimated
+25.3 s saving assumes each suite takes the same time in either order.
+All 618 retained animation frames also passed.
+
 ### Negative margins at forced column breaks
 
 At [`a20bb12`](https://github.com/mewhhaha/goose-surf/commit/a20bb12)
@@ -2354,8 +2415,10 @@ three skipped by the geometry tool remain included in the WPT run.
 With the [pinned dependencies](../ROADMAP.md#animation-checks), use the
 following commands to run the layout suites, repeat the flex selection
 and compare a capture against one saved before the change. The parallel
-runner keeps a separate log per suite under `out/`. Use `--workers 1`
-to run them in sequence.
+runner keeps a separate log per suite under `out/`. After a successful
+run it saves local durations in `out/layout-times.json` so slower suites
+can start first next time. It discovers all suites on each run.
+Use `--workers 1` to run them in sequence.
 
 ```sh
 python3 tools/run-layout.py --workers 4
