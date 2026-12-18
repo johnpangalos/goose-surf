@@ -3,6 +3,9 @@ import ks_layout;
 
 const GK_PX: i64 = 0; const GK_FR: i64 = 1; const GK_AUTO: i64 = 2; const GK_MIN: i64 = 3; const GK_MAX: i64 = 4;
 const GT_INF: f64 = 1.0e9;      // a growth limit yet unknown
+// Bound an explicitly repeated track list as a whole. Line numbers
+// already support the interval from -10000 through 10000.
+const GRID_TRACK_LIMIT: i64 = 10000;
 const GRID_ANY: i64 = -100000;  // a place yet unknown
 
 // ------------------------------------------------------------------- tracks
@@ -59,7 +62,7 @@ fn sub_line_repeats(es: Es&, first: i64, end: i64, lines: i64, fs: f64) -> i64 {
             if item.t == VT_IDENT { step = count; }
             else {
                 let v = if item.t == VT_NUM { item.a } else { css_calc_tok(es, item, fs, 0.0) };
-                if v == v { rest -= count * (floor(min(1000.0, max(1.0, v)) + 0.5) as! i64); }
+                if v == v { rest -= count * (floor(min(GRID_TRACK_LIMIT as f64, max(1.0, v)) + 0.5) as! i64); }
             }
         }
         es.vt.resize(mark);
@@ -70,10 +73,11 @@ fn sub_line_repeats(es: Es&, first: i64, end: i64, lines: i64, fs: f64) -> i64 {
 // Append the tracks in es.units[lo..hi] to es.gt, an automatic repetition
 // `autos` times; and, when es.gn_at says where the tracks start, the lines'
 // names to es.gn.
-recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i64) {
+recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i64, stop: i64 = -1) {
     let mark = es.vt.len;
     css_tokens(es, lo, hi);
     let end = es.vt.len;
+    let limit = if stop < 0 { es.gt.len + GRID_TRACK_LIMIT } else { stop };
     var i = mark;
     while i < end {
         let t = es.vt[i];
@@ -97,6 +101,7 @@ recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i
             continue;
         }
         if t.t == VT_IDENT && (str_eq_ascii(es, t.s, "subgrid") || str_eq_ascii(es, t.s, "masonry")) { es.gn_sub = 0; continue; }
+        if es.gt.len >= limit { break; }
         if t.t == VT_FUNC && str_eq_ascii(es, t.s, "repeat") {
             let m2 = es.vt.len;
             css_tokens(es, t.lo, t.hi);
@@ -109,10 +114,10 @@ recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i
             var fit = false;
             if es.vt.len > m2 {
                 let c = es.vt[m2];
-                if c.t == VT_NUM { n = min(1000.0, max(0.0, c.a)) as! i64; }
+                if c.t == VT_NUM { n = min(GRID_TRACK_LIMIT as f64, max(0.0, c.a)) as! i64; }
                 else if c.t == VT_FUNC && css_is_math(es, c.s) {
                     let count = css_calc_tok(es, c, fs, 0.0);
-                    if count == count { n = floor(min(1000.0, max(1.0, count)) + 0.5) as! i64; }
+                    if count == count { n = floor(min(GRID_TRACK_LIMIT as f64, max(1.0, count)) + 0.5) as! i64; }
                 }
                 else if c.t == VT_IDENT {
                     n = if es.gn_sub >= 0 { sub_line_repeats(es, mark, end, autos, fs) } else { autos };
@@ -120,9 +125,31 @@ recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i
                 }
             }
             es.vt.resize(m2);
-            n = min(max(n, 0), 1000);
+            n = min(max(n, 0), GRID_TRACK_LIMIT);
+            if n == 0 { continue; }
             let g0 = es.gt.len;
-            for r in n { if es.gt.len - g0 < 3000 { track_list(es, start, t.hi, fs, avail, 0); } }
+            let name0 = es.gn.len;
+            let line0 = es.gn_sub;
+            // Parse the pattern once. Each copy has identical breadths
+            // and names translated by the number of intervening tracks.
+            track_list(es, start, t.hi, fs, avail, 0, limit);
+            let count = es.gt.len - g0;
+            let lines = if line0 >= 0 { es.gn_sub - line0 } else { count };
+            let name1 = es.gn.len;
+            for r in 1..n {
+                if es.gt.len >= limit || es.gn_sub >= GRID_TRACK_LIMIT { break; }
+                for j in g0..g0 + count {
+                    if es.gt.len >= limit { break; }
+                    let copy = es.gt[j];
+                    es.gt.push(copy);
+                }
+                for j in name0..name1 {
+                    var copy = es.gn[j];
+                    copy.line += r * lines;
+                    es.gn.push(copy);
+                }
+                if line0 >= 0 { es.gn_sub += lines; }
+            }
             if fit { for j in g0..es.gt.len { es.gt[j].afit = true; } }
             continue;
         }
@@ -188,7 +215,7 @@ fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f
     let q = (room + gap - rest - gap * (nrest as f64)) / (each + gap * (neach as f64));
     var n: i64 = 0;
     if fill { n = -floor(-(q - 0.0001)) as! i64; } else { n = floor(q + 0.0001) as! i64; }
-    return min(max(n, 1), 1000);
+    return min(max(n, 1), GRID_TRACK_LIMIT);
 }
 // Grid track lists keep their tokens until layout. Resolve font-relative
 // lengths in the grid's style, even after measuring a descendant.
@@ -1269,7 +1296,8 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, c
         var mn = lo;
         if !x.anon {
             let v = sv(es, x.st, pw);
-            let sized = (v.k == CV_LEN && v.b == 0.0) || v.k == CV_KW && v.s != W_AUTO;
+            // Stretch depends on the containing block just like a percentage.
+            let sized = (v.k == CV_LEN && v.b == 0.0) || v.k == CV_KW && v.s != W_AUTO && v.s != W_STRETCH;
             if !sized {
                 var least = -1.0;
                 if rows { least = height_prop(es, b, pn, -1.0); } else { least = width_prop(es, b, pn, -1.0); }
@@ -2621,8 +2649,12 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 }
             }
         }
-        if again && ch < 0.0 {
-            room = max(total, mh);
+        // The second pass resolves percentages and flexible tracks
+        // against the used content height, including the maximum.
+        let mx = height_prop(es, b, X_MAX_HEIGHT, bx_lc(es, b));
+        if again {
+            let limited = if mx >= 0.0 { min(total, mx - vedge(es, b)) } else { total };
+            room = max(limited, mh);
             rgap = s_len(es, st, X_ROW_GAP, room);
             es.gt.resize(rt);
             grid_tracks(es, b, true, room, s.ar, s.orw, s.nr);
@@ -2633,7 +2665,6 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         else {
             if mh > total { track_size(es, rt, s.nr, gm, true, mh, rgap, grid_stretches(ac), 0); room = mh; }
             // lined up in no more than its greatest height
-            let mx = height_prop(es, b, X_MAX_HEIGHT, bx_lc(es, b));
             if room < 0.0 && mx >= 0.0 && mx - vedge(es, b) < total { room = max(0.0, mx - vedge(es, b)); }
             es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.fill_y && s.reverse_y, shift_y);
         }

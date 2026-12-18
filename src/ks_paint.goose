@@ -2414,6 +2414,11 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         return;
     }
     let q = es.boxes[d.box];
+    if q.ctl == CT_GENERATED && !is_hidden(es, q.st) {
+        set_clip(es, q.clip);
+        let _drew = draw_replaced_image(es, d.box);
+        return;
+    }
     if q.ctl == CT_MARK && q.kind == BX_REPL && !is_hidden(es, q.st) {
         set_clip(es, q.clip);
         let rtl = s_kw(es, q.st, X_DIRECTION) == W_RTL;
@@ -2502,6 +2507,12 @@ fn object_offset(es: Es&, st: i64, fw: f64, fh: f64) -> f64, f64 {
 // Share foreground image painting with PDF output, including content: url().
 fn draw_replaced_image(es: Es&, b: i64) -> bool {
     let q = es.boxes[b];
+    if content_is_image(es, q.st) {
+        let pic = content_picture(es, q.st);
+        if pic.k == 1 { draw_image(es, b, pic.img); }
+        else if pic.k == 2 { draw_drawing(es, b, pic.node); }
+        return true;
+    }
     let shown = es.node_img.get(q.node);
     let drawing = es.node_svg.get(q.node);
     if shown {
@@ -2510,11 +2521,7 @@ fn draw_replaced_image(es: Es&, b: i64) -> bool {
     }
     else if drawing { draw_drawing(es, b, drawing); }
     else if es.nodes[q.node].ns == 1 { svg_box_draw(es, b); }
-    else if content_is_image(es, q.st) {
-        let pic = content_picture(es, q.st);
-        if pic.k == 1 { draw_image(es, b, pic.img); }
-        else if pic.k == 2 { draw_drawing(es, b, pic.node); }
-    } else { return false; }
+    else { return false; }
     return true;
 }
 // Position the selected region, then map back to the full source. The

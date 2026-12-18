@@ -40,6 +40,7 @@ const CT_SELECT: i64 = 5; const CT_AREA: i64 = 6; const CT_BUTTON: i64 = 7; cons
 const CT_RANGE: i64 = 9; const CT_OTHER: i64 = 10; const CT_FILE: i64 = 11; const CT_COLOR: i64 = 12; const CT_MARK: i64 = 13;
 const CT_PERMISSION: i64 = 14;
 const CT_ALT_INLINE: i64 = 15;
+const CT_GENERATED: i64 = 16;
 
 const IT_RUBY_CONT: i64 = 10;
 const IT_WORD: i64 = 1; const IT_SPACE: i64 = 2; const IT_ATOM: i64 = 3; const IT_OPEN: i64 = 4;
@@ -403,7 +404,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.gsz.clear();
     es.gabs.clear();
     es.try_values.clear();
-    es.pseudo_positions.clear();
+    es.pseudo_boxes.clear();
     es.try_pending.clear();
     es.cur_tf = -1;
     es.fl_mark = 0;
@@ -746,8 +747,16 @@ fn build_pseudo(es: Es&, n: i64, pb: i64, st: i64, which: i64 = 0) {
     let text = css_content(es, st, n);
     let b = box_new(es, pb, n, st, BX_INLINE);
     box_kind(es, b, st, d);
+    es.pseudo_boxes.insert(st, b);
     if list_display(d) { list_marker(es, n, b, st, which); }
-    if text >= 0 { text_box(es, b, -1, st, text); }
+    if content_is_image(es, st) {
+        // A pseudo-element contains the image as an inline replaced
+        // child. Its own box still provides the line and its baseline.
+        let img = box_new(es, b, n, st, BX_REPL);
+        es.boxes[img].ctl = CT_GENERATED as u8;
+        es.boxes[img].inl = true;
+        es.boxes[img].anon = true;
+    } else if text >= 0 { text_box(es, b, -1, st, text); }
     box_fixup(es, b);
     es.cnts.resize(es.cnt_mark);
     es.cnt_mark = mark;
@@ -2075,6 +2084,10 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     let n = x.node;
     let fs = s_fs(es, x.st);
+    if x.ctl == CT_GENERATED {
+        let pic = content_picture(es, x.st);
+        return pic.w, pic.h;
+    }
     if x.ctl == CT_MARK {
         if lb_mkind(es, x) == MARK_FALLBACK { let side = 16.0 * st_zoom(es, x.st); return side, side; }
         if lb_mkind(es, x) == MARK_IMAGE {
@@ -2307,7 +2320,7 @@ fn preferred_ratio(es: Es&, b: i64) -> f64, bool {
 }
 fn physical_ratio(es: Es&, b: i64) -> f64, bool {
     let st = es.boxes[b].st;
-    if es.boxes[b].ctl == CT_MARK || es.boxes[b].ctl == CT_ALT_INLINE { return 0.0, false; }
+    if es.boxes[b].ctl == CT_GENERATED || es.boxes[b].ctl == CT_MARK || es.boxes[b].ctl == CT_ALT_INLINE { return 0.0, false; }
     // Internal table cells take their dimensions from their tracks.
     // Form controls keep their own sizing even with table-cell display.
     if is_cell(es, b) && es.boxes[b].kind != BX_REPL && !is_el(es, es.boxes[b].node, A_BUTTON) { return 0.0, false; }
@@ -2356,6 +2369,9 @@ fn natural_ratio(es: Es&, b: i64) -> f64 {
                 if w > 0.0 && h > 0.0 { return w / h; }
             }
             return 0.0;
+        }
+        if es.boxes[b].ctl == CT_OTHER && content_is_image(es, st) {
+            return content_picture(es, st).r;
         }
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].ns == 1 {
             let sw = svg_attr_px(es, b, n, A_WIDTH);

@@ -2336,7 +2336,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         es.gabs.push(GAbs {});
         bx_set_garea(es, c, area);
     }
-    if own.node >= 0 && es.nodes[own.node].style != st { es.pseudo_positions.insert(st, area); }
+    if own.node >= 0 && es.nodes[own.node].style != st { es.pseudo_boxes.insert(st, c); }
     es.gabs[area].tried = used_try;
     if used_try {
         // Only boxes that actually try a fallback need a CSSOM snapshot.
@@ -4590,11 +4590,10 @@ fn position_value(es: Es&, n: i64, st: i64, id: i64) -> i64 {
 }
 // Resolved value of a longhand: used lengths where the box knows them.
 fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
-    let b = es.nodes[n].box;
+    let b = if pseudo { dict_or(es.pseudo_boxes, st, -1) } else { es.nodes[n].box };
     let z = st_zoom(es, st);
     if p >= X_TOP && p <= X_LEFT {
-        let area = if pseudo { dict_or(es.pseudo_positions, st, -1) }
-            else if b >= 0 { lb_garea(es, es.boxes[b]) } else { -1 };
+        let area = if b >= 0 { lb_garea(es, es.boxes[b]) } else { -1 };
         if area >= 0 {
             let a = es.gabs[area];
             let length = sv(es, st, p);
@@ -4618,7 +4617,7 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
             return px_text(es, max(0.0, used) / z);
         }
     }
-    if b >= 0 && !pseudo {
+    if b >= 0 && (!pseudo || p == X_WIDTH || p == X_HEIGHT) {
         let x = es.boxes[b];
         if p >= X_MIN_WIDTH && p <= X_MAX_HEIGHT && x.out >= 3 {
             let area = lb_garea(es, x);
@@ -4752,10 +4751,10 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         return px_text(es, 0.0);
     }
     if (p == X_MIN_WIDTH || p == X_MIN_HEIGHT) && v.k == CV_KW && v.s == W_AUTO && !pseudo {
-        // only where it means something
-        var up: i64 = -1;
-        if b >= 0 { up = es.boxes[b].parent; }
-        if b >= 0 && (up < 0 || es.boxes[up].kind != BX_FLEX && es.boxes[up].kind != BX_GRID) && sv(es, st, X_ASPECT_RATIO).k != CV_STR { return px_text(es, 0.0); }
+        // An element without a box cannot participate as a grid or flex item.
+        if b < 0 { return px_text(es, 0.0); }
+        let up = es.boxes[b].parent;
+        if (up < 0 || es.boxes[up].kind != BX_FLEX && es.boxes[up].kind != BX_GRID) && sv(es, st, X_ASPECT_RATIO).k != CV_STR { return px_text(es, 0.0); }
     }
     // A static inset has no used position. Keep the percentage term
     // for CSSOM instead of resolving against the viewport.

@@ -1,5 +1,5 @@
 // Diagnostic for self-contained, static HTML or XHTML from a trusted WPT checkout.
-// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME] [--embed-png]]
+// node tools/compare-reftests.mjs PLAYWRIGHT_CORE CHROMIUM PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME] [--embed-png] [--check-layout]]
 // PATHS contains the same JSON array of absolute WPT paths as TESTS in test/wpt-suite.mjs.
 // Exact RGB differences here do not apply WPT fuzzy annotations or establish a pass.
 import assert from 'node:assert/strict';
@@ -15,12 +15,13 @@ const reuse = flags.includes('--reuse-references');
 const experimental = flags.includes('--chromium-experimental');
 const wptClient = flags.includes('--wpt-client');
 const images = flags.includes('--embed-png');
+const layout = flags.includes('--check-layout');
 const styles = flags.find(f=>f.startsWith('--styles='))?.slice('--styles='.length).split(',');
 if (styles) assert(styles.every(p => /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(p)), 'Expected comma-separated CSS property names');
 const fixed = flags.find(f=>f.startsWith('--fixed-font='))?.slice('--fixed-font='.length);
-assert(file && (!images || wptClient) && (fixed === undefined || (fixed && wptClient)) &&
-  flags.length === Number(images)+Number(!!styles)+Number(reuse)+Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
-  'Expected PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME] [--embed-png]]');
+assert(file && (!layout || (wptClient && !reuse)) && (!images || wptClient) && (fixed === undefined || (fixed && wptClient)) &&
+  flags.length === Number(layout)+Number(images)+Number(!!styles)+Number(reuse)+Number(fragments)+Number(ranges)+Number(experimental)+Number(wptClient)+Number(fixed !== undefined),
+  'Expected PATHS.json [--styles=prop,prop] [--fragments] [--reuse-references] [--text-ranges] [--chromium-experimental] [--wpt-client [--fixed-font=NAME] [--embed-png] [--check-layout]]');
 const root = resolve(process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src'));
 const paths = JSON.parse(await readFile(file, 'utf8'));
 assert(Array.isArray(paths) && paths.length);
@@ -75,6 +76,12 @@ async function withFontSheets(html, url) {
   const links = /<link\b(?=[^>]*\brel=["']stylesheet["'])(?=[^>]*\bhref=["']([^"']+)["'])(?:\s+(?:rel|href|type)=["'][^"']*["'])+\s*\/?>/gi;
   for (const [link, href] of html.matchAll(links)) {
     const sheet = new URL(href, url);
+    if (layout && sheet.pathname.startsWith('/css/support/')) {
+      const css = await localSource(sheet, /\.css$/i);
+      if (!css || /<\/style|@(?:charset|namespace|import)\b|url\s*\(/i.test(css)) return null;
+      html = html.replace(link, () => '<style>' + css + '</style>');
+      continue;
+    }
     if (!sheet.pathname.startsWith('/fonts/')) continue;
     const css = await localSource(sheet, /\.css$/i);
     if (!css || /<\/style|@(?:charset|namespace|import)\b/i.test(css)) continue;
@@ -117,9 +124,29 @@ async function withImages(html, url) {
   return copy + html.slice(at);
 }
 const isXML = url => /\.xht(ml)?$/i.test(url.pathname);
+// Static checkLayout fixtures lack a reference page. Remove only the
+// standard reporting scripts and a simple checkLayout call. Any other
+// script, event handler or unresolved dependency disqualifies the page.
+// This mode diagnoses geometry and never runs or scores WPT assertions.
+function layoutFixture(html) {
+  const harness = /<script\s+src=["']\/resources\/(testharness|testharnessreport|check-layout-th)\.js["']\s*>\s*<\/script>/gi;
+  const scripts = new Set(Array.from(html.matchAll(harness), m => m[1]));
+  if (!scripts.has('check-layout-th') || !scripts.has('testharness')) return null;
+  html = html.replace(harness, '').replace(
+    /<script(?:\s+type=["']text\/javascript["'])?\s*>\s*setup\(\s*\{\s*explicit_done:\s*true\s*\}\s*\);?\s*<\/script>/gi, '');
+  const body = /<body\s+onload="([^"]*)"\s*>/i.exec(html);
+  if (!body) return null;
+  const check = body[1].trim().replace(
+    /^document\.fonts\.ready\.then\(\(\)\s*=>\s*\{\s*(.*?)\s*\}\);?$/, '$1');
+  if (!/^checkLayout\('[^']+'\);?$/.test(check)) return null;
+  html = html.replace(body[0], '<body>');
+  return /\son\w+\s*=/i.test(html) ? null : html;
+}
+
 async function load(url) {
   const xml = wptClient && isXML(url);
   let html = await localSource(url, xml ? /\.xht(ml)?$/i : /\.html?$/i);
+  if (layout && html) html = layoutFixture(html);
   if (!html) return null;
   // Flatten a leading, unconditional import from the same checkout only
   // if the stylesheet is self-contained. Leave all other imports to WPT.
@@ -145,6 +172,7 @@ for (const name of paths) {
   const url = new URL(name,origin);
   const html = await load(url);
   if (!html) { result.skip = 'requires harness or resources'; continue; }
+  if (layout) { pages.push([name, html, isXML(url)]); continue; }
   const links = html.replace(/<!--[\s\S]*?-->/g,'').match(/<link\b[^>]*\brel\s*=\s*["']?(?:mis)?match\b[^>]*>/gi) ?? [];
   const href = links[0]?.match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1];
   if (!href || links.length !== 1 || /\brel\s*=\s*["']?mismatch/i.test(links[0])) {
@@ -236,6 +264,7 @@ const plan = pages.filter(([name],i)=>{
 const cache = new Map();
 let test;
 for await (const captured of capturePairs(plan,viewport,expression,process.env.RUNTIME,{experimental,wptClient,fixed})) {
+  if (layout) { results[captured.label].test = compare(captured); continue; }
   const ref = results[captured.label].reference;
   let page;
   if (!test) {
@@ -260,5 +289,6 @@ if (reuse) console.error(`${pages.length-plan.length} repeat reference captures 
 const rows = Object.values(results);
 const ran = rows.filter(r=>!r.skip);
 console.error(`${ran.length} compared, ${rows.length-ran.length} skipped, ` +
-  `${ran.filter(r=>r.ref.differentPixels).length} references render differently across browsers`);
-console.log(JSON.stringify({experimental,fixed,ranges,fragments,styles,images:images || undefined,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));
+  (layout ? `${ran.filter(r=>r.test.firstBox).length} fixtures differ in geometry` :
+    `${ran.filter(r=>r.ref.differentPixels).length} references render differently across browsers`));
+console.log(JSON.stringify({layout:layout || undefined,experimental,fixed,ranges,fragments,styles,images:images || undefined,client:wptClient?'puppeteer':'playwright',viewport,selector,results}));

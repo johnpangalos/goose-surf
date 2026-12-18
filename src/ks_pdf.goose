@@ -419,6 +419,11 @@ fn pdf_item(es: Es&, o: u8[>..]&, images: PdfImages&, g: const PdfPage&, d: DIte
         pdf_art(es, o, images, g, PDF_MARKER, d.box, r, [r; 3], q.st, lb_alpha(es, q));
         if q.ctl == CT_MARK { return; }
     }
+    if q.ctl == CT_GENERATED && !is_hidden(es, q.st) {
+        let r = own_rect(es, d.box);
+        pdf_art(es, o, images, g, PDF_REPLACED, d.box, r, [r; 3], q.st, lb_alpha(es, q));
+        return;
+    }
     if q.kind == BX_REPL && q.ctl == CT_MARK && !is_hidden(es, q.st) {
         let u0 = es.units.len;
         es.units.push(0x2022 as u16);
