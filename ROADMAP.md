@@ -207,11 +207,13 @@ at `8e4d995` raised columns to 462/526.
 [Nested column rows](docs/issue-review.md#nested-column-rows)
 at `9b2444f` brought columns to 465/526.
 [Tables across column breaks](docs/issue-review.md#tables-across-column-breaks)
-at `65439f7` raised columns to **468/526**. All 99 files in both selections
-pass. Across the 721 distinct files, Goose improved from **559 to 663**
+at `65439f7` raised columns to 468/526.
+[Nested column spanners](docs/issue-review.md#nested-column-spanners)
+at `462f41d` brought columns to **475/526**. All 99 files in both selections
+pass. Across the 721 distinct files, Goose improved from **559 to 670**
 and Chromium 159 passed 673.
-[#44](https://github.com/mewhhaha/goose-surf/issues/44) tracks 45 files
-only Chromium passed, 13 shared misses and the remaining pagination work.
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) tracks 39 files
+only Chromium passed, 12 shared misses and the remaining pagination work.
 All **4,260** [direct layouts](test-engine-flex-columns.mjs) match Chromium
 on rectangles and pixels. Grouped geometry checks cover 1,056 of those
 layouts for faster diagnosis of wrapping, height limits, floats,
@@ -317,7 +319,7 @@ matches Chromium, see the [direct comparison of screenshots and element
 positions](#css-lists-and-direct-pixel-comparisons).
 
 On [the same 2,808 files](docs/rendering-comparison.tsv), Goose Surf
-`65439f7` on the Node host passed **2,768**. We reused the pinned
+`462f41d` on the Node host passed **2,768**. We reused the pinned
 Chromium 159 run with **2,414** passes. Each file gets one vote. WPT supplies
 the assertions or the reference page that each browser must match.
 The [direct comparisons](#comparing-line-breaks-directly) measure how
@@ -2475,7 +2477,7 @@ Chromium also missed the three remaining references.
 [#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
 Both hosts passed all 294 files in the
 [expanded flex selection](docs/issue-review.md#wrapped-columns-and-height-limits).
-The [column tests](docs/column-fragmentation.tsv) still include 58 misses.
+The [column tests](docs/column-fragmentation.tsv) still include 51 misses.
 Nested column overflow, positioned descendants and spanning grid items
 need further work. The separate CSS Page comparisons still have the
 three differences below.

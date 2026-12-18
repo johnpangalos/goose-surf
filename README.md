@@ -85,7 +85,7 @@ two images should match or differ.
 | Files passed | 2,768 / 2,808 | 2,414 / 2,808 |
 | Files only this browser passed | 354 | 0 |
 
-Goose Surf [`65439f7`](docs/issue-review.md#tables-across-column-breaks) and Chromium
+Goose Surf [`462f41d`](docs/issue-review.md#nested-column-spanners) and Chromium
 passed 2,414 files in common and both missed 40. One shared pass
 depends on the [font cache](ROADMAP.md#canvas-text-and-the-font-cache).
 In a separate check, both browsers failed on a cold visit and passed

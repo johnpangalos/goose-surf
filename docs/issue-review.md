@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#tables-across-column-breaks)
-still has 58 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#nested-column-spanners)
+still has 51 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2094,6 +2094,74 @@ for side in ('test', 'ref'):
           sum(bool(p['firstRoundedFragment']) for p in pairs), 'with fragment differences')
 PYCOUNT
 ```
+
+### Nested column spanners
+
+At [`462f41d`](https://github.com/mewhhaha/goose-surf/commit/462f41d), both
+hosts passed **475/526** [column files](column-fragmentation.tsv) and
+**294/294** [flex files](flex-fragmentation.tsv). All 99 in both groups
+passed. Of the 721 distinct files, Goose passed **670** and Chromium
+159 passed **673**. Both passed 634. Goose alone passed 36, Chromium
+alone passed 39 and both missed 12.
+
+In `multicol-span-all-011.html`, a heading between two lines of text
+should span a 400px container. Goose laid it out at the 192px width of
+a single column. Now the two lines occupy separate rows of columns.
+The heading uses the full width between them. The enclosing block
+keeps both rectangles in `getClientRects()`, including empty rectangles
+when a span starts or ends a block. Cases 007, 011, 013 and 018 now
+pass their WPT references in both browsers.
+
+For the same four pages, the two browsers still disagree on 1,218,
+1,063, 2,488 and 2,488 pixels respectively. The same differences occur
+in their reference pages. A separate diagnostic made text transparent
+and kept the column rules black. That left zero differing pixels on
+all four pages. The recorded WPT and direct comparisons use the
+original text and styles.
+
+The [direct comparison](../test-engine-nested-columns.mjs) covers 72
+layouts with one or two enclosing blocks, borders, padding and both text
+directions. Twelve more vary the height left after a span. Another 14
+exercise repeated spans and boundaries such as filters, transforms and
+layout containment. Another 24 check margins at these boundaries.
+
+The test and reference for `multicol-span-all-010.html` both put a
+heading inside a column when a filter prevents it from spanning.
+The two pages matched even when Goose moved the first line into a
+second column. Comparing both pages directly with Chromium revealed
+the shift. Balancing now keeps the leading margin with the first
+unbreakable box and avoids an extra fragment for a trailing margin
+alone. In `multicol-fill-balance-009.html` and `-014.html`, the leading
+margin and first box together set a 100px minimum. Both tests now
+report that height in both browsers.
+
+| Direct check against Chromium 159 | `65439f7` | `462f41d` |
+| --- | ---: | ---: |
+| Exact fragment lists | 16/122 | 122/122 |
+| Exact screenshots | 16/122 | 122/122 |
+| Differing pixels | 663,552 | 0 |
+
+```sh
+node test-engine-nested-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
+One new WPT pass, `out-of-flow-in-multicolumn-098.html`, remains
+a browser disagreement. The test positions a block after a span and
+expects a solid green square. Goose matches that reference. Chromium
+159 differs from it by 3,400 pixels. We keep the original expectation
+and count this as a Goose-only pass.
+
+Across the 625 static test and reference pairs captured by
+[`compare-reftests.mjs`](../tools/compare-reftests.mjs), 52 more boxes
+and 53 more fragment lists matched Chromium exactly. No exact matches
+were lost. The sum of differing pixels fell by 59,292 across test
+and reference pages. The other 96 files count in WPT only.
+
+The [screen run](rendering-comparison.tsv) kept the same 2,768/2,808
+passes. Both hosts passed all 366 browser feature checks. The print
+runs held at 70/70 for CSS Break and 177/180 for CSS Page with the
+same [three differences](print-differences.tsv). All 19 print content
+checks passed across 458 PDFs.
 
 ### Tables across column breaks
 
