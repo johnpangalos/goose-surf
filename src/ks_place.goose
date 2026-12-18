@@ -689,7 +689,9 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
         if p < 0 || p >= es.rough_rects.len { return r.x, r.y; }
         return r.x - es.rough_rects[p].x, r.y - es.rough_rects[p].y;
     }
-    let b = es.nodes[n].box;
+    return box_offset(es, es.nodes[n].box, p);
+}
+fn box_offset(es: Es&, b: i64, p: i64) -> f64, f64 {
     if b < 0 { return 0.0, 0.0; }
     var x = es.boxes[b].ax;
     var y = es.boxes[b].ay;
@@ -714,18 +716,28 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
     if to >= 0 { let q = es.boxes[to]; x -= q.ax + lb_bl(es, q); y -= q.ay + lb_bt(es, q) - lb_leg(es, q); }
     return x, y;
 }
+fn timeline_box(es: const Es&, n: i64, pseudo: i64) -> i64 {
+    if pseudo == 0 { return es.nodes[n].box; }
+    let st = es.nodes[n].style;
+    if st < 0 { return -1; }
+    let ps = if pseudo == 1 { st_before(es, st) } else { st_after(es, st) };
+    return dict_or(es.pseudo_boxes, ps, -1);
+}
 // View timelines use normal-flow geometry. Undo the current sticky
 // translation and extend the range by the available travel on each side.
-fn view_geometry(es: Es&, n: i64, p: i64, col: bool) -> Val {
-    let b = es.nodes[n].box;
+fn view_geometry(es: Es&, n: i64, p: i64, col: bool, pseudo: i64) -> Val {
+    let b = timeline_box(es, n, pseudo);
     if b < 0 { return v_null(); }
     let scr = if p >= 0 { es.nodes[p].box } else { -1 };
-    let x, y = node_offset(es, n, p);
+    let x, y = box_offset(es, b, p);
     var at = if col { y } else { x };
-    es.rect_flat = true;
-    let r = placed_rect(es, n);
-    es.rect_flat = false;
-    let extent = if col { r.h } else { r.w };
+    var extent = if col { es.boxes[b].h } else { es.boxes[b].w };
+    if pseudo == 0 {
+        es.rect_flat = true;
+        let r = placed_rect(es, n);
+        es.rect_flat = false;
+        extent = if col { r.h } else { r.w };
+    }
     var span = if col { es.vh } else { es.vw };
     if scr >= 0 {
         let q = es.boxes[scr];
@@ -746,7 +758,7 @@ fn view_geometry(es: Es&, n: i64, p: i64, col: bool) -> Val {
             let normal = pos - shift;
             var relative = 0.0;
             if c != b && q.node >= 0 {
-                let dx, dy = node_offset(es, n, q.node);
+                let dx, dy = box_offset(es, b, q.node);
                 relative = (if col { dy + lb_bt(es, q) - lb_leg(es, q) } else { dx + lb_bl(es, q) }) + at - (if col { y } else { x });
             }
             at -= shift;
@@ -3649,6 +3661,17 @@ fn anchor_path(es: Es&, b: i64, root: i64) -> u64 {
         if anchor_excluded(es, c) { return 0; }
         if !x.anon && x.kind != BX_TEXT && x.st >= 0 {
             hash = damage_mix(hash, x.node as! u64);
+            // Changes to the individual transform properties suppress
+            // scroll anchoring just like a change to the transform list.
+            if es.styles[x.st].vars >= 0 {
+                for name in [W_TRANSLATE, W_ROTATE, W_SCALE] {
+                    let part = style_kept_value(es, x.st, name);
+                    if part.k == CV_STR {
+                        hash = damage_mix(hash, name as! u64);
+                        hash = damage_mix(hash, str_hash(es, part.s));
+                    }
+                }
+            }
             for p in X_MARGIN_TOP..X_LEFT + 3 {
                 let prop = if p == X_LEFT + 1 { X_POSITION } else if p == X_LEFT + 2 { X_TRANSFORM } else { p };
                 let v = sv(es, x.st, prop);
@@ -5529,6 +5552,46 @@ fn motion_owner(es: const Es&, n: i64) -> i64 {
     if r && !es.realms[r].gone { return doc; }
     return -1;
 }
+// A name declared by :host or ::slotted belongs to the shadow
+// stylesheet's tree. Look up the winning declaration on both sides.
+fn timeline_tree(es: Es&, n: i64, longhand: i64, shorthand: i64) -> i64 {
+    let st = es.nodes[n].style;
+    if st >= 0 {
+        let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [longhand, shorthand], false, false);
+        if v >= 0 && es.cvars[v].scope >= 0 { return es.cvars[v].scope; }
+    }
+    return node_root(es, n);
+}
+fn timeline_visible(es: Es&, n: i64, target: i64, view: bool) -> bool {
+    let scope = if view { timeline_tree(es, n, atom(es, "view-timeline-name"), atom(es, "view-timeline")) }
+        else { timeline_tree(es, n, atom(es, "scroll-timeline-name"), atom(es, "scroll-timeline")) };
+    var root = timeline_tree(es, target, atom(es, "animation-timeline"), atom(es, "animation"));
+    while root != scope {
+        let host = nd_host(es, root);
+        if host < 0 { return false; }
+        root = node_root(es, host);
+    }
+    return true;
+}
+// Most nodes in a timeline scope have no related declarations.
+// Avoid building CSSOM and pseudo styles for them during a name search.
+fn timeline_candidates(es: Es&, n: i64) -> i64 {
+    let st = es.nodes[n].style;
+    if st < 0 || s_kw(es, st, X_DISPLAY) == W_NONE { return -1; }
+    var mask: i64 = 0;
+    var bit: i64 = 1;
+    for ps in [st as i64, st_before(es, st), st_after(es, st)] {
+        if ps >= 0 && es.styles[ps].vars >= 0 {
+            let v, _owner = style_kept(es, es.cvars[..], es.styles[..], ps,
+                [atom(es, "scroll-timeline-name"), atom(es, "scroll-timeline"),
+                 atom(es, "view-timeline-name"), atom(es, "view-timeline"),
+                 atom(es, "timeline-scope")], false, false);
+            if v >= 0 { mask = mask | bit; }
+        }
+        bit *= 2;
+    }
+    return mask;
+}
 recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
     if id == 1618 {
         layout_update(es);
@@ -5670,6 +5733,12 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_node(es, n), true;
     }
     if id == 1476 {
+        let candidate = node_of(es, a0);
+        if candidate >= 0 {
+            let target = node_of(es, a1);
+            if target >= 0 { return v_bool(timeline_visible(es, candidate, target, truthy(es, a2))), true; }
+            return v_int(timeline_candidates(es, candidate)), true;
+        }
         // motion(): [elements with animations, changes as element, property, old, new ...]
         if a0.k != VK_BOOL && !es.css_motion && es.style_ver >= 0 { return v_null(), true; }
         style_now(es);
@@ -5923,7 +5992,20 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 if b < 0 { return v_null(), true; }
                 return v_node(es, es.boxes[b].node), true;
             }
-            if a1.n == 4.0 || a1.n == 5.0 { return view_geometry(es, n, node_of(es, a2), a1.n == 5.0), true; }
+            // Horizontal and vertical view geometry for an element,
+            // its ::before box or its ::after box, in that order.
+            if a1.n >= 4.0 && a1.n < 10.0 {
+                let mode = (a1.n as i64) - 4;
+                return view_geometry(es, n, node_of(es, a2), (mode & 1) != 0, mode / 2), true;
+            }
+            if a1.n == 10.0 || a1.n == 11.0 {
+                let b = timeline_box(es, n, if a1.n == 10.0 { 1 } else { 2 });
+                if b < 0 { return v_null(), true; }
+                let dx, dy = scroll_room(es, b);
+                let o = array_new(es);
+                el_push(es, o, v_num(dx)); el_push(es, o, v_num(dy));
+                return v_obj(o), true;
+            }
             let w, h, z, hidden = frame_metrics(es, n);
             let o = array_new(es);
             el_push(es, o, v_num(w));

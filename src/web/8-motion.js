@@ -2354,9 +2354,10 @@ const scrollContainer = (el, axis) => {
   const overflow = $.style(el, prop);
   return overflow === 'auto' || overflow === 'scroll' || overflow === 'hidden';
 };
-const viewSource = (subject, axis) => {
+const viewSource = (subject, axis, pseudo) => {
   if (!subject || !$.connected(subject) || $.style(subject, 'display') === 'none') return null;
   const doc = docOf(subject);
+  if (pseudo && scrollContainer(subject, axis)) return [subject, axis];
   let e = subject;
   while (e) {
     const position = $.style(e, 'position');
@@ -2410,8 +2411,17 @@ const timelineRange = line => {
   return s.range;
 };
 const measureTimeline = line => {
-  const {subject, insets, axis:requested, source, nearest} = line[MOTION];
-  const [el, axis] = insets || nearest ? viewSource(subject || nearest, requested) || [] : [source, requested];
+  const {subject, insets, axis:requested, source, nearest, pseudo} = line[MOTION];
+  const part = pseudoPart(pseudo);
+  if (pseudo && !subject) {
+    // The public source is the originating element. Its generated box
+    // has a separate scrollable area and no DOM scroll position setter.
+    if (!part || !source || !$.connected(source)) return null;
+    const room = $.metrics(source, 9 + part);
+    const max = room && room[horizontalAxis(source, requested) ? 0 : 1] / $.zoom(source);
+    return max > 0 ? [0,0,max] : null;
+  }
+  const [el, axis] = insets || nearest ? viewSource(subject || nearest, requested, pseudo) || [] : [source, requested];
   if (!el || !$.connected(el) || !scrollContainer(el, axis)) return null;
   const x = horizontalAxis(el, axis);
   const m = $.metrics(el), zoom = $.zoom(el);
@@ -2425,7 +2435,8 @@ const measureTimeline = line => {
   const root = el === docOf(el).scrollingElement;
   // HTML layout supplies the untransformed location and the full travel
   // of sticky boxes. SVG subjects are measured in viewport coordinates.
-  const geometry = $.ns(subject) === 0 && $.metrics(subject, x ? 4 : 5, root ? null : el);
+  const geometry = $.ns(subject) === 0 && $.metrics(subject, (x ? 4 : 5) + 2 * part, root ? null : el);
+  if (part && !geometry) return null;
   let start, extent;
   if (geometry) {
     size -= geometry[2] / zoom;
@@ -2529,7 +2540,7 @@ class ScrollTimeline extends AnimationTimeline {
     hide(this, MOTION, {axis, source});
   }
   get axis() { return this[MOTION].axis; }
-  get source() { const s = this[MOTION]; return s.insets || s.nearest ? viewSource(s.subject || s.nearest, s.axis)?.[0] ?? null : s.source; }
+  get source() { const s = this[MOTION]; return s.insets || s.nearest ? viewSource(s.subject || s.nearest, s.axis, s.pseudo)?.[0] ?? null : s.source; }
   get duration() { return CSSFACTORIES.percent(100); }
   get currentTime() {
     const p = timelinePercent(this);
@@ -2809,7 +2820,7 @@ class Animation extends EventTarget {
       if (st.driven && !st.paused && (st.start !== null || st.pending)) {
         st.autoAlign = true;
         st.start = null;
-        st.hold = saved;
+        st.hold = st.timeline[MOTION].unresolved ? null : saved;
         requestPlayback(this);
       } else if (current !== null) {
         st.autoAlign = false;
@@ -3267,60 +3278,106 @@ const syncCssRange = (a, n, pseudo, index) => {
 // A scope exposes matching timelines across sibling branches, except
 // under another scope for that name. Walk in reverse flat-tree order
 // because the last matching declaration supplies the timeline.
-const timelineScope = (el, name) => {
-  const value = COMPUTED.get(el, 'timeline-scope', '');
+const timelineScope = (el, name, pseudo = '') => {
+  const value = COMPUTED.get(el, 'timeline-scope', pseudo);
   return value === 'all' || value !== 'none' && motionList(value).includes(name);
 };
-const timelineDeclaration = (el, name) => {
+const timelineDeclaration = (el, name, target, pseudo = '') => {
   for (const kind of ['scroll-timeline','view-timeline']) {
-    const index = motionList(COMPUTED.get(el, kind + '-name', '')).lastIndexOf(name);
-    if (index >= 0) return {el, kind, index};
+    const index = motionList(COMPUTED.get(el, kind + '-name', pseudo)).lastIndexOf(name);
+    if (index < 0) continue;
+    if (K.shadows && !$.motion(el, target, kind === 'view-timeline')) continue;
+    return {el, kind, index, pseudo};
   }
   return null;
 };
-const scopedTimeline = (root, name) => {
+// Cache the result for this style pass so dependent animations share
+// one search even if the scope has no timeline with this name.
+let scopeMatches, resampleNames = false;
+const scopedTimeline = (root, name, target) => {
+  // A shadow stylesheet can give the same CSS name different visibility
+  // for two targets, even when both share a flat-tree ancestor.
+  if (K.shadows) return findTimeline(root, name, target);
+  scopeMatches ??= new Map();
+  let matches = scopeMatches.get(root);
+  if (!matches) scopeMatches.set(root, matches = new Map());
+  if (!matches.has(name)) matches.set(name, findTimeline(root, name, target));
+  return matches.get(name);
+};
+const findTimeline = (root, name, target) => {
   const stack = [root];
   while (stack.length) {
     const n = stack.pop();
-    if (n === null) {
-      const match = timelineDeclaration(stack.pop(), name);
-      if (match) return match;
+    if (typeof n === 'number') {
+      const el = stack.pop();
+      if (n & 2) {
+        const before = timelineDeclaration(el, name, target, '::before');
+        if (before && !timelineScope(el, name, '::before')) return before;
+      }
+      if (n & 1) {
+        const own = timelineDeclaration(el, name, target);
+        if (own) return own;
+      }
       continue;
     }
-    if (n !== root && timelineScope(n, name)) continue;
-    stack.push(n, null);
+    const mask = $.motion(n);
+    if (mask < 0 || (mask & 1) && n !== root && timelineScope(n, name)) continue;
+    if (mask & 4) {
+      const after = timelineDeclaration(n, name, target, '::after');
+      if (after && !timelineScope(n, name, '::after')) return after;
+    }
+    if ($.name(n) === 'input' && n.type === 'file') {
+      const button = timelineDeclaration(n, name, target, '::file-selector-button');
+      if (button) return button;
+    }
+    if (mask & 3) stack.push(n, mask);
     const shadow = K.shadows && $.shadow(n, false);
     const nodes = K.shadows && isSlot(n) && isRoot($.root(n)) ? flattened(n) : $.kids(shadow || n, true);
     for (const child of nodes) if ($.kind(child) === 1) stack.push(child);
   }
   return null;
 };
-const namedTimeline = (target, name, prior) => {
-  let found;
-  for (let n = target; n; n = flatUp(n)) {
+// Both scoped and direct references expose the same timeline object.
+const namedSources = new WeakMap();
+const namedTimeline = (target, name, prior, part) => {
+  const root = docOf(target).documentElement;
+  let found = part && timelineDeclaration(target, name, target, part);
+  const local = part && timelineScope(target, name, part);
+  for (let n = found || local ? null : target; n; n = flatUp(n)) {
     if ($.kind(n) !== 1) continue;
-    found = timelineDeclaration(n, name);
+    found = timelineDeclaration(n, name, target);
     if (found) break;
-    if (timelineScope(n, name)) { found = scopedTimeline(n, name); break; }
+    if (timelineScope(n, name) || n === root) { found = scopedTimeline(n, name, target); break; }
   }
   if (!found) {
     // Preserve playback and the pending play task while a CSS name
     // has no source. The public timeline is null during this interval.
     if (prior?.[MOTION]?.unresolved) return prior;
+    // The effect still uses this frame's snapshot if its timeline
+    // disappears inside a frame callback. Rebind at the next sample.
+    if (prior instanceof ScrollTimeline && inFrame && prior[MOTION].frame === presented) {
+      resampleNames = true;
+      scheduleFrame();
+      return prior;
+    }
     const inactive = new ScrollTimeline({source:null});
     inactive[MOTION].unresolved = true;
     return inactive;
   }
-  const {el, kind, index} = found;
-  const axis = cyclic(motionList(COMPUTED.get(el, kind + '-axis', '')), index) || 'block';
+  const {el, kind, index, pseudo} = found;
+  const axis = cyclic(motionList(COMPUTED.get(el, kind + '-axis', pseudo)), index) || 'block';
   const view = kind === 'view-timeline';
-  const inset = view && cyclic(motionList(COMPUTED.get(el, kind + '-inset', '')), index) || 'auto';
-  if (prior instanceof ScrollTimeline && prior.axis === axis &&
-      (view ? prior.subject === el && prior[MOTION].cssInset === inset :
-        !(prior instanceof ViewTimeline) && prior.source === el)) return prior;
-  if (!view) return new ScrollTimeline({source:el, axis});
-  const result = new ViewTimeline({subject:el, axis, inset});
+  const inset = view && cyclic(motionList(COMPUTED.get(el, kind + '-inset', pseudo)), index) || 'auto';
+  let sources = namedSources.get(el);
+  if (!sources) namedSources.set(el, sources = new Map());
+  const key = pseudo + ':' + kind + ':' + index;
+  const old = sources.get(key);
+  if (old && old[MOTION].cssName === name && old.axis === axis && old[MOTION].cssInset === inset) return old;
+  const result = view ? new ViewTimeline({subject:el, axis, inset}) : new ScrollTimeline({source:el, axis});
+  result[MOTION].cssName = name;
   result[MOTION].cssInset = inset;
+  result[MOTION].pseudo = pseudo;
+  sources.set(key, result);
   return result;
 };
 const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, key=name, index=0) => {
@@ -3338,7 +3395,7 @@ const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, ke
   const named = timelineMode?.startsWith('--');
   let line = timelineMode === 'none' ? null : timeline;
   if (named) {
-    line = namedTimeline(n, timelineMode, had?.[MOTION].timeline);
+    line = namedTimeline(n, timelineMode, had?.[MOTION].timeline, pseudo);
   } else if (fn) {
     const tokens = CSSP.splitTop(fn[2].trim());
     const axis = tokens.find(k => ['x','y','block','inline'].includes(k)) || 'block';
@@ -3347,6 +3404,7 @@ const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, ke
     else if (fn[1] === 'view') {
       const inset = tokens.filter(token => token !== axis).join(' ') || 'auto';
       line = new ViewTimeline({subject:n, axis, inset});
+      if (pseudo === '::before' || pseudo === '::after') line[MOTION].pseudo = pseudo;
     } else {
       const self = tokens.includes('self') || (nearest && pseudo && scrollContainer(n, axis));
       line = new ScrollTimeline({source:self ? n : docOf(n).scrollingElement, axis});
@@ -3942,12 +4000,15 @@ K.motion = fresh => {
       lastMotionDoc = G.document;
       // A source or scope can change independently of the animation's
       // own element, including a change to a sibling's class.
+      let changedBoxes;
       for (const [box, by] of cssAnims) {
-        if (!by.named) continue;
+        // Changed animations will bind their new timeline in startCss.
+        // Rebinding the old name first would discard their current time.
+        if (!by.named || f3.length && (changedBoxes ??= new Set(f3)).has(box)) continue;
         for (const a of by.values()) {
           const st = a[MOTION];
           if (st.scriptTimeline || !st.timelineMode?.startsWith('--')) continue;
-          const line = namedTimeline(boxNode(box), st.timelineMode, st.timeline);
+          const line = namedTimeline(boxNode(box), st.timelineMode, st.timeline, boxPseudo(box));
           if (line !== st.timeline) a.timeline = line;
         }
       }
@@ -3958,7 +4019,7 @@ K.motion = fresh => {
       }
       if (!skipCssAnims) {
         const on = f0.length ? new Set(f0) : null;
-        const other = f3.length ? new Set(f3) : null;
+        const other = f3.length ? changedBoxes || new Set(f3) : null;
         let checkedNames = null, allInAnims = true;
         if (on) {
           for (const n of on) {
@@ -4033,7 +4094,7 @@ K.motion = fresh => {
     }
     if (!fresh) removeCovered();
     if (contextEffects.size) resolvedAt = $.version();
-  } finally { moving = false; }
+  } finally { scopeMatches = null; moving = false; }
 };
 // Held effects keep the last sample until the DOM or an effect changes.
 // An infinite animation can advance even when it has no timer deadline.
@@ -4046,7 +4107,9 @@ K.motionFrame = () => {
     lastNowClock = NaN;
   }
   samplingScroll = true;
-  try { K.motion(); } finally { samplingScroll = false; }
+  const refresh = resampleNames;
+  resampleNames = false;
+  try { K.motion(refresh || undefined); } finally { samplingScroll = false; }
   if (composition?.driven) $.checkpoint();
 };
 const resetTimeline = () => { motionAt = null; soonDirty = true; lastNowClock = NaN; if (clockDriven) sampledVersion = -1; };
