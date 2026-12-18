@@ -1,6 +1,7 @@
 """Run the offline Chromium comparisons in parallel and retain every suite's output."""
 
 import argparse
+import json
 import os
 import subprocess
 import tempfile
@@ -10,6 +11,19 @@ from time import monotonic
 
 
 ROOT = Path(__file__).resolve().parents[1]
+TIMINGS = ROOT / "out/layout-times.json"
+
+
+def schedule(suites):
+    # Start long comparisons early so the last worker doesn't run a
+    # minute behind the others. Only the checkout decides what runs.
+    try:
+        times = json.loads(TIMINGS.read_text())
+    except (OSError, ValueError):
+        return suites
+    if not isinstance(times, dict) or not all(isinstance(t, (int, float)) for t in times.values()):
+        return suites
+    return sorted(suites, key=lambda suite: times.get(suite.name, 0), reverse=True)
 
 
 def main():
@@ -43,15 +57,22 @@ def main():
 
     start = monotonic()
     failures = []
+    elapsed_by_suite = {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for future in as_completed([pool.submit(run, suite) for suite in suites]):
+        for future in as_completed([pool.submit(run, suite) for suite in schedule(suites)]):
             name, code, elapsed = future.result()
+            elapsed_by_suite[name] = elapsed
             if code:
                 failures.append(name)
             print(f"{'FAIL' if code else 'PASS'} {name} ({elapsed:.1f}s)", flush=True)
     print(f"{len(suites) - len(failures)}/{len(suites)} layout suites passed in {monotonic() - start:.1f}s")
     if failures:
         raise SystemExit("Failed suites in " + str(logs) + "\n" + "\n".join(sorted(failures)))
+    # Concurrent runs have independent log directories. Publish only a
+    # complete set of timings, once all suites have passed.
+    times = logs / "times.json"
+    times.write_text(json.dumps(elapsed_by_suite, sort_keys=True))
+    times.replace(TIMINGS)
 
 
 if __name__ == "__main__":
