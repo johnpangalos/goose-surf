@@ -77,6 +77,80 @@ for (const tracks of ['auto', 'min-content', 'max-content']) {
   }
 }
 
+// Orthogonal subgrids inherit physical columns as logical rows.
+// Author size constraints on that shared axis do not change its tracks.
+for (const mode of ['vertical-rl', 'vertical-lr']) {
+  for (const width of ['width:40px', 'width:120px', 'max-width:40px', 'min-width:120px']) {
+    for (const align of ['baseline', 'start', 'normal']) {
+      cases.push([[mode, width, align].join('/'), `<!doctype html><style>
+        body {margin:0}
+        main {display:inline-grid-lanes; grid-template-columns:80px}
+        section {display:grid; writing-mode:${mode}; grid-template-rows:subgrid;
+                 grid-template-columns:64px; height:64px; background:green;
+                 justify-self:${align}; ${width}}
+      </style><main><section></section></main>`]);
+    }
+  }
+  for (const height of ['auto', '120px']) {
+    for (const track of ['32px', 'auto']) {
+      for (const ratio of ['1', '2']) {
+        cases.push([[mode, height, track, ratio].join('/'), `<!doctype html><style>
+          body {margin:0}
+          main {display:grid-lanes; grid-template-columns:40px 80px; fit-tolerance:0;
+                width:120px; height:${height}; background:orange}
+          div {grid-column:1; height:20px; background:blue}
+          section {display:grid; writing-mode:${mode}; grid-template-rows:subgrid;
+                   grid-template-columns:${track}; overflow:hidden; background:yellow}
+          i {height:100%; aspect-ratio:${ratio}; background:green}
+        </style><main><div></div><section><i></i></section></main>`]);
+      }
+    }
+  }
+}
+
+// A row stack's intrinsic width includes unwrapped items. Test the
+// two grid types on both sides of an inherited row boundary.
+for (const outer of ['grid-lanes', 'grid']) {
+  for (const inner of ['grid-lanes', 'grid']) {
+    for (const rows of ['60px', '60px 40px']) {
+      for (const inherit of ['subgrid', '40px']) {
+        for (const size of ['min-content', 'max-content']) {
+          for (const width of ['auto', '110px']) {
+            cases.push([[outer, inner, rows, inherit, size, width].join('/'), `<!doctype html><style>
+              body {margin:0}
+              main {display:${outer}; width:${size}; grid-template-rows:${rows}}
+              div {display:${inner}; grid-template-rows:${inherit}; grid-row:1;
+                   width:${width}; background:orange}
+              i {display:inline-block; width:40px; height:20px; background:green}
+              section {font-size:0}
+            </style><main><div><section><i></i><wbr><i></i></section></div></main>`]);
+          }
+        }
+      }
+    }
+  }
+}
+
+// An inherited row can give a ratio item a preferred width larger
+// than the available column. Compare both constrained and free stacks.
+for (const display of ['grid', 'grid-lanes']) {
+  for (const width of ['auto', '60px', '120px']) {
+    for (const min of ['auto', '0px', '30px']) {
+      for (const ratio of ['1', '1/2']) {
+        cases.push([[display, width, min, ratio].join('/'), `<!doctype html><style>
+          body {margin:0}
+          main {display:grid-lanes; grid-template-rows:80px; width:max-content}
+          div {display:${display}; grid-template-rows:subgrid; width:${width}; min-width:0}
+          section {display:grid; grid-template-rows:subgrid; grid-template-columns:auto 10px;
+                   border:2px solid orange}
+          i {aspect-ratio:${ratio}; min-width:${min}; min-height:0; background:green}
+          aside {background:blue}
+        </style><main><div><section><i></i><aside></aside></section></div></main>`]);
+      }
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,div,aside,section,i'), el => {
   const r = el.getBoundingClientRect();
   return [r.x, r.y, r.width, r.height];

@@ -696,12 +696,14 @@ recursive fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64,
         let pack = style_kept_value(es, st, atom(es, "grid-lanes-pack"));
         dense = true;
         s.dense = pack.k == CV_STR && has_word(es, pack.s, W_DENSE, false);
-        // A single inherited track cannot have competing stacks. Keep
-        // ordinary Grid occupancy there and under a two-axis Grid parent.
-        // Multiple inherited lanes share tracks but advance independently.
+        // A single parallel row still sizes its stack independently.
+        // Orthogonal items inherit the other physical axis. Multiple
+        // inherited lanes advance separately under another lane grid.
         let inherited = sg.rs > 0 || sg.cs > 0;
         if !inherited {
             stack = !is_subgrid_kw(es, st, X_GRID_TEMPLATE_COLUMNS) && !is_subgrid_kw(es, st, X_GRID_TEMPLATE_ROWS);
+        } else if by_col && sg.rs == 1 && sg.cs == 0 && !sg.cross {
+            stack = true;
         } else if (by_col && sg.rs > 1 && sg.cs == 0) || (!by_col && sg.cs > 1 && sg.rs == 0) {
             let outer = s_kw(es, es.boxes[es.boxes[b].parent].st, X_DISPLAY);
             stack = outer == W_GRID_LANES || outer == W_INLINE_GRID_LANES;
@@ -1125,6 +1127,29 @@ fn grid_tall(es: const Es&, b: i64, c: i64) -> bool {
     if x.anon || x.kind == BX_REPL || !s_auto(es, x.st, X_HEIGHT) || s_kw(es, x.st, X_HEIGHT) != W_AUTO { return false; }
     return item_align(es, b, c) == W_STRETCH && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM);
 }
+// A descendant may use an inherited row to size its own columns
+// before layout. Forward the actual line positions through each subgrid,
+// including when only the total height was previously known.
+fn grid_share_rows(es: Es&, s: GridS, ge: i64, gap: f64) {
+    if !s.stack_cols && s.sub.rs == 0 { return; }
+    let start = s.t0 + s.nc;
+    if !s.rows_resolved && s.sub.rt < 0 {
+        for k in start..start + s.nr {
+            let t = es.gt[k];
+            if t.mink != GK_PX || t.maxk != GK_PX { return; }
+        }
+        var pos = 0.0;
+        for k in start..start + s.nr {
+            es.gt[k].pos = pos;
+            es.gt[k].base = track_fixed(es.gt[k]);
+            pos += es.gt[k].base + gap;
+        }
+    }
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        if g.hull & 2 != 0 { sub_sizes(es, g, start, true, gap); }
+    }
+}
 recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, ch: f64, intrinsic_pass: bool = false) {
     var t0 = s.t0;
     if rows { t0 += s.nc; }
@@ -1195,11 +1220,15 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64, c
             // The transferred contribution is subject to the item's
             // own limits. Cyclic percentages act as auto for ordinary
             // boxes. Replaced items keep their intrinsic minimum instead.
-            let w = grid_ratio_width(es, b, known, true);
+            let w = grid_ratio_width(es, b, known, true, s.sub.rs > 0);
             if w >= 0.0 {
                 hi = clamp_w(es, b, w, -1.0);
                 lo = hi;
-                if scrolls(es, b, X_OVERFLOW_X) && es.boxes[b].kind != BX_REPL {
+                // In a standalone column, a definite minimum can
+                // shrink the ratio item below its preferred width.
+                let shrink = s.sub.rs > 0 && !s.stack_cols && s_kw(es, es.boxes[b].st, X_HEIGHT) == W_AUTO &&
+                    width_prop(es, b, X_MIN_WIDTH, -1.0) >= 0.0;
+                if es.boxes[b].kind != BX_REPL && (shrink || scrolls(es, b, X_OVERFLOW_X)) {
                     lo = clamp_w(es, b, hedge(es, b), -1.0);
                 }
             }
@@ -1260,7 +1289,7 @@ fn grid_known(es: const Es&, s: GridS, g: GItem, gap: f64) -> f64 {
     return known;
 }
 // The border-box width an item has by its aspect ratio, in rows `known` high.
-fn grid_ratio_width(es: Es&, c: i64, known: f64, intrinsic_pass: bool = false) -> f64 {
+fn grid_ratio_width(es: Es&, c: i64, known: f64, intrinsic_pass: bool = false, inherited: bool = false) -> f64 {
     let x = es.boxes[c];
     if x.anon { return -1.0; }
     if (!s_auto(es, x.st, X_WIDTH) || s_kw(es, x.st, X_WIDTH) != W_AUTO) &&
@@ -1268,7 +1297,14 @@ fn grid_ratio_width(es: Es&, c: i64, known: f64, intrinsic_pass: bool = false) -
     let r = aspect_of(es, c);
     if r <= 0.0 { return -1.0; }
     var h = height_prop(es, c, X_HEIGHT, known);
-    if h < 0.0 && known >= 0.0 && x.parent >= 0 && self_align(es, x.parent, c, X_ALIGN_SELF, X_ALIGN_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM) { h = max(0.0, known - lb_mt(es, x) - lb_mb(es, x)); }
+    if h < 0.0 && known >= 0.0 && x.parent >= 0 && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM) {
+        let al = self_align(es, x.parent, c, X_ALIGN_SELF, X_ALIGN_ITEMS);
+        // The inherited axis supplies a definite size for ratio
+        // transfer even before standalone tracks have been sized.
+        if al == W_STRETCH || (inherited && al == W_NORMAL) {
+            h = max(0.0, known - lb_mt(es, x) - lb_mb(es, x));
+        }
+    }
     if h < 0.0 { return -1.0; }
     return transfer_width(es, c, clamp_h(es, c, h, known), r);
 }
@@ -1695,7 +1731,7 @@ fn lane_choose(es: const Es&, tracks: i64, pos: i64, span: i64, reverse: bool, c
 // Initial track sizing uses implicit levels. Resolve placement again
 // with actual margin boxes. Store each item's start and alignment limit
 // until the next occupant is known, including items inserted into gaps.
-recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis: f64, intrinsic_mode: i64 = 0) -> f64 {
+recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis: f64, measuring: bool = false) -> f64 {
     let horiz = s.stack_cols;
     let count = if horiz { s.nr } else { s.nc };
     let tracks = if horiz { s.t0 + s.nc } else { s.t0 };
@@ -1734,7 +1770,7 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
         // A negative margin can absorb the following gap, but cannot
         // move the next start backwards. Test openings and align the
         // border box with a nonnegative extent even in a reversed lane.
-        let size = max(-gap, if intrinsic_mode == 1 { g.lo } else if intrinsic_mode == 2 { g.hi }
+        let size = max(-gap, if measuring { g.hi }
             else if horiz { x.w + lb_ml(es, x) + lb_mr(es, x) } else { x.h + lb_mt(es, x) + lb_mb(es, x) });
         var packed = false;
         if s.dense && es.lane_slots.len > base + count {
@@ -1762,7 +1798,7 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
             }
         }
         if !packed && !g.locked { cursor = if back { count - first } else { first + span }; }
-        if intrinsic_mode == 0 {
+        if !measuring {
             if horiz { es.gi[i].r = first; } else { es.gi[i].c = first; }
         }
         let end = start + size;
@@ -1794,7 +1830,7 @@ recursive fn lane_stack(es: Es&, s: GridS, ge: i64, gap: f64, space: f64, basis:
     }
     es.lane_tracks.resize(tm);
     es.lane_slots.resize(base);
-    if intrinsic_mode != 0 { es.grid_lines.resize(mark); return extent; }
+    if measuring { es.grid_lines.resize(mark); return extent; }
     let limit = if space >= 0.0 { space } else { extent };
     // Content alignment shifts the packed items as one group. There
     // are no shared rows to stretch or to distribute the gaps across.
@@ -1834,7 +1870,7 @@ fn grid_width_depends_on_rows(es: const Es&, b: i64, s: GridS, ge: i64, gap: f64
     for i in s.gm..ge {
         let g = es.gi[i];
         let x = es.boxes[g.box];
-        if !x.anon && (s_pct(es, x.st, X_HEIGHT) || x.pct && grid_tall(es, b, g.box) || vertical_context(es, g.box)) && grid_known(es, s, g, gap) < 0.0 { return true; }
+        if !x.anon && (s.stack_cols && g.hull & 2 != 0 || s_pct(es, x.st, X_HEIGHT) || x.pct && grid_tall(es, b, g.box) || vertical_context(es, g.box)) && grid_known(es, s, g, gap) < 0.0 { return true; }
     }
     return false;
 }
@@ -1882,17 +1918,19 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     if s.sub.rs > 0 && s.sub.rt >= 0 {
         let _height = sub_tracks(es, s.t0 + s.nc, s.nr, s.sub.rt);
     }
+    grid_share_rows(es, s, ge, rgap);
     grid_measure(es, s, false, gap, rgap, ch, true);
     // In a definite-height grid the first estimate can miss percentage
     // heights in auto rows. Size those rows using the unconstrained columns
     // and repeat the column measurement once with the row sizes resolved.
-    if ch >= 0.0 && s.sub.rs == 0 && grid_width_depends_on_rows(es, b, s, ge, rgap) {
+    if (ch >= 0.0 || s.stack_cols) && s.sub.rs == 0 && grid_width_depends_on_rows(es, b, s, ge, rgap) {
         track_size(es, s.t0, s.nc, s.gm, false, -1.0, gap, false, 2);
         let _w = track_positions(es, s.t0, s.nc, -1.0, W_NORMAL, false);
         grid_natural_heights(es, b, s, ge, gap, rgap);
         grid_measure(es, s, true, rgap, 0.0, ch);
         track_size(es, s.t0 + s.nc, s.nr, s.gm, true, ch, rgap, grid_stretches(s_kw(es, st, X_ALIGN_CONTENT)), 0);
         grid_fix_rows(es, s);
+        grid_share_rows(es, s, ge, rgap);
         grid_measure(es, s, false, gap, rgap, ch, true);
     }
     // A row-oriented lane grid grows as wide as its longest stack.
@@ -1915,10 +1953,11 @@ recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 height += es.gt[i].base;
             }
             let basis = if ch >= 0.0 { ch } else { height };
-            let low = lane_stack(es, s, ge, gap, -1.0, basis, 1);
-            let high = lane_stack(es, s, ge, gap, -1.0, basis, 2);
+            // The stacking axis has no shared tracks to shrink. Both
+            // intrinsic widths use the extent of the unwrapped stack.
+            let high = lane_stack(es, s, ge, gap, -1.0, basis, true);
             grid_close(es, s);
-            return low, max(low, high);
+            return high, high;
         }
     }
     track_size(es, s.t0, s.nc, s.gm, false, -1.0, gap, false, 1);
@@ -2148,7 +2187,20 @@ recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64) {
             es.gi[i].xshim = shift;
             es.gi[i].lo += shift;
             es.gi[i].hi += shift;
+            // A definite lane minimum already gives the item's
+            // minimum contribution, independently of its alignment.
+            if s.fill_y && width_prop(es, g.box, X_MIN_WIDTH, -1.0) >= 0.0 { continue; }
             es.gi[i].mn += shift;
+            // Clamp the automatic minimum with the baseline shim
+            // inside the available space. Neither padding nor the
+            // alignment offset can be compressed to fit the track.
+            let x = es.boxes[g.box];
+            if shift > 0.0 && g.mn + shift > g.cap && !x.anon &&
+                s_kw(es, x.st, X_MIN_WIDTH) == W_AUTO &&
+                (s_kw(es, x.st, X_WIDTH) == W_AUTO || s_pct(es, x.st, X_WIDTH)) {
+                let edge = hedge(es, g.box) + lb_ml(es, x) + lb_mr(es, x) + g.xl + g.xr;
+                es.gi[i].mn = max(g.cap, edge + shift);
+            }
         }
     }
     es.grid_lines.resize(at);
@@ -2171,16 +2223,17 @@ recursive fn grid_item_width(es: Es&, b: i64, c: i64, aw: f64, stacking: bool = 
 fn grid_fills(es: Es&, b: i64, c: i64) -> bool {
     return self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_LEFT) && !margin_auto(es, c, X_MARGIN_RIGHT);
 }
-// A nested subgrid that passes inherited rows on to its own children
-// needs the column measured with those rows, including ratio transfers.
-fn lane_wraps(s: GridS, g: GItem) -> bool {
-    return s.stack_cols && (s.sub.rs == 0 || g.hull & 2 == 0);
-}
 // Stretch uses the opening in the stack. For intrinsic wrapping
 // the whole inline size is available, independent of lane occupancy.
 fn grid_item_space(es: const Es&, s: GridS, g: GItem, cw: f64) -> f64 {
-    if lane_wraps(s, g) && cw >= 0.0 { return cw; }
+    if s.stack_cols && cw >= 0.0 { return cw; }
     return lane_width(es, s.t0, g.c, g.cs);
+}
+// A vertical subgrid inherits the physical columns. Its other axis
+// has to size the stack, so the provisional level cannot constrain it.
+fn grid_item_height_basis(es: const Es&, s: GridS, g: GItem, gap: f64) -> f64 {
+    if s.stack_rows && g.hull & 1 != 0 && vertical_context(es, g.box) { return -1.0; }
+    return grid_known(es, s, g, gap);
 }
 recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64, rgap: f64, cw: f64 = -1.0) {
     let gm = s.gm;
@@ -2193,10 +2246,10 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
         let aw = grid_item_space(es, s, g, cw);
         box_edges(es, g.box, aw);
         // rows of a known size are there for percentages
-        let known = grid_known(es, s, g, rgap);
+        let known = grid_item_height_basis(es, s, g, rgap);
         let ih = es.ih;
         es.ih = known;
-        var w = grid_item_width(es, b, g.box, aw, lane_wraps(s, g));
+        var w = grid_item_width(es, b, g.box, aw, s.stack_cols);
         es.ih = ih;
         if g.cbase_col && g.xshim > 0.0 {
             let js = self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
@@ -2205,7 +2258,10 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
             if !fills || autos { w = clamp_w(es, g.box, w + g.xshim, aw); }
         }
         if g.hull & 1 != 0 { w = max(0.0, aw - bx_ml(es, g.box) - bx_mr(es, g.box)); sub_sizes(es, g, t0, false, cgap); }
-        if !grid_fills(es, b, g.box) { let by = grid_ratio_width(es, g.box, known); if by >= 0.0 { w = clamp_w(es, g.box, by, aw); } }
+        if !grid_fills(es, b, g.box) {
+            let by = grid_ratio_width(es, g.box, known, false, s.stack_cols && s.sub.rs > 0);
+            if by >= 0.0 { w = clamp_w(es, g.box, by, aw); }
+        }
         // The under edge of an orthogonal item depends on the very
         // row being sized. Measure its minimum contribution first and
         // align again once the row is definite.
@@ -2438,13 +2494,14 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let scroller = (s.reverse_x || s.reverse_y) && (scroll_axis(es, st, X_OVERFLOW_X) || scroll_axis(es, st, X_OVERFLOW_Y));
     let shift_x = s.fill_y && s.reverse_x && scroller;
     let shift_y = s.fill_x && s.reverse_y && scroller;
+    if sr { let _e = sub_tracks(es, rt, s.nr, s.sub.rt); }
     if sc { let _e = sub_tracks(es, t0, s.nc, s.sub.ct); }
     else {
+        grid_share_rows(es, s, ge, rgap);
         grid_measure(es, s, false, cgap, rgap, ch);
         track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
         let _w = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.fill_x && s.reverse_x, shift_x);
     }
-    if sr { let _e = sub_tracks(es, rt, s.nr, s.sub.rt); }
     grid_natural_heights(es, b, s, ge, cgap, rgap, cw);
     if !sr {
         grid_measure(es, s, true, rgap, 0.0, ch);
@@ -2497,6 +2554,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT), s.fill_y && s.reverse_y, shift_y); }
     var total = es.gt_total;
     if !sc && grid_width_depends_on_rows(es, b, s, ge, rgap) {
+        grid_share_rows(es, resolved, ge, rgap);
         grid_measure(es, resolved, false, cgap, rgap, ch);
         track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
         let _w2 = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT), s.fill_x && s.reverse_x, shift_x);
@@ -2507,8 +2565,9 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             let aw = grid_item_space(es, s, g, cw);
             box_edges(es, g.box, aw);
             let ih = es.ih;
-            es.ih = grid_known(es, resolved, g, rgap);
-            var w = grid_item_width(es, b, g.box, aw, lane_wraps(s, g));
+            let known = grid_item_height_basis(es, resolved, g, rgap);
+            es.ih = known;
+            var w = grid_item_width(es, b, g.box, aw, s.stack_cols);
             es.ih = ih;
             if g.cbase_col && g.xshim > 0.0 {
                 let js = self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
@@ -2516,20 +2575,26 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
                 let fills = js == W_STRETCH || js == W_NORMAL && !grid_keeps(es, g.box);
                 if !fills || autos { w = clamp_w(es, g.box, w + g.xshim, aw); }
             }
+            // A second column pass can change internal lines even
+            // if the inherited span still has the same overall width.
+            if g.hull & 1 != 0 {
+                w = max(0.0, aw - bx_ml(es, g.box) - bx_mr(es, g.box));
+                sub_sizes(es, g, t0, false, cgap);
+            }
             if g.fit_baseline { realign = true; }
             let changed = abs_f(w - es.boxes[g.box].w) > 0.001;
             if changed && grid_cyclic_ratio(es, g.box) { ratio_changed = true; }
-            if g.fit_baseline || changed || (g.cbase_col && g.xshim > 0.0) {
+            if g.fit_baseline || changed || g.hull & 1 != 0 || (g.cbase_col && g.xshim > 0.0) {
                 if g.cbase_col && g.xshim > 0.0 {
                     let cal = s_kw(es, es.boxes[g.box].st, X_ALIGN_CONTENT);
                     let old_pb = es.pad_shim_box; let old_pt = es.pad_shim_top; let old_pbot = es.pad_shim_bot;
                     es.pad_shim_box = g.box;
                     es.pad_shim_top = if cal == W_BASELINE { g.xshim } else { 0.0 };
                     es.pad_shim_bot = if cal == W_LAST_BASELINE { g.xshim } else { 0.0 };
-                    lay(es, g.box, w, -1.0, grid_known(es, resolved, g, rgap));
+                    lay(es, g.box, w, -1.0, known);
                     es.pad_shim_box = old_pb; es.pad_shim_top = old_pt; es.pad_shim_bot = old_pbot;
                 } else {
-                    lay(es, g.box, w, -1.0, grid_known(es, resolved, g, rgap));
+                    lay(es, g.box, w, -1.0, known);
                 }
             }
         }

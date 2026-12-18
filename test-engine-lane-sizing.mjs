@@ -371,6 +371,25 @@ for (const display of ['grid-lanes', 'inline-grid-lanes', 'grid']) {
   }
 }
 
+// A vertical item's baseline offset contributes to its automatic
+// minimum. A fixed track cap can shrink its content, but not its edges.
+for (const mode of ['vertical-lr', 'vertical-rl']) {
+  for (const minimum of ['auto', '0px', '10px', '25px', '36px', '50px']) {
+    for (const limit of ['0px', '60px', '75px', '88px', '100px', '150px', 'auto']) {
+      cases.push([[mode, minimum, limit].join('/'), `<!doctype html><style>
+        body {margin:0 40px}
+        main {display:grid-lanes; position:relative; font-size:0; width:0; height:0;
+              justify-items:baseline; grid-template-columns:minmax(auto, ${limit})}
+        i {writing-mode:${mode}; min-width:${minimum}; padding-left:25px; background:orange}
+        i+i {padding:0 25px 0 0; background:green}
+        i::before {content:''; display:inline-block; width:25px; height:50px; vertical-align:top}
+        i+i::before {vertical-align:bottom}
+        aside {position:absolute; inset:0; grid-column:1 / 2}
+      </style><main><i></i><i></i><aside></aside></main>`]);
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   if (el.hasAttribute('data-resize')) {
     void el.offsetHeight;
