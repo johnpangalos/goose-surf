@@ -1078,6 +1078,11 @@ fn nested_lines(es: Es&, b: i64) {
     var low = -1.0;
     var unit = um;
     var used: i64 = 0;
+    // Repeated edges advance the outer fragments but do not increase
+    // the specified content height available to the inner columns.
+    var remaining = if clone && !s_auto(es, q.st, X_HEIGHT) {
+        es.slices[first].all - (count as f64) * vedge(es, b)
+    } else { -1.0 };
     for part in count {
         let i = first + part;
         if clone {
@@ -1089,11 +1094,30 @@ fn nested_lines(es: Es&, b: i64) {
         if at >= end { continue; }
         let leading_edge = if part == 0 || clone { run.y } else { 0.0 };
         let room = piece.h - leading_edge - (if part + 1 == count || clone { bottom } else { 0.0 });
-        if room <= 0.0 && part + 1 < count { continue; }
+        let limited = remaining > 0.0 && remaining <= room;
+        let final_group = limited || part + 1 == count;
+        let available_room = if limited { remaining } else { max(0.0, room) };
+        remaining -= piece.h;
+        if room <= 0.0 && !final_group { continue; }
         let from = es.col_lines[at].y0;
         while unit < es.cut_units.len && es.cut_units[unit].y1 <= from { unit += 1; }
         es.cuts.resize(cm);
-        var h = max(0.0, room);
+        // An inner column shorter than a widow group must still
+        // advance by a whole line. Splitting at a fractional line
+        // would create extra, empty overflow columns.
+        if limited && at + 1 < end && es.col_lines[at + 1].y1 - from > available_room {
+            es.cut_units.resize(um);
+            unit = um;
+            es.cut_next = false;
+            for k in at..end {
+                let line = es.col_lines[k];
+                cut_unit(es, line.y0, line.y1, false);
+                es.cut_units[es.cut_units.len - 1].whole = true;
+                es.cut_units[es.cut_units.len - 1].monolith = true;
+            }
+            es.cut_next = forced;
+        }
+        var h = available_room;
         if balance && unit < es.cut_units.len {
             // Starting inside the first orphan or widow group would
             // split a line when the average height is fractional.
@@ -1112,10 +1136,10 @@ fn nested_lines(es: Es&, b: i64) {
         // Keep overflow columns only in the final fragment.
         if es.cuts.len == cm || es.cuts.len > cm + n {
             es.cuts.resize(cm);
-            let stop = if part + 1 == count { -1 } else { cm + n + 1 };
+            let stop = if final_group { -1 } else { cm + n + 1 };
             let _short = cut_at(es, unit, from, until, h, stop);
         }
-        let cols = if part + 1 == count { es.cuts.len - cm } else { min(n, es.cuts.len - cm) };
+        let cols = if final_group { es.cuts.len - cm } else { min(n, es.cuts.len - cm) };
         es.slices[i].columns = cols as i32;
         for col in cols {
             let origin = es.cuts[cm + col].start;

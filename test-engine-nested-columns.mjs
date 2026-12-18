@@ -16,22 +16,31 @@ const labels = [
   ['three lines left', 13],
   ['reversed column progression', 17, 'direction:rtl', 'text-align:left'],
 ];
-if (sweep) {
+const regular = sweep ? 0 : labels.length;
+if (sweep) labels.length = 0;
+{
   // Probe either side of the final outer break. Compare the next sibling
   // as well, so extra cloned padding cannot silently shift later content.
-  labels.length = 0;
   for (const n of [3, 13, 23, 31, 32, 33, 34, 35, 36, 37, 38]) {
     labels.push([`plain ${n}`, n, '', 'height:380px']);
     labels.push([`cloned padding ${n}`, n, 'height:120px',
       'height:380px;padding:10px 0;box-decoration-break:clone']);
   }
 }
-const cases = labels.map(([label, lines, outer = '', inner = '']) => [label, `<!doctype html>
+// Vary the repeated edges with the same five lines of usable height.
+// The content may exhaust its specified height before the last slice.
+if (!sweep) {
+  for (const pad of [5,10,15]) for (let height = 160; height <= 400; height += 20) {
+    labels.push([`padding ${pad} height ${height}`, 2 * height / 20, `height:${100 + pad * 2}px`,
+      `height:${height}px;padding:${pad}px 0;box-decoration-break:clone`]);
+  }
+}
+const cases = labels.map(([label, lines, outer = '', inner = ''], index) => [label, `<!doctype html>
   <style>
     main {width:800px;height:100px;column-count:4;column-gap:16px;column-fill:auto;${outer}}
     section {height:300px;column-count:2;column-gap:16px;font:16px/20px Arial;${inner}}
   </style>
-  <main><section>${Array(lines).fill('ABC').join('<br>')}</section>${sweep ? '<aside style="height:5px"></aside>' : ''}</main>`]);
+  <main><section>${Array(lines).fill('ABC').join('<br>')}</section>${index >= regular ? '<aside style="height:5px"></aside>' : ''}</main>`]);
 
 const geometry = `(() => {
   const box = document.querySelector('section');
