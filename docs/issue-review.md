@@ -1701,6 +1701,82 @@ This accounts for all 8,456 differing pixels in Goose. Chromium still
 differed from all four diagnostic pages. The original pages, harness
 and four failing results remain unchanged.
 
+### Flex items at forced column breaks
+
+At [`6b154a0`](https://github.com/mewhhaha/goose-surf/commit/6b154a0)
+both hosts reached **420/526** on the [column selection](column-fragmentation.tsv),
+up from 416 with no lost passes. Chromium 159 passed 479. Both passed
+390, only Goose passed 30, only Chromium passed 89 and both missed 17.
+
+A flex line with a forced break consumes the rest of the column, even
+when the container has a maximum height. Overflowing items keep moving
+through later columns. The next sibling starts at the container's own
+edge. [The direct comparison](../test-engine-flex-columns.mjs) checks
+both positions in rows with one or two items and in columns. Matches
+rose from 40 to 88 out of 88 layouts, including every captured pixel.
+The four WPT gains cover static and dynamic maximum heights and two
+different flex basis constraints.
+
+All 50 layout suites and 618 retained frames passed. Both hosts passed
+359 feature checks. The screen run held at 2,768/2,808 with the same
+40 misses. The paginated run kept all 15 exact comparisons and the
+expected mismatch, 70/70 CSS Break files, 177/180 CSS Page files,
+19/19 content checks and 458 structural PDF checks.
+
+### Nested columns with repeated edges
+
+At [`5ebe100`](https://github.com/mewhhaha/goose-surf/commit/5ebe100),
+repeated padding and borders advance the outer fragments without
+increasing the content height available to inner columns. When the
+remaining height cannot fit two lines, an overflow column still
+takes a whole line.
+
+The [nested column comparison](../test-engine-nested-columns.mjs)
+checks each fragment, individual line positions and the next
+sibling where present. The original ten layouts kept all 175 line
+positions. The separate `--sweep` grew from 14/22 to 22/22 matches
+and from 601/630 to 630/630 line positions. In 39 additional cases
+with 5px, 10px and 15px padding, matches rose from 6 to 39 and line
+positions from 908 to 1,092. All 71 now run by default.
+
+### Floats and overflow in columns
+
+At [`20d845d`](https://github.com/mewhhaha/goose-surf/commit/20d845d),
+native and Node both passed **416 of 526** [column files](column-fragmentation.tsv).
+All 393 previous passes held. Both Goose and Chromium 159 passed 386.
+Goose alone passed 30, Chromium alone passed 93 and both missed 17.
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
+
+The column planner now includes a float's margins when balancing
+columns and keeps scroll containers intact. A zero-height box can
+stay at the end of a column while its next sibling moves on. When a
+float moves, an independent block can use the space it leaves behind.
+This works for solid blocks and text with an existing break at the
+column edge. Text that needs different line wrapping still needs a
+layout pass using the available width in each column.
+
+| Direct comparisons with Chromium 159 | Before | After |
+| --- | ---: | ---: |
+| [Float placement, scroll containers and writing modes](../test-engine-column-floats.mjs) | 2/38 | 38/38 |
+| [Sequential overflow](../test-engine-column-overflow.mjs) | 50/56 | 56/56 |
+
+The sequential layouts previously differed by 13,625 pixels. All
+86 overflow layouts now match in both geometry and pixels, including
+the following sibling. The default run includes the 56 sequential
+layouts. Use `--sweep` to run just those 56.
+
+Across the 431 static pages, rounded fragment matches rose from 221
+to 244. The other 95 files require the WPT harness or resources and
+remain in the 526-file result. In `float-017.html` both browsers now
+match their own reference. The positions of all ten numbers agree.
+Five line break elements still return different rectangles. The
+[inspection tool](../tools/triage-fragments.py) can show the individual
+rectangles on both pages using a saved capture with `--fragments`.
+
+```sh
+python3 tools/triage-fragments.py out/fragments.json --inspect '*/float-017.html' --exact
+```
+
 ### Keeping neighboring fragments together
 
 At [`81c89b1`](https://github.com/mewhhaha/goose-surf/commit/81c89b1),
@@ -2015,8 +2091,9 @@ pixel against Chromium 159. Each test uses a 440 × 200 viewport.
 | Parallel cells | 0/18 | 18/18 | 506,700 | 0 |
 | Sequential blocks, Flexbox, Grid and tables | 8/56 | 48/56 | 194,975 | 14,375 |
 
-Run both with the pinned client and Chromium paths. The second command
-exits with a failure for the eight differences.
+Run both with the pinned client and Chromium paths. At `f3cd463`
+the second command failed on eight differences. The [later
+run](#floats-and-overflow-in-columns) passes all 56.
 
 ```sh
 core="$KITESURF_TEST_DEPS/node_modules/playwright-core"
@@ -2176,7 +2253,8 @@ and from 121 to 601 matching line positions out of 630. The eight
 differences all involve 31–38 lines with 10px cloned padding in a
 fourth outer fragment. In the 33-line case, Chromium puts the last
 line in a third inner column even though the page requests two.
-Goose keeps two. The sweep still exits with a failure for these cases.
+Goose kept two in that build. The [repeated edge
+fix](#nested-columns-with-repeated-edges) resolves all eight cases.
 
 The [reference diagnostic](../tools/compare-reftests.mjs) now loads
 XHTML as XML through the WPT client. This brought coverage from

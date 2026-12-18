@@ -149,9 +149,16 @@ At `81c89b1`, [keeping neighboring fragments together](docs/issue-review.md#keep
 raised both hosts to **393 of 526**. The 44 direct checks went from
 eight matches to 44. Goose matched the WPT reference on two Grid Lanes
 files where experimental Chromium still differed.
+At `20d845d`, [floats and overflow in columns](docs/issue-review.md#floats-and-overflow-in-columns)
+raised both hosts to **416 of 526**. All 38 direct float checks and
+all 56 sequential layouts match Chromium on geometry and pixels.
+At `5ebe100`, [nested columns with repeated edges](docs/issue-review.md#nested-columns-with-repeated-edges)
+matched Chromium on all 71 layouts and 1,897 line positions.
+At `6b154a0`, [forced flex breaks](docs/issue-review.md#flex-items-at-forced-column-breaks)
+raised both hosts to **420 of 526**. All 88 direct flex layouts match
+Chromium, including the following block after overflow.
 [#44](https://github.com/mewhhaha/goose-surf/issues/44) tracks the
-remaining 116 default Chromium-only passes, 17 shared misses, the six
-sequential differences and pagination.
+remaining 89 default Chromium-only passes, 17 shared misses and pagination.
 
 At `5c3abb9` the [table and flexbox recheck](docs/issue-review.md#table-decoration)
 passed all 386 original files from 18 groups. The print check now covers
