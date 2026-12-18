@@ -2643,6 +2643,37 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Spanning items and fractional rows
+
+At [7c2b728](https://github.com/mewhhaha/goose-surf/commit/7c2b728), both
+hosts gained the four `grid-lanes-intrinsic-sizing-rows-003-mix*` and
+`004-mix*` files. [Grid Lanes](grid-lanes.tsv) reached **1,026 of
+1,054**. Experimental Chromium 159 passed 1,028, with 1,011 shared
+passes, 17 Chromium-only passes, 15 Goose Surf-only passes and 11
+shared misses.
+
+The [fractional row comparison](../test-engine-grid-fractions.mjs)
+rose from **39 to 288 of 288** matches in computed tracks, geometry
+and pixels. A spanning item contributes to flexible tracks in proportion
+to their flex factors. Deducting each track's minimum first inflated the
+larger minimum. In the first pair of lane tests, the difference was on
+the ordinary Grid reference page. Its first two rows measured 49.328 and
+98.672 px where Chromium measured 45 and 90 px.
+
+In the other pair, the [size diagnostic](#percentage-grid-rows-and-lane-stretch)
+found seven repeated 15 px errors behind a 105 px width discrepancy.
+Vertical text had wrapped against the provisional row before placement.
+Measuring its natural contribution first removed all 27,789 differing
+pixels on each page. The same four files passed in the full WPT runs.
+
+The two hosts retained 720 of 729 Grid files, 296 of 296 aspect-ratio
+files and all 56 scroll checks. The screen run passed 2,767 of 2,808.
+The only changed result was the [canvas font case](../ROADMAP.md#canvas-text-and-the-font-cache).
+In one-worker checks both hosts and Chromium failed it cold and passed
+after the preceding page loaded the font. Print retained 15 exact matches
+and one expected difference, 70 CSS Break passes, 177 CSS Page passes and
+19 content checks. All 458 generated PDFs passed structural checks.
+
 ### Percentage Grid rows and lane stretch
 
 At [add85e2](https://github.com/mewhhaha/goose-surf/commit/add85e2),
