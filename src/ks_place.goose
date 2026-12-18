@@ -3694,7 +3694,12 @@ fn anchor_position(es: Es&, a: ScrollAnchor, root: i64, b: i64) -> f64 {
     let dx = if a.owner == es.doc { es.doc_sx } else { nd_sx(es,a.owner) };
     let dy = if a.owner == es.doc { es.doc_sy } else { nd_sy(es,a.owner) };
     if a.axis == 0 { return r.y - y + dy; }
-    return r.x - x + dx + (if a.axis < 0 { r.w } else { 0.0 });
+    if a.axis > 0 { return r.x - x + dx; }
+    // Vertical-rl anchors are measured from the right of the scrollport.
+    // Resizing the viewport alone must not count as anchor movement.
+    let port = es.boxes[root];
+    let width = if a.owner == es.doc { es.icb.w } else { port.w - lb_bl(es, port) - lb_br(es, port) };
+    return r.x + r.w - x - width + dx;
 }
 fn anchor_select(es: Es&, n: i64, root: i64, sx: f64, sy: f64) -> ScrollAnchor {
     let x = es.boxes[root];
