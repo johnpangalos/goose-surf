@@ -13157,6 +13157,42 @@ T.textareaReplacementNewlines = async ({page}) => {
   }), [['aX\nY\nZc', 1, 6, 'X\nY\nZ'], 'aq\nzc']);
 };
 
+T.selectionDecorationMoves = async ({page}) => {
+  const size = 240;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.style.cssText = 'background:white;color:black;margin:0';
+    document.body.innerHTML = '<style>div{height:60px;font:24px/2 serif;will-change:transform}' +
+      '::selection{background:yellow;text-decoration:underline overline wavy red;text-decoration-thickness:4px}</style>' +
+      '<div id="top">Select this text</div><div id="bottom">Select this text</div>';
+    window.selectLine = id => {
+      const selection = getSelection(), range = document.createRange();
+      range.selectNodeContents(document.getElementById(id));
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
+    selectLine('top');
+  });
+  const ink = async () => {
+    const png = colors(await page.screenshot(), size, size);
+    const red = [0,0], yellow = [0,0];
+    for (let i = 0; i < png.length; i += 3) {
+      const [r,g,b] = [png[i],png[i+1],png[i+2]];
+      const band = Math.floor(i / 3 / size) < 60 ? 0 : 1;
+      if (r > 200 && g < 95 && b < 95) red[band]++;
+      if (r > 200 && g > 200 && b < 30) yellow[band]++;
+    }
+    return {red, yellow};
+  };
+  const top = await ink();
+  await page.evaluate(() => selectLine('bottom'));
+  const bottom = await ink();
+  console.log('selection decoration bands', JSON.stringify({top, bottom}));
+  assert(top.red[0] > 30 && top.red[1] === 0 && top.yellow[0] > 50 && top.yellow[1] === 0);
+  assert(bottom.red[1] > 30 && bottom.red[0] === 0 && bottom.yellow[1] > 50 && bottom.yellow[0] === 0);
+};
+
 T.combinedUprightEmphasisPixels = async ({page}) => {
   const size = 200;
   await page.setViewportSize({width: size, height: size});
