@@ -888,6 +888,13 @@ const finish = (el, p, v, pe, keyframe = false) => {
     const angle = (parseFloat(v.split(' ')[1]) || 0) + (v.startsWith('reverse') ? 180 : 0);
     return 'auto ' + CSSV.numText(angle) + 'deg';
   }
+  if (!keyframe && (p === 'column-rule-width' || p === 'row-rule-width')) {
+    return v.replace(/\b(?:thin|medium|thick|hairline)\b|(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?px/g, part => {
+      if (part in WIDTHS) return WIDTHS[part];
+      const width = parseFloat(part);
+      return (width > 0 ? Math.max(1, Math.floor(width)) : 0) + 'px';
+    });
+  }
   if (v in WIDTHS && p.endsWith('-width') && p !== 'scrollbar-width') return WIDTHS[v];
   if (p.startsWith('corner-') && p.endsWith('-shape')) { const k = { round: 1, scoop: -1, bevel: 0, notch: '-infinity', square: 'infinity', squircle: 2 }[v]; if (k !== undefined) return `superellipse(${k})`; }
   switch (p) {

@@ -252,6 +252,10 @@ column-count ~ auto | <integer [1,∞]> ~ auto
 column-fill ~ auto | balance | balance-all ~ balance
 column-gap ~ normal | <lp0> ~ normal
 column-height ~ auto | <length [0,∞]> ~ auto
+column-rule-inset-cap-start ~ <length-percentage> | overlap-join ~ 0px
+column-rule-inset-cap-end ~ <length-percentage> | overlap-join ~ 0px
+column-rule-inset-junction-start ~ <length-percentage> | overlap-join ~ 0px
+column-rule-inset-junction-end ~ <length-percentage> | overlap-join ~ 0px
 column-rule-color ~ <gap-color-list> ~ currentcolor
 column-rule-style ~ <gap-style-list> ~ none
 continue ~ normal | discard | collapse | -webkit-legacy ~ normal
@@ -469,6 +473,10 @@ resize ~ none | both | horizontal | vertical | block | inline ~ none
 right ~ auto | <inset-value> ~ auto
 rotate ~ none | <angle> | [ x | y | z | <number>{3} ] && <angle> ~ none
 row-gap ~ normal | <lp0> ~ normal
+row-rule-inset-cap-start ~ <length-percentage> | overlap-join ~ 0px
+row-rule-inset-cap-end ~ <length-percentage> | overlap-join ~ 0px
+row-rule-inset-junction-start ~ <length-percentage> | overlap-join ~ 0px
+row-rule-inset-junction-end ~ <length-percentage> | overlap-join ~ 0px
 row-rule-color ~ <gap-color-list> ~ currentcolor
 row-rule-style ~ <gap-style-list> ~ none
 row-rule-width ~ <gap-width-list> ~ medium
@@ -1750,6 +1758,38 @@ const formatGapRuleList = (wText, sText, cText) => {
   }
   return out.join(', ');
 };
+// Cap and junction insets have independent start and end values.
+// The unprefixed shorthand sets the same values on both axes.
+for (const prefix of ['column-', 'row-', '']) {
+  const name = prefix + 'rule-inset';
+  const axes = prefix ? [prefix] : ['column-', 'row-'];
+  for (const edge of ['', '-start', '-end', '-cap', '-junction']) {
+    const parts = edge === '-start' || edge === '-end' ? [edge] : ['-start', '-end'];
+    const kinds = edge === '-cap' || edge === '-junction' ? [edge] : ['-cap', '-junction'];
+    const longs = axes.flatMap(axis => kinds.flatMap(kind => parts.map(side => axis + 'rule-inset' + kind + side)));
+    short(name + edge, longs, T => {
+      const pairs = chars(T, '/');
+      if (pairs.length > (edge ? 1 : 2)) return null;
+      const values = [];
+      for (const pair of pairs) {
+        if (!pair.length || pair.length > parts.length) return null;
+        const a = value(longs[0], [pair[0]]);
+        const b = pair.length === 2 ? value(longs[0], [pair[1]]) : a;
+        if (a === null || b === null) return null;
+        values.push(a, b);
+      }
+      const result = {};
+      longs.forEach((key, index) => { result[key] = values[index % values.length]; });
+      return result;
+    }, g => {
+      const values = longs.map(g);
+      if (values.every(v => v === values[0])) return values[0];
+      const size = parts.length * kinds.length;
+      if (parts.length === 1 || values.some((v, i) => v !== values[i % size])) return '';
+      return size === 2 ? values.slice(0, 2).join(' ') : values[0] + ' ' + values[1] + ' / ' + values[2] + ' ' + values[3];
+    });
+  }
+}
 short('column-rule', ['column-rule-width', 'column-rule-style', 'column-rule-color'], T => {
   const r = parseGapRuleList(T);
   return r ? { 'column-rule-width': r[0], 'column-rule-style': r[1], 'column-rule-color': r[2] } : null;

@@ -400,6 +400,36 @@ T.styleSheetLifetime = async ({page,context}) => {
 };
 // The pinned position helper has no examples for <position>. Exercise
 // parsing, writes and both reads directly, retaining the specified value.
+T.gapRules = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const target = document.body.appendChild(document.createElement('div'));
+    target.style.cssText = 'columns:2;column-rule-style:solid;row-rule-style:solid';
+    function sample(name, base, from, to, composite = 'replace') {
+      target.style[name] = base;
+      const animation = target.animate([{[name]: from}, {[name]: to}], {duration:100, fill:'both', composite});
+      animation.pause();
+      const result = [0,50,100].map(time => {
+        animation.currentTime = time;
+        return getComputedStyle(target)[name];
+      });
+      animation.cancel();
+      return result;
+    }
+    return [
+      sample('columnRuleWidth', '1px', 'repeat(2, 10px, 30px)', 'repeat(2, 11px)'),
+      sample('rowRuleWidth', 'repeat(auto, 10px, 20px)', 'repeat(auto, 1px, 2px, 3px)', 'repeat(auto, 1px, 2px, 3px)', 'add')[1],
+      sample('columnRuleColor', 'black', 'red', 'blue, yellow')[1],
+      sample('rowRuleInsetJunctionStart', '0px', 'initial', '-40%'),
+    ];
+  });
+  assert.deepEqual(values, [
+    ['10px, 30px, 10px, 30px', '10px, 20px, 10px, 20px', '11px, 11px, 11px, 11px'],
+    'repeat(auto, 11px, 22px, 13px, 21px, 12px, 23px)',
+    'rgb(128, 0, 128), rgb(255, 128, 0)',
+    ['0%', '-20%', '-40%'],
+  ]);
+};
+
 T.typedPositions = async ({page}) => {
   const values = ['initial','center','right','20%','left top','top 3px right 4px','30px 60%'];
   const result = await page.evaluate(inputs => {

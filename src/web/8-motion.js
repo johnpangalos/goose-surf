@@ -240,15 +240,15 @@ const spaceOut = (list, key) => {
 const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 const rgba = t => { const m = /^rgba?\(([^)]*)\)$/.exec(t); if (!m) return null; const p = m[1].split(',').map(Number); return p.length === 3 ? [...p, 1] : p; };
 const round = (x, n) => { const k = Math.pow(10, n); return Math.round(x * k) / k; };
-const mixColor = (a, b, p, clipAlpha = false) => {
+const mixColor = (a, b, p, clipAlpha = false, add = false) => {
   // Legacy CSS rgba() values enter interpolation with byte alpha. Keep
   // those bytes through premultiplication and round at output precision.
   const x = Math.round(a[3] * 255), y = Math.round(b[3] * 255);
-  const rawAlpha = x + (y - x) * p;
+  const rawAlpha = add ? x + y : x + (y - x) * p;
   const alpha = clipAlpha ? Math.min(255, rawAlpha) : rawAlpha;
   if (alpha <= 0) return 'rgba(0, 0, 0, 0)';
   const c = [0, 1, 2].map(i => {
-    const sample = (a[i] * x + (b[i] * y - a[i] * x) * p) / alpha;
+    const sample = (a[i] * x + (add ? b[i] * y : (b[i] * y - a[i] * x) * p)) / alpha;
     return Math.max(0, Math.min(255, Math.round(Math.fround(sample))));
   });
   const byte = Math.round(Math.fround(alpha));
@@ -1041,7 +1041,7 @@ const shadowPlan = (k, from, to) => {
     return result;
   };
 };
-const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-[a-z-]+|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|column-width|column-height|flex-basis|interest-delay-(?:start|end)|font-size|font-size-adjust|line-height|border-spacing)$/;
+const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-[a-z-]+|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|outline-width|column-width|column-height|flex-basis|interest-delay-(?:start|end)|font-size|font-size-adjust|line-height|border-spacing)$/;
 const box4Expand = parts => {
   const [a, b = a, c = a, d = b] = parts;
   return [a, b, c, d];
@@ -1092,7 +1092,66 @@ const mixRepeatableList = (prop, a, b, p, nonneg = false) => {
   }
   return out.join(', ');
 };
+// Fixed repeats contribute individual entries. An auto repeat keeps
+// its position and repeats only the entries inside its own pattern.
+const ruleList = text => {
+  const head = [], tail = [];
+  let auto = null;
+  for (const part of CSSP.splitList(text)) {
+    const values = auto ? tail : head;
+    if (!part.startsWith('repeat(')) { values.push(part); continue; }
+    const items = CSSP.splitList(part.slice(7, -1));
+    const count = items.shift();
+    if (!items.length) return null;
+    if (count === 'auto') { auto = items; continue; }
+    // Bound the expanded result even when a short rule names a huge count.
+    if (!Number.isInteger(+count) || +count < 1 || values.length + count * items.length > 10000) return null;
+    for (let i = 0; i < count; ++i) for (const entry of items) values.push(entry);
+  }
+  return {head, auto, tail};
+};
+const ruleProperty = /^(?:row|column)-rule-(?:width|color)$/;
+const mixRule = (prop, a, b, p, add = false) => {
+  const x = ruleList(a), y = ruleList(b);
+  if (!x || !y || !!x.auto !== !!y.auto) return null;
+  if (x.auto && (x.head.length !== y.head.length || x.tail.length !== y.tail.length)) return null;
+  const color = prop.endsWith('-color');
+  const join = (u, v) => {
+    if (!u.length) return '';
+    const n = u.length * v.length / gcdInt(u.length, v.length);
+    if (n > 10000) return null;
+    const out = [];
+    for (let i = 0; i < n; ++i) {
+      const l = u[i % u.length], r = v[i % v.length];
+      if (color) {
+        const c = rgba(l), d = rgba(r);
+        if (c && d) out.push(mixColor(c, d, p, true, add));
+        else {
+          const plan = !add && oklabPlan(l, r);
+          if (!plan) return null;
+          out.push(plan(p));
+        }
+      } else {
+        if (!l.endsWith('px') || !r.endsWith('px')) return null;
+        const value = add ? parseFloat(l) + parseFloat(r) : lerp(parseFloat(l), parseFloat(r), p);
+        // Sample gap widths in whole pixels, retaining fractional endpoints until now.
+        out.push(Math.max(0, Math.floor(round(value, 6))) + 'px');
+      }
+    }
+    return out.join(', ');
+  };
+  const head = join(x.head, y.head);
+  if (!x.auto || head === null) return head;
+  const auto = join(x.auto, y.auto), tail = join(x.tail, y.tail);
+  if (!auto || tail === null) return null;
+  return [head, `repeat(auto, ${auto})`, tail].filter(Boolean).join(', ');
+};
 const mix = (prop, a, b, p) => {
+  if (/^(?:column|row)-rule-inset-/.test(prop)) {
+    const plan = coordinatePlan(a, b, false, false);
+    return plan ? plan(p) : null;
+  }
+  if (ruleProperty.test(prop)) return mixRule(prop, a, b, p);
   if (shadowProperty(prop)) {
     const plan = shadowPlan(prop,a,b);
     return plan && plan(p);
@@ -1788,6 +1847,7 @@ const accumulateTransforms = (base, extra, target) => {
   return out.join(' ') || 'none';
 };
 const compositeValue = (k, base, extra, op, target, pe = '') => {
+  if (ruleProperty.test(k)) return mixRule(k, base, extra, 1, true) ?? extra;
   if (individual(k)) {
     const plan = individualPlan(k, base, extra, true);
     return plan ? plan(1) : extra;
