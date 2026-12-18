@@ -13103,6 +13103,31 @@ T.textareaReplacementNewlines = async ({page}) => {
   }), [['aX\nY\nZc', 1, 6, 'X\nY\nZ'], 'aq\nzc']);
 };
 
+T.scrollNonFiniteOffsets = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => {
+    document.body.style.width = '2000px';
+    document.body.style.height = '2000px';
+    const box = document.createElement('div'), content = document.createElement('div');
+    box.style.cssText = 'width:100px;height:100px;overflow:scroll';
+    content.style.cssText = 'width:300px;height:300px';
+    box.append(content);
+    document.body.append(box);
+    return [box, document.scrollingElement].map(e => {
+      const pairs = [];
+      e.scrollLeft = 18; e.scrollTop = 24;
+      pairs.push([e.scrollLeft, e.scrollTop]);
+      e.scrollTop = Infinity;
+      pairs.push([e.scrollLeft, e.scrollTop]);
+      e.scrollTop = 24; e.scrollLeft = -Infinity;
+      pairs.push([e.scrollLeft, e.scrollTop]);
+      e.scrollTop = NaN;
+      pairs.push([e.scrollLeft, e.scrollTop]);
+      return pairs;
+    });
+  }), [[[18,24],[18,0],[0,24],[0,0]], [[18,24],[18,0],[0,24],[0,0]]]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

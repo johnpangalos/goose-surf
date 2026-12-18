@@ -1081,9 +1081,9 @@ class Element extends Node {
   get scrollWidth() { K.motionCheck(); return Math.round($.metrics(this)[4] / $.zoom(this)); }
   get scrollHeight() { K.motionCheck(); return Math.round($.metrics(this)[5] / $.zoom(this)); }
   get scrollTop() { return $.metrics(this)[6] / $.zoom(this); }
-  set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z, null, 'auto'); }
+  set scrollTop(v) { const y = finiteScrollOffset(v), z = $.zoom(this); K.scroll(this, this.scrollLeft * z, y * z, null, 'auto'); }
   get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
-  set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z, null, 'auto'); }
+  set scrollLeft(v) { const x = finiteScrollOffset(v), z = $.zoom(this); K.scroll(this, x * z, this.scrollTop * z, null, 'auto'); }
   scrollTo(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
   scroll(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
   scrollBy(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, true, this); }
@@ -1474,6 +1474,8 @@ class CustomElementRegistry {
 const defaultRegistry = new CustomElementRegistry(), customs = defaultRegistry[CE_DATA].defs;
 tag(CustomElementRegistry, 'CustomElementRegistry');
 
+// CSSOM View normalizes NaN and both infinities before scrolling.
+const finiteScrollOffset = v => { v = +v; return Number.isFinite(v) ? v : 0; };
 // The scroll methods, of an element or (without one) the window.
 K.scrolls = (a, by, n) => {
   let o = { left: a[0], top: a[1] }, behavior = 'auto';
@@ -1484,9 +1486,8 @@ K.scrolls = (a, by, n) => {
     if (b !== undefined) behavior = str(b);
     if (!['auto', 'instant', 'smooth'].includes(behavior)) return Promise.reject(new TypeError(`'${behavior}' is not a valid scroll behavior`));
   }
-  const px = v => { v = +v; return Number.isFinite(v) ? v : 0; };
-  const leftArg = o.left, x = leftArg === undefined ? undefined : px(leftArg);
-  const topArg = o.top, y = topArg === undefined ? undefined : px(topArg);
+  const leftArg = o.left, x = leftArg === undefined ? undefined : finiteScrollOffset(leftArg);
+  const topArg = o.top, y = topArg === undefined ? undefined : finiteScrollOffset(topArg);
   // Reading the viewport forces layout. A no-op at the origin must not
   // commit transient styles between two writes. An active scroll still
   // needs to be interrupted even if it has not moved a pixel yet.
