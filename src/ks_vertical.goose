@@ -486,6 +486,7 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     axis_open_subtree(es, b, back, up, cross);
     box_edges(es, b, avail);
     es.ih = bw;
+    if ratio > 0.0 && bh < 0.0 && h >= 0.0 && s_kw(es, x.st, X_WIDTH) == W_AUTO { h = ratio_min_width(es, b, h); }
     if h < 0.0 { h = fit_width(es, b, cbh, avail - bx_mt(es, b) - bx_mb(es, b)); }
     // An inherited axis fills its parent's tracks, even when the item
     // has a more restrictive min or max size in the other writing mode.

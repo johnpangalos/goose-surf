@@ -1743,7 +1743,14 @@ recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     else {
         let k = s_kw(es, es.boxes[b].st, X_MIN_WIDTH);
         if fills_up(k) && cbw >= 0.0 { w = max(w, cbw - bx_ml(es, b) - bx_mr(es, b)); }
-        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { let lo, hi = intrinsic_free(es, b); if k == W_MIN_CONTENT { w = max(w, lo); } else { w = max(w, hi); } }
+        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT {
+            let by = ratio_width(es, b, es.ih);
+            if by >= 0.0 { w = max(w, by); }
+            else {
+                let lo, hi = intrinsic_free(es, b);
+                w = max(w, if k == W_MIN_CONTENT { lo } else { hi });
+            }
+        }
     }
     return max(w, hedge(es, b));
 }
@@ -1831,7 +1838,13 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     if w < 0.0 && kind == BX_TABLE { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, cbw - ml - mr)); if endless_table(es, b) { w = max(lo, cbw - ml - mr); } }
     if w < 0.0 && vertical_context(es, b) { w = vertical_size(es, b, -1.0, -1.0, es.ih); }
     let auto_w = w < 0.0;
-    if auto_w { w = cbw - ml - mr; }
+    if auto_w {
+        w = cbw - ml - mr;
+        if kind != BX_REPL && (layout_flags(es, es.boxes[b].st) & LF_NO_ASPECT) == 0 {
+            let r, border = preferred_ratio(es, b);
+            if r > 0.0 { w = ratio_width_limits(es, b, w, es.ih, r, border); }
+        }
+    }
     w = clamp_w(es, b, w, cbw);
     if kind == BX_TABLE && !vertical_context(es, b) { w = max(w, table_least(es, b)); }
     if auto_w && w >= cbw - ml - mr - 0.001 { return w; }
@@ -1853,14 +1866,32 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     return w;
 }
 // The border-box width that a box's height gives it by its aspect ratio, or -1.
-fn ratio_width(es: Es&, b: i64, cbh: f64) -> f64 {
+recursive fn ratio_width(es: Es&, b: i64, cbh: f64) -> f64 {
     if es.boxes[b].anon { return -1.0; }
     if es.boxes[b].kind != BX_REPL && (layout_flags(es, es.boxes[b].st) & LF_NO_ASPECT) != 0 { return -1.0; }
     let h0 = height_prop(es, b, X_HEIGHT, cbh);
     if h0 < 0.0 { return -1.0; }
     let r, border = preferred_ratio(es, b);
     if r <= 0.0 { return -1.0; }
-    return ratio_inline(es, b, clamp_h(es, b, h0, cbh), r, border);
+    let transferred = ratio_inline(es, b, clamp_h(es, b, h0, cbh), r, border);
+    return ratio_min_width(es, b, transferred);
+}
+recursive fn ratio_min_width(es: Es&, b: i64, w: f64) -> f64 {
+    let x = es.boxes[b];
+    if x.kind == BX_REPL || s_kw(es, x.st, X_MIN_WIDTH) != W_AUTO || scrolls(es, b, X_OVERFLOW_X) || (sizeless(es, b) & 1) != 0 { return w; }
+    let ih = es.ih;
+    let least, _most = intrinsic_content(es, b);
+    es.ih = ih;
+    return max(w, least + hedge(es, b));
+}
+// Transfer definite block limits before clamping to inline limits.
+recursive fn ratio_width_limits(es: Es&, b: i64, w: f64, cbh: f64, r: f64, border: bool) -> f64 {
+    let hi = height_prop(es, b, X_MAX_HEIGHT, cbh);
+    let lo = height_prop(es, b, X_MIN_HEIGHT, cbh);
+    var size = w;
+    if hi >= 0.0 { size = min(size, ratio_inline(es, b, hi, r, border)); }
+    if lo >= 0.0 { size = max(size, ratio_inline(es, b, lo, r, border)); }
+    return size;
 }
 fn transfer_width(es: Es&, b: i64, h: f64, r: f64) -> f64 {
     if border_sized(es, b) {
@@ -2259,6 +2290,9 @@ fn preferred_ratio(es: Es&, b: i64) -> f64, bool {
 }
 fn physical_ratio(es: Es&, b: i64) -> f64, bool {
     let st = es.boxes[b].st;
+    // Internal table cells take their dimensions from their tracks.
+    // Form controls keep their own sizing even with table-cell display.
+    if is_cell(es, b) && es.boxes[b].kind != BX_REPL && !is_el(es, es.boxes[b].node, A_BUTTON) { return 0.0, false; }
     let v = sv(es, st, X_ASPECT_RATIO);
     if v.k == CV_STR {
         let mark = es.vt.len;
@@ -2339,7 +2373,14 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     if w >= 0.0 { return w; }
     let h = height_prop(es, b, X_HEIGHT, es.ih);
     let r, border = preferred_ratio(es, b);
-    if h >= 0.0 && r > 0.0 { return ratio_inline(es, b, clamp_h(es, b, h, es.ih), r, border); }
+    if h >= 0.0 && r > 0.0 {
+        let w0 = ratio_inline(es, b, clamp_h(es, b, h, es.ih), r, border);
+        if es.boxes[b].ctl == CT_SELECT && s_kw(es, es.boxes[b].st, X_MIN_WIDTH) == W_AUTO {
+            let nw, _nh = natural_size(es, b);
+            return max(w0, nw + hedge(es, b));
+        }
+        return w0;
+    }
     // with a ratio but no size of its own, an svg takes the width there is
     let shape = image_size(es, b).flags;
     let svg_no_own = es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1 && svg_attr_px(es, b, es.boxes[b].node, A_WIDTH) < 0.0 && svg_attr_px(es, b, es.boxes[b].node, A_HEIGHT) < 0.0;
@@ -2476,6 +2517,13 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         let width = sv(es, st, X_WIDTH);
         let vmin = sv(es, st, X_MIN_WIDTH);
         let vmax = sv(es, st, X_MAX_WIDTH);
+        if fixed < 0.0 && es.boxes[b].kind != BX_REPL && (layout_flags(es, st) & LF_NO_ASPECT) == 0 {
+            let r, border = preferred_ratio(es, b);
+            if r > 0.0 {
+                lo = ratio_width_limits(es, b, lo, ih, r, border);
+                hi = ratio_width_limits(es, b, hi, ih, r, border);
+            }
+        }
         let l0 = lo;
         let h0 = hi;
         if !free && width.k == CV_SIZE && width.b >= 0.0 {
@@ -2775,7 +2823,14 @@ recursive fn collapsed_top(es: Es&, b: i64, cbw: f64) -> f64 {
     if c < 0 { return m; }
     if clears(es, c) { return m; }
     box_edges(es, c, cbw);
-    let under = collapsed_top(es, c, cbw);
+    var under = collapsed_top(es, c, cbw);
+    // Both margins of an empty first child meet the parent's top edge.
+    let x = es.boxes[c];
+    if !x.anon && x.first < 0 && top_collapses(es, c) && vedge(es, c) == 0.0 &&
+        s_kw(es, x.st, X_HEIGHT) == W_AUTO && (layout_flags(es, x.st) & LF_NO_ASPECT) != 0 &&
+        height_prop(es, c, X_MIN_HEIGHT, -1.0) <= 0.0 {
+        under = margin_join(under, bx_mb(es, c));
+    }
     return margin_join(m, under);
 }
 fn clears(es: const Es&, b: i64) -> bool {
@@ -3118,7 +3173,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     // The table fixes the physical column width. For an orthogonal
     // cell this is the logical height, so a tall line may overflow it.
     else if !anon && kind == BX_BLOCK && b != es.axis_box && b != es.horizontal_root && is_cell(es, b) { h = max(h, content + ve); }
-    else if by_ratio && content + ve > h + 0.001 && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO && s_kw(es, st, X_OVERFLOW_Y) == W_VISIBLE {
+    else if by_ratio && content + ve > h + 0.001 && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO && !scrolls(es, b, X_OVERFLOW_Y) {
         h = clamp_h(es, b, content + ve, cbh);
         if kind == BX_GRID && h > ch + ve + 0.001 { let _g2 = lay_grid(es, b, cw, max(0.0, h - ve)); }
     }
@@ -3302,7 +3357,25 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
                 kw == W_MIN_CONTENT || kw == W_MAX_CONTENT || kw == W_FIT_CONTENT && sizeless(es, c) & 1 != 0);
             if !avoid_floats {
                 // sits beside the floats
-                let l, r = float_band(es, cy, 1.0, available);
+                var l, r = float_band(es, cy, 1.0, available);
+                // A narrower band also changes the height of a ratio
+                // box. Check its full extent before accepting this band.
+                if !item.anon && item.kind == BX_BLOCK && kw == W_AUTO && (layout_flags(es, item.st) & LF_NO_ASPECT) == 0 &&
+                    s_kw(es, item.st, X_HEIGHT) == W_AUTO {
+                    let ratio, border = preferred_ratio(es, c);
+                    while ratio > 0.0 {
+                        let width = clamp_w(es, c, r - l - bx_ml(es, c) - bx_mr(es, c), available);
+                        let height = clamp_h(es, c, ratio_block(es, c, width, ratio, border), ch);
+                        let start, end = float_band(es, cy, max(1.0, height), available);
+                        if start <= l && end >= r { break; }
+                        let next = next_float_edge(es, cy);
+                        if next <= cy { break; }
+                        cy = next;
+                        let a, z = float_band(es, cy, 1.0, available);
+                        l = a;
+                        r = z;
+                    }
+                }
                 if l > 0.0 || r < available {
                     if es.boxes[c].anon || s_auto(es, es.boxes[c].st, X_WIDTH) && es.boxes[c].kind != BX_TABLE { bw = clamp_w(es, c, r - l - bx_ml(es, c) - bx_mr(es, c), available); }
                     if bw <= r - l + 0.01 { cx = l + bx_ml(es, c); }
@@ -6574,6 +6647,12 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
         if w < 0.0 && x.kind == BX_REPL && a != W_STRETCH { w = replaced_width(es, c, cw); }
         if w < 0.0 {
             if a == W_STRETCH && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) == W_NOWRAP && !margin_auto(es, c, X_MARGIN_LEFT) && !margin_auto(es, c, X_MARGIN_RIGHT) { w = cw - lb_ml(es, x) - lb_mr(es, x); }
+            else if !x.anon && x.kind != BX_REPL && (layout_flags(es, st) & LF_NO_ASPECT) == 0 && s_kw(es, st, X_HEIGHT) == W_AUTO {
+                // In the content flex basis calculation the main-axis
+                // minimum must not feed back into the fit-content width.
+                let lo, hi = intrinsic_content(es, c);
+                w = min(hi + hedge(es, c), max(lo + hedge(es, c), cw - lb_ml(es, x) - lb_mr(es, x)));
+            }
             else { let lo, hi = intrinsic(es, c); w = min(hi, max(lo, cw - lb_ml(es, x) - lb_mr(es, x))); }
         }
         w = clamp_w(es, c, w, cw);

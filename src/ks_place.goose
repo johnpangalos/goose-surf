@@ -2236,11 +2236,8 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     // Transfer definite block limits to the automatic inline size,
     // resolving percentages against the positioned containing block.
     if ratio && auto_w && h < 0.0 {
-        let hi = height_prop(es, c, X_MAX_HEIGHT, ch);
-        let lo = height_prop(es, c, X_MIN_HEIGHT, ch);
-        if hi >= 0.0 { w = min(w, ratio_inline(es, c, hi, ar, border)); }
-        if lo >= 0.0 { w = max(w, ratio_inline(es, c, lo, ar, border)); }
-        if hi >= 0.0 || lo >= 0.0 { w = clamp_w(es, c, w, cw); }
+        let limited = ratio_width_limits(es, c, w, ch, ar, border);
+        if limited != w { w = clamp_w(es, c, limited, cw); }
     }
     // A table's stretched size is still bounded by its intrinsic minimum.
     if x.kind == BX_TABLE && auto_w && js == W_STRETCH && !la && !ra && !vertical_context(es, c) {
