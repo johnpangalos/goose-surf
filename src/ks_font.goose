@@ -95,6 +95,7 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
                 let ver = fu32(es, off);
                 if ver == 0x00010000 || ver == 0x00020000 || ver == 0x00025000 || ver == 0x00030000 {
                     f.underline_pos = fi16(es, off + 8);
+                    f.underline_th = fi16(es, off + 10);
                     f.has_underline_pos = true;
                 }
             }
@@ -115,7 +116,8 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         }
         else if tag == 0x6b65726e { if fu16(es, off + 2) > 0 && fu16(es, off + 8) / 256 == 0 { face_kern(es, i, off + 4); } }   // kern
         else if tag == 0x43464620 { f.cff = off; }
-        else if tag == 0x66766172 { f.fvar = off; }
+        else if tag == 0x66766172 { f.fvar = off; f.fvar_len = fu32(es, e + 12); }
+        else if tag == 0x4d564152 { f.mvar = off; f.mvar_len = fu32(es, e + 12); }
         else if tag == 0x43424c43 { f.cblc = off; }
         else if tag == 0x43424454 { f.cbdt = off; }
         else if tag == 0x61766172 { f.avar = off; }

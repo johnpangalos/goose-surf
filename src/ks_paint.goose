@@ -2340,6 +2340,103 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i6
     if !right { z = 0.0; }
     return a, z;
 }
+// Compute two MVAR deltas using the active weight and explicit CSS axes.
+// The item store is bounded by the table length, including every row and region.
+fn underline_var(es: Es&, face: i64, st: i64) -> f64, f64 {
+    let f = es.faces[face];
+    let end = f.mvar + f.mvar_len;
+    let fend = f.fvar + f.fvar_len;
+    if f.mvar <= 0 || f.mvar_len < 12 || end > es.fdata.len ||
+        f.fvar <= 0 || f.fvar_len < 16 || fend > es.fdata.len || fu16(es, f.mvar) != 1 { return 0.0, 0.0; }
+    let stride = fu16(es, f.mvar + 6);
+    let records = fu16(es, f.mvar + 8);
+    let store = f.mvar + fu16(es, f.mvar + 10);
+    if stride < 8 || f.mvar + 12 + records * stride > store || store + 8 > end || fu16(es, store) != 1 { return 0.0, 0.0; }
+    let regions = store + fu32(es, store + 2);
+    let data_count = fu16(es, store + 6);
+    if store + 8 + data_count * 4 > end || regions + 4 > end { return 0.0, 0.0; }
+    let axes = fu16(es, f.fvar + 8);
+    let axis_size = fu16(es, f.fvar + 10);
+    let axis_at = f.fvar + fu16(es, f.fvar + 4);
+    if axes == 0 || axes > 64 || axis_size < 20 || axis_at + axes * axis_size > fend ||
+        fu16(es, regions) != axes { return 0.0, 0.0; }
+    let region_count = fu16(es, regions + 2);
+    if regions + 4 + axes * 6 * region_count > end { return 0.0, 0.0; }
+    let settings, _owner = kept_of(es, st, "font-variation-settings", "", "", true);
+    let mark = es.vt.len;
+    if settings >= 0 {
+        let s = es.strs[settings];
+        css_tokens(es, s.start, s.start + s.len);
+    }
+    var coords: f64[>..] = [];
+    for i in axes {
+        let a = axis_at + i * axis_size;
+        let tag = fu32(es, a);
+        var z = if tag == 0x77676874 && i == f.axis { f.wght } else { 0.0 };
+        let lo = fixed(es, a + 4);
+        let mid = fixed(es, a + 8);
+        let hi = fixed(es, a + 12);
+        var j = mark;
+        while j + 1 < es.vt.len {
+            let key = es.vt[j];
+            let val = es.vt[j + 1];
+            if key.t != VT_STR || val.t != VT_NUM { break; }
+            let s = es.strs[key.s];
+            if s.len == 4 {
+                var code: i64 = 0;
+                for k in 4 { code = code * 256 + es.units[s.start + k] as i64; }
+                if code == tag {
+                    let x = min(hi, max(lo, val.a));
+                    z = if x < mid && mid > lo { (x - mid) / (mid - lo) }
+                        else if x > mid && hi > mid { (x - mid) / (hi - mid) } else { 0.0 };
+                }
+            }
+            j += 2;
+            if j < es.vt.len && es.vt[j].t == VT_CHAR && es.vt[j].s == 44 { j += 1; } else { break; }
+        }
+        coords.push(z);
+    }
+    es.vt.resize(mark);
+    var position = 0.0;
+    var thickness = 0.0;
+    for i in records {
+        let rec = f.mvar + 12 + i * stride;
+        let tag = fu32(es, rec);
+        if tag != 0x756e646f && tag != 0x756e6473 { continue; }  // undo, unds
+        let outer = fu16(es, rec + 4);
+        let inner = fu16(es, rec + 6);
+        if outer >= data_count { continue; }
+        let data = store + fu32(es, store + 8 + outer * 4);
+        if data + 6 > end || inner >= fu16(es, data) { continue; }
+        let word_flag = fu16(es, data + 2);
+        let words = word_flag & 0x7fff;
+        let unit: i64 = if (word_flag & 0x8000) != 0 { 2 } else { 1 };
+        let n = fu16(es, data + 4);
+        if words > n { continue; }
+        let row = (n + words) * unit;
+        let start = data + 6 + n * 2 + inner * row;
+        if start + row > end { continue; }
+        var delta = 0.0;
+        var q = start;
+        for k in n {
+            let width = if k < words { unit * 2 } else { unit };
+            let d = if width == 4 { fi16(es, q) * 65536 + fu16(es, q + 2) }
+                else if width == 2 { fi16(es, q) } else { fi8(es, q) };
+            q += width;
+            let index = fu16(es, data + 6 + k * 2);
+            if d == 0 || index >= region_count { continue; }
+            let r = regions + 4 + index * axes * 6;
+            var part = 1.0;
+            for a in axes {
+                let t = r + a * 6;
+                part *= var_part(coords[a], f2d14(es, t), f2d14(es, t + 2), f2d14(es, t + 4));
+            }
+            delta += (d as f64) * part;
+        }
+        if tag == 0x756e646f { position = delta; } else { thickness = delta; }
+    }
+    return position, thickness;
+}
 fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1, turn: i64 = 0, shadow: i64 = -1) {
     let f = visible_fragment(es, fi);
     let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
@@ -2351,7 +2448,26 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         // the ancestor's color and style, but use the local font metrics.
         let metrics = if line_style >= 0 { line_style } else { st };
         let size = s_fs(es, metrics) * es.p_s;
-        let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, size, max(1.0, size / 10.0), true);
+        let face = style_face(es, metrics);
+        let fnt = es.faces[face];
+        let thickness = s_kw(es, st, X_TEXT_DECORATION_THICKNESS);
+        let use_thickness = thickness >= 0 && str_eq_ascii(es, thickness, "from-font") &&
+            fnt.has_underline_pos && fnt.underline_th > 0 && fnt.upem > 0.0;
+        var font_position = false;
+        if turn == 0 && (want & 1) != 0 && fnt.has_underline_pos && fnt.upem > 0.0 {
+            let pos, _style = kept_of(es, st, "text-underline-position", "", "", true);
+            font_position = pos >= 0 && has_word(es, pos, "from-font");
+        }
+        var pos_delta = 0.0;
+        var th_delta = 0.0;
+        if fnt.mvar > 0 && (font_position || use_thickness) {
+            let dp, dt = underline_var(es, face, metrics);
+            pos_delta = dp;
+            th_delta = dt;
+        }
+        let default_th = if use_thickness { max(1.0, r0(((fnt.underline_th as f64) + th_delta) * size / fnt.upem)) }
+            else { max(1.0, size / 10.0) };
+        let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, size, default_th, true);
         // A propagated underline stays on the decorating baseline even
         // when an inline descendant raises or lowers its own text.
         var shift = 0.0;
@@ -2364,7 +2480,6 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         }
         let base = if turn == 0 { r0(dev_y(es, es.boxes[f.box].ay + f.base - shift)) }
             else { -turn as f64 * r0(dev_x(es, es.boxes[f.box].ax + f.base + turn as f64 * shift)) };
-        let face = style_face(es, metrics);
         let asc = face_asc(es, face, s_fs(es, metrics)) * es.p_s;
         let c = if shadow >= 0 { shadow } else { s_color(es, st, X_TEXT_DECORATION_COLOR) };
         if (c & 255) == 0 { return; }
@@ -2391,14 +2506,10 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         if (want & 1) != 0 {
             var auto = if central { 0.0 } else { max(1.0, ceil_f(th / 2.0)) };
             var font_offset = 0.0;
-            if turn == 0 && es.faces[face].has_underline_pos && es.faces[face].upem > 0.0 {
-                let pos, _style = kept_of(es, st, "text-underline-position", "", "", true);
-                if pos >= 0 && has_word(es, pos, "from-font") {
-                    // OpenType post measures the top of the line in font
-                    // units, above the baseline; device coordinates grow down.
-                    font_offset = -(es.faces[face].underline_pos as f64) * size / es.faces[face].upem;
-                    auto = 0.0;
-                }
+            if font_position {
+                // post measures the top of the line above the baseline.
+                font_offset = -((fnt.underline_pos as f64) + pos_delta) * size / fnt.upem;
+                auto = 0.0;
             }
             let offset = deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, auto, false);
             let y = if right { center - edge - offset - th } else if central { center + edge + offset } else { base + font_offset + offset };
