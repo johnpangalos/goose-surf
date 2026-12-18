@@ -1406,7 +1406,8 @@ fn draw_control_line(es: Es&, b: i64, lo: i64, n: i64, offset: i64, x: f64, w: f
     let at = x + shift;
     // Paint the marker over the end of the editor's visual line. Keep
     // the full value for scroll geometry, caret movement and selection.
-    if width > w + 0.02 && es.focus != q.node && nd_sx(es,q.node) == 0.0 && (field_axis(es, q) == 0 || nd_sy(es,q.node) == 0.0) {
+    if width > w + 0.02 && (q.ctl == CT_BUTTON ||
+        es.focus != q.node && nd_sx(es,q.node) == 0.0 && (field_axis(es, q) == 0 || nd_sy(es,q.node) == 0.0)) {
         let dots = overflow_mark(es,st);
         if dots >= 0 {
             let face = style_face(es,st);
@@ -1815,25 +1816,23 @@ fn draw_control(es: Es&, b: i64) {
         let z = es.strs[t];
         let f = style_face(es, st);
         let fs = s_fs(es, st);
-        let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+        set_clip(es, q.iclip);
         let lh = if native_look(es, b) { face_asc(es, f, fs) + face_desc(es, f, fs) + face_gap(es, f, fs) } else { line_height(es, st) };
         let length = if axis == 0 { w } else { q.h - vedge(es, b) };
         let origin = if axis == 0 { x } else if axis == 2 { q.ay + q.h - lb_bb(es, q) - lb_pb(es, q) } else { q.ay + lb_bt(es, q) + lb_pt(es, q) };
         var base = control_baseline(es, q, axis);
-        let first, _next = button_line(es, t, 0);
         let step = if axis < 0 { -lh } else { lh };
-        if first < z.len {
-            let _width, rows = button_measure(es, st, t);
+        if axis != 0 {
+            let rows = button_rows(es, t);
             base -= ((rows - 1) as f64) * step / 2.0;
         }
         let lo = control_text(es, st, t, false);
+        var para = ControlParagraph {};
         var start: i64 = 0;
         while start < z.len {
             let end, next = button_line(es, t, start);
-            let tw = text_width(es, f, fs, spacing, lo + start, end - start);
-            let inset = max(0.0, (length - tw) / 2.0);
-            let _r = bidi_text(es, lo + start, end - start, s_kw(es, st, X_DIRECTION) == W_RTL, false);
-            draw_glyph_run(es, st, lo + start, end - start, origin + (if axis == 2 { -inset } else { inset }), base, color, 1.0, 0.0, axis != 0);
+            draw_control_line(es, b, lo + start, end - start, start, if axis == 2 { -origin } else { origin },
+                length, base, color, false, z.len, para);
             base += step;
             start = next;
         }

@@ -92,3 +92,25 @@ for await (const {label,got,want} of capturePairs(fields,{width:300,height:300},
   assert.deepEqual(got,want,label);
 }
 console.log(`${fields.length} editor scroll areas, focus and blur offsets, and button and file input sizes matched Chromium`);
+
+// Both button implementations should align neighboring text with the
+// last label line, even with scrollable overflow or a fixed height.
+const buttons = [];
+for (const display of ['inline','inline-block','inline-table']) {
+  for (const overflow of ['hidden','auto','visible']) for (const text of ['ABC','1<br>2']) {
+    buttons.push([[display,overflow,text].join('/'),`<!doctype html><style>
+      body { margin:0 }
+      button,input { font:inherit; height:60px; display:${display}; overflow:${overflow} }
+    </style>
+    <p>a<button>${text}</button><span>b</span></p>
+    <p>a<input type="button" value="${text.replace('<br>','&#10;')}"><span>b</span></p>`]);
+  }
+}
+const baselines = `Array.from(document.querySelectorAll('button,input,span'), e => {
+  const b = e.getBoundingClientRect();
+  return [b.x,b.y,b.width,b.height];
+})`;
+for await (const {label,got,want} of capturePairs(buttons,{width:320,height:200},baselines,process.env.RUNTIME,{wptClient:true})) {
+  assert.deepEqual(got,want,label);
+}
+console.log(`${buttons.length} button and adjacent text layouts matched Chromium`);

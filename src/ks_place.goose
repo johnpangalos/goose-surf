@@ -3957,6 +3957,7 @@ fn control_baseline(es: Es&, q: const LBox&, axis: i64) -> f64 {
     return q.ax + (left + q.w - right) / 2.0 + (if axis == 2 { rise } else { -rise });
 }
 fn field_axis(es: Es&, q: const LBox&) -> i64 {
+    if q.ctl == CT_BUTTON { return writing_axis(s_kw(es, q.st, X_WRITING_MODE)); }
     if q.ctl != CT_TEXT { return 0; }
     let axis = writing_axis(s_kw(es, q.st, X_WRITING_MODE));
     return if axis != 0 && date_kind(es, q.node) > 0 { 0 } else { axis };

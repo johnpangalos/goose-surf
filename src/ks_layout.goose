@@ -774,10 +774,16 @@ fn float_side(es: const Es&, b: i64, prop: i64) -> i64 {
     let rtl = parent >= 0 && s_kw(es, es.boxes[parent].st, X_DIRECTION) == W_RTL;
     return if (side == W_INLINE_START) != rtl { W_LEFT } else { W_RIGHT };
 }
+fn control_container(es: const Es&, b: i64) -> bool {
+    let n = es.boxes[b].node;
+    return n >= 0 && es.nodes[n].style == es.boxes[b].st && (is_el(es, n, A_FIELDSET) || is_el(es, n, A_BUTTON));
+}
 fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     var k = BX_BLOCK;
     var inl = false;
-    if d == W_INLINE || d == W_INLINE_LIST { k = BX_INLINE; inl = true; }
+    if (d == W_RUBY_BASE || d == W_RUBY_BASE_CONTAINER || d == W_RUBY_TEXT || d == W_RUBY_TEXT_CONTAINER) &&
+        is_el(es, es.boxes[b].node, A_BUTTON) && control_container(es, b) { k = BX_BLOCK; }
+    else if d == W_INLINE || d == W_INLINE_LIST { k = BX_INLINE; inl = true; }
     else if d == W_BLOCK_RUBY { lay_has_ruby = true; }
     else if d == W_RUBY { k = BX_INLINE; inl = true; lay_has_ruby = true; }
     else if d == W_RUBY_TEXT { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) && !ruby_rtc(es, es.boxes[b].parent) { k = BX_INLINE; } }
@@ -793,9 +799,9 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_INLINE_TABLE { k = BX_TABLE; inl = true; }
     else if d == W_TABLE_ROW { k = BX_ROW; }
     else if d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP { k = BX_GROUP; }
-    // A fieldset generates a block container even for internal table
-    // displays. Keep the outer display and the computed CSS value.
-    if is_el(es, es.boxes[b].node, A_FIELDSET) && k != BX_FLEX && k != BX_GRID { k = BX_BLOCK; }
+    // Fieldsets and buttons generate block containers even for table
+    // display values. This rule does not apply to their pseudo-elements.
+    if k != BX_FLEX && k != BX_GRID && control_container(es, b) { k = BX_BLOCK; }
     es.boxes[b].kind = k as u8;
     es.boxes[b].inl = inl;
     if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) {
@@ -881,7 +887,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let _p = pst;
     if disp == W_NONE { return; }
     if es.realms[es.shown].has_intrinsic_sizes { track_intrinsic_sizes(es, c, st); }
-    if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) && !is_el(es, c, A_FIELDSET) &&
+    if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) && !is_el(es, c, A_FIELDSET) && !is_el(es, c, A_BUTTON) &&
         !(is_el(es, c, A_LEGEND) && pb >= 0 && is_el(es, es.boxes[pb].node, A_FIELDSET)) {
         if pb < 0 { return; }
         let b = box_new(es, pb, c, st, BX_COL);
@@ -1404,7 +1410,7 @@ fn table_part(es: const Es&, b: i64) -> i64 {
     let kind = es.boxes[b].kind;
     if es.boxes[b].out != 0 || es.boxes[b].anon && kind != BX_ROW || kind == BX_TEXT || kind == BX_REPL { return 0; }
     if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) { return 0; }
-    if is_el(es, es.boxes[b].node, A_FIELDSET) { return 0; }
+    if control_container(es, b) { return 0; }
     if kind == BX_ROW { return 2; }
     if kind == BX_GROUP { return 3; }
     if kind == BX_COL { return 5; }
@@ -1518,7 +1524,7 @@ fn is_cell(es: const Es&, b: i64) -> bool {
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
     if fl != 0 && (fl & LF_IS_CELL) == 0 { return false; }
-    return s_kw(es, st, X_DISPLAY) == W_TABLE_CELL && !is_el(es, es.boxes[b].node, A_FIELDSET);
+    return s_kw(es, st, X_DISPLAY) == W_TABLE_CELL && !control_container(es, b);
 }
 fn is_caption(es: const Es&, b: i64) -> bool {
     if es.boxes[b].anon || es.boxes[b].kind == BX_TEXT { return false; }
@@ -1542,7 +1548,7 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
     // Base and annotation containers group one level. The individual
     // bases and annotations inside them supply its box edges.
     if lay_has_ruby && (s_kw(es, st, X_DISPLAY) == W_RUBY_BASE_CONTAINER ||
-                         s_kw(es, st, X_DISPLAY) == W_RUBY_TEXT_CONTAINER) { return; }
+                         s_kw(es, st, X_DISPLAY) == W_RUBY_TEXT_CONTAINER) && !control_container(es, b) { return; }
     let fl = layout_flags(es, st);
     if (fl & LF_ZERO_EDGES) != 0 && k != BX_TABLE {
         let leg = bx_leg(es, b);
@@ -2270,6 +2276,16 @@ fn button_line(es: const Es&, t: i64, start: i64) -> i64, i64 {
     }
     return end, end + 1;
 }
+fn button_rows(es: const Es&, t: i64) -> i64 {
+    var rows: i64 = 0;
+    var start: i64 = 0;
+    while start < es.strs[t].len {
+        let _end, next = button_line(es, t, start);
+        rows += 1;
+        start = next;
+    }
+    return max(1, rows);
+}
 fn button_measure(es: Es&, st: i64, t: i64) -> f64, i64 {
     let z = es.strs[t];
     let lo = control_text(es, st, t, false);
@@ -2853,7 +2869,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let parent = es.boxes[b].parent;
     if es.axis_box == b || es.horizontal_root == b || es.boxes[b].out != 0 || es.boxes[b].inl || parent < 0 { return true; }
     let node = es.boxes[b].node;
-    if node >= 0 && (is_el(es, node, A_FIELDSET) || is_legend(es, b)) { return true; }
+    if node >= 0 && (control_container(es, b) || is_legend(es, b)) { return true; }
     let pk = es.boxes[parent].kind;
     if pk == BX_FLEX || pk == BX_GRID || pk == BX_ROW { return true; }
     if es.axis_box >= 0 && reverse_block_flow(es, b) { return true; }
@@ -3261,7 +3277,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     es.boxes[b].h = h;
     // a button centres its content
-    if !anon && node >= 0 && es.nodes[node].name == A_BUTTON && es.nodes[node].ns == 0 && kind == BX_BLOCK {
+    if !anon && is_el(es, node, A_BUTTON) && es.nodes[node].style == st && kind == BX_BLOCK {
         // Containment changes the outer size, not the content to center.
         let inner = if sz_less & 2 != 0 { laid_out_content } else { content };
         bx_set_cdy(es, b, max(0.0, (h - ve - inner) / 2.0));
@@ -3302,8 +3318,19 @@ fn replaced_baseline(es: Es&, b: i64) {
         let d = face_desc(es, f, fs);
         let inner = x.h - lb_bt(es, x) - lb_bb(es, x) - lb_pt(es, x) - lb_pb(es, x);
         let y = lb_bt(es, x) + lb_pt(es, x) + (inner - a - d) / 2.0 + a;
-        bx_set_b0(es, b, y);
-        bx_set_b1(es, b, y);
+        if x.ctl == CT_BUTTON {
+            // The input's anonymous label contributes its last baseline,
+            // including the same leading as an ordinary button line.
+            let lh = if native_look(es, b) { a + d + face_gap(es, f, fs) } else { line_height(es, x.st) };
+            let rows = button_rows(es, button_label(es, x.node));
+            let offset = ((rows - 1) as f64) * lh;
+            let first = lb_bt(es, x) + lb_pt(es, x) + max(0.0, (inner - lh - offset) / 2.0) + a + floor((lh - a - d) / 2.0);
+            bx_set_b0(es, b, first);
+            bx_set_b1(es, b, first + offset);
+        } else {
+            bx_set_b0(es, b, y);
+            bx_set_b1(es, b, y);
+        }
     }
 }
 fn block_baselines(es: Es&, b: i64, c: i64) {
@@ -6333,7 +6360,8 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
     let b1 = bx_b1(es, b);
     var up = full;
     // A ruby column borrows its parent's style, not its overflow clip.
-    let scrolls = (fl & LF_OVF_VISIBLE) == 0 && es.boxes[b].ctl != CT_ALT_INLINE && es.boxes[b].ruby != 1 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE;
+    let scrolls = (fl & LF_OVF_VISIBLE) == 0 && es.boxes[b].ctl != CT_ALT_INLINE && es.boxes[b].ruby != 1 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE &&
+        !(is_el(es, es.boxes[b].node, A_BUTTON) && es.nodes[es.boxes[b].node].style == st);
     if b1 >= 0.0 && (!scrolls || kind == BX_REPL) { up = mt + b1; if kind == BX_FLEX || kind == BX_TABLE || kind == BX_GRID { up = mt + bx_b0(es, b); } }
     if es.axis_box >= 0 {
         // A sideways line uses the alphabetic baseline. Without one,
