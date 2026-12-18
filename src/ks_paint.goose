@@ -2516,12 +2516,12 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         var wave_origin = x0;
         if turn == 0 && owner >= 0 && style == atom(es, "wavy") {
             let root = ifc_root(es, f.box);
-            let block = es.boxes[owner];
+            let decor_box = es.boxes[owner];
             // Use one physical phase for a horizontal decorating block.
             // Text runs still own clipping, insets and their vertical
             // placement. No fragment scan is needed during painting.
-            if owner == root && block.kind != BX_INLINE && block.kind != BX_TEXT {
-                wave_origin = deco_device(es, block.ax + lb_bl(es, block) + lb_pl(es, block), turn);
+            if owner == root && decor_box.kind != BX_INLINE && decor_box.kind != BX_TEXT {
+                wave_origin = deco_device(es, decor_box.ax + lb_bl(es, decor_box) + lb_pl(es, decor_box), turn);
             }
         }
         let wm = s_kw(es, es.boxes[f.box].st, X_WRITING_MODE);
