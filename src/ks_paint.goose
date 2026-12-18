@@ -2256,7 +2256,9 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
             draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p, line_style, turn, shadow);
         }
         if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
-        if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
+        // A ruby column is not an atomic inline for decoration propagation:
+        // the base inherits the decorating box's lines; the annotation does not.
+        if q.ruby == 3 || !first && (q.kind != BX_INLINE && q.inl && q.ruby != 1 || q.out != 0) { break; }
         first = false;
         p = q.parent;
     }
@@ -2280,7 +2282,7 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
                 if b == owner { return i; }
                 let q = es.boxes[b];
                 if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
-                if q.out != 0 || q.kind != BX_INLINE && q.kind != BX_TEXT && q.inl { break; }
+                if q.ruby == 3 || q.out != 0 || q.kind != BX_INLINE && q.kind != BX_TEXT && q.inl && q.ruby != 1 { break; }
                 b = q.parent;
             }
             return -1;

@@ -13203,6 +13203,35 @@ T.selectionDecorationMoves = async ({page}) => {
 
 };
 
+T.rubyBaseDecoration = async ({page}) => {
+  const size = 160;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.style.cssText = 'background:white;color:transparent;margin:20px';
+    document.body.innerHTML = '<div id="decor" style="font:30px/2 serif;text-decoration:underline red;' +
+      'text-decoration-skip-ink:none"><ruby>A<rt style="text-decoration:underline green;' +
+      'text-decoration-skip-ink:none">a</rt></ruby></div>';
+  });
+  const ink = async () => {
+    const png = colors(await page.screenshot(), size, size);
+    const red = [], green = [];
+    for (let i = 0; i < png.length; i += 3) {
+      const [r,g,b] = [png[i],png[i+1],png[i+2]];
+      const target = r > 210 && g < 95 && b < 95 ? red : g > 95 && r < 50 && b < 50 ? green : null;
+      if (target) target.push(Math.floor(i / 3 / size));
+    }
+    return [red, green];
+  };
+  const [red, green] = await ink();
+  assert(red.length > 10 && green.length > 2, 'both distinct decorations paint');
+  assert(Math.min(...red) > Math.max(...green), 'the inherited line stays under the ruby base');
+  await page.evaluate(() => { document.querySelector('#decor').style.textDecoration = 'none'; });
+  const [removed, unchanged] = await ink();
+  assert.equal(removed.length, 0);
+  assert.deepEqual(unchanged, green, 'the annotation keeps its own decoration');
+};
+
 T.combinedUprightEmphasisPixels = async ({page}) => {
   const size = 200;
   await page.setViewportSize({width: size, height: size});
