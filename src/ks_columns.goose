@@ -353,7 +353,7 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
                 es.cut_units[l].y1 = max(es.cut_units[l].y1, end);
             }
             let constrained = x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT);
-            let clipped = clips_content(es, c);
+            let clipped = clips_content(es, c) && !visible_axis(es, c, X_OVERFLOW_Y);
             var max_y = top;
             var continuation = top;
             var kept = m;
@@ -2482,6 +2482,13 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         my = y0;
         es.boxes[c].w = x.w + x1 - x0;
         es.boxes[c].h = deep;
+    } else if cut && x.kind == BX_TABLE && lb_cap_b(es, x) == 0.0 && lb_pb(es, x) == 0.0 && lb_bb(es, x) == 0.0 {
+        // cut_at discards trailing table spacing at the boundary.
+        // Match that extent even when there is no second slice.
+        let room = column_y(es, k) + es.cut_h - my;
+        if room >= 0.0 && x.h > room && x.h - room <= table_rowspacing(es, c) + 0.01 {
+            es.boxes[c].h = room;
+        }
     }
     if column_parallel(es, parent) { column_row_slices(es, c, fy, k); }
     es.boxes[c].x = mx - nx;
@@ -2540,6 +2547,8 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64) {
         inset += dy;
     }
     if inset < 0.0 || inset >= run.h { return; }
+    if clips_content(es, cb) && !visible_axis(es, cb, X_OVERFLOW_Y) && lb_sl_n(es, holder) == 0 &&
+        y + x.h > holder.ay + holder.h && holder.ay + holder.h <= p.ay + run.y + run.h { return; }
     let um = es.cut_units.len;
     let cm = es.cuts.len;
     es.cut_next = false;
@@ -3034,6 +3043,11 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                 es.cut_per_page = 0;
             } else { y += h; }
             es.cuts.resize(cm);
+        }
+        else if full && ch > 0.0 && from >= 0 && from == es.boxes[b].first && c < 0 {
+            // Even an empty in-flow row can contain a positioned subtree.
+            es.col_runs.push(ColRun { x: px + edge, y: py, w: w, pitch: pitch, n: 1, h: ch, final_row: true });
+            bx_set_cr_n(es, b, 1);
         }
         else if from >= 0 && from != c && (c >= 0 || from != es.boxes[b].first) {
             // An empty row has no cuts. Place its zero-height boxes

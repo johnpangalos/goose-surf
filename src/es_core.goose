@@ -845,7 +845,10 @@ struct Rect { x: f64, y: f64, w: f64, h: f64 }
 struct SvgPan { x: f64, y: f64, scale: f64 }
 struct SvgContext { parent: i64, owner: i64, resource: i64, matrix: f64[6], bounds: Rect }
 struct ScrollExtent { clip: i64, left: f64, top: f64, right: f64, bottom: f64 }
-struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1, in_: i64 = -1, own: Rect = Rect { x: -1.0e9, y: -1.0e9, w: 2.0e9, h: 2.0e9 } }
+struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1, in_: i64 = -1,
+    // First x where a positioned continuation has no matching parent slice.
+    unclipped_from: f64 = 1.0e9,
+    own: Rect = Rect { x: -1.0e9, y: -1.0e9, w: 2.0e9, h: 2.0e9 } }
 // A colour in its space. `none` has a bit for each component given as that,
 // 8 for the alpha.
 struct Col { ok: bool, sp: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, al: f64 = 1.0, none: i64 = 0 }

@@ -382,7 +382,7 @@ fn set_clip(es: Es&, c: i64) {
     var r = qr;
     while r >= 0 && r != rb {
         let o = es.clips[r];
-        let i = overflow_contour(es, o.box);
+        let i = overflow_contour(es, o);
         bx0 = max(bx0, floor(i.x0 - 1.0) as! i64);
         by0 = max(by0, floor(i.y0 - 1.0) as! i64);
         bx1 = min(bx1, (ceil_f(i.x1) as! i64) + 1);
@@ -404,12 +404,22 @@ fn set_clip(es: Es&, c: i64) {
         let o = es.clips[r];
         let clipped = es.boxes[o.box];
         var use_path = false; var odd = false;
-        if lb_sl_n(es, clipped) > 1 {
+        if lb_sl_n(es, clipped) > 1 || o.unclipped_from < 1.0e9 {
             let m = clip_margins(es, o.box);
+            let open_y = visible_axis(es, o.box, X_OVERFLOW_Y);
             let saved = es.pm; let from = path_start(es);
+            if o.unclipped_from < 1.0e9 {
+                let end = es.p_x + (es.pw as f64) / es.p_s;
+                if o.unclipped_from < end { path_rect(es, o.unclipped_from, es.p_y, end - o.unclipped_from, (es.ph as f64) / es.p_s); }
+                if lb_sl_n(es, clipped) <= 1 {
+                    let own = es.clips[clipped.iclip].own;
+                    path_rect(es, own.x, es.p_y, own.w, (es.ph as f64) / es.p_s);
+                }
+            }
             for j in lb_sl(es, clipped)..lb_sl(es, clipped) + lb_sl_n(es, clipped) {
                 let piece = fragment_clip(es, o.box, j, m[..]);
-                path_rect(es, piece.x, piece.y, piece.w, piece.h);
+                path_rect(es, piece.x, if open_y { es.p_y } else { piece.y },
+                    piece.w, if open_y { (es.ph as f64) / es.p_s } else { piece.h });
             }
             cv_flatten(es, from, es.cv_num.len - from, true);
             es.cv_num.resize(from); es.pm = saved;
@@ -433,7 +443,7 @@ fn set_clip(es: Es&, c: i64) {
             r = o.up;
             continue;
         }
-        let i = overflow_contour(es, o.box);
+        let i = overflow_contour(es, o);
         let cm = es.cmask[0..bw * bh];
         let fast = i.tl_dx >= 0.0 && i.tr_dx >= 0.0 && i.br_dx >= 0.0 && i.bl_dx >= 0.0;
         let lv = down_of(i.tl, i.tlv); let rv = down_of(i.tr, i.trv);
@@ -1044,13 +1054,15 @@ fn curvature(es: Es&, st: i64, p: i64) -> f64 {
     es.vt.resize(mark);
     return k;
 }
-fn overflow_contour(es: Es&, b: i64) -> Shape {
+fn overflow_contour(es: Es&, clip: const Clip&) -> Shape {
+    let b = clip.box;
     let x = es.boxes[b];
-    let margins = clip_margins(es, b);
-    if lb_sl_n(es, x) > 1 {
-        return Shape { x0: dev_x(es, x.ax - max(0.0, margins[3])), y0: dev_y(es, x.ay - max(0.0, margins[0])),
-            x1: dev_x(es, x.ax + x.w + max(0.0, margins[1])), y1: dev_y(es, x.ay + x.h + max(0.0, margins[2])) };
+    if clip.unclipped_from < 1.0e9 || lb_sl_n(es, x) > 1 {
+        let bounds = clip.own;
+        return Shape { x0: dev_x(es, bounds.x), y0: dev_y(es, bounds.y),
+            x1: dev_x(es, bounds.x + bounds.w), y1: dev_y(es, bounds.y + bounds.h) };
     }
+    let margins = clip_margins(es, b);
     if sv(es, x.st, X_BORDER_SHAPE).k == CV_STR {
         let outer, inner, side, ok = border_contours(es, b, own_rect(es, b));
         if ok { return device_contour(es, spread_clip(inner, margins[..], 1.0)); }

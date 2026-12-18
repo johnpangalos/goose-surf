@@ -167,7 +167,7 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
     if tav.k == CV_KW && tav.s == W_START { f = f | LF_TA_START; }
     let ctv = es.cvals[v0 + X_CONTAINER_TYPE];
     let cnv = es.cvals[v0 + X_CONTAIN];
-    if horiz && !clamp && (oy == W_VISIBLE || oy == W_CLIP) && ac == W_NORMAL &&
+    if horiz && !clamp && (oy == W_VISIBLE || oy == W_CLIP) && (ox == W_VISIBLE || ox == W_CLIP) && ac == W_NORMAL &&
         es.cvals[v0 + X_COLUMN_COUNT].k != CV_NUM &&
         d != W_FLOW_ROOT && d != W_ROOT_LIST && d != W_INLINE_ROOT_LIST && d != W_WEBKIT_BOX && d != W_TABLE_CELL && d != W_TABLE_CAPTION &&
         (ctv.k != CV_KW || ctv.s == W_NORMAL) &&
@@ -2924,9 +2924,8 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let fl = layout_flags(es, st);
     if (fl & LF_NON_BFC_STYLE) != 0 && !es.styles[st].cols { return false; }
     if vertical_context(es, b) || (fl & LF_NO_LINE_CLAMP) == 0 && line_clamp(es, st) != 0 { return true; }
-    let o = s_kw(es, st, X_OVERFLOW_Y);
     let body_prop = node >= 0 && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 && s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) == W_VISIBLE;
-    if (!body_prop && o != W_VISIBLE && o != W_CLIP) || s_kw(es, st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
+    if (!body_prop && (scroll_axis(es, st, X_OVERFLOW_Y) || scroll_axis(es, st, X_OVERFLOW_X))) || s_kw(es, st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
     let d = s_kw(es, st, X_DISPLAY);
     if in_columns(es, b) { return true; }
     if d == W_FLOW_ROOT || d == W_WEBKIT_BOX || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, st) != 0 { return true; }

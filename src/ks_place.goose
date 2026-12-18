@@ -863,6 +863,13 @@ fn clips_content(es: const Es&, b: i64) -> bool {
     if node >= 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 { return s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) != W_VISIBLE; }
     return true;
 }
+// A clip on one axis can leave the perpendicular axis visible.
+// Propagate that axis through both placement and DOM scroll metrics.
+fn visible_axis(es: const Es&, b: i64, axis: i64) -> bool {
+    let q = es.boxes[b];
+    if q.anon || q.kind == BX_REPL || s_kw(es, q.st, axis) != W_VISIBLE { return false; }
+    return s_kw(es, q.st, if axis == X_OVERFLOW_X { X_OVERFLOW_Y } else { X_OVERFLOW_X }) == W_CLIP;
+}
 fn scroll_axis(es: const Es&, st: i64, prop: i64) -> bool {
     let v = s_kw(es, st, prop);
     return v != W_VISIBLE && v != W_CLIP;
@@ -990,17 +997,20 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         }
     }
     let gutters = if clips { box_gutters(es, es.boxes[b]) } else { Gutters {} };
+    let open_x = clips && visible_axis(es, b, X_OVERFLOW_X);
+    let open_y = clips && visible_axis(es, b, X_OVERFLOW_Y);
     if clips {
         let spread = clip_margins(es, b);
         let sliced = bx_sl_n(es, b) > 1;
-        if sliced {
-            kclip = clip_with(es, clip, ax - max(0.0, spread[3]), ay - max(0.0, spread[0]),
-                ax + bw_ + max(0.0, spread[1]), ay + bh_ + max(0.0, spread[2]));
-        } else {
-            kclip = clip_with(es, clip, ax + bx_bl(es, b) + (gutters.l as f64) - spread[3], ay + bx_bt(es, b) + (gutters.t as f64) - spread[0],
-                ax + bw_ - bx_br(es, b) - (gutters.r as f64) + spread[1], ay + bh_ - bx_bb(es, b) - (gutters.b as f64) + spread[2]);
+        let l = if sliced { -max(0.0, spread[3]) } else { bx_bl(es, b) + (gutters.l as f64) - spread[3] };
+        let t = if sliced { -max(0.0, spread[0]) } else { bx_bt(es, b) + (gutters.t as f64) - spread[0] };
+        let r = if sliced { -max(0.0, spread[1]) } else { bx_br(es, b) + (gutters.r as f64) - spread[1] };
+        let u = if sliced { -max(0.0, spread[2]) } else { bx_bb(es, b) + (gutters.b as f64) - spread[2] };
+        kclip = clip_with(es, clip, if open_x { -1.0e9 } else { ax + l }, if open_y { -1.0e9 } else { ay + t },
+            if open_x { 1.0e9 } else { ax + bw_ - r }, if open_y { 1.0e9 } else { ay + bh_ - u });
+        if sliced || (!open_x && !open_y && rounded(es, st)) {
+            es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip;
         }
-        if sliced || rounded(es, st) { es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip; }
         es.boxes[b].iclip = kclip as i32;
         if kcb == b { kac = kclip; }
         if kind != BX_INLINE {
@@ -1134,6 +1144,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
             if clips { es.ext_l = min(es.ext_l, bx + f.x - min(0.0, f.hang as f64) - bpl); }
             if f.k == 1 { mb = max(mb, by + f.y + f.h); }
         }
+        if es.col_runs.len > 0 { mr = max(mr, column_right(es, b, bx)); }
         if !clips { break; }
         let cwid = bw_ - bbl - bbr;
         let chei = bh_ - bbt - bbb;
@@ -1148,6 +1159,25 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 let g = es.ginfo[grid];
                 sw = max(sw, bpl + (if vertical { g.track_h } else { g.track_w }) + bpr);
                 sh = max(sh, bpt + (if vertical { g.track_w } else { g.track_h }) + bpb);
+            }
+        }
+        // A box inside a column reports the continuous geometry of
+        // its in-flow contents. Positioned descendants participate in
+        // the column's overflow instead.
+        if (open_x || open_y) && es.col_runs.len > 0 &&
+            (bx_sl_n(es, b) > 1 || any_oof || mr > ax + bw_ || mb > ay + bh_) && positioned_column_root(es, b) >= 0 {
+            let item_w, item_h = unfragmented_size(es, es.boxes[b]);
+            sw = item_w - bbl - bbr;
+            sh = item_h - bbt - bbb;
+            var flow = es.boxes[b].first;
+            while flow >= 0 {
+                let child = es.boxes[flow];
+                if child.out < 3 {
+                    let right, bottom = content_extent(es, flow, true);
+                    sw = max(sw, right - bx - bbl);
+                    sh = max(sh, bottom - by - bbt);
+                }
+                flow = child.next;
             }
         }
         if round == 0 { bx_set_sw(es, b, sw); bx_set_sh(es, b, sh); }
@@ -1166,7 +1196,9 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     es.fcb = fcb;
     es.fclip = fclip;
     if clips { es.ext_tf = ext_tf; es.ext_l = min(ext_l, ax); es.ext_t = min(ext_t, ay); }
-    if clips { return ax + bw_, ay + bh_; }
+    if clips {
+        return if open_x { max(ax + bw_, mr) } else { ax + bw_ }, if open_y { max(ay + bh_, mb) } else { ay + bh_ };
+    }
     return mr, mb;
 }
 // Lay out and place the absolutely positioned box c; (ox, oy) is its parent's
@@ -1935,6 +1967,33 @@ fn abs_coords(es: Es&, c: i64, x0: f64, y0: f64, cw: f64, ch: f64, ox: f64, oy: 
 fn place_abs_check_fit(nx: f64, ny: f64, w: f64, h: f64, x0: f64, y0: f64, cw: f64, ch: f64) -> bool {
     return nx >= x0 - 0.01 && nx + w <= x0 + cw + 0.01 && ny >= y0 - 0.01 && ny + h <= y0 + ch + 0.01;
 }
+// A positioned box can continue past its clipping ancestor. Only
+// columns that contain a piece of the ancestor apply its inline clip.
+// Give that subtree its own clip so its siblings keep the original.
+fn positioned_clip(es: Es&, c: i64, cb: i64, kc: i64, nx: f64) -> i64 {
+    let root = positioned_column_root(es, cb);
+    var owner = cb;
+    while owner >= 0 && owner != root && !clips_content(es, owner) { owner = es.boxes[owner].parent; }
+    if root >= 0 && owner >= 0 && owner != root && es.boxes[owner].iclip == kc && visible_axis(es, owner, X_OVERFLOW_Y) {
+        let at = lb_cr(es, es.boxes[root]);
+        let run = es.col_runs[at];
+        let count = bx_sl_n(es, c);
+        let covered = max(1, bx_sl_n(es, owner));
+        if run.pitch > 0.0 {
+            es.col_runs[at].n = max(run.n, count);
+            if count > covered {
+                let outer = es.clips[kc].in_;
+                let next = clip_with(es, outer, es.clips[kc].own.x, -1.0e9, 1.0e9, 1.0e9);
+                es.clips[next].unclipped_from = nx + es.slices[lb_sl(es, es.boxes[c]) + covered].x;
+                es.clips[next].box = owner;
+                es.clips[next].up = es.clips[outer].r;
+                es.clips[next].r = next;
+                return next;
+            }
+        }
+    }
+    return kc;
+}
 recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64, clip: i64, alpha: f64) -> f64, f64 {
     es.placed_absolute = true;
     var x0 = es.icb.x;
@@ -1994,7 +2053,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             // Static coordinates already follow the containing block's
             // fragments. Percentages still use its continuous padding box.
             if split >= 0 || p.kind == BX_BLOCK && !p.vertical_stack && lb_sl_n(es, p) > 1 &&
-                    s_auto(es, st, X_TOP) && s_auto(es, st, X_BOTTOM) && positioned_column_root(es, cb) >= 0 {
+                    (visible_axis(es, cb, X_OVERFLOW_X) || s_auto(es, st, X_TOP) && s_auto(es, st, X_BOTTOM)) && positioned_column_root(es, cb) >= 0 {
                 let first = es.slices[lb_sl(es, p)];
                 cw = max(0.0, cw - p.w + (if p.vertical_stack { first.all } else { first.w }));
                 ch = max(0.0, ch - p.h + (if p.vertical_stack { first.h } else { first.all }));
@@ -2160,6 +2219,9 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let escaped = kc != clip && !fixed;
     let left = es.ext_l; let top = es.ext_t;
     if escaped { es.ext_l = 1.0e9; es.ext_t = 1.0e9; }
+    if cb >= 0 && kc > 0 && bx_sl_n(es, c) > 1 && !fixed {
+        kc = positioned_clip(es, c, cb, kc, nx);
+    }
     let mr, mb = place(es, c, nx, ny, kc, kc, kcb, alpha);
     if escaped {
         es.escaped_extents.push(ScrollExtent { clip: kc, left: es.ext_l, top: es.ext_t, right: mr, bottom: mb });
@@ -3263,10 +3325,19 @@ fn outside_clip_path(es: Es&, b: i64, x: f64, y: f64) -> bool {
         if p != b && lb_sl_n(es, q) > 1 && clips_content(es, p) {
             let px, py, valid = tf_in(es, lb_tf(es, q), x, y);
             let m = clip_margins(es, p);
+            let open_y = visible_axis(es, p, X_OVERFLOW_Y);
             var hit = false;
+            if open_y {
+                var r = es.clips[max(0, es.boxes[b].clip)].r;
+                while r >= 0 {
+                    let part = es.clips[r];
+                    if part.box == p && px >= part.unclipped_from { hit = true; break; }
+                    r = part.up;
+                }
+            }
             for j in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
                 let piece = fragment_clip(es, p, j, m[..]);
-                if px >= piece.x && px < piece.x + piece.w && py >= piece.y && py < piece.y + piece.h { hit = true; break; }
+                if px >= piece.x && px < piece.x + piece.w && (open_y || (py >= piece.y && py < piece.y + piece.h)) { hit = true; break; }
             }
             if !valid || !hit { return true; }
         }
@@ -3364,6 +3435,22 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
         if !inside { continue; }
         let c = es.clips[max(clip, 0)];
         if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { continue; }
+        // A single piece and its positioned continuation can have
+        // a gap between them. The enclosing rectangle includes it.
+        var mask = c.r;
+        var gap = false;
+        while mask >= 0 {
+            let part = es.clips[mask];
+            if part.unclipped_from < 1.0e9 && x < part.unclipped_from {
+                let owner = es.boxes[part.box];
+                if lb_sl_n(es, owner) <= 1 {
+                    let own = es.clips[owner.iclip].own;
+                    if x >= own.x + own.w { gap = true; break; }
+                }
+            }
+            mask = part.up;
+        }
+        if gap { continue; }
         let q = es.boxes[b];
         // The bounding box spans the gutters too. Only the painted column
         // pieces can be targeted. Inline fragments already have their own bounds.
@@ -6285,13 +6372,21 @@ fn in_flat_tree(es: Es&, n: i64) -> bool {
     }
     return true;
 }
+// A continuation occupies its column even if the inline clip
+// leaves only a narrow strip of the descendant visible.
+fn column_right(es: const Es&, b: i64, left: f64) -> f64 {
+    if bx_cr_n(es, b) != 1 { return -1.0e9; }
+    let run = es.col_runs[lb_cr(es, es.boxes[b])];
+    if run.n <= 1 || run.pitch <= 0.0 || es.boxes[b].vertical_stack { return -1.0e9; }
+    return left + run.x + ((run.n - 1) as f64) * run.pitch + run.w;
+}
 // Both scrollports and overflow:visible boxes expose scrollWidth.
 fn scroll_right(f: const Frag&) -> f64 { return f.x + f.w - max(0.0, f.hang as f64); }
 // How far the contents of a box that doesn't clip them reach, with its
 // padding around those in the flow.
 fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
-    var mr = x.ax + lb_bl(es, x);
+    var mr = max(x.ax + lb_bl(es, x), column_right(es, b, x.ax));
     var mb = x.ay + lb_bt(es, x);
     for i in x.f0..x.f0 + x.fn_ {
         let f = es.frags[i];
@@ -6304,8 +6399,9 @@ fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
     while c >= 0 {
         let k = es.boxes[c];
         if k.out != 4 {
-            if clips_content(es, c) { mr = max(mr, k.ax + k.w); mb = max(mb, k.ay + k.h); }
-            else { let r, d = content_extent(es, c); mr = max(mr, r); mb = max(mb, d); }
+            let r, d = content_extent(es, c);
+            mr = max(mr, r);
+            mb = max(mb, d);
             if k.out < 3 && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
                 mr = max(mr, x.ax + k.x + k.w + lb_mr(es, k) + lb_pr(es, x));
                 var under = lb_mb(es, k);
@@ -6319,12 +6415,22 @@ fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
     return mr, mb;
 }
 // How far b's contents reach (document coordinates).
-recursive fn content_extent(es: const Es&, b: i64) -> f64, f64 {
+recursive fn content_extent(es: const Es&, b: i64, continuous: bool = false) -> f64, f64 {
     let x = es.boxes[b];
-    var mr = x.ax + x.w;
-    var mb = x.ay + x.h;
+    var w = x.w; var h = x.h;
+    if continuous {
+        let width, height = unfragmented_size(es, x);
+        w = width; h = height;
+    }
+    var mr = x.ax + w;
+    var mb = x.ay + h;
     if x.kind == BX_TEXT || x.kind == BX_BR { return -1.0e9, -1.0e9; }
     if x.kind == BX_INLINE { mr = -1.0e9; mb = -1.0e9; }
+    let clips = clips_content(es, b);
+    let pass_x = !clips || visible_axis(es, b, X_OVERFLOW_X);
+    let pass_y = !clips || visible_axis(es, b, X_OVERFLOW_Y);
+    if !pass_x && !pass_y { return mr, mb; }
+    mr = max(mr, column_right(es, b, x.ax));
     for i in x.f0..x.f0 + x.fn_ {
         let f = es.frags[i];
         if f.k != 1 { continue; }
@@ -6334,13 +6440,14 @@ recursive fn content_extent(es: const Es&, b: i64) -> f64, f64 {
     if x.kind == BX_REPL { return mr, mb; }
     var c = x.first;
     while c >= 0 {
-        if es.boxes[c].out != 4 {
-            if clips_content(es, c) { mr = max(mr, es.boxes[c].ax + es.boxes[c].w); mb = max(mb, es.boxes[c].ay + es.boxes[c].h); }
-            else { let r, d = content_extent(es, c); mr = max(mr, r); mb = max(mb, d); }
+        if es.boxes[c].out != 4 && (!continuous || es.boxes[c].out < 3) {
+            let r, d = content_extent(es, c, continuous);
+            mr = max(mr, r);
+            mb = max(mb, d);
         }
         c = es.boxes[c].next;
     }
-    return mr, mb;
+    return if pass_x { mr } else { x.ax + w }, if pass_y { mb } else { x.ay + h };
 }
 
 // The snapped content box, before transforms, with padding and the
