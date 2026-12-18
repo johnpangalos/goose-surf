@@ -1858,6 +1858,26 @@ fn marker_image_rect(es: Es&, b: i64) -> Rect, Pic, VTok {
     }
     return Rect { x: x, y: q.ay + base - h, w: w, h: h }, pic, tok;
 }
+// A small landscape with a slash. Draw it in the marker's own box
+// so it follows the text under clipping, zoom and transforms.
+fn draw_failed_image(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    let left = dev_x(es, q.ax);
+    let top = dev_y(es, q.ay);
+    let z = es.p_s * q.w / 16.0;
+    fill_rect(es, left, top, left + 16.0 * z, top + 16.0 * z, 0x82919BFF, 1.0);
+    fill_rect(es, left + z, top + z, left + 15.0 * z, top + 15.0 * z, 0xE2EFF7FF, 1.0);
+    fill_circle(es, left + 5.0 * z, top + 5.0 * z, 2.0 * z, 0xF5AE42FF, 1.0);
+    for k in 14 {
+        let v = (k as f64) + 1.0;
+        let rise = min(9.0 + abs_f(v - 5.0), 6.0 + abs_f(v - 11.0));
+        fill_rect(es, left + v * z, top + rise * z, left + (v + 1.0) * z, top + 15.0 * z, 0x489676FF, 1.0);
+    }
+    for k in 12 {
+        let v = (k as f64) + 2.0;
+        fill_rect(es, left + v * z, top + (15.0 - v) * z, left + (v + 1.0) * z, top + (17.0 - v) * z, 0xFFFFFFFF, 1.0);
+    }
+}
 fn draw_marker_image(es: Es&, b: i64) {
     let r, pic, tok = marker_image_rect(es, b);
     if pic.k == 0 { return; }
@@ -2400,6 +2420,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         var x = q.ax;
         if rtl { x += q.w; }
         if lb_mkind(es, q) == MARK_IMAGE { draw_marker_image(es, d.box); return; }
+        if lb_mkind(es, q) == MARK_FALLBACK { draw_failed_image(es, d.box); return; }
         draw_mark(es, q.st, lb_mkind(es, q), x, q.ay + q.h, rtl);
         return;
     }

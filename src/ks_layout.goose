@@ -39,6 +39,7 @@ const CT_IMG: i64 = 1; const CT_TEXT: i64 = 2; const CT_CHECK: i64 = 3; const CT
 const CT_SELECT: i64 = 5; const CT_AREA: i64 = 6; const CT_BUTTON: i64 = 7; const CT_PROGRESS: i64 = 8;
 const CT_RANGE: i64 = 9; const CT_OTHER: i64 = 10; const CT_FILE: i64 = 11; const CT_COLOR: i64 = 12; const CT_MARK: i64 = 13;
 const CT_PERMISSION: i64 = 14;
+const CT_ALT_INLINE: i64 = 15;
 
 const IT_RUBY_CONT: i64 = 10;
 const IT_WORD: i64 = 1; const IT_SPACE: i64 = 2; const IT_ATOM: i64 = 3; const IT_OPEN: i64 = 4;
@@ -918,6 +919,14 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
             if size.failed {
                 let alt = attr_get(es, c, atom(es, "alt"));
                 if alt >= 0 && es.strs[alt].len > 0 {
+                    // Inline fallback occupies a line box including its
+                    // leading and ignores the replaced dimensions.
+                    if es.boxes[b].kind == BX_INLINE {
+                        es.boxes[b].kind = BX_BLOCK as u8;
+                        es.boxes[b].inl = true;
+                        es.boxes[b].ctl = CT_ALT_INLINE as u8;
+                    }
+                    mark_box(es, b, st, MARK_FALLBACK);
                     text_box(es, b, -1, st, alt);
                     box_fixup(es, b);
                     return;
@@ -1090,6 +1099,7 @@ recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
     }
 }
 const MARK_IMAGE: i64 = -1;
+const MARK_FALLBACK: i64 = -2;
 const MARK_GAP: f64 = 7.0;
 // An image marker is baseline-aligned. Use the same intrinsic size in
 // the line box, the inside marker advance, and both painters.
@@ -1619,7 +1629,7 @@ recursive fn sized_width(es: Es&, b: i64, p: i64, v: CVal, cbw: f64) -> f64 {
 }
 // A width property as a border-box width; -1 when auto.
 recursive fn width_prop(es: Es&, b: i64, p: i64, cbw: f64) -> f64 {
-    if es.boxes[b].anon { return -1.0; }
+    if es.boxes[b].anon || es.boxes[b].ctl == CT_ALT_INLINE { return -1.0; }
     let st = es.boxes[b].st;
     let v = sv(es, st, p);
     if es.boxes[b].ctl == CT_PERMISSION && (p == X_MIN_WIDTH || p == X_MAX_WIDTH) {
@@ -1663,7 +1673,7 @@ recursive fn list_row_height(es: Es&, b: i64) -> f64 {
     return row;
 }
 recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
-    if es.boxes[b].anon || p == X_MIN_HEIGHT && is_cell(es, b) { return -1.0; }
+    if es.boxes[b].anon || es.boxes[b].ctl == CT_ALT_INLINE || p == X_MIN_HEIGHT && is_cell(es, b) { return -1.0; }
     let st = es.boxes[b].st;
     let v = sv(es, st, p);
     if v.k == CV_SIZE {
@@ -2060,6 +2070,7 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     let n = x.node;
     let fs = s_fs(es, x.st);
     if x.ctl == CT_MARK {
+        if lb_mkind(es, x) == MARK_FALLBACK { let side = 16.0 * st_zoom(es, x.st); return side, side; }
         if lb_mkind(es, x) == MARK_IMAGE {
             let _pic, _tok, w, h = marker_picture(es, lb_mst(es, x), x.st);
             return w + MARK_GAP * st_zoom(es, x.st), h;
@@ -2290,6 +2301,7 @@ fn preferred_ratio(es: Es&, b: i64) -> f64, bool {
 }
 fn physical_ratio(es: Es&, b: i64) -> f64, bool {
     let st = es.boxes[b].st;
+    if es.boxes[b].ctl == CT_MARK || es.boxes[b].ctl == CT_ALT_INLINE { return 0.0, false; }
     // Internal table cells take their dimensions from their tracks.
     // Form controls keep their own sizing even with table-cell display.
     if is_cell(es, b) && es.boxes[b].kind != BX_REPL && !is_el(es, es.boxes[b].node, A_BUTTON) { return 0.0, false; }
@@ -6205,13 +6217,14 @@ fn inl_extent(es: Es&, st: i64) -> f64, f64 {
 fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, bool {
     let mt = bx_mt(es, b);
     let full = es.boxes[b].h + mt + bx_mb(es, b);
+    if es.boxes[b].ctl == CT_MARK && lb_mkind(es, es.boxes[b]) == MARK_FALLBACK { return full, 0.0, full, true; }
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
     let kind = es.boxes[b].kind;
     let b1 = bx_b1(es, b);
     var up = full;
     // A ruby column borrows its parent's style, not its overflow clip.
-    let scrolls = (fl & LF_OVF_VISIBLE) == 0 && es.boxes[b].ruby != 1 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE;
+    let scrolls = (fl & LF_OVF_VISIBLE) == 0 && es.boxes[b].ctl != CT_ALT_INLINE && es.boxes[b].ruby != 1 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE;
     if b1 >= 0.0 && (!scrolls || kind == BX_REPL) { up = mt + b1; if kind == BX_FLEX || kind == BX_TABLE || kind == BX_GRID { up = mt + bx_b0(es, b); } }
     if es.axis_box >= 0 {
         // A sideways line uses the alphabetic baseline. Without one,
