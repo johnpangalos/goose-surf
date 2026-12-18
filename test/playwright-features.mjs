@@ -11666,6 +11666,37 @@ T.ariaNotify = async ({ page, context }) => {
     assert.ok(updates.length >= 1);
   } finally { await c.detach(); }
 };
+T.tabThroughFrame = async ({page}) => {
+  await page.setContent(`<input id=a><button disabled id=d></button>
+    <iframe id=f srcdoc="<input id=x><input id=y>"></iframe><input id=b>`);
+  await page.evaluate(() => {
+    window.events = [];
+    for (const doc of [document, document.querySelector('iframe').contentDocument]) {
+      for (const el of doc.querySelectorAll('input,button,iframe')) {
+        for (const name of ['focus','blur']) el.addEventListener(name, () => events.push(name + ':' + el.id));
+      }
+    }
+  });
+  const sequence = ['a', 'f:x', 'f:y', 'b', 'BODY'];
+  for (const reverse of [false, true]) {
+    const order = reverse ? [...sequence.slice(0,-1).reverse(), 'BODY'] : sequence;
+    const actual = [];
+    for (const _ of order) {
+      await page.keyboard.press(reverse ? 'Shift+Tab' : 'Tab');
+      actual.push(await page.evaluate(() => {
+        const el = document.activeElement;
+        return el.tagName === 'IFRAME' ? el.id + ':' + el.contentDocument.activeElement.id : (el.id || el.tagName);
+      }));
+    }
+    assert.deepEqual(actual, order);
+    const expected = order.slice(0,-1).flatMap(name => {
+      const id = name.split(':').pop();
+      return ['focus:' + id, 'blur:' + id];
+    });
+    assert.deepEqual(await page.evaluate(() => events.splice(0)), expected);
+  }
+};
+
 T.focusAndAccessKey = async ({ page }) => {
   await page.setContent(`
     <button id=b1 accesskey="g">one</button>

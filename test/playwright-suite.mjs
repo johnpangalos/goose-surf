@@ -1,6 +1,6 @@
 // Runs Playwright's own page tests against the engine and compares the result
 // with what upstream Kitesurf records for itself.
-//   node test/playwright-suite.mjs [--list] [spec or id substring...]
+//   node test/playwright-suite.mjs [--list] [--headless-shell] [spec or id substring...]
 // PLAYWRIGHT_SRC is a built Playwright checkout with upstream Kitesurf's patch
 // applied; KITESURF_SRC an upstream Kitesurf checkout (for its expectations).
 // Set KS_HOST to a native host executable to test a packaged browser.
@@ -82,6 +82,14 @@ if (files.includes('page-network-request.spec.ts') &&
 ${pageFixture}`);
   if (prepared === reset) throw new Error('Review the pinned Playwright asset fixture');
 }
+// The upstream adapter hardcodes a headed focus boundary. Keep the
+// default scorecard comparable and opt in to the two shell-only tests.
+const shell = flags.includes('--headless-shell');
+if (shell) {
+  const marker = "isHeadlessShell: [false, { scope: 'worker' }]";
+  if (!prepared.includes(marker)) throw new Error('Review headless shell detection in the pinned Kitesurf fixture');
+  prepared = prepared.replace(marker, marker.replace('false', 'true'));
+}
 writeFileSync(fixture, prepared);
 const config = join(out, 'config.ts');
 writeFileSync(config, `import base from ${JSON.stringify(join(tests, 'kitesurf/playwright.config.ts'))};
@@ -137,6 +145,7 @@ if (process.env.TSV) {
 if (process.env.SUMMARY) {
   writeFileSync(process.env.SUMMARY, JSON.stringify({
     suite: 'playwright',
+    headlessShell: shell,
     build: buildIds({ hostPath: native || null }),
     manifest: manifestCheck,
     workers: Number(process.env.WORKERS ?? 10),

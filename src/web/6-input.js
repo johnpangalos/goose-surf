@@ -456,18 +456,16 @@ const nextTabFocus = (current, backward) => {
   if (backward) order.reverse();
   let start = order.indexOf(current);
   // A programmatically or pointer-focused negative tabindex is not in the
-  // sequential order. Search from its DOM position before any headless wrap.
+  // sequential order. Resume from its DOM position in the requested direction.
   if (start < 0 && current && parseInt($.attr(current, 'tabindex')) < 0) {
     const at = tree.indexOf(current);
     if (at >= 0) {
       const near = (backward ? tree.slice(0, at).reverse() : tree.slice(at + 1)).filter(n => available.has(n));
-      const first = new Set(near);
-      order = near.concat(order.filter(n => !first.has(n)));
+      order = near;
     }
   }
-  for (let scanned = 0; scanned < order.length; scanned++) {
-    start = (start + 1) % order.length;
-    const candidate = order[start];
+  for (let i = start + 1; i < order.length; ++i) {
+    const candidate = order[i];
     if (!isRadio(candidate) || !$.attr(candidate, 'name')) return candidate;
     if (!groupTarget.has(candidate)) {
       const group = radioGroup(candidate).filter(r => available.has(r));
@@ -482,6 +480,26 @@ const nextTabFocus = (current, backward) => {
     if (!target || target === candidate) return candidate;
   }
   return null;
+};
+
+// A local frame occupies one place in its parent's tab order, but
+// keyboard focus goes straight to the first or last control inside it.
+// At the outer boundary the headless shell clears focus for one step.
+K.advanceTab = (current, backward, entering = false) => {
+  const next = nextTabFocus(current, backward);
+  if (next) {
+    const child = K.frameInner(next);
+    if (child) return child.advanceTab(null, backward, true);
+    K.focus(next);
+    if (isEditable(next)) caret(next, 0, next.value.length);
+    return;
+  }
+  if (!entering && K.frameParent) {
+    const frame = K.frameParent.elementAt(K.framePlace);
+    if (frame) return K.frameParent.advanceTab(frame, backward);
+  }
+  if (K.focusOwner.current !== K) K.focusWindow();
+  else K.focus(null);
 };
 
 // ------------------------------------------------------- click activation
@@ -1646,7 +1664,7 @@ const defaultKey = p => {
   }
   if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = n.value.slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else { K.clip = theSelection.toString(); if (lc(k) === 'x' && richHost(n)) editRich(richHost(n), () => { editCommand('delete', ''); }, 'deleteByCut', null); } return; }
   if (mod && lc(k) === 'v') { if (K.clip) K.insertText(K.clip); return; }
-  if (k === 'Tab') { const next = nextTabFocus(n, !!(p.modifiers & 8)); if (!next) return; K.focus(next); if (isEditable(next)) caret(next, 0, next.value.length); return; }
+  if (k === 'Tab') return K.advanceTab(n, !!(p.modifiers & 8));
   if (n && (k === 'Backspace' || k === 'Delete')) {
     // Chromium on Linux dispatches the key events without deleting
     // text when Alt or Meta is held.
