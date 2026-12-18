@@ -2472,10 +2472,10 @@ fn lane_blocks(es: Es&, b: i64) -> bool {
     }
     return true;
 }
-// Consume the unused part of each column inside the item. The next
-// lane item starts below the expanded box, including all earlier gaps.
-fn lane_expand(es: Es&, b: i64, top: f64, height: f64, keep: f64) -> f64 {
-    let box = lane_content(es, b);
+// A break inside one lane can move the row end for every item. Measure
+// first, since a sibling may require retrying from the next column.
+// The first child of a row item propagates its break to the row.
+fn lane_breaks(es: Es&, box: i64, top: f64, height: f64, keep: f64, row: bool, apply: bool) -> f64 {
     let q = es.boxes[box];
     var c = q.first;
     var growth = 0.0;
@@ -2483,24 +2483,158 @@ fn lane_expand(es: Es&, b: i64, top: f64, height: f64, keep: f64) -> f64 {
     while c >= 0 {
         let x = es.boxes[c];
         if x.out >= 3 {
-            if growth > 0.0 { bx_set_suy(es, c, lb_suy(es, x) + growth); }
-        } else {
+            if apply && growth > 0.0 { bx_set_suy(es, c, lb_suy(es, x) + growth); }
+        } else if !row || x.out == 0 && !x.anon && x.kind == BX_BLOCK {
             let start = top + x.y + growth;
             let edge = (floor(start / height) + 1.0) * height;
             let forced = after || es.styles[x.st].broken && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before");
             let whole = column_monolith(es, c) || column_avoid(es, x.st, "break-inside", "-webkit-column-break-inside");
             let tail = x.next < 0 && keep > 0.0 && x.h + keep <= height && start + x.h + keep > edge;
-            if start > edge - height + 0.01 && (forced || tail || whole && x.h <= height && start + x.h > edge) {
+            if (!row || c != q.first) && start > edge - height + 0.01 && (forced || tail || whole && x.h <= height && start + x.h > edge) {
                 growth += edge - start;
             }
-            es.boxes[c].y += growth;
+            if apply { es.boxes[c].y += growth; }
             after = es.styles[x.st].broken && says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after");
         }
         c = x.next;
     }
+    return growth;
+}
+fn lane_expand(es: Es&, b: i64, top: f64, height: f64, keep: f64) -> f64 {
+    let box = lane_content(es, b);
+    let growth = lane_breaks(es, box, top, height, keep, false, true);
     es.boxes[box].h += growth;
     if box != b { es.boxes[b].h += growth; }
-    return q.h + growth;
+    return es.boxes[box].h;
+}
+// Group horizontal stacks by their starting row. Rows linked by
+// break avoidance still use the column breaker's track groups.
+fn fragment_lane_rows(es: Es&, s: GridS, ge: i64, depth: f64, inset: f64, fixed: bool) -> bool, f64 {
+    let rt = s.t0 + s.nc;
+    var starts: i64[>..] = [];
+    var links: i64[>..] = [];
+    var forced: bool[>..] = [];
+    starts.resize(s.nr, -1);
+    links.resize(ge - s.gm, -1);
+    forced.resize(s.nr + 1, false);
+    var plan = fixed || s.nr == 1;
+    var child = es.boxes[s.owner].first;
+    while child >= 0 {
+        if es.boxes[child].out >= 3 { plan = true; break; }
+        child = es.boxes[child].next;
+    }
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        let q = es.boxes[g.box];
+        if q.anon || g.r < 0 || g.r + g.rs > s.nr || column_edge_avoid(es, g.box, true) ||
+            column_edge_avoid(es, g.box, false) { return false, 0.0; }
+        // Ordinary rows, including aligned items shorter than their
+        // tracks, can share the grid breaker's treatment of decoration.
+        let tall = q.h > depth && inset == 0.0 && (s_auto(es, q.st, X_HEIGHT) ||
+            g.rs == 1 && q.h == es.gt[rt + g.r].base);
+        if tall || q.first >= 0 || es.styles[q.st].broken || column_monolith(es, g.box) ||
+            vertical_context(es, g.box) || lb_mt(es, q) < 0.0 { plan = true; }
+        links[i - s.gm] = starts[g.r];
+        starts[g.r] = i;
+        if es.styles[q.st].broken {
+            if says_column(es, q.st, "break-before", "-webkit-column-break-before", "break-before") { forced[g.r] = true; }
+            if says_column(es, q.st, "break-after", "-webkit-column-break-after", "break-after") { forced[g.r + g.rs] = true; }
+        }
+        if q.first >= 0 {
+            let first = es.boxes[q.first];
+            if !first.anon && first.out == 0 && first.kind == BX_BLOCK && es.styles[first.st].broken &&
+                says_column(es, first.st, "break-before", "-webkit-column-break-before", "break-before") { forced[g.r] = true; }
+            if forced_item_end(es, g.box) { forced[g.r + g.rs] = true; }
+        }
+    }
+    if !plan { return false, 0.0; }
+    // Retain the gap before each row separately from its growth:
+    // an item spanning a deferred row may already have finished.
+    var gaps: f64[>..] = [];
+    var gains: f64[>..] = [];
+    var advance = 0.0;
+    var expanded = 0.0;
+    for r in s.nr {
+        let row = es.gt[rt + r];
+        var top = inset + row.pos + advance;
+        var growth = 0.0;
+        var keep = 0.0;
+        var stretch = false;
+        var whole = false;
+        for pass in 2 {
+            growth = 0.0;
+            var i = starts[r];
+            while i >= 0 {
+                let g = es.gi[i];
+                let item = es.boxes[g.box];
+                let atomic = column_monolith(es, g.box) || vertical_context(es, g.box);
+                if atomic || column_avoid(es, item.st, "break-inside", "-webkit-column-break-inside") {
+                    keep = max(keep, item.h + lb_mt(es, item));
+                    if g.rs == 1 && s_auto(es, item.st, X_HEIGHT) { stretch = true; }
+                    if atomic && g.rs == 1 && item.h == row.base { whole = true; }
+                }
+                if !atomic && g.rs == 1 && row.maxk == GK_AUTO && !item.ifc && item.first >= 0 && s_auto(es, item.st, X_HEIGHT) {
+                    let extra = lane_breaks(es, g.box, item.y + advance, depth, 0.0, true, false);
+                    growth = max(growth, extra + item.y + item.h + lb_mb(es, item) - inset - row.pos - row.base);
+                }
+                i = links[i - s.gm];
+            }
+            let edge = ceil(top / depth) * depth;
+            let move_row = forced[r] || top + keep > edge || stretch && top + row.base + growth > edge;
+            if pass == 1 || r == 0 || edge <= top || !move_row { break; }
+            advance += edge - top;
+            top = edge;
+        }
+        // An oversized monolith paints beyond the column. Its overflow
+        // consumes no space in the continuation of a parallel item.
+        if whole && row.base > depth { growth = depth - row.base; }
+        var i = starts[r];
+        while i >= 0 {
+            let g = es.gi[i];
+            let item = es.boxes[g.box];
+            es.boxes[g.box].y += advance;
+            if lb_mt(es, item) < 0.0 { es.b_ext[bx_ext_at(es, g.box)].flex_margin_break = true; }
+            if g.rs == 1 && !item.ifc && item.first >= 0 && !column_monolith(es, g.box) && !vertical_context(es, g.box) {
+                lane_breaks(es, g.box, item.y + advance, depth, 0.0, true, true);
+                if !clips_content(es, g.box) {
+                    var end = item.h;
+                    var child = item.first;
+                    while child >= 0 {
+                        let x = es.boxes[child];
+                        if x.out == 0 && !column_monolith(es, child) { end = max(end, x.y + x.h); }
+                        child = x.next;
+                    }
+                    if end > item.h + growth { es.b_ext[bx_ext_at(es, g.box)].col_end = (end - 0.03) as f32; }
+                }
+            }
+            i = links[i - s.gm];
+        }
+        es.gt[rt + r].pos += expanded;
+        es.gt[rt + r].base += growth;
+        gaps.push(advance - expanded);
+        gains.push(growth);
+        advance += growth;
+        expanded += growth;
+    }
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        let item = es.boxes[g.box];
+        if !s_auto(es, item.st, X_HEIGHT) || vertical_context(es, g.box) || column_monolith(es, g.box) { continue; }
+        let align = self_align(es, s.owner, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS);
+        var extra = 0.0;
+        if align == W_STRETCH || align == W_NORMAL {
+            extra = gains[g.r];
+            for r in g.r + 1..g.r + g.rs {
+                if item.y + item.h + extra <= inset + es.gt[rt + r].pos + gaps[r] { break; }
+                extra += gaps[r] - gaps[r - 1] + gains[r];
+            }
+        } else if g.rs == 1 && !item.ifc && item.first >= 0 { extra = gains[g.r]; }
+        if extra != 0.0 {
+            es.boxes[g.box].h = max(0.0, item.h + extra);
+            if extra < 0.0 { es.b_ext[bx_ext_at(es, g.box)].column_tail = true; }
+        }
+    }
+    return true, advance;
 }
 // Fragment an auto-sized row at line or child boundaries before
 // resolving grid areas for positioned descendants. With overlapping
@@ -2998,7 +3132,12 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     if stack_x || stack_y { es.grid_lines.resize(stack_mark); }
     var planned = false;
-    if !stack_y && !stack_x && ch < 0.0 && es.grid_cap > 0.0 && b == es.lane_root &&
+    if s.fill_x && es.lane_h > 0.0 && b == es.lane_root && bx_mt(es, b) == 0.0 &&
+        py < es.lane_h && !vertical_context(es, b) && !column_monolith(es, b) && !clips_content(es, b) && s.nr > 0 {
+        let ok, extra = fragment_lane_rows(es, s, ge, es.lane_h, py, ch >= 0.0);
+        if ok { planned = true; total += extra; }
+    }
+    if !planned && !stack_y && !stack_x && ch < 0.0 && es.grid_cap > 0.0 && b == es.lane_root &&
         bx_mt(es, b) == 0.0 && py < es.grid_cap && !vertical_context(es, b) &&
         !column_monolith(es, b) && !clips_content(es, b) && s.nr > 1 {
         let extra = expand_grid_rows(es, s, ge, es.grid_cap, py);

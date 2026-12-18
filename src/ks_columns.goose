@@ -144,9 +144,12 @@ recursive fn split_column_blocks(es: Es&, b: i64, root: i64) {
 // entirely by one decorated edge has no internal break point.
 fn column_monolith(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
-    // Scroll containers keep their own viewport. overflow:clip
-    // clips paint alone and still allows fragmentation.
     if !x.anon {
+        // An orthogonal lane item has its own block axis.
+        if x.parent >= 0 && es.boxes[x.parent].kind == BX_GRID && bx_grid(es, x.parent) >= 0 &&
+            es.ginfo[bx_grid(es, x.parent)].fill_x && vertical_context(es, c) { return true; }
+        // Scroll containers keep their own viewport. overflow:clip
+        // clips paint alone and still allows fragmentation.
         let overflow = s_kw(es, x.st, X_OVERFLOW_Y);
         if overflow == W_AUTO || overflow == W_SCROLL || overflow == W_HIDDEN { return true; }
     }
@@ -807,6 +810,7 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
             var child = x.first;
             while child >= 0 {
                 let q = es.boxes[child];
+                if q.out == 0 && g.fill_x && !column_monolith(es, child) { end = max(end, q.y + q.h); }
                 if q.out == 0 && q.ext >= 0 && es.b_ext[q.ext].col_end > 0.0 {
                     end = max(end, q.y + es.b_ext[q.ext].col_end as f64 + 0.03);
                 }
@@ -821,7 +825,10 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
             for i in g.nr {
                 let at = g.row_pos + i * 3;
                 let y = top + es.gsz[at];
-                cut_unit(es, y, y + es.gsz[at + 1], false);
+                // A vertical stack taller than a column can make
+                // progress without moving every lane to the next one.
+                let split = g.fill_y && fixed && es.lane_h > 0.0 && es.gsz[at + 1] > es.lane_h;
+                cut_unit(es, y, y + es.gsz[at + 1], split);
                 let flags = es.gsz[at + 2] as! i64;
                 let unit = es.cut_units.len - 1;
                 es.cut_units[unit].avoid_before = flags & ROW_AVOID_BEFORE != 0;
