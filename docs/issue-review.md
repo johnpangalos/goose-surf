@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#top-margins-within-a-flex-row)
-still has 81 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#flex-items-at-a-column-edge)
+still has 76 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2095,6 +2095,55 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Flex items at a column edge
+
+At [`d18849e`](https://github.com/mewhhaha/goose-surf/commit/d18849e), both
+hosts kept every previous pass and gained five in
+[#44](https://github.com/mewhhaha/goose-surf/issues/44). Goose and
+Chromium 159 passed 613 of the 721 files in common. Goose alone passed
+32, Chromium alone passed 60 and both missed 16.
+
+| Pinned selection | `8645ab7` | `d18849e` |
+| --- | ---: | ---: |
+| [Flex](flex-fragmentation.tsv) | 287/294 | 291/294 |
+| [Columns](column-fragmentation.tsv) | 451/526 | 453/526 |
+| Included in both | 98/99 | 99/99 |
+| Distinct files | 640/721 | 645/721 |
+
+A bottom margin can push the next block into another column without
+splitting the flexbox or moving a positioned sibling. A tall item that
+cannot split may overflow a column, but its neighbor still measures
+available space to the original edge. A positioned child can continue
+past its containing item. When the multicolumn ancestor is the containing
+block, the flex alignment point picks the column.
+
+The [direct comparison](../test-engine-flex-columns.mjs) checks the
+rectangles of every fragment and every viewport pixel against Chromium
+159. Use `--probe-edges` for the new cases. All 510 previous differences
+affected both geometry and pixels.
+
+| Layouts matching Chromium | `8645ab7` | `d18849e` |
+| --- | ---: | ---: |
+| Bottom margin and optional following block | 96/224 | 224/224 |
+| Positioned sibling after the row | 56/192 | 192/192 |
+| Positioned child of a flex item | 28/192 | 192/192 |
+| Flex alignment inside a positioned multicolumn container | 56/108 | 108/108 |
+| Short and zero-height columns | 138/168 | 168/168 |
+| New layouts | 374/884 | 884/884 |
+
+Across the 291 flex tests with direct captures, the changes corrected
+nine fragment lists and removed 16,750 differing pixels. Three files
+without direct captures still count in the WPT results. Whole-page
+pixel differences remain, including in instructional text above the
+test shapes. The three remaining flex failures involve a float inside
+a flex item and wrapped columns with balancing or reversed direction.
+
+All 51 layout suites passed, including 3,204 flex layouts. Each host
+passed 366 feature checks. The [screen selection](rendering-comparison.tsv)
+kept the same 2,768/2,808 passes. The print runs kept 70/70 CSS Break
+and 177/180 CSS Page passes with the [same differences](print-differences.tsv).
+All 19 print content checks passed and qpdf checked all 458 PDFs.
+
 ### Faster layout comparisons
 
 The [layout runner](../tools/run-layout.py) finished all 51 suites in
@@ -2107,7 +2156,7 @@ it takes to verify the engine.
 
 The [offline comparison](../tools/compare-layout.mjs) starts a fresh
 Goose process for every fixture and reads its output while Chromium
-renders the same document. The flex-column suite splits its 2,320 cases
+renders the same document. The flex-column suite split its original 2,320 cases
 between two Chromium instances. This costs an extra browser process
 tree during that suite. Other suites use one instance by default.
 Each worker checks the fixture count and order. The runner reports
@@ -2188,7 +2237,7 @@ feature checks. The print runs held at 70/70 CSS Break files and
 177/180 CSS Page files with the [same differences](print-differences.tsv).
 All 19 print content checks passed and qpdf checked all 458 PDFs.
 
-Seven flex files remain. The next comparison covers a bottom margin
+At `8645ab7`, seven flex files remained. The next comparison covered a bottom margin
 that pushes a following block across a column boundary. Rows containing a
 mix of text and blocks still use the general break search. Sharing
 the continuation logic with those rows would require tracking line
@@ -2358,7 +2407,8 @@ avoidance. All **1,318** layouts match Chromium on rectangles and RGB.
 
 Chromium 159 passed each of these pinned tests. In all ten,
 the test page has a rounded fragment difference. Later changes fixed
-rows 023 and 052 and column 048. The other seven files
+rows 023 and 052, column 048, container 011 and single-line rows 013,
+040 and 044. The float and wrapped columns 033 and 044
 remain part of [#44](https://github.com/mewhhaha/goose-surf/issues/44).
 
 | Test | Behavior under test |
