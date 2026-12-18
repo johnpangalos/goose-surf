@@ -2643,6 +2643,72 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Natural ratios, intrinsic limits and frame backgrounds
+
+At `5ce5243` both hosts passed **93 of 93** [Grid and replaced-element
+tests](grid-aspect-ratio.tsv), up from 71 at `db54237`. All 43 Grid
+files and all 50 replaced-element files also passed in default Chromium
+159. The 15 misses listed in [#113](https://github.com/mewhhaha/goose-surf/issues/113)
+are part of this selection.
+
+The [larger comparison](aspect-ratio.tsv) includes those 93 files.
+It covers 296 HTML assertion and reference tests at the top level of
+`css/css-sizing/aspect-ratio/`, excluding reference pages and four
+crash-only tests. Both hosts passed **242 of 296**, up from 213 on the previous native build, with no
+lost passes and no status differences between hosts. Chromium passed
+292. Of those, 240 also passed in Goose Surf. The two Goose-only passes
+were `fieldset-element-001.html` and
+`block-aspect-ratio-shrink-to-fit-ancestor-relayout.html`. Both browsers
+missed `flex-aspect-ratio-038.html` and `table-element-002.html`. These
+remain in the failure counts.
+
+| Remaining group | Chromium passes among the misses | Issue |
+| --- | ---: | --- |
+| Flexbox | 18/19 | [#114](https://github.com/mewhhaha/goose-surf/issues/114) |
+| Absolute positioning | 6/6 | [#115](https://github.com/mewhhaha/goose-surf/issues/115) |
+| Blocks, floats and intrinsic sizing | 25/25 | [#116](https://github.com/mewhhaha/goose-surf/issues/116) |
+| Tables and select controls | 3/4 | [#117](https://github.com/mewhhaha/goose-surf/issues/117) |
+
+A square PNG with `width:100px; aspect-ratio:auto 10/1` now measures
+100 × 100 after loading. It previously measured 100 × 10. Choosing
+natural proportions when available recovered six files in the original
+93. Keeping the content or border box with the ratio as it crosses
+writing axes recovered seven more. Other fixes account for intrinsic
+height limits, alternative text and Grid constraints. One iframe already
+measured 100 × 100. Its child capture painted white over the green frame
+background. Preserving the child's alpha channel fixed all 10,000
+differing pixels.
+
+The [direct comparison](../test/replaced-ratios.mjs) rose from 28 to
+**60 of 60** exact geometry and pixel matches. The first implementation
+passed 58. A 200% wide canvas fed its size back into the minimum of a
+50px track. It now renders at 100 × 100, matching Chromium. Separate
+probes still find a [broken-image icon discrepancy](https://github.com/mewhhaha/goose-surf/issues/118) and an
+[ordinary Grid item](https://github.com/mewhhaha/goose-surf/issues/37)
+with two percentage dimensions that resolves to 200 × 100 instead of
+200 × 200. Neither probe counts toward the 60.
+
+The screen run passed 2,768 of 2,808, keeping every preceding pass.
+The one gain was the [cache-dependent canvas test](../ROADMAP.md#canvas-text-and-the-font-cache).
+The run also retained 393 of 526 column passes, 367 of 367 Flexbox
+passes, 720 of 729 Grid passes, 1,020 of 1,054 Grid Lanes passes and
+56 of 56 scrolling passes. Both hosts passed 356 feature checks.
+All 41 layout suites and 618 retained frames passed. Print results
+held at 15 exact matches, one expected difference, 70 of 70 CSS Break
+passes, 177 of 180 CSS Page passes and 19 of 19 content checks.
+All 458 PDFs passed structural checks.
+
+Use the [aspect-ratio commands](#aspect-ratios-on-grids-and-replaced-elements)
+with `docs/aspect-ratio.tsv` as the input for the wider run. The comparison
+tool groups numbered filenames with `--by-stem`. The output directory
+contains `status.tsv` and JSON path lists for the next run.
+
+```sh
+python3 tools/compare-wpt.py 'docs/aspect-ratio.tsv::db54237 native' out/ratio-native.json \
+  --peer out/ratio-node.json --reference out/ratio-chrome.json --by-stem --out out/ratio-diff
+node test/replaced-ratios.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM"
+```
+
 ### Auto-repeat counts and image sizing
 
 At `db54237` both hosts passed **1,020 of 1,054** [Grid Lanes files](grid-lanes.tsv).

@@ -1,6 +1,6 @@
 {
-  "revision": "db54237",
-  "measured": "2026-12-17",
+  "revision": "5ce5243",
+  "measured": "2026-12-18",
   "system": "Linux x86-64, AMD Ryzen 7 7800X3D, 16 logical CPUs",
   "chromium": "Google Chrome for Testing 159.0.8154.6",
   "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
