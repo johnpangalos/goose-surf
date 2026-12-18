@@ -778,11 +778,12 @@ struct LaneTrack { tail: i64, candidate: f64 = 0.0 }
 // fit-content(), or -1; gb: the gap before it; afit, gone: from an auto-fit
 // repetition, and collapsed. The rest is for sizing.
 struct GTrack {
+    overlap: f64 = 0.0,
     first_line: f64 = 0.0, last_line: f64 = 0.0,
     mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0,
     fit: f64 = -1.0, gb: f64 = 0.0, afit: bool = false, gone: bool = false, grow: bool = false, on: bool = false, plan: f64 = 0.0, inc: f64 = 0.0,
 }
-struct GItem { projected_line: f64 = -1.0, known_h: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lane_axis: u8 = 0, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, fit_baseline: bool = false, cbase_row: bool = false, cbase_col: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
+struct GItem { projected_children: i64 = -1, projected_line: f64 = -1.0, known_h: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lane_axis: u8 = 0, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, fit_baseline: bool = false, cbase_row: bool = false, cbase_col: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
 // A grid with its parent's tracks: how many columns and rows of it (0: its own), where they
 // start, the parent's names of them (es.gn from n0 up to n1), and the sizes, in es.sub_at, or -1.
 struct SubGrid { projected: i64 = -1, cross: bool = false, back_c: bool = false, back_r: bool = false, cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1, cgap: f64 = 0.0, rgap: f64 = 0.0 }

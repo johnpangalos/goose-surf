@@ -933,8 +933,18 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, root_cga
         let x = es.boxes[b];
         let eff_c = sub_eff_gap(es, b, cross, cur_cgap, 0.0);
         let eff_r = sub_eff_gap(es, b, !cross, cur_rgap, 0.0);
+        // The ancestor that owns the tracks also forms the baseline
+        // groups. Keep its projection when an intervening subgrid
+        // lays out the same descendants in the same coordinate system.
+        var projected = es.gi.len;
+        let ancestor = grid_projection(es, s, i);
+        if ancestor >= 0 && !s.sub.cross && !s.sub.back_r &&
+            (es.gi[ancestor].hull & hull) == hull && es.gi[ancestor].projected_children >= 0 {
+            projected = es.gi[ancestor].projected_children;
+        }
+        es.gi[i].projected_children = projected;
         es.subs.push(SubGrid {
-            projected: es.gi.len, cross: cross,
+            projected: projected, cross: cross,
             back_c: if cross { back_y } else { back_x },
             back_r: if cross { back_x } else { back_y },
             cs: if cross { rs } else { cs }, rs: if cross { cs } else { rs },
@@ -1091,7 +1101,7 @@ fn sub_sizes(es: Es&, g: GItem, t0: i64, rows: bool, gap: f64) {
     let after = if rows { lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x) } else if rtl { left } else { right };
     let o = es.gt[at].pos + before;
     let last = es.gt[at + n - 1];
-    let end = last.pos + last.base - after;
+    let end = track_end(last) - after;
     // Percentage gaps use the final content size of the subgrid.
     let d = sub_gap(es, b, child_rows, gap, max(0.0, end - o));
     let k = es.sub_at.len;
@@ -1099,11 +1109,13 @@ fn sub_sizes(es: Es&, g: GItem, t0: i64, rows: bool, gap: f64) {
         let i = if back { n - 1 - j } else { j };
         let t = es.gt[at + i];
         var a = t.pos + d;
-        var z = t.pos + t.base - d;
-        if i == 0 { a = o; if i < n - 1 { z = max(t.pos + t.base, a) - d; } }
-        if i == n - 1 { z = t.pos + t.base - after; if i > 0 { a = min(t.pos, z) + d; } }
+        var z = track_end(t) - d;
+        if i == 0 { a = o; if i < n - 1 { z = max(track_end(t), a) - d; } }
+        if i == n - 1 { z = track_end(t) - after; if i > 0 { a = min(t.pos, z) + d; } }
         es.sub_at.push(if back { end - z } else { a - o });
-        es.sub_at.push(max(0.0, z - a));
+        // Keep both edges. A gap wider than the inherited track can
+        // put the end before the start. Only the final span clamps to zero.
+        es.sub_at.push(z - a);
     }
     if child_rows { es.subs[lb_sub(es, x)].rt = k; } else { es.subs[lb_sub(es, x)].ct = k; }
     bx_set_lw(es, b, -1.0);
@@ -1113,12 +1125,14 @@ fn sub_tracks(es: Es&, t0: i64, n: i64, k: i64) -> f64 {
     var end = 0.0;
     for i in n {
         let p = es.sub_at[k + i * 2];
-        let w = es.sub_at[k + i * 2 + 1];
+        let extent = es.sub_at[k + i * 2 + 1];
+        let w = max(0.0, extent);
+        es.gt[t0 + i].overlap = w - extent;
         es.gt[t0 + i].pos = p; es.gt[t0 + i].base = w; es.gt[t0 + i].limit = w;
         es.gt[t0 + i].mink = GK_PX; es.gt[t0 + i].maxk = GK_PX; es.gt[t0 + i].minv = w; es.gt[t0 + i].maxv = w;
-        end = p + w;
+        end = p + extent;
     }
-    return end;
+    return max(0.0, end);
 }
 // Does an item have no say in an axis?
 fn ghostly(g: GItem, rows: bool) -> bool { return if rows { g.ghost & 1 != 0 || g.hull & 2 != 0 } else { g.ghost & 2 != 0 || g.hull & 1 != 0 }; }
@@ -1285,6 +1299,7 @@ fn grid_cyclic_ratio(es: Es&, b: i64) -> bool {
 }
 // The height of an item's rows when fixed or already sized, or -1.
 fn grid_known(es: const Es&, s: GridS, g: GItem, gap: f64) -> f64 {
+    if s.sub.rt >= 0 { return lane_width(es, s.t0 + s.nc, g.r, g.rs); }
     var known = gap * ((g.rs - 1) as f64);
     for k in g.r..g.r + g.rs {
         let t = es.gt[s.t0 + s.nc + k];
@@ -1701,9 +1716,10 @@ fn lane_fit_tolerance(es: Es&, st: i64, space: f64) -> f64 {
     return max(0.0, css_calc(es, v.s, fs, max(0.0, space)));
 }
 
+fn track_end(t: GTrack) -> f64 { return t.pos + t.base - t.overlap; }
 fn lane_width(es: const Es&, t0: i64, first: i64, span: i64) -> f64 {
     let last = es.gt[t0 + first + span - 1];
-    return last.pos + last.base - es.gt[t0 + first].pos;
+    return max(0.0, track_end(last) - es.gt[t0 + first].pos);
 }
 
 // Look for the first intersection of free intervals across a span.
@@ -2180,7 +2196,9 @@ recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64, placed: bool = 
         let cyclic = !fixed && !x.anon && s_pct(es, x.st, if rows { X_HEIGHT } else { X_WIDTH });
         let before = if rows { lb_mt(es, x) } else { lb_ml(es, x) };
         let after = if rows { lb_mb(es, x) } else { lb_mr(es, x) };
-        var size = if rows { x.h } else { g.hi - before - after };
+        // The column contribution includes inherited margins and gaps.
+        // Measure the border box here and add the edge distances once.
+        var size = if rows { x.h } else { g.hi - before - after - g.xl - g.xr };
         // The item fits the available space before its baseline is
         // synthesized. Fixed columns already have a definite span here.
         if !rows && fixed && g.ghost == 0 {
@@ -2693,8 +2711,8 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let lane = stack_mark + 2 * (i - gm);
         let x0 = if stack_x { es.grid_lines[lane] } else { es.gt[t0 + g.c].pos };
         let y0 = if stack_y { es.grid_lines[lane] } else { es.gt[rt + g.r].pos };
-        let aw = if stack_x { es.grid_lines[lane + 1] } else { es.gt[ac_].pos + es.gt[ac_].base - x0 };
-        let ah = if stack_y { es.grid_lines[lane + 1] } else { es.gt[ar_].pos + es.gt[ar_].base - y0 };
+        let aw = if stack_x { es.grid_lines[lane + 1] } else { max(0.0, track_end(es.gt[ac_]) - x0) };
+        let ah = if stack_y { es.grid_lines[lane + 1] } else { max(0.0, track_end(es.gt[ar_]) - y0) };
         if g.hull & 2 != 0 { sub_sizes(es, g, rt, true, rgap); }
         let ta = margin_auto(es, g.box, X_MARGIN_TOP);
         let ba = margin_auto(es, g.box, X_MARGIN_BOTTOM);
@@ -2728,7 +2746,9 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             let other = es.gi[projected];
             if sc {
                 xshim = if s.sub.cross { other.shim } else { other.xshim };
-                from_right = (if s.sub.cross { other.from_end } else { other.from_right }) != s.sub.back_c;
+                // Right is already a physical edge, even if the child
+                // numbers its columns in the opposite direction.
+                from_right = if s.sub.cross { other.from_end != s.sub.back_c } else { other.from_right };
             }
             if sr {
                 shim = if s.sub.cross { other.xshim } else { other.shim };
@@ -2902,11 +2922,11 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     var track_h = 0.0;
     if !s.fill_x && s.nc > 0 {
         let last = es.gt[t0 + s.nc - 1];
-        track_w = if shift_x { cw - es.gt[t0].pos } else { last.pos + last.base };
+        track_w = if shift_x { cw - es.gt[t0].pos } else { track_end(last) };
     }
     if !s.fill_y && s.nr > 0 {
         let last = es.gt[rt + s.nr - 1];
-        track_h = if shift_y { room - es.gt[rt].pos } else { last.pos + last.base };
+        track_h = if shift_y { room - es.gt[rt].pos } else { track_end(last) };
     }
     es.ginfo.push(GInfo { sub_x: s.sub.cs > 0, sub_y: s.sub.rs > 0, track_w: track_w, track_h: track_h, lane_breaks: planned, fill_x: s.fill_x, fill_y: s.fill_y, reverse_x: s.reverse_x, reverse_y: s.reverse_y, at: g0, rat: g0 + s.nc, row_pos: row_pos, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
     bx_set_grid(es, b, es.ginfo.len - 1);
@@ -3069,12 +3089,12 @@ fn grid_abs_axis(es: Es&, st: i64, s: GridS, col: bool) -> f64, f64 {
     if a != GRID_ANY {
         let i = a + off;
         if i == 0 && all == 0 { lo = 0.0; }
-        if i >= 0 && i <= all && all > 0 { if i < all { lo = es.gt[t0 + i].pos; } else { lo = es.gt[t0 + all - 1].pos + es.gt[t0 + all - 1].base; } }
+        if i >= 0 && i <= all && all > 0 { if i < all { lo = es.gt[t0 + i].pos; } else { lo = track_end(es.gt[t0 + all - 1]); } }
     }
     if z != GRID_ANY {
         let i = z + off;
         if i == 0 && all == 0 { hi = 0.0; }
-        if i >= 0 && i <= all && all > 0 { if i > 0 { hi = es.gt[t0 + i - 1].pos + es.gt[t0 + i - 1].base; } else { hi = es.gt[t0].pos; } }
+        if i >= 0 && i <= all && all > 0 { if i > 0 { hi = track_end(es.gt[t0 + i - 1]); } else { hi = es.gt[t0].pos; } }
     }
     return lo, hi;
 }
