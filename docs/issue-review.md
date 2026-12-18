@@ -2643,6 +2643,30 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid area percentages
+
+[3a9145c](https://github.com/mewhhaha/goose-surf/commit/3a9145c) fixed
+all nine files in [#119](https://github.com/mewhhaha/goose-surf/issues/119).
+Both hosts passed **713 of 731** [Grid files](grid-tracks.tsv) on the first
+run, up from 703 native and 702 Node. Neither lost a pass. A tenth gain
+on both hosts was `grid-auto-repeat-max-size-001.tentative`. The extra Node
+gain was the intermittent image case tracked by #121.
+
+Percentage offsets now use the item's area. Padding retains its original
+inline basis when the child changes writing mode. For an absolute child
+in a 50px track, `1 / 1` gave 50px of padding at 100%, while `1 / auto`
+reached the container edge. The [114 comparisons](../test-engine-grid-area.mjs)
+check geometry, padding, all four computed insets and every pixel against
+Chromium 159. Exact matches rose from 0 to 114, and differing pixels fell
+from 117,072 to zero. A trial matched every pixel while still reporting
+incorrect styles in 92 cases.
+
+All 48 layout suites, 618 retained frames and 356 feature checks per host
+passed. The screen run kept the same 2,767/2,808 passes. The print runs kept
+15 exact comparisons, 70/70 break files, 177/180 page files and all 19
+content checks. The [earlier run](#grid-track-sizes-and-nested-subgrids)
+includes the commands and initial issue mapping.
+
 ### Grid track sizes and nested subgrids
 
 [70d8281](https://github.com/mewhhaha/goose-surf/commit/70d8281) preserves
