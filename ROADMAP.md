@@ -41,6 +41,9 @@ matched the corresponding Chromium configurations.
 At `7c2b728` both hosts reached **1,026 of 1,054**. All
 [288 fractional Grid comparisons](docs/issue-review.md#spanning-items-and-fractional-rows)
 matched Chromium 159.
+At `e8ab1df`, [inherited rows and vertical baselines](docs/issue-review.md#inherited-rows-and-vertical-baselines)
+took both hosts to **1,034 of 1,054**. All 202 subgrid layouts and
+1,034 lane sizing layouts matched experimental Chromium.
 Both hosts passed
 **720 of 729** [Grid files](docs/grid-alignment.tsv) and all **56**
 [scroll and overflow checks](docs/issue-review.md#vertical-grid-scrolling).
@@ -49,14 +52,14 @@ These groups overlap.
 Chromium 159 passed 143 Grid Lanes files by default and 1,028 with
 experimental features enabled. The default configuration treats Grid
 Lanes as block layout. [#37](https://github.com/mewhhaha/goose-surf/issues/37)
-tracks 28 remaining Grid Lanes files, including 17 that pass in experimental Chromium.
+tracks 20 remaining Grid Lanes files, including nine that pass in experimental Chromium.
 The [sizing comparison](docs/issue-review.md#subpixel-differences)
 shows exact geometry matches rising from 208 to 220 of 292 test pages.
 At `2a8b8ee`, [inline text placement](docs/issue-review.md#text-advances-across-inline-boundaries)
 raised that count to 246 without changing the Grid Lanes WPT total.
 All 1,209 rectangles in the new text comparisons matched Chromium
 with the same fonts. Exact agreement rose to 248 at `fb6dd36` and
-to 253 at `b65e485`, then to **257 of 292** test pages at `db54237`.
+to 253 at `b65e485`, then to 257 at `db54237` and **267 of 292** test pages at `e8ab1df`.
 A [separate comparison](docs/issue-review.md#checking-both-sides-of-a-reference-test)
 found 18 pairs where each browser matched its own reference but
 the browsers placed or sized boxes differently.

@@ -2643,6 +2643,45 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Inherited rows and vertical baselines
+
+At [e8ab1df](https://github.com/mewhhaha/goose-surf/commit/e8ab1df), both
+hosts passed **1,034 of 1,054** [Grid Lanes files](grid-lanes.tsv),
+up eight with no losses. Five gains involved subgrids, one involved
+the minimum width of a horizontal stack and two involved baseline
+offsets in vertical writing. Experimental Chromium 159 passed 1,028.
+The engines shared 1,019 passes. Nine passed only in Chromium, 15
+only in Goose Surf and 11 failed in both.
+
+The [independent comparison](grid-lanes-sizing.tsv) found ten more
+test pages matching Chromium in every box and fragment, up from 257
+to **267 of 292**. Another 89 pages require a harness or resources
+and remain in the WPT counts. In eight of those ten gains each engine
+already matched its own reference. Checking the test and reference
+separately caught an intermediate regression in
+`row-auto-placed-subgrid-standalone-columns-003.html`. Both sides
+made the inner grid 206 px wide inside a 100 px container. They now
+match Chromium at 100 px with an 86 px square. In the unconstrained
+`008` pair, the square grew from 1 px on the test and 2 px on its
+reference to 192 px on both. All four captures match Chromium pixel
+for pixel.
+
+The [subgrid comparison](../test-engine-lane-subgrid.mjs) rose from
+123 to **202 of 202** exact layouts. The 84 added
+[vertical baseline layouts](../test-engine-lane-sizing.mjs) rose from
+8 to **84 of 84**. In 28 additional exploratory layouts using
+`min-content` or `max-content` for the minimum width, the column
+measured 100 px where Chromium measured 25 px. Those cases remain
+open under [#37](https://github.com/mewhhaha/goose-surf/issues/37).
+
+The two hosts retained 720 of 729 ordinary Grid passes, all 296
+aspect-ratio files and all 56 scroll checks. The screen and column
+runs were unchanged at 2,767 of 2,808 and 393 of 526. All 46 layout
+suites, 618 retained frames and 356 feature checks on each host passed.
+Print retained 15 exact matches, one expected difference, 70 of 70
+CSS Break passes, 177 of 180 CSS Page passes and all 19 content checks.
+All 458 generated PDFs passed structural checks.
+
 ### Spanning items and fractional rows
 
 At [7c2b728](https://github.com/mewhhaha/goose-surf/commit/7c2b728), both
