@@ -1702,9 +1702,8 @@ const animationPseudo = value => {
     fail('SyntaxError', 'Invalid animation pseudo-element');
   return name;
 };
-const effectNow = (state, inclusive = false, settledLocal) => {
-  const t = state.timing;
-  const local = settledLocal !== undefined ? settledLocal : state.owner ? animNow(state.owner[MOTION]) : null;
+const effectNow = (state, inclusive = false) => {
+  const t = state.timing, local = state.owner ? animNow(state.owner[MOTION]) : null;
   if (local === null) return { local, progress: null, iteration: null, phase: 'idle' };
   const d = state.duration, active = state.active;
   const backward = state.owner[MOTION].rate < 0;
@@ -2612,6 +2611,10 @@ const completePlayback = (onlyDriven = false) => {
       if (st.hold === null) st.hold = (clock - (st.start ?? 0)) * st.rate;
       st.start = null;
     }
+    // A rate change can be pending while the old start time is still
+    // resolved. Sample with the old rate at readiness, not request time.
+    if (!st.driven && !st.paused && st.nextRate !== undefined && st.hold === null && st.start !== null)
+      st.hold = (clock - st.start) * st.rate;
     applyPendingRate(st);
     if (!st.paused) {
       st.start = st.driven && st.autoAlign
@@ -2703,15 +2706,7 @@ const animSettle = (self, st, explicit = false) => {
     // running animation reaching that boundary holds the boundary itself.
     if (st.rate > 0 && now >= end) st.hold = st.hold === null ? end : Math.max(end, st.hold);
     else if (st.rate < 0 && now <= 0) st.hold = st.hold === null ? 0 : Math.min(0, st.hold);
-    else {
-      st.hold = null;
-      // The default timeline is fixed for this turn. Within the running
-      // interval no finish can be delivered, and sampling can reuse now.
-      if (st.timeline === timeline) {
-        if (st.told) { st.told = false; st.finished = null; }
-        return now;
-      }
-    }
+    else st.hold = null;
   }
   if (st.paused || (st.pending && st.autoAlign) || animPlayState(st) !== 'finished') {
     if (st.told) { st.told = false; st.finished = null; }
@@ -2892,7 +2887,7 @@ class Animation extends EventTarget {
       st.hold = v;
       if (st.driven) st.start = null;
     }
-    if (st.paused) becomeReady(this);
+    if (st.paused) { applyPendingRate(st); becomeReady(this); }
     animChanged(this, st); animSettle(this, st);
   }
   get playbackRate() { return this[MOTION].rate; }
@@ -2933,10 +2928,10 @@ class Animation extends EventTarget {
   }
   play() {
     const st = this[MOTION], end = animEnd(st);
-    const previous = animNow(st);
+    const previous = animNow(st), rate = st.nextRate ?? st.rate;
     let t = previous;
-    if (st.rate >= 0 && (t === null || t < 0 || t >= end)) t = 0;
-    else if (st.rate < 0 && (t === null || t <= 0 || t > end)) { if (end === Infinity) fail('InvalidStateError', "Failed to execute 'play' on 'Animation': Cannot play reversed Animation with infinite target effect end."); t = end; }
+    if (rate >= 0 && (t === null || t < 0 || t >= end)) t = 0;
+    else if (rate < 0 && (t === null || t <= 0 || t > end)) { if (end === Infinity) fail('InvalidStateError', "Failed to execute 'play' on 'Animation': Cannot play reversed Animation with infinite target effect end."); t = end; }
     if (st.kind === 'css' && !moving) st.scriptPlay = true;
     if (!st.driven && previous === t && !st.paused && (st.pending || st.start !== null && animPlayState(st) === 'running')) return;
     if (st.gone && !st.free) {
@@ -3030,12 +3025,12 @@ class Animation extends EventTarget {
       animChanged(this, st);
       return;
     }
-    if (st.driven && (st.pending || animPlayState(st) === 'running')) {
-      if (!st.pending) {
-        st.hold = animNow(st);
-        requestPlayback(this);
-      }
+    if (st.pending) { st.nextRate = +r; return; }
+    const current = animNow(st);
+    if (current !== null && animPlayState(st) === 'running') {
       st.nextRate = +r;
+      if (st.driven) st.hold = current;
+      requestPlayback(this);
       return;
     }
     this.playbackRate = r;
@@ -3802,8 +3797,8 @@ K.motionNow = () => {
         if (st.timeline !== timeline) allClean = false;
         continue;
       }
-      const settledLocal = animSettle(a, st);
-      const sample = s && effectNow(s, false, settledLocal);
+      animSettle(a, st);
+      const sample = s && effectNow(s);
       passPhase(a, sample);
       if (t) {
         const text = sampleInto(a, null, sample);
@@ -3861,8 +3856,8 @@ K.motionNow = () => {
         over.set(t, st.lastText);
         continue;
       }
-      const settledLocal = animSettle(a, st);
-      const sample = s && effectNow(s, false, settledLocal);
+      animSettle(a, st);
+      const sample = s && effectNow(s);
       passPhase(a, sample);
       if (single) {
         const text = sampleInto(a, null, sample);

@@ -172,8 +172,9 @@ jobs:
           ))
           selected.extend('/web-animations/timing-model/animations/' + name + '.html' for name in (
               'finishing-an-animation', 'playing-an-animation',
+              'seamlessly-updating-the-playback-rate-of-an-animation',
           ))
-          assert len(set(selected)) == len(selected) == 143
+          assert len(set(selected)) == len(selected) == 144
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -226,7 +227,7 @@ jobs:
               if row['actual'] != 'PASS':
                   # Log stable case IDs, not arbitrary text emitted by fixtures.
                   print(host, row['actual'], case)
-                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/')):
+                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/')):
                       for name, status, message in row['failed'][:2]:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
@@ -288,7 +289,7 @@ jobs:
           assert len(selection) == 8
           cases.extend(selection)
           timing = [p for p in selected if p.startswith('/web-animations/')]
-          assert len(timing) == 2
+          assert len(timing) == 3
           cases.extend(timing)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
@@ -371,22 +372,10 @@ jobs:
               print(host, 'lost passes', json.dumps(sorted(previous - passes)))
               assert focused <= passes, sorted(focused - passes)
           PY
-      - name: Check out the exact pre-optimization baseline
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: 2aabf778bee9afef867f9d5db0e0f858199164e9
-          path: .capture-baseline
-          persist-credentials: false
-      - name: Build the native capture baseline
-        working-directory: .capture-baseline
-        run: bash build.sh --browser
-      - name: Measure native live capture against baseline and Chromium (diagnostic)
+      - name: Measure native live capture against Chromium (diagnostic)
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
-          BASE_HOST: .capture-baseline/out/ks-serve
-          BASE_ENGINE: .capture-baseline/out/ks-engine
-          BASE_ASSETS: .capture-baseline/out/assets
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
           CHROMIUM_SANDBOX: '1'
           CPU_TIME: '1'
@@ -395,13 +384,13 @@ jobs:
         run: |
           lscpu | grep -E '^CPU\(s\):|^Model name:'
           set -o pipefail
-          timeout 210s node tools/bench-browser.mjs stock-paired stream | tee out/pr-wpt/live-capture.jsonl
+          timeout 150s node tools/bench-browser.mjs stock stream | tee out/pr-wpt/live-capture.jsonl
           python3 - <<'PY'
           import json
           import statistics
           from pathlib import Path
           rows = [json.loads(line) for line in Path('out/pr-wpt/live-capture.jsonl').read_text().splitlines()]
-          assert len(rows) == 3 and {row['kind'] for row in rows} == {'baseline', 'goose', 'chromium'}
+          assert len(rows) == 2 and {row['kind'] for row in rows} == {'goose', 'chromium'}
           for row in rows:
               trials = row['data']
               assert row['workload'] == 'stream' and len(trials) == row['runs'] == 5
@@ -413,9 +402,6 @@ jobs:
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
-          BASE_HOST: .capture-baseline/out/ks-serve
-          BASE_ENGINE: .capture-baseline/out/ks-engine
-          BASE_ASSETS: .capture-baseline/out/assets
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
           CHROMIUM_SANDBOX: '1'
           CAST_CLOCK_ONLY: '1'
@@ -424,7 +410,7 @@ jobs:
           RUNS: '5'
         run: |
           set -o pipefail
-          timeout 210s node tools/bench-browser.mjs stock-paired stream | tee out/pr-wpt/live-capture-clock-only.jsonl
+          timeout 150s node tools/bench-browser.mjs stock stream | tee out/pr-wpt/live-capture-clock-only.jsonl
       - name: Attribute native screencast time (diagnostic)
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
