@@ -55,21 +55,44 @@ let perfLog = [];
 // Publish once at completion, before a link's load event. Transport phases
 // that the broker cannot measure remain zero.
 let resourceLimit = 250, resourceCount = 0, overflowPending = false;
+// Bound the transient queue independently of the caller's primary limit.
+const RESOURCE_OVERFLOW_LIMIT = 250;
+const resourceOverflow = [];
 const dropped = { mark: 0, measure: 0, navigation: 0, resource: 0 };
 const droppedFor = o => { let n = 0; for (const t of o._types) n += dropped[t] || 0; return n; };
+const drainResourceOverflow = () => {
+  try {
+    while (resourceOverflow.length) {
+      const pending = resourceOverflow.length;
+      if (resourceCount >= resourceLimit)
+        fireSimple(G.performance, 'resourcetimingbufferfull');
+      const count = Math.min(resourceOverflow.length, Math.max(0, resourceLimit - resourceCount));
+      if (!count) break;
+      for (const entry of resourceOverflow.splice(0, count)) perfLog.push(entry);
+      resourceCount += count;
+      if (resourceOverflow.length >= pending) break;
+    }
+  } finally {
+    dropped.resource += resourceOverflow.length;
+    resourceOverflow.length = 0;
+    overflowPending = false;
+  }
+};
 const initiators = new Map([['stylesheet','link'],['image','img'],['xhr','xmlhttprequest'],
   ['font','css'],['script','script'],['module','script'],['fetch','fetch']]);
 const publishResource = (name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize) => {
-  const full = resourceCount >= resourceLimit;
-  if (!full) resourceCount++;
-  else {
-    dropped.resource++;
-    if (!overflowPending) {
-      overflowPending = true;
-      setTimeout(() => { overflowPending = false; fireSimple(G.performance,'resourcetimingbufferfull'); },0);
-    }
+  const deferred = overflowPending || resourceCount >= resourceLimit;
+  if (!deferred) resourceCount++;
+  else if (!overflowPending) {
+    overflowPending = true;
+    setTimeout(drainResourceOverflow, 0);
   }
-  if (!full || perfObservers.size) K.entry('PerformanceResourceTiming', {
+  const queued = deferred && resourceOverflow.length < RESOURCE_OVERFLOW_LIMIT;
+  if (deferred && !queued) {
+    dropped.resource++;
+    if (!perfObservers.size) return;
+  }
+  const entry = K.entry('PerformanceResourceTiming', {
     name, entryType:'resource', initiatorType, startTime, duration:responseEnd-startTime,
     fetchStart:startTime, responseStart:local ? responseStart : 0, responseEnd,
     finalResponseHeadersStart:0, firstInterimResponseStart:0,
@@ -80,7 +103,8 @@ const publishResource = (name, initiatorType, startTime, responseStart, response
     transferSize:0, encodedBodySize:0, requestStart:0,
     workerStart:0, redirectStart:0, redirectEnd:0, domainLookupStart:0, domainLookupEnd:0,
     connectStart:0, connectEnd:0, secureConnectionStart:0,
-  },full);
+  }, deferred);
+  if (queued) resourceOverflow.push(entry);
 };
 K.recordResource = (initiatorType, name, startTime, r) => {
   if (!/^https?:/i.test(name)) return;
@@ -164,21 +188,19 @@ class PerformanceObserver {
     }
     if (type !== undefined) type = str(type);
     if (list === undefined && type === undefined) throw new TypeError(`${what}: An observe() call must include either entryTypes or type arguments.`);
-    if (list !== undefined && type !== undefined) throw new TypeError(`${what}: An observe() call must not include both entryTypes and type arguments.`);
+    if (list !== undefined && (type !== undefined || buffered !== undefined || durationThreshold !== undefined)) throw new TypeError(`${what}: entryTypes must be used on its own.`);
     const mode = list ? 'multiple' : 'single';
     if (this._mode && this._mode !== mode) fail('InvalidModificationError', `${what}: This PerformanceObserver has performed observe({${list ? 'type' : 'entryTypes'}}), therefore it cannot perform observe({${list ? 'entryTypes' : 'type'}}).`);
+    this._mode = mode;
+    this._needsDropped = true;
     const allowed = supportedTypes();
     if (list) {
       list = list.filter(t => allowed.includes(t));
       if (!list.length) return;
-      this._mode = mode;
       this._types = new Set(list);
-      this._needsDropped = true;
     } else {
       if (!allowed.includes(type)) return;
-      this._mode = mode;
       this._types.add(type);
-      this._needsDropped = true;
       if (buffered) {
         const old = picked(allEntries(), undefined, type);
         if (old.length) { this._q.push(...old); tellSoon(); }
@@ -187,7 +209,7 @@ class PerformanceObserver {
     }
     perfObservers.add(this);
   }
-  disconnect() { if (!this?._types) throw new TypeError('Illegal invocation'); perfObservers.delete(this); this._q = []; this._types.clear(); this._mode = ''; this._needsDropped = false; this._force = false; }
+  disconnect() { if (!this?._types) throw new TypeError('Illegal invocation'); perfObservers.delete(this); this._q = []; this._types.clear(); this._needsDropped = false; this._force = false; }
   takeRecords() { if (!this?._types) throw new TypeError('Illegal invocation'); const q = this._q; this._q = []; return byStart(q); }
 }
 Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { get() { return supportedTypes(); }, enumerable: true, configurable: true });

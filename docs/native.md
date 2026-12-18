@@ -653,8 +653,11 @@ The performance timeline reports completion of brokered HTTP resources
 including linked stylesheets and streamed fetch responses. Up to 250
 entries are buffered by default. Local, unredirected responses include
 status and decoded body size. DNS, connection, transferred bytes and
-other unavailable transport measurements remain zero. The timing buffer
-does not queue overflow entries for later recovery.
+other unavailable transport measurements remain zero. When the timing buffer fills,
+up to 250 overflow entries wait for `resourcetimingbufferfull`. A handler
+can clear or expand the primary buffer to recover entries in arrival
+order. Unrecoverable entries are dropped from the timeline; live
+observers can still receive them.
 
 Interned strings, older bytecode, DOM records and native descriptors can
 still grow. See [measurements and remaining limits](../ROADMAP.md#animated-cards-and-resource-lifetimes).
