@@ -2136,7 +2136,8 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     let a_fills = al == W_AUTO || al == W_NORMAL || al == W_STRETCH;
     // an image keeps to its own size; what a form is made of doesn't
     let whole = x.kind == BX_REPL && (x.ctl == CT_IMG || x.ctl == CT_OTHER || x.ctl == CT_CHECK || x.ctl == CT_RADIO);
-    let ratio = x.kind != BX_REPL && aspect_of(es, c) > 0.0;
+    let ar, border = preferred_ratio(es, c);
+    let ratio = x.kind != BX_REPL && ar > 0.0;
     // Size constraints and intrinsic measurement read the same style row.
     // Give them the candidate dimensions together, then restore the row
     // before considering another candidate or returning to the cascade.
@@ -2196,10 +2197,13 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         else if share == 1.0 && sh > 0.0 { lay_ch = max(0.0, at - y0 - mv); }
         else { lay_ch = max(0.0, y0 + ch - oy - lb_suy(es, x) - mv); }
     }
-    if auto_w && !la && !ra && !whole && (x.kind != BX_TABLE || js == W_STRETCH) && j_fills { w = clamp_w(es, c, cw - l - r - m, cw); }
+    if auto_w && !la && !ra && !whole && (x.kind != BX_TABLE || js == W_STRETCH) && j_fills && (!ratio || auto_h || js == W_STRETCH) { w = clamp_w(es, c, cw - l - r - m, cw); }
     else if auto_w && ratio && h >= 0.0 {
-        let k = aspect_of(es, c);
-        if border_sized(es, c) { w = h * k; } else { w = (h - vedge(es, c)) * k + hedge(es, c); }
+        w = ratio_inline(es, c, h, ar, border);
+        if s_kw(es, st, X_MIN_WIDTH) == W_AUTO && s_kw(es, st, X_OVERFLOW_X) == W_VISIBLE {
+            let least, _most = intrinsic_content(es, c);
+            w = max(w, least + hedge(es, c));
+        }
         w = clamp_w(es, c, w, cw);
     }
     else if w >= 0.0 { w = clamp_w(es, c, w, cw); }
@@ -2228,6 +2232,15 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
             es.stretch_h = sh;
         }
         es.ih = -1.0;
+    }
+    // Transfer definite block limits to the automatic inline size,
+    // resolving percentages against the positioned containing block.
+    if ratio && auto_w && h < 0.0 {
+        let hi = height_prop(es, c, X_MAX_HEIGHT, ch);
+        let lo = height_prop(es, c, X_MIN_HEIGHT, ch);
+        if hi >= 0.0 { w = min(w, ratio_inline(es, c, hi, ar, border)); }
+        if lo >= 0.0 { w = max(w, ratio_inline(es, c, lo, ar, border)); }
+        if hi >= 0.0 || lo >= 0.0 { w = clamp_w(es, c, w, cw); }
     }
     // A table's stretched size is still bounded by its intrinsic minimum.
     if x.kind == BX_TABLE && auto_w && js == W_STRETCH && !la && !ra && !vertical_context(es, c) {
