@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#flex-items-at-a-column-edge)
-still has 76 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#wrapped-columns-and-height-limits)
+still has 69 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2095,6 +2095,83 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Wrapped columns and height limits
+
+At [`6552e32`](https://github.com/mewhhaha/goose-surf/commit/6552e32), both
+hosts passed all 294 [flex fragmentation files](flex-fragmentation.tsv).
+The three gains cover a floating descendant, balancing with forced
+breaks, and reversed columns with both forced and avoided breaks.
+
+| Pinned selection | `d18849e` | `6552e32` | Chromium 159 |
+| --- | ---: | ---: | ---: |
+| Flex | 291/294 | 294/294 | 292/294 |
+| [Columns](column-fragmentation.tsv) | 453/526 | 457/526 | 479/526 |
+| Included in both | 99/99 | 99/99 | 98/99 |
+| Distinct files | 645/721 | 652/721 | 673/721 |
+
+Each browser renders the test and its reference. The score counts each
+browser's matches against those expectations. The browsers passed 618
+files in common. Goose alone passed 34, Chromium alone passed 55 and
+both missed 14. Two new passes, `columnfill-auto-max-height-001.html`
+and `-002.html`, use sequential filling with a maximum height. Chromium
+missed both references. These count as WPT gains only. The other
+two column gains were `line-after-unbreakable-float-after-padding.html`
+and `widows-orphans-020.html`.
+
+A flexbox can start partway down a column. Its wrapped lines share
+that first column's remaining height, then each line chooses its own
+breaks. For balancing, Goose reserves space for the tallest run at
+each forced break and divides the longest run when columns are left.
+A line pushed down by a float can break in the empty space above it.
+The maximum height limits the column without making an auto height
+definite for percentage children.
+
+[Direct comparisons](../test-engine-flex-columns.mjs) require identical
+fragment rectangles and every viewport pixel. The new cases cover
+forward and reverse layouts, overflow columns, fractional column
+widths, and a block or float following a taller float.
+
+| Layouts matching Chromium 159 | `d18849e` | `6552e32` |
+| --- | ---: | ---: |
+| Wrapped lines and break rules | 86/144 | 144/144 |
+| Balanced columns | 18/72 | 72/72 |
+| Height limits | 8/96 | 96/96 |
+| Floats | 0/24 | 24/24 |
+| New layouts | 112/336 | 336/336 |
+
+The faster diagnostic puts up to 48 of these layouts on one page and
+compares geometry only. On `d18849e` it found the same 224 differences
+with the same rectangles in 2.25 seconds. The individual run took
+18.51 seconds and also found 170 pixel mismatches. These are single
+runs on a shared machine. Use the individual run to verify a fix.
+Both commands exit with status 1 when differences remain.
+
+```sh
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-stack-geometry > geometry.json
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-stacks > comparison.json
+```
+
+The direct capture of 291 flex tests and their references corrected
+62 fragment lists with no lost matches. Three files require the WPT
+runner and remain in its denominator. All 51 layout suites passed,
+including 3,540 individual flex comparisons. Native and Node each
+passed 366 feature checks. The [screen selection](rendering-comparison.tsv)
+kept its 2,768/2,808 passes. CSS Break held at 70/70 and CSS Page at
+177/180 with the [same differences](print-differences.tsv). All 19
+print content checks passed and qpdf checked all 458 PDFs.
+
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) remains open.
+Of 69 outstanding column files, the direct comparison could capture
+56 with one static reference. Chromium matched 45 of those references
+exactly. Both browsers missed the other 11. The next group includes
+absolutely positioned children that extend beyond their containing
+block during column balancing. Nested sets also need to preserve the
+placement of clipped overflow when distributing their contents across
+outer columns.
+
+
 ### Flex items at a column edge
 
 At [`d18849e`](https://github.com/mewhhaha/goose-surf/commit/d18849e), both
@@ -2135,7 +2212,7 @@ Across the 291 flex tests with direct captures, the changes corrected
 nine fragment lists and removed 16,750 differing pixels. Three files
 without direct captures still count in the WPT results. Whole-page
 pixel differences remain, including in instructional text above the
-test shapes. The three remaining flex failures involve a float inside
+test shapes. At `d18849e`, the three remaining flex failures involved a float inside
 a flex item and wrapped columns with balancing or reversed direction.
 
 All 51 layout suites passed, including 3,204 flex layouts. Each host
@@ -2408,8 +2485,8 @@ avoidance. All **1,318** layouts match Chromium on rectangles and RGB.
 Chromium 159 passed each of these pinned tests. In all ten,
 the test page has a rounded fragment difference. Later changes fixed
 rows 023 and 052, column 048, container 011 and single-line rows 013,
-040 and 044. The float and wrapped columns 033 and 044
-remain part of [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+040 and 044. [Wrapped columns and height limits](#wrapped-columns-and-height-limits)
+fixed the float and wrapped columns 033 and 044.
 
 | Test | Behavior under test |
 | --- | --- |
