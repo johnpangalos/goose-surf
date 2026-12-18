@@ -13157,6 +13157,26 @@ T.textareaReplacementNewlines = async ({page}) => {
   }), [['aX\nY\nZc', 1, 6, 'X\nY\nZ'], 'aq\nzc']);
 };
 
+T.requiredRadioValidity = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => {
+    const form = document.createElement('form');
+    form.innerHTML = '<input type="radio" required><input type="radio" required name=""><input type="radio" name="group" required><input type="radio" name="group">';
+    document.body.append(form);
+    const [unnamed, empty, first, second] = form.querySelectorAll('input');
+    const read = () => [[...form.querySelectorAll('input')].map(r => r.validity.valueMissing), form.checkValidity()];
+    const initial = read();
+    unnamed.checked = true;
+    const afterUnnamed = read();
+    empty.checked = true;
+    second.checked = true;
+    const afterAll = read();
+    form.reset();
+    return [initial, afterUnnamed, afterAll, read()];
+  }), [[[true,true,true,true],false], [[false,true,true,true],false],
+       [[false,false,false,false],true], [[true,true,true,true],false]]);
+};
+
 T.scrollNonFiniteOffsets = async ({page}) => {
   await page.goto(base + '/two');
   assert.deepEqual(await page.evaluate(() => {

@@ -210,7 +210,7 @@ const flawsOf = n => {
     else if (t === 'file') s.valueMissing = !(n[FILES] && n[FILES].length);
     else if (TYPED.includes(t)) { if (on) s.valueMissing = v === ''; }
   }
-  if (k === 'input' && t === 'radio' && $.attr(n, 'name')) { const g = radioGroup(n); s.valueMissing = g.some(r => $.attr(r, 'required') !== null) && !g.some(r => r.checked); }
+  if (k === 'input' && t === 'radio') { const g = radioGroup(n); s.valueMissing = g.some(r => $.attr(r, 'required') !== null) && !g.some(r => r.checked); }
   if (k === 'select' || v === '') return s;
   if (k === 'textarea' || TEXTY.includes(t) || t === 'email') {
     if (n[DIRTY]) { const mx = n.maxLength, mn = n.minLength, l = n[EDITED] ? v.length : -1; if (l >= 0) { s.tooLong = mx >= 0 && l > mx; s.tooShort = mn >= 0 && l < mn; } }

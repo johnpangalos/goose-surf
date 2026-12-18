@@ -871,6 +871,11 @@ fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f
     let mid = x + (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
     let mx = mid + (if left { -1.0 } else { 1.0 }) * (0.75 * fs + offset) - width * 0.5;
     let orient = if vertical { text_orientation(es, st) } else { -1 };
+    var combine_sesame = false;
+    if vertical && orient >= 0 && glyph == 0 && len == 1 && (code == 0xFE45 || code == 0xFE46) {
+        let combine, _style = kept_of(es, st, "text-combine-upright", "-webkit-text-combine", "", true);
+        combine_sesame = combine >= 0 && str_eq_ascii(es, combine, "all");
+    }
     let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
     var pen = if vertical { y } else { x };
     var prev: i64 = -1;
@@ -896,9 +901,9 @@ fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f
         }
         if pen - spacing <= start || !emphasis_eligible(first) { continue; }
         let center = (start + pen - spacing) * 0.5;
-        if vertical && orient >= 0 && glyph == 0 && len == 1 && (code == 0xFE45 || code == 0xFE46) {
-            // The generic Latin face may lack the sesame glyph. Paint the
-            // named mark rather than silently dropping an annotation.
+        if combine_sesame {
+            // A combined upright run needs a visible mark even when the
+            // surrounding text face does not provide the sesame glyph.
             emphasis_sesame(es, mx + width * 0.5, center, size, ink, alpha, code == 0xFE46);
             continue;
         }
