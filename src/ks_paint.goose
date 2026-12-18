@@ -834,6 +834,20 @@ fn mark_offset(es: Es&, box: i64, under: bool) -> f64 {
     }
     return offset;
 }
+fn emphasis_sesame(es: Es&, x: f64, y: f64, size: f64, color: i64, alpha: f64, open: bool) {
+    if size <= 0.0 || size * es.p_s > 1024.0 { return; }
+    if es.record_spans { es.span_failed = true; return; }
+    let old = es.pm;
+    let start = path_start(es);
+    // Rotate the narrow oval 45 degrees around the mark's center.
+    let c = 0.70710678118 * es.p_s;
+    es.pm = [c, c, -c, c, dev_x(es, x), dev_y(es, y)];
+    path_ellipse(es, 0.0, 0.0, size * 0.25, size * 0.11);
+    if open { path_ellipse(es, 0.0, 0.0, -size * 0.18, size * 0.057); }
+    es.pm = old;
+    let ink = (color & 0xFFFFFF00) | r0((color & 255) as f64 * alpha) as! i64;
+    fill_path(es, start, ink, dev_x(es, x - size * 0.5), dev_y(es, y - size * 0.5), size * es.p_s);
+}
 fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f64, vertical: bool) {
     let value = emphasis_value(es, st, "text-emphasis-style", "-webkit-text-emphasis-style");
     if value < 0 || str_eq_ascii(es, value, "none") { return; }
@@ -849,7 +863,7 @@ fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f
     let size = fs / 2.0;
     let face = style_face(es, st);
     let width = text_width(es, face, size, 0.0, mark, len);
-    let shown_mark, _glyph, _used, _c = next_glyph(es, face, mark, mark + len, false);
+    let shown_mark, glyph, _used, code = next_glyph(es, face, mark, mark + len, false);
     let above = fs * es.faces[face].em;
     let offset = if lay_has_ruby { mark_offset(es, f.box, under || left) } else { 0.0 };
     let base = if under { floor(y + fs - above + above * 0.5 + 0.45) + offset }
@@ -882,6 +896,12 @@ fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f
         }
         if pen - spacing <= start || !emphasis_eligible(first) { continue; }
         let center = (start + pen - spacing) * 0.5;
+        if vertical && orient >= 0 && glyph == 0 && len == 1 && (code == 0xFE45 || code == 0xFE46) {
+            // The generic Latin face may lack the sesame glyph. Paint the
+            // named mark rather than silently dropping an annotation.
+            emphasis_sesame(es, mx + width * 0.5, center, size, ink, alpha, code == 0xFE46);
+            continue;
+        }
         if vertical && orient < 0 {
             let at = if left { x - floor(fs - above * 0.5 + 0.45) - offset } else { x + ceil(above) + face_desc(es, face, size) + offset };
             draw_glyph_run(es, st, mark, len, center - width * 0.5, at, ink, alpha, 0.0, true, size);
