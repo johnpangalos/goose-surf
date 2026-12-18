@@ -1649,9 +1649,21 @@ const defaultKey = p => {
   }
   if (k === 'Escape') { K.escape(); return; }
   if (n && $.name(n) === 'select' && MOVE[k]) {
-    const os = $.query(n, 'option', true).filter(o => !$.disabled(o)), cur = os.indexOf(selectedOptions(n)[0]);
-    const to = k === 'Home' ? 0 : k === 'End' ? os.length - 1 : k === 'ArrowDown' || k === 'ArrowRight' ? Math.min(os.length - 1, cur + 1) : Math.max(0, cur - 1);
-    if (to !== cur && os[to]) { os[to].selected = true; toggleInput(n); }
+    const list = isList(n);
+    const mode = list ? $.style(n, 'writing-mode') : 'horizontal-tb';
+    const vertical = mode !== 'horizontal-tb';
+    // Only the arrows along the block axis advance a list selection.
+    if (list && k.startsWith('Arrow') && vertical !== (k === 'ArrowLeft' || k === 'ArrowRight')) return;
+    const os = optionsOf(n).filter(o => !$.disabled(o)), cur = os.indexOf(selectedOptions(n)[0]);
+    const forward = k === 'ArrowDown' || k === (mode.endsWith('-rl') ? 'ArrowLeft' : 'ArrowRight');
+    const to = k === 'Home' ? 0 : k === 'End' ? os.length - 1 :
+      forward ? Math.min(os.length - 1, cur + 1) : Math.max(0, cur - 1);
+    if (to !== cur && os[to]) {
+      if (list && !p.modifiers) pickOption(n, os[to]);
+      else os[to].selected = true;
+      if (list) K.reveal(os[to], {block:'nearest', inline:'nearest', container:'nearest'});
+      toggleInput(n);
+    }
     return;
   }
   if (n && $.name(n) === 'input' && n.type === 'radio' && MOVE[k]) { const g = radioGroup(n).filter(r => !$.disabled(r)), i = g.indexOf(n), to = g[(i + (k === 'ArrowDown' || k === 'ArrowRight' ? 1 : g.length - 1)) % g.length]; if (to && to !== n) { K.focus(to); to.click(); } return; }

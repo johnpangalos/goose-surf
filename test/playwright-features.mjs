@@ -227,6 +227,31 @@ T.scriptExecution = async ({page,context}) => {
   await session.detach();
 };
 
+T.listBoxArrows = async ({page}) => {
+  await page.setContent('<!doctype html><select multiple size=4>' +
+    '<option>A</option><option>B</option><option>C</option><option>D</option><option>E</option></select>');
+  const list = page.locator('select');
+  await list.focus();
+  for (const [mode,expected] of [
+    ['horizontal-tb','ACBB'], ['vertical-lr','BBAC'], ['vertical-rl','BBCA'],
+    ['sideways-lr','BBAC'], ['sideways-rl','BBCA']
+  ]) {
+    await list.evaluate((s,mode) => { s.style.writingMode = mode; }, mode);
+    const arrows = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+    for (const [index,key] of arrows.entries()) {
+      await list.evaluate(s => { s.selectedIndex = 1; });
+      await page.keyboard.press(key);
+      assert.equal(await list.inputValue(), expected[index], mode+' '+key);
+    }
+    await list.evaluate(s => { s.selectedIndex = 3; s.scrollTop = s.scrollLeft = 0; });
+    await page.keyboard.press(arrows[expected.indexOf('C')]);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await list.evaluate(s => Array.from(s.selectedOptions, o => o.value)), ['E'], mode);
+    const [x,y] = await list.evaluate(s => [s.scrollLeft,s.scrollTop]);
+    if (mode === 'horizontal-tb') assert(y>0 && x===0, mode);
+    else assert(y===0 && (mode.endsWith('-rl') ? x<0 : x>0), mode);
+  }
+};
 T.sliderWritingModes = async ({page}) => {
   // Left, right, up and down must move the same thumb the pointer grabs.
   await page.setContent('<!doctype html><input type=range>');

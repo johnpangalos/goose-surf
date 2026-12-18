@@ -125,7 +125,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("input[type=search i]{box-sizing:border-box}input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i]){font-family:monospace;padding:0;padding-inline-start:1px}\n");
     b.append("textarea{white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;padding:2px;border:1px solid #767676;resize:both}\n");
     b.append("textarea[wrap=off i]{white-space:pre;overflow-wrap:normal}\n");
-    b.append("select{box-sizing:border-box;border:1px solid #767676;background-color:buttonface;border-radius:0;white-space:pre}option,optgroup{white-space:nowrap}option{font-weight:normal;padding:0 2px 1px;min-height:1.2em}\n");
+    b.append("select{overflow-inline:hidden;overflow-block:scroll;box-sizing:border-box;border:1px solid #767676;background-color:buttonface;border-radius:0;white-space:pre}option,optgroup{white-space:nowrap}option{font-weight:normal;padding-inline:2px;padding-block-end:1px;min-block-size:1.2em}\n");
     b.append("select:disabled{border-color:rgba(118,118,118,.3)}option:disabled,optgroup:disabled{color:graytext}optgroup{font-weight:bolder}optgroup option{padding-left:20px}select hr{margin:.5em 0 0;border:0}\n");
     b.append("select:is([size],[multiple]) option{line-height:normal}\n");
     // A focused list box keeps the selected foreground and background
@@ -144,7 +144,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("input[type=color i]{inline-size:50px;block-size:27px;box-sizing:border-box;border:1px solid buttonborder;background-color:buttonface;padding-block:1px;padding-inline:2px}\n");
     b.append("input[type=range i]{border:0;padding:0;margin:2px;background-color:transparent}\n");
     b.append("input:is([type=button i],[type=submit i],[type=reset i],[type=color i]){overflow-clip-margin:0px!important}input[type=image i]{overflow-clip-margin:content-box!important}\n");
-    b.append("input:not([type=range i],[type=checkbox i],[type=radio i]),select{overflow:clip!important}textarea{overflow:auto}:is(input,textarea,button):disabled{color:#545454}select:disabled,select:disabled option{color:graytext}\n");
+    b.append("input:not([type=range i],[type=checkbox i],[type=radio i]){overflow:clip!important}textarea{overflow:auto}:is(input,textarea,button):disabled{color:#545454}select:disabled,select:disabled option{color:graytext}\n");
     b.append(":is(input,textarea):disabled{border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}input:is([type=checkbox i],[type=radio i],[type=range i],[type=file i]):disabled{background-color:transparent}\n");
     b.append(":is(button,input[type=submit i],input[type=button i],input[type=reset i],input[type=color i]):disabled{color:rgba(16,16,16,.3);border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}\n");
     b.append("*|marker,*|foreignObject{overflow:hidden}img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
@@ -6947,7 +6947,7 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
     }
     for pass in 5 {
         if es.cq_self && pass != 4 { continue; }
-        // 0: custom properties; 1: font-family, writing-mode, overflow; 2: font-size; 3: line-height
+        // 0: custom properties; 1: font-family, writing-mode; 2: font-size, overflow; 3: line-height
         // and the font; 4: the rest
         if pass == 1 { es.font_vars.clear(); css_vars_resolve(es, st); }
         if pass == 2 {
@@ -7170,7 +7170,7 @@ fn substitution_pass(es: const Es&, name: i64, pass: i64) -> bool {
     if code == SH_OVERFLOW { return style_pass(X_OVERFLOW_X) == pass; }
     return pass == 4 || code == SH_FONT || code == SH_ALL;
 }
-fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE || p == X_TEXT_ORIENTATION || p == X_ZOOM || p == X_OVERFLOW_X || p == X_OVERFLOW_Y { return 1; } if p == X_FONT_SIZE { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
+fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE || p == X_TEXT_ORIENTATION || p == X_ZOOM { return 1; } if p == X_FONT_SIZE || p == X_OVERFLOW_X || p == X_OVERFLOW_Y { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
 fn style_is_mono(es: const Es&, st: i64) -> bool { let v = sv(es, st, X_FONT_FAMILY); if v.k == CV_STR { return str_eq_ascii(es, v.s, "monospace"); } let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
 // The size relative font sizes count from: the parent's, except that plain
 // `monospace` text is 13/16 the size.
@@ -9170,6 +9170,12 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         how = W_STRETCH;
         if al == W_START { how = W_FLEX_START; } else if al == W_END { how = W_FLEX_END; } else if al == W_CENTER || al == W_BASELINE { how = al; }
         es.cvals[at + X_ALIGN_ITEMS] = cv_kw(how);
+    }
+    // Single-row selects clip even when an author requests overflow.
+    // List boxes use overridable defaults on their logical axes.
+    if es.nodes[n].name == A_SELECT && es.nodes[n].ns == 0 && list_rows(es, n) <= 1 {
+        es.cvals[at + X_OVERFLOW_X] = cv_kw(W_CLIP);
+        es.cvals[at + X_OVERFLOW_Y] = cv_kw(W_CLIP);
     }
     // visible next to a scrolling axis computes to auto
     let ox = s_kw(es, st, X_OVERFLOW_X);

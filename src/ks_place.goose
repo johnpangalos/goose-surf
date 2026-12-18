@@ -3299,7 +3299,7 @@ fn node_edges(es: Es&, n: i64) -> Edges {
     return e;
 }
 // From where to where a scroller with so much to spare goes.
-fn scroll_span(room: f64, back: bool) -> f64, f64 { let r = max(0.0, room); if back { return -r, 0.0; } return 0.0, r; }
+fn scroll_span(room: f64, back: bool) -> f64, f64 { if room <= 0.0 { return 0.0, 0.0; } if back { return -room, 0.0; } return 0.0, room; }
 // Does the viewport scroll to the left, as its body, or root element, reads?
 fn doc_runs_left(es: Es&, r: i64) -> bool {
     var c = es.nodes[doc_element(es)].first;

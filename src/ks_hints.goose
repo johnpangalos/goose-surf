@@ -395,7 +395,7 @@ fn hints_of(es: Es&, n: i64) {
     else if k == 28 {
         let rows = list_rows(es, n);
         if rows > 0 {
-            say(es, "display:inline-block;overflow-x:hidden;overflow-y:scroll;vertical-align:text-bottom;background-color:field;border-radius:2px;");
+            say(es, "display:inline-block;vertical-align:text-bottom;background-color:field;border-radius:2px;");
         }
     }
     else if k == 26 { if at(es, n, "wrap") >= 0 { say(es, "white-space:pre-wrap;"); } }

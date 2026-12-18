@@ -1711,7 +1711,7 @@ recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
     if s_auto(es, st, p) {
         // The size attribute sets a list box's natural height. It is
         // not an authored height overriding a contained content size.
-        if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && es.boxes[b].kind != BX_REPL {
+        if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && es.boxes[b].kind != BX_REPL && writing_axis(s_kw(es, st, X_WRITING_MODE)) == 0 {
             let rows = list_rows(es, es.boxes[b].node);
             if rows > 0 {
                 let contained = sizeless(es, b) & 2 != 0;
