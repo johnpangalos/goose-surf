@@ -582,6 +582,7 @@ struct BaseAxis {
 }
 struct Face {
     names: i64 = 0, names_len: i64 = 0,  // OpenType name table, including collection faces
+    underline_pos: i64 = 0, has_underline_pos: bool = false, // signed font units above the baseline
     em: f64 = 0.0,                    // how much of an em is above the baseline
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
     cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, vmtx: i64 = 0, nvm: i64 = 0, vert_at: i64 = 0, vert_n: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,

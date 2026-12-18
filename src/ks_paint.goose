@@ -2389,9 +2389,19 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         }
         let edge = floor(size / 2.0) + 1.0;
         if (want & 1) != 0 {
-            let auto = if central { 0.0 } else { max(1.0, ceil_f(th / 2.0)) };
+            var auto = if central { 0.0 } else { max(1.0, ceil_f(th / 2.0)) };
+            var font_offset = 0.0;
+            if turn == 0 && es.faces[face].has_underline_pos && es.faces[face].upem > 0.0 {
+                let pos, _style = kept_of(es, st, "text-underline-position", "", "", true);
+                if pos >= 0 && has_word(es, pos, "from-font") {
+                    // OpenType post measures the top of the line in font
+                    // units, above the baseline; device coordinates grow down.
+                    font_offset = -(es.faces[face].underline_pos as f64) * size / es.faces[face].upem;
+                    auto = 0.0;
+                }
+            }
             let offset = deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, auto, false);
-            let y = if right { center - edge - offset - th } else if central { center + edge + offset } else { base + offset };
+            let y = if right { center - edge - offset - th } else if central { center + edge + offset } else { base + font_offset + offset };
             es.gaps.clear();
             if s_kw(es, st, X_TEXT_DECORATION_SKIP_INK) != W_NONE {
                 let top = y - base - shift * es.p_s;

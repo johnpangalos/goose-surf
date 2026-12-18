@@ -89,6 +89,16 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         if tag == 0x68656164 { f.span = (fi16(es, off + 40) - fi16(es, off + 36)) as f64; f.upem = fu16(es, off + 18) as f64; f.long_loca = fu16(es, off + 50) != 0; }      // head
         else if tag == 0x68686561 { f.asc = fi16(es, off + 4) as f64; f.desc = -(fi16(es, off + 6) as f64); f.gap = fi16(es, off + 8) as f64; f.nhm = fu16(es, off + 34); } // hhea
         else if tag == 0x6e616d65 { f.names = off; f.names_len = fu32(es, e + 12); }
+        else if tag == 0x706f7374 {  // post
+            let tlen = fu32(es, e + 12);
+            if tlen >= 32 && off + tlen <= es.fdata.len {
+                let ver = fu32(es, off);
+                if ver == 0x00010000 || ver == 0x00020000 || ver == 0x00025000 || ver == 0x00030000 {
+                    f.underline_pos = fi16(es, off + 8);
+                    f.has_underline_pos = true;
+                }
+            }
+        }
         else if tag == 0x6d617870 { f.nglyphs = fu16(es, off + 4); }   // maxp
         else if tag == 0x686d7478 { f.hmtx = off; }
         else if tag == 0x76686561 && fu32(es, e + 12) >= 36 { f.nvm = fu16(es, off + 34); } // vhea
