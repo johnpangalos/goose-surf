@@ -13191,6 +13191,36 @@ T.combinedUprightEmphasisPixels = async ({page}) => {
   assert.deepEqual(unchanged, blue, 'turning off emphasis must not move or repaint the base glyph');
 };
 
+T.radioValidityBrowserComparison = async ({page}) => {
+  await page.goto(base + '/two');
+  const results = await page.evaluate(() => {
+    const read = radio => [radio.validity.valueMissing, radio.matches(':invalid'), radio.checkValidity()];
+    const out = {};
+    for (const [label, name] of [['absent', null], ['empty', ''], ['named', 'solo']]) {
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.required = true;
+      if (name !== null) radio.name = name;
+      const detached = read(radio);
+      document.body.append(radio);
+      const connected = read(radio);
+      const form = document.createElement('form');
+      document.body.append(form);
+      form.append(radio);
+      const inForm = read(radio);
+      const formValid = form.checkValidity();
+      radio.checked = true;
+      const checked = read(radio);
+      out[label] = {detached, connected, inForm, formValid, checked};
+      form.remove();
+    }
+    return out;
+  });
+  assert.deepEqual(Object.keys(results), ['absent', 'empty', 'named']);
+  for (const row of Object.values(results)) assert.deepEqual(row.checked, [false,false,true]);
+  console.log('radio validity comparison', JSON.stringify(results));
+};
+
 T.requiredRadioValidity = async ({page}) => {
   await page.goto(base + '/two');
   assert.deepEqual(await page.evaluate(() => {
