@@ -13045,8 +13045,16 @@ T.xmlGeneratedPrefixes = async ({page}) => {
     doc.documentElement.append(child);
     const copy = parser.parseFromString(serializer.serializeToString(doc), 'application/xml');
     const item = copy.documentElement.firstElementChild;
-    return [local, inherited, [item?.localName, item?.namespaceURI, item?.lookupNamespaceURI('ns1')]];
-  }), [['root', 'urn:old', 'local'], ['root', 'urn:old', 'inherited'], ['item', 'urn:new', 'urn:old']]);
+    const scoped = parser.parseFromString('<root xmlns:q="urn:old"><child xmlns:q="urn:new"/><sibling/></root>', 'application/xml');
+    scoped.documentElement.firstElementChild.setAttributeNS('urn:old', 'q:val', 'child');
+    scoped.documentElement.lastElementChild.setAttributeNS('urn:old', 'q:val', 'sibling');
+    const roundtrip = parser.parseFromString(serializer.serializeToString(scoped), 'application/xml').documentElement;
+    const shadowed = [roundtrip.firstElementChild.getAttributeNS('urn:old', 'val'),
+      roundtrip.firstElementChild.lookupNamespaceURI('q'), roundtrip.lastElementChild.getAttributeNS('urn:old', 'val'),
+      roundtrip.lastElementChild.lookupNamespaceURI('q')];
+    return [local, inherited, [item?.localName, item?.namespaceURI, item?.lookupNamespaceURI('ns1')], shadowed];
+  }), [['root', 'urn:old', 'local'], ['root', 'urn:old', 'inherited'], ['item', 'urn:new', 'urn:old'],
+    ['child', 'urn:new', 'sibling', 'urn:old']]);
 };
 
 // ---------------------------------------------------------------- runner

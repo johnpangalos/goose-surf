@@ -221,7 +221,20 @@ const xmlText = (node, inherited, prefixes, counter, strict = false) => {
   const ns = NS[$.ns(node)], local = $.name(node);
   if (strict && (local.includes(':') || !XMLNAME.test(local))) fail('InvalidStateError', `Invalid XML element local name '${local}'.`);
   const map = new Map([...prefixes].map(([k, v]) => [k, v.slice()])), localMap = new Map();
-  const note = (u, p) => { const l = map.get(u); if (l) l.push(p); else map.set(u, [p]); };
+  const note = (u, p) => {
+    // The nearest binding wins. Do not select an ancestor's old meaning
+    // for the same prefix when serializing another namespace here.
+    for (const [uri, list] of map) {
+      if (uri === u) continue;
+      const at = list.indexOf(p);
+      if (at < 0) continue;
+      list.splice(at, 1);
+      if (!list.length) map.delete(uri);
+    }
+    const list = map.get(u);
+    if (list) list.push(p);
+    else map.set(u, [p]);
+  };
   let localDefault = null;
   for (const a of attrsOf(node)) if (a.ns === XMLNS) {
     if (a.name === 'xmlns') { localDefault = a.value; continue; }
