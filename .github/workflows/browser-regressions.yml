@@ -169,8 +169,20 @@ jobs:
           node examples/node_modules/playwright-core/cli.js install chromium --only-shell
           # Locate the installed shell directly rather than allowing a system
           # Chromium to change the reference browser between runs.
-          export CHROMIUM="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print -quit)"
-          test -x "$CHROMIUM"
+          shell="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print -quit)"
+          test -x "$shell"
+          # Ubuntu 24.04 restricts unprivileged user namespaces. Allow only
+          # this root-owned reference binary to create its own sandbox.
+          sudo install -d -m 0755 /opt/goose-surf-ci-chromium
+          sudo cp -R -- "$(dirname "$shell")"/. /opt/goose-surf-ci-chromium/
+          export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
+          sudo apparmor_parser -r - <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile goose-surf-ci-chromium /opt/goose-surf-ci-chromium/chrome-headless-shell flags=(unconfined) {
+            userns,
+          }
+          PROFILE
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           export RESULTS="$PWD/out/pr-wpt/chromium.json" SUMMARY="$PWD/out/pr-wpt/chromium-summary.json"
           python3 - <<'PY'
@@ -186,6 +198,7 @@ jobs:
           rc=0
           KS_HOST= WPT_LOOPBACK_SITES=0 node test/wpt-suite.mjs --list --chromium || rc=$?
           test "$rc" -le 1
+          test -s "$RESULTS" || { echo 'Chromium did not produce a WPT report' >&2; exit 1; }
           python3 - <<'PY'
           import json
           from pathlib import Path
