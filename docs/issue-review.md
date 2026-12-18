@@ -2643,6 +2643,42 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Flexbox and positioned aspect ratios
+
+At `d41e059` both hosts passed **272 of 296** [aspect-ratio files](aspect-ratio.tsv),
+up from 242 with no lost passes. All **59 Flexbox** and **23 absolute
+positioning** files passed. That clears the 19 cases in
+[#114](https://github.com/mewhhaha/goose-surf/issues/114) and six in
+[#115](https://github.com/mewhhaha/goose-surf/issues/115). Five other
+files passed after correcting the reference box for `auto` ratios.
+The 24 misses at this point include 20 in
+[#116](https://github.com/mewhhaha/goose-surf/issues/116) and four in
+[#117](https://github.com/mewhhaha/goose-surf/issues/117).
+
+Default Chromium 159 passed 292 files. The browsers shared 269 passes.
+In `flex-aspect-ratio-038.html` the reference splits a 200 px column
+equally. Goose Surf measured the first item at 100 × 100 and Chromium
+at 149.5 × 149.5. The test expects the flex basis calculation to ignore
+the item's minimum height. Both items start at 1 px and share 198 px
+of free space. We kept the WPT result and the direct disagreement.
+
+The [54 Flexbox comparisons](../test-engine-flex-ratios.mjs) checked
+automatic minimums, content bases, column growth, percentage children,
+container height and button sizing. Six exposed a second error where
+a parent retained the child's height from before stretching. The
+[84 positioned comparisons](../test-engine-absolute-ratios.mjs) varied
+the insets, alignment, overflow and block size. The first implementation
+passed the six WPT cases but matched Chromium in only 67 of 84 variations.
+All 138 comparisons now match Chromium in geometry and pixels.
+
+The screen rerun retained all 2,768 earlier passes out of 2,808. One
+Grid button initially differed from its reference by 43 pixels. Its
+centered text began 0.0044 px to the right of the nested span in the
+test. Rounding the line width before centering restored the match.
+The 367 Flexbox regression files, 356 features on each host, 43 layout
+suites and 618 retained frames passed. Print checks stayed at 70 of 70
+CSS Break, 177 of 180 CSS Page and 19 of 19 content checks.
+
 ### Natural ratios, intrinsic limits and frame backgrounds
 
 At `5ce5243` both hosts passed **93 of 93** [Grid and replaced-element
