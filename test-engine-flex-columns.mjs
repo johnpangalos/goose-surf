@@ -245,6 +245,20 @@ for (const dir of ['ltr','rtl']) for (const top of [0,60,120]) for (const lead o
     cases.push([['nested-offset',dir,top,lead,prev].join(' '),build(css,body)]);
   }
 }
+// A negative margin can pull the border above the next column.
+// The break and any empty continuation remain in that column.
+for (const flow of ['row wrap','column']) for (const dir of ['ltr','rtl']) {
+  const box=(h,margin=0,rule='')=>`<div style="width:60px;height:${h}px;margin-top:${margin}px;${rule}"></div>`;
+  const css=`main{margin-top:100px;direction:${dir};width:300px;columns:5;column-gap:0}section{flex-flow:${flow}}`;
+  for (const first of [30,80,120]) for (const pull of [10,40,80,120]) for (const side of ['before','after']) {
+    const body=box(first,0,side==='after'?'break-after:column':'')+box(60,-pull,side==='before'?'break-before:column':'');
+    cases.push([['negative',flow,dir,first,pull,side].join(' '),build(css,body)]);
+  }
+  for (const h of [40,80]) for (const mt of [0,20,40]) {
+    const body=box(h,-h+mt,'break-before:column').repeat(4);
+    cases.push([['repeat',flow,dir,h,mt].join(' '),build(css,body)]);
+  }
+}
 const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');

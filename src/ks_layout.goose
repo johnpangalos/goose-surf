@@ -6724,6 +6724,17 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         for i in mark..end {
             let item = es.fx[i];
             let x = es.boxes[item.box];
+            // Negative margins can put separate rows at the same
+            // y. Retain the break's line while it is still known.
+            if es.lane_h > 0.0 && !x.anon && lb_mt(es, x) < 0.0 && !wrap_rev &&
+                (row || !rev) && s_auto(es, st, X_HEIGHT) && i > mark {
+                let prev = es.fx[i - 1];
+                let prior = es.boxes[prev.box];
+                let forced = (!row || item.line != prev.line) &&
+                    (es.styles[x.st].broken && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") ||
+                    !prior.anon && es.styles[prior.st].broken && says_column(es, prior.st, "break-after", "-webkit-column-break-after", "break-after"));
+                if forced || x.ext >= 0 { es.b_ext[bx_ext_at(es, item.box)].flex_margin_break = forced; }
+            }
             if x.anon || !es.styles[x.st].broken { continue; }
             let ext = bx_ext_at(es, item.box);
             es.b_ext[ext].flex_before = row && item.line == (if wrap_rev { lines - 1 } else { 0 });

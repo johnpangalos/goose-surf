@@ -325,6 +325,13 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
         if broken && column_avoid(es, x.st, "break-before", "-webkit-column-break-before") { es.cut_units[m].avoid_before = true; }
         if after && column_avoid(es, x.st, "break-after", "-webkit-column-break-after") { es.cut_units[es.cut_units.len - 1].avoid_after = true; }
     }
+    // Place the break at the margin edge even when the entire
+    // border box is pulled above the start of the new column.
+    if fixed && x.ext >= 0 && es.b_ext[x.ext].flex_margin_break && es.cut_units.len > m && es.cut_units[m].forced {
+        let edge = top - lb_mt(es, x);
+        es.cut_units[m].y0 = edge;
+        es.cut_units[m].y1 = max(edge, es.cut_units[m].y1);
+    }
     if fixed && x.kind == BX_ROW && es.cut_units.len > m { es.cut_units[m].row_start = true; }
     if fixed && x.kind == BX_TABLE && es.cut_units.len > m && may_cut(es, c) {
         es.cut_units[m].table = c as i32;
@@ -1302,21 +1309,26 @@ fn column_flex_breaks(es: Es&, b: i64, height: f64, start: f64) -> f64 {
     var breaks = false;
     while c >= 0 {
         let item = es.boxes[c];
-        if item.out != 0 || item.anon || item.y < end - 0.01 && !(row && item.y == line) { return 0.0; }
-        line = item.y;
-        end = max(end, line + item.h);
+        let pull = item.ext >= 0 && es.b_ext[item.ext].flex_margin_break;
+        let edge = if pull { item.y - lb_mt(es, item) } else { item.y };
+        if item.out != 0 || item.anon || c != q.first && edge < end - 0.01 && !(row && edge == line) { return 0.0; }
+        line = edge;
+        end = max(end, max(edge, item.y + item.h));
         if es.styles[item.st].broken { breaks = true; }
         c = item.next;
     }
     if !breaks { return 0.0; }
     var shift = 0.0;
     var forced = false;
+    var prior = 0.0;
+    var last_edge = 0.0;
     c = q.first;
     while c >= 0 {
         let first = c;
         line = es.boxes[c].y;
         var after = false;
-        while c >= 0 && (c == first || row && es.boxes[c].y == line) {
+        while c >= 0 && (c == first || row && es.boxes[c].y == line &&
+                !(es.boxes[c].ext >= 0 && es.b_ext[es.boxes[c].ext].flex_margin_break)) {
             let item = es.boxes[c];
             if es.styles[item.st].broken {
                 if says_column(es, item.st, "break-before", "-webkit-column-break-before", "break-before") { forced = true; }
@@ -1324,15 +1336,25 @@ fn column_flex_breaks(es: Es&, b: i64, height: f64, start: f64) -> f64 {
             }
             c = item.next;
         }
+        let x = es.boxes[first];
+        let pull = x.ext >= 0 && es.b_ext[x.ext].flex_margin_break;
         if first != q.first && forced {
-            let pos = start + line + shift;
-            shift += max(height, ceil(pos / height) * height) - pos;
-        }
+            let pos = start + line + shift - (if pull { lb_mt(es, x) } else { 0.0 });
+            // Rows whose margins consume their entire height can
+            // still force successive breaks at the same flow offset.
+            let edge = max(if pull { prior + height } else { height }, ceil(pos / height) * height);
+            shift += edge - pos;
+            prior = edge;
+            if pull { last_edge = edge - start; }
+        } else if pull { es.b_ext[x.ext].flex_margin_break = false; }
         forced = after;
         var i = first;
         while i != c { es.boxes[i].y += shift; i = es.boxes[i].next; }
     }
-    if shift <= 0.0 { return 0.0; }
+    // Preserve the empty continuation in getClientRects even if
+    // the break is exactly at the end of the last occupied column.
+    if last_edge > 0.0 && last_edge >= end + shift { es.b_ext[bx_ext_at(es, b)].column_tail = true; }
+    if shift <= 0.0 && last_edge <= q.h { return 0.0; }
     let h = clamp_h(es, b, max(q.h, end + shift + lb_bb(es, q) + lb_pb(es, q)), -1.0);
     es.boxes[b].h = h;
     return h - q.h;
@@ -1652,7 +1674,8 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
     let fx = ox + x.x;
     let fy = oy + x.y;
-    var k = cut_column(es, if force_margin { fy - min(lb_mt(es, x), 0.0) } else { fy });
+    let at_margin = force_margin || x.ext >= 0 && es.b_ext[x.ext].flex_margin_break;
+    var k = cut_column(es, if at_margin { fy - min(lb_mt(es, x), 0.0) } else { fy });
     // A zero-size monolith fits at the very end of this column.
     // Its overflow remains anchored here even if a sibling moves on.
     if k > 0 && x.h == 0.0 && column_monolith(es, c) &&
