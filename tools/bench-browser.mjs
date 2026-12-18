@@ -273,7 +273,8 @@ async function streamClient(endpoint) {
 async function measureStream(cdp) {
   const count = Number(env.CAST_FRAMES ?? 180);
   assert(Number.isInteger(count) && count >= 32 && count <= 1023);
-  const samples = [], acks = [];
+  const samples = [], acks = [], stages = [], ackMs = [];
+  const profileStages = env.CAST_STAGE_PROFILE === '1';
   let ackError;
   await cdp.evaluate(html => { document.open(); document.write(html); document.close(); }, `<!doctype html><style>
     body{margin:0;overflow:hidden;background:#fff}
@@ -282,14 +283,20 @@ async function measureStream(cdp) {
     section{height:8px;background:#ff6500}
     b{position:absolute;width:50px;height:30px;background:#3a40ed}
   </style><header>${'<i></i>'.repeat(10)}</header><section></section>`);
-  const onFrame = ({data, sessionId}) => {
-    samples.push([performance.now(), data]);
-    acks.push(cdp.send('Page.screencastFrameAck', {sessionId}).catch(e => { ackError = e; }));
+  const onFrame = ({data, sessionId, metadata}) => {
+    const at = performance.now();
+    samples.push([at, data]);
+    let ack = cdp.send('Page.screencastFrameAck', {sessionId});
+    if (profileStages) {
+      stages.push(metadata?.captureStages);
+      ack = ack.then(() => { ackMs.push(performance.now() - at); });
+    }
+    acks.push(ack.catch(e => { ackError = e; }));
   };
   cdp.events.on('Page.screencastFrame', onFrame);
   let timeline;
   try {
-    await cdp.send('Page.startScreencast', {format:'png', maxWidth:640, maxHeight:360, minFrameIntervalMs:16});
+    await cdp.send('Page.startScreencast', {format:'png', maxWidth:640, maxHeight:360, minFrameIntervalMs:16, ...(profileStages ? {profileStages} : {})});
     timeline = await cdp.evaluate(async count => {
       const bits = [...document.querySelectorAll('i')], bar = document.querySelector('section');
       const cards = Array.from({length:48}, (_, i) => {
@@ -320,7 +327,21 @@ async function measureStream(cdp) {
     await Promise.all(acks);
     if (ackError) throw ackError;
   }
-  return () => verifyStream(samples, timeline, count);
+  return () => {
+    const result = verifyStream(samples, timeline, count);
+    if (!profileStages) return result;
+    assert.equal(stages.length, ackMs.length);
+    const fields = ['timerLateMs', 'captureMs', 'paintMs', 'encodeMs'];
+    const values = Object.fromEntries(fields.map(key => [key, stages.map(stage => stage?.[key])]));
+    values.ackRoundTripMs = ackMs;
+    for (const [key, numbers] of Object.entries(values)) {
+      assert(numbers.every(n => Number.isFinite(n) && n >= 0), 'Missing or invalid ' + key);
+      numbers.sort((a,b) => a-b);
+      result[key + 'P50'] = numbers[Math.floor(numbers.length / 2)];
+      result[key + 'P95'] = numbers[Math.ceil(numbers.length * .95) - 1];
+    }
+    return result;
+  };
 }
 
 function verifyStream(samples, timeline, count) {

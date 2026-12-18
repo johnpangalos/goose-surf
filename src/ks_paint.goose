@@ -7891,6 +7891,8 @@ fn paint_overlay(es: Es&, rects: Val) {
     }
 }
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
+    let profile = param_true(es, p, "profileCast") && param(es, p, "castViewport").k == VK_OBJ;
+    let begin = if profile { page_ticks(es) } else { 0 };
     if es.hi_used {
         let had = es.hi_spans.len > 0;
         es.hi_at.clear();
@@ -7982,6 +7984,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         es.itmp.clear();
     } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
     if has_overlay { es.frame_ready = false; es.raster_ver = -1; }
+    let painted = if profile { page_ticks(es) } else { 0 };
     var top: i64 = 0;
     var height = es.ph;
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); }
@@ -8004,10 +8007,15 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         }
     }
     else { png_deflate(es); }
+    let encoded = if profile { page_ticks(es) } else { 0 };
     // Keep the image response data-only for the native transport.
     if param_true(es, p, "reportRaster") {
         out(es, "{\"raster\":"); out_int(es, id);
         out(es, ",\"partial\":"); out_bool(es, es.frame_partial);
+        if profile {
+            out(es, ",\"paintTicks\":"); out_int(es, painted - begin);
+            out(es, ",\"encodeTicks\":"); out_int(es, encoded - painted);
+        }
         if stream.k == VK_OBJ {
             out(es, ",\"frame\":"); out_int(es, frame);
             out(es, ",\"viewport\":["); out_num(es, x); out(es, ","); out_num(es, y);

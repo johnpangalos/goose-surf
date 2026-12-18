@@ -390,6 +390,14 @@ jobs:
               cpu_per_image = statistics.median(t['cpuMs'] / t['distinct'] for t in trials)
               print(row['kind'], 'median CPU ms/distinct image', round(cpu_per_image, 3))
           PY
+      - name: Attribute native screencast time (diagnostic)
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: out/ks-serve
+          CAST_STAGE_PROFILE: '1'
+          CAST_FRAMES: '180'
+          RUNS: '1'
+        run: timeout 90s node tools/bench-browser.mjs goose stream | tee out/pr-wpt/live-capture-stages.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

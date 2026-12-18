@@ -1421,15 +1421,19 @@ export class Page {
   #scheduleCast(cast, delay) {
     clearTimeout(cast.timer);
     cast.timer = null;
+    const profileCast = cast.options.profileStages === true;
+    const due = profileCast ? performance.now() + Math.max(0, delay) : 0;
     const run = async () => {
       if (cast !== this.#cast) return;
       try {
         const { format, quality, maxWidth, maxHeight, includeOverlay } = cast.options;
         const v = this.#visual || {x:0, y:0, scale:1};
         const start = Date.now();
-        const { data, raster } = await this.#capture({format, quality, includeOverlay}, cast.owner,
+        const began = profileCast ? performance.now() : 0;
+        const { data, raster } = await this.#capture({format, quality, includeOverlay, ...(profileCast ? {profileCast} : {})}, cast.owner,
           {maxWidth, maxHeight, x:v.x, y:v.y, scale:v.scale, since:cast.frame});
         if (cast !== this.#cast) return;
+        const captureMs = profileCast ? performance.now() - began : 0;
         const [x,y,width,height,dpr] = raster.viewport;
         const viewport = [x, y, width, height, dpr, v.scale].join(',');
         if (data === cast.data && viewport === cast.viewport) {
@@ -1445,6 +1449,10 @@ export class Page {
         cast.pending = ++this.#castSequence;
         const metadata = { offsetTop: 0, pageScaleFactor: v.scale, deviceWidth: width*v.scale,
           deviceHeight: height*v.scale, scrollOffsetX: x, scrollOffsetY: y, timestamp: Date.now() / 1000 };
+        if (profileCast) metadata.captureStages = {
+          timerLateMs: Math.max(0, began - due), captureMs,
+          paintMs:raster.paintTicks / 10, encodeMs:raster.encodeTicks / 10
+        };
         this.browser.send({ sessionId: cast.owner, method: 'Page.screencastFrame',
           params: { data, metadata, sessionId: cast.pending } });
       } catch (e) {
