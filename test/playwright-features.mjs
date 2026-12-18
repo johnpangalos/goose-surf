@@ -12992,6 +12992,33 @@ T.debuggerSourcesAndAsyncStacks = async ({ page, context }) => {
   } finally { await c.detach(); }
 };
 
+T.messageEventPorts = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(async () => {
+    const channel = new MessageChannel();
+    const input = [channel.port1];
+    const ev = new MessageEvent('before', {data: 7, origin: '\uD800', ports: input});
+    input.length = 0;
+    const valid = ev.ports.length === 1 && ev.ports[0] === channel.port1 &&
+      ev.ports === ev.ports && Object.isFrozen(ev.ports) && ev.origin === '\uFFFD';
+    const rejects = fn => { try { fn(); } catch (e) { return e instanceof TypeError; } return false; };
+    const bad = [null, '', [{}], [Object.create(MessagePort.prototype)]]
+      .every(ports => rejects(() => new MessageEvent('bad', {ports})));
+    const atomic = rejects(() => ev.initMessageEvent('bad', true, true, 9, '', '', null, [{}])) &&
+      ev.type === 'before' && !ev.bubbles && ev.data === 7 && ev.ports[0] === channel.port1;
+    const old = ev.ports;
+    ev.initMessageEvent('after', true, false, 8, '', '', null, old);
+    const reinit = ev.type === 'after' && ev.bubbles && ev.data === 8 &&
+      ev.ports !== old && ev.ports[0] === channel.port1;
+    const payload = await new Promise(resolve => {
+      channel.port1.onmessage = event => resolve(event.data);
+      channel.port2.postMessage('ok');
+    });
+    channel.port1.close(); channel.port2.close();
+    return [valid, bad, atomic, reinit, payload];
+  }), [true, true, true, true, 'ok']);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

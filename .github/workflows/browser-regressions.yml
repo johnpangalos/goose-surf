@@ -39,10 +39,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
           npm ci --prefix examples
       - name: Build from source
+        id: build
         run: bash build.sh --browser
-      - name: Run local browser regressions on both hosts
+      - name: Run regressions on the Node host
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
-        run: |
-          node test/playwright-features.mjs events resourceTiming
-          KS_HOST=out/ks-serve node test/playwright-features.mjs events resourceTiming
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts
+      - name: Run regressions on the native host
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: out/ks-serve
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts
