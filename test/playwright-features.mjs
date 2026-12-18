@@ -13217,8 +13217,15 @@ T.radioValidityBrowserComparison = async ({page}) => {
     return out;
   });
   assert.deepEqual(Object.keys(results), ['absent', 'empty', 'named']);
-  for (const row of Object.values(results)) assert.deepEqual(row.checked, [false,false,true]);
   console.log('radio validity comparison', JSON.stringify(results));
+  for (const [label, row] of Object.entries(results)) {
+    const required = label === 'named';
+    for (const state of ['detached', 'connected', 'inForm']) {
+      assert.deepEqual(row[state], [required, required, !required], label + ' ' + state);
+    }
+    assert.equal(row.formValid, !required, label);
+    assert.deepEqual(row.checked, [false,false,true], label);
+  }
 };
 
 T.requiredRadioValidity = async ({page}) => {
@@ -13237,8 +13244,8 @@ T.requiredRadioValidity = async ({page}) => {
     const afterAll = read();
     form.reset();
     return [initial, afterUnnamed, afterAll, read()];
-  }), [[[true,true,true,true],false], [[false,true,true,true],false],
-       [[false,false,false,false],true], [[true,true,true,true],false]]);
+  }), [[[false,false,true,true],false], [[false,false,true,true],false],
+       [[false,false,false,false],true], [[false,false,true,true],false]]);
 };
 
 T.scrollNonFiniteOffsets = async ({page}) => {

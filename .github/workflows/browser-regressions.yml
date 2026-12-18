@@ -170,6 +170,11 @@ jobs:
           assert len(wheel_variants) == 5, sorted(wheel_variants)
           assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
           print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
+          forms = {p: row for p, row in results.items() if p.startswith('/html/semantics/forms/')}
+          assert len(forms) == 5
+          assert all(r['actual'] == 'PASS' and r['pass'] > 0 for r in forms.values()), {
+              p: r['failed'] for p, r in forms.items() if r['actual'] != 'PASS' or r['pass'] == 0
+          }
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
           assert len(decor) == 10
           for case, row in sorted(decor.items()):

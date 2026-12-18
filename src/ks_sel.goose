@@ -1291,7 +1291,7 @@ fn sel_radio_missing(es: Es&, n: i64) -> bool {
     if (es.nodes[n].state & NS_CHECKED) != 0 { return false; }
     let name = attr_get(es, n, A_NAME_ATTR);
     var required = attr_has(es, n, A_REQUIRED);
-    if name < 0 || es.strs[name].len == 0 { return required; }
+    if name < 0 || es.strs[name].len == 0 { return false; }
     let root = node_root(es, n);
     let form = sel_form_owner(es, n);
     var c = node_next(es, root, root);
