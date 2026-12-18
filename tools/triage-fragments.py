@@ -247,6 +247,26 @@ def losses(old, new, exact):
             yield f"{side} +{change} pixels"
 
 
+def write_review(path, alerts, old, rows, wpt):
+    """Keep the four pixel comparisons beside each geometry or pixel loss.
+
+    Moving closer to a WPT reference can mean moving away from Chromium.
+    Preserve both captures, since the Chromium output can also change.
+    """
+    comparisons = {"goose": "Goose vs reference", "chromium": "Chromium vs reference",
+                   "test": "test across browsers", "ref": "reference across browsers"}
+    with path.open("w", newline="") as output:
+        table = csv.writer(output, delimiter="\t", lineterminator="\n")
+        table.writerow(["path", "reference", "WPT after",
+                        *(f"{label} {when}" for label in comparisons.values() for when in ("before", "after")),
+                        "review"])
+        for name, changes in sorted(alerts.items()):
+            actual = wpt[name]["actual"] if wpt is not None else "-"
+            table.writerow([name, rows[name]["reference"], actual,
+                            *(run[name][side]["differentPixels"] for side in comparisons for run in (old, rows)),
+                            ", ".join(changes)])
+
+
 def inspect_fragments(name, row, exact):
     """Report each differing element, including changes inside identical bounds."""
     print(name)
@@ -279,7 +299,7 @@ def main():
     parser.add_argument("--before", type=Path, help="check the entire run for losses before filtering")
     parser.add_argument("--wpt", type=Path, help="group only non-passes from the same WPT selection")
     parser.add_argument("--out", type=Path,
-                        help="write JSON groups, agreement.tsv with --agreement and changes.tsv with --before")
+                        help="write JSON groups, agreement.tsv with --agreement, changes.tsv and review.tsv with --before")
     parser.add_argument("--exact", action="store_true",
                         help="include subpixel differences in grouping and check exact matches in --before")
     modes = parser.add_mutually_exclusive_group()
@@ -303,7 +323,7 @@ def main():
         parser.error("WPT and geometry runs have different path sets")
     checked = sorted(k for k, r in rows.items() if not r.get("skip"))
     print(f"{len(checked)} compared, {len(rows) - len(checked)} skipped")
-    alerts = []
+    alerts = {}
     if args.before:
         config, old = load(args.before)
         if settings != config or old.keys() != rows.keys():
@@ -315,7 +335,7 @@ def main():
         for path in checked:
             changes = list(losses(old[path], rows[path], args.exact))
             if changes:
-                alerts.append(path)
+                alerts[path] = changes
                 print(path, ", ".join(changes))
         print(f"{len(alerts)} paths need review")
     if args.inspect:
@@ -349,7 +369,8 @@ def main():
             write_agreement(args.out / "agreement.tsv", rows, args.exact)
         groups["skipped"] = sorted(rows.keys() - set(checked))
         if args.before:
-            groups["review"] = alerts
+            groups["review"] = list(alerts)
+            write_review(args.out / "review.tsv", alerts, old, rows, wpt)
             write_changes(args.out / "changes.tsv", checked, old, rows, args.exact)
         for key, paths in groups.items():
             (args.out / f"{key}.json").write_text(json.dumps(paths, indent=2) + "\n")
