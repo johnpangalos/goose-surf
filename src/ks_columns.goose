@@ -618,6 +618,20 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
         }
     }
     var c = x.first;
+    // Search for an earlier break in physical row order. A reversed
+    // wrap puts the preceding row later in the box tree.
+    if fixed && x.kind == BX_FLEX && flex_is_row(es, b) && s_kw(es, x.st, X_FLEX_WRAP) == W_WRAP_REVERSE {
+        let mark = es.gstack.len;
+        while c >= 0 { es.gstack.push(c); c = es.boxes[c].next; }
+        var i = es.gstack.len;
+        while i > mark {
+            i -= 1;
+            let item = es.gstack[i];
+            cut_box(es, item, top, fixed);
+        }
+        es.gstack.resize(mark);
+        return;
+    }
     while c >= 0 {
         let q = es.boxes[c];
         // Positive margins between items in a column flexbox reserve
@@ -641,8 +655,15 @@ fn join_column_runs(es: Es&, um: i64, room: f64) {
         var j = i - 1;
         while j > um && es.cut_units[j].y0 >= u.y0 - 0.01 && !es.cut_units[j].forced { j -= 1; }
         let prev = es.cut_units[j];
-        if prev.y0 >= u.y0 || u.y1 <= u.y0 || room >= 0.0 && u.y1 - prev.y0 > room + 0.01 { continue; }
-        es.cut_units.push(ColUnit { y0: prev.y0, y1: u.y1, forced: false, soft: false });
+        if prev.y0 >= u.y0 || u.y1 <= u.y0 { continue; }
+        // At an avoid boundary a splittable next item only needs to
+        // start in this column. Allow the break inside the item.
+        var until = u.y1;
+        if room >= 0.0 && until - prev.y0 > room + 0.01 {
+            if !u.soft || u.monolith || abs_f(prev.y1 - u.y0) > 0.01 || u.y0 - prev.y0 >= room - 0.01 { continue; }
+            until = min(until, u.y0 + 0.03);
+        }
+        es.cut_units.push(ColUnit { y0: prev.y0, y1: until, forced: false, soft: false });
     }
 }
 // Where columns h tall begin, of contents from s0 to s1: onto es.cuts. How
@@ -1819,7 +1840,11 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let old_h = es.lane_h;
     let old_root = es.lane_root;
     es.lane_h = if full { ch } else { -1.0 };
+    // Absolutely positioned children consume no column space.
     es.lane_root = es.boxes[b].first;
+    while es.lane_root >= 0 && es.boxes[es.lane_root].out >= 3 {
+        es.lane_root = es.boxes[es.lane_root].next;
+    }
     es.col_deep += 1;
     var tall = 0.0;
     if es.boxes[b].ifc { tall = lay_inline(es, b, w, ch); } else { tall = lay_blocks(es, b, w, ch, false); }

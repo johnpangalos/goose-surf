@@ -129,6 +129,37 @@ for (const flow of ['wrap','wrap-reverse']) for (const dir of ['ltr','rtl']) {
     '<aside style="height:48px"></aside><aside style="height:112px"></aside></div>';
   cases.push([['overflow',flow,dir].join(' '),build(css,line+line)]);
 }
+// Avoid the boundary while letting the taller neighbor fragment.
+for (const flow of ['block','flex','wrap']) for (const dir of ['ltr','rtl']) {
+  for (const edge of ['before','after']) for (const h of [25,40,60]) {
+    const css = `main{direction:${dir};columns:4;width:264px}section{display:${flow==='block'?'block':'flex'};flex-flow:column ${flow==='wrap'?'wrap':'nowrap'};${flow==='wrap'?'height:280px':''}}
+      div{width:30px}`;
+    const box=(n,prop='')=>`<div style="height:${n}px;${prop}"></div>`;
+    const body=box(h)+box(80-h,edge==='after'?'break-after:avoid':'')+
+      box(200,edge==='before'?'break-before:avoid':'')+(flow==='wrap'?box(280):'');
+    cases.push([['boundary',flow,dir,edge,h].join(' '),build(css,body)]);
+  }
+}
+for (const flow of ['row','row-reverse']) for (const dir of ['ltr','rtl']) {
+  for (const reverse of [false,true]) {
+    const css = `main{direction:${dir}}section{flex-flow:${flow} ${reverse?'wrap-reverse':'wrap'};height:160px}div{width:40px}`;
+    const box=(n,prop='')=>`<div style="height:${n}px;${prop}"></div>`;
+    const rows=[box(40)+box(40,'break-before:column'),box(40)+box(40),box(80,'break-before:avoid')+box(80)];
+    cases.push([['reverse',flow,dir,reverse].join(' '),build(css,(reverse?rows.reverse():rows).join(''),'','<aside style="height:40px"></aside>')]);
+  }
+}
+// A positioned sibling consumes no room before the first in-flow flexbox.
+for (const flow of ['wrap','wrap-reverse']) for (const dir of ['ltr','rtl']) {
+  for (const edge of ['before','after']) {
+    const css = `main{position:relative;width:232px;columns:5;direction:${dir}}
+      section{flex-flow:column ${flow};height:400px}div{width:20px}`;
+    const box=(n,prop='')=>`<div style="height:${n}px;${prop}"></div>`;
+    const pair = box(40)+box(40,edge==='after'?'break-after:avoid':'')+
+      box(260,edge==='before'?'break-before:avoid':'');
+    const before = '<article style="position:absolute;background:orange;width:8px;height:40px"></article>';
+    cases.push([['absolute',flow,dir,edge].join(' '),build(css,pair+box(400),'',before)]);
+  }
+}
 const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
