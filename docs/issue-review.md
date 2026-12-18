@@ -2643,6 +2643,60 @@ three checks with `calc(2ch + 1px)` matched too. The
 [gridTrackFontUnits check](../test/playwright-features.mjs) changes the
 font and the width available for auto-fill on a live page.
 
+### Grid track sizes and nested subgrids
+
+[70d8281](https://github.com/mewhhaha/goose-surf/commit/70d8281) preserves
+both edges of a track when its gap exceeds its width. Only the final
+span clamps to zero. Nested subgrids now reuse the baseline group from
+the ancestor that sized the tracks. In [312 direct comparisons](../test-engine-subgrid.mjs)
+with Chromium 159, exact matches rose from 104 to 312 and differing
+pixels fell from 1,102,072 to zero.
+
+The [wider Grid selection](grid-tracks.tsv) overlaps the alignment and
+screen runs. Each browser runs the same WPT assertions and reference pages.
+The Chromium column uses its default settings.
+
+| Selection | 05cadb0 native | 70d8281 native | 70d8281 Node | Chromium 159 |
+| --- | ---: | ---: | ---: | ---: |
+| Track sizing and items | 577/603 | 577/603 | 576/603 | 585/603 |
+| Subgrids | 122/128 | 126/128 | 126/128 | 124/128 |
+| Combined | 699/731 | 703/731 | 702/731 | 709/731 |
+
+Both hosts gained `subgrid-baseline-007`, `008`, `009` and
+`subgrid-own-column-gap-does-not-inflate-intrinsic-width`. Native and
+Chromium shared 685 passes. Native alone passed 18, Chromium alone passed
+24, and both missed four. The shared misses include two tentative
+serialization tests, an aspect ratio and automatic margin placement.
+The single host difference, `grid-item-replaced-content-url-001`, passed
+on both hosts in isolation. The table keeps the first results.
+
+| Follow-up | Initial cases |
+| --- | ---: |
+| [#119 Percentage padding and offsets](https://github.com/mewhhaha/goose-surf/issues/119) | 9 |
+| [#120 Row height constraints](https://github.com/mewhhaha/goose-surf/issues/120) | 6 |
+| [#121 Replaced images, including the Node discrepancy](https://github.com/mewhhaha/goose-surf/issues/121) | 3 |
+| [#122 Intrinsic contributions and orthogonal spans](https://github.com/mewhhaha/goose-surf/issues/122) | 5 |
+| [#37 Track limits, auto-repeat and the four shared misses](https://github.com/mewhhaha/goose-surf/issues/37) | 6 |
+
+With the [pinned WPT setup](../ROADMAP.md#animation-checks), extract
+the first column as a JSON list. Set `KS_HOST` to the native host or
+unset it for Node. For the reference run, unset `KS_HOST`, set
+`CHROMIUM` and add `--chromium` with a separate results file.
+
+```sh
+tail -n +2 docs/grid-tracks.tsv | cut -f1 | jq -R . | jq -s . > out/grid-paths.json
+TESTS=out/grid-paths.json RESULTS=out/grid-run.json ONCE=1 WORKERS=5 TIMEOUT=31000 \
+  VERIFY_MANIFEST=1 node test/wpt-suite.mjs --list
+python3 tools/compare-wpt.py 'docs/grid-tracks.tsv::70d8281 native' out/grid-run.json \
+  --reference 'docs/grid-tracks.tsv::Chromium 159'
+```
+
+All 47 direct layout suites and 618 retained frames passed. The screen
+run passed 2,767/2,808. The one change was the intermittent canvas
+font test in [#46](https://github.com/mewhhaha/goose-surf/issues/46),
+which also failed on both old and new native builds in isolation.
+The print checks retained all 15 exact comparisons and 19 content checks.
+
 ### Grid Lanes placement and inherited lines
 
 [277d8f7](https://github.com/mewhhaha/goose-surf/commit/277d8f7) raised

@@ -50,6 +50,10 @@ sizing files. All 1,106 direct sizing layouts matched Chromium.
 At `277d8f7`, [placement and inherited lines](docs/issue-review.md#grid-lanes-placement-and-inherited-lines)
 raised the total to **1,039 of 1,054** on both hosts. All 1,155
 sizing comparisons matched experimental Chromium.
+At `70d8281`, [nested subgrids](docs/issue-review.md#grid-track-sizes-and-nested-subgrids)
+matched all 312 direct comparisons. The [wider Grid run](docs/grid-tracks.tsv)
+passed 703/731 on native and 702/731 on Node. Issues #119–#122 and
+#37 track the remaining cases.
 Both hosts passed
 **720 of 729** [Grid files](docs/grid-alignment.tsv) and all **56**
 [scroll and overflow checks](docs/issue-review.md#vertical-grid-scrolling).
