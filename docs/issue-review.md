@@ -2093,6 +2093,87 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Parallel flex items in columns
+
+At [`ed02fe7`](https://github.com/mewhhaha/goose-surf/commit/ed02fe7), the native and
+Node hosts gained **39 WPT passes** with no previous passes lost. These
+are first attempts against each file's own assertions or reference.
+Chromium 159 ran the same files. The selections overlap by 99 files.
+
+| Selection | Goose `77429c3` | Goose `ed02fe7` | Chromium 159 | Both pass | Goose only | Chromium only | Neither |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Column checks](column-fragmentation.tsv) | 429/526 | 445/526 | 479/526 | 414 | 31 | 65 | 16 |
+| [Flex fragmentation](flex-fragmentation.tsv) | 206/294 | 245/294 | 292/294 | 243 | 2 | 49 | 0 |
+| Distinct files | 559/721 | 598/721 | 673/721 | 566 | 32 | 107 | 16 |
+
+The original 99 flex files improved from 76 to 92 passes. The other
+195 improved from 130 to 153. In the flex selection Goose passed
+`multi-line-row-flex-fragmentation-058.html` and
+`single-line-column-flex-fragmentation-043.html` where Chromium missed
+its reference. The other 49 differences remain part of
+[#44](https://github.com/mewhhaha/goose-surf/issues/44).
+
+A wrapped flex column keeps a break list for each line in visual order.
+In a row, moving one indivisible child to the next column leaves its
+neighbor in place. The tallest continuation determines where the next
+row starts. An absolutely positioned child resolves its insets across
+the containing block's fragments. An empty editable flexbox also
+reserves space for its caret.
+
+The [direct layout checks](../test-engine-flex-columns.mjs) compare
+every fragment rectangle and viewport pixel with Chromium. Of the 188
+new layouts, 8 matched before and all 188 match now. They cover both
+directions, reversed wrapping, item order, forced breaks with negative
+margins, overflow and positioned descendants. The 88 existing cases
+also pass.
+
+We also compared each element's bounding box and full list of fragment
+rectangles on the WPT pages. The [comparison tool](../tools/triage-fragments.py)
+can now report when one element loses a match inside a page that
+already differed. It flagged an extra empty column after overflowing
+content on an intermediate build. In the final comparison it found
+123 newly matching bounds and 154 newly matching fragment lists,
+with no losses. Of 294 files, 291 could be captured directly. The
+three skipped by the geometry tool remain included in the WPT run.
+
+With the [pinned dependencies](../ROADMAP.md#animation-checks), use the
+following commands to run the layout suites, repeat the flex selection
+and compare a capture against one saved before the change. The parallel
+runner keeps a separate log per suite under `out/`. Use `--workers 1`
+to run them in sequence.
+
+```sh
+python3 tools/run-layout.py --workers 4
+python3 - <<'PYLIST' > out/flex-files.json
+import csv, json
+rows = csv.DictReader(open('docs/flex-fragmentation.tsv'), delimiter='\t')
+print(json.dumps([row['path'] for row in rows]))
+PYLIST
+export TESTS="$PWD/out/flex-files.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+WPT_LOOPBACK_SITES=1 KS_HOST=out/ks-serve RESULTS=out/flex-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/flex-node.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/flex-chrome.json node test/wpt-suite.mjs --list --chromium
+node tools/compare-reftests.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" out/flex-files.json --fragments --text-ranges --wpt-client \
+  --reuse-references > out/flex-after.json
+python3 tools/triage-fragments.py out/flex-after.json --before out/flex-before.json \
+  --agreement --exact --out out/flex-changes
+```
+
+All 51 layout suites and 618 retained animation frames passed. Both
+hosts passed all 366 browser feature checks. The Node host passed
+2,768/2,808 screen tests on the first attempt with the same 40 misses.
+On an intermediate build, the [canvas font test](../ROADMAP.md#canvas-text-and-the-font-cache)
+also failed. In separate one-worker checks of the final build and
+Chromium 159, both Goose hosts and Chromium failed on a cold load and
+passed after the preceding page had loaded the font.
+
+The 15 print comparisons stayed pixel-exact and the expected mismatch
+remained visible. The paginated run passed 70/70 CSS Break files,
+177/180 CSS Page files, 19/19 content checks and all 458 PDF structure
+checks. The [same three CSS Page differences](../ROADMAP.md#page-boxes-and-fixed-content)
+remain in the totals.
+
 ### Nested columns with repeated edges
 
 At [`5ebe100`](https://github.com/mewhhaha/goose-surf/commit/5ebe100),
