@@ -195,7 +195,7 @@ let inFrame = false, rafDue = 0;
 const showFrame = () => {
   if (heldBack()) { setTimeout(showFrame, 8); return; }
   K.rafOn = false;
-  K.motion();
+  K.motionFrame();
   const l = [...raf], t = motionNow();
   raf.clear();
   rafOff.clear();

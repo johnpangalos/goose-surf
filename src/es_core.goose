@@ -393,6 +393,10 @@ struct DNodeExt {
     slot_len: i32 = 0,   // for a manual <slot> element: count in es.slot_pool
     slot_manual: bool = false, // for a shadow root fragment: slotAssignment === "manual"
     shadow_closed: bool = false, // for a shadow root fragment: mode === "closed"
+    // A scroll container that temporarily loses overflow keeps its
+    // stored position, but neither placement nor CSSOM sees it.
+    suspend_x: bool = false,
+    suspend_y: bool = false,
     value: i32 = -1,     // live control value (string id), -1 when pristine
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
@@ -4009,8 +4013,8 @@ fn clear_sheet_sources(es: Es&, n: i64) {
     es.sheet_base.remove(n);
 }
 fn nd_value(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].value; }
-fn nd_sx(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sx; }
-fn nd_sy(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sy; }
+fn nd_sx(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 || es.node_ext[x].suspend_x { return 0.0; } return es.node_ext[x].sx; }
+fn nd_sy(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 || es.node_ext[x].suspend_y { return 0.0; } return es.node_ext[x].sy; }
 fn nd_set_backend(es: Es&, n: i64, v: i64) { if v == 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].backend = v as! u32; }
 fn nd_set_content(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].content = v as i32; }
 fn nd_set_shadow(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].shadow = v as i32; }

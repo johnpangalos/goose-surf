@@ -165,15 +165,17 @@ const compose = () => {
   if (composition) return composition;
   const sorted = [...pendingEffects].sort(compositeOrder);
   const targets = new Set(), shared = new Set();
+  let driven = false;
   for (let i = 0; i < sorted.length; i++) {
     const st = sorted[i][MOTION];
+    if (st.driven) driven = true;
     if (st.replaceState === 'removed') continue;
     const effect = st.effect, target = effect && effectBox(effect[MOTION]);
     if (!target) continue;
     if (targets.has(target)) shared.add(target);
     else targets.add(target);
   }
-  return composition = { sorted, shared, targets };
+  return composition = { sorted, shared, targets, driven };
 };
 const cssAnims = new Map();   // element -> Map(name -> Animation)
 const transitions = new Map(); // element -> Map(property -> Animation)
@@ -1430,7 +1432,9 @@ const timingOf = (opts, old, set) => {
 const setEffectTiming = (s, t) => {
   s.timing = t;
   s.ease = easing(t.easing);
-  s.active = t.duration !== 'auto' && t.duration && t.iterations ? t.duration * t.iterations : 0;
+  const progress = s.owner?.[MOTION].driven;
+  s.duration = t.duration === 'auto' ? (progress && t.iterations ? 100 / t.iterations : 0) : t.duration;
+  s.active = s.duration && t.iterations ? s.duration * t.iterations : 0;
   s.end = Math.max(0, t.delay + s.active + t.endDelay);
   s.beforeEdge = Math.max(0, Math.min(t.delay, s.end));
   s.afterEdge = Math.max(0, Math.min(t.delay + s.active, s.end));
@@ -1503,8 +1507,15 @@ class AnimationEffect {
   }
   getComputedTiming() {
     if (this[MOTION].cssEase !== undefined) K.motionCheck();
-    const s = this[MOTION], t = s.timing, d = t.duration === 'auto' ? 0 : t.duration;
+    const s = this[MOTION], t = s.timing, d = s.duration;
     const now = effectNow(s);
+    const st = s.owner?.[MOTION];
+    if (st?.driven) {
+      return { ...t, fill:t.fill === 'auto' ? 'none' : t.fill,
+        duration:publicTime(st, d), activeDuration:publicTime(st, s.active),
+        endTime:publicTime(st, s.end), localTime:publicTime(st, now.local),
+        progress:now.progress, currentIteration:now.iteration };
+    }
     return { ...t, fill: t.fill === 'auto' ? 'none' : t.fill, duration: d, activeDuration: s.active, endTime: s.end, localTime: now.local, progress: now.progress, currentIteration: now.iteration };
   }
 }
@@ -1633,7 +1644,7 @@ const animationPseudo = value => {
 const effectNow = (state, inclusive = false) => {
   const t = state.timing, local = state.owner ? animNow(state.owner[MOTION]) : null;
   if (local === null) return { local, progress: null, iteration: null, phase: 'idle' };
-  const d = t.duration === 'auto' ? 0 : t.duration, active = state.active;
+  const d = state.duration, active = state.active;
   const backward = state.owner[MOTION].rate < 0;
   const beforeEdge = state.beforeEdge, afterEdge = state.afterEdge;
   const phase = local < beforeEdge || (backward && local === beforeEdge) ? 'before' : local > afterEdge || (!backward && local === afterEdge) ? 'after' : 'active';
@@ -2233,6 +2244,196 @@ class AnimationTimeline {
   }
 }
 tag(AnimationTimeline, 'AnimationTimeline');
+// Timeline progress is a percentage of the scroll range. Read layout
+// directly here because an effect can itself be sampled during layout.
+const timelineAxis = axis => {
+  axis = axis === undefined ? 'block' : str(axis);
+  if (!['block', 'inline', 'x', 'y'].includes(axis)) throw new TypeError('Invalid scroll axis');
+  return axis;
+};
+const horizontalAxis = (el, axis) => {
+  if (axis === 'x' || axis === 'y') return axis === 'x';
+  const doc = docOf(el);
+  if (el === doc.documentElement && doc.body && $.style(doc.body, 'contain') === 'none' &&
+      $.style(el, 'contain') === 'none') el = doc.body;
+  return (axis === 'inline') === ($.style(el, 'writing-mode') === 'horizontal-tb');
+};
+const scrollContainer = (el, axis) => {
+  if (el === docOf(el).scrollingElement) return $.style(el, horizontalAxis(el, axis) ? 'overflow-x' : 'overflow-y') !== 'clip';
+  const display = $.style(el, 'display');
+  if (display === 'inline' || display === 'none' || display === 'contents') return false;
+  const prop = horizontalAxis(el, axis) ? 'overflow-x' : 'overflow-y';
+  const overflow = $.style(el, prop);
+  return overflow === 'auto' || overflow === 'scroll' || overflow === 'hidden';
+};
+const viewSource = (subject, axis) => {
+  if (!subject || !$.connected(subject) || $.style(subject, 'display') === 'none') return null;
+  const doc = docOf(subject);
+  let e = subject;
+  while (e) {
+    e = (K.shadows && slotOf(e)) || $.parent(e);
+    if (!e || $.kind(e) === 9) break;
+    if ($.kind(e) === 11) e = $.hostOf(e);
+    if (!e) break;
+    // Resolve a logical axis at the nearest scrolling box. If that
+    // box clips this axis, keep looking along the same physical axis.
+    if (e === doc.scrollingElement) return [e,axis];
+    if (axis !== 'x' && axis !== 'y' && (scrollContainer(e, 'x') || scrollContainer(e, 'y'))) {
+      axis = horizontalAxis(e, axis) ? 'x' : 'y';
+    }
+    if (scrollContainer(e, axis)) return [e, axis];
+  }
+  return [doc.scrollingElement, axis];
+};
+const timelineElement = el => {
+  if (el != null && (!$.isNode(el) || $.kind(el) !== 1)) throw new TypeError('Expected an Element');
+  return el ?? null;
+};
+const viewInsets = input => {
+  const values = typeof input === 'string' ? input.trim().split(/\s+/) : Array.isArray(input) ? input : [input];
+  if (values.length < 1 || values.length > 2) throw new TypeError('Invalid view inset');
+  return values.map(v => {
+    if (v === 'auto') return null;
+    if (typeof v === 'string') {
+      const match = /^([-+]?(?:\d*\.)?\d+)(px|%)$/.exec(v);
+      if (match) return [+match[1], match[2] === '%'];
+    } else if (v?.to) {
+      if (v.unit === 'percent') return [v.value, true];
+      return [v.to('px').value, false];
+    }
+    throw new TypeError('Expected a view inset length or percentage');
+  });
+};
+// Style reads inside a frame must use the same scroll sample, even
+// when an effect itself changes the scrollable extent.
+let samplingScroll = false;
+const timelineRange = line => {
+  const s = line[MOTION];
+  if (!samplingScroll && !inFrame) return measureTimeline(line);
+  if (s.frame !== presented) {
+    s.frame = presented;
+    s.range = measureTimeline(line);
+  }
+  return s.range;
+};
+const measureTimeline = line => {
+  const {subject, insets, axis:requested, source} = line[MOTION];
+  const [el, axis] = insets ? viewSource(subject, requested) || [] : [source, requested];
+  if (!el || !$.connected(el) || !scrollContainer(el, axis)) return null;
+  const x = horizontalAxis(el, axis);
+  const m = $.metrics(el), zoom = $.zoom(el);
+  const size = m[x ? 0 : 1] / zoom;
+  const pos = Math.abs(m[x ? 7 : 6]) / zoom;
+  const max = m[x ? 4 : 5] / zoom - size;
+  if (!subject) return max > 0 ? [pos, 0, max] : null;
+  const mode = $.style(el, 'writing-mode');
+  const rtl = $.style(el, 'direction') === 'rtl';
+  const reversed = x ? (mode === 'horizontal-tb' ? rtl : mode.endsWith('-rl')) : mode !== 'horizontal-tb' && (mode === 'sideways-lr') !== rtl;
+  const rect = $.rect(subject), root = el === docOf(el).scrollingElement;
+  const side = x ? 0 : 1, extent = rect[side + 2];
+  const offset = rect[side] - (root ? 0 : $.rect(el)[side] + m[x ? 3 : 2] / zoom);
+  const start = pos + (reversed ? size - offset - extent : offset);
+  const inset = i => {
+    const v = insets[i % insets.length];
+    if (v) return v[1] ? v[0] * size / 100 : v[0];
+    const side = (i === 0) !== reversed ? (x ? 'left' : 'top') : (x ? 'right' : 'bottom');
+    const s = $.style(el, 'scroll-padding-' + side);
+    return (parseFloat(s) || 0) * (s.endsWith('%') ? size / 100 : 1);
+  };
+  return [pos, start - size + inset(1), start + extent - inset(0), extent, max];
+};
+// Named view ranges are intervals on the same axis as the scroller.
+// "contain" starts at the earlier of the two edge alignments even for
+// a subject larger than its scrollport.
+const timelineInterval = (r, name) => {
+  const [,a,b,extent,max] = r;
+  if (name === 'scroll') return [0, max];
+  if (!extent || !name || name === 'cover') return [a,b];
+  const entry = a + extent, exit = b - extent;
+  const first = Math.min(entry, exit), last = Math.max(entry, exit);
+  if (name === 'contain') return [first,last];
+  if (name === 'entry') return [a,first];
+  if (name === 'exit') return [last,b];
+  if (name === 'entry-crossing') return [a,entry];
+  if (name === 'exit-crossing') return [exit,b];
+  return [a,b];
+};
+const rangeBoundary = (input, end) => {
+  if (input === undefined || input === 'normal') return null;
+  let name = '', offset;
+  if (typeof input === 'string') {
+    const m = /^(?:(cover|contain|entry-crossing|exit-crossing|entry|exit|scroll)\b\s*)?([\s\S]*)$/.exec(input.trim());
+    name = m[1] || '';
+    if (m[2]) offset = G.CSSNumericValue.parse(m[2]);
+    else if (!name) throw new TypeError('Expected animation range');
+  } else {
+    name = input.rangeName ?? '';
+    if (name && !/^(?:cover|contain|entry-crossing|exit-crossing|entry|exit|scroll)$/.test(name)) throw new TypeError('Invalid range name');
+    offset = input.offset;
+  }
+  if (offset === undefined) offset = CSSFACTORIES.percent(end ? 100 : 0);
+  const parts = offset.toSum('px','percent').values;
+  let px = 0, percent = 0;
+  for (const part of parts) {
+    if (part.unit === 'px') px += part.value;
+    else if (part.unit === 'percent') percent += part.value;
+    else throw new TypeError('Expected a length or percentage');
+  }
+  if (!px && (percent || offset.unit !== 'px')) offset = CSSFACTORIES.percent(percent);
+  else if (!percent) offset = CSSFACTORIES.px(px);
+  return {name, px, percent, offset};
+};
+const boundaryPosition = (r, item, end) => {
+  if (!item) return r[end ? 2 : 1];
+  const [a,b] = timelineInterval(r, item.name);
+  return a + item.px + (b-a)*item.percent/100;
+};
+const rangeValue = item => item ? {rangeName:item.name, offset:item.offset} : 'normal';
+const changeRange = (a, v, end) => {
+  const st = a[MOTION];
+  st[end ? 'rangeEnd' : 'rangeStart'] = rangeBoundary(v, end);
+  if (!st.paused && st.start !== null && st.driven) {
+    st.start = st.rate < 0 ? animEnd(st) : 0;
+    st.hold = null;
+  }
+  if (st.start !== null || st.pending || st.hold !== null) animChanged(a, st);
+};
+const timelinePercent = (line, st) => {
+  const r = timelineRange(line);
+  if (r && st && (st.rangeStart || st.rangeEnd)) {
+    const start = boundaryPosition(r, st.rangeStart, false), end = boundaryPosition(r, st.rangeEnd, true);
+    return end === start ? (r[0] < start ? 0 : 100) : 100 * (r[0] - start) / (end - start);
+  }
+  return r && r[2] > r[1] ? 100 * (r[0] - r[1]) / (r[2] - r[1]) : null;
+};
+class ScrollTimeline extends AnimationTimeline {
+  constructor(options = {}) {
+    super();
+    const axis = timelineAxis(options?.axis);
+    const el = options?.source;
+    const source = el === undefined ? G.document.scrollingElement : timelineElement(el);
+    hide(this, MOTION, {axis, source});
+  }
+  get axis() { return this[MOTION].axis; }
+  get source() { const s = this[MOTION]; return s.insets ? viewSource(s.subject, s.axis)?.[0] ?? null : s.source; }
+  get duration() { return CSSFACTORIES.percent(100); }
+  get currentTime() {
+    const p = timelinePercent(this);
+    return p === null ? null : CSSFACTORIES.percent(p);
+  }
+}
+tag(ScrollTimeline, 'ScrollTimeline');
+class ViewTimeline extends ScrollTimeline {
+  constructor(options = {}) {
+    super({axis:options?.axis, source:null});
+    this[MOTION].insets = viewInsets(options?.inset ?? 'auto');
+    this[MOTION].subject = timelineElement(options?.subject);
+  }
+  get subject() { return this[MOTION].subject; }
+  get startOffset() { const r = timelineRange(this); return r && CSSFACTORIES.px(r[1]); }
+  get endOffset() { const r = timelineRange(this); return r && CSSFACTORIES.px(r[2]); }
+}
+tag(ViewTimeline, 'ViewTimeline');
 class DocumentTimeline extends AnimationTimeline {
   constructor(options = {}) {
     super();
@@ -2253,6 +2454,7 @@ const becomeReady = (a, abort = false) => {
   if (!st.pending) return;
   waitingPlayback.delete(a);
   st.pending = false;
+  st.autoAlign = false;
   st.readyDone = true;
   if (abort) {
     if (st.ready) st.ready.reject(new DOMException('The operation was aborted.', 'AbortError'));
@@ -2265,9 +2467,12 @@ const completePlayback = () => {
   for (const a of [...waitingPlayback]) {
     const st = a[MOTION], clock = animClock(st);
     waitingPlayback.delete(a);
+    if (clock === null && st.pending && st.driven) { waitingPlayback.add(a); continue; }
     if (clock === null || !st.pending) continue;
     if (!st.paused) {
-      st.start = clock - (st.rate ? st.hold / st.rate : 0);
+      st.start = st.driven && st.autoAlign
+        ? (st.rate < 0 ? animEnd(st) : 0) : clock - (st.rate ? st.hold / st.rate : 0);
+      st.autoAlign = false;
       if (st.rate && (st.rate > 0 ? st.hold < animEnd(st) : st.hold > 0)) st.hold = null;
     }
     becomeReady(a);
@@ -2284,8 +2489,41 @@ const requestPlayback = a => {
   waitingPlayback.add(a);
   if (!playbackQueued) { playbackQueued = true; setTimeout(completePlayback, 0); }
 };
-const animClock = st => (st.timeline === timeline ? motionNow() : st.timeline?.currentTime ?? null);
-const animNow = st => (st.hold !== null ? st.hold : st.start === null || !st.timeline ? null : (animClock(st) - st.start) * st.rate);
+// The sampling path works in local effect time. Public scroll-driven
+// playheads and the timeline itself use percentages.
+// The playhead advances over the attachment range, while percentages
+// exposed by Animation refer to the full length of its timeline.
+const attachment = st => {
+  if (!st.rangeStart && !st.rangeEnd) return null;
+  const r = timelineRange(st.timeline);
+  if (!r || r[2] <= r[1]) return null;
+  const a = boundaryPosition(r, st.rangeStart, false);
+  const b = boundaryPosition(r, st.rangeEnd, true);
+  return [(a - r[1]) / (r[2] - r[1]), (b - a) / (r[2] - r[1])];
+};
+const progressScale = st => (animEnd(st) || 100) / 100;
+const rangeScale = st => attachment(st)?.[1] ?? 1;
+const publicTime = (st, n) => n === null || !st.driven ? n : CSSFACTORIES.percent(n / progressScale(st) * rangeScale(st));
+const toLocalTime = (st, v) => {
+  if (!st.driven) return +v;
+  if (v?.unit !== 'percent') throw new TypeError('Expected percentage time');
+  return v.value * progressScale(st) / (rangeScale(st) || 1);
+};
+const animClock = st => {
+  if (st.timeline === timeline) return motionNow();
+  if (st.driven) {
+    const pct = timelinePercent(st.timeline, st);
+    return pct === null ? null : pct * progressScale(st);
+  }
+  return st.timeline?.currentTime ?? null;
+};
+const animNow = st => {
+  if (st.pending && st.autoAlign) return null;
+  if (st.hold !== null) return st.hold;
+  if (st.start === null || !st.timeline) return null;
+  const clock = animClock(st);
+  return clock === null ? null : (clock - st.start) * st.rate;
+};
 const animEnd = st => (st.effect ? st.effect[MOTION].end : 0);
 const animPlayState = st => {
   if (st.paused) return 'paused';
@@ -2304,7 +2542,9 @@ const animChanged = (self, st) => {
 const animSettle = (self, st, explicit = false) => {
   // hold at the edges, and say when it is over
   if (st.start !== null && st.timeline && !st.paused && st.rate !== 0) {
-    const now = (animClock(st) - st.start) * st.rate, end = animEnd(st);
+    const clock = animClock(st);
+    if (clock === null) return;
+    const now = (clock - st.start) * st.rate, end = animEnd(st);
     // A seek past the boundary keeps the explicitly requested time. A
     // running animation reaching that boundary holds the boundary itself.
     if (st.rate > 0 && now >= end) st.hold = st.hold === null ? end : Math.max(end, st.hold);
@@ -2329,8 +2569,10 @@ const animSettle = (self, st, explicit = false) => {
     }
     st.told = true;
     if (st.finished) st.finished.resolve(self);
-    const at = animNow(st), when = animClock(st);
-    setTimeout(() => fire(self, new AnimationPlaybackEvent('finish', { currentTime: at, timelineTime: when })), 0);
+    const at = publicTime(st, animNow(st)), when = st.timeline?.currentTime ?? null;
+    const dispatch = () => fire(self, new AnimationPlaybackEvent('finish', { currentTime: at, timelineTime: when }));
+    if (st.driven) queueMicrotask(dispatch);
+    else setTimeout(dispatch, 0);
   };
   if (explicit) settle();
   else { st.settling = true; queueMicrotask(settle); }
@@ -2349,6 +2591,7 @@ class Animation extends EventTarget {
     const st = {
       seq: ++animationSeq, effect: null, start: null, hold: null, rate: 1, paused: false, pending: false, kind: 'script', phase: 'idle', iteration: 0, told: false,
       ready: null, readyDone: true, finished: null, timeline: line === undefined ? timeline : line,
+      driven: line instanceof ScrollTimeline,
       id: '', replaceState: 'active', dirty: true, lastClock: NaN, lastLocal: NaN, lastText: undefined,
     };
     hide(this, MOTION, st);
@@ -2356,6 +2599,10 @@ class Animation extends EventTarget {
   }
   get id() { return this[MOTION].id; }
   set id(value) { this[MOTION].id = str(value); }
+  get rangeStart() { return rangeValue(this[MOTION].rangeStart); }
+  set rangeStart(v) { changeRange(this, v, false); }
+  get rangeEnd() { return rangeValue(this[MOTION].rangeEnd); }
+  set rangeEnd(v) { changeRange(this, v, true); }
   get trigger() { if (!this[MOTION]) illegal(); return this[MOTION].trigger || null; }
   set trigger(value) { if (!this[MOTION]) illegal(); this[MOTION].trigger = value ?? null; }
   get effect() { return this[MOTION].effect; }
@@ -2369,6 +2616,7 @@ class Animation extends EventTarget {
     if (st.effect) {
       st.effect[MOTION].tracks = null;
       st.effect[MOTION].owner = null;
+      if (st.driven) setEffectTiming(st.effect[MOTION], st.effect[MOTION].timing);
       disownCssEffect(st.effect);
     }
     st.effect = e || null;
@@ -2388,6 +2636,7 @@ class Animation extends EventTarget {
         e[MOTION].tracks = null;
       }
       e[MOTION].owner = this;
+      if (st.driven) setEffectTiming(e[MOTION], e[MOTION].timing);
     }
     if (st.start !== null || st.hold !== null) animChanged(this, st);
   }
@@ -2397,39 +2646,58 @@ class Animation extends EventTarget {
     if (st.kind === 'css' && !moving) st.scriptTimeline = true;
     if (t === st.timeline) return;
     if (!t) st.cancelTime = animNow(st);
+    const wasDriven = st.driven;
     st.timeline = t;
+    st.driven = t instanceof ScrollTimeline;
+    composition = null;
+    if (wasDriven !== st.driven && st.effect) setEffectTiming(st.effect[MOTION], st.effect[MOTION].timing);
     if (st.pending) requestPlayback(this);
     st.lastClock = NaN; st.dirty = true; dirtyEffects.add(this); lastNowClock = NaN;
     if (st.start !== null || st.hold !== null) animChanged(this, st);
   }
-  get startTime() { return this[MOTION].start; }
+  get startTime() {
+    const st = this[MOTION];
+    if (st.start === null || !st.driven) return st.start;
+    const [base, span] = attachment(st) || [0, 1];
+    return CSSFACTORIES.percent(base * 100 + st.start / progressScale(st) * span);
+  }
   set startTime(v) {
     const st = this[MOTION], paused = st.paused;
+    let start = v === null ? null : toLocalTime(st, v);
+    if (start !== null && st.driven) {
+      const [base, span] = attachment(st) || [0, 1];
+      start -= base * 100 * progressScale(st) / (span || 1);
+    }
     becomeReady(this);
     if (v === null) {
       st.hold = animNow(st);
       st.start = null;
       st.paused = st.hold !== null;
     } else {
-      st.start = +v; st.hold = null; st.paused = false;
+      st.start = start; st.hold = null; st.paused = false;
     }
     if (st.kind === 'css' && paused !== st.paused) st.scriptPlay = true;
     animChanged(this, st);
   }
-  get currentTime() { return animNow(this[MOTION]); }
+  get currentTime() { return publicTime(this[MOTION], animNow(this[MOTION])); }
   set currentTime(v) {
     const st = this[MOTION];
     if (v === null) { if (animNow(st) !== null) throw new TypeError('currentTime may not be changed from resolved to unresolved'); return; }
-    v = +v;
-    if (!st.paused && st.start !== null && st.rate) {
-      st.start = animClock(st) - v / st.rate;
+    v = toLocalTime(st, v);
+    st.autoAlign = false;
+    const clock = !st.paused && st.start !== null && st.rate ? animClock(st) : null;
+    if (clock !== null) {
+      st.start = clock - v / st.rate;
       st.hold = (st.rate > 0 ? v >= animEnd(st) : v <= 0) ? v : null;
-    } else st.hold = v;
+    } else {
+      st.hold = v;
+      if (st.driven) st.start = null;
+    }
     if (st.paused) becomeReady(this);
     animChanged(this, st); animSettle(this, st);
   }
   get playbackRate() { return this[MOTION].rate; }
-  set playbackRate(v) { const st = this[MOTION], t = animNow(st); st.rate = +v; if (t !== null) this.currentTime = t; }
+  set playbackRate(v) { const st = this[MOTION], t = animNow(st); st.rate = +v; if (t !== null) this.currentTime = publicTime(st, t); }
   get playState() { if (this[MOTION].kind !== 'script') K.motionCheck(); return animPlayState(this[MOTION]); }
   get pending() { if (this[MOTION].kind === 'css') K.motionCheck(); return this[MOTION].pending; }
   get replaceState() { return this[MOTION].replaceState; }
@@ -2460,7 +2728,7 @@ class Animation extends EventTarget {
     if (st.rate >= 0 && (t === null || t < 0 || t >= end)) t = 0;
     else if (st.rate < 0 && (t === null || t <= 0 || t > end)) { if (end === Infinity) fail('InvalidStateError', "Failed to execute 'play' on 'Animation': Cannot play reversed Animation with infinite target effect end."); t = end; }
     if (st.kind === 'css' && !moving) st.scriptPlay = true;
-    if (previous === t && !st.paused && (st.pending || st.start !== null && animPlayState(st) === 'running')) return;
+    if (!st.driven && previous === t && !st.paused && (st.pending || st.start !== null && animPlayState(st) === 'running')) return;
     if (st.gone && !st.free) {
       st.free = true;
       st.group = undefined;
@@ -2470,6 +2738,7 @@ class Animation extends EventTarget {
     st.paused = false;
     st.start = null;
     st.hold = t;
+    if (st.driven) st.autoAlign = true;
     requestPlayback(this);
     animChanged(this, st);
     animSettle(this, st);
@@ -2501,10 +2770,10 @@ class Animation extends EventTarget {
     if (st.kind === 'css') st.scriptPlay = true;
     st.cancelTime = animNow(st);
     becomeReady(this, true);
-    if (animNow(st) !== null) {
+    if (animNow(st) !== null || st.start !== null) {
       if (st.finished) st.finished.reject(new DOMException('The user aborted a request.', 'AbortError'));
       st.finished = null;
-      const ev = new AnimationPlaybackEvent('cancel', { currentTime: null, timelineTime: animClock(st) });
+      const ev = new AnimationPlaybackEvent('cancel', { currentTime: null, timelineTime: st.timeline?.currentTime ?? null });
       setTimeout(() => fire(this, ev), 0);
     }
     st.start = st.hold = null; st.paused = false; st.told = false;
@@ -2596,6 +2865,7 @@ tag(CSSTransition, 'CSSTransition');
 const relevant = (a, sample) => {
   const st = a[MOTION], effect = st.effect;
   if (!effect) return false;
+  if (st.driven && (st.pending || st.start !== null)) return true;
   const n = sample || effectNow(effect[MOTION]);
   return n.progress !== null || n.phase === 'active' ||
     (st.rate > 0 && n.phase === 'before') || (st.rate < 0 && n.phase === 'after');
@@ -2621,6 +2891,10 @@ Object.defineProperties(Element.prototype, {
     }
     const a = new Animation(new KeyframeEffect(this, frames, opts), opts && typeof opts === 'object' ? opts.timeline : undefined);
     if (opts && typeof opts === 'object' && opts.id !== undefined) a.id = str(opts.id);
+    if (opts && typeof opts === 'object') {
+      if (opts.rangeStart !== undefined) a.rangeStart = opts.rangeStart;
+      if (opts.rangeEnd !== undefined) a.rangeEnd = opts.rangeEnd;
+    }
     if (!a[MOTION].timeline) return a;
     a.play();
     // Resolve the new tracks now. The next style read or settlement can
@@ -2749,7 +3023,34 @@ const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, ke
   }
   const compositionMode = cyclic(motionList(COMPUTED.get(n, 'animation-composition', pseudo || '')), index) || 'replace';
   const timelineMode = cyclic(motionList(COMPUTED.get(n, 'animation-timeline', pseudo || '')), index);
-  const line = timelineMode === 'none' ? null : timeline;
+  const fn = /^(scroll|view)\((.*)\)$/.exec(timelineMode);
+  const named = timelineMode?.startsWith('--');
+  let line = timelineMode === 'none' ? null : timeline;
+  if (named) {
+    line = null;
+    for (let source = n; source && !line; source = source.parentElement) {
+      for (const kind of ['scroll-timeline','view-timeline']) {
+        const i = motionList(COMPUTED.get(source, kind + '-name', '')).indexOf(timelineMode);
+        if (i < 0) continue;
+        const axis = cyclic(motionList(COMPUTED.get(source, kind + '-axis', '')), i) || 'block';
+        const view = kind === 'view-timeline';
+        const prior = had?.timeline;
+        if (prior instanceof ScrollTimeline && prior.axis === axis &&
+            (view ? prior.subject : prior.source) === source) line = prior;
+        else line = view ? new ViewTimeline({subject:source, axis}) : new ScrollTimeline({source, axis});
+        break;
+      }
+    }
+  } else if (fn) {
+    const tokens = fn[2].trim().split(/\s+/);
+    const axis = tokens.find(k => ['x','y','block','inline'].includes(k)) || 'block';
+    const nearest = fn[1] === 'scroll' && !tokens.includes('root') && !tokens.includes('self');
+    const [source, physical] = nearest ? viewSource(n, axis) || [] :
+      [tokens.includes('self') ? n : docOf(n).scrollingElement, axis];
+    if (had && had[MOTION].timelineMode === timelineMode && (!nearest || had.timeline?.source === source)) line = had.timeline;
+    else line = fn[1] === 'view' ? new ViewTimeline({subject:n, axis}) :
+      new ScrollTimeline({source:source || null, axis:physical || axis});
+  }
   if (had) {
     // Preserve current time and script changes to unrelated properties.
     const st = had[MOTION], delta = {};
@@ -2792,6 +3093,15 @@ const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, ke
   e[MOTION].cssEase = ease;
   e[MOTION].rest = easing(ease) || EASINGS.ease;
   const a = new CSSAnimation(e, line), st = a[MOTION];
+  if (fn || named) {
+    st.timelineMode = timelineMode;
+    for (const side of ['start','end']) {
+      const value = cyclic(motionList(COMPUTED.get(n, 'animation-range-' + side, pseudo || '')), index);
+      if (value && value !== 'normal') {
+        try { changeRange(a, value, side === 'end'); } catch {}
+      }
+    }
+  }
   st.kind = 'css'; st.cssTiming = timing; st.name = name; st.css = paused; st.target = n; st.box = box;
   if (!by) { by = new Map(); by.group = st.seq; cssAnims.set(box,by); }
   st.group = by.group;
@@ -3234,6 +3544,7 @@ K.motionSoon = () => {
   for (const a of pendingEffects) {
     const st = a[MOTION];
     if (st.start === null || st.hold !== null || !st.effect || !st.rate) continue;
+    if (st.driven) continue;
     clockDriven = true;
     const local = animNow(st), t = st.effect[MOTION].timing, d = t.duration === 'auto' ? 0 : t.duration, end = animEnd(st);
     let next = st.rate > 0 ? (local < t.delay ? t.delay : st.kind === 'css' && d >= 16 ? Math.min(end, t.delay + (Math.floor((local - t.delay) / d + 1e-9) + 1) * d) : end) : 0;
@@ -3297,6 +3608,7 @@ K.motion = fresh => {
   moving = true;
   try {
     svgSample();
+    if (waitingPlayback.size && !playbackQueued && !fresh) completePlayback();
     // Script effects also use the CSS override layer. Its presence alone
     // does not imply a CSS animation or transition needs reconciliation.
     let found = $.motion(fresh);
@@ -3407,5 +3719,16 @@ K.motion = fresh => {
 };
 // Held effects keep the last sample until the DOM or an effect changes.
 // An infinite animation can advance even when it has no timer deadline.
+K.scrollTimelineChanged = () => {
+  if (pendingEffects.size && compose().driven) scheduleFrame();
+};
+K.motionFrame = () => {
+  if (pendingEffects.size && compose().driven) {
+    checked = sampledVersion = -1;
+    lastNowClock = NaN;
+  }
+  samplingScroll = true;
+  try { K.motion(); } finally { samplingScroll = false; }
+};
 const resetTimeline = () => { motionAt = null; soonDirty = true; lastNowClock = NaN; if (clockDriven) sampledVersion = -1; };
 K.wake = () => { resetTimeline(); if (pendingEffects.size || painted.size || svgTracks.size || svgSamples.size) K.motion(); };

@@ -115,6 +115,7 @@ K.scroll = (n, x, y, gesture, behavior = 'instant') => {
 };
 // Explicit scrolling and anchor adjustments share a single pending event.
 const scrollNotice = ev => {
+  K.scrollTimelineChanged?.();
   if (ev === document) scrollDirty = true;
   if (scrollPending.has(ev)) return;
   scrollPending.add(ev);

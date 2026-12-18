@@ -936,8 +936,13 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     let scroll_y = clips && scroll_axis(es, st, X_OVERFLOW_Y);
     let node = es.boxes[b].node;
     if node >= 0 && !anon {
-        if scroll_x { sx = nd_sx(es, node); } else { nd_set_sx(es, node, 0.0); }
-        if scroll_y { sy = nd_sy(es, node); } else { nd_set_sy(es, node, 0.0); }
+        let ext = es.nodes[node].ext;
+        if ext >= 0 {
+            es.node_ext[ext].suspend_x = !scroll_x;
+            es.node_ext[ext].suspend_y = !scroll_y;
+            if scroll_x { sx = es.node_ext[ext].sx; }
+            if scroll_y { sy = es.node_ext[ext].sy; }
+        }
     }
     var mr = ax + bw_;
     var mb = ay + bh_;
@@ -1039,8 +1044,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         if node < 0 || (!again && sx >= x0 - 0.01 && sx <= x1 + 0.01 && sy >= y0 - 0.01 && sy <= y1 + 0.01) { break; }
         sx = max(x0, min(sx, x1));
         sy = max(y0, min(sy, y1));
-        nd_set_sx(es, node, sx);
-        nd_set_sy(es, node, sy);
+        if scroll_x { nd_set_sx(es, node, sx); }
+        if scroll_y { nd_set_sy(es, node, sy); }
     }
     es.stx = stx;
     es.sty = sty;

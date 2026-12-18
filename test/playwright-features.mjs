@@ -398,6 +398,57 @@ T.styleSheetLifetime = async ({page,context}) => {
     }
   } finally { await session?.detach(); }
 };
+T.scrollTimelines = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    document.body.innerHTML = '<div style="width:100px;height:100px;overflow:auto"><div style="height:500px"></div></div><div></div>';
+    const [el, box] = document.querySelectorAll('body > div');
+    const next = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const timeline = new ScrollTimeline({source:el});
+    const anim = box.animate([{opacity:.2}, {opacity:1}], {timeline, fill:'both'});
+    await anim.ready;
+    const out = [];
+    async function read() {
+      await next();
+      out.push([el.scrollTop, String(timeline.currentTime), String(anim.currentTime),
+        String(anim.effect.getComputedTiming().localTime), getComputedStyle(box).opacity, anim.playState]);
+    }
+    for (const n of [100, 400, 200, 0, 320]) {
+      el.scrollTop = n;
+      await read();
+    }
+    el.style.overflow = 'visible';
+    await read();
+    el.style.overflow = 'auto';
+    await read();
+    el.firstChild.style.height = '900px';
+    await read();
+    anim.pause();
+    await anim.ready;
+    el.scrollTop = 80;
+    await read();
+    anim.play();
+    await anim.ready;
+    await read();
+    el.scrollTop = 160;
+    await read();
+    anim.cancel();
+    return out;
+  });
+  assert.deepEqual(values, [
+    [100, '25%', '25%', '25%', '0.4', 'running'],
+    [400, '100%', '100%', '100%', '1', 'finished'],
+    [200, '50%', '50%', '50%', '0.6', 'running'],
+    [0, '0%', '0%', '0%', '0.2', 'running'],
+    [320, '80%', '80%', '80%', '0.84', 'running'],
+    [0, 'null', 'null', 'null', '1', 'running'],
+    [320, '80%', '80%', '80%', '0.84', 'running'],
+    [320, '40%', '40%', '40%', '0.52', 'running'],
+    [80, '10%', '40%', '40%', '0.52', 'paused'],
+    [80, '10%', '10%', '10%', '0.28', 'running'],
+    [160, '20%', '20%', '20%', '0.36', 'running'],
+  ]);
+};
+
 T.motionLayout = async ({page}) => {
   const samples = await page.evaluate(() => {
     const box = document.body.appendChild(document.createElement('main'));
