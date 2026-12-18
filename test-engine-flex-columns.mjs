@@ -441,6 +441,6 @@ if (margins || overflow || process.argv.includes('--probe-alignment')) {
   if (failures.length) process.exitCode=1;
 } else {
   cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases(),...rowMarginCases());
-  await compareLayout(cases, viewport, expression, process.env.RUNTIME);
+  await compareLayout(cases, viewport, expression, process.env.RUNTIME, {workers:2});
   console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
 }

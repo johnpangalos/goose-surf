@@ -2095,6 +2095,38 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Faster layout comparisons
+
+The [layout runner](../tools/run-layout.py) finished all 51 suites in
+**69.5 seconds**, down from **140.3 seconds** with the previous runner
+at [`aa867f0`](https://github.com/mewhhaha/goose-surf/commit/aa867f0).
+Both runs used four suite workers, the same `8645ab7` engine and the
+same pinned Chromium 159. All 51 individual logs matched byte for byte.
+These are consecutive runs on a shared machine. They measure how long
+it takes to verify the engine.
+
+The [offline comparison](../tools/compare-layout.mjs) starts a fresh
+Goose process for every fixture and reads its output while Chromium
+renders the same document. The flex-column suite splits its 2,320 cases
+between two Chromium instances. This costs an extra browser process
+tree during that suite. Other suites use one instance by default.
+Each worker checks the fixture count and order. The runner reports
+rectangle and pixel differences in input order.
+
+To check that failures survive the change, we ran the 548 margin cases
+against the older `addcda0` engine. Each configuration ran twice.
+All eight runs found the same 322 differences. Hashes of the ordered
+labels, rectangle lists and RGB images matched across runs.
+
+| Mean wall time for 548 cases | One Chromium instance | Two Chromium instances |
+| --- | ---: | ---: |
+| Wait for Goose before rendering in Chromium | 28.80 s | 25.10 s |
+| Render in both browsers concurrently | 19.56 s | 14.81 s |
+
+Use the [pinned dependencies](../ROADMAP.md#animation-checks) and run
+`python3 tools/run-layout.py --workers 4`. The output names the directory
+containing the individual logs.
+
 ### Top margins within a flex row
 
 At [`8645ab7`](https://github.com/mewhhaha/goose-surf/commit/8645ab7), both

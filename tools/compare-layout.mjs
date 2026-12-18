@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
@@ -33,18 +33,29 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
       const input=[{t:'commit',url:'https://fixture.invalid/',html,metrics:{...viewport,deviceScaleFactor:1}},
         {t:'cdp',id:1,method:'Runtime.evaluate',params:{returnByValue:true,expression}},
         {t:'cdp',id:2,method:'Page.captureScreenshot',params:{format:'png'}}];
-      const output=execFileSync(join(runtime,'ks-engine'),[join(runtime,'assets')],{cwd:root,env:{},
-        input:input.map(x=>JSON.stringify(x)).join('\n')+'\n',timeout:15000,maxBuffer:2_000_000,encoding:'utf8'})
-        .trim().split('\n').map(l=>JSON.parse(l));
+      // Each fixture still starts in a fresh engine. Read its reply
+      // while Chromium renders the same document.
+      const run=new Promise((resolve,reject)=>{
+        const child=execFile(join(runtime,'ks-engine'),[join(runtime,'assets')],
+          {cwd:root,env:{},timeout:15000,maxBuffer:2_000_000,encoding:'utf8'},
+          (error,stdout)=>error ? reject(error) : resolve(stdout));
+        child.stdin.on('error',reject);
+        child.stdin.end(input.map(x=>JSON.stringify(x)).join('\n')+'\n');
+      });
+      const reference=async () => {
+        await page.setContent(html);
+        return [await page.evaluate(expression),await page.screenshot()];
+      };
+      const [stdout,[want,screenshot]]=await Promise.all([run,reference()]);
+      const output=stdout.trim().split('\n').map(l=>JSON.parse(l));
       const reply=output.find(x=>x.id===1);
       assert(reply?.result&&!reply.result.exceptionDetails,JSON.stringify(output));
-      await page.setContent(html);
-      const want=await page.evaluate(expression), got=reply.result.result.value;
+      const got=reply.result.result.value;
       const capture=output.find(x=>x.id===2);
       assert(capture?.result?.data,JSON.stringify(capture));
       const pixels=png=>colors(png,viewport.width,viewport.height);
       const actual=pixels(Buffer.from(capture.result.data,'base64'));
-      const expected=pixels(await page.screenshot());
+      const expected=pixels(screenshot);
       yield {label, got, want, actual, expected};
     }
   } finally { await browser.close(); }
@@ -131,11 +142,23 @@ export function pixelDiff(actual, expected, width, actualName='goose', expectedN
   return {differentPixels,maxDelta,absoluteRgbDelta,first};
 }
 
-export async function compareLayout(cases, viewport, expression, runtime) {
-  const failures=[];
-  for await (const {label,got,want,actual,expected} of capturePairs(cases,viewport,expression,runtime)) {
-    if (JSON.stringify(got)!==JSON.stringify(want)) failures.push({label,got,want});
-    if (!actual.equals(expected)) failures.push({label,...pixelDiff(actual,expected,viewport.width)});
+export async function compareLayout(cases, viewport, expression, runtime, {workers=1}={}) {
+  assert(Number.isInteger(workers) && workers > 0);
+  // Give each worker a separate Chromium instance. Join contiguous
+  // slices in input order so the diagnostics stay reproducible.
+  async function compareSlice(slice) {
+    const failures=[];
+    let seen=0;
+    for await (const {label,got,want,actual,expected} of capturePairs(slice,viewport,expression,runtime)) {
+      assert.equal(label,slice[seen++][0]);
+      if (JSON.stringify(got)!==JSON.stringify(want)) failures.push({label,got,want});
+      if (!actual.equals(expected)) failures.push({label,...pixelDiff(actual,expected,viewport.width)});
+    }
+    assert.equal(seen,slice.length);
+    return failures;
   }
+  const parts=await Promise.all(Array.from({length:workers},(_,i)=>
+    compareSlice(cases.slice(Math.floor(i*cases.length/workers),Math.floor((i+1)*cases.length/workers)))));
+  const failures=parts.flat();
   assert.equal(failures.length,0,JSON.stringify(failures,null,2));
 }
