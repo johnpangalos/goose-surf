@@ -62,8 +62,8 @@ and Goose missed 16. The recorded results retain both expectations.
 For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
 hosts passed 17/30. All 13 screen failures are print fixtures.
 They passed in the [paginated CSS Break run](fragmentation-print.tsv).
-The [expanded fragmentation selection](#row-alignment-and-narrow-fragments)
-still has 83 misses across 721 distinct files. The [three page rule
+The [expanded fragmentation selection](#overflow-inside-fixed-flex-items)
+still has 82 misses across 721 distinct files. The [three page rule
 differences](print-differences.tsv) remain open.
 Similarly, a green original issue list still needs its acceptance
 checks and any expanded coverage reviewed before closure.
@@ -2095,6 +2095,94 @@ for side in ('test', 'ref'):
 PYCOUNT
 ```
 
+### Overflow inside fixed flex items
+
+At [`addcda0`](https://github.com/mewhhaha/goose-surf/commit/addcda0), both
+hosts passed **639/721** distinct fragmentation files, retaining all
+638 previous passes. [Multi-line column 048](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-break/flexbox/multi-line-column-flex-fragmentation-048.html)
+belongs to both [flex](flex-fragmentation.tsv) and [columns](column-fragmentation.tsv).
+The two counts rose to **286/294** and **450/526**. Of the 99 files in
+both selections, 97 passed. Goose and Chromium 159 passed 607 files
+in common, 32 passed only in Goose, 66 only in Chromium and 16 in neither.
+
+In column 048, a child that needs 100 px cannot fit in the 50 px left
+in the first column. It moves to the second column, where it can
+overflow the 150 px flex item. Goose had expanded that item to 200 px
+and pushed the next item into a third column. The next item now starts
+50 px down the second column. An indivisible child still contributes
+to the minimum column height during balancing.
+
+The [direct comparison](../test-engine-flex-columns.mjs) covers six
+flex bases, three heights and two shrink factors. It tests one and two
+pairs in wrapping and non-wrapping layouts, then two and three
+columns with sequential and balanced fill. Each case checks every
+client rectangle and viewport RGB pixel.
+
+| Compared with Chromium 159 | `58222eb` | `addcda0` |
+| --- | ---: | ---: |
+| Following sibling in the expected position | 164/288 | 288/288 |
+| All viewport pixels match | 160/288 | 288/288 |
+| All rectangles and pixels match | 154/288 | 288/288 |
+
+These cases also run in the full 1,772-layout suite. To isolate them,
+set `RUNTIME` to a packed runtime or omit it to use `out/`. The diagnostic
+includes both sets of rectangles and the first differing pixel, and
+returns a nonzero exit status for any difference.
+
+```sh
+node test-engine-flex-columns.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" \
+  "$CHROMIUM" --probe-overflow > overflow.json
+```
+
+#### Flex minimum height outside columns
+
+The [native sizing comparison](flex-column-sizing.tsv) extends the
+367-file flexbox check with 27 minimum-height cases. Goose went from
+391/394 to **394/394**. The three gains cover a percentage child
+(017), an image with an intrinsic minimum (023) and a nested wrapping
+flexbox (029). A specified height caps the automatic minimum. The
+content measurement still needs to run when the basis is smaller,
+even for an item that cannot shrink.
+
+Chromium 159 passed 392/394. Its two misses were
+`align-items-baseline-overflow-non-visible.html` and
+`flexbox-collapsed-item-baseline-001.html`. Each browser ran against
+the test's own assertions or reference page. These are separate from
+the direct comparisons and do not establish which browser is right.
+
+To reproduce the run, use the [pinned runners](../ROADMAP.md#animation-checks)
+and extract the paths from the first column. Use separate output files
+for each browser.
+
+```sh
+tail -n +2 docs/flex-column-sizing.tsv | cut -f1 | python3 -c \
+  'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' > out/flex-sizing.json
+export TESTS="$PWD/out/flex-sizing.json" WORKERS=5 TIMEOUT=31000 ONCE=1 VERIFY_MANIFEST=1
+KS_HOST="$PWD/out/ks-serve" WPT_LOOPBACK_SITES=1 RESULTS="$PWD/out/flex-native.json" \
+  node test/wpt-suite.mjs --list
+KS_HOST= RESULTS="$PWD/out/flex-chromium.json" node test/wpt-suite.mjs --list --chromium
+```
+
+Across the 291 directly captured fragmentation pairs, two more
+bounding boxes and five more fragment lists matched exactly. No
+matches were lost. Column 048 passed its reference test, but its
+full screenshot still differed from Chromium by 2,488 pixels, down
+from 4,988. Three more files ran only in the WPT comparison.
+
+The [Node screen run](rendering-comparison.tsv) stayed at 2,767/2,808,
+with identical outcomes file by file. Both hosts passed all 366
+feature checks. The print runs held at 70/70 CSS Break files and
+177/180 CSS Page files. The [same three page differences](print-differences.tsv)
+remain. All 19 content checks passed and qpdf checked all 458 PDFs.
+
+Eight flex files still fail in [#44](https://github.com/mewhhaha/goose-surf/issues/44).
+The next focused comparison is row 052, where a top margin pushes a
+child one column too far. A broader change would let stacks with
+mixed text and blocks share the same continuation state. That would
+also need coverage for margin collapse, explicit breaks and page
+edges. The new overflow cases cover stacks of indivisible blocks.
+
+
 ### Row alignment and narrow fragments
 
 At [`58222eb`](https://github.com/mewhhaha/goose-surf/commit/58222eb), the native
@@ -2132,7 +2220,7 @@ the rest. At the column edge, a fragment just over 1/16 device pixel
 can paint a one-pixel strip even when its two edges round to the same
 coordinate. The direct cases test both sides of that threshold.
 
-The [nine remaining flex files](#ten-remaining-flex-files) include
+At `58222eb` the [nine remaining flex files](#ten-remaining-flex-files) included
 row 052, where a top margin sends an item one column too far, and
 column 048, where overflow pushes a following item past the flexbox.
 Checking those two decisions separately is the smaller experiment.
@@ -2169,7 +2257,8 @@ avoidance. All **1,318** layouts match Chromium on rectangles and RGB.
 #### Ten remaining flex files
 
 Chromium 159 passed each of these pinned tests. In all ten,
-the test page has a rounded fragment difference. The next change fixed row 023. The other nine files
+the test page has a rounded fragment difference. Later changes fixed
+row 023 and column 048. The other eight files
 remain part of [#44](https://github.com/mewhhaha/goose-surf/issues/44).
 
 | Test | Behavior under test |

@@ -245,6 +245,9 @@ async function streamClient(endpoint) {
       events.on('Runtime.exceptionThrown', ({exceptionDetails}) => errors.push(exceptionDetails.text));
       await call('Runtime.enable');
       await call('Page.enable');
+      // Start the document first. Kitesurf can otherwise defer the
+      // override until the next document is written.
+      await call('Runtime.evaluate', {expression:'document.readyState'});
       await call('Emulation.setDeviceMetricsOverride', {width:640,height:360,deviceScaleFactor:1,mobile:false});
       return {
         events, send:call,
@@ -331,7 +334,7 @@ function verifyStream(samples, timeline, count) {
     let id = 0;
     for (let i=0; i<10; i++) if (rgb[3 * (12 * 640 + i * 24 + 12)] < 128) id |= 1 << i;
     if (!id) continue;
-    assert(id >= last && id <= count, 'Unexpected or out-of-order frame '+id);
+    assert(id >= last && id <= count, `Unexpected frame ${id} after ${last} (expected ${count} callbacks)`);
     const edge = 40 + id % 500;
     const color = x => rgb.readUIntBE(3 * (28 * 640 + x), 3);
     assert.equal(color(edge-2), 0xff6500, 'Progress bar too short');
@@ -850,7 +853,14 @@ async function measure(lane, i) {
     }
     const errors = [];
     const page = lane.stream ? await lane.stream.openPage(errors) : await context.newPage();
-    if (!lane.stream) {
+    if (lane.stream) {
+      // The metrics override can be acknowledged while the compositor
+      // still has the initial 800x600 surface. Give it a paint before
+      // starting the cast, outside the measured CPU and frame intervals.
+      const size = await page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve([innerWidth, innerHeight])))));
+      assert.deepEqual(size, [640, 360], lane.kind + ' screencast viewport');
+    } else {
       await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
       page.on('pageerror', e => errors.push(e.message));
     }
@@ -1341,7 +1351,11 @@ async function runWarm(kinds) {
   } else {
     // Rotate which browser goes first to spread out changes in machine load.
     for (let i = 0; i <= runs + 1; i++) {
-      for (let j = 0; j < lanes.length; j++) await measure(lanes[(i + j) % lanes.length], i);
+      for (let j = 0; j < lanes.length; j++) {
+        const lane = lanes[(i + j) % lanes.length];
+        try { await measure(lane, i); }
+        catch (cause) { throw new Error(`${lane.kind} ${workload} trial ${i} failed`, {cause}); }
+      }
     }
     for (const lane of lanes) report(lane);
   }

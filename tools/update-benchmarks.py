@@ -202,7 +202,9 @@ def measure(samples, sizes, args):
                                 chromium=version, kitesurfImage="sha256:" + sizes["runtimes"]["kitesurf"]["imageId"])
             for data in samples, sizes:
                 data.update(metadata)
-            for task in TASKS + EXTRA:
+            # Validate live capture on the selected browsers before the
+            # longer screenshot batches. Keep every trial and check.
+            for task in ["stream"] + [t for t in EXTRA if t != "stream"] + TASKS:
                 group = samples["workloads"][task]
                 records, load = trials(task, env, bool(refs))
                 group["browsers"].update(records)
