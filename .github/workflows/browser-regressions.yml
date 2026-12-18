@@ -126,7 +126,8 @@ jobs:
           selected.extend(decor + name + '.html' for name in (
               'text-combine-emphasis', 'text-emphasis-style-property-003', 'text-emphasis-style-property-004',
           ))
-          assert len(set(selected)) == len(selected) == 116
+          selected.append(decor + 'text-decoration-wavy-phase-across-elements-001.html')
+          assert len(set(selected)) == len(selected) == 117
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -160,7 +161,7 @@ jobs:
           assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
           print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
-          assert len(decor) == 9
+          assert len(decor) == 10
           for case, row in sorted(decor.items()):
               print(host, 'decoration', row['actual'], case)
           detail = {'/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
@@ -220,7 +221,7 @@ jobs:
           assert len(wheel) == 5
           cases.extend(wheel)
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
-          assert len(decor) == 9
+          assert len(decor) == 10
           cases.extend(decor)
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
@@ -289,7 +290,7 @@ jobs:
               baseline = {r['path']: r for r in csv.DictReader(f, delimiter='\t')}
           focused = {p for p in json.loads((root / 'tests.json').read_text())
                      if p.startswith('/css/css-text-decor/')}
-          assert len(focused) == 9 and focused <= baseline.keys()
+          assert len(focused) == 10 and focused <= baseline.keys()
           for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
               results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
               summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
