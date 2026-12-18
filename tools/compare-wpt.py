@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -46,7 +47,9 @@ def main():
     parser.add_argument("after", type=Path)
     parser.add_argument("--reference", type=Path, help="Chromium run on the same files")
     parser.add_argument("--peer", type=Path, help="require the other host to match every after status")
-    parser.add_argument("--out", type=Path, help="write JSON lists accepted by TESTS and compare-reftests.mjs")
+    parser.add_argument("--out", type=Path, help="write status.tsv and JSON lists for TESTS and compare-reftests.mjs")
+    parser.add_argument("--by-stem", action="store_true",
+                        help="group numbered tests in each directory, e.g. flex-aspect-ratio-001.html")
     args = parser.parse_args()
     try:
         old = load(args.before)
@@ -78,6 +81,16 @@ def main():
         print(f"{sum(peer[p] == 'PASS' for p in names)} peer passes")
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
+        runs = {"before": old, "after": new}
+        if peer is not None:
+            runs["peer"] = peer
+        if reference is not None:
+            runs["reference"] = reference
+        with (args.out / "status.tsv").open("w", newline="") as f:
+            writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+            writer.writerow(["path", *runs])
+            for name in names:
+                writer.writerow([name, *(run[name] for run in runs.values())])
     for label, paths in groups.items():
         print(f"{label:16} {len(paths):5}")
         if args.out:
@@ -90,9 +103,18 @@ def main():
         (old[p], new[p]) for p in groups["remaining"] - previous if old[p] != new[p]
     ).items()):
         print(f"{count} other changes from {before} to {after}")
-    print("Remaining by directory")
-    print("   all   gained   lost   left   directory")
-    counts = [Counter(p.rsplit("/", 1)[0] for p in paths)
+    def group(path):
+        directory, filename = path.rsplit("/", 1)
+        if args.by_stem:
+            # Keep unrelated names and the original test paths intact.
+            stem = re.sub(r"[-_]\d+(?:\.\w+)*$", "", filename)
+            return directory + "/" + stem
+        return directory
+
+    label = "filename stem" if args.by_stem else "directory"
+    print("Remaining by", label)
+    print("   all   gained   lost   left  ", label)
+    counts = [Counter(group(p) for p in paths)
               for paths in (names, groups["gained"], groups["lost"], groups["remaining"])]
     for directory in sorted(counts[-1], key=lambda k: (-counts[-1][k], k)):
         print(" ".join(f"{c[directory]:6}" for c in counts), directory)
