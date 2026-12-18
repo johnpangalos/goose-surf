@@ -1339,7 +1339,8 @@ fn track_spread(es: Es&, t0: i64, n: i64, gm: i64, end: i64, rows: bool, gap: f6
                 if es.gt[k].gone { gone = true; }
             }
             if (i >= end && gone) || (span == 0) != flexes { continue; }
-            track_spread_at(es, g, pos, sp, gap, span, step, mode);
+            let item = if i < end { g } else { lane_contribution(es, g, pos) };
+            track_spread_at(es, item, pos, sp, gap, span, step, mode);
         }
     }
     for k in t0..t0 + n {
@@ -1404,8 +1405,10 @@ fn track_spread_at(es: Es&, g: GItem, at: i64, sp: i64, gap: f64, span: i64, ste
                 space -= d;
             }
         }
-        // CSS Grid 2 §12.5.1: distribute remaining space up to limits on non-affected tracks.
-        if space > 0.0001 {
+        // A row lane can be placed at several starts. Its minimum
+        // must fit at each one, without relying on fixed-minimum
+        // neighbours to grow to their provisional limits.
+        if space > 0.0001 && g.lane_axis != 2 {
             for round in sp + 1 {
                 var open: i64 = 0;
                 for k in at..at + sp {
@@ -1467,6 +1470,21 @@ fn track_room(t: GTrack) -> f64 {
     }
     return 0.0;
 }
+// A baseline-aligned lane item contributes the part beyond the
+// shared baseline, plus the baseline distance at the candidate row.
+fn lane_line(es: const Es&, pos: i64, g: GItem) -> f64 {
+    if g.from_end { return es.gt[pos + g.rs - 1].last_line; }
+    return es.gt[pos].first_line;
+}
+fn lane_contribution(es: const Es&, g: GItem, pos: i64) -> GItem {
+    if g.group < 0 { return g; }
+    let line = lane_line(es, pos, g);
+    var out = g;
+    out.mn += line;
+    out.lo += line;
+    out.hi += line;
+    return out;
+}
 // Size n tracks from t0. avail: the space, or -1 when indefinite; mode 0: in
 // layout, 1: the least they take, 2: the most.
 fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f64, stretch: bool, mode: i64) {
@@ -1474,22 +1492,32 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
     // Automatic lane items can land at any start. Collect the largest
     // contributions for each span once, without cloning every item at
     // every possible position. Explicit placements stay local.
+    // Index just the observed combinations of span and baseline
+    // direction so a long span doesn't allocate a full item per row.
+    let mark = es.grid_lines.len;
     for i in gm..end {
         let g = es.gi[i];
         if n <= 1 || g.lane_axis != (if rows { 2 } else { 1 }) || ghostly(g, rows) { continue; }
         let sp = if rows { g.rs } else { g.cs };
         if sp < 1 || sp >= n { continue; }
-        let k = end + sp - 1;
-        while es.gi.len <= k {
-            es.gi.push(GItem { box: -1, c: 0, cs: 1, r: 0, rs: 1, cap: GT_INF, ghost: 3 });
+        let aligned = rows && g.group >= 0;
+        let line = if aligned { lane_line(es, t0 + g.r, g) } else { 0.0 };
+        let bucket = if !aligned { 0 } else if g.from_end { 2 } else { 1 };
+        let slot = mark + (if rows { 3 * (sp - 1) + bucket } else { sp - 1 });
+        while es.grid_lines.len <= slot { es.grid_lines.push(-1.0); }
+        if es.grid_lines[slot] < 0.0 {
+            es.grid_lines[slot] = es.gi.len as f64;
+            let init = if aligned { -GT_INF } else { 0.0 };
+            es.gi.push(GItem { box: -1, c: 0, r: 0, cs: sp, rs: sp, lane_axis: g.lane_axis,
+                lo: init, hi: init, mn: init, cap: GT_INF,
+                group: if aligned { g.group } else { -1 }, from_end: g.from_end });
         }
-        es.gi[k].ghost = 0;
-        es.gi[k].cs = sp;
-        es.gi[k].rs = sp;
-        es.gi[k].lo = max(es.gi[k].lo, g.lo);
-        es.gi[k].hi = max(es.gi[k].hi, g.hi);
-        es.gi[k].mn = max(es.gi[k].mn, g.mn);
+        let k = es.grid_lines[slot] as! i64;
+        es.gi[k].lo = max(es.gi[k].lo, g.lo - line);
+        es.gi[k].hi = max(es.gi[k].hi, g.hi - line);
+        es.gi[k].mn = max(es.gi[k].mn, g.mn - line);
     }
+    es.grid_lines.resize(mark);
     let ge = es.gi.len;
     var seen = false;
     var gaps = 0.0;
@@ -1508,11 +1536,11 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
     var most: i64 = 1;
     var crosses = false;
     for i in gm..ge {
-        let g = es.gi[i];
-        if ghostly(g, rows) { continue; }
-        var at = g.c;
-        var sp = g.cs;
-        if rows { at = g.r; sp = g.rs; }
+        let item = es.gi[i];
+        if ghostly(item, rows) { continue; }
+        var at = item.c;
+        var sp = item.cs;
+        if rows { at = item.r; sp = item.rs; }
         let last = if i < end { at + 1 } else { n - sp + 1 };
         if sp != 1 {
             most = max(most, sp);
@@ -1520,6 +1548,7 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
             continue;
         }
         for pos in at..last {
+            let g = if i < end { item } else { lane_contribution(es, item, t0 + pos) };
             let t = es.gt[t0 + pos];
             if t.mink == GK_AUTO { var w = g.mn; if mode != 0 { w = max(g.mn, min(g.lo, g.cap)); } es.gt[t0 + pos].base = max(t.base, w); }
             else if t.mink == GK_MIN { es.gt[t0 + pos].base = max(t.base, g.lo); }
@@ -1576,7 +1605,10 @@ fn track_size(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, avail: f64, gap: f6
                         if es.gt[t0 + k].maxk == GK_FR { on = true; }
                         if es.gt[t0 + k].gone { gone = true; }
                     }
-                    if on && (i < end || !gone) { fr = max(fr, fr_size(es, t0 + pos, sp, g.hi - gap * ((sp - 1) as f64))); }
+                    if on && (i < end || !gone) {
+                        let item = if i < end { g } else { lane_contribution(es, g, t0 + pos) };
+                        fr = max(fr, fr_size(es, t0 + pos, sp, item.hi - gap * ((sp - 1) as f64)));
+                    }
                 }
             }
         }
@@ -2088,7 +2120,7 @@ fn grid_projection(es: const Es&, s: GridS, i: i64) -> i64 {
 // Group items at their first or last spanned track. Measure from the
 // relevant margin edge before growing intrinsic tracks by the offset.
 // A second linear pass assigns the shifts, independent of tree order.
-recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64) {
+recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64, placed: bool = false) {
     let at = es.grid_lines.len;
     let tracks = if rows { s.nr } else { s.nc };
     let t0 = if rows { s.t0 + s.nc } else { s.t0 };
@@ -2173,10 +2205,33 @@ recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64) {
         let track = if end { start + span - 1 } else { start };
         let group = at + 2 * track + (if end { 1 } else { 0 });
         es.grid_lines[group] = max(es.grid_lines[group], distance);
+        if rows && !placed && g.lane_axis == 2 && span < tracks {
+            // Each automatic span participates at every eligible start.
+            // Record the longest reach first, then propagate it in one
+            // walk instead of expanding the item over all the rows.
+            if es.grid_lines.len == at + 2 * tracks { for k in 0..2 * tracks { es.grid_lines.push(-GT_INF); } }
+            let bound = at + 2 * tracks + (if end { 2 * (span - 1) + 1 } else { 2 * (tracks - span) });
+            es.grid_lines[bound] = max(es.grid_lines[bound], distance);
+        }
         es.gi[i].group = group as! i32;
         if rows { es.gi[i].shim = distance; } else { es.gi[i].xshim = distance; }
     }
     if es.grid_lines.len == at { return; }
+    if rows && es.grid_lines.len > at + 2 * tracks {
+        var head = -GT_INF;
+        var tail = -GT_INF;
+        for k in 0..tracks {
+            let r = tracks - k - 1;
+            let a = at + 2 * r;
+            let z = at + 2 * k + 1;
+            head = max(head, es.grid_lines[a + 2 * tracks]);
+            tail = max(tail, es.grid_lines[z + 2 * tracks]);
+            es.grid_lines[a] = max(es.grid_lines[a], head);
+            es.grid_lines[z] = max(es.grid_lines[z], tail);
+            es.gt[t0 + r].first_line = es.grid_lines[a];
+            es.gt[t0 + k].last_line = es.grid_lines[z];
+        }
+    }
     for i in s.gm..ge {
         let g = es.gi[i];
         if g.group < 0 { continue; }
@@ -2610,8 +2665,13 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let stack_mark = es.grid_lines.len;
     let stack_x = s.stack_cols && s.nc > 1;
     let stack_y = s.stack_rows && s.nr > 1;
-    if stack_x { let _extent = lane_stack(es, s, ge, cgap, cw, if room >= 0.0 { room } else { total }); }
+    if stack_x {
+        let _extent = lane_stack(es, s, ge, cgap, cw, if room >= 0.0 { room } else { total });
+    }
     else if stack_y { total = lane_stack(es, s, ge, rgap, room, cw); }
+    // Only items actually placed in a row share a baseline when
+    // positioning. The sizing pass considered all possible starts.
+    if s.fill_x && s.nr > 1 { grid_shims(es, s, true, rgap, true); }
     for i in gm..ge {
         let g = es.gi[i];
         let ac_ = t0 + g.c + g.cs - 1;

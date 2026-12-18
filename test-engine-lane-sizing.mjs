@@ -390,6 +390,31 @@ for (const mode of ['vertical-lr', 'vertical-rl']) {
   }
 }
 
+// The spanning item can start in several rows when the grid is
+// sized. Only its final neighbours should move to share its baseline.
+for (const align of ['baseline', 'last baseline']) {
+  for (const middle of ['30px', 'auto', '10px', '65px']) {
+    for (const pad of [0, 12, 25]) {
+      for (const span of [1, 2, 3]) {
+        const row = align === 'baseline' ? 3 : 1;
+        cases.push([[align, middle, pad, span].join('/'), `<!doctype html><style>
+          body {margin:0; font-size:0}
+          main {display:grid-lanes; grid-template-rows:minmax(0px, auto) ${middle} minmax(0px, auto);
+                fit-tolerance:0; align-items:${align}; width:160px; background:orange}
+          i {width:24px; background:coral}
+          i::before {content:''; display:inline-block; height:20px; width:12px; background:blue}
+          .medium::before {height:30px}
+          .large {padding-${row === 3 ? 'top' : 'bottom'}:${pad}px; grid-row:span ${span}; background:gold}
+          .large::before {height:40px}
+          .small {grid-row:${row}; padding-bottom:5px; background:green}
+          aside {width:6px; height:100%; align-self:normal; background:black}
+        </style><main><i></i><i></i><i class="medium"></i><i class="large"></i><i class="small"></i>
+          <aside style="grid-row:1"></aside><aside style="grid-row:3"></aside></main>`]);
+      }
+    }
+  }
+}
+
 const geometry = `Array.from(document.querySelectorAll('main,i,aside'), el => {
   if (el.hasAttribute('data-resize')) {
     void el.offsetHeight;

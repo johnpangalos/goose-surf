@@ -778,6 +778,7 @@ struct LaneTrack { tail: i64, candidate: f64 = 0.0 }
 // fit-content(), or -1; gb: the gap before it; afit, gone: from an auto-fit
 // repetition, and collapsed. The rest is for sizing.
 struct GTrack {
+    first_line: f64 = 0.0, last_line: f64 = 0.0,
     mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0,
     fit: f64 = -1.0, gb: f64 = 0.0, afit: bool = false, gone: bool = false, grow: bool = false, on: bool = false, plan: f64 = 0.0, inc: f64 = 0.0,
 }
