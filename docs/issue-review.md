@@ -3355,6 +3355,24 @@ python3 tools/triage-fragments.py out/lane-boxes.json --agreement --exact --out 
 python3 tools/triage-fragments.py out/lane-boxes.json --offsets --exact --out out/offsets
 ```
 
+With `--before` and `--out`, [triage-fragments](../tools/triage-fragments.py)
+writes `changes.tsv` for the whole comparison, including changes to
+pages that still differ. The test and reference have separate rows.
+Each row reports differing box and pixel counts before and after the
+change, the first offset and the signed pixel delta. A negative delta
+means fewer mismatched pixels. The two box counts for fixes and losses
+require a stable Chromium capture and matching tag and ID order. A dash
+means the comparison could not attribute individual changes. A shared
+box index is only an approximation for repeated anonymous elements.
+The report leaves `review.json` and the exit status intact.
+
+For example, comparing the intermediate subgrid build with `7c2b728`
+showed three newly wrong rectangles on **each** side of the
+[100 px container case](#inherited-rows-and-vertical-baselines).
+Each page had 32,196 newly different pixels. Comparing the final build
+at `e8ab1df` with the same baseline showed 55 corrected rectangles on
+test pages, 52 on reference pages and no lost rectangle matches.
+
 The default comparison rounds edges to whole pixels. With `--exact`,
 `w-0.015625` means the first differing box is 1/64px narrower in Goose.
 The tool checks for lost exact matches as well as lost rounded matches

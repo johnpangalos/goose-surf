@@ -137,6 +137,48 @@ def write_agreement(path, rows, exact):
                                 offset(row["ref"], exact)])
 
 
+def box_errors(page, exact):
+    """Return differing box indices, or None if indices aren't comparable."""
+    goose, chrome = page["goose"], page["chromium"]
+    if len(goose) != len(chrome):
+        return None
+    result = set()
+    for i, (left, right) in enumerate(zip(goose, chrome)):
+        if (left["tag"], left["id"]) != (right["tag"], right["id"]):
+            return None
+        a, b = left["rect"], right["rect"]
+        if not exact:
+            a, b = edges(a), edges(b)
+        if a != b:
+            result.add(i)
+    return result
+
+
+def write_changes(path, checked, old, rows, exact):
+    """Show partial improvements and regressions inside still-failing pages."""
+    with path.open("w", newline="") as output:
+        table = csv.writer(output, delimiter="\t", lineterminator="\n")
+        table.writerow(["path", "page", "geometry", "box errors before", "box errors after",
+                        "boxes fixed", "boxes lost", "differing pixels before",
+                        "differing pixels after", "pixel delta", "first offset before", "first offset after"])
+        for name in checked:
+            for side in ("test", "ref"):
+                before, after = old[name][side], rows[name][side]
+                if before == after:
+                    continue
+                prev, now = box_errors(before, exact), box_errors(after, exact)
+                fixed = lost = "-"
+                # Count gains and losses only against an unchanged
+                # Chromium capture, with matching box order in both runs.
+                if prev is not None and now is not None and before["chromium"] == after["chromium"]:
+                    fixed, lost = len(prev - now), len(now - prev)
+                a, b = before["differentPixels"], after["differentPixels"]
+                table.writerow([name, side, "exact" if exact else "rounded",
+                                len(prev) if prev is not None else "box-order",
+                                len(now) if now is not None else "box-order",
+                                fixed, lost, a, b, b - a, offset(before, exact), offset(after, exact)])
+
+
 def losses(old, new, exact):
     for side in ("test", "ref"):
         for key in ("firstRoundedBox", "firstRoundedFragment"):
@@ -157,7 +199,8 @@ def main():
     parser.add_argument("run", type=Path)
     parser.add_argument("--before", type=Path, help="check the entire run for losses before filtering")
     parser.add_argument("--wpt", type=Path, help="group only non-passes from the same WPT selection")
-    parser.add_argument("--out", type=Path, help="write JSON groups and, with --agreement, a table of the full capture")
+    parser.add_argument("--out", type=Path,
+                        help="write JSON groups, agreement.tsv with --agreement and changes.tsv with --before")
     parser.add_argument("--exact", action="store_true",
                         help="include subpixel differences in grouping and check exact matches in --before")
     modes = parser.add_mutually_exclusive_group()
@@ -211,6 +254,7 @@ def main():
         groups["skipped"] = sorted(rows.keys() - set(checked))
         if args.before:
             groups["review"] = alerts
+            write_changes(args.out / "changes.tsv", checked, old, rows, args.exact)
         for key, paths in groups.items():
             (args.out / f"{key}.json").write_text(json.dumps(paths, indent=2) + "\n")
     if alerts:
