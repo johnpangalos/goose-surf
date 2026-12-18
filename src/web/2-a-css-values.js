@@ -594,14 +594,18 @@ const rounded = (how, a, b) => {
 const ORDER = x => (isN(x) ? (x.u === '' ? [0, ''] : x.u === '%' ? [1, ''] : [2, x.u]) : [3, '']);
 const sorted = a => a.map((x, i) => [x, i, ORDER(x)]).sort((p, q) => p[2][0] - q[2][0] || (p[2][1] < q[2][1] ? -1 : p[2][1] > q[2][1] ? 1 : p[1] - q[1])).map(x => x[0]);
 const numUnit = x => (Number.isFinite(x.v) ? numText(x.v) + x.u : x.u ? numText(x.v) + ' * 1' + x.u : numText(x.v));
+// An unresolved expression is parsed again at computed-value time. Keep
+// canonical resolution operands at full precision until that calculation.
+const mathOperand = x => !C && x.u === 'dppx' && Number.isFinite(x.v)
+  ? String(x.v === 0 ? 0 : x.v) + x.u : numUnit(x);
 const mathTextOf = x => {
   switch (x.k) {
-    case 'n': return numUnit(x);
+    case 'n': return mathOperand(x);
     case 'w': return x.v;
     case 'x': return x.s;
     case '-': return '-1 * ' + wrap(x.a[0]);
     case '/': return '1 / ' + wrap(x.a[0]);
-    case '+': { let o = ''; sorted(x.a).forEach((c, i) => { if (!i) o += c.k === '-' ? '(-1 * ' + wrap(c.a[0]) + ')' : bare(c); else if (c.k === '-') o += ' - ' + wrap(c.a[0]); else if (isN(c) && (c.v < 0 || Object.is(c.v, -0))) o += ' - ' + numUnit(N(-c.v, c.u)); else o += ' + ' + bare(c); }); return o; }
+    case '+': { let o = ''; sorted(x.a).forEach((c, i) => { if (!i) o += c.k === '-' ? '(-1 * ' + wrap(c.a[0]) + ')' : bare(c); else if (c.k === '-') o += ' - ' + wrap(c.a[0]); else if (isN(c) && (c.v < 0 || Object.is(c.v, -0))) o += ' - ' + mathOperand(N(-c.v, c.u)); else o += ' + ' + bare(c); }); return o; }
     case '*': { let o = ''; sorted(x.a).forEach((c, i) => { if (c.k === '/') o += (i ? ' / ' : '1 / ') + wrap(c.a[0]); else o += (i ? ' * ' : '') + wrap(c); }); return o; }
   }
   if (x.name === 'calc-mix') {
