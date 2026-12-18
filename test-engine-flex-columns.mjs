@@ -1,12 +1,12 @@
 import { compareLayout } from './tools/compare-layout.mjs';
 
 const viewport = {width: 320, height: 240};
-const build=(css,body,wrapper) => '<!doctype html><style>body{margin:0}'+
+const build=(css,body,wrapper,before='',after='') => '<!doctype html><style>body{margin:0}'+
   'main{width:256px;height:80px;columns:3;column-gap:8px;column-fill:auto;background:#fab}'+
   'section{display:flex;background:#fbc;}div{flex:none;background:#347;width:80px}'+
-  'div:nth-child(even){background:#6b6}aside{contain:size;background:#345}'+css+'</style><main>'+
+  'div:nth-child(even){background:#6b6}aside{contain:size;background:#345}'+css+'</style><main>'+before+
   (wrapper ? '<article style="'+wrapper+'">' : '')+'<section>'+body+'</section>'+
-  (wrapper ? '</article>' : '')+'</main>';
+  (wrapper ? '</article>' : '')+after+'</main>';
 const blocks=(...sizes)=>sizes.map(h=>'<div style="height:'+h+'px"></div>').join('');
 const inner='<div><aside style="height:40px"></aside><aside style="height:70px"></aside></div>';
 const cases=[
@@ -41,6 +41,25 @@ const cases=[
   ['scrollable flex container',build('section{overflow:auto}',blocks(160))],
   ['scrollable flex item',build('section{flex-wrap:wrap}div:last-child{overflow:auto}',blocks(40,70))]
 ];
+// The max-height budget includes space left blank by each forced
+// break. Check the following sibling as well as the overflowing items.
+for (const flow of ['column nowrap', 'row wrap']) {
+  for (const perLine of flow === 'row wrap' ? [1, 2] : [1]) {
+    for (const lead of [0, 15]) for (const edge of [0, 5]) {
+      for (const limit of [0, 80, 105, 160, 240]) {
+        const label = [flow, perLine, 'lead', lead, 'padding', edge, 'max', limit].join(' ');
+        const line = blocks(...Array(perLine).fill(20));
+        const css = `section{flex-flow:${flow};align-content:start;align-items:start;
+            max-height:${limit}px;padding-block:${edge}px}
+          div{width:${80/perLine}px}
+          div:nth-child(${perLine}n+1):not(:first-child){break-before:column}`;
+        const html = build(css, line.repeat(3), null,
+          `<article style="height:${lead}px"></article>`, '<aside style="height:5px"></aside>');
+        cases.push([label, html]);
+      }
+    }
+  }
+}
 const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
