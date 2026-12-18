@@ -6799,9 +6799,11 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         s_kw(es, st, X_HEIGHT) == W_AUTO {
         content_cross = if !wraps && lines == 1 { flex_line_cross(es, b, mark, end, 0, true, first_strut).size } else { total_cross };
     }
-    if row && b == es.lane_root && es.lane_h > 0.0 && ch < 0.0 && !has_collapse &&
+    if row && b == es.lane_root && es.lane_h >= 0.0 && ch < 0.0 && !has_collapse &&
         !wrap_rev && !vertical_context(es, b) && vedge(es, b) == 0.0 && bx_mt(es, b) == 0.0 && may_cut(es, b) {
-        content_cross += column_flex_rows(es, b, mark, end, es.lane_h);
+        let depth = max(1.0, es.lane_h);
+        if lines == 1 && content_cross > depth { content_cross += column_oversized_row(es, mark, end, depth, content_cross); }
+        content_cross += column_flex_rows(es, b, mark, end, depth);
     }
     es.fx.resize(mark);
     if row { return content_cross; }

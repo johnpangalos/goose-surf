@@ -2066,8 +2066,15 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         lb_cr_n(es, es.boxes[cb]) == 1 && !es.boxes[cb].vertical_stack &&
         s_auto(es, st, X_TOP) && s_auto(es, st, X_BOTTOM) && s_auto(es, st, X_LEFT) && s_auto(es, st, X_RIGHT) {
         let span = inline_column_span(es, es.boxes[cb], 0, lb_sl_n(es, es.boxes[own.parent]) - 1);
-        let px, py = slice_positioned(es, c, span, nx, ny);
-        nx = px; ny = py;
+        // The alignment point selects the column. The positioned box
+        // belongs to the multicol itself and can overflow that column.
+        if span.depth > 0.0 {
+            let _start, _size, share = static_side(es, c, false);
+            let point = ny + (pos.h + lb_mt(es, own) + lb_mb(es, own)) * share - lb_mt(es, own) - span.edge;
+            let column = max(0.0, min((span.count - 1) as f64, ceil(point / span.depth) - 1.0));
+            nx += span.pitch * column;
+            ny -= span.depth * column;
+        }
     } else if flex_span {
         let q = es.boxes[split];
         let first = es.slices[lb_sl(es, q)];
@@ -2092,6 +2099,11 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             let dx, dy = nested_flex_item(es, split, c, nx - q.ax - first.x, ny - q.ay - first.y);
             nx = q.ax + dx; ny = q.ay + dy;
         } else {
+            // The positioned child can continue beyond its last parent
+            // fragment. Use the same column limit as cut_at.
+            if q.kind == BX_BLOCK && !columns.vertical && columns.depth > 0.0 {
+                columns.count = max(columns.count, min(2000.0, ceil((ny - columns.edge + pos.h) / columns.depth)) as! i64);
+            }
             let px, py = slice_positioned(es, c, columns, nx, ny);
             nx = px; ny = py;
         }

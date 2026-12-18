@@ -420,13 +420,66 @@ function rowMarginCases() {
   }
   return [...layouts];
 }
+// Test the same row with and without a following block. Its presence
+// must not move an earlier positioned sibling into another column.
+function columnEdgeCases() {
+  const layouts=[];
+  const add=(name,css,body,after='')=>layouts.push([name.join(' '),build(css,body,null,'',after)]);
+  for (const dir of ['ltr','rtl']) {
+    const main=`main{direction:${dir};height:100px;position:relative}`;
+    for (const height of [20,50,100,120]) for (const margin of [0,20,50,70,100,150,240]) {
+      const row=main+`section>div{margin-bottom:${margin}px}`;
+      for (const child of [false,true]) for (const follow of [0,100]) {
+        const part=child?'<div>'+blocks(height)+'</div>':blocks(height);
+        add(['bottom',dir,height,margin,child,follow],row+`article{height:${follow}px;background:#555}`,
+            part,follow?'<article></article>':'');
+      }
+    }
+    for (const height of [50,100,120,190]) for (const margin of [0,20,50,100,150,240]) {
+      const row=main+`section>div{margin-bottom:${margin}px}`;
+      for (const mode of ['static','top']) for (const after of [0,100]) {
+        const css=row+`article{position:absolute;background:orange;width:20px;height:30px;${mode==='top'?'top:50px':''}}`;
+        add(['outer',dir,height,margin,mode,after],css,blocks(height),'<article></article>'+(after?blocks(after):''));
+      }
+    }
+    // A positioned item establishes its own containing block. Its
+    // descendant can continue farther than either in-flow peer.
+    for (const parent of [40,80,100,170]) for (const depth of [75,100,200]) {
+      const item=`<div style="position:relative;height:${parent}px">`+blocks(parent)+'<article></article></div>';
+      for (const height of [30,90,120,250]) for (const mode of ['static','top']) {
+        const css=`main{direction:${dir};height:100px}section>div{width:40px}`+
+          `article{position:absolute;background:orange;width:20px;height:${height}px;${mode==='top'?'top:'+parent+'px':''}}`;
+        add(['position',dir,parent,depth,height,mode],css,item+blocks(depth));
+      }
+    }
+    // With a static flexbox the multicolumn ancestor is the containing
+    // block. Check both empty and populated positioned children.
+    for (const height of [50,100,120]) for (const size of [200,300,400]) {
+      for (const align of ['start','center','end']) for (const has of [false,true]) {
+        const css=main+`section{flex-direction:column;height:${size}px;justify-content:${align}}section>div{height:100px}`+
+          `article{position:absolute;height:${height}px;width:80px;background:#ae5}article>div{background:orange}`;
+        const marker='<article>'+(has?blocks(height/2,height/2):'')+'</article>';
+        add(['center',dir,height,size,align,has],css,marker+blocks(...Array(size/100).fill(100)));
+      }
+    }
+  }
+  for (const height of [0,1,5,10,15,20,30]) for (const margin of [0,1,5,10,15,25]) {
+    const css=`main{height:${height}px}section>div{width:40px;contain:size}`;
+    for (const h of [10,30]) for (const swap of [false,true]) {
+      const l=`<div style="height:${h}px;margin-top:${margin}px"></div>`, r=blocks(20);
+      add(['tiny',height,margin,h,swap],css,swap?r+l:l+r);
+    }
+  }
+  return layouts;
+}
 const expression = `[...document.querySelectorAll('main,article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 const alignment=staticPositions([110,120,140,160,190],['space-between','space-around','stretch']);
 const overflow=process.argv.includes('--probe-overflow');
 const margins=process.argv.includes('--probe-margins');
-if (margins || overflow || process.argv.includes('--probe-alignment')) {
+const edges=process.argv.includes('--probe-edges');
+if (edges || margins || overflow || process.argv.includes('--probe-alignment')) {
   // The final rectangle list belongs to the sibling after the item.
-  const probes=margins ? rowMarginCases() : overflow ? flexOverflowCases() : alignment;
+  const probes=edges ? columnEdgeCases() : margins ? rowMarginCases() : overflow ? flexOverflowCases() : alignment;
   const failures=[];
   let misplaced=0, repainted=0;
   for await (const {label,got,want,actual,expected} of capturePairs(probes,viewport,expression,process.env.RUNTIME)) {
@@ -440,7 +493,7 @@ if (margins || overflow || process.argv.includes('--probe-alignment')) {
   console.log(JSON.stringify({total:probes.length,exact:probes.length-failures.length,misplaced,repainted,failures}));
   if (failures.length) process.exitCode=1;
 } else {
-  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases(),...rowMarginCases());
+  cases.push(...staticPositions([100,130,150],['space-between']),...alignment,...flexOverflowCases(),...rowMarginCases(),...columnEdgeCases());
   await compareLayout(cases, viewport, expression, process.env.RUNTIME, {workers:2});
   console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');
 }
