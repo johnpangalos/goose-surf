@@ -2075,9 +2075,17 @@ fn natural_size(es: Es&, b: i64) -> f64, f64 {
     return width, height;
 }
 fn physical_size(es: Es&, b: i64) -> f64, f64 {
-    let w, h = natural_own(es, b);
+    var w, h = natural_own(es, b);
     let z = st_zoom(es, es.boxes[b].st);
     let c = es.boxes[b].ctl;
+    // Controls measure their label, rows and columns in logical axes.
+    // Recover the physical mode while a vertical parent is laying out.
+    if c == CT_TEXT || c == CT_AREA || c == CT_BUTTON || c == CT_SELECT || c == CT_FILE ||
+        c == CT_PROGRESS || c == CT_RANGE || c == CT_COLOR {
+        let wm = sv(es, es.boxes[b].st, X_WRITING_MODE);
+        let mode = if wm.a > 0.0 { es.axis_styles[(wm.a as! i64) - 1].mode.s } else { wm.s };
+        if writing_axis(mode) != 0 { let t = w; w = h; h = t; }
+    }
     // what is measured by its text is as big as that already
     if z == 1.0 || c == CT_MARK || c == CT_TEXT || c == CT_AREA || c == CT_BUTTON || c == CT_PERMISSION || c == CT_SELECT || c == CT_FILE { return w, h; }
     return w * z, h * z;

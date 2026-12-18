@@ -1656,10 +1656,13 @@ const defaultKey = p => {
   }
   if (n && $.name(n) === 'input' && n.type === 'radio' && MOVE[k]) { const g = radioGroup(n).filter(r => !$.disabled(r)), i = g.indexOf(n), to = g[(i + (k === 'ArrowDown' || k === 'ArrowRight' ? 1 : g.length - 1)) % g.length]; if (to && to !== n) { K.focus(to); to.click(); } return; }
   if (n && $.name(n) === 'input' && n.type === 'range' && (MOVE[k] || k === 'PageUp' || k === 'PageDown')) {
-    const old = n.value, lo = minOf(n), hi = Math.max(lo, maxOf(n)), any = lc($.attr(n, 'step') || '') === 'any', back = $.style(n, 'direction') === 'rtl';
+    const old = n.value, lo = minOf(n), hi = Math.max(lo, maxOf(n)), any = lc($.attr(n, 'step') || '') === 'any';
     if (k === 'Home' || k === 'End') n.value = String(k === 'Home' ? lo : hi);
     else {
-      const up = k === 'ArrowUp' || k === 'PageUp' || k === (back ? 'ArrowLeft' : 'ArrowRight');
+      const { vertical, reverse, sideways } = sliderAxis(n);
+      const left = vertical ? sideways : reverse;
+      const up = k === 'PageUp' || k === (vertical && !reverse ? 'ArrowDown' : 'ArrowUp') ||
+                 k === (left ? 'ArrowLeft' : 'ArrowRight');
       let by = any ? (hi - lo) / 100 : parseFloat($.attr(n, 'step')) || 1;
       if (k === 'PageUp' || k === 'PageDown') by = Math.max(by, (hi - lo) / 10);
       n.value = String(Math.max(lo, Math.min(hi, Number(n.value) + (up ? by : -by))));
@@ -2001,21 +2004,31 @@ const dragList = t => {
   l.forEach((x, k) => { const on = $.disabled(x) ? x.selected : k >= a && k <= z ? working.only || working.put : working.only ? false : working.keep[k]; if (x.selected !== on) x.selected = on; });
 };
 const LAST = $.symbol('the option last pressed');
+// Slider values start at inline-start. Sideways-lr runs bottom to top in LTR.
+const sliderAxis = n => {
+  const mode = $.style(n, 'writing-mode'), sideways = mode === 'sideways-lr';
+  return { vertical: mode !== 'horizontal-tb', reverse: ($.style(n, 'direction') === 'rtl') !== sideways, sideways };
+};
+const sliderPoint = (n, p) => {
+  const r = n.getBoundingClientRect(), { vertical, reverse } = sliderAxis(n);
+  const pos = vertical ? p.y - r.y : p.x - r.x;
+  const length = vertical ? r.height : r.width;
+  return { at: (reverse ? length - pos : pos) - 8, travel: Math.max(0, length - 16) };
+};
 const slide = p => {
-  const n = working.slider, r = n.getBoundingClientRect(), w = r.width - 16;
-  let f = w > 0 ? (p.x - working.off - r.x - 8) / w : 0;
-  if ($.style(n, 'direction') === 'rtl') f = 1 - f;
+  const n = working.slider, { at, travel } = sliderPoint(n, p);
+  const f = travel ? at / travel : 0;
   const lo = minOf(n), hi = Math.max(lo, maxOf(n)), old = n.value;
   n.value = String(lo + Math.max(0, Math.min(1, f)) * (hi - lo));
   if (n.value !== old) fire(n, new Event('input', { bubbles: true, composed: true }));
 };
 const grabSlider = (n, p) => {
-  const r = n.getBoundingClientRect(), lo = minOf(n), hi = Math.max(lo, maxOf(n));
-  let f = hi > lo ? (Number(n.value) - lo) / (hi - lo) : 0;
-  if ($.style(n, 'direction') === 'rtl') f = 1 - f;
-  const off = p.x - (r.x + 8 + f * (r.width - 16));
-  working = { slider: n, was: n.value, off: Math.abs(off) <= 8 ? off : 0 };
-  if (!working.off) slide(p);
+  const { at, travel } = sliderPoint(n, p), lo = minOf(n), hi = Math.max(lo, maxOf(n));
+  const f = hi > lo ? (Number(n.value) - lo) / (hi - lo) : 0;
+  const off = at - f * travel;
+  working = { slider: n, was: n.value };
+  // Pressing inside the thumb keeps its value until the pointer moves.
+  if (Math.abs(off) > 8) slide(p);
 };
 const letGo = () => {
   const w = working;

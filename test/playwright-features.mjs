@@ -227,6 +227,44 @@ T.scriptExecution = async ({page,context}) => {
   await session.detach();
 };
 
+T.sliderWritingModes = async ({page}) => {
+  // Left, right, up and down must move the same thumb the pointer grabs.
+  await page.setContent('<!doctype html><input type=range>');
+  const input = page.locator('input');
+  for (const [mode, dir, arrows, clicks] of [
+    ['horizontal-tb', 'ltr', [49,51,51,49], [27,77]],
+    ['horizontal-tb', 'rtl', [51,49,51,49], [73,23]],
+    ['vertical-rl', 'ltr', [49,51,49,51], [27,77]],
+    ['vertical-lr', 'rtl', [49,51,51,49], [73,23]],
+    ['sideways-rl', 'ltr', [49,51,49,51], [27,77]],
+    ['sideways-lr', 'ltr', [51,49,51,49], [73,23]],
+    ['sideways-lr', 'rtl', [51,49,49,51], [27,77]],
+  ]) {
+    await input.evaluate((n, [mode, dir]) => {
+      n.style.writingMode = mode;
+      n.style.direction = dir;
+    }, [mode,dir]);
+    await input.focus();
+    const values = [];
+    for (const key of ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown']) {
+      await input.evaluate(n => n.value = 50);
+      await page.keyboard.press(key);
+      values.push(Number(await input.inputValue()));
+    }
+    assert.deepEqual(values, arrows, mode + ' ' + dir);
+    const {x,y,width,height} = await input.boundingBox();
+    const horizontal = mode === 'horizontal-tb';
+    assert.deepEqual([width,height], horizontal ? [129,16] : [16,129]);
+    const point = at => horizontal ? [x + at, y + 8] : [x + 8, y + at];
+    await page.mouse.click(...point(38));
+    assert.equal(Number(await input.inputValue()), clicks[0], mode + ' ' + dir);
+    await page.mouse.move(...point(42));
+    await page.mouse.down();
+    await page.mouse.move(...point(95), {steps:3});
+    await page.mouse.up();
+    assert.equal(Number(await input.inputValue()), clicks[1], mode + ' ' + dir);
+  }
+};
 T.motionTransforms = async ({ page }) => {
   await page.setContent(`<style>
     div { width:80px; height:40px }

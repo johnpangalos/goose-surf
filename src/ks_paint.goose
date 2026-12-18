@@ -1361,17 +1361,28 @@ fn native_face(es: Es&, s: const Shape&, r: f64, z: f64, face: i64, line: i64) {
     fill_shape(es, i, face, 1.0);
     fill_ring(es, o, i, line, 1.0);
 }
-// The track of a slider or a progress bar, `part` of it filled.
-fn draw_track(es: Es&, s: const Shape&, part: f64, face: i64, full: i64) {
-    let r = (s.y1 - s.y0) / 2.0;
+// Clip the fill at the current value, preserving the rounded start.
+fn fill_track(es: Es&, track: const Shape&, f: f64, vertical: bool, reverse: bool, color: i64) {
+    if f <= 0.0 { return; }
+    var e = track;
+    if f < 1.0 {
+        if vertical {
+            let part = (e.y1 - e.y0) * f;
+            if reverse { e.y0 = e.y1 - part; e.tl = 0.0; e.tr = 0.0; }
+            else { e.y1 = e.y0 + part; e.bl = 0.0; e.br = 0.0; }
+        } else {
+            let part = (e.x1 - e.x0) * f;
+            if reverse { e.x0 = e.x1 - part; e.tl = 0.0; e.bl = 0.0; }
+            else { e.x1 = e.x0 + part; e.tr = 0.0; e.br = 0.0; }
+        }
+    }
+    fill_shape(es, e, color, 1.0);
+}
+fn draw_track(es: Es&, s: const Shape&, f: f64, vertical: bool, reverse: bool, face: i64, full: i64) {
+    let r = (if vertical { s.x1 - s.x0 } else { s.y1 - s.y0 }) / 2.0;
     let o = Shape { x0: s.x0, y0: s.y0, x1: s.x1, y1: s.y1, tl: r, tr: r, br: r, bl: r };
     fill_shape(es, o, face, 1.0);
-    if part > 0.0 {
-        var e = o;
-        e.x1 = min(s.x1, s.x0 + part);
-        if e.x1 < s.x1 { e.tr = 0.0; e.br = 0.0; }
-        fill_shape(es, e, full, 1.0);
-    }
+    fill_track(es, o, f, vertical, reverse, full);
     let z = max(1.0, es.p_s);
     let k = max(0.0, r - z);
     let i = Shape { x0: s.x0 + z, y0: s.y0 + z, x1: s.x1 - z, y1: s.y1 - z, tl: k, tr: k, br: k, bl: k };
@@ -1671,7 +1682,7 @@ fn draw_control(es: Es&, b: i64) {
         }
         return;
     }
-    if bare && q.ctl != CT_TEXT && q.ctl != CT_AREA && q.ctl != CT_SELECT && q.ctl != CT_BUTTON && q.ctl != CT_FILE { return; }
+    if bare && q.ctl != CT_TEXT && q.ctl != CT_AREA && q.ctl != CT_SELECT && q.ctl != CT_BUTTON && q.ctl != CT_FILE && q.ctl != CT_RANGE && q.ctl != CT_PROGRESS { return; }
     if q.ctl == CT_CHECK || q.ctl == CT_RADIO {
         let on = (es.nodes[n].state & NS_CHECKED) != 0;
         let s0 = box_shape(es, b, q.ax, q.ay, q.w, q.h);
@@ -1810,22 +1821,34 @@ fn draw_control(es: Es&, b: i64) {
         return;
     }
     if q.ctl == CT_PROGRESS || q.ctl == CT_RANGE {
-        let y0 = q.ay + (q.h - 8.0) / 2.0;
-        var s = Shape { x0: dev_x(es, q.ax), y0: r0(dev_y(es, y0)), x1: dev_x(es, q.ax + q.w), y1: r0(dev_y(es, y0 + 8.0)) };
-        let rtl = is_rtl(es, b);
+        let mode = s_kw(es, st, X_WRITING_MODE);
+        let vertical = writing_axis(mode) != 0;
+        let reverse = is_rtl(es, b) != (mode == W_SIDEWAYS_LR);
+        let length = if vertical { q.h } else { q.w };
+        let mid_x = q.ax + q.w / 2.0;
+        let mid_y = q.ay + q.h / 2.0;
+        var s = Shape { x0: dev_x(es, q.ax), y0: dev_y(es, q.ay), x1: dev_x(es, q.ax + q.w), y1: dev_y(es, q.ay + q.h) };
+        if !bare {
+            if vertical { s.x0 = r0(dev_x(es, mid_x - 4.0)); s.x1 = r0(dev_x(es, mid_x + 4.0)); }
+            else { s.y0 = r0(dev_y(es, mid_y - 4.0)); s.y1 = r0(dev_y(es, mid_y + 4.0)); }
+        }
+        if q.ctl == CT_PROGRESS {
+            s.x0 = r0(s.x0); s.x1 = r0(s.x1); s.y0 = r0(s.y0); s.y1 = r0(s.y1);
+        }
         let off = node_disabled(es, n);
-        if q.ctl == CT_PROGRESS && !str_eq_ascii(es, es.nodes[n].name, "meter") {
-            s.x0 = r0(s.x0); s.x1 = r0(s.x1);
+        if q.ctl == CT_PROGRESS && es.nodes[n].name != A_METER {
             let v = attr_num(es, n, A_VALUE_ATTR, 0.0);
             let mx = attr_num(es, n, atom(es, "max"), 1.0);
             let has = attr_get(es, n, A_VALUE_ATTR) >= 0;
             var f = max(0.0, min(1.0, v / mx));
             if !has || f != f { f = 0.2; }
-            draw_track(es, s, (s.x1 - s.x0) * f, 0xEFEFEFFF, BLUE);
+            if bare {
+                fill_shape(es, s, 0x808080FF, 1.0);
+                if has { fill_track(es, s, f, vertical, reverse, 0x008000FF); }
+            } else { draw_track(es, s, f, vertical, reverse, 0xEFEFEFFF, BLUE); }
             return;
         }
         if q.ctl == CT_PROGRESS {
-            s.x0 = r0(s.x0); s.x1 = r0(s.x1);
             let mn = attr_num(es, n, atom(es, "min"), 0.0);
             let mx = max(mn, attr_num(es, n, atom(es, "max"), max(mn, 1.0)));
             let v = max(mn, min(mx, attr_num(es, n, A_VALUE_ATTR, 0.0)));
@@ -1842,9 +1865,8 @@ fn draw_control(es: Es&, b: i64) {
             if mx > mn { f = (v - mn) / (mx - mn); }
             native_face(es, s, 4.0 * es.p_s, max(1.0, es.p_s), 0xEFEFEFFF, 0xCBCBCBFF);
             let z = max(1.0, es.p_s);
-            var i = Shape { x0: s.x0 + z, y0: s.y0 + z, x1: s.x1 - z, y1: s.y1 - z, tl: 3.0 * es.p_s, tr: 3.0 * es.p_s, br: 3.0 * es.p_s, bl: 3.0 * es.p_s };
-            if f < 1.0 { i.x1 = i.x0 + (i.x1 - i.x0) * f; i.tr = 0.0; i.br = 0.0; }
-            if f > 0.0 { fill_shape(es, i, c, 1.0); }
+            let i = Shape { x0: s.x0 + z, y0: s.y0 + z, x1: s.x1 - z, y1: s.y1 - z, tl: 3.0 * es.p_s, tr: 3.0 * es.p_s, br: 3.0 * es.p_s, bl: 3.0 * es.p_s };
+            fill_track(es, i, f, vertical, reverse, c);
             return;
         }
         let mn = attr_num(es, n, atom(es, "min"), 0.0);
@@ -1854,14 +1876,18 @@ fn draw_control(es: Es&, b: i64) {
         if vs.len == 0 || v != v { v = (mn + mx) / 2.0; }
         var f = 0.0;
         if mx > mn { f = max(0.0, min(1.0, (v - mn) / (mx - mn))); }
-        if rtl { f = 1.0 - f; }
-        let cx = q.ax + 8.0 + f * max(0.0, q.w - 16.0);
-        s.x0 = dev_x(es, q.ax + 1.0); s.x1 = dev_x(es, q.ax + q.w - 1.0);
-        var full = BLUE;
-        var face = 0xEFEFEFFF;
-        if off { full = 0xCBCBCBFF; face = 0xF8F8F8FF; }
-        draw_track(es, s, dev_x(es, cx) - s.x0, face, full);
-        fill_circle(es, dev_x(es, cx), dev_y(es, q.ay + q.h / 2.0), 8.0 * es.p_s, full, 1.0);
+        let travel = max(0.0, length - 16.0);
+        let pos = 8.0 + (if reverse { 1.0 - f } else { f }) * travel;
+        let cx = if vertical { mid_x } else { q.ax + pos };
+        let cy = if vertical { q.ay + pos } else { mid_y };
+        let full = if off { 0xCBCBCBFF } else { BLUE };
+        if !bare && length > 2.0 {
+            if vertical { s.y0 += es.p_s; s.y1 -= es.p_s; }
+            else { s.x0 += es.p_s; s.x1 -= es.p_s; }
+            let face = if off { 0xF8F8F8FF } else { 0xEFEFEFFF };
+            draw_track(es, s, (7.0 + f * travel) / (length - 2.0), vertical, reverse, face, full);
+        }
+        fill_circle(es, dev_x(es, cx), dev_y(es, cy), 8.0 * es.p_s, full, 1.0);
     }
 }
 // The little calendar or clock at the end of a date or time.
