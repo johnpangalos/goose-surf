@@ -8,7 +8,8 @@ fn legend_of(es: const Es&, b: i64) -> i64 {
     if es.boxes[b].anon || node < 0 || !is_el(es, node, A_FIELDSET) { return -1; }
     var c = es.boxes[b].first;
     while c >= 0 {
-        if !es.boxes[c].anon && es.boxes[c].kind != BX_TEXT && es.boxes[c].out == 0 && is_el(es, es.boxes[c].node, A_LEGEND) { return c; }
+        if !es.boxes[c].anon && es.boxes[c].kind != BX_TEXT && es.boxes[c].out == 0 && is_el(es, es.boxes[c].node, A_LEGEND) &&
+            s_kw(es, es.boxes[c].st, X_FLOAT) == W_NONE { return c; }
         c = es.boxes[c].next;
     }
     return -1;
@@ -55,7 +56,9 @@ recursive fn lay_legend(es: Es&, b: i64, c: i64, bw: f64, cbh: f64) {
     var x = bx_ml(es, c);
     let la = margin_auto(es, c, X_MARGIN_LEFT);
     let ra = margin_auto(es, c, X_MARGIN_RIGHT);
-    if la && ra { x += spare / 2.0; } else if la || is_rtl(es, b) && !ra { x += spare; }
+    let align = s_kw(es, k.st, X_JUSTIFY_SELF);
+    if la && ra || !la && !ra && align == W_CENTER { x += spare / 2.0; }
+    else if la || !ra && (align == W_RIGHT || align != W_LEFT && is_rtl(es, b)) { x += spare; }
     es.boxes[c].x = left + x;
     es.boxes[c].y = y;
 }

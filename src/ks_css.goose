@@ -71,7 +71,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("address,blockquote,center,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,summary,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");
     b.append("bdo,bdo[dir]{unicode-bidi:isolate-override}\n");
     b.append("input[dir=auto i]:is([type=search i],[type=tel i],[type=url i],[type=email i]),textarea[dir=auto i],pre[dir=auto i]{unicode-bidi:plaintext}\n");
-    b.append("legend{display:block;padding-inline:2px}legend[align=center i]{margin-inline:auto}legend[align=right i]{margin-inline-start:auto}\n");
+    b.append("legend{display:block;padding-inline:2px}\n");
     b.append("details>summary:first-of-type{display:list-item;counter-increment:list-item 0;list-style:disclosure-closed inside}details[open]>summary:first-of-type{list-style-type:disclosure-open}\n");
     b.append("input[type=hidden i]{display:none}\n");
     b.append("body{margin:8px}\n");
@@ -151,7 +151,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("progress,meter{display:inline-block;box-sizing:border-box;inline-size:10em;block-size:1em;vertical-align:-.2em}meter{inline-size:5em}\n");
     b.append("audio:not([controls]){display:none}\n");
     b.append("iframe{border:2px inset}\n");
-    b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-width:min-content}\n");
+    b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-inline-size:min-content}\n");
     b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
     b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:canvas;color:canvastext}\n");
     b.append("dialog:not([open]):not(:popover-open){display:none}\n");

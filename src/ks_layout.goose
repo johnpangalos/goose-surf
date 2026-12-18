@@ -793,6 +793,9 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_INLINE_TABLE { k = BX_TABLE; inl = true; }
     else if d == W_TABLE_ROW { k = BX_ROW; }
     else if d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP { k = BX_GROUP; }
+    // A fieldset generates a block container even for internal table
+    // displays. Keep the outer display and the computed CSS value.
+    if is_el(es, es.boxes[b].node, A_FIELDSET) && k != BX_FLEX && k != BX_GRID { k = BX_BLOCK; }
     es.boxes[b].kind = k as u8;
     es.boxes[b].inl = inl;
     if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) {
@@ -878,7 +881,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let _p = pst;
     if disp == W_NONE { return; }
     if es.realms[es.shown].has_intrinsic_sizes { track_intrinsic_sizes(es, c, st); }
-    if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) &&
+    if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) && !is_el(es, c, A_FIELDSET) &&
         !(is_el(es, c, A_LEGEND) && pb >= 0 && is_el(es, es.boxes[pb].node, A_FIELDSET)) {
         if pb < 0 { return; }
         let b = box_new(es, pb, c, st, BX_COL);
@@ -1401,6 +1404,7 @@ fn table_part(es: const Es&, b: i64) -> i64 {
     let kind = es.boxes[b].kind;
     if es.boxes[b].out != 0 || es.boxes[b].anon && kind != BX_ROW || kind == BX_TEXT || kind == BX_REPL { return 0; }
     if is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) { return 0; }
+    if is_el(es, es.boxes[b].node, A_FIELDSET) { return 0; }
     if kind == BX_ROW { return 2; }
     if kind == BX_GROUP { return 3; }
     if kind == BX_COL { return 5; }
@@ -1513,8 +1517,8 @@ fn is_cell(es: const Es&, b: i64) -> bool {
     if es.boxes[b].anon || es.boxes[b].kind == BX_TEXT { return false; }
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
-    if fl != 0 { return (fl & LF_IS_CELL) != 0; }
-    return s_kw(es, st, X_DISPLAY) == W_TABLE_CELL;
+    if fl != 0 && (fl & LF_IS_CELL) == 0 { return false; }
+    return s_kw(es, st, X_DISPLAY) == W_TABLE_CELL && !is_el(es, es.boxes[b].node, A_FIELDSET);
 }
 fn is_caption(es: const Es&, b: i64) -> bool {
     if es.boxes[b].anon || es.boxes[b].kind == BX_TEXT { return false; }

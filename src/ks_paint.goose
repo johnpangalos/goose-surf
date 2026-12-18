@@ -1264,18 +1264,23 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
     else if dt > 0.0 || dr > 0.0 || db > 0.0 || dl > 0.0 {
         var f = Sides { w: [dt, dr, db, dl] };
         for j in 4 { f.k[j] = s_kw(es, st, X_BORDER_TOP_STYLE + j); f.c[j] = s_color(es, st, X_BORDER_TOP_COLOR + j); }
-        let held = if legend >= 0 && dt > 0.0 { gap_keep(es, legend, s.y0, s.y0 + dt) } else { -1 };
+        let held = if legend >= 0 { gap_keep(es, legend, s.y0, s.y0 + dt) } else { -1 };
         draw_sides(es, f, s);
         if held >= 0 { gap_back(es, legend, held, s.y0, s.y0 + dt); }
     }
     if !late_outline(es, b) { draw_outline(es, st, s); }
 }
-// Cut the full height of the top border over the legend’s horizontal span.
+// Cut the legend rectangle and the full height of the top border.
 // The legend can be shorter than a thick border.
 fn gap_rect(es: Es&, c: i64, top: f64, bottom: f64) -> i64, i64, i64, i64 {
     let k = es.boxes[c];
-    let x0 = max(es.cx0, r0(dev_x(es, k.ax)) as! i64); let y0 = max(es.cy0, r0(top) as! i64);
-    let x1 = min(es.cx1, r0(dev_x(es, k.ax + k.w)) as! i64); let y1 = min(es.cy1, r0(bottom) as! i64);
+    // The border gap stays where layout placed the legend, before
+    // relative offsets or transforms. Negative margins can reach a side.
+    let p = es.boxes[k.parent];
+    let x = p.ax + k.x;
+    let y = p.ay + k.y;
+    let x0 = max(es.cx0, r0(dev_x(es, x)) as! i64); let y0 = max(es.cy0, r0(min(top, dev_y(es, y))) as! i64);
+    let x1 = min(es.cx1, r0(dev_x(es, x + k.w)) as! i64); let y1 = min(es.cy1, r0(max(bottom, dev_y(es, y + k.h))) as! i64);
     return x0, y0, max(x0, x1), max(y0, y1);
 }
 fn gap_keep(es: Es&, c: i64, top: f64, bottom: f64) -> i64 {

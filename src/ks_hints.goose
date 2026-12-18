@@ -2,7 +2,7 @@
 import ks_css;
 
 // Which elements have any, and how they're read.
-const HINT_TAGS = "form:91 textarea:92 img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:23 marquee:27 select:28 frameset:20 canvas:29";
+const HINT_TAGS = "form:91 textarea:92 img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:30 marquee:27 select:28 frameset:20 canvas:29";
 
 var hint_kind_ready: bool = false;
 var hint_kind_arr: u8[512] = [0; 512];
@@ -380,6 +380,15 @@ fn hints_of(es: Es&, n: i64) {
         }
     }
     else if k == 23 { hint_text_align(es, n); }
+    else if k == 30 {
+        let a = attr_get(es, n, A_ALIGN);
+        if a >= 0 {
+            let v = es.strs[a];
+            if units_eq_ci(es, v.start, v.start + v.len, "left") { say(es, "justify-self:left;"); }
+            if units_eq_ci(es, v.start, v.start + v.len, "right") { say(es, "justify-self:right;"); }
+            if units_eq_ci(es, v.start, v.start + v.len, "center") { say(es, "justify-self:center;"); }
+        }
+    }
     else if k == 24 {
         let a = at(es, n, "align");
         if says(es, a, "bottom") { say(es, "caption-side:bottom;"); } else { hint_text_align(es, n); }
