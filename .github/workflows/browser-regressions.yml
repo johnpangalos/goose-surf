@@ -281,62 +281,6 @@ jobs:
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
           PY
-      - name: Measure RTL inset endpoints in the reference pixels
-        env:
-          WPT_SRC: ${{ github.workspace }}/.wpt-ci
-          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
-          ONCE: '1'
-          WORKERS: '1'
-          TIMEOUT: '31000'
-          VERIFY_MANIFEST: '1'
-        run: |
-          root="$PWD/out/pr-wpt/rtl-inset"
-          mkdir -p "$root"
-          printf '%s\n' '["/css/css-text-decor/text-decoration-inset-011.html"]' > "$root/tests.json"
-          export TESTS="$root/tests.json" RESULTS="$root/results.json" SAVE_DIFF="$root"
-          code=0
-          KS_HOST= WPT_LOOPBACK_SITES=0 node test/wpt-suite.mjs --list || code=$?
-          test "$code" -le 1
-          test -s "$RESULTS"
-          node --input-type=module - "$root" <<'JS'
-          import assert from 'node:assert/strict';
-          import { readFileSync, readdirSync } from 'node:fs';
-          import { join } from 'node:path';
-          import { colors } from './tools/reference-png.mjs';
-          const root = process.argv[2];
-          const file = readdirSync(root).find(p => p.endsWith('.test.png'));
-          if (!file) {
-            assert(Object.values(JSON.parse(readFileSync(join(root, 'results.json'), 'utf8'))).every(r => r.actual === 'PASS'));
-            process.exit(0);
-          }
-          const get = name => readFileSync(join(root, name));
-          const png = get(file), width = png.readUInt32BE(16), height = png.readUInt32BE(20);
-          const actual = colors(png, width, height);
-          const expected = colors(get(file.replace('.test.png', '.ref.png')), width, height);
-          const rows = pixels => {
-            const out = {blue: {}, green: {}};
-            for (let y = 0; y < height; y++) {
-              for (let x = 0; x < width; x++) {
-                const i = 3 * (y * width + x);
-                const [r,g,b] = [pixels[i], pixels[i+1], pixels[i+2]];
-                const channel = b > r + 30 && b > g + 30 ? 'blue' : g > r + 30 && g > b + 30 ? 'green' : null;
-                if (!channel) continue;
-                const spans = out[channel][y] ??= [];
-                if (spans.length && spans.at(-1)[1] + 1 === x) spans.at(-1)[1] = x;
-                else spans.push([x,x]);
-              }
-            }
-            return out;
-          };
-          const ac = rows(actual), ex = rows(expected);
-          for (const channel of Object.keys(ac)) {
-            for (const y of new Set([...Object.keys(ac[channel]), ...Object.keys(ex[channel])])) {
-              const a = ac[channel][y], b = ex[channel][y];
-              if (JSON.stringify(a) !== JSON.stringify(b)) console.log('RTL inset span', channel, y, JSON.stringify(a ?? []), JSON.stringify(b ?? []));
-            }
-          }
-          JS
-
       - name: Compare the full decoration selection with the recorded baseline
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -377,8 +321,7 @@ jobs:
           focused = {p for p in json.loads((root / 'tests.json').read_text())
                      if p.startswith('/css/css-text-decor/')}
           focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
-          focused.discard('/css/css-text-decor/text-decoration-inset-011.html')
-          assert len(focused) == 13 and focused <= baseline.keys()
+          assert len(focused) == 14 and focused <= baseline.keys()
           for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
               results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
               summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
