@@ -13,6 +13,58 @@ That comparison is historical. Check the acceptance criteria and later
 reports before closing an issue. For instance, #46 passed all 18 original
 tests but still has [nine ruby failures](ruby-comparison.tsv).
 
+## December 18 issue recheck
+
+The [case ledger](issue-wpt-6b154a0.tsv) covers **834 different WPT
+files** listed on 34 of the 44 issues open at the start of this check.
+The other ten have no alpha 1 WPT list. This is a selection of older
+failures. The results below measure each browser against the assertions
+or reference page in the test. A Chromium pass helps identify where to
+investigate a Goose miss.
+
+| Run at [`6b154a0`](https://github.com/mewhhaha/goose-surf/commit/6b154a0) | Passed | Failed | Timed out | Error | Unrun |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Goose native on loopback | 597 | 149 | 50 | 5 | 33 |
+| Goose Node host | 638 | 151 | 40 | 5 | 0 |
+| Chromium 159 | 393 | 387 | 48 | 6 | 0 |
+
+All 597 native passes held on Node. Of the 801 files run by both,
+22 had different statuses. Native uses localhost and the alternate
+loopback site. The Node host also maps WPT test domains and serves
+the 33 self-signed HTTPS cases, of which it passed 20. The native
+runner omits that HTTPS batch. The table keeps these cases as `UNRUN`.
+
+Among the 393 Chromium passes, **26** were missing on at least
+one Goose host that ran the test. Native missed 24 and Node missed seven,
+with five misses in common. Of the 26, 13 belong to [#12](https://github.com/mewhhaha/goose-surf/issues/12)
+and eight to [#78](https://github.com/mewhhaha/goose-surf/issues/78).
+The other five belong to #66, #68, #69, #72 and #83. These counts
+include fixture and routing differences. They do not measure overall
+browser compatibility.
+
+For [#44](https://github.com/mewhhaha/goose-surf/issues/44), both
+hosts passed 17/30. All 13 screen failures are print fixtures.
+They passed in the [paginated CSS Break run](fragmentation-print.tsv).
+The expanded column selection and three page rule differences remain open.
+Similarly, a green original issue list still needs its acceptance
+checks and any expanded coverage reviewed before closure.
+
+To repeat a selection, first [set up the pinned runners](../ROADMAP.md#animation-checks).
+Leave off `--issue 21` for the entire snapshot. To use the current
+tracker instead, save `gh issue list --state open --limit 200 --json number,body`
+to a JSON file and pass it in place of the TSV on both commands.
+
+```sh
+ledger=docs/issue-wpt-6b154a0.tsv
+python3 tools/issue-wpt.py "$ledger" --issue 21 --tests out/issue-cases.json
+export TESTS="$PWD/out/issue-cases.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
+WPT_LOOPBACK_SITES=1 KS_HOST=out/ks-serve RESULTS=out/issue-native.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/issue-node.json node test/wpt-suite.mjs --list
+KS_HOST= RESULTS=out/issue-chrome.json node test/wpt-suite.mjs --list --chromium
+python3 tools/issue-wpt.py "$ledger" --issue 21 --native out/issue-native.json \
+  --node out/issue-node.json --chromium out/issue-chrome.json > out/issue-results.tsv
+```
+
 ## Verified closures on December 17
 
 The review closed 42 issues, including six filed since the initial
