@@ -2659,7 +2659,8 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 else { seg += it.w; tail += it.w; }
                 continue;
             }
-            if (it.k == IT_OPEN || it.k == IT_CLOSE) &&
+            if (it.k == IT_ATOM && follows_text(es, i, mark)) ||
+                (it.k == IT_OPEN || it.k == IT_CLOSE) &&
                     (lb_mst(es, es.boxes[it.box]) >= 0 || font_size_boundary(es, it.box) ||
                      text_edge(es, i, mark, es.items.len)) {
                 seg = up64(seg);
@@ -5036,7 +5037,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     i > p && es.items[i - 1].k == IT_SPACE &&
                     es.items[peek].k == IT_CLOSE && es.items[peek].w == 0.0) { bp = i + 1; }
             }
-            if it.k == IT_ATOM { has_atom = true; }
+            if it.k == IT_ATOM {
+                has_atom = true;
+                if follows_text(es, i, p) { x = up64(x); }
+            }
             if it.k == IT_ATOM && it.wrap && it.stuck & 1 == 0 && content {
                 // what opens right before it goes along
                 bp = i;
@@ -5601,6 +5605,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     cx += it.w;
                 }
                 else if it.k == IT_ATOM {
+                    if follows_text(es, j, p) {
+                        cx = up64(cx + rounding);
+                        rounding = 0.0;
+                    }
                     var up = atom_cup;
                     var full = atom_cfull; var edge = atom_edge;
                     if it.box != atom_cbox { let u2, _d2, f2, e2 = atom_extent(es, it.box, xh, asc, desc); up = u2; full = f2; edge = e2; }
@@ -6260,6 +6268,13 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
 }
 // Text takes whole 64ths of a pixel.
 fn up64(x: f64) -> f64 { return ceil(x * 64.0 - 0.001) / 64.0; }
+// An atomic inline ends a shaping run. Round that run once, at
+// the line's actual break, before measuring or placing the box.
+fn follows_text(es: const Es&, i: i64, first: i64) -> bool {
+    if i <= first { return false; }
+    let kind = es.items[i - 1].k;
+    return kind == IT_SPACE || kind == IT_WORD;
+}
 // Only a text run contributes a fractional glyph advance. An
 // otherwise empty wrapper around an atomic inline adds no advance.
 fn text_edge(es: const Es&, i: i64, first: i64, end: i64) -> bool {
