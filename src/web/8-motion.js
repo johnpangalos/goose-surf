@@ -2607,7 +2607,7 @@ const completePlayback = (onlyDriven = false) => {
     if (clock === null && st.pending && st.driven) continue;
     waitingPlayback.delete(a);
     if (clock === null || !st.pending) continue;
-    if (st.paused && st.driven) {
+    if (st.paused) {
       if (st.hold === null) st.hold = (clock - (st.start ?? 0)) * st.rate;
       st.start = null;
     }
@@ -2617,8 +2617,8 @@ const completePlayback = (onlyDriven = false) => {
       st.hold = (clock - st.start) * st.rate;
     applyPendingRate(st);
     if (!st.paused) {
-      st.start = st.driven && st.autoAlign
-        ? (st.rate < 0 ? animEnd(st) : 0) : clock - (st.rate ? st.hold / st.rate : 0);
+      if (st.driven && st.autoAlign) st.start = st.rate < 0 ? animEnd(st) : 0;
+      else if (st.hold !== null || st.start === null) st.start = clock - (st.rate ? st.hold / st.rate : 0);
       if (st.driven && st.autoAlign) st.hold = null;
       st.autoAlign = false;
       if (st.driven && st.rate === 0) st.hold = 0;
@@ -2890,7 +2890,7 @@ class Animation extends EventTarget {
       st.hold = v;
       if (st.driven) st.start = null;
     }
-    if (st.paused) { applyPendingRate(st); becomeReady(this); }
+    if (st.paused) { st.start = null; applyPendingRate(st); becomeReady(this); }
     animChanged(this, st); animSettle(this, st);
   }
   get playbackRate() { return this[MOTION].rate; }
@@ -2944,8 +2944,10 @@ class Animation extends EventTarget {
       st.index = 0;
       st.seq = ++animationSeq;
     }
-    const keepStart = !st.driven && previous === t && !st.paused &&
-      st.nextRate !== undefined && st.start !== null && st.hold === null;
+    // Aborting a pending pause without a seek keeps the running clock.
+    const keepStart = !st.driven && previous === t &&
+      (st.paused ? st.pending : st.nextRate !== undefined) &&
+      st.start !== null && st.hold === null;
     st.paused = false;
     if (!keepStart) {
       st.start = null;
@@ -2970,9 +2972,8 @@ class Animation extends EventTarget {
     if (st.driven) {
       st.hold = null;
       st.autoAlign = false;
-    } else {
+    } else if (st.start === null) {
       st.hold = t;
-      st.start = null;
     }
     st.paused = true;
     requestPlayback(this);

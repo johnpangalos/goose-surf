@@ -221,6 +221,7 @@ jobs:
               assert row['actual'] == 'PASS' and row['pass'] == count, (case, row)
           timing_base = '/web-animations/timing-model/animations/'
           for name, count in (('finishing-an-animation', 21), ('playing-an-animation', 13),
+                              ('reversing-an-animation', 18),
                               ('seamlessly-updating-the-playback-rate-of-an-animation', 10)):
               row = results[timing_base + name + '.html']
               assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
