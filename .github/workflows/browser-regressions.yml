@@ -390,6 +390,17 @@ jobs:
               cpu_per_image = statistics.median(t['cpuMs'] / t['distinct'] for t in trials)
               print(row['kind'], 'median CPU ms/distinct image', round(cpu_per_image, 3))
           PY
+      - name: Measure the same animation without screen capture (diagnostic)
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: out/ks-serve
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          CHROMIUM_SANDBOX: '1'
+          CAST_CLOCK_ONLY: '1'
+          CPU_TIME: '1'
+          CAST_FRAMES: '180'
+          RUNS: '5'
+        run: timeout 150s node tools/bench-browser.mjs stock stream | tee out/pr-wpt/live-capture-clock-only.jsonl
       - name: Attribute native screencast time (diagnostic)
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples

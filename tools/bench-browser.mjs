@@ -57,7 +57,7 @@ const treeKiB = pid => treeSample(pid, null);
 // With a CPU snapshot, total the runtime deltas of surviving threads.
 // A prior page may exit during this iteration. Subtracting tree totals
 // would incorrectly subtract all the work done by that earlier page.
-function treeSample(pid, cpu, seen = new Set()) {
+function treeSample(pid, cpu, seen = new Set(), breakdown) {
   if (seen.has(pid)) return 0;
   seen.add(pid);
   const dir = '/proc/' + pid;
@@ -70,13 +70,15 @@ function treeSample(pid, cpu, seen = new Set()) {
         const task = dir + '/task/' + tid;
         if (cpu) {
           const ms = Number(readFileSync(task + '/schedstat', 'utf8').split(' ')[0]) / 1e6;
-          sum += ms - (cpu.get(tid) ?? 0);
+          const delta = ms - (cpu.get(tid) ?? 0);
+          sum += delta;
+          if (breakdown?.root === pid) breakdown.hostMs += delta;
           cpu.set(tid, ms);
         }
         children = readFileSync(task + '/children', 'utf8');
       }
       catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') continue; throw e; }
-      for (const child of children.trim().split(/\s+/)) if (child) sum += treeSample(Number(child), cpu, seen);
+      for (const child of children.trim().split(/\s+/)) if (child) sum += treeSample(Number(child), cpu, seen, breakdown);
     }
   } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e; }
   return sum;
@@ -275,6 +277,8 @@ async function measureStream(cdp) {
   assert(Number.isInteger(count) && count >= 32 && count <= 1023);
   const samples = [], acks = [], stages = [], ackMs = [];
   const profileStages = env.CAST_STAGE_PROFILE === '1';
+  const clockOnly = env.CAST_CLOCK_ONLY === '1';
+  assert(!(clockOnly && profileStages));
   let ackError;
   await cdp.evaluate(html => { document.open(); document.write(html); document.close(); }, `<!doctype html><style>
     body{margin:0;overflow:hidden;background:#fff}
@@ -293,10 +297,10 @@ async function measureStream(cdp) {
     }
     acks.push(ack.catch(e => { ackError = e; }));
   };
-  cdp.events.on('Page.screencastFrame', onFrame);
+  if (!clockOnly) cdp.events.on('Page.screencastFrame', onFrame);
   let timeline;
   try {
-    await cdp.send('Page.startScreencast', {format:'png', maxWidth:640, maxHeight:360, minFrameIntervalMs:16, ...(profileStages ? {profileStages} : {})});
+    if (!clockOnly) await cdp.send('Page.startScreencast', {format:'png', maxWidth:640, maxHeight:360, minFrameIntervalMs:16, ...(profileStages ? {profileStages} : {})});
     timeline = await cdp.evaluate(async count => {
       const bits = [...document.querySelectorAll('i')], bar = document.querySelector('section');
       const cards = Array.from({length:48}, (_, i) => {
@@ -322,12 +326,18 @@ async function measureStream(cdp) {
       return times;
     }, count);
   } finally {
-    cdp.events.off('Page.screencastFrame', onFrame);
-    await cdp.send('Page.stopScreencast');
+    if (!clockOnly) {
+      cdp.events.off('Page.screencastFrame', onFrame);
+      await cdp.send('Page.stopScreencast');
+    }
     await Promise.all(acks);
     if (ackError) throw ackError;
   }
   return () => {
+    if (clockOnly) {
+      verifyStreamTimeline(timeline, count);
+      return {callbacks:count, callbackFps:(count-1)*1000/(timeline.at(-1)[0]-timeline[0][0])};
+    }
     const result = verifyStream(samples, timeline, count);
     if (!profileStages) return result;
     assert.equal(stages.length, ackMs.length);
@@ -344,10 +354,15 @@ async function measureStream(cdp) {
   };
 }
 
-function verifyStream(samples, timeline, count) {
+function verifyStreamTimeline(timeline, count) {
   assert.equal(timeline.length, count);
   assert(timeline.every(([t, clock, width], i) => t === clock && width === 40 + (i+1) % 500));
   assert(new Set(timeline.map(row => row[3])).size > 10, 'Animation did not advance');
+  assert(timeline.at(-1)[0] > timeline[0][0]);
+}
+
+function verifyStream(samples, timeline, count) {
+  verifyStreamTimeline(timeline, count);
   const arrivals = [];
   let last = 0;
   for (const [at, data] of samples) {
@@ -893,9 +908,11 @@ async function measure(lane, i) {
     const measured = workload === 'startup'
       ? await measureRows(page, i, lane.spawned)
       : await run(page, i, session, targets);
-    const cost = cpu && treeSample(pid, cpu);
+    const breakdown = cpu && lane.stream ? {root:pid, hostMs:0} : undefined;
+    const cost = cpu && treeSample(pid, cpu, new Set(), breakdown);
     const times = lane.stream ? measured() : measured;
     if (cpu) times.cpuMs = cost;
+    if (breakdown) times.hostCpuMs = breakdown.hostMs;
     assert.deepEqual(errors, []);
     const pss = sample();
     if (pid) assert(pss > 0, 'No browser memory sample available');
