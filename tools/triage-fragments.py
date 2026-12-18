@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 from collections import Counter, defaultdict
+from fnmatch import fnmatchcase
 from math import floor
 from pathlib import Path
 
@@ -220,6 +221,32 @@ def losses(old, new, exact):
             yield f"{side} +{change} pixels"
 
 
+def inspect_fragments(name, row, exact):
+    """Report each differing element, including changes inside identical bounds."""
+    print(name)
+    if row.get("skip"):
+        print("  skipped", row["skip"])
+        return
+    for side in ("test", "ref"):
+        page = row[side]
+        print(f"  {side} ({page['differentPixels']} differing pixels)")
+        if box_errors(page, exact) is None:
+            print("    Element order or count differs, cannot pair by index")
+            continue
+        for index, (a, b) in enumerate(zip(page["goose"], page["chromium"])):
+            label = a["tag"] + ("#" + a["id"] if a["id"] else "")
+            for field in ("rect", "fragments"):
+                # Text ranges are already emitted one rectangle at a time.
+                left, right = a.get(field, []), b.get(field, [])
+                if not exact:
+                    if field == "rect":
+                        left, right = edges(left), edges(right)
+                    else:
+                        left, right = list(map(edges, left)), list(map(edges, right))
+                if left != right:
+                    print(f"    [{index}] {label} {field} {a.get(field, [])} -> {b.get(field, [])}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
@@ -238,11 +265,13 @@ def main():
                        help="group by exact test/reference pixels within each browser and rounded geometry across browsers")
     modes.add_argument("--pixels", action="store_true",
                        help="compare RGB across browsers and against each reference, writing pixels.tsv with --out")
+    parser.add_argument("--inspect", metavar="GLOB",
+                        help="also show differing test and reference rectangles for matching WPT paths")
     args = parser.parse_args()
-    if args.exact and not (args.agreement or args.offsets or args.sizes):
-        parser.error("--exact needs --agreement, --offsets or --sizes")
+    if args.exact and not (args.agreement or args.offsets or args.sizes or args.inspect):
+        parser.error("--exact needs --agreement, --offsets, --sizes or --inspect")
     # Loss checks still compare geometry, regardless of how we group results.
-    settings, rows = load(args.run, pixels_only=args.pixels and not args.before)
+    settings, rows = load(args.run, pixels_only=args.pixels and not args.before and not args.inspect)
     wpt = json.loads(args.wpt.read_text()) if args.wpt else None
     if wpt is not None and rows.keys() != wpt.keys():
         parser.error("WPT and geometry runs have different path sets")
@@ -263,6 +292,13 @@ def main():
                 alerts.append(path)
                 print(path, ", ".join(changes))
         print(f"{len(alerts)} paths need review")
+    if args.inspect:
+        selected = sorted(path for path in rows if fnmatchcase(path, args.inspect))
+        if not selected:
+            parser.error("no captured paths match --inspect")
+        print("Goose -> Chromium in CSS pixels [x, y, width, height]")
+        for path in selected:
+            inspect_fragments(path, rows[path], args.exact)
     groups = defaultdict(list)
     for path in checked:
         if wpt is None or wpt[path]["actual"] != "PASS":
