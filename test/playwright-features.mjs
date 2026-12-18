@@ -13203,6 +13203,28 @@ T.selectionDecorationMoves = async ({page}) => {
 
 };
 
+T.nestedDecorationOrder = async ({page}) => {
+  const size = 200;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.style.cssText = 'background:white;color:transparent;margin:20px';
+    document.body.innerHTML = '<div style="font:30px/2 monospace;text-decoration:underline blue;' +
+      'text-decoration-thickness:4px;text-decoration-skip-ink:none">AA' +
+      '<span style="text-decoration:underline green;text-decoration-thickness:4px">BB</span>CC</div>';
+  });
+  const image = colors(await page.screenshot(), size, size);
+  const green = [], blue = [];
+  for (let i = 0; i < image.length; i += 3) {
+    const [r,g,b] = [image[i],image[i+1],image[i+2]];
+    const target = g > 95 && b < 50 && r < 50 ? green : b > 200 && g < 95 && r < 95 ? blue : null;
+    if (target) target.push(i / 3 % size);
+  }
+  assert(green.length > 30 && blue.length > 60, 'both underlines are visible');
+  assert(Math.min(...blue) < Math.min(...green) && Math.max(...blue) > Math.max(...green),
+    'the inner green line is on top only beneath its own text');
+};
+
 T.blurredDecorationShadow = async ({page}) => {
   const size = 180;
   await page.setViewportSize({width: size, height: size});

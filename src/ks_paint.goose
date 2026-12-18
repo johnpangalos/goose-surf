@@ -2249,6 +2249,7 @@ fn deco_device(es: const Es&, x: f64, turn: i64) -> f64 {
     if turn < 0 { return -dev_y(es, -x); }
     return if turn > 0 { dev_y(es, x) } else { dev_x(es, x) };
 }
+struct DecorationLayer { style: i64 = -1, owner: i64 = -1, metrics: i64 = -1 }
 // Lines under, over (or, when `through`, through) a text fragment, from the
 // ancestors that decorate it.
 fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i64 = -1) {
@@ -2263,12 +2264,19 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
     var first = true;
     var was: i64 = -1;
     var line_style: i64 = -1;
+    let mask: i64 = if through { 4 } else { 3 };
+    var local = DecorationLayer {};
+    var layers: DecorationLayer[>..] = [];
     while p >= 0 {
         let q = es.boxes[p];
         if line_style < 0 && !q.anon && q.kind != BX_INLINE && q.kind != BX_TEXT { line_style = q.st; }
         if q.st >= 0 && q.st != was && s_kw(es, q.st, X_DISPLAY) != W_CONTENTS && (first || !q.anon || split_inline_owner(es, p) >= 0) {
             was = q.st;
-            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p, line_style, turn, shadow);
+            if ((sv(es, q.st, X_TEXT_DECORATION_LINE).a as! i64) & mask) != 0 {
+                let layer = DecorationLayer { style: q.st, owner: p, metrics: line_style };
+                if local.style < 0 { local = layer; }
+                else { layers.push(layer); }
+            }
         }
         if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
         // A ruby column is not an atomic inline for decoration propagation:
@@ -2276,6 +2284,21 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
         if q.ruby == 3 || !first && (q.kind != BX_INLINE && q.inl && q.ruby != 1 || q.out != 0) { break; }
         first = false;
         p = q.parent;
+    }
+    if local.style < 0 { return; }
+    if layers.len == 0 {
+        draw_line_part(es, local.style, fi, last, x, 0.0, wide, through, local.owner, local.metrics, turn, shadow);
+        return;
+    }
+    // Outer decoration is below inner decoration at the same line level.
+    // Finish all underlines first; overlines are above them regardless of owner.
+    for bit in [1, 2, 4] {
+        if (mask & bit) == 0 { continue; }
+        for i in layers.len {
+            let layer = layers[layers.len - i - 1];
+            draw_line_part(es, layer.style, fi, last, x, 0.0, wide, through, layer.owner, layer.metrics, turn, shadow, bit);
+        }
+        draw_line_part(es, local.style, fi, last, x, 0.0, wide, through, local.owner, local.metrics, turn, shadow, bit);
     }
 }
 // An underline belongs to its decorating ancestor. Adjacent runs can
@@ -2479,11 +2502,12 @@ fn underline_var(es: Es&, face: i64, st: i64) -> f64, f64 {
     }
     return position, thickness;
 }
-fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1, turn: i64 = 0, shadow: i64 = -1) {
+fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1, turn: i64 = 0, shadow: i64 = -1, mask: i64 = 7) {
     let f = visible_fragment(es, fi);
     let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
     var want = lines & 3;
     if through { want = lines & 4; }
+    want = want & mask;
     if want != 0 {
         if es.record_spans { es.span_failed = true; return; }
         // Propagated decorations restart at the nearest block. Keep
